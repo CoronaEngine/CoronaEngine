@@ -1,6 +1,6 @@
 #include "ResourceManager.h"
 
-#include <Core/Log.h>
+#include <Log.h>
 #include <algorithm>
 #include <mutex>
 
