@@ -1,10 +1,34 @@
 # 场景管理 / 视锥剔除 / LRU 持久化 — 需求分析与设计文档
 
-> 文档版本：v0.1（初稿）
+> 文档版本：v0.2
 > 关联需求：
 > 1. 八叉树挪至场景管理（现位于物理系统）
 > 2. 基于 Camera 位置的视锥剔除 / 遮挡剔除
 > 3. 接入 LRU，实现剔除后序列化 / 反序列化
+
+---
+
+## 进度跟踪（最新）
+
+| 里程碑 | 状态 | 备注 |
+|---|---|---|
+| **M1.0 SceneSystem 骨架** | ✅ 已完成 | commit `5cb884a`：新增 `SceneSystem`(优先级 88)、`Spatial::AABB/Octree<T>`、`Math::Frustum`、`scene_system_events.h`，注册到 `Engine`。查询接口已就位但当前返回空集 |
+| M1.1 在 `update()` 中遍历 `SharedDataHub::scene_storage()` 重建八叉树 + 写回 `SceneDevice` AABB | ⏳ 待办 | 仍由 `MechanicsSystem` 写 `min_world/max_world` |
+| M1.2 八叉树查询实现（aabb / sphere / frustum / pairs）| ⏳ 待办 | 算法骨架已抽象到 `Spatial::Octree<T>` |
+| M1.3 `MechanicsSystem` 改为消费 `SceneSystem::query_pairs` | ⏳ 待办 | 物理仍用本地静态 octree |
+| M1.4 SceneDevice AABB 数据所有权迁移 | ⏳ 待办 | 待 M1.1 落地后下钩 |
+| **M2 视锥剔除接入 OpticsSystem** | ⏳ 未开始 | `Math::Frustum` 头文件已就位 |
+| **M3 内存 LRU + 同步序列化** | ⏳ 未开始 | `ActorEvictRequestedEvent / ActorRestoredEvent` 事件类型已定义 |
+| **M4 磁盘 LRU + 异步唤醒** | ⏳ 未开始 | |
+| **M5 遮挡剔除（可选）** | ⏳ 未开始 | |
+
+> 已落地文件：
+> - [include/corona/spatial/aabb.h](../include/corona/spatial/aabb.h)
+> - [include/corona/spatial/octree.h](../include/corona/spatial/octree.h)
+> - [include/corona/math/frustum.h](../include/corona/math/frustum.h) + [src/systems/scene/frustum.cpp](../src/systems/scene/frustum.cpp)
+> - [include/corona/systems/scene/scene_system.h](../include/corona/systems/scene/scene_system.h) + [src/systems/scene/scene_system.cpp](../src/systems/scene/scene_system.cpp)
+> - [include/corona/events/scene_system_events.h](../include/corona/events/scene_system_events.h)
+> - [src/engine.cpp](../src/engine.cpp) 中 `register_systems()` 已注册 `SceneSystem`
 
 ---
 
@@ -40,14 +64,14 @@ SceneSystem 是承载八叉树的容器；八叉树的查询能力是视锥剔�
 
 ### 1.3 拆解任务
 
-| # | 任务 | 产物 |
-|---|---|---|
-| 1.1 | 新增 `corona::spatial` 命名空间，把 `OctreeNode/OctreeEntry` + 操作函数移入 `include/corona/spatial/octree.h` + `src/spatial/octree.cpp`。模板化 `Entry` 的 payload 类型（默认 `std::uintptr_t`），保留 `aabb_overlap` 等小工具 | 独立可单测的小库 |
-| 1.2 | 新增 `SceneSystem`（优先级建议 **88**，介于 Geometry(85) 与 Optics(90) 之间，保证 Optics 拉取剔除结果时八叉树已就绪），目录 `src/systems/scene/`，对外接口见 §1.4 | 新系统，注册到 `Engine::register_systems()` |
-| 1.3 | 把 `mechanics_system.cpp` 中"遍历 actors → 算世界 AABB → 写回 `SceneDevice` → 建树"的代码，整体迁入 `SceneSystem::update()` | `MechanicsSystem` 瘦身 |
-| 1.4 | `MechanicsSystem` 改为调用 `SceneSystem::query_pairs(scene_handle)` 获取碰撞候选对 | 物理仅做窄相+解算 |
-| 1.5 | 八叉树**内化到 `SceneSystem` 私有状态**（不进 `SharedDataHub`，避免暴露可变指针）；通过 `acquire_read` 风格的快照接口供其它系统访问 | 线程安全 |
-| 1.6 | 增加 `SceneSystem` 的脏标记：actor transform 未变化时跳过重建（v0.1 可先全量重建，留 TODO） | 可跨帧增量优化 |
+| # | 任务 | 产物 | 状态 |
+|---|---|---|---|
+| 1.1 | 新增 `corona::spatial` 命名空间，把 `OctreeNode/OctreeEntry` + 操作函数移入 `include/corona/spatial/octree.h` + `src/spatial/octree.cpp`。模板化 `Entry` 的 payload 类型（默认 `std::uintptr_t`），保留 `aabb_overlap` 等小工具 | 独立可单测的小库 | ✅ 已落地为头文件模板 `Spatial::Octree<T>`（实现内联，未拆 .cpp） |
+| 1.2 | 新增 `SceneSystem`（优先级建议 **88**，介于 Geometry(85) 与 Optics(90) 之间，保证 Optics 拉取剔除结果时八叉树已就绪），目录 `src/systems/scene/`，对外接口见 §1.4 | 新系统，注册到 `Engine::register_systems()` | ✅ 骨架完成、已注册（查询返回空集，待 M1.2 填充） |
+| 1.3 | 把 `mechanics_system.cpp` 中"遍历 actors → 算世界 AABB → 写回 `SceneDevice` → 建树"的代码，整体迁入 `SceneSystem::update()` | `MechanicsSystem` 瘦身 | ⏳ 待办 |
+| 1.4 | `MechanicsSystem` 改为调用 `SceneSystem::query_pairs(scene_handle)` 获取碰撞候选对 | 物理仅做窄相+解算 | ⏳ 待办 |
+| 1.5 | 八叉树**内化到 `SceneSystem` 私有状态**（不进 `SharedDataHub`，避免暴露可变指针）；通过 `acquire_read` 风格的快照接口供其它系统访问 | 线程安全 | ✅ 已用 `Impl` + `std::shared_mutex` 做读写隔离 |
+| 1.6 | 增加 `SceneSystem` 的脏标记：actor transform 未变化时跳过重建（v0.1 可先全量重建，留 TODO） | 可跨帧增量优化 | ⏳ 待办 |
 
 ### 1.4 SceneSystem 对外 API（草案）
 
@@ -96,13 +120,13 @@ public:
 
 ### 2.2 拆解任务
 
-| # | 任务 | 备注 |
-|---|---|---|
-| 2.1 | 新增 `include/corona/math/frustum.h`：从 `view * proj` 矩阵提取 6 个平面（Hartmann & Gribb 法），提供 `intersects(AABB)` 三态结果（Outside / Intersect / Inside） | 纯头文件、可单测 |
-| 2.2 | `SceneSystem::query_frustum()` 实现：DFS 八叉树，节点 vs 平面：Outside 剪枝；Inside 全收；Intersect 递归 | 复用 §1.1 的八叉树 |
-| 2.3 | 在 `OpticsSystem` 渲染入口（每个 Camera 一次）调用 `query_frustum`，用结果替换原 actor 全量遍历 | 关键集成点 |
-| 2.4 | 增加调试可视化：UI 开关 `Optics > Show Culling Stats`，输出 `total / visible / culled` 三个数 | 验收必备 |
-| 2.5 | 多相机场景：每个 active camera 各自做一次剔除；离屏相机（`surface == nullptr`）若禁用则跳过 | 与 `CameraDevice.surface` 配合 |
+| # | 任务 | 备注 | 状态 |
+|---|---|---|---|
+| 2.1 | 新增 `include/corona/math/frustum.h`：从 `view * proj` 矩阵提取 6 个平面（Hartmann & Gribb 法），提供 `intersects(AABB)` 三态结果（Outside / Intersect / Inside） | 纯头文件、可单测 | ✅ 头文件 + `frustum.cpp` 已落地（`Math::Frustum::from_view_proj` / `from_camera` / `intersects(AABB)`） |
+| 2.2 | `SceneSystem::query_frustum()` 实现：DFS 八叉树，节点 vs 平面：Outside 剪枝；Inside 全收；Intersect 递归 | 复用 §1.1 的八叉树 | ⏳ 待办（接口已就位，当前返回空集） |
+| 2.3 | 在 `OpticsSystem` 渲染入口（每个 Camera 一次）调用 `query_frustum`，用结果替换原 actor 全量遍历 | 关键集成点 | ⏳ 待办 |
+| 2.4 | 增加调试可视化：UI 开关 `Optics > Show Culling Stats`，输出 `total / visible / culled` 三个数 | 验收必备 | ⏳ 待办（`SceneStats` 字段已预留） |
+| 2.5 | 多相机场景：每个 active camera 各自做一次剔除；离屏相机（`surface == nullptr`）若禁用则跳过 | 与 `CameraDevice.surface` 配合 | ⏳ 待办 |
 
 ### 2.3 视锥构造（落到 Camera 已有字段）
 
@@ -148,15 +172,15 @@ Math::Frustum Math::Frustum::from_camera(const CameraDevice& c) {
 
 ### 3.3 拆解任务
 
-| # | 任务 | 备注 |
-|---|---|---|
-| 3.1 | 提升 `lru_cache_example` 为 `coronaresource::lru` 公共 target；为 `MemoryCache` / `CacheManager` 增加 `set_evict_callback(std::function<void(const std::string&, CacheItem&&)>)` | 上游改 |
-| 3.2 | 主工程新增 `Corona::Cache::ActorCache`，封装 `CacheManager`，提供类型化 API：`put(handle, ActorSnapshot)` / `get(handle) -> std::optional<ActorSnapshot>` / `evict(handle)` | 适配层 |
-| 3.3 | 定义 `ActorSnapshot`：包含 `ModelTransform`、引用的 `model resource id`（不是 mesh 数据本身——mesh 走 ResourceManager 自己的缓存）、物理参数等"重建 actor 所需的最小集" | 新结构 |
-| 3.4 | 用 `nlohmann::json` 给 `ActorSnapshot` 实现 `to_json/from_json`；二进制路径用 cereal 或自研 BSON-like（v0.1 先 JSON，性能不够再换） | 序列化 |
-| 3.5 | `SceneSystem` 维护 `unordered_map<handle, frames_invisible>`：每帧 `query_frustum` 后，命中清零、未命中累加；超过阈值（例如 300 帧 = 5 秒@60Hz）触发 `ActorCache.put()` 并从场景活跃集合移除 | 热度策略 |
-| 3.6 | 当 `query_frustum` 命中一个**已卸载**的 handle（需要保留卸载占位 + 包围盒；这部分仍留在八叉树中作为"幽灵节点"）时，调 `ActorCache.get()` 异步反序列化、上传 GPU 资源、重新加入活跃集合 | 唤醒路径 |
-| 3.7 | 卸载 / 唤醒事件通过 `EventBus` 广播（`ActorEvictedEvent` / `ActorRestoredEvent`），让 OpticsSystem、MechanicsSystem 等有机会清理/重建自己的本地缓存 | 解耦 |
+| # | 任务 | 备注 | 状态 |
+|---|---|---|---|
+| 3.1 | 提升 `lru_cache_example` 为 `coronaresource::lru` 公共 target；为 `MemoryCache` / `CacheManager` 增加 `set_evict_callback(std::function<void(const std::string&, CacheItem&&)>)` | 上游改 | ⏳ 待办 |
+| 3.2 | 主工程新增 `Corona::Cache::ActorCache`，封装 `CacheManager`，提供类型化 API：`put(handle, ActorSnapshot)` / `get(handle) -> std::optional<ActorSnapshot>` / `evict(handle)` | 适配层 | ⏳ 待办 |
+| 3.3 | 定义 `ActorSnapshot`：包含 `ModelTransform`、引用的 `model resource id`（不是 mesh 数据本身——mesh 走 ResourceManager 自己的缓存）、物理参数等"重建 actor 所需的最小集" | 新结构 | ⏳ 待办 |
+| 3.4 | 用 `nlohmann::json` 给 `ActorSnapshot` 实现 `to_json/from_json`；二进制路径用 cereal 或自研 BSON-like（v0.1 先 JSON，性能不够再换） | 序列化 | ⏳ 待办 |
+| 3.5 | `SceneSystem` 维护 `unordered_map<handle, frames_invisible>`：每帧 `query_frustum` 后，命中清零、未命中累加；超过阈值（例如 300 帧 = 5 秒@60Hz）触发 `ActorCache.put()` 并从场景活跃集合移除 | 热度策略 | ⚙️ 数据结构（`invisible_frames` map + `SceneVisibilityConfig::invisible_frames_to_evict`）已在骨架中预留 |
+| 3.6 | 当 `query_frustum` 命中一个**已卸载**的 handle（需要保留卸载占位 + 包围盒；这部分仍留在八叉树中作为"幽灵节点"）时，调 `ActorCache.get()` 异步反序列化、上传 GPU 资源、重新加入活跃集合 | 唤醒路径 | ⏳ 待办（`is_actor_offline / mark_actor_restored` 接口已就位） |
+| 3.7 | 卸载 / 唤醒事件通过 `EventBus` 广播（`ActorEvictedEvent` / `ActorRestoredEvent`），让 OpticsSystem、MechanicsSystem 等有机会清理/重建自己的本地缓存 | 解耦 | ✅ 事件类型在 `include/corona/events/scene_system_events.h` 已定义（含 `ActorEvictRequestedEvent`） |
 
 ### 3.4 数据流图
 
