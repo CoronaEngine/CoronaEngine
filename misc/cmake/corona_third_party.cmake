@@ -20,9 +20,9 @@ include(FetchContent)
 # ------------------------------------------------------------------------------
 # Core dependency declarations
 # ------------------------------------------------------------------------------
-FetchContent_Declare(CabbageHardware
-    GIT_REPOSITORY https://github.com/CoronaEngine/CabbageHardware.git
-    GIT_TAG 01e62f5e70e61a6781049246dd73823bfa780d4a
+FetchContent_Declare(Horizon
+    GIT_REPOSITORY https://github.com/CoronaEngine/Horizon.git
+    GIT_TAG 52b499b4df118febf2f4ee6e04d49f523efe8062
     EXCLUDE_FROM_ALL
 )
 
@@ -124,8 +124,8 @@ message(STATUS "[3rdparty] stb module enabled")
 FetchContent_MakeAvailable(nanobind)
 message(STATUS "[3rdparty] nanobind module enabled")
 
-FetchContent_MakeAvailable(CabbageHardware)
-message(STATUS "[3rdparty] CabbageHardware module enabled")
+FetchContent_MakeAvailable(Horizon)
+message(STATUS "[3rdparty] Horizon module enabled")
 
 FetchContent_MakeAvailable(CoronaResource)
 message(STATUS "[3rdparty] CoronaResource module enabled")
@@ -174,8 +174,8 @@ if(MSVC)
 endif()
 
 if(CORONA_BUILD_HARDWARE)
-    FetchContent_MakeAvailable(CabbageHardware)
-    message(STATUS "[3rdparty] CabbageHardware module enabled")
+    FetchContent_MakeAvailable(Horizon)
+    message(STATUS "[3rdparty] Horizon module enabled")
 endif()
 
 if(CORONA_BUILD_VISION)
