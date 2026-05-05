@@ -22,7 +22,7 @@ include(FetchContent)
 # ------------------------------------------------------------------------------
 FetchContent_Declare(Horizon
     GIT_REPOSITORY https://github.com/CoronaEngine/Horizon.git
-    GIT_TAG afccf42fdf0ea4f76c2001f58edd97acc423115e
+    GIT_TAG 6b1726b08079b6ce65fadaf6436e25561f058d1c
     EXCLUDE_FROM_ALL
 )
 
