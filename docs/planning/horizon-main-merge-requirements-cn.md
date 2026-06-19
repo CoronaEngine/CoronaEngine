@@ -1,14 +1,14 @@
-# 2026-06-20 当前执行方案
+# 2026-06-20 终稿执行方案
 
-> 本节是当前执行入口。下面旧正文和评审记录仍保留为历史审计材料，但其中 `origin/main = ea660b13`、`HEAD = 1358512f`、`ahead 7 / behind 77`、`预测 10 个冲突文件` 等结论已经过期，不再作为本次 merge 的执行依据。
+> 本节是当前终稿执行入口。下面旧正文和评审记录仍保留为历史审计材料，但其中 `origin/main = ea660b13`、`HEAD = 1358512f`、`ahead 7 / behind 77`、`预测 10 个冲突文件` 等结论已经过期，不再作为本次 merge 的执行依据。
 
 ## 当前 Git 快照
 
 - 当前分支：`merge_horizon_into_engine`
-- 当前 HEAD：`622d23ef123fe477b9e41fa9dfca3e23cada0a66`
+- 当前 HEAD：`6e1f0592c01751ecc57bdce55bd69e9eb295f2a4`
 - 当前 `origin/main`：`fea78890bbc91491c2a0e263337e06e8aa464d87`
 - 当前 merge base：`ea660b1371d4e0a88a554844c6e56dadd76968a9`
-- 当前分支相对 `origin/main`：`ahead 8 / behind 145`
+- 当前分支相对 `origin/main`：`ahead 9 / behind 145`
 - 当前工作区状态：无 merge 进行中；除本文档外不应有其它工作区改动。
 
 本次正式 merge 前必须先刷新并复核：
@@ -26,7 +26,7 @@ git merge-tree --write-tree --name-only HEAD origin/main
 
 ## 当前预测冲突范围
 
-基于当前 `HEAD=622d23ef123fe477b9e41fa9dfca3e23cada0a66` 与 `origin/main=fea78890bbc91491c2a0e263337e06e8aa464d87` 的非破坏式 `git merge-tree --write-tree --name-only HEAD origin/main`，预测文本冲突文件为 3 个：
+基于当前 `HEAD=6e1f0592c01751ecc57bdce55bd69e9eb295f2a4` 与 `origin/main=fea78890bbc91491c2a0e263337e06e8aa464d87` 的非破坏式 `git merge-tree --write-tree --name-only HEAD origin/main`，预测文本冲突文件为 3 个：
 
 - `src/systems/optics/optics_system.cpp`
 - `src/systems/ui/cef/browser_manager.h`
