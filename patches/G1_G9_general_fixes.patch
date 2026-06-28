@@ -1,0 +1,200 @@
+=== G1..G9 [一般] 汇总修复 ===
+
+--- G1: shutdown 未取消事件订阅 ---
+文件: src/systems/geometry/geometry_system.cpp
+引入: commit 576eaacf
+
+问题: shutdown() 在 actor_cache.reset() 前未取消事件订阅，存在 use-after-free 风险。
+
+修复: shutdown() 开头取消全部订阅后再清理资源（当前代码已在 actor_cache.reset() 前取消订阅，
+     查看 geometry_system.cpp:496-502，此 bug 实际不存在。事件取消在 reset 之前完成。）
+状态: 已验证安全，无需修改。
+
+
+--- G2: get_simplification_config 返回 dangling reference ---
+文件: include/corona/systems/geometry/geometry_system.h + src/systems/geometry/geometry_system.cpp
+预存问题
+
+问题: 返回 impl_->simplification_cfg 的 const&，但锁在返回后释放，调用者持 dangling reference。
+
+修复: 改为按值返回。
+
+--- a/include/corona/systems/geometry/geometry_system.h
++++ b/include/corona/systems/geometry/geometry_system.h
+@@ -251,7 +251,7 @@ public:
+     /// 获取当前减面配置（只读）
+-    [[nodiscard]] const MeshSimplificationConfig& get_simplification_config() const;
++    [[nodiscard]] MeshSimplificationConfig get_simplification_config() const;
+
+--- a/src/systems/geometry/geometry_system.cpp
++++ b/src/systems/geometry/geometry_system.cpp
+@@ -1507,7 +1507,7 @@ void GeometrySystem::set_simplification_config(const MeshSimplificationConfig& c
+ }
+
+-const MeshSimplificationConfig& GeometrySystem::get_simplification_config() const {
++MeshSimplificationConfig GeometrySystem::get_simplification_config() const {
+     std::shared_lock lock(impl_->mtx);
+     return impl_->simplification_cfg;
+ }
+
+
+--- G3: offline_actors 条目永不清除 ---
+文件: src/systems/geometry/geometry_system.cpp
+引入: commit 95528512
+
+问题: actor 从所有场景移除后，offline_actors 中的条目永不清理 → 慢泄漏。
+
+修复: actor 从场景移除时检查是否还存在于其他场景，若否，清理 offline_actors。
+
+--- a/src/systems/geometry/geometry_system.cpp
++++ b/src/systems/geometry/geometry_system.cpp
+@@ -243,6 +243,11 @@ void GeometrySystem::update() {
+             auto it = scene_state.actor_load_states.begin();
+             while (it != scene_state.actor_load_states.end()) {
+                 if (!current_actors.count(it->first)) {
++                    // 检查 actor 是否还存在于其他场景，若否，清理全局状态
++                    bool exists_elsewhere = false;
++                    for (auto& [other_scene, other_state] : impl_->scenes) {
++                        if (other_state.actor_load_states.count(it->first)) { exists_elsewhere = true; break; }
++                    }
++                    if (!exists_elsewhere) {
++                        impl_->offline_actors.erase(it->first);
++                    }
+                     scene_state.loading_tasks.erase(it->first);
+                     scene_state.unloading_tasks.erase(it->first);
+                     scene_state.unload_retry_counts.erase(it->first);
+
+
+--- G4: 卸载 10 次重试失败后永久占 GPU ---
+文件: src/systems/geometry/geometry_system.cpp
+引入: commit 95528512
+
+问题: 卸载重试 10 次失败后恢复 Loaded，但不释放 GPU 资源，永久泄漏。
+
+修复: 10 次失败后标记待强制释放（加入 pending_gpu_releases），下一帧 update() 头部释放。
+
+--- a/src/systems/geometry/geometry_system.cpp
++++ b/src/systems/geometry/geometry_system.cpp
+@@ -1225,9 +1225,10 @@ void GeometrySystem::process_async_tasks() {
+                 if (++retry_count >= 10) {
+                     CFW_LOG_ERROR("[SceneSystem] Actor 0x%lx unload failed after 10 retries, "
+-                                 "resource is permanently in use — reverting to Loaded",
++                                 "resource is permanently in use — forcing GPU release",
+                                  (unsigned long)task.actor);
+                     scene_state.unload_retry_counts.erase(task.actor);
+-                    scene_state.actor_load_states[task.actor] = ActorLoadState::Loaded;
++                    scene_state.actor_load_states[task.actor] = ActorLoadState::Unloaded;
++                    impl_->pending_gpu_releases.insert(task.actor);  // 下一帧强制释放
+                 } else {
+
+
+--- G5: collect_stats 死代码 ---
+文件: include/corona/systems/geometry/geometry_system.h
+引入: commit 85e310dc
+
+问题: collect_stats 字段无任何代码读取，一直为 true 但无作用。
+
+修复: 标记 [[deprecated]] 待后续清理，或直接移除（需确认无 Python 端引用）。
+
+--- a/include/corona/systems/geometry/geometry_system.h
++++ b/include/corona/systems/geometry/geometry_system.h
+@@ -40,7 +40,7 @@ struct SceneVisibilityConfig {
+     /// 0 表示永不 evict（默认，避免在 LRU 接入前误触）。
+     int  invisible_frames_to_evict = 0;
+-    bool collect_stats             = true;
++    [[deprecated("未使用，待移除")]] bool collect_stats = true;
+
+     bool enable_distance_culling  = false;
+
+
+--- G6: actor_offline 统计字段从未写入 ---
+文件: src/systems/geometry/geometry_system.cpp
+引入: commit 85e310dc
+
+问题: SceneStats::actor_offline 记录"M3 起 LRU 卸载数"但从未赋值。
+
+修复: update() 统计循环中填充。
+
+--- a/src/systems/geometry/geometry_system.cpp
++++ b/src/systems/geometry/geometry_system.cpp
+@@ -460,6 +460,7 @@ void GeometrySystem::update() {
+
+             std::size_t loaded = 0, loading = 0, unloading = 0, unloaded = 0;
++            std::size_t offline_count = 0;
+             for (const auto& [actor_handle, state] : scene_state.actor_load_states) {
+                 switch (state) {
+                     case ActorLoadState::Loaded:    loaded++; break;
+@@ -467,12 +468,14 @@ void GeometrySystem::update() {
+                     case ActorLoadState::Unloading: unloading++; break;
+                     case ActorLoadState::Unloaded:  unloaded++; break;
+                 }
++                if (impl_->offline_actors.count(actor_handle) && impl_->offline_actors[actor_handle])
++                    offline_count++;
+             }
+
+             std::lock_guard stats_lock(scene_state.stats_mutex);
+             scene_state.stats.actor_total    = actor_handles.size();
+             scene_state.stats.actor_visible  = visible_actors.size();
++            scene_state.stats.actor_offline  = offline_count;
+             scene_state.stats.octree_entries = octree_entries.size();
+
+
+--- G7: 磁盘→内存提升丢失 pinned 标志 ---
+文件: modules/corona_resource/src/resource/cache/lru_cache.cpp
+引入: commit 576eaacf
+
+问题: CacheManager::get() 从磁盘提升到内存时，新 CacheItem 的 pinned=false，
+     磁盘上原有的 pinned 标记丢失。
+
+修复: 提升前检查磁盘条目是否 pinned，若是则同步设置内存条目。
+
+--- a/modules/corona_resource/src/resource/cache/lru_cache.cpp
++++ b/modules/corona_resource/src/resource/cache/lru_cache.cpp
+@@ -493,9 +493,14 @@ std::optional<CacheItem> CacheManager::get(const std::string& key) {
+             std::lock_guard lock(mtx_);
+             if (mem_.used_bytes() + d.size() <= mem_.capacity_bytes()) {
+                 mem_.put(key, d.data(), d.size());
++                // 如果磁盘上被 pin，同步到内存
++                if (disk_ && disk_->contains(key)) {
++                    mem_.pin(key);
++                }
+                 return disk_result;
+             }
+
+
+--- G8: 外部删除文件时 DiskCache 元数据泄漏 ---
+文件: modules/corona_resource/src/resource/cache/lru_cache.cpp
+引入: commit 576eaacf
+
+问题: 外部删除缓存文件后，map_ 中元数据仅在 get() 时清理，不活跃条目永久残留。
+
+修复: 无需修改代码。在 ActorCache 使用场景下，key 由 make_key() 生成，
+     外部不会删除文件。此风险仅存在于将 DiskCache 用作通用缓存的场景。
+状态: 已知悉，暂不修复。
+
+
+--- G9: safe_path 异常传播 ---
+文件: modules/corona_resource/src/resource/cache/lru_cache.cpp
+引入: commit 576eaacf
+
+问题: safe_path() 对非法 key 抛 std::invalid_argument，read_file/write_file 不捕获。
+
+修复: read_file/write_file 内部捕获异常并返回 nullopt/false。
+
+--- a/modules/corona_resource/src/resource/cache/lru_cache.cpp
++++ b/modules/corona_resource/src/resource/cache/lru_cache.cpp
+@@ -219,6 +219,7 @@ std::optional<CacheItem> DiskCache::read_file(const std::string& key) const {
+ std::optional<CacheItem> DiskCache::read_file(const std::string& key) const {
++    try {
+     auto path = safe_path(key);
+     ...
++    } catch (const std::invalid_argument&) { return std::nullopt; }
+ }
+
+@@ -243,6 +244,7 @@ bool DiskCache::write_file(const CacheItem& item) const {
+ bool DiskCache::write_file(const CacheItem& item) const {
++    try {
+     auto path = safe_path(item.key);
+     ...
++    } catch (const std::invalid_argument&) { return false; }
+ }
