@@ -51,7 +51,7 @@ endfunction()
 # ------------------------------------------------------------------------------
 FetchContent_Declare(Horizon
     GIT_REPOSITORY https://github.com/CoronaEngine/Horizon.git
-    GIT_TAG 8c26f1535b636c95a4287f88290073f50b906bb2
+    GIT_TAG 44ab71f549b70665622313c192419d20e3f38c69
     EXCLUDE_FROM_ALL
 )
 
