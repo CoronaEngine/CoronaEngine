@@ -10,7 +10,7 @@
 |---|---|---|---|---|
 | 01 | 场景总包围盒与光照同步 | 已完成；`838c76df` 已推送并核对远端 SHA | `01a0e00d-5f21-7040-980e-8ecfc858591b` | `reviews/01-world-bounds-review.md` |
 | 02 | 嵌入场景 PT/SVGF 切换 | 已完成；`0574eec4` 已推送并核对远端 SHA | `01a0e033-f659-7232-bed2-1a8e5837df26` | `reviews/02-embedded-mode-switch-review.md` |
-| 03 | 跨 runtime 完整几何同步 | 实现/审核/47项测试通过；待提交推送及远端SHA核对 | `01a0e050-2cea-7010-baf5-10115ce8afd3` | `reviews/03-runtime-geometry-sync-review.md` |
+| 03 | 跨 runtime 完整几何同步 | 已完成；`e5c2f703` 已推送并核对远端SHA；47项测试通过 | `01a0e050-2cea-7010-baf5-10115ce8afd3` | `reviews/03-runtime-geometry-sync-review.md` |
 | 04 | 截图读回与双视图验收 | 未启动；按用户最新要求不再推进 | 未创建 | 未创建 |
 
 审核文档至少包含：实际问题与复现、改动与影响范围、正确性和 GPU 生命周期检查、测试命令与真实结果、已处理审核意见、未解决项与验收结论。真实 GPU／编辑器测试无法执行时应记录阻碍，不得记为通过。若当前项确实依赖后续基础能力，只纳入完成当前验收所必需的最小改动并说明，不能并发启动后续会话。
