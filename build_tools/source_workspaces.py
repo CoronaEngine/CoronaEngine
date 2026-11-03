@@ -51,8 +51,8 @@ EDITOR = SourceWorkspace(
     name="CoronaEditor",
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
-    ref="codex/kitchen-loading-fixes",
-    commit="e156169c4950fe8a0eba50c88a8eddafd2094b43",
+    ref="main",
+    commit="5d8abb87991f1e86a9667723ae8de47b3fe1fcc4",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
