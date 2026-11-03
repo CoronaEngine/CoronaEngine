@@ -52,7 +52,7 @@ EDITOR = SourceWorkspace(
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     ref="main",
-    commit="ae3c60f4b3f76c7f4d289062ef6b41bc0a357a08",
+    commit="a5cf48cbd20f74e32cef7e30c5ed6233eb44978c",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
