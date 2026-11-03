@@ -43,7 +43,7 @@ HORIZON = SourceWorkspace(
     directory=Path("Horizon"),
     url="https://github.com/CoronaEngine/Horizon.git",
     ref="main",
-    commit="67a5cdbf409e51f3ec00ecee962dc522c441b9bf",
+    commit="51a70e3a2dff72fd68fb55919d9cf24eb4dd1d87",
 )
 
 EDITOR = SourceWorkspace(
