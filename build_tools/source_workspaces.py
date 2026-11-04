@@ -1,7 +1,7 @@
 """Source dependency baselines. Change these commits to update a pinned version.
 
-Build preparation aligns clean checkouts automatically. Edits at the pinned
-commit remain usable; changing commits requires committing or stashing edits.
+Build preparation aligns local HEAD to these pins, preserving nonconflicting
+edits. A different live remote branch tip only produces a warning.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ HORIZON = SourceWorkspace(
     directory=Path("Horizon"),
     url="https://github.com/CoronaEngine/Horizon.git",
     ref="main",
-    commit="c89d9a19bdf4ea1fc437b3d3cb75506b0983e0cf",
+    commit="51a70e3a2dff72fd68fb55919d9cf24eb4dd1d87",
 )
 
 EDITOR = SourceWorkspace(
@@ -52,7 +52,7 @@ EDITOR = SourceWorkspace(
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     ref="main",
-    commit="a5cf48cbd20f74e32cef7e30c5ed6233eb44978c",
+    commit="45347996794e7b75475a8577bc418ebb1641078a",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
