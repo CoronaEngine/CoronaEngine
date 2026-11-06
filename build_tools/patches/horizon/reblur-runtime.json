@@ -1,6 +1,6 @@
 {
   "source_url": "https://github.com/CoronaEngine/Horizon.git",
-  "base_commit": "51a70e3a2dff72fd68fb55919d9cf24eb4dd1d87",
+  "base_commit": "8069be6e1bafa31a9b6d01ee1f55610e8b03400e",
   "patch_sha256": "77943f4fc460d6d4998ff013ea2fa66e99fc1edd7b8aab8bb1de0d265f6112b6",
   "files": {
     "src/backends/vulkan_compute/vk_command_visitor.cpp": {
