@@ -2,6 +2,8 @@
 
 Build preparation aligns local HEAD to these pins, preserving nonconflicting
 edits. A different live remote branch tip only produces a warning.
+Each pinned commit must already contain the functionality the engine requires;
+source preparation does not apply engine-owned patches to either workspace.
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ HORIZON = SourceWorkspace(
     directory=Path("Horizon"),
     url="https://github.com/CoronaEngine/Horizon.git",
     ref="main",
-    commit="8069be6e1bafa31a9b6d01ee1f55610e8b03400e",
+    commit="56b44ec2ae99842df1c3b6fadf52a7a7b189095e",
 )
 
 EDITOR = SourceWorkspace(
@@ -52,7 +54,7 @@ EDITOR = SourceWorkspace(
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     ref="main",
-    commit="df8520de176a340012ab1dc7f21fc52643b344ff",
+    commit="70585e1ca2988cb1d9f4acf4de355f3fb26f94e0",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
