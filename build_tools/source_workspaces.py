@@ -1,4 +1,4 @@
-"""Source dependency baselines. Change these commits to update a pinned version.
+﻿"""Source dependency baselines. Change these commits to update a pinned version.
 
 Build preparation aligns local HEAD to these pins, preserving nonconflicting
 edits. A different live remote branch tip only produces a warning.
@@ -54,7 +54,7 @@ EDITOR = SourceWorkspace(
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     ref="codex/remove-story-world",
-    commit="bd1ae3bc3375178297069f57bd577f3dbbc2e475",
+    commit="06af29cd38737eaf0ea40435637f64a71b51c611",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
