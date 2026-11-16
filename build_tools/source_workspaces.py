@@ -54,7 +54,7 @@ EDITOR = SourceWorkspace(
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     ref="codex/remove-story-world",
-    commit="a922091db0dfaaf2e4067ff2f6059fad7daf07d9",
+    commit="7838b771f2bb24b7eb15453ecaa5628b50b64295",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
