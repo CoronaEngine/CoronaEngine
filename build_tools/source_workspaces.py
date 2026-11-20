@@ -53,7 +53,7 @@ EDITOR = SourceWorkspace(
     name="CoronaEditor",
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
-    ref="main",
+    ref="codex/volumetric-caustic-media",
     commit="5f9f1631a25201d6a593141918cc1380e50570e2",
 )
 
