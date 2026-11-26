@@ -412,7 +412,7 @@ bool read_viewport_configuration(const CefV8ValueList& arguments, WindowRequest&
     for (int index = 0; index < 2; ++index)
         if (!arguments[index]->IsString() || arguments[index]->GetStringValue().empty()) return false;
     const auto object = arguments[2];
-    if (!object_keys(object, {"archive_session", "mode", "calibration", "bounds"})) return false;
+    if (!object_keys(object, {"archive_session", "mode", "calibration", "bounds", "renderMethod"})) return false;
     const auto session = object->GetValue("archive_session");
     if (!session || !session->IsString() || session->GetStringValue().empty()) return false;
     request.scene_id = arguments[0]->GetStringValue().ToString();
@@ -423,6 +423,11 @@ bool read_viewport_configuration(const CefV8ValueList& arguments, WindowRequest&
         if (!mode->IsString()) return false;
         patch.mode = mode->GetStringValue().ToString();
         if (*patch.mode != "flat2d" && *patch.mode != "stereo3d") return false;
+    }
+    if (object->HasValue("renderMethod")) {
+        const auto value = object->GetValue("renderMethod");
+        if (!value->IsString()) return false;
+        patch.render_method = value->GetStringValue().ToString();
     }
     const auto number = [](CefRefPtr<CefV8Value> object, const char* key, auto& output) {
         const auto value = object->GetValue(key);
@@ -449,7 +454,7 @@ bool read_viewport_configuration(const CefV8ValueList& arguments, WindowRequest&
             !number(value, "renderHeight", bounds.render_height)) return false;
     }
 
-    return patch.mode || patch.calibration || patch.bounds;
+    return patch.mode || patch.calibration || patch.bounds || patch.render_method;
 }
 
 CefRefPtr<CefV8Value> viewport_configuration_value(const ViewportConfigurationSnapshot& snapshot) {
@@ -461,6 +466,7 @@ CefRefPtr<CefV8Value> viewport_configuration_value(const ViewportConfigurationSn
         object->SetValue(key, CefV8Value::CreateDouble(value), V8_PROPERTY_ATTRIBUTE_NONE);
     };
     text("archive_session", snapshot.archive_session); text("scene", snapshot.scene); text("camera_id", snapshot.camera_id); text("mode", snapshot.mode);
+    text("renderMethod", snapshot.render_method);
     auto calibration = CefV8Value::CreateObject(nullptr, nullptr);
     number(calibration, "pe", snapshot.calibration.pe); number(calibration, "angle", snapshot.calibration.angle);
     number(calibration, "offset", snapshot.calibration.offset); number(calibration, "parallaxScale", snapshot.calibration.parallax_scale);

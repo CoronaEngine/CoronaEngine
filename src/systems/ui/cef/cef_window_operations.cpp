@@ -7,6 +7,7 @@
 #include <limits>
 
 #include <algorithm>
+#include <string_view>
 #include <unordered_map>
 #include <SDL3/SDL.h>
 #include <windows.h>
@@ -14,6 +15,13 @@
 
 namespace Corona::Systems::UI {
 namespace {
+
+constexpr std::pair<std::string_view, ViewportUiRenderMethod> viewport_render_methods[] = {
+    {"legacy", ViewportUiRenderMethod::Legacy},
+    {"interlaced40", ViewportUiRenderMethod::Interlaced40},
+    {"sharedGreen", ViewportUiRenderMethod::SharedGreen},
+    {"perRgb", ViewportUiRenderMethod::PerRgb},
+};
 
 #ifdef _WIN32
 struct WindowedPlacement {
@@ -464,11 +472,18 @@ WindowReply apply_viewport_configuration(const WindowRequest& request, BrowserTa
     if (authority) lease = std::unique_lock(authority->mutex);
     if (!authority || !authority->active || !request.camera_handle)
         return fail("PROJECT_CONTEXT_CHANGED", "Viewport camera identity was retired");
-    if (!request.viewport || (!request.viewport->mode && !request.viewport->calibration && !request.viewport->bounds))
+    if (!request.viewport || (!request.viewport->mode && !request.viewport->calibration && !request.viewport->bounds && !request.viewport->render_method))
         return fail("INVALID_ARGUMENT", "Viewport configuration requires at least one property");
     const auto& patch = *request.viewport;
     if (patch.mode && *patch.mode != "flat2d" && *patch.mode != "stereo3d")
         return fail("INVALID_ARGUMENT", "Invalid viewport UI mode");
+    std::optional<ViewportUiRenderMethod> method;
+    if (patch.render_method) {
+        for (const auto& [name, value] : viewport_render_methods) {
+            if (name == *patch.render_method) method = value;
+        }
+        if (!method) return fail("INVALID_ARGUMENT", "Invalid viewport UI render method");
+    }
     std::optional<Corona::ViewportUiCalibration> converted;
     if (patch.calibration) {
         const auto& c = *patch.calibration;
@@ -498,6 +513,7 @@ WindowReply apply_viewport_configuration(const WindowRequest& request, BrowserTa
     auto& hub = Corona::SharedDataHub::instance();
     if (patch.mode) hub.set_viewport_ui_mode(request.camera_handle,
         *patch.mode == "stereo3d" ? Corona::ViewportUiMode::Stereo3D : Corona::ViewportUiMode::Flat2D);
+    if (method) hub.set_viewport_ui_render_method(request.camera_handle, *method);
     if (converted) hub.set_viewport_ui_calibration(request.camera_handle, *converted);
     if (patch.bounds) {
         const auto& bounds = *patch.bounds;
@@ -512,6 +528,9 @@ WindowReply apply_viewport_configuration(const WindowRequest& request, BrowserTa
     result.viewport = ViewportConfigurationSnapshot{request.archive_session, request.scene_id, request.camera_id,
         state.mode == Corona::ViewportUiMode::Stereo3D ? "stereo3d" : "flat2d",
         {double(c.lenticular_pitch) * 3, -double(c.slant_angle_radians), double(c.phase_offset) * double(c.lenticular_pitch) * 3, c.parallax_scale}};
+    for (const auto& [name, value] : viewport_render_methods) {
+        if (value == state.render_method) result.viewport->render_method = name;
+    }
     if (source.web_camera_handle == request.camera_handle)
         result.viewport->bounds = ViewportBounds{source.web_camera_x, source.web_camera_y,
             source.web_camera_width, source.web_camera_height, source.web_camera_render_width, source.web_camera_render_height};

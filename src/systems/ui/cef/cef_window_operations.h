@@ -22,11 +22,13 @@ struct ViewportConfiguration {
     std::optional<std::string> mode;
     std::optional<ViewportLenticularCalibration> calibration;
     std::optional<ViewportBounds> bounds;
+    std::optional<std::string> render_method;
 };
 struct ViewportConfigurationSnapshot {
     std::string archive_session, scene, camera_id, mode;
     ViewportLenticularCalibration calibration;
     std::optional<ViewportBounds> bounds;
+    std::string render_method;
 };
 
 // A panel open request. ImGui owns placement, so this carries only identity and size: the
