@@ -747,6 +747,14 @@ enum class ViewportUiMode : std::uint8_t {
     Stereo3D,
 };
 
+// Legacy preserves the original linear UI warp for existing viewports.
+enum class ViewportUiRenderMethod : std::uint32_t {
+    Legacy = 0,
+    Interlaced40 = 1,
+    SharedGreen = 2,
+    PerRgb = 3,
+};
+
 struct ViewportUiCalibration {
     float lenticular_pitch{19.1849f};
     float slant_angle_radians{0.2333f};
@@ -761,6 +769,7 @@ struct ViewportUiState {
     EntityId camera_handle{};
     ViewportUiMode mode{ViewportUiMode::Flat2D};
     ViewportUiCalibration calibration{};
+    ViewportUiRenderMethod render_method{ViewportUiRenderMethod::Legacy};
 };
 
 struct VisionDisplayProfile {
@@ -1102,6 +1111,7 @@ class SharedDataHub {
     void enqueue_camera_release(CameraReleaseCommand command);
     std::vector<CameraReleaseCommand> drain_camera_releases();
     void set_viewport_ui_mode(EntityId camera_handle, ViewportUiMode mode);
+    void set_viewport_ui_render_method(EntityId camera_handle, ViewportUiRenderMethod method);
     void set_viewport_ui_calibration(EntityId camera_handle,
                                      const ViewportUiCalibration& calibration);
     [[nodiscard]] ViewportUiState viewport_ui_state(EntityId camera_handle) const;

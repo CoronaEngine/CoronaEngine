@@ -1038,6 +1038,16 @@ void SharedDataHub::set_viewport_ui_mode(EntityId camera_handle, ViewportUiMode 
     state.mode = mode;
 }
 
+void SharedDataHub::set_viewport_ui_render_method(EntityId camera_handle, ViewportUiRenderMethod method) {
+    if (camera_handle == 0) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
+    auto& state = viewport_ui_states_[camera_handle];
+    state.camera_handle = camera_handle;
+    state.render_method = method;
+}
+
 void SharedDataHub::set_viewport_ui_calibration(EntityId camera_handle,
                                                 const ViewportUiCalibration& calibration) {
     if (camera_handle == 0) {

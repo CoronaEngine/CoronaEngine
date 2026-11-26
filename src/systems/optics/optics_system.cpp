@@ -2558,6 +2558,7 @@ bool OpticsSystem::initialize_render_pipelines() {
         hardware_->opticsOverlayPipeline.emplace(optics_overlay_comp_glsl, ktm::uvec3(8, 8, 1));
 
         hardware_->opticsUiWarpPipeline.emplace(optics_ui_warp_comp_glsl, ktm::uvec3(8, 8, 1));
+        hardware_->opticsUiLightfieldPipeline.emplace(optics_ui_lightfield_comp_glsl, ktm::uvec3(32, 1, 1));
         hardware_->opticsCompositePipeline.emplace(optics_composite_comp_glsl, ktm::uvec3(8, 8, 1));
         hardware_->visionDisplayExtent.as_push_constant();
         const auto write_display_image = [&] {
@@ -3196,6 +3197,7 @@ void OpticsSystem::update() {
     if (!hardware_->shaderHasInit ||
         !hardware_->opticsOverlayPipeline ||
         !hardware_->opticsUiWarpPipeline ||
+        !hardware_->opticsUiLightfieldPipeline ||
         !hardware_->opticsCompositePipeline) {
         return;
     }
@@ -4833,6 +4835,7 @@ Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
 
     const auto& calibration = ui_state.calibration;
     const bool stereo_ui = ui_state.mode == ViewportUiMode::Stereo3D;
+    const bool angular_ui = stereo_ui && ui_state.render_method != ViewportUiRenderMethod::Legacy;
 
     const auto ui_instance_count = static_cast<std::uint32_t>(uiBatch.instances.size());
     auto& ui_log_state = ui_pass_log_states_[camera_handle];
@@ -4873,7 +4876,7 @@ Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     if (!target.ui_overlay) {
         target.ui_overlay = make_storage_image(target.width, target.height, Horizon::Format::RGBA16_FLOAT, "optics.surface_overlay");
     }
-    if (stereo_ui && !target.ui_warped_overlay) {
+    if (stereo_ui && !angular_ui && !target.ui_warped_overlay) {
         target.ui_warped_overlay = make_storage_image(target.width, target.height, Horizon::Format::RGBA16_FLOAT, "optics.surface_warped_overlay");
     }
     bool follow_camera_overlay_ready = has_follow_camera_instances;
@@ -4932,6 +4935,26 @@ Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
         return &background;
     }
 
+    stream << uiVisibility.extent(hardware_->gbufferSize.x, hardware_->gbufferSize.y)
+           << opticsOverlay.dispatch_extent(hardware_->gbufferSize.x, hardware_->gbufferSize.y);
+
+    if (angular_ui) {
+        auto& pass = *hardware_->opticsUiLightfieldPipeline;
+        bind_storage_image(pass, pass.pushConsts.overlay, target.ui_overlay);
+        bind_storage_image(pass, pass.pushConsts.background, background);
+        pass.pushConsts.extent = upload_value(hardware_->gbufferSize);
+        pass.pushConsts.method = static_cast<std::uint32_t>(ui_state.render_method);
+        pass.pushConsts.pitch = calibration.lenticular_pitch;
+        pass.pushConsts.slant = std::tan(calibration.slant_angle_radians);
+        pass.pushConsts.phaseOffset = calibration.phase_offset;
+        pass.pushConsts.shift = calibration.parallax_scale;
+        pass.pushConsts.subpixels = upload_value(ktm::fvec4(
+            calibration.rgb_subpixel_offsets[0], calibration.rgb_subpixel_offsets[1],
+            calibration.rgb_subpixel_offsets[2], 0.0f));
+        stream << pass.dispatch_extent(hardware_->gbufferSize.x, hardware_->gbufferSize.y);
+        return &background;
+    }
+
     if (stereo_ui) {
         bind_storage_image(opticsUiWarp, opticsUiWarp.pushConsts.inputImage, target.ui_overlay);
         bind_storage_image(opticsUiWarp, opticsUiWarp.pushConsts.outputImage, target.ui_warped_overlay);
@@ -4955,10 +4978,6 @@ Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     opticsComposite.pushConsts.outputHeight = hardware_->gbufferSize.y;
 
 
-    if (follow_camera_overlay_ready) {
-        stream << uiVisibility.extent(hardware_->gbufferSize.x, hardware_->gbufferSize.y)
-               << opticsOverlay.dispatch_extent(hardware_->gbufferSize.x, hardware_->gbufferSize.y);
-    }
     if (stereo_ui) {
         stream << opticsUiWarp.dispatch_extent(hardware_->gbufferSize.x, hardware_->gbufferSize.y);
     }

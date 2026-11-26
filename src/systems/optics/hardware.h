@@ -36,6 +36,7 @@
 #include GLSL(shaders/image_readback.comp.glsl)
 #include GLSL(shaders/optics_overlay.comp.glsl)
 #include GLSL(shaders/optics_ui_warp.comp.glsl)
+#include GLSL(shaders/optics_ui_lightfield.comp.glsl)
 #include GLSL(shaders/optics_composite.comp.glsl)
 // clang-format on
 
@@ -177,6 +178,7 @@ struct Hardware {
     std::optional<Corona::Horizon::ComputePipeline<image_readback_comp_glsl_t>> screenshotReadbackPipeline;
     std::optional<Corona::Horizon::ComputePipeline<optics_overlay_comp_glsl_t>> opticsOverlayPipeline;
     std::optional<Corona::Horizon::ComputePipeline<optics_ui_warp_comp_glsl_t>> opticsUiWarpPipeline;
+    std::optional<Corona::Horizon::ComputePipeline<optics_ui_lightfield_comp_glsl_t>> opticsUiLightfieldPipeline;
     std::optional<Corona::Horizon::ComputePipeline<optics_composite_comp_glsl_t>> opticsCompositePipeline;
     EmbeddedShader::Array<ktm::fvec4> visionDisplayPixels;
     EmbeddedShader::Texture2D<ktm::fvec4> visionDisplayImage;
