@@ -1,4 +1,4 @@
-"""Deploy the Python standard library incrementally.
+"""Deploy the Python runtime incrementally.
 
 The old POST_BUILD step ran `cmake -E copy_directory_if_different` over the whole conda
 `Lib` (about 2 GB and 53k files). CMake compares file contents, so every build re-read both
@@ -12,8 +12,16 @@ touches files that actually differ:
 - changed tree: copies only new/changed files and removes files that disappeared from the
   source, so the runtime mirrors the environment without a full recopy.
 
-Usage:
-    python deploy_python_runtime.py --source-lib <env>/Lib --source-dlls <env>/DLLs \
+CPython's on-disk layout is platform-specific, so the caller names every source tree and the
+relative path it deploys to. Windows keeps the standard library in Lib/ and the extension
+modules in DLLs/; POSIX keeps both under lib/pythonX.Y/ (extension modules in lib-dynload/):
+
+    python deploy_python_runtime.py \
+        --root <env>/Lib Lib --root <env>/DLLs DLLs \
+        --destination <runtime>/python-runtime
+
+    python deploy_python_runtime.py \
+        --root <env>/lib/python3.13 lib/python3.13 \
         --destination <runtime>/python-runtime
 """
 
@@ -29,7 +37,6 @@ import shutil
 import sys
 import tempfile
 
-ROOTS = ("Lib", "DLLs")
 MANIFEST_NAME = ".deploy-manifest.json"
 
 
@@ -83,7 +90,11 @@ def expand(requirements: set[str]) -> set[str]:
 
 
 def allowed(relative: str, requirements: set[str] | None) -> bool:
-    """With a requirements list, site-packages is limited to those distributions."""
+    """With a requirements list, site-packages is limited to those distributions.
+
+    site-packages sits directly below the deployed root on both platforms
+    (Lib/site-packages, lib/pythonX.Y/site-packages), so the rule is the same.
+    """
     if requirements is None:
         return True
     prefix = "site-packages/"
@@ -91,6 +102,17 @@ def allowed(relative: str, requirements: set[str] | None) -> bool:
         return True
     head = relative[len(prefix):].split("/", 1)[0]
     return _package_name(head) in requirements
+
+
+def normalize_root(relative: str) -> str:
+    """Manifest keys always use forward slashes and no leading/trailing separator."""
+    value = relative.replace("\\", "/").strip()
+    while value.startswith("./"):
+        value = value[2:]
+    value = value.strip("/")
+    if not value or value.startswith("../") or "/../" in value:
+        raise ValueError(f"invalid deployment root: {relative!r}")
+    return value
 
 
 def scan(root: Path) -> dict[str, tuple[int, int]]:
@@ -113,15 +135,15 @@ def scan(root: Path) -> dict[str, tuple[int, int]]:
     return entries
 
 
-def collect(source_lib: Path, source_dlls: Path,
+def collect(roots: list[tuple[Path, str]],
             requirements: set[str] | None = None) -> dict[str, list]:
     """Map "<root>/<relative path>" -> [size, mtime_ns] for every managed file."""
     entries: dict[str, list] = {}
-    for root_name, root in (("Lib", source_lib), ("DLLs", source_dlls)):
-        for relative, (size, mtime) in scan(root).items():
-            if root_name == "Lib" and not allowed(relative, requirements):
+    for source, destination in roots:
+        for relative, (size, mtime) in scan(source).items():
+            if not allowed(relative, requirements):
                 continue
-            entries[f"{root_name}/{relative}"] = [size, mtime]
+            entries[f"{destination}/{relative}"] = [size, mtime]
     return entries
 
 
@@ -156,33 +178,41 @@ def write_manifest(path: Path, entries: dict[str, list]) -> None:
             os.unlink(temporary)
 
 
-def deployed_matches(destination: Path, entries: dict[str, list]) -> bool:
+def deployed_matches(destination: Path, entries: dict[str, list],
+                     roots: list[tuple[Path, str]]) -> bool:
     deployed: dict[str, tuple[int, int]] = {}
-    for root_name in ROOTS:
+    for _source, root_name in roots:
         for relative, (size, mtime) in scan(destination / root_name).items():
             deployed[f"{root_name}/{relative}"] = (size, mtime)
     return {relative: (size, mtime) for relative, (size, mtime) in entries.items()} == deployed
 
 
-def deploy(source_lib: Path, source_dlls: Path, destination: Path,
+def deploy(roots: list[tuple[Path, str]], destination: Path,
            requirements: set[str] | None = None) -> int:
     manifest_path = destination / MANIFEST_NAME
-    entries = collect(source_lib, source_dlls, requirements)
+    entries = collect(roots, requirements)
     previous = load_manifest(manifest_path)
+    sources = {root_name: source for source, root_name in roots}
 
-    if previous == entries and deployed_matches(destination, entries):
+    if previous == entries and deployed_matches(destination, entries, roots):
         print(f"[python-runtime] up to date ({len(entries)} files)")
         return 0
 
     copied = 0
     deployed: dict[str, tuple[int, int]] = {}
-    for root_name in ROOTS:
+    for _source, root_name in roots:
         for relative, stat in scan(destination / root_name).items():
             deployed[f"{root_name}/{relative}"] = stat
     for relative, (size, mtime) in entries.items():
         if deployed.get(relative) == (size, mtime):
             continue
-        source = (source_lib if relative.startswith("Lib/") else source_dlls) / relative.split("/", 1)[1]
+        # Roots may nest (a destination can be a prefix of another), so match the
+        # longest destination that owns this key.
+        owner = max((name for name in sources if relative.startswith(name + "/")),
+                    key=len, default=None)
+        if owner is None:
+            raise RuntimeError(f"no root owns deployment key {relative!r}")
+        source = sources[owner] / relative[len(owner) + 1:]
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
@@ -196,7 +226,7 @@ def deploy(source_lib: Path, source_dlls: Path, destination: Path,
                 target.unlink()
                 removed += 1
     if removed:
-        for root_name in ROOTS:
+        for _source, root_name in roots:
             prune_empty_dirs(destination / root_name)
 
     write_manifest(manifest_path, entries)
@@ -206,21 +236,34 @@ def deploy(source_lib: Path, source_dlls: Path, destination: Path,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-lib", type=Path, required=True)
-    parser.add_argument("--source-dlls", type=Path, required=True)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--root", nargs=2, action="append", required=True,
+                        metavar=("SOURCE", "DEST"),
+                        help="source directory and the relative path it deploys to; repeatable")
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--requirements", type=Path,
                         help="only deploy site-packages distributions listed in this file")
     args = parser.parse_args()
-    requirements = expand(read_requirements(args.requirements)) if args.requirements else None
 
-    for path in (args.source_lib, args.source_dlls):
-        if not path.is_dir():
-            print(f"[python-runtime] missing source directory: {path}", file=sys.stderr)
+    roots: list[tuple[Path, str]] = []
+    for source_text, destination_text in args.root:
+        source = Path(source_text)
+        if not source.is_dir():
+            print(f"[python-runtime] missing source directory: {source}", file=sys.stderr)
             return 2
+        try:
+            roots.append((source, normalize_root(destination_text)))
+        except ValueError as error:
+            print(f"[python-runtime] {error}", file=sys.stderr)
+            return 2
+    if len({name for _source, name in roots}) != len(roots):
+        print("[python-runtime] duplicate --root destination", file=sys.stderr)
+        return 2
+
+    requirements = expand(read_requirements(args.requirements)) if args.requirements else None
     args.destination.mkdir(parents=True, exist_ok=True)
-    return deploy(args.source_lib, args.source_dlls, args.destination, requirements)
+    return deploy(roots, args.destination, requirements)
 
 
 if __name__ == "__main__":
