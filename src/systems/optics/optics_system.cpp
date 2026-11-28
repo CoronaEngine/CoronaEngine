@@ -348,10 +348,6 @@ struct FVec4Upload {
     float w;
 };
 
-struct Mat4Upload {
-    float values[16];
-};
-
 struct ImagePixelExtent {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -388,10 +384,10 @@ struct OpticsEventViewport {
     return {value.x, value.y, value.z, value.w};
 }
 
-[[nodiscard]] Mat4Upload upload_value(const ktm::fmat4x4& value) {
-    Mat4Upload upload{};
+[[nodiscard]] std::array<float, 16> upload_value(const ktm::fmat4x4& value) {
+    std::array<float, 16> upload;
     static_assert(sizeof(upload) == sizeof(value));
-    std::memcpy(&upload, &value, sizeof(upload));
+    std::memcpy(upload.data(), &value, sizeof(upload));
     return upload;
 }
 
@@ -782,16 +778,13 @@ bool collect_ui_instances(
 
     bool has_instances = false;
     uint32_t recorded_draws = 0;
-    uint32_t object_id = 1;
     for (auto actor_handle : scene.actor_handles) {
         auto actor = Corona::find_actor(actor_handle);
         const auto* actor_profiles = Corona::find_profiles(actor_handle);
         if (!actor || !actor_profiles) {
-            ++object_id;
             continue;
         }
         if (!diag_actor_allowed(actor_handle)) {
-            ++object_id;
             continue;
         }
 
@@ -812,7 +805,6 @@ bool collect_ui_instances(
 
         const auto* actor_follow_camera = Corona::find_follow_camera(actor_handle);
         if (!actor_follow_camera || !actor_follow_camera->enabled) {
-            ++object_id;
             continue;
         }
 
@@ -826,7 +818,6 @@ bool collect_ui_instances(
             const auto* optics_visibility = Corona::find_visibility(profile->optics_handle);
 
             if (optics_visibility == nullptr || !optics_visibility->visible) {
-                ++object_id;
                 continue;
             }
             if (!diag_geometry_allowed(optics.geometry_handle)) {
@@ -910,8 +901,8 @@ bool collect_ui_instances(
                     continue;
                 }
 
-                const ktm::fmat4x4 mesh_model_matrix =
-                    multiply_ktm_mat4(model_matrix, ms.instance_transform);
+                const auto mesh_model_matrix =
+                    upload_value(multiply_ktm_mat4(model_matrix, ms.instance_transform));
                 auto material_id = static_cast<uint32_t>(batch.materials.size());
                 batch.materials.push_back(pack_ui_material(ms, optics, texture_descriptor));
                 log_optics_material_once(actor_handle,
@@ -931,18 +922,16 @@ bool collect_ui_instances(
                     inst.vertexBufferIndex = vertex_descriptor;
                     inst.indexBufferIndex = index_descriptor;
                     inst.materialID = material_id;
-                    inst.objectID = object_id;
                     inst.indexCount = ms.index_count;
                     inst.vertexCount = ms.vertex_count;
                     inst.maxIndex = ms.max_index;
-                    inst.flags = 0u;
                     batch.instances.push_back(inst);
                     has_instances = true;
                 }
 
                 using Pipeline = Corona::Horizon::RasterizerPipeline<visibility_vert_glsl_t, visibility_frag_glsl_t>;
                 auto& pc = static_cast<Pipeline::VertexResourceBindings&>(target_visibility).pushConsts;
-                pc.modelMatrix = upload_value(mesh_model_matrix);
+                pc.modelMatrix = mesh_model_matrix;
                 pc.instanceID = instance_id + 1;
 
                 // 新版 Horizon: 使用 indirect draw
@@ -984,7 +973,6 @@ bool collect_ui_instances(
                 out_indirect_buffers.push_back(std::move(indirect_buffer));
                 ++recorded_draws;
             }
-            ++object_id;
         }
     }
     return has_instances;

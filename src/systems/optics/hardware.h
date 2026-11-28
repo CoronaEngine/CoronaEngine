@@ -103,33 +103,22 @@ struct Hardware {
     };
 
     // === GPU-side instance info table (matches GLSL InstanceInfo layout) ===
-    // 96 bytes = 24 uints per entry:
-    //   [0..15]  mat4 modelMatrix
-    //   [16]     vertexBufferIndex
-    //   [17]     indexBufferIndex
-    //   [18]     materialID
-    //   [19]     objectID
-    //   [20]     indexCount
-    //   [21]     vertexCount
-    //   [22]     maxIndex
-    //   [23]     flags
+    // Store the matrix as scalar words to avoid SIMD tail padding between records.
     struct InstanceInfo {
-        ktm::fmat4x4 modelMatrix;
+        std::array<float, 16> modelMatrix;
         uint32_t vertexBufferIndex;
         uint32_t indexBufferIndex;
         uint32_t materialID;
-        uint32_t objectID;
         uint32_t indexCount;
         uint32_t vertexCount;
         uint32_t maxIndex;
-        uint32_t flags;
     };
-    static_assert(sizeof(InstanceInfo) == 24u * sizeof(uint32_t),
-                  "InstanceInfo must match the 24-uint shader layout");
+    static_assert(sizeof(InstanceInfo) == 22u * sizeof(uint32_t),
+                  "InstanceInfo must match the 22-word shader layout");
     static_assert(offsetof(InstanceInfo, vertexBufferIndex) == 16u * sizeof(uint32_t),
                   "InstanceInfo vertexBufferIndex offset must match shaders");
-    static_assert(offsetof(InstanceInfo, flags) == 23u * sizeof(uint32_t),
-                  "InstanceInfo flags offset must match shaders");
+    static_assert(offsetof(InstanceInfo, indexCount) == 19u * sizeof(uint32_t));
+    static_assert(offsetof(InstanceInfo, maxIndex) == 21u * sizeof(uint32_t));
 
     // Word layout read by optics_overlay.comp.glsl.
     struct MaterialInfo {

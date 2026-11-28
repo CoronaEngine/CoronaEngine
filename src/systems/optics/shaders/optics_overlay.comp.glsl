@@ -107,26 +107,22 @@ struct InstanceInfo
     uint vertexBufferIndex;
     uint indexBufferIndex;
     uint materialID;
-    uint objectID;
     uint indexCount;
     uint vertexCount;
     uint maxIndex;
-    uint flags;
 };
 
 InstanceInfo loadInstanceInfo(uint instanceID)
 {
-    uint base = instanceID * 24u;
+    uint base = instanceID * 22u;
     InstanceInfo info;
     info.modelMatrix       = readMat4(pushConsts.instanceInfoBufferIndex, base);
     info.vertexBufferIndex = readUint(pushConsts.instanceInfoBufferIndex, base + 16u);
     info.indexBufferIndex  = readUint(pushConsts.instanceInfoBufferIndex, base + 17u);
     info.materialID        = readUint(pushConsts.instanceInfoBufferIndex, base + 18u);
-    info.objectID          = readUint(pushConsts.instanceInfoBufferIndex, base + 19u);
-    info.indexCount        = readUint(pushConsts.instanceInfoBufferIndex, base + 20u);
-    info.vertexCount       = readUint(pushConsts.instanceInfoBufferIndex, base + 21u);
-    info.maxIndex          = readUint(pushConsts.instanceInfoBufferIndex, base + 22u);
-    info.flags             = readUint(pushConsts.instanceInfoBufferIndex, base + 23u);
+    info.indexCount        = readUint(pushConsts.instanceInfoBufferIndex, base + 19u);
+    info.vertexCount       = readUint(pushConsts.instanceInfoBufferIndex, base + 20u);
+    info.maxIndex          = readUint(pushConsts.instanceInfoBufferIndex, base + 21u);
     return info;
 }
 
