@@ -1,0 +1,57 @@
+# ==============================================================================
+# corona_python_layout.cmake
+#
+# Purpose:
+#   One definition of the CPython on-disk layout, shared by the compile-time
+#   fallback paths (corona_compile_config) and by the runtime deployment
+#   (corona_runtime_deps). Keeping a single source matters: the deployed tree and
+#   the paths the interpreter is told to use must agree, or a packaged build
+#   starts and then fails to find its standard library.
+#
+# Layouts:
+#   Windows  stdlib: Lib            extension modules: DLLs
+#   POSIX    stdlib: lib/pythonX.Y  extension modules: lib/pythonX.Y/lib-dynload
+#
+#   On POSIX the extension modules live *inside* the stdlib directory, so a
+#   single deployed root covers both; on Windows they are siblings.
+#
+# Inputs (from find_package(Python) in corona_python.cmake):
+#   Python_ROOT_DIR             - environment that owns the interpreter
+#   Python_RUNTIME_LIBRARY_DIRS - Windows-only; takes precedence when set
+#   Python_VERSION_MAJOR / _MINOR
+#
+# Usage:
+#   corona_python_layout(prefix_out stdlib_rel_out ext_modules_rel_out)
+#
+# Every output is empty when no interpreter environment could be resolved.
+# ==============================================================================
+
+include_guard(GLOBAL)
+
+function(corona_python_layout OUT_PREFIX OUT_STDLIB_REL OUT_EXT_MODULES_REL)
+    set(_prefix "${Python_ROOT_DIR}")
+    if(WIN32 AND DEFINED Python_RUNTIME_LIBRARY_DIRS AND NOT Python_RUNTIME_LIBRARY_DIRS STREQUAL "")
+        # On Windows CMake points this at the directory holding pythonXYY.dll,
+        # which is the environment root for both conda and a plain prefix.
+        set(_prefix "${Python_RUNTIME_LIBRARY_DIRS}")
+    endif()
+
+    if(_prefix STREQUAL "")
+        set(${OUT_PREFIX} "" PARENT_SCOPE)
+        set(${OUT_STDLIB_REL} "" PARENT_SCOPE)
+        set(${OUT_EXT_MODULES_REL} "" PARENT_SCOPE)
+        return()
+    endif()
+
+    if(WIN32)
+        set(_stdlib_rel "Lib")
+        set(_ext_modules_rel "DLLs")
+    else()
+        set(_stdlib_rel "lib/python${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}")
+        set(_ext_modules_rel "${_stdlib_rel}/lib-dynload")
+    endif()
+
+    set(${OUT_PREFIX} "${_prefix}" PARENT_SCOPE)
+    set(${OUT_STDLIB_REL} "${_stdlib_rel}" PARENT_SCOPE)
+    set(${OUT_EXT_MODULES_REL} "${_ext_modules_rel}" PARENT_SCOPE)
+endfunction()

@@ -8,12 +8,16 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "build_tools" / "scripts" / "deploy_python_runtime.py"
 
+WINDOWS_ROOTS = (("Lib", "Lib"), ("DLLs", "DLLs"))
+POSIX_ROOTS = (("lib/python3.10", "lib/python3.10"),)
 
-def run(source: Path, destination: Path, requirements=None) -> subprocess.CompletedProcess:
-    command = [sys.executable, str(SCRIPT),
-               "--source-lib", str(source / "Lib"),
-               "--source-dlls", str(source / "DLLs"),
-               "--destination", str(destination)]
+
+def run(source: Path, destination: Path, requirements=None,
+        roots=WINDOWS_ROOTS) -> subprocess.CompletedProcess:
+    command = [sys.executable, str(SCRIPT)]
+    for source_relative, deployed_relative in roots:
+        command += ["--root", str(source / source_relative), deployed_relative]
+    command += ["--destination", str(destination)]
     if requirements is not None:
         file = source.parent / "requirements.txt"
         file.write_text("\n".join(requirements) + "\n", encoding="utf-8")
@@ -153,3 +157,94 @@ def test_a_deleted_deployment_file_is_restored(tmp_path):
     result = run(source, destination)
     assert "deployed 1 changed file(s)" in result.stdout, result.stdout
     assert (destination / "DLLs" / "python313.dll").is_file()
+
+
+# ---------------------------------------------------------------------------
+# POSIX layout: one root (lib/pythonX.Y) holds the stdlib, lib-dynload and
+# site-packages. The script itself is layout-agnostic; these cases pin the
+# deployment shape python_path_config.cpp expects on that platform.
+# ---------------------------------------------------------------------------
+
+def make_posix_source(root: Path) -> Path:
+    stdlib = root / "lib" / "python3.10"
+    (stdlib / "site-packages" / "pkg").mkdir(parents=True)
+    (stdlib / "json").mkdir(parents=True)
+    (stdlib / "lib-dynload").mkdir(parents=True)
+    (stdlib / "json" / "__init__.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (stdlib / "site-packages" / "pkg" / "mod.py").write_text("X = 1\n", encoding="utf-8")
+    (stdlib / "lib-dynload" / "_speedups.cpython-310-x86_64-linux-gnu.so").write_bytes(b"\x7fELF")
+    return root
+
+
+def test_posix_layout_deploys_the_whole_stdlib_tree(tmp_path):
+    source = make_posix_source(tmp_path / "env")
+    destination = tmp_path / "runtime" / "python-runtime"
+
+    result = run(source, destination, roots=POSIX_ROOTS)
+
+    assert "deployed 3 changed file(s)" in result.stdout, result.stdout
+    stdlib = destination / "lib" / "python3.10"
+    assert (stdlib / "json" / "__init__.py").is_file()
+    assert (stdlib / "lib-dynload" / "_speedups.cpython-310-x86_64-linux-gnu.so").is_file()
+    manifest = json.loads((destination / ".deploy-manifest.json").read_text(encoding="utf-8"))
+    assert set(manifest) == {
+        "lib/python3.10/json/__init__.py",
+        "lib/python3.10/site-packages/pkg/mod.py",
+        "lib/python3.10/lib-dynload/_speedups.cpython-310-x86_64-linux-gnu.so",
+    }
+
+
+def test_posix_layout_is_incremental(tmp_path):
+    source = make_posix_source(tmp_path / "env")
+    destination = tmp_path / "runtime" / "python-runtime"
+    run(source, destination, roots=POSIX_ROOTS)
+
+    result = run(source, destination, roots=POSIX_ROOTS)
+
+    assert "up to date (3 files)" in result.stdout, result.stdout
+    assert "deployed" not in result.stdout
+
+
+def test_posix_layout_filters_site_packages_by_requirements(tmp_path):
+    source = make_posix_source(tmp_path / "env")
+    stdlib = source / "lib" / "python3.10"
+    (stdlib / "site-packages" / "numpy").mkdir()
+    (stdlib / "site-packages" / "numpy" / "init.py").write_text("", encoding="utf-8")
+    (stdlib / "site-packages" / "torch").mkdir()
+    (stdlib / "site-packages" / "torch" / "init.py").write_text("", encoding="utf-8")
+    destination = tmp_path / "runtime" / "python-runtime"
+
+    run(source, destination, requirements=["numpy"], roots=POSIX_ROOTS)
+
+    deployed = destination / "lib" / "python3.10" / "site-packages"
+    assert (deployed / "numpy" / "init.py").is_file()
+    assert not (deployed / "torch").exists()
+    assert not (deployed / "pkg").exists()  # the fixture package is not in requirements
+    assert (destination / "lib" / "python3.10" / "json" / "__init__.py").is_file()
+
+
+def test_a_missing_source_root_fails_before_deploying(tmp_path):
+    source = tmp_path / "env"
+    destination = tmp_path / "runtime" / "python-runtime"
+    command = [sys.executable, str(SCRIPT),
+               "--root", str(source / "lib" / "python3.10"), "lib/python3.10",
+               "--destination", str(destination)]
+
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+
+    assert result.returncode == 2
+    assert "missing source directory" in result.stderr
+    assert not destination.exists()
+
+
+def test_an_invalid_deployment_root_is_rejected(tmp_path):
+    source = make_posix_source(tmp_path / "env")
+    destination = tmp_path / "runtime" / "python-runtime"
+    command = [sys.executable, str(SCRIPT),
+               "--root", str(source / "lib" / "python3.10"), "../escape",
+               "--destination", str(destination)]
+
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+
+    assert result.returncode == 2
+    assert "invalid deployment root" in result.stderr
