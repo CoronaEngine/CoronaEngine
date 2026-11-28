@@ -773,6 +773,8 @@ bool collect_ui_instances(
     std::uint64_t frame_index,
     std::vector<Corona::Horizon::HardwareBuffer>& out_indirect_buffers) {
     batch.clear();
+    // Recorded draws index this view's freshly built instance table.
+    target_visibility.clear_records();
     const auto& diag = optics_diag_config();
 
 
