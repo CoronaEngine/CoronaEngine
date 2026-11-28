@@ -1,12 +1,7 @@
 add_executable(corona_geometry_storage_snapshot_tests
     test_geometry_storage_snapshot.cpp
 )
-target_include_directories(corona_geometry_storage_snapshot_tests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/systems/geometry
-        ${PROJECT_SOURCE_DIR}/include
-)
-target_link_libraries(corona_geometry_storage_snapshot_tests PRIVATE Horizon)
+target_link_libraries(corona_geometry_storage_snapshot_tests PRIVATE corona::engine)
 add_test(NAME GeometryStorageSnapshotTests
          COMMAND corona_geometry_storage_snapshot_tests)
 

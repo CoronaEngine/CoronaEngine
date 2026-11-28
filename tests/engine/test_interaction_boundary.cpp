@@ -314,14 +314,9 @@ void test_optics_command_and_snapshot() {
     CHECK(Corona::has_optics_field(drained[0].fields, Corona::OpticsField::Visible));
 
     for (const auto& incoming : drained) {
-        if (auto device = Corona::find_optics(incoming.optics_handle)) {
-            if (Corona::has_optics_field(incoming.fields, Corona::OpticsField::Metallic)) {
-                device->metallic = incoming.metallic;
-            }
-            if (Corona::has_optics_field(incoming.fields, Corona::OpticsField::Visible)) {
-                device->visible = incoming.visible;
-            }
-        }
+        auto* device = Corona::find_optics(incoming.optics_handle);
+        auto* visibility = Corona::find_visibility(incoming.optics_handle);
+        if (device && visibility) Corona::apply_optics_update(*device, *visibility, incoming);
     }
     Corona::publish_optics_snapshot();
     CHECK(Corona::optics_view(handle)->metallic == 0.95f);
