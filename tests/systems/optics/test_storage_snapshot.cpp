@@ -1,40 +1,19 @@
-#include "storage_snapshot.h"
-
-#include <cassert>
-
-namespace {
-struct Value {
-    int number = 0;
-};
-}  // namespace
+#include <corona/systems/optics/optics_commands.h>
 
 int main() {
-    using Storage = Corona::Kernel::Utils::EntityStorage<Value, 2, 1>;
-    Storage storage;
-    const auto id = storage.allocate();
-    {
-        auto value = storage.try_acquire_write_nowait(id);
-        assert(value);
-        value->number = 7;
-    }
+    auto& hub = Corona::SharedDataHub::instance();
+    const auto handle = hub.create_optics();
+    auto* visibility = Corona::find_visibility(handle);
+    visibility->visible = true;
+    Corona::publish_optics_snapshot();
+    const auto first = Corona::OpticsCommandChannel::instance().snapshots().read();
+    if (!first || first->rows.size() != 1 || first->rows.front().handle != handle) return 1;
 
-    const auto snapshot =
-        Corona::Systems::OpticsDetail::snapshot_storage<Value, 2, 1>(storage);
-    assert(snapshot.size() == 1);
-    assert(snapshot.front().number == 7);
-
-    // The copied value must not keep the storage slot locked.
-    {
-        auto value = storage.try_acquire_write_nowait(id);
-        assert(value);
-        value->number = 11;
-    }
-    assert(snapshot.front().number == 7);
-
-    const auto value_snapshot =
-        Corona::Systems::OpticsDetail::snapshot_storage_value<Value, 2, 1>(storage, id);
-    assert(value_snapshot);
-    assert(value_snapshot->number == 11);
-    storage.deallocate(id);
-    return 0;
+    visibility->visible = false;
+    Corona::publish_optics_snapshot();
+    const auto updated = Corona::optics_row(handle);
+    hub.destroy_optics(handle);
+    Corona::publish_optics_snapshot();
+    return first->rows.front().visible && updated && !updated->visible && !Corona::optics_row(handle)
+               ? 0 : 1;
 }
