@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 # CoronaEngine - Source Library
 #
 # 构建引擎核心库和系统模块
@@ -96,6 +96,17 @@ target_link_libraries(CoronaEngine PUBLIC
         corona::system::script
         corona::system::ui
 )
+
+# Script and UI reference each other across their archives: the Python module entry
+# (PyInit_CoronaEngine) binds UI's CEF transport, and the script library imports that
+# entry. MSVC's linker resolves a cycle regardless of archive order; GNU ld scans each
+# archive once. RESCAN makes the linker revisit the group until it settles, but CMake
+# only implements it for non-MSVC link languages, so MSVC keeps the plain list above.
+if(NOT MSVC)
+    target_link_libraries(CoronaEngine PUBLIC
+        "$<LINK_GROUP:RESCAN,corona::system::script,corona::system::ui>"
+    )
+endif()
 
 # 设置 C++ 标准
 target_compile_features(CoronaEngine PUBLIC cxx_std_20)
