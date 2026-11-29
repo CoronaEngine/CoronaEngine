@@ -1,7 +1,9 @@
 #include "editor_scene_media.h"
 
 #include <cmath>
+#include <cctype>
 #include <cstddef>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -89,8 +91,30 @@ std::unordered_set<std::string> validate_authored_media(const nlohmann::json& me
             !boundary_ids.insert(boundary.at("id").get<std::string>()).second) {
             throw std::invalid_argument("Medium boundary requires a unique non-empty id");
         }
-        if (!boundary.contains("shape") || boundary.at("shape") != "cube") {
-            throw std::invalid_argument("Unsupported medium boundary shape; expected cube");
+        if (!boundary.contains("mesh")) {
+            if (!boundary.contains("shape") || boundary.at("shape") != "cube") {
+                throw std::invalid_argument("Unsupported legacy medium boundary; expected cube");
+            }
+        } else {
+            if (!boundary.contains("mesh") || !boundary.at("mesh").is_string() ||
+                boundary.at("mesh").get<std::string>().empty()) {
+                throw std::invalid_argument("Medium boundary requires a non-empty mesh path");
+            }
+            const auto& filename = boundary.at("mesh").get_ref<const std::string&>();
+            if (filename.find('\0') != std::string::npos) {
+                throw std::invalid_argument("Medium boundary mesh path must not contain NUL");
+            }
+            const auto mesh_path = std::filesystem::u8path(filename);
+            auto extension = mesh_path.extension().string();
+            for (auto& character : extension) {
+                character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+            }
+            if (!mesh_path.is_absolute() || (extension != ".obj" && extension != ".ply")) {
+                throw std::invalid_argument("Medium boundary mesh requires an absolute OBJ or PLY path");
+            }
+            if (boundary.contains("flip_normals") && !boundary.at("flip_normals").is_boolean()) {
+                throw std::invalid_argument("Medium boundary flip_normals must be boolean");
+            }
         }
         validate_authored_medium_interface(boundary, medium_ids);
         if (!boundary.contains("object_to_world") || !boundary.at("object_to_world").is_array() ||

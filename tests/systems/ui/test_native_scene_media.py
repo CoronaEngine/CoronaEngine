@@ -17,7 +17,7 @@ SCENE_SERVICE = CEF / 'editor_scene_service.cpp'
 SCENE_PROJECTION = CEF / 'editor_scene_projection.cpp'
 ACTOR_PROJECTION = CEF / 'editor_actor_projection.cpp'
 CAMERA_SETTINGS = EDITOR_API / 'camera_render_settings_service.cpp'
-TEMP = ROOT / '.workspace/tmp/volumetric-caustic-media-20261118/native-contract'
+TEMP = ROOT / '.workspace/tmp/mesh-medium-boundaries/native-contract'
 
 
 def function(source, signature):
@@ -59,6 +59,8 @@ class NativeSceneMediaTests(unittest.TestCase):
         program = r'''
 #include <nlohmann/json.hpp>
 #include <cmath>
+#include <filesystem>
+#include <cctype>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -117,11 +119,16 @@ int main() {
     json media = {
         {"schema", 1}, {"mediums", {{{"id", "fog"}, {"type", "homogeneous"},
             {"sigma_a", {0., 0., 0.}}, {"sigma_s", {1., 1., 1.}}, {"scale", .5}, {"g", 0.}}}},
-        {"boundaries", {{{"id", "region"}, {"shape", "cube"}, {"inside", "fog"}, {"outside", nullptr},
+        {"boundaries", {{{"id", "region"}, {"mesh", "D:/assets/bounds.obj"}, {"inside", "fog"}, {"outside", nullptr},
             {"object_to_world", {2., 0., 0., 5., 0., 3., 0., -2., 0., 0., 4., 1., 0., 0., 0., 1.}}}}}
     };
+    media["boundaries"][0]["mesh"] = std::filesystem::absolute("assets/bounds.obj").generic_string();
     const auto original = media;
     auto ids = validate_authored_media(media);
+    auto legacy = media;
+    legacy["boundaries"][0].erase("mesh");
+    legacy["boundaries"][0]["shape"] = "cube";
+    require(validate_authored_media(legacy) == ids, "existing Mitsuba cube archive rejected");
     require(ids == std::unordered_set<std::string>{"fog"}, "medium identity lost");
     require(media == original, "authored values rescaled or changed");
     Corona::API::Scene api_scene;
@@ -142,6 +149,9 @@ int main() {
     rejects([&] { validate_authored_medium_interface({{"inside", 3}, {"outside", nullptr}}, ids); });
     auto invalid = [&](auto change) { auto candidate = media; change(candidate);
         rejects([&] { validate_authored_media(candidate); }); };
+    auto flipped_media = media;
+    flipped_media["boundaries"][0]["flip_normals"] = true;
+    require(validate_authored_media(flipped_media).contains("fog"), "flipped mesh boundary rejected");
     invalid([](auto& j) { j["schema"] = 2; });
     invalid([](auto& j) { j["mediums"][0]["type"] = "heterogeneous"; });
     invalid([](auto& j) { j["mediums"].push_back(j["mediums"][0]); });
@@ -161,7 +171,17 @@ int main() {
                           j["mediums"][0]["sigma_s"][0] = 1e38; j["mediums"][0]["scale"] = 1.2; });
     invalid([](auto& j) { j["boundaries"][0]["inside"] = "missing"; });
     invalid([](auto& j) { j["boundaries"][0].erase("outside"); });
-    invalid([](auto& j) { j["boundaries"][0]["shape"] = "sphere"; });
+    invalid([](auto& j) { j["boundaries"][0].erase("mesh"); });
+    invalid([](auto& j) { j["boundaries"][0]["mesh"] = ""; });
+    invalid([](auto& j) { j["boundaries"][0]["mesh"] = 7; });
+    invalid([](auto& j) { j["boundaries"][0]["mesh"] = "relative.obj"; });
+    invalid([](auto& j) { j["boundaries"][0]["mesh"] = std::filesystem::absolute("assets/bounds.fbx").generic_string(); });
+    invalid([](auto& j) { j["boundaries"][0]["mesh"] = std::filesystem::absolute("assets/bounds").generic_string() + char(0) + ".obj"; });
+    auto unicode_mesh = media;
+    unicode_mesh["boundaries"][0]["mesh"] = std::filesystem::absolute("assets").generic_string() + "/" + "\xE8\xBE\xB9\xE7\x95\x8C" ".PLY";
+    require(validate_authored_media(unicode_mesh).contains("fog"), "Unicode uppercase PLY path rejected");
+    invalid([](auto& j) { j["boundaries"][0]["flip_normals"] = 1; });
+    invalid([](auto& j) { j["boundaries"][0]["flip_normals"] = "false"; });
     invalid([](auto& j) { j["boundaries"].push_back(j["boundaries"][0]); });
     invalid([](auto& j) { j["boundaries"][0]["object_to_world"] = {1, 2}; });
     invalid([](auto& j) { j["boundaries"][0]["object_to_world"][12] = 1.; });
