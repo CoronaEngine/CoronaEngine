@@ -42,10 +42,15 @@ class SourceWorkspaceWorkflowTests(unittest.TestCase):
         with mock.patch.object(dev, "ensure_git"), mock.patch.object(dev, "run_command"), \
                 mock.patch.object(dev, "inspect_workspace"), \
                 mock.patch.object(dev, "remote_version_advice", return_value=()) as remote, \
+                mock.patch.object(dev, "stale_workspace_paths", return_value=()) as stale, \
                 mock.patch.object(dev, "ensure_workspace") as ensure, \
                 mock.patch.object(dev, "sync_workspace") as sync:
             dev.execute(dev.create_parser().parse_args(["status"]))
         self.assertEqual(remote.call_args_list, [
+            mock.call(dev.REPO_ROOT, HORIZON), mock.call(dev.REPO_ROOT, EDITOR),
+        ])
+        # Every workspace is also checked for edits the lock no longer contains.
+        self.assertEqual(stale.call_args_list, [
             mock.call(dev.REPO_ROOT, HORIZON), mock.call(dev.REPO_ROOT, EDITOR),
         ])
         ensure.assert_not_called()
