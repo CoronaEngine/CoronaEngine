@@ -63,7 +63,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
             Float2 means = make_float2(0.f), moments = make_float2(0.f);
             $for(y, -1, 2) {
                 $for(x, -1, 2) {
-                    Uint j = (cache_center.cast<int>() + y * 24 + x).cast<uint>();
+                    Uint j = (cache_center.cast<int>() + y * 24 + x).template cast<uint>();
                     Float4 nfast = cached_fast.read(j);
                     means += nfast.xy(); moments += nfast.xy() * nfast.xy();
                     $if(x != 0 || y != 0) {
@@ -79,7 +79,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
                 $for(y, -4, 5) {
                     $for(x, -4, 5) {
                         $if(abs(x) > 1 || abs(y) > 1) {
-                            Uint j = (cache_center.cast<int>() + y * 24 + x).cast<uint>();
+                            Uint j = (cache_center.cast<int>() + y * 24 + x).template cast<uint>();
                             Float2 fast = cached_fast.read(j).xy();
                             Float w = 1.f;
                             $if(!uniform_identity) {
@@ -110,7 +110,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
                             // isolated outliers while retaining narrow reflected lines.
                             $for(cy, -1, 1) {
                                 $for(cx, -1, 1) {
-                                    Uint cell = (cache_center.cast<int>() + cy * 24 + cx).cast<uint>();
+                                    Uint cell = (cache_center.cast<int>() + cy * 24 + cx).template cast<uint>();
                                     Bool accepts = true;
                                     $if(!uniform_identity) {
                                         for (uint offset : {0u, 1u, 24u, 25u}) {

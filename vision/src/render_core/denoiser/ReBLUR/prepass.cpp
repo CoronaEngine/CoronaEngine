@@ -21,7 +21,7 @@ void ReblurFilter::compile_prepass(Device &device) {
                         $if(valid_guide(ng)) {
                             nd = make_float4(p.src_diffuse.read(j)); ns = make_float4(p.src_specular.read(j));
                         };
-                        Float gaussian = exp(-.66f * (x * x + y * y).cast<float>());
+                        Float gaussian = exp(-.66f * (x * x + y * y).template cast<float>());
                         Float wd = spatial_weight(p, g, ng, 1.f, 1.f, false) * gaussian * (nd.w > 0.f).cast<float>();
                         Float ws = spatial_weight(p, g, ng, 1.f, 1.f, true) * gaussian * (ns.w > 0.f).cast<float>();
                         sum += make_float2(nd.w * wd, ns.w * ws); weights += make_float2(wd, ws);

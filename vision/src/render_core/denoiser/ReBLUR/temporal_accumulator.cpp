@@ -77,7 +77,7 @@ Reprojected reproject(const Var<FilterParam> &p, const Var<Guide> &g, Float2 ras
                 Bool accepts = in_screen(q, p.size) && same_surface(g, ng) &&
                                plane < .01f * frustum_size(p, g) && dot(g.normal_roughness.xyz(), ng.normal_roughness.xyz()) > .9f;
                 all_valid &= accepts;
-                Float w = catrom(x.cast<float>() - f.x) * catrom(y.cast<float>() - f.y);
+                Float w = catrom(x.template cast<float>() - f.x) * catrom(y.template cast<float>() - f.y);
                 $if(accepts && w != 0.f) {
                     if constexpr (SpecOnly) {
                         s += make_float4(previous_history.specular.read(j)) * w;
