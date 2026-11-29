@@ -1,36 +1,18 @@
-#include "storage_snapshot.h"
-
-#include <cassert>
-
-namespace {
-struct Value {
-    int number = 0;
-};
-}  // namespace
+#include <corona/shared_data_hub.h>
 
 int main() {
-    using Storage = Corona::Kernel::Utils::EntityStorage<Value, 2, 1>;
-    Storage storage;
-    const auto first = storage.allocate();
-    const auto second = storage.allocate();
+    auto& hub = Corona::SharedDataHub::instance();
+    const auto first = hub.create_geometry();
+    const auto second = hub.create_geometry();
+    hub.publish_geometry_scene_snapshot();
+    const auto snapshot = hub.geometry_scene_snapshot();
+    if (!snapshot || snapshot->rows.size() != 2 || !hub.geometry_scene_row(first) ||
+        !hub.geometry_scene_row(second)) return 1;
 
-    const auto handles =
-        Corona::Systems::GeometryInternal::snapshot_storage_handles(storage);
-    assert(handles.size() == 2);
-
-    // A snapshot must release the iterator's read lock before returning.
-    {
-        auto value = storage.try_acquire_write_nowait(first);
-        assert(value);
-        value->number = 7;
-    }
-    {
-        auto value = storage.try_acquire_write_nowait(second);
-        assert(value);
-        value->number = 11;
-    }
-
-    storage.deallocate(first);
-    storage.deallocate(second);
-    return 0;
+    hub.destroy_geometry(first);
+    hub.publish_geometry_scene_snapshot();
+    const bool valid = !hub.geometry_scene_row(first) && hub.geometry_scene_row(second) &&
+                       snapshot->rows.size() == 2;
+    hub.destroy_geometry(second);
+    return valid ? 0 : 1;
 }

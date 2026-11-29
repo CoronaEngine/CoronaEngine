@@ -259,11 +259,8 @@ add_test(NAME CefTextureChannelOrderTests
 
 add_executable(corona_ui_surface_lifecycle_tests
     test_ui_surface_lifecycle.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/ui/ui_surface_lifecycle.cpp
 )
-target_include_directories(corona_ui_surface_lifecycle_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
-)
+target_link_libraries(corona_ui_surface_lifecycle_tests PRIVATE corona::system::ui)
 add_test(NAME UiSurfaceLifecycleTests
          COMMAND corona_ui_surface_lifecycle_tests)
 

@@ -32,9 +32,7 @@ using Corona::Network::StorageID;
 std::uintptr_t make_actor(Corona::SharedDataHub& hub) {
     const auto actor = hub.create_actor_component();
     const auto profile = hub.create_profile_component();
-    if (auto device = Corona::find_actor(actor)) {
-        device->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
     return actor;
 }
 

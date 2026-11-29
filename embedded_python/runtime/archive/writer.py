@@ -56,6 +56,9 @@ def _actor_section(actors, original):
         for k in ("node_overrides", "node_resource", "node_unmatched"):
             fields["model." + k] = actor["model_" + k]
         fields["optics.visible"] = actor["visible"]
+        fields.pop("medium_interface", None)
+        if "medium_interface" in actor:
+            fields["medium_interface"] = actor["medium_interface"]
         for k in ("diffuse", "emission", "metallic", "roughness", "specular", "shininess"):
             fields.pop("optics." + k, None)
         for k, value in actor["authored_optics"].items():
@@ -119,6 +122,8 @@ def save_scene(request):
             updates["grid"] = {} if original["grid"] else None
         if request.get("metadata"):
             updates["scene"] = request["metadata"]
+        if "media" in state:
+            updates["media"] = {"data": state["media"]}
     replace_sections(path, original, updates)
     return {"ok": True, "status": "success", "filepath": str(path)}
 
@@ -129,7 +134,7 @@ def replace_sections(path, original, updates):
             original.remove_section(name)
             continue
         # actors/camera are complete collections; deleted objects must disappear.
-        if name in {"actors", "camera"}:
+        if name in {"actors", "camera", "media"}:
             original.remove_section(name)
         if not original.has_section(name):
             original.add_section(name)

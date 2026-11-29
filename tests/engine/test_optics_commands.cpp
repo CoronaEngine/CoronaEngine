@@ -55,10 +55,11 @@ void test_imported_emission_survives_visibility() {
         CHECK(pending && pending->principled == material.principled);
         CHECK(pending && pending->geometry_handle == 100);
         OpticsDevice device;
+        Ecs::Visibility visibility_state;
         device.geometry_handle = 100;
         const auto command = drain_one(queue);
-        apply_optics_update(device, command);
-        CHECK(!device.visible);
+        apply_optics_update(device, visibility_state, command);
+        CHECK(!visibility_state.visible);
         CHECK(device.material_overrides == material.material_overrides);
         CHECK(device.principled == material.principled);
         if (device.principled) {
@@ -70,8 +71,8 @@ void test_imported_emission_survives_visibility() {
         queue.push(material);
         visible.visible = true;
         queue.push(visible);
-        apply_optics_update(device, drain_one(queue));
-        CHECK(device.visible && device.principled == material.principled);
+        apply_optics_update(device, visibility_state, drain_one(queue));
+        CHECK(visibility_state.visible && device.principled == material.principled);
     }
 }
 
@@ -106,8 +107,9 @@ void test_independent_scalar_fields_and_latest_value() {
     const auto command = drain_one(queue);
     CHECK(command.fields == expected);
     OpticsDevice device;
-    apply_optics_update(device, command);
-    CHECK(!device.visible && !device.bEnableLighting);
+    Ecs::Visibility visibility_state;
+    apply_optics_update(device, visibility_state, command);
+    CHECK(!visibility_state.visible && !visibility_state.receives_lighting);
     CHECK(device.metallic == .95f && device.roughness == .2f);
     CHECK(device.subsurface == .3f && device.specular == .4f);
     CHECK(device.specularTint == .5f && device.anisotropic == .6f);
@@ -126,8 +128,9 @@ void test_material_replacement_and_explicit_clear() {
     queue.push(first);
     queue.push(latest);
     OpticsDevice device;
+    Ecs::Visibility visibility_state;
     device.geometry_handle = 100;
-    apply_optics_update(device, drain_one(queue));
+    apply_optics_update(device, visibility_state, drain_one(queue));
     CHECK(device.principled == latest.principled);
     CHECK(device.material_overrides == latest.material_overrides);
 
@@ -142,7 +145,7 @@ void test_material_replacement_and_explicit_clear() {
     const auto cleared = drain_one(queue);
     CHECK(has_optics_field(cleared.fields, OpticsField::Principled));
     CHECK(has_optics_field(cleared.fields, OpticsField::MaterialOverrides));
-    apply_optics_update(device, cleared);
+    apply_optics_update(device, visibility_state, cleared);
     CHECK(!device.principled && !device.material_overrides);
 }
 
@@ -156,9 +159,10 @@ void test_geometry_guard_and_partial_materials() {
     queue.push(material);
     queue.push(visible);
     OpticsDevice device;
+    Ecs::Visibility visibility_state;
     device.geometry_handle = 200;
-    apply_optics_update(device, drain_one(queue));
-    CHECK(!device.visible); // Scalars still apply when the material owner differs.
+    apply_optics_update(device, visibility_state, drain_one(queue));
+    CHECK(!visibility_state.visible); // Scalars still apply when the material owner differs.
     CHECK(!device.principled && !device.material_overrides);
 
     // A partial material update for the same owner retains the other payload.
@@ -186,9 +190,10 @@ void test_geometry_guard_and_partial_materials() {
             CHECK(bool(merged.principled) == (field == OpticsField::Principled));
             CHECK(bool(merged.material_overrides) == (field == OpticsField::MaterialOverrides));
             device = OpticsDevice{};
+            visibility_state = {};
             device.geometry_handle = 200;
-            apply_optics_update(device, merged);
-            CHECK(!device.visible);
+            apply_optics_update(device, visibility_state, merged);
+            CHECK(!visibility_state.visible);
             CHECK(device.principled == merged.principled);
             CHECK(device.material_overrides == merged.material_overrides);
         }

@@ -3,7 +3,7 @@
 #include <corona/kernel/entity_id.h>
 #include "camera_window_lifetime.h"
 
-#include "horizon.h"
+#include <corona/gpu.h>
 #include <SDL3/SDL.h>
 #include <include/internal/cef_types.h>
 #include <include/internal/cef_types_wrappers.h>
@@ -137,8 +137,8 @@ class BrowserManager {
     void remove_tab(int tab_id);
     void update_texture(int tab_id);
     void resize_tab(int tab_id, int width, int height);
-    [[nodiscard]] const Horizon::HardwareImage* get_texture_image(UiTextureId texture_id) const;
-    [[nodiscard]] Horizon::SubmitReceipt get_texture_upload_receipt(UiTextureId texture_id) const;
+    [[nodiscard]] const HardwareImage* get_texture_image(UiTextureId texture_id) const;
+    [[nodiscard]] Gpu::Submission get_texture_upload_receipt(UiTextureId texture_id) const;
     void wait_for_texture_upload(UiTextureId texture_id);
 
     // void set_vulkan_backend(VulkanBackend* backend);
@@ -177,8 +177,8 @@ class BrowserManager {
     void retire_deferred_tab_textures(bool force = false);
 
     struct OwnedImage {
-        Horizon::HardwareImage image;
-        Horizon::SubmitReceipt upload_receipt;
+        HardwareImage image;
+        Gpu::Submission upload_receipt;
         uint32_t width = 0;
         uint32_t height = 0;
     };
@@ -195,7 +195,7 @@ class BrowserManager {
     std::mutex pending_tasks_mutex_;
     std::vector<std::function<void()>> pending_tasks_;
     std::unordered_map<UiTextureId, OwnedImage> owned_images_;
-    Horizon::HardwareExecutor browser_upload_executor_;
+    Gpu::Queue browser_upload_executor_;
     std::vector<DeferredTextureDestroy> deferred_texture_destroys_;
     uint64_t frame_index_ = 0;
     int tab_counter_ = 0;

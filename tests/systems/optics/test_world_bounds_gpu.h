@@ -63,7 +63,6 @@ inline vision::Device& world_bounds_test_device() {
     // Compiled Vision kernels use process-wide printer/debugger resources.
     // Keep their owning Vulkan device alive across both probe fixtures.
     static auto device = [] {
-        RHIContext::instance().init(std::filesystem::current_path());
         auto device = RHIContext::instance().create_device();
         device.init_rtx();
         return device;

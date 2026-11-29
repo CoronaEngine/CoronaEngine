@@ -10,6 +10,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
 from .errors import ArchiveParseError
+from .mediums import media_from_sections
 
 
 def atomic_replace(path, content):
@@ -88,6 +89,7 @@ def validate_assets(root, sections, *, verify_hashes, references=None):
         return path
 
     try:
+        media_from_sections(sections)
         if not manifest.resolve().is_relative_to(root):
             fail("unsafe_route", "Asset manifest is outside the project")
         document = json.loads(manifest.read_bytes())
