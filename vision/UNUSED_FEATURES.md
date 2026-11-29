@@ -255,12 +255,10 @@ F02/F04 后续回归中的 28 项 Vision/LightField 测试全部通过，包括�
 | 热更新测试请求 `vision-hotfix-test.dll` | [test_hotfix.cpp](E:/CoronaEngine/vision/src/tests/test_hotfix.cpp:73) 与 Horizon 的 `horizon-hotfix-test.dll` 注册名不一致 | 同步迁移名称 |
 | Vision C++ 测试未注册 CTest | [tests CMake](E:/CoronaEngine/vision/src/tests/CMakeLists.txt:1) 只建可执行文件，没有 `add_test()`；默认 `VISION_BUILD_TESTS=OFF` | 区分手动测试和自动回归覆盖 |
 | `test_svgf_poisson.cpp` | 未列入任一 CMake 源或测试命令，文件注明手动编译 | 补入 CPU 测试，不作为算法废代码删除 |
-| 两个 `run_all_*tests.bat` | 仍定位 `vision/src/ocarina/src/tests/CMakeLists.txt`，该目录已不存在 | 改接当前 Horizon/根构建 |
-| 独立构建脚本 | `build_clion_target.ps1`、`build_standalone.cmd`、`compile_tu.ps1`、`invoke_msvc_build.ps1`、`start_cmake_config.ps1`、`start_msvc_build.ps1` 默认指向旧 `D:\yzy\code\cpp\Vision` 及个人工具链 | 合并到根 `build_tools` 或重新参数化 |
-| `dev_verify.py` / `run_tests.bat` | 推导 Vision 子目录为工程根，默认使用旧 `cmake-build-*` 布局；Vision 现在是根工程的子项目 | 适配集成后的构建入口 |
-| `stats_line_num.py` | 仍统计 `src/ocarina/src` | 修正统计范围 |
+| 旧独立构建及配套后台辅助脚本 | 已清理；依赖旧个人路径和工具链，当前构建流程没有调用 | 使用根 `build_tools` 或 CLion 构建技能 |
+| 旧一键验证、测试批处理、格式检查及行数统计 | 已清理；依赖失效目录布局，格式检查还会重复拼接 `vision/` 导致漏检 | 保留可显式指定构建目录的测试运行器，见 [工具说明](tools/README.md) |
 
-`test_restir_visibility_mis.py`、`test_restir_pairwise_mis.py`、`test_restir_gi_support.py` 已由根 [integration CMake](E:/CoronaEngine/tests/integration/CMakeLists.txt:149) 注册，不能因 Vision 自己的 CMake 没提到它们而误删。图像检查脚本、timeout/watch 辅助脚本和格式工具可供人手动运行，仅凭没有源码调用不能判为未使用。
+`test_restir_visibility_mis.py`、`test_restir_pairwise_mis.py`、`test_restir_gi_support.py` 已由根 [integration CMake](E:/CoronaEngine/tests/integration/CMakeLists.txt:149) 注册，不能因 Vision 自己的 CMake 没提到它们而误删。四个 SVGF 图像检查脚本和 `tools/dev_verify/run_tests.py` 保留；它们可手动调用，不能仅凭没有源码调用判为未使用。已删除的 timeout/watch 工具与旧构建流程一起清理，未发现其在当前保留流程中的引用。
 
 ## 全部插件状态
 
