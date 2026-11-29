@@ -3,6 +3,7 @@ import configparser
 from io import StringIO
 from pathlib import Path, PureWindowsPath
 import shutil
+import stat
 from threading import RLock
 
 from runtime.archive.arguments import require_choice, require_keys
@@ -15,7 +16,9 @@ _file_lock = RLock()
 
 
 def _entry(root, path, tree=False, level=0):
-    directory = path.is_dir() and not path.is_symlink() and not path.is_junction()
+    info = path.lstat()
+    is_junction = hasattr(info, "st_reparse_tag") and info.st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    directory = stat.S_ISDIR(info.st_mode) and not is_junction
     route = path.relative_to(root).as_posix()
     item = {"name": path.name, "path": "" if route == "." else route, "isDirectory": directory}
     if tree:
@@ -24,7 +27,7 @@ def _entry(root, path, tree=False, level=0):
             children = [_entry(root, child, True, level + 1) for child in path.iterdir()]
             item.update(expanded=level <= 1, children=sorted(children, key=lambda c: (not c["isDirectory"], c["name"])))
         else:
-            item["size"] = path.lstat().st_size
+            item["size"] = info.st_size
     return item
 
 

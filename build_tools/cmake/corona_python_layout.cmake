@@ -9,15 +9,14 @@
 #   starts and then fails to find its standard library.
 #
 # Layouts:
-#   Windows  stdlib: Lib            extension modules: DLLs
+#   Windows  Lib + DLLs, or lib/python + its lib-dynload subdirectory
 #   POSIX    stdlib: lib/pythonX.Y  extension modules: lib/pythonX.Y/lib-dynload
 #
-#   On POSIX the extension modules live *inside* the stdlib directory, so a
-#   single deployed root covers both; on Windows they are siblings.
+#   A single deployed root covers extension modules located inside the stdlib.
 #
 # Inputs (from find_package(Python) in corona_python.cmake):
-#   Python_ROOT_DIR             - environment that owns the interpreter
-#   Python_RUNTIME_LIBRARY_DIRS - Windows-only; takes precedence when set
+#   Python_BASE_PREFIX          - base installation that owns the runtime
+#   Python_ROOT_DIR / Python_RUNTIME_LIBRARY_DIRS - fallback search locations
 #   Python_VERSION_MAJOR / _MINOR
 #
 # Usage:
@@ -51,6 +50,10 @@ function(corona_python_layout OUT_PREFIX OUT_STDLIB_REL OUT_EXT_MODULES_REL)
     if(WIN32)
         set(_stdlib_rel "Lib")
         set(_ext_modules_rel "DLLs")
+        if(EXISTS "${_prefix}/lib/python/encodings/__init__.py" AND NOT EXISTS "${_prefix}/Lib/encodings/__init__.py")
+            set(_stdlib_rel "lib/python")
+            set(_ext_modules_rel "${_stdlib_rel}/lib-dynload")
+        endif()
     else()
         set(_stdlib_rel "lib/python${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}")
         set(_ext_modules_rel "${_stdlib_rel}/lib-dynload")

@@ -1,6 +1,6 @@
 # Tooling the build itself needs, installed into the project virtual environment.
 # Deliberately short: every entry here is resolved on a machine that has nothing but
-# a CPython 3.13 interpreter. Everything else (Git, CMake, a C++ toolchain) stays a
+# a supported CPython interpreter. Everything else (Git, CMake, a C++ toolchain) stays a
 # documented system prerequisite.
 #
 # Versions are exact on purpose:
@@ -11,3 +11,5 @@
 #     produces, so it belongs in the repository next to the recipes.
 conan==2.31.2
 ninja==1.13.2
+# Node tar archives use the data extraction filter, also on early 3.10/3.11.
+backports.tarfile==1.2.0
