@@ -18,7 +18,7 @@ target_include_directories(corona_vision_render_mode_config_tests
     PRIVATE
         ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_vision_render_mode_config_tests
     PRIVATE
@@ -34,7 +34,7 @@ add_executable(corona_lightfield_geometry_tests
     test_lightfield_geometry.cpp
 )
 target_include_directories(corona_lightfield_geometry_tests
-    PRIVATE ${CMAKE_SOURCE_DIR}/vision/src
+    PRIVATE ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_lightfield_geometry_tests
     PRIVATE vision-all_libs
@@ -50,7 +50,7 @@ add_executable(corona_vision_material_adapter_tests
 target_include_directories(corona_vision_material_adapter_tests
     PRIVATE
         ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_vision_material_adapter_tests
     PRIVATE
@@ -113,7 +113,7 @@ set_tests_properties(VisionInteropLifetimeTests PROPERTIES
 
 add_executable(corona_vision_device_lifetime_tests test_vision_device_lifetime.cpp)
 target_include_directories(corona_vision_device_lifetime_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/vision/src)
+    ${PROJECT_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_device_lifetime_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionDeviceLifetimeTests COMMAND corona_vision_device_lifetime_tests)
@@ -128,7 +128,7 @@ target_include_directories(corona_vision_geometry_gpu_resource_tests
     PRIVATE
         ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_vision_geometry_gpu_resource_tests
     PRIVATE

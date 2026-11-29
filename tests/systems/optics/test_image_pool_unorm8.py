@@ -12,8 +12,8 @@ import tempfile
 from unittest import SkipTest
 
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'vision/src').is_dir())
-SOURCE = ROOT / 'vision/src/base/mgr/image_pool.cpp'
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'src/vision').is_dir())
+SOURCE = ROOT / 'src/vision/base/mgr/image_pool.cpp'
 TEMP = ROOT / '.workspace/tmp/optics-tests/image-pool-unorm8'
 
 

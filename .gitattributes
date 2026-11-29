@@ -1,7 +1,7 @@
 # Preserve imported license/config bytes and their recorded provenance hashes.
-vision/src/render_core/denoiser/ReBLUR/scheduler/** -text whitespace=cr-at-eol
-vision/src/render_core/denoiser/ReBLUR/scheduler/LICENSE-NRD.txt whitespace=-blank-at-eol
-vision/src/render_core/denoiser/ReBLUR/scheduler/src/CpuReblurConfig.h whitespace=-blank-at-eof
+src/vision/render_core/denoiser/ReBLUR/scheduler/** -text whitespace=cr-at-eol
+src/vision/render_core/denoiser/ReBLUR/scheduler/LICENSE-NRD.txt whitespace=-blank-at-eol
+src/vision/render_core/denoiser/ReBLUR/scheduler/src/CpuReblurConfig.h whitespace=-blank-at-eof
 
 # Preserve immutable benchmark snapshots and their recorded byte checksums.
 docs/benchmarks/restirgi-20261107/** -text -whitespace

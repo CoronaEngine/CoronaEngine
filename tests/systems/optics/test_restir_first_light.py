@@ -10,9 +10,9 @@ import shutil
 import subprocess
 import pytest
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p/'vision/src').is_dir())
-RESTIR_DI = ROOT/'vision/src/render_core/integrator/restir/di'
-POLICY = ROOT/'vision/src/base/scattering/gi_ideal_glass.h'
+ROOT = next(p for p in Path(__file__).resolve().parents if (p/'src/vision').is_dir())
+RESTIR_DI = ROOT/'src/vision/render_core/integrator/restir/di'
+POLICY = ROOT/'src/vision/base/scattering/gi_ideal_glass.h'
 TEMP = ROOT/'.workspace/tmp/optics-tests/restir-first-light'
 
 
@@ -134,7 +134,7 @@ def executable():
     parts.append(prefix)
     argument='i,d,b,c' if 'first_reflection_covered_by_di' in prefix else 'i,d'
     parts.append('bool test_prefix(bool i,uint d,uint b,bool c){return gi_prefix_stable_emission_allowed('+argument+');}')
-    corrector=(ROOT/'vision/src/base/integral/integrator.h').read_text(encoding='utf-8-sig')
+    corrector=(ROOT/'src/vision/base/integral/integrator.h').read_text(encoding='utf-8-sig')
     program=SHIM.replace('__DEFINITIONS__','\n'.join(parts)).replace('__CORRECTOR__',
         definition(corrector,'[[nodiscard]] Float correct_bsdf_weight('))
     compiler=shutil.which('g++')
