@@ -93,7 +93,6 @@ surface/virtual reprojection、折射 anchor 与虚拟位置分离、极暗/黑�
 18 项相关回归全部通过（0 失败、0 跳过），包含上述三项 producer/生命周期测试、
 六项滤波阶段测试及引擎集成检查。完整 ReSTIR 回归的 60 份采样缓冲区与修复前
 基线逐字节一致，61,440 个浮点值全部有限，最大差异为 0。
-原生崩溃栈、构建命令和完整结果见 [修复与验证记录](E:/CoronaEngine/vision/SHARC_ANALYSIS.md)。
 本轮没有重做下文历史版本的高分辨率画质与性能基准。
 
 ```powershell
