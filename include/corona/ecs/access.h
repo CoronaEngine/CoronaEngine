@@ -103,7 +103,10 @@ class ComponentRange {
     };
 
     ComponentRange() {
-        const auto entities = view<T>();
+        // Calls the registry directly instead of the free view<T>() below: that
+        // function is declared later in this header, and an unqualified dependent
+        // call cannot see a declaration that follows the template's definition.
+        const auto entities = World::instance().view<T>();
         items_.reserve(entities.size());
         for (const auto entity : entities) {
             const auto handle = to_handle(entity);
