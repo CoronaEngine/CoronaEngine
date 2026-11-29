@@ -14,6 +14,11 @@ set(UI_SYSTEM_SOURCES
     collaborative_editor_runtime.cpp
     collaborative_editor_runtime.h
 
+    # Python module entry: it binds Script's host-support group and the CEF transport
+    # that this system implements. It lives here so the script library never needs to
+    # reference back into UI, which was a static-library cycle only Windows resolved.
+    ../script/python/corona_engine_module.cpp
+
     vulk/vulkan_backend.cpp
     vulk/quad_compositor.cpp
     vulk/browser_manager_vulkan.cpp
@@ -172,12 +177,3 @@ helicon_compile_shaders(corona_ui_system
     RASTER_PAIRS shaders/ui_quad.pipeline.hpp shaders/ui_quad_vert.slang shaders/ui_quad_frag.slang
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
 )
-
-# UI and Script form a cycle: UI depends on the script system, and the Python module
-# that the script system builds calls EngineScripts::BindCef, which UI implements
-# (cef/cef_py_bind.cpp). MSVC's linker resolves that regardless of archive order;
-# ld scans each archive once, so the UI archive has already been processed when the
-# script archive asks for the symbol and the engine link fails with an undefined
-# reference. LINK_INTERFACE_MULTIPLICITY is CMake's mechanism for exactly this:
-# repeat the library in the dependents' link lines.
-set_target_properties(corona_ui_system PROPERTIES LINK_INTERFACE_MULTIPLICITY 2)
