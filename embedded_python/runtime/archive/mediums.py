@@ -3,6 +3,7 @@
 import json
 import math
 import struct
+from pathlib import Path
 
 from .errors import ArchiveParseError
 from . import transforms as tr
@@ -82,14 +83,28 @@ def validate_media(media, actors=()):
                 raise ValueError("Medium g must be strictly between -1 and 1")
         boundary_ids = set()
         for boundary in media["boundaries"]:
-            if not isinstance(boundary, dict) or set(boundary) != {"id", "shape", "object_to_world", "inside", "outside"}:
+            # Keep existing Mitsuba cube archives readable while PBRT supplies
+            # an indexed mesh. This is input compatibility, not shape traversal.
+            legacy_cube = isinstance(boundary, dict) and "mesh" not in boundary
+            required = {"id", "shape" if legacy_cube else "mesh", "object_to_world", "inside", "outside"}
+            optional = set() if legacy_cube else {"flip_normals"}
+            if (not isinstance(boundary, dict) or not required <= boundary.keys()
+                    or boundary.keys() - required - optional):
                 raise ValueError("Invalid medium boundary fields")
             key = _identifier(boundary["id"])
             if key in boundary_ids:
                 raise ValueError(f"Duplicate medium boundary id: {key}")
             boundary_ids.add(key)
-            if boundary["shape"] != "cube":
-                raise ValueError(f"Unsupported medium boundary shape: {boundary['shape']}")
+            if legacy_cube:
+                if boundary["shape"] != "cube":
+                    raise ValueError(f"Unsupported legacy medium boundary shape: {boundary['shape']}")
+            else:
+                mesh = boundary["mesh"]
+                if (not isinstance(mesh, str) or "\0" in mesh or not Path(mesh).is_absolute()
+                        or Path(mesh).suffix.lower() not in {".obj", ".ply"}):
+                    raise ValueError("Medium boundary mesh requires an absolute OBJ or PLY path")
+            if type(boundary.get("flip_normals", False)) is not bool:
+                raise ValueError("Medium boundary flip_normals must be boolean")
             matrix = boundary["object_to_world"]
             if not isinstance(matrix, list) or any(type(x) not in (int, float) for x in matrix):
                 raise ValueError("Expected a numeric boundary transform")

@@ -163,7 +163,7 @@ def convert_material(kind, get, warn, *, source="", children=()):
         result.update(base_color=get("diffuse_reflectance", get("reflectance", [.5]*3)), specular=1.)
     elif kind in {"null", "interface"}:
         result["boundary_only"] = True
-        if source != "mitsuba3":
+        if source not in {"mitsuba3", "pbrt4"}:
             warn("MEDIUM_DEFERRED", "Invisible medium boundary; volume transport is deferred")
     elif kind in {"blendbsdf", "mix"} and len(children) == 2:
         weight = get("weight", get("amount", .5))
