@@ -20,13 +20,26 @@ function(corona_configure_nodejs)
     # instead of downloading one; everything else provisions the pinned version.
     # corona_local.cmake is where a machine records that without exporting anything.
     if(DEFINED CORONA_NODE_DIR AND NOT "${CORONA_NODE_DIR}" STREQUAL "")
-        set(_node "node$<IF:$<BOOL:${WIN32}>,.exe,>" )
-        if(NOT EXISTS "${CORONA_NODE_DIR}/${_node}" AND
-           NOT EXISTS "${CORONA_NODE_DIR}/bin/${_node}" AND
-           NOT EXISTS "${CORONA_NODE_DIR}/node.exe")
+        # Plain names, not $<IF:...>: EXISTS is evaluated while configuring and never
+        # expands a generator expression, so a generator expression here matched
+        # nothing on Linux and only worked on Windows through the node.exe check.
+        if(WIN32)
+            set(_node_candidates "node.exe" "bin/node.exe")
+        else()
+            set(_node_candidates "node" "bin/node")
+        endif()
+        set(_node_found FALSE)
+        foreach(_node_candidate IN LISTS _node_candidates)
+            if(EXISTS "${CORONA_NODE_DIR}/${_node_candidate}")
+                set(_node_found TRUE)
+                break()
+            endif()
+        endforeach()
+        if(NOT _node_found)
             message(FATAL_ERROR
                 "[Node.js] CORONA_NODE_DIR='${CORONA_NODE_DIR}' does not contain a Node.js "
-                "executable. Point it at an unpacked Node 22.19.0 distribution.")
+                "executable (looked for: ${_node_candidates}). Point it at an unpacked "
+                "Node 22.19.0 distribution.")
         endif()
         message(STATUS "[Node.js] Using CORONA_NODE_DIR: ${CORONA_NODE_DIR}")
         return()
