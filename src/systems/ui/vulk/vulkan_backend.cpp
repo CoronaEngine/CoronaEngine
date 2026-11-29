@@ -18,8 +18,7 @@
 
 namespace {
 
-constexpr auto kUiRenderTargetUsage =
-    Corona::Gpu::ImageUsage_Sampled | Corona::Gpu::ImageUsage_Storage;
+constexpr auto kUiRenderTargetUsage = HardwareImage::Usage::SampledStorageImage;
 
 void sync_default_surface_camera_size(void* surface, uint32_t width, uint32_t height) {
     if (surface == nullptr || width == 0 || height == 0) {
@@ -415,7 +414,7 @@ uint32_t VulkanBackend::surface_height(void* surface) const {
 }
 
 bool VulkanBackend::ensure_render_target(ViewportRenderResources& resources, uint32_t width, uint32_t height,
-                                         Gpu::ImageUsageFlags usage) {
+                                         HardwareImage::Usage usage) {
     if (width == 0 || height == 0) {
         return false;
     }
@@ -427,16 +426,10 @@ bool VulkanBackend::ensure_render_target(ViewportRenderResources& resources, uin
     // SRGBA8_UNORM does not support VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT on many GPUs.
     // When the render target is used as a storage image, use a storage-capable format
     // (RGBA16_FLOAT) to avoid VK_ERROR_FORMAT_NOT_SUPPORTED.
-    const Gpu::ImageUsageFlags target_usage = usage | Gpu::ImageUsage_ColorAttachment;
-    const Gpu::Format target_format =
-        ((target_usage & Gpu::ImageUsage_Storage) != 0) ? Gpu::Format::RGBA16_FLOAT : Gpu::Format::RGBA8_SRGB;
+    const bool storage = usage == HardwareImage::Usage::StorageImage || usage == HardwareImage::Usage::SampledStorageImage;
+    const auto target_format = storage ? HardwareImage::Format::RGBA16_FLOAT : HardwareImage::Format::RGBA8_SRGB;
 
-    Gpu::HardwareImage new_target(Gpu::ImageDesc::texture_2d(
-        width,
-        height,
-        target_format,
-        target_usage,
-        "ui.render_target"));
+    HardwareImage new_target(width, height, target_format, usage);
     if (!new_target) {
         CFW_LOG_ERROR("VulkanBackend: create render target failed ({}x{})", width, height);
         return false;

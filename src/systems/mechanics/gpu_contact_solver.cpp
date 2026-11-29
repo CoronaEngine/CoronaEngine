@@ -2,7 +2,7 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
-#include <corona/gpu.h>
+#include <Horizon.h>
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>
 #include <Codegen/CustomLibrary.h>
@@ -18,12 +18,10 @@
 
 namespace Corona::Systems {
 namespace {
-namespace H = Corona::Gpu;
 using namespace EmbeddedShader;
 using Vec = std::array<Float, 3>;
 constexpr std::uint32_t threads = 64, reduction_width = 64;
 constexpr std::uint32_t body_words = 17, contact_words = 13, result_words = 6;
-constexpr auto device_usage = H::BufferUsage_Storage | H::BufferUsage_TransferSrc | H::BufferUsage_TransferDst;
 static_assert(GpuContactSolverPipeline::max_contacts <= threads * 65535u);
 static_assert(std::uint64_t(GpuContactSolverPipeline::max_bodies) * body_words * sizeof(float) <= 128u * 1024u * 1024u);
 static_assert(sizeof(GpuContactSolverPipeline::Velocity) == 6 * sizeof(float));
@@ -31,9 +29,9 @@ static_assert(sizeof(GpuContactSolverPipeline::ContactResult) == result_words * 
 
 template <class T>
 struct Binding {
-    H::Buffer handle;
+    HardwareBuffer handle;
     EmbeddedShader::Array<T> values;
-    void bind(const H::Buffer& value) { handle = value; values = handle; }
+    void bind(const HardwareBuffer& value) { handle = value; values = handle; }
 };
 using Floats = Binding<float>;
 using UInts = Binding<std::uint32_t>;
@@ -122,7 +120,7 @@ struct GatherKernel {
     Floats source, velocities;
     UInts indices;
     Uint count;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     GatherKernel() {
         count.as_push_constant();
         pipeline = make_compute_pipeline([&] {
@@ -144,7 +142,7 @@ struct SolveKernel {
     UInts flags, endpoints, order, offsets, control;
     Uint islands, iteration;
     Float max_linear, max_angular, max_impulse, friction, static_friction, inverse_dt, restitution_threshold;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
 
     void apply_impulse(Vec& va, Vec& vb, Vec& wa, Vec& wb, const Vec& impulse,
                        const Float& inv_a, const Float& inv_b, const Uint& bits_a, const Uint& bits_b,
@@ -336,7 +334,7 @@ struct ReduceKernel {
     UInts control;
     Uint count, final_level;
     Float threshold_squared;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     ReduceKernel() {
         count.as_push_constant(); final_level.as_push_constant(); threshold_squared.as_push_constant();
         pipeline = make_compute_pipeline([&] {
@@ -364,15 +362,16 @@ struct ReduceKernel {
 
 struct Workspace {
     std::size_t capacity{};
-    H::Buffer data;
-    void ensure(std::size_t words, H::BufferUsageFlags usage, H::CpuAccessMode cpu = H::CpuAccessMode::None) {
+    HardwareBuffer data;
+    void ensure(std::size_t words, bool host_visible = false) {
         words = std::max<std::size_t>(1, words);
         if (capacity >= words && capacity <= std::max<std::size_t>(4096, words * 4)) return;
-        H::BufferDesc desc;
-        desc.element_count = words; desc.element_size = sizeof(float);
-        desc.usage = usage; desc.cpu_access = cpu;
-        desc.debug_name = "mechanics.contact_solver";
-        data = H::Buffer(desc); capacity = words;
+        if (words > UINT32_MAX) throw std::length_error("GPU word count exceeds Horizon's limit");
+        const auto count = static_cast<uint32_t>(words);
+        constexpr auto usage = HardwareBuffer::Usage::StorageBuffer;
+        data = host_visible ? HardwareBuffer(count, sizeof(float), usage)
+                            : HardwareBuffer::deviceLocal(count, sizeof(float), usage);
+        capacity = words;
     }
 };
 template <std::size_t N>
@@ -460,7 +459,7 @@ struct Islands {
 }  // namespace
 
 struct GpuContactSolverPipeline::Impl {
-    H::Queue executor;
+    HardwareExecutor executor;
     GatherKernel gather;
     SolveKernel solve_kernel;
     ReduceKernel reduce;
@@ -470,32 +469,26 @@ struct GpuContactSolverPipeline::Impl {
     bool poisoned{};
     std::uint32_t valid_velocity_count{};
     std::uint64_t submissions{};
-    H::Submission last_receipt;
     struct Recording {
         Impl& owner;
         int exceptions{std::uncaught_exceptions()};
         ~Recording() { if (std::uncaught_exceptions() > exceptions) owner.poisoned = true; }
     };
-    ~Impl() {
-        if (poisoned && last_receipt.data) {
-            try { executor.wait_completed(last_receipt); } catch (...) {}
-        }
-    }
     void usable() const {
         if (poisoned) throw std::runtime_error("GPU contact solver submission is unconfirmed");
     }
-    void finish(H::Stream& stream) {
-        poisoned = true; last_receipt = {};
+    void finish(HardwareExecutor& stream) {
+        poisoned = true;
         {
             GpuPerformance::OperationScope timing{GpuPerformance::Operation::Commit};
-            last_receipt = stream << H::commit();
+            stream.commit();
         }
         ++submissions;
         {
             GpuPerformance::OperationScope timing{GpuPerformance::Operation::Wait};
-            executor.wait_completed(last_receipt);
+            stream.wait();
         }
-        last_receipt = {}; poisoned = false;
+        poisoned = false;
     }
     Result run(std::span<const Body> input_bodies, std::span<const Contact> input_contacts, const Params& p, bool device_only,
                const GpuRigidVelocityView* source = nullptr, std::span<const std::uint32_t> indices = {}) {
@@ -511,11 +504,11 @@ struct GpuContactSolverPipeline::Impl {
             if (source->count > max_bodies)
                 throw std::length_error("GPU contact solver source exceeds storage or indexing limit");
             if ((!input_bodies.empty() || source->count != 0u) &&
-                (!source->buffer || source->buffer.get_byte_size() < std::uint64_t(source->count) * 6u * sizeof(float)))
+                (!source->buffer || source->buffer.getElementCount() * source->buffer.getElementSize() < std::uint64_t(source->count) * 6u * sizeof(float)))
                 throw std::invalid_argument("GPU contact solver requires a valid velocity source");
             // Check before ensure: resizing our workspace must not make a
             // retained view of its old storage appear to be an independent source.
-            if (source->buffer && source->buffer.same_resource(velocities.data))
+            if (source->buffer && source->buffer == velocities.data)
                 throw std::invalid_argument("GPU contact solver source must not alias its velocity buffer");
             for (const auto index : indices)
                 if (index >= source->count)
@@ -565,27 +558,27 @@ struct GpuContactSolverPipeline::Impl {
         const auto source_indices_offset = uint_upload.size();
         uint_upload.insert(uint_upload.end(), indices.begin(), indices.end());
 
-        velocities.ensure(input_bodies.size() * 6u, device_usage);
-        if (source) source_indices.ensure(indices.size(), device_usage);
-        bodies.ensure(input_bodies.size() * body_words, device_usage);
-        contacts.ensure(input_contacts.size() * contact_words, device_usage);
-        results.ensure(input_contacts.size() * result_words, device_usage);
-        flags.ensure(input_bodies.size(), device_usage);
-        endpoints.ensure(input_contacts.size() * 2u, device_usage);
-        order.ensure(input_contacts.size(), device_usage); offsets.ensure(islands.offsets.size(), device_usage);
-        control.ensure(2, device_usage); maxima.ensure(island_count, device_usage);
-        for (auto& workspace : reductions) workspace.ensure((island_count + reduction_width - 1u) / reduction_width, device_usage);
-        upload_floats.ensure(float_upload.size(), H::BufferUsage_TransferSrc, H::CpuAccessMode::Write);
-        upload_uints.ensure(uint_upload.size(), H::BufferUsage_TransferSrc, H::CpuAccessMode::Write);
+        velocities.ensure(input_bodies.size() * 6u);
+        if (source) source_indices.ensure(indices.size());
+        bodies.ensure(input_bodies.size() * body_words);
+        contacts.ensure(input_contacts.size() * contact_words);
+        results.ensure(input_contacts.size() * result_words);
+        flags.ensure(input_bodies.size());
+        endpoints.ensure(input_contacts.size() * 2u);
+        order.ensure(input_contacts.size()); offsets.ensure(islands.offsets.size());
+        control.ensure(2); maxima.ensure(island_count);
+        for (auto& workspace : reductions) workspace.ensure((island_count + reduction_width - 1u) / reduction_width);
+        upload_floats.ensure(float_upload.size(), /*host_visible=*/true);
+        upload_uints.ensure(uint_upload.size(), /*host_visible=*/true);
         const auto contact_result_words = input_contacts.size() * result_words;
         const auto velocity_result_words = device_only ? 0u : input_bodies.size() * 6u;
-        readback.ensure(contact_result_words + velocity_result_words + 1u, H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
-        if (!upload_floats.data.write_bytes(std::as_bytes(std::span(float_upload))) ||
-            !upload_uints.data.write_bytes(std::as_bytes(std::span(uint_upload))))
+        readback.ensure(contact_result_words + velocity_result_words + 1u, /*host_visible=*/true);
+        if (!upload_floats.data.copyFromData(float_upload.data(), std::span(float_upload).size_bytes()) ||
+            !upload_uints.data.copyFromData(uint_upload.data(), std::span(uint_upload).size_bytes()))
             throw std::runtime_error("GPU contact solver upload failed");
         {
             Recording recording{*this};
-            auto stream = executor.stream();
+            auto& stream = executor;
             const auto copy = [&](const Workspace& from, const Workspace& to, std::size_t begin, std::size_t count) {
                 if (count) {
                     GpuPerformance::record_upload(count * sizeof(float));
@@ -624,7 +617,7 @@ struct GpuContactSolverPipeline::Impl {
                     GpuPerformance::record_dispatch();
                     stream << kernel.pipeline((island_count + threads - 1u) / threads, 1);
                     std::uint32_t reduction_count = island_count, destination = 0;
-                    H::Buffer source = maxima.data;
+                    HardwareBuffer source = maxima.data;
                     do {
                         const auto groups = (reduction_count + reduction_width - 1u) / reduction_width;
                         reduce.input.bind(source); reduce.output.bind(reductions[destination].data);
@@ -645,7 +638,7 @@ struct GpuContactSolverPipeline::Impl {
         }
         if (!input_contacts.empty()) {
             std::vector<std::byte> bytes((contact_result_words + velocity_result_words + 1u) * sizeof(float));
-            if (!readback.data.read_bytes(bytes)) throw std::runtime_error("GPU contact solver readback failed");
+            if (!readback.data.copyToData(bytes)) throw std::runtime_error("GPU contact solver readback failed");
             result.contacts.resize(input_contacts.size());
             std::memcpy(result.contacts.data(), bytes.data(), contact_result_words * sizeof(float));
             if (!device_only) {
@@ -680,15 +673,15 @@ std::vector<GpuContactSolverPipeline::Velocity> GpuContactSolverPipeline::readba
     impl_->usable();
     std::vector<Velocity> result(impl_->valid_velocity_count);
     if (result.empty()) return result;
-    impl_->velocity_readback.ensure(result.size() * 6u, H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
+    impl_->velocity_readback.ensure(result.size() * 6u, /*host_visible=*/true);
     {
         Impl::Recording recording{*impl_};
-        auto stream = impl_->executor.stream();
+        auto& stream = impl_->executor;
         GpuPerformance::record_readback(result.size() * sizeof(Velocity));
         stream << impl_->velocities.data.copyTo(impl_->velocity_readback.data, 0, 0, result.size() * sizeof(Velocity));
         impl_->finish(stream);
     }
-    if (!impl_->velocity_readback.data.read_bytes(std::as_writable_bytes(std::span(result))))
+    if (!impl_->velocity_readback.data.copyToData(std::span(result)))
         throw std::runtime_error("GPU contact solver velocity readback failed");
     return result;
 }

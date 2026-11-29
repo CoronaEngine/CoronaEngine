@@ -326,7 +326,7 @@ bool DisplaySystem::initialize(Kernel::ISystemContext* ctx) {
             composite_resources_.clear();
             composite_pipeline_.reset();
 
-            transparent_storage_ = Gpu::HardwareImage();
+            transparent_storage_ = HardwareImage();
             for (const auto& [surface_id, retirement] : retirements) {
                 (void)retirement;
                 surface_frame_coordinator_.forget(surface_id);
@@ -353,14 +353,7 @@ bool DisplaySystem::initialize(Kernel::ISystemContext* ctx) {
     // Porter-Duff Source Over with a transparent layer is an identity operation.
     try {
         const std::array<std::uint16_t, 4> zero_rgba16f = {0, 0, 0, 0};
-        auto transparent_storage_desc = Gpu::ImageDesc::texture_2d(
-            1,
-            1,
-            Gpu::Format::RGBA16_FLOAT,
-            Gpu::ImageUsage_Storage |
-                Gpu::ImageUsage_TransferDst,
-            "display.transparent_storage");
-        transparent_storage_ = Gpu::HardwareImage(transparent_storage_desc);
+        transparent_storage_ = HardwareImage(1, 1, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
         ::HardwareExecutor upload;
         (upload << transparent_storage_.copyFrom(zero_rgba16f.data())).commit().wait();
 
@@ -641,14 +634,14 @@ void DisplaySystem::update() {
         }
 
         // Resolve images: use producer image if available, transparent fallback otherwise.
-        Gpu::HardwareImage* optics_img_ptr = nullptr;
+        HardwareImage* optics_img_ptr = nullptr;
         const Gpu::Submission* optics_receipt_ptr = nullptr;
         if (has_optics && optics_frame) {
             optics_img_ptr = &optics_frame->image;
             optics_receipt_ptr = &optics_frame->submit_receipt;
         }
 
-        Gpu::HardwareImage* ui_img_ptr = nullptr;
+        HardwareImage* ui_img_ptr = nullptr;
         const Gpu::Submission* ui_receipt_ptr = nullptr;
         if (has_ui && ui_frame) {
             ui_img_ptr = &ui_frame->image;
@@ -692,8 +685,8 @@ void DisplaySystem::update() {
             ui_receipt_ptr = nullptr;
         }
 
-        Gpu::HardwareImage& bg_image = use_optics_layer ? *optics_img_ptr : transparent_storage_;
-        Gpu::HardwareImage& fg_image = use_ui_layer ? *ui_img_ptr : transparent_storage_;
+        HardwareImage& bg_image = use_optics_layer ? *optics_img_ptr : transparent_storage_;
+        HardwareImage& fg_image = use_ui_layer ? *ui_img_ptr : transparent_storage_;
 
         if (!bg_image || !fg_image) {
             if (acknowledgements) {
@@ -889,14 +882,7 @@ bool DisplaySystem::ensure_composite_resources(CompositeResources& resources,
         if (resources.last_receipt.serial != 0) {
             resources.executor.wait_idle(resources.last_receipt);
         }
-        resources.output = Gpu::HardwareImage(Gpu::ImageDesc::texture_2d(
-            width,
-            height,
-            Gpu::Format::RGBA16_FLOAT,
-            Gpu::ImageUsage_Storage | Gpu::ImageUsage_ColorAttachment |
-                Gpu::ImageUsage_Sampled | Gpu::ImageUsage_TransferSrc |
-                Gpu::ImageUsage_TransferDst,
-            "display.composite_output"));
+        resources.output = HardwareImage(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
         if (!resources.output) {
             CFW_LOG_ERROR("DisplaySystem: Failed to create composite output ({}x{})", width, height);
             return false;
@@ -909,13 +895,13 @@ bool DisplaySystem::ensure_composite_resources(CompositeResources& resources,
 }
 
 Detail::PresentOutcome DisplaySystem::compose_and_present(
-    Gpu::HardwareDisplayer& displayer,
+    HardwareDisplayer& displayer,
     void* surface,
     SurfaceState& state,
     CompositeResources& resources,
-    Gpu::HardwareImage& optics_image,
+    HardwareImage& optics_image,
     const Gpu::Submission* optics_receipt,
-    Gpu::HardwareImage& ui_image,
+    HardwareImage& ui_image,
     const Gpu::Submission* ui_receipt,
     const std::function<void(const Gpu::Submission&)>& release_inputs) {
     const bool profile_frame = [] {
@@ -1199,7 +1185,7 @@ void DisplaySystem::shutdown() {
     displayers_.clear();
     composite_resources_.clear();
     composite_pipeline_.reset();
-    transparent_storage_ = Gpu::HardwareImage();
+    transparent_storage_ = HardwareImage();
 
     for (const auto& [surface_id, retirement] : retirements) {
         (void)retirement;

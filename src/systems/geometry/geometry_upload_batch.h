@@ -1,8 +1,6 @@
 #pragma once
 
-#include <corona/gpu.h>
-#include <functional>
-#include <vector>
+#include <Horizon.h>
 
 namespace Corona::Systems::GeometryDetail {
 
@@ -10,40 +8,21 @@ namespace Corona::Systems::GeometryDetail {
 // completes. Waiting for queue idle here would also wait for unrelated renders.
 class UploadBatch {
 public:
-    void copy_buffer(Gpu::Buffer source, Gpu::Buffer target,
-                     std::size_t bytes) {
-        copies_.emplace_back([source, target, bytes](Gpu::Stream& stream) {
-            stream << source.copyTo(target, 0, 0, bytes);
-        });
-        account(bytes);
-    }
-
-    void copy_image(Gpu::Buffer source, Gpu::HardwareImage target,
-                    std::size_t bytes) {
-        copies_.emplace_back([source, target](Gpu::Stream& stream) {
-            stream << source.copyTo(target);
-        });
-        account(bytes);
-    }
-
-    void finish() {
-        if (copies_.empty()) return;
-        auto stream = executor_.stream();
-        for (const auto& copy : copies_) copy(stream);
-        const auto receipt = stream << Gpu::commit();
-        executor_.wait_completed(receipt);
-        copies_.clear();
-        bytes_ = 0;
-    }
-
-private:
-    void account(std::size_t bytes) {
+    void record(HardwareExecutor::Command command, std::size_t bytes) {
+        executor_ << std::move(command);
         bytes_ += bytes;
         // Bound staging memory even for a single mesh with several large maps.
         if (bytes_ >= 32 * 1024 * 1024) finish();
     }
-    Gpu::Queue executor_;
-    std::vector<std::function<void(Gpu::Stream&)>> copies_;
+
+    void finish() {
+        if (!bytes_) return;
+        executor_.commit().wait();
+        bytes_ = 0;
+    }
+
+private:
+    HardwareExecutor executor_;
     std::size_t bytes_ = 0;
 };
 

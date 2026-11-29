@@ -39,20 +39,20 @@ class Model;
 
 struct MeshMaterialDevice {
     Resource::MaterialData source;
-    Gpu::HardwareImage base_color_texture;
+    HardwareImage base_color_texture;
     std::shared_ptr<Memory::GpuMemToken> base_color_memory;
 };
 
 struct MeshDevice {
-    Gpu::Buffer indexBuffer;
-    Gpu::Buffer vertexBuffer;
+    HardwareBuffer indexBuffer;
+    HardwareBuffer vertexBuffer;
 
     // Rasterization and VBuffer resolve share the same backing allocation.
-    Gpu::Buffer indexStorageBuffer;
-    Gpu::Buffer vertexStorageBuffer;
+    HardwareBuffer indexStorageBuffer;
+    HardwareBuffer vertexStorageBuffer;
 
     uint32_t materialIndex;
-    Gpu::HardwareImage textureBuffer;
+    HardwareImage textureBuffer;
     std::shared_ptr<const MeshMaterialDevice> material;
 
     // 材质颜色 (RGBA)
@@ -123,13 +123,13 @@ namespace Systems::Vision { struct SkinningReadView; }
 struct SkinnedMeshWriteTarget {
     std::uint64_t model_id{};
     std::shared_ptr<Systems::Vision::SkinningReadView> reader;
-    Gpu::Buffer vertices;
+    HardwareBuffer vertices;
     bool corona_owned{};
 };
 
 // Completed LOD0 skinning output in Resource::Vertex layout, in model space.
 struct SkinnedMeshOutput {
-    Gpu::Buffer vertices;
+    HardwareBuffer vertices;
     std::uint64_t model_id{}, revision{};
     std::array<float, 3> min_xyz{}, max_xyz{};
 };
@@ -180,12 +180,12 @@ struct GeometryDevice {
     std::vector<SkinnedMeshOutput> skinned_mesh_outputs;
     std::vector<std::weak_ptr<SkinnedMeshWriteTarget>> skinned_write_targets;
 
-    [[nodiscard]] Gpu::Buffer skinning_write_buffer(std::size_t mesh, std::uint64_t model,
+    [[nodiscard]] HardwareBuffer skinning_write_buffer(std::size_t mesh, std::uint64_t model,
                                                                 std::size_t bytes) const {
         if (mesh >= skinned_write_targets.size()) return {};
         const auto target = skinned_write_targets[mesh].lock();
         if (!target || !target->corona_owned || target->model_id != model ||
-            target->vertices.get_byte_size() != bytes) return {};
+            !target->vertices || target->vertices.getElementCount() * target->vertices.getElementSize() != bytes) return {};
         return target->vertices;
     }
 
@@ -797,7 +797,7 @@ struct SceneDevice {
 };
 
 struct ImageDevice {
-    Gpu::HardwareImage image;
+    HardwareImage image;
     Gpu::Submission submit_receipt;
 
     /// Written by DisplaySystem after compositing finishes reading the image.

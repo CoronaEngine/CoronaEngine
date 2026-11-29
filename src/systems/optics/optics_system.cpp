@@ -192,7 +192,7 @@ Hardware::MaterialInfo pack_ui_material(const Corona::Systems::GeometrySystem::M
 }
 
 struct OverlayDraw {
-    Corona::Gpu::Buffer vertices, indices;
+    HardwareBuffer vertices, indices;
     ::HardwareImage texture;
     Hardware::MaterialInfo material;
     ktm::fmat4x4 model;
@@ -509,61 +509,6 @@ void apply_pending_camera_releases() {
         }
     }
     return out;
-}
-
-[[nodiscard]] Corona::Gpu::ImageUsageFlags optics_storage_image_usage() {
-    return Corona::Gpu::ImageUsage_Storage |
-           Corona::Gpu::ImageUsage_ColorAttachment |
-           Corona::Gpu::ImageUsage_Sampled |
-           Corona::Gpu::ImageUsage_TransferSrc |
-           Corona::Gpu::ImageUsage_TransferDst;
-}
-
-[[nodiscard]] Corona::Gpu::HardwareImage make_storage_image(
-    uint32_t width,
-    uint32_t height,
-    Corona::Gpu::Format format,
-    std::string_view name) {
-    auto image = Corona::Gpu::HardwareImage(Corona::Gpu::ImageDesc::texture_2d(
-        width,
-        height,
-        format,
-        optics_storage_image_usage(),
-        std::string(name)));
-    return image;
-}
-
-[[nodiscard]] Corona::Gpu::HardwareImage make_depth_image(
-    uint32_t width,
-    uint32_t height,
-    std::string_view name) {
-    auto image = Corona::Gpu::HardwareImage(
-        Corona::Gpu::ImageDesc::depth_attachment(
-            width,
-            height,
-            Corona::Gpu::Format::D32_FLOAT,
-            std::string(name)));
-    return image;
-}
-
-template <typename T>
-[[nodiscard]] Corona::Gpu::Buffer make_storage_buffer(
-    uint64_t count,
-    std::string_view name,
-    Corona::Gpu::CpuAccessMode cpu_access = Corona::Gpu::CpuAccessMode::Write) {
-    Corona::Gpu::BufferDesc desc;
-    desc.element_count = count;
-    desc.element_size = static_cast<uint32_t>(sizeof(T));
-    desc.usage = Corona::Gpu::BufferUsage_TransferSrc |
-                 Corona::Gpu::BufferUsage_TransferDst |
-                 Corona::Gpu::BufferUsage_Storage;
-    // Read-back buffers must declare host read access: HardwareBuffer::read_bytes
-    // refuses a buffer that is host-write-only, and it is the call that invalidates
-    // non-coherent host memory before the CPU reads GPU results.
-    desc.cpu_access = cpu_access;
-    desc.debug_name = std::string(name);
-    (void)desc.byte_size();
-    return Corona::Gpu::Buffer(desc);
 }
 
 void collect_ui_instances(const Corona::SceneDevice& scene, const ktm::fmat4x4& camera_basis,
@@ -1096,7 +1041,7 @@ constexpr auto kScreenshotRequestTimeout = std::chrono::seconds(30);
 }
 
 struct OpticsSystem::UiViewResources {
-    Gpu::HardwareImage ui_depth;       ///< D32_FLOAT DepthImage
+    HardwareImage ui_depth;       ///< D32_FLOAT DepthImage
     uint32_t width = 0;
     uint32_t height = 0;
     uint64_t last_used_frame = 0;
@@ -1668,7 +1613,7 @@ void OpticsSystem::ensure_ui_view_resources(EntityId camera_handle,
         if (hardware_->last_receipt.serial != 0) {
             hardware_->executor.wait_idle(hardware_->last_receipt);
         }
-        resources.ui_depth = make_depth_image(width, height, "optics.ui_depth");
+        resources.ui_depth = HardwareImage(width, height, HardwareImage::Format::D32_FLOAT, HardwareImage::Usage::DepthImage);
         resources.width = width;
         resources.height = height;
     }
@@ -1725,7 +1670,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(void* su
             hardware_->executor.wait_idle(hardware_->last_receipt);
         }
         target.final_output =
-            make_storage_image(width, height, Gpu::Format::RGBA16_FLOAT, "optics.surface_final");
+            HardwareImage(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
         target.ui_overlay = {};
         target.ui_warped_overlay = {};
         target.width = width;
@@ -1751,7 +1696,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_offscreen_screenshot_ta
             hardware_->executor.wait_idle(hardware_->last_receipt);
         }
         target.final_output =
-            make_storage_image(width, height, Gpu::Format::RGBA16_FLOAT, "optics.offscreen_final");
+            HardwareImage(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
         target.ui_overlay = {};
         target.width = width;
         target.height = height;
@@ -2017,13 +1962,13 @@ void OpticsSystem::optics_pipeline(uint64_t frame_index) {
     evict_idle_ui_view_resources(frame_index);
 }
 
-Gpu::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
+HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     Gpu::Stream& stream,
     EntityId camera_handle,
     const CameraDevice& camera,
     const SceneDevice& scene,
     SurfaceRenderTarget& target,
-    Gpu::HardwareImage& background,
+    HardwareImage& background,
     const ViewportUiState& ui_state,
     uint64_t frame_index) {
     auto& followCamera = *hardware_->followCameraPipeline;
@@ -2081,11 +2026,11 @@ Gpu::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
 
     ensure_ui_view_resources(camera_handle, target.width, target.height, frame_index);
     if (!target.ui_overlay) {
-        target.ui_overlay = make_storage_image(target.width, target.height, Gpu::Format::RGBA16_FLOAT, "optics.ui_overlay");
+        target.ui_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
         target.ui_overlay.setClearColor(0, 0, 0, 0);
     }
     if (stereo_ui && !target.ui_warped_overlay)
-        target.ui_warped_overlay = make_storage_image(target.width, target.height, Gpu::Format::RGBA16_FLOAT, "optics.ui_warped");
+        target.ui_warped_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
     followCamera.outColor = target.ui_overlay;
     followCamera.overlay.viewProjection = upload_value(view_projection);
     followCamera.overlay.extent = std::array{float(target.width), float(target.height)};
@@ -2241,7 +2186,7 @@ void OpticsSystem::fail_unrenderable_pending_screenshots() {
 }
 
 void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
-                                               Gpu::HardwareImage& render_target,
+                                               HardwareImage& render_target,
                                                uint32_t w, uint32_t h) {
     std::vector<PendingScreenshot> matched;
     {
@@ -2277,19 +2222,19 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
     try {
         const uint64_t pixel_count = static_cast<uint64_t>(w) * h;
         // Capture-only staging: four bytes per pixel, never a persistent image.
-        auto staging = make_storage_buffer<std::uint32_t>(
-            pixel_count, "optics.screenshot_staging", Gpu::CpuAccessMode::Read);
+        if (pixel_count > UINT32_MAX) throw std::length_error("Screenshot exceeds Horizon element count");
+        HardwareBuffer staging(static_cast<uint32_t>(pixel_count), sizeof(uint32_t), HardwareBuffer::Usage::StorageBuffer);
         // Reuse the pipeline: destroying a temporary Horizon pipeline invokes
         // vkDeviceWaitIdle while the display thread may be submitting work.
         auto& readback = *hardware_->screenshotReadbackPipeline;
         readback.pc.inputImage = (render_target).storeReadDescriptor();
         readback.pc.outputBuffer = (staging).storeWriteDescriptor();
         readback.pc.size = upload_value(ktm::uvec2{w,h});
-        hardware_->executor.wait(hardware_->last_receipt);
-        auto receipt = hardware_->executor << readback(RenderDetail::groups8(w), RenderDetail::groups8(h)) << Gpu::commit();
-        hardware_->executor.wait_completed(receipt);
+        HardwareExecutor capture;
+        hardware_->last_receipt.wait_on(capture);
+        (capture << readback(RenderDetail::groups8(w), RenderDetail::groups8(h))).commit().wait();
         pixels.resize(static_cast<std::size_t>(pixel_count));
-        read_ok = staging.read_bytes(std::as_writable_bytes(std::span(pixels)));
+        read_ok = staging.copyToData(std::span(pixels));
     } catch (const std::exception& error) {
         CFW_LOG_ERROR("OpticsSystem: Screenshot readback failed: {}", error.what());
     }
@@ -3025,7 +2970,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
 
                 const auto ui_state =
                     SharedDataHub::instance().viewport_ui_state(cam_handle);
-                Gpu::HardwareImage* presented = &target.final_output;
+                HardwareImage* presented = &target.final_output;
                 if (surface) {
                     vision_phase.set("vision:overlay");
                     // Overlay geometry is read directly under a short scene

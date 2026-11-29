@@ -1239,7 +1239,7 @@ struct VisionEngineSceneTest {
         using Data = std::array<uint32_t, words>;
         struct Lane {
             ocarina::Buffer<uint32_t> producer;
-            Gpu::Buffer imported;
+            HardwareBuffer imported;
             HardwareBuffer readback{std::tuple_size_v<Data>, sizeof(uint32_t), HardwareBuffer::Usage::StorageBuffer};
             HardwareExecutor consumer;
             Data expected{};
@@ -1283,7 +1283,7 @@ struct VisionEngineSceneTest {
         expect(bridge.ensure(pipeline, resolution.x, resolution.y),
                "Vision display must export and import Vulkan external memory");
         const auto shared_size = uint64_t(resolution.x) * resolution.y * sizeof(ocarina::float4);
-        expect(bridge.imported().get_byte_size() == shared_size,
+        expect(bridge.imported().getElementCount() * bridge.imported().getElementSize() == shared_size,
                "shared display must export one float4 per pixel");
         {
             const auto imported = bridge.imported();
@@ -1296,7 +1296,7 @@ struct VisionEngineSceneTest {
                 HardwareExecutor consumer;
                 (consumer << imported.acquireFromExternal() << imported.releaseToExternal()).commit().wait();
                 expect(bridge.valid() && !bridge.failed() &&
-                           bridge.imported().same_resource(imported),
+                           bridge.imported() == imported,
                        "steady-state display must reuse its shared allocation");
             }
         }

@@ -76,7 +76,7 @@ class DisplaySystem : public Kernel::SystemBase {
 
     struct CompositeResources {
         Gpu::Queue executor;
-        Gpu::HardwareImage output;
+        HardwareImage output;
         uint32_t width = 0;
         uint32_t height = 0;
         // Retain the final output submission through resource replacement.
@@ -96,13 +96,13 @@ class DisplaySystem : public Kernel::SystemBase {
     };
 
     Detail::PresentOutcome compose_and_present(
-        Gpu::HardwareDisplayer& displayer,
+        HardwareDisplayer& displayer,
         void* surface,
         SurfaceState& state,
         CompositeResources& resources,
-        Gpu::HardwareImage& optics_image,
+        HardwareImage& optics_image,
         const Gpu::Submission* optics_receipt,
-        Gpu::HardwareImage& ui_image,
+        HardwareImage& ui_image,
         const Gpu::Submission* ui_receipt,
         const std::function<void(const Gpu::Submission&)>& release_inputs);
     bool ensure_composite_resources(CompositeResources& resources,
@@ -125,7 +125,7 @@ class DisplaySystem : public Kernel::SystemBase {
     // from EventBus handlers (Optics thread, main thread) and update() (Display thread)
     std::mutex frame_mutex_;
 
-    std::unordered_map<uint64_t, Gpu::HardwareDisplayer> displayers_;
+    std::unordered_map<uint64_t, HardwareDisplayer> displayers_;
     std::unordered_map<uint64_t, void*> surfaces_;
     std::unordered_map<uint64_t, SurfaceState> surface_states_;
     std::unordered_map<uint64_t, CompositeResources> composite_resources_;
@@ -148,8 +148,8 @@ class DisplaySystem : public Kernel::SystemBase {
     Detail::SurfaceFrameCoordinator surface_frame_coordinator_;
 
     // Compositing resources
-    std::optional<Gpu::ComputePipeline<composite_comp_glsl_t>> composite_pipeline_;
-    Gpu::HardwareImage transparent_storage_;  ///< 1x1 transparent StorageImage fallback for missing layers
+    std::optional<ComputePipeline<composite_comp_glsl_t>> composite_pipeline_;
+    HardwareImage transparent_storage_;  ///< 1x1 transparent StorageImage fallback for missing layers
     std::atomic<bool> device_lost_ = false;
     std::atomic<bool> frame_submission_enabled_ = false;
     Kernel::ISystem* optics_system_ = nullptr;

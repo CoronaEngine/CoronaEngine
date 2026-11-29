@@ -61,7 +61,7 @@ auto make_display_resolve_kernel() {
 
 }  // namespace
 
-Gpu::Buffer import_vision_buffer(ocarina::Device& device, std::uint64_t buffer,
+HardwareBuffer import_vision_buffer(ocarina::Device& device, std::uint64_t buffer,
                                  std::size_t count, std::uint32_t stride) {
     if (count > UINT32_MAX) throw std::length_error("Vision buffer exceeds Horizon element count");
     const uint64_t shareable_handle = device.export_handle(buffer);
@@ -78,8 +78,7 @@ Gpu::Buffer import_vision_buffer(ocarina::Device& device, std::uint64_t buffer,
         uint64_t(count) * stride, alloc_size, metadata.memory_type_index, metadata.usage,
         {metadata.queue_families.data(), metadata.queue_families.size()}, metadata.device_uuid, metadata.driver_uuid
     };
-    Gpu::Buffer imported(::HardwareBuffer({exported_handle.get()}, static_cast<uint32_t>(count),
-                                          stride, info));
+    HardwareBuffer imported({exported_handle.get()}, static_cast<uint32_t>(count), stride, info);
     if (!imported) throw std::runtime_error("Vision external buffer import failed");
     return imported;
 }
@@ -100,7 +99,7 @@ VisionZeroCopyBridge::~VisionZeroCopyBridge() {
 
 void VisionZeroCopyBridge::release() {
     // Drop the imported consumer before the backing Ocarina allocation.
-    imported_ = Corona::Gpu::Buffer{};
+    imported_ = HardwareBuffer{};
     if (shared_) shared_->output = {};
     valid_ = false;
 }

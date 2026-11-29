@@ -1,6 +1,7 @@
 #pragma once
 
-#include <corona/gpu.h>
+#include <cstdint>
+#include <stdexcept>
 
 namespace Corona::Systems::RenderDetail {
 inline uint16_t groups8(uint32_t pixels) {
