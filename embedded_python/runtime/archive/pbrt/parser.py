@@ -6,11 +6,11 @@ from pathlib import Path
 import re
 
 from runtime.archive import transforms as tr
-from .external_scene import SceneBuilder
-from .geometry_cache import primitive, write_obj
-from .cameras import finite, perspective_camera, resolution, vertical_fov
-from .pbrt_appearance import Appearance
-from .appearance import principled
+from ..external_scene import SceneBuilder
+from ..geometry_cache import primitive, write_obj
+from ..cameras import finite, perspective_camera, resolution, vertical_fov
+from .appearance import Appearance
+from ..appearance import principled
 
 
 _TOKEN = re.compile(r'\s+|#[^\n]*|"((?:[^"\\]|\\.)*)"|([\[\]])|([^\s\[\]"#]+)')
