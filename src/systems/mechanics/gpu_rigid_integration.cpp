@@ -2,7 +2,7 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
-#include <horizon.h>
+#include <corona/gpu.h>
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>
 #include <Codegen/CustomLibrary.h>
@@ -18,7 +18,7 @@
 
 namespace Corona::Systems {
 namespace {
-namespace H = Corona::Horizon;
+namespace H = Corona::Gpu;
 using namespace EmbeddedShader;
 constexpr std::uint32_t threads = 64;
 constexpr std::uint32_t velocity_words = 7, pose_words = 16, resident_pose_words = 10;
@@ -32,9 +32,9 @@ static_assert(sizeof(GpuRigidIntegrationPipeline::PoseVelocityResult) == 13 * si
 
 template <class T>
 struct Binding {
-    H::HardwareBuffer handle;
+    H::Buffer handle;
     EmbeddedShader::Array<T> values;
-    void bind(const H::HardwareBuffer& value) {
+    void bind(const H::Buffer& value) {
         handle = value;
         values = handle;
     }
@@ -215,16 +215,16 @@ struct PoseKernel {
 
 struct Workspace {
     std::size_t capacity{};
-    H::HardwareBuffer data;
+    H::Buffer data;
     void ensure(std::size_t words, H::BufferUsageFlags usage, H::CpuAccessMode cpu = H::CpuAccessMode::None) {
         if (capacity >= words && capacity <= std::max<std::size_t>(4096, words * 4)) return;
-        H::HardwareBufferDesc desc;
+        H::BufferDesc desc;
         desc.element_count = words;
         desc.element_size = sizeof(float);
         desc.usage = usage;
         desc.cpu_access = cpu;
         desc.debug_name = "mechanics.rigid_integration";
-        data = H::HardwareBuffer(desc);
+        data = H::Buffer(desc);
         capacity = words;
     }
 };
@@ -279,7 +279,7 @@ void set_velocity_params(VelocityKernel& kernel, const GpuRigidIntegrationPipeli
 }  // namespace
 
 struct GpuRigidIntegrationPipeline::Impl {
-    H::HardwareExecutor executor;
+    H::Queue executor;
     VelocityKernel velocity;
     VelocityKernel resident_velocity{true};
     PoseKernel pose;
@@ -294,7 +294,7 @@ struct GpuRigidIntegrationPipeline::Impl {
     std::array<Workspace, 2> resident_velocity_outputs;
     std::shared_ptr<GpuSubmissionState> submission_state = std::make_shared<GpuSubmissionState>();
     std::uint64_t submissions{};
-    H::SubmitReceipt last_receipt;
+    H::Submission last_receipt;
 
     struct Recording {
         Impl& owner;
@@ -315,7 +315,7 @@ struct GpuRigidIntegrationPipeline::Impl {
     void usable(GpuSubmissionBatch* batch = nullptr) const {
         submission_state->check(batch);
     }
-    void finish(H::HardwareStream& stream, GpuSubmissionBatch* batch = nullptr, bool readback = true) {
+    void finish(H::Stream& stream, GpuSubmissionBatch* batch = nullptr, bool readback = true) {
         if (batch) {
             if (readback) (void)batch->flush();
             return;
@@ -335,7 +335,7 @@ struct GpuRigidIntegrationPipeline::Impl {
         submission_state->poisoned = false;
     }
     template <class T>
-    H::HardwareBuffer stage(Workspace& staging, std::span<const T> values, GpuSubmissionBatch* batch) {
+    H::Buffer stage(Workspace& staging, std::span<const T> values, GpuSubmissionBatch* batch) {
         if (batch) return batch->upload(std::as_bytes(values));
         staging.ensure(values.size_bytes() / sizeof(float), H::BufferUsage_TransferSrc, H::CpuAccessMode::Write);
         if (!staging.data.write_bytes(std::as_bytes(values)))
@@ -357,7 +357,7 @@ struct GpuRigidIntegrationPipeline::Impl {
         // reused on later flushes without overwriting pending velocity inputs.
         const auto staged_input = stage(input_upload, std::span(packed), batch);
         const auto staged_flags = stage(flags_upload, std::span(bits), batch);
-        H::HardwareBuffer staged_indices, staged_destinations;
+        H::Buffer staged_indices, staged_destinations;
         readback.ensure(result_bytes / sizeof(float), H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
         if (!source_indices.empty()) {
             indices.ensure(source_indices.size(), device_usage);
@@ -371,29 +371,29 @@ struct GpuRigidIntegrationPipeline::Impl {
         }
         {
             Recording recording{*this};
-            std::optional<H::HardwareStream> standalone;
+            std::optional<H::Stream> standalone;
             if (!batch) standalone.emplace(executor);
             auto& stream = batch ? batch->record(submission_state) : *standalone;
             GpuPerformance::record_upload(packed.size() * sizeof(float));
-            stream << H::CopyBufferCommand{staged_input, input.data, 0, 0, packed.size() * sizeof(float)};
+            stream << staged_input.copyTo(input.data, 0, 0, packed.size() * sizeof(float));
             GpuPerformance::record_upload(bits.size() * sizeof(std::uint32_t));
-            stream << H::CopyBufferCommand{staged_flags, flags.data, 0, 0, bits.size() * sizeof(std::uint32_t)};
+            stream << staged_flags.copyTo(flags.data, 0, 0, bits.size() * sizeof(std::uint32_t));
             if (!source_indices.empty()) {
                 GpuPerformance::record_upload(source_indices.size_bytes());
-                stream << H::CopyBufferCommand{staged_indices, indices.data, 0, 0, source_indices.size_bytes()};
+                stream << staged_indices.copyTo(indices.data, 0, 0, source_indices.size_bytes());
             }
             if (!destination_indices.empty()) {
                 GpuPerformance::record_upload(destination_indices.size_bytes());
-                stream << H::CopyBufferCommand{staged_destinations, destinations.data, 0, 0, destination_indices.size_bytes()};
+                stream << staged_destinations.copyTo(destinations.data, 0, 0, destination_indices.size_bytes());
             }
             kernel.input.bind(input.data);
             kernel.flags.bind(flags.data);
             kernel.output.bind(output.data);
             kernel.count = static_cast<std::uint32_t>(bits.size());
             GpuPerformance::record_dispatch();
-            stream << kernel.pipeline.groups((bits.size() + threads - 1u) / threads, 1);
+            stream << kernel.pipeline((bits.size() + threads - 1u) / threads, 1);
             GpuPerformance::record_readback(result_bytes);
-            stream << H::CopyBufferCommand{output.data, readback.data, 0, 0, result_bytes};
+            stream << output.data.copyTo(readback.data, 0, 0, result_bytes);
             finish(stream, batch);
         }
         if (!readback.data.read_bytes(std::as_writable_bytes(std::span(result))))
@@ -414,20 +414,20 @@ struct GpuRigidIntegrationPipeline::Impl {
         const auto staged_flags = stage(flags_upload, std::span(bits), batch);
         {
             Recording recording{*this};
-            std::optional<H::HardwareStream> standalone;
+            std::optional<H::Stream> standalone;
             if (!batch) standalone.emplace(executor);
             auto& stream = batch ? batch->record(submission_state) : *standalone;
             GpuPerformance::record_upload(damping.size() * sizeof(float));
-            stream << H::CopyBufferCommand{staged_input, input.data, 0, 0, damping.size() * sizeof(float)};
+            stream << staged_input.copyTo(input.data, 0, 0, damping.size() * sizeof(float));
             GpuPerformance::record_upload(bits.size() * sizeof(std::uint32_t));
-            stream << H::CopyBufferCommand{staged_flags, flags.data, 0, 0, bits.size() * sizeof(std::uint32_t)};
+            stream << staged_flags.copyTo(flags.data, 0, 0, bits.size() * sizeof(std::uint32_t));
             resident_velocity.input.bind(input.data);
             resident_velocity.flags.bind(flags.data);
             resident_velocity.output.bind(target.data);
             resident_velocity.resident_velocities.bind(source.buffer);
             resident_velocity.count = static_cast<std::uint32_t>(bits.size());
             GpuPerformance::record_dispatch();
-            stream << resident_velocity.pipeline.groups((bits.size() + threads - 1u) / threads, 1);
+            stream << resident_velocity.pipeline((bits.size() + threads - 1u) / threads, 1);
             finish(stream, batch, false);
         }
         return {target.data, static_cast<std::uint32_t>(bits.size()), submission_state};

@@ -374,8 +374,6 @@ int main(int argc, char **argv) {
     try {
         using namespace vision;
         Env::set_valid_check(false);
-        DynamicModule::clear_search_path();
-        RHIContext::instance().init(std::filesystem::current_path());
         static auto device = RHIContext::instance().create_device();
         device.init_rtx();
         Global::instance().set_device(&device);

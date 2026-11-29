@@ -3,7 +3,7 @@
 #include <corona/kernel/entity_id.h>
 namespace Corona { struct MeshMaterialDevice; }
 
-#include <horizon.h>
+#include <corona/gpu.h>
 
 #include <corona/events/geometry_system_events.h>
 #include <corona/events/scene_system_events.h>
@@ -120,10 +120,10 @@ struct MemoryReport {
  *
  */
 struct LODMeshBuffers {
-    Horizon::HardwareBuffer vertex_buffer;    // GPU 顶点缓冲（Vertex Shader 读取）
-    Horizon::HardwareBuffer index_buffer;     // GPU 索引缓冲（组装三角形）
-    Horizon::HardwareBuffer vertex_storage;   // GPU 顶点 StorageBuffer（Compute Shader 用）
-    Horizon::HardwareBuffer index_storage;    // GPU 索引 StorageBuffer（Compute Shader 用）
+    Gpu::Buffer vertex_buffer;    // GPU 顶点缓冲（Vertex Shader 读取）
+    Gpu::Buffer index_buffer;     // GPU 索引缓冲（组装三角形）
+    Gpu::Buffer vertex_storage;   // GPU 顶点 StorageBuffer（Compute Shader 用）
+    Gpu::Buffer index_storage;    // GPU 索引 StorageBuffer（Compute Shader 用）
     float  error            = 0.0f;  // 该级别的几何误差（QEM 计算得出，用于调试）
     float  screen_threshold = 1.0f;  // 屏幕占比阈值：低于此值时切换到此级别（legacy 回退用）
     // 模型空间几何误差（meshopt result_error × simplifyScale）。运行时 × actor_scale 得
@@ -350,10 +350,10 @@ class GeometrySystem : public Kernel::SystemBase {
     /// 渲染用的一组 GPU 缓冲（顶点/索引 + 对应 StorageBuffer）
     /// select_render_buffers 的入参（fallback）与返回值均为此类型。
     struct RenderMeshBuffers {
-        Horizon::HardwareBuffer vertex;
-        Horizon::HardwareBuffer index;
-        Horizon::HardwareBuffer vertex_storage;
-        Horizon::HardwareBuffer index_storage;
+        Gpu::Buffer vertex;
+        Gpu::Buffer index;
+        Gpu::Buffer vertex_storage;
+        Gpu::Buffer index_storage;
         std::uint32_t vertex_count = 0;
         std::uint32_t index_count = 0;
         std::uint32_t max_index = 0;
@@ -374,7 +374,7 @@ class GeometrySystem : public Kernel::SystemBase {
         uint32_t               object_id = 0;
         ktm::fmat4x4           instance_transform{ktm::fmat4x4::from_eye()};
         RenderMeshBuffers      geo;              ///< LOD 解析后的几何缓冲
-        Horizon::HardwareImage texture;          ///< 贴图句柄（null = 无贴图）
+        Gpu::HardwareImage texture;          ///< 贴图句柄（null = 无贴图）
         std::shared_ptr<const MeshMaterialDevice> material;
         std::uint32_t material_index = 0;
         std::array<float, 4>   material_color = {1.f, 1.f, 1.f, 1.f}; ///< 材质颜色 RGBA
@@ -525,14 +525,14 @@ class GeometrySystem : public Kernel::SystemBase {
     /// @param geometry_handle GeometryDevice 句柄
     /// @param mesh_index      子网格索引
     /// @return 各 LOD 级别的 (vertexBuffer, vertexStorageBuffer) 句柄对，含 LOD0
-    [[nodiscard]] std::vector<std::pair<Horizon::HardwareBuffer, Horizon::HardwareBuffer>>
+    [[nodiscard]] std::vector<std::pair<Gpu::Buffer, Gpu::Buffer>>
     get_skinning_targets(EntityId geometry_handle, uint32_t mesh_index) const;
 
     struct SkinningLodTarget {
         // Stable index in MeshData::lod_levels, independent of CPU residency.
         int source_lod_index = -1;
-        Horizon::HardwareBuffer vertex_buffer;
-        Horizon::HardwareBuffer storage_buffer;
+        Gpu::Buffer vertex_buffer;
+        Gpu::Buffer storage_buffer;
     };
 
     /// Simplified LODs only (LOD1..N), with their original MeshData::lod_levels

@@ -20,7 +20,7 @@
 namespace Corona::Systems {
 namespace {
 
-namespace H = Corona::Horizon;
+namespace H = Corona::Gpu;
 using namespace EmbeddedShader;
 
 constexpr std::uint32_t kThreads = 64;
@@ -33,18 +33,18 @@ static_assert(offsetof(Resource::Vertex, normal) == 3 * sizeof(float));
 static_assert(offsetof(Resource::Vertex, tex_coords) == 6 * sizeof(float));
 static_assert(Resource::MAX_BONE_INFLUENCE == 4);
 
-H::HardwareBuffer make_buffer(std::uint64_t bytes, H::BufferUsageFlags usage,
+H::Buffer make_buffer(std::uint64_t bytes, H::BufferUsageFlags usage,
                               H::CpuAccessMode access, const char* name) {
-    H::HardwareBufferDesc desc;
+    H::BufferDesc desc;
     desc.element_count = bytes / sizeof(float);
     desc.element_size = sizeof(float);
     desc.usage = usage;
     desc.cpu_access = access;
     desc.debug_name = name;
-    return H::HardwareBuffer(desc);
+    return H::Buffer(desc);
 }
 
-void write_buffer(const H::HardwareBuffer& buffer, std::span<const std::byte> bytes) {
+void write_buffer(const H::Buffer& buffer, std::span<const std::byte> bytes) {
     if (!buffer.write_bytes(bytes)) {
         throw std::runtime_error("GPU skinning upload staging write failed");
     }
@@ -53,8 +53,8 @@ void write_buffer(const H::HardwareBuffer& buffer, std::span<const std::byte> by
 // These proxies hold back-pointers used by auto-binding. Keep this object at a
 // stable address, and keep its HardwareBuffer members alive through recording.
 struct SkinKernel {
-    H::HardwareBuffer bind_buffer, id_buffer, weight_buffer, palette_buffer;
-    H::HardwareBuffer output_buffer;
+    H::Buffer bind_buffer, id_buffer, weight_buffer, palette_buffer;
+    H::Buffer output_buffer;
     EmbeddedShader::Array<float> bind_vertices;
     EmbeddedShader::Array<std::uint32_t> bone_ids;
     EmbeddedShader::Array<float> bone_weights;
@@ -175,9 +175,9 @@ struct SkinKernel {
         pipeline = make_compute_pipeline(shader, ktm::uvec3(kThreads, 1, 1));
     }
 
-    void bind(const H::HardwareBuffer& vertices, const H::HardwareBuffer& ids,
-              const H::HardwareBuffer& weights, const H::HardwareBuffer& matrices,
-              const H::HardwareBuffer& destination,
+    void bind(const H::Buffer& vertices, const H::Buffer& ids,
+              const H::Buffer& weights, const H::Buffer& matrices,
+              const H::Buffer& destination,
               std::uint32_t vertices_size, std::uint32_t matrices_size,
               std::uint32_t matrices_base) {
         bind_buffer = vertices; id_buffer = ids; weight_buffer = weights;
@@ -193,7 +193,7 @@ struct SkinKernel {
 // features missing from this EDSL, while reducing both launch count and scratch
 // traffic compared with a binary reduction. The host loop only generates AST.
 struct BoundsKernel {
-    H::HardwareBuffer source_buffer, destination_buffer;
+    H::Buffer source_buffer, destination_buffer;
     EmbeddedShader::Array<float> source;
     EmbeddedShader::Array<float> destination;
     Uint count;
@@ -234,7 +234,7 @@ struct BoundsKernel {
         pipeline = make_compute_pipeline(shader, ktm::uvec3(kThreads, 1, 1));
     }
 
-    void bind(const H::HardwareBuffer& input, const H::HardwareBuffer& output,
+    void bind(const H::Buffer& input, const H::Buffer& output,
               std::uint32_t input_count) {
         source_buffer = input; destination_buffer = output;
         source = source_buffer; destination = destination_buffer; count = input_count;
@@ -246,16 +246,16 @@ struct MeshCache {
     const Resource::Vertex* source_vertices{};
     const Resource::BoneWeights* source_weights{};
     std::uint32_t vertex_count{};
-    H::HardwareBuffer bind, ids, weights, output, bounds[2];
-    H::HardwareBuffer upload_bind, upload_ids, upload_weights;
-    H::HardwareBuffer readback, bounds_readback;
+    H::Buffer bind, ids, weights, output, bounds[2];
+    H::Buffer upload_bind, upload_ids, upload_weights;
+    H::Buffer readback, bounds_readback;
     bool shared_output{};
     bool pending_upload{true};
     bool pose_valid{}, readback_valid{};
     std::uint64_t pose_revision{};
     std::vector<GpuSkinningPipeline::Matrix> finals;
     std::array<float, kBoundsFloats> reduced_bounds{};
-    H::HardwareBuffer vertex_target, storage_target;
+    H::Buffer vertex_target, storage_target;
 
     explicit MeshCache(const GpuSkinningPipeline::Request& request)
         : revision(request.revision), source_vertices(request.vertices.data()),
@@ -328,14 +328,14 @@ struct MeshCache {
 }  // namespace
 
 struct GpuSkinningPipeline::Impl {
-    H::HardwareExecutor executor;
+    H::Queue executor;
     SkinKernel skin;
     BoundsKernel vertex_bounds{true};
     BoundsKernel reduce;
-    H::HardwareBuffer palette, palette_upload;
+    H::Buffer palette, palette_upload;
     std::size_t palette_capacity{};
     std::unordered_map<std::uint64_t, std::unique_ptr<MeshCache>> meshes;
-    H::SubmitReceipt last_receipt;
+    H::Submission last_receipt;
     bool completion_unknown{};
     std::uint64_t submissions{};
 
@@ -466,7 +466,7 @@ std::vector<GpuSkinningPipeline::Result> GpuSkinningPipeline::update_batch(
             impl_->upload_palette(finals);
             const auto palette_bytes = std::max<std::size_t>(finals.size(), 1u) * 16u * sizeof(float);
             GpuPerformance::record_upload(palette_bytes);
-            stream << H::CopyBufferCommand{impl_->palette_upload, impl_->palette, 0, 0, palette_bytes};
+            stream << impl_->palette_upload.copyTo(impl_->palette, 0, 0, palette_bytes);
         }
         for (const auto& item : work) {
             const auto& request = *item.request;
@@ -479,44 +479,44 @@ std::vector<GpuSkinningPipeline::Result> GpuSkinningPipeline::update_batch(
                 GpuPerformance::record_work_items(cached.vertex_count);
                 if (cached.pending_upload) {
                     GpuPerformance::record_upload(bytes + cached.ids.get_byte_size() + cached.weights.get_byte_size());
-                    stream << H::CopyBufferCommand{cached.upload_bind, cached.bind, 0, 0, bytes};
-                    stream << H::CopyBufferCommand{cached.upload_ids, cached.ids, 0, 0, cached.ids.get_byte_size()};
-                    stream << H::CopyBufferCommand{cached.upload_weights, cached.weights, 0, 0, cached.weights.get_byte_size()};
+                    stream << cached.upload_bind.copyTo(cached.bind, 0, 0, bytes);
+                    stream << cached.upload_ids.copyTo(cached.ids, 0, 0, cached.ids.get_byte_size());
+                    stream << cached.upload_weights.copyTo(cached.weights, 0, 0, cached.weights.get_byte_size());
                 }
                 impl_->skin.bind(cached.bind, cached.ids, cached.weights, impl_->palette,
                                  cached.output, cached.vertex_count,
                                  item.bone_count, item.palette_base);
                 GpuPerformance::record_dispatch();
-                stream << impl_->skin.pipeline.groups((cached.vertex_count + kThreads - 1u) / kThreads, 1);
+                stream << impl_->skin.pipeline((cached.vertex_count + kThreads - 1u) / kThreads, 1);
 
                 impl_->vertex_bounds.bind(cached.output, cached.bounds[0], cached.vertex_count);
                 std::uint32_t count = (cached.vertex_count + kBoundsFanIn - 1u) / kBoundsFanIn;
                 GpuPerformance::record_dispatch();
-                stream << impl_->vertex_bounds.pipeline.groups((count + kThreads - 1u) / kThreads, 1);
+                stream << impl_->vertex_bounds.pipeline((count + kThreads - 1u) / kThreads, 1);
                 unsigned source = 0;
                 while (count > 1u) {
                     impl_->reduce.bind(cached.bounds[source], cached.bounds[1u - source], count);
                     const std::uint32_t output_count = (count + kBoundsFanIn - 1u) / kBoundsFanIn;
                     GpuPerformance::record_dispatch();
-                    stream << impl_->reduce.pipeline.groups((output_count + kThreads - 1u) / kThreads, 1);
+                    stream << impl_->reduce.pipeline((output_count + kThreads - 1u) / kThreads, 1);
                     source = 1u - source;
                     count = output_count;
                 }
                 GpuPerformance::record_readback(kBoundsFloats * sizeof(float));
-                stream << H::CopyBufferCommand{cached.bounds[source], cached.bounds_readback, 0, 0,
-                                              kBoundsFloats * sizeof(float)};
+                stream << cached.bounds[source].copyTo(cached.bounds_readback, 0, 0,
+                                              kBoundsFloats * sizeof(float));
             }
             if (item.copy_vertex) {
                 GpuPerformance::record_device_copy(bytes);
-                stream << H::CopyBufferCommand{cached.output, request.vertex_buffer, 0, 0, bytes};
+                stream << cached.output.copyTo(request.vertex_buffer, 0, 0, bytes);
             }
             if (item.copy_storage) {
                 GpuPerformance::record_device_copy(bytes);
-                stream << H::CopyBufferCommand{cached.output, request.storage_buffer, 0, 0, bytes};
+                stream << cached.output.copyTo(request.storage_buffer, 0, 0, bytes);
             }
             if (item.copy_readback) {
                 GpuPerformance::record_readback(bytes);
-                stream << H::CopyBufferCommand{cached.output, cached.readback, 0, 0, bytes};
+                stream << cached.output.copyTo(cached.readback, 0, 0, bytes);
             }
         }
 

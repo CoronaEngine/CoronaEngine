@@ -31,10 +31,10 @@ constexpr int kMaxCatchUpSteps = 4;
 // or physical time are involved. Empty dispatches would skip native creation.
 GpuRigidVelocityView warmup_velocities() {
     const std::array<float, 24> zeroes{};
-    auto desc = Horizon::HardwareBufferDesc::typed<float>(zeroes.size(),
-        Horizon::BufferUsage_Storage | Horizon::BufferUsage_TransferSrc | Horizon::BufferUsage_TransferDst,
+    auto desc = Gpu::BufferDesc::typed<float>(zeroes.size(),
+        Gpu::BufferUsage_Storage | Gpu::BufferUsage_TransferSrc | Gpu::BufferUsage_TransferDst,
         "mechanics.startup.velocities");
-    return {Horizon::HardwareBuffer(desc, std::as_bytes(std::span(zeroes))), 4};
+    return {Gpu::Buffer(desc, std::as_bytes(std::span(zeroes))), 4};
 }
 
 void warmup_pipeline(GpuSkinningPipeline& pipeline) {

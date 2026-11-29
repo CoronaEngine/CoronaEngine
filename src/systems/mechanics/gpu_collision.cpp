@@ -23,7 +23,7 @@
 
 namespace Corona::Systems {
 namespace {
-namespace H = Corona::Horizon;
+namespace H = Corona::Gpu;
 namespace M = GpuCollisionMath;
 using namespace EmbeddedShader;
 constexpr std::uint32_t threads = 64, fan = 8, record_size = 12, node_size = 14, bounds_size = 7;
@@ -34,38 +34,38 @@ constexpr std::uint32_t surface_walkers = 1024;
 // that value is a finite sentinel with ample range for engine coordinates.
 constexpr float huge = std::numeric_limits<float>::max() * 0.5f;
 
-H::HardwareBuffer buffer(std::size_t words, H::BufferUsageFlags usage,
+H::Buffer buffer(std::size_t words, H::BufferUsageFlags usage,
                          H::CpuAccessMode cpu = H::CpuAccessMode::None) {
-    H::HardwareBufferDesc d;
+    H::BufferDesc d;
     d.element_count = std::max<std::size_t>(words, 1);
     d.element_size = 4;
     d.usage = usage;
     d.cpu_access = cpu;
     d.debug_name = "mechanics.collision";
-    return H::HardwareBuffer(d);
+    return H::Buffer(d);
 }
 constexpr auto device_usage = H::BufferUsage_Storage | H::BufferUsage_TransferSrc | H::BufferUsage_TransferDst;
 template <class T>
-H::HardwareBuffer upload(std::span<const T> data) {
+H::Buffer upload(std::span<const T> data) {
     auto b = buffer(data.size_bytes() / 4, H::BufferUsage_TransferSrc, H::CpuAccessMode::Write);
     if (!data.empty() && !b.write_bytes(std::as_bytes(data))) throw std::runtime_error("GPU collision upload failed");
     return b;
 }
 template <class T>
-H::HardwareBuffer upload(const std::vector<T>& data) { return upload(std::span<const T>(data)); }
-void launch(H::HardwareStream& stream, H::ComputePipeline<>& pipeline, std::uint32_t n) {
+H::Buffer upload(const std::vector<T>& data) { return upload(std::span<const T>(data)); }
+void launch(H::Stream& stream, H::ComputePipeline<>& pipeline, std::uint32_t n) {
     if (n) {
         GpuPerformance::record_dispatch();
-        stream << pipeline.groups((n + threads - 1u) / threads, 1);
+        stream << pipeline((n + threads - 1u) / threads, 1);
     }
 }
 
 // Proxies and the HardwareBuffer objects they point at have stable addresses.
 template <class T>
 struct Binding {
-    H::HardwareBuffer handle;
+    H::Buffer handle;
     EmbeddedShader::Array<T> values;
-    void bind(const H::HardwareBuffer& b) {
+    void bind(const H::Buffer& b) {
         handle = b;
         values = handle;
     }
@@ -777,9 +777,9 @@ struct Mesh {
     std::uint64_t snapshot_shape_version{};
     std::uint32_t vertices{}, triangles{}, node_count{};
     std::uint32_t ground_walkers{1};
-    H::HardwareBuffer local, previous, world, indices, nodes, leaves, order, bounds;
-    H::HardwareBuffer ground_snapshot, ground_world, ground_bounds;
-    std::vector<std::pair<H::HardwareBuffer, H::HardwareBuffer>> uploads;
+    H::Buffer local, previous, world, indices, nodes, leaves, order, bounds;
+    H::Buffer ground_snapshot, ground_world, ground_bounds;
+    std::vector<std::pair<H::Buffer, H::Buffer>> uploads;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
     std::vector<GpuCollisionPipeline::VertexSource> sources, completed_sources;
     GpuCollisionPipeline::Matrix prepared_matrix{}, ground_prepared_matrix{};
@@ -790,7 +790,7 @@ struct Mesh {
     float winding{1.0f};
 };
 struct Scratch {
-    H::HardwareBuffer data[2], readback;
+    H::Buffer data[2], readback;
     std::uint32_t capacity{};
     void ensure(std::uint32_t count) {
         if (count > capacity) {
@@ -812,7 +812,7 @@ void validate_point(const GpuCollisionPipeline::Point& point) {
 }  // namespace
 
 struct GpuCollisionPipeline::Impl {
-    H::HardwareExecutor executor;
+    H::Queue executor;
     TransformKernel transform;
     RefitKernel refit;
     ContactKernel contact;
@@ -823,7 +823,7 @@ struct GpuCollisionPipeline::Impl {
     std::unique_ptr<MeshSweepKernel> mesh_turn;
     std::unique_ptr<MeshSlideKernel> mesh_slide;
     std::unique_ptr<ReduceKernel> reduce_sweep;
-    H::HardwareBuffer motion_state, motion_contact, motion_callback;
+    H::Buffer motion_state, motion_contact, motion_callback;
     ReduceKernel reduce_contact{Reduction::Contact}, reduce_vertex{Reduction::Vertex}, reduce_ground{Reduction::Ground};
     std::unordered_map<std::uint64_t, std::unique_ptr<Mesh>> meshes;
     struct CachedContact {
@@ -839,7 +839,7 @@ struct GpuCollisionPipeline::Impl {
     Scratch working, ground_working, contact_pages;
     bool poisoned{};
     std::uint64_t submissions{};
-    H::SubmitReceipt last_receipt;
+    H::Submission last_receipt;
 
     // Recording mutates host cache state. If recording/commit fails, prohibit
     // reuse rather than publishing cache flags for commands that never ran.
@@ -890,7 +890,7 @@ struct GpuCollisionPipeline::Impl {
         s.data[1] = workspace.data[1];
         return s;
     }
-    void finish(H::HardwareStream& stream, bool wait_for_completion = true) {
+    void finish(H::Stream& stream, bool wait_for_completion = true) {
         poisoned = true;
         // Chain device work, including disjoint meshes, without a CPU fence
         // between pose capture and its consumer. Queue submissions retain the
@@ -912,11 +912,11 @@ struct GpuCollisionPipeline::Impl {
             s->data[1] = {};
         }
     }
-    void prepare(H::HardwareStream& stream, const Instance& instance, bool tree, bool world = true) {
+    void prepare(H::Stream& stream, const Instance& instance, bool tree, bool world = true) {
         auto& m = mesh(instance.key);
         for (const auto& [src, dst] : m.uploads) {
             GpuPerformance::record_upload(dst.get_byte_size());
-            stream << H::CopyBufferCommand{src, dst, 0, 0, dst.get_byte_size()};
+            stream << src.copyTo(dst, 0, 0, dst.get_byte_size());
         }
         // Move staging into the batch lifetime; repeated prepare must not replay
         // bind uploads after skin import. Recording failures poison the backend.
@@ -926,7 +926,7 @@ struct GpuCollisionPipeline::Impl {
         if (m.pending_pose) {
             m.shape_version = ++next_shape_version;
             GpuPerformance::record_device_copy(m.local.get_byte_size());
-            if (m.pose_initialized) stream << H::CopyBufferCommand{m.local, m.previous, 0, 0, m.local.get_byte_size()};
+            if (m.pose_initialized) stream << m.local.copyTo(m.previous, 0, 0, m.local.get_byte_size());
             for (const auto& s : m.sources) {
                 transform.source.bind(s.buffer);
                 transform.destination.bind(m.local);
@@ -936,7 +936,7 @@ struct GpuCollisionPipeline::Impl {
                 transform.matrix.bind(s.transform);
                 launch(stream, transform.pipeline, s.vertex_count);
             }
-            if (!m.pose_initialized) stream << H::CopyBufferCommand{m.local, m.previous, 0, 0, m.local.get_byte_size()};
+            if (!m.pose_initialized) stream << m.local.copyTo(m.previous, 0, 0, m.local.get_byte_size());
             m.pose_initialized = true;
             m.pending_pose = false;
             m.sources.clear();
@@ -961,7 +961,7 @@ struct GpuCollisionPipeline::Impl {
             m.tree_valid = true;
         }
     }
-    void refit_tree(H::HardwareStream& stream, const Mesh& m, const H::HardwareBuffer& vertices, const H::HardwareBuffer& bounds) {
+    void refit_tree(H::Stream& stream, const Mesh& m, const H::Buffer& vertices, const H::Buffer& bounds) {
         refit.vertices.bind(vertices);
         refit.bounds.bind(bounds);
         refit.indices.bind(m.indices);
@@ -974,7 +974,7 @@ struct GpuCollisionPipeline::Impl {
             launch(stream, refit.pipeline, count);
         }
     }
-    void prepare_ground_snapshot(H::HardwareStream& stream, const Instance& instance) {
+    void prepare_ground_snapshot(H::Stream& stream, const Instance& instance) {
         auto& m = mesh(instance.key);
         // snapshot_ground already consumed bind uploads and captured the local
         // pose. Preparing a snapshot must not transform or refit the live pose.
@@ -995,9 +995,9 @@ struct GpuCollisionPipeline::Impl {
             m.ground_tree_valid = true;
         }
     }
-    std::vector<H::HardwareBuffer> in_flight_uploads;
-    void reduce(H::HardwareStream& stream, Scratch& s, std::uint32_t count, ReduceKernel& kernel,
-                const H::HardwareBuffer* destination = nullptr, std::uint32_t destination_record = 0) {
+    std::vector<H::Buffer> in_flight_uploads;
+    void reduce(H::Stream& stream, Scratch& s, std::uint32_t count, ReduceKernel& kernel,
+                const H::Buffer* destination = nullptr, std::uint32_t destination_record = 0) {
         unsigned source = 0;
         while (count > 1u) {
             kernel.input.bind(s.data[source]);
@@ -1009,11 +1009,11 @@ struct GpuCollisionPipeline::Impl {
         }
         if (destination) {
             GpuPerformance::record_device_copy(record_size * sizeof(float));
-            stream << H::CopyBufferCommand{s.data[source], *destination, 0,
-                std::size_t(destination_record) * record_size * sizeof(float), record_size * sizeof(float)};
+            stream << s.data[source].copyTo(*destination, 0,
+                std::size_t(destination_record) * record_size * sizeof(float), record_size * sizeof(float));
         } else {
             GpuPerformance::record_readback(record_size * sizeof(float));
-            stream << H::CopyBufferCommand{s.data[source], s.readback, 0, 0, record_size * sizeof(float)};
+            stream << s.data[source].copyTo(s.readback, 0, 0, record_size * sizeof(float));
         }
     }
     std::array<float, record_size> read(std::size_t slot) {
@@ -1277,7 +1277,7 @@ void GpuCollisionPipeline::snapshot_ground(std::span<const std::uint64_t> keys) 
             m.ground_bounds = buffer(std::size_t(m.node_count) * bounds_size, device_usage);
         }
         GpuPerformance::record_device_copy(m.local.get_byte_size());
-        stream << H::CopyBufferCommand{m.local, m.ground_snapshot, 0, 0, m.local.get_byte_size()};
+        stream << m.local.copyTo(m.ground_snapshot, 0, 0, m.local.get_byte_size());
         m.snapshot_valid = true;
         m.snapshot_shape_version = m.shape_version;
         m.ground_world_valid = false;
@@ -1562,7 +1562,7 @@ std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_m
     auto staging=upload(std::span<const float>(initial));
     Impl::Recording recording{*impl_};
     auto stream=impl_->executor.stream();
-    stream << H::CopyBufferCommand{staging,impl_->motion_state,0,0,sizeof(initial)};
+    stream << staging.copyTo(impl_->motion_state,0,0,sizeof(initial));
     impl_->prepare(stream,moving,true);
     for(const auto& obstacle:obstacles) impl_->prepare(stream,obstacle,true);
     for(int pass=turn!=0 ? -1 : 0;pass<7;++pass) {
@@ -1593,7 +1593,7 @@ std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_m
     // No per-contact, per-iteration, vertex, depth or image readbacks. This is
     // the single compact completion record used for the frontend callback.
     GpuPerformance::record_readback(24*sizeof(float));
-    stream << H::CopyBufferCommand{impl_->motion_state,impl_->motion_callback,0,0,24*sizeof(float)};
+    stream << impl_->motion_state.copyTo(impl_->motion_callback,0,0,24*sizeof(float));
     impl_->in_flight_uploads.push_back(staging);
     impl_->finish(stream,false);
     // A compact completion record is read on a worker. The mechanics thread
@@ -1603,7 +1603,7 @@ std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_m
         Corona::Concurrency::TaskClass::Realtime,
         [receipt=impl_->last_receipt,buffer=impl_->motion_callback,
         uploads=std::move(impl_->in_flight_uploads)]() -> MeshMotionResult {
-        H::HardwareExecutor completion;completion.wait_completed(receipt);
+        H::Queue completion;completion.wait_completed(receipt);
         std::array<float,24> r{};
         if(!buffer.read_bytes(std::as_writable_bytes(std::span(r))))throw std::runtime_error("Mesh motion callback transfer failed");
         return {{r[0],r[1],r[2]},{r[12],r[13],r[14]},r[9]>0,r[10]>0,r[11]>0,

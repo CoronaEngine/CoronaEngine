@@ -1,6 +1,6 @@
 #pragma once
 
-#include <horizon.h>
+#include <corona/gpu.h>
 #include <functional>
 #include <vector>
 
@@ -10,18 +10,18 @@ namespace Corona::Systems::GeometryDetail {
 // completes. Waiting for queue idle here would also wait for unrelated renders.
 class UploadBatch {
 public:
-    void copy_buffer(Horizon::HardwareBuffer source, Horizon::HardwareBuffer target,
+    void copy_buffer(Gpu::Buffer source, Gpu::Buffer target,
                      std::size_t bytes) {
-        copies_.emplace_back([source, target, bytes](Horizon::HardwareStream& stream) {
-            stream << Horizon::CopyBufferCommand{source, target, 0, 0, bytes};
+        copies_.emplace_back([source, target, bytes](Gpu::Stream& stream) {
+            stream << source.copyTo(target, 0, 0, bytes);
         });
         account(bytes);
     }
 
-    void copy_image(Horizon::HardwareBuffer source, Horizon::HardwareImage target,
+    void copy_image(Gpu::Buffer source, Gpu::HardwareImage target,
                     std::size_t bytes) {
-        copies_.emplace_back([source, target](Horizon::HardwareStream& stream) {
-            stream << target.copy_from(source);
+        copies_.emplace_back([source, target](Gpu::Stream& stream) {
+            stream << source.copyTo(target);
         });
         account(bytes);
     }
@@ -30,7 +30,7 @@ public:
         if (copies_.empty()) return;
         auto stream = executor_.stream();
         for (const auto& copy : copies_) copy(stream);
-        const auto receipt = stream << Horizon::commit();
+        const auto receipt = stream << Gpu::commit();
         executor_.wait_completed(receipt);
         copies_.clear();
         bytes_ = 0;
@@ -42,8 +42,8 @@ private:
         // Bound staging memory even for a single mesh with several large maps.
         if (bytes_ >= 32 * 1024 * 1024) finish();
     }
-    Horizon::HardwareExecutor executor_;
-    std::vector<std::function<void(Horizon::HardwareStream&)>> copies_;
+    Gpu::Queue executor_;
+    std::vector<std::function<void(Gpu::Stream&)>> copies_;
     std::size_t bytes_ = 0;
 };
 

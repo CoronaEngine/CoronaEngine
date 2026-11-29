@@ -100,15 +100,15 @@ std::unordered_set<std::string> g_invalid_mesh_slot_logs;
 }
 
 template <typename T>
-Horizon::HardwareBuffer make_geometry_buffer(const std::vector<T>& data,
-                                             Horizon::BufferUsageFlags usage,
+Gpu::Buffer make_geometry_buffer(const std::vector<T>& data,
+                                             Gpu::BufferUsageFlags usage,
                                              std::string name = {}) {
-    Horizon::HardwareBufferDesc desc;
+    Gpu::BufferDesc desc;
     desc.element_count = data.size();
     desc.element_size = static_cast<uint32_t>(sizeof(T));
     desc.usage = usage;
     desc.debug_name = std::move(name);
-    return Horizon::HardwareBuffer(desc, std::as_bytes(std::span<const T>(data.data(), data.size())));
+    return Gpu::Buffer(desc, std::as_bytes(std::span<const T>(data.data(), data.size())));
 }
 
 }  // namespace
@@ -1057,10 +1057,10 @@ void GeometrySystem::evict_lods_for_actor(std::uintptr_t actor) {
                     for (size_t lvl = 1; lvl < cit->second.levels.size(); ++lvl) {
                         auto& buf = cit->second.levels[lvl];
                         if (!buf.ready) continue;
-                        buf.vertex_buffer  = Horizon::HardwareBuffer{};
-                        buf.index_buffer = Horizon::HardwareBuffer{};
-                        buf.vertex_storage = Horizon::HardwareBuffer{};
-                        buf.index_storage  = Horizon::HardwareBuffer{};
+                        buf.vertex_buffer  = Gpu::Buffer{};
+                        buf.index_buffer = Gpu::Buffer{};
+                        buf.vertex_storage = Gpu::Buffer{};
+                        buf.index_storage  = Gpu::Buffer{};
                         buf.mesh_mem       = Corona::Memory::GpuMemToken{};
                         buf.ready          = false;
                     }
@@ -2713,11 +2713,11 @@ const LODMeshBuffers* GeometrySystem::resolve_lod_buffers(
     return level.ready ? &level : nullptr;
 }
 
-std::vector<std::pair<Horizon::HardwareBuffer, Horizon::HardwareBuffer>>
+std::vector<std::pair<Gpu::Buffer, Gpu::Buffer>>
 GeometrySystem::get_skinning_targets(EntityId geometry_handle, uint32_t mesh_index) const {
     // 单次 shared_lock 拷出该 mesh 所有 LOD 级别的 (vertex, vertex_storage) 句柄对。
     // 句柄为引用计数拷贝，拷出后保活底层 buffer，供调用方锁外使用。
-    std::vector<std::pair<Horizon::HardwareBuffer, Horizon::HardwareBuffer>> out;
+    std::vector<std::pair<Gpu::Buffer, Gpu::Buffer>> out;
     std::shared_lock lock(impl_->lod_cache_mutex);
     auto it = impl_->lod_cache.find(Impl::make_lod_key(geometry_handle, mesh_index));
     if (it == impl_->lod_cache.end()) return out;
@@ -3711,10 +3711,10 @@ void GeometrySystem::reconcile_lod_residency() {
                 if (this_frame < lvl.last_demand_frame + Impl::kSharedLodFreeGraceFrames) continue;
                 if (now_ms < lvl.last_demand_ms + Impl::kSharedLodFreeGraceMs) continue;
                 lvl.ready          = false;
-                lvl.vertex_buffer  = Horizon::HardwareBuffer{};
-                lvl.index_buffer = Horizon::HardwareBuffer{};
-                lvl.vertex_storage = Horizon::HardwareBuffer{};
-                lvl.index_storage  = Horizon::HardwareBuffer{};
+                lvl.vertex_buffer  = Gpu::Buffer{};
+                lvl.index_buffer = Gpu::Buffer{};
+                lvl.vertex_storage = Gpu::Buffer{};
+                lvl.index_storage  = Gpu::Buffer{};
                 lvl.mesh_mem       = Corona::Memory::GpuMemToken{};
                 ++impl_->diag_lod_frees;
                 --ready_count;
@@ -4168,10 +4168,10 @@ void GeometrySystem::reconcile_lod_residency() {
                         auto& lvl = cit->second.levels[lvl_idx];
                         lvl.ready          = false;
                         ++impl_->diag_lod_frees;
-                        lvl.vertex_buffer  = Horizon::HardwareBuffer{};
-                        lvl.index_buffer = Horizon::HardwareBuffer{};
-                        lvl.vertex_storage = Horizon::HardwareBuffer{};
-                        lvl.index_storage  = Horizon::HardwareBuffer{};
+                        lvl.vertex_buffer  = Gpu::Buffer{};
+                        lvl.index_buffer = Gpu::Buffer{};
+                        lvl.vertex_storage = Gpu::Buffer{};
+                        lvl.index_storage  = Gpu::Buffer{};
                         lvl.mesh_mem       = Corona::Memory::GpuMemToken{};
                         if (lvl_idx == 0) freed_lod0 = true;
                     }
@@ -4204,10 +4204,10 @@ void GeometrySystem::reconcile_lod_residency() {
         for (const auto mesh_idx : eviction.mesh_indices) {
             if (mesh_idx >= geom_write->mesh_handles.size()) continue;
             auto& md = geom_write->mesh_handles[mesh_idx];
-            md.vertexBuffer        = Horizon::HardwareBuffer{};
-            md.indexBuffer         = Horizon::HardwareBuffer{};
-            md.vertexStorageBuffer = Horizon::HardwareBuffer{};
-            md.indexStorageBuffer  = Horizon::HardwareBuffer{};
+            md.vertexBuffer        = Gpu::Buffer{};
+            md.indexBuffer         = Gpu::Buffer{};
+            md.vertexStorageBuffer = Gpu::Buffer{};
+            md.indexStorageBuffer  = Gpu::Buffer{};
             md.mesh_mem            = Corona::Memory::GpuMemToken{};
             CFW_LOG_NOTICE("[LOD] evicted LOD0 from VRAM: geom={} mesh={}",
                            eviction.geometry_handle, mesh_idx);
@@ -4494,10 +4494,10 @@ void GeometrySystem::process_pending_lod_builds() {
                     && static_cast<size_t>(old_lvl) < cit->second.levels.size()) {
                     auto& old = cit->second.levels[old_lvl];
                     old.ready          = false;
-                    old.vertex_buffer  = Horizon::HardwareBuffer{};
-                    old.index_buffer = Horizon::HardwareBuffer{};
-                    old.vertex_storage = Horizon::HardwareBuffer{};
-                    old.index_storage  = Horizon::HardwareBuffer{};
+                    old.vertex_buffer  = Gpu::Buffer{};
+                    old.index_buffer = Gpu::Buffer{};
+                    old.vertex_storage = Gpu::Buffer{};
+                    old.index_storage  = Gpu::Buffer{};
                     old.mesh_mem       = Corona::Memory::GpuMemToken{};
                     ++impl_->diag_lod_frees;
                 }
@@ -4775,7 +4775,7 @@ namespace {
 void log_invalid_mesh_slot_once(EntityId geometry_handle,
                                 std::uint32_t mesh_index,
                                 const GeometrySystem::RenderMeshBuffers& geo,
-                                const Horizon::HardwareImage& texture) {
+                                const Gpu::HardwareImage& texture) {
     const std::string key = std::to_string(geometry_handle) + ":" + std::to_string(mesh_index);
     {
         std::lock_guard lock(g_invalid_mesh_slot_log_mutex);

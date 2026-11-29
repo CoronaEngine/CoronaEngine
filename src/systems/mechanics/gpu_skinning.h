@@ -10,7 +10,7 @@
 #include <vector>
 
 #include <corona/resource/types/scene.h>
-#include <horizon.h>
+#include <corona/gpu.h>
 
 namespace Corona::Systems {
 
@@ -35,20 +35,20 @@ public:
         std::uint64_t revision{};
         std::span<const Resource::Vertex> vertices;
         std::span<const Resource::BoneWeights> weights;
-        Horizon::HardwareBuffer vertex_buffer;
-        Horizon::HardwareBuffer storage_buffer;
+        Gpu::Buffer vertex_buffer;
+        Gpu::Buffer storage_buffer;
         bool readback{true};
         // Opt in only when these render targets are exclusively written by this
         // pipeline. An identical palette can then reuse the completed pose.
         bool reuse_unchanged{};
         // Optional actual dispatch destination (packed Resource::Vertex, Storage | TransferSrc).
-        Horizon::HardwareBuffer output_target;
+        Gpu::Buffer output_target;
     };
 
     struct Result {
         std::uint64_t key{};
         // Device-resident packed vertices, shared directly with collision kernels.
-        Horizon::HardwareBuffer output;
+        Gpu::Buffer output;
         // Packed Resource::Vertex bytes. Empty when Request::readback is false.
         std::vector<std::byte> vertices;
         std::array<float, 3> min_xyz{};

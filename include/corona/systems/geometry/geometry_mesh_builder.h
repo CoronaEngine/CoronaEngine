@@ -1,6 +1,6 @@
 #pragma once
 
-#include <horizon.h>
+#include <corona/gpu.h>
 
 #include <corona/shared_data_hub.h>  // MeshDevice
 
@@ -23,7 +23,7 @@ namespace Corona::Systems {
 /// texture created for an early batch remains reusable by later batches.
 struct SceneGpuTextureCache {
     struct Entry {
-        Horizon::HardwareImage image;
+        Gpu::HardwareImage image;
         std::shared_ptr<Corona::Memory::GpuMemToken> mem;
         std::size_t gpu_bytes = 0;
         bool valid = false;

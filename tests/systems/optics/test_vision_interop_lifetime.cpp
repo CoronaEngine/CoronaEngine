@@ -1,5 +1,5 @@
 #include "vision/vision_interop_lifetime.h"
-#include <horizon.h>
+#include <corona/gpu.h>
 
 #include <cstdlib>
 #include <iostream>
@@ -23,7 +23,7 @@ void expect(bool condition, std::string_view message) {
     }
 }
 
-using Receipt = Corona::Horizon::SubmitReceipt;
+using Receipt = Corona::Gpu::Submission;
 
 void interop_resources_are_released_only_after_submissions_finish() {
     std::unordered_map<std::uintptr_t, Receipt> receipts{

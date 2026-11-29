@@ -2,7 +2,7 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
-#include <horizon.h>
+#include <corona/gpu.h>
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>
 #include <Codegen/CustomLibrary.h>
@@ -18,7 +18,7 @@
 
 namespace Corona::Systems {
 namespace {
-namespace H = Corona::Horizon;
+namespace H = Corona::Gpu;
 using namespace EmbeddedShader;
 using Vec = std::array<Float, 3>;
 constexpr std::uint32_t threads = 64, reduction_width = 64;
@@ -31,9 +31,9 @@ static_assert(sizeof(GpuContactSolverPipeline::ContactResult) == result_words * 
 
 template <class T>
 struct Binding {
-    H::HardwareBuffer handle;
+    H::Buffer handle;
     EmbeddedShader::Array<T> values;
-    void bind(const H::HardwareBuffer& value) { handle = value; values = handle; }
+    void bind(const H::Buffer& value) { handle = value; values = handle; }
 };
 using Floats = Binding<float>;
 using UInts = Binding<std::uint32_t>;
@@ -364,15 +364,15 @@ struct ReduceKernel {
 
 struct Workspace {
     std::size_t capacity{};
-    H::HardwareBuffer data;
+    H::Buffer data;
     void ensure(std::size_t words, H::BufferUsageFlags usage, H::CpuAccessMode cpu = H::CpuAccessMode::None) {
         words = std::max<std::size_t>(1, words);
         if (capacity >= words && capacity <= std::max<std::size_t>(4096, words * 4)) return;
-        H::HardwareBufferDesc desc;
+        H::BufferDesc desc;
         desc.element_count = words; desc.element_size = sizeof(float);
         desc.usage = usage; desc.cpu_access = cpu;
         desc.debug_name = "mechanics.contact_solver";
-        data = H::HardwareBuffer(desc); capacity = words;
+        data = H::Buffer(desc); capacity = words;
     }
 };
 template <std::size_t N>
@@ -460,7 +460,7 @@ struct Islands {
 }  // namespace
 
 struct GpuContactSolverPipeline::Impl {
-    H::HardwareExecutor executor;
+    H::Queue executor;
     GatherKernel gather;
     SolveKernel solve_kernel;
     ReduceKernel reduce;
@@ -470,7 +470,7 @@ struct GpuContactSolverPipeline::Impl {
     bool poisoned{};
     std::uint32_t valid_velocity_count{};
     std::uint64_t submissions{};
-    H::SubmitReceipt last_receipt;
+    H::Submission last_receipt;
     struct Recording {
         Impl& owner;
         int exceptions{std::uncaught_exceptions()};
@@ -484,7 +484,7 @@ struct GpuContactSolverPipeline::Impl {
     void usable() const {
         if (poisoned) throw std::runtime_error("GPU contact solver submission is unconfirmed");
     }
-    void finish(H::HardwareStream& stream) {
+    void finish(H::Stream& stream) {
         poisoned = true; last_receipt = {};
         {
             GpuPerformance::OperationScope timing{GpuPerformance::Operation::Commit};
@@ -589,7 +589,7 @@ struct GpuContactSolverPipeline::Impl {
             const auto copy = [&](const Workspace& from, const Workspace& to, std::size_t begin, std::size_t count) {
                 if (count) {
                     GpuPerformance::record_upload(count * sizeof(float));
-                    stream << H::CopyBufferCommand{from.data, to.data, begin * sizeof(float), 0, count * sizeof(float)};
+                    stream << from.data.copyTo(to.data, begin * sizeof(float), 0, count * sizeof(float));
                 }
             };
             if (source) {
@@ -597,7 +597,7 @@ struct GpuContactSolverPipeline::Impl {
                 gather.source.bind(source->buffer); gather.indices.bind(source_indices.data); gather.velocities.bind(velocities.data);
                 gather.count = static_cast<std::uint32_t>(input_bodies.size());
                 GpuPerformance::record_dispatch();
-                stream << gather.pipeline.groups((static_cast<std::uint32_t>(input_bodies.size()) + threads - 1u) / threads, 1);
+                stream << gather.pipeline((static_cast<std::uint32_t>(input_bodies.size()) + threads - 1u) / threads, 1);
             } else {
                 copy(upload_floats, velocities, 0, input_bodies.size() * 6u);
             }
@@ -622,24 +622,24 @@ struct GpuContactSolverPipeline::Impl {
                 for (std::uint32_t iteration = 0; iteration < p.iterations; ++iteration) {
                     kernel.iteration = iteration;
                     GpuPerformance::record_dispatch();
-                    stream << kernel.pipeline.groups((island_count + threads - 1u) / threads, 1);
+                    stream << kernel.pipeline((island_count + threads - 1u) / threads, 1);
                     std::uint32_t reduction_count = island_count, destination = 0;
-                    H::HardwareBuffer source = maxima.data;
+                    H::Buffer source = maxima.data;
                     do {
                         const auto groups = (reduction_count + reduction_width - 1u) / reduction_width;
                         reduce.input.bind(source); reduce.output.bind(reductions[destination].data);
                         reduce.count = reduction_count; reduce.final_level = groups == 1 ? 1u : 0u;
                         GpuPerformance::record_dispatch();
-                        stream << reduce.pipeline.groups((groups + threads - 1u) / threads, 1);
+                        stream << reduce.pipeline((groups + threads - 1u) / threads, 1);
                         source = reductions[destination].data; destination ^= 1u; reduction_count = groups;
                     } while (reduction_count > 1u);
                 }
                 GpuPerformance::record_readback((contact_result_words + velocity_result_words) * sizeof(float) + sizeof(std::uint32_t));
-                stream << H::CopyBufferCommand{results.data, readback.data, 0, 0, contact_result_words * sizeof(float)};
+                stream << results.data.copyTo(readback.data, 0, 0, contact_result_words * sizeof(float));
                 if (!device_only)
-                    stream << H::CopyBufferCommand{velocities.data, readback.data, 0, contact_result_words * sizeof(float), velocity_result_words * sizeof(float)};
-                stream << H::CopyBufferCommand{control.data, readback.data, sizeof(std::uint32_t),
-                                              (contact_result_words + velocity_result_words) * sizeof(float), sizeof(std::uint32_t)};
+                    stream << velocities.data.copyTo(readback.data, 0, contact_result_words * sizeof(float), velocity_result_words * sizeof(float));
+                stream << control.data.copyTo(readback.data, sizeof(std::uint32_t),
+                                              (contact_result_words + velocity_result_words) * sizeof(float), sizeof(std::uint32_t));
             }
             finish(stream);
         }
@@ -685,7 +685,7 @@ std::vector<GpuContactSolverPipeline::Velocity> GpuContactSolverPipeline::readba
         Impl::Recording recording{*impl_};
         auto stream = impl_->executor.stream();
         GpuPerformance::record_readback(result.size() * sizeof(Velocity));
-        stream << H::CopyBufferCommand{impl_->velocities.data, impl_->velocity_readback.data, 0, 0, result.size() * sizeof(Velocity)};
+        stream << impl_->velocities.data.copyTo(impl_->velocity_readback.data, 0, 0, result.size() * sizeof(Velocity));
         impl_->finish(stream);
     }
     if (!impl_->velocity_readback.data.read_bytes(std::as_writable_bytes(std::span(result))))
