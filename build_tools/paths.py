@@ -11,6 +11,9 @@ LOCAL_RECIPES = tuple(
     for name in (
         "ktm", "pfr", "slang", "vulkan-memory-allocator",
         "astc-encoder", "cef-binary", "ffmpeg", "corona-imgui",
+        # Vendored to correct a source hash ConanCenter still pins to a tarball
+        # GitHub no longer serves; see the recipe header.
+        "kuba-zip",
     )
 )
 

@@ -21,10 +21,18 @@ foreach(_comp IN LISTS _CORONA_FFMPEG_COMPONENTS)
     if(TARGET ffmpeg::${_comp})
         list(APPEND _corona_ffmpeg_targets ffmpeg::${_comp})
     else()
-        set(CORONA_RESOURCE_HAVE_FFMPEG FALSE CACHE INTERNAL "FFmpeg targets are available" FORCE)
-        message(WARNING "[FFmpeg] Missing Conan target ffmpeg::${_comp}; video/audio FFmpeg support disabled")
+        list(APPEND _corona_ffmpeg_missing_targets ffmpeg::${_comp})
     endif()
 endforeach()
+
+# FFmpeg is optional: video/audio import degrades to unavailable instead of
+# failing the configure. One warning names every missing component, which is also
+# the signal a platform without an FFmpeg recipe gives.
+if(_corona_ffmpeg_missing_targets)
+    set(CORONA_RESOURCE_HAVE_FFMPEG FALSE CACHE INTERNAL "FFmpeg targets are available" FORCE)
+    message(WARNING
+        "[FFmpeg] Missing Conan targets: ${_corona_ffmpeg_missing_targets}; video/audio import disabled")
+endif()
 
 if(CORONA_RESOURCE_HAVE_FFMPEG)
     add_library(corona_ffmpeg INTERFACE)
@@ -103,6 +111,7 @@ endfunction()
 
 unset(_CORONA_FFMPEG_COMPONENTS)
 unset(_corona_ffmpeg_targets)
+unset(_corona_ffmpeg_missing_targets)
 unset(_corona_ffmpeg_runtime_dlls)
 unset(_corona_ffmpeg_missing_runtime_components)
 unset(_corona_ffmpeg_variables)
