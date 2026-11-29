@@ -116,7 +116,7 @@ class OpticsSystem : public Kernel::SystemBase {
     [[nodiscard]] std::optional<LockedRenderView> lock_render_view(
         const RenderView& view);
     void optics_pipeline(uint64_t frame_index);
-    void process_pending_screenshots(EntityId camera_handle, Gpu::HardwareImage& render_target,
+    void process_pending_screenshots(EntityId camera_handle, HardwareImage& render_target,
                                      uint32_t width, uint32_t height);
 
 
@@ -203,9 +203,9 @@ class OpticsSystem : public Kernel::SystemBase {
     // composites each surface independently.
     struct SurfaceRenderTarget {
         Detail::PublishedImage published_image;
-        Gpu::HardwareImage final_output;        ///< RGBA16F final output owned by this surface.
-        Gpu::HardwareImage ui_overlay;          ///< Pass 2 camera-follow actor overlay
-        Gpu::HardwareImage ui_warped_overlay;   ///< LFD-warped UI overlay for Stereo3D mode
+        HardwareImage final_output;        ///< RGBA16F final output owned by this surface.
+        HardwareImage ui_overlay;          ///< Pass 2 camera-follow actor overlay
+        HardwareImage ui_warped_overlay;   ///< LFD-warped UI overlay for Stereo3D mode
         EntityId image_handle = 0;   ///< ImageStorage handle owned by this surface.
         uint32_t width = 0;                ///< Current output image width in pixels.
         uint32_t height = 0;
@@ -231,12 +231,12 @@ class OpticsSystem : public Kernel::SystemBase {
     /// 仅在 hardware_->executor 上“记录”pass，不 commit。有 follow-camera 实例时
     /// 就地合成至 background；调用方负责 commit + publish。
     /// Record after the background pass on the same stream.
-    Gpu::HardwareImage* compose_surface_ui_overlay(Gpu::Stream& stream,
+    HardwareImage* compose_surface_ui_overlay(Gpu::Stream& stream,
                                                        EntityId camera_handle,
                                                        const CameraDevice& camera,
                                                        const SceneDevice& scene,
                                                        SurfaceRenderTarget& target,
-                                                       Gpu::HardwareImage& background,
+                                                       HardwareImage& background,
                                                        const ViewportUiState& ui_state,
                                                        uint64_t frame_index);
 

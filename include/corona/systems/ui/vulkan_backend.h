@@ -71,7 +71,7 @@ class VulkanBackend {
     // Ensure `resources` holds a render target of the given size, (re)creating it on
     // size change. Shared with the quad compositor.
     static bool ensure_render_target(ViewportRenderResources& resources, uint32_t width, uint32_t height,
-                                     Gpu::ImageUsageFlags usage = Gpu::ImageUsage_Sampled);
+                                     HardwareImage::Usage usage = HardwareImage::Usage::SampledImage);
 
    private:
     // Per-surface rendering + presentation state.
@@ -104,7 +104,7 @@ class VulkanBackend {
     // Shared across all surfaces (single-threaded UI rendering).
     QuadCompositor compositor_;
     ImGuiRenderer imgui_renderer_;
-    std::optional<Gpu::RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>> pipeline_;
+    std::optional<RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>> pipeline_;
 };
 
 }  // namespace Corona::Systems

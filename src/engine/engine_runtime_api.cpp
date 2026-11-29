@@ -1,5 +1,5 @@
 #include <corona/systems/geometry/model_node_geometry.h>
-#include <corona/gpu.h>
+#include <Horizon.h>
 #include <corona/events/acoustics_system_events.h>
 #include <corona/events/display_system_events.h>
 #include <corona/events/optics_system_events.h>
@@ -39,33 +39,8 @@
 #include "corona/resource/types/video.h"
 
 namespace {
-namespace H = Corona::Gpu;
 
 std::atomic<void*> g_default_surface{nullptr};
-
-template <typename T>
-H::Buffer make_horizon_buffer(const std::vector<T>& data,
-                                      H::BufferUsageFlags usage,
-                                      std::string name = {}) {
-    H::BufferDesc desc;
-    desc.element_count = data.size();
-    desc.element_size = static_cast<uint32_t>(sizeof(T));
-    desc.usage = usage;
-    desc.debug_name = std::move(name);
-    return H::Buffer(desc, std::as_bytes(std::span<const T>(data.data(), data.size())));
-}
-
-H::ImageDesc make_sampled_texture_desc(uint32_t width,
-                                               uint32_t height,
-                                               H::Format format,
-                                               std::string name = {}) {
-    return H::ImageDesc::texture_2d(
-        width,
-        height,
-        format,
-        H::ImageUsage_Sampled | H::ImageUsage_TransferDst,
-        std::move(name));
-}
 
 // 把一个已导入的图片资源（Resource::Image）同步上传为一张可采样的 HardwareImage。
 // 复用模型加载里 Geometry::Geometry 的图片转换逻辑（压缩分支 + 1/3/4 通道→RGBA8_SRGB），
@@ -73,7 +48,7 @@ H::ImageDesc make_sampled_texture_desc(uint32_t width,
 // 供 from_image() 等「程序化几何 + 图片贴图」路径复用，避免重复维护转换代码。
 // 成功返回 true 并写入 out；失败返回 false（out 保持不变，调用方应回退占位纹理）。
 [[nodiscard]] bool upload_image_to_texture(Corona::Resource::TResourceID image_id,
-                                           H::HardwareImage& out) {
+                                           HardwareImage& out) {
     using namespace Corona;
     if (image_id == 0) {
         return false;
@@ -88,7 +63,7 @@ H::ImageDesc make_sampled_texture_desc(uint32_t width,
     const int tex_height = texture_data->get_height();
     const int tex_channels = texture_data->get_channels();
 
-    H::Format format = H::Format::RGBA8_SRGB;
+    HardwareImage::Format format = HardwareImage::Format::RGBA8_SRGB;
     // staging 数据必须存活到 copyFrom + commit 完成。
     std::vector<unsigned char> staging;
     const unsigned char* data_ptr = nullptr;
@@ -96,9 +71,9 @@ H::ImageDesc make_sampled_texture_desc(uint32_t width,
     if (texture_data->is_compressed()) {
         const auto& compressed = texture_data->get_compressed_data();
         if (compressed.format == Resource::CompressedData::Format::BC1) {
-            format = H::Format::BC1_RGB_SRGB;
+            format = HardwareImage::Format::BC1_RGB_SRGB;
         } else if (compressed.format == Resource::CompressedData::Format::BC3) {
-            format = H::Format::BC3_RGBA_SRGB;
+            format = HardwareImage::Format::BC3_RGBA_SRGB;
         } else if (compressed.format == Resource::CompressedData::Format::ASTC_4x4) {
             CFW_LOG_WARNING("[upload_image_to_texture] ASTC_4x4 texture is not supported by current Horizon main format enum");
             return false;
@@ -140,11 +115,10 @@ H::ImageDesc make_sampled_texture_desc(uint32_t width,
         data_ptr = staging.data();
     }
 
-    out = H::HardwareImage(make_sampled_texture_desc(
+    out = HardwareImage(
         static_cast<uint32_t>(tex_width),
         static_cast<uint32_t>(tex_height),
-        format,
-        "script.image_texture"));
+        format);
     if (!out) {
         return false;
     }
@@ -837,22 +811,10 @@ Corona::API::Geometry Corona::API::Geometry::from_image(const std::string& image
     const std::vector<std::uint16_t> indices = {0, 1, 2, 0, 2, 3};
 
     MeshDevice dev{};
-    dev.vertexBuffer = make_horizon_buffer(
-        vertices,
-        H::BufferUsage_TransferDst | H::BufferUsage_Vertex,
-        "script.image.vertex");
-    dev.indexBuffer = make_horizon_buffer(
-        indices,
-        H::BufferUsage_TransferDst | H::BufferUsage_Index,
-        "script.image.index");
-    dev.vertexStorageBuffer = make_horizon_buffer(
-        vertices,
-        H::BufferUsage_TransferSrc | H::BufferUsage_TransferDst | H::BufferUsage_Storage,
-        "script.image.vertex_storage");
-    dev.indexStorageBuffer = make_horizon_buffer(
-        indices,
-        H::BufferUsage_TransferSrc | H::BufferUsage_TransferDst | H::BufferUsage_Storage,
-        "script.image.index_storage");
+    dev.vertexBuffer = HardwareBuffer(vertices, HardwareBuffer::Usage::VertexBuffer);
+    dev.indexBuffer = HardwareBuffer(indices, HardwareBuffer::Usage::IndexBuffer);
+    dev.vertexStorageBuffer = HardwareBuffer(vertices, HardwareBuffer::Usage::StorageBuffer);
+    dev.indexStorageBuffer = HardwareBuffer(indices, HardwareBuffer::Usage::StorageBuffer);
     dev.materialIndex = 0;
     dev.materialColor = {1.0f, 1.0f, 1.0f, 1.0f};
     dev.vertex_count = static_cast<std::uint32_t>(vertices.size());
@@ -862,11 +824,10 @@ Corona::API::Geometry Corona::API::Geometry::from_image(const std::string& image
     if (!upload_image_to_texture(image_id, dev.textureBuffer)) {
         // 上传失败：回退 1x1 白占位，几何仍可显示（白底），避免整体导入失败。
         static const unsigned char white_pixel[4] = {255, 255, 255, 255};
-        dev.textureBuffer = H::HardwareImage(make_sampled_texture_desc(
+        dev.textureBuffer = HardwareImage(
             1,
             1,
-            H::Format::RGBA8_SRGB,
-            "script.image.placeholder_texture"));
+            HardwareImage::Format::RGBA8_SRGB);
         ::HardwareExecutor upload;
         (upload << dev.textureBuffer.copyFrom(white_pixel)).commit().wait();
         CFW_LOG_WARNING("[Geometry::from_image] texture upload failed, using white placeholder: {}",

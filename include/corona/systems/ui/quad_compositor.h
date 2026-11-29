@@ -16,8 +16,8 @@
 namespace Corona::Systems {
 
 struct UiGeometryFrame {
-    Gpu::Buffer vertices;
-    Gpu::Buffer indices;
+    HardwareBuffer vertices;
+    HardwareBuffer indices;
     Gpu::Submission receipt;
 };
 
@@ -26,10 +26,10 @@ struct UiGeometryFrame {
 // Used by the main window and (Phase 7) secondary windows.
 // ============================================================================
 struct ViewportRenderResources {
-    Gpu::HardwareImage render_target;
+    HardwareImage render_target;
     Gpu::Queue executor;
-    Gpu::Buffer vertex_buffer;
-    Gpu::Buffer index_buffer;
+    HardwareBuffer vertex_buffer;
+    HardwareBuffer index_buffer;
     size_t vertex_buffer_capacity = 0;
     size_t index_buffer_capacity = 0;
     uint32_t width = 0;
@@ -49,7 +49,7 @@ struct ViewportRenderResources {
 // Coordinates are in target pixels. The vertex color is gamma-corrected (pow 2.2) in
 // the fragment shader, matching the existing ui_quad.frag behaviour.
 struct QuadDraw {
-    const Gpu::HardwareImage* texture = nullptr;
+    const HardwareImage* texture = nullptr;
     Gpu::Submission texture_ready;
     ktm::fvec2 dest_min = ktm::fvec2(0.0f, 0.0f);
     ktm::fvec2 dest_max = ktm::fvec2(0.0f, 0.0f);
@@ -69,16 +69,16 @@ class QuadCompositor {
     // Mirrors VulkanBackend's submit machinery.
     bool composite(std::span<const QuadDraw> quads,
                    ViewportRenderResources& res,
-                   Gpu::RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
+                   RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
                    uint32_t target_width,
                    uint32_t target_height,
-                   Gpu::ImageUsageFlags render_target_usage = Gpu::ImageUsage_Sampled);
+                   HardwareImage::Usage render_target_usage = HardwareImage::Usage::SampledImage);
 
    private:
     // Lazily create + upload the 1x1 white texture used for solid (non-textured) quads.
     bool ensure_white_texture();
 
-    Gpu::HardwareImage white_image_;
+    HardwareImage white_image_;
     Gpu::Queue white_upload_executor_;
     Gpu::Submission white_upload_receipt_;
     bool white_ready_ = false;

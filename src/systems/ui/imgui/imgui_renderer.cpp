@@ -10,18 +10,14 @@
 
 namespace Corona::Systems {
 namespace {
-bool upload_geometry(Gpu::Buffer& buffer, std::span<const std::byte> bytes,
-    std::uint32_t stride, Gpu::BufferUsageFlags usage, const char* name) {
-    if (!buffer || buffer.get_byte_size() < bytes.size()) {
-        Gpu::BufferDesc desc;
-        desc.element_count = bytes.size() / stride + 256;
-        desc.element_size = stride;
-        desc.usage = usage;
-        desc.cpu_access = Gpu::CpuAccessMode::Write;
-        desc.debug_name = name;
-        buffer = Gpu::Buffer(desc);
+bool upload_geometry(HardwareBuffer& buffer, std::span<const std::byte> bytes,
+    std::uint32_t stride, HardwareBuffer::Usage usage) {
+    if (!buffer || buffer.getElementCount() * buffer.getElementSize() < bytes.size()) {
+        const auto count = bytes.size() / stride;
+        if (count > UINT32_MAX - 256) return false;
+        buffer = HardwareBuffer(static_cast<uint32_t>(count) + 256, stride, usage);
     }
-    return buffer && buffer.write_bytes(bytes);
+    return buffer && buffer.copyFromData(bytes.data(), bytes.size());
 }
 }
 
@@ -35,14 +31,9 @@ bool ImGuiRenderer::initialize() {
     int width = 0, height = 0;
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
     if (!pixels || width <= 0 || height <= 0) return false;
-    font_image_ = Gpu::HardwareImage(Gpu::ImageDesc::texture_2d(
-        width, height, Gpu::Format::RGBA8_SRGB,
-        Gpu::ImageUsage_Sampled | Gpu::ImageUsage_TransferDst, "ui.imgui.font"));
+    font_image_ = HardwareImage(width, height, HardwareImage::Format::RGBA8_SRGB, HardwareImage::Usage::SampledImage);
     if (!font_image_) return false;
-    const auto bytes = std::span<const std::byte>(reinterpret_cast<const std::byte*>(pixels),
-        static_cast<std::size_t>(width) * height * 4);
-    auto staging = Gpu::Buffer::from_bytes(bytes, 1, Gpu::BufferUsage_TransferSrc, "ui.imgui.font.upload");
-    font_receipt_ = font_executor_.stream() << staging.copyTo(font_image_) << Gpu::commit();
+    font_receipt_ = font_executor_.stream() << font_image_.copyFrom(pixels) << Gpu::commit();
     font_texture_id_ = 2;
     io.Fonts->SetTexID(font_texture_id_);
     return true;
@@ -61,12 +52,12 @@ void ImGuiRenderer::shutdown() {
 }
 
 bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& resources,
-    Gpu::RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
+    RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
     std::uint32_t width, std::uint32_t height) {
     if (!font_image_ || width == 0 || height == 0 || data.DisplaySize.x <= 0 || data.DisplaySize.y <= 0) return false;
     auto packet = UI::build_imgui_draw_packet(data, width, height);
     auto& frame = resources.imgui_frames[resources.imgui_frame_index++ % resources.imgui_frames.size()];
-    // CPU mapped writes require host completion, not HardwareExecutor::wait().
+    // Wait for the previous GPU read before overwriting mapped geometry.
     if (frame.receipt.serial) resources.executor.wait_completed(frame.receipt);
     resources.executor.wait(font_receipt_);
 
@@ -83,13 +74,13 @@ bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& reso
     const auto indices = std::as_bytes(std::span(packet.indices));
     // Reuse the completed ring slot, growing only when necessary. No submitted
     // buffer is modified while Horizon can still read it.
-    if (!upload_geometry(frame.vertices, vertices, sizeof(UI::ImGuiGpuVertex), Gpu::BufferUsage_Vertex, "ui.imgui.vertices") ||
-        !upload_geometry(frame.indices, indices, sizeof(ImDrawIdx), Gpu::BufferUsage_Index, "ui.imgui.indices")) return false;
+    if (!upload_geometry(frame.vertices, vertices, sizeof(UI::ImGuiGpuVertex), HardwareBuffer::Usage::VertexBuffer) ||
+        !upload_geometry(frame.indices, indices, sizeof(ImDrawIdx), HardwareBuffer::Usage::IndexBuffer)) return false;
     pipeline.outColor = resources.render_target;
     auto stream = resources.executor.stream();
     bool load = false;
     std::unordered_set<ImTextureID> retained;
-    using Pipeline = Gpu::RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>;
+    using Pipeline = RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>;
     struct Float2 { float x, y; };
     struct Float4 { float x, y, z, w; };
     for (std::size_t i = 0; i < packet.commands.size(); ++i) {
@@ -100,7 +91,7 @@ bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& reso
             pipeline.outColor = resources.render_target;
             continue;
         }
-        const Gpu::HardwareImage* texture = nullptr;
+        const HardwareImage* texture = nullptr;
         if (command.texture == font_texture_id_) texture = &font_image_;
         else texture = UI::BrowserManager::instance().get_texture_image(command.texture);
         if (!texture) continue;  // A retired/unknown ID must not silently become a font texture.

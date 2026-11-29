@@ -11,7 +11,7 @@
 #endif
 
 #include "presentation_surface.h"
-#include <corona/gpu.h>
+#include <Horizon.h>
 
 
 #include <algorithm>

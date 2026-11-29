@@ -46,11 +46,7 @@ bool QuadCompositor::ensure_white_texture() {
         return true;
     }
 
-    white_image_ = Gpu::HardwareImage(Gpu::ImageDesc::texture_2d(
-        1, 1,
-        Gpu::Format::RGBA8_SRGB,
-        Gpu::ImageUsage_Sampled | Gpu::ImageUsage_TransferDst,
-        "ui.white"));
+    white_image_ = HardwareImage(1, 1, HardwareImage::Format::RGBA8_SRGB, HardwareImage::Usage::SampledImage);
     if (!white_image_) {
         CFW_LOG_ERROR("QuadCompositor: failed to create 1x1 white texture");
         return false;
@@ -65,10 +61,10 @@ bool QuadCompositor::ensure_white_texture() {
 bool QuadCompositor::composite(
     std::span<const QuadDraw> quads,
     ViewportRenderResources& res,
-    Gpu::RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
+    RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
     uint32_t target_width,
     uint32_t target_height,
-    Gpu::ImageUsageFlags render_target_usage) {
+    HardwareImage::Usage render_target_usage) {
     if (target_width == 0 || target_height == 0 || quads.empty()) {
         return false;
     }
@@ -136,13 +132,10 @@ bool QuadCompositor::composite(
     const size_t idx_bytes = indices.size() * sizeof(uint16_t);
 
     if (!res.vertex_buffer || res.vertex_buffer_capacity < vtx_bytes) {
-        Gpu::BufferDesc desc;
-        desc.element_count = vertices.size() + 256;
-        desc.element_size = static_cast<uint32_t>(sizeof(QuadVertex));
-        desc.usage = Gpu::BufferUsage_TransferDst | Gpu::BufferUsage_Vertex;
-        desc.debug_name = "ui_quad.vertex";
-        res.vertex_buffer = Gpu::Buffer(desc);
-        res.vertex_buffer_capacity = desc.byte_size();
+        if (vertices.size() > UINT32_MAX - 256) return false;
+        const auto count = static_cast<uint32_t>(vertices.size()) + 256;
+        res.vertex_buffer = HardwareBuffer(count, sizeof(QuadVertex), HardwareBuffer::Usage::VertexBuffer);
+        res.vertex_buffer_capacity = size_t(count) * sizeof(QuadVertex);
         if (!res.vertex_buffer) {
             CFW_LOG_ERROR("QuadCompositor: failed to allocate vertex buffer ({} bytes)", res.vertex_buffer_capacity);
             return false;
@@ -150,13 +143,10 @@ bool QuadCompositor::composite(
     }
 
     if (!res.index_buffer || res.index_buffer_capacity < idx_bytes) {
-        Gpu::BufferDesc desc;
-        desc.element_count = indices.size() + 512;
-        desc.element_size = static_cast<uint32_t>(sizeof(uint16_t));
-        desc.usage = Gpu::BufferUsage_TransferDst | Gpu::BufferUsage_Index;
-        desc.debug_name = "ui_quad.index";
-        res.index_buffer = Gpu::Buffer(desc);
-        res.index_buffer_capacity = desc.byte_size();
+        if (indices.size() > UINT32_MAX - 512) return false;
+        const auto count = static_cast<uint32_t>(indices.size()) + 512;
+        res.index_buffer = HardwareBuffer(count, sizeof(uint16_t), HardwareBuffer::Usage::IndexBuffer);
+        res.index_buffer_capacity = size_t(count) * sizeof(uint16_t);
         if (!res.index_buffer) {
             CFW_LOG_ERROR("QuadCompositor: failed to allocate index buffer ({} bytes)", res.index_buffer_capacity);
             return false;
@@ -164,10 +154,8 @@ bool QuadCompositor::composite(
     }
 
     res.executor.wait_completed(res.last_receipt);
-    const bool vertex_write_ok = res.vertex_buffer.write_bytes(
-        std::as_bytes(std::span<const QuadVertex>(vertices.data(), vertices.size())));
-    const bool index_write_ok = res.index_buffer.write_bytes(
-        std::as_bytes(std::span<const uint16_t>(indices.data(), indices.size())));
+    const bool vertex_write_ok = res.vertex_buffer.copyFromData(vertices.data(), vtx_bytes);
+    const bool index_write_ok = res.index_buffer.copyFromData(indices.data(), idx_bytes);
     if (!vertex_write_ok || !index_write_ok) {
         CFW_LOG_ERROR("QuadCompositor: geometry upload failed vertex_ok={} index_ok={}",
                       vertex_write_ok, index_write_ok);

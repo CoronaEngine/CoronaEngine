@@ -158,14 +158,14 @@ struct VisionEngineSceneTest {
                 request.output_target = native->skinning_write_buffer(0, id, request.vertices.size_bytes());
                 check(static_cast<bool>(request.output_target), "Vision must advertise a writable shared target");
                 const auto output = skin.update(std::span(&request, 1), std::span(&matrix, 1)).at(0);
-                check(output.output.same_resource(request.output_target),
+                check(output.output == request.output_target,
                       "the skin dispatch must publish the imported allocation itself");
                 check(output.vertices.empty(), "production poses must not require vertex readback");
                 hub.try_geometry(actor.geometry)->skinned_mesh_outputs = {
                     {output.output, id, output.pose_revision, output.min_xyz, output.max_xyz}};
             };
-            check(!hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()).same_resource(
-                       hub.try_geometry(stationary.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes())),
+            check(hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()) !=
+                       hub.try_geometry(stationary.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()),
                   "actors sharing a model must have distinct dispatch destinations");
             auto pose = [&](float x, float z) {
                 publish(moving, translated(x, z));
@@ -176,8 +176,8 @@ struct VisionEngineSceneTest {
                   "opening Vision on a paused native pose must preserve it before the next mechanics tick");
             const auto* native = hub.try_geometry(moving.geometry);
             const auto& seeded = native->skinned_mesh_outputs.at(0);
-            check(seeded.vertices.same_resource(native->skinning_write_buffer(0, id, request.vertices.size_bytes())) &&
-                  !seeded.vertices.same_resource(paused.output),
+            check(seeded.vertices == native->skinning_write_buffer(0, id, request.vertices.size_bytes()) &&
+                  seeded.vertices != paused.output,
                   "attaching must publish the completed pose in the shared allocation");
             const auto seeded_revision = seeded.revision;
             const auto seeded_visibility = gpu->visibility_revision();
@@ -233,7 +233,7 @@ struct VisionEngineSceneTest {
             system.sync_vision_dynamic_scene(other_runtime);
             auto other_pipeline = vision::Global::instance().pipeline_shared();
             check(other_pipeline != pipeline &&
-                  shared_writer.same_resource(hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, bytes)),
+                  shared_writer == hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, bytes),
                   "a second runtime must reuse the same producer allocation");
             auto& other_geometry = other_pipeline->scene().geometry();
             auto second_probe = gpu->device().compile(ocarina::Kernel{[&](BufferVar<float4> out, Float x) {
@@ -260,7 +260,7 @@ struct VisionEngineSceneTest {
             request.output_target = {};
             const auto native_palette = translated(4.f, 0.f);
             const auto native_pose = skin.update(std::span(&request, 1), std::span(&native_palette, 1)).at(0);
-            check(!native_pose.output.same_resource(shared_writer) && native_pose.pose_changed,
+            check(native_pose.output != shared_writer && native_pose.pose_changed,
                   "Mechanics must resume writing private storage after Vision closes");
         }
         hub.destroy_scene(scene);

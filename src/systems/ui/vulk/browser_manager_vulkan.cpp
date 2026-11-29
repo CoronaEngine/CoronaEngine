@@ -20,7 +20,7 @@ namespace {
 constexpr uint64_t kDeferredTextureDestroyFrames = 4;
 
 // Each command owns its upload staging until its GPU submission completes.
-Gpu::Submission upload_image_async(Gpu::Queue& executor, Gpu::HardwareImage& image,
+Gpu::Submission upload_image_async(Gpu::Queue& executor, HardwareImage& image,
                                    std::span<const std::byte> bytes) {
     return executor.stream() << image.copyFrom(bytes.data()) << Gpu::commit();
 }
@@ -68,12 +68,7 @@ UiTextureId BrowserManager::create_browser_texture(int width, int height) {
     // B8G8R8A8_SRGB (resource_manager.cpp) instead of paying a per-pixel swap on the CPU.
     // Changing this format without changing cef_client.cpp / popup_overlay.cpp swaps colours:
     // tests/systems/ui/test_cef_texture_channel_order.py pins all three together.
-    owned.image = Gpu::HardwareImage(Gpu::ImageDesc::texture_2d(
-        safe_width,
-        safe_height,
-        Gpu::Format::BGRA8_SRGB,
-        Gpu::ImageUsage_Sampled | Gpu::ImageUsage_TransferDst | Gpu::ImageUsage_TransferSrc,
-        "cef.browser_texture"));
+    owned.image = HardwareImage(safe_width, safe_height, HardwareImage::Format::BGRA8_SRGB, HardwareImage::Usage::SampledImage);
     if (!owned.image) {
         return k_invalid_texture_id;
     }
@@ -202,7 +197,7 @@ void BrowserManager::update_texture(int tab_id) {
     }
 }
 
-const Gpu::HardwareImage* BrowserManager::get_texture_image(UiTextureId texture_id) const {
+const HardwareImage* BrowserManager::get_texture_image(UiTextureId texture_id) const {
     auto image_it = owned_images_.find(texture_id);
     if (image_it == owned_images_.end()) {
         return nullptr;

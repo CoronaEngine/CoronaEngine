@@ -80,11 +80,11 @@ std::shared_ptr<SkinnedMeshWriteTarget> register_target(Device& device, const Vi
     // (and all other runtimes on this device) use the advertised storage directly.
     if (mesh.mesh_index < geometry.skinned_mesh_outputs.size()) {
         auto& pose = geometry.skinned_mesh_outputs[mesh.mesh_index];
-        if (pose.vertices && pose.model_id == mesh.model && pose.vertices.get_byte_size() == count * sizeof(Resource::Vertex)) {
-            Gpu::Queue executor;
-            auto copy = executor.stream();
-            copy << pose.vertices.copyTo(target->vertices, 0, 0, pose.vertices.get_byte_size());
-            executor.wait_completed(copy << Gpu::commit());
+        const auto bytes = count * sizeof(Resource::Vertex);
+        if (pose.vertices && pose.model_id == mesh.model &&
+            pose.vertices.getElementCount() * pose.vertices.getElementSize() == bytes) {
+            HardwareExecutor copy;
+            (copy << pose.vertices.copyTo(target->vertices, 0, 0, bytes)).commit().wait();
             // Revision zero marks the copied pose in this allocation. Direct skin
             // dispatches start at one, even when their bone palette is unchanged.
             pose.vertices = target->vertices;
@@ -138,10 +138,10 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
         }
         const auto& pose = outputs[binding.target.mesh_index];
         if (pose.model_id != binding.target.model) continue;
-        if (!pose.vertices.same_resource(shared.vertices)) {
+        if (pose.vertices != shared.vertices) {
             const auto active = geometry->skinning_write_buffer(binding.target.mesh_index, pose.model_id,
-                                                                 shared.vertices.get_byte_size());
-            if (active.same_resource(shared.vertices))
+                                                                 shared.vertices.getElementCount() * shared.vertices.getElementSize());
+            if (active == shared.vertices)
                 throw std::runtime_error("Waiting for the first pose in the current Vision skinning target");
             continue; // A topology rebuild is replacing this binding.
         }

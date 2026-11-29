@@ -8,7 +8,7 @@
 // for the preceding Vulkan submit receipt before Vision reuses or releases
 // the allocation.
 
-#include <corona/gpu.h>
+#include <Horizon.h>
 
 #include <cstdint>
 
@@ -42,7 +42,7 @@ public:
                         const VisionDisplayProfile* profile);
 
     // Source for the engine's image-store pass after render_display().
-    [[nodiscard]] Corona::Gpu::Buffer& imported() noexcept { return imported_; }
+    [[nodiscard]] HardwareBuffer& imported() noexcept { return imported_; }
     [[nodiscard]] bool valid() const noexcept { return valid_; }
     [[nodiscard]] bool failed() const noexcept { return failed_; }
     [[nodiscard]] uint32_t width() const noexcept { return width_; }
@@ -55,7 +55,7 @@ private:
 
     struct Shared;
     Shared* shared_ = nullptr;
-    Corona::Gpu::Buffer imported_;
+    HardwareBuffer imported_;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     bool valid_ = false;

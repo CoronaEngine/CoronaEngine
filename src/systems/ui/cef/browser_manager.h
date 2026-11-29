@@ -137,7 +137,7 @@ class BrowserManager {
     void remove_tab(int tab_id);
     void update_texture(int tab_id);
     void resize_tab(int tab_id, int width, int height);
-    [[nodiscard]] const Gpu::HardwareImage* get_texture_image(UiTextureId texture_id) const;
+    [[nodiscard]] const HardwareImage* get_texture_image(UiTextureId texture_id) const;
     [[nodiscard]] Gpu::Submission get_texture_upload_receipt(UiTextureId texture_id) const;
     void wait_for_texture_upload(UiTextureId texture_id);
 
@@ -177,7 +177,7 @@ class BrowserManager {
     void retire_deferred_tab_textures(bool force = false);
 
     struct OwnedImage {
-        Gpu::HardwareImage image;
+        HardwareImage image;
         Gpu::Submission upload_receipt;
         uint32_t width = 0;
         uint32_t height = 0;

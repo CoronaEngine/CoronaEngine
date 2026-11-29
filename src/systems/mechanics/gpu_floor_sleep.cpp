@@ -2,7 +2,7 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
-#include <corona/gpu.h>
+#include <Horizon.h>
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>
 #include <Codegen/CustomLibrary.h>
@@ -19,20 +19,18 @@
 
 namespace Corona::Systems {
 namespace {
-namespace H = Corona::Gpu;
 using namespace EmbeddedShader;
 using Vec = std::array<Float, 3>;
 constexpr std::uint32_t threads = 64, floor_words = 20;
-constexpr auto device_usage = H::BufferUsage_Storage | H::BufferUsage_TransferSrc | H::BufferUsage_TransferDst;
 static_assert(GpuFloorSleepPipeline::max_bodies <= threads * 65535u);
 static_assert(std::uint64_t(GpuFloorSleepPipeline::max_bodies) * floor_words * sizeof(float) <= 128u * 1024u * 1024u);
 static_assert(sizeof(GpuFloorSleepPipeline::Velocity) == 6u * sizeof(float));
 
 template <class T>
 struct Binding {
-    H::Buffer handle;
+    HardwareBuffer handle;
     EmbeddedShader::Array<T> values;
-    void bind(const H::Buffer& value) { handle = value; values = handle; }
+    void bind(const HardwareBuffer& value) { handle = value; values = handle; }
 };
 using Floats = Binding<float>;
 using UInts = Binding<std::uint32_t>;
@@ -79,7 +77,7 @@ struct FloorKernel {
     UInts info;
     Uint count;
     Float floor_y, floor_eps, restitution, gravity_y, dt, low_velocity, zero_velocity, friction, static_friction;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     FloorKernel() {
         count.as_push_constant();
         floor_y.as_push_constant(); floor_eps.as_push_constant(); restitution.as_push_constant();
@@ -179,7 +177,7 @@ struct CommitKernel {
     Floats velocities, candidates, metadata;
     UInts info, accepted, resets;
     Uint count;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     CommitKernel() {
         count.as_push_constant();
         pipeline = make_compute_pipeline([&] {
@@ -203,7 +201,7 @@ struct SleepKernel {
     UInts flags, resets, status;
     Uint count;
     Float dt, velocity_threshold, time_threshold, timer_limit;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     explicit SleepKernel(bool resident = false) {
         count.as_push_constant(); dt.as_push_constant();
         velocity_threshold.as_push_constant(); time_threshold.as_push_constant();
@@ -265,7 +263,7 @@ struct RemapKernel {
     Floats previous, previous_timers, initial, next_timers;
     UInts indices, previous_status, next_status, resets;
     Uint count;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     RemapKernel() {
         count.as_push_constant();
         pipeline = make_compute_pipeline([&] {
@@ -296,13 +294,19 @@ struct RemapKernel {
 
 struct Workspace {
     std::size_t capacity{};
-    H::Buffer data;
-    void ensure(std::size_t words, H::BufferUsageFlags usage, H::CpuAccessMode cpu = H::CpuAccessMode::None) {
+    HardwareBuffer data;
+    void ensure(std::size_t words, bool host_visible = false) {
         if (capacity >= words && capacity <= std::max<std::size_t>(4096, words * 4)) return;
-        H::BufferDesc desc;
-        desc.element_count = words; desc.element_size = sizeof(float);
-        desc.usage = usage; desc.cpu_access = cpu; desc.debug_name = "mechanics.floor_sleep";
-        data = H::Buffer(desc);
+        if (!words) {
+            data = {};
+            capacity = 0;
+            return;
+        }
+        if (words > UINT32_MAX) throw std::length_error("GPU word count exceeds Horizon's limit");
+        const auto count = static_cast<uint32_t>(words);
+        constexpr auto usage = HardwareBuffer::Usage::StorageBuffer;
+        data = host_visible ? HardwareBuffer(count, sizeof(float), usage)
+                            : HardwareBuffer::deviceLocal(count, sizeof(float), usage);
         capacity = words;
     }
 };
@@ -326,7 +330,7 @@ void append(std::vector<float>& packed, const std::array<float, N>& values) {
 }  // namespace
 
 struct GpuFloorSleepPipeline::Impl {
-    H::Queue executor;
+    HardwareExecutor executor;
     FloorKernel floor;
     CommitKernel commit;
     SleepKernel sleep;
@@ -341,7 +345,6 @@ struct GpuFloorSleepPipeline::Impl {
     bool pending{};
     std::shared_ptr<GpuSubmissionState> submission_state = std::make_shared<GpuSubmissionState>();
     std::uint64_t submissions{};
-    H::Submission last_receipt;
     struct Recording {
         Impl& owner;
         int exceptions{std::uncaught_exceptions()};
@@ -349,40 +352,35 @@ struct GpuFloorSleepPipeline::Impl {
     };
     ~Impl() {
         if (submission_state->owner) submission_state->poisoned = true;
-        if (submission_state->poisoned && last_receipt.data) {
-            try { executor.wait_completed(last_receipt); } catch (...) {}
-        }
     }
     void usable(GpuSubmissionBatch* batch = nullptr) const { submission_state->check(batch); }
-    void finish(H::Stream& stream, GpuSubmissionBatch* batch = nullptr, bool readback = true) {
+    void finish(HardwareExecutor& stream, GpuSubmissionBatch* batch = nullptr, bool readback = true) {
         if (batch) {
             if (readback) (void)batch->flush();
             return;
         }
         submission_state->poisoned = true;
-        last_receipt = {};
         {
             GpuPerformance::OperationScope timing{GpuPerformance::Operation::Commit};
-            last_receipt = stream << H::commit();
+            stream.commit();
         }
         ++submissions;
         {
             GpuPerformance::OperationScope timing{GpuPerformance::Operation::Wait};
-            executor.wait_completed(last_receipt);
+            stream.wait();
         }
-        last_receipt = {};
         submission_state->poisoned = false;
     }
     template <class T>
-    H::Buffer stage(Workspace& staging, std::span<const T> values, GpuSubmissionBatch* batch = nullptr) {
+    HardwareBuffer stage(Workspace& staging, std::span<const T> values, GpuSubmissionBatch* batch = nullptr) {
         if (batch) return batch->upload(std::as_bytes(values));
-        staging.ensure(values.size_bytes() / sizeof(float), H::BufferUsage_TransferSrc, H::CpuAccessMode::Write);
-        if (!staging.data.write_bytes(std::as_bytes(values))) throw std::runtime_error("GPU floor/sleep upload failed");
+        staging.ensure(values.size_bytes() / sizeof(float), /*host_visible=*/true);
+        if (!staging.data.copyFromData(values.data(), values.size_bytes())) throw std::runtime_error("GPU floor/sleep upload failed");
         return staging.data;
     }
     template <class T>
     void read(Workspace& staging, std::span<T> values) {
-        if (!staging.data.read_bytes(std::as_writable_bytes(values))) throw std::runtime_error("GPU floor/sleep readback failed");
+        if (!staging.data.copyToData(values)) throw std::runtime_error("GPU floor/sleep readback failed");
     }
 };
 
@@ -408,14 +406,14 @@ void GpuFloorSleepPipeline::begin(std::span<const Velocity> velocities) {
     p.identities.clear(); p.resident_mode = false;
     if (velocities.empty()) return;
     const auto count = velocities.size();
-    p.initial.ensure(count * 6, device_usage); p.working.ensure(count * 6, device_usage);
-    p.resets.ensure(count, device_usage);
+    p.initial.ensure(count * 6); p.working.ensure(count * 6);
+    p.resets.ensure(count);
     p.stage(p.upload, velocities);
     std::vector<std::uint32_t> zeroes(count, 0);
     p.stage(p.resets_upload, std::span<const std::uint32_t>(zeroes));
     {
         Impl::Recording recording{p};
-        auto stream = p.executor.stream();
+        auto& stream = p.executor;
         GpuPerformance::record_upload(velocities.size_bytes());
         stream << p.upload.data.copyTo(p.initial.data, 0, 0, velocities.size_bytes());
         GpuPerformance::record_upload(velocities.size_bytes());
@@ -456,17 +454,17 @@ void GpuFloorSleepPipeline::begin_resident(std::span<const std::uint64_t> identi
     auto previous_timers = p.resident_timers.data;
     auto previous_status = p.resident_status.data;
     const auto count = identities.size();
-    p.initial.ensure(count * 6, device_usage); p.working.ensure(count * 6, device_usage);
-    p.next_timers.ensure(count, device_usage); p.next_status.ensure(count, device_usage);
-    p.resets.ensure(count, device_usage); p.remap_indices.ensure(count, device_usage);
+    p.initial.ensure(count * 6); p.working.ensure(count * 6);
+    p.next_timers.ensure(count); p.next_status.ensure(count);
+    p.resets.ensure(count); p.remap_indices.ensure(count);
     if (!previous) previous = p.working.data;
     // First-use sentinel rows never read these bindings, but descriptors still
     // require storage distinct from this dispatch's writable destinations.
     if (!previous_timers) {
-        p.resident_timers.ensure(1, device_usage); previous_timers = p.resident_timers.data;
+        p.resident_timers.ensure(1); previous_timers = p.resident_timers.data;
     }
     if (!previous_status) {
-        p.resident_status.ensure(1, device_usage); previous_status = p.resident_status.data;
+        p.resident_status.ensure(1); previous_status = p.resident_status.data;
     }
     const auto staged_indices = p.stage(p.info_upload, std::span<const std::uint32_t>(indices), batch);
     auto& kernel = p.remap;
@@ -475,9 +473,7 @@ void GpuFloorSleepPipeline::begin_resident(std::span<const std::uint64_t> identi
     kernel.indices.bind(p.remap_indices.data); kernel.resets.bind(p.resets.data); kernel.count = static_cast<std::uint32_t>(count);
     {
         Impl::Recording recording{p};
-        std::optional<H::Stream> standalone;
-        if (!batch) standalone.emplace(p.executor);
-        auto& stream = batch ? batch->record(p.submission_state) : *standalone;
+        auto& stream = batch ? batch->record(p.submission_state) : p.executor;
         GpuPerformance::record_upload(count * sizeof(std::uint32_t));
         stream << staged_indices.copyTo(p.remap_indices.data, 0, 0, count * sizeof(std::uint32_t));
         GpuPerformance::record_dispatch();
@@ -501,14 +497,12 @@ void GpuFloorSleepPipeline::set_velocities(const GpuRigidVelocityView& source, G
     if (source.count != p.count) throw std::invalid_argument("GPU resident velocity count mismatch");
     if (!p.count) return;
     const auto bytes = std::size_t(p.count) * 6 * sizeof(float);
-    if (!source.buffer || source.buffer.get_byte_size() < bytes)
+    if (!source.buffer || source.buffer.getElementCount() * source.buffer.getElementSize() < bytes)
         throw std::invalid_argument("GPU resident velocities require a valid buffer");
-    if (source.buffer.same_resource(p.working.data)) return;
+    if (source.buffer == p.working.data) return;
     Impl::Recording recording{p};
-    std::optional<H::Stream> standalone;
-    if (!batch) standalone.emplace(p.executor);
     if (batch && source.readiness) (void)batch->record(source.readiness);
-    auto& stream = batch ? batch->record(p.submission_state) : *standalone;
+    auto& stream = batch ? batch->record(p.submission_state) : p.executor;
     GpuPerformance::record_device_copy(bytes);
     stream << source.buffer.copyTo(p.working.data, 0, 0, bytes);
     p.finish(stream, batch, false);
@@ -544,9 +538,9 @@ std::vector<GpuFloorSleepPipeline::FloorContact> GpuFloorSleepPipeline::evaluate
         info.push_back(std::uint32_t(value.enabled) | (std::uint32_t(value.skinned) << 1u) |
                        (std::uint32_t(value.linear_lock & 7u) << 2u) | (std::uint32_t(value.angular_lock & 7u) << 5u));
     }
-    p.input.ensure(packed.size(), device_usage); p.info.ensure(info.size(), device_usage);
-    p.candidates.ensure(inputs.size() * 7, device_usage); p.metadata.ensure(inputs.size() * 2, device_usage);
-    p.readback.ensure(inputs.size() * 2, H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
+    p.input.ensure(packed.size()); p.info.ensure(info.size());
+    p.candidates.ensure(inputs.size() * 7); p.metadata.ensure(inputs.size() * 2);
+    p.readback.ensure(inputs.size() * 2, /*host_visible=*/true);
     p.stage(p.upload, std::span<const float>(packed)); p.stage(p.info_upload, std::span<const std::uint32_t>(info));
     auto& kernel = p.floor;
     kernel.inputs.bind(p.input.data); kernel.info.bind(p.info.data); kernel.velocities.bind(p.working.data);
@@ -557,7 +551,7 @@ std::vector<GpuFloorSleepPipeline::FloorContact> GpuFloorSleepPipeline::evaluate
     kernel.zero_velocity = params.zero_velocity; kernel.friction = params.friction; kernel.static_friction = params.static_friction;
     {
         Impl::Recording recording{p};
-        auto stream = p.executor.stream();
+        auto& stream = p.executor;
         GpuPerformance::record_upload(packed.size() * sizeof(float));
         stream << p.upload.data.copyTo(p.input.data, 0, 0, packed.size() * sizeof(float));
         GpuPerformance::record_upload(info.size() * sizeof(std::uint32_t));
@@ -589,7 +583,7 @@ void GpuFloorSleepPipeline::commit_floor(std::span<const std::uint8_t> accepted,
     Impl::Recording mutation{p};
     if (batch) (void)batch->record(p.submission_state);
     std::vector<std::uint32_t> values(accepted.begin(), accepted.end());
-    p.accepted.ensure(values.size(), device_usage);
+    p.accepted.ensure(values.size());
     const auto staged_accepted = p.stage(p.upload, std::span<const std::uint32_t>(values), batch);
     auto& kernel = p.commit;
     kernel.velocities.bind(p.working.data); kernel.candidates.bind(p.candidates.data); kernel.metadata.bind(p.metadata.data);
@@ -597,9 +591,7 @@ void GpuFloorSleepPipeline::commit_floor(std::span<const std::uint8_t> accepted,
     kernel.count = p.pending_count;
     {
         Impl::Recording recording{p};
-        std::optional<H::Stream> standalone;
-        if (!batch) standalone.emplace(p.executor);
-        auto& stream = batch ? batch->record(p.submission_state) : *standalone;
+        auto& stream = batch ? batch->record(p.submission_state) : p.executor;
         GpuPerformance::record_upload(values.size() * sizeof(std::uint32_t));
         stream << staged_accepted.copyTo(p.accepted.data, 0, 0, values.size() * sizeof(std::uint32_t));
         GpuPerformance::record_dispatch();
@@ -615,11 +607,11 @@ std::vector<GpuFloorSleepPipeline::FloorVelocity> GpuFloorSleepPipeline::readbac
     auto& p = *impl_;
     p.usable();
     if (!p.count) return {};
-    p.readback.ensure(p.count * 6, H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
-    p.resets_readback.ensure(p.count, H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
+    p.readback.ensure(p.count * 6, /*host_visible=*/true);
+    p.resets_readback.ensure(p.count, /*host_visible=*/true);
     {
         Impl::Recording recording{p};
-        auto stream = p.executor.stream();
+        auto& stream = p.executor;
         GpuPerformance::record_readback(std::size_t(p.count) * 6 * sizeof(float));
         stream << p.working.data.copyTo(p.readback.data, 0, 0, std::size_t(p.count) * 6 * sizeof(float));
         GpuPerformance::record_readback(std::size_t(p.count) * sizeof(std::uint32_t));
@@ -655,9 +647,9 @@ std::vector<GpuFloorSleepPipeline::SleepResult> GpuFloorSleepPipeline::finish_sl
         timers.push_back(input.sleep_timer);
         flags.push_back(std::uint32_t(input.sleeping) | (std::uint32_t(input.dynamic) << 1u));
     }
-    p.input.ensure(inputs.size(), device_usage); p.info.ensure(inputs.size(), device_usage);
-    p.output.ensure(inputs.size() * 9, device_usage);
-    p.readback.ensure(inputs.size() * 9, H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
+    p.input.ensure(inputs.size()); p.info.ensure(inputs.size());
+    p.output.ensure(inputs.size() * 9);
+    p.readback.ensure(inputs.size() * 9, /*host_visible=*/true);
     p.stage(p.upload, std::span<const float>(timers)); p.stage(p.info_upload, std::span<const std::uint32_t>(flags));
     auto& kernel = p.sleep;
     kernel.velocities.bind(p.working.data); kernel.resets.bind(p.resets.data); kernel.timers.bind(p.input.data);
@@ -666,7 +658,7 @@ std::vector<GpuFloorSleepPipeline::SleepResult> GpuFloorSleepPipeline::finish_sl
     kernel.velocity_threshold = params.velocity_threshold; kernel.time_threshold = params.time_threshold;
     {
         Impl::Recording recording{p};
-        auto stream = p.executor.stream();
+        auto& stream = p.executor;
         GpuPerformance::record_upload(timers.size() * sizeof(float));
         stream << p.upload.data.copyTo(p.input.data, 0, 0, timers.size() * sizeof(float));
         GpuPerformance::record_upload(flags.size() * sizeof(std::uint32_t));
@@ -709,8 +701,8 @@ std::vector<GpuFloorSleepPipeline::SleepFlags> GpuFloorSleepPipeline::finish_sle
     for (const auto& input : inputs)
         flags.push_back(std::uint32_t(input.sleeping) | (std::uint32_t(input.dynamic) << 1u) |
                         (std::uint32_t(input.reset_timer) << 2u));
-    p.info.ensure(inputs.size(), device_usage);
-    p.readback.ensure(inputs.size(), H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
+    p.info.ensure(inputs.size());
+    p.readback.ensure(inputs.size(), /*host_visible=*/true);
     const auto staged_flags = p.stage(p.info_upload, std::span<const std::uint32_t>(flags), batch);
     auto& kernel = p.resident_sleep;
     kernel.velocities.bind(p.working.data); kernel.resets.bind(p.resets.data); kernel.timers.bind(p.resident_timers.data);
@@ -722,9 +714,7 @@ std::vector<GpuFloorSleepPipeline::SleepFlags> GpuFloorSleepPipeline::finish_sle
     kernel.timer_limit = std::numeric_limits<float>::max();
     {
         Impl::Recording recording{p};
-        std::optional<H::Stream> standalone;
-        if (!batch) standalone.emplace(p.executor);
-        auto& stream = batch ? batch->record(p.submission_state) : *standalone;
+        auto& stream = batch ? batch->record(p.submission_state) : p.executor;
         GpuPerformance::record_upload(flags.size() * sizeof(std::uint32_t));
         stream << staged_flags.copyTo(p.info.data, 0, 0, flags.size() * sizeof(std::uint32_t));
         GpuPerformance::record_dispatch();
@@ -749,10 +739,10 @@ std::vector<GpuFloorSleepPipeline::SleepResult> GpuFloorSleepPipeline::readback_
     if (!p.count) return {};
     const auto velocity_bytes = std::size_t(p.count) * 6 * sizeof(float);
     const auto scalar_bytes = std::size_t(p.count) * sizeof(float);
-    p.readback.ensure(p.count * 8, H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
+    p.readback.ensure(p.count * 8, /*host_visible=*/true);
     {
         Impl::Recording recording{p};
-        auto stream = p.executor.stream();
+        auto& stream = p.executor;
         GpuPerformance::record_readback(velocity_bytes);
         stream << p.working.data.copyTo(p.readback.data, 0, 0, velocity_bytes);
         GpuPerformance::record_readback(scalar_bytes);

@@ -57,7 +57,7 @@ struct CpuMeshData {
 
 [[nodiscard]] auto load_cpu_mesh_from_buffers(const MeshDevice& mesh_dev,
                                               CpuMeshData& out_mesh) -> bool {
-    Corona::Gpu::Buffer const* vertex_buffer = &mesh_dev.vertexBuffer;
+    HardwareBuffer const* vertex_buffer = &mesh_dev.vertexBuffer;
     if (!(*vertex_buffer) || vertex_buffer->getElementCount() == 0) {
         vertex_buffer = &mesh_dev.vertexStorageBuffer;
     }
@@ -65,7 +65,7 @@ struct CpuMeshData {
         return false;
     }
 
-    const uint64_t vertex_bytes = vertex_buffer->get_byte_size();
+    const uint64_t vertex_bytes = vertex_buffer->getElementCount() * vertex_buffer->getElementSize();
     constexpr uint64_t vertex_stride = sizeof(Corona::Resource::Vertex);
     if (vertex_bytes == 0 || vertex_bytes % vertex_stride != 0) {
         return false;
@@ -77,7 +77,7 @@ struct CpuMeshData {
         return false;
     }
 
-    Corona::Gpu::Buffer const* index_buffer = &mesh_dev.indexBuffer;
+    HardwareBuffer const* index_buffer = &mesh_dev.indexBuffer;
     if (!(*index_buffer) || index_buffer->getElementCount() == 0) {
         index_buffer = &mesh_dev.indexStorageBuffer;
     }
@@ -86,7 +86,7 @@ struct CpuMeshData {
         return false;
     }
 
-    const uint64_t index_bytes = index_buffer->get_byte_size();
+    const uint64_t index_bytes = index_buffer->getElementCount() * index_buffer->getElementSize();
     const uint64_t element_size = index_buffer->getElementSize();
     if (index_bytes == 0 || (element_size != 2 && element_size != 4)) {
         out_mesh.vertices.clear();

@@ -96,9 +96,8 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 scene_publication.retire().wait();
                 auto& storage = Corona::SharedDataHub::instance();
                 if (auto image = storage.image_write(scene_handle)) {
-                    Gpu::Queue drain;
-                    if (image->submit_receipt.serial != 0) drain.wait_idle(image->submit_receipt);
-                    if (image->consumed_receipt.serial != 0) drain.wait_idle(image->consumed_receipt);
+                    if (image->submit_receipt.serial != 0) Gpu::Queue::wait_completed(image->submit_receipt);
+                    if (image->consumed_receipt.serial != 0) Gpu::Queue::wait_completed(image->consumed_receipt);
                     *image = Corona::ImageDevice{};
                 }
                 storage.destroy_image(scene_handle);
@@ -121,12 +120,8 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     using Pixel = std::array<uint16_t, 4>;
     std::array<Pixel, width * height> scene_pixels;
     scene_pixels.fill({0x3800, 0x3800, 0x3800, 0x3c00});  // binary16 (0.5, 0.5, 0.5, 1).
-    Gpu::HardwareImage scene(Gpu::ImageDesc::texture_2d(
-        width, height, Gpu::Format::RGBA16_FLOAT,
-        Gpu::ImageUsage_Storage | Gpu::ImageUsage_TransferDst | Gpu::ImageUsage_TransferSrc,
-        "ui.test.encoded_scene"));
-    const auto scene_staging = Gpu::Buffer::from_bytes(
-        std::as_bytes(std::span(scene_pixels)), 1, Gpu::BufferUsage_TransferSrc, "ui.test.scene_upload");
+    HardwareImage scene(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+    const auto scene_staging = HardwareBuffer(std::as_bytes(std::span(scene_pixels)), HardwareBuffer::Usage::StorageBuffer);
     const auto scene_receipt = upload_executor.stream()
                                << scene_staging.copyTo(scene)
                                << Gpu::commit();
@@ -150,10 +145,8 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     }
 
     const std::array<std::byte, 4> blue{std::byte{0}, std::byte{0}, std::byte{255}, std::byte{255}};
-    Gpu::HardwareImage texture(Gpu::ImageDesc::texture_2d(
-        1, 1, Gpu::Format::RGBA8_SRGB, Gpu::ImageUsage_Sampled, "ui.test.blue"));
-    const auto staging = Gpu::Buffer::from_bytes(
-        blue, 1, Gpu::BufferUsage_TransferSrc, "ui.test.texture_upload");
+    HardwareImage texture(1, 1, HardwareImage::Format::RGBA8_SRGB, HardwareImage::Usage::SampledImage);
+    const auto staging = HardwareBuffer(blue, HardwareBuffer::Usage::StorageBuffer);
     const auto upload_receipt = upload_executor.stream()
                                 << staging.copyTo(texture)
                                 << Gpu::commit();
@@ -163,10 +156,8 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         std::byte{128}, std::byte{128}, std::byte{128}, std::byte{255},
         std::byte{0}, std::byte{0}, std::byte{0}, std::byte{128},
         std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}};
-    Gpu::HardwareImage cef_texture(Gpu::ImageDesc::texture_2d(
-        3, 1, Gpu::Format::BGRA8_SRGB, Gpu::ImageUsage_Sampled, "ui.test.cef"));
-    const auto cef_staging = Gpu::Buffer::from_bytes(
-        cef_pixels, 1, Gpu::BufferUsage_TransferSrc, "ui.test.cef_upload");
+    HardwareImage cef_texture(3, 1, HardwareImage::Format::BGRA8_SRGB, HardwareImage::Usage::SampledImage);
+    const auto cef_staging = HardwareBuffer(cef_pixels, HardwareBuffer::Usage::StorageBuffer);
     const auto cef_receipt = upload_executor.stream()
                              << cef_staging.copyTo(cef_texture)
                              << Gpu::commit();
@@ -207,16 +198,11 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 if (x >= 16 && x < 24) ui_pixels[y * width + x] = {0x32e8, 0x32e8, 0x32e8, 0x3c00};
             }
         }
-        Gpu::HardwareImage ui(Gpu::ImageDesc::texture_2d(
-            width, height, Gpu::Format::RGBA16_FLOAT,
-            Gpu::ImageUsage_Storage | Gpu::ImageUsage_TransferDst, "ui.test.linear_ui"));
-        Gpu::HardwareImage output(Gpu::ImageDesc::texture_2d(
-            width, height, Gpu::Format::RGBA16_FLOAT,
-            Gpu::ImageUsage_Storage | Gpu::ImageUsage_TransferSrc, "ui.test.shader_output"));
-        const auto ui_staging = Gpu::Buffer::from_bytes(
-            std::as_bytes(std::span(ui_pixels)), 1, Gpu::BufferUsage_TransferSrc, "ui.test.linear_ui_upload");
+        HardwareImage ui(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+        HardwareImage output(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+        const auto ui_staging = HardwareBuffer(std::as_bytes(std::span(ui_pixels)), HardwareBuffer::Usage::StorageBuffer);
         const auto ui_receipt = upload_executor.stream() << ui_staging.copyTo(ui) << Gpu::commit();
-        Gpu::ComputePipeline<composite_comp_glsl_t> pipeline;
+        ComputePipeline<composite_comp_glsl_t> pipeline;
         pipeline.pushConsts.bgImage = scene.storeReadDescriptor();
         pipeline.pushConsts.fgImage = ui.storeReadDescriptor();
         pipeline.pushConsts.outputImage = output.storeWriteDescriptor();
@@ -237,7 +223,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         const auto composite_receipt = upload_executor.stream()
                                        << pipeline(RenderDetail::groups8(width), RenderDetail::groups8(height)) << Gpu::commit();
         upload_executor.wait(composite_receipt);
-        Gpu::HardwareDisplayer displayer(DisplayDetail::horizon_native_window(surface));
+        HardwareDisplayer displayer(DisplayDetail::horizon_native_window(surface));
         const auto present_output = [&] {
             const auto receipt = upload_executor.stream()
                                  << displayer(output) << Gpu::commit();
@@ -319,9 +305,9 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     }
     std::array<Pixel, width * height> pixels;
     HardwareBuffer readback(width * height, sizeof(Pixel), HardwareBuffer::Usage::StorageBuffer);
-    Gpu::Queue transfer;
-    transfer.wait(capture.second);
-    transfer.wait_completed(transfer.stream() << capture.first.copyTo(readback) << Gpu::commit());
+    HardwareExecutor transfer;
+    capture.second.wait_on(transfer);
+    (transfer << capture.first.copyTo(readback)).commit().wait();
     const bool captured = readback.copyToData(pixels);
     surface_cleanup.reset();
     if (cleanup_failed) return false;
