@@ -219,7 +219,10 @@ SceneReply capture_native_screenshot(const SceneRequest& request) {
         if (!selected) return reply;
         path = path_to_utf8(absolute_normalized_path(*selected));
     }
-    if (!save_native_camera_screenshot(*camera, *path)) return fail("CAPTURE_FAILED", "Screenshot save failed");
+    camera->engine_camera->set_size(std::max(camera->width, 1), std::max(camera->height, 1));
+    if (!camera->engine_camera->save_screenshot_sync(*path,
+            {target.render_frames, target.warmup_frames, target.timings_path, target.timeout_seconds}))
+        return fail("CAPTURE_FAILED", "Screenshot save failed");
     reply.write.screenshot.status = "success";
     reply.write.screenshot.path = *path;
     return reply;

@@ -381,6 +381,13 @@ struct CameraPose {
     float fov{45.0f};
 };
 
+struct ScreenshotOptions {
+    unsigned render_frames{};
+    unsigned warmup_frames{};
+    std::string timings_path;
+    unsigned timeout_seconds{120};
+};
+
 class Camera {
    public:
     Camera();
@@ -397,7 +404,7 @@ class Camera {
     [[nodiscard]] void* get_surface() const;
     void set_offscreen_capture_mode(bool enabled);
     void save_screenshot(const std::string& path) const;
-    bool save_screenshot_sync(const std::string& path) const;
+    bool save_screenshot_sync(const std::string& path, const ScreenshotOptions& options = {}) const;
 
     void set_vision_render_mode(const std::string& mode);
     [[nodiscard]] std::string get_vision_render_mode() const;
@@ -596,6 +603,7 @@ enum class VisionSettingsFamily { Pt, Restir, Reblur, Relax };
 void set_vision_settings(VisionSettingsFamily family, const nlohmann::json& settings, EntityId camera_handle);
 [[nodiscard]] nlohmann::json get_requested_vision_settings(VisionSettingsFamily family, EntityId camera_handle);
 [[nodiscard]] nlohmann::json get_effective_vision_settings(VisionSettingsFamily family, EntityId camera_handle);
+[[nodiscard]] nlohmann::json get_vision_reblur_contexts(EntityId camera_handle);
 // String adapters for independent legacy callers. Native communication uses values.
 void set_vision_reblur_settings(const std::string& json, EntityId camera_handle = 0);
 void set_vision_pt_settings(const std::string& json, EntityId camera_handle = 0);
