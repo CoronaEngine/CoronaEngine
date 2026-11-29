@@ -12,6 +12,7 @@ from build_tools.git_workspace import (ensure_workspace, head_on_remote, inspect
                                       remote_version_advice, sync_workspace)
 from build_tools.git_tool import ensure_git
 from build_tools.ninja_tool import ensure_ninja
+from build_tools.tooling import ensure_proxy_bypass, ensure_tools_on_path
 from build_tools.paths import LOCAL_RECIPES, REPO_ROOT
 from build_tools.source_workspaces import WORKSPACES, find_workspace, rewrite_pin
 from build_tools.workflow import (
@@ -162,6 +163,11 @@ def install(configuration: str, target_family: str, *, update: bool = False) -> 
 
 
 def execute(args: argparse.Namespace) -> None:
+    # dev.py runs inside .venv but nothing activates it; make the environment's
+    # console scripts (conan, ninja) resolvable by every child process, and keep
+    # the hosts whose downloads are faster directly off the inherited proxy.
+    ensure_tools_on_path()
+    ensure_proxy_bypass()
     targets = args.targets or [DEFAULT_TARGET]
     configuration = args.configuration
     target_family = args.target_family or target_family_for_targets(targets)

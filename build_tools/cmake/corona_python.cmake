@@ -1,23 +1,25 @@
-﻿# ==============================================================================
+# ==============================================================================
 # corona_python.cmake
 #
 # Purpose:
-# Provide Python discovery and dependency validation using the conda environment.
+# Provide Python discovery and dependency validation using the project virtual
+# environment created by corona_venv.cmake.
 #
 # Overview:
-# 1. Discover the conda environment created by corona_dev_bootstrap.
-# 2. Force the build to use the Python from that conda environment.
-# 3. Expose configuration knobs:
-#    - `CORONA_CONDA_ENV`: conda environment name (default: coronaengine-dev)
-# 4. Assert the discovered interpreter is from the conda environment and that
-#    its version is 3.13.x to match the ABI (python313.lib).
-# 5. Validate requirements listed in `CoronaEngine/embedded_python/requirements.txt` via
+# 1. Make sure .venv exists and its build requirements (Conan, Ninja) are installed.
+# 2. Point CMake's FindPython at that environment. FindPython reports the venv
+#    interpreter but takes headers, the import library and the shared runtime from
+#    the base installation, which is what embedding needs.
+# 3. Assert the interpreter is CPython 3.13.x to match the ABI (python313.lib) and
+#    resolve the base prefix the packaged runtime is deployed from.
+# 4. Validate requirements listed in `CoronaEngine/embedded_python/requirements.txt` via
 #    `check_pip_modules.py`, optionally installing missing packages. Only runs
 #    when `BUILD_CORONA_EDITOR` is enabled.
-# 6. Create the `check_python_deps` custom target for manual re-validation.
+# 5. Create the `check_python_deps` custom target for manual re-validation.
 #
 # Design Goals:
-# - Use conda-managed Python instead of third_party bundled Python.
+# - Keep the build's Python tooling inside the checkout instead of a system or
+#   Conda installation.
 # - Provide clear error reporting during configuration.
 # - Fail loudly rather than silently using the wrong interpreter.
 # - Fail explicitly when dependencies are missing and auto-install is disabled.
@@ -26,112 +28,81 @@
 include_guard(GLOBAL)
 
 if(NOT DEFINED CORONA_CONDA_ENV OR CORONA_CONDA_ENV STREQUAL "")
-    set(CORONA_CONDA_ENV "coronaengine-dev" CACHE STRING "Conda environment name")
+    # Retained only so an existing CMake cache does not fail on an unused variable.
+    set(CORONA_CONDA_ENV "" CACHE STRING "Unused; the build uses .venv (see corona_venv.cmake)")
 endif()
 
 # ------------------------------------------------------------------------------
-# Discover Conda Environment Path
+# Discover the project virtual environment
 # ------------------------------------------------------------------------------
-find_program(_corona_conda
-    NAMES conda.exe conda.bat conda
-    PATHS
-        "$ENV{CONDA_PREFIX}/Scripts"
-        "$ENV{CONDA_PREFIX}/condabin"
-        "$ENV{USERPROFILE}/miniforge3/Scripts"
-        "$ENV{USERPROFILE}/miniforge3/condabin"
-        "$ENV{USERPROFILE}/miniconda3/Scripts"
-        "$ENV{USERPROFILE}/miniconda3/condabin"
-        "$ENV{USERPROFILE}/anaconda3/Scripts"
-        "$ENV{USERPROFILE}/anaconda3/condabin"
-        "$ENV{HOME}/miniconda3/Scripts"
-        "$ENV{HOME}/miniconda3/condabin"
-        "$ENV{HOME}/anaconda3/Scripts"
-        "$ENV{HOME}/anaconda3/condabin"
-    DOC "Conda package manager executable"
-    REQUIRED
-)
+include(corona_venv)
+corona_ensure_dev_venv("${PROJECT_SOURCE_DIR}" _corona_dev_python)
+corona_venv_dir("${PROJECT_SOURCE_DIR}" _corona_venv)
+corona_venv_python("${_corona_venv}" _corona_venv_python)
+corona_venv_scripts_dir("${_corona_venv}" _corona_venv_scripts)
 
-# Get the conda environment path
-execute_process(
-    COMMAND "${_corona_conda}" env list --json
-    OUTPUT_VARIABLE _conda_env_list_json
-    ERROR_QUIET
-    RESULT_VARIABLE _conda_list_result
-)
-
-if(NOT _conda_list_result EQUAL 0)
+if(NOT EXISTS "${_corona_venv_python}")
     message(FATAL_ERROR
-        "[Python] Failed to list conda environments.\n"
-        "  Conda executable: ${_corona_conda}\n"
-        "  Make sure conda is properly installed.")
+        "[Python] The project virtual environment is missing: ${_corona_venv_python}\n"
+        "  Run 'python build_tools/dev.py configure' with a CPython ${CORONA_PYTHON_VERSION} "
+        "interpreter, or delete .venv and re-run the CMake configure step.")
 endif()
 
-string(JSON _conda_env_count ERROR_VARIABLE _json_error LENGTH "${_conda_env_list_json}" "envs")
-set(_corona_conda_env_path "")
-
-if(NOT _json_error AND _conda_env_count GREATER 0)
-    math(EXPR _conda_env_last_index "${_conda_env_count} - 1")
-    foreach(_env_index RANGE 0 ${_conda_env_last_index})
-        string(JSON _env_path GET "${_conda_env_list_json}" "envs" ${_env_index})
-        file(TO_CMAKE_PATH "${_env_path}" _env_normalized)
-        get_filename_component(_env_name "${_env_normalized}" NAME)
-        if(_env_name STREQUAL "${CORONA_CONDA_ENV}")
-            set(_corona_conda_env_path "${_env_path}")
-            break()
-        endif()
-    endforeach()
-endif()
-
-if(_corona_conda_env_path STREQUAL "")
-    message(FATAL_ERROR
-        "[Python] Conda environment '${CORONA_CONDA_ENV}' not found.\n"
-        "  Run corona_dev_bootstrap() first to create the environment.")
-endif()
-
-message(STATUS "[Python] Using conda environment: ${_corona_conda_env_path}")
+message(STATUS "[Python] Using virtual environment: ${_corona_venv}")
 
 # ------------------------------------------------------------------------------
 # Python Discovery
 # ------------------------------------------------------------------------------
-set(Python3_ROOT_DIR "${_corona_conda_env_path}" CACHE FILEPATH "Conda Python3 root directory" FORCE)
-set(Python_ROOT_DIR "${_corona_conda_env_path}" CACHE FILEPATH "Conda Python root directory" FORCE)
+set(Python3_ROOT_DIR "${_corona_venv}" CACHE FILEPATH "Project virtual environment" FORCE)
+set(Python_ROOT_DIR "${_corona_venv}" CACHE FILEPATH "Project virtual environment" FORCE)
 
-# Narrow the search to prioritize the conda environment
-set(Python_FIND_STRATEGY   LOCATION)  # honour ROOT_DIR location
-set(Python_FIND_REGISTRY   NEVER)     # ignore system Python in the Windows registry
-set(Python_FIND_VIRTUALENV STANDARD)  # treat conda env as standard virtualenv
+# Narrow the search to the project environment. FindPython reports the interpreter
+# from the venv but takes the headers, the import library and the shared runtime
+# from the base installation it was created from, which is exactly what linking
+# against python3XX needs.
+set(Python_FIND_STRATEGY   LOCATION)   # honour ROOT_DIR location
+set(Python_FIND_REGISTRY   NEVER)      # ignore Python installs registered in the Windows registry
+set(Python_FIND_VIRTUALENV STANDARD)   # resolve base prefix for the Development component
 
 find_package(Python COMPONENTS Interpreter Development Development.Module REQUIRED)
 
-# Verify the discovered interpreter is from the conda environment
+# Verify the discovered interpreter really is the project environment's.
 get_filename_component(_corona_py_real "${Python_EXECUTABLE}" REALPATH)
-get_filename_component(_corona_env_real "${_corona_conda_env_path}" REALPATH)
-string(TOLOWER "${_corona_py_real}" _corona_py_real_lc)
-string(TOLOWER "${_corona_env_real}" _corona_env_real_lc)
-string(FIND "${_corona_py_real_lc}" "${_corona_env_real_lc}" _corona_py_pos)
+get_filename_component(_corona_venv_real "${_corona_venv_python}" REALPATH)
 
-if(NOT _corona_py_pos EQUAL 0)
+if(NOT _corona_py_real STREQUAL _corona_venv_real)
     message(FATAL_ERROR
-        "[Python] 解释器不在 conda 环境内，拒绝继续。\n"
+        "[Python] 解释器不是项目虚拟环境的解释器，拒绝继续。\n"
         "  找到: ${Python_EXECUTABLE}\n"
-        "  期望位于: ${_corona_conda_env_path}\n"
-        "  若在其他 conda/venv 已激活的终端里配置，请退出该环境后重新配置。")
+        "  期望: ${_corona_venv_python}")
 endif()
 
 # Verify Python version is 3.13.x to match the ABI (python313.lib)
 if(NOT Python_VERSION MATCHES "^3\\.13\\.")
     message(FATAL_ERROR
         "[Python] 需要 Python 3.13.x 以匹配 python313.lib ABI，实际为 ${Python_VERSION}\n"
-        "  Conda 环境 '${CORONA_CONDA_ENV}' 的 Python 版本不正确。\n"
-        "  请运行: conda install --name ${CORONA_CONDA_ENV} \"python>=3.13,<3.14\"")
+        "  虚拟环境 ${_corona_venv} 的解释器版本不正确。\n"
+        "  删除 .venv 后用 CPython 3.13 重新配置。")
+endif()
+
+# The virtual environment holds site-packages only: the standard library, the
+# import library and the shared runtime live in the base installation it was
+# created from. The packaged runtime must be deployed from there.
+execute_process(
+    COMMAND "${Python_EXECUTABLE}" -c "import sys; print(sys.base_prefix)"
+    OUTPUT_VARIABLE Python_BASE_PREFIX
+    RESULT_VARIABLE _corona_base_prefix_result
+    ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(NOT _corona_base_prefix_result EQUAL 0 OR Python_BASE_PREFIX STREQUAL "")
+    message(FATAL_ERROR
+        "[Python] Could not resolve the base prefix of ${Python_EXECUTABLE}; "
+        "the packaged runtime cannot be located without it.")
 endif()
 
 unset(_corona_py_real)
-unset(_corona_env_real)
-unset(_corona_py_real_lc)
-unset(_corona_env_real_lc)
-unset(_corona_py_pos)
-unset(_corona_conda_env_path)
+unset(_corona_venv_real)
 
 message(STATUS "[Python] Final chosen interpreter: ${Python_EXECUTABLE} (${Python_VERSION})")
 

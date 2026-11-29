@@ -29,10 +29,15 @@
 include_guard(GLOBAL)
 
 function(corona_python_layout OUT_PREFIX OUT_STDLIB_REL OUT_EXT_MODULES_REL)
+    # The project runs in a virtual environment, which holds site-packages only.
+    # The standard library, the extension modules and the shared runtime belong to
+    # the base installation the venv was created from, so prefer that prefix.
     set(_prefix "${Python_ROOT_DIR}")
-    if(WIN32 AND DEFINED Python_RUNTIME_LIBRARY_DIRS AND NOT Python_RUNTIME_LIBRARY_DIRS STREQUAL "")
+    if(DEFINED Python_BASE_PREFIX AND NOT "${Python_BASE_PREFIX}" STREQUAL "")
+        set(_prefix "${Python_BASE_PREFIX}")
+    elseif(WIN32 AND DEFINED Python_RUNTIME_LIBRARY_DIRS AND NOT Python_RUNTIME_LIBRARY_DIRS STREQUAL "")
         # On Windows CMake points this at the directory holding pythonXYY.dll,
-        # which is the environment root for both conda and a plain prefix.
+        # which is the environment root for a plain prefix.
         set(_prefix "${Python_RUNTIME_LIBRARY_DIRS}")
     endif()
 
