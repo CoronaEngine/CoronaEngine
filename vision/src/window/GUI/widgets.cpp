@@ -4,8 +4,18 @@
 
 #include "widgets.h"
 
+#ifdef _WIN32
+// IFileOpenDialog, SHCreateItemFromParsingName and the COM helpers the native
+// file dialog uses. Everything else in this file is platform neutral.
+#include <objbase.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <windows.h>
+#endif
+
 namespace vision {
 namespace {
+#ifdef _WIN32
 template<typename TDialog>
 bool file_dialog_common(const FileDialogFilterVec &filters, ocarina::fs::path &path, DWORD options, const CLSID clsid) {
     TDialog *dialog;
@@ -35,10 +45,20 @@ bool file_dialog_common(const FileDialogFilterVec &filters, ocarina::fs::path &p
     }
     return false;
 }
+#endif  // _WIN32
 }// namespace
 
 bool Widgets::open_file_dialog(std::filesystem::path &path, const FileDialogFilterVec &filters) noexcept {
+#ifdef _WIN32
     return file_dialog_common<IFileOpenDialog>(filters, path, FOS_FILEMUSTEXIST, CLSID_FileOpenDialog);
+#else
+    // The native picker is a Win32 COM dialog. Vision's viewer runs its own
+    // portable widgets through ImGui elsewhere, so report "not available" instead
+    // of failing to build the whole library.
+    (void)path;
+    (void)filters;
+    return false;
+#endif
 }
 
 bool Widgets::slider_floatN(const ocarina::string &label, float *val, ocarina::uint size, float min, float max) noexcept {

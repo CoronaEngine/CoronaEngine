@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <utility>
 
 #include "decl.h"
@@ -12,13 +13,10 @@
 #include "core/util/util.h"
 #include "core/image/image.h"
 
-#include <commctrl.h>
-#include <commdlg.h>
-#include <comutil.h>
-#include <psapi.h>
-#include <shellscalingapi.h>
-#include <ShlObj_core.h>
-#include <winioctl.h>
+// This header declares a platform-neutral widget interface: every member takes
+// ocarina or standard types. The Win32 and COM headers that open_file_dialog
+// needs belong to widgets.cpp, not here - keeping them here made every includer
+// (the whole vision library) unusable off Windows.
 
 namespace vision {
 
