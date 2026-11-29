@@ -1,7 +1,6 @@
 """Run Ninja's MSVC tools with the configure environment and normalize include traces."""
 
 import json
-import locale
 import os
 from pathlib import Path
 import subprocess
@@ -50,7 +49,8 @@ def main():
     command = sys.argv[3:]
     if sys.argv[2] == "--link":
         return subprocess.call(command, env=environment)
-    prefixes = dependency_prefixes(bytes.fromhex(sys.argv[2]), locale.getencoding())
+    # MSVC uses the Windows ANSI code page even when Python is in UTF-8 mode.
+    prefixes = dependency_prefixes(bytes.fromhex(sys.argv[2]), "mbcs")
     with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as compiler:
         for line in compiler.stdout:
             sys.stdout.buffer.write(normalize_line(line, prefixes))

@@ -29,7 +29,7 @@ function(corona_watch_source_workspace worktree)
 endfunction()
 
 # Included at file scope, not inside the function: corona_venv.cmake defines the
-# CPython version the engine links against, and a function-local definition would
+# minimum CPython version, and a function-local definition would
 # disappear before corona_python.cmake runs in the directory scope. Included by
 # path so this module also works for callers that do not set CMAKE_MODULE_PATH.
 include("${CMAKE_CURRENT_LIST_DIR}/corona_venv.cmake")
@@ -77,7 +77,7 @@ function(corona_dev_bootstrap)
     set(_corona_build_environment
         "${CMAKE_CURRENT_SOURCE_DIR}/build/conan/${CORONA_DEV_TARGET_FAMILY}/${_corona_configuration_slug}/generators/dev_build_environment.cmake")
     if(NOT DEFINED ENV{CORONA_DEV_BOOTSTRAP_ACTIVE})
-        # Create the project virtual environment (CPython 3.13) and keep
+        # Create the project virtual environment and keep
         # build_tools/requirements-build.txt installed in it. This replaces the Conda
         # environment the build used to create: the only Python-provided tools are
         # Conan and Ninja, both available from PyPI.

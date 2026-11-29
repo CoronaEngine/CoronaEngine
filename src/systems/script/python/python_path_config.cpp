@@ -10,11 +10,15 @@
 #include <string>
 #include <string_view>
 
-// corona_python.cmake pins one CPython minor version and passes it through the
+// corona_python.cmake discovers the CPython minor version and passes it through the
 // build definitions. The fallback keeps this translation unit self-contained for
 // tests that compile it without the build's compile definitions.
 #ifndef CORONA_PYTHON_VERSION
 #define CORONA_PYTHON_VERSION "3.13"
+#endif
+#ifndef CORONA_PYTHON_STDLIB_REL
+#define CORONA_PYTHON_STDLIB_REL "Lib"
+#define CORONA_PYTHON_EXT_MODULES_REL "DLLs"
 #endif
 
 namespace Corona::Script::Python::PathCfg {
@@ -40,24 +44,6 @@ std::filesystem::path configured_python_home() {
     return Utils::utf8_to_path(std::string(CORONA_PYTHON_HOME_DIR));
 #else
     return {};
-#endif
-}
-
-// The build resolves these per platform (Lib vs lib/pythonX.Y), so the fallback
-// layout below only applies when this unit is built outside the engine build.
-std::filesystem::path configured_stdlib_dir() {
-#ifdef CORONA_PYTHON_STDLIB_DIR
-    return Utils::utf8_to_path(std::string(CORONA_PYTHON_STDLIB_DIR));
-#else
-    return configured_python_home() / platform_layout().stdlib_rel;
-#endif
-}
-
-std::filesystem::path configured_ext_modules_dir() {
-#ifdef CORONA_PYTHON_EXT_MODULES_DIR
-    return Utils::utf8_to_path(std::string(CORONA_PYTHON_EXT_MODULES_DIR));
-#else
-    return configured_python_home() / platform_layout().ext_modules_rel;
 #endif
 }
 
@@ -91,9 +77,9 @@ std::string normalize(const std::filesystem::path& path) {
 
 const PythonRuntimeLayout& windows_layout() {
     static const PythonRuntimeLayout layout{
-        "Lib",
-        "DLLs",
-        "Lib/site-packages",
+        CORONA_PYTHON_STDLIB_REL,
+        CORONA_PYTHON_EXT_MODULES_REL,
+        CORONA_PYTHON_STDLIB_REL "/site-packages",
         "python" + python_version_tag() + ".zip",
     };
     return layout;
@@ -247,13 +233,13 @@ auto python_stdlib_zip() -> std::string {
 auto python_stdlib_dir() -> std::string {
     return normalize(packaged_python_runtime_available()
                          ? engine_root_path() / "python-runtime" / platform_layout().stdlib_rel
-                         : configured_stdlib_dir());
+                         : configured_python_home() / platform_layout().stdlib_rel);
 }
 
 auto python_ext_modules_dir() -> std::string {
     return normalize(packaged_python_runtime_available()
                          ? engine_root_path() / "python-runtime" / platform_layout().ext_modules_rel
-                         : configured_ext_modules_dir());
+                         : configured_python_home() / platform_layout().ext_modules_rel);
 }
 
 auto site_packages_dir() -> std::string {
