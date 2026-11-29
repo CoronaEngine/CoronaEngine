@@ -7,7 +7,7 @@
 | 工具 | 要求 |
 | --- | --- |
 | Git | 系统前置要求，构建不会代装。首次获取本仓库源码也需要 Git 或其他下载方式 |
-| CPython | 3.13（引擎链接 `python3XX.lib`，主次版本必须一致）。首次 Configure 会用它在仓库根目录创建 `.venv`，不需要任何包管理器 |
+| CPython | 3.13（引擎链接 `python3XX.lib`，主次版本必须一致）。**缺失时构建会自动下载一份**钉版发行包，无需手动安装，见下文 |
 | CMake | 4.0 或更高版本，与 Horizon 的最低要求一致 |
 | Ninja | 工程使用 Ninja Multi-Config。由 pip 安装进 `.venv`，也可复用 PATH 中可用的 Ninja |
 | Visual Studio 或 Build Tools | 安装“使用 C++ 的桌面开发”、MSVC x64/x86 工具集与 Windows SDK |
@@ -17,9 +17,18 @@
 
 CMake Configure 会在仓库根目录创建或复用 `.venv`（可用 `CORONA_VENV` 指定其他位置），
 并在其中安装 `build_tools/requirements-build.txt` 钉版的 Conan 与 Ninja。
-解释器按 `CORONA_PYTHON`、Windows 的 `py -3.13` 启动器、PATH 上 `python3.13`/`python` 的顺序查找，
-只接受 3.13；虚拟环境为空或版本不符会直接报错并提示删除 `.venv` 重建。
-`.venv` 已加入 `.gitignore`。
+
+基础解释器按 `CORONA_PYTHON`、Windows 的 `py -3.13` 启动器、PATH 上
+`python3.13`/`python` 的顺序查找，只接受 3.13。**如果都没找到，构建会下载钉版的
+python-build-standalone 发行包**（Windows / Linux x86_64、macOS arm64/x86_64，约 25–75 MB，
+SHA-256 已钉死）到 `.workspace/cache/tools/python/<版本>/`，再用它创建 `.venv`——
+与编辑器前端自动获取 Node.js 是同一套思路，用户不需要预先安装 Python 3.13。
+该发行包同时带有头文件与导入库（`include/Python.h`、`libs/python313.lib` /
+`libpython3.13.so` / `libpython3.13.dylib`），因此链接引擎所需的一切都在其中。
+
+离线机器或需要把解释器放在别处时，用 `CORONA_MANAGED_PYTHON_DIR` 指向已解压的发行包
+（其下应有 `python/` 目录），或在 `build_tools/cmake/corona_local.cmake` 里设置它。
+虚拟环境为空或版本不符会报错并提示删除 `.venv` 重建。`.venv` 已加入 `.gitignore`。
 
 `dev.py` 启动时会把 `.venv` 的脚本目录放到 `PATH` 最前，因此其中的 `conan`、`ninja`
 对自身及子进程都可见，无需先激活环境：直接运行
@@ -63,6 +72,8 @@ Horizon 和 CoronaEditor 统一由 `build_tools/git_workspace.py` 管理，分�
 并递归初始化该提交记录的子模块，不经过临时克隆目录。失败时清理本次新建的目录，以便重试。
 Python 中的 commit 是构建基准。已有副本的 HEAD 与它一致时直接复用；不一致时切换到该 commit 并更新子模块，目标提交本地缺失时才获取远端。
 切换由普通 Git checkout 保护：不冲突的修改及未跟踪文件会保留，不因工作区有修改就直接报错。
+同步和 `status` 还会指出"本地改动的路径在锁定提交里已不存在"的情况（通常是上游把文件移走了）：
+这类改动无法合回，应迁移到新位置而不是 stash；checkout 被拒时错误信息里也会列出这些路径。
 只有切换确实会覆盖本地内容、目标提交不可用或子模块同步失败等实际错误才终止；不会退回使用其他版本继续构建。
 HEAD 已一致时仍允许本地修改参与构建。
 同步保留含有额外提交的分支，必要时检出为 detached HEAD；已有浅克隆在需要目标提交时才补全历史。
