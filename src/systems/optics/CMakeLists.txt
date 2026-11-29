@@ -5,7 +5,6 @@
 corona_add_system(optics
     SOURCES
         optics_system.cpp
-        retain_submission.cpp
         hardware.h
         vision/vision_material_adapter.cpp
         vision/vision_material_adapter.h
@@ -36,10 +35,6 @@ corona_add_system(optics
         ${CMAKE_SOURCE_DIR}/vision/src
 )
 
-# Only the compatibility bridge sees Horizon's private command recorder. Do not
-# expose this include root to Vision: both projects have headers named core/*.
-set_source_files_properties(retain_submission.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Horizon/src")
 target_link_libraries(corona_optics_system PRIVATE horizon::volk)
 
 # vision-all_libs is linked PRIVATEly here on purpose: vision bundles its own
@@ -63,5 +58,7 @@ if(MSVC)
 endif()
 
 helicon_compile_shaders(corona_optics_system
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../common/raster_geometry.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/follow_camera.slang"
+    RASTER_PAIRS shaders/follow_camera.pipeline.hpp shaders/follow_camera_vert.slang shaders/follow_camera_frag.slang
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
 )

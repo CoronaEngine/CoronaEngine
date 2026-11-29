@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
+import platform
+import shlex
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 from typing import Iterable, Mapping, Sequence
 
@@ -63,8 +67,95 @@ def generators_dir(
     return build_dir(repo_root, configuration, target_family) / "generators"
 
 
+def host_platform_slug() -> str:
+    """Short, stable name for the host operating system."""
+    system = platform.system()
+    if system == "Darwin":
+        return "macos"
+    if system in {"Windows", "Linux"}:
+        return system.lower()
+    raise RuntimeError(f"Unsupported host operating system: {system}")
+
+
 def profile_path(repo_root: Path, configuration: str) -> Path:
+    """Checked-in MSVC profile.
+
+    Only Windows keeps its ABI matrix in the repository: the compiler version,
+    runtime and runtime_type must match the Conan packages. Linux and macOS
+    detect the local toolchain instead (see ensure_conan_profile).
+    """
     return profiles_dir(repo_root) / f"windows-msvc-{configuration_slug(configuration)}"
+
+
+def detected_profile_name(configuration: str) -> str:
+    return f"corona-{host_platform_slug()}-{configuration_slug(configuration)}"
+
+
+def ensure_conan_profile(repo_root: Path, configuration: str) -> str:
+    """Return the ``--profile`` argument for ``conan install``.
+
+    Windows resolves to the checked-in profile file. Everywhere else the profile
+    is produced by ``conan profile detect``: pinning a compiler.version in the
+    repository would break as soon as a distribution ships a different GCC, while
+    detection also fills in the correct libcxx and arch for the host. ``--force``
+    rewrites the profile on each run so a compiler upgrade cannot leave a stale
+    detection pinning the previous version.
+    """
+    if platform.system() == "Windows":
+        path = profile_path(repo_root, configuration)
+        if not path.is_file():
+            raise RuntimeError(f"Conan profile was not found: {path}")
+        return str(path)
+    name = detected_profile_name(configuration)
+    run_command(("conan", "profile", "detect", "--force", "--name", name), cwd=repo_root)
+    return name
+
+
+def platform_setting_arguments(configuration: str) -> list[str]:
+    """Settings a detected profile cannot supply on its own.
+
+    The checked-in MSVC profiles pin build_type, the C++ standard and the CMake
+    generator. A ``conan profile detect`` profile pins none of them, so a caller
+    that omits these builds the wrong configuration with the wrong standard.
+    """
+    if platform.system() == "Windows":
+        return []
+    return [
+        "-s:a", f"build_type={configuration}",
+        "-s:b", f"build_type={configuration}",
+        "-s:a", "compiler.cppstd=20",
+        "-c:a", "tools.cmake.cmaketoolchain:generator=Ninja Multi-Config",
+    ]
+
+
+def assert_build_dir_matches_host(
+    repo_root: Path,
+    configuration: str,
+    target_family: str = DEFAULT_TARGET_FAMILY,
+) -> None:
+    """Refuse to reuse a build directory provisioned for another host OS.
+
+    The build directory layout is per target family and configuration only, so a
+    directory created on one platform could be picked up on another (shared
+    checkout, VM shared folder, restored CI cache). Conan names the environment
+    script after the host platform, which makes the mismatch cheap to detect and
+    far clearer than the compiler error that would follow.
+    """
+    generators = generators_dir(repo_root, configuration, target_family)
+    if not generators.is_dir():
+        return
+    windows = (generators / "conanbuild.bat").is_file()
+    posix = (generators / "conanbuild.sh").is_file()
+    if windows == posix:
+        return
+    provisioned_on = "Windows" if windows else "Linux/macOS"
+    if (provisioned_on == "Windows") == (platform.system() == "Windows"):
+        return
+    raise RuntimeError(
+        f"Build directory '{build_dir(repo_root, configuration, target_family)}' was "
+        f"provisioned on {provisioned_on} but this host is {platform.system()}. "
+        "Run 'python build_tools/dev.py rebuild' to provision it for this host."
+    )
 
 
 def run_command(
@@ -127,13 +218,13 @@ def conan_install(
 ) -> None:
     export_local_recipes(repo_root, recipes, toggle_env=recipe_toggle_env)
     target_family = target_family_slug(target_family)
-    profile = profile_path(repo_root, configuration)
-    if not profile.is_file():
-        raise RuntimeError(f"Conan profile was not found: {profile}")
+    assert_build_dir_matches_host(repo_root, configuration, target_family)
+    profile = ensure_conan_profile(repo_root, configuration)
     command: list[str | os.PathLike[str]] = [
         "conan", "install", conanfile_path(repo_root), "-pr:a", profile, "-pr:b", profile,
         "-c:h", f"user.corona:target_family={target_family}",
     ]
+    command.extend(platform_setting_arguments(configuration))
     for option in options:
         command.extend(("-o", option))
     command.append("--build=missing")
@@ -148,27 +239,62 @@ def load_conan_build_environment(
     configuration: str,
     target_family: str = DEFAULT_TARGET_FAMILY,
 ) -> dict[str, str]:
+    """Read the environment Conan exported for this build directory.
+
+    Conan writes a shell-specific script: ``conanbuild.bat`` on Windows and
+    ``conanbuild.sh`` elsewhere. Either one has to run in its own process and
+    report the resulting environment back, because that is the only way to see
+    the exported variables (toolchain and library paths) without mutating the
+    caller's environment.
+    """
     environment = dict(os.environ)
-    batch_file = generators_dir(repo_root, configuration, target_family) / "conanbuild.bat"
-    if not batch_file.is_file():
-        raise RuntimeError(f"Conan build environment was not found: {batch_file}")
-    command = f'call "{batch_file}" >nul && set'
-    result = subprocess.run(
-        command,
-        cwd=repo_root,
-        shell=True,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
+    generators = generators_dir(repo_root, configuration, target_family)
+    if platform.system() == "Windows":
+        environment_file = generators / "conanbuild.bat"
+        if not environment_file.is_file():
+            raise RuntimeError(f"Conan build environment was not found: {environment_file}")
+        command: str | tuple[str, ...] = f'call "{environment_file}" >nul && set'
+        result = subprocess.run(
+            command,
+            cwd=repo_root,
+            shell=True,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        loaded: dict[str, str] = {}
+        for line in result.stdout.splitlines():
+            separator = line.find("=")
+            if separator > 0:
+                loaded[line[:separator]] = line[separator + 1 :]
+    else:
+        environment_file = generators / "conanbuild.sh"
+        if not environment_file.is_file():
+            raise RuntimeError(f"Conan build environment was not found: {environment_file}")
+        probe = "import json, os; print(json.dumps(dict(os.environ)))"
+        command = (
+            "/bin/sh",
+            "-c",
+            f". {shlex.quote(str(environment_file))} >/dev/null && "
+            f"{shlex.quote(sys.executable)} -c {shlex.quote(probe)}",
+        )
+        result = subprocess.run(
+            command,
+            cwd=repo_root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        loaded = json.loads(result.stdout) if result.returncode == 0 and result.stdout.strip() else {}
+
     if result.returncode != 0:
         if result.stderr:
             print(result.stderr, end="", file=os.sys.stderr)
-        raise CommandError((command,), result.returncode)
-    for line in result.stdout.splitlines():
-        separator = line.find("=")
-        if separator > 0:
-            _set_environment_value(environment, line[:separator], line[separator + 1 :])
+        failed_command = (command,) if isinstance(command, str) else command
+        raise CommandError(failed_command, result.returncode)
+
+    for name, value in loaded.items():
+        _set_environment_value(environment, name, value)
     return environment
 
 
@@ -202,7 +328,10 @@ def write_cmake_build_environment(
     environment = load_conan_build_environment(repo_root, configuration, target_family)
     output = generators_dir(repo_root, configuration, target_family) / "dev_build_environment.cmake"
     names = (
-        "PATH", "INCLUDE", "LIB", "LIBPATH", "VCINSTALLDIR", "VCToolsInstallDir",
+        # POSIX toolchains resolve the compiler and libraries through these; the
+        # MSVC variables below are Windows-only and are simply absent elsewhere.
+        "PATH", "CC", "CXX", "PKG_CONFIG_PATH", "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH",
+        "INCLUDE", "LIB", "LIBPATH", "VCINSTALLDIR", "VCToolsInstallDir",
         "VSINSTALLDIR", "WindowsSdkDir", "WindowsSDKVersion", "UniversalCRTSdkDir", "UCRTVersion",
     )
     lines = ["# Generated by build_tools/workflow.py. Do not edit."]

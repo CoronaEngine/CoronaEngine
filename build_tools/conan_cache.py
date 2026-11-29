@@ -9,7 +9,16 @@ if __package__ in (None, ""):
 
 from build_tools.paths import LOCAL_RECIPES, REPO_ROOT, conanfile_path
 from build_tools.ninja_tool import ensure_ninja
-from build_tools.workflow import CONFIGURATIONS, DEFAULT_CONFIGURATION, CommandError, export_local_recipes, profile_path, run_command
+from build_tools.tooling import ensure_proxy_bypass, ensure_tools_on_path
+from build_tools.workflow import (
+    CONFIGURATIONS,
+    DEFAULT_CONFIGURATION,
+    CommandError,
+    ensure_conan_profile,
+    export_local_recipes,
+    platform_setting_arguments,
+    run_command,
+)
 
 
 RECIPE_TOGGLE_ENV = "CORONA_CONAN_EXPORT_LOCAL_RECIPES"
@@ -81,8 +90,10 @@ def update_cache(args: argparse.Namespace) -> None:
     concrete = concrete_reference(pattern)
     command = ["conan", "install"]
     command.extend(("--requires", concrete)) if concrete else command.append(str(conanfile_path(REPO_ROOT)))
-    profile = profile_path(REPO_ROOT, args.configuration)
-    command.extend(("-pr:a", str(profile), "-pr:b", str(profile), "--build=missing"))
+    profile = ensure_conan_profile(REPO_ROOT, args.configuration)
+    command.extend(("-pr:a", profile, "-pr:b", profile))
+    command.extend(platform_setting_arguments(args.configuration))
+    command.append("--build=missing")
     update_name = reference_name(args.reference or args.package) if (args.reference or args.package) else None
     command.append(f"--update={update_name}" if update_name else "--update")
     ensure_ninja()
@@ -134,6 +145,8 @@ def create_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     try:
+        ensure_tools_on_path()
+        ensure_proxy_bypass()
         args = create_parser().parse_args(argv)
         {"list": list_cache, "update": update_cache, "remove": remove_cache, "clear": clear_cache}[args.command](args)
         return 0

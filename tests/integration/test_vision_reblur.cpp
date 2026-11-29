@@ -1177,8 +1177,6 @@ int main() {
     try {
         check_input_contract<vision::reblur::ReBLUR>();
         Env::set_valid_check(false);
-        DynamicModule::clear_search_path();
-        RHIContext::instance().init(std::filesystem::current_path());
         static auto device = RHIContext::instance().create_device();
         device.init_rtx();
         Global::instance().set_device(&device);

@@ -1,6 +1,19 @@
 #include "cef_shared_texture_probe.h"
 #include <corona/kernel/entity_id.h>
 
+#if !defined(_WIN32)
+
+namespace Corona::Systems::UI {
+
+// CEF's accelerated offscreen rendering hands out D3D11 shared textures on
+// Windows only. Elsewhere it delivers shared-memory paints, so there is no OS
+// handle to probe and nothing to diagnose.
+void probe_cef_shared_texture(EntityId, int, int) {}
+
+}  // namespace Corona::Systems::UI
+
+#else
+
 #include <windows.h>
 
 #include <d3d11.h>
@@ -145,3 +158,5 @@ void probe_cef_shared_texture(EntityId raw_handle, int coded_width, int coded_he
 }
 
 }  // namespace Corona::Systems::UI
+
+#endif  // _WIN32

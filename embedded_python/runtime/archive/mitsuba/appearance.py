@@ -1,7 +1,7 @@
 """Mitsuba references and wrappers lowered to the shared Principled contract."""
 import math
-from .appearance import convert_material, expression, image, principled, rgb
-from .texture_cache import checker_texture
+from ..appearance import convert_material, expression, image, principled, rgb
+from ..texture_cache import checker_texture
 from runtime.archive import transforms as tr
 
 
@@ -138,8 +138,6 @@ class Appearance:
             if material.pop("boundary_only",False):
                 material["base_color"] = [0.]*3
                 self.builder.warning("MATERIAL_APPROXIMATION", "Emissive null surface uses opaque black Principled")
-        if list(self.children(node,"medium")):
-            self.builder.warning("MEDIUM_DEFERRED", "Volume transport is deferred")
         return material
 
     def light(self, node):

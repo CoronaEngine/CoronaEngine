@@ -21,3 +21,13 @@ endif()
 horizon_install_vulkan_runtime(corona_prepared_compute_lifetime_tests)
 add_test(NAME PreparedComputeLifetimeTests COMMAND corona_prepared_compute_lifetime_tests)
 set_tests_properties(PreparedComputeLifetimeTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 90)
+
+add_executable(corona_gpu_submission_batch_tests test_gpu_submission_batch.cpp)
+target_include_directories(corona_gpu_submission_batch_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/systems/mechanics)
+target_link_libraries(corona_gpu_submission_batch_tests PRIVATE Horizon)
+if(COMMAND helicon_install_runtime_deps)
+    helicon_install_runtime_deps(corona_gpu_submission_batch_tests)
+endif()
+horizon_install_vulkan_runtime(corona_gpu_submission_batch_tests)
+add_test(NAME GpuSubmissionBatchTests COMMAND corona_gpu_submission_batch_tests)

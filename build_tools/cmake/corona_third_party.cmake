@@ -64,7 +64,11 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(tinyexr CONFIG REQUIRED)
 find_package(meshoptimizer CONFIG REQUIRED)
 find_package(astc-encoder CONFIG REQUIRED)
-find_package(ffmpeg CONFIG REQUIRED)
+# FFmpeg is optional. corona_ffmpeg.cmake turns missing components into a warning
+# plus CORONA_RESOURCE_HAVE_FFMPEG=FALSE, so requiring the package here would make
+# that documented degradation path unreachable while also blocking platforms whose
+# FFmpeg recipe is not available yet.
+find_package(ffmpeg CONFIG QUIET)
 find_package(quill CONFIG REQUIRED)
 find_package(entt CONFIG REQUIRED)
 # entt 是 header-only，且 shared_data_hub.h（几乎每个目标都包含）要用它。

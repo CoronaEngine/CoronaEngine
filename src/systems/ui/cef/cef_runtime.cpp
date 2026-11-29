@@ -14,14 +14,29 @@ namespace {
 
 std::atomic_bool process_dispatch_completed{false};
 
+// POSIX builds cannot recover main()'s arguments later, so the dispatch entry point
+// keeps them for the browser-process initialization that follows.
+int cef_argument_count = 0;
+char** cef_argument_values = nullptr;
+
 }  // namespace
 
-std::optional<int> execute_cef_subprocess_if_needed(int argc, char* argv[]) {
+void remember_cef_command_line(int argc, char* argv[]) {
+    cef_argument_count = argc;
+    cef_argument_values = argv;
+}
+
+CefMainArgs cef_main_args() {
 #ifdef _WIN32
-    CefMainArgs main_args(GetModuleHandleW(nullptr));
+    return CefMainArgs(GetModuleHandleW(nullptr));
 #else
-    CefMainArgs main_args(argc, argv);
+    return CefMainArgs(cef_argument_count, cef_argument_values);
 #endif
+}
+
+std::optional<int> execute_cef_subprocess_if_needed(int argc, char* argv[]) {
+    remember_cef_command_line(argc, argv);
+    CefMainArgs main_args = cef_main_args();
 
     const int exit_code = CefExecuteProcess(main_args, create_cef_app(), nullptr);
     if (exit_code >= 0) {

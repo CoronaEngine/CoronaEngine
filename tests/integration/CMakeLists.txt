@@ -107,6 +107,14 @@ set_tests_properties(VisionShaderBindingTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:ocarina-backend-vulkan-compute>"
     RUN_SERIAL TRUE TIMEOUT 120)
 
+add_executable(corona_vision_skinned_geometry_tests test_vision_skinned_geometry.cpp)
+target_include_directories(corona_vision_skinned_geometry_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/systems/mechanics ${CMAKE_SOURCE_DIR}/vision/src)
+target_link_libraries(corona_vision_skinned_geometry_tests PRIVATE corona::engine corona_mechanics_system vision-all_libs)
+add_test(NAME VisionSkinnedGeometryTests COMMAND corona_vision_skinned_geometry_tests)
+set_tests_properties(VisionSkinnedGeometryTests PROPERTIES
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>" RUN_SERIAL TRUE TIMEOUT 300)
+
 add_executable(corona_vision_engine_scene_tests
     test_vision_engine_scene.cpp
     test_vision_svgf_reprojection.cpp
@@ -208,3 +216,15 @@ foreach(_target IN LISTS _integration_targets)
         horizon_install_vulkan_runtime(${_target})
     endif()
 endforeach()
+
+corona_use_vision_test_runtime(
+    corona_vision_reblur_tests
+    corona_vision_reblur_edsl_tests
+    corona_vision_reblur_replay
+    corona_vision_relax_tests
+    corona_vision_relax_scene_tests
+    corona_vision_shader_binding_tests
+    corona_vision_skinned_geometry_tests
+    corona_vision_engine_scene_tests
+    corona_vision_restir_estimator_tests
+)

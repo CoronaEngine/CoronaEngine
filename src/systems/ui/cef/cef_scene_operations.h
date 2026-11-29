@@ -192,6 +192,9 @@ struct ActorFocusSnapshot {
 struct ScreenshotRequest {
     std::string scene, camera_id;
     std::optional<std::string> path; // Omitted: choose a PNG path interactively, then capture once.
+    unsigned render_frames{}, warmup_frames{};
+    std::string timings_path;
+    unsigned timeout_seconds{120};
 };
 struct ScreenshotSnapshot {
     std::string status, archive_session, scene, camera_id, path;
@@ -251,6 +254,8 @@ struct CameraRenderSettingsSnapshot {
     std::string archive_session, scene, camera_id, vision_render_mode, vision_denoiser;
     std::string family;
     nlohmann::json settings;
+    // Applied feedback is distinct from the editor's requested-value overlay.
+    nlohmann::json requested, effective, contexts;
     bool vision_accumulation = false, vision_denoise = true, vision_stable_planes = true;
     bool pending = false;
 };
