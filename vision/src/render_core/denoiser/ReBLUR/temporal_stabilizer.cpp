@@ -59,7 +59,7 @@ void ReblurFilter::compile_stabilization(Device &device) {
             Float sum = 0.f;
             $for(y, -1, 2) {
                 $for(x, -1, 2) {
-                    Uint j = (cache_center.cast<int>() + y * 18 + x).cast<uint>();
+                    Uint j = (cache_center.cast<int>() + y * 18 + x).template cast<uint>();
                     Uint4 identity = cached_identity.read(j);
                     Float2 v = cached_luma.read(j).xy();
                     Float w = (identity.w != 0u && all(g.identity.xyz() == identity.xyz())).cast<float>();

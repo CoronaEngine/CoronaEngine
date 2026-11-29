@@ -105,8 +105,8 @@ PassShader compile_pack(Device &device) {
         Uint index = pixel.y * p.external.size.x + pixel.x;
         Int2 position = make_int2(pixel);
         // Preserve the standalone path's aligned loads and early invalid exit.
-        Ulong field_bytes = p.external.size.x.cast<ulong>() * p.external.size.y.cast<ulong>() * 16ull;
-        Ulong element_offset = index.cast<ulong>() * 16ull;
+        Ulong field_bytes = p.external.size.x.cast<ulong>() * p.external.size.y.cast<ulong>() * ulong(16);
+        Ulong element_offset = index.cast<ulong>() * ulong(16);
         Var<Guide> guide;
         guide.position = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, element_offset);
         guide.identity = call<uint4>("oc_nrd_byte_load_uint4_aligned16", p.external.guide, field_bytes + element_offset);
@@ -115,9 +115,9 @@ PassShader compile_pack(Device &device) {
             retire_invalid_pixel(p, index);
             $return();
         };
-        guide.normal_roughness = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * 2ull + element_offset);
-        guide.diffuse_factor = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * 3ull + element_offset);
-        guide.specular_factor = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * 4ull + element_offset);
+        guide.normal_roughness = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * ulong(2) + element_offset);
+        guide.diffuse_factor = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * ulong(3) + element_offset);
+        guide.specular_factor = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * ulong(4) + element_offset);
         pack_valid_pixel(p, guide, index, position, Float2{make_float2(-1.f)});
     };
     return device.compile(kernel, "NRD-EDSL-REBLUR-Pack");
