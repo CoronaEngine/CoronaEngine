@@ -9,7 +9,8 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from build_tools.git_workspace import (ensure_workspace, head_on_remote, inspect_workspace,
-                                      remote_version_advice, sync_workspace)
+                                      print_stale_local_paths, remote_version_advice,
+                                      stale_workspace_paths, sync_workspace)
 from build_tools.git_tool import ensure_git
 from build_tools.ninja_tool import ensure_ninja
 from build_tools.tooling import ensure_proxy_bypass, ensure_tools_on_path
@@ -186,6 +187,9 @@ def execute(args: argparse.Namespace) -> None:
                 print(status.summary())
                 for note in status.advice():
                     print(f"[WARN] {note}")
+                # Edits left on paths the lock no longer contains are the one kind of
+                # local change that cannot be merged back; surface them without a build.
+                print_stale_local_paths(workspace, stale_workspace_paths(REPO_ROOT, workspace))
                 for note in remote_version_advice(REPO_ROOT, workspace):
                     print(f"[WARN] {note}")
         run_command(("conan", "--version"), cwd=REPO_ROOT)
