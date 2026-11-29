@@ -103,11 +103,20 @@ def test_editor_copy_union_cleanup_keeps_files_owned_by_any_source(tmp_path):
 
 
 def _prepare_frontend_build(module, tmp_path):
+    """Create a Frontend and a Node distribution in the layout it ships in per OS.
+
+    The Windows archive keeps npm.cmd beside node.exe; the POSIX archives put both
+    under bin/.
+    """
     frontend = tmp_path / "Frontend"
     node = tmp_path / "node"
     frontend.mkdir()
-    node.mkdir()
-    npm = node / ("npm.cmd" if module.os.name == "nt" else "npm")
+    if module.os.name == "nt":
+        node.mkdir()
+        npm = node / "npm.cmd"
+    else:
+        (node / "bin").mkdir(parents=True)
+        npm = node / "bin" / "npm"
     npm.write_text("mock npm executable\n", encoding="utf-8")
     return frontend, node, npm
 
@@ -165,6 +174,22 @@ def test_editor_build_propagates_npm_failure_to_main(tmp_path, monkeypatch, resu
     assert runner.call_args_list[0].args[0] == [str(npm), "install"]
     if len(results) == 2:
         assert runner.call_args_list[1].args[0] == [str(npm), "run", "build"]
+
+
+def test_editor_build_finds_npm_in_the_distribution_layout(tmp_path, monkeypatch):
+    """Linux archives keep npm under bin/, and npm's shebang needs node from there."""
+    module = _load_copy_module()
+    frontend, node, npm = _prepare_frontend_build(module, tmp_path)
+    (frontend / "dist").mkdir()
+    (frontend / "dist" / "index.html").write_text("<!doctype html>", encoding="utf-8")
+    runner = Mock(return_value=0)
+    monkeypatch.setattr(module, "stream_run", runner)
+
+    assert module.maybe_run_npm(frontend, node) == 0
+    assert runner.call_args_list[0].args[0] == [str(npm), "install"]
+    expected_bin = node if module.os.name == "nt" else node / "bin"
+    environment = runner.call_args_list[0].kwargs["env"]
+    assert environment["PATH"].split(module.os.pathsep)[0] == str(expected_bin)
 
 
 @pytest.mark.parametrize("artifact", ["missing", "directory", "file"])
