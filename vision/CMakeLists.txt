@@ -13,6 +13,12 @@
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
+# Vision links static libraries (vision-window-base, the ReBLUR kernels) into its
+# shared modules. Position-independent code is required for that on ELF targets and
+# MSVC neither needs it nor complains, so the omission only showed up when the Linux
+# link failed with "recompile with -fPIC".
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
 add_compile_definitions(_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING)
 
 # ------------------------------------------------------------------------------
