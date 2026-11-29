@@ -1,7 +1,7 @@
 """PBRT graphics-state appearance lowering to Corona Principled."""
 import math
-from .appearance import convert_material, expression, image, rgb
-from .texture_cache import checker_texture
+from ..appearance import convert_material, expression, image, rgb
+from ..texture_cache import checker_texture
 from runtime.archive import transforms as tr
 
 

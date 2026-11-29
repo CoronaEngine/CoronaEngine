@@ -95,11 +95,6 @@ set(UI_SYSTEM_SOURCES
 
     ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/vulkan_backend.h
     ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/cef_runtime.h
-    # quad_compositor.h owns the `#include GLSL(shaders/ui_quad.vert/frag.glsl)` macros.
-    # Helicon's shader scan is textual over the target's SOURCES (it does not
-    # follow #include chains), so this header must be listed explicitly or the
-    # ui_quad shader headers are never generated (C1083). Mirrors how the optics
-    # system lists hardware.h.
     ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/quad_compositor.h
 )
 
@@ -173,5 +168,7 @@ target_include_directories(corona_ui_system PRIVATE
 )
 
 helicon_compile_shaders(corona_ui_system
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../common/raster_geometry.slang"
+    RASTER_PAIRS shaders/ui_quad.pipeline.hpp shaders/ui_quad_vert.slang shaders/ui_quad_frag.slang
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
 )

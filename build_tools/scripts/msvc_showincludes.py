@@ -1,6 +1,9 @@
-"""Normalize MSVC dependency lines for Ninja, independent of console code page."""
+"""Run Ninja's MSVC tools with the configure environment and normalize include traces."""
 
+import json
 import locale
+import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -35,8 +38,20 @@ def normalize_line(line, prefixes):
 
 
 def main():
-    prefixes = dependency_prefixes(bytes.fromhex(sys.argv[1]), locale.getencoding())
-    with subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as compiler:
+    if sys.argv[1] == "--save-environment":
+        names = ("PATH", "INCLUDE", "LIB", "LIBPATH", "WindowsSdkDir", "WindowsSDKVersion",
+                 "VSINSTALLDIR", "VCINSTALLDIR", "VCToolsInstallDir", "UniversalCRTSdkDir", "UCRTVersion")
+        snapshot = {name: os.environ[name] for name in names if name in os.environ}
+        Path(sys.argv[2]).write_text(json.dumps(snapshot), encoding="utf-8")
+        return 0
+
+    environment = os.environ.copy()
+    environment.update(json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")))
+    command = sys.argv[3:]
+    if sys.argv[2] == "--link":
+        return subprocess.call(command, env=environment)
+    prefixes = dependency_prefixes(bytes.fromhex(sys.argv[2]), locale.getencoding())
+    with subprocess.Popen(command, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as compiler:
         for line in compiler.stdout:
             sys.stdout.buffer.write(normalize_line(line, prefixes))
             sys.stdout.buffer.flush()

@@ -5,6 +5,11 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
     function(corona_detect_msvc_include_prefix)
         set(_dir "${CMAKE_BINARY_DIR}/CMakeFiles/corona-msvc-deps")
         file(MAKE_DIRECTORY "${_dir}")
+        # Ninja can be started from a different shell than the configure step.
+        set(_launcher_script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/msvc_showincludes.py")
+        set(_environment "${_dir}/environment.json")
+        execute_process(COMMAND "${Python_EXECUTABLE}" "${_launcher_script}" --save-environment "${_environment}"
+                        COMMAND_ERROR_IS_FATAL ANY)
         file(WRITE "${_dir}/dependency.h" "// Header dependency probe\n")
         file(WRITE "${_dir}/dependency.cpp" "#include \"dependency.h\"\n")
         execute_process(
@@ -31,11 +36,11 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
                 set(CMAKE_CL_SHOWINCLUDES_PREFIX "Note: including file: " PARENT_SCOPE)
                 foreach(_lang C CXX)
                     set(CMAKE_${_lang}_CL_SHOWINCLUDES_PREFIX "Note: including file: " PARENT_SCOPE)
-                    set(_launcher "${CMAKE_${_lang}_COMPILER_LAUNCHER}")
-                    list(PREPEND _launcher "${Python_EXECUTABLE}"
-                        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../scripts/msvc_showincludes.py"
-                        "${_prefix_hex}")
-                    set(CMAKE_${_lang}_COMPILER_LAUNCHER "${_launcher}" PARENT_SCOPE)
+                    set(_launcher "${Python_EXECUTABLE}" "${_launcher_script}" "${_environment}")
+                    set(CMAKE_${_lang}_COMPILER_LAUNCHER ${_launcher} "${_prefix_hex}"
+                        ${CMAKE_${_lang}_COMPILER_LAUNCHER} PARENT_SCOPE)
+                    set(CMAKE_${_lang}_LINKER_LAUNCHER ${_launcher} --link
+                        ${CMAKE_${_lang}_LINKER_LAUNCHER} PARENT_SCOPE)
                 endforeach()
                 return()
             endif()

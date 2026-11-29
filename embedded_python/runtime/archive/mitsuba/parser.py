@@ -7,10 +7,12 @@ import re
 import xml.etree.ElementTree as ET
 
 from runtime.archive import transforms as tr
-from .external_scene import SceneBuilder
-from .geometry_cache import primitive
-from .cameras import finite, perspective_camera, resolution, vertical_fov
-from .mitsuba_appearance import Appearance
+from ..external_scene import SceneBuilder
+from ..geometry_cache import primitive
+from ..cameras import finite, perspective_camera, resolution, vertical_fov
+from .appearance import Appearance
+from ..mediums import validate_media
+from .media import MitsubaMedia
 
 
 def read_scene(source, *, cache_directory=None):
@@ -158,6 +160,8 @@ def read_scene(source, *, cache_directory=None):
         )
 
     appearance = Appearance(builder,nodes,locations,value,numbers,vector,transform)
+    media = MitsubaMedia(appearance, nodes)
+    builder.media = media.media
 
     def visit(node, parent, stack=(), prefix=""):
         kind = value(node.get("type", ""))
@@ -178,12 +182,15 @@ def read_scene(source, *, cache_directory=None):
                 raise ValueError(f"Invalid/recursive shape group: {key}")
             visit(definitions[key], matrix, (*stack, key), name+"/")
             return
-        if kind not in {"obj", "ply", "rectangle", "cube", "sphere", "disk"}:
-            builder.warning("UNSUPPORTED_SHAPE", f"Skipped unsupported Mitsuba shape '{kind}'", path, kind)
-            return
         props = {x.get("name"): x for x in node if x.get("name")}
         material = appearance.shape(node)
+        medium_interface = media.interface(node)
         if material.get("boundary_only"):
+            if medium_interface is not None:
+                media.boundary(kind, matrix, name, medium_interface)
+            return
+        if kind not in {"obj", "ply", "rectangle", "cube", "sphere", "disk"}:
+            builder.warning("UNSUPPORTED_SHAPE", f"Skipped unsupported Mitsuba shape '{kind}'", path, kind)
             return
 
         def scalar(key, default):
@@ -212,6 +219,8 @@ def read_scene(source, *, cache_directory=None):
         builder.add(model, matrix, name, kind=kind,
                     flip_uvs=boolean("flip_tex_coords", kind == "obj"),
                     flip_normals=boolean("flip_normals"), face_normals=boolean("face_normals"), material=material)
+        if medium_interface is not None:
+            builder.actors[-1]["medium_interface"] = medium_interface
 
     sensors = [node for node in nodes if node.tag == "sensor"]
     if len(sensors) > 1:
@@ -223,4 +232,5 @@ def read_scene(source, *, cache_directory=None):
             visit(node, tr.identity())
         elif node.tag == "emitter":
             appearance.light(node)
+    validate_media(media.media, builder.actors)
     return builder.snapshot()

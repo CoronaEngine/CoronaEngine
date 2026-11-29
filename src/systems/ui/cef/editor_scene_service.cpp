@@ -645,6 +645,10 @@ NativeEditorScene& materialize_scene_snapshot_into_state(
             CFW_LOG_CRITICAL("[NativeEditor] {}", detail);
             throw StructuralCreateFailed(detail);
         }
+        // Geometry imports progress independently of rendering. Keep the new scene
+        // unpublished until its actors are attached: publishing each partial scene
+        // repeatedly rebuilds Vision and can exhaust Vulkan bindless buffer slots.
+        scene.engine_scene->set_enabled(false);
         // Authored media rides on the scene component itself: the renderer may disable it,
         // but a save/load cycle must never drop it.
         scene.engine_scene->set_authored_media(scene.authored_media);
@@ -683,11 +687,10 @@ NativeEditorScene& materialize_scene_snapshot_into_state(
         scene.engine_scene->set_active_camera(
             scene.cameras[scene.active_camera_index].engine_camera.get());
 
-        scene.engine_scene->set_enabled(true);
-
         for (const auto& actor_data : data.at("actors")) {
             materialize_actor_snapshot(scene, actor_data, allow_degraded, diagnostics);
         }
+        scene.engine_scene->set_enabled(true);
         scene.engine_scene->set_simulation_enabled(data.value("simulation_enabled", true));
 
         scene.load_diagnostics = diagnostics;
@@ -2694,6 +2697,11 @@ SceneReply apply_native_camera_render_settings(const SceneRequest& request) {
         auto requested = API::get_requested_vision_settings(family, engine.get_handle());
         auto effective = API::get_effective_vision_settings(family, engine.get_handle());
         if (request.method == SceneMethod::ReadCameraRenderSettings) {
+            auto& audit = reply.read.camera_render_settings;
+            audit.requested = requested;
+            audit.effective = effective;
+            if (family == API::VisionSettingsFamily::Reblur)
+                audit.contexts = API::get_vision_reblur_contexts(engine.get_handle());
             // The runtime mode may deny a media request, and only the integrator can report
             // that. Overlaying the request over the effective settings would fabricate an
             // accepted state, so those two policy keys always come from the applied side.

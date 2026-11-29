@@ -1,5 +1,5 @@
 #pragma once
-#include <horizon.h>
+#include <Horizon.h>
 #include <vector>
 
 namespace Corona::Resource { struct Vertex; }
@@ -7,7 +7,7 @@ namespace Corona::Resource { struct Vertex; }
 namespace Corona::Systems::GeometryDetail {
 class UploadBatch;
 struct DrawBuffers {
-    Horizon::HardwareBuffer vertices, indices;
+    HardwareBuffer vertices, indices;
     std::size_t byte_size{};
 };
 

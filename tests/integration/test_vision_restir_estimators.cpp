@@ -407,7 +407,6 @@ int main(int argc, char **argv) {
     try {
         const bool principled_only = argc == 2 && std::string_view{argv[1]} == "--principled-stable-planes";
         expect(argc == 1 || principled_only, "usage: corona_vision_restir_estimator_tests [--principled-stable-planes]");
-        const auto runtime_directory = fs::current_path();
         const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
         fixture = fs::temp_directory_path() / ("corona_restir_estimators_" + std::to_string(suffix));
         fs::create_directories(fixture);
@@ -416,10 +415,6 @@ int main(int argc, char **argv) {
         // At z=-1 the full 45-degree camera frustum fits within this triangle.
         write_file(fixture / "receiver.obj",
                    "v -4 -4 -1\nv 4 -4 -1\nv 0 4 -1\nvn 0 0 1\nf 1//1 2//1 3//1\n");
-        // Match the embedded engine bootstrap. Standalone hotfix registration
-        // can leave ../bin ahead of the chosen runtime directory in this list.
-        ocarina::DynamicModule::clear_search_path();
-        ocarina::RHIContext::instance().init(runtime_directory);
         // As in the other Vision integration tests, the device outlives the
         // global kernel tools and all pipelines through process shutdown.
         static auto device = ocarina::RHIContext::instance().create_device();

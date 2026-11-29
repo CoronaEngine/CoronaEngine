@@ -170,7 +170,7 @@ struct MeshSweepKernel {
     Floats va,vb,bounds,state,output;
     UInts ia,ib,nodes,leaves;
     Uint count,first,node_count,obstacle;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     explicit MeshSweepKernel(bool rotation_only=false) {
         count.as_push_constant(); first.as_push_constant(); node_count.as_push_constant(); obstacle.as_push_constant();
         pipeline=make_compute_pipeline([&] {
@@ -258,7 +258,7 @@ struct MeshSweepKernel {
 struct MeshSlideKernel {
     Floats state,contact;
     Uint iteration,snap;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     MeshSlideKernel() {
         iteration.as_push_constant(); snap.as_push_constant();
         pipeline=make_compute_pipeline([&] {
