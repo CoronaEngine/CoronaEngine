@@ -2,7 +2,7 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
-#include <horizon.h>
+#include <corona/gpu.h>
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>
 #include <Codegen/TypeAlias.h>
@@ -15,7 +15,7 @@
 
 namespace Corona::Systems {
 namespace {
-namespace H = Corona::Horizon;
+namespace H = Corona::Gpu;
 using namespace EmbeddedShader;
 constexpr std::uint32_t threads = 64;
 // A padded power of two must fit the Vulkan minimum 65,535 X workgroups.
@@ -23,27 +23,27 @@ constexpr std::uint32_t max_members = 1u << 21;
 constexpr std::uint32_t invalid = std::numeric_limits<std::uint32_t>::max();
 constexpr auto device_usage = H::BufferUsage_Storage | H::BufferUsage_TransferSrc | H::BufferUsage_TransferDst;
 
-H::HardwareBuffer buffer(std::size_t words, H::BufferUsageFlags usage,
+H::Buffer buffer(std::size_t words, H::BufferUsageFlags usage,
                          H::CpuAccessMode cpu = H::CpuAccessMode::None) {
-    H::HardwareBufferDesc desc;
+    H::BufferDesc desc;
     desc.element_count = std::max<std::size_t>(words, 1);
     desc.element_size = sizeof(std::uint32_t);
     desc.usage = usage;
     desc.cpu_access = cpu;
     desc.debug_name = "mechanics.broadphase";
-    return H::HardwareBuffer(desc);
+    return H::Buffer(desc);
 }
-void launch(H::HardwareStream& stream, H::ComputePipeline<>& pipeline, std::uint32_t n) {
+void launch(H::Stream& stream, H::ComputePipeline<>& pipeline, std::uint32_t n) {
     if (n) {
         GpuPerformance::record_dispatch();
-        stream << pipeline.groups((n + threads - 1u) / threads, 1);
+        stream << pipeline((n + threads - 1u) / threads, 1);
     }
 }
 template <class T>
 struct Binding {
-    H::HardwareBuffer handle;
+    H::Buffer handle;
     EmbeddedShader::Array<T> values;
-    void bind(const H::HardwareBuffer& value) {
+    void bind(const H::Buffer& value) {
         handle = value;
         values = handle;
     }
@@ -212,7 +212,7 @@ struct ScanKernel {
 // Reuse allocations while avoiding permanent retention after a large scene.
 struct Workspace {
     std::size_t capacity{};
-    H::HardwareBuffer data;
+    H::Buffer data;
     void ensure(std::size_t words, H::BufferUsageFlags usage,
                 H::CpuAccessMode cpu = H::CpuAccessMode::None) {
         if (capacity >= words && capacity <= std::max<std::size_t>(4096, words * 4)) return;
@@ -224,7 +224,7 @@ struct Workspace {
 
 struct GpuBroadphasePipeline::Impl {
     Options options;
-    H::HardwareExecutor executor;
+    H::Queue executor;
     SortKernel sort;
     SweepKernel count_pairs{false}, fill_pairs{true};
     ScanKernel scan;
@@ -232,7 +232,7 @@ struct GpuBroadphasePipeline::Impl {
     Workspace output, readback, total;
     bool poisoned{};
     std::uint64_t submissions{};
-    H::SubmitReceipt last_receipt;
+    H::Submission last_receipt;
 
     explicit Impl(Options value) : options(value) {
         // An 8-byte pair page must fit Vulkan's minimum 128 MiB storage range.
@@ -257,7 +257,7 @@ struct GpuBroadphasePipeline::Impl {
     void usable() const {
         if (poisoned) throw std::runtime_error("GPU broadphase submission is unconfirmed");
     }
-    void finish(H::HardwareStream& stream) {
+    void finish(H::Stream& stream) {
         poisoned = true;
         last_receipt = {};
         {
@@ -348,8 +348,8 @@ std::vector<GpuBroadphasePipeline::Pair> GpuBroadphasePipeline::pairs(
         Impl::Recording recording{p};
         auto stream = p.executor.stream();
         GpuPerformance::record_upload((bounds.size() + metadata.size()) * sizeof(float));
-        stream << H::CopyBufferCommand{p.bounds_upload.data, p.bounds.data, 0, 0, bounds.size() * sizeof(float)};
-        stream << H::CopyBufferCommand{p.members_upload.data, p.members[0].data, 0, 0, metadata.size() * sizeof(std::uint32_t)};
+        stream << p.bounds_upload.data.copyTo(p.bounds.data, 0, 0, bounds.size() * sizeof(float));
+        stream << p.members_upload.data.copyTo(p.members[0].data, 0, 0, metadata.size() * sizeof(std::uint32_t));
         p.sort.bounds.bind(p.bounds.data);
         p.sort.axis = axis;
         p.sort.count = padded;
@@ -378,8 +378,8 @@ std::vector<GpuBroadphasePipeline::Pair> GpuBroadphasePipeline::pairs(
             scanned = 1u - scanned;
         }
         GpuPerformance::record_readback(sizeof(std::uint32_t));
-        stream << H::CopyBufferCommand{p.prefix[scanned].data, p.total.data,
-                                       std::size_t(count - 1) * sizeof(std::uint32_t), 0, sizeof(std::uint32_t)};
+        stream << p.prefix[scanned].data.copyTo(p.total.data,
+                                       std::size_t(count - 1) * sizeof(std::uint32_t), 0, sizeof(std::uint32_t));
         p.finish(stream);
     }
     std::uint32_t total{};
@@ -408,7 +408,7 @@ std::vector<GpuBroadphasePipeline::Pair> GpuBroadphasePipeline::pairs(
             p.fill_pairs.page_end = begin + page_count;
             launch(stream, p.fill_pairs.pipeline, count);
             GpuPerformance::record_readback(std::size_t(page_count) * sizeof(Pair));
-            stream << H::CopyBufferCommand{p.output.data, p.readback.data, 0, 0, std::size_t(page_count) * sizeof(Pair)};
+            stream << p.output.data.copyTo(p.readback.data, 0, 0, std::size_t(page_count) * sizeof(Pair));
             p.finish(stream);
         }
         if (!p.readback.data.read_bytes(std::as_writable_bytes(std::span(result).subspan(begin, page_count))))

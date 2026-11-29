@@ -1,5 +1,5 @@
 #include <corona/systems/geometry/model_node_geometry.h>
-#include "horizon.h"
+#include <corona/gpu.h>
 #include <corona/events/acoustics_system_events.h>
 #include <corona/events/display_system_events.h>
 #include <corona/events/optics_system_events.h>
@@ -39,27 +39,27 @@
 #include "corona/resource/types/video.h"
 
 namespace {
-namespace H = Corona::Horizon;
+namespace H = Corona::Gpu;
 
 std::atomic<void*> g_default_surface{nullptr};
 
 template <typename T>
-H::HardwareBuffer make_horizon_buffer(const std::vector<T>& data,
+H::Buffer make_horizon_buffer(const std::vector<T>& data,
                                       H::BufferUsageFlags usage,
                                       std::string name = {}) {
-    H::HardwareBufferDesc desc;
+    H::BufferDesc desc;
     desc.element_count = data.size();
     desc.element_size = static_cast<uint32_t>(sizeof(T));
     desc.usage = usage;
     desc.debug_name = std::move(name);
-    return H::HardwareBuffer(desc, std::as_bytes(std::span<const T>(data.data(), data.size())));
+    return H::Buffer(desc, std::as_bytes(std::span<const T>(data.data(), data.size())));
 }
 
-H::HardwareImageDesc make_sampled_texture_desc(uint32_t width,
+H::ImageDesc make_sampled_texture_desc(uint32_t width,
                                                uint32_t height,
                                                H::Format format,
                                                std::string name = {}) {
-    return H::HardwareImageDesc::texture_2d(
+    return H::ImageDesc::texture_2d(
         width,
         height,
         format,
@@ -88,7 +88,7 @@ H::HardwareImageDesc make_sampled_texture_desc(uint32_t width,
     const int tex_height = texture_data->get_height();
     const int tex_channels = texture_data->get_channels();
 
-    H::Format format = H::Format::SRGBA8_UNORM;
+    H::Format format = H::Format::RGBA8_SRGB;
     // staging 数据必须存活到 copyFrom + commit 完成。
     std::vector<unsigned char> staging;
     const unsigned char* data_ptr = nullptr;
@@ -96,9 +96,9 @@ H::HardwareImageDesc make_sampled_texture_desc(uint32_t width,
     if (texture_data->is_compressed()) {
         const auto& compressed = texture_data->get_compressed_data();
         if (compressed.format == Resource::CompressedData::Format::BC1) {
-            format = H::Format::BC1_UNORM_SRGB;
+            format = H::Format::BC1_RGB_SRGB;
         } else if (compressed.format == Resource::CompressedData::Format::BC3) {
-            format = H::Format::BC3_UNORM_SRGB;
+            format = H::Format::BC3_RGBA_SRGB;
         } else if (compressed.format == Resource::CompressedData::Format::ASTC_4x4) {
             CFW_LOG_WARNING("[upload_image_to_texture] ASTC_4x4 texture is not supported by current Horizon main format enum");
             return false;
@@ -148,7 +148,9 @@ H::HardwareImageDesc make_sampled_texture_desc(uint32_t width,
     if (!out) {
         return false;
     }
-    return out.write_bytes(std::as_bytes(std::span<const unsigned char>(data_ptr, staging.size())));
+    ::HardwareExecutor upload;
+    (upload << out.copyFrom(data_ptr)).commit().wait();
+    return true;
 }
 
 EntityId resolve_camera_handle(EntityId camera_handle) {
@@ -863,10 +865,10 @@ Corona::API::Geometry Corona::API::Geometry::from_image(const std::string& image
         dev.textureBuffer = H::HardwareImage(make_sampled_texture_desc(
             1,
             1,
-            H::Format::SRGBA8_UNORM,
+            H::Format::RGBA8_SRGB,
             "script.image.placeholder_texture"));
-        (void)dev.textureBuffer.write_bytes(
-            std::as_bytes(std::span<const unsigned char>(white_pixel, 4)));
+        ::HardwareExecutor upload;
+        (upload << dev.textureBuffer.copyFrom(white_pixel)).commit().wait();
         CFW_LOG_WARNING("[Geometry::from_image] texture upload failed, using white placeholder: {}",
                         image_path);
     }

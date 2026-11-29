@@ -169,3 +169,9 @@ target_include_directories(corona_diagnostic_env_tests
 )
 add_test(NAME DiagnosticEnvTests
          COMMAND corona_diagnostic_env_tests)
+
+corona_use_vision_test_runtime(
+    corona_vision_material_adapter_tests
+    corona_vision_geometry_gpu_resource_tests
+    corona_vision_device_lifetime_tests
+)

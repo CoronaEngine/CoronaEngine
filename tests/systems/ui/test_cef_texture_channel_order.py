@@ -27,8 +27,8 @@ VIEW_CONVERSION = "std::swap(pixels[i], pixels[i + 2]);"
 # popup 侧转换：按通道索引把 B/R 对调（`pixels_[i*k+0] = src[i*k+2];`）。
 POPUP_CONVERSION = "pixels_[i * kChannels + 0] = src[i * kChannels + 2];"
 
-RGBA_FORMAT = "Horizon::Format::SRGBA8_UNORM"
-BGRA_FORMAT = "Horizon::Format::SBGRA8_UNORM"
+RGBA_FORMAT = "Gpu::Format::RGBA8_SRGB"
+BGRA_FORMAT = "Gpu::Format::BGRA8_SRGB"
 
 # 只检查 CEF 浏览器纹理那一处声明，避免被同文件里其它纹理格式干扰。
 BROWSER_TEXTURE_MARKER = '"cef.browser_texture"'

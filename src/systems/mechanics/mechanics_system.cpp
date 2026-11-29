@@ -1408,7 +1408,7 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         std::vector<Resource::IkChain> chains;
         std::vector<std::array<float, 16>> locals, finals;
         std::vector<GpuSkinningPipeline::Request> requests;
-        std::vector<Horizon::HardwareBuffer> vertex_targets, storage_targets;
+        std::vector<Gpu::Buffer> vertex_targets, storage_targets;
         std::unordered_map<std::uint64_t, std::size_t> lod0_meshes;
         std::vector<GpuCollisionPipeline::VertexSource> collision_sources;
         std::vector<SkinnedMeshOutput> outputs;
@@ -1498,8 +1498,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
 
         // ---- 第 4 步：brief 写锁释放 IK 锚点 + 拷出 buffer 句柄 ----
         // HardwareBuffer 为引用计数句柄，可拷贝；拷出后锁外提交 GPU 蒙皮和拷贝。
-        std::vector<Horizon::HardwareBuffer> vbufs;
-        std::vector<Horizon::HardwareBuffer> vstoragebufs;
+        std::vector<Gpu::Buffer> vbufs;
+        std::vector<Gpu::Buffer> vstoragebufs;
         std::size_t mesh_count = 0;
         std::vector<Resource::IkChain> ik_chains;  // 锁外跑 CCD 用（拷出避免持锁）
         EntityId ik_transform_handle = 0;
@@ -1580,8 +1580,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         job.storage_targets = vstoragebufs;
         const auto append_request = [&](std::size_t mi, std::size_t lod_index,
                                         const auto& vertices, const auto& weights,
-                                        const Horizon::HardwareBuffer& vb,
-                                        const Horizon::HardwareBuffer& sb) {
+                                        const Gpu::Buffer& vb,
+                                        const Gpu::Buffer& sb) {
             if (vertices.empty() || weights.size() != vertices.size()) return;
             // Unloaded LODs have no GPU consumer and must not consume work/cache space.
             if (lod_index != 0 && !vb && !sb) return;

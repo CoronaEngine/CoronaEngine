@@ -57,51 +57,47 @@ struct CpuMeshData {
 
 [[nodiscard]] auto load_cpu_mesh_from_buffers(const MeshDevice& mesh_dev,
                                               CpuMeshData& out_mesh) -> bool {
-    Corona::Horizon::HardwareBuffer const* vertex_buffer = &mesh_dev.vertexBuffer;
-    if (!(*vertex_buffer) || vertex_buffer->get_element_count() == 0) {
+    Corona::Gpu::Buffer const* vertex_buffer = &mesh_dev.vertexBuffer;
+    if (!(*vertex_buffer) || vertex_buffer->getElementCount() == 0) {
         vertex_buffer = &mesh_dev.vertexStorageBuffer;
     }
-    if (!(*vertex_buffer) || vertex_buffer->get_element_count() == 0) {
+    if (!(*vertex_buffer) || vertex_buffer->getElementCount() == 0) {
         return false;
     }
 
-    const uint64_t vertex_bytes = vertex_buffer->get_element_count() * vertex_buffer->get_element_size();
+    const uint64_t vertex_bytes = vertex_buffer->get_byte_size();
     constexpr uint64_t vertex_stride = sizeof(Corona::Resource::Vertex);
     if (vertex_bytes == 0 || vertex_bytes % vertex_stride != 0) {
         return false;
     }
 
     out_mesh.vertices.resize(static_cast<std::size_t>(vertex_bytes / vertex_stride));
-    void* vertex_data = vertex_buffer->get_mapped_data();
-    if (!vertex_data) {
+    if (!vertex_buffer->copyToData(out_mesh.vertices)) {
         out_mesh.vertices.clear();
         return false;
     }
-    std::memcpy(out_mesh.vertices.data(), vertex_data, vertex_bytes);
 
-    Corona::Horizon::HardwareBuffer const* index_buffer = &mesh_dev.indexBuffer;
-    if (!(*index_buffer) || index_buffer->get_element_count() == 0) {
+    Corona::Gpu::Buffer const* index_buffer = &mesh_dev.indexBuffer;
+    if (!(*index_buffer) || index_buffer->getElementCount() == 0) {
         index_buffer = &mesh_dev.indexStorageBuffer;
     }
-    if (!(*index_buffer) || index_buffer->get_element_count() == 0) {
+    if (!(*index_buffer) || index_buffer->getElementCount() == 0) {
         out_mesh.vertices.clear();
         return false;
     }
 
-    const uint64_t index_bytes = index_buffer->get_element_count() * index_buffer->get_element_size();
-    const uint64_t element_size = index_buffer->get_element_size();
+    const uint64_t index_bytes = index_buffer->get_byte_size();
+    const uint64_t element_size = index_buffer->getElementSize();
     if (index_bytes == 0 || (element_size != 2 && element_size != 4)) {
         out_mesh.vertices.clear();
         return false;
     }
 
     std::vector<uint8_t> index_data(index_bytes);
-    void* index_data_ptr = index_buffer->get_mapped_data();
-    if (!index_data_ptr) {
+    if (!index_buffer->copyToData(index_data)) {
         out_mesh.vertices.clear();
         return false;
     }
-    std::memcpy(index_data.data(), index_data_ptr, index_bytes);
 
     out_mesh.indices.clear();
     out_mesh.indices.reserve(static_cast<std::size_t>(index_bytes / element_size));

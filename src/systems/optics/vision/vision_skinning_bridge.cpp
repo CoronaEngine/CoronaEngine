@@ -46,7 +46,8 @@ struct PoseUpdate {
 void return_to_corona(SkinnedMeshWriteTarget& target) {
     auto& view = *target.reader;
     view.device->set_buffer_external_ownership(view.packed.handle(), true);
-    target.vertices.set_external_ownership(false);
+    ::HardwareExecutor ownership;
+    (ownership << target.vertices.acquireFromExternal()).commit().wait();
     target.corona_owned = true;
 }
 
@@ -71,9 +72,7 @@ std::shared_ptr<SkinnedMeshWriteTarget> register_target(Device& device, const Vi
     auto& view = *target->reader;
     view.device = &device;
     view.packed = device.create_exported_buffer<float>(words, "Corona-Vision skinning output");
-    auto desc = Horizon::HardwareBufferDesc::typed<float>(words, Horizon::BufferUsage_Storage |
-        Horizon::BufferUsage_TransferSrc | Horizon::BufferUsage_TransferDst, "Corona-Vision skinning output");
-    target->vertices = import_vision_buffer(device, view.packed.handle(), desc);
+    target->vertices = import_vision_buffer(device, view.packed.handle(), view.packed.size(), view.packed.element_size());
     return_to_corona(*target);
 
     // A paused character can have a valid native pose before the first Vision
@@ -82,10 +81,10 @@ std::shared_ptr<SkinnedMeshWriteTarget> register_target(Device& device, const Vi
     if (mesh.mesh_index < geometry.skinned_mesh_outputs.size()) {
         auto& pose = geometry.skinned_mesh_outputs[mesh.mesh_index];
         if (pose.vertices && pose.model_id == mesh.model && pose.vertices.get_byte_size() == count * sizeof(Resource::Vertex)) {
-            Horizon::HardwareExecutor executor;
+            Gpu::Queue executor;
             auto copy = executor.stream();
-            copy << Horizon::CopyBufferCommand{pose.vertices, target->vertices, 0, 0, pose.vertices.get_byte_size()};
-            executor.wait_completed(copy << Horizon::commit());
+            copy << pose.vertices.copyTo(target->vertices, 0, 0, pose.vertices.get_byte_size());
+            executor.wait_completed(copy << Gpu::commit());
             // Revision zero marks the copied pose in this allocation. Direct skin
             // dispatches start at one, even when their bone palette is unchanged.
             pose.vertices = target->vertices;
@@ -171,7 +170,8 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
                 if (shared.corona_owned) {
                     borrowed.push_back(&shared);
                     shared.corona_owned = false;
-                    shared.vertices.set_external_ownership(true);
+                    ::HardwareExecutor ownership;
+                    (ownership << shared.vertices.releaseToExternal()).commit().wait();
                     device.set_buffer_external_ownership(buffer.handle(), false);
                 }
                 auto& mesh = *update.binding->target.mesh;

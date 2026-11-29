@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include <horizon.h>
+#include <corona/gpu.h>
 #include "gpu_performance.h"
 
 namespace Corona::Systems {
@@ -52,11 +52,11 @@ class GpuSubmissionBatch {
         }
     }
 
-    [[nodiscard]] Horizon::HardwareStream& record(std::shared_ptr<GpuSubmissionState> state) {
+    [[nodiscard]] Gpu::Stream& record(std::shared_ptr<GpuSubmissionState> state) {
         if (failed_) throw std::runtime_error("GPU submission batch is unconfirmed");
         if (!state) throw std::invalid_argument("GPU submission batch requires an ownership state");
         state->check(this);
-        if (!stream_) stream_ = std::make_unique<Horizon::HardwareStream>(executor_);
+        if (!stream_) stream_ = std::make_unique<Gpu::Stream>(executor_);
         if (state->owner != this) {
             // Allocate before claiming ownership so allocation failure cannot
             // leave a state referring to a batch that does not track it.
@@ -69,7 +69,7 @@ class GpuSubmissionBatch {
     // Every upload occupies its own slot until GPU completion. Subsequent
     // flushes reuse slot capacities, avoiding both in-flight staging writes
     // and per-step buffer allocation for a stable workload.
-    [[nodiscard]] Horizon::HardwareBuffer upload(std::span<const std::byte> bytes) {
+    [[nodiscard]] Gpu::Buffer upload(std::span<const std::byte> bytes) {
         if (failed_) throw std::runtime_error("GPU submission batch is unconfirmed");
         if (!stream_ || participants_.empty())
             throw std::logic_error("GPU submission upload requires a recorded participant");
@@ -81,10 +81,10 @@ class GpuSubmissionBatch {
             const auto size = std::max<std::uint64_t>(256, bytes.size());
             if (size > std::numeric_limits<std::uint64_t>::max() / 2)
                 throw std::length_error("GPU submission upload is too large");
-            auto desc = Horizon::HardwareBufferDesc::typed<std::byte>(
-                std::bit_ceil(size), Horizon::BufferUsage_TransferSrc, "Mechanics.batch_upload");
-            desc.cpu_access = Horizon::CpuAccessMode::Write;
-            slot = Horizon::HardwareBuffer(desc);
+            auto desc = Gpu::BufferDesc::typed<std::byte>(
+                std::bit_ceil(size), Gpu::BufferUsage_TransferSrc, "Mechanics.batch_upload");
+            desc.cpu_access = Gpu::CpuAccessMode::Write;
+            slot = Gpu::Buffer(desc);
         }
         if (!slot.write_bytes(bytes)) throw std::runtime_error("GPU submission batch upload failed");
         ++upload_cursor_;
@@ -101,7 +101,7 @@ class GpuSubmissionBatch {
             for (const auto& state : participants_) state->check(this);
             {
                 GpuPerformance::OperationScope timing{GpuPerformance::Operation::Commit};
-                receipt_ = *stream_ << Horizon::commit();
+                receipt_ = *stream_ << Gpu::commit();
             }
             ++submissions_;
             ++waits_;
@@ -147,11 +147,11 @@ class GpuSubmissionBatch {
         participants_.clear();
     }
 
-    Horizon::HardwareExecutor executor_;
-    std::unique_ptr<Horizon::HardwareStream> stream_;
-    Horizon::SubmitReceipt receipt_;
+    Gpu::Queue executor_;
+    std::unique_ptr<Gpu::Stream> stream_;
+    Gpu::Submission receipt_;
     std::vector<std::shared_ptr<GpuSubmissionState>> participants_;
-    std::vector<Horizon::HardwareBuffer> uploads_;
+    std::vector<Gpu::Buffer> uploads_;
     std::size_t upload_cursor_{};
     std::uint64_t submissions_{}, waits_{};
     bool failed_{};

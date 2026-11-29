@@ -267,10 +267,10 @@ struct GeometrySystem::Impl {
     // GpuMemToken 不在 worker 构建（回避 ledger 线程安全问题）：worker 只产出缓冲 +
     // 字节数，令牌在回写时于几何线程构建。
     struct LODBuildResult {
-        Horizon::HardwareBuffer vertex_buffer;
-        Horizon::HardwareBuffer index_buffer;
-        Horizon::HardwareBuffer vertex_storage;
-        Horizon::HardwareBuffer index_storage;
+        Gpu::Buffer vertex_buffer;
+        Gpu::Buffer index_buffer;
+        Gpu::Buffer vertex_storage;
+        Gpu::Buffer index_storage;
         std::size_t             gpu_bytes = 0;
         bool ok = false;
     };

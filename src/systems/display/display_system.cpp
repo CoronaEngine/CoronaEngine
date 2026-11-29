@@ -325,8 +325,8 @@ bool DisplaySystem::initialize(Kernel::ISystemContext* ctx) {
             displayers_.clear();
             composite_resources_.clear();
             composite_pipeline_.reset();
-            composite_pipeline_ready_ = false;
-            transparent_storage_ = Horizon::HardwareImage();
+
+            transparent_storage_ = Gpu::HardwareImage();
             for (const auto& [surface_id, retirement] : retirements) {
                 (void)retirement;
                 surface_frame_coordinator_.forget(surface_id);
@@ -353,19 +353,16 @@ bool DisplaySystem::initialize(Kernel::ISystemContext* ctx) {
     // Porter-Duff Source Over with a transparent layer is an identity operation.
     try {
         const std::array<std::uint16_t, 4> zero_rgba16f = {0, 0, 0, 0};
-        auto transparent_storage_desc = Horizon::HardwareImageDesc::texture_2d(
+        auto transparent_storage_desc = Gpu::ImageDesc::texture_2d(
             1,
             1,
-            Horizon::Format::RGBA16_FLOAT,
-            Horizon::ImageUsage_Storage |
-                Horizon::ImageUsage_TransferDst,
+            Gpu::Format::RGBA16_FLOAT,
+            Gpu::ImageUsage_Storage |
+                Gpu::ImageUsage_TransferDst,
             "display.transparent_storage");
-        transparent_storage_desc.cpu_access = Horizon::CpuAccessMode::Write;
-
-        // 新版 Horizon: 在构造时上传初始数据
-        transparent_storage_ = Horizon::HardwareImage(
-            transparent_storage_desc,
-            std::as_bytes(std::span(zero_rgba16f)));
+        transparent_storage_ = Gpu::HardwareImage(transparent_storage_desc);
+        ::HardwareExecutor upload;
+        (upload << transparent_storage_.copyFrom(zero_rgba16f.data())).commit().wait();
 
         if (!transparent_storage_) {
             return initialization_failed(
@@ -508,11 +505,7 @@ void DisplaySystem::update() {
                     displayer_it =
                         displayers_.try_emplace(surface_id, DisplayDetail::horizon_native_window(surface)).first;
                 }
-                if (!displayer_it->second) {
-                    displayers_.erase(displayer_it);
-                    throw std::runtime_error(
-                        "constructor returned an invalid displayer");
-                }
+
                 if (acknowledgements) {
                     acknowledgements->registration_succeeded();
                 }
@@ -648,15 +641,15 @@ void DisplaySystem::update() {
         }
 
         // Resolve images: use producer image if available, transparent fallback otherwise.
-        Horizon::HardwareImage* optics_img_ptr = nullptr;
-        const Horizon::SubmitReceipt* optics_receipt_ptr = nullptr;
+        Gpu::HardwareImage* optics_img_ptr = nullptr;
+        const Gpu::Submission* optics_receipt_ptr = nullptr;
         if (has_optics && optics_frame) {
             optics_img_ptr = &optics_frame->image;
             optics_receipt_ptr = &optics_frame->submit_receipt;
         }
 
-        Horizon::HardwareImage* ui_img_ptr = nullptr;
-        const Horizon::SubmitReceipt* ui_receipt_ptr = nullptr;
+        Gpu::HardwareImage* ui_img_ptr = nullptr;
+        const Gpu::Submission* ui_receipt_ptr = nullptr;
         if (has_ui && ui_frame) {
             ui_img_ptr = &ui_frame->image;
             ui_receipt_ptr = &ui_frame->submit_receipt;
@@ -699,8 +692,8 @@ void DisplaySystem::update() {
             ui_receipt_ptr = nullptr;
         }
 
-        Horizon::HardwareImage& bg_image = use_optics_layer ? *optics_img_ptr : transparent_storage_;
-        Horizon::HardwareImage& fg_image = use_ui_layer ? *ui_img_ptr : transparent_storage_;
+        Gpu::HardwareImage& bg_image = use_optics_layer ? *optics_img_ptr : transparent_storage_;
+        Gpu::HardwareImage& fg_image = use_ui_layer ? *ui_img_ptr : transparent_storage_;
 
         if (!bg_image || !fg_image) {
             if (acknowledgements) {
@@ -717,8 +710,8 @@ void DisplaySystem::update() {
         auto present_outcome = Detail::PresentOutcome::Skipped;
         // Preserve receipt metadata after releasing the producer image handles.
         // The surface generation lease stays alive through presentation.
-        const Horizon::SubmitReceipt optics_producer = use_optics_layer ? *optics_receipt_ptr : Horizon::SubmitReceipt{};
-        const Horizon::SubmitReceipt ui_producer = use_ui_layer ? *ui_receipt_ptr : Horizon::SubmitReceipt{};
+        const Gpu::Submission optics_producer = use_optics_layer ? *optics_receipt_ptr : Gpu::Submission{};
+        const Gpu::Submission ui_producer = use_ui_layer ? *ui_receipt_ptr : Gpu::Submission{};
         optics_receipt_ptr = use_optics_layer ? &optics_producer : nullptr;
         ui_receipt_ptr = use_ui_layer ? &ui_producer : nullptr;
         try {
@@ -731,7 +724,7 @@ void DisplaySystem::update() {
                 use_optics_layer ? optics_receipt_ptr : nullptr,
                 fg_image,
                 use_ui_layer ? ui_receipt_ptr : nullptr,
-                [&](const Horizon::SubmitReceipt& consumed) {
+                [&](const Gpu::Submission& consumed) {
                     // Only composition reads these images. Publish its device
                     // dependency before producers can reuse them, then stop
                     // holding their CPU locks across swapchain/gate waits.
@@ -889,30 +882,20 @@ void DisplaySystem::update() {
 bool DisplaySystem::ensure_composite_resources(CompositeResources& resources,
                                                uint32_t width,
                                                uint32_t height) {
-    if (!composite_pipeline_ready_) {
-        if (!composite_pipeline_) {
-            composite_pipeline_.emplace(composite_comp_glsl, ktm::uvec3(8, 8, 1));
-        }
-        // getComputePipelineID() 已移除；有效性改用 explicit operator bool()。
-        composite_pipeline_ready_ = static_cast<bool>(*composite_pipeline_);
-        if (!composite_pipeline_ready_) {
-            CFW_LOG_ERROR("DisplaySystem: Failed to create typed composite pipeline");
-            return false;
-        }
-    }
+    if (!composite_pipeline_) composite_pipeline_.emplace();
 
     if (resources.width != width || resources.height != height || !resources.output) {
         resources.content_valid = false;
         if (resources.last_receipt.serial != 0) {
             resources.executor.wait_idle(resources.last_receipt);
         }
-        resources.output = Horizon::HardwareImage(Horizon::HardwareImageDesc::texture_2d(
+        resources.output = Gpu::HardwareImage(Gpu::ImageDesc::texture_2d(
             width,
             height,
-            Horizon::Format::RGBA16_FLOAT,
-            Horizon::ImageUsage_Storage | Horizon::ImageUsage_ColorAttachment |
-                Horizon::ImageUsage_Sampled | Horizon::ImageUsage_TransferSrc |
-                Horizon::ImageUsage_TransferDst,
+            Gpu::Format::RGBA16_FLOAT,
+            Gpu::ImageUsage_Storage | Gpu::ImageUsage_ColorAttachment |
+                Gpu::ImageUsage_Sampled | Gpu::ImageUsage_TransferSrc |
+                Gpu::ImageUsage_TransferDst,
             "display.composite_output"));
         if (!resources.output) {
             CFW_LOG_ERROR("DisplaySystem: Failed to create composite output ({}x{})", width, height);
@@ -926,15 +909,15 @@ bool DisplaySystem::ensure_composite_resources(CompositeResources& resources,
 }
 
 Detail::PresentOutcome DisplaySystem::compose_and_present(
-    Horizon::HardwareDisplayer& displayer,
+    Gpu::HardwareDisplayer& displayer,
     void* surface,
     SurfaceState& state,
     CompositeResources& resources,
-    Horizon::HardwareImage& optics_image,
-    const Horizon::SubmitReceipt* optics_receipt,
-    Horizon::HardwareImage& ui_image,
-    const Horizon::SubmitReceipt* ui_receipt,
-    const std::function<void(const Horizon::SubmitReceipt&)>& release_inputs) {
+    Gpu::HardwareImage& optics_image,
+    const Gpu::Submission* optics_receipt,
+    Gpu::HardwareImage& ui_image,
+    const Gpu::Submission* ui_receipt,
+    const std::function<void(const Gpu::Submission&)>& release_inputs) {
     const bool profile_frame = [] {
         const char* value = std::getenv("CORONA_VISION_FRAME_PROFILE");
         return value && std::string_view(value) == "1";
@@ -960,7 +943,7 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     const PixelExtent optics_extent{state.optics.width, state.optics.height};
     const PixelExtent ui_extent{state.ui.width, state.ui.height};
 
-    const auto presentation_surface = DisplayDetail::query_presentation_surface(surface);
+    const auto presentation_surface = DisplayDetail::query_presentation_surface(surface, displayer);
     const PixelExtent output_extent{presentation_surface.extent.width, presentation_surface.extent.height};
     if (!output_extent) {
         return Detail::PresentOutcome::Skipped;
@@ -978,7 +961,7 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     const auto presentation_format = presentation_surface.format.format;
     const bool swapchain_srgb = DisplayDetail::presentation_surface_encodes_srgb(presentation_format);
     const uint32_t encode_output_srgb = swapchain_srgb ? 0u : 1u;
-    const auto displayer_id = displayer.displayer_ref().id;
+    const auto displayer_id = reinterpret_cast<std::uintptr_t>(&displayer);
     const bool presentation_changed =
         resources.last_signature[23] != static_cast<std::uint64_t>(presentation_format) ||
         resources.last_signature[24] != displayer_id;
@@ -991,7 +974,7 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     // A producer publishes a new receipt/frame whenever it writes its image.
     // Keep the existing composite when neither layer nor its placement changed;
     // do not spend full-screen bandwidth at Display's independent tick rate.
-    const auto receipt_serial = [](const Horizon::SubmitReceipt* receipt) {
+    const auto receipt_serial = [](const Gpu::Submission* receipt) {
         return receipt ? receipt->serial : 0;
     };
     const std::array<std::uint64_t, 25> signature{
@@ -1013,7 +996,7 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
         release_inputs({});
         resources.executor.wait(resources.last_receipt);
         resources.last_receipt = resources.executor.stream()
-            << Horizon::present(displayer, resources.output) << Horizon::commit();
+            << displayer(resources.output) << Gpu::commit();
         return Detail::PresentOutcome::Presented;
     };
     if (resources.content_valid && resources.last_signature == signature) {
@@ -1042,14 +1025,9 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     }
 
     auto& composite_pipeline = *composite_pipeline_;
-    // storeStorageDescriptor() 已移除；store_descriptor() 依 usage 自动选表，
-    // 这些图像都有 Storage，故取到 storage-image 索引。
-    const uint32_t bg_descriptor = optics_image.store_descriptor();
-    const uint32_t fg_descriptor = ui_image.store_descriptor();
-    const uint32_t output_descriptor = resources.output.store_descriptor();
-    RenderDetail::bind_storage_image(composite_pipeline, composite_pipeline.pushConsts.bgImage, optics_image);
-    RenderDetail::bind_storage_image(composite_pipeline, composite_pipeline.pushConsts.fgImage, ui_image);
-    RenderDetail::bind_storage_image(composite_pipeline, composite_pipeline.pushConsts.outputImage, resources.output);
+    composite_pipeline.pushConsts.bgImage = optics_image.storeReadDescriptor();
+    composite_pipeline.pushConsts.fgImage = ui_image.storeReadDescriptor();
+    composite_pipeline.pushConsts.outputImage = resources.output.storeWriteDescriptor();
     composite_pipeline.pushConsts.outputWidth = output_width;
     composite_pipeline.pushConsts.outputHeight = output_height;
     composite_pipeline.pushConsts.bgWidth = std::max(bg_extent.width, 1u);
@@ -1086,47 +1064,13 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     composite_pipeline.pushConsts.encodeOutputSrgb = encode_output_srgb;
     // Resource bindings above track all three images and their transitions.
 
-    // 新版 Horizon: 使用 dispatch_extent 替代 dispatch_groups
-    // composite_pipeline 使用 8x8 local size，extent 会自动计算 group 数量
-    {
-        std::ostringstream label;
-        label << "Display/composite"
-              << " surface=" << surface
-              << " bg_desc=" << bg_descriptor
-              << " fg_desc=" << fg_descriptor
-              << " output_desc=" << output_descriptor
-              // get_image_id() 已移除；这些 ID 仅用于日志，改用 descriptor 索引即可。
-              << " bg_image=" << bg_descriptor
-              << " fg_image=" << fg_descriptor
-              << " output_image=" << output_descriptor
-              << " bg_extent=" << bg_extent.width << "x" << bg_extent.height
-              << " fg_extent=" << fg_extent.width << "x" << fg_extent.height
-              << " output_extent=" << output_width << "x" << output_height
-              << " optics_frame=" << state.optics.frame_index
-              << " optics_receipt_empty="
-              << (optics_receipt == nullptr || optics_receipt->serial == 0)
-              << " ui_frame=" << state.ui.frame_index
-              << " ui_receipt_empty="
-              << (ui_receipt == nullptr || ui_receipt->serial == 0);
-        // NOTE: set_debug_label() 已在新版 Horizon 中移除
-        CFW_LOG_TRACE("{}", label.str());
-    }
-
-    // GPU sync: wait for each producer's rendering to finish before reading their images
-    if (optics_receipt != nullptr && optics_receipt->serial != 0) {
-        resources.executor.wait(*optics_receipt);
-    }
-    if (ui_receipt != nullptr && ui_receipt->serial != 0) {
-        resources.executor.wait(*ui_receipt);
-    }
-
-    // The producers may resume as soon as their last reader is submitted. A
-    // separate present submission keeps swapchain waits outside their CPU locks
-    // and reuses the same composite image with an explicit device dependency.
+    // Both layers can still be rendering on their producer queues.
+    if (optics_receipt) resources.executor.wait(*optics_receipt);
+    if (ui_receipt) resources.executor.wait(*ui_receipt);
     const auto submit_start = profile_now();
     resources.last_receipt = resources.executor.stream()
-        << composite_pipeline.dispatch_extent(output_width, output_height)
-        << Horizon::commit();
+        << composite_pipeline(RenderDetail::groups8(output_width), RenderDetail::groups8(output_height))
+        << Gpu::commit();
     const auto submit_end = profile_now();
     release_inputs(resources.last_receipt);
     resources.executor.wait(resources.last_receipt);
@@ -1149,8 +1093,8 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     }
     const auto present_start = profile_now();
     resources.last_receipt = resources.executor.stream()
-        << Horizon::present(displayer, resources.output)
-        << Horizon::commit();
+        << displayer(resources.output)
+        << Gpu::commit();
     if (profile_frame) {
         const auto end = profile_now();
         // Submission wall times include any existing backpressure; they are
@@ -1251,11 +1195,11 @@ void DisplaySystem::shutdown() {
 
     // Lifecycle completions below certify that every frame lease is quiescent
     // and every Display-owned resource has actually been destroyed.
-    composite_pipeline_ready_ = false;
+
     displayers_.clear();
     composite_resources_.clear();
     composite_pipeline_.reset();
-    transparent_storage_ = Horizon::HardwareImage();
+    transparent_storage_ = Gpu::HardwareImage();
 
     for (const auto& [surface_id, retirement] : retirements) {
         (void)retirement;

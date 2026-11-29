@@ -38,49 +38,49 @@ namespace {
 }
 
 template <typename T>
-Horizon::HardwareBuffer make_geometry_buffer(const std::vector<T>& data,
-                                             Horizon::BufferUsageFlags usage,
+Gpu::Buffer make_geometry_buffer(const std::vector<T>& data,
+                                             Gpu::BufferUsageFlags usage,
                                              std::string name = {}) {
     if (data.empty()) {
         CFW_LOG_WARNING("[GeometryMeshBuilder] Buffer creation skipped for empty data (name={})",
                         name);
         return {};
     }
-    Horizon::HardwareBufferDesc desc;
+    Gpu::BufferDesc desc;
     desc.element_count = data.size();
     desc.element_size = static_cast<uint32_t>(sizeof(T));
     desc.usage = usage;
     desc.debug_name = std::move(name);
-    return Horizon::HardwareBuffer(desc, std::as_bytes(std::span<const T>(data.data(), data.size())));
+    return Gpu::Buffer(desc, std::as_bytes(std::span<const T>(data.data(), data.size())));
 }
 
-Horizon::HardwareImage make_geometry_texture(uint32_t width,
+Gpu::HardwareImage make_geometry_texture(uint32_t width,
                                              uint32_t height,
-                                             Horizon::Format format,
+                                             Gpu::Format format,
                                              std::string name = {}) {
-    return Horizon::HardwareImage(Horizon::HardwareImageDesc::texture_2d(
+    return Gpu::HardwareImage(Gpu::ImageDesc::texture_2d(
         width,
         height,
         format,
-        Horizon::ImageUsage_Sampled | Horizon::ImageUsage_TransferDst,
+        Gpu::ImageUsage_Sampled | Gpu::ImageUsage_TransferDst,
         std::move(name)));
 }
 
 // GPU 纹理显存字节估算（P0 记账用）。BC 块压缩按 4x4 块计，其余按 RGBA8。
-[[nodiscard]] std::size_t gpu_texture_bytes(Horizon::Format format,
+[[nodiscard]] std::size_t gpu_texture_bytes(Gpu::Format format,
                                             uint32_t width, uint32_t height) {
     const std::size_t blocks_w = (static_cast<std::size_t>(width) + 3) / 4;
     const std::size_t blocks_h = (static_cast<std::size_t>(height) + 3) / 4;
     switch (format) {
-        case Horizon::Format::BC1_UNORM:
-        case Horizon::Format::BC1_UNORM_SRGB: return blocks_w * blocks_h * 8;   // 8B / 4x4 块
-        case Horizon::Format::BC3_UNORM:
-        case Horizon::Format::BC3_UNORM_SRGB: return blocks_w * blocks_h * 16;  // 16B / 4x4 块
+        case Gpu::Format::BC1_RGB_UNORM:
+        case Gpu::Format::BC1_RGB_SRGB: return blocks_w * blocks_h * 8;   // 8B / 4x4 块
+        case Gpu::Format::BC3_RGBA_UNORM:
+        case Gpu::Format::BC3_RGBA_SRGB: return blocks_w * blocks_h * 16;  // 16B / 4x4 块
         default:                              return static_cast<std::size_t>(width) * height * 4;  // RGBA8
     }
 }
 
-bool upload_geometry_texture(Horizon::HardwareImage& texture,
+bool upload_geometry_texture(Gpu::HardwareImage& texture,
                              std::span<const std::byte> bytes,
                              const char* label, GeometryDetail::UploadBatch& uploads) {
     if (!texture || bytes.empty()) {
@@ -88,15 +88,15 @@ bool upload_geometry_texture(Horizon::HardwareImage& texture,
                         label, static_cast<bool>(texture), bytes.size_bytes());
         return false;
     }
-    Horizon::HardwareBuffer staging;
+    Gpu::Buffer staging;
     try {
         // Horizon 移除了 HardwareImage::upload()：改为 staging buffer + copy_from()。
-        Horizon::HardwareBufferDesc staging_desc;
+        Gpu::BufferDesc staging_desc;
         staging_desc.element_count = bytes.size_bytes();
         staging_desc.element_size = 1;
-        staging_desc.usage = Horizon::BufferUsage_TransferSrc;
-        staging_desc.cpu_access = Horizon::CpuAccessMode::Write;
-        staging = Horizon::HardwareBuffer(staging_desc, bytes);
+        staging_desc.usage = Gpu::BufferUsage_TransferSrc;
+        staging_desc.cpu_access = Gpu::CpuAccessMode::Write;
+        staging = Gpu::Buffer(staging_desc, bytes);
     } catch (const std::exception& exc) {
         CFW_LOG_WARNING("[GeometryMeshBuilder] Texture upload failed (label={}, error={})",
                         label, exc.what());
@@ -118,16 +118,16 @@ const SceneGpuTextureCache::Entry& load_base_color_image(
     if (image && image->get_width() > 0 && image->get_height() > 0) {
         const auto width = static_cast<std::uint32_t>(image->get_width());
         const auto height = static_cast<std::uint32_t>(image->get_height());
-        auto format = Horizon::Format::SRGBA8_UNORM;
+        auto format = Gpu::Format::RGBA8_SRGB;
         std::vector<unsigned char> rgba;
         std::span<const std::byte> bytes;
         if (image->is_compressed()) {
             const auto& compressed = image->get_compressed_data();
             if (compressed.format == Resource::CompressedData::Format::BC1) {
-                format = Horizon::Format::BC1_UNORM_SRGB;
+                format = Gpu::Format::BC1_RGB_SRGB;
                 bytes = std::as_bytes(std::span(compressed.data));
             } else if (compressed.format == Resource::CompressedData::Format::BC3) {
-                format = Horizon::Format::BC3_UNORM_SRGB;
+                format = Gpu::Format::BC3_RGBA_SRGB;
                 bytes = std::as_bytes(std::span(compressed.data));
             }
         } else if (const auto* src = image->get_data()) {
@@ -182,16 +182,16 @@ std::shared_ptr<const MeshMaterialDevice> make_material(
 // 会导致 device 销毁后才析构 HardwareImage → crash。本模块由 GeometrySystem 在
 // shutdown() 中调用 release_geometry_placeholder_texture() 显式释放。
 std::mutex                              g_placeholder_mutex;
-std::unique_ptr<Horizon::HardwareImage> g_placeholder_texture;
+std::unique_ptr<Gpu::HardwareImage> g_placeholder_texture;
 
 // 返回共享占位纹理的引用，首次调用时惰性创建。线程安全。
-Horizon::HardwareImage& get_placeholder_texture() {
+Gpu::HardwareImage& get_placeholder_texture() {
     std::lock_guard lock(g_placeholder_mutex);
     if (!g_placeholder_texture) {
         GeometryDetail::UploadBatch uploads;
         static const unsigned char white_pixel[4] = {255, 255, 255, 255};  // 不透明白色
-        g_placeholder_texture = std::make_unique<Horizon::HardwareImage>(
-            make_geometry_texture(1, 1, Horizon::Format::SRGBA8_UNORM,
+        g_placeholder_texture = std::make_unique<Gpu::HardwareImage>(
+            make_geometry_texture(1, 1, Gpu::Format::RGBA8_SRGB,
                                   "geometry.placeholder_texture"));
         const bool placeholder_upload_ok = upload_geometry_texture(
             *g_placeholder_texture,
@@ -218,7 +218,7 @@ std::vector<MeshDevice> build_mesh_devices_from_scene_range(
     std::size_t mesh_count,
     SceneGpuTextureCache& texture_cache) {
 
-    Horizon::HardwareImage& placeholder_texture = get_placeholder_texture();
+    Gpu::HardwareImage& placeholder_texture = get_placeholder_texture();
     GeometryDetail::UploadBatch uploads;
 
     const std::size_t end_mesh = std::min(first_mesh + mesh_count, scene.data.meshes.size());
