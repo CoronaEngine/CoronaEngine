@@ -30,9 +30,7 @@ include(corona_cef)
 # ------------------------------------------------------------------------------
 # Subdirectories
 # ------------------------------------------------------------------------------
-add_subdirectory(src)               # Core engine libraries (kernel, resource, systems)
-
-add_subdirectory(vision)            # Vision renderer module (local source)
+add_subdirectory(src)               # Core engine libraries and Vision renderer
 
 if(BUILD_CORONA_TESTING OR BUILD_TESTING)
     add_subdirectory(tests)         # Core engine module and integration tests

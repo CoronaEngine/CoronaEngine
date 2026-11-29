@@ -12,7 +12,7 @@ def route(source, marker):
 
 
 def test_shared_nee_samples_and_traces_one_light():
-    source = (ROOT / 'vision/src/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
     sample = route(source, 'light_sample = restir_shadow::sample_light(')
     shadow = route(source, 'shadow_ray.ray = restir_shadow::visibility_ray(')
     program = r"""

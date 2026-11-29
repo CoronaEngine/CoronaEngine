@@ -103,6 +103,42 @@ class MsvcBuildEnvironmentTests(unittest.TestCase):
 # Retain the original CLion/code-page regression for developers with that profile.
 @unittest.skipUnless(os.name == "nt", "requires the saved Windows CLion toolchain")
 class ClionMsvcEncodingTests(unittest.TestCase):
+    def test_environment_import_preserves_empty_git_config_value(self):
+        cache = ROOT / "cmake-build-relwithdebinfo/CMakeCache.txt"
+        if not cache.exists():
+            self.skipTest("requires the configured CLion profile")
+        cmake = next(line.split("=", 1)[1] for line in
+                     cache.read_text(encoding="utf-8").splitlines()
+                     if line.startswith("CMAKE_COMMAND:INTERNAL="))
+
+        def quote(value):
+            return "'" + str(value).replace("'", "''") + "'"
+
+        temporary_root = ROOT / ".workspace/tmp/clion-msvc-environment"
+        temporary_root.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=temporary_root) as directory:
+            script = Path(directory) / "check.ps1"
+            helper = ROOT / ".agents/skills/clion-cmake-relwithdebinfo/scripts/clion-msvc.ps1"
+            script.write_text(
+                "$ErrorActionPreference = 'Stop'\n"
+                f". {quote(helper)}\n"
+                f"Import-ClionMsvcEnvironment -RepositoryRoot {quote(ROOT)} "
+                f"-CMakePath {quote(cmake)}\n"
+                f"& git -C {quote(ROOT)} config --get corona.environmentProbe\n"
+                "exit $LASTEXITCODE\n",
+                encoding="utf-8-sig",
+            )
+            environment = {key: value for key, value in os.environ.items()
+                           if not key.upper().startswith("GIT_CONFIG")}
+            environment.update(GIT_CONFIG_COUNT="1",
+                               GIT_CONFIG_KEY_0="corona.environmentProbe",
+                               GIT_CONFIG_VALUE_0="")
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+                env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout.decode("utf-8", errors="replace"))
+
     def test_header_edit_rebuilds_after_legacy_console_start(self):
         cache = ROOT / "cmake-build-relwithdebinfo/CMakeCache.txt"
         if not cache.exists():

@@ -81,6 +81,8 @@ class Appearance:
         return get("value", .5)
 
     def material(self, kind, props):
+        if not kind:
+            kind = 'interface'
         get = lambda k,d: self.get(props,k,d)
         children = ()
         if kind == "mix":

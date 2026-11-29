@@ -12,8 +12,8 @@ import subprocess
 import tempfile
 from unittest import SkipTest
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'vision/src').is_dir())
-COMMON = ROOT / 'vision/src/render_core/integrator/restir/di/common.h'
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'src/vision').is_dir())
+COMMON = ROOT / 'src/vision/render_core/integrator/restir/di/common.h'
 CANDIDATES = COMMON.with_name('candidates.h')
 TEMP = ROOT / '.workspace/tmp/optics-tests/restir-di-environment'
 
@@ -232,7 +232,7 @@ def _executable():
     test_production_environment_helpers_are_available()
     common = COMMON.read_text(encoding='utf-8-sig')
     candidates = CANDIDATES.read_text(encoding='utf-8-sig')
-    warp = (ROOT / 'vision/src/math/warp.h').read_text(encoding='utf-8-sig')
+    warp = (ROOT / 'src/vision/math/warp.h').read_text(encoding='utf-8-sig')
     helpers = '\n'.join(_definition(common, signature) for signature in (
         'Float3 environment_direction(', 'Float2 environment_uv(', 'vector<float> light_selection_probabilities('))
     helpers += '\n' + _definition(candidates, 'Float initial_mixture_pdf(')
@@ -244,7 +244,7 @@ def _executable():
     program = PROGRAM.replace('__SPHERE_IMPLEMENTATION__', sphere)
     program = program.replace('__PDF__', _definition(warp, '[[nodiscard]] constexpr float uniform_sphere_PDF('))
     program = program.replace('__CONSTANTS__', constants).replace('__HELPERS__', helpers)
-    alias = (ROOT / 'vision/src/render_core/warper/alias.h').read_text(encoding='utf-8-sig')
+    alias = (ROOT / 'src/vision/render_core/warper/alias.h').read_text(encoding='utf-8-sig')
     alias_class = r'''
 namespace vision {
 __ENTRY__;

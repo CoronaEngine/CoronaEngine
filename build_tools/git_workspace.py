@@ -238,6 +238,63 @@ def _commit_present(worktree: Path, commit: str) -> bool:
     return _git_probe(worktree, "cat-file", "-e", f"{commit}^{{commit}}").returncode == 0
 
 
+def _path_in_commit(worktree: Path, commit: str, path: str) -> bool:
+    return _git_probe(worktree, "cat-file", "-e", f"{commit}:{path}").returncode == 0
+
+
+def stale_local_paths(worktree: Path, target: str, dirty_files: tuple[str, ...]) -> tuple[str, ...]:
+    """Tracked local edits whose path the target commit no longer contains.
+
+    A developer who keeps editing a file the pinned commit deleted or moved ends up
+    on a silent fork: the edits stay on disk, but the path they belong to is gone
+    upstream, so they can never be merged. Git does not name that situation -- a
+    modified tracked file merely makes the switch fail, and the message says nothing
+    about the file having moved.
+
+    Untracked files are new work in progress and local deletions already converge on
+    the target, so only modified or renamed tracked paths are reported.
+    """
+    stale: list[str] = []
+    for line in dirty_files:
+        status = line[:2]
+        if status.startswith(_UNTRACKED_STATUS) or "D" in status:
+            continue
+        path = _status_path(line)
+        if not path or not _path_in_commit(worktree, "HEAD", path):
+            continue
+        if not _path_in_commit(worktree, target, path):
+            stale.append(path)
+    return tuple(stale)
+
+
+def stale_workspace_paths(repo_root: Path, workspace: SourceWorkspace) -> tuple[str, ...]:
+    """Local edits the locked commit no longer contains; empty when unknowable.
+
+    Inspection never fetches, so an unfetched pin would make every edit look stale.
+    The comparison is therefore skipped until the commit is already available.
+    """
+    status = inspect_workspace(repo_root, workspace)
+    if not status.cloned or not status.dirty:
+        return ()
+    if not _commit_present(status.worktree, workspace.commit):
+        return ()
+    return stale_local_paths(status.worktree, workspace.commit, status.dirty_files)
+
+
+def print_stale_local_paths(workspace: SourceWorkspace, paths: tuple[str, ...]) -> None:
+    """Warn about edits stranded on paths the locked commit removed."""
+    if not paths:
+        return
+    print(f"[WARN] {workspace.name}: {len(paths)} local path(s) are not in the locked commit "
+          f"{workspace.commit}; they were most likely moved upstream, so edits to them cannot be "
+          "merged:")
+    for path in paths[:5]:
+        print(f"[WARN]   {path}")
+    if len(paths) > 5:
+        print(f"[WARN]   (+{len(paths) - 5} more)")
+    print("[WARN]   Port the work to its new location instead of stashing or reverting it.")
+
+
 def _is_ancestor(worktree: Path, ancestor: str, descendant: str) -> bool | None:
     code = _git_probe(worktree, "merge-base", "--is-ancestor", ancestor, descendant).returncode
     if code == 0:
@@ -494,6 +551,10 @@ def _sync_workspace_locked(
             if not _commit_present(status.worktree, workspace.commit):
                 raise RuntimeError(f"Locked {workspace.name} commit {workspace.commit} is not reachable "
                                    f"from '{workspace.ref}' at {workspace.url}; check build_tools/source_workspaces.py.")
+        # Name the local edits that the target has no path for before Git refuses the
+        # switch: "commit or stash them" sends people to the wrong fix when the file
+        # was moved upstream instead of changed.
+        stale = stale_local_paths(status.worktree, workspace.commit, status.dirty_files)
         checkout = run_command(
             ("git", "-C", status.worktree, "-c", "submodule.recurse=false",
              "checkout", "--detach", workspace.commit),
@@ -501,14 +562,23 @@ def _sync_workspace_locked(
         )
         if checkout.returncode != 0:
             detail = (checkout.stderr or checkout.stdout).strip()
+            moved = ""
+            if stale:
+                shown = ", ".join(stale[:5])
+                more = f" (+{len(stale) - 5} more)" if len(stale) > 5 else ""
+                moved = (f"{len(stale)} modified path(s) do not exist in the locked commit and were "
+                         f"most likely moved upstream: {shown}{more}. Port that work to the new "
+                         "location; stashing it would only postpone the fork. ")
             raise RuntimeError(
                 f"{workspace.name} could not move to the locked commit {workspace.commit}; "
                 f"Git refused the checkout, so local changes were left untouched. {detail} "
+                f"{moved}"
                 f"Commit or stash them inside {workspace.directory.as_posix()} and run "
                 f"'{workspace.sync_command}' again."
             )
         print(f"[INFO] {workspace.name} moved: {status.head} -> {workspace.commit}")
         _settle_on_branch(inspect_workspace(repo_root, workspace))
+        print_stale_local_paths(workspace, stale)
     else:
         print(f"[INFO] {workspace.name} is already at the locked commit {workspace.commit} ({workspace.ref})")
     _update_submodules(status.worktree)

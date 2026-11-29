@@ -154,22 +154,51 @@ function(corona_find_base_python OUT_VAR OUT_VERSION)
         endif()
     endforeach()
 
-    if(NOT CORONA_PYTHON)
-        # Also accept installations that expose only a versioned python3.x name.
-        set(Python3_FIND_IMPLEMENTATIONS CPython)
-        set(Python3_FIND_ABI ANY ANY ANY OFF)
-        find_package(Python3 ${CORONA_PYTHON_MIN_VERSION}...<4 QUIET COMPONENTS Interpreter)
-        if(Python3_FOUND)
-            set(${OUT_VAR} "${Python3_EXECUTABLE}" PARENT_SCOPE)
-            set(${OUT_VERSION} "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}" PARENT_SCOPE)
+    if(CORONA_PYTHON)
+        message(FATAL_ERROR
+            "CORONA_PYTHON='${CORONA_PYTHON}' must select a GIL-enabled CPython 3 interpreter "
+            "(minimum ${CORONA_PYTHON_MIN_VERSION}).")
+    endif()
+
+    # Also accept installations that expose only a versioned python3.x name.
+    set(Python3_FIND_IMPLEMENTATIONS CPython)
+    set(Python3_FIND_ABI ANY ANY ANY OFF)
+    find_package(Python3 ${CORONA_PYTHON_MIN_VERSION}...<4 QUIET COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        set(${OUT_VAR} "${Python3_EXECUTABLE}" PARENT_SCOPE)
+        set(${OUT_VERSION} "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}" PARENT_SCOPE)
+        return()
+    endif()
+
+    # Nothing usable on the host. Rather than stopping the configure with an
+    # instruction to install Python, provision the pinned distribution the module
+    # below ships for exactly this case, so a fresh checkout builds as-is.
+    get_filename_component(_corona_repo_root "${CORONA_BUILD_TOOLS_DIR}" DIRECTORY)
+    # CMAKE_CURRENT_FUNCTION_LIST_DIR, not CMAKE_CURRENT_LIST_DIR: this function is
+    # also called from other files (and from cmake -P scripts), where the latter
+    # would point at the caller and the include would fail.
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/corona_python_managed.cmake")
+    corona_ensure_managed_python("${_corona_repo_root}" _managed_python)
+    if(NOT "${_managed_python}" STREQUAL "")
+        corona_probe_python("${_managed_python}" _managed_version _managed_ok)
+        string(REGEX MATCH "^[0-9]+[.][0-9]+" _managed_minor "${CORONA_MANAGED_PYTHON_VERSION}")
+        if(_managed_ok AND _managed_version VERSION_EQUAL _managed_minor)
+            message(STATUS
+                "[Python] Using the provisioned interpreter ${_managed_python} (${_managed_version})")
+            set(${OUT_VAR} "${_managed_python}" PARENT_SCOPE)
+            set(${OUT_VERSION} "${_managed_version}" PARENT_SCOPE)
             return()
         endif()
+        message(WARNING
+            "[Python] The provisioned interpreter ${_managed_python} reports "
+            "'${_managed_version}'; expected GIL-enabled CPython ${_managed_minor}.")
     endif()
 
     message(FATAL_ERROR
         "No supported CPython 3 interpreter was found (minimum ${CORONA_PYTHON_MIN_VERSION}).\n"
         "  Candidates tried: ${_tried}\n"
-        "  Set -DCORONA_PYTHON=<path to the interpreter> or put it on PATH.")
+        "  Set -DCORONA_PYTHON=<path to the interpreter>, put it on PATH, or place the "
+        "pinned distribution under CORONA_MANAGED_PYTHON_DIR.")
 endfunction()
 
 # corona_ensure_dev_venv(<repo_root> <out_python>)
