@@ -97,7 +97,7 @@ surface/virtual reprojection、折射 anchor 与虚拟位置分离、极暗/黑�
 
 ```powershell
 $env:CORONA_EXAMPLE = 'D:/work/corona/CoronaExample'
-python vision/tools/relax_eval.py --build-dir cmake-build-relwithdebinfo --manifest tests/fixtures/relax/scenarios.json --output-dir cmake-build-relwithdebinfo/relax-evidence
+python tools/relax_eval.py --build-dir cmake-build-relwithdebinfo --manifest tests/fixtures/relax/scenarios.json --output-dir cmake-build-relwithdebinfo/relax-evidence
 ```
 
 可用 `--kind quality` / `--kind performance` 分开执行，`--resume` 复用相同 renderer

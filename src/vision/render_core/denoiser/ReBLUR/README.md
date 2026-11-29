@@ -406,7 +406,7 @@ and point `CORONA_EXAMPLE` at the existing CoronaExample asset checkout:
 
 ```powershell
 $env:CORONA_EXAMPLE = 'D:/work/corona/CoronaExample'
-python vision/tools/reblur_eval.py --build-dir cmake-build-relwithdebinfo --manifest tests/fixtures/reblur/scenarios.json --output-dir cmake-build-relwithdebinfo/reblur-evidence
+python tools/reblur_eval.py --build-dir cmake-build-relwithdebinfo --manifest tests/fixtures/reblur/scenarios.json --output-dir cmake-build-relwithdebinfo/reblur-evidence
 ```
 
 The manifest controls asset paths, camera, resolution and trajectory. Static

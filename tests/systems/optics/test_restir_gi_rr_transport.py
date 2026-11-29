@@ -3,7 +3,7 @@ from _restir_cpu import ROOT, body, compile_run
 
 
 def test_shared_immediate_roulette():
-    source = (ROOT / 'vision/src/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
     declaration, block = body(source, '$if(eta_scale * rr_lum <')
     roulette = (declaration + block).replace('$if', 'if').replace('$break', 'break')
     program = r"""

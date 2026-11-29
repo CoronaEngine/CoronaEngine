@@ -15,8 +15,8 @@ import unittest
 
 
 ROOT = next(parent for parent in Path(__file__).resolve().parents
-            if (parent / "vision/src").is_dir())
-SOURCE = ROOT / "vision/src/base/integral/integrator.cpp"
+            if (parent / "src/vision").is_dir())
+SOURCE = ROOT / "src/vision/base/integral/integrator.cpp"
 TEMP = ROOT / ".workspace/tmp/roaming-five-20261108/pt-hit-distance-test"
 
 

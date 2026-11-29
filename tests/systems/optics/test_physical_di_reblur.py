@@ -7,7 +7,7 @@ import pytest
 from test_shadow_ray_endpoint import extract_function
 
 ROOT = Path(__file__).resolve().parents[3]
-HEADER = ROOT / 'vision/src/render_core/integrator/restir/di/reblur_settings.h'
+HEADER = ROOT / 'src/vision/render_core/integrator/restir/di/reblur_settings.h'
 
 
 def test_physical_di_reblur_preserves_parent_and_other_settings():
@@ -59,7 +59,7 @@ int main() { try {
 } catch (const std::exception &e) { std::cerr << e.what() << '\n'; return 1; } }
 ''', encoding='utf-8')
     build = subprocess.run([compiler, '-std=c++20', '-O0', '-I', str(json_include),
-                            '-I', str(ROOT / 'vision/src/render_core/integrator'),
+                            '-I', str(ROOT / 'src/vision/render_core/integrator'),
                             str(cpp), '-o', str(exe)], capture_output=True, text=True)
     assert build.returncode == 0, build.stdout + build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True)
@@ -67,7 +67,7 @@ int main() { try {
 
 
 def test_actual_rt_sync_prepare_target_and_readonly_context_feedback():
-    source = (ROOT / 'vision/src/render_core/integrator/rt.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/render_core/integrator/rt.cpp').read_text(encoding='utf-8-sig')
     start = source.index('const auto physical_di_settings = physical_di_reblur_settings(')
     route = source[start:source.index('begin_denoise_timing(stream);', start)]
     getter = extract_function(source, '[[nodiscard]] DataWrap reblur_context_settings() const override')
@@ -148,7 +148,7 @@ int main(){try{
     cpp.write_text(program, encoding='utf-8')
     build = subprocess.run([compiler, '-std=c++20', '-O0',
                             '-I', str(ROOT / 'cmake-build-relwithdebinfo/_deps/nlohmann_json-src/include'),
-                            '-I', str(ROOT / 'vision/src/render_core/integrator'),
+                            '-I', str(ROOT / 'src/vision/render_core/integrator'),
                             str(cpp), '-o', str(exe)], capture_output=True, text=True)
     assert build.returncode == 0, build.stdout + build.stderr
     result = subprocess.run([str(exe)], capture_output=True, text=True)
