@@ -223,10 +223,11 @@ void FrameBuffer::compile_compute_geom() noexcept {
         auto &vbuffer = param.visibility_buffer;
         auto &motion_vectors = param.motion_vectors;
         auto &rays = param.rays;
+        // RenderEnv samples wavelengths while recording this kernel.
+        sampler->load_data();
         RenderEnv render_env;
         render_env.initial(sampler, frame_index, spectrum());
         Uint2 pixel = dispatch_idx().xy();
-        sampler->load_data();
         // Independent subpixel phases break the regular lattice that aliases
         // fine geometry into coherent bands. This ray also owns the guides.
         sampler->set_seed(pixel, frame_index, Dimension::Camera);
@@ -265,6 +266,7 @@ void FrameBuffer::compile_compute_hit() noexcept {
     TSampler &sampler = renderer().sampler();
     Kernel kernel = [&](BufferVar<TriangleHit> hit_buffer, Uint2 pixel, Uint frame_index) {
         camera->load_data();
+        sampler->load_data();
         sampler->set_seed(pixel, frame_index, 0);
         SensorSample ss = sampler->sensor_sample(pixel, camera->filter());
         RayState rs = camera->generate_ray(ss);

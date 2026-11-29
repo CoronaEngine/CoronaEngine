@@ -32,8 +32,6 @@ std::uint64_t material_hash(const Corona::OpticsDevice& optics) {
 
 int main() {
     // CTest runs from the plugin directory, not the standalone hotfix layout.
-    ocarina::DynamicModule::clear_search_path();
-    ocarina::RHIContext::instance().init(std::filesystem::current_path());
 
     Corona::OpticsDevice base;
     base.metallic = 0.2f;

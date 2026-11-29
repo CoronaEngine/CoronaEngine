@@ -179,7 +179,6 @@ void material_lut_can_detect_the_active_bindless_owner() {
 
 void scene_gpu_context_routes_material_lut_to_scene_bindless() {
     try {
-        ocarina::RHIContext::instance().init(std::filesystem::current_path());
         auto device = ocarina::RHIContext::instance().create_device();
         device.init_rtx();
         vision::Global::instance().set_device(&device);
@@ -347,7 +346,6 @@ vision::ProjectDesc make_empty_project_desc() {
 
 void two_scene_views_bind_one_real_scene_gpu_resource() {
     try {
-        ocarina::RHIContext::instance().init(std::filesystem::current_path());
         auto device = ocarina::RHIContext::instance().create_device();
         device.init_rtx();
         vision::Global::instance().set_device(&device);
@@ -382,7 +380,6 @@ void two_scene_views_bind_one_real_scene_gpu_resource() {
 
 void two_pipelines_consume_one_shared_logical_scene() {
     try {
-        ocarina::RHIContext::instance().init(std::filesystem::current_path());
         auto device = ocarina::RHIContext::instance().create_device();
         device.init_rtx();
         vision::Global::instance().set_device(&device);
@@ -428,7 +425,6 @@ void two_pipelines_consume_one_shared_logical_scene() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    ocarina::DynamicModule::clear_search_path();
     if (argc == 2 && std::string_view{argv[1]} == "--world-bounds-gpu") {
         world_bounds_gpu_regressions();
         world_bounds_multiview_area_regression();

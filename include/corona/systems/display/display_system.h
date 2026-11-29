@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include <corona/kernel/entity_id.h>
-#include "horizon.h"
+#include <corona/gpu.h>
 #include "corona/systems/display/surface_frame_coordinator.h"
 #include "corona/systems/display/surface_lifecycle_acks.h"
 #include "corona/systems/display/scene_present_cadence.h"
@@ -61,6 +61,7 @@ class DisplaySystem : public Kernel::SystemBase {
     void shutdown() override;
 
    private:
+    friend struct DisplayPixelTest;
     struct PendingLayer : Detail::ImageFrameMetadata {
         EntityId image_handle = 0;
         Detail::PublishedImage published_image;
@@ -74,14 +75,14 @@ class DisplaySystem : public Kernel::SystemBase {
     };
 
     struct CompositeResources {
-        Horizon::HardwareExecutor executor;
-        Horizon::HardwareImage output;
+        Gpu::Queue executor;
+        HardwareImage output;
         uint32_t width = 0;
         uint32_t height = 0;
         // Retain the final output submission through resource replacement.
         // Producer consumed_receipts instead receive the earlier composite
         // submission, so their images can be reused while presentation waits.
-        Horizon::SubmitReceipt last_receipt;
+        Gpu::Submission last_receipt;
         std::array<std::uint64_t, 25> last_signature{};
         bool content_valid = false;
         std::uint64_t skipped_frames = 0;
@@ -95,15 +96,15 @@ class DisplaySystem : public Kernel::SystemBase {
     };
 
     Detail::PresentOutcome compose_and_present(
-        Horizon::HardwareDisplayer& displayer,
+        HardwareDisplayer& displayer,
         void* surface,
         SurfaceState& state,
         CompositeResources& resources,
-        Horizon::HardwareImage& optics_image,
-        const Horizon::SubmitReceipt* optics_receipt,
-        Horizon::HardwareImage& ui_image,
-        const Horizon::SubmitReceipt* ui_receipt,
-        const std::function<void(const Horizon::SubmitReceipt&)>& release_inputs);
+        HardwareImage& optics_image,
+        const Gpu::Submission* optics_receipt,
+        HardwareImage& ui_image,
+        const Gpu::Submission* ui_receipt,
+        const std::function<void(const Gpu::Submission&)>& release_inputs);
     bool ensure_composite_resources(CompositeResources& resources,
                                     uint32_t width,
                                     uint32_t height);
@@ -124,7 +125,7 @@ class DisplaySystem : public Kernel::SystemBase {
     // from EventBus handlers (Optics thread, main thread) and update() (Display thread)
     std::mutex frame_mutex_;
 
-    std::unordered_map<uint64_t, Horizon::HardwareDisplayer> displayers_;
+    std::unordered_map<uint64_t, HardwareDisplayer> displayers_;
     std::unordered_map<uint64_t, void*> surfaces_;
     std::unordered_map<uint64_t, SurfaceState> surface_states_;
     std::unordered_map<uint64_t, CompositeResources> composite_resources_;
@@ -147,9 +148,8 @@ class DisplaySystem : public Kernel::SystemBase {
     Detail::SurfaceFrameCoordinator surface_frame_coordinator_;
 
     // Compositing resources
-    std::optional<Horizon::ComputePipeline<composite_comp_glsl_t>> composite_pipeline_;
-    Horizon::HardwareImage transparent_storage_;  ///< 1x1 transparent StorageImage fallback for missing layers
-    bool composite_pipeline_ready_ = false;
+    std::optional<ComputePipeline<composite_comp_glsl_t>> composite_pipeline_;
+    HardwareImage transparent_storage_;  ///< 1x1 transparent StorageImage fallback for missing layers
     std::atomic<bool> device_lost_ = false;
     std::atomic<bool> frame_submission_enabled_ = false;
     Kernel::ISystem* optics_system_ = nullptr;

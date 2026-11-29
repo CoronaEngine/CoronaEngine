@@ -81,6 +81,7 @@ int BrowserManager::create_tab(const std::string& url, const std::string& path, 
 
     // Create Offscreen Browser
     CefWindowInfo window_info;
+#if defined(_WIN32)
     HWND hwnd = NULL;
     if (main_window_) {
         // SDL3 获取原生 Windows 句柄的标准方法
@@ -101,6 +102,12 @@ int BrowserManager::create_tab(const std::string& url, const std::string& path, 
         window_info.shared_texture_enabled = 1;
         CFW_LOG_NOTICE("create_tab: id={}, shared texture OSR enabled (CORONA_CEF_ACCELERATED_OSR=1)", id);
     }
+#else
+    // Offscreen rendering needs no parent window outside Windows: CEF paints into
+    // shared memory and the compositor blits the result, so the null window is the
+    // documented value rather than a fallback.
+    window_info.SetAsWindowless(nullptr);
+#endif
 
     CefBrowserSettings browser_settings;
     browser_settings.windowless_frame_rate = resolve_windowless_frame_rate();

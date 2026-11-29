@@ -1,3 +1,4 @@
+#include "vision/vision_shared_buffer.h"
 #include <corona/systems/optics/optics_system.h>
 #include <corona/systems/optics/optics_commands.h>
 #include <corona/engine/engine_runtime_api.h>
@@ -1231,13 +1232,58 @@ struct VisionEngineSceneTest {
         render(*engine_return, "Engine-ReSTIR-return", false);
         engine_restir.reset(); engine_pt.reset(); engine_return.reset();
     }
+    static void check_external_buffer_handoff(ocarina::Device& device) {
+        // An odd logical size exercises dedicated allocation padding. Each lane
+        // remains in flight until it is reused, just like the two camera windows.
+        constexpr uint32_t words = 257;
+        using Data = std::array<uint32_t, words>;
+        struct Lane {
+            ocarina::Buffer<uint32_t> producer;
+            HardwareBuffer imported;
+            HardwareBuffer readback{std::tuple_size_v<Data>, sizeof(uint32_t), HardwareBuffer::Usage::StorageBuffer};
+            HardwareExecutor consumer;
+            Data expected{};
+            bool submitted{};
+        };
+        std::array<Lane, 2> lanes;
+        auto stream = device.create_stream();
+        const auto retire = [](Lane& lane) {
+            if (!lane.submitted) return;
+            lane.consumer.wait();
+            Data actual{};
+            expect(lane.readback.copyToData(actual) && actual == lane.expected,
+                   "consumer must read the current camera and frame in all 257 words");
+        };
+        for (auto& lane : lanes) {
+            lane.producer = device.create_exported_buffer<uint32_t>(words, "handoff test");
+            lane.imported = Vision::import_vision_buffer(device, lane.producer.handle(),
+                lane.producer.size(), lane.producer.element_size());
+        }
+        for (uint32_t frame = 0; frame < 48; ++frame) {
+            auto& lane = lanes[frame % lanes.size()];
+            retire(lane);
+            device.set_buffer_external_ownership(lane.producer.handle(), false);
+            for (uint32_t i = 0; i < words; ++i) lane.expected[i] = frame * words + i;
+            stream << lane.producer.upload(lane.expected.data())
+                   << ocarina::synchronize() << ocarina::commit();
+            device.set_buffer_external_ownership(lane.producer.handle(), true);
+            (lane.consumer << lane.imported.acquireFromExternal()
+                           << lane.imported.copyTo(lane.readback)
+                           << lane.imported.releaseToExternal()).commit();
+            lane.submitted = true;
+        }
+        for (auto& lane : lanes) retire(lane);
+        std::cout << "PASS: 48 two-lane external Vulkan buffer handoffs\n";
+    }
+
     static void check_shared_display(vision::Pipeline& pipeline, CameraDevice camera) {
         const auto resolution = pipeline.frame_buffer()->resolution();
+        check_external_buffer_handoff(pipeline.device());
         Vision::VisionZeroCopyBridge bridge;
         expect(bridge.ensure(pipeline, resolution.x, resolution.y),
                "Vision display must export and import Vulkan external memory");
         const auto shared_size = uint64_t(resolution.x) * resolution.y * sizeof(ocarina::float4);
-        expect(bridge.imported().get_byte_size() == shared_size,
+        expect(bridge.imported().getElementCount() * bridge.imported().getElementSize() == shared_size,
                "shared display must export one float4 per pixel");
         {
             const auto imported = bridge.imported();
@@ -1247,8 +1293,10 @@ struct VisionEngineSceneTest {
                 expect(bridge.ensure(pipeline, resolution.x, resolution.y) &&
                            bridge.render_display(pipeline, 1.f, nullptr),
                        "consecutive Vision frames must transfer through the shared buffer");
+                HardwareExecutor consumer;
+                (consumer << imported.acquireFromExternal() << imported.releaseToExternal()).commit().wait();
                 expect(bridge.valid() && !bridge.failed() &&
-                           bridge.imported().same_resource(imported),
+                           bridge.imported() == imported,
                        "steady-state display must reuse its shared allocation");
             }
         }
@@ -1486,8 +1534,6 @@ struct VisionEngineSceneTest {
         const auto base = fs::current_path() / "engine-scene-test-assets";
         fs::create_directories(base);
         std::ofstream(base / "receiver.obj") << "v -100 -100 0\nv 0 100 0\nv 100 -100 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n";
-        ocarina::DynamicModule::clear_search_path();
-        ocarina::RHIContext::instance().init(fs::current_path());
         static auto device = ocarina::RHIContext::instance().create_device();
         device.init_rtx();
         vision::Global::instance().set_device(&device);

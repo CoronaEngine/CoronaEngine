@@ -6,6 +6,10 @@ list(APPEND CMAKE_MODULE_PATH
     "${CORONA_BUILD_TOOLS_DIR}/cmake"
 )
 
+# Optional machine-local toolchain locations (git-ignored, see
+# build_tools/cmake/corona_local.cmake.example). Absent on a clean checkout.
+include(corona_local OPTIONAL)
+
 include(corona_dev_bootstrap)
 corona_dev_bootstrap()
 

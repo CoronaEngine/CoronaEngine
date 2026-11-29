@@ -6,7 +6,9 @@
 
 #include <corona/diagnostics/thread_phase.h>
 
+#if defined(_WIN32)
 #include <shobjidl.h>
+#endif
 
 #include <algorithm>
 #include <chrono>

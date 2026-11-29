@@ -1,0 +1,16 @@
+# Machine-local toolchain locations -- copy this file to `corona_local.cmake`.
+#
+# The build keeps its tooling inside the checkout by default (`.venv/`, plus a
+# Node.js under `.workspace/cache/tools`), and it never writes the user's or the
+# machine's environment. Some hosts cannot host executables inside the checkout at
+# all: security software that confines a program to the directory it was started
+# from then denies the caches those tools keep outside it (pip's HTTP cache,
+# Conan's home, npm's cache). On such a host point the two paths below at a
+# directory outside the checkout instead of exporting environment variables, so
+# the machine's environment stays clean and the override dies with the checkout.
+#
+# `corona_local.cmake` is ignored by git. CMake includes it when present, and
+# `-D` on the command line still wins over it.
+#
+# set(CORONA_VENV     "C:/path/outside/the/checkout/venv"              CACHE PATH "Project virtual environment")
+# set(CORONA_NODE_DIR "C:/path/outside/the/checkout/node/v22.19.0"     CACHE PATH "Editor Node.js directory")

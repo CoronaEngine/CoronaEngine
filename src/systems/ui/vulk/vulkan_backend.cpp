@@ -18,18 +18,7 @@
 
 namespace {
 
-[[nodiscard]] Corona::Horizon::RasterizerPipelineDesc make_ui_pipeline_desc() {
-    Corona::Horizon::RasterizerPipelineDesc desc;
-    desc.debug_name = "corona.ui_quad";
-    // 新版 Horizon: 字段扁平化，没有 cull_mode
-    desc.depth_test_enabled = false;
-    desc.depth_write_enabled = false;
-    // 新版没有 stencil_test_enabled
-    return desc;
-}
-
-constexpr auto kUiRenderTargetUsage =
-    Corona::Horizon::ImageUsage_Sampled | Corona::Horizon::ImageUsage_Storage;
+constexpr auto kUiRenderTargetUsage = HardwareImage::Usage::SampledStorageImage;
 
 void sync_default_surface_camera_size(void* surface, uint32_t width, uint32_t height) {
     if (surface == nullptr || width == 0 || height == 0) {
@@ -254,16 +243,8 @@ bool VulkanBackend::ensure_pipeline() {
         return true;
     }
 
-    pipeline_.emplace(ui_quad_vert_glsl, ui_quad_frag_glsl, make_ui_pipeline_desc());
-    // getRasterizerPipelineID() 已移除；有效性改用 explicit operator bool()。
-    pipeline_ready_ = static_cast<bool>(*pipeline_);
-
-    if (pipeline_ready_) {
-        CFW_LOG_INFO("VulkanBackend: ui quad pipeline created");
-    } else {
-        CFW_LOG_ERROR("VulkanBackend: ui quad pipeline creation returned invalid pipeline id");
-    }
-
+    pipeline_.emplace(::RasterPipeline<>::State{.depthWrite=false});
+    pipeline_ready_ = true;
     return pipeline_ready_;
 }
 
@@ -433,7 +414,7 @@ uint32_t VulkanBackend::surface_height(void* surface) const {
 }
 
 bool VulkanBackend::ensure_render_target(ViewportRenderResources& resources, uint32_t width, uint32_t height,
-                                         Horizon::ImageUsageFlags usage) {
+                                         HardwareImage::Usage usage) {
     if (width == 0 || height == 0) {
         return false;
     }
@@ -445,21 +426,15 @@ bool VulkanBackend::ensure_render_target(ViewportRenderResources& resources, uin
     // SRGBA8_UNORM does not support VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT on many GPUs.
     // When the render target is used as a storage image, use a storage-capable format
     // (RGBA16_FLOAT) to avoid VK_ERROR_FORMAT_NOT_SUPPORTED.
-    const Horizon::ImageUsageFlags target_usage = usage | Horizon::ImageUsage_ColorAttachment;
-    const Horizon::Format target_format =
-        ((target_usage & Horizon::ImageUsage_Storage) != 0) ? Horizon::Format::RGBA16_FLOAT : Horizon::Format::SRGBA8_UNORM;
+    const bool storage = usage == HardwareImage::Usage::StorageImage || usage == HardwareImage::Usage::SampledStorageImage;
+    const auto target_format = storage ? HardwareImage::Format::RGBA16_FLOAT : HardwareImage::Format::RGBA8_SRGB;
 
-    Horizon::HardwareImage new_target(Horizon::HardwareImageDesc::texture_2d(
-        width,
-        height,
-        target_format,
-        target_usage,
-        "ui.render_target"));
+    HardwareImage new_target(width, height, target_format, usage);
     if (!new_target) {
         CFW_LOG_ERROR("VulkanBackend: create render target failed ({}x{})", width, height);
         return false;
     }
-    new_target.set_clear_color(0.0f, 0.0f, 0.0f, 0.0f);
+    new_target.setClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     resources.render_target = std::move(new_target);
     resources.width = width;
     resources.height = height;

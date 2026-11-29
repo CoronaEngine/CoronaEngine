@@ -1,138 +1,164 @@
-import contextlib
-import importlib.util
+"""The editor's Node.js toolchain comes from the official distribution.
+
+The download is the only network step in the build that runs on a fresh checkout,
+so the digest check, the retry and the layout probing are worth pinning down.
+"""
+
+import hashlib
 import io
+import json
+import os
 from pathlib import Path
 import subprocess
-import tempfile
-import unittest
-from unittest.mock import patch
+import tarfile
+import zipfile
+from unittest import mock
+
+import pytest
+
+from build_tools.scripts import ensure_nodejs
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ensure_nodejs.py"
-spec = importlib.util.spec_from_file_location("ensure_nodejs", SCRIPT)
-nodejs = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(nodejs)
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        return False
 
 
-class EnsureNodejsTests(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="corona node test ")
-        self.addCleanup(self.temp.cleanup)
-        self.prefix = Path(self.temp.name).resolve()
-        (self.prefix / "conda-meta").mkdir()
-        prefix_patch = patch.object(nodejs.sys, "prefix", str(self.prefix))
-        prefix_patch.start()
-        self.addCleanup(prefix_patch.stop)
-
-    def make_node(self):
-        directory = self.prefix if nodejs.os.name == "nt" else self.prefix / "bin"
-        directory.mkdir(exist_ok=True)
-        node = directory / ("node.exe" if nodejs.os.name == "nt" else "node")
-        npm = directory / ("npm.cmd" if nodejs.os.name == "nt" else "npm")
-        cli = (
-            directory / "node_modules/npm/bin/npm-cli.js"
-            if nodejs.os.name == "nt"
-            else self.prefix / "lib/node_modules/npm/bin/npm-cli.js"
-        )
-        cli.parent.mkdir(parents=True, exist_ok=True)
-        for file in (node, npm, cli):
-            file.touch()
-        return directory, node, npm, cli
-
-    @staticmethod
-    def working_process(command, **kwargs):
-        output = f"v{nodejs.NODE_VERSION}\n" if len(command) == 2 else "10.9.3\n"
-        return subprocess.CompletedProcess(command, 0, output)
-
-    def test_reuses_pinned_local_node_even_when_terminal_points_at_base(self):
-        directory, node, _, cli = self.make_node()
-        with patch.dict(nodejs.os.environ, {"CONDA_PREFIX": "unrelated-base"}), \
-                patch.object(nodejs.subprocess, "run", side_effect=self.working_process) as run:
-            self.assertEqual(nodejs.ensure_nodejs("unused-conda", self.prefix), directory)
-        self.assertEqual(run.call_count, 2)
-        self.assertEqual(run.call_args_list[0].args[0], [str(node), "--version"])
-        self.assertEqual(run.call_args_list[1].args[0], [str(node), str(cli), "--version"])
-        self.assertTrue(run.call_args.kwargs["env"]["PATH"].startswith(str(directory)))
-
-    def test_missing_node_does_not_probe_system_path(self):
-        with patch.object(nodejs.subprocess, "run") as run:
-            self.assertIsNone(nodejs.probe_node(self.prefix))
-        run.assert_not_called()
-
-    def test_installs_missing_or_wrong_version_in_explicit_prefix(self):
-        for initial_version in (None, "v24.0.0"):
-            with self.subTest(initial_version=initial_version):
-                installed = False
-                if initial_version:
-                    self.make_node()
-
-                def run_command(command, **kwargs):
-                    nonlocal installed
-                    if command[0] == "project-conda":
-                        self.assertIn("--freeze-installed", command)
-                        self.assertIn(f"nodejs={nodejs.NODE_VERSION}", command)
-                        self.assertEqual(command[command.index("--prefix") + 1], str(self.prefix))
-                        self.make_node()
-                        installed = True
-                        return subprocess.CompletedProcess(command, 0)
-                    if not installed:
-                        return subprocess.CompletedProcess(command, 0, initial_version)
-                    return self.working_process(command, **kwargs)
-
-                with patch.object(nodejs.subprocess, "run", side_effect=run_command):
-                    self.assertIsNotNone(nodejs.ensure_nodejs("project-conda", self.prefix))
-                self.assertTrue(installed)
-
-    def test_repairs_missing_npm_when_conda_already_records_version(self):
-        _, _, npm, _ = self.make_node()
-        npm.unlink()
-        (self.prefix / "conda-meta" / f"nodejs-{nodejs.NODE_VERSION}-test.json").write_text("{}")
-
-        def run_command(command, **kwargs):
-            if command[0] == "project-conda":
-                self.assertIn("--force-reinstall", command)
-                npm.touch()
-                return subprocess.CompletedProcess(command, 0)
-            return self.working_process(command, **kwargs)
-
-        with patch.object(nodejs.subprocess, "run", side_effect=run_command):
-            self.assertIsNotNone(nodejs.ensure_nodejs("project-conda", self.prefix))
-
-    def test_broken_npm_is_not_considered_a_working_toolchain(self):
-        self.make_node()
-        with patch.object(nodejs.subprocess, "run", side_effect=[
-            subprocess.CompletedProcess([], 0, f"v{nodejs.NODE_VERSION}\n"),
-            subprocess.CalledProcessError(1, ["npm"]),
-        ]):
-            self.assertIsNone(nodejs.probe_node(self.prefix))
-
-    def test_rejects_wrong_environment_before_installing(self):
-        with patch.object(nodejs.sys, "prefix", str(self.prefix / "different-env")), \
-                patch.object(nodejs.subprocess, "run") as run:
-            with self.assertRaisesRegex(RuntimeError, "Python belongs to"):
-                nodejs.ensure_nodejs("project-conda", self.prefix)
-        run.assert_not_called()
-
-    def test_rejects_non_conda_prefix(self):
-        (self.prefix / "conda-meta").rmdir()
-        with patch.object(nodejs.subprocess, "run") as run:
-            with self.assertRaisesRegex(RuntimeError, "Not a Conda environment"):
-                nodejs.ensure_nodejs("project-conda", self.prefix)
-        run.assert_not_called()
-
-    def test_rechecks_after_install_and_rejects_incomplete_installation(self):
-        with patch.object(nodejs.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
-            with self.assertRaisesRegex(RuntimeError, "not usable"):
-                nodejs.ensure_nodejs("project-conda", self.prefix)
-
-    def test_install_failure_returns_error_without_success_json(self):
-        output = io.StringIO()
-        with patch.object(nodejs.subprocess, "run", side_effect=subprocess.CalledProcessError(9, ["conda"])), \
-                contextlib.redirect_stdout(output):
-            result = nodejs.main(["--conda", "project-conda", "--prefix", str(self.prefix)])
-        self.assertEqual(result, 1)
-        self.assertEqual(output.getvalue(), "")
+def test_distribution_maps_each_supported_host(monkeypatch):
+    cases = {
+        ("Windows", "AMD64"): "win-x64",
+        ("Linux", "x86_64"): "linux-x64",
+        ("Darwin", "arm64"): "darwin-arm64",
+        ("Darwin", "x86_64"): "darwin-x64",
+    }
+    for (system, machine), suffix in cases.items():
+        monkeypatch.setattr(ensure_nodejs.platform, "system", lambda s=system: s)
+        monkeypatch.setattr(ensure_nodejs.platform, "machine", lambda m=machine: m)
+        stem, kind, sha256, url = ensure_nodejs.distribution()
+        assert stem == f"node-v{ensure_nodejs.NODE_VERSION}-{suffix}"
+        assert len(sha256) == 64
+        assert url.endswith(f"{stem}.{kind}")
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_unsupported_hosts_are_named(monkeypatch):
+    monkeypatch.setattr(ensure_nodejs.platform, "system", lambda: "Plan9")
+    monkeypatch.setattr(ensure_nodejs.platform, "machine", lambda: "mips")
+    with pytest.raises(RuntimeError, match="Plan9/mips"):
+        ensure_nodejs.distribution()
+
+
+def test_download_retries_until_the_digest_matches(tmp_path, monkeypatch):
+    payload = b"node archive bytes"
+    good = hashlib.sha256(payload).hexdigest()
+    responses = [FakeResponse(b"truncated"), FakeResponse(payload)]
+    monkeypatch.setattr(ensure_nodejs.urllib.request, "urlopen", lambda *a, **k: responses.pop(0))
+
+    destination = tmp_path / "node.zip"
+    ensure_nodejs.download("https://example.invalid/node.zip", destination, good)
+
+    assert destination.read_bytes() == payload
+    assert not (tmp_path / "node.zip.download").exists()
+
+
+def test_download_refuses_an_archive_that_never_matches(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        ensure_nodejs.urllib.request, "urlopen", lambda *a, **k: FakeResponse(b"wrong bytes")
+    )
+    with pytest.raises(RuntimeError, match="Could not download a verified Node.js"):
+        ensure_nodejs.download("https://example.invalid/node.zip", tmp_path / "node.zip", "0" * 64)
+    assert not (tmp_path / "node.zip").exists()
+
+
+def make_zip(path: Path, root: str, files: dict[str, bytes]) -> None:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(f"{root}/{name}", data)
+
+
+def test_extract_strips_the_single_top_level_directory(tmp_path):
+    archive = tmp_path / "node.zip"
+    make_zip(archive, "node-v22.19.0-win-x64", {"node.exe": b"exe", "node_modules/npm/index.js": b"//"})
+
+    destination = tmp_path / "install"
+    ensure_nodejs.extract(archive, "zip", destination)
+
+    assert (destination / "node.exe").read_bytes() == b"exe"
+    assert (destination / "node_modules/npm/index.js").is_file()
+
+
+def test_extract_rejects_an_unexpected_layout(tmp_path):
+    archive = tmp_path / "node.tar.gz"
+    with tarfile.open(archive, "w:gz") as bundle:
+        data = b"x"
+        info = tarfile.TarInfo("stray.txt")
+        info.size = len(data)
+        bundle.addfile(info, io.BytesIO(data))
+    with pytest.raises(RuntimeError, match="Unexpected archive layout"):
+        ensure_nodejs.extract(archive, "tar.gz", tmp_path / "install")
+
+
+def _posix_layout(root: Path) -> None:
+    (root / "bin").mkdir(parents=True)
+    for name in ("node", "npm", "node.exe", "npm.cmd"):
+        (root / "bin" / name).touch()
+    npm_cli = root / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"
+    npm_cli.parent.mkdir(parents=True)
+    npm_cli.touch()
+
+
+def test_probe_accepts_a_matching_posix_distribution(tmp_path, monkeypatch):
+    root = tmp_path / "node"
+    _posix_layout(root)
+
+    def fake_run(command, **kwargs):
+        # The probe asks node for its version and npm (through node) for its own.
+        if Path(command[0]).name.startswith("node"):
+            return subprocess.CompletedProcess(command, 0, f"v{ensure_nodejs.NODE_VERSION}\n")
+        return subprocess.CompletedProcess(command, 0, "9.9.9\n")
+
+    monkeypatch.setattr(ensure_nodejs.subprocess, "run", fake_run)
+    assert ensure_nodejs.probe_node(root) == root
+
+
+def test_probe_rejects_a_different_node_version(tmp_path, monkeypatch):
+    root = tmp_path / "node"
+    _posix_layout(root)
+    monkeypatch.setattr(
+        ensure_nodejs.subprocess, "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, 0, "v20.0.0\n"),
+    )
+    assert ensure_nodejs.probe_node(root) is None
+
+
+def test_probe_returns_none_for_an_empty_directory(tmp_path):
+    assert ensure_nodejs.probe_node(tmp_path / "missing") is None
+
+
+def test_ensure_nodejs_installs_into_the_cache_and_reports_json(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    payload = b"archive"
+
+    monkeypatch.setattr(
+        ensure_nodejs, "distribution",
+        lambda: ("node-v22.19.0-linux-x64", "zip", hashlib.sha256(payload).hexdigest(), "https://example.invalid/n.zip"),
+    )
+    monkeypatch.setattr(
+        ensure_nodejs.urllib.request, "urlopen", lambda *a, **k: FakeResponse(payload)
+    )
+
+    def fake_extract(archive, kind, destination):
+        _posix_layout(destination)
+
+    monkeypatch.setattr(ensure_nodejs, "extract", fake_extract)
+    monkeypatch.setattr(
+        ensure_nodejs, "probe_node",
+        lambda directory: directory if (directory / "bin" / "node").is_file() else None,
+    )
+
+    assert ensure_nodejs.main(["--cache-dir", str(cache)]) == 0
+    payload_dir = cache / "node" / f"v{ensure_nodejs.NODE_VERSION}"
+    assert (payload_dir / "bin" / "node").is_file()
