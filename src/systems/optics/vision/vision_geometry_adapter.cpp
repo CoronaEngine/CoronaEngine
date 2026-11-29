@@ -461,7 +461,7 @@ VisionBuildResult inspect_vision_geometry() {
     return result;
 }
 
-VisionBuildResult build_vision_geometry(::vision::Scene& scene) {
+VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::json* media) {
     VisionBuildResult result;
     auto groups = stage_scene_geometry(result);
     if (!result.complete()) {
@@ -472,6 +472,7 @@ VisionBuildResult build_vision_geometry(::vision::Scene& scene) {
     scene.clear_shapes();
     scene.geometry().data()->clear_meshes();
     for (auto& group : groups) append_prepared_group(scene, group, result);
+    append_vision_medium_shapes(scene, media);
     scene.material_registry().remove_unused_elements();
     scene.fill_instances();
     scene.update_geometry_instances();

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <vector>
+#include <nlohmann/json_fwd.hpp>
 
 // Forward declarations
 namespace vision {
@@ -68,7 +69,7 @@ struct VisionBuildResult {
 // whether any candidate objects were skipped due to missing mesh data.
 // An incomplete result leaves existing Vision geometry unchanged. Callers must
 // not advance their accepted scene revision until complete() is true.
-VisionBuildResult build_vision_geometry(::vision::Scene& scene);
+VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::json* media = nullptr);
 
 // Readiness/diagnostics pass using the same CPU staging path as the build. Does
 // not create a device or mutate a Vision scene. instance_count is the number of
