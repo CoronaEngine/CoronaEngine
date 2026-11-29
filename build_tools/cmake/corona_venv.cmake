@@ -161,11 +161,35 @@ function(corona_find_base_python OUT_VAR)
         endif()
     endforeach()
 
+    # Nothing usable on the host. Rather than stopping the configure with an
+    # instruction to install Python, provision the pinned distribution the module
+    # below ships for exactly this case, so a fresh checkout builds as-is.
+    get_filename_component(_corona_repo_root "${CORONA_BUILD_TOOLS_DIR}" DIRECTORY)
+    # CMAKE_CURRENT_FUNCTION_LIST_DIR, not CMAKE_CURRENT_LIST_DIR: this function is
+    # also called from other files (and from cmake -P scripts), where the latter
+    # would point at the caller and the include would fail.
+    include("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/corona_python_managed.cmake")
+    corona_ensure_managed_python("${_corona_repo_root}" _managed_python)
+    if(NOT "${_managed_python}" STREQUAL "")
+        corona_probe_python("${_managed_python}" _managed_version _managed_ok)
+        if(_managed_ok)
+            message(STATUS
+                "[Python] Using the provisioned interpreter ${_managed_python} (${_managed_version})")
+            set(${OUT_VAR} "${_managed_python}" PARENT_SCOPE)
+            return()
+        endif()
+        message(WARNING
+            "[Python] The provisioned interpreter ${_managed_python} reports "
+            "'${_managed_version}' instead of ${CORONA_PYTHON_VERSION}.")
+    endif()
+
     message(FATAL_ERROR
         "No CPython ${CORONA_PYTHON_VERSION} interpreter was found.\n"
         "  Candidates tried: ${_tried}\n"
-        "  Install Python ${CORONA_PYTHON_VERSION} and put it on PATH, or configure "
-        "with -DCORONA_PYTHON=<path to python${CORONA_PYTHON_VERSION}>.")
+        "  The build could not provision a managed one either (see the messages above).\n"
+        "  Install Python ${CORONA_PYTHON_VERSION} and put it on PATH, configure with "
+        "-DCORONA_PYTHON=<path to python${CORONA_PYTHON_VERSION}>, or place the pinned "
+        "distribution under CORONA_MANAGED_PYTHON_DIR.")
 endfunction()
 
 # corona_ensure_dev_venv(<repo_root> <out_python>)
