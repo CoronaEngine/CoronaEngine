@@ -1,3 +1,6 @@
+import os
+import shutil
+
 from conan import ConanFile
 from conan.tools.cmake import CMake, CMakeToolchain, cmake_layout
 from conan.tools.files import copy
@@ -17,9 +20,28 @@ class AstcEncoderConan(ConanFile):
         cmake_layout(self)
 
     def source(self):
-        git = Git(self)
-        git.clone(url=self.homepage, target=".")
-        git.checkout(self.version)
+        # Shallow clone of the pinned tag, retried, over HTTP/1.1.
+        #
+        # The full history is many times the size needed to build, and every extra
+        # megabyte is another chance for a proxy to drop the transfer. The failures
+        # this avoids surface as "RPC failed; curl 56 ... early EOF", which is what
+        # HTTP/2 resets look like from git; HTTP/1.1 completes reliably on the same
+        # network. A retry covers plain packet loss, and the partial checkout is
+        # discarded so the next attempt starts clean.
+        command = (
+            '-c http.version=HTTP/1.1 clone "{}" --depth 1 --branch {} "."'
+            .format(self.homepage, self.version)
+        )
+        for attempt in range(1, 4):
+            try:
+                Git(self).run(command)
+                return
+            except Exception as error:  # ConanException from a non-zero git exit
+                if attempt == 3:
+                    raise
+                self.output.warning(f"git clone failed (attempt {attempt}/3): {error}")
+                shutil.rmtree(self.source_folder, ignore_errors=True)
+                os.makedirs(self.source_folder, exist_ok=True)
 
     def generate(self):
         toolchain = CMakeToolchain(self)
