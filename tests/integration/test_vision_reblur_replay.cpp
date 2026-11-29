@@ -294,8 +294,6 @@ int main() {
             return 0;
         }
         Env::set_valid_check(false);
-        DynamicModule::clear_search_path();
-        RHIContext::instance().init(std::filesystem::current_path());
         auto device = RHIContext::instance().create_device();
         auto stream = device.create_stream();
         run(device, stream);

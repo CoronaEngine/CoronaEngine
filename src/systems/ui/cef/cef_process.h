@@ -19,6 +19,12 @@ class CoronaV8Endpoint;
 CefRefPtr<CefApp> create_cef_app();
 bool was_cef_process_dispatch_completed();
 
+// CEF builds its main arguments from either the module instance (Windows) or main()'s
+// arguments (POSIX). The dispatch entry point is the only place that sees the latter,
+// so it records them there and initialize_cef() asks for them again later.
+void remember_cef_command_line(int argc, char* argv[]);
+CefMainArgs cef_main_args();
+
 void append_cef_command_line_switches(CefRefPtr<CefCommandLine> command_line,
                                       bool gpu_enabled);
 

@@ -22,6 +22,14 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
+#else
+// The host-name lookup below is POSIX socket API, which winsock2.h provided on
+// Windows; without these headers the non-Windows fallback cannot even compile.
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace Corona::Systems::UI {
@@ -72,6 +80,7 @@ std::string detect_hostname_ipv4() {
     return fallback;
 }
 
+#ifdef _WIN32
 std::string wide_to_utf8(const wchar_t* value) {
     if (!value || !*value) {
         return {};
@@ -106,6 +115,7 @@ bool adapter_has_ipv4_gateway(const IP_ADAPTER_ADDRESSES* adapter) {
     }
     return false;
 }
+#endif  // _WIN32
 
 std::string detect_wlan_ipv4() {
 #ifdef _WIN32

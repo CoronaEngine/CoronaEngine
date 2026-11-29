@@ -15,10 +15,21 @@ class CefBinaryConan(ConanFile):
     settings = "os", "arch"
 
     _version_label = "143.0.14+gdd46a37+chromium-143.0.7499.193"
+    # Hashes are SHA-256 of the published archive. CEF only advertises SHA-1 in its
+    # index.json, so every digest here was computed from the download after checking
+    # it against the published SHA-1; that keeps one hash algorithm for the project.
     _assets = {
         ("Windows", "x86_64"): (
             "windows64",
             "0fa946d0f3834165632483fa3a3c2744aaa2d69862697953766293100d2d8b1d",
+        ),
+        ("Linux", "x86_64"): (
+            "linux64",
+            "2cfc308db5cfe4d27137f298f0e6a7c2a6dab4dca652e639a2d9af42e372d4ae",
+        ),
+        ("Macos", "armv8"): (
+            "macosarm64",
+            "ae5f87645a077179ea209e33148f7db75c991d774da1a1087eb266d0b7cf4b2b",
         ),
     }
 
@@ -27,7 +38,11 @@ class CefBinaryConan(ConanFile):
 
     def validate(self):
         if not self._asset():
-            raise ConanInvalidConfiguration("cef-binary is currently configured for Windows x86_64 only")
+            supported = ", ".join(f"{os_}/{arch}" for os_, arch in sorted(self._assets))
+            raise ConanInvalidConfiguration(
+                f"cef-binary/{self.version} ships a binary distribution for {supported} only; "
+                f"this profile asks for {self.settings.os}/{self.settings.arch}"
+            )
 
     def package(self):
         platform, sha256 = self._asset()
@@ -46,5 +61,15 @@ class CefBinaryConan(ConanFile):
         self.cpp_info.set_property("cmake_file_name", "cef-binary")
         self.cpp_info.set_property("cmake_target_name", "cef_binary::cef_binary")
         self.cpp_info.includedirs = ["include"]
-        self.cpp_info.libdirs = [os.path.join("Release"), os.path.join("Debug")]
-        self.cpp_info.bindirs = [os.path.join("Release"), os.path.join("Debug")]
+        if self.settings.os == "Macos":
+            # The macOS distribution is a flat framework under Release/: there is no
+            # libcef.dylib to link, only "-framework Chromium Embedded Framework".
+            self.cpp_info.libdirs = []
+            self.cpp_info.bindirs = []
+            self.cpp_info.frameworkdirs = ["Release"]
+            self.cpp_info.frameworks = ["Chromium Embedded Framework"]
+        else:
+            # Windows ships libcef.lib, Linux ships libcef.so, both under Release/
+            # and Debug/.
+            self.cpp_info.libdirs = [os.path.join("Release"), os.path.join("Debug")]
+            self.cpp_info.bindirs = [os.path.join("Release"), os.path.join("Debug")]

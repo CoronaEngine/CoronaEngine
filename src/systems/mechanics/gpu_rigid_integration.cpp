@@ -2,7 +2,7 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
-#include <horizon.h>
+#include <Horizon.h>
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>
 #include <Codegen/CustomLibrary.h>
@@ -18,11 +18,9 @@
 
 namespace Corona::Systems {
 namespace {
-namespace H = Corona::Horizon;
 using namespace EmbeddedShader;
 constexpr std::uint32_t threads = 64;
 constexpr std::uint32_t velocity_words = 7, pose_words = 16, resident_pose_words = 10;
-constexpr auto device_usage = H::BufferUsage_Storage | H::BufferUsage_TransferSrc | H::BufferUsage_TransferDst;
 static_assert(GpuRigidIntegrationPipeline::max_bodies <= threads * 65535u);
 static_assert(std::uint64_t(GpuRigidIntegrationPipeline::max_bodies) * pose_words * sizeof(float) <= 128u * 1024u * 1024u);
 static_assert(std::uint64_t(GpuRigidIntegrationPipeline::max_bodies) * pose_words <= std::numeric_limits<std::uint32_t>::max());
@@ -32,9 +30,9 @@ static_assert(sizeof(GpuRigidIntegrationPipeline::PoseVelocityResult) == 13 * si
 
 template <class T>
 struct Binding {
-    H::HardwareBuffer handle;
+    HardwareBuffer handle;
     EmbeddedShader::Array<T> values;
-    void bind(const H::HardwareBuffer& value) {
+    void bind(const HardwareBuffer& value) {
         handle = value;
         values = handle;
     }
@@ -57,7 +55,7 @@ struct VelocityKernel {
     UInts flags;
     Uint count;
     Float dt, gravity_x, gravity_y, gravity_z, rot_factor, max_linear, max_angular;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     explicit VelocityKernel(bool resident = false) {
         count.as_push_constant();
         dt.as_push_constant();
@@ -132,7 +130,7 @@ struct PoseKernel {
     UInts flags, velocity_indices, destination_indices;
     Uint count;
     Float dt;
-    H::ComputePipeline<> pipeline;
+    ComputePipeline<> pipeline;
     explicit PoseKernel(bool resident = false, bool scatter = false, bool pose_only = false) {
         count.as_push_constant();
         dt.as_push_constant();
@@ -215,16 +213,19 @@ struct PoseKernel {
 
 struct Workspace {
     std::size_t capacity{};
-    H::HardwareBuffer data;
-    void ensure(std::size_t words, H::BufferUsageFlags usage, H::CpuAccessMode cpu = H::CpuAccessMode::None) {
+    HardwareBuffer data;
+    void ensure(std::size_t words, bool host_visible = false) {
         if (capacity >= words && capacity <= std::max<std::size_t>(4096, words * 4)) return;
-        H::HardwareBufferDesc desc;
-        desc.element_count = words;
-        desc.element_size = sizeof(float);
-        desc.usage = usage;
-        desc.cpu_access = cpu;
-        desc.debug_name = "mechanics.rigid_integration";
-        data = H::HardwareBuffer(desc);
+        if (!words) {
+            data = {};
+            capacity = 0;
+            return;
+        }
+        if (words > UINT32_MAX) throw std::length_error("GPU word count exceeds Horizon's limit");
+        const auto count = static_cast<uint32_t>(words);
+        constexpr auto usage = HardwareBuffer::Usage::StorageBuffer;
+        data = host_visible ? HardwareBuffer(count, sizeof(float), usage)
+                            : HardwareBuffer::deviceLocal(count, sizeof(float), usage);
         capacity = words;
     }
 };
@@ -279,7 +280,7 @@ void set_velocity_params(VelocityKernel& kernel, const GpuRigidIntegrationPipeli
 }  // namespace
 
 struct GpuRigidIntegrationPipeline::Impl {
-    H::HardwareExecutor executor;
+    HardwareExecutor executor;
     VelocityKernel velocity;
     VelocityKernel resident_velocity{true};
     PoseKernel pose;
@@ -294,7 +295,6 @@ struct GpuRigidIntegrationPipeline::Impl {
     std::array<Workspace, 2> resident_velocity_outputs;
     std::shared_ptr<GpuSubmissionState> submission_state = std::make_shared<GpuSubmissionState>();
     std::uint64_t submissions{};
-    H::SubmitReceipt last_receipt;
 
     struct Recording {
         Impl& owner;
@@ -305,40 +305,32 @@ struct GpuRigidIntegrationPipeline::Impl {
     };
     ~Impl() {
         if (submission_state->owner) submission_state->poisoned = true;
-        if (submission_state->poisoned && last_receipt.data) {
-            try {
-                executor.wait_completed(last_receipt);
-            } catch (...) {
-            }
-        }
     }
     void usable(GpuSubmissionBatch* batch = nullptr) const {
         submission_state->check(batch);
     }
-    void finish(H::HardwareStream& stream, GpuSubmissionBatch* batch = nullptr, bool readback = true) {
+    void finish(HardwareExecutor& stream, GpuSubmissionBatch* batch = nullptr, bool readback = true) {
         if (batch) {
             if (readback) (void)batch->flush();
             return;
         }
         submission_state->poisoned = true;
-        last_receipt = {};
         {
             GpuPerformance::OperationScope timing{GpuPerformance::Operation::Commit};
-            last_receipt = stream << H::commit();
+            stream.commit();
         }
         ++submissions;
         {
             GpuPerformance::OperationScope timing{GpuPerformance::Operation::Wait};
-            executor.wait_completed(last_receipt);
+            stream.wait();
         }
-        last_receipt = {};
         submission_state->poisoned = false;
     }
     template <class T>
-    H::HardwareBuffer stage(Workspace& staging, std::span<const T> values, GpuSubmissionBatch* batch) {
+    HardwareBuffer stage(Workspace& staging, std::span<const T> values, GpuSubmissionBatch* batch) {
         if (batch) return batch->upload(std::as_bytes(values));
-        staging.ensure(values.size_bytes() / sizeof(float), H::BufferUsage_TransferSrc, H::CpuAccessMode::Write);
-        if (!staging.data.write_bytes(std::as_bytes(values)))
+        staging.ensure(values.size_bytes() / sizeof(float), /*host_visible=*/true);
+        if (!staging.data.copyFromData(values.data(), values.size_bytes()))
             throw std::runtime_error("GPU rigid integration upload failed");
         return staging.data;
     }
@@ -350,53 +342,51 @@ struct GpuRigidIntegrationPipeline::Impl {
         if (batch) (void)batch->record(submission_state);
         std::vector<Result> result(bits.size());
         const auto result_bytes = result.size() * sizeof(Result);
-        input.ensure(packed.size(), device_usage);
-        flags.ensure(bits.size(), device_usage);
-        output.ensure(result_bytes / sizeof(float), device_usage);
+        input.ensure(packed.size());
+        flags.ensure(bits.size());
+        output.ensure(result_bytes / sizeof(float));
         // The batch owns distinct upload slots until completion. Its pool is
         // reused on later flushes without overwriting pending velocity inputs.
         const auto staged_input = stage(input_upload, std::span(packed), batch);
         const auto staged_flags = stage(flags_upload, std::span(bits), batch);
-        H::HardwareBuffer staged_indices, staged_destinations;
-        readback.ensure(result_bytes / sizeof(float), H::BufferUsage_TransferDst, H::CpuAccessMode::Read);
+        HardwareBuffer staged_indices, staged_destinations;
+        readback.ensure(result_bytes / sizeof(float), /*host_visible=*/true);
         if (!source_indices.empty()) {
-            indices.ensure(source_indices.size(), device_usage);
+            indices.ensure(source_indices.size());
             staged_indices = stage(indices_upload, source_indices, batch);
             if constexpr (std::is_same_v<Kernel, PoseKernel>) kernel.velocity_indices.bind(indices.data);
         }
         if (!destination_indices.empty()) {
-            destinations.ensure(destination_indices.size(), device_usage);
+            destinations.ensure(destination_indices.size());
             staged_destinations = stage(destinations_upload, destination_indices, batch);
             scatter_pose.destination_indices.bind(destinations.data);
         }
         {
             Recording recording{*this};
-            std::optional<H::HardwareStream> standalone;
-            if (!batch) standalone.emplace(executor);
-            auto& stream = batch ? batch->record(submission_state) : *standalone;
+            auto& stream = batch ? batch->record(submission_state) : executor;
             GpuPerformance::record_upload(packed.size() * sizeof(float));
-            stream << H::CopyBufferCommand{staged_input, input.data, 0, 0, packed.size() * sizeof(float)};
+            stream << staged_input.copyTo(input.data, 0, 0, packed.size() * sizeof(float));
             GpuPerformance::record_upload(bits.size() * sizeof(std::uint32_t));
-            stream << H::CopyBufferCommand{staged_flags, flags.data, 0, 0, bits.size() * sizeof(std::uint32_t)};
+            stream << staged_flags.copyTo(flags.data, 0, 0, bits.size() * sizeof(std::uint32_t));
             if (!source_indices.empty()) {
                 GpuPerformance::record_upload(source_indices.size_bytes());
-                stream << H::CopyBufferCommand{staged_indices, indices.data, 0, 0, source_indices.size_bytes()};
+                stream << staged_indices.copyTo(indices.data, 0, 0, source_indices.size_bytes());
             }
             if (!destination_indices.empty()) {
                 GpuPerformance::record_upload(destination_indices.size_bytes());
-                stream << H::CopyBufferCommand{staged_destinations, destinations.data, 0, 0, destination_indices.size_bytes()};
+                stream << staged_destinations.copyTo(destinations.data, 0, 0, destination_indices.size_bytes());
             }
             kernel.input.bind(input.data);
             kernel.flags.bind(flags.data);
             kernel.output.bind(output.data);
             kernel.count = static_cast<std::uint32_t>(bits.size());
             GpuPerformance::record_dispatch();
-            stream << kernel.pipeline.groups((bits.size() + threads - 1u) / threads, 1);
+            stream << kernel.pipeline((bits.size() + threads - 1u) / threads, 1);
             GpuPerformance::record_readback(result_bytes);
-            stream << H::CopyBufferCommand{output.data, readback.data, 0, 0, result_bytes};
+            stream << output.data.copyTo(readback.data, 0, 0, result_bytes);
             finish(stream, batch);
         }
-        if (!readback.data.read_bytes(std::as_writable_bytes(std::span(result))))
+        if (!readback.data.copyToData(std::span(result)))
             throw std::runtime_error("GPU rigid integration readback failed");
         return result;
     }
@@ -406,28 +396,26 @@ struct GpuRigidIntegrationPipeline::Impl {
         Recording mutation{*this};
         if (batch) (void)batch->record(submission_state);
         if (batch && source.readiness) (void)batch->record(source.readiness);
-        auto& target = resident_velocity_outputs[source.buffer.same_resource(resident_velocity_outputs[0].data) ? 1 : 0];
-        input.ensure(damping.size(), device_usage);
-        flags.ensure(bits.size(), device_usage);
-        target.ensure(bits.size() * 6u, device_usage);
+        auto& target = resident_velocity_outputs[source.buffer == resident_velocity_outputs[0].data ? 1 : 0];
+        input.ensure(damping.size());
+        flags.ensure(bits.size());
+        target.ensure(bits.size() * 6u);
         const auto staged_input = stage(input_upload, std::span(damping), batch);
         const auto staged_flags = stage(flags_upload, std::span(bits), batch);
         {
             Recording recording{*this};
-            std::optional<H::HardwareStream> standalone;
-            if (!batch) standalone.emplace(executor);
-            auto& stream = batch ? batch->record(submission_state) : *standalone;
+            auto& stream = batch ? batch->record(submission_state) : executor;
             GpuPerformance::record_upload(damping.size() * sizeof(float));
-            stream << H::CopyBufferCommand{staged_input, input.data, 0, 0, damping.size() * sizeof(float)};
+            stream << staged_input.copyTo(input.data, 0, 0, damping.size() * sizeof(float));
             GpuPerformance::record_upload(bits.size() * sizeof(std::uint32_t));
-            stream << H::CopyBufferCommand{staged_flags, flags.data, 0, 0, bits.size() * sizeof(std::uint32_t)};
+            stream << staged_flags.copyTo(flags.data, 0, 0, bits.size() * sizeof(std::uint32_t));
             resident_velocity.input.bind(input.data);
             resident_velocity.flags.bind(flags.data);
             resident_velocity.output.bind(target.data);
             resident_velocity.resident_velocities.bind(source.buffer);
             resident_velocity.count = static_cast<std::uint32_t>(bits.size());
             GpuPerformance::record_dispatch();
-            stream << resident_velocity.pipeline.groups((bits.size() + threads - 1u) / threads, 1);
+            stream << resident_velocity.pipeline((bits.size() + threads - 1u) / threads, 1);
             finish(stream, batch, false);
         }
         return {target.data, static_cast<std::uint32_t>(bits.size()), submission_state};
@@ -480,7 +468,7 @@ GpuRigidVelocityView GpuRigidIntegrationPipeline::update_velocities_device(
         throw std::invalid_argument("GPU rigid integration requires one metadata record per resident velocity");
     for (const auto& value : metadata) validate_velocity_metadata(value, params);
     if (metadata.empty()) return {};
-    if (!source.buffer || source.buffer.get_byte_size() < std::uint64_t(source.count) * 6u * sizeof(float))
+    if (!source.buffer || source.buffer.getElementCount() * source.buffer.getElementSize() < std::uint64_t(source.count) * 6u * sizeof(float))
         throw std::invalid_argument("GPU rigid integration requires a valid velocity buffer");
     std::vector<float> damping;
     std::vector<std::uint32_t> bits;
@@ -544,7 +532,7 @@ PackedResidentPoses pack_resident_poses(std::span<const GpuRigidIntegrationPipel
     nonnegative(dt, "Invalid GPU rigid integration timestep");
     if (inputs.empty()) return {};
     validate_count(velocities.count);
-    if (!velocities.buffer || velocities.buffer.get_byte_size() < std::uint64_t(velocities.count) * 6u * sizeof(float))
+    if (!velocities.buffer || velocities.buffer.getElementCount() * velocities.buffer.getElementSize() < std::uint64_t(velocities.count) * 6u * sizeof(float))
         throw std::invalid_argument("GPU rigid integration requires a valid velocity buffer");
     for (const auto& input : inputs) {
         if (input.velocity_index >= velocities.count)
@@ -619,9 +607,9 @@ std::vector<GpuRigidIntegrationPipeline::PoseResult> GpuRigidIntegrationPipeline
         throw std::invalid_argument("GPU rigid integration requires one destination index per pose");
     if (inputs.empty()) return {};
     validate_count(destination.count);
-    if (!destination.buffer || destination.buffer.get_byte_size() < std::uint64_t(destination.count) * 6u * sizeof(float))
+    if (!destination.buffer || destination.buffer.getElementCount() * destination.buffer.getElementSize() < std::uint64_t(destination.count) * 6u * sizeof(float))
         throw std::invalid_argument("GPU rigid integration requires a valid velocity destination");
-    if (destination.buffer.same_resource(source.buffer))
+    if (destination.buffer == source.buffer)
         throw std::invalid_argument("GPU rigid integration source and destination must not alias");
     std::vector<std::uint32_t> sorted(destination_indices.begin(), destination_indices.end());
     std::sort(sorted.begin(), sorted.end());

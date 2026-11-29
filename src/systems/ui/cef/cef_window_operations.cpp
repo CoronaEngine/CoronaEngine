@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <unordered_map>
 #include <SDL3/SDL.h>
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 #include <horizon/core/logging.h>
 
 namespace Corona::Systems::UI {
@@ -192,6 +194,7 @@ void cycle_camera_window_mode(int tab_id) {
         return;
     }
 
+#ifdef _WIN32
     auto* hwnd = static_cast<HWND>(tab->platform_handle_raw);
     if (!hwnd) {
         CFW_LOG_WARNING("cycleThisCameraViewWindowMode skipped: no SDL window or HWND, tab_id={}, window_id={}",
@@ -233,6 +236,11 @@ void cycle_camera_window_mode(int tab_id) {
                   tab_id, tab->platform_handle_raw);
     save_windowed_placement(hwnd);
     ShowWindow(hwnd, SW_MAXIMIZE);
+#else
+    // SDL is the only window owner outside Windows, so reaching this point means the
+    // window is already gone and there is no mode left to cycle.
+    CFW_LOG_WARNING("cycleThisCameraViewWindowMode skipped: no SDL window for tab_id={}", tab_id);
+#endif
 }
 
 void toggle_camera_borderless(int tab_id) {
@@ -291,6 +299,7 @@ void toggle_camera_borderless(int tab_id) {
         return;
     }
 
+#ifdef _WIN32
     auto* hwnd = static_cast<HWND>(tab->platform_handle_raw);
     if (!hwnd) {
         CFW_LOG_WARNING("toggleBorderlessThisCameraView skipped: no SDL window or HWND, tab_id={}, window_id={}",
@@ -341,6 +350,9 @@ void toggle_camera_borderless(int tab_id) {
                  SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     request_camera_window_rect(tab_id, tab, x, y, width, height);
     state.mode = 2;
+#else
+    CFW_LOG_WARNING("toggleBorderlessThisCameraView skipped: no SDL window for tab_id={}", tab_id);
+#endif
 }
 
 /// Drives one camera window to a named presentation. The toggles remain the only
@@ -418,6 +430,7 @@ void resize_camera_view(int tab_id, int width, int height) {
                              ? SDL_GetWindowFromID(tab->platform_window_id)
                              : nullptr;
     if (!window) {
+#ifdef _WIN32
         auto* hwnd = static_cast<HWND>(tab->platform_handle_raw);
         if (!hwnd) {
             CFW_LOG_WARNING("resizeThisCameraView skipped: no SDL window or HWND, tab_id={}, window_id={}",
@@ -429,6 +442,9 @@ void resize_camera_view(int tab_id, int width, int height) {
                       tab_id, tab->platform_handle_raw, width, height);
         SetWindowPos(hwnd, nullptr, 0, 0, width, height,
                      SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+#else
+        CFW_LOG_WARNING("resizeThisCameraView skipped: no SDL window for tab_id={}", tab_id);
+#endif
         return;
     }
     CFW_LOG_DEBUG("Resizing camera viewport window: tab_id={}, window_id={}, size={}x{}",

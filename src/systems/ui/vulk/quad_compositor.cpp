@@ -13,14 +13,14 @@ namespace Corona::Systems {
 
 namespace {
 
-// Vertex layout consumed by ui_quad.vert.glsl: location 0 vec2 pos, 1 vec2 uv, 2 vec4 color.
+// Matches the word offsets used by ui_quad_vert.slang.
 struct QuadVertex {
     float pos[2]{};
     float uv[2]{};
     float color[4]{};
 };
 
-// Push-constant upload helpers (PushConsts is shared by ui_quad.vert/frag.glsl).
+// Packed values for the shared overlay uniforms.
 struct FVec2Upload {
     float x;
     float y;
@@ -46,35 +46,14 @@ bool QuadCompositor::ensure_white_texture() {
         return true;
     }
 
-    white_image_ = Horizon::HardwareImage(Horizon::HardwareImageDesc::texture_2d(
-        1, 1,
-        Horizon::Format::SRGBA8_UNORM,
-        Horizon::ImageUsage_Sampled | Horizon::ImageUsage_TransferDst,
-        "ui.white"));
+    white_image_ = HardwareImage(1, 1, HardwareImage::Format::RGBA8_SRGB, HardwareImage::Usage::SampledImage);
     if (!white_image_) {
         CFW_LOG_ERROR("QuadCompositor: failed to create 1x1 white texture");
         return false;
     }
 
     const unsigned char pixel[4] = {255, 255, 255, 255};
-    const auto bytes = std::span<const std::byte>(
-        reinterpret_cast<const std::byte*>(pixel), sizeof(pixel));
-
-    // Horizon 移除了 HardwareImage::upload()：改为 staging buffer + copy_from()。
-    // 提交是异步的（receipt 存成员），staging 必须活到 GPU 用完，故挂 keep_alive。
-    Horizon::HardwareBufferDesc staging_desc;
-    staging_desc.element_count = bytes.size_bytes();
-    staging_desc.element_size = 1;
-    staging_desc.usage = Horizon::BufferUsage_TransferSrc;
-    staging_desc.cpu_access = Horizon::CpuAccessMode::Write;
-    auto staging = std::make_shared<Horizon::HardwareBuffer>(staging_desc, bytes);
-
-    white_upload_receipt_ =
-        white_upload_executor_.stream()
-        << white_image_.copy_from(*staging)
-        // keep_alive removed
-        << Horizon::commit();
-
+    white_upload_receipt_ = white_upload_executor_.stream() << white_image_.copyFrom(pixel) << Gpu::commit();
     white_ready_ = true;
     return true;
 }
@@ -82,10 +61,10 @@ bool QuadCompositor::ensure_white_texture() {
 bool QuadCompositor::composite(
     std::span<const QuadDraw> quads,
     ViewportRenderResources& res,
-    Horizon::RasterizerPipeline<ui_quad_vert_glsl_t, ui_quad_frag_glsl_t>& pipeline,
+    RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
     uint32_t target_width,
     uint32_t target_height,
-    Horizon::ImageUsageFlags render_target_usage) {
+    HardwareImage::Usage render_target_usage) {
     if (target_width == 0 || target_height == 0 || quads.empty()) {
         return false;
     }
@@ -153,13 +132,10 @@ bool QuadCompositor::composite(
     const size_t idx_bytes = indices.size() * sizeof(uint16_t);
 
     if (!res.vertex_buffer || res.vertex_buffer_capacity < vtx_bytes) {
-        Horizon::HardwareBufferDesc desc;
-        desc.element_count = vertices.size() + 256;
-        desc.element_size = static_cast<uint32_t>(sizeof(QuadVertex));
-        desc.usage = Horizon::BufferUsage_TransferDst | Horizon::BufferUsage_Vertex;
-        desc.debug_name = "ui_quad.vertex";
-        res.vertex_buffer = Horizon::HardwareBuffer(desc);
-        res.vertex_buffer_capacity = desc.byte_size();
+        if (vertices.size() > UINT32_MAX - 256) return false;
+        const auto count = static_cast<uint32_t>(vertices.size()) + 256;
+        res.vertex_buffer = HardwareBuffer(count, sizeof(QuadVertex), HardwareBuffer::Usage::VertexBuffer);
+        res.vertex_buffer_capacity = size_t(count) * sizeof(QuadVertex);
         if (!res.vertex_buffer) {
             CFW_LOG_ERROR("QuadCompositor: failed to allocate vertex buffer ({} bytes)", res.vertex_buffer_capacity);
             return false;
@@ -167,44 +143,32 @@ bool QuadCompositor::composite(
     }
 
     if (!res.index_buffer || res.index_buffer_capacity < idx_bytes) {
-        Horizon::HardwareBufferDesc desc;
-        desc.element_count = indices.size() + 512;
-        desc.element_size = static_cast<uint32_t>(sizeof(uint16_t));
-        desc.usage = Horizon::BufferUsage_TransferDst | Horizon::BufferUsage_Index;
-        desc.debug_name = "ui_quad.index";
-        res.index_buffer = Horizon::HardwareBuffer(desc);
-        res.index_buffer_capacity = desc.byte_size();
+        if (indices.size() > UINT32_MAX - 512) return false;
+        const auto count = static_cast<uint32_t>(indices.size()) + 512;
+        res.index_buffer = HardwareBuffer(count, sizeof(uint16_t), HardwareBuffer::Usage::IndexBuffer);
+        res.index_buffer_capacity = size_t(count) * sizeof(uint16_t);
         if (!res.index_buffer) {
             CFW_LOG_ERROR("QuadCompositor: failed to allocate index buffer ({} bytes)", res.index_buffer_capacity);
             return false;
         }
     }
 
-    const bool vertex_write_ok = res.vertex_buffer.write_bytes(
-        std::as_bytes(std::span<const QuadVertex>(vertices.data(), vertices.size())));
-    const bool index_write_ok = res.index_buffer.write_bytes(
-        std::as_bytes(std::span<const uint16_t>(indices.data(), indices.size())));
+    res.executor.wait_completed(res.last_receipt);
+    const bool vertex_write_ok = res.vertex_buffer.copyFromData(vertices.data(), vtx_bytes);
+    const bool index_write_ok = res.index_buffer.copyFromData(indices.data(), idx_bytes);
     if (!vertex_write_ok || !index_write_ok) {
         CFW_LOG_ERROR("QuadCompositor: geometry upload failed vertex_ok={} index_ok={}",
                       vertex_write_ok, index_write_ok);
         return false;
     }
 
-    // --- Set pipeline output ---
-    pipeline.out_color = res.render_target;
-    // 新版 Horizon: bind_render_target 已移除，直接赋值 out_color 即可
-    pipeline.clear_records();
+    pipeline.outColor = res.render_target;
+    auto stream = res.executor.stream();
 
     const float fb_w = static_cast<float>(target_width);
     const float fb_h = static_cast<float>(target_height);
     const ktm::fvec2 scale(2.0f / fb_w, 2.0f / fb_h);
     const ktm::fvec2 translate(-1.0f, -1.0f);
-
-    // CRITICAL FIX: Collect all indirect buffers to keep them alive until GPU finishes.
-    // Local buffers were being destroyed at end of loop iteration, but GPU uses them
-    // after commit(). This caused use-after-free → black screen/crash.
-    std::vector<Horizon::HardwareBuffer> indirect_buffers;
-    indirect_buffers.reserve(quads.size());
 
     int recorded = 0;
     for (size_t i = 0; i < quads.size(); ++i) {
@@ -227,42 +191,17 @@ bool QuadCompositor::composite(
             continue;
         }
 
-        // storeSampledDescriptor() 已移除；store_descriptor() 依 usage 自动选表，
-        // 这些纹理只有 Sampled，故取到的仍是 combined-image-sampler 索引。
-        const uint32_t texture_index =
-            q.texture ? q.texture->store_descriptor() : white_image_.store_descriptor();
-
-        // 新版 Horizon: 使用 VertexResourceBindings 访问 vertex shader 的 pushConsts
-        using Pipeline = Horizon::RasterizerPipeline<ui_quad_vert_glsl_t, ui_quad_frag_glsl_t>;
-        auto& pc = static_cast<Pipeline::VertexResourceBindings&>(pipeline).pushConsts;
-        pc.scale = up2(scale);
-        pc.translate = up2(translate);
-        pc.clip_rect = up4(cx0, cy0, cx1, cy1);
-        pc.texture_index = texture_index;
-
-        // 新版 Horizon: 使用 indirect draw
-        Horizon::DrawIndexedIndirectCommand cmd{};
-        cmd.index_count = 6;
-        cmd.first_index = static_cast<uint32_t>(i * 6);
-        cmd.vertex_offset = static_cast<int32_t>(i * 4);
-        cmd.instance_count = 1;
-        cmd.first_instance = 0;
-
-        auto indirect_buffer = Horizon::HardwareBuffer::from_bytes(
-            std::as_bytes(std::span(&cmd, 1)),
-            sizeof(cmd),
-            Horizon::BufferUsage_Indirect,
-            "ui_quad_indirect");
-
-        Horizon::DrawIndexedIndirectParams draw_params;
-        draw_params.draw_count = 1;
-        draw_params.indirect_offset = 0;
-        draw_params.stride = sizeof(Horizon::DrawIndexedIndirectCommand);
-
-        pipeline.record_indirect(res.index_buffer, res.vertex_buffer, indirect_buffer, draw_params);
-
-        // Keep buffer alive until after commit()
-        indirect_buffers.push_back(std::move(indirect_buffer));
+        pipeline.draw.scale = up2(scale);
+        pipeline.draw.translate = up2(translate);
+        pipeline.draw.clipRect = up4(cx0, cy0, cx1, cy1);
+        pipeline.draw.textureIndex = (q.texture ? *q.texture : white_image_).storeSampledDescriptor();
+        const std::array packets{::RasterPipeline<>::IndirectPacket{
+            .vertexCount=6, .instanceCount=1, .firstIndex=static_cast<uint32_t>(i*6),
+            .baseVertex=static_cast<int32_t>(i*4)}};
+        ::HardwareBuffer indirect(packets, ::HardwareBuffer::Usage::RasterIndirect);
+        stream << pipeline(res.vertex_buffer, res.index_buffer, indirect, 1, {}, {},
+                           ::RasterPipeline<>::ScissorRect{scissor_x, scissor_y, uint32_t(scissor_w), uint32_t(scissor_h)},
+                           ::RasterPipeline<>::Pass{.loadColor=recorded!=0});
         ++recorded;
     }
 
@@ -270,13 +209,7 @@ bool QuadCompositor::composite(
         return false;
     }
 
-    // 记住这次提交：Horizon 已移除 executor.last_receipt()，publish 与资源释放都靠它。
-    // The indirect_buffers vector stays alive until this function returns, which is
-    // after commit(), ensuring GPU has valid data when it executes the commands.
-    res.last_receipt = res.executor.stream()
-        << pipeline.extent(target_width, target_height)
-        << Horizon::commit();
-
+    res.last_receipt = stream << Gpu::commit();
     return true;
 }
 

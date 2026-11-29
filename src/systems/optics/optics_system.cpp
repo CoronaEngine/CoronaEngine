@@ -163,119 +163,16 @@ struct OpticsDiagConfig {
     return !diag.only_mesh || *diag.only_mesh == mesh_index;
 }
 
-[[nodiscard]] std::string make_optics_draw_label(std::string_view pass,
-                                                 std::uintptr_t actor,
-                                                 std::uintptr_t geometry,
-                                                 std::uint32_t mesh,
-                                                 std::uint32_t frame,
-                                                 std::uint32_t instance_id,
-                                                 std::uint32_t material_id,
-                                                 std::uint32_t texture_descriptor,
-                                                 std::uint32_t vertex_descriptor,
-                                                 std::uint32_t index_descriptor,
-                                                 std::uint32_t vertex_count,
-                                                 std::uint32_t index_count,
-                                                 std::uint32_t max_index) {
-    if (!Corona::Systems::OpticsDetail::debug_labels_enabled(
-            optics_diag_config().profile, optics_diag_config().debug_labels)) {
-        return {};
-    }
-    std::ostringstream out;
-    out << "Optics/" << pass
-        << " frame=" << frame
-        << " actor=" << actor
-        << " geometry=" << geometry
-        << " mesh=" << mesh
-        << " instance=" << instance_id
-        << " material=" << material_id
-        << " tex_desc=" << texture_descriptor
-        << " v_desc=" << vertex_descriptor
-        << " i_desc=" << index_descriptor
-        << " vertices=" << vertex_count
-        << " indices=" << index_count
-        << " max_index=" << max_index;
-    return out.str();
-}
-
-void log_invalid_optics_mesh_once(EntityId actor_handle,
-                                  EntityId geometry_handle,
-                                  std::uint32_t mesh_index,
-                                  bool slot_valid,
-                                  bool vertex_valid,
-                                  bool index_valid,
-                                  bool vertex_storage_valid,
-                                  bool index_storage_valid,
-                                  std::uint32_t vertex_descriptor,
-                                  std::uint32_t index_descriptor,
-                                  std::uint32_t texture_descriptor) {
-    const std::string key = std::to_string(actor_handle) + ":" +
-                            std::to_string(geometry_handle) + ":" +
-                            std::to_string(mesh_index);
-    {
-        std::lock_guard lock(g_invalid_optics_mesh_log_mutex);
-        if (!g_invalid_optics_mesh_logs.insert(key).second) return;
-    }
-
-    CFW_LOG_WARNING("OpticsSystem: skipped invalid mesh draw "
-                    "(actor={}, geometry={}, mesh={}, slot_valid={}, vertex={}, index={}, "
-                    "vertex_storage={}, index_storage={}, vertex_desc={}, index_desc={}, texture_desc={})",
-                    actor_handle, geometry_handle, mesh_index, slot_valid,
-                    vertex_valid, index_valid, vertex_storage_valid, index_storage_valid,
-                    vertex_descriptor, index_descriptor, texture_descriptor);
-}
-
-void log_optics_material_once(EntityId actor_handle,
-                              EntityId geometry_handle,
-                              std::uint32_t mesh_index,
-                              std::uint32_t material_id,
-                              std::uint32_t texture_descriptor,
-                              const Corona::Horizon::HardwareImage& texture,
-                              bool texture_ready,
-                              bool disable_albedo_sample) {
-    if (!optics_diag_config().profile) {
-        return;
-    }
-
-    const bool texture_valid = static_cast<bool>(texture);
-    if (texture_descriptor == 0u && !texture_valid && !disable_albedo_sample) {
-        return;
-    }
-
-    const std::string key = std::to_string(actor_handle) + ":" +
-                            std::to_string(geometry_handle) + ":" +
-                            std::to_string(mesh_index) + ":" +
-                            std::to_string(material_id) + ":" +
-                            std::to_string(texture_descriptor);
-    {
-        std::lock_guard lock(g_optics_material_log_mutex);
-        if (!g_optics_material_logs.insert(key).second) return;
-    }
-
-    // 新版 Horizon: texture.extent() 已移除，需要在创建时手动跟踪
-    // 暂时省略 extent 信息
-    CFW_LOG_INFO("OpticsSystem: material table entry "
-                 "(actor={}, geometry={}, mesh={}, material={}, texture_desc={}, "
-                 "texture_ready={}, texture_valid={}, albedo_sample_disabled={})",
-                 actor_handle,
-                 geometry_handle,
-                 mesh_index,
-                 material_id,
-                 texture_descriptor,
-                 texture_ready,
-                 texture_valid,
-                 disable_albedo_sample);
-}
-
 Hardware::MaterialInfo pack_ui_material(const Corona::Systems::GeometrySystem::MeshSlot& mesh,
                                         const Corona::OpticsDevice& optics,
-                                        std::uint32_t texture_descriptor) {
-    Hardware::MaterialInfo result{texture_descriptor, mesh.material_color};
+                                        bool textured) {
+    Hardware::MaterialInfo result{textured, mesh.material_color};
     if (!mesh.material && !optics.principled) return result;
 
     Corona::Resource::MaterialParameters value = optics.principled
         ? optics.principled->surface : mesh.material->source;
     if (optics.principled) {
-        result.textureDescriptor = 0;
+        result.textured = false;
     } else if (optics.material_overrides) {
         // Apply global overrides before material-specific overrides.
         for (bool specific : {false, true}) {
@@ -294,46 +191,12 @@ Hardware::MaterialInfo pack_ui_material(const Corona::Systems::GeometrySystem::M
     return result;
 }
 
-struct RenderInstanceBatch {
-    struct ResourceKeepAlive {
-        std::vector<Corona::Horizon::HardwareBuffer> vertex_draw_buffers;
-        std::vector<Corona::Horizon::HardwareBuffer> index_draw_buffers;
-        std::vector<Corona::Horizon::HardwareBuffer> vertex_storage_buffers;
-        std::vector<Corona::Horizon::HardwareBuffer> index_storage_buffers;
-        std::vector<Corona::Horizon::HardwareImage> sampled_textures;
-    };
-
-    std::vector<Hardware::InstanceInfo> instances;
-    std::vector<Hardware::MaterialInfo> materials;
-    std::shared_ptr<ResourceKeepAlive> resource_keep_alive = std::make_shared<ResourceKeepAlive>();
-
-    void clear() {
-        instances.clear();
-        materials.clear();
-        resource_keep_alive = std::make_shared<ResourceKeepAlive>();
-    }
-
-    void keep_mesh_resources(const Corona::Systems::GeometrySystem::MeshSlot& slot,
-                             std::uint32_t texture_descriptor) {
-        if (!resource_keep_alive) {
-            resource_keep_alive = std::make_shared<ResourceKeepAlive>();
-        }
-        if (slot.geo.vertex) {
-            resource_keep_alive->vertex_draw_buffers.push_back(slot.geo.vertex);
-        }
-        if (slot.geo.index) {
-            resource_keep_alive->index_draw_buffers.push_back(slot.geo.index);
-        }
-        if (slot.geo.vertex_storage) {
-            resource_keep_alive->vertex_storage_buffers.push_back(slot.geo.vertex_storage);
-        }
-        if (slot.geo.index_storage) {
-            resource_keep_alive->index_storage_buffers.push_back(slot.geo.index_storage);
-        }
-        if (texture_descriptor != 0u && slot.texture) {
-            resource_keep_alive->sampled_textures.push_back(slot.texture);
-        }
-    }
+struct OverlayDraw {
+    HardwareBuffer vertices, indices;
+    ::HardwareImage texture;
+    Hardware::MaterialInfo material;
+    ktm::fmat4x4 model;
+    uint32_t count;
 };
 
 struct UVec2Upload {
@@ -391,19 +254,6 @@ struct OpticsEventViewport {
     return upload;
 }
 
-
-[[nodiscard]] Corona::Horizon::RasterizerPipelineDesc make_ui_visibility_pipeline_desc() {
-    Corona::Horizon::RasterizerPipelineDesc desc;
-    // 新版 Horizon: shader 在构造 RasterizerPipeline 时传入，不在 desc 中设置
-    desc.depth_test_enabled = true;
-    desc.depth_write_enabled = true;
-    desc.depth_compare_op = Corona::Horizon::CompareOp::LessOrEqual;
-    // 新版没有 cull_mode 字段，默认行为
-    desc.blend_enabled = false;  // opaque
-    desc.clear_depth_target = true;
-    desc.debug_name = "corona.ui_visibility";
-    return desc;
-}
 
 constexpr uint64_t kVisionRuntimeIdleEvictFrames = 240;
 
@@ -661,124 +511,11 @@ void apply_pending_camera_releases() {
     return out;
 }
 
-[[nodiscard]] Corona::Horizon::ImageUsageFlags optics_storage_image_usage() {
-    return Corona::Horizon::ImageUsage_Storage |
-           Corona::Horizon::ImageUsage_ColorAttachment |
-           Corona::Horizon::ImageUsage_Sampled |
-           Corona::Horizon::ImageUsage_TransferSrc |
-           Corona::Horizon::ImageUsage_TransferDst;
-}
-
-[[nodiscard]] Corona::Horizon::HardwareImage make_storage_image(
-    uint32_t width,
-    uint32_t height,
-    Corona::Horizon::Format format,
-    std::string_view name) {
-    auto image = Corona::Horizon::HardwareImage(Corona::Horizon::HardwareImageDesc::texture_2d(
-        width,
-        height,
-        format,
-        optics_storage_image_usage(),
-        std::string(name)));
-    return image;
-}
-
-[[nodiscard]] Corona::Horizon::HardwareImage make_depth_image(
-    uint32_t width,
-    uint32_t height,
-    std::string_view name) {
-    auto image = Corona::Horizon::HardwareImage(
-        Corona::Horizon::HardwareImageDesc::depth_attachment(
-            width,
-            height,
-            Corona::Horizon::Format::D32,
-            std::string(name)));
-    image.set_clear_depth(1.0f, 0);
-    return image;
-}
-
-template <typename T>
-[[nodiscard]] Corona::Horizon::HardwareBuffer make_storage_buffer(
-    uint64_t count,
-    std::string_view name,
-    Corona::Horizon::CpuAccessMode cpu_access = Corona::Horizon::CpuAccessMode::Write) {
-    Corona::Horizon::HardwareBufferDesc desc;
-    desc.element_count = count;
-    desc.element_size = static_cast<uint32_t>(sizeof(T));
-    desc.usage = Corona::Horizon::BufferUsage_TransferSrc |
-                 Corona::Horizon::BufferUsage_TransferDst |
-                 Corona::Horizon::BufferUsage_Storage;
-    // Read-back buffers must declare host read access: HardwareBuffer::read_bytes
-    // refuses a buffer that is host-write-only, and it is the call that invalidates
-    // non-coherent host memory before the CPU reads GPU results.
-    desc.cpu_access = cpu_access;
-    desc.debug_name = std::string(name);
-    (void)desc.byte_size();
-    return Corona::Horizon::HardwareBuffer(desc);
-}
-
-[[nodiscard]] std::uint64_t grow_table_capacity(std::uint64_t current,
-                                                std::uint64_t required) {
-    std::uint64_t next = current == 0 ? 1 : current;
-    while (next < required) {
-        next *= 2;
-    }
-    return next;
-}
-
-template <typename T>
-bool ensure_storage_buffer_capacity(Corona::Horizon::HardwareBuffer& buffer,
-                                    std::uint64_t& capacity,
-                                    std::uint64_t required,
-                                    const std::string& name) {
-    if (required <= capacity && buffer) {
-        return true;
-    }
-
-    const std::uint64_t old_capacity = capacity;
-    const std::uint64_t new_capacity = grow_table_capacity(capacity, required);
-    auto new_buffer = make_storage_buffer<T>(new_capacity, name);
-    if (!new_buffer) {
-        CFW_LOG_ERROR("OpticsSystem: failed to resize {} table buffer from {} to {} entries",
-                      name, old_capacity, new_capacity);
-        return false;
-    }
-
-    buffer = std::move(new_buffer);
-    capacity = new_capacity;
-    CFW_LOG_WARNING("OpticsSystem: resized {} table buffer from {} to {} entries (required={})",
-                    name, old_capacity, new_capacity, required);
-    return true;
-}
-
-template <typename T>
-bool write_object_bytes(const Corona::Horizon::HardwareBuffer& buffer, const T& value) {
-    return buffer.write_bytes(std::as_bytes(std::span<const T>(&value, 1)));
-}
-
-template <typename T>
-bool write_array_bytes(const Corona::Horizon::HardwareBuffer& buffer,
-                       const T* data,
-                       std::size_t count) {
-    return buffer.write_bytes(std::as_bytes(std::span<const T>(data, count)));
-}
-
-
-bool collect_ui_instances(
-    const Corona::SceneDevice& scene,
-    Corona::Horizon::RasterizerPipeline<visibility_vert_glsl_t, visibility_frag_glsl_t>& target_visibility,
-    const ktm::fmat4x4& camera_basis,
-    RenderInstanceBatch& batch,
-    const Corona::Systems::GeometrySystem* geometry_system,
-    std::uint64_t frame_index,
-    std::vector<Corona::Horizon::HardwareBuffer>& out_indirect_buffers) {
-    batch.clear();
-    // Recorded draws index this view's freshly built instance table.
-    target_visibility.clear_records();
+void collect_ui_instances(const Corona::SceneDevice& scene, const ktm::fmat4x4& camera_basis,
+                          std::vector<OverlayDraw>& draws, const Corona::Systems::GeometrySystem* geometry_system) {
     const auto& diag = optics_diag_config();
 
 
-    bool has_instances = false;
     uint32_t recorded_draws = 0;
     for (auto actor_handle : scene.actor_handles) {
         auto actor = Corona::find_actor(actor_handle);
@@ -862,167 +599,23 @@ bool collect_ui_instances(
                 ? geometry_system->query_mesh_slots(optics.geometry_handle)
                 : std::vector<Corona::Systems::GeometrySystem::MeshSlot>{};
 
-            // CRITICAL FIX: Reserve space in caller's buffer vector.
-            // Buffers must stay alive until after commit() in the caller.
-            out_indirect_buffers.reserve(out_indirect_buffers.size() + mesh_slots.size());
-
             for (const auto& ms : mesh_slots) {
                 if (!diag_mesh_allowed(ms.mesh_index)) continue;
-                if (recorded_draws >= diag.draw_limit) return has_instances;
-
-                const bool vertex_valid = static_cast<bool>(ms.geo.vertex);
-                const bool index_valid = static_cast<bool>(ms.geo.index);
-                const bool vertex_storage_valid = static_cast<bool>(ms.geo.vertex_storage);
-                const bool index_storage_valid = static_cast<bool>(ms.geo.index_storage);
-                const uint32_t texture_descriptor =
-                    (diag.disable_textures || diag.force_solid_material || !ms.texture)
-                        ? 0u
-                        : ms.texture.store_descriptor();
-                const uint32_t vertex_descriptor = vertex_storage_valid
-                    ? ms.geo.vertex_storage.store_descriptor()
-                    : 0u;
-                const uint32_t index_descriptor = index_storage_valid
-                    ? ms.geo.index_storage.store_descriptor()
-                    : 0u;
-
-                if (!ms.valid ||
-                    !vertex_valid || !index_valid ||
-                    vertex_descriptor == 0u || index_descriptor == 0u) {
-                    log_invalid_optics_mesh_once(
-                        actor_handle,
-                        optics.geometry_handle,
-                        ms.mesh_index,
-                        ms.valid,
-                        vertex_valid,
-                        index_valid,
-                        vertex_storage_valid,
-                        index_storage_valid,
-                        vertex_descriptor,
-                        index_descriptor,
-                        texture_descriptor);
-                    continue;
+                if (recorded_draws >= diag.draw_limit) return;
+                if (!ms.valid || !ms.geo.vertex || !ms.geo.index || !ms.index_count) continue;
+                auto material = pack_ui_material(ms, optics, ms.texture && !diag.disable_textures &&
+                                                 !diag.force_solid_material && !diag.disable_albedo_sample);
+                if (Corona::Systems::OpticsDetail::debug_labels_enabled(diag.profile, diag.debug_labels)) {
+                    CFW_LOG_INFO("Optics/follow_camera draw={} actor={} geometry={} mesh={} vertices={} indices={}",
+                                 recorded_draws, actor_handle, optics.geometry_handle, ms.mesh_index,
+                                 ms.vertex_count, ms.index_count);
                 }
-
-                const auto mesh_model_matrix =
-                    upload_value(multiply_ktm_mat4(model_matrix, ms.instance_transform));
-                auto material_id = static_cast<uint32_t>(batch.materials.size());
-                batch.materials.push_back(pack_ui_material(ms, optics, texture_descriptor));
-                log_optics_material_once(actor_handle,
-                                         optics.geometry_handle,
-                                         ms.mesh_index,
-                                         material_id,
-                                         texture_descriptor,
-                                         ms.texture,
-                                         ms.texture_ready,
-                                         diag.disable_albedo_sample);
-                batch.keep_mesh_resources(ms, texture_descriptor);
-
-                auto instance_id = static_cast<uint32_t>(batch.instances.size());
-                {
-                    Hardware::InstanceInfo inst{};
-                    inst.modelMatrix = mesh_model_matrix;
-                    inst.vertexBufferIndex = vertex_descriptor;
-                    inst.indexBufferIndex = index_descriptor;
-                    inst.materialID = material_id;
-                    inst.indexCount = ms.index_count;
-                    inst.vertexCount = ms.vertex_count;
-                    inst.maxIndex = ms.max_index;
-                    batch.instances.push_back(inst);
-                    has_instances = true;
-                }
-
-                using Pipeline = Corona::Horizon::RasterizerPipeline<visibility_vert_glsl_t, visibility_frag_glsl_t>;
-                auto& pc = static_cast<Pipeline::VertexResourceBindings&>(target_visibility).pushConsts;
-                pc.modelMatrix = mesh_model_matrix;
-                pc.instanceID = instance_id + 1;
-
-                // 新版 Horizon: 使用 indirect draw
-                Corona::Horizon::DrawIndexedIndirectCommand draw_cmd{};
-                draw_cmd.index_count = ms.index_count;
-                draw_cmd.first_index = 0;
-                draw_cmd.vertex_offset = 0;
-                draw_cmd.instance_count = 1;
-                draw_cmd.first_instance = 0;
-
-                auto indirect_buffer =
-                    Corona::Horizon::HardwareBuffer::from_bytes(
-                        std::as_bytes(std::span(&draw_cmd, 1)),
-                        sizeof(draw_cmd),
-                        Corona::Horizon::BufferUsage_Indirect,
-                        make_optics_draw_label(
-                            "ui_visibility",
-                            actor_handle,
-                            optics.geometry_handle,
-                            ms.mesh_index,
-                            static_cast<std::uint32_t>(frame_index),
-                            instance_id + 1,
-                            material_id,
-                            texture_descriptor,
-                            vertex_descriptor,
-                            index_descriptor,
-                            ms.vertex_count,
-                            ms.index_count,
-                            ms.max_index));
-
-                Corona::Horizon::DrawIndexedIndirectParams draw_params;
-                draw_params.draw_count = 1;
-                draw_params.indirect_offset = 0;
-                draw_params.stride = sizeof(Corona::Horizon::DrawIndexedIndirectCommand);
-
-                target_visibility.record_indirect(ms.geo.index, ms.geo.vertex, indirect_buffer, draw_params);
-
-                // Keep buffer alive until after commit() (in caller's vector)
-                out_indirect_buffers.push_back(std::move(indirect_buffer));
+                draws.push_back({ms.geo.vertex, ms.geo.index, ms.texture, material,
+                                 multiply_ktm_mat4(model_matrix, ms.instance_transform), ms.index_count});
                 ++recorded_draws;
             }
         }
     }
-    return has_instances;
-}
-
-bool upload_instance_tables(const RenderInstanceBatch& batch,
-                            Hardware& hardware,
-                            Corona::Horizon::HardwareBuffer& instance_buffer,
-                            std::uint64_t& instance_capacity,
-                            Corona::Horizon::HardwareBuffer& material_buffer,
-                            std::uint64_t& material_capacity,
-                            std::string_view label) {
-    const auto instance_count = static_cast<std::uint64_t>(batch.instances.size());
-    const auto material_count = static_cast<std::uint64_t>(batch.materials.size());
-    if (instance_count > instance_capacity || material_count > material_capacity ||
-        !instance_buffer || !material_buffer) {
-        if (hardware.last_receipt.serial != 0) {
-            hardware.executor.wait_idle(hardware.last_receipt);
-        }
-    }
-
-    const std::string instance_name = std::string(label) + ".instances";
-    if (!ensure_storage_buffer_capacity<Hardware::InstanceInfo>(
-            instance_buffer, instance_capacity, instance_count, instance_name)) {
-        return false;
-    }
-
-    const std::string material_name = std::string(label) + ".materials";
-    if (!ensure_storage_buffer_capacity<Hardware::MaterialInfo>(
-            material_buffer, material_capacity, material_count, material_name)) {
-        return false;
-    }
-
-    if (!batch.instances.empty()) {
-        if (!write_array_bytes(instance_buffer, batch.instances.data(), batch.instances.size())) {
-            CFW_LOG_ERROR("OpticsSystem: failed to upload {} instance table ({} entries, capacity={})",
-                          label, instance_count, instance_capacity);
-            return false;
-        }
-    }
-    if (!batch.materials.empty()) {
-        if (!write_array_bytes(material_buffer, batch.materials.data(), batch.materials.size())) {
-            CFW_LOG_ERROR("OpticsSystem: failed to upload {} material table ({} entries, capacity={})",
-                          label, material_count, material_capacity);
-            return false;
-        }
-    }
-    return true;
 }
 
 [[nodiscard]] auto make_default_vision_project_desc() -> vision::ProjectDesc {
@@ -1439,17 +1032,16 @@ Kernel::ComponentAccess OpticsSystem::component_access() const {
     return access;
 }
 
-using RenderDetail::RetainSubmission;
-using RenderDetail::bind_storage_image;
-using RenderDetail::bind_storage_buffer;
+
+
+
 
 namespace {
 constexpr auto kScreenshotRequestTimeout = std::chrono::seconds(30);
 }
 
 struct OpticsSystem::UiViewResources {
-    Horizon::HardwareImage ui_visibility;  ///< RG32_UINT StorageImage
-    Horizon::HardwareImage ui_depth;       ///< D32_FLOAT DepthImage
+    HardwareImage ui_depth;       ///< D32_FLOAT DepthImage
     uint32_t width = 0;
     uint32_t height = 0;
     uint64_t last_used_frame = 0;
@@ -1490,8 +1082,8 @@ struct OpticsSystem::VisionPipelineRuntime {
     std::unordered_set<std::uintptr_t> retained_contexts;
     std::unordered_map<std::uintptr_t, bool> view_denoise_states;
     std::unordered_map<std::uintptr_t, CameraVisionDenoiser> view_denoiser_types;
-    std::unordered_map<std::uintptr_t, Horizon::SubmitReceipt> interop_submissions;
-    Horizon::HardwareExecutor* interop_executor{nullptr};
+    std::unordered_map<std::uintptr_t, Gpu::Submission> interop_submissions;
+    Gpu::Queue* interop_executor{nullptr};
 
     void wait_for_interop_submission(EntityId camera_handle,
                                      std::string_view reason,
@@ -1550,7 +1142,7 @@ struct OpticsSystem::VisionPipelineRuntime {
         }
         Vision::drain_vision_interop_submissions(
             interop_submissions,
-            [&](EntityId camera_handle, const Horizon::SubmitReceipt& receipt) {
+            [&](EntityId camera_handle, const Gpu::Submission& receipt) {
                 if (interop_executor == nullptr) {
                     CFW_LOG_ERROR(
                         "OpticsSystem: missing executor while draining Vision interop submission "
@@ -1976,16 +1568,12 @@ bool OpticsSystem::initialize_hardware_resources() {
 
 bool OpticsSystem::initialize_render_pipelines() {
     try {
-        // 新版 Horizon: RasterizerPipeline 构造需要 shader 类型（非实例）+ 描述符
-        hardware_->uiVisibilityPipeline.emplace(
-            visibility_vert_glsl_t{},
-            visibility_frag_glsl_t{},
-            make_ui_visibility_pipeline_desc());
-        hardware_->screenshotReadbackPipeline.emplace(image_readback_comp_glsl, ktm::uvec3(8, 8, 1));
-        hardware_->opticsOverlayPipeline.emplace(optics_overlay_comp_glsl, ktm::uvec3(8, 8, 1));
+        hardware_->followCameraPipeline.emplace(::RasterPipeline<>::State{
+            .compare = ::RasterPipeline<>::Compare::LessEqual, .blend = ::RasterPipeline<>::Blend::Opaque});
+        hardware_->screenshotReadbackPipeline.emplace();
 
-        hardware_->opticsUiWarpPipeline.emplace(optics_ui_warp_comp_glsl, ktm::uvec3(8, 8, 1));
-        hardware_->opticsCompositePipeline.emplace(optics_composite_comp_glsl, ktm::uvec3(8, 8, 1));
+        hardware_->opticsUiWarpPipeline.emplace();
+        hardware_->opticsCompositePipeline.emplace();
         hardware_->visionDisplayExtent.as_push_constant();
         const auto write_display_image = [&] {
             using namespace EmbeddedShader;
@@ -2000,17 +1588,7 @@ bool OpticsSystem::initialize_render_pipelines() {
         const ktm::uvec3 threads(8, 8, 1);
         EmbeddedShader::CompilerOption compiler;
         compiler.compileHLSL = false;
-        Horizon::ComputePipelineShaders shaders;
-        shaders.object = std::make_shared<EmbeddedShader::ComputePipelineObject>(
-            EmbeddedShader::ComputePipelineObject::compile(write_display_image, threads, compiler));
-        shaders.compute = shaders.object->compute->getShaderCode(EmbeddedShader::ShaderLanguage::SpirV, true);
-        shaders.auto_bind_entries = shaders.object->autoBindEntries;
-        // Bindless resources use distinct push-constant offsets. Keep those
-        // same identities in the command recorder for the buffer and image.
-        for (auto& entry : shaders.auto_bind_entries) {
-            if (entry.boundResourceRef) entry.location = static_cast<uint32_t>(entry.byteOffset);
-        }
-        hardware_->visionDisplayPipeline.emplace(Horizon::ComputePipelineDesc{threads}, std::move(shaders));
+        hardware_->visionDisplayPipeline.emplace(write_display_image, threads, compiler);
         hardware_->shaderHasInit = true;
     } catch (const std::exception& e) {
         CFW_LOG_CRITICAL("OpticsSystem: Failed to initialize typed pipelines: {}", e.what());
@@ -2033,18 +1611,15 @@ void OpticsSystem::ensure_ui_view_resources(EntityId camera_handle,
     }
     auto& resources = *resources_ptr;
     if (resources.width != width || resources.height != height ||
-        !resources.ui_visibility || !resources.ui_depth) {
+        !resources.ui_depth) {
         if (hardware_->last_receipt.serial != 0) {
             hardware_->executor.wait_idle(hardware_->last_receipt);
         }
-        resources.ui_visibility =
-            make_storage_image(width, height, Horizon::Format::RG32_UINT, "optics.ui_visibility");
-        resources.ui_depth = make_depth_image(width, height, "optics.ui_depth");
+        resources.ui_depth = HardwareImage(width, height, HardwareImage::Format::D32_FLOAT, HardwareImage::Usage::DepthImage);
         resources.width = width;
         resources.height = height;
     }
     resources.last_used_frame = frame_index;
-    hardware_->uiVisibilityImage = resources.ui_visibility;
     hardware_->uiDepthImage = resources.ui_depth;
 }
 
@@ -2097,7 +1672,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(void* su
             hardware_->executor.wait_idle(hardware_->last_receipt);
         }
         target.final_output =
-            make_storage_image(width, height, Horizon::Format::RGBA16_FLOAT, "optics.surface_final");
+            HardwareImage(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
         target.ui_overlay = {};
         target.ui_warped_overlay = {};
         target.width = width;
@@ -2123,7 +1698,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_offscreen_screenshot_ta
             hardware_->executor.wait_idle(hardware_->last_receipt);
         }
         target.final_output =
-            make_storage_image(width, height, Horizon::Format::RGBA16_FLOAT, "optics.offscreen_final");
+            HardwareImage(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
         target.ui_overlay = {};
         target.width = width;
         target.height = height;
@@ -2307,7 +1882,7 @@ void OpticsSystem::update() {
     }
 
     if (!hardware_->shaderHasInit ||
-        !hardware_->opticsOverlayPipeline ||
+        !hardware_->followCameraPipeline ||
         !hardware_->opticsUiWarpPipeline ||
         !hardware_->opticsCompositePipeline) {
         return;
@@ -2389,17 +1964,16 @@ void OpticsSystem::optics_pipeline(uint64_t frame_index) {
     evict_idle_ui_view_resources(frame_index);
 }
 
-Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
-    Horizon::HardwareStream& stream,
+HardwareImage* OpticsSystem::compose_surface_ui_overlay(
+    Gpu::Stream& stream,
     EntityId camera_handle,
     const CameraDevice& camera,
     const SceneDevice& scene,
     SurfaceRenderTarget& target,
-    Horizon::HardwareImage& background,
+    HardwareImage& background,
     const ViewportUiState& ui_state,
     uint64_t frame_index) {
-    auto& uiVisibility = *hardware_->uiVisibilityPipeline;
-    auto& opticsOverlay = *hardware_->opticsOverlayPipeline;
+    auto& followCamera = *hardware_->followCameraPipeline;
     auto& opticsUiWarp = *hardware_->opticsUiWarpPipeline;
     auto& opticsComposite = *hardware_->opticsCompositePipeline;
 
@@ -2413,28 +1987,15 @@ Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
         make_orthographic_lh(ortho_width, kFollowCameraOrthoHeight,
                              kFollowCameraNear, kFollowCameraFar);
 
-    Hardware::VPUniformBufferObject ui_vp;
-    ui_vp.viewProjMatrix=multiply_ktm_mat4(ortho_proj,camera.compute_view_matrix());
-    // UI overlay pass ͬ��ÿ�����д���� buffer���볡�� pass ͬһ��������Ϊ�����á�
-    // keep_alive ���ڴ���� stream �ϣ��뱾 overlay �� dispatch ͬһ submission����
-    auto uiVpLease = hardware_->uiVpUniformBufferPool.acquire(
-        [] { return make_storage_buffer<Hardware::VPUniformBufferObject>(1, "optics.ui_vp_uniform.pool"); });
-    Horizon::HardwareBuffer& uiVpBuffer = *uiVpLease.buffer;
-    (void)write_object_bytes(uiVpBuffer,ui_vp);
-    stream << RetainSubmission{uiVpLease.busy};
-
-
-    RenderInstanceBatch uiBatch;
-    std::vector<Corona::Horizon::HardwareBuffer> ui_indirect_buffers;
-    const bool has_follow_camera_instances =
-        collect_ui_instances(scene, uiVisibility, camera_basis, uiBatch, geometry_system_,
-                             frame_index, ui_indirect_buffers);
-    stream << RetainSubmission{uiBatch.resource_keep_alive};
+    const auto view_projection = multiply_ktm_mat4(ortho_proj, camera.compute_view_matrix());
+    std::vector<OverlayDraw> draws;
+    collect_ui_instances(scene, camera_basis, draws, geometry_system_);
+    const bool has_follow_camera_instances = !draws.empty();
 
     const auto& calibration = ui_state.calibration;
     const bool stereo_ui = ui_state.mode == ViewportUiMode::Stereo3D;
 
-    const auto ui_instance_count = static_cast<std::uint32_t>(uiBatch.instances.size());
+    const auto ui_instance_count = static_cast<std::uint32_t>(draws.size());
     auto& ui_log_state = ui_pass_log_states_[camera_handle];
     if (!ui_log_state.has_state ||
         ui_log_state.has_follow_camera_instances != has_follow_camera_instances ||
@@ -2466,63 +2027,29 @@ Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     }
 
     ensure_ui_view_resources(camera_handle, target.width, target.height, frame_index);
-    uiVisibility.visibilityData = hardware_->uiVisibilityImage;
-    uiVisibility.bind_depth_target(hardware_->uiDepthImage);
     if (!target.ui_overlay) {
-        target.ui_overlay = make_storage_image(target.width, target.height, Horizon::Format::RGBA16_FLOAT, "optics.surface_overlay");
+        target.ui_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
+        target.ui_overlay.setClearColor(0, 0, 0, 0);
     }
-    if (stereo_ui && !target.ui_warped_overlay) {
-        target.ui_warped_overlay = make_storage_image(target.width, target.height, Horizon::Format::RGBA16_FLOAT, "optics.surface_warped_overlay");
+    if (stereo_ui && !target.ui_warped_overlay)
+        target.ui_warped_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
+    followCamera.outColor = target.ui_overlay;
+    followCamera.overlay.viewProjection = upload_value(view_projection);
+    followCamera.overlay.extent = std::array{float(target.width), float(target.height)};
+    for (size_t i = 0; i < draws.size(); ++i) {
+        const auto& draw = draws[i];
+        followCamera.overlay.model = upload_value(draw.model);
+        followCamera.overlay.tint = draw.material.materialColor;
+        followCamera.overlay.textured = uint32_t(draw.material.textured);
+        if (draw.material.textured) followCamera.overlay.textureIndex = draw.texture.storeSampledDescriptor();
+        const std::array packets{::RasterPipeline<>::IndirectPacket{.vertexCount = draw.count, .instanceCount = 1}};
+        ::HardwareBuffer indirect(packets, ::HardwareBuffer::Usage::RasterIndirect);
+        stream << followCamera(draw.vertices, draw.indices, indirect, 1, {}, hardware_->uiDepthImage, {},
+                               ::RasterPipeline<>::Pass{.loadColor = i != 0, .loadDepth = i != 0});
     }
-    const auto ui_instance_capacity = grow_table_capacity(
-        kInitialInstanceTableCapacity,
-        static_cast<std::uint64_t>(uiBatch.instances.size()));
-    const auto ui_material_capacity = grow_table_capacity(
-        kInitialMaterialTableCapacity,
-        static_cast<std::uint64_t>(uiBatch.materials.size()));
-    auto uiInstLease = hardware_->uiInstanceInfoBufferPool.acquire(
-        ui_instance_capacity,
-        [ui_instance_capacity] {
-            return make_storage_buffer<Hardware::InstanceInfo>(
-                ui_instance_capacity, "optics.ui_instances.pool");
-        });
-    auto uiMatLease = hardware_->uiMaterialTableBufferPool.acquire(
-        ui_material_capacity,
-        [ui_material_capacity] {
-            return make_storage_buffer<Hardware::MaterialInfo>(
-                ui_material_capacity, "optics.ui_materials.pool");
-        });
-    Horizon::HardwareBuffer& uiInstanceBuffer = *uiInstLease.buffer;
-    Horizon::HardwareBuffer& uiMaterialBuffer = *uiMatLease.buffer;
-    auto uiInstanceCapacity = uiInstLease.capacity;
-    auto uiMaterialCapacity = uiMatLease.capacity;
-    const bool uploaded =
-        upload_instance_tables(uiBatch,
-                               *hardware_,
-                               uiInstanceBuffer,
-                               uiInstanceCapacity,
-                               uiMaterialBuffer,
-                               uiMaterialCapacity,
-                               "optics.ui.pool");
-    stream << RetainSubmission{uiInstLease.busy} << RetainSubmission{uiMatLease.busy};
-    if (!uploaded) {
-        uiVisibility.clear_records();
-        return &background;
-    }
-    opticsOverlay.pushConsts.gbufferSize = upload_value(ktm::uvec2{target.width, target.height});
-    bind_storage_image(opticsOverlay, opticsOverlay.pushConsts.visibilityImageIndex, hardware_->uiVisibilityImage);
-    bind_storage_buffer(opticsOverlay, opticsOverlay.pushConsts.instanceInfoBufferIndex, uiInstanceBuffer);
-    bind_storage_buffer(opticsOverlay, opticsOverlay.pushConsts.materialTableBufferIndex, uiMaterialBuffer);
-    opticsOverlay.pushConsts.instanceCount =
-        static_cast<std::uint32_t>(uiBatch.instances.size());
-    opticsOverlay.pushConsts.materialCount =
-        static_cast<std::uint32_t>(uiBatch.materials.size());
-    bind_storage_buffer(opticsOverlay, opticsOverlay.pushConsts.vpBufferIndex, uiVpBuffer);
-    bind_storage_image(opticsOverlay, opticsOverlay.pushConsts.outputImage, target.ui_overlay);
-
     if (stereo_ui) {
-        bind_storage_image(opticsUiWarp, opticsUiWarp.pushConsts.inputImage, target.ui_overlay);
-        bind_storage_image(opticsUiWarp, opticsUiWarp.pushConsts.outputImage, target.ui_warped_overlay);
+        opticsUiWarp.pushConsts.inputImage = (target.ui_overlay).storeReadDescriptor();
+        opticsUiWarp.pushConsts.outputImage = (target.ui_warped_overlay).storeWriteDescriptor();
         opticsUiWarp.pushConsts.outputWidth = target.width;
         opticsUiWarp.pushConsts.outputHeight = target.height;
         opticsUiWarp.pushConsts.lenticularPitch = calibration.lenticular_pitch;
@@ -2536,19 +2063,17 @@ Horizon::HardwareImage* OpticsSystem::compose_surface_ui_overlay(
             0.0f));
     }
 
-    bind_storage_image(opticsComposite, opticsComposite.pushConsts.bgImage, background);
-    bind_storage_image(opticsComposite, opticsComposite.pushConsts.fgImage, stereo_ui ? target.ui_warped_overlay : target.ui_overlay);
-    bind_storage_image(opticsComposite, opticsComposite.pushConsts.outputImage, background);
+    opticsComposite.pushConsts.bgImage = (background).storeReadWriteDescriptor();
+    opticsComposite.pushConsts.fgImage = (stereo_ui ? target.ui_warped_overlay : target.ui_overlay).storeReadDescriptor();
+    opticsComposite.pushConsts.outputImage = (background).storeReadWriteDescriptor();
     opticsComposite.pushConsts.outputWidth = target.width;
     opticsComposite.pushConsts.outputHeight = target.height;
 
 
-    stream << uiVisibility.extent(target.width, target.height)
-           << opticsOverlay.dispatch_extent(target.width, target.height);
     if (stereo_ui) {
-        stream << opticsUiWarp.dispatch_extent(target.width, target.height);
+        stream << opticsUiWarp(RenderDetail::groups8(target.width), RenderDetail::groups8(target.height));
     }
-    stream << opticsComposite.dispatch_extent(target.width, target.height);
+    stream << opticsComposite(RenderDetail::groups8(target.width), RenderDetail::groups8(target.height));
     // ע�⣺�˴��� commit���ɵ��÷��ں���ʱ��ͳһ�ύ��
 
     return &background;
@@ -2663,7 +2188,7 @@ void OpticsSystem::fail_unrenderable_pending_screenshots() {
 }
 
 void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
-                                               Horizon::HardwareImage& render_target,
+                                               HardwareImage& render_target,
                                                uint32_t w, uint32_t h) {
     std::vector<PendingScreenshot> matched;
     {
@@ -2699,19 +2224,19 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
     try {
         const uint64_t pixel_count = static_cast<uint64_t>(w) * h;
         // Capture-only staging: four bytes per pixel, never a persistent image.
-        auto staging = make_storage_buffer<std::uint32_t>(
-            pixel_count, "optics.screenshot_staging", Horizon::CpuAccessMode::Read);
+        if (pixel_count > UINT32_MAX) throw std::length_error("Screenshot exceeds Horizon element count");
+        HardwareBuffer staging(static_cast<uint32_t>(pixel_count), sizeof(uint32_t), HardwareBuffer::Usage::StorageBuffer);
         // Reuse the pipeline: destroying a temporary Horizon pipeline invokes
         // vkDeviceWaitIdle while the display thread may be submitting work.
         auto& readback = *hardware_->screenshotReadbackPipeline;
-        bind_storage_image(readback, readback.pc.inputImage, render_target);
-        bind_storage_buffer(readback, readback.pc.outputBuffer, staging);
+        readback.pc.inputImage = (render_target).storeReadDescriptor();
+        readback.pc.outputBuffer = (staging).storeWriteDescriptor();
         readback.pc.size = upload_value(ktm::uvec2{w,h});
-        hardware_->executor.wait(hardware_->last_receipt);
-        auto receipt = hardware_->executor << readback.dispatch_extent(w,h) << Horizon::commit();
-        hardware_->executor.wait_completed(receipt);
+        HardwareExecutor capture;
+        hardware_->last_receipt.wait_on(capture);
+        (capture << readback(RenderDetail::groups8(w), RenderDetail::groups8(h))).commit().wait();
         pixels.resize(static_cast<std::size_t>(pixel_count));
-        read_ok = staging.read_bytes(std::as_writable_bytes(std::span(pixels)));
+        read_ok = staging.copyToData(std::span(pixels));
     } catch (const std::exception& error) {
         CFW_LOG_ERROR("OpticsSystem: Screenshot readback failed: {}", error.what());
     }
@@ -2855,7 +2380,7 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                     const auto& vbuf = mesh_dev.vertexBuffer
                                            ? mesh_dev.vertexBuffer
                                            : mesh_dev.vertexStorageBuffer;
-                    mix(static_cast<std::size_t>(vbuf.get_element_count()));
+                    mix(static_cast<std::size_t>(vbuf.getElementCount()));
                 }
 
                 // The per-frame instance upload handles matrix changes. A different
@@ -3016,23 +2541,7 @@ bool OpticsSystem::init_vision_lazy() {
         // shutdown instead of relying on static destruction after process exit.
         if (!vision_device_) {
             vision_device_ = std::make_unique<ocarina::Device>([] {
-                // Engine deployment puts Vision plugins beside the executable. The
-                // standalone hotfix setup may have registered ../bin first; its
-                // missing DLL aborts loading before the runtime directory is tried.
-                auto runtime_directory = std::filesystem::current_path();
-#ifdef _WIN32
-                std::vector<wchar_t> executable_path(32768);
-                const auto length = GetModuleFileNameW(
-                    nullptr, executable_path.data(), static_cast<DWORD>(executable_path.size()));
-                if (length == 0 || length >= executable_path.size()) {
-                    throw std::runtime_error("Cannot resolve the Vision runtime directory");
-                }
-                runtime_directory = std::filesystem::path(
-                    std::wstring(executable_path.data(), length)).parent_path();
-#endif
                 auto& context = ocarina::RHIContext::instance();
-                ocarina::DynamicModule::clear_search_path();
-                context.init(runtime_directory);
                 CFW_LOG_INFO("OpticsSystem: Vision compute backend = vulkan-compute");
                 return context.create_device();
             }());
@@ -3456,11 +2965,13 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 hardware_->visionDisplayPixels = bridge->imported();
                 hardware_->visionDisplayImage = target.final_output;
                 hardware_->visionDisplayExtent = ktm::uvec2{w, h};
-                stream << hardware_->visionDisplayPipeline->dispatch_extent(w, h);
+                stream << bridge->imported().acquireFromExternal()
+                       << (*hardware_->visionDisplayPipeline)(RenderDetail::groups8(w), RenderDetail::groups8(h))
+                       << bridge->imported().releaseToExternal();
 
                 const auto ui_state =
                     SharedDataHub::instance().viewport_ui_state(cam_handle);
-                Horizon::HardwareImage* presented = &target.final_output;
+                HardwareImage* presented = &target.final_output;
                 if (surface) {
                     vision_phase.set("vision:overlay");
                     // Overlay geometry is read directly under a short scene
@@ -3474,8 +2985,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
 
                 vision_phase.set("vision:publish");
                 const auto submit_start = profile_now();
-                const Horizon::SubmitReceipt vision_submit_receipt =
-                    stream << Horizon::commit();
+                const Gpu::Submission vision_submit_receipt =
+                    stream << Gpu::commit();
                 const auto submit_end = profile_now();
                 hardware_->last_receipt = vision_submit_receipt;
                 runtime.interop_submissions.insert_or_assign(cam_handle, vision_submit_receipt);

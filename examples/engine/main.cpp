@@ -199,12 +199,17 @@ int main(int argc, char* argv[]) {
     CFW_LOG_FLUSH();
     g_engine = nullptr;
 
-    // 使用 TerminateProcess 强杀自身，跳过 DLL_PROCESS_DETACH / atexit。
-    // ExitProcess / return 0 在执行 DLL detach 时会被 torch_python.dll、
+    // 跳过 atexit、静态析构与 DLL detach。
+    // Windows 上用 TerminateProcess：ExitProcess / return 0 在 DLL detach 时会被
     // python313.dll 或 libcef.dll 的全局析构/DllMain 阻塞，导致僵尸进程。
+    // POSIX 上用 _Exit，语义相同（不跑 atexit 与静态析构对象）。
     // GPU 设备须已在 engine.shutdown() 中显式释放；若驱动 I/O 已阻塞，
     // 终止请求本身不能保证 GPU 上下文立即回收。
+#if defined(_WIN32)
     TerminateProcess(GetCurrentProcess(), 0);
+#else
+    std::_Exit(0);
+#endif
 
     // 永远不会执行到这里，但保留以消除编译器警告
     return 0;

@@ -80,11 +80,14 @@ add_custom_command(TARGET corona_engine POST_BUILD
     VERBATIM
 )
 
-# corona_add_example() copies the CEF and FFmpeg runtime payload for ordinary examples,
-# but this target is configured directly, so the payload is copied here instead: without it
-# the example links and then dies at startup with STATUS_DLL_NOT_FOUND, which is what the
-# integration smokes hit first.
-corona_install_cef_runtime(corona_engine)
+# corona_add_example() already installs the CEF payload through
+# corona_install_runtime_deps(), so calling corona_install_cef_runtime() here as
+# well put the same copy in this target's post-build script twice.
+#
+# FFmpeg still needs the explicit call: its ABI-versioned DLLs are UNKNOWN
+# IMPORTED targets reached through a private link chain, which
+# corona_copy_runtime_files cannot resolve, so $<TARGET_RUNTIME_DLLS> is the only
+# way to find them.
 corona_copy_target_runtime_dlls(corona_engine)
 if(CORONA_RESOURCE_HAVE_FFMPEG AND COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_engine)

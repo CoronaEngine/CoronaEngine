@@ -1,6 +1,7 @@
 #pragma once
 
-#include <span>
+
+struct HardwareDisplayer;
 #include <volk.h>
 
 namespace Corona::Systems::DisplayDetail {
@@ -10,11 +11,8 @@ struct PresentationSurface {
     VkExtent2D extent{};
 };
 
-// Uses Horizon's swapchain format preference for the main device.
-// This queries the native surface; it does not claim to expose swapchain state.
-[[nodiscard]] VkSurfaceFormatKHR choose_presentation_surface_format(std::span<const VkSurfaceFormatKHR> formats);
 [[nodiscard]] bool presentation_surface_encodes_srgb(VkFormat format) noexcept;
-[[nodiscard]] PresentationSurface query_presentation_surface(void* native_window);
+[[nodiscard]] PresentationSurface query_presentation_surface(void* native_window, HardwareDisplayer& displayer);
 
 // SDL exposes NSWindow on Cocoa; Horizon consumes its NSView.
 // Native surface identities held by Engine remain unchanged.
