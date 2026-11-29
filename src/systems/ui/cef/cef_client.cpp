@@ -3,7 +3,9 @@
 #include "cef_paths.h"
 #include <corona/utils/runtime_paths.h>
 
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 
 #include <cstdlib>
 #include <cstring>
@@ -625,6 +627,7 @@ bool prepare_cef_cache_dir(const std::filesystem::path& dir) {
     return true;
 }
 
+#if defined(_WIN32)
 // 读取当前进程令牌的完整性级别 RID（0x1000=Low, 0x2000=Medium, 0x3000=High）。
 // 低完整性级别进程无法写入 Medium 标签的目录，是 profile 锁文件失败的典型原因。
 int cef_process_integrity_rid() {
@@ -679,6 +682,15 @@ std::string integrity_description() {
     return buffer;
 }
 
+#else
+
+// The integrity level is a Windows process-token concept. The POSIX builds have no
+// equivalent, so the diagnostic simply reports that it does not apply instead of
+// carrying a second token implementation.
+std::string integrity_description() { return "n/a"; }
+
+#endif  // _WIN32
+
 // 默认记录 libcef 的 ERROR 级别日志：CefInitialize 失败的真实原因由 libcef 自己打印，
 // 设为 FATAL 会把 "Lock file can not be created" 之类关键信息全部吞掉。
 cef_log_severity_t cef_log_severity_from_env() {
@@ -732,7 +744,9 @@ bool initialize_cef() {
         return false;
     }
 
-    CefMainArgs main_args(GetModuleHandle(nullptr));
+    // Windows takes the instance handle; POSIX takes main()'s arguments, which the
+    // CEF process dispatch recorded before handing control back to the engine.
+    CefMainArgs main_args = cef_main_args();
     CefRefPtr<CefApp> app = create_cef_app();
 
     CefSettings settings;
