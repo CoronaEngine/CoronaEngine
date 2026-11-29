@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .errors import ArchiveParseError
 from .appearance import principled, expression, rgb
+from .mediums import empty_media
 from runtime.archive import transforms as tr
 
 
@@ -20,6 +21,7 @@ class SceneBuilder:
         self.diagnostics = {}
         self.counts = Counter()
         self.lighting = {"directionals": [], "environments": []}
+        self.media = empty_media()
 
     def warning(self, code, message, path=None, kind=""):
         key = (code, str(path or self.source), kind, message)
@@ -90,6 +92,7 @@ class SceneBuilder:
             "source_camera_imported": bool(self.cameras),
             "scene": {"route": self.source.name, "name": self.source.parent.name,
                       "actors": self.actors, "cameras": self.cameras, "simulation_enabled": False,
+                      **({"media": self.media} if self.media["mediums"] or self.media["boundaries"] else {}),
                       "environment": {"sun_enabled": False, "floor_grid_enabled": False,
                                       "authored_lighting": self.lighting}},
             "diagnostics": list(self.diagnostics.values()), "geometry_counts": dict(self.counts),
