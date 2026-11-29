@@ -63,6 +63,19 @@ auto make_display_resolve_kernel() {
 
 Horizon::HardwareBuffer import_vision_buffer(ocarina::Device& device, std::uint64_t buffer,
                                              Horizon::HardwareBufferDesc desc) {
+#if !defined(_WIN32)
+    // The shared allocation crosses from Ocarina's compute device into the engine's
+    // graphics device through an OS handle. Only the Win32 path exists end to end
+    // today: Horizon's compute backend enables VK_KHR_external_memory_win32 and no
+    // opaque-fd equivalent, so there is nothing to import here. Fail loudly instead
+    // of silently rendering nothing; the caller latches the failure per view.
+    (void)device;
+    (void)buffer;
+    (void)desc;
+    throw std::runtime_error(
+        "Vision GPU display requires Win32 external memory; this platform has no "
+        "shared-handle path yet (see import_vision_buffer)");
+#else
     const uint64_t shareable_handle = device.export_handle(buffer);
     // Importing an NT handle does not transfer handle ownership to Vulkan.
     const std::unique_ptr<void, decltype(&CloseHandle)> exported_handle(
@@ -90,6 +103,7 @@ Horizon::HardwareBuffer import_vision_buffer(ocarina::Device& device, std::uint6
     auto imported = Horizon::HardwareBuffer::import_external(handle, desc);
     if (!imported) throw std::runtime_error("Vision external buffer import failed");
     return imported;
+#endif
 }
 
 struct VisionZeroCopyBridge::Shared {

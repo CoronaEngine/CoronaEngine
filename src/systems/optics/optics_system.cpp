@@ -3027,17 +3027,14 @@ bool OpticsSystem::init_vision_lazy() {
                 // Engine deployment puts Vision plugins beside the executable. The
                 // standalone hotfix setup may have registered ../bin first; its
                 // missing DLL aborts loading before the runtime directory is tried.
-                auto runtime_directory = std::filesystem::current_path();
-#ifdef _WIN32
-                std::vector<wchar_t> executable_path(32768);
-                const auto length = GetModuleFileNameW(
-                    nullptr, executable_path.data(), static_cast<DWORD>(executable_path.size()));
-                if (length == 0 || length >= executable_path.size()) {
-                    throw std::runtime_error("Cannot resolve the Vision runtime directory");
+                // executable_directory() resolves the running binary on every host
+                // (Win32, /proc on Linux, _NSGetExecutablePath on macOS).
+                if (Corona::Utils::executable_path().empty()) {
+                    CFW_LOG_WARNING(
+                        "OpticsSystem: cannot resolve the executable path; "
+                        "falling back to the working directory for Vision plugins");
                 }
-                runtime_directory = std::filesystem::path(
-                    std::wstring(executable_path.data(), length)).parent_path();
-#endif
+                const auto runtime_directory = Corona::Utils::executable_directory();
                 auto& context = ocarina::RHIContext::instance();
                 ocarina::DynamicModule::clear_search_path();
                 context.init(runtime_directory);
