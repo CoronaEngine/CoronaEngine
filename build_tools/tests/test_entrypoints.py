@@ -1,7 +1,9 @@
 """Exercise relocated entry points and their Conan command boundaries."""
 
+import encodings
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 from unittest import mock
@@ -10,6 +12,43 @@ import pytest
 
 from build_tools import conan_cache, workflow
 from build_tools.paths import BUILD_TOOLS_ROOT, LOCAL_RECIPES, REPO_ROOT
+
+
+def test_cmake_uses_the_selected_python_for_embedding(tmp_path):
+    ninja = (shutil.which("ninja", path=str(Path(sys.executable).parent)) or shutil.which("ninja")
+             or workflow.cached_ninja(REPO_ROOT, "RelWithDebInfo"))
+    if not ninja:
+        pytest.skip("requires Ninja")
+    (tmp_path / "requirements-build.txt").write_text("", encoding="utf-8")
+    (tmp_path / "CMakeLists.txt").write_text(
+        'cmake_minimum_required(VERSION 4.0)\n'
+        'project(EmbeddingProbe LANGUAGES NONE)\n'
+        'set(CORONA_BUILD_TOOLS_DIR "${PROJECT_SOURCE_DIR}")\n'
+        'include(corona_python)\n'
+        'include(corona_python_layout)\n'
+        'corona_python_layout(prefix stdlib extensions)\n'
+        'file(WRITE "${PROJECT_SOURCE_DIR}/python.txt" "${Python_EXECUTABLE}\\n${Python_VERSION}\\n'
+        '${prefix}/${stdlib}\\n${prefix}/${extensions}")\n'
+        'file(GENERATE OUTPUT "${PROJECT_SOURCE_DIR}/runtime.txt" CONTENT "$<TARGET_FILE:Python::Python>")\n',
+        encoding="utf-8",
+    )
+    command = ["cmake", "-S", str(tmp_path), "-B", str(tmp_path / "build"),
+               "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={ninja}",
+               f"-DCMAKE_MODULE_PATH={BUILD_TOOLS_ROOT.as_posix()}/cmake",
+               f"-DCORONA_PYTHON={Path(sys.executable).as_posix()}"]
+    if sys.platform == "win32":
+        stale_dll = tmp_path / "previous-python.dll"
+        stale_dll.touch()
+        command.append(f"-D_Python_RUNTIME_LIBRARY_RELEASE:FILEPATH={stale_dll.as_posix()}")
+    subprocess.run(command, check=True)
+    executable, version, stdlib, extensions = (tmp_path / "python.txt").read_text().splitlines()
+    assert Path(executable).parent.parent == tmp_path / ".venv"
+    assert version == platform.python_version()
+    assert Path(stdlib).samefile(Path(encodings.__file__).parent.parent)
+    assert Path(extensions).is_dir()
+    if sys.platform == "win32":
+        runtime = Path((tmp_path / "runtime.txt").read_text())
+        assert runtime.is_file() and runtime.stem == f"python{sys.version_info.major}{sys.version_info.minor}"
 
 
 @pytest.mark.parametrize("script", ["dev.py", "conan_cache.py", "scripts/editor_copy_and_build.py"])

@@ -446,7 +446,10 @@ def safe_remove(repo_root: Path, path: Path) -> None:
             else:
                 raise error
 
-        shutil.rmtree(target, onexc=remove_readonly)
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(target, onexc=remove_readonly)
+        else:
+            shutil.rmtree(target, onerror=lambda func, name, exc: remove_readonly(func, name, exc[1]))
     else:
         target.unlink()
 

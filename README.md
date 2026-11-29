@@ -7,7 +7,7 @@
 | 工具 | 要求 |
 | --- | --- |
 | Git | 系统前置要求，构建不会代装。首次获取本仓库源码也需要 Git 或其他下载方式 |
-| CPython | 3.13（引擎链接 `python3XX.lib`，主次版本必须一致）。首次 Configure 会用它在仓库根目录创建 `.venv`，不需要任何包管理器 |
+| CPython | 常规 GIL 版本的 Python 3.10 及以上（3.x），包含开发头文件和链接库。引擎按选中的次版本编译并打包对应运行时 |
 | CMake | 4.0 或更高版本，与 Horizon 的最低要求一致 |
 | Ninja | 工程使用 Ninja Multi-Config。由 pip 安装进 `.venv`，也可复用 PATH 中可用的 Ninja |
 | Visual Studio 或 Build Tools | 安装“使用 C++ 的桌面开发”、MSVC x64/x86 工具集与 Windows SDK |
@@ -16,9 +16,10 @@
 ## 开发工具环境
 
 CMake Configure 会在仓库根目录创建或复用 `.venv`（可用 `CORONA_VENV` 指定其他位置），
-并在其中安装 `build_tools/requirements-build.txt` 钉版的 Conan 与 Ninja。
-解释器按 `CORONA_PYTHON`、Windows 的 `py -3.13` 启动器、PATH 上 `python3.13`/`python` 的顺序查找，
-只接受 3.13；虚拟环境为空或版本不符会直接报错并提示删除 `.venv` 重建。
+并在其中安装 `build_tools/requirements-build.txt` 锁定的构建依赖。
+首次配置优先使用 `-DCORONA_PYTHON=<解释器路径>`，自动查找会尝试 Windows 的 `py -3` 和 PATH 上的 Python。
+后续配置复用该虚拟环境。切换 Python 次版本时，可用 `CORONA_VENV` 指向单独的虚拟环境，再重新配置并编译。
+分别发布多个次版本的产物时，可用 `-B` 为每个版本指定独立的构建目录。
 `.venv` 已加入 `.gitignore`。
 
 `dev.py` 启动时会把 `.venv` 的脚本目录放到 `PATH` 最前，因此其中的 `conan`、`ninja`
