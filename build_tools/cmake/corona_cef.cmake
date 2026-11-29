@@ -177,8 +177,12 @@ else()
     endif()
     set(CEF_LIBCEF_DEBUG "${CEF_ROOT}/Debug/libcef${_corona_cef_library_suffix}")
     set(CEF_LIBCEF_RELEASE "${CEF_ROOT}/Release/libcef${_corona_cef_library_suffix}")
+    # One generator-expression item, not the debug/optimized keywords: a static
+    # library records those keywords in its interface, and the consumer of a
+    # multi-config generator then has to re-resolve them. A single path chosen by
+    # config survives that trip, which is what the Linux link was missing.
     list(APPEND CEF_LINK_LIBRARIES
-        debug "${CEF_LIBCEF_DEBUG}" optimized "${CEF_LIBCEF_RELEASE}")
+        "$<IF:$<CONFIG:Debug>,${CEF_LIBCEF_DEBUG},${CEF_LIBCEF_RELEASE}>")
     unset(_corona_cef_library_suffix)
 endif()
 
