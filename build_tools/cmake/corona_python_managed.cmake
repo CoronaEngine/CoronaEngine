@@ -158,9 +158,17 @@ function(corona_ensure_managed_python REPO_ROOT OUT_PYTHON)
     set(_url "${_CORONA_MANAGED_PYTHON_BASE_URL}/${_url_asset}")
     set(_archive "${_root}/${_asset}")
 
+    # corona_venv.cmake defines CORONA_PYTHON_VERSION; a cmake -P invocation (this
+    # module's own test) may not have included it, so name the version we target.
+    if("${CORONA_PYTHON_VERSION}" STREQUAL "")
+        set(_corona_target_version "${CORONA_MANAGED_PYTHON_VERSION}")
+    else()
+        set(_corona_target_version "${CORONA_PYTHON_VERSION}")
+    endif()
+
     file(MAKE_DIRECTORY "${_root}")
     message(STATUS
-        "[Python] No CPython ${CORONA_PYTHON_VERSION} found on this host; downloading "
+        "[Python] No CPython ${_corona_target_version} found on this host; downloading "
         "python-build-standalone ${CORONA_MANAGED_PYTHON_VERSION} (${_platform}/${_arch}).")
 
     # Two attempts: a partial or corrupted download fails the digest check, not the
@@ -188,7 +196,7 @@ function(corona_ensure_managed_python REPO_ROOT OUT_PYTHON)
             "[Python] Could not download CPython ${CORONA_MANAGED_PYTHON_VERSION} from\n"
             "  ${_url}\n"
             "  Place the archive at ${_archive} manually, or install CPython "
-            "${CORONA_PYTHON_VERSION} and configure with -DCORONA_PYTHON=<path>.")
+            "${_corona_target_version} and configure with -DCORONA_PYTHON=<path>.")
     endif()
 
     message(STATUS "[Python] Extracting ${_asset}")
