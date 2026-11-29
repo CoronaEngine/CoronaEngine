@@ -154,6 +154,37 @@ else()
 endif()
 
 set(CEF_BIN_DIR "${CEF_ROOT}/${CEF_CFG_DIR}")
-set(CEF_LIBCEF_DEBUG "${CEF_ROOT}/Debug/libcef.lib")
-set(CEF_LIBCEF_RELEASE "${CEF_ROOT}/Release/libcef.lib")
-set(CEF_SANDBOX_LIB "${CEF_BIN_DIR}/cef_sandbox.lib")
+
+# How CEF is linked is platform specific:
+#   Windows  an import library beside libcef.dll           (Debug/Release/libcef.lib)
+#   Linux    the shared library itself                     (Debug/Release/libcef.so)
+#   macOS    a framework, loaded at runtime by cef_library_loader; there is no
+#            library to link, only the system frameworks CEF's own build declares
+# Consumers link CEF_LINK_LIBRARIES instead of naming files, so the platform
+# logic stays here instead of being repeated in every target that embeds CEF.
+set(CEF_LIBCEF_DEBUG "")
+set(CEF_LIBCEF_RELEASE "")
+set(CEF_LINK_LIBRARIES libcef_dll_wrapper)
+
+if(APPLE)
+    list(APPEND CEF_LINK_LIBRARIES
+        "-framework AppKit" "-framework Cocoa" "-framework IOSurface")
+else()
+    if(WIN32)
+        set(_corona_cef_library_suffix ".lib")
+    else()
+        set(_corona_cef_library_suffix ".so")
+    endif()
+    set(CEF_LIBCEF_DEBUG "${CEF_ROOT}/Debug/libcef${_corona_cef_library_suffix}")
+    set(CEF_LIBCEF_RELEASE "${CEF_ROOT}/Release/libcef${_corona_cef_library_suffix}")
+    list(APPEND CEF_LINK_LIBRARIES
+        debug "${CEF_LIBCEF_DEBUG}" optimized "${CEF_LIBCEF_RELEASE}")
+    unset(_corona_cef_library_suffix)
+endif()
+
+if(WIN32)
+    set(CEF_SANDBOX_LIB "${CEF_BIN_DIR}/cef_sandbox.lib")
+else()
+    # POSIX uses the chrome-sandbox helper executable instead of a link-time lib.
+    set(CEF_SANDBOX_LIB "")
+endif()

@@ -110,21 +110,11 @@ corona_add_system(ui
         Horizon
         corona::system::network
         corona::system::mechanics
-        libcef_dll_wrapper
-        debug "${CEF_LIBCEF_DEBUG}"
-        optimized "${CEF_LIBCEF_RELEASE}"
+        # CEF_LINK_LIBRARIES carries platform-specific entries: the wrapper plus
+        # libcef.lib on Windows, libcef.so on Linux, and the system frameworks on
+        # macOS, where the framework is loaded at run time instead of linked.
+        ${CEF_LINK_LIBRARIES}
         SDL3::SDL3-static
-        ws2_32
-        shlwapi
-        ole32
-        shell32
-        dbghelp
-        psapi
-        version
-        winmm
-        bcrypt
-        d3d11
-        dxgi
         Python::Python
         nanobind-static
         corona::resource::manager
@@ -139,6 +129,39 @@ corona_add_system(ui
         ${CEF_INCLUDE_DIR}
         ${CEF_ROOT}
 )
+
+# The UI system sits on top of the platform windowing and graphics APIs, so the
+# system libraries it needs differ per host. Windows names them explicitly; POSIX
+# gets the loader/threads pair every shared library needs.
+if(WIN32)
+    target_link_libraries(corona_ui_system PUBLIC
+        ws2_32
+        shlwapi
+        ole32
+        shell32
+        dbghelp
+        psapi
+        version
+        winmm
+        bcrypt
+        d3d11
+        dxgi
+    )
+else()
+    find_package(Threads REQUIRED)
+    target_link_libraries(corona_ui_system PUBLIC
+        ${CMAKE_DL_LIBS}
+        Threads::Threads
+    )
+    if(APPLE)
+        # The CEF compositor reads IOSurface-backed textures on macOS.
+        target_link_libraries(corona_ui_system PUBLIC
+            "-framework Cocoa"
+            "-framework Metal"
+            "-framework IOSurface"
+        )
+    endif()
+endif()
 
 target_compile_definitions(corona_ui_system PUBLIC VK_NO_PROTOTYPES)
 target_link_libraries(corona_ui_system PRIVATE corona::imgui)
