@@ -104,9 +104,10 @@ int BrowserManager::create_tab(const std::string& url, const std::string& path, 
     }
 #else
     // Offscreen rendering needs no parent window outside Windows: CEF paints into
-    // shared memory and the compositor blits the result, so the null window is the
-    // documented value rather than a fallback.
-    window_info.SetAsWindowless(nullptr);
+    // shared memory and the compositor blits the result. The handle type is an
+    // integer there, so 0 is the documented "no parent" value (nullptr would not
+    // convert).
+    window_info.SetAsWindowless(0);
 #endif
 
     CefBrowserSettings browser_settings;
