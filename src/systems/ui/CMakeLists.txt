@@ -172,3 +172,12 @@ helicon_compile_shaders(corona_ui_system
     RASTER_PAIRS shaders/ui_quad.pipeline.hpp shaders/ui_quad_vert.slang shaders/ui_quad_frag.slang
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
 )
+
+# UI and Script form a cycle: UI depends on the script system, and the Python module
+# that the script system builds calls EngineScripts::BindCef, which UI implements
+# (cef/cef_py_bind.cpp). MSVC's linker resolves that regardless of archive order;
+# ld scans each archive once, so the UI archive has already been processed when the
+# script archive asks for the symbol and the engine link fails with an undefined
+# reference. LINK_INTERFACE_MULTIPLICITY is CMake's mechanism for exactly this:
+# repeat the library in the dependents' link lines.
+set_target_properties(corona_ui_system PROPERTIES LINK_INTERFACE_MULTIPLICITY 2)
