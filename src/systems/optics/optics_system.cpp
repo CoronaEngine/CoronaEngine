@@ -3406,7 +3406,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     auto effective = pipeline->renderer().integrator()->settings();
                     add_vision_media_feedback(effective, imported_media_count,
                                               pipeline->scene().geometry().boundary_count(), true);
-                    feedback.pt_effective = effective.dump();
+                    feedback.pt_effective = effective;
                 }
                 const auto render_end = profile_now();
                 if (env_flag_enabled("CORONA_OPTICS_MEASURE_RENDER_TIME")) {
