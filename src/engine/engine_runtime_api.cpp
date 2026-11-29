@@ -2095,7 +2095,7 @@ void Corona::API::Camera::save_screenshot(const std::string& path) const {
     }
 }
 
-bool Corona::API::Camera::save_screenshot_sync(const std::string& path) const {
+bool Corona::API::Camera::save_screenshot_sync(const std::string& path, const ScreenshotOptions& options) const {
     if (handle_ == 0) {
         CFW_LOG_WARNING("[Camera::save_screenshot_sync] Invalid camera handle");
         return false;
@@ -2105,11 +2105,13 @@ bool Corona::API::Camera::save_screenshot_sync(const std::string& path) const {
     auto future = promise->get_future();
 
     // The caller and the render queue share a deadline that allows for cold Vision compilation.
-    const auto timeout = std::chrono::seconds(120);
+    if (options.timeout_seconds == 0) return false;
+    const auto timeout = std::chrono::seconds(options.timeout_seconds);
     const auto deadline = std::chrono::steady_clock::now() + timeout;
 
     if (auto* event_bus = Kernel::KernelContext::instance().event_bus()) {
-        event_bus->publish<Events::ScreenshotRequestEvent>({handle_, path, std::move(promise), deadline});
+        event_bus->publish<Events::ScreenshotRequestEvent>({handle_, path, std::move(promise), deadline,
+            options.render_frames, options.warmup_frames, options.timings_path});
     } else {
         return false;
     }
@@ -2499,6 +2501,12 @@ nlohmann::json get_effective_vision_settings(VisionSettingsFamily family, Entity
         case VisionSettingsFamily::Relax: return camera->vision_relax_effective_settings;
         }
     }
+    return nlohmann::json::object();
+}
+
+nlohmann::json get_vision_reblur_contexts(EntityId camera_handle) {
+    if (auto camera = Corona::find_camera(resolve_camera_handle(camera_handle)))
+        return camera->vision_reblur_context_settings;
     return nlohmann::json::object();
 }
 

@@ -83,7 +83,7 @@
 | `scene` | `play_audio` | capability | Plays the audio attached to an actor; the Web also plays a bare resource. |
 | `scene` | `stop_audio` | capability | Stops the audio attached to an actor; the Web also stops a bare resource. |
 | `app` | `close_process` | capability | Closes the whole process; only the main window may ask. |
-| `viewport` | `capture_screenshot` | capability | Captures one viewport frame to a file. |
+| `viewport` | `capture_screenshot` | capability | Captures a viewport frame, optionally after a fixed offline render batch. |
 | `viewport` | `configure` | capability | Configures a viewport's mode, bounds and calibration. |
 | `network` | `start_session` | capability | Starts a collaboration session as host or client. |
 | `network` | `stop_session` | capability | Ends the running collaboration session. |
@@ -213,6 +213,17 @@ Python 服务的**业务拒绝**统一是 Promise 拒绝，带 `error.code`：`p
 | 归档/文档 | 只有 `project.*` 两个入口，其余走 `bridge.call` | 全部服务在 Python 内 | 实现就在 Python 侧，跨过去只能经过桥 |
 
 ## 超时与并发
+
+离线截图使用 `corona.viewport.capture_screenshot(scene, camera_id, options)`。
+`options` 必须带 `archive_session`；普通截图的 `path` 可省略以显示保存对话框。
+批量截图额外接受 `render_frames`（1–1,000,000）、`warmup_frames`（默认 0）、
+`timings_path` 和 `timeout_seconds`（默认 120，最大 86,400），且必须显式提供 `path`。
+`warmup_frames`、`timings_path` 只能随 `render_frames` 使用。批次重置历史后连续渲染，
+不受交互视口刷新节流，完成指定帧数后保存图片和逐帧计时；超时向调用方返回失败。
+
+`scene.read_camera_render_settings` 的 `settings` 保留编辑器使用的请求值覆盖语义；
+`requested` 和 `effective` 分别提供请求配置和渲染器实际反馈，REBLUR 另提供 `contexts`。
+回归检查必须使用 `effective` 核验参与介质状态，不能把请求启用当作已生效。
 
 传输层的超时只有一个语义：Python 运行时没有在期限内回应时，C++ 把回复状态映射成
 `504`，Web 收到 `EDITOR_API_TIMEOUT`（`python_service_bridge.cpp`）。
