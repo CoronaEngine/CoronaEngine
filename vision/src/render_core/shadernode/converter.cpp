@@ -458,5 +458,18 @@ VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, CombineXYZ, combine_xyz)
 VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, CombineColor, combine_color)
 VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, SeparateColor, separate_color)
 VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, SeparateXYZ, separate_xyz)
+#if defined(_WIN32)
 VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, Gamma, gamma)
+#else
+// glibc declares ::gamma(double) with C linkage from <math.h>, and a C-linkage
+// gamma() here would conflict with that declaration. The host still resolves this
+// module's entry point by name (NodeDesc::construct_name is "gamma"), so the
+// exported symbol keeps that assembler name while the C++ function is gamma_ctor.
+VS_REGISTER_HOTFIX(vision, Gamma)
+VS_EXPORT_API vision::NodeConstructor<vision::Gamma> *gamma_ctor() __asm__("gamma");
+VS_EXPORT_API vision::NodeConstructor<vision::Gamma> *gamma_ctor() {
+    static vision::NodeConstructor<vision::Gamma> ret;
+    return &ret;
+}
+#endif
 VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, Clamp, clamp)
