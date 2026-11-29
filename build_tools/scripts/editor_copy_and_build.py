@@ -245,16 +245,35 @@ def _select_npm_tmp_dir(frontend_dir: Path) -> Optional[Path]:
     return None
 
 
+def node_layout(node_dir: Path) -> tuple[Optional[Path], Optional[Path]]:
+    """Return (npm, bin directory) inside an unpacked Node distribution.
+
+    The official Windows archive keeps npm.cmd beside node.exe; the POSIX archives
+    put both under bin/. A caller that only prepends node_dir to PATH finds npm on
+    Windows and nothing on Linux, where npm's shebang also needs node on PATH.
+    """
+    if os.name == "nt":
+        candidates = (node_dir / "npm.cmd", node_dir / "npm.exe", node_dir / "npm")
+        bin_dir = node_dir
+    else:
+        candidates = (node_dir / "bin" / "npm", node_dir / "npm")
+        bin_dir = node_dir / "bin"
+    npm = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if not bin_dir.is_dir():
+        bin_dir = node_dir
+    return npm, bin_dir
+
+
 def maybe_run_npm(frontend_dir: Path, node_dir: Path) -> int:
     if not frontend_dir.is_dir():
         echo(f"[npm-build] ERROR: Frontend directory not found: {frontend_dir}")
         return 1
-    npm_cmd = node_dir / ("npm.cmd" if os.name == "nt" else "npm")
-    if not npm_cmd.is_file():
-        echo(f"[npm-build] ERROR: npm executable not found: {npm_cmd}")
+    npm_cmd, bin_dir = node_layout(node_dir)
+    if npm_cmd is None:
+        echo(f"[npm-build] ERROR: npm executable not found under {node_dir}")
         return 127
     env = os.environ.copy()
-    env["PATH"] = str(node_dir) + os.pathsep + env.get("PATH", "")
+    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     tmp_dir = _select_npm_tmp_dir(frontend_dir)
     if tmp_dir is not None:
         for key in ("TMP", "TEMP", "TMPDIR"):
