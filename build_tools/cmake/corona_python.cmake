@@ -10,8 +10,7 @@
 # 2. Point CMake's FindPython at that environment. FindPython reports the venv
 #    interpreter but takes headers, the import library and the shared runtime from
 #    the base installation, which is what embedding needs.
-# 3. Assert the interpreter is CPython 3.13.x to match the ABI (python313.lib) and
-#    resolve the base prefix the packaged runtime is deployed from.
+# 3. Resolve the base prefix the packaged runtime is deployed from.
 # 4. Validate requirements listed in `CoronaEngine/embedded_python/requirements.txt` via
 #    `check_pip_modules.py`, optionally installing missing packages. Only runs
 #    when `BUILD_CORONA_EDITOR` is enabled.
@@ -36,17 +35,8 @@ endif()
 # Discover the project virtual environment
 # ------------------------------------------------------------------------------
 include(corona_venv)
-corona_ensure_dev_venv("${PROJECT_SOURCE_DIR}" _corona_dev_python)
+corona_ensure_dev_venv("${PROJECT_SOURCE_DIR}" Python_EXECUTABLE)
 corona_venv_dir("${PROJECT_SOURCE_DIR}" _corona_venv)
-corona_venv_python("${_corona_venv}" _corona_venv_python)
-corona_venv_scripts_dir("${_corona_venv}" _corona_venv_scripts)
-
-if(NOT EXISTS "${_corona_venv_python}")
-    message(FATAL_ERROR
-        "[Python] The project virtual environment is missing: ${_corona_venv_python}\n"
-        "  Run 'python build_tools/dev.py configure' with a CPython ${CORONA_PYTHON_VERSION} "
-        "interpreter, or delete .venv and re-run the CMake configure step.")
-endif()
 
 message(STATUS "[Python] Using virtual environment: ${_corona_venv}")
 
@@ -64,27 +54,6 @@ set(Python_FIND_STRATEGY   LOCATION)   # honour ROOT_DIR location
 set(Python_FIND_REGISTRY   NEVER)      # ignore Python installs registered in the Windows registry
 set(Python_FIND_VIRTUALENV STANDARD)   # resolve base prefix for the Development component
 
-find_package(Python COMPONENTS Interpreter Development Development.Module REQUIRED)
-
-# Verify the discovered interpreter really is the project environment's.
-get_filename_component(_corona_py_real "${Python_EXECUTABLE}" REALPATH)
-get_filename_component(_corona_venv_real "${_corona_venv_python}" REALPATH)
-
-if(NOT _corona_py_real STREQUAL _corona_venv_real)
-    message(FATAL_ERROR
-        "[Python] 解释器不是项目虚拟环境的解释器，拒绝继续。\n"
-        "  找到: ${Python_EXECUTABLE}\n"
-        "  期望: ${_corona_venv_python}")
-endif()
-
-# Verify Python version is 3.13.x to match the ABI (python313.lib)
-if(NOT Python_VERSION MATCHES "^3\\.13\\.")
-    message(FATAL_ERROR
-        "[Python] 需要 Python 3.13.x 以匹配 python313.lib ABI，实际为 ${Python_VERSION}\n"
-        "  虚拟环境 ${_corona_venv} 的解释器版本不正确。\n"
-        "  删除 .venv 后用 CPython 3.13 重新配置。")
-endif()
-
 # The virtual environment holds site-packages only: the standard library, the
 # import library and the shared runtime live in the base installation it was
 # created from. The packaged runtime must be deployed from there.
@@ -101,8 +70,17 @@ if(NOT _corona_base_prefix_result EQUAL 0 OR Python_BASE_PREFIX STREQUAL "")
         "the packaged runtime cannot be located without it.")
 endif()
 
-unset(_corona_py_real)
-unset(_corona_venv_real)
+file(TO_CMAKE_PATH "${Python_BASE_PREFIX}" Python_BASE_PREFIX)
+if(WIN32)
+    # CMake 4.0 refreshes the import library on a version switch but can retain
+    # the previous DLL as the runtime location of Python::Python.
+    unset(_Python_RUNTIME_LIBRARY_RELEASE CACHE)
+    unset(_Python_RUNTIME_LIBRARY_DEBUG CACHE)
+    # Some Windows distributions keep Python.h under include/python.
+    find_path(Python_INCLUDE_DIR Python.h PATHS "${Python_BASE_PREFIX}/include"
+              PATH_SUFFIXES python NO_DEFAULT_PATH NO_CACHE)
+endif()
+find_package(Python ${CORONA_PYTHON_MIN_VERSION}...<4 COMPONENTS Interpreter Development REQUIRED)
 
 message(STATUS "[Python] Final chosen interpreter: ${Python_EXECUTABLE} (${Python_VERSION})")
 

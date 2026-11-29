@@ -145,7 +145,10 @@ def extract(archive: Path, kind: str, destination: Path) -> None:
             with zipfile.ZipFile(archive) as bundle:
                 bundle.extractall(staging)
         else:
-            with tarfile.open(archive, f"r:{'xz' if kind == 'tar.xz' else 'gz'}") as bundle:
+            archive_reader = tarfile
+            if not hasattr(tarfile, "data_filter"):
+                from backports import tarfile as archive_reader
+            with archive_reader.open(archive, f"r:{'xz' if kind == 'tar.xz' else 'gz'}") as bundle:
                 bundle.extractall(staging, filter="data")
         entries = list(staging.iterdir())
         if len(entries) != 1 or not entries[0].is_dir():
