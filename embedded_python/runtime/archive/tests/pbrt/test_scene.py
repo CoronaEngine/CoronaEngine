@@ -1,4 +1,4 @@
-"""PBRT scene import retains graphics state and explicit unsupported-media diagnostics."""
+"""PBRT scene import retains graphics state and named media."""
 from runtime.archive.pbrt import read_scene
 
 
@@ -29,7 +29,7 @@ ObjectInstance "ball"
     assert (camera["width"], camera["height"], camera["fov"]) == (320, 240, 45.)
 
 
-def test_medium_directives_keep_explicit_deferred_diagnostic(tmp_path):
+def test_medium_directives_import_homogeneous_media(tmp_path):
     source = tmp_path / "scene.pbrt"
     source.write_text('''
 WorldBegin
@@ -40,8 +40,7 @@ Shape "sphere"
 
     result = read_scene(source, cache_directory=tmp_path / "geometry")
 
-    warnings = [item for item in result["diagnostics"] if item["code"] == "MEDIUM_DEFERRED"]
-    assert sum(item["count"] for item in warnings) == 2
-    assert all(item["requires_confirmation"] for item in warnings)
-    assert "media" not in result["scene"]
+    assert not result["diagnostics"]
+    assert result["scene"]["media"]["mediums"][0]["id"] == "fog"
+    assert result["scene"]["actors"][0]["medium_interface"] == {"inside": "fog", "outside": None}
     assert len(result["scene"]["actors"]) == 1

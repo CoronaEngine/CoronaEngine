@@ -1,7 +1,7 @@
 """Exact finite-domain regression for ReSTIR DI's initial visibility MIS.
 
 Run with Python's standard library only:
-    python vision/src/tests/test_restir_visibility_mis.py
+    python src/vision/tests/test_restir_visibility_mis.py
 
 The model enumerates proposal draws AND each streaming reservoir replacement.
 It is a mathematical regression, not an execution of the GPU shader. Kitchen

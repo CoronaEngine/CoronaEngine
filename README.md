@@ -7,7 +7,7 @@
 | 工具 | 要求 |
 | --- | --- |
 | Git | 系统前置要求，构建不会代装。首次获取本仓库源码也需要 Git 或其他下载方式 |
-| CPython | 常规 GIL 版本的 Python 3.10 及以上（3.x），包含开发头文件和链接库。引擎按选中的次版本编译并打包对应运行时 |
+| CPython | 支持启用 GIL 的 CPython 3.10 及以上 3.x 版本，需要开发头文件和链接库。引擎按选中的次版本编译并打包对应运行时。自动查找不到支持的解释器时，构建会下载锁定的发行包 |
 | CMake | 4.0 或更高版本，与 Horizon 的最低要求一致 |
 | Ninja | 工程使用 Ninja Multi-Config。由 pip 安装进 `.venv`，也可复用 PATH 中可用的 Ninja |
 | Visual Studio 或 Build Tools | 安装“使用 C++ 的桌面开发”、MSVC x64/x86 工具集与 Windows SDK |
@@ -17,7 +17,13 @@
 
 CMake Configure 会在仓库根目录创建或复用 `.venv`（可用 `CORONA_VENV` 指定其他位置），
 并在其中安装 `build_tools/requirements-build.txt` 锁定的构建依赖。
-首次配置优先使用 `-DCORONA_PYTHON=<解释器路径>`，自动查找会尝试 Windows 的 `py -3` 和 PATH 上的 Python。
+首次配置可用 `-DCORONA_PYTHON=<解释器路径>` 指定版本。自动选择时，Windows 先尝试 `py -3`，
+随后各平台依次尝试 PATH 上的 `python3`、`python` 和 CMake 能找到的其他受支持解释器。
+如果本机查找失败，构建会下载并校验锁定的 python-build-standalone 发行包（当前为 CPython 3.13.18），
+解压到 `.workspace/cache/tools/python/<版本>/`，再用它创建虚拟环境。
+该发行包包含开发头文件和链接库，覆盖 Windows x64、Linux x86_64 和 macOS arm64/x86_64。
+离线配置可用 `CORONA_MANAGED_PYTHON_DIR` 指向已解压发行包的父目录（其下应有 `python/`）。
+
 后续配置复用该虚拟环境。切换 Python 次版本时，可用 `CORONA_VENV` 指向单独的虚拟环境，再重新配置并编译。
 分别发布多个次版本的产物时，可用 `-B` 为每个版本指定独立的构建目录。
 `.venv` 已加入 `.gitignore`。
@@ -64,6 +70,8 @@ Horizon 和 CoronaEditor 统一由 `build_tools/git_workspace.py` 管理，分�
 并递归初始化该提交记录的子模块，不经过临时克隆目录。失败时清理本次新建的目录，以便重试。
 Python 中的 commit 是构建基准。已有副本的 HEAD 与它一致时直接复用；不一致时切换到该 commit 并更新子模块，目标提交本地缺失时才获取远端。
 切换由普通 Git checkout 保护：不冲突的修改及未跟踪文件会保留，不因工作区有修改就直接报错。
+同步和 `status` 还会指出"本地改动的路径在锁定提交里已不存在"的情况（通常是上游把文件移走了）：
+这类改动无法合回，应迁移到新位置而不是 stash；checkout 被拒时错误信息里也会列出这些路径。
 只有切换确实会覆盖本地内容、目标提交不可用或子模块同步失败等实际错误才终止；不会退回使用其他版本继续构建。
 HEAD 已一致时仍允许本地修改参与构建。
 同步保留含有额外提交的分支，必要时检出为 detached HEAD；已有浅克隆在需要目标提交时才补全历史。

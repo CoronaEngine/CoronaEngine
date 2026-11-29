@@ -121,6 +121,13 @@ class WorkspaceContract:
         git(self.seed, "checkout", "--quiet", "--force", "main")
         return commit
 
+    def remove_from_origin(self, path: str) -> str:
+        """Delete ``path`` on origin/main, the way moving a file elsewhere does."""
+        git(self.seed, "rm", "-q", path)
+        git(self.seed, "commit", "-m", f"remove {path}")
+        git(self.seed, "push", "upstream", "main")
+        return git(self.seed, "rev-parse", "HEAD")
+
     def origin_subject(self) -> str:
         return git(self.origin, "log", "-1", "--format=%s", "main")
 
@@ -586,6 +593,49 @@ class WorkspaceContract:
         self.workspace = good
         self.clone()
         self.assertEqual(git(self.worktree / "plugins/module", "rev-parse", "HEAD"), first)
+
+
+    # -- local edits stranded on paths the pin moved ---------------------------
+
+    def test_local_edit_of_a_path_the_pin_removed_is_named(self) -> None:
+        """Editing a file the pin deleted must not fork silently on a dead path."""
+        self.clone()
+        (self.worktree / "stable.txt").write_text("local rewrite\n", encoding="utf-8")
+        self.set_baseline(self.remove_from_origin("stable.txt"))
+        with self.assertRaises(RuntimeError) as raised:
+            self.clone()
+        self.assertIn("stable.txt", str(raised.exception))
+        self.assertIn("moved upstream", str(raised.exception))
+        # Git refused the switch, so the developer's work is still on disk.
+        self.assertEqual((self.worktree / "stable.txt").read_text(encoding="utf-8"), "local rewrite\n")
+        self.assertEqual(self.head(), self.locked)
+
+    def test_status_names_local_edits_the_pin_dropped(self) -> None:
+        self.clone()
+        (self.worktree / "stable.txt").write_text("local rewrite\n", encoding="utf-8")
+        self.set_baseline(self.remove_from_origin("stable.txt"))
+        # Inspection never fetches; make the pin available the way a sync would.
+        git(self.worktree, "fetch", "origin", "main")
+        self.assertEqual(
+            git_workspace.stale_workspace_paths(self.repo_root, self.workspace), ("stable.txt",)
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as buffer:
+            git_workspace.print_stale_local_paths(self.workspace, ("stable.txt",))
+        self.assertIn("stable.txt", buffer.getvalue())
+
+    def test_local_edit_of_a_path_the_pin_keeps_is_not_reported(self) -> None:
+        self.clone()
+        (self.worktree / "stable.txt").write_text("local rewrite\n", encoding="utf-8")
+        self.set_baseline(self.advance_origin("newer\n"))
+        git(self.worktree, "fetch", "origin", "main")
+        self.assertEqual(git_workspace.stale_workspace_paths(self.repo_root, self.workspace), ())
+
+    def test_new_untracked_files_are_not_reported_as_moved(self) -> None:
+        self.clone()
+        (self.worktree / "brand-new.txt").write_text("work in progress\n", encoding="utf-8")
+        self.set_baseline(self.advance_origin("newer\n"))
+        git(self.worktree, "fetch", "origin", "main")
+        self.assertEqual(git_workspace.stale_workspace_paths(self.repo_root, self.workspace), ())
 
 
 class HorizonWorkspaceTests(WorkspaceContract, unittest.TestCase):

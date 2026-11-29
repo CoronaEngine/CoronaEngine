@@ -9,8 +9,8 @@ ROOT=Path(__file__).resolve().parents[3]
 
 
 def test_actual_shadow_wrapper_preserves_framework_proposal_draws_and_classifies_infinite():
-    header=(ROOT/'vision/src/base/integral/restir_shadow.h').read_text(encoding='utf-8-sig')
-    framework=(ROOT/'vision/src/base/illumination/lightsampler.cpp').read_text(encoding='utf-8-sig')
+    header=(ROOT/'src/vision/base/integral/restir_shadow.h').read_text(encoding='utf-8-sig')
+    framework=(ROOT/'src/vision/base/illumination/lightsampler.cpp').read_text(encoding='utf-8-sig')
     old=extract_function(framework,'LightSample LightSampler::sample_wi(const LightSampleContext &lsc, TSampler &sampler,')
     old=old.replace('LightSampler::sample_wi','sample_wi',1)
     helpers='\n'.join(extract_function(header,s) for s in (

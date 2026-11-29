@@ -1056,6 +1056,7 @@ struct OpticsSystem::VisionPipelineRuntime {
     bool engine_geometry_ready{false};
     bool engine_geometry_available{false};
     bool participating_media{false};
+    std::shared_ptr<const nlohmann::json> authored_media;
     std::size_t applied_signature{0};
     std::size_t pending_signature{0};
     uint32_t rebuild_retries{0};
@@ -1417,6 +1418,7 @@ OpticsSystem::VisionPipelineRuntime& OpticsSystem::get_or_create_runtime(
             ? std::make_shared<VisionSceneResource>() : get_or_create_vision_scene_resource();
         it->second->mode = key.mode;
         it->second->participating_media = key.participating_media;
+        it->second->authored_media = key.authored_media;
         CFW_LOG_INFO("OpticsSystem: created Vision runtime ({})",
                      describe_vision_pipeline_key(key));
     } else if (!it->second->scene_resource) {
@@ -2406,7 +2408,7 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         runtime.wait_for_geometry_users();
         pipeline->activate_view_context(0u);
         auto& scene = pipeline->scene();
-        result = Vision::build_vision_geometry(scene);
+        result = Vision::build_vision_geometry(scene, runtime.authored_media.get());
         if (!result.complete()) return result;
         if (runtime.scene_resource) {
             sync_logical_instances_from_pipeline_scene(*runtime.scene_resource, scene);
@@ -3187,7 +3189,7 @@ bool OpticsSystem::initialize_engine_built_vision_runtime(VisionPipelineRuntime&
             Vision::configure_vision_media(scene, key.authored_media.get(), true);
         }
         const auto build_signature = compute_vision_scene_signature();
-        auto build_result = Vision::build_vision_geometry(scene);
+        auto build_result = Vision::build_vision_geometry(scene, key.authored_media.get());
         sync_logical_instances_from_pipeline_scene(*scene_resource, scene);
 
         const auto env = engine_vision_environment();

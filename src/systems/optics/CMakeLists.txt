@@ -32,13 +32,13 @@ corona_add_system(optics
         Horizon
         corona::resource::manager
     INCLUDE_DIRS
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 
 target_link_libraries(corona_optics_system PRIVATE horizon::volk)
 
 # vision-all_libs is linked PRIVATEly here on purpose: vision bundles its own
-# copy of Dear ImGui v1.80 under vision/src/ext/window/imgui and exposes it via
+# copy of Dear ImGui v1.80 under src/vision/ext/window/imgui and exposes it via
 # PUBLIC include directories on vision-window-imgui. If propagated transitively
 # to CoronaEngine, that include path is searched before build/_deps/imgui-src
 # (v1.92.5), causing <imgui.h> to resolve to the old bundled copy and breaking

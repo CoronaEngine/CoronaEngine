@@ -10,7 +10,9 @@ from ..external_scene import SceneBuilder
 from ..geometry_cache import primitive, write_obj
 from ..cameras import finite, perspective_camera, resolution, vertical_fov
 from .appearance import Appearance
+from .media import PbrtMedia
 from ..appearance import principled
+from ..mediums import validate_media
 
 
 _TOKEN = re.compile(r'\s+|#[^\n]*|"((?:[^"\\]|\\.)*)"|([\[\]])|([^\s\[\]"#]+)')
@@ -133,10 +135,12 @@ class State:
     shape_attributes: dict = field(default_factory=dict)
     material: dict = field(default_factory=principled)
     emission: dict = field(default_factory=dict)
+    medium_interface: dict | None = None
 
     def copy(self):
         return State([list(m) for m in self.matrices], self.active, self.reverse,
-                     {name: list(values) for name, values in self.shape_attributes.items()}, self.material, self.emission)
+                     {name: list(values) for name, values in self.shape_attributes.items()}, self.material, self.emission,
+                     self.medium_interface)
 
 
 def ply_has_vertex_normals(path):
@@ -165,6 +169,8 @@ def read_scene(source, *, cache_directory=None):
     builder = SceneBuilder(source, "pbrt4", cache_directory)
     root = Path(source).resolve().parent
     appearance = Appearance(builder, root)
+    media = PbrtMedia()
+    builder.media = media.media
     state, scopes, coordinates, objects = State(), [], {}, {}
     object_name = None
     in_world = False
@@ -175,9 +181,14 @@ def read_scene(source, *, cache_directory=None):
         if object_name is not None:
             objects[object_name].append(record)
         else:
-            path, matrix, reverse, kind, name, material = record
+            path, matrix, reverse, kind, name, material, interface = record
+            if kind == 'medium_boundary':
+                media.boundary(path, matrix, interface, reverse)
+                return
             builder.add(path, matrix, name, flip_normals=reverse,
                         face_normals=flat_normals.get(path,False), kind=kind, material=material)
+            if interface is not None and interface['inside'] != interface['outside']:
+                builder.actors[-1]['medium_interface'] = dict(interface)
 
     def process(path, chain=()):
         nonlocal state, object_name, in_world, coordinates, camera_description, film_description
@@ -274,6 +285,8 @@ def read_scene(source, *, cache_directory=None):
                     for i in state.active:
                         state.matrices[i] = m if command in {"Identity", "Transform"} else tr.multiply(state.matrices[i], m)
                 elif command == "Camera":
+                    if state.medium_interface and state.medium_interface['outside'] is not None:
+                        raise ValueError('Explicit PBRT camera media are not yet supported')
                     if in_world:
                         raise ValueError("Camera must precede WorldBegin")
                     if values[0] != "perspective":
@@ -297,8 +310,8 @@ def read_scene(source, *, cache_directory=None):
                         builder.warning("ANIMATED_GEOMETRY_UNSUPPORTED", "Skipped animated instance", path)
                         continue
                     # ReverseOrientation belongs to shapes in the object definition.
-                    for model, matrix, reverse, kind, name, material in objects[values[0]]:
-                        append((model, tr.multiply(state.matrices[0], matrix), reverse, kind, name, material))
+                    for model, matrix, reverse, kind, name, material, interface in objects[values[0]]:
+                        append((model, tr.multiply(state.matrices[0], matrix), reverse, kind, name, material, interface))
                 elif command == "Texture":
                     appearance.textures[values[0]] = (values[1],values[2],parameters(args[3:]))
                 elif command == "MakeNamedMaterial":
@@ -312,8 +325,10 @@ def read_scene(source, *, cache_directory=None):
                     state.emission = appearance.emission(parameters(args[1:])) if values[0] else {}
                 elif command == "LightSource":
                     appearance.light(values[0],parameters(args[1:]),list(state.matrices[0]),f"{path.stem}:{line}")
-                elif command in {"MakeNamedMedium", "MediumInterface"}:
-                    builder.warning("MEDIUM_DEFERRED", "Volume transport is deferred", path)
+                elif command == "MakeNamedMedium":
+                    media.define(values[0], parameters(args[1:]))
+                elif command == "MediumInterface":
+                    state.medium_interface = media.interface(values)
                 elif command == "ColorSpace":
                     if values[0] != "srgb":
                         builder.warning("COLOR_SPACE_APPROXIMATION", f"{values[0]} interpreted in working RGB", path)
@@ -321,18 +336,23 @@ def read_scene(source, *, cache_directory=None):
                     if not in_world:
                         raise ValueError("Shape outside WorldBegin")
                     kind = values[0]
-                    if state.material.get("boundary_only") and not state.emission:
-                        continue
+                    boundary_only = state.material.get("boundary_only") and not state.emission
                     if kind not in {"plymesh", "trianglemesh", "sphere", "disk"}:
+                        if boundary_only and state.medium_interface:
+                            raise ValueError(f"Unsupported null medium boundary shape: {kind}")
                         builder.warning("UNSUPPORTED_SHAPE", f"Skipped unsupported PBRT shape '{kind}'", path, kind)
                         continue
                     if state.matrices[0] != state.matrices[1]:
+                        if boundary_only and state.medium_interface:
+                            raise ValueError('Animated medium boundaries are unsupported')
                         builder.warning("ANIMATED_GEOMETRY_UNSUPPORTED", "Skipped animated shape", path, kind)
                         continue
                     # Explicit Shape parameters override inherited Attribute
                     # defaults. Later Attribute declarations override earlier ones.
                     props = {**state.shape_attributes, **parameters(args[1:])}
                     if "alpha" in props:
+                        if boundary_only:
+                            raise ValueError('Alpha-masked medium boundaries are unsupported')
                         builder.warning("MATERIAL_FEATURE_DEFERRED", "Shape alpha ignored; no new opacity BSDF support", path)
                     if kind == "plymesh":
                         model = root / props["filename"][0]
@@ -354,11 +374,17 @@ def read_scene(source, *, cache_directory=None):
                         if "innerradius" in props:
                             kwargs["inner_radius"] = float(props["innerradius"][0])
                         model = primitive(kind, directory=cache_directory, **kwargs)
+                    if boundary_only:
+                        if state.medium_interface and state.medium_interface['inside'] != state.medium_interface['outside']:
+                            append((model, list(state.matrices[0]), state.reverse, 'medium_boundary',
+                                    f'{path.stem}:{line}', {}, state.medium_interface))
+                        continue
                     material = {**state.material, **state.emission}
                     if material.pop("boundary_only",False):
                         material["base_color"] = [0.]*3
                         builder.warning("MATERIAL_APPROXIMATION", "Emissive interface uses opaque black Principled",path)
-                    append((model, list(state.matrices[0]), state.reverse, kind, f"{path.stem}:{line}", material))
+                    append((model, list(state.matrices[0]), state.reverse, kind, f"{path.stem}:{line}", material,
+                            state.medium_interface))
                 elif command not in {"Integrator", "Sampler", "PixelFilter", "Accelerator", "Option",
                                      "ColorSpace", "MakeNamedMaterial", "NamedMaterial", "Material", "Texture",
                                      "LightSource", "AreaLightSource", "MakeNamedMedium", "MediumInterface"}:
@@ -371,4 +397,5 @@ def read_scene(source, *, cache_directory=None):
     if camera_description is not None:
         matrix, props = camera_description
         builder.cameras.append(source_camera(matrix, props, film_description))
+    validate_media(media.media, builder.actors)
     return builder.snapshot()

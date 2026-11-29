@@ -36,7 +36,7 @@ set_tests_properties(EngineStartupConfigTests EngineStartupConfigDeploymentTests
 # and could never link. Nothing references it any more.
 
 add_executable(corona_vision_reblur_tests test_vision_reblur.cpp)
-target_include_directories(corona_vision_reblur_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+target_include_directories(corona_vision_reblur_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_reblur_tests PRIVATE
     corona::engine vision-all_libs vision-reblur-kernels)
 add_test(NAME VisionReblurTests COMMAND corona_vision_reblur_tests)
@@ -46,7 +46,7 @@ set_tests_properties(VisionReblurTests PROPERTIES
 
 if(TARGET vision-reblur-scheduler)
     add_executable(corona_vision_reblur_edsl_tests test_vision_reblur_edsl.cpp)
-    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_edsl_tests PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
     add_test(NAME VisionReblurEdslTests COMMAND corona_vision_reblur_edsl_tests)
@@ -55,12 +55,12 @@ if(TARGET vision-reblur-scheduler)
         RUN_SERIAL TRUE TIMEOUT 300)
 
     add_executable(corona_vision_reblur_replay test_vision_reblur_replay.cpp)
-    target_include_directories(corona_vision_reblur_replay PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+    target_include_directories(corona_vision_reblur_replay PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_replay PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
 
     add_executable(corona_vision_reblur_scheduler_tests test_vision_reblur_scheduler.cpp)
-    target_include_directories(corona_vision_reblur_scheduler_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+    target_include_directories(corona_vision_reblur_scheduler_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_scheduler_tests PRIVATE vision-reblur-scheduler nlohmann_json::nlohmann_json)
     add_test(NAME VisionReblurSchedulerTests COMMAND corona_vision_reblur_scheduler_tests
         --digest-fixture "${CMAKE_CURRENT_SOURCE_DIR}/data/reblur-scheduler-4.14.3.json")
@@ -77,7 +77,7 @@ if(TARGET test-thin-lens)
         RUN_SERIAL TRUE TIMEOUT 300)
 endif()
 add_executable(corona_vision_relax_scene_tests test_vision_relax_producers.cpp)
-target_include_directories(corona_vision_relax_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+target_include_directories(corona_vision_relax_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_relax_scene_tests PRIVATE corona::engine vision-all_libs vision-relax-filter)
 add_test(NAME VisionRelaxPT COMMAND corona_vision_relax_scene_tests pt)
 add_test(NAME VisionRelaxReSTIR COMMAND corona_vision_relax_scene_tests restir)
@@ -87,7 +87,7 @@ set_tests_properties(VisionRelaxPT VisionRelaxReSTIR VisionRelaxLifecycle PROPER
     RUN_SERIAL TRUE TIMEOUT 300)
 
 add_executable(corona_vision_relax_tests test_vision_relax.cpp test_vision_relax_passes.cpp)
-target_include_directories(corona_vision_relax_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+target_include_directories(corona_vision_relax_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_relax_tests PRIVATE vision-relax-filter)
 add_test(NAME VisionRelaxHelpers COMMAND corona_vision_relax_tests helpers)
 add_test(NAME VisionRelaxPrepass COMMAND corona_vision_relax_tests prepass)
@@ -109,7 +109,7 @@ set_tests_properties(VisionShaderBindingTests PROPERTIES
 
 add_executable(corona_vision_skinned_geometry_tests test_vision_skinned_geometry.cpp)
 target_include_directories(corona_vision_skinned_geometry_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/src/systems/mechanics ${CMAKE_SOURCE_DIR}/vision/src)
+    ${PROJECT_SOURCE_DIR}/src/systems/mechanics ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_skinned_geometry_tests PRIVATE corona::engine corona_mechanics_system vision-all_libs)
 add_test(NAME VisionSkinnedGeometryTests COMMAND corona_vision_skinned_geometry_tests)
 set_tests_properties(VisionSkinnedGeometryTests PROPERTIES
@@ -122,7 +122,7 @@ add_executable(corona_vision_engine_scene_tests
 target_include_directories(corona_vision_engine_scene_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src/systems/optics
-    ${CMAKE_SOURCE_DIR}/vision/src)
+    ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_engine_scene_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionEngineSceneTests COMMAND corona_vision_engine_scene_tests)
@@ -147,7 +147,7 @@ add_executable(corona_vision_restir_estimator_tests
     test_vision_restir_continuation.cpp
     test_vision_principled_stable_planes.cpp)
 target_include_directories(corona_vision_restir_estimator_tests PRIVATE
-    ${CMAKE_SOURCE_DIR}/vision/src)
+    ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_restir_estimator_tests PRIVATE
     corona::engine vision-all_libs vision-integrator-ReSTIR)
 add_test(NAME VisionReSTIREstimatorTests COMMAND corona_vision_restir_estimator_tests)
@@ -167,12 +167,12 @@ set_tests_properties(VisionReSTIREstimatorTests PROPERTIES
     RUN_SERIAL TRUE
     TIMEOUT 900)
 add_test(NAME VisionReSTIRVisibilityMIS
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/vision/src/tests/test_restir_visibility_mis.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_visibility_mis.py)
 set_tests_properties(VisionReSTIRVisibilityMIS PROPERTIES TIMEOUT 30)
 add_test(NAME VisionReSTIRPairwiseMIS
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/vision/src/tests/test_restir_pairwise_mis.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_pairwise_mis.py)
 add_test(NAME VisionReSTIRGISupport
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/vision/src/tests/test_restir_gi_support.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_gi_support.py)
 set_tests_properties(VisionReSTIRPairwiseMIS VisionReSTIRGISupport PROPERTIES TIMEOUT 30)
 
 

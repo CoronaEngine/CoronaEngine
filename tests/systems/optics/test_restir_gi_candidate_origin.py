@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_candidate_side_preserves_trace_origin():
-    interaction = (ROOT/'vision/src/base/scattering/interaction.h').read_text(encoding='utf-8')
+    interaction = (ROOT/'src/vision/base/scattering/interaction.h').read_text(encoding='utf-8')
     rtx = (ROOT/'Horizon/src/dsl/types/rtx.h').read_text(encoding='utf-8')
     offset = _definition(rtx, 'inline float3 offset_ray_origin(')
     oriented = _definition(interaction, 'inline auto offset_ray_origin(Pos &&p_in, Normal n_in, W w)')

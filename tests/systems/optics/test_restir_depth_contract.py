@@ -156,8 +156,8 @@ def _json_include():
 
 
 def test_public_total_depth_api_roundtrip_and_atomic_rejection():
-    source = (ROOT/'vision/src/render_core/integrator/rt.cpp').read_text(encoding='utf-8')
-    base = (ROOT/'vision/src/base/integral/integrator.cpp').read_text(encoding='utf-8')
+    source = (ROOT/'src/vision/render_core/integrator/rt.cpp').read_text(encoding='utf-8')
+    base = (ROOT/'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8')
     replacements = {
         '__CONSTRUCTOR__': body(source, 'explicit RealTimeIntegrator(')[1],
         '__RT_MERGE__': body(source, 'static bool merge_restir_settings(')[1],
@@ -173,8 +173,8 @@ def test_public_total_depth_api_roundtrip_and_atomic_rejection():
 
 
 def test_public_total_depth_gui_and_runtime_parameters():
-    rt = (ROOT/'vision/src/render_core/integrator/rt.cpp').read_text(encoding='utf-8')
-    base = (ROOT/'vision/src/base/integral/integrator.cpp').read_text(encoding='utf-8')
+    rt = (ROOT/'src/vision/render_core/integrator/rt.cpp').read_text(encoding='utf-8')
+    base = (ROOT/'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8')
     base_ui = body(base, 'bool IlluminationIntegrator::render_UI(')[1]
     token = '    bool render_UI(Widgets *widgets) noexcept override'
     ui = ''.join(body(rt, token)) if token in rt else ''
