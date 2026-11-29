@@ -98,6 +98,7 @@ void toggle_camera_maximized(int tab_id) {
                              ? SDL_GetWindowFromID(tab->platform_window_id)
                              : nullptr;
     if (!window) {
+#ifdef _WIN32
         auto* hwnd = static_cast<HWND>(tab->platform_handle_raw);
         if (!hwnd) {
             CFW_LOG_WARNING("toggleMaximizeThisCameraView skipped: no SDL window or HWND, tab_id={}, window_id={}",
@@ -118,6 +119,10 @@ void toggle_camera_maximized(int tab_id) {
         }
         // Keep the mode shadow faithful so a presentation setter can compare with it.
         s_camera_window_modes[tab_id].mode = IsZoomed(hwnd) ? 1 : 0;
+#else
+        // SDL owns the window off Windows; reaching this point means it is gone.
+        CFW_LOG_WARNING("toggleMaximizeThisCameraView skipped: no SDL window for tab_id={}", tab_id);
+#endif
         return;
     }
     const auto flags = SDL_GetWindowFlags(window);

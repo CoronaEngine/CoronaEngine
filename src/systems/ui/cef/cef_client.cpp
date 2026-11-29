@@ -149,6 +149,21 @@ void OffscreenRenderHandler::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, P
     (void)browser;
     (void)dirty_rects;
 
+#if !defined(_WIN32)
+    // Accelerated OSR hands the compositor a shared texture: a D3D11 handle on
+    // Windows, which is the only place this build requests it. A callback here
+    // means CEF took a transport the platform does not implement, so report it
+    // once instead of pretending to consume the frame.
+    (void)type;
+    (void)info;
+    static std::atomic_bool unsupported_reported{false};
+    if (!unsupported_reported.exchange(true, std::memory_order_relaxed)) {
+        CFW_LOG_WARNING(
+            "[CEF/OSR] accelerated paints are not implemented on this platform; "
+            "using the shared-memory paint path");
+    }
+    return;
+#else
     const auto handle = reinterpret_cast<std::uintptr_t>(info.shared_texture_handle);
 
     if (type == PET_POPUP) {
@@ -178,6 +193,7 @@ void OffscreenRenderHandler::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, P
     }
 
     probe_cef_shared_texture(handle, info.extra.coded_size.width, info.extra.coded_size.height);
+#endif  // _WIN32
 }
 
 void OffscreenRenderHandler::record_dirty_stats(PaintElementType type, const RectList& dirty_rects,

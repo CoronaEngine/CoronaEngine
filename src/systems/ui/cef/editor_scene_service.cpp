@@ -1,16 +1,17 @@
+#include <SDL3/SDL_events.h>
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
-#include <SDL3/SDL_events.h>
-#include <corona/systems/optics/optics_commands.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <iphlpapi.h>
-#include <shobjidl.h>
 #pragma comment(lib, "iphlpapi.lib")
 #endif
+// Platform-neutral commands: this header used to sit inside the Win32 block above,
+// which left OpticsUpdateCommand and the Optics enums undeclared off Windows.
+#include <corona/systems/optics/optics_commands.h>
 
 #include "browser_manager.h"
 #include <corona/utils/runtime_paths.h>
