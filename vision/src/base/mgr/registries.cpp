@@ -127,7 +127,13 @@ namespace registry_detail {
     auto now = std::chrono::system_clock::now();
     std::time_t now_time_t = std::chrono::system_clock::to_time_t(now);
     std::tm local_time{};
+#if defined(_WIN32)
     localtime_s(&local_time, &now_time_t);
+#else
+    // POSIX's counterpart takes the arguments the other way round and is named
+    // localtime_r; localtime_s is a Microsoft function.
+    localtime_r(&now_time_t, &local_time);
+#endif
     auto time_str = std::put_time(&local_time, "%Y-%m-%d %H:%M:%S");
     std::ostringstream oss;
     oss << time_str;

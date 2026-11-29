@@ -94,7 +94,9 @@ struct FileNameEditor {
     void sync(const fs::path &fn) noexcept {
         std::fill(std::begin(data), std::end(data), '\0');
         string stem = fn.stem().string();
-        size_t copy_count = std::min(stem.size(), len - 1ull);
+        // Explicit template argument: size() is size_t and len may be unsigned long
+        // long, which is a different type on LP64 and breaks std::min's deduction.
+        size_t copy_count = std::min<size_t>(stem.size(), static_cast<size_t>(len) - 1);
         for (size_t i = 0; i < copy_count; ++i) {
             data[i] = stem[i];
         }
