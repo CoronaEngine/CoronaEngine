@@ -55,9 +55,9 @@ class MsvcBuildEnvironmentTests(unittest.TestCase):
                 key, value = line.split("=", 1)
                 values[key.split(":", 1)[0]] = value
 
-        def run(*command):
+        def run(*command, env=environment):
             result = subprocess.run(
-                command, cwd=ROOT, env=environment,
+                command, cwd=ROOT, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120,
             )
             self.assertEqual(result.returncode, 0, result.stdout.decode("utf-8", errors="replace"))
@@ -76,7 +76,7 @@ class MsvcBuildEnvironmentTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (source / "main.cpp").write_text(
-                '#include "工程/value.h"\nint main() { return PROBE_VALUE; }\n',
+                '#include <cstdlib>\n#include "工程/value.h"\nint main() { return PROBE_VALUE; }\n',
                 encoding="utf-8",
             )
             (source / "工程").mkdir()
@@ -85,7 +85,10 @@ class MsvcBuildEnvironmentTests(unittest.TestCase):
             cmake = values["CMAKE_COMMAND"]
             run(cmake, "-S", str(source), "-B", str(build), "-G", "Ninja",
                 "-DCMAKE_MAKE_PROGRAM=" + values["CMAKE_MAKE_PROGRAM"])
-            run(cmake, "--build", str(build))
+            # IDE build processes need not inherit the configure process's toolchain.
+            build_env = {k: v for k, v in environment.items()
+                         if k.upper() not in {"INCLUDE", "LIB", "LIBPATH"}}
+            run(cmake, "--build", str(build), env=build_env)
             executable = str(build / "probe.exe")
             run(executable)
             # A second build is a no-op; then editing only the Unicode header

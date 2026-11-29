@@ -145,12 +145,7 @@ set_tests_properties(VisionGeometryGpuResourceTests VisionWorldBoundsGpuTests PR
 add_executable(corona_optics_storage_snapshot_tests
     test_storage_snapshot.cpp
 )
-target_include_directories(corona_optics_storage_snapshot_tests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${PROJECT_SOURCE_DIR}/include
-)
-target_link_libraries(corona_optics_storage_snapshot_tests PRIVATE Horizon)
+target_link_libraries(corona_optics_storage_snapshot_tests PRIVATE corona::engine)
 add_test(NAME OpticsStorageSnapshotTests
          COMMAND corona_optics_storage_snapshot_tests)
 
@@ -174,3 +169,9 @@ target_include_directories(corona_diagnostic_env_tests
 )
 add_test(NAME DiagnosticEnvTests
          COMMAND corona_diagnostic_env_tests)
+
+corona_use_vision_test_runtime(
+    corona_vision_material_adapter_tests
+    corona_vision_geometry_gpu_resource_tests
+    corona_vision_device_lifetime_tests
+)

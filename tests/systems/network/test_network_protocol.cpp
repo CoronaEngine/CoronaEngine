@@ -932,17 +932,12 @@ void test_actor_device_follow_camera_defaults_false_and_round_trips() {
 
     auto actor = hub.create_actor_component();
 
-    {
-        auto a = Corona::find_actor(actor);
-        expect_true(!a->follow_camera, "actor follow-camera flag defaults to false");
-    }
-    {
-        auto a = Corona::find_actor(actor);
-        a->follow_camera = true;
-    }
-    {
-        auto a = Corona::find_actor(actor);
-        expect_true(a->follow_camera, "actor follow-camera flag round trips");
+    auto* follow = Corona::find_follow_camera(actor);
+    expect_true(follow != nullptr, "new actor has a follow-camera component");
+    if (follow) {
+        expect_true(!follow->enabled, "actor follow-camera flag defaults to false");
+        follow->enabled = true;
+        expect_true(Corona::find_follow_camera(actor)->enabled, "actor follow-camera flag round trips");
     }
 
     hub.destroy_actor_component(actor);
@@ -1003,10 +998,7 @@ void test_network_identity_registry_resolves_actor_components() {
         auto* p = hub.try_profile(profile);
         p->optics_handle = optics;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-guid", actor),
@@ -1045,10 +1037,7 @@ void test_network_identity_registry_tracks_local_ownership() {
         auto* p = hub.try_profile(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-remote-owner", actor, false),
@@ -1081,10 +1070,7 @@ void test_network_identity_registry_applies_pending_ownership_override() {
         auto* p = hub.try_profile(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     registry.set_actor_ownership("actor-pending-owner", false);
@@ -1121,10 +1107,7 @@ void test_sync_engine_marks_actor_dirty_entries_with_guid() {
         auto* p = hub.try_profile(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-guid-sync", actor),
@@ -1202,10 +1185,7 @@ void test_sync_engine_emits_optics_but_not_local_handles() {
         p->geometry_handle = geometry;
         p->optics_handle = optics;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-transform-only", actor),
@@ -1267,10 +1247,7 @@ void test_sync_engine_does_not_emit_remote_owned_transform() {
         auto* p = hub.try_profile(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-remote-transform", actor, false),

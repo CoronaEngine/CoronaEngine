@@ -1,6 +1,6 @@
 #pragma once
 
-#include <horizon.h>
+#include <Horizon.h>
 
 #include <array>
 #include <cstdint>
@@ -24,7 +24,7 @@ class GpuCollisionPipeline {
     using Matrix = std::array<float, 16>;
     using Point = std::array<float, 3>;
     struct VertexSource {
-        Horizon::HardwareBuffer buffer;  // packed Resource::Vertex, stride 32
+        HardwareBuffer buffer;  // packed Resource::Vertex, stride 32
         std::uint32_t vertex_base{};
         std::uint32_t vertex_count{};
         Matrix transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};

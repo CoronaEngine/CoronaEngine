@@ -358,7 +358,7 @@ bool read_screenshot(const CefV8ValueList& arguments, SceneRequest& request) {
     for (int index = 0; index < 2; ++index)
         if (!arguments[index]->IsString() || arguments[index]->GetStringValue().empty()) return false;
     const auto options = arguments[2];
-    if (!object_keys(options, {"archive_session", "path"})) return false;
+    if (!object_keys(options, {"archive_session", "path", "render_frames", "warmup_frames", "timings_path", "timeout_seconds"})) return false;
     const auto session = options->GetValue("archive_session");
     if (!session || !session->IsString() || session->GetStringValue().empty()) return false;
     request.archive_session = session->GetStringValue().ToString();
@@ -370,6 +370,27 @@ bool read_screenshot(const CefV8ValueList& arguments, SceneRequest& request) {
         request.screenshot.path = path->GetStringValue().ToString();
         if (request.screenshot.path->find('\0') != std::string::npos) return false;
     }
+    const auto count = [&](const char* key, unsigned& output, unsigned minimum, unsigned maximum) {
+        if (!options->HasValue(key)) return true;
+        const auto value = options->GetValue(key);
+        if (!value || !(value->IsInt() || value->IsUInt() || value->IsDouble())) return false;
+        const auto number = value->GetDoubleValue();
+        if (!std::isfinite(number) || std::trunc(number) != number || number < minimum || number > maximum) return false;
+        output = static_cast<unsigned>(number);
+        return true;
+    };
+    if (!count("render_frames", request.screenshot.render_frames, 1, 1000000) ||
+        !count("warmup_frames", request.screenshot.warmup_frames, 0, 1000000) ||
+        !count("timeout_seconds", request.screenshot.timeout_seconds, 1, 86400)) return false;
+    if (options->HasValue("timings_path")) {
+        const auto path = options->GetValue("timings_path");
+        if (!path || !path->IsString() || path->GetStringValue().empty()) return false;
+        request.screenshot.timings_path = path->GetStringValue().ToString();
+        if (request.screenshot.timings_path.find('\0') != std::string::npos) return false;
+    }
+    // A batch must be noninteractive; timing/warmup options require a batch.
+    if (request.screenshot.render_frames && !request.screenshot.path) return false;
+    if ((options->HasValue("warmup_frames") || options->HasValue("timings_path")) && !request.screenshot.render_frames) return false;
     return true;
 }
 
@@ -721,6 +742,12 @@ CefRefPtr<CefV8Value> camera_render_settings_value(const CameraRenderSettingsSna
     result->SetValue("vision", vision, V8_PROPERTY_ATTRIBUTE_NONE);
     if (!snapshot.settings.is_discarded() && !snapshot.settings.is_null())
         result->SetValue("settings", json_to_v8(snapshot.settings), V8_PROPERTY_ATTRIBUTE_NONE);
+    if (!snapshot.effective.is_null()) {
+        result->SetValue("effective", json_to_v8(snapshot.effective), V8_PROPERTY_ATTRIBUTE_NONE);
+        result->SetValue("requested", json_to_v8(snapshot.requested), V8_PROPERTY_ATTRIBUTE_NONE);
+    }
+    if (!snapshot.contexts.is_null())
+        result->SetValue("contexts", json_to_v8(snapshot.contexts), V8_PROPERTY_ATTRIBUTE_NONE);
     return result;
 }
 

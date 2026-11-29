@@ -1,4 +1,4 @@
-"""Ninja provisioning, command boundaries and recovery of stale CMake caches."""
+"""Ninja discovery, PyPI installation and the commands that need it first."""
 
 from contextlib import contextmanager
 import os
@@ -13,18 +13,17 @@ from build_tools import dev, ninja_tool, workflow
 
 @pytest.fixture
 def environment(tmp_path, monkeypatch):
-    prefix = tmp_path / "Conda environment"
-    (prefix / "conda-meta").mkdir(parents=True)
+    """A project environment that contains no Ninja."""
+    prefix = tmp_path / "venv"
+    (prefix / "bin").mkdir(parents=True)
     monkeypatch.setattr(ninja_tool.sys, "prefix", str(prefix))
     monkeypatch.setattr(ninja_tool.shutil, "which", lambda name: None)
-    monkeypatch.setattr(ninja_tool, "find_conda", lambda selected: "project-conda")
     monkeypatch.setenv("PATH", str(tmp_path / "no-ninja"))
-    monkeypatch.setenv("CONDA_PREFIX", str(tmp_path / "unrelated-base"))
     return prefix
 
 
-def make_ninja(prefix):
-    executable = prefix / ("Library/bin/ninja.exe" if os.name == "nt" else "bin/ninja")
+def environment_ninja(prefix):
+    executable = prefix / ("Scripts/ninja.exe" if os.name == "nt" else "bin/ninja")
     executable.parent.mkdir(parents=True, exist_ok=True)
     executable.touch()
     return executable
@@ -35,12 +34,10 @@ def ninja_version(command, **kwargs):
 
 
 @pytest.mark.parametrize("source", ["path", "cache", "environment"])
-def test_reuses_existing_ninja_without_installing(environment, monkeypatch, source):
-    executable = make_ninja(environment if source == "environment" else environment.parent / "external")
+def test_reuses_existing_ninja_without_installing(environment, monkeypatch, tmp_path, source):
+    executable = environment_ninja(environment if source == "environment" else tmp_path / "external")
     if source == "path":
         monkeypatch.setattr(ninja_tool.shutil, "which", lambda name: str(executable))
-    if source != "environment":
-        monkeypatch.setattr(ninja_tool.sys, "prefix", str(environment.parent / "not-conda"))
     with mock.patch.object(ninja_tool.subprocess, "run", side_effect=ninja_version) as run:
         assert ninja_tool.ensure_ninja(str(executable) if source == "cache" else None) == executable
     assert run.call_count == 1
@@ -49,35 +46,44 @@ def test_reuses_existing_ninja_without_installing(environment, monkeypatch, sour
         assert os.environ["PATH"].split(os.pathsep)[0] == str(executable.parent)
 
 
-@pytest.mark.parametrize("repair", [False, True])
-def test_installs_and_repairs_in_python_environment(environment, repair):
-    (environment / "conda-meta/ninja-extra-1.0-0.json").write_text("{}")
-    if repair:
-        make_ninja(environment)
-        (environment / "conda-meta/ninja-1.13.2-0.json").write_text("{}")
-    installed = False
+def test_installs_ninja_from_pypi_into_the_environment(environment):
     installs = []
 
     def run(command, **kwargs):
-        nonlocal installed
-        if command[0] == "project-conda":
+        if command[:2] == [ninja_tool.sys.executable, "-m"]:
             installs.append(command)
-            make_ninja(environment)
-            installed = True
+            environment_ninja(environment)
             return subprocess.CompletedProcess(command, 0)
-        if not installed:
-            raise subprocess.CalledProcessError(1, command)
         return ninja_version(command, **kwargs)
 
     with mock.patch.object(ninja_tool.subprocess, "run", side_effect=run):
         executable = ninja_tool.ensure_ninja(str(environment / "missing-cached-ninja"))
+
     assert len(installs) == 1
     command = installs[0]
-    assert command[command.index("--prefix") + 1] == str(environment)
-    assert command[command.index("--channel") + 1] == "conda-forge"
-    assert "--freeze-installed" in command and "ninja" in command
-    assert ("--force-reinstall" in command) == repair
+    assert command[1:4] == ["-m", "pip", "install"]
+    assert any(requirement.startswith("ninja") for requirement in command)
+    assert executable == environment_ninja(environment)
     assert os.environ["PATH"].split(os.pathsep)[0] == str(executable.parent)
+
+
+def test_installation_failure_stops_the_workflow(environment):
+    def run(command, **kwargs):
+        if command[:2] == [ninja_tool.sys.executable, "-m"]:
+            raise subprocess.CalledProcessError(9, command)
+        raise subprocess.CalledProcessError(1, command)
+
+    with mock.patch.object(ninja_tool.subprocess, "run", side_effect=run):
+        with pytest.raises(RuntimeError, match="Installing Ninja into .* failed"):
+            ninja_tool.ensure_ninja()
+
+
+def test_successful_pip_exit_still_requires_a_working_ninja(environment):
+    with mock.patch.object(
+        ninja_tool.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
+    ):
+        with pytest.raises(RuntimeError, match="Ninja is not usable"):
+            ninja_tool.ensure_ninja()
 
 
 @pytest.mark.parametrize("outcome", ["1.13.2\n", "1.13.2.git\n", "", "cmake version 4.0.3\n", "1.2\nnoise"])
@@ -92,33 +98,13 @@ def test_unrunnable_ninja_is_rejected(error):
         assert not ninja_tool.probe_ninja("ninja")
 
 
-def test_installation_failure_stops_work(environment):
-    with mock.patch.object(ninja_tool.subprocess, "run", side_effect=subprocess.CalledProcessError(9, ["conda"])):
-        with pytest.raises(RuntimeError, match="installation failed.*9"):
-            ninja_tool.ensure_ninja()
-
-
-def test_successful_installer_exit_still_requires_working_ninja(environment):
-    with mock.patch.object(ninja_tool.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)):
-        with pytest.raises(RuntimeError, match="Ninja is not usable"):
-            ninja_tool.ensure_ninja()
-
-
-def test_missing_ninja_outside_conda_does_not_install(environment, monkeypatch):
-    monkeypatch.setattr(ninja_tool.sys, "prefix", str(environment.parent / "system-python"))
-    with mock.patch.object(ninja_tool.subprocess, "run") as run:
-        with pytest.raises(RuntimeError, match="not in a Conda environment"):
-            ninja_tool.ensure_ninja()
-    run.assert_not_called()
-
-
 def test_rechecks_after_waiting_for_another_installer(environment, monkeypatch):
     @contextmanager
-    def another_installer(prefix):
-        make_ninja(prefix)
+    def another_installer(_lock_path):
+        environment_ninja(Path(ninja_tool.sys.prefix))
         yield
 
-    monkeypatch.setattr(ninja_tool, "conda_environment_lock", another_installer)
+    monkeypatch.setattr(ninja_tool, "file_lock", another_installer)
     with mock.patch.object(ninja_tool.subprocess, "run", side_effect=ninja_version) as run:
         ninja_tool.ensure_ninja()
     assert run.call_count == 1
@@ -128,6 +114,7 @@ def test_rechecks_after_waiting_for_another_installer(environment, monkeypatch):
 @pytest.mark.parametrize("command", ["install", "_bootstrap", "configure", "build", "build-fast", "rebuild", "update"])
 def test_build_commands_prepare_ninja_before_work(command):
     with mock.patch.object(dev, "ensure_git"), \
+            mock.patch.object(dev, "ensure_tools_on_path"), \
             mock.patch.object(dev, "ensure_ninja", side_effect=RuntimeError("Ninja preparation stopped")) as prepare, \
             mock.patch.object(dev, "install") as install, \
             mock.patch.object(dev, "cmake_build") as build, \
@@ -142,7 +129,9 @@ def test_build_commands_prepare_ninja_before_work(command):
 
 @pytest.mark.parametrize("command", ["status", "horizon-sync", "editor-sync", "clean"])
 def test_other_commands_do_not_prepare_ninja(command):
-    with mock.patch.object(dev, "ensure_git"), mock.patch.object(dev, "ensure_ninja") as prepare, \
+    with mock.patch.object(dev, "ensure_git"), \
+            mock.patch.object(dev, "ensure_tools_on_path"), \
+            mock.patch.object(dev, "ensure_ninja") as prepare, \
             mock.patch.object(dev, "run_command"), mock.patch.object(dev, "inspect_workspace"), \
             mock.patch.object(dev, "remote_version_advice", return_value=()), \
             mock.patch.object(dev, "sync_workspace"), mock.patch.object(dev, "clean_repo"):
