@@ -1,0 +1,3 @@
+add_executable(corona_sdk_types_tests test_types.cpp)
+target_link_libraries(corona_sdk_types_tests PRIVATE corona::sdk)
+add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)

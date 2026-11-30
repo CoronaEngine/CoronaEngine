@@ -123,6 +123,7 @@ if (BUILD_CORONA_EDITOR)
     corona_configure_corona_editor(CoronaEngine)
 endif ()
 
+add_subdirectory(sdk)               # Scene SDK (include/corona/sdk)
 add_subdirectory(vision)            # Local Vision renderer module
 
 message(STATUS "[CoronaEngine] Core engine library configured")
