@@ -163,7 +163,7 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
 // 构造与析构
 // ============================================================================
 
-Engine::Engine()
+EngineRuntime::EngineRuntime()
     : kernel_(Kernel::KernelContext::instance()),
       initialized_(false),
       running_(false),
@@ -172,7 +172,7 @@ Engine::Engine()
       last_frame_time_(0.0f) {
 }
 
-Engine::~Engine() {
+EngineRuntime::~EngineRuntime() {
     if (running_.load()) {
         shutdown();
     }
@@ -182,7 +182,7 @@ Engine::~Engine() {
 // 生命周期管理
 // ============================================================================
 
-bool Engine::initialize() {
+bool EngineRuntime::initialize() {
     if (initialized_.load()) {
         return true;
     }
@@ -250,14 +250,14 @@ bool Engine::initialize() {
     return true;
 }
 
-void Engine::run() {
+void EngineRuntime::run() {
     if (!initialized_.load()) {
         CFW_LOG_CRITICAL("Cannot run engine: not initialized");
         return;
     }
 
     if (running_.load()) {
-        CFW_LOG_WARNING("Engine is already running");
+        CFW_LOG_WARNING("EngineRuntime is already running");
         return;
     }
 
@@ -327,13 +327,13 @@ void Engine::run() {
     running_.store(false);
 }
 
-void Engine::request_exit() {
+void EngineRuntime::request_exit() {
     exit_requested_.store(true);
 
-    CFW_LOG_NOTICE("Engine exit requested");
+    CFW_LOG_NOTICE("EngineRuntime exit requested");
 }
 
-void Engine::shutdown() {
+void EngineRuntime::shutdown() {
     if (!initialized_.load()) {
         return;
     }
@@ -380,11 +380,11 @@ void Engine::shutdown() {
 // 状态查询
 // ============================================================================
 
-bool Engine::is_initialized() const {
+bool EngineRuntime::is_initialized() const {
     return initialized_.load();
 }
 
-bool Engine::is_running() const {
+bool EngineRuntime::is_running() const {
     return running_.load();
 }
 
@@ -392,19 +392,19 @@ bool Engine::is_running() const {
 // 系统访问
 // ============================================================================
 
-Kernel::KernelContext& Engine::kernel() {
+Kernel::KernelContext& EngineRuntime::kernel() {
     return kernel_;
 }
 
-Kernel::ISystemManager* Engine::system_manager() {
+Kernel::ISystemManager* EngineRuntime::system_manager() {
     return kernel_.system_manager();
 }
 
-Kernel::IEventBus* Engine::event_bus() {
+Kernel::IEventBus* EngineRuntime::event_bus() {
     return kernel_.event_bus();
 }
 
-Kernel::IEventBusStream* Engine::event_stream() {
+Kernel::IEventBusStream* EngineRuntime::event_stream() {
     return kernel_.event_stream();
 }
 
@@ -412,7 +412,7 @@ Kernel::IEventBusStream* Engine::event_stream() {
 // 内部方法
 // ============================================================================
 
-bool Engine::register_systems() {
+bool EngineRuntime::register_systems() {
     auto* sys_mgr = kernel_.system_manager();
     if (!sys_mgr) {
         CFW_LOG_CRITICAL("SystemManager is null, cannot register systems");
@@ -455,7 +455,7 @@ bool Engine::register_systems() {
     return true;
 }
 
-void Engine::tick() {
+void EngineRuntime::tick() {
     // 在主线程中更新 UiSystem
     // SDL/CEF 必须在主线程中运行
     if (g_ui_system_) {

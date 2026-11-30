@@ -9,7 +9,7 @@ namespace Corona {
 /**
  * @brief CoronaEngine 主引擎类
  *
- * Engine 是 CoronaEngine 的核心管理类，负责：
+ * EngineRuntime 是 CoronaEngine 的核心管理类，负责：
  * - 初始化 CoronaFramework KernelContext
  * - 注册和管理核心系统（Animation, Audio, Display, Rendering）
  * - 管理主循环和引擎生命周期
@@ -17,7 +17,7 @@ namespace Corona {
  *
  * 使用示例：
  * @code
- * Corona::Engine engine;
+ * Corona::EngineRuntime engine;
  * if (!engine.initialize()) {
  *     return -1;
  * }
@@ -26,25 +26,25 @@ namespace Corona {
  * engine.shutdown();
  * @endcode
  */
-class Engine {
+class EngineRuntime {
    public:
     /**
      * @brief 构造函数
      */
-    Engine();
+    EngineRuntime();
 
     /**
      * @brief 析构函数
      *
      * 确保引擎正确关闭
      */
-    ~Engine();
+    ~EngineRuntime();
 
     // 禁止拷贝和移动
-    Engine(const Engine&) = delete;
-    Engine& operator=(const Engine&) = delete;
-    Engine(Engine&&) = delete;
-    Engine& operator=(Engine&&) = delete;
+    EngineRuntime(const EngineRuntime&) = delete;
+    EngineRuntime& operator=(const EngineRuntime&) = delete;
+    EngineRuntime(EngineRuntime&&) = delete;
+    EngineRuntime& operator=(EngineRuntime&&) = delete;
 
     // ========================================
     // 生命周期管理

@@ -18,10 +18,10 @@ const char* to_string(Status status) noexcept {
     return "Internal";
 }
 
-void corona_world_desc_default(WorldDesc* desc) noexcept {
+void corona_engine_desc_default(EngineDesc* desc) noexcept {
     if (desc == nullptr) return;
-    *desc = WorldDesc{};
-    desc->header = CoronaHeader{static_cast<std::uint32_t>(sizeof(WorldDesc)), kStructVersion};
+    *desc = EngineDesc{};
+    desc->header = CoronaHeader{static_cast<std::uint32_t>(sizeof(EngineDesc)), kStructVersion};
 }
 
 void corona_scene_desc_default(SceneDesc* desc) noexcept {

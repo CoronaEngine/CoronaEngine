@@ -217,7 +217,7 @@ struct Allocator {
     void* user;
 };
 
-struct WorldDesc {
+struct EngineDesc {
     CoronaHeader header;
     std::string working_directory;
     Allocator allocator{nullptr, nullptr, nullptr};  ///< both null = process heap
@@ -229,7 +229,7 @@ struct WorldDesc {
 // Defaults — every desc starts from one of these so `size/version` is never hand-filled
 // ============================================================================
 
-void corona_world_desc_default(WorldDesc* desc) noexcept;
+void corona_engine_desc_default(EngineDesc* desc) noexcept;
 void corona_scene_desc_default(SceneDesc* desc) noexcept;
 void corona_actor_desc_default(ActorDesc* desc) noexcept;
 void corona_geometry_desc_default(GeometryDesc* desc) noexcept;
