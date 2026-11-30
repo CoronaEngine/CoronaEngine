@@ -57,7 +57,7 @@ SceneReply apply_native_actor_properties(const SceneRequest& request) {
             request_actor_animation_sources(*scene, *actor, *sources);
         } catch (const std::exception& error) { return fail("INVALID_ARGUMENT", error.what()); }
     }
-    if (patch.visible) actor->optics->set_properties({.visible = *patch.visible});
+    if (patch.visible) actor->optics->set_visible(*patch.visible);
     if (patch.follow_camera) {
         actor->follow_camera = *patch.follow_camera;
         if (actor->engine_actor) actor->engine_actor->set_follow_camera(*patch.follow_camera);
@@ -83,7 +83,7 @@ ActorPropertiesSnapshot actor_properties_snapshot(const NativeEditorScene& scene
     ActorPropertiesSnapshot result;
     result.scene = scene.route; result.actor = actor.name; result.actor_guid = actor.actor_guid;
     result.actor_version = actor.actor_version; result.follow_camera = actor.follow_camera;
-    if (actor.optics) result.visible = actor.optics->get_state().visible;
+    if (actor.optics) result.visible = actor.optics->visible();
     if (actor.mechanics) {
         const auto mechanics_state = actor.mechanics->get_state();
         result.mechanics = ActorMechanicsSnapshot{mechanics_state.mass, mechanics_state.restitution,

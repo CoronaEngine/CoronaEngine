@@ -1182,105 +1182,38 @@ Corona::API::Geometry* Corona::API::Optics::get_geometry() const {
 
 
 
-void Corona::API::Optics::set_properties(const OpticsProperties& properties) {
+bool Corona::API::Optics::set_visible(bool visible) {
     if (handle_ == 0) {
-        CFW_LOG_WARNING("[Optics::set_properties] Invalid optics handle");
-        return;
+        CFW_LOG_WARNING("[Optics::set_visible] Invalid optics handle");
+        return false;
     }
-    // One command carrying every field the caller supplied; the buffer merges it with any
-    // optics command still pending for the same handle.
     Corona::OpticsUpdateCommand command{};
     command.optics_handle = handle_;
-    if (properties.metallic) {
-        command.fields = command.fields | OpticsField::Metallic;
-        command.metallic = *properties.metallic;
-    }
-    if (properties.roughness) {
-        command.fields = command.fields | OpticsField::Roughness;
-        command.roughness = *properties.roughness;
-    }
-    if (properties.subsurface) {
-        command.fields = command.fields | OpticsField::Subsurface;
-        command.subsurface = *properties.subsurface;
-    }
-    if (properties.specular) {
-        command.fields = command.fields | OpticsField::Specular;
-        command.specular = *properties.specular;
-    }
-    if (properties.specular_tint) {
-        command.fields = command.fields | OpticsField::SpecularTint;
-        command.specular_tint = *properties.specular_tint;
-    }
-    if (properties.anisotropic) {
-        command.fields = command.fields | OpticsField::Anisotropic;
-        command.anisotropic = *properties.anisotropic;
-    }
-    if (properties.sheen) {
-        command.fields = command.fields | OpticsField::Sheen;
-        command.sheen = *properties.sheen;
-    }
-    if (properties.sheen_tint) {
-        command.fields = command.fields | OpticsField::SheenTint;
-        command.sheen_tint = *properties.sheen_tint;
-    }
-    if (properties.clearcoat) {
-        command.fields = command.fields | OpticsField::Clearcoat;
-        command.clearcoat = *properties.clearcoat;
-    }
-    if (properties.clearcoat_gloss) {
-        command.fields = command.fields | OpticsField::ClearcoatGloss;
-        command.clearcoat_gloss = *properties.clearcoat_gloss;
-    }
-    if (properties.shininess) {
-        command.fields = command.fields | OpticsField::Shininess;
-        command.shininess = *properties.shininess;
-    }
-    if (properties.ambient) {
-        command.fields = command.fields | OpticsField::Ambient;
-        command.ambient = ktm::fvec3{(*properties.ambient)[0], (*properties.ambient)[1],
-                                    (*properties.ambient)[2]};
-    }
-    if (properties.diffuse) {
-        command.fields = command.fields | OpticsField::Diffuse;
-        command.diffuse = ktm::fvec3{(*properties.diffuse)[0], (*properties.diffuse)[1],
-                                    (*properties.diffuse)[2]};
-    }
-    if (properties.specular_color) {
-        command.fields = command.fields | OpticsField::SpecularColor;
-        command.specular_color = ktm::fvec3{(*properties.specular_color)[0], (*properties.specular_color)[1],
-                                    (*properties.specular_color)[2]};
-    }
-    if (properties.visible) {
-        command.fields = command.fields | OpticsField::Visible;
-        command.visible = *properties.visible;
-    }
-    if (properties.lighting_enabled) {
-        command.fields = command.fields | OpticsField::EnableLighting;
-        command.enable_lighting = *properties.lighting_enabled;
-    }
-    if (command.fields == Corona::OpticsField::None) return;
+    command.fields = command.fields | Corona::OpticsField::Visible;
+    command.visible = visible;
     Corona::OpticsCommandChannel::instance().commands().push(command);
+    return true;
 }
 
-Corona::API::OpticsState Corona::API::Optics::get_state() const {
-    // One view for every field: the point getters each rebuilt the snapshot+pending view.
-    const auto view = Corona::optics_view(handle_).value_or(Corona::OpticsSnapshotRow{});
-    return {view.metallic,
-            view.roughness,
-            view.subsurface,
-            view.specular,
-            view.specular_tint,
-            view.anisotropic,
-            view.sheen,
-            view.sheen_tint,
-            view.clearcoat,
-            view.clearcoat_gloss,
-            view.visible,
-            view.enable_lighting,
-            {view.ambient.x, view.ambient.y, view.ambient.z},
-            {view.diffuse.x, view.diffuse.y, view.diffuse.z},
-            {view.specular_color.x, view.specular_color.y, view.specular_color.z},
-            view.shininess};
+bool Corona::API::Optics::visible() const {
+    return Corona::optics_view(handle_).value_or(Corona::OpticsSnapshotRow{}).visible;
+}
+
+bool Corona::API::Optics::set_lighting_enabled(bool enabled) {
+    if (handle_ == 0) {
+        CFW_LOG_WARNING("[Optics::set_lighting_enabled] Invalid optics handle");
+        return false;
+    }
+    Corona::OpticsUpdateCommand command{};
+    command.optics_handle = handle_;
+    command.fields = command.fields | Corona::OpticsField::EnableLighting;
+    command.enable_lighting = enabled;
+    Corona::OpticsCommandChannel::instance().commands().push(command);
+    return true;
+}
+
+bool Corona::API::Optics::lighting_enabled() const {
+    return Corona::optics_view(handle_).value_or(Corona::OpticsSnapshotRow{}).enable_lighting;
 }
 
 
