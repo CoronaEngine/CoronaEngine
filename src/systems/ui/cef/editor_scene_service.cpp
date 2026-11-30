@@ -327,21 +327,9 @@ void apply_native_actor_optics_state(NativeEditorActor& item) {
     if (!item.optics) {
         return;
     }
-    if (item.persisted_optics.diffuse) {
-        item.optics->set_properties({.diffuse = *item.persisted_optics.diffuse});
-    }
-    if (item.persisted_optics.metallic) {
-        item.optics->set_properties({.metallic = *item.persisted_optics.metallic});
-    }
-    if (item.persisted_optics.roughness) {
-        item.optics->set_properties({.roughness = *item.persisted_optics.roughness});
-    }
-    if (item.persisted_optics.specular) {
-        item.optics->set_properties({.specular = *item.persisted_optics.specular});
-    }
-    if (item.persisted_optics.shininess) {
-        item.optics->set_properties({.shininess = *item.persisted_optics.shininess});
-    }
+    // 旧 optics 的 16 个字段已删除。归档里的 diffuse/metallic/roughness/specular/shininess
+    // 由 NativeMaterialConfig::resolve 翻译成材质覆盖（base_color/metallic/roughness/ior/
+    // specular_factor/emissive），由下面的 overrides 统一发布，不再逐字段写进引擎。
     auto overrides = std::make_shared<const Corona::Materials::Overrides>(
         NativeMaterialConfig::parse(NativeMaterialConfig::resolve(item.persisted_optics)));
     auto principled = NativeMaterialConfig::principled(item.persisted_optics.material);
@@ -441,12 +429,12 @@ NativeEditorActor& add_native_actor_to_scene(NativeEditorScene& scene,
     item.acoustics = std::make_unique<Corona::API::Acoustics>(*item.geometry);
     require_engine_entities(item.acoustics->is_valid(), "acoustics");
     if (item.actor_type == "ui_image") {
-        item.optics->set_properties({.lighting_enabled = false});
+        item.optics->set_lighting_enabled(false);
         item.mechanics->set_properties({.body_type = "phantom"});
         item.follow_camera = true;
     } else if (item.actor_type == "audio") {
         // 音频物体不渲染、不参与物理；绑定音频资源。
-        item.optics->set_properties({.visible = false});
+        item.optics->set_visible(false);
         item.mechanics->set_properties({.body_type = "phantom"});
         if (item.audio_resource_id != 0) {
             item.acoustics->set_properties({.audio_resource = item.audio_resource_id});
@@ -512,7 +500,7 @@ void materialize_actor_snapshot(NativeEditorScene& scene,
         try {
             auto& actor = add_native_actor_to_scene(
                 scene, std::move(item), asset_path);
-            if (actor.optics) actor.optics->set_properties({.visible = actor.persisted_visible});
+            if (actor.optics) actor.optics->set_visible(actor.persisted_visible);
             if (actor.mechanics && actor.actor_type != "ui_image") {
                 actor.mechanics->set_properties({.body_type = actor.persisted_body_type});
             }
@@ -541,7 +529,7 @@ void materialize_actor_snapshot(NativeEditorScene& scene,
     item.actor_type = "actor";
     auto& placeholder = add_native_actor_to_scene(scene, std::move(item), std::filesystem::path{});
     placeholder.actor_type = original_type;
-    if (placeholder.optics) placeholder.optics->set_properties({.visible = false});
+    if (placeholder.optics) placeholder.optics->set_visible(false);
     if (placeholder.mechanics) {
         placeholder.mechanics->set_properties({.body_type = "phantom"});
     }
@@ -1823,7 +1811,7 @@ PendingNetworkActorApplyOutcome apply_pending_network_actor_state(
             const auto actor_index = static_cast<std::size_t>(actor - scene->actors.data());
             auto& loaded = add_native_actor_to_scene(*scene, std::move(desired), replacement_path);
             loaded.load_status = ActorLoadStatus::Loaded;
-            if (loaded.optics) loaded.optics->set_properties({.visible = loaded.persisted_visible});
+            if (loaded.optics) loaded.optics->set_visible(loaded.persisted_visible);
             if (loaded.mechanics && loaded.actor_type != "ui_image") {
                 loaded.mechanics->set_properties({.body_type = loaded.persisted_body_type});
             }
@@ -1878,7 +1866,7 @@ PendingNetworkActorApplyOutcome apply_pending_network_actor_state(
         }
         if (auto value = actor_data_bool(actor_data, {"visible"})) {
             actor->persisted_visible = *value;
-            if (actor->optics) actor->optics->set_properties({.visible = *value});
+            if (actor->optics) actor->optics->set_visible(*value);
         }
         if (auto value = actor_data_bool(actor_data, {"follow_camera"})) {
             actor->follow_camera = *value;
@@ -2525,7 +2513,7 @@ Corona::Ui::Cef::SceneTreeActorRow scene_tree_actor_row(const NativeEditorActor&
     row.actor_version = actor.actor_version;
     row.actor_type = actor.actor_type;
     row.handle = actor.engine_actor ? actor.engine_actor->get_handle() : 0;
-    row.visible = actor.optics ? actor.optics->get_state().visible : true;
+    row.visible = actor.optics ? actor.optics->visible() : true;
     row.gpu_build_state = actor.geometry ? actor.geometry->get_gpu_build_state() : "Ready";
     const bool pending = row.gpu_build_state == "PendingImport" || row.gpu_build_state == "PendingBuild";
     row.load_status = row.gpu_build_state == "Failed" ? "gpu_failed"
@@ -2558,7 +2546,7 @@ SceneReply apply_native_model_node(const SceneRequest& request) {
     if (request.method == SceneMethod::ReadModelNodes) {
         const auto& page_request = request.model_node_page;
         const auto nodes = actor->geometry->get_model_nodes();
-        const bool actor_visible = actor->optics ? actor->optics->get_state().visible : actor->persisted_visible;
+        const bool actor_visible = actor->optics ? actor->optics->visible() : actor->persisted_visible;
         auto& result = reply.read.model_nodes = SceneModelNodeService::project_page(nodes, page_request, actor_visible);
         result.archive_session = scene->archive_session; result.scene = scene->route; result.actor_guid = actor->actor_guid; result.actor = actor->name;
         result.actor_version = actor->actor_version;
@@ -2587,7 +2575,7 @@ SceneReply apply_native_model_node(const SceneRequest& request) {
     // and version are validated, and the queued command applies exactly this state.
     const auto updated = actor->geometry->get_model_nodes();
     const auto child_count = static_cast<std::size_t>(std::count_if(updated.begin(), updated.end(), [&](const auto& node) { return node.parent_index == static_cast<std::int32_t>(patch.node_index); }));
-    const bool actor_visible = actor->optics ? actor->optics->get_state().visible : actor->persisted_visible;
+    const bool actor_visible = actor->optics ? actor->optics->visible() : actor->persisted_visible;
     auto& result = reply.write.model_node; result.archive_session = scene->archive_session; result.scene = scene->route; result.actor_guid = actor->actor_guid; result.actor = actor->name; result.actor_version = actor->actor_version; result.parent_index = state.parent_index; result.status = "ready"; result.nodes.push_back(SceneModelNodeService::make_snapshot(state, child_count, actor_visible));
     return reply;
 }
@@ -3054,7 +3042,7 @@ SceneReply execute_scene_operation(const SceneRequest& request) {
             loaded.load_status = ActorLoadStatus::Loaded;
             loaded.load_error_code.clear();
             loaded.load_error_message.clear();
-            if (loaded.optics) loaded.optics->set_properties({.visible = loaded.persisted_visible});
+            if (loaded.optics) loaded.optics->set_visible(loaded.persisted_visible);
             if (loaded.mechanics && loaded.actor_type != "ui_image") loaded.mechanics->set_properties({.body_type = preserved_body_type});
             if (scene->actors[actor_index].engine_actor)
                 scene->engine_scene->remove_actor(scene->actors[actor_index].engine_actor.get());
@@ -3298,7 +3286,7 @@ SceneReply execute_scene_operation(const SceneRequest& request) {
         value.body_type = actor->load_status == ActorLoadStatus::Loaded && actor->mechanics
             ? actor->mechanics->get_state().body_type : actor->persisted_body_type;
         value.properties.visible = actor->load_status == ActorLoadStatus::Loaded && actor->optics
-            ? actor->optics->get_state().visible : actor->persisted_visible;
+            ? actor->optics->visible() : actor->persisted_visible;
         if (value.properties.mechanics) value.properties.mechanics->body_type = value.body_type;
         value.load_status = actor_load_status_name(actor->load_status);
         if (actor->load_status != ActorLoadStatus::Loaded) {

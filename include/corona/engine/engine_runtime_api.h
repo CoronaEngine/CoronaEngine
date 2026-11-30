@@ -191,63 +191,24 @@ class Mechanics {
 };
 
 // ============================================================================
-// Optics: 光学/渲染组件，依赖 Geometry
+// Optics: 渲染开关（可见 / 受光），依赖 Geometry
+//
+// 材质不在这里：场景材质由 Materials::Overrides / Principled 承载。归档里的旧 optics 字段
+// 由编辑器侧 NativeMaterialConfig::resolve 转成材质覆盖，不再经过这个类。
 // ============================================================================
-/// One optics edit. Omitted fields are left untouched, so a single-field change reads as
-/// set_properties({.metallic = 1.0f}) and a material batch as several designated initializers.
-/// Replaces the sixteen per-field setters (metallic/roughness/subsurface/specular/specular_tint/
-/// anisotropic/sheen/sheen_tint/clearcoat/clearcoat_gloss/visible/lighting_enabled/ambient/
-/// diffuse/specular_color/shininess) that had to be issued one field at a time.
-struct OpticsProperties {
-    std::optional<float> metallic;
-    std::optional<float> roughness;
-    std::optional<float> subsurface;
-    std::optional<float> specular;
-    std::optional<float> specular_tint;
-    std::optional<float> anisotropic;
-    std::optional<float> sheen;
-    std::optional<float> sheen_tint;
-    std::optional<float> clearcoat;
-    std::optional<float> clearcoat_gloss;
-    std::optional<bool> visible;
-    std::optional<bool> lighting_enabled;
-    std::optional<std::array<float, 3>> ambient;
-    std::optional<std::array<float, 3>> diffuse;
-    std::optional<std::array<float, 3>> specular_color;
-    std::optional<float> shininess;
-};
-
-/// One optics read: every field from a single snapshot. actor_to_json read five of these fields
-/// in one expression, and each point getter rebuilt the snapshot+pending view, so the result could
-/// straddle a pending optics command being applied.
-struct OpticsState {
-    float metallic{0.0f};
-    float roughness{0.5f};
-    float subsurface{0.0f};
-    float specular{0.5f};
-    float specular_tint{0.0f};
-    float anisotropic{0.0f};
-    float sheen{0.0f};
-    float sheen_tint{0.5f};
-    float clearcoat{0.0f};
-    float clearcoat_gloss{1.0f};
-    bool visible{true};
-    bool lighting_enabled{true};
-    std::array<float, 3> ambient{0.2f, 0.2f, 0.2f};
-    std::array<float, 3> diffuse{0.8f, 0.8f, 0.8f};
-    std::array<float, 3> specular_color{1.0f, 1.0f, 1.0f};
-    float shininess{32.0f};
-};
-
 class Optics {
    public:
     explicit Optics(Geometry& geo);
     ~Optics();
 
-    /// The single optics write entry point: one command carrying every field given.
-    void set_properties(const OpticsProperties& properties);
-    /// The single optics read entry point: one consistent snapshot of every field.
-    [[nodiscard]] OpticsState get_state() const;
+    /// 设置可见性；句柄无效时返回 false（命令未入队）。
+    bool set_visible(bool visible);
+    [[nodiscard]] bool visible() const;
+
+    /// 关闭后该 actor 不参与光照。
+    bool set_lighting_enabled(bool enabled);
+    [[nodiscard]] bool lighting_enabled() const;
+
     /// 构造时的结构创建是否成功（失败时 handle_ = 0，见顶部失败传播契约）。
     [[nodiscard]] bool is_valid() const;
 

@@ -215,7 +215,7 @@ nlohmann::json actor_to_json(const NativeEditorScene& scene, const NativeEditorA
                            ? body_type_name(*actor.mechanics)
                            : actor.persisted_body_type;
     item["visible"] = actor.load_status == ActorLoadStatus::Loaded && actor.optics
-                          ? actor.optics->get_state().visible
+                          ? actor.optics->visible()
                           : actor.persisted_visible;
     item["script"] = "";
     item["follow_camera"] = actor.follow_camera;
@@ -265,13 +265,14 @@ nlohmann::json actor_to_json(const NativeEditorScene& scene, const NativeEditorA
         };
     }
     if (actor.optics) {
-        const auto optics_state = actor.optics->get_state();
+        // 旧的 16 字段 optics 已删除：Web 读到的这几个值是归档里作者写的值，
+        // 真正参与渲染的是下面的 material.overrides。
         item["optics"] = {
-            {"diffuse", optics_state.diffuse},
-            {"metallic", optics_state.metallic},
-            {"roughness", optics_state.roughness},
-            {"specular", optics_state.specular},
-            {"shininess", optics_state.shininess},
+            {"diffuse", actor.persisted_optics.diffuse.value_or(std::array<float, 3>{0.8f, 0.8f, 0.8f})},
+            {"metallic", actor.persisted_optics.metallic.value_or(0.0f)},
+            {"roughness", actor.persisted_optics.roughness.value_or(0.5f)},
+            {"specular", actor.persisted_optics.specular.value_or(0.5f)},
+            {"shininess", actor.persisted_optics.shininess.value_or(32.0f)},
         };
         if (actor.persisted_optics.emission) {
             item["optics"]["emission"] = *actor.persisted_optics.emission;
