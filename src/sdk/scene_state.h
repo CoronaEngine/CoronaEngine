@@ -30,6 +30,13 @@ struct ActorRecord {
     bool alive = false;
 };
 
+struct SoundRecord {
+    std::uint64_t resource_id = 0;
+    float volume = 1.0f;
+    std::uint32_t generation = 1;
+    bool alive = false;
+};
+
 struct CameraRecord {
     std::unique_ptr<Corona::API::Camera> camera;
     std::uint32_t generation = 1;
@@ -40,6 +47,8 @@ struct SceneState {
     std::unique_ptr<Corona::API::Scene> scene;
     std::vector<std::unique_ptr<ActorRecord>> actors;    ///< index 0 is ActorId index 1
     std::vector<std::unique_ptr<CameraRecord>> cameras;  ///< index 0 is CameraId index 1
+    std::vector<std::unique_ptr<SoundRecord>> sounds;    ///< index 0 is SoundId index 1
+    std::unique_ptr<Corona::API::Environment> environment;
     std::unordered_map<std::string, std::uint64_t> by_guid;
     std::string name;
     std::uint64_t revision = 1;

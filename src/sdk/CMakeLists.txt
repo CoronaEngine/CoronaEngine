@@ -5,6 +5,7 @@ add_library(corona_sdk STATIC
     engine.cpp
     scene.cpp
     camera.cpp
+    audio.cpp
     scene_state.h
 )
 

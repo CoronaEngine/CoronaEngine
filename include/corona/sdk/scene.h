@@ -48,7 +48,16 @@ class Scene {
     [[nodiscard]] std::size_t camera_count() const;
 
     // ---- scene-wide ----------------------------------------------------------------
+    Status set_environment(const EnvironmentDesc& environment);
+    [[nodiscard]] EnvironmentState environment() const;
     [[nodiscard]] Aabb bounds() const;
+
+    // ---- scene audio ----------------------------------------------------------------
+    // Scene-level: no position, so no spatialisation. A handle lives until the playback stops.
+    Result<SoundId> play_sound(const SoundDesc& sound);
+    Status stop_sound(SoundId sound);
+    Status set_sound_volume(SoundId sound, float volume);
+    [[nodiscard]] std::uint32_t sound_count() const;
 
    private:
     friend class Engine;
