@@ -24,7 +24,7 @@ function(corona_configure_hotfix_runtime horizon_source)
         list(APPEND runtime_sources "${horizon_source}/src/hotfix/${source}.cpp")
     endforeach()
     add_library(corona-hotfix-runtime SHARED ${runtime_sources}
-        "${engine_source}/vision/src/hotfix_runtime/engine_hotfix.cpp")
+        "${engine_source}/src/vision/hotfix_runtime/engine_hotfix.cpp")
     add_custom_target(corona-hotfix-snapshots)
     target_link_libraries(corona-hotfix-runtime PUBLIC horizon-hotfix-runtime-api
         PRIVATE horizon-hotfix-build-cmake horizon-logging Threads::Threads ${CMAKE_DL_LIBS})
@@ -34,7 +34,7 @@ function(corona_configure_hotfix_runtime horizon_source)
         target_link_libraries(corona-hotfix-runtime PRIVATE horizon-hotfix-process-posix)
     endif()
     target_compile_definitions(corona-hotfix-runtime PRIVATE CORONA_HOTFIX_EXPORTS=1)
-    target_include_directories(corona-hotfix-runtime PUBLIC "${engine_source}/vision/src"
+    target_include_directories(corona-hotfix-runtime PUBLIC "${engine_source}/src/vision"
         PRIVATE "${CMAKE_BINARY_DIR}/generated/hotfix/$<CONFIG>")
     set_target_properties(corona-hotfix-runtime PROPERTIES
         WINDOWS_EXPORT_ALL_SYMBOLS ON POSITION_INDEPENDENT_CODE ON

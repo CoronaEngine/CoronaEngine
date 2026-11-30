@@ -264,7 +264,7 @@ def create_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        execute(create_parser().parse_args(argv))
+        execute(create_parser().parse_intermixed_args(argv))
         return 0
     except CommandError as error:
         print(f"[ERROR] {error}", file=sys.stderr)

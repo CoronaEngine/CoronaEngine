@@ -36,7 +36,7 @@ def shadow_ray_harness():
     compiler = find_compiler()
     if not compiler:
         pytest.skip("Standalone CPU shadow-ray regression requires g++")
-    interaction = (ROOT / "vision/src/base/scattering/interaction.h").read_text(encoding="utf-8")
+    interaction = (ROOT / "src/vision/base/scattering/interaction.h").read_text(encoding="utf-8")
     rtx = (ROOT / "Horizon/src/dsl/types/rtx.h").read_text(encoding="utf-8")
     constants = (ROOT / "Horizon/src/math/constants.h").read_text(encoding="utf-8")
     functions = ["template<typename T>\n" + extract_function(interaction, signature)

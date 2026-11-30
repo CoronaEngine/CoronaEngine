@@ -541,7 +541,9 @@ class WorkspaceContract:
         git(self.subseed, "commit", "-am", "module two")
         second = git(self.subseed, "rev-parse", "HEAD")
         # Permit file transport only within these offline test fixtures.
-        self.enterContext(mock.patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file"}))
+        file_transport = mock.patch.dict(os.environ, {"GIT_ALLOW_PROTOCOL": "file"})
+        file_transport.start()
+        self.addCleanup(file_transport.stop)
         return first, second
 
     def test_clone_initializes_pinned_submodule_and_build_leaves_edits_untouched(self) -> None:

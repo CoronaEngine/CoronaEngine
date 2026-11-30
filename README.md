@@ -7,7 +7,7 @@
 | 工具 | 要求 |
 | --- | --- |
 | Git | 系统前置要求，构建不会代装。首次获取本仓库源码也需要 Git 或其他下载方式 |
-| CPython | 3.13（引擎链接 `python3XX.lib`，主次版本必须一致）。**缺失时构建会自动下载一份**钉版发行包，无需手动安装，见下文 |
+| CPython | 支持启用 GIL 的 CPython 3.10 及以上 3.x 版本，需要开发头文件和链接库。引擎按选中的次版本编译并打包对应运行时。自动查找不到支持的解释器时，构建会下载锁定的发行包 |
 | CMake | 4.0 或更高版本，与 Horizon 的最低要求一致 |
 | Ninja | 工程使用 Ninja Multi-Config。由 pip 安装进 `.venv`，也可复用 PATH 中可用的 Ninja |
 | Visual Studio 或 Build Tools | 安装“使用 C++ 的桌面开发”、MSVC x64/x86 工具集与 Windows SDK |
@@ -16,19 +16,17 @@
 ## 开发工具环境
 
 CMake Configure 会在仓库根目录创建或复用 `.venv`（可用 `CORONA_VENV` 指定其他位置），
-并在其中安装 `build_tools/requirements-build.txt` 钉版的 Conan 与 Ninja。
+并在其中安装 `build_tools/requirements-build.txt` 锁定的构建依赖。
+首次配置可用 `-DCORONA_PYTHON=<解释器路径>` 指定版本。自动选择时，Windows 先尝试 `py -3`，
+随后各平台依次尝试 PATH 上的 `python3`、`python` 和 CMake 能找到的其他受支持解释器。
+如果本机查找失败，构建会下载并校验锁定的 python-build-standalone 发行包（当前为 CPython 3.13.18），
+解压到 `.workspace/cache/tools/python/<版本>/`，再用它创建虚拟环境。
+该发行包包含开发头文件和链接库，覆盖 Windows x64、Linux x86_64 和 macOS arm64/x86_64。
+离线配置可用 `CORONA_MANAGED_PYTHON_DIR` 指向已解压发行包的父目录（其下应有 `python/`）。
 
-基础解释器按 `CORONA_PYTHON`、Windows 的 `py -3.13` 启动器、PATH 上
-`python3.13`/`python` 的顺序查找，只接受 3.13。**如果都没找到，构建会下载钉版的
-python-build-standalone 发行包**（Windows / Linux x86_64、macOS arm64/x86_64，约 25–75 MB，
-SHA-256 已钉死）到 `.workspace/cache/tools/python/<版本>/`，再用它创建 `.venv`——
-与编辑器前端自动获取 Node.js 是同一套思路，用户不需要预先安装 Python 3.13。
-该发行包同时带有头文件与导入库（`include/Python.h`、`libs/python313.lib` /
-`libpython3.13.so` / `libpython3.13.dylib`），因此链接引擎所需的一切都在其中。
-
-离线机器或需要把解释器放在别处时，用 `CORONA_MANAGED_PYTHON_DIR` 指向已解压的发行包
-（其下应有 `python/` 目录），或在 `build_tools/cmake/corona_local.cmake` 里设置它。
-虚拟环境为空或版本不符会报错并提示删除 `.venv` 重建。`.venv` 已加入 `.gitignore`。
+后续配置复用该虚拟环境。切换 Python 次版本时，可用 `CORONA_VENV` 指向单独的虚拟环境，再重新配置并编译。
+分别发布多个次版本的产物时，可用 `-B` 为每个版本指定独立的构建目录。
+`.venv` 已加入 `.gitignore`。
 
 `dev.py` 启动时会把 `.venv` 的脚本目录放到 `PATH` 最前，因此其中的 `conan`、`ninja`
 对自身及子进程都可见，无需先激活环境：直接运行
