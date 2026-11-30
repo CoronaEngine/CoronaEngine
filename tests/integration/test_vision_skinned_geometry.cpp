@@ -1,4 +1,5 @@
 #include <corona/systems/optics/optics_system.h>
+#include <corona/ecs/structural_commands.h>
 #include <corona/resource/resource_manager.h>
 #include <corona/resource/types/animation_pose.h>
 #include "gpu_skinning.h"
@@ -51,11 +52,11 @@ GpuSkinningPipeline::Matrix solve_tip_pose() {
 
 struct ActorFixture {
     SharedDataHub& hub = SharedDataHub::instance();
-    EntityId actor = hub.create_actor_component();
-    EntityId profile = hub.create_profile_component();
-    EntityId transform = hub.create_transform();
-    EntityId geometry = hub.create_geometry();
-    EntityId optics = hub.create_optics();
+    EntityId actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
+    EntityId profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    EntityId transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    EntityId geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    EntityId optics = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
 
     ActorFixture(EntityId model, float x) {
         Corona::Ecs::try_get<Corona::Ecs::Profiles>(actor)->handles = {profile};
@@ -67,11 +68,11 @@ struct ActorFixture {
         Corona::Ecs::try_get<Corona::ModelTransform>(transform)->position.x = x;
     }
     ~ActorFixture() {
-        hub.destroy_actor_component(actor);
-        hub.destroy_profile_component(profile);
-        hub.destroy_optics(optics);
-        hub.destroy_geometry(geometry);
-        hub.destroy_transform(transform);
+        Corona::Ecs::destroy(actor);
+        Corona::Ecs::destroy(profile);
+        Corona::Ecs::destroy(optics);
+        Corona::Ecs::destroy(geometry);
+        Corona::Ecs::destroy(transform);
     }
 };
 } // namespace
@@ -98,10 +99,10 @@ struct VisionEngineSceneTest {
             vertices = mesh.vertices;
             weights = mesh.bone_weights;
         }
-        const auto model = hub.create_model_resource();
+        const auto model = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
         Corona::Ecs::try_get<Corona::ModelResource>(model)->model_id = id;
         ActorFixture moving(model, 0.f), stationary(model, -4.f);
-        const auto scene = hub.create_scene();
+        const auto scene = Corona::Ecs::create_scene_entity(Corona::Ecs::CreateScenePayload{});
         Corona::Ecs::try_get<Corona::SceneDevice>(scene)->actor_handles = {moving.actor, stationary.actor};
         {
             OpticsSystem system;
@@ -263,8 +264,8 @@ struct VisionEngineSceneTest {
             check(native_pose.output != shared_writer && native_pose.pose_changed,
                   "Mechanics must resume writing private storage after Vision closes");
         }
-        hub.destroy_scene(scene);
-        hub.destroy_model_resource(model);
+        Corona::Ecs::destroy(scene);
+        Corona::Ecs::destroy(model);
     }
 };
 } // namespace Corona::Systems

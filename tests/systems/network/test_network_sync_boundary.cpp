@@ -107,14 +107,14 @@ ActorFixture make_actor_fixture(Corona::SharedDataHub& hub,
                                 const std::string& actor_guid,
                                 bool with_environment = false) {
     ActorFixture fixture;
-    fixture.transform = hub.create_transform();
-    fixture.model_resource = hub.create_model_resource();
-    fixture.geometry = hub.create_geometry();
-    fixture.optics = hub.create_optics();
-    fixture.profile = hub.create_profile_component();
-    fixture.actor = hub.create_actor_component();
+    fixture.transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    fixture.model_resource = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
+    fixture.geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    fixture.optics = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
+    fixture.profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    fixture.actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
     if (with_environment) {
-        fixture.environment = hub.create_environment();
+        fixture.environment = Corona::Ecs::create_environment_entity(Corona::Ecs::CreateEnvironmentPayload{});
     }
     {
         auto* g = Corona::find_geometry(fixture.geometry);
@@ -139,13 +139,13 @@ ActorFixture make_actor_fixture(Corona::SharedDataHub& hub,
 }
 
 void destroy_fixture(Corona::SharedDataHub& hub, const ActorFixture& fixture) {
-    if (fixture.actor != 0) hub.destroy_actor_component(fixture.actor);
-    if (fixture.profile != 0) hub.destroy_profile_component(fixture.profile);
-    if (fixture.environment != 0) hub.destroy_environment(fixture.environment);
-    if (fixture.optics != 0) hub.destroy_optics(fixture.optics);
-    if (fixture.geometry != 0) hub.destroy_geometry(fixture.geometry);
-    if (fixture.model_resource != 0) hub.destroy_model_resource(fixture.model_resource);
-    if (fixture.transform != 0) hub.destroy_transform(fixture.transform);
+    if (fixture.actor != 0) Corona::Ecs::destroy(fixture.actor);
+    if (fixture.profile != 0) Corona::Ecs::destroy(fixture.profile);
+    if (fixture.environment != 0) Corona::Ecs::destroy(fixture.environment);
+    if (fixture.optics != 0) Corona::Ecs::destroy(fixture.optics);
+    if (fixture.geometry != 0) Corona::Ecs::destroy(fixture.geometry);
+    if (fixture.model_resource != 0) Corona::Ecs::destroy(fixture.model_resource);
+    if (fixture.transform != 0) Corona::Ecs::destroy(fixture.transform);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 #include <SDL3/SDL.h>
+#include <corona/ecs/structural_commands.h>
 #include <process.h>
 
 #include <corona/systems/display/display_system.h>
@@ -100,7 +101,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                     if (image->consumed_receipt.serial != 0) Gpu::Queue::wait_completed(image->consumed_receipt);
                     *image = Corona::ImageDevice{};
                 }
-                storage.destroy_image(scene_handle);
+                Corona::Ecs::destroy_image_entity(scene_handle);
                 scene_handle = 0;
             } catch (...) {
                 std::cerr << "UI pixel regression: failed to retire scene image\n";
@@ -126,7 +127,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                                << scene_staging.copyTo(scene)
                                << Gpu::commit();
     auto& image_storage = Corona::SharedDataHub::instance();
-    scene_handle = image_storage.create_image();
+    scene_handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     scene_publication = Detail::PublishedImage(scene_handle);
     if (auto image_device = image_storage.image_write(scene_handle)) {
         *image_device = Corona::ImageDevice{};

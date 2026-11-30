@@ -16,6 +16,7 @@
 #include <corona/resource/resource_manager.h>
 #include <corona/resource/types/image.h>
 #include <corona/resource/types/scene.h>
+#include <corona/ecs/structural_commands.h>
 #include <corona/shared_data_hub.h>
 #include <corona/systems/geometry/geometry_system.h>
 #include <corona/systems/optics/optics_system.h>
@@ -453,7 +454,7 @@ void apply_pending_camera_releases() {
     auto& hub = Corona::SharedDataHub::instance();
     for (const auto& release : hub.drain_camera_releases()) {
         hub.clear_camera_state_updates(release.camera_handle);
-        hub.destroy_camera(release.camera_handle);
+        Corona::Ecs::destroy(release.camera_handle);
     }
 }
 
@@ -1648,7 +1649,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(void* su
 
     // Allocate one ImageStorage slot when this surface first needs an output.
     if (target.image_handle == 0) {
-        target.image_handle = Corona::SharedDataHub::instance().create_image();
+        target.image_handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
         target.published_image = Detail::PublishedImage(target.image_handle);
         // Clear any image and GPU receipts retained from a previous allocation.
         if (auto accessor =
@@ -1743,7 +1744,7 @@ void OpticsSystem::release_surface_target(SurfaceRenderTarget& target) {
         }
         *image = ImageDevice{};
     }
-    storage.destroy_image(target.image_handle);
+    Corona::Ecs::destroy_image_entity(target.image_handle);
     target.image_handle = 0;
     target.published_image = {};
 }

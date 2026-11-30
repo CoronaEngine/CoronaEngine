@@ -10,6 +10,7 @@
  * - 变换：命令叠加、快照发布、按 transform_handle 合并、销毁时丢弃待处理命令
  */
 
+#include <corona/ecs/structural_commands.h>
 #include <corona/engine/engine_runtime_api.h>
 #include <corona/shared_data_hub.h>
 #include <corona/systems/mechanics/mechanics_commands.h>
@@ -48,7 +49,7 @@ ktm::fvec3 vec3(float x, float y, float z) {
 
 void test_camera_seed_and_committed_read() {
     auto& hub = SharedDataHub::instance();
-    const auto handle = hub.create_camera();
+    const auto handle = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
     CHECK(handle != 0);
 
     {
@@ -71,12 +72,12 @@ void test_camera_seed_and_committed_read() {
 
     hub.remove_camera_snapshot_row(handle);
     CHECK(!hub.camera_row(handle).has_value());
-    hub.destroy_camera(handle);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_camera_pending_overlay() {
     auto& hub = SharedDataHub::instance();
-    const auto handle = hub.create_camera();
+    const auto handle = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
     {
         auto camera = Corona::find_camera(handle);
         camera->position = vec3(0.0f, 0.0f, 0.0f);
@@ -132,12 +133,12 @@ void test_camera_pending_overlay() {
     CHECK(hub.camera_row(handle)->width == 1024);
 
     hub.remove_camera_snapshot_row(handle);
-    hub.destroy_camera(handle);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_camera_move_coalescing() {
     auto& hub = SharedDataHub::instance();
-    const auto handle = hub.create_camera();
+    const auto handle = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
 
     for (int i = 0; i < 5; ++i) {
         Corona::CameraMoveCommand move{};
@@ -153,7 +154,7 @@ void test_camera_move_coalescing() {
     CHECK(moves[0].position.x == 4.0f);
 
     // 出队顺序 = 各 key 最后一次提交的顺序（与线程调度无关）
-    const auto other = hub.create_camera();
+    const auto other = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
     auto push_move = [&hub](std::uintptr_t camera, float x) {
         Corona::CameraMoveCommand move{};
         move.camera_handle = camera;
@@ -172,13 +173,13 @@ void test_camera_move_coalescing() {
     CHECK(ordered[1].camera_handle == handle);
     CHECK(ordered[1].position.x == 11.0f);
 
-    hub.destroy_camera(other);
-    hub.destroy_camera(handle);
+    Corona::Ecs::destroy(other);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_transform_command_and_snapshot() {
     auto& hub = SharedDataHub::instance();
-    const auto handle = hub.create_transform();
+    const auto handle = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
     CHECK(handle != 0);
     {
         auto transform = Corona::find_transform(handle);
@@ -210,7 +211,7 @@ void test_transform_command_and_snapshot() {
     CHECK(hub.transform_view(handle)->position.x == 5.0f);
     CHECK(hub.drain_transform_updates().empty());
 
-    hub.destroy_transform(handle);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_mechanics_command_and_snapshot() {
@@ -218,7 +219,7 @@ void test_mechanics_command_and_snapshot() {
     auto& channel = Corona::MechanicsCommandChannel::instance();
     channel.commands().clear();
 
-    const auto handle = hub.create_mechanics();
+    const auto handle = Corona::Ecs::create_mechanics_entity(Corona::Ecs::CreateMechanicsPayload{});
     CHECK(handle != 0);
     {
         auto device = Corona::find_mechanics(handle);
@@ -270,7 +271,7 @@ void test_mechanics_command_and_snapshot() {
     CHECK(Corona::mechanics_row(handle)->mass == 8.5f);
 
     channel.commands().clear();
-    hub.destroy_mechanics(handle);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_optics_command_and_snapshot() {
@@ -278,7 +279,7 @@ void test_optics_command_and_snapshot() {
     auto& channel = Corona::OpticsCommandChannel::instance();
     channel.commands().clear();
 
-    const auto handle = hub.create_optics();
+    const auto handle = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
     CHECK(handle != 0);
     {
         auto device = Corona::find_optics(handle);
@@ -324,7 +325,7 @@ void test_optics_command_and_snapshot() {
     CHECK(Corona::optics_row(handle)->visible == false);
 
     channel.commands().clear();
-    hub.destroy_optics(handle);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_acoustics_command_and_snapshot() {
@@ -332,7 +333,7 @@ void test_acoustics_command_and_snapshot() {
     auto& channel = Corona::AcousticsCommandChannel::instance();
     channel.commands().clear();
 
-    const auto handle = hub.create_acoustics();
+    const auto handle = Corona::Ecs::create_acoustics_entity(Corona::Ecs::CreateAcousticsPayload{});
     CHECK(handle != 0);
     {
         auto device = Corona::Ecs::try_get<Corona::AcousticsDevice>(handle);
@@ -375,7 +376,7 @@ void test_acoustics_command_and_snapshot() {
     CHECK(Corona::acoustics_view(handle)->resource_id == 99);
 
     // 无快照、只有 pending 时也要能读出来
-    const auto fresh = hub.create_acoustics();
+    const auto fresh = Corona::Ecs::create_acoustics_entity(Corona::Ecs::CreateAcousticsPayload{});
     Corona::AcousticsUpdateCommand bind{};
     bind.acoustics_handle = fresh;
     bind.fields = Corona::AcousticsField::ResourceId;
@@ -383,10 +384,10 @@ void test_acoustics_command_and_snapshot() {
     channel.commands().push(bind);
     CHECK(Corona::acoustics_view(fresh)->resource_id == 7);
     channel.commands().clear();
-    hub.destroy_acoustics(fresh);
+    Corona::Ecs::destroy(fresh);
 
     channel.commands().clear();
-    hub.destroy_acoustics(handle);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_mechanics_structural_commands() {
@@ -394,7 +395,7 @@ void test_mechanics_structural_commands() {
     auto& structural = Corona::MechanicsStructuralChannel::instance();
     structural.commands().clear();
 
-    const auto handle = hub.create_mechanics();
+    const auto handle = Corona::Ecs::create_mechanics_entity(Corona::Ecs::CreateMechanicsPayload{});
     int hits = 0;
 
     Corona::MechanicsCallbackBinding binding{};
@@ -444,15 +445,15 @@ void test_mechanics_structural_commands() {
     CHECK(hits == 101);  // 1 + 100
 
     structural.commands().clear();
-    hub.destroy_mechanics(handle);
+    Corona::Ecs::destroy(handle);
 }
 
 void test_camera_release_queue_is_fifo() {
     auto& hub = SharedDataHub::instance();
     (void)hub.drain_camera_releases();  // 清掉其它用例可能残留的释放命令
 
-    const auto first = hub.create_camera();
-    const auto second = hub.create_camera();
+    const auto first = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+    const auto second = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
     CHECK(first != 0 && second != 0);
 
     hub.enqueue_camera_release({.camera_handle = first});
@@ -464,15 +465,15 @@ void test_camera_release_queue_is_fifo() {
     CHECK(releases[1].camera_handle == second);
     CHECK(hub.drain_camera_releases().empty());  // 取空后不重复投递
 
-    hub.destroy_camera(first);
-    hub.destroy_camera(second);
+    Corona::Ecs::destroy(first);
+    Corona::Ecs::destroy(second);
 }
 
 void test_camera_viewport_queue_coalescing() {
     auto& hub = SharedDataHub::instance();
     (void)hub.drain_camera_viewport_updates();
 
-    const auto camera = hub.create_camera();
+    const auto camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
     for (int i = 0; i < 4; ++i) {
         hub.enqueue_camera_viewport_update({
             .camera_handle = camera,
@@ -513,13 +514,13 @@ void test_camera_viewport_queue_coalescing() {
     CHECK(latest->width == 30);
     CHECK(latest->height == 40);
 
-    hub.destroy_camera(camera);
+    Corona::Ecs::destroy(camera);
 }
 
 void test_viewport_ui_mode_and_calibration_are_per_camera() {
     auto& hub = SharedDataHub::instance();
-    const auto camera = hub.create_camera();
-    const auto other = hub.create_camera();
+    const auto camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+    const auto other = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
     CHECK(hub.viewport_ui_state(camera).mode == Corona::ViewportUiMode::Flat2D);
 
     hub.set_viewport_ui_mode(camera, Corona::ViewportUiMode::Stereo3D);
@@ -536,8 +537,8 @@ void test_viewport_ui_mode_and_calibration_are_per_camera() {
     CHECK(peer.mode == Corona::ViewportUiMode::Flat2D);
     CHECK(peer.calibration.lenticular_pitch != 6.f);
 
-    hub.destroy_camera(other);
-    hub.destroy_camera(camera);
+    Corona::Ecs::destroy(other);
+    Corona::Ecs::destroy(camera);
 }
 
 void test_camera_api_construction_does_not_self_deadlock() {
@@ -567,7 +568,7 @@ void test_acoustics_owner_snapshot() {
     // commands without opening an audio device. Do not publish on its behalf.
     auto& channel = Corona::AcousticsCommandChannel::instance();
     channel.commands().clear();
-    const auto handle = SharedDataHub::instance().create_acoustics();
+    const auto handle = Corona::Ecs::create_acoustics_entity(Corona::Ecs::CreateAcousticsPayload{});
     Corona::AcousticsUpdateCommand command{};
     command.acoustics_handle = handle;
     command.fields = Corona::AcousticsField::Volume;
@@ -596,7 +597,7 @@ void test_acoustics_owner_snapshot() {
     CHECK(committed && committed->resource_id == 42);
     owner.update();
     CHECK(Corona::acoustics_view(handle).has_value());
-    SharedDataHub::instance().destroy_acoustics(handle);
+    Corona::Ecs::destroy(handle);
     owner.update();
     CHECK(!Corona::acoustics_view(handle).has_value());
     channel.snapshots().publish(Corona::AcousticsSnapshot{});

@@ -1,4 +1,5 @@
 #include "vision/vision_shared_buffer.h"
+#include <corona/ecs/structural_commands.h>
 #include <corona/systems/optics/optics_system.h>
 #include <corona/systems/optics/optics_commands.h>
 #include <corona/engine/engine_runtime_api.h>
@@ -44,7 +45,7 @@ struct VisionEngineSceneTest {
     }
     static std::uintptr_t create_test_camera() {
         auto& hub = SharedDataHub::instance();
-        const auto handle = hub.create_camera();
+        const auto handle = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         hub.seed_camera_snapshot(handle);
         return handle;
     }
@@ -52,7 +53,7 @@ struct VisionEngineSceneTest {
         auto& hub = SharedDataHub::instance();
         hub.clear_camera_state_updates(handle);
         hub.remove_camera_snapshot_row(handle);
-        hub.destroy_camera(handle);
+        Corona::Ecs::destroy(handle);
     }
     static void check_camera_command_snapshots() {
         auto& hub = SharedDataHub::instance();
@@ -674,8 +675,8 @@ struct VisionEngineSceneTest {
                                   vision::Pipeline* previous_pipeline = nullptr) {
         const auto source_settings = pipeline.renderer().integrator()->settings();
         auto& hub = SharedDataHub::instance();
-        const auto first = hub.create_camera();
-        const auto second = hub.create_camera();
+        const auto first = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+        const auto second = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         const std::string settings = R"({"max_depth":0,"min_depth":2,"rr_threshold":0.5})";
         Corona::API::set_vision_pt_settings(settings, first);
         auto updates = hub.drain_camera_state_updates();
@@ -738,14 +739,14 @@ struct VisionEngineSceneTest {
         pipeline.remove_view_context(second);
         for (auto handle : {first, second}) {
             hub.clear_camera_state_updates(handle);
-            hub.destroy_camera(handle);
+            Corona::Ecs::destroy(handle);
         }
         std::cout << "PASS: camera-local PT parameters, history reset, GPU depth and scene defaults\n";
     }
     static void check_restir_settings(OpticsSystem& system, vision::Pipeline& pipeline) {
         auto& hub = SharedDataHub::instance();
-        const auto first = hub.create_camera();
-        const auto second = hub.create_camera();
+        const auto first = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+        const auto second = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         const std::string settings = R"({"max_depth":3,"min_depth":2,"rr_threshold":0.5,
           "direct":{"M_light":7,"M_bsdf":2,"max_age":12,"diffuse_factor":0.2,
             "temporal":{"open":false,"history_limit":4,"theta":25,"depth":0.2,"radius":6},
@@ -891,15 +892,15 @@ struct VisionEngineSceneTest {
         pipeline.remove_view_context(second);
         for (auto camera : {first, second}) {
             hub.clear_camera_state_updates(camera);
-            hub.destroy_camera(camera);
+            Corona::Ecs::destroy(camera);
         }
         std::cout << "PASS: camera-local ReSTIR settings, GPU contributions, recompilation and history\n";
     }
     static void check_independent_denoiser(OpticsSystem& system, vision::Pipeline& pipeline,
                                           const char* algorithm) {
         auto& hub = Corona::SharedDataHub::instance();
-        const auto first_camera = hub.create_camera();
-        const auto second_camera = hub.create_camera();
+        const auto first_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+        const auto second_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         auto prepare = [&](std::uintptr_t camera, CameraVisionDenoiser type, bool enabled = true) {
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
                        16, 16, enabled, false, true, type), "denoiser selection must prepare a usable view");
@@ -1015,8 +1016,8 @@ struct VisionEngineSceneTest {
         pipeline.commit_command();
         pipeline.remove_view_context(first_camera);
         pipeline.remove_view_context(second_camera);
-        hub.destroy_camera(first_camera);
-        hub.destroy_camera(second_camera);
+        Corona::Ecs::destroy(first_camera);
+        Corona::Ecs::destroy(second_camera);
     }
     static void check_independent_stable_planes(OpticsSystem& system, vision::Pipeline& pipeline) {
         auto prepare = [&](std::uintptr_t handle, bool enabled) {
@@ -1541,14 +1542,14 @@ struct VisionEngineSceneTest {
         Resource::ModelImportOptions options; options.scene_geometry = true;
         auto id = Resource::ResourceManager::get_instance().import_sync(base / "receiver.obj", options);
         expect(id != 0, "Corona must import the mesh fixture");
-        const auto model = hub.create_model_resource();
-        const auto transform = hub.create_transform();
-        const auto geometry = hub.create_geometry();
-        const auto optics = hub.create_optics();
-        const auto profile = hub.create_profile_component();
-        const auto actor = hub.create_actor_component();
-        const auto environment = hub.create_environment();
-        const auto scene = hub.create_scene();
+        const auto model = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
+        const auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+        const auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+        const auto optics = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
+        const auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+        const auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
+        const auto environment = Corona::Ecs::create_environment_entity(Corona::Ecs::CreateEnvironmentPayload{});
+        const auto scene = Corona::Ecs::create_scene_entity(Corona::Ecs::CreateScenePayload{});
         { auto* w = Corona::Ecs::try_get<Corona::ModelResource>(model); w->model_id = id; }
         { auto w = Corona::find_geometry(geometry); w->model_resource_handle = model; w->transform_handle = transform; }
         { auto w = Corona::find_optics(optics); w->geometry_handle = geometry; }
@@ -1646,14 +1647,14 @@ struct VisionEngineSceneTest {
                 check_restir_settings(system, *restir);
             }
         }
-        hub.destroy_scene(scene);
-        hub.destroy_environment(environment);
-        hub.destroy_actor_component(actor);
-        hub.destroy_profile_component(profile);
-        hub.destroy_optics(optics);
-        hub.destroy_geometry(geometry);
-        hub.destroy_transform(transform);
-        hub.destroy_model_resource(model);
+        Corona::Ecs::destroy(scene);
+        Corona::Ecs::destroy(environment);
+        Corona::Ecs::destroy(actor);
+        Corona::Ecs::destroy(profile);
+        Corona::Ecs::destroy(optics);
+        Corona::Ecs::destroy(geometry);
+        Corona::Ecs::destroy(transform);
+        Corona::Ecs::destroy(model);
         if (!shared_display_only && !hotfix_only && material_test.empty() && !sun_direction_only) {
             // Exercise the embedded base fallback after removing the fixture's
             // geometry/environment, so its deterministic output is black.
