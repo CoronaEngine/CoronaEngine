@@ -1,4 +1,4 @@
-﻿add_executable(corona_sdk_types_tests test_types.cpp)
+add_executable(corona_sdk_types_tests test_types.cpp)
 target_link_libraries(corona_sdk_types_tests PRIVATE corona::sdk)
 add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)
 
@@ -33,3 +33,16 @@ target_link_libraries(corona_sdk_environment_audio_tests PRIVATE corona::sdk Cor
 corona_resource_copy_runtime_dlls(corona_sdk_environment_audio_tests)
 add_test(NAME SdkEnvironmentAudioTests COMMAND corona_sdk_environment_audio_tests)
 set_tests_properties(SdkEnvironmentAudioTests PROPERTIES TIMEOUT 180)
+
+# The public headers must compile for a consumer that has ktm and nothing else.
+add_executable(corona_sdk_header_consumer consumer.cpp)
+target_include_directories(corona_sdk_header_consumer PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(corona_sdk_header_consumer PRIVATE ktm::ktm)
+target_compile_features(corona_sdk_header_consumer PRIVATE cxx_std_20)
+add_test(NAME SdkHeaderConsumer COMMAND corona_sdk_header_consumer)
+
+# No public header may include an engine header, a quoted path, or a dependency other than ktm.
+add_test(NAME SdkHeaderGuard
+         COMMAND ${CMAKE_COMMAND}
+                 -DHEADER_DIR=${PROJECT_SOURCE_DIR}/include/corona/sdk
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/check_headers.cmake)
