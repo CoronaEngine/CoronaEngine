@@ -1,0 +1,28 @@
+@PACKAGE_INIT@
+
+# coron a-sdk: headers plus the SDK archive.
+#
+# This package is an interim one. The SDK is a static library whose runtime is the engine, so a
+# consumer must also link the engine's static libraries and ship the engine's runtime DLLs
+# (Vision, Ocarina, Horizon logging, FFmpeg, Slang). When the engine's services become
+# instance-scoped this config will replace the engine requirement with a self-contained shared
+# library.
+
+include(CMakeFindDependencyMacro)
+find_dependency(ktm CONFIG)
+
+set_and_check(corona-sdk_INCLUDE_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@")
+set(corona-sdk_INCLUDE_DIRS "${corona-sdk_INCLUDE_DIR}")
+set(corona-sdk_LIBRARY_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@")
+
+if(NOT TARGET corona::sdk)
+    add_library(corona::sdk STATIC IMPORTED)
+    set_target_properties(corona::sdk PROPERTIES
+        IMPORTED_LOCATION "${corona-sdk_LIBRARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}corona_sdk${CMAKE_STATIC_LIBRARY_SUFFIX}"
+        INTERFACE_INCLUDE_DIRECTORIES "${corona-sdk_INCLUDE_DIR}"
+        INTERFACE_LINK_LIBRARIES ktm::ktm
+    )
+endif()
+
+set(corona-sdk_FOUND TRUE)
+check_required_components(corona-sdk)

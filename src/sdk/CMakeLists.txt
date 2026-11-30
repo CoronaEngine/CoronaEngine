@@ -1,5 +1,15 @@
-# The scene SDK: public headers under include/corona/sdk, implementation here. The only
-# public third-party dependency is ktm, the same math library the renderer uses.
+# The scene SDK: public headers under include/corona/sdk, implementation here. The only public
+# third-party dependency is ktm.
+#
+# Packaging status (interim, "ship the engine's runtime alongside"):
+#   corona_sdk is a STATIC library that links the engine privately. A static archive cannot carry
+#   those objects to a consumer, so the installed package only provides the SDK archive, the
+#   headers and a config that points at both. A consumer must also link the engine's libraries
+#   and ship the runtime DLLs (Vision/Ocarina/Horizon/FFmpeg/Slang). Making the SDK self-contained
+#   needs the engine's services to become instance-scoped first.
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
 add_library(corona_sdk STATIC
     types.cpp
     engine.cpp
@@ -12,24 +22,29 @@ add_library(corona_sdk STATIC
 add_library(corona::sdk ALIAS corona_sdk)
 
 target_include_directories(corona_sdk PUBLIC
-    ${PROJECT_SOURCE_DIR}/include
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
 target_link_libraries(corona_sdk
     PUBLIC ktm::ktm
-    # The runtime is the implementation detail the SDK wraps; consumers never see its headers.
     PRIVATE CoronaEngine
 )
 
 target_compile_features(corona_sdk PUBLIC cxx_std_20)
 
-message(STATUS "[CoronaSDK] Scene SDK target configured")
-
-# Packaging step one: the headers and the archive land in an install tree. A redistributable
-# package is a separate decision: corona_sdk links the engine privately, so a consumer either
-# gets the whole runtime alongside it or the SDK is rebuilt as a shared library with the runtime
-# linked in. Until that is decided the config file is not generated.
-include(GNUInstallDirs)
-install(TARGETS corona_sdk ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS corona_sdk
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        COMPONENT corona-sdk)
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/corona/sdk
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/corona)
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/corona
+        COMPONENT corona-sdk)
+configure_package_config_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/corona-sdk-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/corona-sdk)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/corona-sdk
+        COMPONENT corona-sdk)
+
+message(STATUS "[CoronaSDK] Scene SDK target configured")
