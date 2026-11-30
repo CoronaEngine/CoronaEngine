@@ -46,6 +46,13 @@ class CoronaEngineConan(ConanFile):
         "hwloc/*:shared": True,
     }
 
+    def config_options(self):
+        # cef-binary ships pinned Windows x86_64 binaries only, so any other host
+        # would fail graph resolution on it. Drop the dependency there; the CMake
+        # side sees CORONA_ENABLE_CEF=False and builds without the integration.
+        if self.settings.os != "Windows":
+            self.options.with_cef = False
+
     def layout(self):
         # The recipe lives in build_tools/, while CMake sources and build/ live at
         # the repository root. Keep existing presets and generated paths valid.
