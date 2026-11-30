@@ -1,8 +1,11 @@
 #include <corona/sdk/engine.h>
 
 #include <corona/engine.h>
+#include "scene_state.h"
 
+#include <algorithm>
 #include <chrono>
+#include <vector>
 #include <thread>
 
 namespace Corona::Sdk {
@@ -39,6 +42,7 @@ struct Engine::Impl {
     std::unique_ptr<Corona::EngineRuntime> owned;
     Corona::EngineRuntime* runtime = nullptr;
     std::uint32_t systems = 0;
+    std::vector<std::shared_ptr<Scene::Impl>> scenes;
 };
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
@@ -95,6 +99,33 @@ Status Engine::flush() {
 std::uint64_t Engine::capabilities() const {
     if (impl_ == nullptr || impl_->runtime == nullptr) return 0;
     return to_sdk_capabilities(impl_->systems);
+}
+
+Result<Scene> Engine::create_scene(const SceneDesc& desc) {
+    if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;
+    auto state = std::make_shared<Scene::Impl>();
+    state->scene = std::make_unique<Corona::API::Scene>();
+    if (!state->scene->is_valid()) return Status::Internal;
+    state->name = desc.name;
+    impl_->scenes.push_back(state);
+    return Scene(state);
+}
+
+Status Engine::destroy_scene(Scene scene) {
+    if (impl_ == nullptr || !scene) return Status::InvalidArgument;
+    const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), scene.impl_);
+    if (found == impl_->scenes.end()) return Status::NotFound;
+    (*found)->alive = false;
+    impl_->scenes.erase(found);
+    return Status::Ok;
+}
+
+std::vector<Scene> Engine::scenes() const {
+    std::vector<Scene> result;
+    if (impl_ == nullptr) return result;
+    result.reserve(impl_->scenes.size());
+    for (const auto& state : impl_->scenes) result.push_back(Scene(state));
+    return result;
 }
 
 }  // namespace Corona::Sdk
