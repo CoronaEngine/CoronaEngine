@@ -42,9 +42,9 @@ int main() {
     corona_scene_desc_default(&scene);
     CHECK(scene.header.size == sizeof(SceneDesc));
 
-    WorldDesc world{};
-    corona_world_desc_default(&world);
-    CHECK(world.header.size == sizeof(WorldDesc));
+    EngineDesc world{};
+    corona_engine_desc_default(&world);
+    CHECK(world.header.size == sizeof(EngineDesc));
 
     // Result carries either a value or a status, never both.
     Result<int> ok{42};

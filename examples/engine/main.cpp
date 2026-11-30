@@ -16,7 +16,7 @@
 #endif
 
 // 全局引擎实例指针，用于信号处理
-static Corona::Engine* g_engine = nullptr;
+static Corona::EngineRuntime* g_engine = nullptr;
 
 #ifdef _WIN32
 void log_signal_stack_trace() {
@@ -132,12 +132,12 @@ int main(int argc, char* argv[]) {
         "    |                                                                  |\n"
         "    |                      CoronaEngine v0.5.0                         |\n"
         "    |                                                                  |\n"
-        "    |              A Modern Game Engine Framework                      |\n"
+        "    |              A Modern Game EngineRuntime Framework                      |\n"
         "    |                                                                  |\n"
         "    +==================================================================+\n");
 
     // 创建引擎实例
-    Corona::Engine engine;
+    Corona::EngineRuntime engine;
 
     g_engine = &engine;
 
@@ -169,7 +169,7 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    CFW_LOG_INFO("[Main] Engine initialized successfully");
+    CFW_LOG_INFO("[Main] EngineRuntime initialized successfully");
 
     // ========================================
     // 2. 启动主循环（在主线程中运行）
@@ -190,7 +190,7 @@ int main(int argc, char* argv[]) {
     engine.shutdown();
 
     CFW_LOG_NOTICE(
-        "[Main] Engine shutdown complete\n"
+        "[Main] EngineRuntime shutdown complete\n"
         "\n"
         "+==================================================================+\n"
         "|                Thank you for using CoronaEngine!                 |\n"
