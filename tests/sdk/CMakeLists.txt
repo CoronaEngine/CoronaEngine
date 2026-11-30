@@ -2,8 +2,10 @@
 target_link_libraries(corona_sdk_types_tests PRIVATE corona::sdk)
 add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)
 
-# The runtime tests need a working Vulkan device: EngineRuntime::initialize() does not return in
-# this environment (the same machine fails every Vision renderer test). They are not registered
-# with ctest until a GPU-capable runner exists; keep the target buildable so it can be run there.
-add_executable(corona_sdk_engine_tests test_engine_pending.cpp)
+# Instantiating the runtime pulls the FFmpeg-backed parsers transitively; without their DLLs the
+# process blocks on the Windows loader dialog instead of failing, which looks like a hang.
+add_executable(corona_sdk_engine_tests test_engine.cpp)
 target_link_libraries(corona_sdk_engine_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_engine_tests)
+add_test(NAME SdkEngineTests COMMAND corona_sdk_engine_tests)
+set_tests_properties(SdkEngineTests PROPERTIES TIMEOUT 120)
