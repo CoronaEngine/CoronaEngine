@@ -5,3 +5,4 @@
 
 #include <corona/sdk/status.h>
 #include <corona/sdk/types.h>
+#include <corona/sdk/engine.h>

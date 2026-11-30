@@ -90,7 +90,7 @@ static void configure_structural_command_frame_period(Kernel::ISystemManager* sy
  * 速率门控按 M-β：120Hz tick 上，重链路各 60Hz（period_ticks = 2），
  * Display 每 tick 都跑但内容一致时会自己跳过 present。
  */
-static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
+static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineOptions& options) {
     // 从此刻起"会有线程来 drain 结构命令队列"：装配期（系统线程还不存在）的
     // 结构变更由调用线程直接应用，装配完成后一律排队结算。降级路径同样适用。
     Corona::Ecs::StructuralCommandChannel::instance().notify_owner_expected();
@@ -102,7 +102,7 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
         return;
     }
 
-    std::uint32_t tick_rate = 120;
+    std::uint32_t tick_rate = options.tick_rate != 0 ? options.tick_rate : 120;
     if (const char* rate_env = std::getenv("CORONA_SYSTEMS_DAG_TICK")) {
         const int parsed = std::atoi(rate_env);
         if (parsed >= 30 && parsed <= 480) {
@@ -110,15 +110,43 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
         }
     }
 
+    const auto has = [&options](std::uint32_t flag) {
+        return (options.systems & flag) != 0;
+    };
+    const bool with_mechanics = has(kEngineSystemMechanics);
+    const bool with_geometry = has(kEngineSystemGeometry);
+
     Kernel::SystemDagConfig config;
     config.tick_rate = tick_rate;
-    config.nodes = {
-        {"Mechanics", {}, 2, 0},
-        {"Geometry", {"Mechanics"}, 2, 0},
-        {"Acoustics", {"Mechanics"}, 2, 0},
-        {"Optics", {"Geometry"}, 2, 0},
-        {"Display", {"Optics"}, 1, 0},
-    };
+    if (with_mechanics) {
+        config.nodes.push_back({"Mechanics", {}, 2, 0});
+    }
+    if (with_geometry) {
+        Kernel::SystemDagNode node{"Geometry", {}, 2, 0};
+        if (with_mechanics) node.after = {"Mechanics"};
+        config.nodes.push_back(std::move(node));
+    }
+    if (has(kEngineSystemAcoustics)) {
+        Kernel::SystemDagNode node{"Acoustics", {}, 2, 0};
+        if (with_mechanics) node.after = {"Mechanics"};
+        config.nodes.push_back(std::move(node));
+    }
+    if (has(kEngineSystemOptics)) {
+        Kernel::SystemDagNode node{"Optics", {}, 2, 0};
+        if (with_geometry) node.after = {"Geometry"};
+        config.nodes.push_back(std::move(node));
+    }
+    if (has(kEngineSystemDisplay)) {
+        Kernel::SystemDagNode node{"Display", {}, 1, 0};
+        if (has(kEngineSystemOptics)) node.after = {"Optics"};
+        config.nodes.push_back(std::move(node));
+    }
+
+    if (config.nodes.empty()) {
+        configure_structural_command_frame_period(sys_mgr);
+        CFW_LOG_NOTICE("No DAG nodes requested; the assembled systems run on their own threads");
+        return;
+    }
 
     std::string error;
     if (!sys_mgr->configure_dag(config, &error)) {
@@ -182,7 +210,9 @@ EngineRuntime::~EngineRuntime() {
 // 生命周期管理
 // ============================================================================
 
-bool EngineRuntime::initialize() {
+bool EngineRuntime::initialize() { return initialize(EngineOptions{}); }
+
+bool EngineRuntime::initialize(const EngineOptions& options) {
     if (initialized_.load()) {
         return true;
     }
@@ -198,7 +228,7 @@ bool EngineRuntime::initialize() {
     CFW_LOG_NOTICE("====================================");
 
     // 2. 注册核心系统
-    if (!register_systems()) {
+    if (!register_systems(options.systems)) {
         CFW_LOG_CRITICAL("Failed to register systems");
         return false;
     }
@@ -228,7 +258,7 @@ bool EngineRuntime::initialize() {
     // 必须在 initialize_all() 之后：initialize() 是在 SystemManager 的锁内被调用的，
     // 此时按名字 get_system() 会重入同一把非递归锁。装配失败不阻断启动，回退到
     // "一个系统一条线程"的旧模式并打印原因 —— 编辑器起不来比跑得慢更糟。
-    configure_systems_dag(sys_mgr);
+    configure_systems_dag(sys_mgr, options);
 
     // 辅助任务线程池：显式在初始化末尾启动，线程数在日志里一眼可见。
     // 池承担几何/LOD 构建、LOD 落盘、拾取回读、网格运动完成、GPU 预热等任务，
@@ -412,7 +442,7 @@ Kernel::IEventBusStream* EngineRuntime::event_stream() {
 // 内部方法
 // ============================================================================
 
-bool EngineRuntime::register_systems() {
+bool EngineRuntime::register_systems(std::uint32_t systems) {
     auto* sys_mgr = kernel_.system_manager();
     if (!sys_mgr) {
         CFW_LOG_CRITICAL("SystemManager is null, cannot register systems");
@@ -422,37 +452,79 @@ bool EngineRuntime::register_systems() {
     // 注册核心系统（按优先级自动排序）
     // Geometry(85) > Mechanics(75)：八叉树在同帧物理前重建，query_pairs() 时序正确
 
-    // Display System - 最高优先级
-    auto display_system = std::make_shared<Systems::DisplaySystem>();
-    sys_mgr->register_system(display_system);
+    if ((systems & kEngineSystemDisplay) != 0) {
+        // Display System - 最高优先级
+        auto display_system = std::make_shared<Systems::DisplaySystem>();
+        sys_mgr->register_system(display_system);
+    }
 
-    // Optics System (光学系统)
-    auto optics_system = std::make_shared<Systems::OpticsSystem>();
-    sys_mgr->register_system(optics_system);
+    if ((systems & kEngineSystemOptics) != 0) {
+        // Optics System (光学系统)
+        auto optics_system = std::make_shared<Systems::OpticsSystem>();
+        sys_mgr->register_system(optics_system);
+    }
 
-    // Geometry System (几何 + 八叉树宿主，原 SceneSystem 职责已并入)
-    auto geometry_system = std::make_shared<Systems::GeometrySystem>();
-    sys_mgr->register_system(geometry_system);
+    if ((systems & kEngineSystemGeometry) != 0) {
+        // Geometry System (几何 + 八叉树宿主，原 SceneSystem 职责已并入)
+        auto geometry_system = std::make_shared<Systems::GeometrySystem>();
+        sys_mgr->register_system(geometry_system);
+    }
 
-    // Mechanics System (力学系统)
-    sys_mgr->register_system(std::make_shared<Systems::MechanicsSystem>());
+    if ((systems & kEngineSystemMechanics) != 0) {
+        // Mechanics System (力学系统)
+        sys_mgr->register_system(std::make_shared<Systems::MechanicsSystem>());
+    }
 
-    // Acoustics System (声学系统)
-    sys_mgr->register_system(std::make_shared<Systems::AcousticsSystem>());
+    if ((systems & kEngineSystemAcoustics) != 0) {
+        // Acoustics System (声学系统)
+        sys_mgr->register_system(std::make_shared<Systems::AcousticsSystem>());
+    }
 
-    sys_mgr->register_system(std::make_shared<Systems::ScriptSystem>());
+    if ((systems & kEngineSystemScript) != 0) {
+        sys_mgr->register_system(std::make_shared<Systems::ScriptSystem>());
+    }
 
-    // Network System (ENet LAN collaborative editing)
-    sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
+    if ((systems & kEngineSystemNetwork) != 0) {
+        // Network System (ENet LAN collaborative editing)
+        sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
+    }
 
-    // UiSystem - 运行在主线程
-    auto ui_system = std::make_shared<Systems::UiSystem>();
-    g_ui_system_ = ui_system.get();  // 保存指针用于主循环
-    sys_mgr->register_system(ui_system);
+    if ((systems & kEngineSystemUi) != 0) {
+        // UiSystem - 运行在主线程
+        auto ui_system = std::make_shared<Systems::UiSystem>();
+        g_ui_system_ = ui_system.get();  // 保存指针用于主循环
+        sys_mgr->register_system(ui_system);
+    }
 
     CFW_LOG_NOTICE("All core systems registered successfully");
 
     return true;
+}
+
+bool EngineRuntime::start() {
+    if (!initialized_.load()) {
+        CFW_LOG_CRITICAL("Cannot start engine: not initialized");
+        return false;
+    }
+    if (running_.load()) {
+        return true;
+    }
+    auto* sys_mgr = kernel_.system_manager();
+    if (sys_mgr == nullptr) {
+        CFW_LOG_CRITICAL("Cannot start engine: no system manager");
+        return false;
+    }
+    running_.store(true);
+    exit_requested_.store(false);
+    sys_mgr->start_all();
+    return true;
+}
+
+void EngineRuntime::step() {
+    if (!initialized_.load() || !running_.load()) {
+        return;
+    }
+    tick();
 }
 
 void EngineRuntime::tick() {
