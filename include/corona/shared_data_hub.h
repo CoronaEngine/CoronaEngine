@@ -925,57 +925,34 @@ class SharedDataHub {
     // model_resource 已删除 Storage：组件直接挂在实体上。
     EntityId create_model_resource();
     void destroy_model_resource(EntityId handle);
-    [[nodiscard]] ModelResource* try_model_resource(EntityId handle);
-    [[nodiscard]] const ModelResource* try_model_resource(EntityId handle) const;
 
     // transform：`Corona::Ecs::Transform` 组件本体（旧 ModelTransform）。
     EntityId create_transform();
     void destroy_transform(EntityId handle);
-    [[nodiscard]] ModelTransform* try_transform(EntityId handle);
-    [[nodiscard]] const ModelTransform* try_transform(EntityId handle) const;
 
     // geometry 已删除 Storage：组件直接挂在实体上。
     EntityId create_geometry();
     void destroy_geometry(EntityId handle);
-    [[nodiscard]] GeometryDevice* try_geometry(EntityId handle);
-    [[nodiscard]] const GeometryDevice* try_geometry(EntityId handle) const;
-    [[nodiscard]] Ecs::ModelSource* try_model_source(EntityId handle);
 
     // mechanics 已删除 Storage：组件直接挂在实体上。
     EntityId create_mechanics();
     void destroy_mechanics(EntityId handle);
-    [[nodiscard]] MechanicsDevice* try_mechanics(EntityId handle);
-    [[nodiscard]] const MechanicsDevice* try_mechanics(EntityId handle) const;
-    [[nodiscard]] Ecs::Bounds* try_bounds(EntityId handle);
 
     // acoustics 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
     EntityId create_acoustics();
     void destroy_acoustics(EntityId handle);
-    [[nodiscard]] AcousticsDevice* try_acoustics(EntityId handle);
-    [[nodiscard]] const AcousticsDevice* try_acoustics(EntityId handle) const;
 
     // optics 已删除 Storage：组件直接挂在实体上。
     EntityId create_optics();
     void destroy_optics(EntityId handle);
-    [[nodiscard]] OpticsDevice* try_optics(EntityId handle);
-    [[nodiscard]] const OpticsDevice* try_optics(EntityId handle) const;
-    [[nodiscard]] Ecs::Visibility* try_visibility(EntityId handle);
 
     // profile 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
     EntityId create_profile_component();
     void destroy_profile_component(EntityId handle);
-    [[nodiscard]] ProfileDevice* try_profile(EntityId handle);
-    [[nodiscard]] const ProfileDevice* try_profile(EntityId handle) const;
 
     // actor 已删除 Storage：组件直接挂在实体上。
     EntityId create_actor_component();
     void destroy_actor_component(EntityId handle);
-    [[nodiscard]] ActorDevice* try_actor(EntityId handle);
-    [[nodiscard]] const ActorDevice* try_actor(EntityId handle) const;
-    [[nodiscard]] Ecs::StreamingPolicy* try_streaming(EntityId handle);
-    [[nodiscard]] Ecs::ModelPath* try_model_path(EntityId handle);
-    [[nodiscard]] Ecs::Profiles* try_profiles(EntityId handle);
-    [[nodiscard]] Ecs::FollowCamera* try_follow_camera(EntityId handle);
     void set_pinned(EntityId handle, bool pinned);
     [[nodiscard]] std::vector<EntityId> resolve_actor_geometry_handles(
         EntityId actor_handle);
@@ -991,20 +968,14 @@ class SharedDataHub {
     // camera 已删除 Storage：组件直接挂在实体上。
     EntityId create_camera();
     void destroy_camera(EntityId handle);
-    [[nodiscard]] CameraDevice* try_camera(EntityId handle);
-    [[nodiscard]] const CameraDevice* try_camera(EntityId handle) const;
 
     // environment 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
     EntityId create_environment();
     void destroy_environment(EntityId handle);
-    [[nodiscard]] EnvironmentDevice* try_environment(EntityId handle);
-    [[nodiscard]] const EnvironmentDevice* try_environment(EntityId handle) const;
 
     // scene 已删除 Storage：组件直接挂在实体上。
     EntityId create_scene();
     void destroy_scene(EntityId handle);
-    [[nodiscard]] SceneDevice* try_scene(EntityId handle);
-    [[nodiscard]] const SceneDevice* try_scene(EntityId handle) const;
 
     // image 已删除 Storage：组件直接挂在实体上，跨线程访问用锁租约串行化。
     EntityId create_image();

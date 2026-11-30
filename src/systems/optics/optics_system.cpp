@@ -801,7 +801,7 @@ void add_vision_media_feedback(vision::DataWrap& settings, std::size_t imported_
 
 [[nodiscard]] Corona::EnvironmentDevice vision_environment_for_scene(const Corona::SceneDevice& scene) {
     if (scene.environment != 0) {
-        if (const auto* env = Corona::SharedDataHub::instance().try_environment(scene.environment)) {
+        if (const auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(scene.environment)) {
             return *env;
         }
     }

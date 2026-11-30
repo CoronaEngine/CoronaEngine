@@ -51,12 +51,6 @@ EntityId SharedDataHub::create_model_resource() {
     return Ecs::create_model_resource_entity(Ecs::CreateModelResourcePayload{});
 }
 void SharedDataHub::destroy_model_resource(EntityId handle) { Ecs::destroy(handle); }
-ModelResource* SharedDataHub::try_model_resource(EntityId handle) {
-    return Ecs::try_get<ModelResource>(handle);
-}
-const ModelResource* SharedDataHub::try_model_resource(EntityId handle) const {
-    return Ecs::try_get_const<ModelResource>(handle);
-}
 ModelResource* find_model_resource(EntityId handle) {
     return Ecs::try_get<ModelResource>(handle);
 }
@@ -65,12 +59,6 @@ EntityId SharedDataHub::create_transform() {
     return Ecs::create_transform_entity(Ecs::CreateTransformPayload{});
 }
 void SharedDataHub::destroy_transform(EntityId handle) { Ecs::destroy(handle); }
-ModelTransform* SharedDataHub::try_transform(EntityId handle) {
-    return Ecs::try_get<ModelTransform>(handle);
-}
-const ModelTransform* SharedDataHub::try_transform(EntityId handle) const {
-    return Ecs::try_get_const<ModelTransform>(handle);
-}
 ModelTransform* find_transform(EntityId handle) {
     return Ecs::try_get<ModelTransform>(handle);
 }
@@ -79,17 +67,8 @@ EntityId SharedDataHub::create_geometry() {
     return Ecs::create_geometry_entity(Ecs::CreateGeometryPayload{});
 }
 void SharedDataHub::destroy_geometry(EntityId handle) { Ecs::destroy(handle); }
-GeometryDevice* SharedDataHub::try_geometry(EntityId handle) {
-    return Ecs::try_get<GeometryDevice>(handle);
-}
-const GeometryDevice* SharedDataHub::try_geometry(EntityId handle) const {
-    return Ecs::try_get_const<GeometryDevice>(handle);
-}
 GeometryDevice* find_geometry(EntityId handle) {
     return Ecs::try_get<GeometryDevice>(handle);
-}
-Ecs::ModelSource* SharedDataHub::try_model_source(EntityId handle) {
-    return Ecs::try_get<Ecs::ModelSource>(handle);
 }
 Ecs::ModelSource* find_model_source(EntityId handle) {
     return Ecs::try_get<Ecs::ModelSource>(handle);
@@ -99,17 +78,8 @@ EntityId SharedDataHub::create_mechanics() {
     return Ecs::create_mechanics_entity(Ecs::CreateMechanicsPayload{});
 }
 void SharedDataHub::destroy_mechanics(EntityId handle) { Ecs::destroy(handle); }
-MechanicsDevice* SharedDataHub::try_mechanics(EntityId handle) {
-    return Ecs::try_get<MechanicsDevice>(handle);
-}
-const MechanicsDevice* SharedDataHub::try_mechanics(EntityId handle) const {
-    return Ecs::try_get_const<MechanicsDevice>(handle);
-}
 MechanicsDevice* find_mechanics(EntityId handle) {
     return Ecs::try_get<MechanicsDevice>(handle);
-}
-Ecs::Bounds* SharedDataHub::try_bounds(EntityId handle) {
-    return Ecs::try_get<Ecs::Bounds>(handle);
 }
 Ecs::Bounds* find_bounds(EntityId handle) {
     return Ecs::try_get<Ecs::Bounds>(handle);
@@ -119,28 +89,12 @@ EntityId SharedDataHub::create_acoustics() {
     return Ecs::create_acoustics_entity(Ecs::CreateAcousticsPayload{});
 }
 void SharedDataHub::destroy_acoustics(EntityId handle) { Ecs::destroy(handle); }
-AcousticsDevice* SharedDataHub::try_acoustics(EntityId handle) {
-    return Ecs::try_get<AcousticsDevice>(handle);
-}
-const AcousticsDevice* SharedDataHub::try_acoustics(EntityId handle) const {
-    return Ecs::try_get_const<AcousticsDevice>(handle);
-}
-
 EntityId SharedDataHub::create_optics() {
     return Ecs::create_optics_entity(Ecs::CreateOpticsPayload{});
 }
 void SharedDataHub::destroy_optics(EntityId handle) { Ecs::destroy(handle); }
-OpticsDevice* SharedDataHub::try_optics(EntityId handle) {
-    return Ecs::try_get<OpticsDevice>(handle);
-}
-const OpticsDevice* SharedDataHub::try_optics(EntityId handle) const {
-    return Ecs::try_get_const<OpticsDevice>(handle);
-}
 OpticsDevice* find_optics(EntityId handle) {
     return Ecs::try_get<OpticsDevice>(handle);
-}
-Ecs::Visibility* SharedDataHub::try_visibility(EntityId handle) {
-    return Ecs::try_get<Ecs::Visibility>(handle);
 }
 Ecs::Visibility* find_visibility(EntityId handle) {
     return Ecs::try_get<Ecs::Visibility>(handle);
@@ -150,12 +104,6 @@ EntityId SharedDataHub::create_profile_component() {
     return Ecs::create_profile_entity(Ecs::CreateProfilePayload{});
 }
 void SharedDataHub::destroy_profile_component(EntityId handle) { Ecs::destroy(handle); }
-ProfileDevice* SharedDataHub::try_profile(EntityId handle) {
-    return Ecs::try_get<ProfileDevice>(handle);
-}
-const ProfileDevice* SharedDataHub::try_profile(EntityId handle) const {
-    return Ecs::try_get_const<ProfileDevice>(handle);
-}
 ProfileDevice* find_profile(EntityId handle) {
     return Ecs::try_get<ProfileDevice>(handle);
 }
@@ -164,17 +112,8 @@ EntityId SharedDataHub::create_actor_component() {
     return Ecs::create_actor_entity(Ecs::CreateActorPayload{});
 }
 void SharedDataHub::destroy_actor_component(EntityId handle) { Ecs::destroy(handle); }
-ActorDevice* SharedDataHub::try_actor(EntityId handle) {
-    return Ecs::try_get<ActorDevice>(handle);
-}
-const ActorDevice* SharedDataHub::try_actor(EntityId handle) const {
-    return Ecs::try_get_const<ActorDevice>(handle);
-}
 ActorDevice* find_actor(EntityId handle) {
     return Ecs::try_get<ActorDevice>(handle);
-}
-Ecs::StreamingPolicy* SharedDataHub::try_streaming(EntityId handle) {
-    return Ecs::try_get<Ecs::StreamingPolicy>(handle);
 }
 void SharedDataHub::set_pinned(EntityId handle, bool pinned) {
     if (auto* streaming = Ecs::try_get<Ecs::StreamingPolicy>(handle)) {
@@ -184,20 +123,11 @@ void SharedDataHub::set_pinned(EntityId handle, bool pinned) {
 Ecs::StreamingPolicy* find_streaming(EntityId handle) {
     return Ecs::try_get<Ecs::StreamingPolicy>(handle);
 }
-Ecs::ModelPath* SharedDataHub::try_model_path(EntityId handle) {
-    return Ecs::try_get<Ecs::ModelPath>(handle);
-}
 Ecs::ModelPath* find_model_path(EntityId handle) {
     return Ecs::try_get<Ecs::ModelPath>(handle);
 }
-Ecs::Profiles* SharedDataHub::try_profiles(EntityId handle) {
-    return Ecs::try_get<Ecs::Profiles>(handle);
-}
 Ecs::Profiles* find_profiles(EntityId handle) {
     return Ecs::try_get<Ecs::Profiles>(handle);
-}
-Ecs::FollowCamera* SharedDataHub::try_follow_camera(EntityId handle) {
-    return Ecs::try_get<Ecs::FollowCamera>(handle);
 }
 Ecs::FollowCamera* find_follow_camera(EntityId handle) {
     return Ecs::try_get<Ecs::FollowCamera>(handle);
@@ -214,25 +144,25 @@ std::vector<std::uintptr_t> SharedDataHub::resolve_actor_geometry_handles(
         }
     };
 
-    const auto* actor = try_actor(actor_handle);
+    const auto* actor = Ecs::try_get<ActorDevice>(actor_handle);
     if (!actor) {
         return geometry_handles;
     }
     const auto* actor_profiles = find_profiles(actor_handle);
     for (const auto profile_handle : actor_profiles != nullptr ? actor_profiles->handles
                                                               : std::vector<EntityId>{}) {
-        const auto* profile = try_profile(profile_handle);
+        const auto* profile = Ecs::try_get<ProfileDevice>(profile_handle);
         if (!profile) {
             continue;
         }
         append_geometry(profile->geometry_handle);
-        if (const auto* mechanics = try_mechanics(profile->mechanics_handle)) {
+        if (const auto* mechanics = Ecs::try_get<MechanicsDevice>(profile->mechanics_handle)) {
             append_geometry(mechanics->geometry_handle);
         }
-        if (const auto* optics = try_optics(profile->optics_handle)) {
+        if (const auto* optics = Ecs::try_get<OpticsDevice>(profile->optics_handle)) {
             append_geometry(optics->geometry_handle);
         }
-        if (const auto* acoustics = try_acoustics(profile->acoustics_handle)) {
+        if (const auto* acoustics = Ecs::try_get<AcousticsDevice>(profile->acoustics_handle)) {
             append_geometry(acoustics->geometry_handle);
         }
     }
@@ -271,12 +201,6 @@ EntityId SharedDataHub::create_camera() {
     return Ecs::create_camera_entity(Ecs::CreateCameraPayload{});
 }
 void SharedDataHub::destroy_camera(EntityId handle) { Ecs::destroy(handle); }
-CameraDevice* SharedDataHub::try_camera(EntityId handle) {
-    return Ecs::try_get<CameraDevice>(handle);
-}
-const CameraDevice* SharedDataHub::try_camera(EntityId handle) const {
-    return Ecs::try_get_const<CameraDevice>(handle);
-}
 CameraDevice* find_camera(EntityId handle) {
     return Ecs::try_get<CameraDevice>(handle);
 }
@@ -285,23 +209,10 @@ EntityId SharedDataHub::create_environment() {
     return Ecs::create_environment_entity(Ecs::CreateEnvironmentPayload{});
 }
 void SharedDataHub::destroy_environment(EntityId handle) { Ecs::destroy(handle); }
-EnvironmentDevice* SharedDataHub::try_environment(EntityId handle) {
-    return Ecs::try_get<EnvironmentDevice>(handle);
-}
-const EnvironmentDevice* SharedDataHub::try_environment(EntityId handle) const {
-    return Ecs::try_get_const<EnvironmentDevice>(handle);
-}
-
 EntityId SharedDataHub::create_scene() {
     return Ecs::create_scene_entity(Ecs::CreateScenePayload{});
 }
 void SharedDataHub::destroy_scene(EntityId handle) { Ecs::destroy(handle); }
-SceneDevice* SharedDataHub::try_scene(EntityId handle) {
-    return Ecs::try_get<SceneDevice>(handle);
-}
-const SceneDevice* SharedDataHub::try_scene(EntityId handle) const {
-    return Ecs::try_get_const<SceneDevice>(handle);
-}
 SceneDevice* find_scene(EntityId handle) {
     return Ecs::try_get<SceneDevice>(handle);
 }
@@ -408,7 +319,7 @@ void SharedDataHub::seed_camera_snapshot(EntityId camera_handle) {
     // 建相机时槽位刚分配，除创建者外无人持有引用；这里读一次把首行播种下去，
     // 避免"创建后到首个 Optics tick 之间"的 get_* 读到默认值。
     std::optional<CameraSnapshotRow> seeded;
-    if (const auto* camera = try_camera(camera_handle)) {
+    if (const auto* camera = Ecs::try_get<CameraDevice>(camera_handle)) {
         seeded = make_camera_row(camera_handle, *camera);
     }
     if (!seeded.has_value()) {

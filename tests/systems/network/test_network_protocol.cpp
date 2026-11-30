@@ -995,7 +995,7 @@ void test_network_identity_registry_resolves_actor_components() {
         o->geometry_handle = geometry;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->optics_handle = optics;
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
@@ -1034,7 +1034,7 @@ void test_network_identity_registry_tracks_local_ownership() {
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
@@ -1067,7 +1067,7 @@ void test_network_identity_registry_applies_pending_ownership_override() {
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
@@ -1104,7 +1104,7 @@ void test_sync_engine_marks_actor_dirty_entries_with_guid() {
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
@@ -1168,7 +1168,7 @@ void test_sync_engine_emits_optics_but_not_local_handles() {
     auto actor = hub.create_actor_component();
 
     {
-        auto* mr = hub.try_model_resource(model_resource);
+        auto* mr = Corona::Ecs::try_get<Corona::ModelResource>(model_resource);
         mr->model_id = 7;
     }
     {
@@ -1181,7 +1181,7 @@ void test_sync_engine_emits_optics_but_not_local_handles() {
         o->geometry_handle = geometry;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
         p->optics_handle = optics;
     }
@@ -1244,7 +1244,7 @@ void test_sync_engine_does_not_emit_remote_owned_transform() {
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
     Corona::find_profiles(actor)->handles.push_back(profile);

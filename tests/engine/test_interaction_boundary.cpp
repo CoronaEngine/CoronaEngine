@@ -335,7 +335,7 @@ void test_acoustics_command_and_snapshot() {
     const auto handle = hub.create_acoustics();
     CHECK(handle != 0);
     {
-        auto device = hub.try_acoustics(handle);
+        auto device = Corona::Ecs::try_get<Corona::AcousticsDevice>(handle);
         device->volume = 0.4f;
         device->resource_id = 42;
     }
@@ -361,7 +361,7 @@ void test_acoustics_command_and_snapshot() {
     const auto drained = channel.commands().drain();
     CHECK(drained.size() == 1);
     for (const auto& incoming : drained) {
-        if (auto device = hub.try_acoustics(incoming.acoustics_handle)) {
+        if (auto device = Corona::Ecs::try_get<Corona::AcousticsDevice>(incoming.acoustics_handle)) {
             if (Corona::has_acoustics_field(incoming.fields, Corona::AcousticsField::ResourceId)) {
                 device->resource_id = incoming.resource_id;
             }

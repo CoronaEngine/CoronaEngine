@@ -17,7 +17,7 @@ inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraViewpor
     }
     auto storage = Corona::Ecs::all_components<Corona::CameraDevice>();
     {
-        auto camera = hub.try_camera(update.camera_handle);
+        auto camera = Corona::Ecs::try_get<Corona::CameraDevice>(update.camera_handle);
         if (!camera) return false;
         camera->surface = update.surface;
         camera->follows_default_surface = false;
@@ -42,7 +42,7 @@ inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraViewpor
                 obsolete.push_back(handle);
         }
         for (const auto handle : obsolete) {
-            if (auto camera = hub.try_camera(handle)) {
+            if (auto camera = Corona::Ecs::try_get<Corona::CameraDevice>(handle)) {
                 if (camera->surface == update.surface && !camera->view_open) {
                     camera->surface = nullptr;
                     camera->follows_default_surface = false;

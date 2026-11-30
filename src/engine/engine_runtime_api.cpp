@@ -1649,13 +1649,13 @@ Corona::API::Actor::Profile* Corona::API::Actor::add_profile(const Profile& prof
     if (handle_ != 0) {
         if (auto accessor = Corona::find_actor(handle_)) {
             if (storage_profile_handle != 0) {
-                if (auto* profiles = SharedDataHub::instance().try_profiles(handle_)) {
+                if (auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(handle_)) {
                     profiles->handles.push_back(storage_profile_handle);
                 }
             }
             // 将 Geometry 的 model_path 同步到 ActorDevice，
             // GeometrySystem 的 load/unload 路径依赖此字段
-            if (auto* model_path = SharedDataHub::instance().try_model_path(handle_)) {
+            if (auto* model_path = Corona::Ecs::try_get<Corona::Ecs::ModelPath>(handle_)) {
                 model_path->value = profile.geometry->get_model_path();
             }
             accessor->model_import_options = import_options;
@@ -1714,7 +1714,7 @@ void Corona::API::Actor::remove_profile(const Profile* profile) {
 
     if (auto accessor = Corona::find_actor(handle_)) {
         if (storage_profile_handle != 0) {
-            if (auto* profiles = SharedDataHub::instance().try_profiles(handle_)) {
+            if (auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(handle_)) {
                 std::erase(profiles->handles, storage_profile_handle);
             }
         }
@@ -1758,7 +1758,7 @@ void Corona::API::Actor::set_follow_camera(bool enabled) {
     }
 
     if (auto accessor = Corona::find_actor(handle_)) {
-        if (auto* follow = SharedDataHub::instance().try_follow_camera(handle_)) {
+        if (auto* follow = Corona::Ecs::try_get<Corona::Ecs::FollowCamera>(handle_)) {
             follow->enabled = enabled;
         }
     } else {
@@ -1773,7 +1773,7 @@ bool Corona::API::Actor::get_follow_camera() const {
     }
 
     if (auto accessor = Corona::find_actor(handle_)) {
-        const auto* follow = SharedDataHub::instance().try_follow_camera(handle_);
+        const auto* follow = Corona::Ecs::try_get<Corona::Ecs::FollowCamera>(handle_);
         return follow != nullptr && follow->enabled;
     }
 

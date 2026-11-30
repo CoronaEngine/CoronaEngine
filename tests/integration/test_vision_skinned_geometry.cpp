@@ -58,13 +58,13 @@ struct ActorFixture {
     EntityId optics = hub.create_optics();
 
     ActorFixture(EntityId model, float x) {
-        hub.try_profiles(actor)->handles = {profile};
-        hub.try_profile(profile)->optics_handle = optics;
-        hub.try_profile(profile)->geometry_handle = geometry;
-        hub.try_optics(optics)->geometry_handle = geometry;
-        hub.try_geometry(geometry)->model_resource_handle = model;
-        hub.try_geometry(geometry)->transform_handle = transform;
-        hub.try_transform(transform)->position.x = x;
+        Corona::Ecs::try_get<Corona::Ecs::Profiles>(actor)->handles = {profile};
+        Corona::Ecs::try_get<Corona::ProfileDevice>(profile)->optics_handle = optics;
+        Corona::Ecs::try_get<Corona::ProfileDevice>(profile)->geometry_handle = geometry;
+        Corona::Ecs::try_get<Corona::OpticsDevice>(optics)->geometry_handle = geometry;
+        Corona::Ecs::try_get<Corona::GeometryDevice>(geometry)->model_resource_handle = model;
+        Corona::Ecs::try_get<Corona::GeometryDevice>(geometry)->transform_handle = transform;
+        Corona::Ecs::try_get<Corona::ModelTransform>(transform)->position.x = x;
     }
     ~ActorFixture() {
         hub.destroy_actor_component(actor);
@@ -99,10 +99,10 @@ struct VisionEngineSceneTest {
             weights = mesh.bone_weights;
         }
         const auto model = hub.create_model_resource();
-        hub.try_model_resource(model)->model_id = id;
+        Corona::Ecs::try_get<Corona::ModelResource>(model)->model_id = id;
         ActorFixture moving(model, 0.f), stationary(model, -4.f);
         const auto scene = hub.create_scene();
-        hub.try_scene(scene)->actor_handles = {moving.actor, stationary.actor};
+        Corona::Ecs::try_get<Corona::SceneDevice>(scene)->actor_handles = {moving.actor, stationary.actor};
         {
             OpticsSystem system;
             auto& context = RHIContext::instance();
@@ -121,7 +121,7 @@ struct VisionEngineSceneTest {
             request.key = moving.geometry;
             const auto paused_palette = translated(2.f, 0.75f);
             const auto paused = skin.update(std::span(&request, 1), std::span(&paused_palette, 1)).at(0);
-            hub.try_geometry(moving.geometry)->skinned_mesh_outputs = {
+            Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinned_mesh_outputs = {
                 {paused.output, id, paused.pose_revision, paused.min_xyz, paused.max_xyz}};
             check(system.init_vision_lazy(), "Vision scene failed");
             auto pipeline = vision::Global::instance().pipeline_shared();
@@ -154,18 +154,18 @@ struct VisionEngineSceneTest {
             auto publish = [&](const ActorFixture& actor, const GpuSkinningPipeline::Matrix& matrix) {
                 request.key = actor.geometry;
                 std::lock_guard lock(hub.skinned_output_mutex);
-                auto* native = hub.try_geometry(actor.geometry);
+                auto* native = Corona::Ecs::try_get<Corona::GeometryDevice>(actor.geometry);
                 request.output_target = native->skinning_write_buffer(0, id, request.vertices.size_bytes());
                 check(static_cast<bool>(request.output_target), "Vision must advertise a writable shared target");
                 const auto output = skin.update(std::span(&request, 1), std::span(&matrix, 1)).at(0);
                 check(output.output == request.output_target,
                       "the skin dispatch must publish the imported allocation itself");
                 check(output.vertices.empty(), "production poses must not require vertex readback");
-                hub.try_geometry(actor.geometry)->skinned_mesh_outputs = {
+                Corona::Ecs::try_get<Corona::GeometryDevice>(actor.geometry)->skinned_mesh_outputs = {
                     {output.output, id, output.pose_revision, output.min_xyz, output.max_xyz}};
             };
-            check(hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()) !=
-                       hub.try_geometry(stationary.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()),
+            check(Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()) !=
+                       Corona::Ecs::try_get<Corona::GeometryDevice>(stationary.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()),
                   "actors sharing a model must have distinct dispatch destinations");
             auto pose = [&](float x, float z) {
                 publish(moving, translated(x, z));
@@ -174,7 +174,7 @@ struct VisionEngineSceneTest {
             system.sync_vision_dynamic_scene(system.active_vision_runtime());
             check(sample(0.f).x < 0 && sample(2.f).x == initial.x && std::abs(sample(2.f).z + 0.75f) < 1e-4f,
                   "opening Vision on a paused native pose must preserve it before the next mechanics tick");
-            const auto* native = hub.try_geometry(moving.geometry);
+            const auto* native = Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry);
             const auto& seeded = native->skinned_mesh_outputs.at(0);
             check(seeded.vertices == native->skinning_write_buffer(0, id, request.vertices.size_bytes()) &&
                   seeded.vertices != paused.output,
@@ -199,7 +199,7 @@ struct VisionEngineSceneTest {
             pose(3.f, 1.f);
             check(gpu->visibility_revision() == version, "unchanged poses must skip acceleration updates");
             const auto topology = system.compute_vision_scene_signature();
-            hub.try_transform(stationary.transform)->position.x = -6.f;
+            Corona::Ecs::try_get<Corona::ModelTransform>(stationary.transform)->position.x = -6.f;
             check(system.compute_vision_scene_signature() == topology, "root motion must preserve the scene topology");
             system.sync_vision_dynamic_scene(system.active_vision_runtime());
             check(sample(-4.f).x < 0 && sample(-6.f).x == other.x && sample(3.f).x == initial.x,
@@ -208,7 +208,7 @@ struct VisionEngineSceneTest {
             check(sample(3.f).x < 0 && sample(0.f).x == initial.x && gpu->build_count() == builds,
                   "a second pose should update only affected geometry");
             pose(2.f, 1.f);
-            hub.try_geometry(moving.geometry)->skinned_mesh_outputs.clear();
+            Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinned_mesh_outputs.clear();
             system.sync_vision_dynamic_scene(system.active_vision_runtime());
             check(sample(2.f).x < 0 && sample(0.f).x == initial.x,
                   "removing the published pose must restore the bind pose");
@@ -226,14 +226,14 @@ struct VisionEngineSceneTest {
                   sample(0.f).x < 0 && sample(-6.f).x < 0,
                   "two dirty actors must use independent shared skinning outputs");
             const auto bytes = request.vertices.size_bytes();
-            const auto shared_writer = hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, bytes);
+            const auto shared_writer = Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinning_write_buffer(0, id, bytes);
             auto other_key = system.make_vision_pipeline_key(CameraVisionRenderMode::ProgressivePathTracing);
             auto& other_runtime = system.get_or_create_runtime(other_key);
             check(system.initialize_engine_built_vision_runtime(other_runtime, other_key), "second Vision runtime failed");
             system.sync_vision_dynamic_scene(other_runtime);
             auto other_pipeline = vision::Global::instance().pipeline_shared();
             check(other_pipeline != pipeline &&
-                  shared_writer == hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, bytes),
+                  shared_writer == Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinning_write_buffer(0, id, bytes),
                   "a second runtime must reuse the same producer allocation");
             auto& other_geometry = other_pipeline->scene().geometry();
             auto second_probe = gpu->device().compile(ocarina::Kernel{[&](BufferVar<float4> out, Float x) {
@@ -254,7 +254,7 @@ struct VisionEngineSceneTest {
             check(second_hit(4.f) && !second_hit(2.f) && sample(4.f).x == initial.x && sample(2.f).x < 0,
                   "both runtimes must consume the same subsequent pose");
             system.clear_vision_runtimes();
-            check(!hub.try_geometry(moving.geometry)->skinning_write_buffer(0, id, bytes),
+            check(!Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinning_write_buffer(0, id, bytes),
                   "releasing all runtimes must retire the shared target");
             request.key = moving.geometry;
             request.output_target = {};

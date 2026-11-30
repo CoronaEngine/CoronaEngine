@@ -1549,12 +1549,12 @@ struct VisionEngineSceneTest {
         const auto actor = hub.create_actor_component();
         const auto environment = hub.create_environment();
         const auto scene = hub.create_scene();
-        { auto* w = hub.try_model_resource(model); w->model_id = id; }
+        { auto* w = Corona::Ecs::try_get<Corona::ModelResource>(model); w->model_id = id; }
         { auto w = Corona::find_geometry(geometry); w->model_resource_handle = model; w->transform_handle = transform; }
         { auto w = Corona::find_optics(optics); w->geometry_handle = geometry; }
-        { auto w = hub.try_profile(profile); w->geometry_handle = geometry; w->optics_handle = optics; }
-        { auto* profiles = hub.try_profiles(actor); profiles->handles = {profile}; }
-        { auto* w = hub.try_environment(environment); w->sun_intensity = 0; w->sky_intensity = 1; }
+        { auto w = Corona::Ecs::try_get<Corona::ProfileDevice>(profile); w->geometry_handle = geometry; w->optics_handle = optics; }
+        { auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(actor); profiles->handles = {profile}; }
+        { auto* w = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment); w->sun_intensity = 0; w->sky_intensity = 1; }
         { auto w = Corona::find_scene(scene); w->actor_handles = {actor}; w->environment = environment; }
         if (material_test == "--imported-emission") {
             // Both external importers publish emission through Principled,
@@ -1580,9 +1580,9 @@ struct VisionEngineSceneTest {
             queue.push(visible);
             for (const auto& update : queue.drain()) {
                 auto w = Corona::find_optics(update.optics_handle);
-                apply_optics_update(*w, *hub.try_visibility(update.optics_handle), update);
+                apply_optics_update(*w, *Corona::Ecs::try_get<Corona::Ecs::Visibility>(update.optics_handle), update);
             }
-            auto* env = hub.try_environment(environment);
+            auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment);
             env->sky_intensity = 0.f;
             env->authored_lighting = std::make_shared<const nlohmann::json>(nlohmann::json{
                 {"directionals", nlohmann::json::array()}, {"environments", nlohmann::json::array()}});
@@ -1613,11 +1613,11 @@ struct VisionEngineSceneTest {
                 render(*restir, "Imported-emission-ReSTIR");
                 std::cout << "PASS: imported emission survives visibility and lights PT/ReSTIR without a sky\n";
             } else if (sun_direction_only) {
-                check_sun_direction_update(system, *pt, *hub.try_environment(environment));
+                check_sun_direction_update(system, *pt, *Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment));
                 system.apply_vision_render_mode(CameraVisionRenderMode::ReSTIR);
                 auto restir = vision::Global::instance().pipeline_shared();
                 Vision::sync_vision_camera(*restir, camera);
-                check_sun_direction_update(system, *restir, *hub.try_environment(environment));
+                check_sun_direction_update(system, *restir, *Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment));
             } else if (shared_display_only) {
                 check_shared_display(*pt, camera);
             } else {
