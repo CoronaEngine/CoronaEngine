@@ -5,8 +5,7 @@
 #   Own the Python environment the build runs in.
 #
 # Why a plain virtual environment instead of Conda:
-#   The build needs exactly three Python-provided things - an interpreter, the
-#   Conan client and Ninja - and all of them are on PyPI. Conda is a second, large
+#   The build installs its tools, including Conan and Ninja, from PyPI. Conda is a second, large
 #   package manager that had to be located and driven differently on every
 #   platform; locating it was the first thing that failed on a fresh Linux/macOS
 #   machine. A venv is created by the same interpreter the engine must link
@@ -20,13 +19,12 @@
 #   .venv/bin|Scripts/conan    from build_tools/requirements-build.txt
 #   .venv/bin|Scripts/ninja    from build_tools/requirements-build.txt
 #
-# The interpreter must be CPython 3.13 because the engine links the python3XX
-# import library belonging to the interpreter it was configured against.
+# The engine links the development library for the selected CPython interpreter.
 # ==============================================================================
 
 include_guard(GLOBAL)
 
-set(CORONA_PYTHON_VERSION "3.13")
+set(CORONA_PYTHON_MIN_VERSION "3.10")
 set(CORONA_BUILD_REQUIREMENTS "${CORONA_BUILD_TOOLS_DIR}/requirements-build.txt")
 
 # corona_venv_dir(<repo_root> <out_var>) - where the environment lives.
@@ -74,7 +72,8 @@ function(corona_probe_python PYTHON OUT_VERSION OUT_OK)
     # TIMEOUT matters: the Microsoft Store "python3" alias is a stub that pops a
     # dialog instead of running, and configure must not hang on it.
     execute_process(
-        COMMAND "${PYTHON}" -c "import sys; print('%d.%d' % sys.version_info[:2])"
+        COMMAND "${PYTHON}" -c
+                "import sys, sysconfig; print('%d.%d' % sys.version_info[:2]); sys.exit(sys.implementation.name != 'cpython' or bool(sysconfig.get_config_var('Py_GIL_DISABLED')))"
         OUTPUT_VARIABLE _version
         RESULT_VARIABLE _result
         ERROR_QUIET
@@ -86,7 +85,7 @@ function(corona_probe_python PYTHON OUT_VERSION OUT_OK)
     endif()
 
     set(${OUT_VERSION} "${_version}" PARENT_SCOPE)
-    if("${_version}" STREQUAL "${CORONA_PYTHON_VERSION}")
+    if(_version VERSION_GREATER_EQUAL CORONA_PYTHON_MIN_VERSION AND _version VERSION_LESS 4)
         set(${OUT_OK} TRUE PARENT_SCOPE)
     endif()
 endfunction()
@@ -104,7 +103,7 @@ function(corona_python_launcher OUT_VAR)
         return()
     endif()
     execute_process(
-        COMMAND "${_corona_py_launcher}" "-${CORONA_PYTHON_VERSION}"
+        COMMAND "${_corona_py_launcher}" -3
                 -c "import sys; print(sys.executable)"
         OUTPUT_VARIABLE _resolved
         RESULT_VARIABLE _result
@@ -117,23 +116,15 @@ function(corona_python_launcher OUT_VAR)
     endif()
 endfunction()
 
-# corona_find_base_python(<out_var>)
+# corona_find_base_python(<out_var> <out_version>)
 # Finds the interpreter a new virtual environment is created from.
-function(corona_find_base_python OUT_VAR)
+function(corona_find_base_python OUT_VAR OUT_VERSION)
     if(DEFINED CORONA_PYTHON AND NOT "${CORONA_PYTHON}" STREQUAL "")
         set(_candidates "${CORONA_PYTHON}")
     else()
-        # Prefer the platform's own Python selection mechanism, then PATH. The
-        # engine links python3XX.lib, so only a matching major.minor is accepted.
         corona_python_launcher(_launcher_python)
-        set(_candidates
-            "${_launcher_python}"
-            "python${CORONA_PYTHON_VERSION}"
-            "python"
-            "python3")
-        if(NOT WIN32)
-            set(_candidates "python${CORONA_PYTHON_VERSION}" "python3" "python")
-        endif()
+        set(_candidates "${_launcher_python}" python3 python)
+        list(REMOVE_ITEM _candidates "")
     endif()
 
     set(_tried)
@@ -144,6 +135,7 @@ function(corona_find_base_python OUT_VAR)
                 set(_executable "${_candidate}")
             endif()
         else()
+            unset(_found_python)
             find_program(_found_python NAMES "${_candidate}" NO_CACHE)
             if(_found_python)
                 set(_executable "${_found_python}")
@@ -157,9 +149,26 @@ function(corona_find_base_python OUT_VAR)
         list(APPEND _tried "${_executable} (${_version})")
         if(_ok)
             set(${OUT_VAR} "${_executable}" PARENT_SCOPE)
+            set(${OUT_VERSION} "${_version}" PARENT_SCOPE)
             return()
         endif()
     endforeach()
+
+    if(CORONA_PYTHON)
+        message(FATAL_ERROR
+            "CORONA_PYTHON='${CORONA_PYTHON}' must select a GIL-enabled CPython 3 interpreter "
+            "(minimum ${CORONA_PYTHON_MIN_VERSION}).")
+    endif()
+
+    # Also accept installations that expose only a versioned python3.x name.
+    set(Python3_FIND_IMPLEMENTATIONS CPython)
+    set(Python3_FIND_ABI ANY ANY ANY OFF)
+    find_package(Python3 ${CORONA_PYTHON_MIN_VERSION}...<4 QUIET COMPONENTS Interpreter)
+    if(Python3_FOUND)
+        set(${OUT_VAR} "${Python3_EXECUTABLE}" PARENT_SCOPE)
+        set(${OUT_VERSION} "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}" PARENT_SCOPE)
+        return()
+    endif()
 
     # Nothing usable on the host. Rather than stopping the configure with an
     # instruction to install Python, provision the pinned distribution the module
@@ -172,24 +181,24 @@ function(corona_find_base_python OUT_VAR)
     corona_ensure_managed_python("${_corona_repo_root}" _managed_python)
     if(NOT "${_managed_python}" STREQUAL "")
         corona_probe_python("${_managed_python}" _managed_version _managed_ok)
-        if(_managed_ok)
+        string(REGEX MATCH "^[0-9]+[.][0-9]+" _managed_minor "${CORONA_MANAGED_PYTHON_VERSION}")
+        if(_managed_ok AND _managed_version VERSION_EQUAL _managed_minor)
             message(STATUS
                 "[Python] Using the provisioned interpreter ${_managed_python} (${_managed_version})")
             set(${OUT_VAR} "${_managed_python}" PARENT_SCOPE)
+            set(${OUT_VERSION} "${_managed_version}" PARENT_SCOPE)
             return()
         endif()
         message(WARNING
             "[Python] The provisioned interpreter ${_managed_python} reports "
-            "'${_managed_version}' instead of ${CORONA_PYTHON_VERSION}.")
+            "'${_managed_version}'; expected GIL-enabled CPython ${_managed_minor}.")
     endif()
 
     message(FATAL_ERROR
-        "No CPython ${CORONA_PYTHON_VERSION} interpreter was found.\n"
+        "No supported CPython 3 interpreter was found (minimum ${CORONA_PYTHON_MIN_VERSION}).\n"
         "  Candidates tried: ${_tried}\n"
-        "  The build could not provision a managed one either (see the messages above).\n"
-        "  Install Python ${CORONA_PYTHON_VERSION} and put it on PATH, configure with "
-        "-DCORONA_PYTHON=<path to python${CORONA_PYTHON_VERSION}>, or place the pinned "
-        "distribution under CORONA_MANAGED_PYTHON_DIR.")
+        "  Set -DCORONA_PYTHON=<path to the interpreter>, put it on PATH, or place the "
+        "pinned distribution under CORONA_MANAGED_PYTHON_DIR.")
 endfunction()
 
 # corona_ensure_dev_venv(<repo_root> <out_python>)
@@ -198,8 +207,10 @@ function(corona_ensure_dev_venv REPO_ROOT OUT_PYTHON)
     corona_venv_dir("${REPO_ROOT}" _venv)
     corona_venv_python("${_venv}" _venv_python)
 
+    if(CORONA_PYTHON OR NOT EXISTS "${_venv}/pyvenv.cfg")
+        corona_find_base_python(_base_python _base_version)
+    endif()
     if(NOT EXISTS "${_venv}/pyvenv.cfg")
-        corona_find_base_python(_base_python)
         message(STATUS "[Python] Creating virtual environment at ${_venv}")
         execute_process(
             COMMAND "${_base_python}" -m venv --clear "${_venv}"
@@ -215,8 +226,11 @@ function(corona_ensure_dev_venv REPO_ROOT OUT_PYTHON)
     corona_probe_python("${_venv_python}" _version _ok)
     if(NOT _ok)
         message(FATAL_ERROR
-            "[Python] ${_venv_python} reports '${_version}' but ${CORONA_PYTHON_VERSION} is required.\n"
-            "  Delete ${_venv} and re-run the configure step to recreate it.")
+            "[Python] ${_venv_python} must be CPython 3, version ${CORONA_PYTHON_MIN_VERSION} or newer.")
+    elseif(CORONA_PYTHON AND NOT _version VERSION_EQUAL _base_version)
+        message(FATAL_ERROR
+            "[Python] ${_venv} uses ${_version}, but CORONA_PYTHON selects ${_base_version}. "
+            "Set CORONA_VENV to a separate directory for the selected version.")
     endif()
 
     if(NOT EXISTS "${CORONA_BUILD_REQUIREMENTS}")

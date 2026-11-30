@@ -11,8 +11,8 @@ import subprocess
 
 import pytest
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'vision/src').is_dir())
-BASE = ROOT / 'vision/src/render_core/integrator/restir/gi'
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'src/vision').is_dir())
+BASE = ROOT / 'src/vision/render_core/integrator/restir/gi'
 TEMP = ROOT / '.workspace/tmp/restir-gi-signal-mis-20261115/mis'
 
 
@@ -191,7 +191,7 @@ int main(int argc,char**argv){try{
 def _binary():
     source = (BASE / 'restir_gi.cpp').read_text(encoding='utf-8-sig')
     pt = (BASE / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
-    material = (ROOT / 'vision/src/base/scattering/gi_principled_parameters.h').read_text(encoding='utf-8-sig')
+    material = (ROOT / 'src/vision/base/scattering/gi_principled_parameters.h').read_text(encoding='utf-8-sig')
     flags = '\n'.join(line for line in material.splitlines() if line.startswith('inline constexpr uint '))
     start = source.index('Float3 direction = normalize(', source.index('void ReSTIRGI::compile_final()'))
     end = source.index('Float3 prefix =', start)

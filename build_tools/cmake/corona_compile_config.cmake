@@ -59,17 +59,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/corona_python_layout.cmake")
 set(_CORONA_PY_VERSION "${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}")
 corona_python_layout(_CORONA_PY_HOME _CORONA_PY_STDLIB_REL _CORONA_PY_EXT_MODULES_REL)
 
-if(_CORONA_PY_HOME STREQUAL "")
-    set(_CORONA_PY_STDLIB "")
-    set(_CORONA_PY_EXT_MODULES "")
-else()
-    set(_CORONA_PY_STDLIB "${_CORONA_PY_HOME}/${_CORONA_PY_STDLIB_REL}")
-    set(_CORONA_PY_EXT_MODULES "${_CORONA_PY_HOME}/${_CORONA_PY_EXT_MODULES_REL}")
-endif()
-
 corona_c_string_path("${_CORONA_PY_HOME}" _CORONA_PY_HOME_ESC)
-corona_c_string_path("${_CORONA_PY_STDLIB}" _CORONA_PY_STDLIB_ESC)
-corona_c_string_path("${_CORONA_PY_EXT_MODULES}" _CORONA_PY_EXT_MODULES_ESC)
 corona_c_string_path("${_CORONA_PY_VERSION}" _CORONA_PY_VERSION_ESC)
 
 # ------------------------------------------------------------------------------
@@ -85,8 +75,8 @@ add_compile_definitions(
     ENTT_USE_ATOMIC
 
     CORONA_PYTHON_HOME_DIR=\"${_CORONA_PY_HOME_ESC}\"
-    CORONA_PYTHON_STDLIB_DIR=\"${_CORONA_PY_STDLIB_ESC}\"
-    CORONA_PYTHON_EXT_MODULES_DIR=\"${_CORONA_PY_EXT_MODULES_ESC}\"
+    $<$<PLATFORM_ID:Windows>:CORONA_PYTHON_STDLIB_REL=\"${_CORONA_PY_STDLIB_REL}\">
+    $<$<PLATFORM_ID:Windows>:CORONA_PYTHON_EXT_MODULES_REL=\"${_CORONA_PY_EXT_MODULES_REL}\">
     CORONA_PYTHON_VERSION=\"${_CORONA_PY_VERSION_ESC}\"
 )
 

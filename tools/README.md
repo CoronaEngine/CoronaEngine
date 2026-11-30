@@ -1,9 +1,10 @@
-# Vision 开发工具
+# 开发工具
 
-Vision 是 CoronaEngine 的子项目。构建使用根目录的 `build_tools/dev.py`；
+本目录统一存放引擎和 Vision 的开发工具；Vision 源码位于 `src/vision/`。
+构建使用根目录的 `build_tools/dev.py`；
 复现 CLion 构建使用 `.agents/skills/clion-build-corona-engine/scripts/build.ps1`。
 
-## 保留的工具
+## Vision 工具
 
 | 脚本 | 用途 |
 | --- | --- |
@@ -16,10 +17,10 @@ Vision 是 CoronaEngine 的子项目。构建使用根目录的 `build_tools/dev
 图像工具需要 NumPy 和 Pillow，只分析输入图片，不负责渲染；每个脚本均支持 `--help`。
 参考图与候选图必须使用匹配的相机、分辨率和显示变换。
 
-测试运行器仍采用旧的默认构建目录，因此从仓库根目录使用时必须显式指定：
+测试运行器从仓库根定位构建目录；默认是 `cmake-build-release`，使用 CLion 配置时显式指定：
 
 ```powershell
-python vision/tools/dev_verify/run_tests.py --build-dir cmake-build-relwithdebinfo --tests test-param_schema
+python tools/dev_verify/run_tests.py --build-dir cmake-build-relwithdebinfo --tests test-param_schema
 ```
 
 先通过当前工程构建流程编译所选测试。这里不使用运行器旧的 `--ensure-targets` 构建方式；

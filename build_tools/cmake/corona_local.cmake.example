@@ -15,7 +15,7 @@
 # set(CORONA_VENV     "C:/path/outside/the/checkout/venv"              CACHE PATH "Project virtual environment")
 # set(CORONA_NODE_DIR "C:/path/outside/the/checkout/node/v22.19.0"     CACHE PATH "Editor Node.js directory")
 #
-# A build that has to provision CPython (no 3.13 on the host) can also keep that
+# A build that has to provision CPython (no supported interpreter found) can keep that
 # distribution outside the checkout, or point at one it already extracted:
 #
 # set(CORONA_MANAGED_PYTHON_DIR "C:/path/outside/the/checkout/python/3.13.18" CACHE PATH "Provisioned CPython")

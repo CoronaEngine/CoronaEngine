@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'vision/src').is_dir())
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'src/vision').is_dir())
 TEMP = ROOT / '.workspace/tmp/volumetric-caustic-media-20261118/numerical'
 
 
@@ -84,7 +84,7 @@ def _compile(name, program, include_dirs=()):
 
 @lru_cache(maxsize=1)
 def _helpers():
-    path = ROOT / 'vision/src/base/scattering/medium_transport.h'
+    path = ROOT / 'src/vision/base/scattering/medium_transport.h'
     assert path.exists(), 'Production homogeneous transport helpers are missing'
     source = path.read_text(encoding='utf-8-sig')
     names = ['Float medium_world_distance(', 'Float homogeneous_transmittance(',
@@ -166,7 +166,7 @@ def test_undeclared_glass_inherits_and_explicit_vacuum_transitions():
 
 
 def test_null_continuation_preserves_incident_ior_and_medium():
-    source = (ROOT / 'vision/src/base/scattering/interaction.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/base/scattering/interaction.cpp').read_text(encoding='utf-8-sig')
     spawn = _function(source, 'RayState Interaction::spawn_ray_state(')
     program = r'''
 struct RayVar {};
@@ -205,7 +205,7 @@ int main() {
 
 
 def test_production_segmented_shadow_crosses_null_boundaries_in_world_distance():
-    path = ROOT / 'vision/src/base/mgr/geometry.cpp'
+    path = ROOT / 'src/vision/base/mgr/geometry.cpp'
     source = path.read_text(encoding='utf-8-sig')
     functions = '\n'.join(_function(source, signature) for signature in [
         'MediumBoundaryEvent Geometry::trace_medium_boundary(',
@@ -213,7 +213,7 @@ def test_production_segmented_shadow_crosses_null_boundaries_in_world_distance()
         'TriangleHitVar Geometry::trace_transport(',
         'SampledSpectrum Geometry::Tr(',
     ])
-    helpers = (ROOT / 'vision/src/base/scattering/medium_transport.h').read_text(encoding='utf-8-sig')
+    helpers = (ROOT / 'src/vision/base/scattering/medium_transport.h').read_text(encoding='utf-8-sig')
     functions = _function(helpers, 'Float2 medium_cube_interval(') + '\n' + functions
     program = r'''
 Float3 make_float3(float x, float y, float z) { return {x,y,z}; }
@@ -350,11 +350,11 @@ int main() {
 
 
 def test_production_free_flight_handles_vacuum_absorption_and_nonunit_direction():
-    source = (ROOT / 'vision/src/render_core/medium/homogeneous.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/render_core/medium/homogeneous.cpp').read_text(encoding='utf-8-sig')
     functions = '\n'.join(_function(source, signature) for signature in [
         'SampledSpectrum Tr(const Float &', 'SampledSpectrum sample(const RayState &'])
     functions = functions.replace(' override {', ' {')
-    helpers = (ROOT / 'vision/src/base/scattering/medium_transport.h').read_text(encoding='utf-8-sig')
+    helpers = (ROOT / 'src/vision/base/scattering/medium_transport.h').read_text(encoding='utf-8-sig')
     helper_functions = '\n'.join(_function(helpers, signature) for signature in [
         'Float medium_world_distance(', 'Float homogeneous_transmittance(', 'Float homogeneous_sample_distance('])
     program = r'''
@@ -440,7 +440,7 @@ int main() {
 
 
 def test_pt_media_settings_are_explicit_atomic_and_reset_history():
-    source = (ROOT / 'vision/src/render_core/integrator/pt.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/render_core/integrator/pt.cpp').read_text(encoding='utf-8-sig')
     functions = '\n'.join(_function(source, signature) for signature in [
         'DataWrap settings() const override', 'bool set_settings(const DataWrap &overrides)'])
     functions = functions.replace(' override {', ' {')
@@ -501,7 +501,7 @@ int main() {
 
 
 def test_native_homogeneous_parameters_reject_nonfinite_or_nonphysical_input():
-    source = (ROOT / 'vision/src/base/scattering/medium_transport.h').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/base/scattering/medium_transport.h').read_text(encoding='utf-8-sig')
     function = _function(source, 'void validate_homogeneous_parameters(')
     program = r'''
 #include <limits>
@@ -535,7 +535,7 @@ int main() {
 
 
 def test_empty_boundary_view_does_not_capture_an_unallocated_gpu_buffer():
-    source = (ROOT / 'vision/src/base/mgr/geometry.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/base/mgr/geometry.cpp').read_text(encoding='utf-8-sig')
     functions = '\n'.join(_function(source, signature) for signature in [
         'MediumBoundaryEvent Geometry::trace_medium_boundary(', 'Uint Geometry::initial_medium('])
     program = r'''

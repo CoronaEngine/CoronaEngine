@@ -67,6 +67,23 @@ def test_the_archive_root_cannot_be_deleted(project):
     assert raised.value.code == "PERMISSION_DENIED"
 
 
+def test_project_tree_does_not_follow_directory_links(project):
+    directory = project / "Actors"
+    directory.mkdir()
+    link = project / "linked"
+    if sys.platform == "win32":
+        import _winapi
+        _winapi.CreateJunction(str(directory), str(link))
+    else:
+        link.symlink_to(directory, target_is_directory=True)
+
+    tree = project_files.file_manager({"op": "get_file_tree", "path": ""})
+    entries = {child["name"]: child for child in tree["children"]}
+    assert entries["Actors"]["isDirectory"]
+    assert not entries["linked"]["isDirectory"]
+    assert "children" not in entries["linked"]
+
+
 def test_an_unknown_file_operation_is_refused(project):
     with pytest.raises(BridgeError) as raised:
         project_files.file_manager({"op": "nope", "path": ""})
