@@ -6,3 +6,5 @@
 #include <corona/sdk/status.h>
 #include <corona/sdk/types.h>
 #include <corona/sdk/engine.h>
+#include <corona/sdk/scene.h>
+#include <corona/sdk/actor.h>

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <corona/sdk/scene.h>
 #include <corona/sdk/status.h>
 #include <corona/sdk/types.h>
 
@@ -46,6 +47,11 @@ class Engine {
 
     /// Bitmask of the system families this engine actually assembled.
     [[nodiscard]] std::uint64_t capabilities() const;
+
+    // ---- scenes --------------------------------------------------------------------
+    Result<Scene> create_scene(const SceneDesc& desc = {});
+    Status destroy_scene(Scene scene);
+    [[nodiscard]] std::vector<Scene> scenes() const;
 
    private:
     struct Impl;

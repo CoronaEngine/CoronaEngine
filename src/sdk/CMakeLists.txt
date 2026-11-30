@@ -3,6 +3,8 @@
 add_library(corona_sdk STATIC
     types.cpp
     engine.cpp
+    scene.cpp
+    scene_state.h
 )
 
 add_library(corona::sdk ALIAS corona_sdk)
