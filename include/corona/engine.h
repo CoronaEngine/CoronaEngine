@@ -3,8 +3,33 @@
 #include <corona/kernel/core/kernel_context.h>
 
 #include <atomic>
+#include <cstdint>
 
 namespace Corona {
+
+// Which systems the runtime assembles. The editor asks for everything; the scene SDK asks
+// for the scene set and leaves the UI/script/network stack out.
+inline constexpr std::uint32_t kEngineSystemGeometry = 1u << 0;
+inline constexpr std::uint32_t kEngineSystemMechanics = 1u << 1;
+inline constexpr std::uint32_t kEngineSystemOptics = 1u << 2;
+inline constexpr std::uint32_t kEngineSystemDisplay = 1u << 3;
+inline constexpr std::uint32_t kEngineSystemAcoustics = 1u << 4;
+inline constexpr std::uint32_t kEngineSystemScript = 1u << 5;
+inline constexpr std::uint32_t kEngineSystemNetwork = 1u << 6;
+inline constexpr std::uint32_t kEngineSystemUi = 1u << 7;
+
+/// The scene stack: everything the SDK needs to hold scene data and simulate it.
+inline constexpr std::uint32_t kEngineSystemsScene =
+    kEngineSystemGeometry | kEngineSystemMechanics | kEngineSystemOptics | kEngineSystemAcoustics;
+
+inline constexpr std::uint32_t kEngineSystemsAll =
+    kEngineSystemsScene | kEngineSystemDisplay | kEngineSystemScript | kEngineSystemNetwork |
+    kEngineSystemUi;
+
+struct EngineOptions {
+    std::uint32_t systems{kEngineSystemsAll};
+    std::uint32_t tick_rate{120};
+};
 
 /**
  * @brief CoronaEngine 主引擎类
@@ -62,6 +87,10 @@ class EngineRuntime {
      */
     bool initialize();
 
+    /// Assemble only the systems this option set names. Dependencies are validated: Optics
+    /// needs Geometry, Display needs Optics, and both Geometry and Acoustics need Mechanics.
+    bool initialize(const EngineOptions& options);
+
     /**
      * @brief 运行主循环
      *
@@ -74,6 +103,14 @@ class EngineRuntime {
      * 调用 request_exit() 可退出主循环
      */
     void run();
+
+    /// Start the system threads without entering the blocking main loop (`run()` does both).
+    /// Returns false when the engine is not initialized or the system manager is missing.
+    bool start();
+
+    /// Advance one frame: the same work the main loop body does. Callers that own their own
+    /// loop (the scene SDK) step instead of run.
+    void step();
 
     /**
      * @brief 请求退出引擎
@@ -145,7 +182,7 @@ class EngineRuntime {
      * @brief 注册所有核心系统
      * @return 注册成功返回 true
      */
-    bool register_systems();
+    bool register_systems(std::uint32_t systems);
 
     /**
      * @brief 主循环的单次迭代
