@@ -1,8 +1,9 @@
+#include <corona/ecs/structural_commands.h>
 #include <corona/systems/optics/optics_commands.h>
 
 int main() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto handle = hub.create_optics();
+    const auto handle = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
     auto* visibility = Corona::find_visibility(handle);
     visibility->visible = true;
     Corona::publish_optics_snapshot();
@@ -12,7 +13,7 @@ int main() {
     visibility->visible = false;
     Corona::publish_optics_snapshot();
     const auto updated = Corona::optics_row(handle);
-    hub.destroy_optics(handle);
+    Corona::Ecs::destroy(handle);
     Corona::publish_optics_snapshot();
     return first->rows.front().visible && updated && !updated->visible && !Corona::optics_row(handle)
                ? 0 : 1;

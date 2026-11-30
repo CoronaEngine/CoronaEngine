@@ -47,71 +47,33 @@ SharedDataHub& SharedDataHub::instance() {
 // `Ecs::create_*_entity()`（`include/corona/ecs/structural_commands.h`），由 tick
 // 边界的应用器调用。这些包装保留给单线程测试夹具与引擎装配期（还没有 DAG 线程）。
 // 生产调用点一律走 `Ecs::request_create_*()` / `Ecs::request_destroy_entity()`。
-EntityId SharedDataHub::create_model_resource() {
-    return Ecs::create_model_resource_entity(Ecs::CreateModelResourcePayload{});
-}
-void SharedDataHub::destroy_model_resource(EntityId handle) { Ecs::destroy(handle); }
 ModelResource* find_model_resource(EntityId handle) {
     return Ecs::try_get<ModelResource>(handle);
 }
-
-EntityId SharedDataHub::create_transform() {
-    return Ecs::create_transform_entity(Ecs::CreateTransformPayload{});
-}
-void SharedDataHub::destroy_transform(EntityId handle) { Ecs::destroy(handle); }
 ModelTransform* find_transform(EntityId handle) {
     return Ecs::try_get<ModelTransform>(handle);
 }
-
-EntityId SharedDataHub::create_geometry() {
-    return Ecs::create_geometry_entity(Ecs::CreateGeometryPayload{});
-}
-void SharedDataHub::destroy_geometry(EntityId handle) { Ecs::destroy(handle); }
 GeometryDevice* find_geometry(EntityId handle) {
     return Ecs::try_get<GeometryDevice>(handle);
 }
 Ecs::ModelSource* find_model_source(EntityId handle) {
     return Ecs::try_get<Ecs::ModelSource>(handle);
 }
-
-EntityId SharedDataHub::create_mechanics() {
-    return Ecs::create_mechanics_entity(Ecs::CreateMechanicsPayload{});
-}
-void SharedDataHub::destroy_mechanics(EntityId handle) { Ecs::destroy(handle); }
 MechanicsDevice* find_mechanics(EntityId handle) {
     return Ecs::try_get<MechanicsDevice>(handle);
 }
 Ecs::Bounds* find_bounds(EntityId handle) {
     return Ecs::try_get<Ecs::Bounds>(handle);
 }
-
-EntityId SharedDataHub::create_acoustics() {
-    return Ecs::create_acoustics_entity(Ecs::CreateAcousticsPayload{});
-}
-void SharedDataHub::destroy_acoustics(EntityId handle) { Ecs::destroy(handle); }
-EntityId SharedDataHub::create_optics() {
-    return Ecs::create_optics_entity(Ecs::CreateOpticsPayload{});
-}
-void SharedDataHub::destroy_optics(EntityId handle) { Ecs::destroy(handle); }
 OpticsDevice* find_optics(EntityId handle) {
     return Ecs::try_get<OpticsDevice>(handle);
 }
 Ecs::Visibility* find_visibility(EntityId handle) {
     return Ecs::try_get<Ecs::Visibility>(handle);
 }
-
-EntityId SharedDataHub::create_profile_component() {
-    return Ecs::create_profile_entity(Ecs::CreateProfilePayload{});
-}
-void SharedDataHub::destroy_profile_component(EntityId handle) { Ecs::destroy(handle); }
 ProfileDevice* find_profile(EntityId handle) {
     return Ecs::try_get<ProfileDevice>(handle);
 }
-
-EntityId SharedDataHub::create_actor_component() {
-    return Ecs::create_actor_entity(Ecs::CreateActorPayload{});
-}
-void SharedDataHub::destroy_actor_component(EntityId handle) { Ecs::destroy(handle); }
 ActorDevice* find_actor(EntityId handle) {
     return Ecs::try_get<ActorDevice>(handle);
 }
@@ -196,33 +158,13 @@ void SharedDataHub::clear_actor_metadata(EntityId actor_handle) {
     std::lock_guard<std::mutex> lock(actor_metadata_mutex_);
     actor_guids_.erase(actor_handle);
 }
-
-EntityId SharedDataHub::create_camera() {
-    return Ecs::create_camera_entity(Ecs::CreateCameraPayload{});
-}
-void SharedDataHub::destroy_camera(EntityId handle) { Ecs::destroy(handle); }
 CameraDevice* find_camera(EntityId handle) {
     return Ecs::try_get<CameraDevice>(handle);
 }
-
-EntityId SharedDataHub::create_environment() {
-    return Ecs::create_environment_entity(Ecs::CreateEnvironmentPayload{});
-}
-void SharedDataHub::destroy_environment(EntityId handle) { Ecs::destroy(handle); }
-EntityId SharedDataHub::create_scene() {
-    return Ecs::create_scene_entity(Ecs::CreateScenePayload{});
-}
-void SharedDataHub::destroy_scene(EntityId handle) { Ecs::destroy(handle); }
 SceneDevice* find_scene(EntityId handle) {
     return Ecs::try_get<SceneDevice>(handle);
 }
 
-EntityId SharedDataHub::create_image() {
-    return Ecs::create_image_entity(Ecs::CreateImagePayload{});
-}
-void SharedDataHub::destroy_image(EntityId handle) {
-    Ecs::destroy_image_entity(handle);
-}
 void SharedDataHub::forget_image_lock(EntityId handle) {
     std::lock_guard<std::mutex> guard(image_locks_mutex_);
     image_locks_.erase(handle);

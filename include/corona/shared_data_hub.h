@@ -923,36 +923,20 @@ class SharedDataHub {
     // 新的 Storage 类型定义，包含默认的容量和内存池参数
 
     // model_resource 已删除 Storage：组件直接挂在实体上。
-    EntityId create_model_resource();
-    void destroy_model_resource(EntityId handle);
 
     // transform：`Corona::Ecs::Transform` 组件本体（旧 ModelTransform）。
-    EntityId create_transform();
-    void destroy_transform(EntityId handle);
 
     // geometry 已删除 Storage：组件直接挂在实体上。
-    EntityId create_geometry();
-    void destroy_geometry(EntityId handle);
 
     // mechanics 已删除 Storage：组件直接挂在实体上。
-    EntityId create_mechanics();
-    void destroy_mechanics(EntityId handle);
 
     // acoustics 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
-    EntityId create_acoustics();
-    void destroy_acoustics(EntityId handle);
 
     // optics 已删除 Storage：组件直接挂在实体上。
-    EntityId create_optics();
-    void destroy_optics(EntityId handle);
 
     // profile 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
-    EntityId create_profile_component();
-    void destroy_profile_component(EntityId handle);
 
     // actor 已删除 Storage：组件直接挂在实体上。
-    EntityId create_actor_component();
-    void destroy_actor_component(EntityId handle);
     void set_pinned(EntityId handle, bool pinned);
     [[nodiscard]] std::vector<EntityId> resolve_actor_geometry_handles(
         EntityId actor_handle);
@@ -966,20 +950,12 @@ class SharedDataHub {
     void clear_actor_metadata(EntityId actor_handle);
 
     // camera 已删除 Storage：组件直接挂在实体上。
-    EntityId create_camera();
-    void destroy_camera(EntityId handle);
 
     // environment 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
-    EntityId create_environment();
-    void destroy_environment(EntityId handle);
 
     // scene 已删除 Storage：组件直接挂在实体上。
-    EntityId create_scene();
-    void destroy_scene(EntityId handle);
 
     // image 已删除 Storage：组件直接挂在实体上，跨线程访问用锁租约串行化。
-    EntityId create_image();
-    void destroy_image(EntityId handle);
     /// 摘掉该图的写租约表项（拥有者线程的销毁原语与 `destroy_image` 共用）。
     void forget_image_lock(EntityId handle);
     [[nodiscard]] ImageAccess image_write(EntityId handle);
