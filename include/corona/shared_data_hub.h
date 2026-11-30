@@ -966,7 +966,6 @@ class SharedDataHub {
     void enqueue_transform_update(TransformUpdateCommand command);
     std::vector<TransformUpdateCommand> drain_transform_updates();
     void publish_transform_snapshot();
-    [[nodiscard]] std::shared_ptr<const TransformSnapshot> transform_snapshot() const;
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_row(
         EntityId transform_handle) const;
     /// 有效值 = 快照（已提交）+ 待处理命令（pending）
@@ -984,11 +983,9 @@ class SharedDataHub {
 
     // ---- 相机快照（P1）：DAG 每 tick 发布，外部线程只读 ----
     /// 用一整份新快照替换当前快照（Optics，DAG 线程）
-    void publish_camera_snapshot(CameraSnapshot snapshot);
     /// 从相机槽位重建整份快照（Optics，DAG 线程；tick 内应用完命令之后调用）
     void publish_camera_snapshot();
     /// 当前快照（任意线程，可为 nullptr）
-    [[nodiscard]] std::shared_ptr<const CameraSnapshot> camera_snapshot() const;
     /// 创建相机时从槽位播种一行（主线程，仅创建路径），避免首帧读到空快照
     void seed_camera_snapshot(EntityId camera_handle);
     /// 销毁相机时移除该行（避免把已释放的槽位暴露给读者）

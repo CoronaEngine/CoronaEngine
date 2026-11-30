@@ -231,9 +231,6 @@ CameraSnapshotRow make_camera_row(EntityId handle, const CameraDevice& camera) {
 
 }  // namespace
 
-void SharedDataHub::publish_camera_snapshot(CameraSnapshot snapshot) {
-    camera_snapshot_.publish(std::move(snapshot));
-}
 
 void SharedDataHub::publish_camera_snapshot() {
     CameraSnapshot snapshot;
@@ -249,9 +246,6 @@ void SharedDataHub::publish_camera_snapshot() {
     camera_snapshot_.publish(std::move(snapshot));
 }
 
-std::shared_ptr<const CameraSnapshot> SharedDataHub::camera_snapshot() const {
-    return camera_snapshot_.read();
-}
 
 void SharedDataHub::seed_camera_snapshot(EntityId camera_handle) {
     if (camera_handle == 0) {
@@ -496,9 +490,6 @@ std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geome
     return std::nullopt;
 }
 
-std::shared_ptr<const TransformSnapshot> SharedDataHub::transform_snapshot() const {
-    return transform_snapshot_.read();
-}
 
 std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
     EntityId transform_handle) const {
