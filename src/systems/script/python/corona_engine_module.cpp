@@ -8,5 +8,4 @@ NB_MODULE(CoronaEngine, m) {
     m.doc() = "CoronaEngine embedded Python module (nanobind): the host-support entries the "
               "embedded host calls, plus the editor transport";
     EngineScripts::BindHostSupport(m);
-    EngineScripts::BindCef(m);
 }

@@ -121,7 +121,8 @@ void expect_gpu_enabled_switches(CefRefPtr<CefCommandLine> command_line) {
 void test_app_contract() {
     auto app = Corona::Systems::UI::create_cef_app();
     require(app != nullptr, "CEF app factory returned null");
-    require(app->GetRenderProcessHandler() != nullptr, "renderer handler is missing");
+    // The Web interface that needed a render-process V8 handler is gone; the app must still work.
+    require(app->GetRenderProcessHandler() == nullptr, "renderer handler should not be installed");
 
     auto command_line = CefCommandLine::CreateCommandLine();
     command_line->InitFromString("corona_cef_app_tests.exe");
