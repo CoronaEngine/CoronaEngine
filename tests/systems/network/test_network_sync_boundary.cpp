@@ -126,7 +126,7 @@ ActorFixture make_actor_fixture(Corona::SharedDataHub& hub,
         o->geometry_handle = fixture.geometry;
     }
     {
-        auto* p = hub.try_profile(fixture.profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(fixture.profile);
         p->geometry_handle = fixture.geometry;
         p->optics_handle = fixture.optics;
     }
@@ -279,7 +279,7 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
         o->metallic = 0.25f;
     }
     {
-        auto* e = hub.try_environment(environment);
+        auto* e = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment);
         e->exposure = 1.5f;
     }
 
@@ -410,7 +410,7 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
     expect_true(applied_optics != nullptr && applied_optics->metallic == 0.9f &&
                     applied_optics->roughness == 0.1f,
                 "the remote optics state landed in the component");
-    const auto* applied_environment = hub.try_environment(environment);
+    const auto* applied_environment = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment);
     expect_true(applied_environment != nullptr &&
                     applied_environment->sun_intensity == 3.0f &&
                     applied_environment->exposure == 2.5f,

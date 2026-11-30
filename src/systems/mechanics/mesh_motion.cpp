@@ -74,12 +74,12 @@ void MechanicsSystem::process_mesh_moves() {
                         if(profile->optics_handle) {
                             auto optics=Corona::find_optics(profile->optics_handle);
                             if(!optics) return unavailable("optics",profile->optics_handle);
-                            const auto* optics_visibility=hub.try_visibility(profile->optics_handle);
+                            const auto* optics_visibility=Corona::Ecs::try_get<Corona::Ecs::Visibility>(profile->optics_handle);
                             if(actor_handle!=q.actor && optics_visibility && !optics_visibility->visible) continue;
                             if(!geometry_handle) geometry_handle=optics->geometry_handle;
                         }
                         if(!geometry_handle && profile->acoustics_handle) {
-                            const auto* acoustics=hub.try_acoustics(profile->acoustics_handle);
+                            const auto* acoustics=Corona::Ecs::try_get<Corona::AcousticsDevice>(profile->acoustics_handle);
                             if(!acoustics) return unavailable("acoustics",profile->acoustics_handle);
                             geometry_handle=acoustics->geometry_handle;
                         }

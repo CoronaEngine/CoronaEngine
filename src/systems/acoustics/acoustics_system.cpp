@@ -183,7 +183,7 @@ void apply_pending_acoustics_updates() {
     }
 
     for (const auto& command : commands) {
-        auto* device = Corona::SharedDataHub::instance().try_acoustics(command.acoustics_handle);
+        auto* device = Corona::Ecs::try_get<Corona::AcousticsDevice>(command.acoustics_handle);
         if (!device) {
             continue;
         }
@@ -239,7 +239,7 @@ void AcousticsSystem::update() {
             // 空间音频：其声学组件被释放（actor 删除）→ 当作结束清理，避免悬空。
             bool finished = false;
             if (ap.spatial) {
-                const auto* acc = SharedDataHub::instance().try_acoustics(ap.acoustics_handle);
+                const auto* acc = Corona::Ecs::try_get<Corona::AcousticsDevice>(ap.acoustics_handle);
                 if (acc == nullptr) {
                     finished = true;
                 }
@@ -297,7 +297,7 @@ void AcousticsSystem::update_spatial() {
             }
 
             EntityId geometry_handle = 0;
-            const auto* acc = hub.try_acoustics(ap.acoustics_handle);
+            const auto* acc = Corona::Ecs::try_get<Corona::AcousticsDevice>(ap.acoustics_handle);
             if (acc == nullptr) {
                 continue;  // 组件已释放，留给监控循环清理
             }

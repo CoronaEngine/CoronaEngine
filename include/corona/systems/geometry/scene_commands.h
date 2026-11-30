@@ -95,7 +95,7 @@ inline bool apply_pending_scene_commands() {
 
     auto storage = Corona::all_scenes();
     for (const auto& command : commands) {
-        auto* scene = SharedDataHub::instance().try_scene(command.scene_handle);
+        auto* scene = Corona::Ecs::try_get<Corona::SceneDevice>(command.scene_handle);
         if (!scene) {
             continue;  // 场景已销毁：命令随场景一起作废
         }

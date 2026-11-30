@@ -184,7 +184,7 @@ inline bool apply_pending_environment_updates() {
     if (!commands.empty()) {
         applied = true;
         for (const auto& command : commands) {
-            auto* device = SharedDataHub::instance().try_environment(command.environment_handle);
+            auto* device = Corona::Ecs::try_get<Corona::EnvironmentDevice>(command.environment_handle);
             if (!device) {
                 continue;
             }
