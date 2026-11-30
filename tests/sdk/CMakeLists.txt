@@ -27,3 +27,9 @@ target_link_libraries(corona_sdk_material_tests PRIVATE corona::sdk CoronaEngine
 corona_resource_copy_runtime_dlls(corona_sdk_material_tests)
 add_test(NAME SdkMaterialTests COMMAND corona_sdk_material_tests)
 set_tests_properties(SdkMaterialTests PROPERTIES TIMEOUT 180)
+
+add_executable(corona_sdk_environment_audio_tests test_environment_audio.cpp)
+target_link_libraries(corona_sdk_environment_audio_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_environment_audio_tests)
+add_test(NAME SdkEnvironmentAudioTests COMMAND corona_sdk_environment_audio_tests)
+set_tests_properties(SdkEnvironmentAudioTests PROPERTIES TIMEOUT 180)
