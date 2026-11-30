@@ -58,7 +58,7 @@ const ModelResource* SharedDataHub::try_model_resource(EntityId handle) const {
     return Ecs::try_get_const<ModelResource>(handle);
 }
 ModelResource* find_model_resource(EntityId handle) {
-    return SharedDataHub::instance().try_model_resource(handle);
+    return Ecs::try_get<ModelResource>(handle);
 }
 
 EntityId SharedDataHub::create_transform() {
@@ -72,7 +72,7 @@ const ModelTransform* SharedDataHub::try_transform(EntityId handle) const {
     return Ecs::try_get_const<ModelTransform>(handle);
 }
 ModelTransform* find_transform(EntityId handle) {
-    return SharedDataHub::instance().try_transform(handle);
+    return Ecs::try_get<ModelTransform>(handle);
 }
 
 EntityId SharedDataHub::create_geometry() {
@@ -86,13 +86,13 @@ const GeometryDevice* SharedDataHub::try_geometry(EntityId handle) const {
     return Ecs::try_get_const<GeometryDevice>(handle);
 }
 GeometryDevice* find_geometry(EntityId handle) {
-    return SharedDataHub::instance().try_geometry(handle);
+    return Ecs::try_get<GeometryDevice>(handle);
 }
 Ecs::ModelSource* SharedDataHub::try_model_source(EntityId handle) {
     return Ecs::try_get<Ecs::ModelSource>(handle);
 }
 Ecs::ModelSource* find_model_source(EntityId handle) {
-    return SharedDataHub::instance().try_model_source(handle);
+    return Ecs::try_get<Ecs::ModelSource>(handle);
 }
 
 EntityId SharedDataHub::create_mechanics() {
@@ -106,13 +106,13 @@ const MechanicsDevice* SharedDataHub::try_mechanics(EntityId handle) const {
     return Ecs::try_get_const<MechanicsDevice>(handle);
 }
 MechanicsDevice* find_mechanics(EntityId handle) {
-    return SharedDataHub::instance().try_mechanics(handle);
+    return Ecs::try_get<MechanicsDevice>(handle);
 }
 Ecs::Bounds* SharedDataHub::try_bounds(EntityId handle) {
     return Ecs::try_get<Ecs::Bounds>(handle);
 }
 Ecs::Bounds* find_bounds(EntityId handle) {
-    return SharedDataHub::instance().try_bounds(handle);
+    return Ecs::try_get<Ecs::Bounds>(handle);
 }
 
 EntityId SharedDataHub::create_acoustics() {
@@ -137,13 +137,13 @@ const OpticsDevice* SharedDataHub::try_optics(EntityId handle) const {
     return Ecs::try_get_const<OpticsDevice>(handle);
 }
 OpticsDevice* find_optics(EntityId handle) {
-    return SharedDataHub::instance().try_optics(handle);
+    return Ecs::try_get<OpticsDevice>(handle);
 }
 Ecs::Visibility* SharedDataHub::try_visibility(EntityId handle) {
     return Ecs::try_get<Ecs::Visibility>(handle);
 }
 Ecs::Visibility* find_visibility(EntityId handle) {
-    return SharedDataHub::instance().try_visibility(handle);
+    return Ecs::try_get<Ecs::Visibility>(handle);
 }
 
 EntityId SharedDataHub::create_profile_component() {
@@ -157,7 +157,7 @@ const ProfileDevice* SharedDataHub::try_profile(EntityId handle) const {
     return Ecs::try_get_const<ProfileDevice>(handle);
 }
 ProfileDevice* find_profile(EntityId handle) {
-    return SharedDataHub::instance().try_profile(handle);
+    return Ecs::try_get<ProfileDevice>(handle);
 }
 
 EntityId SharedDataHub::create_actor_component() {
@@ -171,7 +171,7 @@ const ActorDevice* SharedDataHub::try_actor(EntityId handle) const {
     return Ecs::try_get_const<ActorDevice>(handle);
 }
 ActorDevice* find_actor(EntityId handle) {
-    return SharedDataHub::instance().try_actor(handle);
+    return Ecs::try_get<ActorDevice>(handle);
 }
 Ecs::StreamingPolicy* SharedDataHub::try_streaming(EntityId handle) {
     return Ecs::try_get<Ecs::StreamingPolicy>(handle);
@@ -182,25 +182,25 @@ void SharedDataHub::set_pinned(EntityId handle, bool pinned) {
     }
 }
 Ecs::StreamingPolicy* find_streaming(EntityId handle) {
-    return SharedDataHub::instance().try_streaming(handle);
+    return Ecs::try_get<Ecs::StreamingPolicy>(handle);
 }
 Ecs::ModelPath* SharedDataHub::try_model_path(EntityId handle) {
     return Ecs::try_get<Ecs::ModelPath>(handle);
 }
 Ecs::ModelPath* find_model_path(EntityId handle) {
-    return SharedDataHub::instance().try_model_path(handle);
+    return Ecs::try_get<Ecs::ModelPath>(handle);
 }
 Ecs::Profiles* SharedDataHub::try_profiles(EntityId handle) {
     return Ecs::try_get<Ecs::Profiles>(handle);
 }
 Ecs::Profiles* find_profiles(EntityId handle) {
-    return SharedDataHub::instance().try_profiles(handle);
+    return Ecs::try_get<Ecs::Profiles>(handle);
 }
 Ecs::FollowCamera* SharedDataHub::try_follow_camera(EntityId handle) {
     return Ecs::try_get<Ecs::FollowCamera>(handle);
 }
 Ecs::FollowCamera* find_follow_camera(EntityId handle) {
-    return SharedDataHub::instance().try_follow_camera(handle);
+    return Ecs::try_get<Ecs::FollowCamera>(handle);
 }
 
 std::vector<std::uintptr_t> SharedDataHub::resolve_actor_geometry_handles(
@@ -278,7 +278,7 @@ const CameraDevice* SharedDataHub::try_camera(EntityId handle) const {
     return Ecs::try_get_const<CameraDevice>(handle);
 }
 CameraDevice* find_camera(EntityId handle) {
-    return SharedDataHub::instance().try_camera(handle);
+    return Ecs::try_get<CameraDevice>(handle);
 }
 
 EntityId SharedDataHub::create_environment() {
@@ -303,7 +303,7 @@ const SceneDevice* SharedDataHub::try_scene(EntityId handle) const {
     return Ecs::try_get_const<SceneDevice>(handle);
 }
 SceneDevice* find_scene(EntityId handle) {
-    return SharedDataHub::instance().try_scene(handle);
+    return Ecs::try_get<SceneDevice>(handle);
 }
 
 EntityId SharedDataHub::create_image() {
