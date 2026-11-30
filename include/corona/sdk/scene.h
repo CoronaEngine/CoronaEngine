@@ -41,12 +41,19 @@ class Scene {
     [[nodiscard]] std::vector<Actor> actors() const;
     [[nodiscard]] std::size_t actor_count() const;
 
+    // ---- cameras --------------------------------------------------------------------
+    Result<Camera> create_camera(const CameraDesc& desc);
+    Status destroy_camera(Camera camera);
+    [[nodiscard]] Camera camera(CameraId id) const;
+    [[nodiscard]] std::size_t camera_count() const;
+
     // ---- scene-wide ----------------------------------------------------------------
     [[nodiscard]] Aabb bounds() const;
 
    private:
     friend class Engine;
     friend class Actor;
+    friend class Camera;
 
     struct Impl;
     explicit Scene(std::shared_ptr<Impl> impl);
