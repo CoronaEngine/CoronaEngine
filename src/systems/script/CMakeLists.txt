@@ -28,8 +28,7 @@ corona_add_system(script
         script_system.cpp
         ${PROJECT_SOURCE_DIR}/src/engine/engine_runtime_api.cpp
         python/host_support_bindings.cpp
-        python/service_queue_bindings.cpp
-        python/python_api.cpp
+            python/python_api.cpp
         python/python_path_config.cpp
         python/python_error_handler.cpp
     DEPENDENCIES

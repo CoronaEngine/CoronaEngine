@@ -8,7 +8,7 @@ namespace {
 
 class CoronaCefApp final : public CefApp {
    public:
-    CoronaCefApp() : render_handler_(create_cef_render_process_handler()) {}
+    CoronaCefApp() = default;
 
     void OnBeforeCommandLineProcessing(
         const CefString& process_type,
@@ -21,13 +21,7 @@ class CoronaCefApp final : public CefApp {
         }
     }
 
-    CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override {
-        return render_handler_;
-    }
-
    private:
-    CefRefPtr<CefRenderProcessHandler> render_handler_;
-
     IMPLEMENT_REFCOUNTING(CoronaCefApp);
 };
 
