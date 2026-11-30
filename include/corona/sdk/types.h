@@ -1,0 +1,241 @@
+#pragma once
+
+#include <corona/sdk/status.h>
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <ktm/ktm.h>
+
+namespace Corona::Sdk {
+
+// ============================================================================
+// Handles
+// ============================================================================
+
+/// Every struct carries one of these first so a newer caller can talk to an older library.
+struct CoronaHeader {
+    std::uint32_t size{0};
+    std::uint32_t version{0};
+};
+
+inline constexpr std::uint32_t kStructVersion = 1;
+
+/// 64-bit, generation over index. A destroyed entity's id keeps its index but loses its
+/// generation, so a stale handle can be told apart from a live one.
+struct ActorId {
+    std::uint64_t bits{0};
+};
+struct CameraId {
+    std::uint64_t bits{0};
+};
+struct SoundId {
+    std::uint64_t bits{0};
+};
+
+[[nodiscard]] constexpr std::uint64_t make_handle(std::uint32_t index,
+                                                  std::uint32_t generation) noexcept {
+    return (static_cast<std::uint64_t>(generation) << 32) | index;
+}
+[[nodiscard]] constexpr std::uint32_t handle_index(ActorId id) noexcept {
+    return static_cast<std::uint32_t>(id.bits & 0xffffffffu);
+}
+[[nodiscard]] constexpr std::uint32_t handle_generation(ActorId id) noexcept {
+    return static_cast<std::uint32_t>(id.bits >> 32);
+}
+[[nodiscard]] constexpr bool is_valid(ActorId id) noexcept { return id.bits != 0; }
+
+// ============================================================================
+// Math
+// ============================================================================
+
+/// Radians, applied X then Y then Z (`qz * qy * qx`), matching the engine's transform math.
+/// Naming the type is the point: the old API's bare three floats left the unit and order
+/// undocumented.
+struct EulerRadians {
+    float pitch{0.0f};
+    float yaw{0.0f};
+    float roll{0.0f};
+};
+
+struct Color4 {
+    float r{1.0f}, g{1.0f}, b{1.0f}, a{1.0f};
+};
+
+struct Transform {
+    ktm::fvec3 position;
+    EulerRadians rotation;
+    ktm::fvec3 scale{1.0f, 1.0f, 1.0f};
+};
+
+struct Aabb {
+    ktm::fvec3 min;
+    ktm::fvec3 max;
+};
+
+// ============================================================================
+// Scene data
+// ============================================================================
+
+enum class AssetState : std::uint32_t { Queued, Loading, Ready, Failed };
+enum class BodyType : std::uint32_t { Static, Dynamic, Phantom };
+
+struct GeometryDesc {
+    CoronaHeader header;
+    std::string model;              ///< empty means an entity with no model
+    std::uint32_t import_flags{0};  ///< ModelImportOptions::cache_key()
+    float scale{1.0f};
+};
+
+/// One sparse edit over a model's own materials. Locate by `index` when set, otherwise by
+/// `name` (`"*"` matches every material). Omitted fields inherit the model.
+struct MaterialOverride {
+    std::string name{"*"};
+    std::optional<std::uint32_t> index;
+    std::optional<Color4> base_color;
+    std::optional<ktm::fvec3> emissive;
+    std::optional<ktm::fvec3> specular_color;
+    std::optional<float> metallic;
+    std::optional<float> roughness;
+    std::optional<float> ior;
+    std::optional<float> specular_factor;
+    std::optional<float> normal_scale;
+    std::optional<float> occlusion_strength;
+    std::optional<float> clearcoat;
+    std::optional<float> clearcoat_roughness;
+    std::optional<float> transmission;
+    std::optional<float> anisotropic;
+    std::optional<bool> unlit;
+    std::optional<bool> double_sided;
+};
+
+/// The merged result: model value plus override, with no optionals left.
+struct MaterialState {
+    std::string name;
+    Color4 base_color;
+    ktm::fvec3 emissive;
+    ktm::fvec3 specular_color;
+    float metallic{0.0f};
+    float roughness{0.5f};
+    float ior{1.5f};
+    float specular_factor{1.0f};
+    float normal_scale{1.0f};
+    float occlusion_strength{1.0f};
+    float clearcoat{0.0f};
+    float clearcoat_roughness{0.0f};
+    float transmission{0.0f};
+    float anisotropic{0.0f};
+    bool unlit{false};
+    bool double_sided{false};
+};
+
+struct MechanicsDesc {
+    CoronaHeader header;
+    BodyType body{BodyType::Dynamic};
+    float mass{1.0f};
+    float restitution{0.8f};
+    float damping{0.99f};
+    bool lock_linear[3]{};
+    bool lock_angular[3]{};
+};
+
+struct Pose {
+    ktm::fvec3 position;
+    ktm::fvec3 forward{0.0f, 0.0f, 1.0f};
+    ktm::fvec3 world_up{0.0f, 1.0f, 0.0f};
+    float fov{45.0f};
+};
+
+struct View {
+    bool open{false};
+    int width{960};
+    int height{540};
+};
+
+/// `aspect` is not stored: it follows from View's width and height, so there is one source.
+struct Projection {
+    float near_plane{0.1f};
+    float far_plane{1000.0f};
+    bool mirrored{false};
+};
+
+struct CameraDesc {
+    CoronaHeader header;
+    Pose pose;
+    View view;
+    Projection projection;
+};
+
+struct ActorDesc {
+    CoronaHeader header;
+    std::string name;
+    std::string guid;  ///< stable identity; empty lets the SDK mint one
+    Transform transform;
+    bool visible{true};
+    std::optional<GeometryDesc> geometry;
+    std::vector<MaterialOverride> materials;
+    std::optional<MechanicsDesc> mechanics;
+};
+
+struct SceneDesc {
+    CoronaHeader header;
+    std::string name;
+};
+
+struct EnvironmentDesc {
+    CoronaHeader header;
+    ktm::fvec3 sun_direction{0.0f, 1.0f, 0.0f};
+    float sun_intensity{10.0f};
+    float sky_intensity{20.0f};
+    ktm::fvec3 gravity{0.0f, -9.8f, 0.0f};
+    float floor_y{0.0f};
+    float floor_restitution{0.6f};
+    float fixed_dt{1.0f / 60.0f};
+};
+
+using EnvironmentState = EnvironmentDesc;
+
+/// Scene-level audio: no position, so no spatialisation.
+struct SoundDesc {
+    CoronaHeader header;
+    std::string path;
+    float volume{1.0f};
+    bool loop{false};
+};
+
+// ============================================================================
+// World
+// ============================================================================
+
+using LogCallback = void (*)(void* user, int level, const char* utf8_message);
+
+struct Allocator {
+    void* (*alloc)(void* user, std::size_t bytes);
+    void (*free)(void* user, void* ptr);
+    void* user;
+};
+
+struct WorldDesc {
+    CoronaHeader header;
+    std::string working_directory;
+    Allocator allocator{nullptr, nullptr, nullptr};  ///< both null = process heap
+    LogCallback log{nullptr};
+    void* log_user{nullptr};
+};
+
+// ============================================================================
+// Defaults — every desc starts from one of these so `size/version` is never hand-filled
+// ============================================================================
+
+void corona_world_desc_default(WorldDesc* desc) noexcept;
+void corona_scene_desc_default(SceneDesc* desc) noexcept;
+void corona_actor_desc_default(ActorDesc* desc) noexcept;
+void corona_geometry_desc_default(GeometryDesc* desc) noexcept;
+void corona_mechanics_desc_default(MechanicsDesc* desc) noexcept;
+void corona_camera_desc_default(CameraDesc* desc) noexcept;
+void corona_environment_desc_default(EnvironmentDesc* desc) noexcept;
+void corona_sound_desc_default(SoundDesc* desc) noexcept;
+
+}  // namespace Corona::Sdk
