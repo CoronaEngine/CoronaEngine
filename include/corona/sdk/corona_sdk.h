@@ -8,3 +8,4 @@
 #include <corona/sdk/engine.h>
 #include <corona/sdk/scene.h>
 #include <corona/sdk/actor.h>
+#include <corona/sdk/camera.h>

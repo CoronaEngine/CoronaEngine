@@ -1,0 +1,92 @@
+#include <corona/sdk/corona_sdk.h>
+
+#include <cmath>
+#include <cstdio>
+
+namespace {
+
+int g_failures = 0;
+void check(bool condition, const char* what, int line) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL line %d: %s\n", line, what);
+        ++g_failures;
+    }
+}
+#define CHECK(expr) check((expr), #expr, __LINE__)
+
+bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
+
+}  // namespace
+
+int main() {
+    using namespace Corona::Sdk;
+
+    auto engine_result = Engine::create();
+    CHECK(static_cast<bool>(engine_result));
+    if (!engine_result) return 1;
+    Engine engine = std::move(engine_result).value();
+
+    auto scene_result = engine.create_scene();
+    CHECK(static_cast<bool>(scene_result));
+    if (!scene_result) return 1;
+    Scene scene = std::move(scene_result).value();
+
+    CameraDesc desc{};
+    corona_camera_desc_default(&desc);
+    desc.pose.position = ktm::fvec3{10.0f, 20.0f, 30.0f};
+    desc.pose.forward = ktm::fvec3{0.0f, 0.0f, -1.0f};
+    desc.pose.fov = 60.0f;
+    desc.view.open = true;
+    desc.view.width = 1280;
+    desc.view.height = 720;
+    desc.projection.near_plane = 0.05f;
+    desc.projection.far_plane = 500.0f;
+
+    auto camera_result = scene.create_camera(desc);
+    CHECK(static_cast<bool>(camera_result));
+    if (!camera_result) return 1;
+    Camera camera = std::move(camera_result).value();
+    CHECK(static_cast<bool>(camera));
+    CHECK(scene.camera_count() == 1);
+
+    engine.tick(0.0);
+    engine.tick(0.0);
+
+    const auto pose = camera.pose();
+    CHECK(near(pose.fov, 60.0f));
+    CHECK(near(pose.position.x, 10.0f));
+    CHECK(near(pose.position.z, 30.0f));
+
+    const auto view = camera.view();
+    CHECK(view.open);
+    CHECK(view.width == 1280);
+    CHECK(view.height == 720);
+
+    const auto projection = camera.projection();
+    CHECK(!projection.mirrored);
+    CHECK(near(projection.near_plane, 0.05f));
+    CHECK(near(projection.far_plane, 500.0f));
+
+    // Writing one complete pose is one operation.
+    Pose moved = pose;
+    moved.position = ktm::fvec3{-1.0f, 0.0f, 0.0f};
+    CHECK(camera.set_pose(moved) == Status::Ok);
+    engine.tick(0.0);
+    CHECK(near(camera.pose().position.x, -1.0f));
+
+    CHECK(camera.set_projection(Projection{0.1f, 250.0f, true}) == Status::Ok);
+    engine.tick(0.0);
+    CHECK(camera.projection().mirrored);
+
+    // A destroyed camera invalidates its proxies.
+    const auto id = camera.id();
+    CHECK(scene.destroy_camera(camera) == Status::Ok);
+    engine.tick(0.0);
+    CHECK(!static_cast<bool>(camera));
+    CHECK(scene.camera_count() == 0);
+    CHECK(!static_cast<bool>(scene.camera(id)));
+    CHECK(scene.destroy_camera(camera) == Status::StaleHandle);
+
+    if (g_failures == 0) std::printf("SdkCameraTests: all checks passed\n");
+    return g_failures == 0 ? 0 : 1;
+}

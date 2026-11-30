@@ -1,6 +1,9 @@
 #include <corona/sdk/engine.h>
 
+#include <corona/ecs/structural_commands.h>
 #include <corona/resource/model_import_options.h>
+#include <corona/systems/optics/material_source.h>
+#include <corona/systems/optics/optics_commands.h>
 #include <corona/sdk/actor.h>
 #include <corona/sdk/scene.h>
 
@@ -50,6 +53,55 @@ Corona::Resource::ModelImportOptions import_options(const ActorDesc& desc) {
     return options;
 }
 
+void push_visibility(detail::ActorRecord& record, bool visible) {
+    Corona::OpticsUpdateCommand command{};
+    command.optics_handle = record.optics_handle;
+    command.fields = Corona::OpticsField::Visible;
+    command.visible = visible;
+    Corona::OpticsCommandChannel::instance().commands().push(command);
+    record.visible = visible;
+}
+
+Corona::Materials::Overrides to_engine_overrides(const std::vector<MaterialOverride>& overrides) {
+    Corona::Materials::Overrides result;
+    result.reserve(overrides.size());
+    for (const auto& source : overrides) {
+        Corona::Materials::Override target;
+        target.material = source.name.empty() ? std::string{"*"} : source.name;
+        target.index = source.index;
+        if (source.base_color) {
+            target.base_color = std::array<float, 4>{source.base_color->r, source.base_color->g,
+                                                     source.base_color->b, source.base_color->a};
+        }
+        auto set_vec3 = [](std::optional<std::array<float, 3>>& out,
+                           const std::optional<ktm::fvec3>& in) {
+            if (in) out = std::array<float, 3>{in->x, in->y, in->z};
+        };
+        set_vec3(target.emissive, source.emissive);
+        set_vec3(target.specular_color, source.specular_color);
+        target.metallic = source.metallic;
+        target.roughness = source.roughness;
+        target.ior = source.ior;
+        target.specular_factor = source.specular_factor;
+        target.normal_scale = source.normal_scale;
+        target.occlusion_strength = source.occlusion_strength;
+        target.clearcoat = source.clearcoat;
+        target.clearcoat_roughness = source.clearcoat_roughness;
+        target.unlit = source.unlit;
+        result.push_back(std::move(target));
+    }
+    return result;
+}
+
+void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverride>& overrides) {
+    Corona::OpticsUpdateCommand command{};
+    command.optics_handle = record.optics_handle;
+    command.fields = Corona::OpticsField::MaterialOverrides;
+    command.material_overrides =
+        std::make_shared<const Corona::Materials::Overrides>(to_engine_overrides(overrides));
+    Corona::OpticsCommandChannel::instance().commands().push(command);
+}
+
 }  // namespace
 
 // ============================================================================
@@ -80,16 +132,22 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
         {transform.rotation.pitch, transform.rotation.yaw, transform.rotation.roll},
         {transform.scale.x, transform.scale.y, transform.scale.z});
 
-    record->optics = std::make_unique<Corona::API::Optics>(*record->geometry);
-    if (!record->optics->is_valid()) return Status::Internal;
-    record->optics->set_visible(desc.visible);
+    Corona::Ecs::CreateOpticsPayload optics_payload{};
+    optics_payload.optics.geometry_handle = record->geometry->get_handle();
+    record->optics_handle = Corona::Ecs::request_create_optics(std::move(optics_payload));
+    if (record->optics_handle == 0) return Status::Internal;
+    push_visibility(*record, desc.visible);
+    record->materials = desc.materials;
+    if (!record->materials.empty()) push_materials(*record, record->materials);
 
     record->actor = std::make_unique<Corona::API::Actor>();
     if (!record->actor->is_valid()) return Status::Internal;
 
     Corona::API::Actor::Profile profile{};
     profile.geometry = record->geometry.get();
-    profile.optics = record->optics.get();
+    // The optics entity is created directly above so the SDK owns its handle; the profile only
+    // carries the geometry anchor.
+    profile.optics = nullptr;
     if (record->actor->add_profile(profile) == nullptr) return Status::Internal;
 
     record->name = desc.name;
@@ -246,15 +304,63 @@ Status Actor::set_matrix(const ktm::fmat4x4& matrix) {
 bool Actor::visible() const {
     if (!scene_) return false;
     const auto* record = live_record(*scene_, id_);
-    return record != nullptr && record->optics ? record->optics->visible() : false;
+    if (record == nullptr || record->optics_handle == 0) return false;
+    const auto view = Corona::optics_view(record->optics_handle);
+    return view ? view->visible : false;
 }
 
 Status Actor::set_visible(bool visible) {
     if (!scene_) return Status::ShuttingDown;
     auto* record = live_record(*scene_, id_);
-    if (record == nullptr || !record->optics) return Status::StaleHandle;
-    record->visible = visible;
-    return record->optics->set_visible(visible) ? Status::Ok : Status::Internal;
+    if (record == nullptr || record->optics_handle == 0) return Status::StaleHandle;
+    push_visibility(*record, visible);
+    return Status::Ok;
+}
+
+std::uint32_t Actor::material_count() const {
+    if (!scene_) return 0;
+    const auto* record = live_record(*scene_, id_);
+    return record == nullptr ? 0 : static_cast<std::uint32_t>(record->materials.size());
+}
+
+MaterialState Actor::material(std::uint32_t index) const {
+    MaterialState state;
+    if (!scene_) return state;
+    const auto* record = live_record(*scene_, id_);
+    if (record == nullptr || index >= record->materials.size()) return state;
+
+    const auto& override_row = record->materials[index];
+    state.name = override_row.name;
+    if (override_row.base_color) {
+        state.base_color = *override_row.base_color;
+    }
+    if (override_row.emissive) state.emissive = *override_row.emissive;
+    if (override_row.specular_color) state.specular_color = *override_row.specular_color;
+    if (override_row.metallic) state.metallic = *override_row.metallic;
+    if (override_row.roughness) state.roughness = *override_row.roughness;
+    if (override_row.ior) state.ior = *override_row.ior;
+    if (override_row.specular_factor) state.specular_factor = *override_row.specular_factor;
+    if (override_row.normal_scale) state.normal_scale = *override_row.normal_scale;
+    if (override_row.occlusion_strength) state.occlusion_strength = *override_row.occlusion_strength;
+    if (override_row.clearcoat) state.clearcoat = *override_row.clearcoat;
+    if (override_row.clearcoat_roughness) state.clearcoat_roughness = *override_row.clearcoat_roughness;
+    if (override_row.unlit) state.unlit = *override_row.unlit;
+    return state;
+}
+
+std::vector<MaterialOverride> Actor::material_overrides() const {
+    if (!scene_) return {};
+    const auto* record = live_record(*scene_, id_);
+    return record == nullptr ? std::vector<MaterialOverride>{} : record->materials;
+}
+
+Status Actor::set_material_overrides(std::span<const MaterialOverride> overrides) {
+    if (!scene_) return Status::ShuttingDown;
+    auto* record = live_record(*scene_, id_);
+    if (record == nullptr || record->optics_handle == 0) return Status::StaleHandle;
+    record->materials.assign(overrides.begin(), overrides.end());
+    push_materials(*record, record->materials);
+    return Status::Ok;
 }
 
 Aabb Actor::bounds() const {
