@@ -1,6 +1,4 @@
 #pragma once
-
-#include <corona/engine/engine_runtime_api.h>
 #include <nanobind/nanobind.h>
 
 namespace EngineScripts {

@@ -30,7 +30,6 @@
  */
 
 #include <corona/ecs/structural_commands.h>
-#include <corona/engine/engine_runtime_api.h>
 
 #include <atomic>
 #include <chrono>
@@ -602,30 +601,33 @@ void test_a_profile_whose_create_did_not_settle_is_not_registered() {
         }
     });
 
-    auto geometry = std::make_unique<Corona::API::Geometry>(std::string{});
-    auto optics = std::make_unique<Corona::API::Optics>(*geometry);
-    auto mechanics = std::make_unique<Corona::API::Mechanics>(*geometry);
-    auto acoustics = std::make_unique<Corona::API::Acoustics>(*geometry);
-    auto actor = std::make_unique<Corona::API::Actor>();
-    CHECK(geometry->is_valid());
-    CHECK(optics->is_valid());
-    CHECK(mechanics->is_valid());
-    CHECK(acoustics->is_valid());
-    CHECK(actor->is_valid());
+    const auto geometry_handle =
+        Corona::Ecs::request_create_geometry(Corona::Ecs::CreateGeometryPayload{});
+    const auto optics_handle = Corona::Ecs::request_create_optics(Corona::Ecs::CreateOpticsPayload{});
+    const auto mechanics_handle =
+        Corona::Ecs::request_create_mechanics(Corona::Ecs::CreateMechanicsPayload{});
+    const auto acoustics_handle =
+        Corona::Ecs::request_create_acoustics(Corona::Ecs::CreateAcousticsPayload{});
+    const auto actor_handle = Corona::Ecs::request_create_actor(Corona::Ecs::CreateActorPayload{});
+    CHECK(geometry_handle != 0);
+    CHECK(optics_handle != 0);
+    CHECK(mechanics_handle != 0);
+    CHECK(acoustics_handle != 0);
+    CHECK(actor_handle != 0);
 
     // 故障注入：DAG 停止后所有结构创建都被拒绝，profile 的创建一定不结算。
     channel.on_dag_stopping("structural command test: the profile create must fail");
 
-    Corona::API::Actor::Profile profile{};
-    profile.geometry = geometry.get();
-    profile.optics = optics.get();
-    profile.mechanics = mechanics.get();
-    profile.acoustics = acoustics.get();
-    const auto* added = actor->add_profile(profile);
+    Corona::Ecs::CreateProfilePayload profile_payload{};
+    profile_payload.profile.geometry_handle = 0;
+    profile_payload.profile.optics_handle = optics_handle;
+    profile_payload.profile.mechanics_handle = mechanics_handle;
+    profile_payload.profile.acoustics_handle = acoustics_handle;
+    const auto profile_handle = Corona::Ecs::request_create_profile(std::move(profile_payload));
 
-    CHECK(added == nullptr);                 // 不交出半连接的 Profile
-    CHECK(actor->profile_count() == 0);      // 内存登记也回滚了
-    CHECK(actor->get_active_profile() == nullptr);
+    CHECK(profile_handle == 0);              // 不交出半连接的 Profile
+    const auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(actor_handle);
+    CHECK(profiles == nullptr || profiles->handles.empty());  // 没有任何半连接登记
 
     stop.store(true, std::memory_order_relaxed);
     owner.join();
@@ -743,17 +745,17 @@ void test_bulk_creation_cost_through_the_public_api() {
         }
     });
 
-    std::vector<std::unique_ptr<Corona::API::Actor>> actors;
+    std::vector<Corona::EntityId> actors;
     actors.reserve(kCount);
     const auto create_started = Clock::now();
     for (int i = 0; i < kCount; ++i) {
-        actors.push_back(std::make_unique<Corona::API::Actor>());
+        actors.push_back(Corona::Ecs::request_create_actor(Corona::Ecs::CreateActorPayload{}));
     }
     const long long create_ms = elapsed_ms(create_started);
 
     int valid = 0;
     for (const auto& actor : actors) {
-        if (actor->get_handle() != 0) {
+        if (actor != 0) {
             ++valid;
         }
     }

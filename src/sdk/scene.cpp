@@ -1,13 +1,18 @@
-#include <corona/sdk/engine.h>
+#include <corona/sdk/scene.h>
 
 #include <corona/ecs/structural_commands.h>
 #include <corona/resource/model_import_options.h>
+#include <corona/resource/resource_manager.h>
+#include <corona/resource/types/scene.h>
+#include <corona/sdk/engine.h>
+#include <corona/shared_data_hub.h>
+#include <corona/systems/geometry/scene_commands.h>
 #include <corona/systems/optics/material_source.h>
 #include <corona/systems/optics/optics_commands.h>
-#include <corona/sdk/actor.h>
-#include <corona/sdk/scene.h>
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 
 #include "scene_state.h"
@@ -53,7 +58,21 @@ Corona::Resource::ModelImportOptions import_options(const ActorDesc& desc) {
     return options;
 }
 
+void push_transform(detail::ActorRecord& record, const Transform& transform) {
+    if (record.transform_handle == 0) return;
+    Corona::TransformUpdateCommand command{};
+    command.transform_handle = record.transform_handle;
+    // One command carrying the whole TRS: three separate commands would coalesce and lose two.
+    command.fields = Corona::TransformField::All;
+    command.position = transform.position;
+    command.euler_rotation =
+        ktm::fvec3{transform.rotation.pitch, transform.rotation.yaw, transform.rotation.roll};
+    command.scale = transform.scale;
+    Corona::SharedDataHub::instance().enqueue_transform_update(command);
+}
+
 void push_visibility(detail::ActorRecord& record, bool visible) {
+    if (record.optics_handle == 0) return;
     Corona::OpticsUpdateCommand command{};
     command.optics_handle = record.optics_handle;
     command.fields = Corona::OpticsField::Visible;
@@ -94,6 +113,7 @@ Corona::Materials::Overrides to_engine_overrides(const std::vector<MaterialOverr
 }
 
 void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverride>& overrides) {
+    if (record.optics_handle == 0) return;
     Corona::OpticsUpdateCommand command{};
     command.optics_handle = record.optics_handle;
     command.fields = Corona::OpticsField::MaterialOverrides;
@@ -104,14 +124,10 @@ void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverr
 
 }  // namespace
 
-// ============================================================================
-// Scene
-// ============================================================================
-
 Scene::Scene(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
 Scene::operator bool() const noexcept {
-    return impl_ != nullptr && impl_->alive && impl_->scene != nullptr;
+    return impl_ != nullptr && impl_->alive && impl_->scene_handle != 0;
 }
 
 std::string Scene::name() const { return impl_ ? impl_->name : std::string{}; }
@@ -119,59 +135,119 @@ std::string Scene::name() const { return impl_ ? impl_->name : std::string{}; }
 std::uint64_t Scene::revision() const { return impl_ ? impl_->revision : 0; }
 
 Result<Actor> Scene::create_actor(const ActorDesc& desc) {
-    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (!impl_ || !impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
+
+    const std::string model_path = desc.geometry ? desc.geometry->model : std::string{};
+    const auto options = import_options(desc);
 
     auto record = std::make_unique<detail::ActorRecord>();
-    const std::string model = desc.geometry ? desc.geometry->model : std::string{};
-    record->geometry = std::make_unique<Corona::API::Geometry>(model, import_options(desc));
-    if (!record->geometry->is_valid()) return Status::Internal;
 
-    const auto& transform = desc.transform;
-    record->geometry->set_transform(
-        {transform.position.x, transform.position.y, transform.position.z},
-        {transform.rotation.pitch, transform.rotation.yaw, transform.rotation.roll},
-        {transform.scale.x, transform.scale.y, transform.scale.z});
+    record->model_resource_handle =
+        Corona::Ecs::request_create_model_resource(Corona::Ecs::CreateModelResourcePayload{});
+    if (record->model_resource_handle == 0) return Status::Internal;
+
+    record->transform_handle =
+        Corona::Ecs::request_create_transform(Corona::Ecs::CreateTransformPayload{});
+    if (record->transform_handle == 0) {
+        Corona::Ecs::request_destroy_entity(record->model_resource_handle,
+                                            "destroy_model_resource");
+        return Status::Internal;
+    }
+
+    Corona::Ecs::CreateGeometryPayload geometry_payload{};
+    geometry_payload.geometry.transform_handle = record->transform_handle;
+    geometry_payload.geometry.model_resource_handle = record->model_resource_handle;
+    geometry_payload.geometry.import_options = options;
+    // An empty path needs no import; anything else enters the async import of GeometrySystem.
+    geometry_payload.geometry.gpu_build_state =
+        model_path.empty() ? GeometryDevice::GpuBuildState::Ready
+                           : GeometryDevice::GpuBuildState::PendingImport;
+    geometry_payload.model_source.path_utf8 = model_path;
+    record->geometry_handle = Corona::Ecs::request_create_geometry(std::move(geometry_payload));
+    if (record->geometry_handle == 0) return Status::Internal;
 
     Corona::Ecs::CreateOpticsPayload optics_payload{};
-    optics_payload.optics.geometry_handle = record->geometry->get_handle();
+    optics_payload.optics.geometry_handle = record->geometry_handle;
     record->optics_handle = Corona::Ecs::request_create_optics(std::move(optics_payload));
     if (record->optics_handle == 0) return Status::Internal;
-    push_visibility(*record, desc.visible);
+
+    record->actor_handle = Corona::Ecs::request_create_actor(Corona::Ecs::CreateActorPayload{});
+    if (record->actor_handle == 0) return Status::Internal;
+
+    Corona::Ecs::CreateProfilePayload profile_payload{};
+    profile_payload.profile.optics_handle = record->optics_handle;
+    profile_payload.profile.geometry_handle = 0;
+    record->profile_handle = Corona::Ecs::request_create_profile(std::move(profile_payload));
+    if (record->profile_handle == 0) return Status::Internal;
+
+    if (auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(record->actor_handle)) {
+        profiles->handles.push_back(record->profile_handle);
+    }
+    // GeometrySystem's load/unload path reads the model path and import options off the actor.
+    if (auto* path = Corona::Ecs::try_get<Corona::Ecs::ModelPath>(record->actor_handle)) {
+        path->value = model_path;
+    }
+    if (auto* actor_device = Corona::Ecs::try_get<ActorDevice>(record->actor_handle)) {
+        actor_device->model_import_options = options;
+    }
+    // Imported renderer scenes keep their authored units: the streaming budget must not evict
+    // them while the async import still reports a zero AABB.
+    if (options.scene_geometry) {
+        Corona::SharedDataHub::instance().set_pinned(record->actor_handle, true);
+    }
+
     record->materials = desc.materials;
     if (!record->materials.empty()) push_materials(*record, record->materials);
 
-    record->actor = std::make_unique<Corona::API::Actor>();
-    if (!record->actor->is_valid()) return Status::Internal;
-
-    Corona::API::Actor::Profile profile{};
-    profile.geometry = record->geometry.get();
-    // The optics entity is created directly above so the SDK owns its handle; the profile only
-    // carries the geometry anchor.
-    profile.optics = nullptr;
-    if (record->actor->add_profile(profile) == nullptr) return Status::Internal;
-
     record->name = desc.name;
     record->guid = desc.guid.empty() ? mint_guid() : desc.guid;
-    record->actor->set_actor_guid(record->guid);
+    Corona::SharedDataHub::instance().set_actor_guid(record->actor_handle, record->guid);
     record->alive = true;
+    push_transform(*record, desc.transform);
 
-    impl_->scene->add_actor(record->actor.get());
+    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddActor,
+                               record->actor_handle);
+
+    const std::uint64_t index = impl_->actors.size() + 1;
+    const std::uint32_t generation = record->generation;
+    impl_->by_guid[record->guid] = next_actor_id(index, generation);
     impl_->actors.push_back(std::move(record));
-    const std::uint64_t index = impl_->actors.size();
-    impl_->by_guid[impl_->actors.back()->guid] = index;
     ++impl_->revision;
 
-    const auto id = decode(next_actor_id(index, impl_->actors.back()->generation));
-    return Actor(impl_, id);
+    return Actor(impl_, decode(next_actor_id(index, generation)));
 }
 
 Status Scene::destroy_actor(Actor actor) {
-    if (!impl_ || !impl_->alive || !actor.scene_) return Status::ShuttingDown;
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (!actor.scene_) return Status::NotFound;
     auto* record = live_record(*impl_, actor.id_);
     if (record == nullptr) return Status::StaleHandle;
 
-    impl_->scene->remove_actor(record->actor.get());
+    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::RemoveActor,
+                               record->actor_handle);
     impl_->by_guid.erase(record->guid);
+
+    // Children first: a profile without its optics or geometry is not a usable actor.
+    if (record->profile_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->profile_handle, "destroy_profile_component");
+    }
+    if (record->actor_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->actor_handle, "destroy_actor_component");
+    }
+    if (record->optics_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->optics_handle, "destroy_optics");
+    }
+    if (record->geometry_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->geometry_handle, "destroy_geometry");
+    }
+    if (record->transform_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->transform_handle, "destroy_transform");
+    }
+    if (record->model_resource_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->model_resource_handle,
+                                            "destroy_model_resource");
+    }
+
     record->alive = false;
     ++record->generation;
     ++impl_->revision;
@@ -187,26 +263,23 @@ Actor Scene::actor_by_guid(std::string_view guid) const {
     if (!impl_ || !impl_->alive) return Actor{};
     const auto found = impl_->by_guid.find(std::string{guid});
     if (found == impl_->by_guid.end()) return Actor{};
-    const std::uint64_t index = found->second;
-    if (index == 0 || index > impl_->actors.size()) return Actor{};
-    const auto& record = impl_->actors[index - 1];
-    if (!record || !record->alive) return Actor{};
-    return Actor(impl_, decode(next_actor_id(index, record->generation)));
+    return actor(decode(found->second));
 }
 
 std::vector<Actor> Scene::actors() const {
     std::vector<Actor> result;
-    if (!impl_) return result;
-    for (std::size_t i = 0; i < impl_->actors.size(); ++i) {
-        const auto& record = impl_->actors[i];
+    if (!impl_ || !impl_->alive) return result;
+    result.reserve(impl_->actors.size());
+    for (std::size_t index = 0; index < impl_->actors.size(); ++index) {
+        const auto& record = impl_->actors[index];
         if (!record || !record->alive) continue;
-        result.push_back(Actor(impl_, decode(next_actor_id(i + 1, record->generation))));
+        result.push_back(Actor(impl_, decode(next_actor_id(index + 1, record->generation))));
     }
     return result;
 }
 
 std::size_t Scene::actor_count() const {
-    if (!impl_) return 0;
+    if (!impl_ || !impl_->alive) return 0;
     std::size_t count = 0;
     for (const auto& record : impl_->actors) {
         if (record && record->alive) ++count;
@@ -215,10 +288,27 @@ std::size_t Scene::actor_count() const {
 }
 
 Aabb Scene::bounds() const {
-    if (!impl_ || !impl_->scene) return Aabb{};
-    const auto values = impl_->scene->get_aabb();
-    return Aabb{ktm::fvec3{values[0], values[1], values[2]},
-                ktm::fvec3{values[3], values[4], values[5]}};
+    Aabb result;
+    bool first = true;
+    for (const auto& actor : actors()) {
+        const auto box = actor.bounds();
+        if (box.min.x == 0.0f && box.min.y == 0.0f && box.min.z == 0.0f &&
+            box.max.x == 0.0f && box.max.y == 0.0f && box.max.z == 0.0f) {
+            continue;
+        }
+        if (first) {
+            result = box;
+            first = false;
+        } else {
+            result.min.x = std::min(result.min.x, box.min.x);
+            result.min.y = std::min(result.min.y, box.min.y);
+            result.min.z = std::min(result.min.z, box.min.z);
+            result.max.x = std::max(result.max.x, box.max.x);
+            result.max.y = std::max(result.max.y, box.max.y);
+            result.max.z = std::max(result.max.z, box.max.z);
+        }
+    }
+    return result;
 }
 
 // ============================================================================
@@ -249,55 +339,52 @@ std::string Actor::guid() const {
 Transform Actor::transform() const {
     if (!scene_) return Transform{};
     const auto* record = live_record(*scene_, id_);
-    if (record == nullptr || !record->geometry) return Transform{};
+    if (record == nullptr || record->transform_handle == 0) return Transform{};
 
-    const auto position = record->geometry->get_position();
-    const auto rotation = record->geometry->get_rotation();
-    const auto scale = record->geometry->get_scale();
+    const auto view = Corona::SharedDataHub::instance().transform_view(record->transform_handle);
+    if (!view) return Transform{};
     Transform result;
-    result.position = ktm::fvec3{position[0], position[1], position[2]};
-    result.rotation = EulerRadians{rotation[0], rotation[1], rotation[2]};
-    result.scale = ktm::fvec3{scale[0], scale[1], scale[2]};
+    result.position = view->position;
+    result.rotation = EulerRadians{view->euler_rotation.x, view->euler_rotation.y,
+                                   view->euler_rotation.z};
+    result.scale = view->scale;
     return result;
 }
 
 Status Actor::set_transform(const Transform& transform) {
     if (!scene_) return Status::ShuttingDown;
     auto* record = live_record(*scene_, id_);
-    if (record == nullptr || !record->geometry) return Status::StaleHandle;
-    record->geometry->set_transform(
-        {transform.position.x, transform.position.y, transform.position.z},
-        {transform.rotation.pitch, transform.rotation.yaw, transform.rotation.roll},
-        {transform.scale.x, transform.scale.y, transform.scale.z});
+    if (record == nullptr || record->transform_handle == 0) return Status::StaleHandle;
+    push_transform(*record, transform);
     return Status::Ok;
 }
 
 ktm::fmat4x4 Actor::matrix() const {
     if (!scene_) return ktm::fmat4x4::from_eye();
     const auto* record = live_record(*scene_, id_);
-    if (record == nullptr || !record->geometry) return ktm::fmat4x4::from_eye();
-    const auto values = record->geometry->get_matrix();
-    ktm::fmat4x4 result = ktm::fmat4x4::from_eye();
-    // The API returns a column-major 16-float array.
-    for (int column = 0; column < 4; ++column) {
-        for (int row = 0; row < 4; ++row) {
-            result[column][row] = values[static_cast<std::size_t>(column * 4 + row)];
-        }
-    }
-    return result;
+    if (record == nullptr || record->transform_handle == 0) return ktm::fmat4x4::from_eye();
+
+    const auto view = Corona::SharedDataHub::instance().transform_view(record->transform_handle);
+    if (!view) return ktm::fmat4x4::from_eye();
+    return view->compute_matrix();
 }
 
 Status Actor::set_matrix(const ktm::fmat4x4& matrix) {
     if (!scene_) return Status::ShuttingDown;
     auto* record = live_record(*scene_, id_);
-    if (record == nullptr || !record->geometry) return Status::StaleHandle;
+    if (record == nullptr || record->transform_handle == 0) return Status::StaleHandle;
+
     std::array<float, 16> values{};
     for (int column = 0; column < 4; ++column) {
         for (int row = 0; row < 4; ++row) {
             values[static_cast<std::size_t>(column * 4 + row)] = matrix[column][row];
         }
     }
-    record->geometry->set_matrix(values);
+    Corona::TransformUpdateCommand command{};
+    command.transform_handle = record->transform_handle;
+    command.fields = Corona::TransformField::Matrix;
+    command.matrix = values;
+    Corona::SharedDataHub::instance().enqueue_transform_update(command);
     return Status::Ok;
 }
 
@@ -331,9 +418,7 @@ MaterialState Actor::material(std::uint32_t index) const {
 
     const auto& override_row = record->materials[index];
     state.name = override_row.name;
-    if (override_row.base_color) {
-        state.base_color = *override_row.base_color;
-    }
+    if (override_row.base_color) state.base_color = *override_row.base_color;
     if (override_row.emissive) state.emissive = *override_row.emissive;
     if (override_row.specular_color) state.specular_color = *override_row.specular_color;
     if (override_row.metallic) state.metallic = *override_row.metallic;
@@ -343,7 +428,9 @@ MaterialState Actor::material(std::uint32_t index) const {
     if (override_row.normal_scale) state.normal_scale = *override_row.normal_scale;
     if (override_row.occlusion_strength) state.occlusion_strength = *override_row.occlusion_strength;
     if (override_row.clearcoat) state.clearcoat = *override_row.clearcoat;
-    if (override_row.clearcoat_roughness) state.clearcoat_roughness = *override_row.clearcoat_roughness;
+    if (override_row.clearcoat_roughness) {
+        state.clearcoat_roughness = *override_row.clearcoat_roughness;
+    }
     if (override_row.unlit) state.unlit = *override_row.unlit;
     return state;
 }
@@ -366,21 +453,49 @@ Status Actor::set_material_overrides(std::span<const MaterialOverride> overrides
 Aabb Actor::bounds() const {
     if (!scene_) return Aabb{};
     const auto* record = live_record(*scene_, id_);
-    if (record == nullptr || !record->geometry) return Aabb{};
-    const auto values = record->geometry->try_get_aabb();
-    if (!values) return Aabb{};
-    return Aabb{ktm::fvec3{(*values)[0], (*values)[1], (*values)[2]},
-                ktm::fvec3{(*values)[3], (*values)[4], (*values)[5]}};
+    if (record == nullptr || record->geometry_handle == 0) return Aabb{};
+
+    // Published scene metadata first: it is the only AABB an external thread may read.
+    if (const auto row = Corona::SharedDataHub::instance().geometry_scene_row(record->geometry_handle)) {
+        if (row->model_node_bounds) {
+            const auto& values = *row->model_node_bounds;
+            return Aabb{ktm::fvec3{values[0], values[1], values[2]},
+                        ktm::fvec3{values[3], values[4], values[5]}};
+        }
+        if (const auto* resource = Corona::find_model_resource(row->model_resource_handle)) {
+            if (resource->model_id != 0) {
+                auto scene = Corona::Resource::ResourceManager::get_instance()
+                                 .try_acquire_read_nowait<Corona::Resource::Scene>(
+                                     resource->model_id);
+                if (scene) {
+                    const auto box = scene->get_scene_aabb();
+                    return Aabb{ktm::fvec3{box.min[0], box.min[1], box.min[2]},
+                                ktm::fvec3{box.max[0], box.max[1], box.max[2]}};
+                }
+            }
+        }
+    }
+    return Aabb{};
 }
 
 AssetState Actor::asset_state() const {
     if (!scene_) return AssetState::Failed;
     const auto* record = live_record(*scene_, id_);
-    if (record == nullptr || !record->geometry) return AssetState::Failed;
-    const auto status = record->geometry->get_render_status();
-    if (status.failed) return AssetState::Failed;
-    if (status.ready) return AssetState::Ready;
-    if (status.observed) return AssetState::Loading;
+    if (record == nullptr || record->geometry_handle == 0) return AssetState::Failed;
+
+    const auto* geometry = Corona::find_geometry(record->geometry_handle);
+    if (geometry == nullptr) return AssetState::Failed;
+    switch (geometry->gpu_build_state) {
+        case GeometryDevice::GpuBuildState::Failed:
+            return AssetState::Failed;
+        case GeometryDevice::GpuBuildState::Ready:
+            return AssetState::Ready;
+        default:
+            break;
+    }
+    if (Corona::SharedDataHub::instance().geometry_scene_row(record->geometry_handle)) {
+        return AssetState::Loading;
+    }
     return AssetState::Queued;
 }
 
