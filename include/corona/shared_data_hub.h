@@ -632,39 +632,20 @@ struct CameraMoveKey {
     }
 };
 
-struct CameraViewportUpdateCommand {
-    EntityId camera_handle{};
+/// 默认 surface：进程级设置，所有 follows_default_surface 且没有显式 surface 的相机套用它。
+/// 它不是相机命令，所以不入队：Optics 每 tick 读版本号，变化时广播。
+struct DefaultSurfaceUpdate {
     void* surface{};
-    bool view_open{false};
-    int x{120};
-    int y{120};
-    int width{960};
-    int height{540};
-    int render_width{960};
-    int render_height{540};
-    /// 远端 CEF 重构引入：命令序号（诊断用）
-    std::uint64_t sequence{};
-    /// 远端 CEF 重构引入：相机命令租约。owner 退役时等待在手命令，
-    /// apply_camera_viewport_update() 校验 active 后才写入。
-    std::shared_ptr<CameraCommandAuthority> authority;
-};
-
-/// 视口更新命令的合并键（LatestWins：同一台相机只保留最后一次视口状态）
-struct CameraViewportUpdateKey {
-    static EntityId get(const CameraViewportUpdateCommand& command) noexcept {
-        return command.camera_handle;
-    }
-};
-
-struct DefaultSurfaceCameraUpdateCommand {
-    void* surface{};
-    std::uint32_t width{}, height{};
+    std::uint32_t width{};
+    std::uint32_t height{};
 };
 
 enum class CameraStateUpdateField : std::uint32_t {
     None = 0,
     Surface = 1u << 0,
     Size = 1u << 1,
+    /// 视口矩形 + 渲染目标尺寸 + surface 归属（原 CameraViewportUpdateCommand 的语义）。
+    Viewport = 1u << 2,
     ViewState = 1u << 4,
     VisionRenderMode = 1u << 5,
     VisionDenoise = 1u << 8,
@@ -720,6 +701,12 @@ struct CameraStateUpdateCommand {
     int view_height{540};
     float move_speed{1.0f};
     std::uint64_t sequence{};
+    // Viewport 专用：窗口矩形与渲染目标是两个尺寸，不能混用 width/height。
+    int render_width{960};
+    int render_height{540};
+    bool viewport_rect_active{true};
+    // 远端 CEF 重构：owner 退役时作废在手命令，只在 authority 仍 active 时落地。
+    std::shared_ptr<CameraCommandAuthority> authority;
 };
 
 struct CameraReleaseCommand {
@@ -994,10 +981,10 @@ class SharedDataHub {
 
     void enqueue_camera_move(CameraMoveCommand command);
     std::vector<CameraMoveCommand> drain_camera_moves();
-    void enqueue_camera_viewport_update(CameraViewportUpdateCommand command);
-    std::vector<CameraViewportUpdateCommand> drain_camera_viewport_updates();
-    void enqueue_default_surface_camera_update(DefaultSurfaceCameraUpdateCommand command);
-    std::optional<DefaultSurfaceCameraUpdateCommand> take_default_surface_camera_update();
+    /// 默认 surface 是标量设置，不占队列：写入时递增版本号，Optics 每 tick 检查一次。
+    void set_default_surface(void* surface, std::uint32_t width, std::uint32_t height);
+    [[nodiscard]] std::uint64_t default_surface_version() const;
+    [[nodiscard]] std::optional<DefaultSurfaceUpdate> default_surface() const;
     void enqueue_camera_state_update(CameraStateUpdateCommand command);
     std::vector<CameraStateUpdateCommand> drain_camera_state_updates();
     [[nodiscard]] std::optional<bool> requested_camera_vision_denoise(
@@ -1068,16 +1055,10 @@ class SharedDataHub {
     Kernel::CommandBuffer<CameraMoveCommand, CameraMoveKey,
                           Kernel::CoalescePolicy::LatestWins>
         camera_moves_;
-    // 视口更新：LatestWins（同一台相机只保留最后一次），P5 起统一走 CommandBuffer
-    Kernel::CommandBuffer<CameraViewportUpdateCommand, CameraViewportUpdateKey,
-                          Kernel::CoalescePolicy::LatestWins>
-        camera_viewport_updates_;
-    // 默认 surface 更新是"单槽"语义：容量 1 的 LatestWins —— 新命令覆盖旧命令，
-    // 取走即清空。key 恒为 0（结构体里没有句柄字段），因此共用默认 CommandKey。
-    Kernel::CommandBuffer<DefaultSurfaceCameraUpdateCommand,
-                          Kernel::CommandKey<DefaultSurfaceCameraUpdateCommand>,
-                          Kernel::CoalescePolicy::LatestWins>
-        default_surface_camera_update_{1};
+    // 默认 surface：标量 + 版本号，不占命令队列（Optics 每 tick 比对版本）。
+    mutable std::mutex default_surface_mutex_;
+    DefaultSurfaceUpdate default_surface_{};
+    std::uint64_t default_surface_version_{0};
     mutable std::mutex camera_state_update_mutex_;
     std::unordered_map<EntityId, CameraStateUpdateCommand>
         pending_camera_state_updates_;

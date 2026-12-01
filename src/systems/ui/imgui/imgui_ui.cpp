@@ -269,16 +269,19 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
             // The DOM rectangle is also the picking coordinate boundary.
             // Use it for the main view too, rather than stretching its image
             // across a different native-window rectangle.
-            SharedDataHub::instance().enqueue_camera_viewport_update({
-                .camera_handle = tab->web_camera_handle, .surface = surface, .view_open = false,
-                .x = x + static_cast<int>(tab->web_camera_x * sx),
-                .y = y + static_cast<int>(tab->web_camera_y * sy),
-                .width = std::max(1, static_cast<int>(tab->web_camera_width * sx)),
-                .height = std::max(1, static_cast<int>(tab->web_camera_height * sy)),
-                .render_width = std::max(1, static_cast<int>(tab->web_camera_render_width * sx)),
-                .render_height = std::max(1, static_cast<int>(tab->web_camera_render_height * sy)),
-                .authority = tab->web_camera_authority,
-            });
+            Corona::CameraStateUpdateCommand command{};
+            command.camera_handle = tab->web_camera_handle;
+            command.fields = Corona::CameraStateUpdateField::Viewport;
+            command.surface = surface;
+            command.view_open = false;
+            command.view_x = x + static_cast<int>(tab->web_camera_x * sx);
+            command.view_y = y + static_cast<int>(tab->web_camera_y * sy);
+            command.view_width = std::max(1, static_cast<int>(tab->web_camera_width * sx));
+            command.view_height = std::max(1, static_cast<int>(tab->web_camera_height * sy));
+            command.render_width = std::max(1, static_cast<int>(tab->web_camera_render_width * sx));
+            command.render_height = std::max(1, static_cast<int>(tab->web_camera_render_height * sy));
+            command.authority = tab->web_camera_authority;
+            SharedDataHub::instance().enqueue_camera_state_update(std::move(command));
         }
     }
     render_imgui_platform_windows(*context.vulkan_backend);
