@@ -96,7 +96,7 @@ int main(int argc, char** argv) {
         model_desc.name = "model";
         model_desc.transform.position = ktm::fvec3{-2.0f, 0.0f, 0.0f};
         model_desc.geometry = GeometryDesc{};
-        // desc_default resets the struct, so fill it first and assign fields afterwards.
+        // The helper stamps only the header; fields may be set before or after it.
         corona_geometry_desc_default(&*model_desc.geometry);
         model_desc.geometry->model = argv[1];
         auto model_actor_result = scene.create_actor(model_desc);

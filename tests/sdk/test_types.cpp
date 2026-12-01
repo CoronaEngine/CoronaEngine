@@ -46,6 +46,14 @@ int main() {
     corona_engine_desc_default(&world);
     CHECK(world.header.size == sizeof(EngineDesc));
 
+    // The default helpers stamp the header only: a field set before the call must survive.
+    GeometryDesc geometry{};
+    geometry.model = "wolf.fbx";
+    corona_geometry_desc_default(&geometry);
+    CHECK(geometry.model == "wolf.fbx");
+    CHECK(geometry.header.size == sizeof(GeometryDesc));
+    CHECK(geometry.header.version == kStructVersion);
+
     // Result carries either a value or a status, never both.
     Result<int> ok{42};
     CHECK(static_cast<bool>(ok));
