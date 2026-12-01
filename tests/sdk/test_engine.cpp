@@ -30,6 +30,8 @@ int main() {
     engine.tick(0.0);
     CHECK(engine.flush() == Status::ShuttingDown);
     CHECK(engine.create_scene().status() == Status::ShuttingDown);
+    // An inert engine reports "done" so a host loop cannot spin on a no-op tick().
+    CHECK(engine.should_exit());
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
@@ -40,6 +42,12 @@ int main() {
 
     // Initializing again is a no-op, not a second runtime.
     CHECK(Engine::instance().initialize(desc) == Status::Ok);
+
+    // The host loop's exit sources: nothing has asked to stop yet, and request_exit() is the
+    // one the signal handler uses.
+    CHECK(!engine.should_exit());
+    engine.request_exit();
+    CHECK(engine.should_exit());
 
     engine.tick(0.0);
     engine.tick(0.0);

@@ -225,13 +225,17 @@ struct SoundDesc {
 
 
 
-// Which systems the SDK assembles. Display and Network stay off until a consumer asks for them.
+// Which systems the SDK assembles. The scene set is the default; Display, Script, Ui and Network
+// stay off until a consumer asks for them, because each one drags a whole platform stack in
+// (window + CEF for Ui, the embedded interpreter for Script).
 inline constexpr std::uint32_t kSystemGeometry = 1u << 0;
 inline constexpr std::uint32_t kSystemMechanics = 1u << 1;
 inline constexpr std::uint32_t kSystemOptics = 1u << 2;
 inline constexpr std::uint32_t kSystemDisplay = 1u << 3;
 inline constexpr std::uint32_t kSystemAcoustics = 1u << 4;
+inline constexpr std::uint32_t kSystemScript = 1u << 5;  ///< embedded Python (main.run / loop)
 inline constexpr std::uint32_t kSystemNetwork = 1u << 6;
+inline constexpr std::uint32_t kSystemUi = 1u << 7;  ///< SDL window, CEF browser, ImGui shell
 
 inline constexpr std::uint32_t kSystemsScene =
     kSystemGeometry | kSystemMechanics | kSystemOptics | kSystemAcoustics;
