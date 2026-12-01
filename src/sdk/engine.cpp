@@ -1,5 +1,6 @@
 #include <corona/sdk/engine.h>
 
+#include <corona/ecs/structural_commands.h>
 #include <corona/engine.h>
 #include "scene_state.h"
 
@@ -104,8 +105,8 @@ std::uint64_t Engine::capabilities() const {
 Result<Scene> Engine::create_scene(const SceneDesc& desc) {
     if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;
     auto state = std::make_shared<Scene::Impl>();
-    state->scene = std::make_unique<Corona::API::Scene>();
-    if (!state->scene->is_valid()) return Status::Internal;
+    state->scene_handle = Corona::Ecs::request_create_scene(Corona::Ecs::CreateScenePayload{});
+    if (state->scene_handle == 0) return Status::Internal;
     state->name = desc.name;
     impl_->scenes.push_back(state);
     return Scene(state);
@@ -115,7 +116,12 @@ Status Engine::destroy_scene(Scene scene) {
     if (impl_ == nullptr || !scene) return Status::InvalidArgument;
     const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), scene.impl_);
     if (found == impl_->scenes.end()) return Status::NotFound;
-    (*found)->alive = false;
+    auto state = *found;
+    state->alive = false;
+    if (state->scene_handle != 0) {
+        Corona::Ecs::request_destroy_entity(state->scene_handle, "destroy_scene");
+        state->scene_handle = 0;
+    }
     impl_->scenes.erase(found);
     return Status::Ok;
 }

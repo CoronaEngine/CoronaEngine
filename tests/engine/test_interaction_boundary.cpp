@@ -11,7 +11,6 @@
  */
 
 #include <corona/ecs/structural_commands.h>
-#include <corona/engine/engine_runtime_api.h>
 #include <corona/shared_data_hub.h>
 #include <corona/systems/mechanics/mechanics_commands.h>
 #include <corona/systems/mechanics/mechanics_structural_commands.h>
@@ -546,21 +545,30 @@ void test_camera_api_construction_does_not_self_deadlock() {
     // 而派生函数内部又 try_acquire_read 同一个槽位 —— shared_timed_mutex 不可重入，
     // 于是创建相机的线程自死锁（编辑器"创建世界"卡死就是这么来的）。
     // 若该缺陷回归，本用例会挂住而不是失败。
-    Corona::API::Camera camera;
-    CHECK(camera.get_handle() != 0);
+    Corona::Ecs::CreateCameraPayload payload{};
+    payload.camera.position = ktm::fvec3{0.0f, 0.0f, -5.0f};
+    payload.camera.forward = ktm::fvec3{0.0f, 0.0f, 1.0f};
+    payload.camera.world_up = ktm::fvec3{0.0f, 1.0f, 0.0f};
+    payload.camera.fov = 45.0f;
+    const auto camera_handle = Corona::Ecs::create_camera_entity(std::move(payload));
+    CHECK(camera_handle != 0);
+    Corona::SharedDataHub::instance().seed_camera_snapshot(camera_handle);
 
-    const auto position = camera.get_pose().position;
-    CHECK(position[2] == -5.0f);   // 默认构造位置
-    CHECK(camera.get_pose().fov == 45.0f);
+    const auto initial = Corona::SharedDataHub::instance().camera_view(camera_handle);
+    CHECK(initial.position.z == -5.0f);   // 默认构造位置
+    CHECK(initial.fov == 45.0f);
 
-    // 读路径走快照 ⊕ pending，构造后即可读到值（不必等 DAG tick）
-    camera.set(std::array<float, 3>{1.0f, 2.0f, 3.0f},
-               std::array<float, 3>{0.0f, 0.0f, 1.0f},
-               std::array<float, 3>{0.0f, 1.0f, 0.0f},
-               60.0f);
-    const auto moved = camera.get_pose().position;
-    CHECK(moved[0] == 1.0f && moved[1] == 2.0f && moved[2] == 3.0f);
-    CHECK(camera.get_pose().fov == 60.0f);
+    // 读路径走快照 + pending，构造后即可读到值（不必等 DAG tick）
+    Corona::CameraMoveCommand move{};
+    move.camera_handle = camera_handle;
+    move.position = ktm::fvec3{1.0f, 2.0f, 3.0f};
+    move.forward = ktm::fvec3{0.0f, 0.0f, 1.0f};
+    move.world_up = ktm::fvec3{0.0f, 1.0f, 0.0f};
+    move.fov = 60.0f;
+    Corona::SharedDataHub::instance().enqueue_camera_move(move);
+    const auto moved = Corona::SharedDataHub::instance().camera_view(camera_handle);
+    CHECK(moved.position.x == 1.0f && moved.position.y == 2.0f && moved.position.z == 3.0f);
+    CHECK(moved.fov == 60.0f);
 }
 
 void test_acoustics_owner_snapshot() {

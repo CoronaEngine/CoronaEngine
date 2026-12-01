@@ -2,7 +2,7 @@
 #include <corona/ecs/structural_commands.h>
 #include <corona/systems/optics/optics_system.h>
 #include <corona/systems/optics/optics_commands.h>
-#include <corona/engine/engine_runtime_api.h>
+#include <corona/systems/optics/vision_settings.h>
 #include "base/mgr/global.h"
 #include "base/mgr/pipeline.h"
 #include "base/scattering/material.h"

@@ -1,10 +1,11 @@
-﻿# ==============================================================================
+# ==============================================================================
 # Display System
 # ==============================================================================
 
 corona_add_system(display
     SOURCES
         display_system.cpp
+        default_surface.cpp
         presentation_surface.cpp
     DEPENDENCIES
         Horizon
