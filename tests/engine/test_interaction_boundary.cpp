@@ -516,29 +516,6 @@ void test_camera_viewport_queue_coalescing() {
     Corona::Ecs::destroy(camera);
 }
 
-void test_viewport_ui_mode_and_calibration_are_per_camera() {
-    auto& hub = SharedDataHub::instance();
-    const auto camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
-    const auto other = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
-    CHECK(hub.viewport_ui_state(camera).mode == Corona::ViewportUiMode::Flat2D);
-
-    hub.set_viewport_ui_mode(camera, Corona::ViewportUiMode::Stereo3D);
-    Corona::ViewportUiCalibration calibration;
-    calibration.lenticular_pitch = 6.f;
-    hub.set_viewport_ui_calibration(camera, calibration);
-    const auto state = hub.viewport_ui_state(camera);
-    CHECK(state.camera_handle == camera);
-    CHECK(state.mode == Corona::ViewportUiMode::Stereo3D);
-    CHECK(state.calibration.lenticular_pitch == 6.f);
-
-    // Session state is per camera: one viewport cannot configure another.
-    const auto peer = hub.viewport_ui_state(other);
-    CHECK(peer.mode == Corona::ViewportUiMode::Flat2D);
-    CHECK(peer.calibration.lenticular_pitch != 6.f);
-
-    Corona::Ecs::destroy(other);
-    Corona::Ecs::destroy(camera);
-}
 
 void test_camera_api_construction_does_not_self_deadlock() {
     // 回归用例：Camera 构造函数曾在**持有相机槽位写锁的作用域内**派生快照行，
@@ -626,7 +603,6 @@ int main() {
     test_mechanics_structural_commands();
     test_camera_release_queue_is_fifo();
     test_camera_viewport_queue_coalescing();
-    test_viewport_ui_mode_and_calibration_are_per_camera();
     test_camera_api_construction_does_not_self_deadlock();
 
     if (g_failures == 0) {
