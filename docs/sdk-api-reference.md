@@ -273,12 +273,17 @@ scene.set_simulation_enabled(true);    // 只跑物理
 | 接口 | 作用 |
 |---|---|
 | `Aabb bounds()` | 所有 actor 包围盒的并集 |
+| `AssetSummary assets()` | 场景内 actor 的资产汇总：`ready` / `loading` / `failed` |
 | `Result<SoundId> play_sound(const SoundDesc&)` | 播放一段非空间音频 |
 | `Status stop_sound(SoundId)` | 停止 |
 | `std::uint32_t sound_count()` | 存活音频数量 |
 
 ```cpp
 const Aabb box = scene.bounds();
+
+// 等整个场景加载完（loading == 0 且 failed == 0）
+while (scene.assets().loading > 0) engine.tick(1.0 / 60.0);
+if (scene.assets().failed > 0) { /* 有 actor 导入失败 */ }
 
 SoundDesc sd{};
 corona_sound_desc_default(&sd);

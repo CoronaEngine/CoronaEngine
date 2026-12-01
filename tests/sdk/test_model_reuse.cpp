@@ -62,6 +62,11 @@ int main(int argc, char** argv) {
         state = scene.model_state(model);
     }
     CHECK(state == AssetState::Ready);
+
+    // The scene aggregates its actors: no actors yet, so nothing is loading.
+    CHECK(scene.assets().ready == 0);
+    CHECK(scene.assets().loading == 0);
+    CHECK(scene.assets().failed == 0);
     if (state != AssetState::Ready) return 1;
 
     // Two actors share the same imported model.
@@ -97,6 +102,12 @@ int main(int argc, char** argv) {
     }
     CHECK(first.asset_state() == AssetState::Ready);
     CHECK(second.asset_state() == AssetState::Ready);
+
+    // Both actors are ready, so the scene reports two ready and nothing loading.
+    const AssetSummary summary = scene.assets();
+    CHECK(summary.ready == 2);
+    CHECK(summary.loading == 0);
+    CHECK(summary.failed == 0);
     CHECK(near(first.transform().position.x, 1.0f));
     CHECK(near(second.transform().position.x, -3.0f));
 
@@ -104,6 +115,11 @@ int main(int argc, char** argv) {
     CHECK(scene.destroy_actor(first) == Status::Ok);
     engine.tick(1.0 / 120.0);
     CHECK(second.asset_state() == AssetState::Ready);
+
+    // After destroying one actor the scene reports a single ready actor.
+    const AssetSummary after_destroy = scene.assets();
+    CHECK(after_destroy.ready == 1);
+    CHECK(after_destroy.loading == 0);
     CHECK(scene.release_model(model) == Status::Ok);
     CHECK(scene.model_state(model) == AssetState::Ready);
 

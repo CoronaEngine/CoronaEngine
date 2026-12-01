@@ -84,6 +84,13 @@ struct Aabb {
 // Scene data
 // ============================================================================
 
+/// 场景内 actor 的资产状态汇总（见 Scene::assets）。
+struct AssetSummary {
+    std::uint32_t ready{0};
+    std::uint32_t loading{0};   ///< Queued + Loading
+    std::uint32_t failed{0};
+};
+
 enum class AssetState : std::uint32_t { Queued, Loading, Ready, Failed };
 enum class BodyType : std::uint32_t { Static, Dynamic, Phantom };
 
