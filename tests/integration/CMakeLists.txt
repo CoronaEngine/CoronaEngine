@@ -1,7 +1,3 @@
-# 本机的写入策略拒绝测试进程在 %TEMP% 下建目录（create_directories: Access is denied），
-# 夹具统一放到构建目录下的可写位置，对 CI 也更友好。
-set(_corona_test_temp "${CMAKE_BINARY_DIR}/test-temp")
-file(MAKE_DIRECTORY "${_corona_test_temp}")
 
 
 add_executable(corona_engine_startup_config_tests
@@ -235,10 +231,5 @@ corona_use_vision_test_runtime(
     corona_vision_restir_estimator_tests
 )
 
-# 本目录注册的所有测试统一改 TMP/TEMP：夹具目录不再受 %TEMP% 策略影响。
-get_property(_corona_integration_tests DIRECTORY PROPERTY TESTS)
-if(_corona_integration_tests)
-    set_tests_properties(${_corona_integration_tests} PROPERTIES
-        ENVIRONMENT_MODIFICATION
-        "TMP=set:${_corona_test_temp};TEMP=set:${_corona_test_temp}")
-endif()
+
+corona_tests_use_local_temp()
