@@ -3,6 +3,7 @@
 
 #include <corona/sdk/corona_sdk.h>
 
+#include <chrono>
 #include <cstdio>
 
 namespace {
@@ -43,6 +44,14 @@ int main() {
     engine.tick(0.0);
     engine.tick(0.0);
     CHECK(engine.flush() == Status::Ok);
+
+    // tick() paces the host: it must take at least the requested time.
+    const auto tick_started = std::chrono::steady_clock::now();
+    engine.tick(0.05);
+    const auto tick_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             std::chrono::steady_clock::now() - tick_started)
+                             .count();
+    CHECK(tick_ms >= 50);
 
     // A scene can be created and destroyed while the engine runs.
     auto scene = engine.create_scene();
