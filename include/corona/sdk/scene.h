@@ -73,6 +73,9 @@ class Scene {
     [[nodiscard]] Camera active_camera() const;
     [[nodiscard]] Aabb bounds() const;
 
+    /// 场景内所有 actor 的资产状态汇总：ready/loading/failed。
+    [[nodiscard]] AssetSummary assets() const;
+
     // ---- scene audio ----------------------------------------------------------------
     // Scene-level: no position, so no spatialisation. A handle lives until the playback stops.
     Result<SoundId> play_sound(const SoundDesc& sound);

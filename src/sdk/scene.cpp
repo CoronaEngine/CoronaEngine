@@ -29,6 +29,24 @@ std::uint64_t next_actor_id(std::size_t index, std::uint32_t generation) {
 
 ActorId decode(std::uint64_t bits) { return ActorId{bits}; }
 
+AssetState asset_state_of(const detail::ActorRecord& record) {
+    if (record.geometry_handle == 0) return AssetState::Failed;
+    const auto* geometry = Corona::find_geometry(record.geometry_handle);
+    if (geometry == nullptr) return AssetState::Failed;
+    switch (geometry->gpu_build_state) {
+        case GeometryDevice::GpuBuildState::Failed:
+            return AssetState::Failed;
+        case GeometryDevice::GpuBuildState::Ready:
+            return AssetState::Ready;
+        default:
+            break;
+    }
+    if (Corona::SharedDataHub::instance().geometry_scene_row(record.geometry_handle)) {
+        return AssetState::Loading;
+    }
+    return AssetState::Queued;
+}
+
 detail::CameraRecord* live_camera_record(detail::SceneState& state, CameraId id) {
     if (id.bits == 0) return nullptr;
     const auto index = static_cast<std::uint32_t>(id.bits & 0xffffffffu);
@@ -465,6 +483,26 @@ std::size_t Scene::actor_count() const {
     return count;
 }
 
+AssetSummary Scene::assets() const {
+    AssetSummary summary;
+    if (!impl_ || !impl_->alive) return summary;
+    for (const auto& record : impl_->actors) {
+        if (!record || !record->alive) continue;
+        switch (asset_state_of(*record)) {
+            case AssetState::Ready:
+                ++summary.ready;
+                break;
+            case AssetState::Failed:
+                ++summary.failed;
+                break;
+            default:
+                ++summary.loading;
+                break;
+        }
+    }
+    return summary;
+}
+
 Aabb Scene::bounds() const {
     Aabb result;
     bool first = true;
@@ -659,22 +697,8 @@ Aabb Actor::bounds() const {
 AssetState Actor::asset_state() const {
     if (!scene_) return AssetState::Failed;
     const auto* record = live_record(*scene_, id_);
-    if (record == nullptr || record->geometry_handle == 0) return AssetState::Failed;
-
-    const auto* geometry = Corona::find_geometry(record->geometry_handle);
-    if (geometry == nullptr) return AssetState::Failed;
-    switch (geometry->gpu_build_state) {
-        case GeometryDevice::GpuBuildState::Failed:
-            return AssetState::Failed;
-        case GeometryDevice::GpuBuildState::Ready:
-            return AssetState::Ready;
-        default:
-            break;
-    }
-    if (Corona::SharedDataHub::instance().geometry_scene_row(record->geometry_handle)) {
-        return AssetState::Loading;
-    }
-    return AssetState::Queued;
+    if (record == nullptr) return AssetState::Failed;
+    return asset_state_of(*record);
 }
 
 Status Actor::set_name(std::string_view name) {
