@@ -33,6 +33,10 @@ int main() {
     Scene scene = std::move(scene_result).value();
     CHECK(static_cast<bool>(scene));
     CHECK(scene.name() == "main");
+
+    // Renaming is SDK-side metadata: it takes effect immediately and bumps the revision.
+    CHECK(scene.set_name("renamed") == Status::Ok);
+    CHECK(scene.name() == "renamed");
     CHECK(scene.actor_count() == 0);
 
     // Create one actor; the proxy is valid immediately, the entity settles on the next tick.
@@ -48,6 +52,8 @@ int main() {
     Actor actor = std::move(actor_result).value();
     CHECK(static_cast<bool>(actor));
     CHECK(actor.name() == "cube");
+    CHECK(actor.set_name("crate") == Status::Ok);
+    CHECK(actor.name() == "crate");
     CHECK(actor.guid() == "guid-cube");
 
     engine.tick(0.0);

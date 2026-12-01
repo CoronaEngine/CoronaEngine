@@ -29,6 +29,9 @@ class Scene {
 
     [[nodiscard]] std::string name() const;
 
+    /// 重命名（纯 SDK 侧元数据）。
+    Status set_name(std::string_view name);
+
     /// Bumped by every mutation that landed. `revision()` before and after a multi-object read
     /// answers "did anything change under me".
     [[nodiscard]] std::uint64_t revision() const;

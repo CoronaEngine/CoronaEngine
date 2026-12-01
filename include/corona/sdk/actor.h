@@ -18,6 +18,9 @@ class Actor {
 
     [[nodiscard]] ActorId id() const;
     [[nodiscard]] std::string name() const;
+
+    /// 重命名（纯 SDK 侧元数据，不经过引擎命令）。
+    Status set_name(std::string_view name);
     [[nodiscard]] std::string guid() const;
 
     // ---- transform -----------------------------------------------------------------

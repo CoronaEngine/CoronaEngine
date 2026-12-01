@@ -148,6 +148,13 @@ std::string Scene::name() const { return impl_ ? impl_->name : std::string{}; }
 
 std::uint64_t Scene::revision() const { return impl_ ? impl_->revision : 0; }
 
+Status Scene::set_name(std::string_view name) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    impl_->name = std::string{name};
+    ++impl_->revision;
+    return Status::Ok;
+}
+
 Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     if (!impl_ || !impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
 
@@ -578,6 +585,15 @@ AssetState Actor::asset_state() const {
         return AssetState::Loading;
     }
     return AssetState::Queued;
+}
+
+Status Actor::set_name(std::string_view name) {
+    if (!scene_) return Status::ShuttingDown;
+    auto* record = live_record(*scene_, id_);
+    if (record == nullptr) return Status::StaleHandle;
+    record->name = std::string{name};
+    ++scene_->revision;
+    return Status::Ok;
 }
 
 }  // namespace Corona::Sdk

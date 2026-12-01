@@ -122,7 +122,8 @@ assert(scene.simulation_enabled());
 | 接口 | 作用 |
 |---|---|
 | `explicit operator bool()` | 场景是否仍有效（销毁后为 false） |
-| `std::string name()` | 创建时给定的名字 |
+| `std::string name()` | 名字（可用 `set_name` 修改） |
+| `Status set_name(std::string_view)` | 重命名；纯 SDK 侧元数据，立即生效并 +1 revision |
 | `std::uint64_t revision()` | 变更计数，每次写操作 +1，可用于增量刷新 |
 
 ```cpp
@@ -260,7 +261,8 @@ if (sr) {
 |---|---|
 | `explicit operator bool()` | 代理是否仍指向存活实体 |
 | `ActorId id()` | 句柄 |
-| `std::string name()` | 创建时的名字 |
+| `std::string name()` | 名字（可用 `set_name` 修改） |
+| `Status set_name(std::string_view)` | 重命名；纯 SDK 侧元数据 |
 | `std::string guid()` | 稳定身份（未指定时 SDK 自动生成 `sdk-xxxx`） |
 | `Transform transform()` | 位置/欧拉角（弧度）/缩放 |
 | `Status set_transform(const Transform&)` | 写 TRS（一条命令整体提交） |
