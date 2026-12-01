@@ -242,6 +242,9 @@ struct EngineDesc {
 // Defaults — every desc starts from one of these so `size/version` is never hand-filled
 // ============================================================================
 
+/// Stamp a desc's size/version header. These helpers do NOT reset the struct: the C++ structs
+/// carry member initialisers, so a value-initialised desc is already complete, and wiping it here
+/// would discard any field set before the call. C callers must zero-initialise first.
 void corona_engine_desc_default(EngineDesc* desc) noexcept;
 void corona_scene_desc_default(SceneDesc* desc) noexcept;
 void corona_actor_desc_default(ActorDesc* desc) noexcept;
