@@ -1,0 +1,73 @@
+# 场景 SDK
+
+一个进程级的引擎入口 + 若干场景。对外只有四个类（`Engine` / `Scene` / `Actor` / `Camera`），
+其余都是值类型。完整的接口参考在仓库的 `docs/sdk-api-reference.md`；这一页只讲怎么开始。
+
+## 最小程序
+
+```cpp
+#include <corona/sdk/corona_sdk.h>
+
+using namespace Corona::Sdk;
+
+int main() {
+    EngineDesc desc{};
+    corona_engine_desc_default(&desc);       // 先默认：helper 只写 size/version，不清字段
+    desc.systems   = kSystemsScene;          // Geometry|Mechanics|Optics|Acoustics
+    desc.tick_rate = 120;
+
+    Engine& engine = Engine::instance();
+    if (engine.initialize(desc) != Status::Ok) return 1;
+
+    auto scene_result = engine.create_scene();
+    if (!scene_result) return 1;
+    Scene scene = std::move(scene_result).value();
+
+    while (!engine.should_exit()) {
+        engine.tick(1.0 / 60.0);
+    }
+
+    engine.shutdown();
+}
+```
+
+## 约定
+
+| 事项 | 规则 |
+|---|---|
+| 引擎数量 | 一进程一个；多世界用**多场景** |
+| 线程 | `initialize` / `tick` / `shutdown` 在同一线程；写可从任意线程；读任意线程不阻塞 |
+| 写入落地 | 写入入队，下一次 `tick()` 生效；读立刻返回新值（读己之写） |
+| 句柄 | 64 位（index + generation）；对象销毁后旧代理 `operator bool()` 为 false |
+| 头文件 | 只依赖 `<ktm/ktm.h>`，不暴露引擎/entt/SDL/CEF 头 |
+
+## 加载模型
+
+```cpp
+// 异步：句柄立刻可用，后台解析
+auto mr = scene.import_model("assets/wolf.fbx");
+if (!mr) return 1;
+const ModelId wolf = mr.value();
+
+while (scene.model_state(wolf) != AssetState::Ready) engine.tick(1.0 / 60.0);
+
+ActorDesc d{};
+corona_actor_desc_default(&d);
+d.geometry = GeometryDesc{};
+corona_geometry_desc_default(&*d.geometry);
+d.geometry->model_id = wolf.bits;     // 复用同一份资源建立多个实例
+scene.create_actor(d);
+```
+
+## 链接
+
+- 目标名 `corona::sdk`，只带 `<ktm/ktm.h>` 这一个第三方依赖；
+- 当前发行形态是**静态库 + 引擎运行时**：消费者除了 SDK 还要链接引擎并随包发运行时 DLL，
+  配置里写了具体说明。自包含 DLL 依赖引擎服务完全实例化，尚未完成。
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| `docs/sdk-api-reference.md` | 全部接口、语义、错误处理、线程模型、常见任务 |
+| `examples/sdk_scene/` | 可直接运行的示例（含模型导入生命周期） |
