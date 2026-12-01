@@ -2,9 +2,14 @@
 
 #include <corona/concurrency/thread_pool.h>
 #include <corona/ecs/structural_commands.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/events/engine_events.h>
+#include <corona/systems/geometry/geometry_commands.h>
 #include <corona/systems/geometry/scene_commands.h>
 #include <corona/systems/optics/environment_commands.h>
+#include <corona/systems/optics/optics_commands.h>
+#include <corona/systems/acoustics/acoustics_commands.h>
+#include <corona/systems/mechanics/mechanics_commands.h>
 #include <corona/systems/mechanics/mechanics_structural_commands.h>
 #include <corona/kernel/event/i_event_stream.h>
 #include <horizon/core/logging.h>
@@ -216,6 +221,17 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     if (initialized_.load()) {
         return true;
     }
+
+    // 0. 让本运行时拥有命令通道实例：通道随运行时创建/销毁，而不是活到进程退出。
+    context_ = std::make_unique<RuntimeContext>();
+    context_->add<Corona::Ecs::StructuralCommandChannel>();
+    context_->add<GeometryCommandChannel>();
+    context_->add<SceneCommandChannel>();
+    context_->add<MechanicsCommandChannel>();
+    context_->add<MechanicsStructuralChannel>();
+    context_->add<OpticsCommandChannel>();
+    context_->add<EnvironmentCommandChannel>();
+    context_->add<AcousticsCommandChannel>();
 
     // 1. 初始化 KernelContext
     if (!kernel_.initialize()) {

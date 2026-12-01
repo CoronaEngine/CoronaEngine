@@ -1,5 +1,6 @@
 set(CORONA_ENGINE_KERNEL_SOURCE_FILES
     core/kernel_context.cpp
+core/runtime_context.cpp
     event/event_bus.cpp
     event/event_stream.cpp
     system/frame_graph.cpp
