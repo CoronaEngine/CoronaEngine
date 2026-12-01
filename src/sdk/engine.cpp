@@ -1,6 +1,9 @@
 #include <corona/sdk/engine.h>
 
 #include <corona/ecs/structural_commands.h>
+#include <corona/systems/geometry/scene_commands.h>
+#include <corona/systems/mechanics/mechanics_structural_commands.h>
+#include <corona/systems/optics/environment_commands.h>
 #include <corona/engine.h>
 #include "scene_state.h"
 
@@ -106,7 +109,28 @@ void Engine::tick(double delta_seconds) {
 
 Status Engine::flush() {
     if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;
-    // Until the SDK owns the frame loop there is nothing to settle outside a tick.
+
+    // Writes are queued; the DAG thread applies them at its next tick boundary. Waiting for the
+    // queues to drain therefore means "the boundary that contains my writes has run". Camera and
+    // transform updates are drained by Optics inside that same boundary, so an empty set of
+    // structural queues implies they were consumed too.
+    const auto settled = [] {
+        return Corona::Ecs::StructuralCommandChannel::instance().commands().empty() &&
+               Corona::SceneCommandChannel::instance().commands().empty() &&
+               Corona::MechanicsStructuralChannel::instance().commands().empty() &&
+               Corona::EnvironmentCommandChannel::instance().commands().empty();
+    };
+
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(100);
+    while (!settled()) {
+        if (Clock::now() >= deadline) {
+            // The boundary is not advancing: the DAG is paused or wedged. Report it instead of
+            // pretending the writes landed.
+            return Status::Internal;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     return Status::Ok;
 }
 
