@@ -37,8 +37,9 @@ ktm::fmat4x4 Ecs::Transform::compute_matrix() const {
 }
 
 SharedDataHub& SharedDataHub::instance() {
-    static SharedDataHub instance;
-    return instance;
+    if (auto* owned = Corona::RuntimeContext::find<SharedDataHub>()) return *owned;
+    static SharedDataHub legacy;
+    return legacy;
 }
 
 // Storage accessors definitions

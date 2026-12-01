@@ -1,4 +1,5 @@
 #pragma once
+#include <corona/kernel/runtime_context.h>
 #include <corona/ecs/access.h>
 #include <corona/ecs/components.h>
 #include <nlohmann/json.hpp>
@@ -912,6 +913,7 @@ class ImageReadAccess {
 
 class SharedDataHub {
    public:
+    /// 活动上下文拥有时返回它持有的实例；否则回退到进程级实例。
     static SharedDataHub& instance();
 
     // The legacy scheduler can overlap Mechanics and Optics. Protect both the
@@ -925,7 +927,8 @@ class SharedDataHub {
     SharedDataHub(SharedDataHub&&) = delete;
     SharedDataHub& operator=(SharedDataHub&&) = delete;
 
-   private:
+   public:
+    /// 由 RuntimeContext 在装配阶段构造；单例路径仍是 instance()。
     SharedDataHub() = default;
 
    public:
