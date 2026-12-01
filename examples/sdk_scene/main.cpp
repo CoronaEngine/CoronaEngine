@@ -30,12 +30,12 @@ int main(int argc, char** argv) {
     corona_engine_desc_default(&engine_desc);
     engine_desc.systems = kSystemsScene;
 
-    auto engine_result = Engine::create(engine_desc);
-    if (!engine_result) {
-        std::fprintf(stderr, "engine create failed: %s\n", to_string(engine_result.status()));
+    const Status engine_status = Engine::instance().initialize(engine_desc);
+    if (engine_status != Status::Ok) {
+        std::fprintf(stderr, "engine initialize failed: %s\n", to_string(engine_status));
         return 1;
     }
-    Engine engine = std::move(engine_result).value();
+    Engine& engine = Engine::instance();
 
     auto scene_result = engine.create_scene();
     if (!scene_result) {
@@ -138,5 +138,6 @@ int main(int argc, char** argv) {
     if (engine.destroy_scene(scene) != Status::Ok) return 1;
 
     std::fflush(stdout);
+    Engine::instance().shutdown();
     return 0;
 }

@@ -21,10 +21,10 @@ bool near(float a, float b) { return std::fabs(a - b) < 1e-5f; }
 int main() {
     using namespace Corona::Sdk;
 
-    auto engine_result = Engine::create();
-    CHECK(static_cast<bool>(engine_result));
-    if (!engine_result) return 1;
-    Engine engine = std::move(engine_result).value();
+    const Status engine_status = Engine::instance().initialize();
+    CHECK(engine_status == Status::Ok);
+    if (engine_status != Status::Ok) return 1;
+    Engine& engine = Engine::instance();
 
     auto scene_result = engine.create_scene();
     CHECK(static_cast<bool>(scene_result));
@@ -88,5 +88,6 @@ int main() {
     CHECK(scene.destroy_camera(camera) == Status::StaleHandle);
 
     if (g_failures == 0) std::printf("SdkCameraTests: all checks passed\n");
+    Engine::instance().shutdown();
     return g_failures == 0 ? 0 : 1;
 }

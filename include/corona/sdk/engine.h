@@ -11,29 +11,30 @@ namespace Corona::Sdk {
 
 class Scene;
 
-/// A runtime the host already initialized. The SDK borrows it instead of owning one, which is
-/// how the engine re-embeds the SDK later without handing over its lifecycle.
-
 /// The engine, from the consumer's point of view: initialize, tick, shut down.
 ///
-/// `tick()` must be called from the thread that created the engine. Writes made
-/// from any thread land at the next `tick()`; reads never block.
+/// There is one engine per process - `instance()` hands out the only one. Several worlds at once
+/// are several scenes, not several engines. `tick()` must be called from the thread that called
+/// `initialize()`; writes made from any thread land at the next `tick()`; reads never block.
 class Engine {
    public:
-    /// An empty engine: every call is a no-op until it is assigned one from `create()`.
-    Engine();
-    explicit operator bool() const noexcept;
+    /// The process-wide engine. Valid from the first call; inert until `initialize()`.
+    static Engine& instance();
 
-    static Result<Engine> create(const EngineDesc& desc = {});
-
-    /// Borrow an already initialized runtime. The SDK does not start, stop or destroy it.
-
-    ~Engine();
-
-    Engine(Engine&&) noexcept;
-    Engine& operator=(Engine&&) noexcept;
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
+    Engine(Engine&&) = delete;
+    Engine& operator=(Engine&&) = delete;
+
+    /// Assemble the runtime described by `desc`. Calling it again on an initialized engine is a
+    /// no-op that returns Ok.
+    Status initialize(const EngineDesc& desc = {});
+
+    /// Tear the runtime down. The instance stays valid but inert; `initialize()` may be called
+    /// again afterwards.
+    void shutdown();
+
+    explicit operator bool() const noexcept;
 
     /// Advance one frame. `delta_seconds` is the host's pacing hint.
     void tick(double delta_seconds);
@@ -50,6 +51,9 @@ class Engine {
     [[nodiscard]] std::vector<Scene> scenes() const;
 
    private:
+    Engine();
+    ~Engine();
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
