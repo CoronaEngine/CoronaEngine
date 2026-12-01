@@ -1,7 +1,9 @@
 #include "corona/engine.h"
 
 #include <corona/concurrency/thread_pool.h>
+#include <corona/ecs/actor_world.h>
 #include <corona/ecs/structural_commands.h>
+#include <corona/ecs/world.h>
 #include <corona/kernel/runtime_context.h>
 #include <corona/events/engine_events.h>
 #include <corona/systems/geometry/geometry_commands.h>
@@ -250,6 +252,9 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     }
 
     auto& resource_manager = context_->add<Resource::ResourceManager>();
+    // ECS 世界持有组件（含 GPU 句柄）：放在资源管理器之后加入，析构时先于它释放。
+    (void)context_->add<Corona::Ecs::World>();
+    (void)context_->add<Corona::Ecs::ActorWorld>();
     resource_manager.register_parser<Resource::TextParser>();
     resource_manager.register_parser<Resource::ImageParser>();
     // 交互式项目导入启用网格简化和自适应 LOD，降低大量物体场景的运行时几何量。
