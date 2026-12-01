@@ -470,48 +470,41 @@ void test_camera_release_queue_is_fifo() {
 
 void test_camera_viewport_queue_coalescing() {
     auto& hub = SharedDataHub::instance();
-    (void)hub.drain_camera_viewport_updates();
+    (void)hub.drain_camera_state_updates();
 
     const auto camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
     for (int i = 0; i < 4; ++i) {
-        hub.enqueue_camera_viewport_update({
-            .camera_handle = camera,
-            .surface = nullptr,
-            .view_open = true,
-            .x = i,
-            .y = 0,
-            .width = 100 + i,
-            .height = 100,
-            .render_width = 100,
-            .render_height = 100,
-        });
+        Corona::CameraStateUpdateCommand command{};
+        command.camera_handle = camera;
+        command.fields = Corona::CameraStateUpdateField::Viewport;
+        command.view_open = true;
+        command.view_x = i;
+        command.view_width = 100 + i;
+        command.view_height = 100;
+        command.render_width = 100;
+        command.render_height = 100;
+        hub.enqueue_camera_state_update(std::move(command));
     }
 
-    const auto updates = hub.drain_camera_viewport_updates();
-    CHECK(updates.size() == 1);              // LatestWins
-    CHECK(updates[0].width == 103);          // 最后一次提交生效
-    CHECK(updates[0].x == 3);
-    CHECK(hub.drain_camera_viewport_updates().empty());
+    const auto updates = hub.drain_camera_state_updates();
+    CHECK(updates.size() == 1);              // LatestWins：同一相机的状态更新合并
+    CHECK(updates[0].view_width == 103);     // 最后一次提交生效
+    CHECK(updates[0].view_x == 3);
+    CHECK(hub.drain_camera_state_updates().empty());
 
-    // 默认 surface 仍保持"单槽"语义（与视口队列不共用锁）
-    hub.enqueue_default_surface_camera_update({.surface = nullptr, .width = 0, .height = 0});
-    CHECK(!hub.take_default_surface_camera_update().has_value());  // 无效输入被丢弃
-    hub.enqueue_default_surface_camera_update(
-        {.surface = reinterpret_cast<void*>(0x1), .width = 64, .height = 32});
-    const auto taken = hub.take_default_surface_camera_update();
-    CHECK(taken.has_value());
-    CHECK(taken->width == 64);
-    CHECK(!hub.take_default_surface_camera_update().has_value());
+    // 默认 surface 不再是命令队列：无效输入丢弃，有效输入覆盖并推进版本号
+    const auto before = hub.default_surface_version();
+    hub.set_default_surface(nullptr, 0, 0);
+    CHECK(hub.default_surface_version() == before);
+    hub.set_default_surface(reinterpret_cast<void*>(0x1), 64, 32);
+    CHECK(hub.default_surface_version() == before + 1);
+    const auto taken = hub.default_surface();
+    CHECK(taken.has_value() && taken->width == 64 && taken->height == 32);
 
-    // 单槽语义：连续两次提交只保留最后一次
-    hub.enqueue_default_surface_camera_update(
-        {.surface = reinterpret_cast<void*>(0x2), .width = 10, .height = 20});
-    hub.enqueue_default_surface_camera_update(
-        {.surface = reinterpret_cast<void*>(0x3), .width = 30, .height = 40});
-    const auto latest = hub.take_default_surface_camera_update();
-    CHECK(latest.has_value());
-    CHECK(latest->width == 30);
-    CHECK(latest->height == 40);
+    hub.set_default_surface(reinterpret_cast<void*>(0x2), 10, 20);
+    hub.set_default_surface(reinterpret_cast<void*>(0x3), 30, 40);
+    const auto latest = hub.default_surface();
+    CHECK(latest.has_value() && latest->width == 30 && latest->height == 40);
 
     Corona::Ecs::destroy(camera);
 }

@@ -27,8 +27,7 @@ void sync_default_surface_camera_size(void* surface, uint32_t width, uint32_t he
 
     // UI presentation must never wait for scene/camera locks. A renderer or
     // geometry writer can hold them for longer than a keyboard gesture.
-    Corona::SharedDataHub::instance().enqueue_default_surface_camera_update(
-        {surface, width, height});
+    Corona::SharedDataHub::instance().set_default_surface(surface, width, height);
 }
 
 }  // namespace

@@ -9,7 +9,7 @@ namespace Corona::Systems {
 
 // Called by the Optics owner. A retained authority also rejects a drained
 // command if its numeric storage address has since been reused by a new scene.
-inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraViewportUpdateCommand& update) {
+inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraStateUpdateCommand& update) {
     std::unique_lock<std::mutex> lease;
     if (update.authority) {
         lease = std::unique_lock(update.authority->mutex);
@@ -23,10 +23,10 @@ inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraViewpor
         camera->follows_default_surface = false;
         camera->view_open = update.view_open;
         camera->viewport_rect_active = true;
-        camera->view_x = update.x;
-        camera->view_y = update.y;
-        camera->view_width = update.width;
-        camera->view_height = update.height;
+        camera->view_x = update.view_x;
+        camera->view_y = update.view_y;
+        camera->view_width = update.view_width;
+        camera->view_height = update.view_height;
         camera->width = static_cast<std::uint32_t>(std::max(update.render_width, 1));
         camera->height = static_cast<std::uint32_t>(std::max(update.render_height, 1));
         camera->aspect = static_cast<float>(camera->width) / static_cast<float>(camera->height);

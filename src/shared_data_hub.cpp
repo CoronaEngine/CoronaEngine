@@ -542,30 +542,22 @@ std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
     return camera_moves_.drain();
 }
 
-void SharedDataHub::enqueue_camera_viewport_update(CameraViewportUpdateCommand command) {
-    if (command.camera_handle == 0) {
-        return;
-    }
-    // LatestWins：同一台相机只保留最后一次视口状态；出队顺序由 buffer 内部序列决定。
-    camera_viewport_updates_.push(std::move(command));
+void SharedDataHub::set_default_surface(void* surface, std::uint32_t width, std::uint32_t height) {
+    if (surface == nullptr || width == 0 || height == 0) return;
+    std::lock_guard<std::mutex> guard(default_surface_mutex_);
+    default_surface_ = DefaultSurfaceUpdate{surface, width, height};
+    ++default_surface_version_;
 }
 
-std::vector<CameraViewportUpdateCommand> SharedDataHub::drain_camera_viewport_updates() {
-    return camera_viewport_updates_.drain();
+std::uint64_t SharedDataHub::default_surface_version() const {
+    std::lock_guard<std::mutex> guard(default_surface_mutex_);
+    return default_surface_version_;
 }
 
-void SharedDataHub::enqueue_default_surface_camera_update(DefaultSurfaceCameraUpdateCommand command) {
-    if (!command.surface || command.width == 0 || command.height == 0) return;
-    // 容量 1 + LatestWins = 单槽：新命令覆盖旧命令。
-    default_surface_camera_update_.push(command);
-}
-
-std::optional<DefaultSurfaceCameraUpdateCommand> SharedDataHub::take_default_surface_camera_update() {
-    auto updates = default_surface_camera_update_.drain();
-    if (updates.empty()) {
-        return std::nullopt;
-    }
-    return updates.front();
+std::optional<DefaultSurfaceUpdate> SharedDataHub::default_surface() const {
+    std::lock_guard<std::mutex> guard(default_surface_mutex_);
+    if (default_surface_version_ == 0) return std::nullopt;
+    return default_surface_;
 }
 
 void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command) {
@@ -594,6 +586,20 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
     if (has_camera_state_field(command.fields, CameraStateUpdateField::Size)) {
         pending.width = command.width;
         pending.height = command.height;
+    }
+    if (has_camera_state_field(command.fields, CameraStateUpdateField::Viewport)) {
+        // 视口合并：窗口矩形、渲染目标尺寸、surface 归属与命令租约一起带走，
+        // 否则 drain 出来的是默认值。
+        pending.surface = command.surface;
+        pending.view_open = command.view_open;
+        pending.view_x = command.view_x;
+        pending.view_y = command.view_y;
+        pending.view_width = command.view_width;
+        pending.view_height = command.view_height;
+        pending.render_width = command.render_width;
+        pending.render_height = command.render_height;
+        pending.viewport_rect_active = command.viewport_rect_active;
+        pending.authority = command.authority;
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionRenderMode)) {
         pending.vision_render_mode = command.vision_render_mode;
@@ -832,7 +838,6 @@ void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
     }
 
     clear_camera_state_updates(command.camera_handle);
-    camera_viewport_updates_.erase(command.camera_handle);
     // Fifo：同一相机多次释放不会被合并，顺序保持不变。
     camera_releases_.push(command);
 }
