@@ -249,7 +249,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
         return false;
     }
 
-    auto& resource_manager = Resource::ResourceManager::get_instance();
+    auto& resource_manager = context_->add<Resource::ResourceManager>();
     resource_manager.register_parser<Resource::TextParser>();
     resource_manager.register_parser<Resource::ImageParser>();
     // 交互式项目导入启用网格简化和自适应 LOD，降低大量物体场景的运行时几何量。

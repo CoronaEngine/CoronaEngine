@@ -4,6 +4,7 @@
 #include <future>
 
 #include <corona/concurrency/thread_pool.h>
+#include <corona/kernel/runtime_context.h>
 
 #include "parser_registry.h"
 #include "resource.h"
@@ -231,6 +232,8 @@ class ResourceManager final {
     /**
      * @brief 私有构造函数
      */
+   public:
+    /// 由 RuntimeContext 在装配阶段构造；单例路径仍是 get_instance()。
     ResourceManager();
 
     /**
@@ -239,6 +242,7 @@ class ResourceManager final {
      * 取消所有异步任务并清理资源。
      */
     ~ResourceManager();
+   private:
 
     /**
      * @brief 内部加载逻辑
