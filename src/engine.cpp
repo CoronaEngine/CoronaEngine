@@ -48,6 +48,31 @@ std::uint64_t tick_boundary_count() noexcept {
     return g_tick_boundaries.load(std::memory_order_acquire);
 }
 
+bool engine_systems_valid(std::uint32_t systems) noexcept {
+    // The dependencies the DAG relies on. Each one is real: Optics reads the geometry soup that
+    // Geometry builds, Display consumes Optics' images, and both Geometry and Acoustics read the
+    // transforms and bodies Mechanics produces.
+    if ((systems & kEngineSystemOptics) != 0 && (systems & kEngineSystemGeometry) == 0) {
+        return false;  // Optics needs Geometry
+    }
+    if ((systems & kEngineSystemDisplay) != 0 && (systems & kEngineSystemOptics) == 0) {
+        return false;  // Display needs Optics
+    }
+    if ((systems & kEngineSystemGeometry) != 0 && (systems & kEngineSystemMechanics) == 0) {
+        return false;  // Geometry needs Mechanics
+    }
+    if ((systems & kEngineSystemAcoustics) != 0 && (systems & kEngineSystemMechanics) == 0) {
+        return false;  // Acoustics needs Mechanics
+    }
+    return true;
+}
+
+// The shutdown subscription must outlive one poll, so the runtime owns it. It lives behind a
+// pointer to keep the event types out of the public header.
+struct EngineRuntime::ExitRequests {
+    Kernel::EventSubscription<Events::EngineShutdownEvent> shutdown;
+};
+
 // 保存 UiSystem 指针，用于主循环中直接调用
 static Systems::UiSystem* g_ui_system_ = nullptr;
 
@@ -233,6 +258,14 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
         return true;
     }
 
+    if (!engine_systems_valid(options.systems)) {
+        CFW_LOG_CRITICAL(
+            "Requested system set 0x{:x} is inconsistent: Optics needs Geometry, Display needs "
+            "Optics, and Geometry/Acoustics need Mechanics",
+            options.systems);
+        return false;
+    }
+
     // 0. 让本运行时拥有命令通道实例：通道随运行时创建/销毁，而不是活到进程退出。
     context_ = std::make_unique<RuntimeContext>();
     context_->add<Corona::Ecs::StructuralCommandChannel>();
@@ -333,9 +366,7 @@ void EngineRuntime::run() {
 
     // Subscribe before workers start so a first-update failure cannot be lost.
     // Multiple failing workers must never block while the main thread exits.
-    auto shutdown_requests = kernel_->event_stream()
-        ->get_stream<Events::EngineShutdownEvent>()
-        ->subscribe({.max_queue_size = 1, .policy = Kernel::BackpressurePolicy::DropOldest});
+    poll_exit_signals();
 
     // 启动所有系统线程
     auto* sys_mgr = kernel_->system_manager();
@@ -348,9 +379,9 @@ void EngineRuntime::run() {
     constexpr auto target_frame_duration = std::chrono::microseconds(16666);  // 60 FPS
 
     while (!exit_requested_.load()) {
-        if (shutdown_requests.try_pop()) {
-            CFW_LOG_WARNING("A system requested engine shutdown; leaving the main loop");
-            request_exit();
+        // Systems and the UI surface ask for an exit through the same flag a host loop polls.
+        poll_exit_signals();
+        if (exit_requested_.load()) {
             break;
         }
         auto frame_start_time = std::chrono::high_resolution_clock::now();
@@ -362,12 +393,6 @@ void EngineRuntime::run() {
 
         // 执行一帧
         tick();
-
-        // 检查 UI 系统是否请求退出（用户关闭窗口）
-        if (g_ui_system_ && !g_ui_system_->is_ui_running()) {
-            CFW_LOG_INFO("UI window closed, requesting engine exit...");
-            request_exit();
-        }
 
         // 帧号递增
         frame_number_++;
@@ -434,6 +459,11 @@ void EngineRuntime::shutdown() {
     // 注意：kernel_->shutdown() 会重置 logger，所以之后不能再使用 logger 指针
     kernel_->shutdown();
 
+    // The subscription points into the kernel's stream, and the UI pointer into the system the
+    // runtime just destroyed. Both go stale here: a later poll must not touch either.
+    exit_requests_.reset();
+    g_ui_system_ = nullptr;
+
     initialized_.store(false);
 
     // 不要在 kernel_->shutdown() 之后使用 logger，因为它已经被释放
@@ -449,6 +479,10 @@ bool EngineRuntime::is_initialized() const {
 
 bool EngineRuntime::is_running() const {
     return running_.load();
+}
+
+bool EngineRuntime::exit_requested() const noexcept {
+    return exit_requested_.load(std::memory_order_acquire);
 }
 
 // ============================================================================
@@ -558,7 +592,37 @@ void EngineRuntime::step() {
     if (!initialized_.load() || !running_.load()) {
         return;
     }
+    // A host that drives its own loop must see the same exit sources the embedded loop does.
+    poll_exit_signals();
     tick();
+}
+
+void EngineRuntime::poll_exit_signals() {
+    if (exit_requested_.load(std::memory_order_relaxed)) {
+        return;
+    }
+
+    if (exit_requests_ == nullptr) {
+        auto* stream = kernel_ != nullptr ? kernel_->event_stream() : nullptr;
+        if (stream != nullptr) {
+            exit_requests_ = std::make_unique<ExitRequests>();
+            exit_requests_->shutdown =
+                stream->get_stream<Events::EngineShutdownEvent>()
+                    ->subscribe({.max_queue_size = 1,
+                                 .policy = Kernel::BackpressurePolicy::DropOldest});
+        }
+    }
+
+    if (exit_requests_ != nullptr && exit_requests_->shutdown.try_pop()) {
+        CFW_LOG_WARNING("A system requested engine shutdown; leaving the main loop");
+        request_exit();
+        return;
+    }
+
+    if (g_ui_system_ != nullptr && !g_ui_system_->is_ui_running()) {
+        CFW_LOG_INFO("UI window closed, requesting exit...");
+        request_exit();
+    }
 }
 
 void EngineRuntime::tick() {

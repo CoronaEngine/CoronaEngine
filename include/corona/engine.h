@@ -88,8 +88,9 @@ class EngineRuntime {
      */
     bool initialize();
 
-    /// Assemble only the systems this option set names. Dependencies are validated: Optics
-    /// needs Geometry, Display needs Optics, and both Geometry and Acoustics need Mechanics.
+    /// Assemble only the systems this option set names. The set must pass
+    /// `engine_systems_valid()`: Optics needs Geometry, Display needs Optics, and both Geometry
+    /// and Acoustics need Mechanics. An inconsistent set is refused with a log, not assembled.
     bool initialize(const EngineOptions& options);
 
     /**
@@ -146,6 +147,11 @@ class EngineRuntime {
      */
     bool is_running() const;
 
+    /// True once an exit has been requested: by `request_exit()`, by a system publishing
+    /// `EngineShutdownEvent`, or by the UI surface closing. Host loops that drive `step()` poll
+    /// this instead of owning the signal plumbing themselves.
+    [[nodiscard]] bool exit_requested() const noexcept;
+
     // ========================================
     // 系统访问
     // ========================================
@@ -192,6 +198,15 @@ class EngineRuntime {
      */
     void tick();
 
+    /// Fold the engine's exit sources into the exit flag: the shutdown event stream and the UI
+    /// surface. Called by `run()` and `step()`, so a host loop that steps gets the same behaviour
+    /// as the embedded main loop. Subscribes lazily on the first call.
+    void poll_exit_signals();
+
+    /// Owns the shutdown-event subscription; kept out of the header so the event types stay an
+    /// implementation detail.
+    struct ExitRequests;
+
     // ========================================
     // 成员变量
     // ========================================
@@ -202,6 +217,7 @@ class EngineRuntime {
     std::atomic<bool> initialized_;     ///< 初始化标志
     std::atomic<bool> running_;         ///< 运行标志
     std::atomic<bool> exit_requested_;  ///< 退出请求标志
+    std::unique_ptr<ExitRequests> exit_requests_;  ///< 退出信号（惰性订阅）
 
     uint64_t frame_number_;  ///< 当前帧号
     float last_frame_time_;  ///< 上一帧时间（秒）
@@ -209,5 +225,10 @@ class EngineRuntime {
 
 /// 已经完成的 DAG tick 边界次数（单调递增）。宿主用它确认"引擎又跑了一帧"。
 [[nodiscard]] std::uint64_t tick_boundary_count() noexcept;
+
+/// True when the requested system set is self-consistent: Optics needs Geometry, Display needs
+/// Optics, and both Geometry and Acoustics need Mechanics. `initialize()` refuses a set that
+/// fails this instead of assembling half a stack.
+[[nodiscard]] bool engine_systems_valid(std::uint32_t systems) noexcept;
 
 }  // namespace Corona

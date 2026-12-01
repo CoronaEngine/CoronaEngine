@@ -25,7 +25,9 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
     if ((systems & kSystemOptics) != 0) runtime |= Corona::kEngineSystemOptics;
     if ((systems & kSystemDisplay) != 0) runtime |= Corona::kEngineSystemDisplay;
     if ((systems & kSystemAcoustics) != 0) runtime |= Corona::kEngineSystemAcoustics;
+    if ((systems & kSystemScript) != 0) runtime |= Corona::kEngineSystemScript;
     if ((systems & kSystemNetwork) != 0) runtime |= Corona::kEngineSystemNetwork;
+    if ((systems & kSystemUi) != 0) runtime |= Corona::kEngineSystemUi;
     return runtime;
 }
 
@@ -56,9 +58,14 @@ Status Engine::initialize(const EngineDesc& desc) {
     if (impl_ == nullptr) return Status::Internal;
     if (impl_->runtime != nullptr) return Status::Ok;
 
+    // Refuse an inconsistent set here so the public entry reports InvalidArgument instead of
+    // assembling half a stack and failing later with Internal.
+    const std::uint32_t runtime_systems = to_runtime_systems(desc.systems);
+    if (!Corona::engine_systems_valid(runtime_systems)) return Status::InvalidArgument;
+
     impl_->owned = std::make_unique<Corona::EngineRuntime>();
     if (!impl_->owned->initialize(Corona::EngineOptions{
-            .systems = to_runtime_systems(desc.systems),
+            .systems = runtime_systems,
             .tick_rate = desc.tick_rate,
         })) {
         impl_->owned.reset();
@@ -141,6 +148,17 @@ Status Engine::flush() {
     return Status::Ok;
 }
 
+
+void Engine::request_exit() {
+    if (impl_ == nullptr || impl_->runtime == nullptr) return;
+    impl_->runtime->request_exit();
+}
+
+bool Engine::should_exit() const {
+    // An inert engine reports "done": a host loop must not spin on a tick() that does nothing.
+    if (impl_ == nullptr || impl_->runtime == nullptr) return true;
+    return impl_->runtime->exit_requested();
+}
 
 Result<Scene> Engine::create_scene(const SceneDesc& desc) {
     if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;

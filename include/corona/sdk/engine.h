@@ -42,6 +42,16 @@ class Engine {
     /// Settle pending writes without advancing a frame.
     Status flush();
 
+    /// Ask the host loop to stop after the current frame. Only sets a flag, so a signal handler
+    /// or any other thread may call it. The engine's own exit sources - a system raising a
+    /// shutdown event, the UI window closing - are folded into `should_exit()`.
+    void request_exit();
+
+    /// True once the engine has asked to stop: through `request_exit()`, a system's shutdown
+    /// event, or the UI window closing. An inert engine reports true, so a host loop written as
+    /// `while (!engine.should_exit())` exits instead of spinning on a no-op `tick()`.
+    [[nodiscard]] bool should_exit() const;
+
 
     // ---- scenes --------------------------------------------------------------------
     Result<Scene> create_scene(const SceneDesc& desc = {});
