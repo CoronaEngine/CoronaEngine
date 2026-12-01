@@ -152,8 +152,9 @@ std::string get_vision_denoiser(EntityId camera_handle) {
 
 std::string get_requested_vision_denoiser(EntityId camera_handle) {
     const auto resolved_handle = resolve_camera_handle(camera_handle);
-    if (const auto requested = SharedDataHub::instance().requested_camera_vision_denoiser(resolved_handle)) {
-        return vision_denoiser_name(*requested);
+    if (const auto requested = SharedDataHub::instance().requested_camera_vision(
+            resolved_handle, Corona::CameraVisionSetting::Denoiser)) {
+        return vision_denoiser_name(requested->denoiser);
     }
     return get_vision_denoiser(resolved_handle);
 }
@@ -187,19 +188,19 @@ nlohmann::json get_requested_vision_settings(VisionSettingsFamily family, Entity
     auto& hub = SharedDataHub::instance();
     switch (family) {
     case VisionSettingsFamily::Pt:
-        if (const auto pending = hub.requested_camera_vision_pt_settings(handle)) return *pending;
+        if (const auto pending = hub.requested_camera_vision(handle, Corona::CameraVisionSetting::PtSettings)) return pending->json;
         if (auto camera = Corona::find_camera(handle)) return camera->vision_pt_settings;
         break;
     case VisionSettingsFamily::Restir:
-        if (const auto pending = hub.requested_camera_vision_restir_settings(handle)) return *pending;
+        if (const auto pending = hub.requested_camera_vision(handle, Corona::CameraVisionSetting::RestirSettings)) return pending->json;
         if (auto camera = Corona::find_camera(handle)) return camera->vision_restir_settings;
         break;
     case VisionSettingsFamily::Reblur:
-        if (const auto pending = hub.requested_camera_vision_reblur_settings(handle)) return *pending;
+        if (const auto pending = hub.requested_camera_vision(handle, Corona::CameraVisionSetting::ReblurSettings)) return pending->json;
         if (auto camera = Corona::find_camera(handle)) return camera->vision_reblur_settings;
         break;
     case VisionSettingsFamily::Relax:
-        if (const auto pending = hub.requested_camera_vision_relax_settings(handle)) return *pending;
+        if (const auto pending = hub.requested_camera_vision(handle, Corona::CameraVisionSetting::RelaxSettings)) return pending->json;
         if (auto camera = Corona::find_camera(handle)) return camera->vision_relax_settings;
         break;
     }
@@ -273,8 +274,9 @@ bool get_requested_vision_denoise(EntityId camera_handle) {
     if (resolved_handle == 0) {
         return false;
     }
-    if (const auto requested = SharedDataHub::instance().requested_camera_vision_denoise(resolved_handle)) {
-        return *requested;
+    if (const auto requested = SharedDataHub::instance().requested_camera_vision(
+            resolved_handle, Corona::CameraVisionSetting::Denoise)) {
+        return requested->enabled;
     }
     return get_vision_denoise(resolved_handle);
 }
@@ -308,8 +310,9 @@ bool get_requested_vision_accumulation(EntityId camera_handle) {
     if (resolved_handle == 0) {
         return false;
     }
-    if (const auto requested = SharedDataHub::instance().requested_camera_vision_accumulation(resolved_handle)) {
-        return *requested;
+    if (const auto requested = SharedDataHub::instance().requested_camera_vision(
+            resolved_handle, Corona::CameraVisionSetting::Accumulation)) {
+        return requested->enabled;
     }
     return get_vision_accumulation(resolved_handle);
 }
@@ -343,8 +346,9 @@ bool get_requested_vision_stable_planes(EntityId camera_handle) {
     if (resolved_handle == 0) {
         return false;
     }
-    if (const auto requested = SharedDataHub::instance().requested_camera_vision_stable_planes(resolved_handle)) {
-        return *requested;
+    if (const auto requested = SharedDataHub::instance().requested_camera_vision(
+            resolved_handle, Corona::CameraVisionSetting::StablePlanes)) {
+        return requested->enabled;
     }
     return get_vision_stable_planes(resolved_handle);
 }

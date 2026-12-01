@@ -345,30 +345,30 @@ void acknowledge_camera_state_updates(const std::vector<Corona::CameraStateUpdat
         // A newer request may arrive during this batch; its sequence must survive.
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionDenoise)) {
-            hub.acknowledge_camera_vision_denoise(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::Denoise, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionDenoiser)) {
-            hub.acknowledge_camera_vision_denoiser(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::Denoiser, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionReblurSettings)) {
-            hub.acknowledge_camera_vision_reblur_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::ReblurSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionPtSettings)) {
-            hub.acknowledge_camera_vision_pt_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::PtSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionRestirSettings)) {
-            hub.acknowledge_camera_vision_restir_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::RestirSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionRelaxSettings)) {
-            hub.acknowledge_camera_vision_relax_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::RelaxSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionAccumulation)) {
-            hub.acknowledge_camera_vision_accumulation(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::Accumulation, update.sequence);
         }
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionStablePlanes)) {
-            hub.acknowledge_camera_vision_stable_planes(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::StablePlanes, update.sequence);
         }
     }
 }

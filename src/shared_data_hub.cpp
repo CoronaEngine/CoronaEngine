@@ -604,45 +604,52 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionRenderMode)) {
         pending.vision_render_mode = command.vision_render_mode;
     }
+    // 每台相机的请求值按 setting 存一份，drain 之后保留到渲染线程确认。
+    auto remember = [&](CameraVisionSetting setting, auto&& fill) {
+        auto& slot = requested_camera_vision_[command.camera_handle]
+                          [static_cast<std::size_t>(setting)];
+        fill(slot);
+        slot.sequence = pending.sequence;
+    };
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionDenoise)) {
         pending.vision_denoise = command.vision_denoise;
-        requested_camera_vision_denoise_[command.camera_handle] = {
-            command.vision_denoise, pending.sequence};
+        remember(CameraVisionSetting::Denoise,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_denoise; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionDenoiser)) {
         pending.vision_denoiser = command.vision_denoiser;
-        requested_camera_vision_denoiser_[command.camera_handle] = {
-            command.vision_denoiser, pending.sequence};
+        remember(CameraVisionSetting::Denoiser,
+                 [&](CameraVisionRequest& r) { r.denoiser = command.vision_denoiser; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionReblurSettings)) {
         pending.vision_reblur_settings = command.vision_reblur_settings;
-        requested_camera_vision_reblur_settings_[command.camera_handle] = {
-            command.vision_reblur_settings, pending.sequence};
+        remember(CameraVisionSetting::ReblurSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_reblur_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionPtSettings)) {
         pending.vision_pt_settings = command.vision_pt_settings;
-        requested_camera_vision_pt_settings_[command.camera_handle] = {
-            command.vision_pt_settings, pending.sequence};
+        remember(CameraVisionSetting::PtSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_pt_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionRestirSettings)) {
         pending.vision_restir_settings = command.vision_restir_settings;
-        requested_camera_vision_restir_settings_[command.camera_handle] = {
-            command.vision_restir_settings, pending.sequence};
+        remember(CameraVisionSetting::RestirSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_restir_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionRelaxSettings)) {
         pending.vision_relax_settings = command.vision_relax_settings;
-        requested_camera_vision_relax_settings_[command.camera_handle] = {
-            command.vision_relax_settings, pending.sequence};
+        remember(CameraVisionSetting::RelaxSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_relax_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionAccumulation)) {
         pending.vision_accumulation = command.vision_accumulation;
-        requested_camera_vision_accumulation_[command.camera_handle] = {
-            command.vision_accumulation, pending.sequence};
+        remember(CameraVisionSetting::Accumulation,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_accumulation; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionStablePlanes)) {
         pending.vision_stable_planes = command.vision_stable_planes;
-        requested_camera_vision_stable_planes_[command.camera_handle] = {
-            command.vision_stable_planes, pending.sequence};
+        remember(CameraVisionSetting::StablePlanes,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_stable_planes; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::ViewState)) {
         pending.view_open = command.view_open;
@@ -674,162 +681,32 @@ std::vector<CameraStateUpdateCommand> SharedDataHub::drain_camera_state_updates(
     return updates;
 }
 
-std::optional<bool> SharedDataHub::requested_camera_vision_denoise(
-    EntityId camera_handle) const {
+std::optional<CameraVisionRequest> SharedDataHub::requested_camera_vision(
+    EntityId camera_handle, CameraVisionSetting setting) const {
     std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoise_.find(camera_handle);
-    if (it != requested_camera_vision_denoise_.end()) {
-        return it->second.enabled;
-    }
-    return std::nullopt;
+    const auto it = requested_camera_vision_.find(camera_handle);
+    if (it == requested_camera_vision_.end()) return std::nullopt;
+    const auto& slot = it->second[static_cast<std::size_t>(setting)];
+    if (slot.sequence == 0) return std::nullopt;
+    return slot;
 }
 
-std::optional<CameraVisionDenoiser> SharedDataHub::requested_camera_vision_denoiser(
-    EntityId camera_handle) const {
+void SharedDataHub::acknowledge_camera_vision(EntityId camera_handle,
+                                              CameraVisionSetting setting,
+                                              std::uint64_t applied_sequence) {
     std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoiser_.find(camera_handle);
-    if (it != requested_camera_vision_denoiser_.end()) return it->second.type;
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_denoiser(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoiser_.find(camera_handle);
-    if (it != requested_camera_vision_denoiser_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_denoiser_.erase(it);
-    }
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_reblur_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_reblur_settings_.find(camera_handle);
-    if (it != requested_camera_vision_reblur_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_pt_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_pt_settings_.find(camera_handle);
-    if (it != requested_camera_vision_pt_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_restir_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_restir_settings_.find(camera_handle);
-    if (it != requested_camera_vision_restir_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_relax_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_relax_settings_.find(camera_handle);
-    if (it != requested_camera_vision_relax_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_reblur_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_reblur_settings_.find(camera_handle);
-    if (it != requested_camera_vision_reblur_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_reblur_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_pt_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_pt_settings_.find(camera_handle);
-    if (it != requested_camera_vision_pt_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_pt_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_restir_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_restir_settings_.find(camera_handle);
-    if (it != requested_camera_vision_restir_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_restir_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_relax_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_relax_settings_.find(camera_handle);
-    if (it != requested_camera_vision_relax_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_relax_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_denoise(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoise_.find(camera_handle);
-    if (it != requested_camera_vision_denoise_.end() &&
-        it->second.sequence <= applied_sequence) {
-        requested_camera_vision_denoise_.erase(it);
-    }
-}
-
-std::optional<bool> SharedDataHub::requested_camera_vision_accumulation(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_accumulation_.find(camera_handle);
-    if (it != requested_camera_vision_accumulation_.end()) {
-        return it->second.enabled;
-    }
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_accumulation(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_accumulation_.find(camera_handle);
-    if (it != requested_camera_vision_accumulation_.end() &&
-        it->second.sequence <= applied_sequence) {
-        requested_camera_vision_accumulation_.erase(it);
-    }
-}
-
-std::optional<bool> SharedDataHub::requested_camera_vision_stable_planes(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_stable_planes_.find(camera_handle);
-    if (it != requested_camera_vision_stable_planes_.end()) {
-        return it->second.enabled;
-    }
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_stable_planes(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_stable_planes_.find(camera_handle);
-    if (it != requested_camera_vision_stable_planes_.end() &&
-        it->second.sequence <= applied_sequence) {
-        requested_camera_vision_stable_planes_.erase(it);
+    const auto it = requested_camera_vision_.find(camera_handle);
+    if (it == requested_camera_vision_.end()) return;
+    auto& slot = it->second[static_cast<std::size_t>(setting)];
+    if (slot.sequence != 0 && slot.sequence <= applied_sequence) {
+        slot = CameraVisionRequest{};
     }
 }
 
 void SharedDataHub::clear_camera_state_updates(EntityId camera_handle) {
     std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
     pending_camera_state_updates_.erase(camera_handle);
-    requested_camera_vision_denoise_.erase(camera_handle);
-    requested_camera_vision_denoiser_.erase(camera_handle);
-    requested_camera_vision_reblur_settings_.erase(camera_handle);
-    requested_camera_vision_pt_settings_.erase(camera_handle);
-    requested_camera_vision_restir_settings_.erase(camera_handle);
-    requested_camera_vision_relax_settings_.erase(camera_handle);
-    requested_camera_vision_accumulation_.erase(camera_handle);
-    requested_camera_vision_stable_planes_.erase(camera_handle);
+    requested_camera_vision_.erase(camera_handle);
 }
 
 void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {

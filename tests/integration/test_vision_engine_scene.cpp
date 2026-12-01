@@ -91,10 +91,10 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_accumulation(camera) &&
                    !Corona::API::get_requested_vision_stable_planes(camera),
                "acknowledged getters must retain applied settings after pending commands are drained");
-        expect(!hub.requested_camera_vision_denoise(camera) &&
-                   !hub.requested_camera_vision_denoiser(camera) &&
-                   !hub.requested_camera_vision_accumulation(camera) &&
-                   !hub.requested_camera_vision_stable_planes(camera) &&
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::Denoise) &&
+                   !hub.requested_camera_vision(camera, Corona::CameraVisionSetting::Denoiser) &&
+                   !hub.requested_camera_vision(camera, Corona::CameraVisionSetting::Accumulation) &&
+                   !hub.requested_camera_vision(camera, Corona::CameraVisionSetting::StablePlanes) &&
                    hub.drain_camera_state_updates().empty() && hub.drain_camera_moves().empty(),
                "the command boundary must consume updates and retire their acknowledged requests");
         expect(before->vision_render_mode == CameraVisionRenderMode::PathTracing && before->vision_denoise &&
@@ -133,7 +133,7 @@ struct VisionEngineSceneTest {
         expect(Corona::API::get_vision_denoise(handle),
                "new camera denoise must retain its enabled default");
         expect(Corona::API::get_requested_vision_denoise(handle) &&
-                   !hub.requested_camera_vision_denoise(handle).has_value(),
+                   !hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value(),
                "new cameras must have no retained denoise request");
         // Exercise queued false -> true transitions independently of defaults.
         { auto camera = Corona::find_camera(handle); camera->vision_denoise = false; }
@@ -169,8 +169,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = updates[0].vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoise(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    Corona::API::get_requested_vision_denoise(handle),
                "acknowledged requests must be erased and persistence must fall back to committed state");
         expect(Corona::API::get_vision_denoise(handle) &&
@@ -194,8 +194,8 @@ struct VisionEngineSceneTest {
                    updates[0].fields == (CameraStateUpdateField::VisionRenderMode |
                                          CameraStateUpdateField::VisionDenoise),
                "merging a later algorithm command must retain pending denoise");
-        hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoise(handle).has_value(),
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value(),
                "a merged command sequence must acknowledge its earlier denoise field");
 
         Corona::API::set_vision_render_mode("restir", handle);
@@ -230,7 +230,7 @@ struct VisionEngineSceneTest {
                    updates[0].fields == (CameraStateUpdateField::VisionRenderMode |
                                          CameraStateUpdateField::VisionDenoise),
                "explicit persisted false must override the legacy SVGF default");
-        expect(hub.requested_camera_vision_denoise(handle).has_value() &&
+        expect(hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    !Corona::API::get_requested_vision_denoise(handle),
                "an in-flight false request must remain a present false preference");
 
@@ -244,15 +244,15 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = in_flight.vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoise(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, in_flight.sequence);
         expect(hub.camera_row(handle)->vision_denoise && !Corona::API::get_vision_denoise(handle) &&
-                   hub.requested_camera_vision_denoise(handle).has_value() &&
+                   hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    !Corona::API::get_requested_vision_denoise(handle),
                "acknowledging an older in-flight request must not erase a newer queued false");
         updates = hub.drain_camera_state_updates();
         expect(updates.size() == 1 && !updates[0].vision_denoise,
                "newer false must remain queued after the old request is acknowledged");
-        hub.acknowledge_camera_vision_denoise(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, in_flight.sequence);
         expect(!Corona::API::get_requested_vision_denoise(handle),
                "a repeated old acknowledgement must not erase a newer in-flight request");
         {
@@ -260,8 +260,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = updates[0].vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoise(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    !Corona::API::get_requested_vision_denoise(handle),
                "latest acknowledgement must remove transient state and expose committed false");
         {
@@ -276,7 +276,7 @@ struct VisionEngineSceneTest {
         updates = hub.drain_camera_state_updates();
         Corona::API::set_vision_denoise(true, handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_denoise(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear both queued and in-flight denoise requests");
         const auto releases = hub.drain_camera_releases();
@@ -300,16 +300,16 @@ struct VisionEngineSceneTest {
                "save must see the accepted accumulation request before render-thread commit");
         const auto old_sequence = updates[0].sequence;
         Corona::API::set_vision_accumulation(false, handle);
-        hub.acknowledge_camera_vision_accumulation(handle, old_sequence);
-        expect(hub.requested_camera_vision_accumulation(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Accumulation, old_sequence);
+        expect(hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Accumulation).has_value() &&
                    !Corona::API::get_requested_vision_accumulation(handle),
                "a stale ACK must not erase a newer explicit false");
         updates = hub.drain_camera_state_updates();
         expect(updates.size() == 1 && !updates[0].vision_accumulation &&
                    updates[0].fields == CameraStateUpdateField::VisionAccumulation,
                "the accumulation setter must change only its own field");
-        hub.acknowledge_camera_vision_accumulation(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_accumulation(handle).has_value(),
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Accumulation, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Accumulation).has_value(),
                "committed accumulation requests must retire");
 
         for (const auto* mode : {"path_tracing", "restir"}) {
@@ -329,8 +329,8 @@ struct VisionEngineSceneTest {
                 camera->vision_denoise = updates[0].vision_denoise;
             }
             hub.publish_camera_snapshot();
-            hub.acknowledge_camera_vision_accumulation(handle, updates[0].sequence);
-            hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
+            hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Accumulation, updates[0].sequence);
+            hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
             expect(Corona::API::get_vision_render_mode(handle) == mode &&
                        Corona::API::get_vision_accumulation(handle) && Corona::API::get_vision_denoise(handle),
                    "camera snapshots must expose three independent settings");
@@ -346,7 +346,7 @@ struct VisionEngineSceneTest {
                "an explicit saved false must override the legacy progressive default");
         Corona::API::set_vision_accumulation(true, handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_accumulation(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Accumulation).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear queued and in-flight accumulation preferences");
         hub.drain_camera_releases();
@@ -358,7 +358,7 @@ struct VisionEngineSceneTest {
         const auto other = create_test_camera();
         expect(Corona::API::get_vision_stable_planes(handle) &&
                    Corona::API::get_requested_vision_stable_planes(handle) &&
-                   !hub.requested_camera_vision_stable_planes(handle).has_value(),
+                   !hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value(),
                "new cameras must enable stable planes without a pending request");
         Corona::API::set_vision_stable_planes(false, handle);
         expect(hub.camera_row(handle)->vision_stable_planes && !Corona::API::get_vision_stable_planes(handle) &&
@@ -378,10 +378,10 @@ struct VisionEngineSceneTest {
             camera->vision_stable_planes = in_flight.vision_stable_planes;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_stable_planes(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes, in_flight.sequence);
         expect(!hub.camera_row(handle)->vision_stable_planes && Corona::API::get_vision_stable_planes(handle) &&
                    Corona::API::get_requested_vision_stable_planes(handle) &&
-                   hub.requested_camera_vision_stable_planes(handle).has_value(),
+                   hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value(),
                "an old stable-plane acknowledgement must preserve the newer request");
         for (const auto* mode : {"path_tracing", "restir", "ssat"}) {
             Corona::API::set_vision_stable_planes(false, handle);
@@ -402,8 +402,8 @@ struct VisionEngineSceneTest {
                 camera->vision_render_mode = updates[0].vision_render_mode;
             }
             hub.publish_camera_snapshot();
-            hub.acknowledge_camera_vision_stable_planes(handle, updates[0].sequence);
-            expect(!hub.requested_camera_vision_stable_planes(handle).has_value() &&
+            hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes, updates[0].sequence);
+            expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value() &&
                        !Corona::API::get_requested_vision_stable_planes(handle) &&
                        Corona::API::get_vision_stable_planes(other),
                    "stable-plane acknowledgement must expose committed state without changing other cameras");
@@ -417,7 +417,7 @@ struct VisionEngineSceneTest {
         hub.drain_camera_state_updates();
         Corona::API::set_vision_stable_planes(false, handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_stable_planes(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear queued and in-flight stable-plane requests");
         hub.drain_camera_releases();
@@ -429,7 +429,7 @@ struct VisionEngineSceneTest {
         const auto handle = create_test_camera();
         const auto other = create_test_camera();
         expect(Corona::API::get_vision_denoiser(handle) == "reblur" &&
-                   !hub.requested_camera_vision_denoiser(handle).has_value(),
+                   !hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value(),
                "new cameras must retain REBLUR without a pending override");
         { auto camera = Corona::find_camera(handle); camera->vision_denoiser = CameraVisionDenoiser::Scene; }
         hub.publish_camera_snapshot();
@@ -454,8 +454,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = in_flight.vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoiser(handle, in_flight.sequence);
-        hub.acknowledge_camera_vision_denoise(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoiser, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, in_flight.sequence);
         expect(hub.camera_row(handle)->vision_denoiser == CameraVisionDenoiser::ReBLUR &&
                    Corona::API::get_vision_denoiser(handle) == "svgf" &&
                    Corona::API::get_requested_vision_denoiser(handle) == "svgf",
@@ -468,8 +468,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoiser = updates[0].vision_denoiser;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoiser(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoiser(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoiser, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value() &&
                    Corona::API::get_requested_vision_denoiser(handle) == "svgf" &&
                    Corona::API::get_vision_denoise(handle),
                "acknowledged denoiser preferences must fall back to committed state");
@@ -477,7 +477,7 @@ struct VisionEngineSceneTest {
         expect(hub.drain_camera_state_updates().empty(), "unknown denoisers must be ignored");
         Corona::API::set_vision_denoiser("scene", handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_denoiser(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear pending denoiser preferences");
         hub.drain_camera_releases();
@@ -496,7 +496,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_reblur_settings(other) == "{}",
                "REBLUR preferences must remain camera-local and persistable while in flight");
         Corona::API::set_vision_reblur_settings(R"({"max_history":20})", camera);
-        hub.acknowledge_camera_vision_reblur_settings(camera, updates[0].sequence);
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_reblur_settings(camera) == R"({"max_history":20})",
                "older acknowledgements must preserve newer REBLUR settings");
         updates = hub.drain_camera_state_updates();
@@ -505,13 +505,13 @@ struct VisionEngineSceneTest {
             state->vision_reblur_settings = updates[0].vision_reblur_settings;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_reblur_settings(camera, updates[0].sequence);
-        expect(!hub.requested_camera_vision_reblur_settings(camera).has_value() &&
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings, updates[0].sequence);
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings).has_value() &&
                    Corona::API::get_requested_vision_reblur_settings(camera) == R"({"max_history":20})",
                "saving after acknowledgement must use the committed camera values");
         Corona::API::set_vision_reblur_settings("{}", camera);
         hub.enqueue_camera_release({camera});
-        expect(!hub.requested_camera_vision_reblur_settings(camera) && hub.drain_camera_state_updates().empty(),
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings) && hub.drain_camera_state_updates().empty(),
                "camera release must discard REBLUR requests");
         hub.drain_camera_releases();
         destroy_test_camera(camera);
@@ -532,7 +532,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_relax_settings(other) == "{}",
                "RELAX preferences must remain camera-local and persistable while in flight");
         Corona::API::set_vision_relax_settings(R"({"diffuse_history":20})", camera);
-        hub.acknowledge_camera_vision_relax_settings(camera, updates[0].sequence);
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_relax_settings(camera) == R"({"diffuse_history":20})",
                "older acknowledgements must preserve newer RELAX settings");
         updates = hub.drain_camera_state_updates();
@@ -541,13 +541,13 @@ struct VisionEngineSceneTest {
             state->vision_relax_settings = updates[0].vision_relax_settings;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_relax_settings(camera, updates[0].sequence);
-        expect(!hub.requested_camera_vision_relax_settings(camera).has_value() &&
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings, updates[0].sequence);
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings).has_value() &&
                    Corona::API::get_requested_vision_relax_settings(camera) == R"({"diffuse_history":20})",
                "saving after acknowledgement must use the committed camera values");
         Corona::API::set_vision_relax_settings("{}", camera);
         hub.enqueue_camera_release({camera});
-        expect(!hub.requested_camera_vision_relax_settings(camera) && hub.drain_camera_state_updates().empty(),
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings) && hub.drain_camera_state_updates().empty(),
                "camera release must discard RELAX requests");
         hub.drain_camera_releases();
         destroy_test_camera(camera);
@@ -684,7 +684,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_pt_settings(second) == "{}",
                "PT preferences must be persistable while in flight and independent per camera");
         Corona::API::set_vision_pt_settings(R"({"max_depth":8})", first);
-        hub.acknowledge_camera_vision_pt_settings(first, updates[0].sequence);
+        hub.acknowledge_camera_vision(first, Corona::CameraVisionSetting::PtSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_pt_settings(first) == R"({"max_depth":8})",
                "an older acknowledgement must not discard a newer PT preference");
         hub.clear_camera_state_updates(first);
@@ -761,7 +761,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_restir_settings(second) == "{}",
                "ReSTIR settings must be queued independently per camera and persist while in flight");
         Corona::API::set_vision_restir_settings(R"({"direct":{"max_age":8}})", first);
-        hub.acknowledge_camera_vision_restir_settings(first, updates[0].sequence);
+        hub.acknowledge_camera_vision(first, Corona::CameraVisionSetting::RestirSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_restir_settings(first) == R"({"direct":{"max_age":8}})",
                "an old acknowledgement must retain a newer ReSTIR request");
         hub.clear_camera_state_updates(first);
