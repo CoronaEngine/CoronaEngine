@@ -198,7 +198,7 @@ class EngineRuntime {
 
     /// 拥有本运行时的服务实例（命令通道）。声明在最前，最后析构。
     std::unique_ptr<RuntimeContext> context_;
-    Kernel::KernelContext& kernel_;     ///< KernelContext 引用
+    Kernel::KernelContext* kernel_{nullptr};  ///< 本运行时拥有的 KernelContext
     std::atomic<bool> initialized_;     ///< 初始化标志
     std::atomic<bool> running_;         ///< 运行标志
     std::atomic<bool> exit_requested_;  ///< 退出请求标志
