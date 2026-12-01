@@ -207,4 +207,7 @@ class EngineRuntime {
     float last_frame_time_;  ///< 上一帧时间（秒）
 };
 
+/// 已经完成的 DAG tick 边界次数（单调递增）。宿主用它确认"引擎又跑了一帧"。
+[[nodiscard]] std::uint64_t tick_boundary_count() noexcept;
+
 }  // namespace Corona

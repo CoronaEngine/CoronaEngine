@@ -91,9 +91,26 @@ void Engine::shutdown() {
 
 void Engine::tick(double delta_seconds) {
     if (impl_ == nullptr || impl_->runtime == nullptr) return;
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto before = Corona::tick_boundary_count();
     impl_->runtime->step();
+
+    // Advance: when tick() returns, at least one engine frame has run. Bounded so a paused
+    // DAG cannot hang the host.
+    const auto deadline = started + std::chrono::milliseconds(200);
+    while (Corona::tick_boundary_count() == before &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    // Pace: honour the host's requested wall time for this frame.
     if (delta_seconds > 0.0) {
-        std::this_thread::sleep_for(std::chrono::duration<double>(delta_seconds));
+        const auto wanted = std::chrono::duration<double>(delta_seconds);
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        if (elapsed < wanted) {
+            std::this_thread::sleep_for(wanted - elapsed);
+        }
     }
 }
 

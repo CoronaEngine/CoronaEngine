@@ -40,6 +40,14 @@
 
 namespace Corona {
 
+namespace {
+std::atomic<std::uint64_t> g_tick_boundaries{0};
+}  // namespace
+
+std::uint64_t tick_boundary_count() noexcept {
+    return g_tick_boundaries.load(std::memory_order_acquire);
+}
+
 // 保存 UiSystem 指针，用于主循环中直接调用
 static Systems::UiSystem* g_ui_system_ = nullptr;
 
@@ -170,6 +178,7 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineO
     // Environment 跨 Optics（光照）与 Mechanics（重力/固定步长）两个消费者，
     // 且 Mechanics 在 DAG 里排在 Optics 之前 —— 只有在边界应用才能同 tick 生效。
     sys_mgr->set_tick_boundary_hook([]() {
+        g_tick_boundaries.fetch_add(1, std::memory_order_release);
         // 结构命令最先应用：它们决定"本 tick 存在哪些实体"（ECS 单写者边界，P1）。
         // 必须在场景成员命令之前 —— 同 tick 的成员命令要能看到刚创建出来的实体。
         Corona::Ecs::apply_pending_structural_commands();
