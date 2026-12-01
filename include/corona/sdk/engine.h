@@ -13,13 +13,10 @@ class Scene;
 
 /// A runtime the host already initialized. The SDK borrows it instead of owning one, which is
 /// how the engine re-embeds the SDK later without handing over its lifecycle.
-struct EngineAttachment {
-    void* runtime{nullptr};
-};
 
 /// The engine, from the consumer's point of view: initialize, tick, shut down.
 ///
-/// `tick()` must be called from the thread that created (or attached) the engine. Writes made
+/// `tick()` must be called from the thread that created the engine. Writes made
 /// from any thread land at the next `tick()`; reads never block.
 class Engine {
    public:
@@ -30,7 +27,6 @@ class Engine {
     static Result<Engine> create(const EngineDesc& desc = {});
 
     /// Borrow an already initialized runtime. The SDK does not start, stop or destroy it.
-    static Result<Engine> attach(const EngineAttachment& attachment);
 
     ~Engine();
 

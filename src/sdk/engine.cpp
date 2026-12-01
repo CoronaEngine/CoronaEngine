@@ -87,18 +87,6 @@ Result<Engine> Engine::create(const EngineDesc& desc) {
     return engine;
 }
 
-Result<Engine> Engine::attach(const EngineAttachment& attachment) {
-    if (attachment.runtime == nullptr) {
-        return Status::InvalidArgument;
-    }
-    if (g_engine_alive.exchange(true)) {
-        return Status::Internal;
-    }
-    Engine engine;
-    engine.impl_->runtime = static_cast<Corona::EngineRuntime*>(attachment.runtime);
-    engine.impl_->systems = 0;
-    return engine;
-}
 
 void Engine::tick(double delta_seconds) {
     if (!impl_ || impl_->runtime == nullptr) return;
