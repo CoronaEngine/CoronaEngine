@@ -43,7 +43,14 @@ configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/corona-sdk-config.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/corona-sdk)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config-version.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMinorVersion)
+install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config-version.cmake
+        ${PROJECT_SOURCE_DIR}/include/corona/sdk/README.md
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/corona-sdk
         COMPONENT corona-sdk)
 
