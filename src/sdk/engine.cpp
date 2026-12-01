@@ -29,16 +29,6 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
     return runtime;
 }
 
-std::uint64_t to_sdk_capabilities(std::uint32_t systems) {
-    std::uint64_t caps = 0;
-    if ((systems & kSystemGeometry) != 0) caps |= 1ull << 0;
-    if ((systems & kSystemMechanics) != 0) caps |= 1ull << 1;
-    if ((systems & kSystemOptics) != 0) caps |= 1ull << 2;
-    if ((systems & kSystemAcoustics) != 0) caps |= 1ull << 4;
-    if ((systems & kSystemDisplay) != 0) caps |= 1ull << 3;
-    if ((systems & kSystemNetwork) != 0) caps |= 1ull << 6;
-    return caps;
-}
 
 }  // namespace
 
@@ -134,10 +124,6 @@ Status Engine::flush() {
     return Status::Ok;
 }
 
-std::uint64_t Engine::capabilities() const {
-    if (impl_ == nullptr || impl_->runtime == nullptr) return 0;
-    return to_sdk_capabilities(impl_->systems);
-}
 
 Result<Scene> Engine::create_scene(const SceneDesc& desc) {
     if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;
