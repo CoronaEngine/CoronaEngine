@@ -709,6 +709,28 @@ struct CameraStateUpdateCommand {
     std::shared_ptr<CameraCommandAuthority> authority;
 };
 
+/// 一台相机请求过的某一项 Vision 设置。三种 payload 共用一份存储：
+/// 开关类用 enabled，去噪器用 denoiser，*Settings 用 json。
+struct CameraVisionRequest {
+    bool enabled{false};
+    CameraVisionDenoiser denoiser{CameraVisionDenoiser::Scene};
+    nlohmann::json json = nlohmann::json::object();
+    std::uint64_t sequence{0};
+};
+
+enum class CameraVisionSetting : std::uint8_t {
+    Denoise = 0,
+    Denoiser,
+    Accumulation,
+    StablePlanes,
+    ReblurSettings,
+    PtSettings,
+    RestirSettings,
+    RelaxSettings,
+};
+
+constexpr std::size_t kCameraVisionSettingCount = 8;
+
 struct CameraReleaseCommand {
     EntityId camera_handle{};
 };
@@ -987,38 +1009,12 @@ class SharedDataHub {
     [[nodiscard]] std::optional<DefaultSurfaceUpdate> default_surface() const;
     void enqueue_camera_state_update(CameraStateUpdateCommand command);
     std::vector<CameraStateUpdateCommand> drain_camera_state_updates();
-    [[nodiscard]] std::optional<bool> requested_camera_vision_denoise(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_denoise(EntityId camera_handle,
-                                          std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<CameraVisionDenoiser> requested_camera_vision_denoiser(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_denoiser(EntityId camera_handle,
-                                           std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_reblur_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_reblur_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_pt_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_pt_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_restir_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_restir_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_relax_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_relax_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<bool> requested_camera_vision_accumulation(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_accumulation(EntityId camera_handle,
-                                               std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<bool> requested_camera_vision_stable_planes(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_stable_planes(EntityId camera_handle,
-                                               std::uint64_t applied_sequence);
+    /// 相机请求过的 Vision 设置：标量开关用 enabled，去噪器用 denoiser，
+    /// *Settings 用 json。sequence 用于"渲染器慢一帧时不要用旧值覆盖新请求"。
+    [[nodiscard]] std::optional<CameraVisionRequest> requested_camera_vision(
+        EntityId camera_handle, CameraVisionSetting setting) const;
+    void acknowledge_camera_vision(EntityId camera_handle, CameraVisionSetting setting,
+                                   std::uint64_t applied_sequence);
     void clear_camera_state_updates(EntityId camera_handle);
     void enqueue_camera_release(CameraReleaseCommand command);
     std::vector<CameraReleaseCommand> drain_camera_releases();
@@ -1062,42 +1058,9 @@ class SharedDataHub {
     mutable std::mutex camera_state_update_mutex_;
     std::unordered_map<EntityId, CameraStateUpdateCommand>
         pending_camera_state_updates_;
-    struct RequestedCameraBool {
-        bool enabled{false};
-        std::uint64_t sequence{};
-    };
-    struct RequestedCameraDenoiser {
-        CameraVisionDenoiser type{CameraVisionDenoiser::Scene};
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedCameraDenoiser> requested_camera_vision_denoiser_;
-    struct RequestedReblurSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedReblurSettings> requested_camera_vision_reblur_settings_;
-    struct RequestedPtSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    struct RequestedRestirSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedPtSettings> requested_camera_vision_pt_settings_;
-    std::unordered_map<EntityId, RequestedRestirSettings> requested_camera_vision_restir_settings_;
-    struct RequestedRelaxSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedRelaxSettings> requested_camera_vision_relax_settings_;
-    // Retained after drain until the render thread commits or discards the request.
-    std::unordered_map<EntityId, RequestedCameraBool>
-        requested_camera_vision_denoise_;
-    std::unordered_map<EntityId, RequestedCameraBool>
-        requested_camera_vision_accumulation_;
-    std::unordered_map<EntityId, RequestedCameraBool>
-        requested_camera_vision_stable_planes_;
+    // 每台相机每个 setting 一份请求值：drain 之后保留，直到渲染线程确认或丢弃。
+    std::unordered_map<EntityId, std::array<CameraVisionRequest, kCameraVisionSettingCount>>
+        requested_camera_vision_;
     std::uint64_t camera_state_update_sequence_{0};
     // 相机释放：Fifo（不可合并 —— 创建/销毁顺序有意义），P5 起统一走 CommandBuffer
     Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
