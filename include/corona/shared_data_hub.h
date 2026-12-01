@@ -959,8 +959,6 @@ class SharedDataHub {
     /// 摘掉该图的写租约表项（拥有者线程的销毁原语与 `destroy_image` 共用）。
     void forget_image_lock(EntityId handle);
     [[nodiscard]] ImageAccess image_write(EntityId handle);
-    [[nodiscard]] ImageReadAccess image_read(EntityId handle);
-    [[nodiscard]] std::vector<EntityId> image_handles();
 
     // ---- 变换（P2）：外部写走命令，外部读走快照 ----
     void enqueue_transform_update(TransformUpdateCommand command);
@@ -977,7 +975,6 @@ class SharedDataHub {
     /// 从几何槽位重建整份快照（Geometry，DAG 线程；每 tick 末尾调用）
     void publish_geometry_scene_snapshot();
     /// 当前快照（任意线程，可为 nullptr）
-    [[nodiscard]] std::shared_ptr<const GeometrySceneSnapshot> geometry_scene_snapshot() const;
     /// 某个几何句柄的当前快照行
     [[nodiscard]] std::optional<GeometrySceneRow> geometry_scene_row(EntityId geometry_handle) const;
 
@@ -1038,9 +1035,6 @@ class SharedDataHub {
     void clear_camera_state_updates(EntityId camera_handle);
     void enqueue_camera_release(CameraReleaseCommand command);
     std::vector<CameraReleaseCommand> drain_camera_releases();
-    void set_viewport_ui_mode(EntityId camera_handle, ViewportUiMode mode);
-    void set_viewport_ui_calibration(EntityId camera_handle,
-                                     const ViewportUiCalibration& calibration);
     [[nodiscard]] ViewportUiState viewport_ui_state(EntityId camera_handle) const;
     /// 远端 CEF 重构引入：直接写/清 session store 里的指针状态
 

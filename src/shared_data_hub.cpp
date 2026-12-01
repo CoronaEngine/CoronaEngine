@@ -182,19 +182,6 @@ ImageAccess SharedDataHub::image_write(EntityId handle) {
     std::unique_lock<std::shared_mutex> lock(*owner);
     return ImageAccess(std::move(lock), std::move(owner), handle, Ecs::try_get<ImageDevice>(handle));
 }
-ImageReadAccess SharedDataHub::image_read(EntityId handle) {
-    auto owner = image_lock_for(handle);
-    std::shared_lock<std::shared_mutex> lock(*owner);
-    return ImageReadAccess(std::move(lock), std::move(owner), handle,
-                           Ecs::try_get<ImageDevice>(handle));
-}
-std::vector<EntityId> SharedDataHub::image_handles() {
-    std::vector<EntityId> handles;
-    for (const auto entity : Ecs::view<ImageDevice>()) {
-        handles.push_back(Ecs::to_handle(entity));
-    }
-    return handles;
-}
 
 namespace {
 
@@ -470,9 +457,6 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
     geometry_scene_snapshot_.publish(std::move(snapshot));
 }
 
-std::shared_ptr<const GeometrySceneSnapshot> SharedDataHub::geometry_scene_snapshot() const {
-    return geometry_scene_snapshot_.read();
-}
 
 std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geometry_handle) const {
     if (geometry_handle == 0) {
@@ -857,28 +841,7 @@ std::vector<CameraReleaseCommand> SharedDataHub::drain_camera_releases() {
     return camera_releases_.drain();
 }
 
-void SharedDataHub::set_viewport_ui_mode(EntityId camera_handle, ViewportUiMode mode) {
-    if (camera_handle == 0) {
-        return;
-    }
 
-    std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
-    auto& state = viewport_ui_states_[camera_handle];
-    state.camera_handle = camera_handle;
-    state.mode = mode;
-}
-
-void SharedDataHub::set_viewport_ui_calibration(EntityId camera_handle,
-                                                const ViewportUiCalibration& calibration) {
-    if (camera_handle == 0) {
-        return;
-    }
-
-    std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
-    auto& state = viewport_ui_states_[camera_handle];
-    state.camera_handle = camera_handle;
-    state.calibration = calibration;
-}
 
 ViewportUiState SharedDataHub::viewport_ui_state(EntityId camera_handle) const {
     std::lock_guard<std::mutex> lock(viewport_ui_mutex_);

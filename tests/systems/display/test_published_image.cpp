@@ -57,7 +57,8 @@ void retirement_waits_for_image_access_and_receipt_writeback() {
     auto completed = std::async(std::launch::async, [&]() {
         retirement.wait([&]() { waiting.set_value(); });
         // Acquiring here also proves the storage lock died before the lease.
-        expect(hub.image_read(handle)->consumed_receipt.serial == 7, "retirement must observe final consumed receipt");
+        expect(Corona::Ecs::try_get<Corona::ImageDevice>(handle)->consumed_receipt.serial == 7,
+               "retirement must observe final consumed receipt");
     });
     entered.wait();
     expect(completed.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout,
@@ -123,7 +124,8 @@ void partial_image_acquisition_releases_image_and_surface_leases() {
     surface.retire(1).wait();
     Corona::Ecs::destroy_image_entity(optics_id);
     Corona::Ecs::destroy_image_entity(ui_id);
-    expect(hub.image_handles().empty(), "retirement must leave no occupied slots");
+    expect(Corona::Ecs::view<Corona::ImageDevice>().empty(),
+           "retirement must leave no occupied slots");
 }
 
 void acquired_image_replaces_stale_frame_metadata() {
