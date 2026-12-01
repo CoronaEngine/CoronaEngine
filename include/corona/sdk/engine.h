@@ -42,8 +42,6 @@ class Engine {
     /// Settle pending writes without advancing a frame.
     Status flush();
 
-    /// Bitmask of the system families this engine actually assembled.
-    [[nodiscard]] std::uint64_t capabilities() const;
 
     // ---- scenes --------------------------------------------------------------------
     Result<Scene> create_scene(const SceneDesc& desc = {});

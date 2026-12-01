@@ -35,7 +35,6 @@ Engine& engine = Engine::instance();
 | `explicit operator bool()` | 是否处于已初始化状态 |
 | `void tick(double dt)` | 推进一帧；`dt` 只是宿主的节奏提示 |
 | `Status flush()` | 等待已入队的写入被 DAG 边界消费，**不推进帧**；超时返回 `Internal` |
-| `std::uint64_t capabilities()` | 当前装配的系统族位掩码 |
 | `Result<Scene> create_scene(const SceneDesc& = {})` | 新建场景 |
 | `Status destroy_scene(Scene)` | 销毁场景 |
 | `std::vector<Scene> scenes()` | 枚举当前所有场景 |
@@ -53,7 +52,6 @@ desc.tick_rate = 120;
 if (engine.initialize(desc) != Status::Ok) return 1;
 
 if (!engine) { /* 未初始化 */ }
-const std::uint64_t caps = engine.capabilities();   // 位掩码，见 types.h 的 kSystem*
 
 engine.tick(1.0 / 60.0);                // 推进一帧
 engine.flush();                          // 等写入被边界消费（不推进帧）

@@ -28,7 +28,6 @@ int main() {
     CHECK(!static_cast<bool>(engine));
     engine.tick(0.0);
     CHECK(engine.flush() == Status::ShuttingDown);
-    CHECK(engine.capabilities() == 0);
     CHECK(engine.create_scene().status() == Status::ShuttingDown);
 
     EngineDesc desc{};
@@ -37,7 +36,6 @@ int main() {
 
     CHECK(Engine::instance().initialize(desc) == Status::Ok);
     CHECK(static_cast<bool>(engine));
-    CHECK(engine.capabilities() != 0);
 
     // Initializing again is a no-op, not a second runtime.
     CHECK(Engine::instance().initialize(desc) == Status::Ok);
