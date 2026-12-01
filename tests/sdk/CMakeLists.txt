@@ -24,6 +24,19 @@ if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_multi_scene_tests)
 endif()
 add_test(NAME SdkMultiSceneTests COMMAND corona_sdk_multi_scene_tests)
+
+# 模型复用：一次异步导入，多个 actor 共享同一份资源。
+add_executable(corona_sdk_model_reuse_tests
+    test_model_reuse.cpp
+)
+target_link_libraries(corona_sdk_model_reuse_tests PRIVATE corona::sdk)
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_model_reuse_tests)
+endif()
+set(_corona_sdk_reuse_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
+if(EXISTS "${_corona_sdk_reuse_model}")
+    add_test(NAME SdkModelReuseTests COMMAND corona_sdk_model_reuse_tests "${_corona_sdk_reuse_model}")
+endif()
 set_tests_properties(SdkSceneTests PROPERTIES TIMEOUT 180)
 
 add_executable(corona_sdk_camera_tests test_camera.cpp)

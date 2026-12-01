@@ -19,6 +19,7 @@ const char* to_string(Status status) noexcept {
         case Status::OutOfMemory: return "OutOfMemory";
         case Status::ShuttingDown: return "ShuttingDown";
         case Status::Internal: return "Internal";
+        case Status::NotReady: return "NotReady";
     }
     return "Internal";
 }

@@ -38,6 +38,12 @@ class Scene {
 
     // ---- entities -------------------------------------------------------------------
     Result<Actor> create_actor(const ActorDesc& desc);
+
+    /// 异步导入模型；立即返回句柄，用 model_state() 轮询进度。同路径同参数命中缓存。
+    /// 导入期间资源被钉住（不会被 LRU 逐出），release_model() 释放。
+    Result<ModelId> import_model(std::string_view path, const GeometryDesc& desc = {});
+    [[nodiscard]] AssetState model_state(ModelId model) const;
+    Status release_model(ModelId model);
     Status destroy_actor(Actor actor);
     [[nodiscard]] Actor actor(ActorId id) const;
     [[nodiscard]] Actor actor_by_guid(std::string_view guid) const;

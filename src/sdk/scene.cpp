@@ -11,6 +11,7 @@
 #include <corona/systems/optics/optics_commands.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -155,16 +156,91 @@ Status Scene::set_name(std::string_view name) {
     return Status::Ok;
 }
 
+Result<ModelId> Scene::import_model(std::string_view path, const GeometryDesc& desc) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (path.empty()) return Status::InvalidArgument;
+
+    // The resource id is derived from the normalised path plus the import options, so the
+    // handle is known before the background parse finishes.
+    std::filesystem::path normalized;
+    try {
+        normalized = std::filesystem::weakly_canonical(
+            std::filesystem::absolute(std::filesystem::path{std::string{path}}));
+    } catch (const std::filesystem::filesystem_error&) {
+        return Status::InvalidArgument;
+    }
+
+    Corona::Resource::ModelImportOptions options{};
+    options.scene_geometry = (desc.import_flags & 1u) != 0;
+    options.flip_uvs = (desc.import_flags & 2u) != 0;
+    options.flip_normals = (desc.import_flags & 4u) != 0;
+    options.face_normals = (desc.import_flags & 8u) != 0;
+
+    const auto uid = Corona::Resource::ResourceManager::import_uid(normalized, options);
+    if (uid == 0) return Status::InvalidArgument;
+
+    auto& manager = Corona::Resource::ResourceManager::get_instance();
+    auto& record = impl_->models[uid];
+    record.uid = uid;
+    ++record.references;
+    // Pinned while anyone holds the handle: an evicted resource would make later LOD
+    // rebuilds fail silently.
+    manager.pin(uid);
+    manager.import_async(normalized, options);
+
+    return ModelId{uid};
+}
+
+AssetState Scene::model_state(ModelId model) const {
+    if (model.bits == 0) return AssetState::Failed;
+    auto& manager = Corona::Resource::ResourceManager::get_instance();
+    const auto info = manager.entry_info(model.bits);
+    if (!info) return AssetState::Queued;
+    switch (info->state) {
+        case Corona::Resource::LoadState::Failed: return AssetState::Failed;
+        case Corona::Resource::LoadState::Ready: return AssetState::Ready;
+        case Corona::Resource::LoadState::Loading: return AssetState::Loading;
+        default: return AssetState::Queued;
+    }
+}
+
+Status Scene::release_model(ModelId model) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (model.bits == 0) return Status::InvalidArgument;
+    const auto found = impl_->models.find(model.bits);
+    if (found == impl_->models.end()) return Status::NotFound;
+
+    if (found->second.references > 0) --found->second.references;
+    if (found->second.references == 0) {
+        Corona::Resource::ResourceManager::get_instance().unpin(model.bits);
+        impl_->models.erase(found);
+    }
+    return Status::Ok;
+}
+
 Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     if (!impl_ || !impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
 
-    const std::string model_path = desc.geometry ? desc.geometry->model : std::string{};
+    const std::uint64_t reuse_uid = desc.geometry ? desc.geometry->model_id : 0;
+    const std::string model_path =
+        (desc.geometry && reuse_uid == 0) ? desc.geometry->model : std::string{};
     const auto options = import_options(desc);
 
     auto record = std::make_unique<detail::ActorRecord>();
 
-    record->model_resource_handle =
-        Corona::Ecs::request_create_model_resource(Corona::Ecs::CreateModelResourcePayload{});
+    if (reuse_uid != 0) {
+        // 复用已导入的模型：几何直接从共享资源构建，不再导入。
+        if (model_state(ModelId{reuse_uid}) != AssetState::Ready) return Status::NotReady;
+        Corona::Ecs::CreateModelResourcePayload model_payload{};
+        model_payload.value.model_id = reuse_uid;
+        record->model_resource_handle =
+            Corona::Ecs::request_create_model_resource(std::move(model_payload));
+        record->model_uid = reuse_uid;
+        ++impl_->models[reuse_uid].references;
+    } else {
+        record->model_resource_handle =
+            Corona::Ecs::request_create_model_resource(Corona::Ecs::CreateModelResourcePayload{});
+    }
     if (record->model_resource_handle == 0) return Status::Internal;
 
     record->transform_handle =
@@ -181,8 +257,10 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     geometry_payload.geometry.import_options = options;
     // An empty path needs no import; anything else enters the async import of GeometrySystem.
     geometry_payload.geometry.gpu_build_state =
-        model_path.empty() ? GeometryDevice::GpuBuildState::Ready
-                           : GeometryDevice::GpuBuildState::PendingImport;
+        reuse_uid != 0
+            ? GeometryDevice::GpuBuildState::PendingBuild
+            : (model_path.empty() ? GeometryDevice::GpuBuildState::Ready
+                                  : GeometryDevice::GpuBuildState::PendingImport);
     geometry_payload.model_source.path_utf8 = model_path;
     record->geometry_handle = Corona::Ecs::request_create_geometry(std::move(geometry_payload));
     if (record->geometry_handle == 0) return Status::Internal;
@@ -247,6 +325,18 @@ Status Scene::destroy_actor(Actor actor) {
     Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::RemoveActor,
                                record->actor_handle);
     impl_->by_guid.erase(record->guid);
+
+    // A reused model is pinned while any actor references it; the last one releases it.
+    if (record->model_uid != 0) {
+        const auto model = impl_->models.find(record->model_uid);
+        if (model != impl_->models.end() && model->second.references > 0) {
+            --model->second.references;
+            if (model->second.references == 0) {
+                Corona::Resource::ResourceManager::get_instance().unpin(record->model_uid);
+                impl_->models.erase(model);
+            }
+        }
+    }
 
     // Children first: a profile without its optics or geometry is not a usable actor.
     if (record->profile_handle != 0) {

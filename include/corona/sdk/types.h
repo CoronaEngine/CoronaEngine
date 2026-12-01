@@ -25,6 +25,11 @@ inline constexpr std::uint32_t kStructVersion = 1;
 
 /// 64-bit, generation over index. A destroyed entity's id keeps its index but loses its
 /// generation, so a stale handle can be told apart from a live one.
+/// 已导入模型的句柄（异步导入，见 Scene::import_model）。0 表示无效。
+struct ModelId {
+    std::uint64_t bits{0};
+};
+
 struct ActorId {
     std::uint64_t bits{0};
 };
@@ -85,6 +90,8 @@ enum class BodyType : std::uint32_t { Static, Dynamic, Phantom };
 struct GeometryDesc {
     CoronaHeader header;
     std::string model;              ///< empty means an entity with no model
+    /// 非 0 时复用 Scene::import_model 的句柄，`model` 被忽略。
+    std::uint64_t model_id{0};
     std::uint32_t import_flags{0};  ///< ModelImportOptions::cache_key()
     float scale{1.0f};
 };
