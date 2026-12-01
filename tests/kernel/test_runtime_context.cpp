@@ -1,6 +1,6 @@
 // The runtime context owns service instances so they can be created and destroyed on purpose.
-// These checks pin the two properties the transition depends on: an owned instance wins over the
-// process-wide fallback, and destroying a context hands the previous one back.
+// One engine per process: a context becomes the current one while it lives, and scenes (not more
+// engines) are how a process holds several worlds.
 
 #include <corona/kernel/runtime_context.h>
 #include <corona/systems/acoustics/acoustics_commands.h>
@@ -44,25 +44,25 @@ int main() {
         CHECK(&AcousticsCommandChannel::instance() == &owned);
         CHECK(&AcousticsCommandChannel::instance() != fallback);
 
-        {
-            // A nested context takes over and hands control back when it dies.
-            RuntimeContext nested;
-            CHECK(RuntimeContext::current() == &nested);
-            auto& nested_channel = nested.add<AcousticsCommandChannel>();
-            CHECK(&AcousticsCommandChannel::instance() == &nested_channel);
-            CHECK(&nested_channel != &owned);
-        }
-        CHECK(RuntimeContext::current() == &context);
-        CHECK(&AcousticsCommandChannel::instance() == &owned);
-
         // Services are per type: owning one does not create another.
         CHECK(RuntimeContext::find<GeometryCommandChannel>() == nullptr);
         auto& geometry = context.add<GeometryCommandChannel>();
         CHECK(RuntimeContext::find<GeometryCommandChannel>() == &geometry);
     }
 
+    // The context is gone: services fall back again.
     CHECK(RuntimeContext::current() == nullptr);
     CHECK(&AcousticsCommandChannel::instance() == fallback);
+
+    // A second engine is a fresh context, not a nested one.
+    {
+        RuntimeContext context;
+        CHECK(RuntimeContext::current() == &context);
+        CHECK(&AcousticsCommandChannel::instance() == fallback);
+        context.add<AcousticsCommandChannel>();
+        CHECK(&AcousticsCommandChannel::instance() != fallback);
+    }
+    CHECK(RuntimeContext::current() == nullptr);
 
     if (g_failures == 0) std::printf("RuntimeContextTests: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

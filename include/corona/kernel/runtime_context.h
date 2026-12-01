@@ -65,7 +65,6 @@ class RuntimeContext {
     /// be released before the GPU services it depends on.
     std::vector<std::shared_ptr<void>> owned_;
     std::unordered_map<std::type_index, std::size_t> index_;
-    RuntimeContext* previous_{nullptr};
 };
 
 }  // namespace Corona

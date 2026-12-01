@@ -5,6 +5,7 @@
 #include "scene_state.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <vector>
 #include <thread>
@@ -39,7 +40,17 @@ std::uint64_t to_sdk_capabilities(std::uint32_t systems) {
 
 }  // namespace
 
+// One engine per process: the runtime context is process-wide, so a second engine would make
+// the first one resolve its services against the second. Scenes are the supported way to
+// hold several worlds at once.
+std::atomic<bool> g_engine_alive{false};
+
 struct Engine::Impl {
+    ~Impl() {
+        if (runtime != nullptr) {
+            g_engine_alive.store(false);
+        }
+    }
     std::unique_ptr<Corona::EngineRuntime> owned;
     Corona::EngineRuntime* runtime = nullptr;
     std::uint32_t systems = 0;
@@ -56,6 +67,9 @@ Engine::operator bool() const noexcept {
 }
 
 Result<Engine> Engine::create(const EngineDesc& desc) {
+    if (g_engine_alive.exchange(true)) {
+        return Status::Internal;
+    }
     Engine engine;
     engine.impl_->owned = std::make_unique<Corona::EngineRuntime>();
     if (!engine.impl_->owned->initialize(Corona::EngineOptions{
@@ -76,6 +90,9 @@ Result<Engine> Engine::create(const EngineDesc& desc) {
 Result<Engine> Engine::attach(const EngineAttachment& attachment) {
     if (attachment.runtime == nullptr) {
         return Status::InvalidArgument;
+    }
+    if (g_engine_alive.exchange(true)) {
+        return Status::Internal;
     }
     Engine engine;
     engine.impl_->runtime = static_cast<Corona::EngineRuntime*>(attachment.runtime);
