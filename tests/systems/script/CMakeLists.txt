@@ -32,3 +32,6 @@ target_include_directories(corona_python_path_config_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include
 )
 add_test(NAME PythonPathConfigTests COMMAND corona_python_path_config_tests)
+
+# 夹具写在 TEMP 时会被本机策略拒绝，统一指到构建目录。
+corona_tests_use_local_temp()

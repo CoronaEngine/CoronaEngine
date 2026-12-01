@@ -123,3 +123,6 @@ add_test(NAME TransformCommandMergeTests COMMAND corona_transform_command_merge_
 
 # 部分 transform patch 的补全来源：缺的字段取设备的当前值（物理/快照也会写它），
 # 而不是加载时缓存——否则只改 scale 会把被物理推开的 actor 拉回作者位置。
+
+# 夹具写在 TEMP 时会被本机策略拒绝，统一指到构建目录。
+corona_tests_use_local_temp()
