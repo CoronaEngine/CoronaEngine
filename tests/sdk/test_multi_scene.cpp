@@ -33,9 +33,10 @@ int main() {
     corona_engine_desc_default(&engine_desc);
     engine_desc.systems = kSystemsScene;
 
-    auto created = Engine::create(engine_desc);
-    if (!created) return 1;
-    Engine engine = std::move(created).value();
+    const Status engine_status = Engine::instance().initialize(engine_desc);
+    CHECK(engine_status == Status::Ok);
+    if (engine_status != Status::Ok) return 1;
+    Engine& engine = Engine::instance();
 
     SceneDesc desc_a{};
     corona_scene_desc_default(&desc_a);
@@ -142,11 +143,10 @@ int main() {
     CHECK(near(actor_b.transform().position.x, 10.0f));
     CHECK(near(b.environment().sun_intensity, 2.0f));
 
-    // A second engine while the first is alive is refused rather than corrupting both.
-    auto second = Engine::create(engine_desc);
-    CHECK(!static_cast<bool>(second));
-
+    // Initializing an already-initialized engine is a no-op, not a second runtime.
+    CHECK(Engine::instance().initialize(engine_desc) == Status::Ok);
     CHECK(engine.destroy_scene(b) == Status::Ok);
     if (g_failures == 0) std::printf("SdkMultiSceneTests: all checks passed\n");
+    Engine::instance().shutdown();
     return g_failures == 0 ? 0 : 1;
 }

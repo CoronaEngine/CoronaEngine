@@ -1,3 +1,6 @@
+// One engine per process: Engine::instance() hands out the only one, and several worlds at once
+// are several scenes rather than several engines.
+
 #include <corona/sdk/corona_sdk.h>
 
 #include <cstdio>
@@ -5,12 +8,14 @@
 namespace {
 
 int g_failures = 0;
+
 void check(bool condition, const char* what, int line) {
     if (!condition) {
         std::fprintf(stderr, "FAIL line %d: %s\n", line, what);
         ++g_failures;
     }
 }
+
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
 }  // namespace
@@ -18,48 +23,44 @@ void check(bool condition, const char* what, int line) {
 int main() {
     using namespace Corona::Sdk;
 
-    // Stage 1: the smallest stack that holds scene data. If this hangs, the problem is not
-    // Optics/Vision/Acoustics, it is the kernel or the DAG.
-    std::printf("stage 1: geometry + mechanics\n");
-    std::fflush(stdout);
-    {
-        EngineDesc desc{};
-        corona_engine_desc_default(&desc);
-        desc.systems = kSystemGeometry | kSystemMechanics;
+    // Before initialize() the singleton exists but is inert.
+    Engine& engine = Engine::instance();
+    CHECK(!static_cast<bool>(engine));
+    engine.tick(0.0);
+    CHECK(engine.flush() == Status::ShuttingDown);
+    CHECK(engine.capabilities() == 0);
+    CHECK(engine.create_scene().status() == Status::ShuttingDown);
 
-        auto created = Engine::create(desc);
-        CHECK(static_cast<bool>(created));
-        if (!created) return 1;
+    EngineDesc desc{};
+    corona_engine_desc_default(&desc);
+    desc.systems = kSystemsScene;
 
-        Engine engine = std::move(created).value();
-        CHECK(static_cast<bool>(engine));
-        CHECK(engine.capabilities() != 0);
-        engine.tick(0.0);
-        CHECK(engine.flush() == Status::Ok);
+    CHECK(Engine::instance().initialize(desc) == Status::Ok);
+    CHECK(static_cast<bool>(engine));
+    CHECK(engine.capabilities() != 0);
+
+    // Initializing again is a no-op, not a second runtime.
+    CHECK(Engine::instance().initialize(desc) == Status::Ok);
+
+    engine.tick(0.0);
+    engine.tick(0.0);
+    CHECK(engine.flush() == Status::Ok);
+
+    // A scene can be created and destroyed while the engine runs.
+    auto scene = engine.create_scene();
+    CHECK(static_cast<bool>(scene));
+    if (scene) {
+        Scene live = std::move(scene).value();
+        CHECK(static_cast<bool>(live));
+        CHECK(engine.destroy_scene(live) == Status::Ok);
     }
 
-    // Stage 2: the SDK default, which adds Optics and Acoustics on top.
-    std::printf("stage 2: scene default (geometry + mechanics + optics + acoustics)\n");
-    std::fflush(stdout);
-    {
-        auto created = Engine::create();
-        CHECK(static_cast<bool>(created));
-        if (created) {
-            Engine engine = std::move(created).value();
-            CHECK(engine.capabilities() != 0);
-            engine.tick(0.0);
-            engine.tick(0.0);
-        }
-    }
-
-    // Stage 3: an empty engine is inert, not a crash.
-    {
-        Engine empty;
-        CHECK(!static_cast<bool>(empty));
-        empty.tick(0.0);
-        CHECK(empty.flush() == Status::ShuttingDown);
-        CHECK(empty.capabilities() == 0);
-    }
+    // Shutdown leaves a valid but inert instance. Re-initializing in the same process is
+    // not supported yet: the GPU stack (Vision/Horizon) does not survive a second device
+    // creation after the first engine was torn down.
+    engine.shutdown();
+    CHECK(!static_cast<bool>(engine));
+    CHECK(engine.flush() == Status::ShuttingDown);
 
     if (g_failures == 0) std::printf("SdkEngineTests: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

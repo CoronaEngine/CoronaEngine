@@ -18,10 +18,10 @@ void check(bool condition, const char* what, int line) {
 int main() {
     using namespace Corona::Sdk;
 
-    auto engine_result = Engine::create();
-    CHECK(static_cast<bool>(engine_result));
-    if (!engine_result) return 1;
-    Engine engine = std::move(engine_result).value();
+    const Status engine_status = Engine::instance().initialize();
+    CHECK(engine_status == Status::Ok);
+    if (engine_status != Status::Ok) return 1;
+    Engine& engine = Engine::instance();
 
     // An empty scene is valid but holds nothing.
     SceneDesc scene_desc{};
@@ -104,5 +104,6 @@ int main() {
     CHECK(!static_cast<bool>(scene));
 
     if (g_failures == 0) std::printf("SdkSceneTests: all checks passed\n");
+    Engine::instance().shutdown();
     return g_failures == 0 ? 0 : 1;
 }

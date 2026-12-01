@@ -5,10 +5,9 @@
 #include "scene_state.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
-#include <vector>
 #include <thread>
+#include <vector>
 
 namespace Corona::Sdk {
 
@@ -40,17 +39,7 @@ std::uint64_t to_sdk_capabilities(std::uint32_t systems) {
 
 }  // namespace
 
-// One engine per process: the runtime context is process-wide, so a second engine would make
-// the first one resolve its services against the second. Scenes are the supported way to
-// hold several worlds at once.
-std::atomic<bool> g_engine_alive{false};
-
 struct Engine::Impl {
-    ~Impl() {
-        if (runtime != nullptr) {
-            g_engine_alive.store(false);
-        }
-    }
     std::unique_ptr<Corona::EngineRuntime> owned;
     Corona::EngineRuntime* runtime = nullptr;
     std::uint32_t systems = 0;
@@ -58,38 +47,57 @@ struct Engine::Impl {
 };
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
-Engine::~Engine() = default;
-Engine::Engine(Engine&&) noexcept = default;
-Engine& Engine::operator=(Engine&&) noexcept = default;
+
+Engine::~Engine() { shutdown(); }
+
+Engine& Engine::instance() {
+    static Engine engine;
+    return engine;
+}
 
 Engine::operator bool() const noexcept {
     return impl_ != nullptr && impl_->runtime != nullptr;
 }
 
-Result<Engine> Engine::create(const EngineDesc& desc) {
-    if (g_engine_alive.exchange(true)) {
-        return Status::Internal;
-    }
-    Engine engine;
-    engine.impl_->owned = std::make_unique<Corona::EngineRuntime>();
-    if (!engine.impl_->owned->initialize(Corona::EngineOptions{
+Status Engine::initialize(const EngineDesc& desc) {
+    if (impl_ == nullptr) return Status::Internal;
+    if (impl_->runtime != nullptr) return Status::Ok;
+
+    impl_->owned = std::make_unique<Corona::EngineRuntime>();
+    if (!impl_->owned->initialize(Corona::EngineOptions{
             .systems = to_runtime_systems(desc.systems),
             .tick_rate = desc.tick_rate,
         })) {
+        impl_->owned.reset();
         return Status::Internal;
     }
-    if (!engine.impl_->owned->start()) {
-        engine.impl_->owned->shutdown();
+    if (!impl_->owned->start()) {
+        impl_->owned->shutdown();
+        impl_->owned.reset();
         return Status::Internal;
     }
-    engine.impl_->runtime = engine.impl_->owned.get();
-    engine.impl_->systems = desc.systems;
-    return engine;
+    impl_->runtime = impl_->owned.get();
+    impl_->systems = desc.systems;
+    return Status::Ok;
 }
 
+void Engine::shutdown() {
+    if (impl_ == nullptr || impl_->runtime == nullptr) return;
+
+    // Scenes die first: their proxies must see a dead scene before the runtime goes away.
+    for (auto& state : impl_->scenes) {
+        if (state) state->alive = false;
+    }
+    impl_->scenes.clear();
+
+    impl_->owned->shutdown();
+    impl_->owned.reset();
+    impl_->runtime = nullptr;
+    impl_->systems = 0;
+}
 
 void Engine::tick(double delta_seconds) {
-    if (!impl_ || impl_->runtime == nullptr) return;
+    if (impl_ == nullptr || impl_->runtime == nullptr) return;
     impl_->runtime->step();
     if (delta_seconds > 0.0) {
         std::this_thread::sleep_for(std::chrono::duration<double>(delta_seconds));
@@ -97,7 +105,7 @@ void Engine::tick(double delta_seconds) {
 }
 
 Status Engine::flush() {
-    if (!impl_ || impl_->runtime == nullptr) return Status::ShuttingDown;
+    if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;
     // Until the SDK owns the frame loop there is nothing to settle outside a tick.
     return Status::Ok;
 }
