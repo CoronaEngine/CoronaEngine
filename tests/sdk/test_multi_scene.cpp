@@ -97,6 +97,12 @@ int main() {
     CHECK(a.actor_count() == 1);
     CHECK(b.actor_count() == 1);
     CHECK(a.camera_count() == 1);
+
+    // Each scene keeps its own active camera: the first one added is selected.
+    CHECK(static_cast<bool>(a.active_camera()));
+    CHECK(static_cast<bool>(b.active_camera()));
+    CHECK(near(a.active_camera().pose().fov, 60.0f));
+    CHECK(near(b.active_camera().pose().fov, 30.0f));
     CHECK(b.camera_count() == 1);
 
     // Values are per scene.
@@ -108,6 +114,19 @@ int main() {
     // Environments are per scene.
     CHECK(near(a.environment().sun_intensity, 1.0f));
     CHECK(near(b.environment().sun_intensity, 2.0f));
+
+    // Switching the active camera is per scene and lands on the next tick.
+    CameraDesc camera_a2_desc{};
+    corona_camera_desc_default(&camera_a2_desc);
+    camera_a2_desc.pose.fov = 20.0f;
+    auto camera_a2_result = a.create_camera(camera_a2_desc);
+    if (!camera_a2_result) return 1;
+    Camera camera_a2 = std::move(camera_a2_result).value();
+    CHECK(a.set_active_camera(camera_a2) == Status::Ok);
+    engine.tick(1.0 / 60.0);
+    CHECK(engine.flush() == Status::Ok);
+    CHECK(near(a.active_camera().pose().fov, 20.0f));
+    CHECK(near(b.active_camera().pose().fov, 30.0f));
 
     // Looking up an actor through one scene must not find the other's.
     CHECK(!a.actor_by_guid(actor_b.guid()));

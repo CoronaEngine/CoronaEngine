@@ -54,6 +54,16 @@ int main() {
     engine.tick(0.0);
 
     CHECK(scene.actor_count() == 1);
+
+    // Scene flags are readable straight after the write and stay after a tick.
+    CHECK(scene.enabled());
+    CHECK(scene.set_enabled(false) == Status::Ok);
+    CHECK(!scene.enabled());
+    CHECK(scene.set_simulation_enabled(true) == Status::Ok);
+    CHECK(scene.simulation_enabled());
+    engine.tick(0.0);
+    CHECK(!scene.enabled());
+    CHECK(scene.simulation_enabled());
     CHECK(scene.revision() >= 2);
 
     const auto by_guid = scene.actor_by_guid("guid-cube");
