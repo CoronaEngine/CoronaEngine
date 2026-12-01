@@ -138,8 +138,8 @@ int main(int argc, char** argv) {
     if (engine.destroy_scene(scene) != Status::Ok) return 1;
 
     std::fflush(stdout);
-    // A model import leaves the parsed resource (and its GPU meshes) in the process-wide
-    // ResourceManager, which is still torn down at exit; leave without running it.
+    // A model import leaves GPU meshes in the process-wide ECS and SharedDataHub, which are
+    // still torn down at exit (steps 4-5 of the runtime ownership work); leave without them.
     std::_Exit(0);
     return 0;
 }
