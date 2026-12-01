@@ -51,6 +51,14 @@ struct CameraRecord {
 struct SceneState {
     std::uintptr_t scene_handle = 0;
     std::uintptr_t environment_handle = 0;
+    // Writes are queued and land on the next tick; these mirrors give the read side the
+    // same read-your-writes behaviour the camera pose gets from the hub view.
+    bool enabled{true};
+    bool enabled_mirrored{false};
+    bool simulation_enabled{false};
+    bool simulation_mirrored{false};
+    std::uintptr_t active_camera{0};
+    bool active_camera_mirrored{false};
     std::vector<std::unique_ptr<ActorRecord>> actors;    ///< index 0 is ActorId index 1
     std::vector<std::unique_ptr<CameraRecord>> cameras;  ///< index 0 is CameraId index 1
     std::vector<std::unique_ptr<SoundRecord>> sounds;    ///< index 0 is SoundId index 1

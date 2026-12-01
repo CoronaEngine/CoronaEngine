@@ -50,6 +50,18 @@ class Scene {
     // ---- scene-wide ----------------------------------------------------------------
     Status set_environment(const EnvironmentDesc& environment);
     [[nodiscard]] EnvironmentState environment() const;
+
+    /// 暂停/恢复该场景（渲染与模拟一起）。写入在下一次 tick() 落地。
+    Status set_enabled(bool enabled);
+    [[nodiscard]] bool enabled() const;
+
+    /// 只开关物理模拟，渲染不受影响。
+    Status set_simulation_enabled(bool enabled);
+    [[nodiscard]] bool simulation_enabled() const;
+
+    /// 该场景用于渲染/查询的相机。写入在下一次 tick() 落地。
+    Status set_active_camera(Camera camera);
+    [[nodiscard]] Camera active_camera() const;
     [[nodiscard]] Aabb bounds() const;
 
     // ---- scene audio ----------------------------------------------------------------

@@ -28,6 +28,20 @@ std::uint64_t next_actor_id(std::size_t index, std::uint32_t generation) {
 
 ActorId decode(std::uint64_t bits) { return ActorId{bits}; }
 
+detail::CameraRecord* live_camera_record(detail::SceneState& state, CameraId id) {
+    if (id.bits == 0) return nullptr;
+    const auto index = static_cast<std::uint32_t>(id.bits & 0xffffffffu);
+    const auto generation = static_cast<std::uint32_t>(id.bits >> 32);
+    if (index == 0 || index > state.cameras.size()) return nullptr;
+    auto& record = state.cameras[index - 1];
+    if (!record || !record->alive || record->generation != generation) return nullptr;
+    return record.get();
+}
+
+CameraId camera_id_for(std::size_t index, std::uint32_t generation) {
+    return CameraId{make_handle(static_cast<std::uint32_t>(index), generation)};
+}
+
 detail::ActorRecord* live_record(detail::SceneState& state, ActorId id) {
     if (!is_valid(id)) return nullptr;
     const std::uint32_t index = handle_index(id);
@@ -276,6 +290,73 @@ std::vector<Actor> Scene::actors() const {
         result.push_back(Actor(impl_, decode(next_actor_id(index + 1, record->generation))));
     }
     return result;
+}
+
+Status Scene::set_enabled(bool enabled) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnabled, 0,
+                               enabled);
+    impl_->enabled = enabled;
+    impl_->enabled_mirrored = true;
+    ++impl_->revision;
+    return Status::Ok;
+}
+
+bool Scene::enabled() const {
+    if (!impl_ || !impl_->alive) return false;
+    if (impl_->enabled_mirrored) return impl_->enabled;
+    if (const auto* scene = Corona::find_scene(impl_->scene_handle)) return scene->enabled;
+    return true;
+}
+
+Status Scene::set_simulation_enabled(bool enabled) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    Corona::push_scene_command(impl_->scene_handle,
+                               Corona::SceneCommandKind::SetSimulationEnabled, 0, enabled);
+    impl_->simulation_enabled = enabled;
+    impl_->simulation_mirrored = true;
+    ++impl_->revision;
+    return Status::Ok;
+}
+
+bool Scene::simulation_enabled() const {
+    if (!impl_ || !impl_->alive) return false;
+    if (impl_->simulation_mirrored) return impl_->simulation_enabled;
+    if (const auto* scene = Corona::find_scene(impl_->scene_handle)) {
+        return scene->simulation_enabled;
+    }
+    return false;
+}
+
+Status Scene::set_active_camera(Camera camera) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (!camera.scene_) return Status::InvalidArgument;
+    const auto* record = live_camera_record(*impl_, camera.id_);
+    if (record == nullptr || record->handle == 0) return Status::StaleHandle;
+    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetActiveCamera,
+                               record->handle);
+    impl_->active_camera = record->handle;
+    impl_->active_camera_mirrored = true;
+    ++impl_->revision;
+    return Status::Ok;
+}
+
+Camera Scene::active_camera() const {
+    if (!impl_ || !impl_->alive) return Camera{};
+    std::uintptr_t handle = impl_->active_camera;
+    if (!impl_->active_camera_mirrored) {
+        const auto* scene = Corona::find_scene(impl_->scene_handle);
+        if (scene == nullptr) return Camera{};
+        handle = scene->active_camera_handle;
+    }
+    if (handle == 0) return Camera{};
+    for (std::size_t index = 0; index < impl_->cameras.size(); ++index) {
+        const auto& record = impl_->cameras[index];
+        if (record && record->alive && record->handle == handle) {
+            return Camera(impl_, camera_id_for(index + 1, record->generation));
+        }
+    }
+    return Camera{};
 }
 
 std::size_t Scene::actor_count() const {
