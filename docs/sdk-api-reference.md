@@ -3,6 +3,25 @@
 面向使用者的完整清单：每个公开接口的作用 + 用法示例。
 对应头文件：`include/corona/sdk/{engine,scene,actor,camera,types,status}.h`。
 
+## 目录
+
+| 章节 | 内容 |
+|---|---|
+| 0 | 使用前提与四条契约 |
+| 1 | `Engine`：初始化、tick、flush、场景管理 |
+| 2 | `Scene`：身份、Actor、相机、模型复用、环境、开关、音频、包围盒 |
+| 3 | `Actor`：变换、可见性、材质、包围盒、资产状态 |
+| 4 | `Camera`：姿态、视口、投影 |
+| 5 | 类型与工具：句柄、数学、描述结构、默认值函数、状态码 |
+| 6 | 完整示例 |
+| 7 | 线程模型 |
+| 8 | 错误处理 |
+| 9 | 生命周期与失效 |
+| 10 | 多场景 |
+| 11 | 已知限制 |
+| 12 | 常见任务（加载、复用、切换视角、暂停、保存） |
+| 13 | 版本与兼容 |
+
 ## 0. 使用前提
 
 ```cpp
@@ -176,44 +195,6 @@ auto wr = scene.create_actor(md);
 
 | 接口 | 作用 |
 |---|---|
-### 2.2b 模型复用（异步导入）
-
-| 接口 | 作用 |
-|---|---|
-| `Result<ModelId> import_model(std::string_view path, const GeometryDesc& = {})` | **异步**导入模型；立即返回句柄，后台解析 |
-| `AssetState model_state(ModelId)` | 轮询进度：`Queued / Loading / Ready / Failed` |
-| `Status release_model(ModelId)` | 释放句柄；最后一个引用归零时解除钉住 |
-
-导入期间资源被 `pin`（不会被 LRU 逐出），所以使用期间 LOD 重建不会静默失败。`GeometryDesc::model_id` 非 0 时，`create_actor` 复用该句柄、**完全跳过导入**，直接从共享资源构建 GPU 网格。
-
-```cpp
-// 一次异步导入
-auto mr = scene.import_model("assets/wolf.fbx");
-if (!mr) return 1;
-const ModelId wolf = mr.value();
-
-// 轮询到就绪（不会阻塞主线程做解析）
-while (scene.model_state(wolf) == AssetState::Loading ||
-       scene.model_state(wolf) == AssetState::Queued) {
-    engine.tick(1.0 / 120.0);
-}
-
-// 多个 actor 共享同一份模型
-ActorDesc d{};
-corona_actor_desc_default(&d);
-d.geometry = GeometryDesc{};
-corona_geometry_desc_default(&*d.geometry);
-d.geometry->model_id = wolf.bits;      // 不再传路径
-
-auto a1 = scene.create_actor(d);       // 模型未就绪时返回 Status::NotReady
-d.transform.position = ktm::fvec3{-3, 0, 0};
-auto a2 = scene.create_actor(d);
-
-scene.release_model(wolf);             // 最后一个引用归零时 unpin
-```
-
-省掉的是**磁盘 IO、assimp 解析和 CPU 内存**；GPU 顶点/索引缓冲仍是每个 actor 一份（纹理通过 `SceneGpuTextureCache` 共享）。
-
 | `Result<Camera> create_camera(const CameraDesc&)` | 创建相机 |
 | `Status destroy_camera(Camera)` | 销毁 |
 | `Camera camera(CameraId)` | 按句柄查 |
@@ -236,7 +217,44 @@ Camera active = scene.active_camera();
 scene.destroy_camera(cam);
 ```
 
-### 2.4 环境
+### 2.4 模型复用（异步导入）
+
+| 接口 | 作用 |
+|---|---|
+| `Result<ModelId> import_model(std::string_view path, const GeometryDesc& = {})` | **异步**导入模型；立即返回句柄，后台解析 |
+| `AssetState model_state(ModelId)` | 轮询进度：`Queued / Loading / Ready / Failed` |
+| `Status release_model(ModelId)` | 释放句柄；最后一个引用归零时解除钉住 |
+
+导入期间资源被 `pin`（不会被 LRU 逐出），所以使用期间 LOD 重建不会静默失败。`GeometryDesc::model_id` 非 0 时，`create_actor` 复用该句柄、**完全跳过导入**，直接从共享资源构建 GPU 网格。
+
+```cpp
+// 一次异步导入
+auto mr = scene.import_model("assets/wolf.fbx");
+if (!mr) return 1;
+const ModelId wolf = mr.value();
+
+// 轮询到就绪（不会阻塞主线程做解析）
+while (scene.model_state(wolf) != AssetState::Ready &&
+       scene.model_state(wolf) != AssetState::Failed) {
+    engine.tick(1.0 / 120.0);
+}
+
+// 多个 actor 共享同一份模型
+ActorDesc d{};
+corona_actor_desc_default(&d);
+d.geometry = GeometryDesc{};
+corona_geometry_desc_default(&*d.geometry);
+d.geometry->model_id = wolf.bits;      // 不再传路径
+
+auto a1 = scene.create_actor(d);       // 模型未就绪时返回 Status::NotReady
+d.transform.position = ktm::fvec3{-3, 0, 0};
+auto a2 = scene.create_actor(d);
+
+scene.release_model(wolf);             // 最后一个引用归零时 unpin
+```
+
+省掉的是**磁盘 IO、assimp 解析和 CPU 内存**；GPU 顶点/索引缓冲仍是每个 actor 一份（纹理通过 `SceneGpuTextureCache` 共享）。
+### 2.5 环境
 
 | 接口 | 作用 |
 |---|---|
@@ -254,7 +272,7 @@ scene.set_environment(env);
 const EnvironmentState now = scene.environment();
 ```
 
-### 2.5 场景开关
+### 2.6 场景开关
 
 | 接口 | 作用 |
 |---|---|
@@ -268,7 +286,7 @@ bool running = scene.enabled();        // 写后立刻可读
 scene.set_simulation_enabled(true);    // 只跑物理
 ```
 
-### 2.6 其它
+### 2.7 其它
 
 | 接口 | 作用 |
 |---|---|
@@ -386,6 +404,7 @@ cam.set_projection(pr);
 struct ActorId  { std::uint64_t bits; };
 struct CameraId { std::uint64_t bits; };
 struct SoundId  { std::uint64_t bits; };
+struct ModelId  { std::uint64_t bits; };   // Scene::import_model 的句柄
 
 make_handle(index, generation)   // 打包
 handle_index(id) / handle_generation(id)
@@ -418,6 +437,7 @@ EnvironmentDesc { header, sun_direction, sun_intensity, sky_intensity,
 SoundDesc       { header, path, loop, volume }
 MaterialOverride{ name, index, base_color?, emissive?, metallic?, roughness?, ... }
 MaterialState   { 同名字段 + 默认值 }
+AssetSummary    { ready, loading, failed }        // Scene::assets()
 ```
 
 ### 默认值函数（8 个）
@@ -431,7 +451,7 @@ corona_engine_desc_default(&desc);   // 只写 size/version，不清字段
 ```cpp
 enum class Status {
     Ok, InvalidArgument, WrongThread, StaleHandle, NotFound,
-    Unsupported, IoError, OutOfMemory, ShuttingDown, Internal
+    Unsupported, IoError, OutOfMemory, ShuttingDown, Internal, NotReady
 };
 const char* to_string(Status);
 
@@ -464,3 +484,216 @@ model import frame 19: ready
 model bounds min=(-0.12, -0.28, -0.50) max=(0.12, 0.28, 0.50)
 camera fov=45.0 near=0.10 far=1000.0
 ```
+---
+
+## 7. 线程模型
+
+| 操作 | 允许的线程 | 阻塞上限 |
+|---|---|---|
+| `initialize` / `shutdown` | 创建引擎的那一个线程 | 初始化需几秒（GPU 设备、系统） |
+| `tick(dt)` | 同上 | 等一次 tick 边界（≤200ms）+ 补足 `dt` |
+| `flush()` | 任意线程 | ≤100ms（超时返回 `Internal`） |
+| 结构操作（create/destroy actor/camera/scene） | 任意线程 | 结构命令需要等待 DAG 边界结算（一帧左右） |
+| `import_model` | 任意线程 | **不阻塞**（异步解析） |
+| 写（set_transform / set_visible / set_pose / set_enabled / ...） | 任意线程 | 不阻塞（入队） |
+| 读（transform / pose / asset_state / assets / ...） | 任意线程 | 不阻塞（快照 ⊕ pending） |
+
+规则：
+
+1. `initialize` / `tick` / `shutdown` 必须在同一个线程；
+2. 写可以从任意线程发起，但**落地**发生在下一次 tick 边界；
+3. 读永远不会等待 DAG 线程，因此读到的可能是"刚写入但尚未落地"的值（读己之写）；
+4. 不要跨线程销毁 `Engine`——它是进程级单例，退出前在主线程 `shutdown()`。
+
+---
+
+## 8. 错误处理
+
+### 状态码
+
+| `Status` | 含义 | 典型处置 |
+|---|---|---|
+| `Ok` | 成功 | —— |
+| `InvalidArgument` | 参数非法（空路径、无效投影、空 desc 字段） | 修参数，不要重试 |
+| `WrongThread` | 在非创建线程调用 `tick`/`shutdown` | 回到创建线程 |
+| `StaleHandle` | 句柄指向的对象已销毁（generation 不匹配） | 丢弃该代理，重新查询 |
+| `NotFound` | 按 id/guid 找不到（场景里没有这个对象） | 检查是否已销毁或从未创建 |
+| `Unsupported` | 该能力在引擎侧尚未提供 | 降级或跳过 |
+| `IoError` | 资源导入失败（文件不存在、格式不支持） | 检查路径与格式 |
+| `OutOfMemory` | 分配失败 | 减小负载 |
+| `ShuttingDown` | 引擎未初始化或已 `shutdown` | 先 `initialize`，或退出循环 |
+| `Internal` | 引擎侧拒绝或未推进（结构命令未结算、flush 超时） | 检查 DAG 是否在跑；重试或报错 |
+| `NotReady` | 依赖的异步资源还没就绪（如模型仍在导入） | 轮询 `model_state` / `assets` 后重试 |
+
+### 两种错误风格
+
+```cpp
+// 返回 Status 的操作：忽略返回值等于吞掉错误
+if (scene.set_active_camera(cam) != Status::Ok) { /* ... */ }
+
+// 返回 Result<T> 的操作：值只在 Ok 时可取
+auto r = scene.create_actor(desc);
+if (!r) {
+    if (r.status() == Status::NotReady) { /* 模型还在加载，稍后重试 */ }
+    else std::fprintf(stderr, "create_actor: %s\n", to_string(r.status()));
+}
+```
+
+
+### 常见错误的正确写法
+
+```cpp
+// 1. 代理失效：不要继续用，重新查询
+if (!actor) {
+    actor = scene.actor_by_guid(guid);      // 可能已被销毁
+    if (!actor) return;                     // 真的没了
+}
+
+// 2. 模型未就绪：轮询而不是重试创建
+if (r.status() == Status::NotReady) {
+    while (scene.model_state(model) != AssetState::Ready) engine.tick(1.0 / 60.0);
+    r = scene.create_actor(desc);           // 现在就绪了
+}
+
+// 3. flush 超时：说明 DAG 没在推进，不是写入失败
+if (engine.flush() == Status::Internal) {
+    // 引擎被暂停或卡住：不要假装保存成功
+}
+```
+
+
+---
+
+## 9. 生命周期与失效
+
+| 对象 | 何时失效 | 失效后的行为 |
+|---|---|---|
+| `Engine` | `shutdown()` 后进入惰性状态 | `operator bool()` 为 false；`tick` 无操作；其它返回 `ShuttingDown` |
+| `Scene` | `destroy_scene()` 或引擎 shutdown | `operator bool()` 为 false；操作返回 `ShuttingDown`/`NotFound` |
+| `Actor` | `destroy_actor()` 或所属场景销毁 | `operator bool()` 为 false；操作返回 `StaleHandle` |
+| `Camera` | `destroy_camera()` 或所属场景销毁 | 同上 |
+| `SoundId` | `stop_sound()` 后 | 再次 `stop_sound` 返回 `NotFound` |
+| `ModelId` | `release_model()` 且引用归零后 | 句柄失效；资源回到 LRU 管理 |
+
+句柄带 generation：槽位被复用时旧句柄**不会**指向新对象，而是返回 `StaleHandle`。
+
+```cpp
+ActorId stale = actor.id();
+scene.destroy_actor(actor);
+Actor again = scene.actor(stale);      // 空代理
+CHECK(!again);                          // 必须检查
+```
+
+
+---
+
+## 10. 多场景
+
+一个引擎里可以有任意多个场景，它们共享系统与 GPU 设备，但**数据互相独立**：
+
+| 维度 | 独立？ |
+|---|---|
+| actor / camera / environment | ✅ 各场景独立 |
+| 场景开关（enabled / simulation） | ✅ |
+| active camera | ✅ |
+| 资产汇总 `assets()` | ✅ |
+| 系统集合与 tick 频率 | ❌ 引擎级共享 |
+
+```cpp
+auto a = std::move(engine.create_scene(desc_a)).value();
+auto b = std::move(engine.create_scene(desc_b)).value();
+
+// 两个世界各自加载、各自推进
+a.set_enabled(true);
+b.set_enabled(false);        // B 暂停，A 继续
+
+// 切换"当前世界"：换 active camera / 开关，而不是重建引擎
+engine.destroy_scene(b);
+```
+
+> 不要为第二个世界创建第二个引擎：`initialize` 二次调用不会新建运行时，`Engine::instance()` 永远是同一个。
+
+---
+
+## 11. 已知限制
+
+| 限制 | 说明 |
+|---|---|
+| 一进程一引擎 | 服务与 GPU 栈都是进程级；多世界用多场景 |
+| 二次 initialize 不支持 | `shutdown()` 后再 `initialize()` 会在 GPU 设备重建时崩溃（Vision/Horizon 静态状态） |
+| GPU 网格不共享 | 复用 `ModelId` 省的是解析与 CPU 内存；顶点/索引缓冲仍每 actor 一份，纹理共享 |
+| 名字是 SDK 元数据 | `set_name` 只改 SDK 记录，不影响引擎（引擎侧没有 name 字段） |
+| `revision` 语义 | 计数的是 **SDK 写操作**，不是引擎状态变更 |
+| 声音 | 非空间播放，没有音量通道（引擎侧未提供） |
+| 场景 enabled | 只影响该场景参与模拟/渲染，不影响 DAG 线程本身 |
+
+---
+
+## 12. 常见任务
+
+### 加载模型并等待就绪
+
+```cpp
+auto mr = scene.import_model("assets/wolf.fbx");
+if (!mr) return;
+const ModelId wolf = mr.value();
+while (scene.model_state(wolf) != AssetState::Ready &&
+       scene.model_state(wolf) != AssetState::Failed) {
+    engine.tick(1.0 / 60.0);
+}
+```
+
+### 用同一个模型建多个实例
+
+```cpp
+ActorDesc d{};
+corona_actor_desc_default(&d);
+d.geometry = GeometryDesc{};
+corona_geometry_desc_default(&*d.geometry);
+d.geometry->model_id = wolf.bits;
+
+for (int i = 0; i < 10; ++i) {
+    d.transform.position = ktm::fvec3{static_cast<float>(i) * 2.0f, 0, 0};
+    scene.create_actor(d);
+}
+```
+
+### 等整个场景加载完
+
+```cpp
+while (scene.assets().loading > 0) engine.tick(1.0 / 60.0);
+if (scene.assets().failed > 0) { /* 有 actor 导入失败 */ }
+```
+
+### 切换视角
+
+```cpp
+scene.set_active_camera(second_camera);
+engine.tick(0.0);      // 让命令落地
+```
+
+### 暂停 / 恢复
+
+```cpp
+scene.set_enabled(false);              // 冻结场景（渲染与模拟）
+scene.set_simulation_enabled(false);   // 只停物理
+```
+
+### 保存前确认写入已落地
+
+```cpp
+a.set_transform(t);
+scene.set_environment(env);
+if (engine.flush() != Status::Ok) { /* 边界未推进，不要保存 */ }
+save(scene);
+```
+
+---
+
+## 13. 版本与兼容
+
+- 每个描述结构以 `CoronaHeader{ size, version }` 开头，当前 `kStructVersion = 1`；
+- `corona_*_desc_default()` **只写 header**，不清字段：C++ 里先 `Desc d{};` 再调用；C 里必须先 `= {0}`；
+- 结构只增不改：新字段追加在尾部，读取方按 `header.size` 判断字段是否存在；
+- 句柄宽度固定 64 位（index 32 + generation 32），跨版本稳定；
+- 状态码只追加，不复用旧值。
