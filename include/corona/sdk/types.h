@@ -209,13 +209,7 @@ struct SoundDesc {
 // World
 // ============================================================================
 
-using LogCallback = void (*)(void* user, int level, const char* utf8_message);
 
-struct Allocator {
-    void* (*alloc)(void* user, std::size_t bytes);
-    void (*free)(void* user, void* ptr);
-    void* user;
-};
 
 // Which systems the SDK assembles. Display and Network stay off until a consumer asks for them.
 inline constexpr std::uint32_t kSystemGeometry = 1u << 0;
@@ -230,12 +224,8 @@ inline constexpr std::uint32_t kSystemsScene =
 
 struct EngineDesc {
     CoronaHeader header;
-    std::string working_directory;
     std::uint32_t systems{kSystemsScene};
     std::uint32_t tick_rate{120};
-    Allocator allocator{nullptr, nullptr, nullptr};  ///< both null = process heap
-    LogCallback log{nullptr};
-    void* log_user{nullptr};
 };
 
 // ============================================================================

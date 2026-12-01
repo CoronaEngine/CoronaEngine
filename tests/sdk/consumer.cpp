@@ -8,7 +8,6 @@ int main() {
     EngineDesc engine{};
     engine.systems = kSystemsScene;
     engine.tick_rate = 60;
-    engine.working_directory = "content";
 
     SceneDesc scene{};
     scene.name = "consumer";

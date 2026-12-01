@@ -56,7 +56,6 @@ class Scene {
     // Scene-level: no position, so no spatialisation. A handle lives until the playback stops.
     Result<SoundId> play_sound(const SoundDesc& sound);
     Status stop_sound(SoundId sound);
-    Status set_sound_volume(SoundId sound, float volume);
     [[nodiscard]] std::uint32_t sound_count() const;
 
    private:

@@ -142,15 +142,6 @@ Status Scene::stop_sound(SoundId sound) {
     return Status::Ok;
 }
 
-Status Scene::set_sound_volume(SoundId sound, float volume) {
-    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
-    auto* record = live_sound(*impl_, sound);
-    if (record == nullptr) return Status::NotFound;
-    if (volume < 0.0f) return Status::InvalidArgument;
-    // The engine's non-spatial playback path does not take a per-sound volume yet.
-    record->volume = volume;
-    return Status::Unsupported;
-}
 
 std::uint32_t Scene::sound_count() const {
     if (!impl_ || !impl_->alive) return 0;
