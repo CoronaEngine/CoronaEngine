@@ -13,6 +13,8 @@
 /// （通常是该组件的 owner system），跨线程读必须走快照。
 /// 这也是为什么迁移顺序是「先把跨线程读改快照（S4），再切组件（S3）」。
 
+#include <corona/kernel/runtime_context.h>
+
 #include <entt/entt.hpp>
 
 #include <cstddef>
@@ -29,10 +31,16 @@ inline constexpr Entity kNullEntity = entt::null;
 
 class World {
    public:
+    /// 活动上下文拥有时返回它持有的世界；否则回退到进程级世界。
     static World& instance() {
-        static World world;
-        return world;
+        if (auto* owned = RuntimeContext::find<World>()) return *owned;
+        static World legacy;
+        return legacy;
     }
+
+    /// 由 RuntimeContext 在装配阶段构造；单例路径仍是 instance()。
+    World() = default;
+    ~World() = default;
 
     [[nodiscard]] entt::registry& registry() noexcept { return registry_; }
     [[nodiscard]] const entt::registry& registry() const noexcept { return registry_; }
@@ -107,7 +115,6 @@ class World {
     }
 
    private:
-    World() = default;
     entt::registry registry_;
     std::size_t entity_count_{0};
 };
