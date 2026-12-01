@@ -38,6 +38,7 @@ struct Engine::Impl {
     std::unique_ptr<Corona::EngineRuntime> owned;
     Corona::EngineRuntime* runtime = nullptr;
     std::uint32_t systems = 0;
+    bool started_once = false;  ///< a runtime has been assembled and then torn down
     std::vector<std::shared_ptr<Scene::Impl>> scenes;
 };
 
@@ -57,6 +58,10 @@ Engine::operator bool() const noexcept {
 Status Engine::initialize(const EngineDesc& desc) {
     if (impl_ == nullptr) return Status::Internal;
     if (impl_->runtime != nullptr) return Status::Ok;
+
+    // A torn-down runtime cannot be assembled again in this process: the GPU stack does not
+    // survive a second device creation. Say so instead of crashing halfway through.
+    if (impl_->started_once) return Status::Unsupported;
 
     // Refuse an inconsistent set here so the public entry reports InvalidArgument instead of
     // assembling half a stack and failing later with Internal.
@@ -78,6 +83,7 @@ Status Engine::initialize(const EngineDesc& desc) {
     }
     impl_->runtime = impl_->owned.get();
     impl_->systems = desc.systems;
+    impl_->started_once = true;
     return Status::Ok;
 }
 

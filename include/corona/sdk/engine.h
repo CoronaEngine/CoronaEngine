@@ -30,8 +30,12 @@ class Engine {
     /// no-op that returns Ok.
     Status initialize(const EngineDesc& desc = {});
 
-    /// Tear the runtime down. The instance stays valid but inert; `initialize()` may be called
-    /// again afterwards.
+    /// Tear the runtime down. The instance stays valid but inert.
+    ///
+    /// Re-initializing in the same process is not supported: the GPU stack (Vision/Horizon) does
+    /// not survive a second device creation after the first runtime was torn down. A later
+    /// `initialize()` reports `Status::Unsupported` instead of trying; a host that needs a fresh
+    /// engine starts a new process.
     void shutdown();
 
     explicit operator bool() const noexcept;
