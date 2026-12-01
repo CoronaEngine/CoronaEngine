@@ -197,8 +197,7 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineO
 // ============================================================================
 
 EngineRuntime::EngineRuntime()
-    : kernel_(Kernel::KernelContext::instance()),
-      initialized_(false),
+    : initialized_(false),
       running_(false),
       exit_requested_(false),
       frame_number_(0),
@@ -233,8 +232,9 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
 
-    // 1. 初始化 KernelContext
-    if (!kernel_.initialize()) {
+    // 1. 初始化 KernelContext（由本运行时拥有）
+    kernel_ = &context_->add<Kernel::KernelContext>();
+    if (!kernel_->initialize()) {
         CFW_LOG_CRITICAL("Failed to initialize KernelContext");
         return false;
     }
@@ -263,7 +263,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     resource_manager.register_parser<Resource::AudioParser>();
 
     // 3. 初始化所有系统
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (!sys_mgr || !sys_mgr->initialize_all()) {
         CFW_LOG_CRITICAL("Failed to initialize systems");
         return false;
@@ -316,12 +316,12 @@ void EngineRuntime::run() {
 
     // Subscribe before workers start so a first-update failure cannot be lost.
     // Multiple failing workers must never block while the main thread exits.
-    auto shutdown_requests = kernel_.event_stream()
+    auto shutdown_requests = kernel_->event_stream()
         ->get_stream<Events::EngineShutdownEvent>()
         ->subscribe({.max_queue_size = 1, .policy = Kernel::BackpressurePolicy::DropOldest});
 
     // 启动所有系统线程
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (sys_mgr) {
         sys_mgr->start_all();
     }
@@ -384,7 +384,7 @@ void EngineRuntime::shutdown() {
         return;
     }
 
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (sys_mgr) {
         // UI stop retires all windows and camera surfaces through Display/Optics.
         // Keep the DAG alive until those acknowledgements have completed.
@@ -414,12 +414,12 @@ void EngineRuntime::shutdown() {
     CFW_LOG_NOTICE("====================================");
 
     // 关闭内核（SystemManager 的析构函数会自动调用 shutdown_all() 和 stop_all()）
-    // 注意：kernel_.shutdown() 会重置 logger，所以之后不能再使用 logger 指针
-    kernel_.shutdown();
+    // 注意：kernel_->shutdown() 会重置 logger，所以之后不能再使用 logger 指针
+    kernel_->shutdown();
 
     initialized_.store(false);
 
-    // 不要在 kernel_.shutdown() 之后使用 logger，因为它已经被释放
+    // 不要在 kernel_->shutdown() 之后使用 logger，因为它已经被释放
 }
 
 // ============================================================================
@@ -439,19 +439,20 @@ bool EngineRuntime::is_running() const {
 // ============================================================================
 
 Kernel::KernelContext& EngineRuntime::kernel() {
-    return kernel_;
+    // Before initialize() the runtime has no kernel of its own; report the process-wide one.
+    return kernel_ != nullptr ? *kernel_ : Kernel::KernelContext::instance();
 }
 
 Kernel::ISystemManager* EngineRuntime::system_manager() {
-    return kernel_.system_manager();
+    return kernel_->system_manager();
 }
 
 Kernel::IEventBus* EngineRuntime::event_bus() {
-    return kernel_.event_bus();
+    return kernel_->event_bus();
 }
 
 Kernel::IEventBusStream* EngineRuntime::event_stream() {
-    return kernel_.event_stream();
+    return kernel_->event_stream();
 }
 
 // ============================================================================
@@ -459,7 +460,7 @@ Kernel::IEventBusStream* EngineRuntime::event_stream() {
 // ============================================================================
 
 bool EngineRuntime::register_systems(std::uint32_t systems) {
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (!sys_mgr) {
         CFW_LOG_CRITICAL("SystemManager is null, cannot register systems");
         return false;
@@ -525,7 +526,7 @@ bool EngineRuntime::start() {
     if (running_.load()) {
         return true;
     }
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (sys_mgr == nullptr) {
         CFW_LOG_CRITICAL("Cannot start engine: no system manager");
         return false;

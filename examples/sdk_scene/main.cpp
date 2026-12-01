@@ -137,10 +137,9 @@ int main(int argc, char** argv) {
 
     if (engine.destroy_scene(scene) != Status::Ok) return 1;
 
-    // The engine's process-wide services are not safe to tear down at exit yet (the shipped
-    // app calls TerminateProcess for the same reason), so leave without running the static
-    // destructors. This goes away with the instance-scoped runtime.
     std::fflush(stdout);
+    // A model import leaves the parsed resource (and its GPU meshes) in the process-wide
+    // ResourceManager, which is still torn down at exit; leave without running it.
     std::_Exit(0);
     return 0;
 }
