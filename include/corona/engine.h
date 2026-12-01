@@ -1,6 +1,7 @@
 #pragma once
 
 #include <corona/kernel/core/kernel_context.h>
+#include <corona/kernel/runtime_context.h>
 
 #include <atomic>
 #include <cstdint>
@@ -195,6 +196,8 @@ class EngineRuntime {
     // 成员变量
     // ========================================
 
+    /// 拥有本运行时的服务实例（命令通道）。声明在最前，最后析构。
+    std::unique_ptr<RuntimeContext> context_;
     Kernel::KernelContext& kernel_;     ///< KernelContext 引用
     std::atomic<bool> initialized_;     ///< 初始化标志
     std::atomic<bool> running_;         ///< 运行标志

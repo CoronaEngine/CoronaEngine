@@ -16,9 +16,13 @@
 /// 因为此时已经无法把失败回传给调用者。
 
 #include <corona/kernel/command/command_buffer.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/resource/types/scene.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/shared_data_hub.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/systems/geometry/model_node_geometry.h>
+#include <corona/kernel/runtime_context.h>
 #include <horizon/core/logging.h>
 
 #include <cstdint>
@@ -78,8 +82,9 @@ class GeometryCommandChannel {
                                          Kernel::CoalescePolicy::Fifo>;
 
     static GeometryCommandChannel& instance() {
-        static GeometryCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<GeometryCommandChannel>()) return *owned;
+        static GeometryCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }

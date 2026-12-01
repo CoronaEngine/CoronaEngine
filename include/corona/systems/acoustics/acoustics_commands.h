@@ -6,9 +6,13 @@
 /// `play()` / `stop()` 本来就是命令（事件总线），不在这一层。
 
 #include <corona/kernel/command/command_buffer.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/kernel/command/snapshot_channel.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/shared_data_hub.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/ecs/access.h>
+#include <corona/kernel/runtime_context.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -73,8 +77,9 @@ class AcousticsCommandChannel {
                                          Kernel::CoalescePolicy::LatestWins>;
 
     static AcousticsCommandChannel& instance() {
-        static AcousticsCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<AcousticsCommandChannel>()) return *owned;
+        static AcousticsCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }
