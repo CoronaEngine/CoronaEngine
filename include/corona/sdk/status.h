@@ -18,6 +18,8 @@ enum class Status : std::uint32_t {
     OutOfMemory,
     ShuttingDown,
     Internal,
+    /// 依赖的异步资源尚未就绪（例如模型还在导入）；稍后重试。
+    NotReady,
 };
 
 [[nodiscard]] const char* to_string(Status status) noexcept;

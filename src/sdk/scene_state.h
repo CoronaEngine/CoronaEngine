@@ -19,6 +19,7 @@ namespace Corona::Sdk::detail {
 
 struct ActorRecord {
     std::uintptr_t model_resource_handle = 0;
+    std::uint64_t model_uid = 0;   ///< 复用的模型句柄（0 = 走路径导入）
     std::uintptr_t transform_handle = 0;
     std::uintptr_t geometry_handle = 0;
     std::uintptr_t optics_handle = 0;
@@ -30,6 +31,11 @@ struct ActorRecord {
     bool visible = true;
     std::uint32_t generation = 1;
     bool alive = false;
+};
+
+struct ModelRecord {
+    std::uint64_t uid = 0;
+    std::uint32_t references = 0;   ///< 句柄 + 使用它的 actor
 };
 
 struct SoundRecord {
@@ -62,6 +68,7 @@ struct SceneState {
     std::vector<std::unique_ptr<ActorRecord>> actors;    ///< index 0 is ActorId index 1
     std::vector<std::unique_ptr<CameraRecord>> cameras;  ///< index 0 is CameraId index 1
     std::vector<std::unique_ptr<SoundRecord>> sounds;    ///< index 0 is SoundId index 1
+    std::unordered_map<std::uint64_t, ModelRecord> models;
     std::unordered_map<std::string, std::uint64_t> by_guid;
     std::string name;
     std::uint64_t revision = 1;

@@ -176,6 +176,44 @@ auto wr = scene.create_actor(md);
 
 | 接口 | 作用 |
 |---|---|
+### 2.2b 模型复用（异步导入）
+
+| 接口 | 作用 |
+|---|---|
+| `Result<ModelId> import_model(std::string_view path, const GeometryDesc& = {})` | **异步**导入模型；立即返回句柄，后台解析 |
+| `AssetState model_state(ModelId)` | 轮询进度：`Queued / Loading / Ready / Failed` |
+| `Status release_model(ModelId)` | 释放句柄；最后一个引用归零时解除钉住 |
+
+导入期间资源被 `pin`（不会被 LRU 逐出），所以使用期间 LOD 重建不会静默失败。`GeometryDesc::model_id` 非 0 时，`create_actor` 复用该句柄、**完全跳过导入**，直接从共享资源构建 GPU 网格。
+
+```cpp
+// 一次异步导入
+auto mr = scene.import_model("assets/wolf.fbx");
+if (!mr) return 1;
+const ModelId wolf = mr.value();
+
+// 轮询到就绪（不会阻塞主线程做解析）
+while (scene.model_state(wolf) == AssetState::Loading ||
+       scene.model_state(wolf) == AssetState::Queued) {
+    engine.tick(1.0 / 120.0);
+}
+
+// 多个 actor 共享同一份模型
+ActorDesc d{};
+corona_actor_desc_default(&d);
+d.geometry = GeometryDesc{};
+corona_geometry_desc_default(&*d.geometry);
+d.geometry->model_id = wolf.bits;      // 不再传路径
+
+auto a1 = scene.create_actor(d);       // 模型未就绪时返回 Status::NotReady
+d.transform.position = ktm::fvec3{-3, 0, 0};
+auto a2 = scene.create_actor(d);
+
+scene.release_model(wolf);             // 最后一个引用归零时 unpin
+```
+
+省掉的是**磁盘 IO、assimp 解析和 CPU 内存**；GPU 顶点/索引缓冲仍是每个 actor 一份（纹理通过 `SceneGpuTextureCache` 共享）。
+
 | `Result<Camera> create_camera(const CameraDesc&)` | 创建相机 |
 | `Status destroy_camera(Camera)` | 销毁 |
 | `Camera camera(CameraId)` | 按句柄查 |
