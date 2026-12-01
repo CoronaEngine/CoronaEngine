@@ -1,4 +1,5 @@
 #include <corona/sdk/corona_sdk.h>
+#include <corona/systems/ui/dynamic_bridge.h>
 #include <horizon/core/logging.h>
 #include <corona/systems/ui/cef_runtime.h>
 #include <corona/utils/path_utils.h>
@@ -148,6 +149,21 @@ int main(int argc, char* argv[]) {
     desc.tick_rate = 120;
 
     g_engine = &engine;
+
+    // 运行时动态接口示例：注册一个 ping，页面里 window.coronaNative.ping("hi") 即可调用。
+    // 真接口由插件/宿主按同样方式注册，不需要为每个函数手写 V8 绑定。
+    {
+        Corona::Systems::UI::DynamicFuncDesc ping;
+        ping.name = "ping";
+        ping.params = {
+            Corona::Systems::UI::ParamSpec{"message", Corona::Systems::UI::ValType::String, false, {}},
+        };
+        ping.callback = [](const Corona::Systems::UI::DynamicArgs& args)
+            -> Corona::Systems::UI::DynamicValue {
+            return "pong: " + std::get<std::string>(args[0]);
+        };
+        Corona::Systems::UI::register_dynamic_function(std::move(ping));
+    }
 
     // 注册信号处理器
     std::signal(SIGINT, signal_handler);   // Ctrl+C

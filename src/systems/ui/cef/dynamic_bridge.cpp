@@ -1,0 +1,245 @@
+#include "dynamic_bridge.h"
+
+#include <include/cef_task.h>
+#include <include/cef_v8.h>
+
+#include <algorithm>
+#include <mutex>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "cef_process.h"
+#include <corona/systems/ui/dynamic_bridge.h>
+
+namespace Corona::Systems::UI {
+namespace {
+
+constexpr const char* kBridgeObjectName = "coronaNative";
+constexpr const char* kListFunctionName = "__functions";
+
+/// 已经创建、尚未释放的上下文。只在 renderer 线程读写。
+std::mutex g_contexts_mutex;
+std::vector<CefRefPtr<CefV8Context>> g_contexts;
+
+std::string join_names(const std::vector<DynamicFuncDesc>& functions) {
+    std::string joined;
+    for (const auto& function : functions) {
+        if (!joined.empty()) {
+            joined += ',';
+        }
+        joined += function.name;
+    }
+    return joined;
+}
+
+/// V8 值 → DynamicValue。对象/数组/函数不支持，返回 false 让调用方报参数错误。
+bool from_v8(const CefRefPtr<CefV8Value>& value, DynamicValue& out) {
+    if (!value) {
+        return false;
+    }
+    if (value->IsBool()) {
+        out = value->GetBoolValue();
+        return true;
+    }
+    if (value->IsInt()) {
+        out = static_cast<std::int64_t>(value->GetIntValue());
+        return true;
+    }
+    if (value->IsUInt()) {
+        out = static_cast<std::int64_t>(value->GetDoubleValue());
+        return true;
+    }
+    if (value->IsDouble()) {
+        out = value->GetDoubleValue();
+        return true;
+    }
+    if (value->IsString()) {
+        out = value->GetStringValue().ToString();
+        return true;
+    }
+    return false;
+}
+
+CefRefPtr<CefV8Value> to_v8(const DynamicValue& value) {
+    if (std::holds_alternative<std::monostate>(value)) {
+        return CefV8Value::CreateUndefined();
+    }
+    if (const auto* boolean = std::get_if<bool>(&value)) {
+        return CefV8Value::CreateBool(*boolean);
+    }
+    if (const auto* integer = std::get_if<std::int64_t>(&value)) {
+        if (*integer >= INT32_MIN && *integer <= INT32_MAX) {
+            return CefV8Value::CreateInt(static_cast<int32_t>(*integer));
+        }
+        return CefV8Value::CreateDouble(static_cast<double>(*integer));
+    }
+    if (const auto* number = std::get_if<double>(&value)) {
+        return CefV8Value::CreateDouble(*number);
+    }
+    return CefV8Value::CreateString(std::get<std::string>(value));
+}
+
+class DynamicV8Handler final : public CefV8Handler {
+   public:
+    bool Execute(const CefString& name,
+                 CefRefPtr<CefV8Value> object,
+                 const CefV8ValueList& arguments,
+                 CefRefPtr<CefV8Value>& retval,
+                 CefString& exception) override {
+        (void)object;
+
+        const std::string function_name = name.ToString();
+        const auto& registry = DynamicFunctionRegistry::instance();
+
+        if (function_name == kListFunctionName) {
+            retval = CefV8Value::CreateString(join_names(registry.snapshot()));
+            return true;
+        }
+
+        const auto desc = registry.find(function_name);
+        if (!desc) {
+            exception = CefString(("unknown function: " + function_name).c_str());
+            return true;
+        }
+
+        std::vector<std::optional<DynamicValue>> raw;
+        raw.reserve(arguments.size());
+        for (const auto& argument : arguments) {
+            if (!argument || argument->IsUndefined() || argument->IsNull()) {
+                raw.push_back(std::nullopt);
+                continue;
+            }
+            DynamicValue value;
+            if (!from_v8(argument, value)) {
+                exception = CefString(
+                    ("parameter " + std::to_string(raw.size()) + " has an unsupported type").c_str());
+                return true;
+            }
+            raw.push_back(std::move(value));
+        }
+
+        std::string error;
+        const auto prepared = prepare_arguments(*desc, raw, error);
+        if (!prepared) {
+            exception = CefString(error.c_str());
+            return true;
+        }
+
+        retval = to_v8(desc->callback(*prepared));
+        return true;
+    }
+
+   private:
+    IMPLEMENT_REFCOUNTING(DynamicV8Handler);
+};
+
+/// 把一个上下文与注册表同步：新增函数挂上、已注销的摘掉。
+void sync_context(const CefRefPtr<CefV8Context>& context) {
+    if (!context || !context->IsValid() || !context->Enter()) {
+        return;
+    }
+
+    auto window = context->GetGlobal();
+    auto bridge = window->GetValue(kBridgeObjectName);
+    if (!bridge || !bridge->IsObject()) {
+        bridge = CefV8Value::CreateObject(nullptr, nullptr);
+        window->SetValue(kBridgeObjectName, bridge, V8_PROPERTY_ATTRIBUTE_NONE);
+    }
+
+    const auto functions = DynamicFunctionRegistry::instance().snapshot();
+
+    std::set<std::string> wanted{kListFunctionName};
+    for (const auto& function : functions) {
+        wanted.insert(function.name);
+    }
+
+    std::vector<CefString> existing;
+    bridge->GetKeys(existing);
+    for (const auto& key : existing) {
+        if (wanted.count(key.ToString()) == 0) {
+            bridge->DeleteValue(key);
+        }
+    }
+
+    CefRefPtr<CefV8Handler> handler = new DynamicV8Handler();
+    for (const auto& function : functions) {
+        bridge->SetValue(function.name, CefV8Value::CreateFunction(function.name, handler),
+                         V8_PROPERTY_ATTRIBUTE_NONE);
+    }
+    bridge->SetValue(kListFunctionName, CefV8Value::CreateFunction(kListFunctionName, handler),
+                     V8_PROPERTY_ATTRIBUTE_NONE);
+
+    context->Exit();
+}
+
+void sync_all_contexts() {
+    std::vector<CefRefPtr<CefV8Context>> contexts;
+    {
+        std::lock_guard<std::mutex> lock(g_contexts_mutex);
+        contexts = g_contexts;
+    }
+    for (const auto& context : contexts) {
+        sync_context(context);
+    }
+}
+
+class RefreshTask final : public CefTask {
+   public:
+    void Execute() override { sync_all_contexts(); }
+
+   private:
+    IMPLEMENT_REFCOUNTING(RefreshTask);
+};
+
+class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
+   public:
+    void OnContextCreated(CefRefPtr<CefBrowser> browser,
+                          CefRefPtr<CefFrame> frame,
+                          CefRefPtr<CefV8Context> context) override {
+        (void)browser;
+        (void)frame;
+        {
+            std::lock_guard<std::mutex> lock(g_contexts_mutex);
+            g_contexts.push_back(context);
+        }
+        sync_context(context);
+    }
+
+    void OnContextReleased(CefRefPtr<CefBrowser> browser,
+                           CefRefPtr<CefFrame> frame,
+                           CefRefPtr<CefV8Context> context) override {
+        (void)browser;
+        (void)frame;
+        std::lock_guard<std::mutex> lock(g_contexts_mutex);
+        g_contexts.erase(std::remove_if(g_contexts.begin(), g_contexts.end(),
+                                        [&](const CefRefPtr<CefV8Context>& entry) {
+                                            return !entry || entry->IsSame(context);
+                                        }),
+                         g_contexts.end());
+    }
+
+   private:
+    IMPLEMENT_REFCOUNTING(DynamicRenderProcessHandler);
+};
+
+}  // namespace
+
+void refresh_dynamic_functions() {
+    if (CefCurrentlyOn(TID_RENDERER)) {
+        sync_all_contexts();
+        return;
+    }
+    CefPostTask(TID_RENDERER, new RefreshTask());
+}
+
+void refresh_dynamic_functions_now() {
+    sync_all_contexts();
+}
+
+CefRefPtr<CefRenderProcessHandler> create_cef_render_process_handler() {
+    return new DynamicRenderProcessHandler();
+}
+
+}  // namespace Corona::Systems::UI

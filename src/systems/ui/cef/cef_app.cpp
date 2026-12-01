@@ -10,6 +10,10 @@ class CoronaCefApp final : public CefApp {
    public:
     CoronaCefApp() = default;
 
+    CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override {
+        return create_cef_render_process_handler();
+    }
+
     void OnBeforeCommandLineProcessing(
         const CefString& process_type,
         CefRefPtr<CefCommandLine> command_line) override {

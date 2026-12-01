@@ -121,8 +121,9 @@ void expect_gpu_enabled_switches(CefRefPtr<CefCommandLine> command_line) {
 void test_app_contract() {
     auto app = Corona::Systems::UI::create_cef_app();
     require(app != nullptr, "CEF app factory returned null");
-    // The Web interface that needed a render-process V8 handler is gone; the app must still work.
-    require(app->GetRenderProcessHandler() == nullptr, "renderer handler should not be installed");
+    // The render-process handler is what installs window.coronaNative from the runtime registry.
+    require(app->GetRenderProcessHandler() != nullptr,
+            "renderer handler must be installed to inject the dynamic bridge");
 
     auto command_line = CefCommandLine::CreateCommandLine();
     command_line->InitFromString("corona_cef_app_tests.exe");
