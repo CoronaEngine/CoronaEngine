@@ -14,6 +14,16 @@ add_executable(corona_sdk_scene_tests test_scene.cpp)
 target_link_libraries(corona_sdk_scene_tests PRIVATE corona::sdk CoronaEngine)
 corona_resource_copy_runtime_dlls(corona_sdk_scene_tests)
 add_test(NAME SdkSceneTests COMMAND corona_sdk_scene_tests)
+
+# 多场景独立性：同一引擎里两个场景的 actor/camera/environment 互不影响。
+add_executable(corona_sdk_multi_scene_tests
+    test_multi_scene.cpp
+)
+target_link_libraries(corona_sdk_multi_scene_tests PRIVATE corona::sdk)
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_multi_scene_tests)
+endif()
+add_test(NAME SdkMultiSceneTests COMMAND corona_sdk_multi_scene_tests)
 set_tests_properties(SdkSceneTests PROPERTIES TIMEOUT 180)
 
 add_executable(corona_sdk_camera_tests test_camera.cpp)
