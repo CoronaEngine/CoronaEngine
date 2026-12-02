@@ -124,3 +124,54 @@ window.coronaNative.__functions();          // "log,ping" —— 当前注入列
 `DynamicValueTests` 覆盖参数校验、默认值补全、类型不匹配、变长参数、`Any`、`Json` 与
 `param<T>()` 的映射和注册表语义（不依赖 CEF）。`CefAppTests` 断言 app 会安装
 render-process handler。
+
+## 场景 SDK 接口（`Corona::Sdk::Bridge::install()`）
+
+宿主在 `engine.initialize()` 之前调用一次即可，页面加载时全部注入到 `window.coronaNative`。
+
+```js
+const scene = await coronaNative["scene.create"]("main");
+await coronaNative["actor.create"](scene, {
+  name: "box",
+  transform: { position: [0, 1, 0] },
+  geometry: { model: "assets/cube.fbx" },
+});
+```
+
+| 分组 | 方法 | 参数 → 返回 |
+|---|---|---|
+| engine | `engine.info` | `()` → `{version, initialized, should_exit}` |
+| | `engine.exit` | `()` → `undefined` |
+| scene | `scene.list` | `()` → `[{id,name,enabled,simulation}]` |
+| | `scene.create` | `(name?)` → `id` |
+| | `scene.destroy` | `(scene)` → `undefined` |
+| | `scene.info` | `(scene)` → `{id,name,enabled,simulation,assets,bounds,actors,cameras,active_camera}` |
+| | `scene.set_name` | `(scene, name)` |
+| | `scene.set_enabled` | `(scene, bool)` |
+| | `scene.set_simulation_enabled` | `(scene, bool)` |
+| | `scene.assets` | `(scene)` → `{ready,loading,failed}` |
+| | `scene.set_environment` | `(scene, env)` |
+| | `scene.environment` | `(scene)` → `env` |
+| actor | `actor.list` | `(scene)` → `[{id,guid,name,visible,asset,transform}]` |
+| | `actor.create` | `(scene, desc)` → `id` |
+| | `actor.destroy` | `(scene, actor)` |
+| | `actor.info` | `(scene, actor)` → `{…,bounds,materials}` |
+| | `actor.set_transform` / `actor.transform` | `(scene, actor[, transform])` |
+| | `actor.set_visible` / `actor.set_name` | `(scene, actor, value)` |
+| | `actor.set_materials` | `(scene, actor, [material…])` |
+| | `actor.bounds` / `actor.asset_state` | `(scene, actor)` |
+| camera | `camera.list` | `(scene)` → `[{id,active,pose,view,projection}]` |
+| | `camera.create` | `(scene, desc?)` → `id` |
+| | `camera.destroy` / `camera.info` | `(scene, camera)` |
+| | `camera.set_pose` / `set_view` / `set_projection` | `(scene, camera, value)` |
+| | `camera.set_active` | `(scene, camera)` |
+| model | `model.import` | `(scene, path, desc?)` → `id` |
+| | `model.state` | `(scene, model)` → `"queued"｜"loading"｜"ready"｜"failed"` |
+| | `model.release` | `(scene, model)` |
+
+约定：
+
+- 句柄都是 `number`；返回的对象直接可用（V8 侧已 `JSON.parse`）；
+- 失败抛异常，异常文本是 `SDK 调用: 状态名`（例如 `create_actor: NotReady`）；
+- `model.import` 异步，用 `model.state` 轮询，`ready` 之后才能 `actor.create({geometry:{model_id}})`；
+- `actor.create` 的 `desc` 字段见上一节的 JSON 约定表。

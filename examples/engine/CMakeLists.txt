@@ -24,6 +24,7 @@ endif()
 # 链接时间：宿主只走 SDK 入口（SDK 私有链接 CoronaEngine，进程级服务由它持有）。
 target_link_libraries(corona_engine PRIVATE
     corona::sdk
+    corona::sdk_bridge
     corona::engine
     nlohmann_json::nlohmann_json
 )
