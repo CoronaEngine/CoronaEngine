@@ -124,6 +124,7 @@ if (BUILD_CORONA_EDITOR)
 endif ()
 
 add_subdirectory(sdk)               # Scene SDK (include/corona/sdk)
+add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
 add_subdirectory(vision)            # Local Vision renderer module
 
 message(STATUS "[CoronaEngine] Core engine library configured")

@@ -1,5 +1,6 @@
 #include <corona/sdk/corona_sdk.h>
 #include <corona/systems/ui/dynamic_bridge.h>
+#include <corona/sdk/bridge.h>
 #include <horizon/core/logging.h>
 #include <corona/systems/ui/cef_runtime.h>
 #include <corona/utils/path_utils.h>
@@ -149,6 +150,9 @@ int main(int argc, char* argv[]) {
     desc.tick_rate = 120;
 
     g_engine = &engine;
+
+    // 场景 SDK 的全部接口注册成 window.coronaNative.*，页面加载时自动注入。
+    Corona::Sdk::Bridge::install();
 
     // 运行时动态接口示例：注册一个 ping，页面里 window.coronaNative.ping("hi") 即可调用。
     // 真接口由插件/宿主按同样方式注册，不需要为每个函数手写 V8 绑定。
