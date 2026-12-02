@@ -158,13 +158,6 @@ void add(std::string name,
     }
 }
 
-std::uint32_t as_u32(const DynamicValue& value) {
-    const auto number = as_int(value);
-    if (number < 0) {
-        fail("id must be non-negative");
-    }
-    return static_cast<std::uint32_t>(number);
-}
 
 Json actor_json(std::uint32_t scene_id, const Actor& actor) {
     const Json info{{"id", actor_id_for(scene_id, actor)},
@@ -230,7 +223,7 @@ void install() {
     });
 
     add("scene.destroy", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t id = as_u32(args[0]);
+        const std::uint32_t id = as_id(args[0]);
         Scene scene;
         {
             auto& state = tables();
@@ -257,7 +250,7 @@ void install() {
     });
 
     add("scene.info", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t id = as_u32(args[0]);
+        const std::uint32_t id = as_id(args[0]);
         Scene scene = scene_or_throw(id);
         const Camera active = scene.active_camera();
         Json info{{"id", id},
@@ -276,44 +269,44 @@ void install() {
 
     add("scene.set_name", {param<std::int64_t>("scene"), param<std::string>("name")},
         [](const DynamicArgs& args) {
-            check(scene_or_throw(as_u32(args[0])).set_name(as_string(args[1])), "set_name");
+            check(scene_or_throw(as_id(args[0])).set_name(as_string(args[1])), "set_name");
             return DynamicValue{};
         });
 
     add("scene.set_enabled",
         {param<std::int64_t>("scene"), param<bool>("enabled")}, [](const DynamicArgs& args) {
-            check(scene_or_throw(as_u32(args[0])).set_enabled(std::get<bool>(args[1])),
+            check(scene_or_throw(as_id(args[0])).set_enabled(std::get<bool>(args[1])),
                   "set_enabled");
             return DynamicValue{};
         });
 
     add("scene.set_simulation_enabled",
         {param<std::int64_t>("scene"), param<bool>("enabled")}, [](const DynamicArgs& args) {
-            check(scene_or_throw(as_u32(args[0]))
+            check(scene_or_throw(as_id(args[0]))
                       .set_simulation_enabled(std::get<bool>(args[1])),
                   "set_simulation_enabled");
             return DynamicValue{};
         });
 
     add("scene.assets", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        return json_result(to_json(scene_or_throw(as_u32(args[0])).assets()));
+        return json_result(to_json(scene_or_throw(as_id(args[0])).assets()));
     });
 
     add("scene.set_environment",
         {param<std::int64_t>("scene"), param<JsonText>("environment")},
         [](const DynamicArgs& args) {
-            check(scene_or_throw(as_u32(args[0])).set_environment(environment_from(as_json(args[1]))),
+            check(scene_or_throw(as_id(args[0])).set_environment(environment_from(as_json(args[1]))),
                   "set_environment");
             return DynamicValue{};
         });
 
     add("scene.environment", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        return json_result(to_json(scene_or_throw(as_u32(args[0])).environment()));
+        return json_result(to_json(scene_or_throw(as_id(args[0])).environment()));
     });
 
     // ---- actor ----------------------------------------------------------------
     add("actor.list", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t scene_id = as_u32(args[0]);
+        const std::uint32_t scene_id = as_id(args[0]);
         Scene scene = scene_or_throw(scene_id);
         Json list = Json::array();
         for (const Actor& actor : scene.actors()) {
@@ -326,7 +319,7 @@ void install() {
 
     add("actor.create",
         {param<std::int64_t>("scene"), param<JsonText>("desc")}, [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_u32(args[0]);
+            const std::uint32_t scene_id = as_id(args[0]);
             Scene scene = scene_or_throw(scene_id);
 
             ActorDesc desc = actor_desc_from(as_json(args[1]));
@@ -336,8 +329,8 @@ void install() {
 
     add("actor.destroy", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
         [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_u32(args[0]);
-            const std::uint32_t actor_id = as_u32(args[1]);
+            const std::uint32_t scene_id = as_id(args[0]);
+            const std::uint32_t actor_id = as_id(args[1]);
             Scene scene = scene_or_throw(scene_id);
             const Actor actor = actor_or_throw(actor_id);
             check(scene.destroy_actor(actor), "destroy_actor");
@@ -350,8 +343,8 @@ void install() {
 
     add("actor.info", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
         [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_u32(args[0]);
-            const std::uint32_t actor_id = as_u32(args[1]);
+            const std::uint32_t scene_id = as_id(args[0]);
+            const std::uint32_t actor_id = as_id(args[1]);
             const Actor actor = actor_or_throw(actor_id);
             Json info = actor_json(scene_id, actor);
             info["bounds"] = to_json(actor.bounds());
@@ -366,20 +359,20 @@ void install() {
         {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
          param<JsonText>("transform")},
         [](const DynamicArgs& args) {
-            check(actor_or_throw(as_u32(args[1])).set_transform(transform_from(as_json(args[2]))),
+            check(actor_or_throw(as_id(args[1])).set_transform(transform_from(as_json(args[2]))),
                   "set_transform");
             return DynamicValue{};
         });
 
     add("actor.transform", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
         [](const DynamicArgs& args) {
-            return json_result(to_json(actor_or_throw(as_u32(args[1])).transform()));
+            return json_result(to_json(actor_or_throw(as_id(args[1])).transform()));
         });
 
     add("actor.set_visible",
         {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("visible")},
         [](const DynamicArgs& args) {
-            check(actor_or_throw(as_u32(args[1])).set_visible(std::get<bool>(args[2])),
+            check(actor_or_throw(as_id(args[1])).set_visible(std::get<bool>(args[2])),
                   "set_visible");
             return DynamicValue{};
         });
@@ -388,7 +381,7 @@ void install() {
         {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
          param<std::string>("name")},
         [](const DynamicArgs& args) {
-            check(actor_or_throw(as_u32(args[1])).set_name(as_string(args[2])), "set_name");
+            check(actor_or_throw(as_id(args[1])).set_name(as_string(args[2])), "set_name");
             return DynamicValue{};
         });
 
@@ -405,24 +398,24 @@ void install() {
             for (const Json& entry : list) {
                 overrides.push_back(material_from(entry));
             }
-            check(actor_or_throw(as_u32(args[1])).set_material_overrides(overrides),
+            check(actor_or_throw(as_id(args[1])).set_material_overrides(overrides),
                   "set_material_overrides");
             return DynamicValue{};
         });
 
     add("actor.bounds", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
         [](const DynamicArgs& args) {
-            return json_result(to_json(actor_or_throw(as_u32(args[1])).bounds()));
+            return json_result(to_json(actor_or_throw(as_id(args[1])).bounds()));
         });
 
     add("actor.asset_state", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
         [](const DynamicArgs& args) {
-            return json_result(to_json(actor_or_throw(as_u32(args[1])).asset_state()));
+            return json_result(to_json(actor_or_throw(as_id(args[1])).asset_state()));
         });
 
     // ---- camera ---------------------------------------------------------------
     add("camera.list", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t scene_id = as_u32(args[0]);
+        const std::uint32_t scene_id = as_id(args[0]);
         Scene scene = scene_or_throw(scene_id);
         const Camera active = scene.active_camera();
         Json list = Json::array();
@@ -443,7 +436,7 @@ void install() {
     add("camera.create",
         {param<std::int64_t>("scene"), param<JsonText>("desc", JsonText{"{}"})},
         [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_u32(args[0]);
+            const std::uint32_t scene_id = as_id(args[0]);
             Scene scene = scene_or_throw(scene_id);
             CameraDesc desc = camera_desc_from(as_json(args[1]));
             Camera camera = unwrap(scene.create_camera(desc), "create_camera");
@@ -452,8 +445,8 @@ void install() {
 
     add("camera.destroy", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
         [](const DynamicArgs& args) {
-            const std::uint32_t camera_id = as_u32(args[1]);
-            Scene scene = scene_or_throw(as_u32(args[0]));
+            const std::uint32_t camera_id = as_id(args[1]);
+            Scene scene = scene_or_throw(as_id(args[0]));
             check(scene.destroy_camera(camera_or_throw(camera_id)), "destroy_camera");
 
             auto& state = tables();
@@ -464,7 +457,7 @@ void install() {
 
     add("camera.info", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
         [](const DynamicArgs& args) {
-            const Camera camera = camera_or_throw(as_u32(args[1]));
+            const Camera camera = camera_or_throw(as_id(args[1]));
             return json_result(Json{{"pose", to_json(camera.pose())},
                                     {"view", to_json(camera.view())},
                                     {"projection", to_json(camera.projection())}});
@@ -473,7 +466,7 @@ void install() {
     add("camera.set_pose",
         {param<std::int64_t>("scene"), param<std::int64_t>("camera"), param<JsonText>("pose")},
         [](const DynamicArgs& args) {
-            check(camera_or_throw(as_u32(args[1])).set_pose(pose_from(as_json(args[2]))),
+            check(camera_or_throw(as_id(args[1])).set_pose(pose_from(as_json(args[2]))),
                   "set_pose");
             return DynamicValue{};
         });
@@ -481,7 +474,7 @@ void install() {
     add("camera.set_view",
         {param<std::int64_t>("scene"), param<std::int64_t>("camera"), param<JsonText>("view")},
         [](const DynamicArgs& args) {
-            check(camera_or_throw(as_u32(args[1])).set_view(view_from(as_json(args[2]))),
+            check(camera_or_throw(as_id(args[1])).set_view(view_from(as_json(args[2]))),
                   "set_view");
             return DynamicValue{};
         });
@@ -490,7 +483,7 @@ void install() {
         {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
          param<JsonText>("projection")},
         [](const DynamicArgs& args) {
-            check(camera_or_throw(as_u32(args[1]))
+            check(camera_or_throw(as_id(args[1]))
                       .set_projection(projection_from(as_json(args[2]))),
                   "set_projection");
             return DynamicValue{};
@@ -499,8 +492,8 @@ void install() {
     add("camera.set_active",
         {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
         [](const DynamicArgs& args) {
-            Scene scene = scene_or_throw(as_u32(args[0]));
-            check(scene.set_active_camera(camera_or_throw(as_u32(args[1]))), "set_active_camera");
+            Scene scene = scene_or_throw(as_id(args[0]));
+            check(scene.set_active_camera(camera_or_throw(as_id(args[1]))), "set_active_camera");
             return DynamicValue{};
         });
 
@@ -509,7 +502,7 @@ void install() {
         {param<std::int64_t>("scene"), param<std::string>("path"),
          param<JsonText>("desc", JsonText{"{}"})},
         [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_u32(args[0]);
+            const std::uint32_t scene_id = as_id(args[0]);
             Scene scene = scene_or_throw(scene_id);
             GeometryDesc desc = geometry_from(as_json(args[2]));
             const ModelId model = unwrap(scene.import_model(as_string(args[1]), desc), "import_model");
@@ -523,14 +516,14 @@ void install() {
 
     add("model.state", {param<std::int64_t>("scene"), param<std::int64_t>("model")},
         [](const DynamicArgs& args) {
-            Scene scene = scene_or_throw(as_u32(args[0]));
-            return json_result(to_json(scene.model_state(model_or_throw(as_u32(args[1])))));
+            Scene scene = scene_or_throw(as_id(args[0]));
+            return json_result(to_json(scene.model_state(model_or_throw(as_id(args[1])))));
         });
 
     add("model.release", {param<std::int64_t>("scene"), param<std::int64_t>("model")},
         [](const DynamicArgs& args) {
-            const std::uint32_t model_id = as_u32(args[1]);
-            Scene scene = scene_or_throw(as_u32(args[0]));
+            const std::uint32_t model_id = as_id(args[1]);
+            Scene scene = scene_or_throw(as_id(args[0]));
             check(scene.release_model(model_or_throw(model_id)), "release_model");
 
             auto& state = tables();

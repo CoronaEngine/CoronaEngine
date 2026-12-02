@@ -107,6 +107,14 @@ std::int64_t as_int(const DynamicValue& value) {
     throw std::runtime_error("expected an integer argument");
 }
 
+std::uint32_t as_id(const DynamicValue& value) {
+    const std::int64_t number = as_int(value);
+    if (number < 0 || static_cast<std::uint64_t>(number) > 0xFFFFFFFFull) {
+        throw std::runtime_error("id is out of range");
+    }
+    return static_cast<std::uint32_t>(number);
+}
+
 double as_double(const DynamicValue& value) {
     if (const auto* number = std::get_if<double>(&value)) {
         return *number;

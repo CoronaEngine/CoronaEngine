@@ -22,6 +22,7 @@ void check(bool condition, const char* what, int line) {
 
 using Corona::Sdk::Bridge::actor_desc_from;
 using Corona::Sdk::Bridge::as_int;
+using Corona::Sdk::Bridge::as_id;
 using Corona::Sdk::Bridge::Json;
 using Corona::Sdk::Bridge::material_from;
 using Corona::Sdk::Bridge::to_json;
@@ -106,6 +107,23 @@ void test_material_partial() {
     CHECK(!material.roughness.has_value());
 }
 
+void test_id_range() {
+    using Corona::Systems::UI::DynamicValue;
+    CHECK(as_id(DynamicValue{std::int64_t{0}}) == 0u);
+    CHECK(as_id(DynamicValue{std::int64_t{7}}) == 7u);
+    CHECK(as_id(DynamicValue{3.0}) == 3u);
+
+    for (const auto bad : {std::int64_t{-1}, std::int64_t{4294967296}}) {
+        bool threw = false;
+        try {
+            (void)as_id(DynamicValue{bad});
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+}
+
 void test_argument_extraction() {
     const Corona::Systems::UI::DynamicValue integer = std::int64_t{7};
     CHECK(as_int(integer) == 7);
@@ -132,6 +150,8 @@ int main() {
     test_invalid_body();
     test_material_partial();
     test_argument_extraction();
+    test_argument_extraction();
+    test_id_range();
 
     if (g_failures == 0) {
         std::printf("SdkBridgeJsonTests: all checks passed\n");
