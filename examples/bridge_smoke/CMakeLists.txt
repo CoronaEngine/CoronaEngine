@@ -1,5 +1,5 @@
 # 端到端冒烟：浏览器 + 引擎 + 桥接层。手动运行，不进 ctest。
-corona_add_example(NAME bridge_smoke SOURCES main.cpp)
+corona_add_example(NAME bridge_smoke SOURCES main.cpp NO_EDITOR)
 
 target_include_directories(bridge_smoke
     PRIVATE ${PROJECT_SOURCE_DIR}/src/systems/ui
