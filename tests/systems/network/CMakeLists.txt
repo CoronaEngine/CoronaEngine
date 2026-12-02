@@ -52,6 +52,7 @@ target_link_libraries(corona_network_sync_boundary_tests
         corona::resource::manager
 )
 add_test(NAME NetworkSyncBoundaryTests COMMAND corona_network_sync_boundary_tests)
+set_tests_properties(NetworkSyncBoundaryTests PROPERTIES LABELS "flaky")
 
 add_executable(corona_discovery_tests
     test_discovery.cpp
