@@ -22,7 +22,12 @@ foreach (_system_dir IN LISTS _CORONA_SYSTEM_DIRS)
     if (IS_DIRECTORY "${_system_dir}")
         get_filename_component(_system_name "${_system_dir}" NAME)
 
-        if (EXISTS "${_system_dir}/CMakeLists.txt")
+        # The UI system is built on CEF (Chromium), which ships as a Windows-only
+        # binary package. Hosts without CEF build the engine without it instead of
+        # failing on headers that cannot exist there.
+        if (_system_name STREQUAL "ui" AND NOT CORONA_ENABLE_CEF)
+            message(STATUS "[CoronaEngine] Skipping system 'ui' (CEF is disabled)")
+        elseif (EXISTS "${_system_dir}/CMakeLists.txt")
             add_subdirectory("systems/${_system_name}")
         else ()
             message(WARNING "[CoronaEngine] System '${_system_name}' has no CMakeLists.txt, skipping")
@@ -94,21 +99,44 @@ target_link_libraries(CoronaEngine PUBLIC
         corona::system::display
         corona::system::network
         corona::system::script
-        corona::system::ui
 )
+
+if(CORONA_ENABLE_CEF)
+    target_link_libraries(CoronaEngine PUBLIC corona::system::ui)
+endif()
 
 # Script and UI reference each other across their archives: the Python module entry
 # (PyInit_CoronaEngine) binds UI's CEF transport, and the script library imports that
 # entry. The nanobind runtime they both call into has to sit in the same group, or it
 # is scanned before the archives that need it. MSVC's linker resolves a cycle
 # regardless of archive order; GNU ld scans each archive once. RESCAN makes the linker
-# revisit the group until it settles, but CMake only implements it for non-MSVC link
-# languages, so MSVC keeps the plain list above.
-if(NOT MSVC)
-    target_link_libraries(CoronaEngine PUBLIC
-        "$<LINK_GROUP:RESCAN,corona::system::script,corona::system::ui,nanobind-static>"
-    )
+# revisit the group until it settles.
+#
+# CMake implements RESCAN only for toolchains whose linker supports archive groups.
+# ld64 has no --start-group, so Apple loads the same archives in full instead, which
+# makes their symbols available whatever order the linker visits them in.
+set(_corona_archive_cycle corona::system::script)
+if(CORONA_ENABLE_CEF)
+    list(APPEND _corona_archive_cycle corona::system::ui)
 endif()
+list(APPEND _corona_archive_cycle nanobind-static)
+
+if(MSVC)
+    # Nothing to add: the plain list above already resolves the cycle.
+elseif(APPLE)
+    foreach(_corona_cycle_target IN LISTS _corona_archive_cycle)
+        target_link_libraries(CoronaEngine PUBLIC
+            "-Wl,-force_load,$<TARGET_FILE:${_corona_cycle_target}>")
+    endforeach()
+else()
+    string(REPLACE ";" "," _corona_cycle_list "${_corona_archive_cycle}")
+    target_link_libraries(CoronaEngine PUBLIC
+        "$<LINK_GROUP:RESCAN,${_corona_cycle_list}>")
+endif()
+
+unset(_corona_archive_cycle)
+unset(_corona_cycle_target)
+unset(_corona_cycle_list)
 
 # 设置 C++ 标准
 target_compile_features(CoronaEngine PUBLIC cxx_std_20)

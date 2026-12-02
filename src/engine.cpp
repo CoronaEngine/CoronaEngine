@@ -21,7 +21,9 @@
 #include <corona/systems/network/network_system.h>
 #include <corona/systems/optics/optics_system.h>
 #include <corona/systems/script/script_system.h>
+#if CORONA_ENABLE_CEF
 #include <corona/systems/ui/ui_system.h>
+#endif
 
 #include <chrono>
 #include <cstdlib>
@@ -33,7 +35,9 @@
 namespace Corona {
 
 // 保存 UiSystem 指针，用于主循环中直接调用
+#if CORONA_ENABLE_CEF
 static Systems::UiSystem* g_ui_system_ = nullptr;
+#endif
 
 // ============================================================================
 // 系统 DAG 装配
@@ -301,10 +305,12 @@ void Engine::run() {
         tick();
 
         // 检查 UI 系统是否请求退出（用户关闭窗口）
+#if CORONA_ENABLE_CEF
         if (g_ui_system_ && !g_ui_system_->is_ui_running()) {
             CFW_LOG_INFO("UI window closed, requesting engine exit...");
             request_exit();
         }
+#endif
 
         // 帧号递增
         frame_number_++;
@@ -340,6 +346,7 @@ void Engine::shutdown() {
 
     auto* sys_mgr = kernel_.system_manager();
     if (sys_mgr) {
+#if CORONA_ENABLE_CEF
         // UI stop retires all windows and camera surfaces through Display/Optics.
         // Keep the DAG alive until those acknowledgements have completed.
         auto ui_system = sys_mgr->get_system("UI");
@@ -347,6 +354,7 @@ void Engine::shutdown() {
                 dynamic_cast<Corona::Systems::UiSystem*>(ui_system ? ui_system.get() : nullptr)) {
             ui->stop();
         }
+#endif
 
         // 结构命令通道：DAG 模式由 SystemsThread 的 stop 钩子结算；降级路径
         // （CORONA_SYSTEMS_DAG=0）没有钩子，这里兜底一次（幂等：停机后再调用
@@ -445,10 +453,12 @@ bool Engine::register_systems() {
     // Network System (ENet LAN collaborative editing)
     sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
 
+#if CORONA_ENABLE_CEF
     // UiSystem - 运行在主线程
     auto ui_system = std::make_shared<Systems::UiSystem>();
     g_ui_system_ = ui_system.get();  // 保存指针用于主循环
     sys_mgr->register_system(ui_system);
+#endif
 
     CFW_LOG_NOTICE("All core systems registered successfully");
 
@@ -456,11 +466,13 @@ bool Engine::register_systems() {
 }
 
 void Engine::tick() {
+#if CORONA_ENABLE_CEF
     // 在主线程中更新 UiSystem
     // SDL/CEF 必须在主线程中运行
     if (g_ui_system_) {
         g_ui_system_->update();
     }
+#endif
 
     // 系统通过 SystemBase 的 delta_time() 和 frame_number() 访问帧信息
 

@@ -105,7 +105,13 @@ function(corona_install_cef_runtime target_name)
         VERBATIM)
 endfunction()
 
-if(NOT CORONA_ENABLE_CEF)
+if(CORONA_ENABLE_CEF)
+    # Sources gate their CEF includes on `#if CORONA_ENABLE_CEF`. Define it in both
+    # cases so the disabled build is a compile-time constant rather than an
+    # undefined macro, and so nothing can silently include CEF by accident.
+    add_compile_definitions(CORONA_ENABLE_CEF=1)
+else()
+    add_compile_definitions(CORONA_ENABLE_CEF=0)
     message(STATUS "CEF: disabled")
     return()
 endif()

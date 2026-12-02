@@ -8,7 +8,6 @@ set(UI_SYSTEM_SOURCES
     imgui/imgui_platform.cpp
     imgui/imgui_workspace.cpp
     imgui/imgui_ui.cpp
-    ui_surface_lifecycle.cpp
     camera_viewport_manager.cpp
     panel_resize_policy.cpp
     collaborative_editor_runtime.cpp
@@ -17,7 +16,7 @@ set(UI_SYSTEM_SOURCES
     # Python module entry: it binds Script's host-support group and the CEF transport
     # that this system implements. It lives here so the script library never needs to
     # reference back into UI, which was a static-library cycle only Windows resolved.
-    ../script/python/corona_engine_module.cpp
+    # A CEF-less build compiles it from the script library instead (see script/CMakeLists).
 
     vulk/vulkan_backend.cpp
     vulk/quad_compositor.cpp
@@ -102,6 +101,11 @@ set(UI_SYSTEM_SOURCES
     ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/cef_runtime.h
     ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/quad_compositor.h
 )
+
+# The module entry binds the CEF transport this system implements, so it is only
+# part of this target where CEF is built; script/CMakeLists.txt compiles the same
+# file otherwise.
+list(APPEND UI_SYSTEM_SOURCES ../script/python/corona_engine_module.cpp)
 
 
 corona_add_system(ui

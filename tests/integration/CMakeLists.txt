@@ -178,6 +178,8 @@ set_tests_properties(VisionReSTIRPairwiseMIS VisionReSTIRGISupport PROPERTIES TI
 
 
 
+if(CORONA_ENABLE_CEF)
+    # The multisurface smoke probe drives the CEF UI system's surface policy.
 add_executable(corona_ui_multisurface_smoke
     ui_multisurface_smoke.cpp
     ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
@@ -206,6 +208,7 @@ set_tests_properties(UiMultiSurfaceSmoke PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 180
 )
+endif()
 
 # Keep the Conan loader next to every probe executable. Windows searches the
 # executable directory before system directories, regardless of CTest's PATH.
