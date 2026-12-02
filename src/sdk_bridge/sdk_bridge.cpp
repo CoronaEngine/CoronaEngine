@@ -88,6 +88,17 @@ Scene scene_or_throw(std::uint32_t id) {
 }
 
 // 外部（宿主直接调 SDK）创建的 actor 也需要 id：按 ActorId 做惰性登记。
+// 前端拿到的 model id 是桥接表里的小整数；SDK 要的是引擎的 64 位 ModelId。
+std::uint64_t model_bits_or_throw(std::uint32_t scene_id, std::uint32_t bridge_id) {
+    auto& state = tables();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    const auto found = state.models.find(bridge_id);
+    if (found == state.models.end() || found->second.scene != scene_id) {
+        fail("unknown model " + std::to_string(bridge_id) + " in scene " +
+             std::to_string(scene_id));
+    }
+    return found->second.model.bits;
+}
 std::uint32_t actor_id_for(std::uint32_t scene_id, const Actor& actor) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -324,6 +335,11 @@ void install() {
             Scene scene = scene_or_throw(scene_id);
 
             ActorDesc desc = actor_desc_from(as_json(args[1]));
+            if (desc.geometry.has_value() && desc.geometry->model_id != 0) {
+                // 句柄回译：前端拿到的是桥接表里的小整数，SDK 要引擎的 64 位 ModelId。
+                desc.geometry->model_id = model_bits_or_throw(
+                    scene_id, static_cast<std::uint32_t>(desc.geometry->model_id));
+            }
             Actor actor = unwrap(scene.create_actor(desc), "create_actor");
             return DynamicValue{static_cast<std::int64_t>(actor_id_for(scene_id, actor))};
         });

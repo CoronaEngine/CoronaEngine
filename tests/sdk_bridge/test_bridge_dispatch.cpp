@@ -65,7 +65,7 @@ bool throws(const std::function<void()>& action) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     using namespace Corona::Sdk;
 
     Corona::Sdk::Bridge::install();
@@ -139,6 +139,34 @@ int main() {
         check(assets["ready"].get<std::uint32_t>() >= 1, "scene.assets counts the actor");
     }
 
+    // 模型复用：import_model 得到的桥接 id 必须回译成引擎 ModelId，否则 actor.create 会
+    // 抛 NotReady（曾经的闪退根因）。
+    if (argc > 1) {
+        const std::uint32_t model = id_of(call(
+            "model.import", {std::int64_t{scene}, std::string{argv[1]}}));
+        std::string state;
+        for (int frame = 0; frame < 900; ++frame) {
+            state = json_of(call("model.state", {std::int64_t{scene}, std::int64_t{model}}))
+                        .get<std::string>();
+            if (state == "ready" || state == "failed") break;
+            Engine::instance().tick(1.0 / 120.0);
+        }
+        check(state == "ready", "model import reaches ready");
+
+        const std::string desc =
+            R"({"name":"reuse","geometry":{"model_id":)" + std::to_string(model) + "}}";
+        const bool created = !throws([&] {
+            (void)call("actor.create", {std::int64_t{scene}, JsonText{desc}});
+        });
+        check(created, "actor.create accepts the bridge model id");
+
+        check(throws([&] {
+                  (void)call("actor.create",
+                             {std::int64_t{scene},
+                              JsonText{R"({"name":"bad","geometry":{"model_id":99999}})"}});
+              }),
+              "unknown bridge model id raises instead of crashing");
+    }
     // 错误路径
     check(throws([] { (void)call("scene.info", {std::int64_t{9999}}); }), "unknown scene throws");
     check(throws([&] {
