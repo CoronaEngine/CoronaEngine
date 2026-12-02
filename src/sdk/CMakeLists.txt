@@ -10,14 +10,28 @@
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-add_library(corona_sdk STATIC
-    types.cpp
-    engine.cpp
-    scene.cpp
-    camera.cpp
-    audio.cpp
-    scene_state.h
-)
+option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime linked in)" OFF)
+
+if(CORONA_SDK_SHARED)
+    add_library(corona_sdk SHARED
+        types.cpp
+        engine.cpp
+        scene.cpp
+        camera.cpp
+        audio.cpp
+        scene_state.h
+    )
+    set_target_properties(corona_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+else()
+    add_library(corona_sdk STATIC
+        types.cpp
+        engine.cpp
+        scene.cpp
+        camera.cpp
+        audio.cpp
+        scene_state.h
+    )
+endif()
 
 add_library(corona::sdk ALIAS corona_sdk)
 
