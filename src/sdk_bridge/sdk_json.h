@@ -16,6 +16,9 @@ using Json = nlohmann::json;
 
 // 值提取：调用方已通过 ParamSpec 校验，这里只在类型意外时抛 std::runtime_error。
 std::int64_t as_int(const Systems::UI::DynamicValue& value);
+
+/// 句柄类参数：必须是 [0, UINT32_MAX] 内的整数；越界直接报错而不是截断。
+std::uint32_t as_id(const Systems::UI::DynamicValue& value);
 double as_double(const Systems::UI::DynamicValue& value);
 std::string as_string(const Systems::UI::DynamicValue& value);
 Json as_json(const Systems::UI::DynamicValue& value);
