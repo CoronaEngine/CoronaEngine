@@ -55,7 +55,7 @@ EDITOR = SourceWorkspace(
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     # 新前端骨架：旧前端已删除，重建工作在这个分支上推进。
     ref="chore/remove-frontend",
-    commit="bfb93697c809fe620368a1e13e612a93db3bc79d",
+    commit="721b82686f7357fe8e0b958918b222a1554952d9",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
