@@ -39,6 +39,7 @@ struct CameraEntry {
 struct ModelEntry {
     std::uint32_t scene = 0;
     ModelId model;
+    std::string last_state;  ///< 上一次观察到的状态，用于推送状态变化事件
 };
 
 struct Tables {
@@ -60,6 +61,10 @@ Tables& tables() {
 std::vector<std::string> g_registered;
 
 DynamicValue json_result(const Json& value) { return JsonText{value.dump()}; }
+
+void emit_scene_changed(std::uint32_t scene_id) {
+    Corona::Systems::UI::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
+}
 
 [[noreturn]] void fail(const std::string& message) { throw std::runtime_error(message); }
 
@@ -341,6 +346,7 @@ void install() {
                     scene_id, static_cast<std::uint32_t>(desc.geometry->model_id));
             }
             Actor actor = unwrap(scene.create_actor(desc), "create_actor");
+            emit_scene_changed(scene_id);
             return DynamicValue{static_cast<std::int64_t>(actor_id_for(scene_id, actor))};
         });
 
@@ -435,17 +441,24 @@ void install() {
         const std::uint32_t scene_id = as_id(args[0]);
         Scene scene = scene_or_throw(scene_id);
         const Camera active = scene.active_camera();
+        const std::uint32_t active_id = active ? camera_id_for(scene_id, active) : 0;
+
+        // 桥接表记录了这个场景里通过桥创建的相机；Scene 没有公开枚举接口。
         Json list = Json::array();
-        for (std::size_t i = 0; i < scene.camera_count(); ++i) {
-            (void)i;
-        }
-        // Scene 没有公开枚举；active 相机至少能拿到。
-        if (active) {
-            list.push_back(Json{{"id", camera_id_for(scene_id, active)},
-                                {"active", true},
-                                {"pose", to_json(active.pose())},
-                                {"view", to_json(active.view())},
-                                {"projection", to_json(active.projection())}});
+        {
+            auto& state = tables();
+            std::lock_guard<std::mutex> lock(state.mutex);
+            for (const auto& [id, entry] : state.cameras) {
+                if (entry.scene != scene_id || !entry.camera) {
+                    continue;
+                }
+                const Camera& camera = entry.camera;
+                list.push_back(Json{{"id", id},
+                                    {"active", id == active_id},
+                                    {"pose", to_json(camera.pose())},
+                                    {"view", to_json(camera.view())},
+                                    {"projection", to_json(camera.projection())}});
+            }
         }
         return json_result(list);
     });
