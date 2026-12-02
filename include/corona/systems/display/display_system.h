@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <corona/kernel/entity_id.h>
 #include <corona/gpu.h>
@@ -128,6 +128,8 @@ class DisplaySystem : public Kernel::SystemBase {
     std::unordered_map<uint64_t, HardwareDisplayer> displayers_;
     std::unordered_map<uint64_t, void*> surfaces_;
     std::unordered_map<uint64_t, SurfaceState> surface_states_;
+    /// 该 surface 是否已经呈现过至少一帧完整场景；用于在场景缺帧时保持上一帧而不是闪成透明。
+    std::unordered_map<uint64_t, bool> scene_presented_;
     std::unordered_map<uint64_t, CompositeResources> composite_resources_;
     std::unordered_map<uint64_t, std::shared_ptr<Detail::SurfaceLifecycleAcks>>
         surface_acknowledgements_;
