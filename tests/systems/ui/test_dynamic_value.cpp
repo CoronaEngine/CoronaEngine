@@ -27,6 +27,9 @@ using Corona::Systems::UI::DynamicValue;
 using Corona::Systems::UI::ParamSpec;
 using Corona::Systems::UI::prepare_arguments;
 using Corona::Systems::UI::ValType;
+using Corona::Systems::UI::value_type_of;
+using Corona::Systems::UI::param;
+using Corona::Systems::UI::JsonText;
 
 DynamicFuncDesc make_desc() {
     DynamicFuncDesc desc;
@@ -143,6 +146,46 @@ void test_registry() {
     registry.clear();
 }
 
+void test_param_factory() {
+    CHECK(value_type_of<bool>() == ValType::Bool);
+    CHECK(value_type_of<int>() == ValType::Int);
+    CHECK(value_type_of<std::int64_t>() == ValType::Int);
+    CHECK(value_type_of<float>() == ValType::Double);
+    CHECK(value_type_of<double>() == ValType::Double);
+    CHECK(value_type_of<std::string>() == ValType::String);
+    CHECK(value_type_of<const char*>() == ValType::String);
+    CHECK(value_type_of<JsonText>() == ValType::Json);
+
+    struct SomeStruct { int x; };
+    CHECK(value_type_of<SomeStruct>() == ValType::Json);
+
+    const auto required = param<int>("count");
+    CHECK(required.type == ValType::Int);
+    CHECK(!required.optional);
+
+    const auto optional = param<std::string>("tag", "default");
+    CHECK(optional.type == ValType::String);
+    CHECK(optional.optional);
+    CHECK(std::get<std::string>(optional.default_value) == "default");
+}
+
+void test_json_parameter() {
+    DynamicFuncDesc desc;
+    desc.name = "spawn";
+    desc.params = {param<JsonText>("spec")};
+    desc.callback = [](const DynamicArgs&) -> DynamicValue { return true; };
+
+    std::string error;
+    const auto object = prepare_arguments(
+        desc, {DynamicValue{JsonText{R"({"name":"x"})"}}}, error);
+    CHECK(object.has_value());
+    CHECK(std::get<JsonText>((*object)[0]).text == R"({"name":"x"})");
+
+    // 字符串不能喂给 json 参数：结构化参数必须来自对象/数组。
+    const auto as_string = prepare_arguments(desc, {DynamicValue{std::string{"{}"}}}, error);
+    CHECK(!as_string.has_value());
+}
+
 }  // namespace
 
 int main() {
@@ -152,6 +195,9 @@ int main() {
     test_variadic();
     test_any_accepts_everything();
     test_registry();
+    test_registry();
+    test_param_factory();
+    test_json_parameter();
 
     if (g_failures == 0) {
         std::printf("DynamicValueTests: all checks passed\n");

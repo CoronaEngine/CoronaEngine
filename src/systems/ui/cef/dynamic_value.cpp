@@ -16,6 +16,8 @@ const char* to_string(ValType type) {
             return "double";
         case ValType::String:
             return "string";
+        case ValType::Json:
+            return "json";
     }
     return "unknown";
 }
@@ -33,6 +35,8 @@ bool matches_type(const DynamicValue& value, ValType type) {
             return type == ValType::Double;
         case 4:  // string
             return type == ValType::String;
+        case 5:  // JsonText
+            return type == ValType::Json;
         default:
             return false;
     }

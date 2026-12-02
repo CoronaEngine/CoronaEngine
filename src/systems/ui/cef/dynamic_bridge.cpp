@@ -34,7 +34,50 @@ std::string join_names(const std::vector<DynamicFuncDesc>& functions) {
     return joined;
 }
 
-/// V8 值 → DynamicValue。对象/数组/函数不支持，返回 false 让调用方报参数错误。
+/// 当前上下文的 JSON 全局函数；对象/数组与 JsonText 之间的桥。
+std::optional<std::string> stringify_current(const CefRefPtr<CefV8Value>& value) {
+    auto context = CefV8Context::GetCurrentContext();
+    if (!context) {
+        return std::nullopt;
+    }
+    auto json = context->GetGlobal()->GetValue("JSON");
+    if (!json || !json->IsObject()) {
+        return std::nullopt;
+    }
+    auto stringify = json->GetValue("stringify");
+    if (!stringify || !stringify->IsFunction()) {
+        return std::nullopt;
+    }
+    CefV8ValueList args{value};
+    auto result = stringify->ExecuteFunction(json, args);
+    if (!result || !result->IsString()) {
+        return std::nullopt;
+    }
+    return result->GetStringValue().ToString();
+}
+
+CefRefPtr<CefV8Value> parse_json_current(const std::string& text) {
+    auto context = CefV8Context::GetCurrentContext();
+    if (!context) {
+        return CefV8Value::CreateString(text);
+    }
+    auto json = context->GetGlobal()->GetValue("JSON");
+    if (!json || !json->IsObject()) {
+        return CefV8Value::CreateString(text);
+    }
+    auto parse = json->GetValue("parse");
+    if (!parse || !parse->IsFunction()) {
+        return CefV8Value::CreateString(text);
+    }
+    CefV8ValueList args{CefV8Value::CreateString(text)};
+    auto result = parse->ExecuteFunction(json, args);
+    if (!result) {
+        return CefV8Value::CreateString(text);
+    }
+    return result;
+}
+
+/// V8 值 → DynamicValue。对象/数组转成 JsonText，其余不支持的类型返回 false。
 bool from_v8(const CefRefPtr<CefV8Value>& value, DynamicValue& out) {
     if (!value) {
         return false;
@@ -54,6 +97,13 @@ bool from_v8(const CefRefPtr<CefV8Value>& value, DynamicValue& out) {
     if (value->IsDouble()) {
         out = value->GetDoubleValue();
         return true;
+    }
+    if (value->IsObject() || value->IsArray()) {
+        if (auto text = stringify_current(value)) {
+            out = JsonText{std::move(*text)};
+            return true;
+        }
+        return false;
     }
     if (value->IsString()) {
         out = value->GetStringValue().ToString();
@@ -77,6 +127,9 @@ CefRefPtr<CefV8Value> to_v8(const DynamicValue& value) {
     }
     if (const auto* number = std::get_if<double>(&value)) {
         return CefV8Value::CreateDouble(*number);
+    }
+    if (const auto* json = std::get_if<JsonText>(&value)) {
+        return parse_json_current(json->text);
     }
     return CefV8Value::CreateString(std::get<std::string>(value));
 }
