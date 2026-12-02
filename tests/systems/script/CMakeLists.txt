@@ -1,3 +1,16 @@
+add_executable(corona_python_dynamic_binding_tests
+    test_python_dynamic_binding.cpp
+)
+target_include_directories(corona_python_dynamic_binding_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src/systems/script/python
+)
+target_link_libraries(corona_python_dynamic_binding_tests PRIVATE
+    corona_script_system
+    corona::dynamic_binding
+    Python::Python
+)
+add_test(NAME PythonDynamicBindingTests COMMAND corona_python_dynamic_binding_tests)
 add_executable(corona_python_lifecycle_tests
     test_python_lifecycle.cpp
 )

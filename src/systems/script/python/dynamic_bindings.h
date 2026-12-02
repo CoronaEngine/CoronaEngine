@@ -13,4 +13,7 @@ void install_dynamic_bindings(nanobind::module_& module);
 /// 把注册表中新增/变化的名字挂成模块属性（页面热注入的 Python 对应物）。
 void refresh_dynamic_bindings();
 
+/// 直接派发一次调用（解释器必须在运行中）。模块的 dynamic_call 也走这里。
+nanobind::object call_dynamic(const std::string& name, nanobind::tuple arguments);
+
 }  // namespace Corona::Script::Python
