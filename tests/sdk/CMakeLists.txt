@@ -1,3 +1,19 @@
+# SHARED SDK: 测试只能链接 DLL，不能再链静态 CoronaEngine（否则进程里有两份引擎状态）。
+if(CORONA_SDK_SHARED)
+    get_property(_corona_sdk_test_targets DIRECTORY PROPERTY TESTS)
+    get_property(_corona_sdk_exes DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_t IN LISTS _corona_sdk_exes)
+        get_target_property(_libs ${_t} LINK_LIBRARIES)
+        if(_libs)
+            list(REMOVE_ITEM _libs CoronaEngine)
+            set_target_properties(${_t} PROPERTIES LINK_LIBRARIES "${_libs}")
+        endif()
+        add_custom_command(TARGET ${_t} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:corona_sdk>" "$<TARGET_FILE_DIR:${_t}>"
+        )
+    endforeach()
+endif()
 add_executable(corona_sdk_types_tests test_types.cpp)
 target_link_libraries(corona_sdk_types_tests PRIVATE corona::sdk)
 add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)
