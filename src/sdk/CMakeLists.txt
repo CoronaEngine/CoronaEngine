@@ -100,10 +100,21 @@ if(CORONA_SDK_SHARED)
             PATTERN "*.dll"
             PATTERN "libcef.dll" EXCLUDE
             PATTERN "chrome_elf.dll" EXCLUDE
-            PATTERN "python313.dll" EXCLUDE)    # 调试符号随包发布，消费方崩溃时能解析到源码行。
+            PATTERN "python313.dll" EXCLUDE
+            PATTERN "slang-llvm.dll" EXCLUDE
+            PATTERN "vision-integrator-*.dll" EXCLUDE
+            PATTERN "vision-denoiser-*.dll" EXCLUDE
+            PATTERN "vision-filter-*.dll" EXCLUDE
+            PATTERN "vision-framebuffer-*.dll" EXCLUDE
+            PATTERN "vision-spectrum-*.dll" EXCLUDE
+            PATTERN "vision-material-*.dll" EXCLUDE
+            PATTERN "vision-light*.dll" EXCLUDE
+            PATTERN "vision-main*.dll" EXCLUDE)
+
+    # 符号单独成一个组件：运行包不背 400MB 的 PDB，调试时按需发布。
     install(FILES $<TARGET_PDB_FILE:corona_sdk>
             DESTINATION ${CMAKE_INSTALL_BINDIR}
-            COMPONENT corona-sdk OPTIONAL)
+            COMPONENT corona-sdk-symbols OPTIONAL)
 endif()
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/corona/sdk
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/corona
