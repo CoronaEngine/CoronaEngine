@@ -37,6 +37,26 @@ endif()
 
 add_library(corona::sdk ALIAS corona_sdk)
 
+# 完整宿主的静态 SDK：app（带 UI/Script/Network）与桥接层用它。与 CORONA_SDK_SHARED 无关，
+# 始终以静态 + 完整运行时装配，避免把场景专用 DLL 塞给需要 UI 的宿主。
+add_library(corona_sdk_full STATIC
+    types.cpp
+    engine.cpp
+    scene.cpp
+    camera.cpp
+    audio.cpp
+    scene_state.h
+)
+add_library(corona::sdk_full ALIAS corona_sdk_full)
+target_include_directories(corona_sdk_full PUBLIC
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
+target_link_libraries(corona_sdk_full
+    PUBLIC ktm::ktm
+    PRIVATE CoronaEngine
+)
+target_compile_features(corona_sdk_full PUBLIC cxx_std_20)
+
+
 target_include_directories(corona_sdk PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>

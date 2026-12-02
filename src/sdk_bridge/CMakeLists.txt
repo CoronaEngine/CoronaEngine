@@ -15,7 +15,7 @@ target_include_directories(corona_sdk_bridge
 target_compile_features(corona_sdk_bridge PUBLIC cxx_std_20)
 
 target_link_libraries(corona_sdk_bridge
-    PUBLIC corona::sdk
+    PUBLIC corona::sdk_full
     PRIVATE CoronaEngine
             nlohmann_json::nlohmann_json
 )

@@ -66,7 +66,8 @@ scene.create_actor(d);
   Geometry/Optics/Acoustics），不含 UI、Script、CEF、Python。安装包提供 `bin/` 下的
   DLL 全套、`lib/corona_sdk.lib` 与 CMake 配置；消费者 `find_package(corona-sdk)` 后把
   `corona-sdk_RUNTIME_DLLS`（以及 `bin/` 里的同级 DLL）复制到可执行文件旁边即可。
-- **静态形态**：`CORONA_SDK_SHARED=OFF`，需要同时链接引擎并随包发布引擎运行时。
+- **完整宿主（app、带 UI/Script/Network）**：链接静态目标 `corona::sdk_full`，它与
+  `CORONA_SDK_SHARED` 无关、始终装配完整运行时。场景专用 DLL 不提供服务给需要 UI 的宿主。
 
 ## 文档
 
