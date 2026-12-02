@@ -236,3 +236,27 @@ def test_editor_build_rejects_invalid_npm_executable(tmp_path, monkeypatch, inva
 
     assert module.maybe_run_npm(frontend, node) != 0
     runner.assert_not_called()
+
+def test_editor_copy_removes_stale_lockfile_so_the_package_manager_matches(tmp_path):
+    """A lockfile left by the previous frontend decides which package manager runs.
+
+    The deployed tree is reused across builds, so a stale pnpm-lock.yaml made the
+    installer run `pnpm install --frozen-lockfile` against a new npm project and
+    fail on the specifier mismatch.
+    """
+    module = _load_copy_module()
+    source = tmp_path / "editor"
+    destination = tmp_path / "CabbageEditor"
+
+    (source / "Frontend").mkdir(parents=True)
+    (source / "Frontend" / "package.json").write_text('{"name":"new"}\n', encoding="utf-8")
+    (source / "Frontend" / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+
+    deployed = destination / "Frontend"
+    deployed.mkdir(parents=True)
+    (deployed / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", encoding="utf-8")
+
+    module.copy_tree(source, destination, merge_content=True)
+
+    assert not (deployed / "pnpm-lock.yaml").exists()
+    assert (deployed / "package-lock.json").exists()
