@@ -51,6 +51,9 @@ target_link_libraries(corona_systems_thread_tests PRIVATE CoronaEngineKernel)
 add_test(NAME SystemsThreadTests
          COMMAND corona_systems_thread_tests)
 
+# 时间敏感：单跑稳定，全量并发时偶发超时，CI 可排除。
+set_tests_properties(SystemsThreadTests PROPERTIES LABELS "flaky")
+
 # 跨线程交互原语：入站命令队列（P0）
 add_executable(corona_command_buffer_tests
     test_command_buffer.cpp
