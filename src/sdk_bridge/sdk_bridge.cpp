@@ -149,12 +149,13 @@ ModelId model_or_throw(std::uint32_t id) {
 void add(std::string name,
          std::vector<ParamSpec> params,
          std::function<DynamicValue(const DynamicArgs&)> callback) {
+    const std::string registered_name = name;
     DynamicFuncDesc desc;
     desc.name = std::move(name);
     desc.params = std::move(params);
     desc.callback = std::move(callback);
     if (register_dynamic_function(std::move(desc))) {
-        g_registered.push_back(desc.name);
+        g_registered.push_back(registered_name);
     }
 }
 
