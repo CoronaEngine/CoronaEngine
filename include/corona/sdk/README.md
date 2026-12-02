@@ -68,6 +68,8 @@ scene.create_actor(d);
   `corona-sdk_RUNTIME_DLLS`（以及 `bin/` 里的同级 DLL）复制到可执行文件旁边即可。
 - **完整宿主（app、带 UI/Script/Network）**：链接静态目标 `corona::sdk_full`，它与
   `CORONA_SDK_SHARED` 无关、始终装配完整运行时。场景专用 DLL 不提供服务给需要 UI 的宿主。
+- **安装组件**：`corona-sdk` 是运行包（约 230MB，不含 PDB、不含 CEF/Python、不含
+  Vision 路径追踪插件与 slang-llvm）；`corona-sdk-symbols` 单独发布 `corona_sdk.pdb`。
 
 ## 文档
 
