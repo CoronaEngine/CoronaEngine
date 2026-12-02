@@ -1,3 +1,55 @@
+#include <cstdio>
+#include <cstdlib>
+
+#ifdef _WIN32
+#include <windows.h>
+#include <dbghelp.h>
+#include <vector>
+
+namespace {
+
+LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
+    std::printf("!! unhandled exception 0x%08lX at %p\n",
+                info->ExceptionRecord->ExceptionCode, info->ExceptionRecord->ExceptionAddress);
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+    HANDLE process = GetCurrentProcess();
+    if (SymInitialize(process, nullptr, TRUE)) {
+        void* frames[48] = {};
+        const USHORT count = CaptureStackBackTrace(0, 48, frames, nullptr);
+        IMAGEHLP_SYMBOL64* symbol = reinterpret_cast<IMAGEHLP_SYMBOL64*>(
+            std::calloc(1, sizeof(IMAGEHLP_SYMBOL64) + 512));
+        if (symbol != nullptr) {
+            symbol->SizeOfStruct = sizeof(IMAGEHLP_SYMBOL64);
+            symbol->MaxNameLength = 512;
+            for (USHORT i = 0; i < count; ++i) {
+                DWORD64 displacement = 0;
+                const char* name = "<unknown>";
+                if (SymGetSymFromAddr64(process, reinterpret_cast<DWORD64>(frames[i]),
+                                        &displacement, symbol)) {
+                    name = symbol->Name;
+                }
+                IMAGEHLP_LINE64 line{};
+                line.SizeOfStruct = sizeof(line);
+                DWORD line_displacement = 0;
+                if (SymGetLineFromAddr64(process, reinterpret_cast<DWORD64>(frames[i]),
+                                         &line_displacement, &line)) {
+                    std::printf("  #%02u %p %s+0x%llx (%s:%lu)\n", i, frames[i], name,
+                                static_cast<unsigned long long>(displacement), line.FileName,
+                                line.LineNumber);
+                } else {
+                    std::printf("  #%02u %p %s+0x%llx\n", i, frames[i], name,
+                                static_cast<unsigned long long>(displacement));
+                }
+            }
+            std::free(symbol);
+        }
+    }
+    std::fflush(stdout);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+}  // namespace
+#endif
 // SHARED SDK 最小复现：只装配 Geometry + Mechanics，验证"场景栈能否在 DLL 里启动"。
 //
 // 这是隔离变量的第一步：不带 Optics / Display / UI / Script。消费方只链接 corona::sdk，
@@ -16,9 +68,16 @@ int main() {
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
+    // 默认只装场景栈；CORONA_SMOKE_OPTICS=1 时加上 Optics/Acoustics，复现原始崩溃场景。
     desc.systems = kSystemGeometry | kSystemMechanics;
+    if (std::getenv("CORONA_SMOKE_OPTICS") != nullptr) {
+        desc.systems = kSystemsScene;
+    }
     desc.tick_rate = 60;
 
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(unhandled_filter);
+#endif
     Engine& engine = Engine::instance();
     if (engine.initialize(desc) != Status::Ok) {
         std::fprintf(stderr, "shared smoke: initialize failed\n");
