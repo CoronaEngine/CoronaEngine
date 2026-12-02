@@ -685,6 +685,12 @@ void DisplaySystem::update() {
             ui_receipt_ptr = nullptr;
         }
 
+        // 解耦显示节奏与场景节奏：这一帧没有新的场景图时保持屏幕上的上一帧，
+        // 而不是把 UI 层合成到透明背景上（那会表现为闪一下）。
+        if (has_optics && !use_optics_layer && scene_presented_[surface_id]) {
+            continue;
+        }
+
         HardwareImage& bg_image = use_optics_layer ? *optics_img_ptr : transparent_storage_;
         HardwareImage& fg_image = use_ui_layer ? *ui_img_ptr : transparent_storage_;
 
@@ -730,6 +736,9 @@ void DisplaySystem::update() {
                     optics_frame = nullptr;
                     ui_frame = nullptr;
                 });
+            if (present_outcome == Detail::PresentOutcome::Presented && use_optics_layer) {
+                scene_presented_[surface_id] = true;
+            }
             if (profile_frame && present_outcome == Detail::PresentOutcome::Presented) {
                 CFW_LOG_INFO("DisplayInputProfile frame={} receipt={} input_lock_ms={} total_ms={}",
                     state.optics.frame_index, optics_producer.serial,
