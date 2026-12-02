@@ -14,7 +14,12 @@ if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_bridge_dispatch_tests)
 endif()
 corona_tests_use_local_temp()
-add_test(NAME SdkBridgeDispatchTests COMMAND corona_sdk_bridge_dispatch_tests)
+set(_corona_bridge_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
+if(EXISTS "${_corona_bridge_model}")
+    add_test(NAME SdkBridgeDispatchTests COMMAND corona_sdk_bridge_dispatch_tests "${_corona_bridge_model}")
+else()
+    add_test(NAME SdkBridgeDispatchTests COMMAND corona_sdk_bridge_dispatch_tests)
+endif()
 add_executable(corona_sdk_bridge_json_tests
     test_sdk_json.cpp
     ${PROJECT_SOURCE_DIR}/src/sdk_bridge/sdk_json.cpp

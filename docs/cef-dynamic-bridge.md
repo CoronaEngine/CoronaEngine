@@ -226,3 +226,20 @@ bridge smoke: all checks passed
 
 注意：经桥接层创建对象后，**第一次读资产状态前至少要 tick 一帧**——结构命令需要 DAG 结算。
 `bridge_smoke` 的查询跑了若干帧才拿到位姿与资产汇总。
+## 模型句柄
+
+`model.import` 返回的是**桥接层的句柄**（小整数），不是引擎的 64 位 `ModelId`。
+`actor.create` 里的 `geometry.model_id` 必须传这个句柄——桥接层会在内部把它回译成引擎句柄。
+
+```js
+const model = coronaNative['model.import'](scene, 'assets/wolf/fbx/Wolf.fbx');
+// …等 model.state === 'ready'
+coronaNative['actor.create'](scene, { name: 'wolf', geometry: { model_id: model } });
+```
+
+传错的句柄会抛 `unknown model N in scene M`，不再影响进程。
+
+## 错误传播
+
+桥接回调抛出的 C++ 异常会转换成 **JS 异常**（`throw`），前端 `try/catch` 可以捕获。
+这一点是必须的：异常若逃出 V8 handler，Chromium 会以 fail-fast 结束整个进程（表现为无日志闪退）。

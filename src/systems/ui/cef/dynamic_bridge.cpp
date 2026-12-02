@@ -4,6 +4,7 @@
 #include <include/cef_v8.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <mutex>
 #include <set>
 #include <string>
@@ -180,7 +181,23 @@ class DynamicV8Handler final : public CefV8Handler {
             return true;
         }
 
-        retval = to_v8(desc->callback(*prepared));
+        // 诊断插桩：回调抛出的 C++ 异常若逃出 V8 handler，Chromium 会以 fail-fast 结束进程
+        // （没有 SEH/VEH 记录）。这里捕获并打印真实原因，再把它变成 JS 异常。
+        try {
+            retval = to_v8(desc->callback(*prepared));
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "[Bridge] callback failed: %s (method=%s)\n", error.what(),
+                         function_name.c_str());
+            std::fflush(stderr);
+            exception = CefString(error.what());
+            return true;
+        } catch (...) {
+            std::fprintf(stderr, "[Bridge] callback failed: unknown exception (method=%s)\n",
+                         function_name.c_str());
+            std::fflush(stderr);
+            exception = CefString("unknown exception");
+            return true;
+        }
         return true;
     }
 
