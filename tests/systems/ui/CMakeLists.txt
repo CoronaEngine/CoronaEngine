@@ -1,3 +1,33 @@
+# CEF 侧运行时调用能力：真实浏览器上下文里调 coronaNative。
+add_executable(corona_cef_dynamic_binding_tests
+    test_cef_dynamic_binding.cpp
+    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+)
+target_include_directories(corona_cef_dynamic_binding_tests
+    PRIVATE ${PROJECT_SOURCE_DIR}/include
+            ${PROJECT_SOURCE_DIR}/src/systems/ui
+)
+target_link_libraries(corona_cef_dynamic_binding_tests
+    PRIVATE corona_ui_system corona::dynamic_binding corona::resource::manager
+)
+if(COMMAND helicon_install_runtime_deps)
+    helicon_install_runtime_deps(corona_cef_dynamic_binding_tests)
+endif()
+add_custom_command(TARGET corona_cef_dynamic_binding_tests POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/libcef.dll,${CEF_ROOT}/Release/libcef.dll>"
+            "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>/libcef.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/chrome_elf.dll,${CEF_ROOT}/Release/chrome_elf.dll>"
+            "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>/chrome_elf.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/v8_context_snapshot.bin,${CEF_ROOT}/Release/v8_context_snapshot.bin>"
+            "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>/v8_context_snapshot.bin"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CEF_RES_DIR}" "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>"
+    VERBATIM
+)
+add_test(NAME CefDynamicBindingTests COMMAND corona_cef_dynamic_binding_tests)
 add_executable(corona_dynamic_value_tests
     test_dynamic_value.cpp
     ${PROJECT_SOURCE_DIR}/src/dynamic_binding/dynamic_binding.cpp
