@@ -56,3 +56,25 @@ CoronaEditor/editor/Frontend/
 - 事件推送（资产就绪、场景变化）尚未实现——当前只能轮询；
 - 编辑器服务（`editor_api`）随旧前端一起删除，新前端通过 `coronaNative` 直连 SDK；
 - 撤销/重做、序列化、多用户同步不在这一层，需要单独设计。
+
+## 工作区固定（重要）
+
+`CoronaEditor` 是独立仓库，且被 `build_tools/source_workspaces.py` **固定到一个提交**：
+
+```python
+EDITOR = SourceWorkspace(
+    key="editor",
+    ...
+    commit="5eac9da32ad4c69ed47352cb661de44c54de961b",
+)
+```
+
+引擎的配置/构建会把这个目录同步回该提交，**本地分支和未推送的工作区改动会被切换掉**
+（实测：本地分支被 detach，旧前端恢复）。因此新前端的开发流程是：
+
+1. 在 `CoronaEditor` 仓库的独立分支上开发（当前为 `chore/remove-frontend`）；
+2. 推送分支到远端并记录提交；
+3. 把 `EDITOR.commit` 改成新提交，然后运行 `python build_tools/dev.py editor-sync`；
+4. 之后引擎构建使用新前端。
+
+在第 3 步之前，构建使用固定提交里的旧前端；本地分支只存在于开发机上，不会被构建采用。
