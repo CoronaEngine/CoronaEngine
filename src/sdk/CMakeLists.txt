@@ -71,7 +71,16 @@ if(CORONA_SDK_SHARED)
                     DESTINATION ${CMAKE_INSTALL_BINDIR}
                     COMPONENT corona-sdk)
         endif()
-    endif()    # 调试符号随包发布，消费方崩溃时能解析到源码行。
+    endif()    # 运行时动态加载的插件（ocarina 后端、slang 模块、vision 反噪/滤镜）不在导入表里，
+    # 依赖扫描看不到；直接从构建的运行时目录整包收进来，排除 UI/Script 的重型运行时。
+    install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/"
+            DESTINATION ${CMAKE_INSTALL_BINDIR}
+            COMPONENT corona-sdk
+            FILES_MATCHING
+            PATTERN "*.dll"
+            PATTERN "libcef.dll" EXCLUDE
+            PATTERN "chrome_elf.dll" EXCLUDE
+            PATTERN "python313.dll" EXCLUDE)    # 调试符号随包发布，消费方崩溃时能解析到源码行。
     install(FILES $<TARGET_PDB_FILE:corona_sdk>
             DESTINATION ${CMAKE_INSTALL_BINDIR}
             COMPONENT corona-sdk OPTIONAL)
