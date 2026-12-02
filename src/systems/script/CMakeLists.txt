@@ -29,7 +29,7 @@ corona_add_system(script
 
         ${PROJECT_SOURCE_DIR}/src/systems/optics/vision_settings.cpp
         python/host_support_bindings.cpp
-python/dynamic_bindings.cpp
+        python/dynamic_bindings.cpp
             python/python_api.cpp
         python/python_path_config.cpp
         python/python_error_handler.cpp

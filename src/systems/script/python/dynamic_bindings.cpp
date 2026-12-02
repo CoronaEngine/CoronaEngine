@@ -79,7 +79,7 @@ nb::object to_python(const DynamicValue& value) {
     return nb::str(std::get<std::string>(value).c_str());
 }
 
-nb::object dispatch(const std::string& name, nb::args arguments) {
+nb::object dispatch(const std::string& name, nb::tuple arguments) {
     const auto desc = DynamicFunctionRegistry::instance().find(name);
     if (!desc) {
         throw std::invalid_argument("unknown function: " + name);
@@ -117,6 +117,10 @@ bool is_identifier(const std::string& name) {
 }
 
 }  // namespace
+
+nanobind::object call_dynamic(const std::string& name, nanobind::tuple arguments) {
+    return dispatch(name, arguments);
+}
 
 void install_dynamic_bindings(nb::module_& module) {
     g_module = new nb::object(module);
