@@ -1,8 +1,8 @@
-#include <corona/systems/ui/dynamic_bridge.h>
+#include <corona/dynamic_binding.h>
 
 #include <utility>
 
-namespace Corona::Systems::UI {
+namespace Corona::DynamicBinding {
 
 const char* to_string(ValType type) {
     switch (type) {
@@ -151,4 +151,4 @@ std::size_t dynamic_function_count() {
     return DynamicFunctionRegistry::instance().size();
 }
 
-}  // namespace Corona::Systems::UI
+}  // namespace Corona::DynamicBinding

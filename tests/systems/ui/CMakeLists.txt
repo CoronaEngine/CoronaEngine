@@ -1,10 +1,9 @@
 add_executable(corona_dynamic_value_tests
     test_dynamic_value.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/ui/cef/dynamic_value.cpp
+    ${PROJECT_SOURCE_DIR}/src/dynamic_binding/dynamic_binding.cpp
 )
 target_include_directories(corona_dynamic_value_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include
-            ${PROJECT_SOURCE_DIR}/src/systems/ui/cef
 )
 add_test(NAME DynamicValueTests COMMAND corona_dynamic_value_tests)
 

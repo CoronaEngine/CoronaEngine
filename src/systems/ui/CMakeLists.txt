@@ -19,8 +19,6 @@ set(UI_SYSTEM_SOURCES
     cef/browser_manager.cpp
     cef/browser_ui.cpp
     cef/cef_app.cpp
-cef/dynamic_value.h
-cef/dynamic_value.cpp
 cef/dynamic_bridge.h
 cef/dynamic_bridge.cpp
     cef/cef_client.cpp
@@ -52,6 +50,7 @@ cef/dynamic_bridge.cpp
 corona_add_system(ui
     SOURCES ${UI_SYSTEM_SOURCES}
     DEPENDENCIES
+        corona::dynamic_binding
         Horizon
         corona::system::network
         corona::system::mechanics
