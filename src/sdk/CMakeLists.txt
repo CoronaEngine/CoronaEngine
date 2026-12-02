@@ -49,7 +49,14 @@ target_compile_features(corona_sdk PUBLIC cxx_std_20)
 
 install(TARGETS corona_sdk
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT corona-sdk)
+if(CORONA_SDK_SHARED)
+    # 调试符号随包发布，消费方崩溃时能解析到源码行。
+    install(FILES $<TARGET_PDB_FILE:corona_sdk>
+            DESTINATION ${CMAKE_INSTALL_BINDIR}
+            COMPONENT corona-sdk OPTIONAL)
+endif()
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/corona/sdk
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/corona
         COMPONENT corona-sdk)
