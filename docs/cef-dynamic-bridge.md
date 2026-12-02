@@ -203,3 +203,26 @@ CoronaEngine.dynamic_call("actor.create", scene, {"name": "box"})
 
 分层：核心（`corona_dynamic_binding`）不依赖 CEF 也不依赖 Python；CEF 与 Python 各自只有一层
 注入代码。
+## 端到端冒烟
+
+`examples/bridge_smoke` 同时启动引擎与 CEF：页面脚本通过 `coronaNative` 建场景、建 actor、
+读回信息，结果从控制台回传。
+
+```
+build/.../examples/bridge_smoke/RelWithDebInfo/bridge_smoke.exe
+```
+
+输出：
+
+```
+--- page console ---
+INFO:box|1,2,3
+SCENES:1
+ASSETS:{"failed":0,"loading":0,"ready":1}
+bridge smoke: all checks passed
+```
+
+不进 ctest：它要启动 CEF 和引擎，耗时以秒计，适合手动或发布前跑。
+
+注意：经桥接层创建对象后，**第一次读资产状态前至少要 tick 一帧**——结构命令需要 DAG 结算。
+`bridge_smoke` 的查询跑了若干帧才拿到位姿与资产汇总。
