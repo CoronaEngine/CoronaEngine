@@ -6,6 +6,7 @@
 
 #include <cstdio>
 #include <string>
+#include <limits>
 
 namespace {
 
@@ -107,6 +108,29 @@ void test_material_partial() {
     CHECK(!material.roughness.has_value());
 }
 
+void test_integral_only() {
+    using Corona::Systems::UI::DynamicValue;
+    CHECK(as_int(DynamicValue{7.0}) == 7);
+
+    for (const auto bad : {7.5, -0.25}) {
+        bool threw = false;
+        try {
+            (void)as_int(DynamicValue{bad});
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+
+    bool nan_threw = false;
+    try {
+        (void)as_int(DynamicValue{std::numeric_limits<double>::quiet_NaN()});
+    } catch (const std::exception&) {
+        nan_threw = true;
+    }
+    CHECK(nan_threw);
+}
+
 void test_id_range() {
     using Corona::Systems::UI::DynamicValue;
     CHECK(as_id(DynamicValue{std::int64_t{0}}) == 0u);
@@ -152,6 +176,8 @@ int main() {
     test_argument_extraction();
     test_argument_extraction();
     test_id_range();
+    test_id_range();
+    test_integral_only();
 
     if (g_failures == 0) {
         std::printf("SdkBridgeJsonTests: all checks passed\n");
