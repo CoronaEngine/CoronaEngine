@@ -160,7 +160,7 @@ await coronaNative["actor.create"](scene, {
 | | `actor.set_visible` / `actor.set_name` | `(scene, actor, value)` |
 | | `actor.set_materials` | `(scene, actor, [material…])` |
 | | `actor.bounds` / `actor.asset_state` | `(scene, actor)` |
-| camera | `camera.list` | `(scene)` → `[{id,active,pose,view,projection}]` |
+| camera | `camera.list` | `(scene)` → `[{id,active,pose,view,projection}]`，返回场景里的**全部**相机 |
 | | `camera.create` | `(scene, desc?)` → `id` |
 | | `camera.destroy` / `camera.info` | `(scene, camera)` |
 | | `camera.set_pose` / `set_view` / `set_projection` | `(scene, camera, value)` |

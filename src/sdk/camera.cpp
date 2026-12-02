@@ -125,6 +125,21 @@ std::size_t Scene::camera_count() const {
     return count;
 }
 
+std::vector<Camera> Scene::cameras() const {
+    std::vector<Camera> result;
+    if (!impl_ || !impl_->alive) return result;
+    result.reserve(impl_->cameras.size());
+    for (std::size_t i = 0; i < impl_->cameras.size(); ++i) {
+        const auto& record = impl_->cameras[i];
+        if (record && record->alive) {
+            const std::uint64_t index = static_cast<std::uint64_t>(i) + 1;
+            Camera camera(impl_,
+                          CameraId{make_handle(static_cast<std::uint32_t>(index), record->generation)});
+            result.push_back(std::move(camera));
+        }
+    }
+    return result;
+}
 // ============================================================================
 // Camera
 // ============================================================================
