@@ -1,0 +1,168 @@
+:root {
+  color-scheme: dark;
+  --bg: #1b1d21;
+  --panel: #23262b;
+  --border: #33373d;
+  --text: #d7dae0;
+  --muted: #8b9098;
+  --accent: #4c8dff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+#app {
+  height: 100vh;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 220px 260px 1fr;
+  height: 100vh;
+}
+
+.panel {
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel h2 {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.list {
+  overflow: auto;
+  padding: 6px;
+  flex: 1;
+  min-height: 0;
+}
+
+.row {
+  padding: 6px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.row:hover {
+  background: #2c3036;
+}
+
+.row.selected {
+  background: #2f3b52;
+  outline: 1px solid var(--accent);
+}
+
+.row .tag {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.workspace {
+  padding: 12px;
+  overflow: auto;
+}
+
+.toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+button {
+  background: #2c3138;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--accent);
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+input[type='text'],
+input[type='number'] {
+  background: #1b1d21;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+  width: 100%;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 80px 1fr 1fr 1fr;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.field label {
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.banner {
+  padding: 8px 12px;
+  background: #4a2b2b;
+  border-bottom: 1px solid #6a3a3a;
+  color: #ffc9c9;
+}
+
+/* 3D 视口：页面保持透明，引擎把场景渲染在页面下层，工作区就能透出画面。 */
+html,
+body,
+#app,
+.layout,
+.workspace {
+  background: transparent !important;
+}
+
+/* 工作区里的每个面板都是一张不透明卡片；工作区本身保持透明给 3D 视口。 */
+.workspace > * {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+  max-width: 720px;
+}
+
+.workspace > * h2 {
+  margin: 0 0 8px;
+  padding: 0;
+  border-bottom: none;
+}
