@@ -20,7 +20,7 @@ window.coronaNative.<name>        页面可见
 
 CEF 侧只有一个通用 handler（`src/systems/ui/cef/dynamic_bridge.cpp`），不随接口数量增长。
 
-## 用法
+## 注册函数
 
 ```cpp
 #include <corona/systems/ui/dynamic_bridge.h>
@@ -30,16 +30,27 @@ using namespace Corona::Systems::UI;
 DynamicFuncDesc desc;
 desc.name = "log";
 desc.params = {
-    {"message", ValType::String, false, {}},            // 必填
-    {"level",   ValType::Int,    true,  std::int64_t{1}}, // 可选，默认 1
+    param<std::string>("message"),          // 必填
+    param<int>("level", 1),                 // 可选，默认 1
 };
-desc.is_variadic = false;
 desc.callback = [](const DynamicArgs& args) -> DynamicValue {
     // args 已按 params 校验并补齐默认值
     return true;
 };
 register_dynamic_function(std::move(desc));
 ```
+
+`param<T>()` 把"C++ 类型 → 运行时描述"收敛到一处：
+
+| `T` | `ValType` |
+|---|---|
+| `bool` | `Bool` |
+| 整型（`int` / `int64_t` / `uint32_t` …） | `Int` |
+| 浮点（`float` / `double`） | `Double` |
+| 字符串（`std::string` / `const char*` / `string_view`） | `String` |
+| `JsonText`、结构体、容器 | `Json` |
+
+将来接反射时，改的是 `value_type_of<T>()` 的实现，注册点不用动。
 
 页面里：
 
@@ -65,8 +76,36 @@ window.coronaNative.__functions();          // "log,ping" —— 当前注入列
 | `std::int64_t` | `number`（超出 int32 用 double） |
 | `double` | `number` |
 | `std::string` | `string` |
+| `JsonText` | `object` / `array`（经 `JSON.parse` / `JSON.stringify` 互转） |
 
-对象/数组请用 JSON 字符串承载（CEF 层不引入 JSON 库）。返回值同样按此表转换。
+`Json` 参数只接受对象/数组；传字符串会报类型错误。返回值里的 `JsonText` 会被解析成真正的对象。
+
+## SDK 类型的 JSON 约定
+
+结构化参数用下表约定（字段名与 SDK 结构体一致；`header` 字段**不出现**，SDK 的
+`corona_*_desc_default()` 负责填）。
+
+| 类型 | JSON |
+|---|---|
+| `ktm::fvec3` | `[x, y, z]` |
+| `Color4` | `[r, g, b, a]` |
+| `EulerRadians` | `{"pitch":0,"yaw":0,"roll":0}`（弧度） |
+| `Transform` | `{"position":[…],"rotation":{…},"scale":[…]}` |
+| `GeometryDesc` | `{"model":"a.fbx","model_id":0,"import_flags":0,"scale":1}`，都可省略 |
+| `MechanicsDesc` | `{"body":"dynamic\|static\|phantom","mass":1,"restitution":0.8,"damping":0.99,"lock_linear":[false,false,false],"lock_angular":[false,false,false]}` |
+| `MaterialOverride` | `{"name":"*","index":0,"base_color":[…],"emissive":[…],"metallic":0.0,"roughness":0.5,…}`，缺省字段 = 继承模型 |
+| `ActorDesc` | `{"name":"box","guid":"","transform":{…},"visible":true,"geometry":{…}?,"mechanics":{…}?,"materials":[…]}` |
+| `Pose` | `{"position":[…],"forward":[…],"world_up":[…],"fov":45}` |
+| `View` | `{"open":false,"width":960,"height":540}` |
+| `Projection` | `{"near_plane":0.1,"far_plane":1000,"mirrored":false}` |
+| `EnvironmentDesc` | `{"sun_direction":[…],"sun_intensity":10,"sky_intensity":20,"gravity":[…],"floor_y":0,"floor_restitution":0.6,"fixed_dt":0.0167}` |
+
+约定要点：
+
+1. **可省略的字段保持默认值**：适配层用 `from_json` 只覆盖出现的键；
+2. **嵌套可选**（`geometry`、`mechanics`）用 `null` 或省略表示"没有该组件"；
+3. **句柄**（`model_id`、`sceneId`、`actorId`）在 JSON 里一律用数字；
+4. **单位**：角度是弧度，长度与位置是米（与 SDK 一致）。
 
 ## 线程模型
 
@@ -82,5 +121,6 @@ window.coronaNative.__functions();          // "log,ping" —— 当前注入列
 
 ## 自测
 
-`DynamicValueTests` 覆盖参数校验、默认值补全、类型不匹配、变长参数、`Any` 与注册表语义
-（不依赖 CEF）。`CefAppTests` 断言 app 现在会安装 render-process handler。
+`DynamicValueTests` 覆盖参数校验、默认值补全、类型不匹配、变长参数、`Any`、`Json` 与
+`param<T>()` 的映射和注册表语义（不依赖 CEF）。`CefAppTests` 断言 app 会安装
+render-process handler。

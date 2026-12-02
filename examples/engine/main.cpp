@@ -156,7 +156,7 @@ int main(int argc, char* argv[]) {
         Corona::Systems::UI::DynamicFuncDesc ping;
         ping.name = "ping";
         ping.params = {
-            Corona::Systems::UI::ParamSpec{"message", Corona::Systems::UI::ValType::String, false, {}},
+            Corona::Systems::UI::param<std::string>("message"),
         };
         ping.callback = [](const Corona::Systems::UI::DynamicArgs& args)
             -> Corona::Systems::UI::DynamicValue {
