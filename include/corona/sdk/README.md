@@ -61,9 +61,12 @@ scene.create_actor(d);
 
 ## 链接
 
-- 目标名 `corona::sdk`，只带 `<ktm/ktm.h>` 这一个第三方依赖；
-- 当前发行形态是**静态库 + 引擎运行时**：消费者除了 SDK 还要链接引擎并随包发运行时 DLL，
-  配置里写了具体说明。自包含 DLL 依赖引擎服务完全实例化，尚未完成。
+- 目标名 `corona::sdk`，只带 `<ktm/ktm.h>` 这一个第三方依赖。
+- **共享形态（推荐）**：`corona_sdk.dll` 内含场景运行时（kernel/resource/ECS/Mechanics/
+  Geometry/Optics/Acoustics），不含 UI、Script、CEF、Python。安装包提供 `bin/` 下的
+  DLL 全套、`lib/corona_sdk.lib` 与 CMake 配置；消费者 `find_package(corona-sdk)` 后把
+  `corona-sdk_RUNTIME_DLLS`（以及 `bin/` 里的同级 DLL）复制到可执行文件旁边即可。
+- **静态形态**：`CORONA_SDK_SHARED=OFF`，需要同时链接引擎并随包发布引擎运行时。
 
 ## 文档
 
