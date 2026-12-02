@@ -1,12 +1,12 @@
 @PACKAGE_INIT@
 
-# coron a-sdk: headers plus the SDK archive.
+# corona-sdk: headers plus the scene SDK library.
 #
-# This package is an interim one. The SDK is a static library whose runtime is the engine, so a
-# consumer must also link the engine's static libraries and ship the engine's runtime DLLs
-# (Vision, Ocarina, Horizon logging, FFmpeg, Slang). When the engine's services become
-# instance-scoped this config will replace the engine requirement with a self-contained shared
-# library.
+# Two shapes exist and the package is generated for the one that was built:
+#   * CORONA_SDK_SHARED=ON  - corona_sdk.dll carries the engine runtime; the consumer links the
+#     import library, ships the DLL, and needs nothing else from CoronaEngine.
+#   * CORONA_SDK_SHARED=OFF - a static archive; a consumer must also link the engine and ship the
+#     engine's runtime DLLs.
 
 include(CMakeFindDependencyMacro)
 find_dependency(ktm CONFIG)
@@ -14,14 +14,34 @@ find_dependency(ktm CONFIG)
 set_and_check(corona-sdk_INCLUDE_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@")
 set(corona-sdk_INCLUDE_DIRS "${corona-sdk_INCLUDE_DIR}")
 set(corona-sdk_LIBRARY_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@")
+set(corona-sdk_BINARY_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@")
 
-if(NOT TARGET corona::sdk)
-    add_library(corona::sdk STATIC IMPORTED)
-    set_target_properties(corona::sdk PROPERTIES
-        IMPORTED_LOCATION "${corona-sdk_LIBRARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}corona_sdk${CMAKE_STATIC_LIBRARY_SUFFIX}"
-        INTERFACE_INCLUDE_DIRECTORIES "${corona-sdk_INCLUDE_DIR}"
-        INTERFACE_LINK_LIBRARIES ktm::ktm
-    )
+if(@CORONA_SDK_SHARED@)
+    if(NOT TARGET corona::sdk)
+        add_library(corona::sdk SHARED IMPORTED)
+        set_target_properties(corona::sdk PROPERTIES
+            IMPORTED_LOCATION
+                "${corona-sdk_BINARY_DIR}/${CMAKE_SHARED_LIBRARY_PREFIX}corona_sdk${CMAKE_SHARED_LIBRARY_SUFFIX}"
+            IMPORTED_IMPLIB
+                "${corona-sdk_LIBRARY_DIR}/${CMAKE_IMPORT_LIBRARY_PREFIX}corona_sdk${CMAKE_IMPORT_LIBRARY_SUFFIX}"
+            INTERFACE_INCLUDE_DIRECTORIES "${corona-sdk_INCLUDE_DIR}"
+            INTERFACE_LINK_LIBRARIES ktm::ktm
+        )
+    endif()
+    # 消费方把 DLL 复制到自己的可执行文件旁边即可运行。
+    set(corona-sdk_RUNTIME_DLLS
+        "${corona-sdk_BINARY_DIR}/${CMAKE_SHARED_LIBRARY_PREFIX}corona_sdk${CMAKE_SHARED_LIBRARY_SUFFIX}")
+else()
+    if(NOT TARGET corona::sdk)
+        add_library(corona::sdk STATIC IMPORTED)
+        set_target_properties(corona::sdk PROPERTIES
+            IMPORTED_LOCATION
+                "${corona-sdk_LIBRARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}corona_sdk${CMAKE_STATIC_LIBRARY_SUFFIX}"
+            INTERFACE_INCLUDE_DIRECTORIES "${corona-sdk_INCLUDE_DIR}"
+            INTERFACE_LINK_LIBRARIES ktm::ktm
+        )
+    endif()
+    set(corona-sdk_RUNTIME_DLLS "")
 endif()
 
 set(corona-sdk_FOUND TRUE)
