@@ -5,6 +5,7 @@
 #include <corona/systems/mechanics/mechanics_structural_commands.h>
 #include <corona/systems/optics/environment_commands.h>
 #include <corona/engine.h>
+#include <corona/scene_runtime.h>
 #include "scene_state.h"
 
 #include <algorithm>
@@ -35,8 +36,14 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
 }  // namespace
 
 struct Engine::Impl {
+#ifdef CORONA_SDK_SCENE_RUNTIME
+    // SHARED SDK：场景专用装配，避免把 UI / Script / CEF / Python 拖进 DLL。
+    std::unique_ptr<Corona::SceneRuntime> owned;
+    Corona::SceneRuntime* runtime = nullptr;
+#else
     std::unique_ptr<Corona::EngineRuntime> owned;
     Corona::EngineRuntime* runtime = nullptr;
+#endif
     std::uint32_t systems = 0;
     bool started_once = false;  ///< a runtime has been assembled and then torn down
     std::vector<std::shared_ptr<Scene::Impl>> scenes;
@@ -68,7 +75,13 @@ Status Engine::initialize(const EngineDesc& desc) {
     const std::uint32_t runtime_systems = to_runtime_systems(desc.systems);
     if (!Corona::engine_systems_valid(runtime_systems)) return Status::InvalidArgument;
 
+#ifdef CORONA_SDK_SCENE_RUNTIME
+    // 场景专用装配只认识场景系统：其它开关直接拒绝，而不是装配出半个运行时。
+    if ((desc.systems & ~Corona::Sdk::kSystemsScene) != 0) return Status::InvalidArgument;
+    impl_->owned = std::make_unique<Corona::SceneRuntime>();
+#else
     impl_->owned = std::make_unique<Corona::EngineRuntime>();
+#endif
     if (!impl_->owned->initialize(Corona::EngineOptions{
             .systems = runtime_systems,
             .tick_rate = desc.tick_rate,

@@ -40,6 +40,8 @@ unset(_system_name)
 # CoronaEngine 核心库
 # ==============================================================================
 add_library(CoronaEngine STATIC
+    scene_runtime.cpp
+    runtime_support.cpp
         engine.cpp
         shared_data_hub.cpp
         ${PROJECT_SOURCE_DIR}/include/corona/engine.h

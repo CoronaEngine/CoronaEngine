@@ -22,6 +22,8 @@ if(CORONA_SDK_SHARED)
         scene_state.h
     )
     set_target_properties(corona_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    # 场景专用装配：SDK 只启动场景系统，DLL 不依赖 CEF / Python。
+    target_compile_definitions(corona_sdk PRIVATE CORONA_SDK_SCENE_RUNTIME=1)
 else()
     add_library(corona_sdk STATIC
         types.cpp
@@ -52,6 +54,10 @@ install(TARGETS corona_sdk
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
         COMPONENT corona-sdk)
 if(CORONA_SDK_SHARED)
+    # SDK DLL 的运行时依赖（Slang 编译器）一并发布，包才是自包含的。
+    install(FILES $<TARGET_RUNTIME_DLLS:corona_sdk>
+            DESTINATION ${CMAKE_INSTALL_BINDIR}
+            COMPONENT corona-sdk OPTIONAL)
     # 调试符号随包发布，消费方崩溃时能解析到源码行。
     install(FILES $<TARGET_PDB_FILE:corona_sdk>
             DESTINATION ${CMAKE_INSTALL_BINDIR}
