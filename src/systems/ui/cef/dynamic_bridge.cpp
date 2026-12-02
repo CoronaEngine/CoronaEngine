@@ -1,5 +1,6 @@
 #include "dynamic_bridge.h"
 
+#include <include/cef_frame.h>
 #include <include/cef_task.h>
 #include <include/cef_v8.h>
 
@@ -263,16 +264,67 @@ class RefreshTask final : public CefTask {
     IMPLEMENT_REFCOUNTING(RefreshTask);
 };
 
+// 事件推送：记录每个页面已创建的 frame，事件以 ExecuteJavaScript 的方式投递。
+std::mutex g_pages_mutex;
+std::vector<CefRefPtr<CefFrame>> g_pages;
+
+std::string quote_js(const std::string& text) {
+    std::string out = "\"";
+    for (char c : text) {
+        if (c == '\\' || c == '"') {
+            out += '\\';
+            out += c;
+        } else if (c == '\n') {
+            out += "\\n";
+        } else {
+            out += c;
+        }
+    }
+    out += '"';
+    return out;
+}
+
+void run_event_on_ui_thread(const std::string& name, const std::string& payload) {
+    std::vector<CefRefPtr<CefFrame>> pages;
+    {
+        std::lock_guard<std::mutex> lock(g_pages_mutex);
+        pages = g_pages;
+    }
+    const std::string code = "window.__coronaEmit&&window.__coronaEmit(" + quote_js(name) + "," +
+                             (payload.empty() ? std::string{"null"} : payload) + ");";
+    for (const auto& frame : pages) {
+        if (frame && frame->IsValid()) {
+            frame->ExecuteJavaScript(code, "corona://event", 0);
+        }
+    }
+}
+
+class EventTask final : public CefTask {
+   public:
+    EventTask(std::string name, std::string payload)
+        : name_(std::move(name)), payload_(std::move(payload)) {}
+
+    void Execute() override { run_event_on_ui_thread(name_, payload_); }
+
+   private:
+    std::string name_;
+    std::string payload_;
+    IMPLEMENT_REFCOUNTING(EventTask);
+};
+
 class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
    public:
     void OnContextCreated(CefRefPtr<CefBrowser> browser,
                           CefRefPtr<CefFrame> frame,
                           CefRefPtr<CefV8Context> context) override {
         (void)browser;
-        (void)frame;
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
             g_contexts.push_back(context);
+        }
+        if (frame && frame->IsValid()) {
+            std::lock_guard<std::mutex> lock(g_pages_mutex);
+            g_pages.push_back(frame);
         }
         sync_context(context);
     }
@@ -281,13 +333,22 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
                            CefRefPtr<CefFrame> frame,
                            CefRefPtr<CefV8Context> context) override {
         (void)browser;
-        (void)frame;
-        std::lock_guard<std::mutex> lock(g_contexts_mutex);
-        g_contexts.erase(std::remove_if(g_contexts.begin(), g_contexts.end(),
-                                        [&](const CefRefPtr<CefV8Context>& entry) {
-                                            return !entry || entry->IsSame(context);
-                                        }),
-                         g_contexts.end());
+        {
+            std::lock_guard<std::mutex> lock(g_contexts_mutex);
+            g_contexts.erase(std::remove_if(g_contexts.begin(), g_contexts.end(),
+                                            [&](const CefRefPtr<CefV8Context>& entry) {
+                                                return !entry || entry->IsSame(context);
+                                            }),
+                             g_contexts.end());
+        }
+        if (frame) {
+            std::lock_guard<std::mutex> lock(g_pages_mutex);
+            g_pages.erase(std::remove_if(g_pages.begin(), g_pages.end(),
+                                         [&](const CefRefPtr<CefFrame>& entry) {
+                                             return !entry || entry->GetIdentifier() == frame->GetIdentifier();
+                                         }),
+                          g_pages.end());
+        }
     }
 
    private:
@@ -295,6 +356,14 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 };
 
 }  // namespace
+
+void publish_dynamic_event(const std::string& name, const std::string& json_payload) {
+    if (CefCurrentlyOn(TID_UI)) {
+        run_event_on_ui_thread(name, json_payload);
+        return;
+    }
+    CefPostTask(TID_UI, new EventTask(name, json_payload));
+}
 
 void refresh_dynamic_functions() {
     if (CefCurrentlyOn(TID_RENDERER)) {
