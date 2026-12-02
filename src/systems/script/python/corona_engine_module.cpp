@@ -8,5 +8,9 @@ NB_MODULE(CoronaEngine, m) {
     m.doc() = "CoronaEngine embedded Python module (nanobind): the host-support entries the "
               "embedded host calls, plus the editor transport";
     EngineScripts::BindHostSupport(m);
+#if CORONA_ENABLE_CEF
+    // The editor transport is implemented by the UI system's CEF bindings. A build
+    // without CEF still exposes the host-support group that Python callers use.
     EngineScripts::BindCef(m);
+#endif
 }

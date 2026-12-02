@@ -19,5 +19,9 @@ add_subdirectory(systems/mechanics)
 add_subdirectory(systems/network)
 add_subdirectory(systems/optics)
 add_subdirectory(systems/script)
-add_subdirectory(systems/ui)
+if(CORONA_ENABLE_CEF)
+    # The UI tests exercise CEF transport and app lifecycle, so they only exist
+    # where the CEF integration is built.
+    add_subdirectory(systems/ui)
+endif()
 add_subdirectory(integration)

@@ -1,6 +1,8 @@
 #include <corona/engine.h>
 #include <horizon/core/logging.h>
+#if CORONA_ENABLE_CEF
 #include <corona/systems/ui/cef_runtime.h>
+#endif
 #include <corona/utils/path_utils.h>
 #include "startup_config.h"
 
@@ -87,11 +89,13 @@ void signal_handler(int signal) {
  * 4. 优雅关闭引擎
  */
 int main(int argc, char* argv[]) {
+#if CORONA_ENABLE_CEF
     if (const auto exit_code =
             Corona::Systems::UI::execute_cef_subprocess_if_needed(argc, argv);
         exit_code.has_value()) {
         return *exit_code;
     }
+#endif
 
     // Horizon now leaves output configuration to the application.
     const auto now = std::time(nullptr);

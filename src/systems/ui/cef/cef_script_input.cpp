@@ -1,29 +1,8 @@
 #include "cef_script_input.h"
 #include "cef_client.h"
 #include <corona/systems/ui/camera_viewport_manager.h>
-#include <mutex>
 
 namespace Corona::Systems::UI {
-namespace {
-struct QueuedInput { InputEvent event; std::function<bool()> current; };
-std::mutex input_mutex;
-std::vector<QueuedInput> input_queue;
-}
-
-void enqueue_input_event(InputEvent event, std::function<bool()> current) {
-    std::lock_guard lock(input_mutex);
-    input_queue.push_back({std::move(event), std::move(current)});
-}
-
-std::vector<InputEvent> drain_input_events() {
-    std::vector<QueuedInput> pending;
-    { std::lock_guard lock(input_mutex); pending.swap(input_queue); }
-    std::vector<InputEvent> events;
-    events.reserve(pending.size());
-    for (auto& item : pending) if (!item.current || item.current()) events.push_back(std::move(item.event));
-    return events;
-}
-
 ScriptInputReply dispatch_script_input(ScriptInputRequest request, std::function<bool()> context_active) {
     const auto& camera = request.source;
     BrowserTab* source = nullptr;
