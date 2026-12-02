@@ -58,7 +58,20 @@ if(CORONA_SDK_SHARED)
     install(FILES $<TARGET_RUNTIME_DLLS:corona_sdk>
             DESTINATION ${CMAKE_INSTALL_BINDIR}
             COMPONENT corona-sdk OPTIONAL)
-    # 调试符号随包发布，消费方崩溃时能解析到源码行。
+    # FFmpeg 以间接方式进入，$<TARGET_RUNTIME_DLLS> 不会列出它；按 conan 的 bin 目录随包发布。
+    if(DEFINED ffmpeg_BIN_DIRS_RELWITHDEBINFO)
+        file(GLOB _corona_ffmpeg_dlls
+             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/avcodec-*.dll"
+             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/avformat-*.dll"
+             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/avutil-*.dll"
+             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/swscale-*.dll"
+             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/swresample-*.dll")
+        if(_corona_ffmpeg_dlls)
+            install(FILES ${_corona_ffmpeg_dlls}
+                    DESTINATION ${CMAKE_INSTALL_BINDIR}
+                    COMPONENT corona-sdk)
+        endif()
+    endif()    # 调试符号随包发布，消费方崩溃时能解析到源码行。
     install(FILES $<TARGET_PDB_FILE:corona_sdk>
             DESTINATION ${CMAKE_INSTALL_BINDIR}
             COMPONENT corona-sdk OPTIONAL)
