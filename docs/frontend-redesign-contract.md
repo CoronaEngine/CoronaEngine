@@ -65,9 +65,12 @@ CoronaEditor/editor/Frontend/
 EDITOR = SourceWorkspace(
     key="editor",
     ...
-    commit="5eac9da32ad4c69ed47352cb661de44c54de961b",
+    ref="chore/remove-frontend",
+    commit="b428bce6602df65ee1f84972767436cc5208035e",
 )
 ```
+
+当前钉的是新前端骨架所在的分支；构建会复制并 Vite 构建它（产物 75kB）。
 
 引擎的配置/构建会把这个目录同步回该提交，**本地分支和未推送的工作区改动会被切换掉**
 （实测：本地分支被 detach，旧前端恢复）。因此新前端的开发流程是：
