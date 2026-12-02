@@ -1,5 +1,7 @@
 #include "sdk_json.h"
 
+#include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -102,6 +104,14 @@ std::int64_t as_int(const DynamicValue& value) {
         return *integer;
     }
     if (const auto* number = std::get_if<double>(&value)) {
+        // JS 只有 double：接受 7.0，拒绝 7.5 / NaN / inf，避免静默截断。
+        if (!std::isfinite(*number) || std::trunc(*number) != *number) {
+            throw std::runtime_error("expected an integer argument");
+        }
+        if (*number < static_cast<double>(std::numeric_limits<std::int64_t>::min()) ||
+            *number > static_cast<double>(std::numeric_limits<std::int64_t>::max())) {
+            throw std::runtime_error("integer is out of range");
+        }
         return static_cast<std::int64_t>(*number);
     }
     throw std::runtime_error("expected an integer argument");
