@@ -56,6 +56,9 @@ class Scene {
     [[nodiscard]] Camera camera(CameraId id) const;
     [[nodiscard]] std::size_t camera_count() const;
 
+    /// 枚举场景里的所有相机（包括没有设为 active 的）。
+    [[nodiscard]] std::vector<Camera> cameras() const;
+
     // ---- scene-wide ----------------------------------------------------------------
     Status set_environment(const EnvironmentDesc& environment);
     [[nodiscard]] EnvironmentState environment() const;

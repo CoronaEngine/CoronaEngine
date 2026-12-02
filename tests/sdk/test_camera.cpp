@@ -48,6 +48,10 @@ int main() {
     Camera camera = std::move(camera_result).value();
     CHECK(static_cast<bool>(camera));
     CHECK(scene.camera_count() == 1);
+    // 枚举接口：返回场景里所有相机，且与查询接口一致。
+    const auto cameras = scene.cameras();
+    CHECK(cameras.size() == 1);
+    CHECK(cameras.empty() || cameras.front().id().bits == camera.id().bits);
 
     engine.tick(0.0);
     engine.tick(0.0);

@@ -199,6 +199,7 @@ auto wr = scene.create_actor(md);
 | `Status destroy_camera(Camera)` | 销毁 |
 | `Camera camera(CameraId)` | 按句柄查 |
 | `std::size_t camera_count()` | 数量 |
+| `std::vector<Camera> cameras()` | 枚举场景里的全部相机（含未设为 active 的） |
 | `Status set_active_camera(Camera)` | 指定该场景用于渲染/查询的相机 |
 | `Camera active_camera()` | 当前 active 相机（首个加入的自动选中） |
 
