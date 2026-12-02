@@ -1,7 +1,7 @@
 // Runtime argument validation and the dynamic registry, without CEF: these are the pieces the
 // V8 handler relies on, so they are worth testing on their own.
 
-#include "dynamic_value.h"
+#include <corona/dynamic_binding.h>
 
 #include <cstdio>
 #include <string>
@@ -20,16 +20,16 @@ void check(bool condition, const char* what, int line) {
 
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
-using Corona::Systems::UI::DynamicArgs;
-using Corona::Systems::UI::DynamicFuncDesc;
-using Corona::Systems::UI::DynamicFunctionRegistry;
-using Corona::Systems::UI::DynamicValue;
-using Corona::Systems::UI::ParamSpec;
-using Corona::Systems::UI::prepare_arguments;
-using Corona::Systems::UI::ValType;
-using Corona::Systems::UI::value_type_of;
-using Corona::Systems::UI::param;
-using Corona::Systems::UI::JsonText;
+using Corona::DynamicBinding::DynamicArgs;
+using Corona::DynamicBinding::DynamicFuncDesc;
+using Corona::DynamicBinding::DynamicFunctionRegistry;
+using Corona::DynamicBinding::DynamicValue;
+using Corona::DynamicBinding::ParamSpec;
+using Corona::DynamicBinding::prepare_arguments;
+using Corona::DynamicBinding::ValType;
+using Corona::DynamicBinding::value_type_of;
+using Corona::DynamicBinding::param;
+using Corona::DynamicBinding::JsonText;
 
 DynamicFuncDesc make_desc() {
     DynamicFuncDesc desc;

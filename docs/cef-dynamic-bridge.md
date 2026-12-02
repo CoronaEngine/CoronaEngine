@@ -175,3 +175,31 @@ await coronaNative["actor.create"](scene, {
 - 失败抛异常，异常文本是 `SDK 调用: 状态名`（例如 `create_actor: NotReady`）；
 - `model.import` 异步，用 `model.state` 轮询，`ready` 之后才能 `actor.create({geometry:{model_id}})`；
 - `actor.create` 的 `desc` 字段见上一节的 JSON 约定表。
+## Python（nanobind）
+
+同一份注册表（`include/corona/dynamic_binding.h`）也服务嵌入的 Python。模块初始化时挂两个入口：
+
+| Python | 作用 |
+|---|---|
+| `CoronaEngine.dynamic_call(name, *args)` | 按名字调用任意已注册函数（含带点的名字） |
+| `CoronaEngine.dynamic_functions()` | 当前注册的函数名 |
+| `CoronaEngine.<name>(...)` | 名字是合法标识符时，直接挂成模块属性 |
+
+```python
+import CoronaEngine
+
+CoronaEngine.dynamic_functions()                       # ['engine.info', 'scene.create', ...]
+info = CoronaEngine.dynamic_call("engine.info")
+scene = CoronaEngine.dynamic_call("scene.create", "main")
+CoronaEngine.dynamic_call("actor.create", scene, {"name": "box"})
+```
+
+约定与 CEF 侧一致：
+
+- 参数校验、默认值、变长规则由同一套 `ParamSpec` 执行；
+- `None` 视为缺省；`dict`/`list` 以 JSON 承载；其它不支持的类型报错；
+- 注册表在运行期变化后调用 `refresh_dynamic_bindings()`，合法标识符形式的新函数会挂到模块上
+  （带点的名字只能走 `dynamic_call`）。
+
+分层：核心（`corona_dynamic_binding`）不依赖 CEF 也不依赖 Python；CEF 与 Python 各自只有一层
+注入代码。

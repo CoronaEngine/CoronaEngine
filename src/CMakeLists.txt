@@ -8,6 +8,7 @@
 # 自动发现并添加系统模块
 # ------------------------------------------------------------------------------
 add_subdirectory(kernel)
+add_subdirectory(dynamic_binding) # runtime dynamic binding core
 
 # 资源导入 / 缓存库（公共头在 include/corona/resource/）。各 system 都链接它，
 # 所以必须在系统模块之前定义。
