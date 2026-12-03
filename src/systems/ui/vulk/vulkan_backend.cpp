@@ -68,6 +68,12 @@ bool VulkanBackend::initialize() {
         SDL_GetWindowProperties(window_),
         SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
         nullptr);
+#elif defined(__linux__)
+    const SDL_WindowID x11_window = static_cast<SDL_WindowID>(SDL_GetNumberProperty(
+        SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    if (x11_window != 0) {
+        native_handle = reinterpret_cast<void*>(static_cast<uintptr_t>(x11_window));
+    }
 #endif
 
     if (native_handle == nullptr) {
