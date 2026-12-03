@@ -42,65 +42,25 @@ function(corona_install_cef_runtime target_name)
         message(FATAL_ERROR
             "[Corona:CEF] CEF runtime copy requires CEF_ROOT from the Conan cef-binary package.")
     endif()
-    if(NOT IS_DIRECTORY "${CEF_RES_DIR}")
+    if(WIN32 AND NOT IS_DIRECTORY "${CEF_RES_DIR}")
         message(FATAL_ERROR "[Corona:CEF] CEF resources not found: ${CEF_RES_DIR}")
     endif()
 
     # Debug uses the CEF Debug binaries; Release, RelWithDebInfo and MinSizeRel use
-    # the Release runtime, matching how the Conan package ships them.
-    set(_cef_config_root "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug,${CEF_ROOT}/Release>")
-    set(_cef_files
-        "${_cef_config_root}/libcef.dll"
-        "${_cef_config_root}/chrome_elf.dll"
-        "${_cef_config_root}/d3dcompiler_47.dll"
-        "${_cef_config_root}/dxcompiler.dll"
-        "${_cef_config_root}/dxil.dll"
-        "${_cef_config_root}/libEGL.dll"
-        "${_cef_config_root}/libGLESv2.dll"
-        "${_cef_config_root}/v8_context_snapshot.bin"
-        "${_cef_config_root}/vk_swiftshader.dll"
-        "${_cef_config_root}/vk_swiftshader_icd.json")
-
-    # CEF expects locales/, .pak and .dat files next to the exe. The distribution
-    # ships ~220 locale packs (~48 MB) while the engine pins a single locale
-    # (settings.locale = "zh-CN" in src/systems/ui/cef/cef_client.cpp), so copy the
-    # resource files without locales/ and then only the packs that can actually be
-    # selected. en-US is kept because it is CEF's own documented fallback locale.
-    file(GLOB _cef_resource_entries "${CEF_RES_DIR}/*")
-    set(_cef_resources_kept)
-    foreach(_cef_entry IN LISTS _cef_resource_entries)
-        get_filename_component(_cef_entry_name "${_cef_entry}" NAME)
-        if(NOT _cef_entry_name STREQUAL "locales")
-            list(APPEND _cef_resources_kept "${_cef_entry}")
-        endif()
-    endforeach()
-
-    set(_cef_kept_locales zh-CN en-US)
-    set(_cef_locale_paks)
-    foreach(_cef_locale IN LISTS _cef_kept_locales)
-        if(EXISTS "${CEF_RES_DIR}/locales/${_cef_locale}.pak")
-            list(APPEND _cef_locale_paks "${CEF_RES_DIR}/locales/${_cef_locale}.pak")
-        else()
-            message(WARNING "[Corona:CEF] Locale pack missing: ${_cef_locale}.pak")
-        endif()
-    endforeach()
-
+    # the Release runtime, matching how the Conan package ships them. The payload
+    # differs per host -- DLLs on Windows, the framework bundle on macOS, the
+    # shared library plus resource files on Linux -- so the copy lives in a script
+    # that receives the configuration and the destination directory.
     add_custom_command(
         TARGET ${target_name}
         POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "$<TARGET_FILE_DIR:${target_name}>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${_cef_files}
-            "$<TARGET_FILE_DIR:${target_name}>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${_cef_resources_kept}
-            "$<TARGET_FILE_DIR:${target_name}>"
-        COMMAND ${CMAKE_COMMAND} -E make_directory
-            "$<TARGET_FILE_DIR:${target_name}>/locales"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${_cef_locale_paks}
-            "$<TARGET_FILE_DIR:${target_name}>/locales"
+        COMMAND ${CMAKE_COMMAND}
+            "-DCEF_ROOT=${CEF_ROOT}"
+            "-DCEF_CONFIG=$<CONFIG>"
+            "-DDEST=$<TARGET_FILE_DIR:${target_name}>"
+            "-DCEF_EXE=$<TARGET_FILE:${target_name}>"
+            "-DAPP_NAME=${target_name}"
+            -P "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_deploy_cef.cmake"
         COMMENT "[Corona:CEF] Deploy CEF runtime -> ${target_name}"
         VERBATIM)
 endfunction()
@@ -112,6 +72,17 @@ if(CORONA_ENABLE_CEF)
     add_compile_definitions(CORONA_ENABLE_CEF=1)
 else()
     add_compile_definitions(CORONA_ENABLE_CEF=0)
+    # The option is cached, and Conan writes its variables without FORCE, so a build
+    # directory configured while `with_cef=False` keeps the old value even after the
+    # dependency is installed. That would silently produce a UI-less engine, so make
+    # the mismatch loud instead.
+    if(DEFINED cef-binary_DIR AND NOT cef-binary_DIR STREQUAL "")
+        message(FATAL_ERROR
+            "[Corona:CEF] The cef-binary dependency is installed, but CORONA_ENABLE_CEF "
+            "is OFF in this build directory's cache (it was configured before the CEF "
+            "dependency was enabled). Run 'python build_tools/dev.py rebuild' to "
+            "regenerate the cache with CEF enabled.")
+    endif()
     message(STATUS "CEF: disabled")
     return()
 endif()
@@ -173,7 +144,19 @@ set(CEF_LIBCEF_RELEASE "")
 set(CEF_LINK_LIBRARIES libcef_dll_wrapper)
 
 if(APPLE)
+    # The framework name contains spaces, so it cannot be a plain link item: CMake
+    # splits such an item into separate arguments and the linker sees "Embedded".
+    # An imported target carries the path to the framework binary intact instead.
+    if(NOT TARGET cef_chromium_framework)
+        add_library(cef_chromium_framework SHARED IMPORTED GLOBAL)
+        set_target_properties(cef_chromium_framework PROPERTIES
+            IMPORTED_LOCATION_RELEASE
+                "${CEF_ROOT}/Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+            IMPORTED_LOCATION_DEBUG
+                "${CEF_ROOT}/Debug/Chromium Embedded Framework.framework/Chromium Embedded Framework")
+    endif()
     list(APPEND CEF_LINK_LIBRARIES
+        cef_chromium_framework
         "-framework AppKit" "-framework Cocoa" "-framework IOSurface")
 else()
     if(WIN32)
