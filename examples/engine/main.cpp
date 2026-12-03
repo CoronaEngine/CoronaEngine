@@ -4,11 +4,15 @@
 #include <horizon/core/logging.h>
 #if CORONA_ENABLE_CEF
 #include <corona/systems/ui/cef_runtime.h>
+#if defined(__APPLE__)
+#include <wrapper/cef_library_loader.h>
+#endif
 #endif
 #include <corona/utils/path_utils.h>
 #include "startup_config.h"
 
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstdint>
 #include <ctime>
@@ -91,6 +95,19 @@ void signal_handler(int signal) {
  * 4. 优雅关闭引擎
  */
 int main(int argc, char* argv[]) {
+#if CORONA_ENABLE_CEF && defined(__APPLE__)
+    // The macOS CEF distribution resolves every C API entry point through the
+    // framework it loads at run time (libcef_dll_dylib.cc trampolines). Load it
+    // before the first CEF call -- the dispatch below and the settings built in
+    // the UI system both go through those trampolines.
+    static CefScopedLibraryLoader cef_library_loader;
+    const bool cef_child = Corona::Systems::UI::is_cef_child_process(argc, argv);
+    if (!(cef_child ? cef_library_loader.LoadInHelper() : cef_library_loader.LoadInMain())) {
+        std::fprintf(stderr, "Failed to load the CEF framework.\n");
+        return EXIT_FAILURE;
+    }
+#endif
+
 #if CORONA_ENABLE_CEF
     if (const auto exit_code =
             Corona::Systems::UI::execute_cef_subprocess_if_needed(argc, argv);
