@@ -201,8 +201,9 @@ struct SceneDesc {
 struct EnvironmentDesc {
     CoronaHeader header;
     ktm::fvec3 sun_direction{0.0f, 1.0f, 0.0f};
-    float sun_intensity{10.0f};
-    float sky_intensity{20.0f};
+    // 默认给一套白天环境：路径追踪下 10/20 几乎全黑，编辑器和消费方都看不见东西。
+    float sun_intensity{200.0f};
+    float sky_intensity{300.0f};
     ktm::fvec3 gravity{0.0f, -9.8f, 0.0f};
     float floor_y{0.0f};
     float floor_restitution{0.6f};
