@@ -447,7 +447,9 @@ void EngineRuntime::shutdown() {
     // The subscription points into the kernel's stream, and the UI pointer into the system the
     // runtime just destroyed. Both go stale here: a later poll must not touch either.
     exit_requests_.reset();
+#if CORONA_ENABLE_CEF
     g_ui_system_ = nullptr;
+#endif
 
     initialized_.store(false);
 

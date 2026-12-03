@@ -63,7 +63,11 @@ std::vector<std::string> g_registered;
 DynamicValue json_result(const Json& value) { return JsonText{value.dump()}; }
 
 void emit_scene_changed(std::uint32_t scene_id) {
+#if CORONA_ENABLE_CEF
     Corona::Systems::UI::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
+#else
+    (void)scene_id;  // no UI transport without CEF
+#endif
 }
 
 [[noreturn]] void fail(const std::string& message) { throw std::runtime_error(message); }
