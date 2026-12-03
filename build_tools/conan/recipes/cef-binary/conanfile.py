@@ -57,6 +57,25 @@ class CefBinaryConan(ConanFile):
         )
         copy(self, "*", src=cef_dir, dst=self.package_folder, keep_path=True)
 
+        # Chromium resolves icudtl.dat and the .pak files against the module
+        # directory -- the directory of libcef.dll/.so -- while the archive keeps
+        # them in the shared Resources/ folder. A consumer that loads the library
+        # from this package (or copies it without also copying Resources/) then
+        # aborts in ICU initialization, so mirror the small runtime payload next to
+        # the library. The full locale set stays in Resources/ only.
+        resources = os.path.join(self.package_folder, "Resources")
+        if os.path.isdir(resources):
+            for config in ("Release", "Debug"):
+                target = os.path.join(self.package_folder, config)
+                if not os.path.isdir(target):
+                    continue
+                copy(self, "*.pak", src=resources, dst=target, keep_path=False)
+                copy(self, "icudtl.dat", src=resources, dst=target, keep_path=False)
+                for locale in ("zh-CN", "en-US"):
+                    copy(self, f"{locale}.pak",
+                         src=os.path.join(resources, "locales"),
+                         dst=os.path.join(target, "locales"), keep_path=False)
+
     def package_info(self):
         self.cpp_info.set_property("cmake_file_name", "cef-binary")
         self.cpp_info.set_property("cmake_target_name", "cef_binary::cef_binary")
@@ -64,10 +83,13 @@ class CefBinaryConan(ConanFile):
         if self.settings.os == "Macos":
             # The macOS distribution is a flat framework under Release/: there is no
             # libcef.dylib to link, only "-framework Chromium Embedded Framework".
+            # The framework name contains spaces, which Conan's `frameworks`
+            # property splits apart, so the link flag is emitted by the CMake side
+            # (build_tools/cmake/corona_cef.cmake) and only the search directory is
+            # published here.
             self.cpp_info.libdirs = []
             self.cpp_info.bindirs = []
             self.cpp_info.frameworkdirs = ["Release"]
-            self.cpp_info.frameworks = ["Chromium Embedded Framework"]
         else:
             # Windows ships libcef.lib, Linux ships libcef.so, both under Release/
             # and Debug/.
