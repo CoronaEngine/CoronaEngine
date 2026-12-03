@@ -40,6 +40,15 @@ void* native_surface_from_sdl_window(SDL_Window* window) {
         SDL_GetWindowProperties(window),
         SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
         nullptr);
+#elif defined(__linux__)
+    // X11: the window id is the presentation handle. Horizon creates the Vulkan
+    // surface from it with its own display connection. Wayland would need the
+    // wl_display/wl_surface pair and is not wired up yet.
+    const SDL_WindowID x11_window = static_cast<SDL_WindowID>(SDL_GetNumberProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    if (x11_window != 0) {
+        native_handle = reinterpret_cast<void*>(static_cast<uintptr_t>(x11_window));
+    }
 #endif
     return native_handle;
 }
