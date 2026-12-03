@@ -18,6 +18,7 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -162,12 +163,27 @@ int main(int argc, char* argv[]) {
     // 引擎由 SDK 持有：宿主不再创建第二个 EngineRuntime，进程级服务只有一个 owner。
     Corona::Sdk::Engine& engine = Corona::Sdk::Engine::instance();
 
-    // 一个有窗口的宿主需要的完整集合：场景栈 + Display + Script + Network + UI。
+    // A windowed host: the scene stack plus Display, Script, Network and UI.
+    //
+    // Optics is the one system left out for now: it is the renderer whose
+    // presentation path is still being brought up on macOS and Linux. Everything
+    // else -- Geometry, Mechanics, Acoustics, Display, Script, Network, UI -- runs,
+    // and the UI still owns the presented surface. Set CORONA_OPTICS=1 (or
+    // CORONA_SCENE=1) to bring the scene renderer back.
     Corona::Sdk::EngineDesc desc{};
     Corona::Sdk::corona_engine_desc_default(&desc);
-    desc.systems = Corona::Sdk::kSystemsScene | Corona::Sdk::kSystemDisplay |
+    const auto env_enabled = [](const char* name) {
+        const char* value = std::getenv(name);
+        return value != nullptr && *value != '\0' && std::string_view(value) != "0";
+    };
+    const bool with_optics = env_enabled("CORONA_OPTICS") || env_enabled("CORONA_SCENE");
+    desc.systems = Corona::Sdk::kSystemGeometry | Corona::Sdk::kSystemMechanics |
+                   Corona::Sdk::kSystemAcoustics | Corona::Sdk::kSystemDisplay |
                    Corona::Sdk::kSystemNetwork | Corona::Sdk::kSystemScript |
                    Corona::Sdk::kSystemUi;
+    if (with_optics) {
+        desc.systems |= Corona::Sdk::kSystemOptics;
+    }
     desc.tick_rate = 120;
 
     g_engine = &engine;

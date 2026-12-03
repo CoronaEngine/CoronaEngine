@@ -44,8 +44,12 @@ bool engine_systems_valid(std::uint32_t systems) noexcept {
     if ((systems & kEngineSystemOptics) != 0 && (systems & kEngineSystemGeometry) == 0) {
         return false;  // Optics needs Geometry
     }
-    if ((systems & kEngineSystemDisplay) != 0 && (systems & kEngineSystemOptics) == 0) {
-        return false;  // Display needs Optics
+    if ((systems & kEngineSystemDisplay) != 0 && (systems & kEngineSystemOptics) == 0 &&
+        (systems & kEngineSystemUi) == 0) {
+        // Display consumes the images Optics renders. A UI-only runtime (the CEF/OSR
+        // window being brought up on macOS and Linux) registers its own presentation
+        // surface and supplies those frames, so it does not need the scene stack.
+        return false;  // Display needs Optics unless the UI system presents instead
     }
     if ((systems & kEngineSystemGeometry) != 0 && (systems & kEngineSystemMechanics) == 0) {
         return false;  // Geometry needs Mechanics
