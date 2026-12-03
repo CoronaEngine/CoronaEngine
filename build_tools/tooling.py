@@ -27,7 +27,11 @@ PROXY_BYPASS_HOSTS = ("cef-builds.spotifycdn.com",)
 
 def script_dir() -> Path:
     """Directory holding this interpreter's console scripts (venv Scripts/ or bin/)."""
-    return Path(sys.executable).resolve().parent
+    # Do not resolve symlinks: a POSIX virtual environment links `bin/python` at
+    # the base interpreter, so resolving it returns the base installation's
+    # script directory instead of the venv's. That directory holds no `conan`
+    # or `ninja`, and every child process then fails to find them.
+    return Path(sys.executable).parent
 
 
 def ensure_tools_on_path() -> Path:
