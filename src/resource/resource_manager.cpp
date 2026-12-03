@@ -39,8 +39,9 @@ inline std::string path_to_utf8(const std::filesystem::path& path) {
 namespace Corona::Resource {
 
 ResourceManager& ResourceManager::get_instance() {
-    static ResourceManager instance;
-    return instance;
+    if (auto* owned = Corona::RuntimeContext::find<ResourceManager>()) return *owned;
+    static ResourceManager legacy;
+    return legacy;
 }
 
 ResourceManager::ResourceManager() = default;

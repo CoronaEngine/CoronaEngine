@@ -38,8 +38,14 @@ function(corona_validate_editor_sources)
         return()
     endif()
 
+    # 旧前端已整体删除、新前端尚未落地：此时关掉编辑器 UI 构建，而不是让整个配置失败。
+    if(NOT EXISTS "${CORONA_EDITOR_SOURCE_DIR}/editor/Frontend/package.json")
+        message(STATUS "[Corona:Editor] Frontend sources are absent; disabling the editor UI build until the redesigned frontend lands")
+        set(BUILD_CORONA_EDITOR OFF CACHE BOOL "Build the Corona editor UI" FORCE)
+        return()
+    endif()
+
     if(NOT IS_DIRECTORY "${CORONA_EDITOR_SOURCE_DIR}/assets"
-       OR NOT EXISTS "${CORONA_EDITOR_SOURCE_DIR}/editor/Frontend/package.json"
        OR NOT EXISTS "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/main.py"
        OR NOT EXISTS "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/requirements.txt")
         message(FATAL_ERROR

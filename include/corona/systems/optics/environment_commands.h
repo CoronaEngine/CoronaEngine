@@ -12,9 +12,13 @@
 /// `authored_lighting`（shared_ptr<json>）是结构负载，不进这条通道。
 
 #include <corona/kernel/command/command_buffer.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/kernel/command/snapshot_channel.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/shared_data_hub.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/ecs/access.h>
+#include <corona/kernel/runtime_context.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -129,8 +133,9 @@ class EnvironmentCommandChannel {
                                          Kernel::CoalescePolicy::LatestWins>;
 
     static EnvironmentCommandChannel& instance() {
-        static EnvironmentCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<EnvironmentCommandChannel>()) return *owned;
+        static EnvironmentCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }
@@ -184,7 +189,7 @@ inline bool apply_pending_environment_updates() {
     if (!commands.empty()) {
         applied = true;
         for (const auto& command : commands) {
-            auto* device = SharedDataHub::instance().try_environment(command.environment_handle);
+            auto* device = Corona::Ecs::try_get<Corona::EnvironmentDevice>(command.environment_handle);
             if (!device) {
                 continue;
             }

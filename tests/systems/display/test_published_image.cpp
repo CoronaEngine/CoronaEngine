@@ -1,4 +1,5 @@
 #include <chrono>
+#include <corona/ecs/structural_commands.h>
 #include <cstdlib>
 #include <future>
 #include <iostream>
@@ -19,7 +20,7 @@ void expect(bool condition, const char* message) {
 
 void idle_eviction_rejects_cached_and_reused_handles() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto handle = hub.create_image();
+    const auto handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     PublishedImage producer(handle);
     const auto cached = producer;
     const auto snapshot = cached;
@@ -41,12 +42,12 @@ void idle_eviction_rejects_cached_and_reused_handles() {
         expect(access && access->images()->metadata.frame_index == 99, "reactivated image should be accessible");
     }
     reactivated.retire().wait();
-    hub.destroy_image(handle);
+    Corona::Ecs::destroy_image_entity(handle);
 }
 
 void retirement_waits_for_image_access_and_receipt_writeback() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto handle = hub.create_image();
+    const auto handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     PublishedImage producer(handle);
     auto access = producer.acquire_write(hub);
     auto retirement = producer.retire();
@@ -56,7 +57,8 @@ void retirement_waits_for_image_access_and_receipt_writeback() {
     auto completed = std::async(std::launch::async, [&]() {
         retirement.wait([&]() { waiting.set_value(); });
         // Acquiring here also proves the storage lock died before the lease.
-        expect(hub.image_read(handle)->consumed_receipt.serial == 7, "retirement must observe final consumed receipt");
+        expect(Corona::Ecs::try_get<Corona::ImageDevice>(handle)->consumed_receipt.serial == 7,
+               "retirement must observe final consumed receipt");
     });
     entered.wait();
     expect(completed.wait_for(std::chrono::milliseconds(0)) == std::future_status::timeout,
@@ -64,20 +66,20 @@ void retirement_waits_for_image_access_and_receipt_writeback() {
     access->images()->consumed_receipt.serial = 7;
     access.reset();
     completed.get();
-    hub.destroy_image(handle);
+    Corona::Ecs::destroy_image_entity(handle);
 }
 
 void layer_retirement_does_not_retire_the_surface_or_ui() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto optics_id = hub.create_image();
+    const auto optics_id = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     PublishedImage optics(optics_id);
-    const auto ui_id = hub.create_image();
+    const auto ui_id = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     PublishedImage ui(ui_id);
     Corona::Systems::Detail::SurfaceFrameCoordinator surface;
     expect(surface.activate(1), "surface should activate");
     auto snapshot = surface.capture(1);
     optics.retire().wait();
-    hub.destroy_image(optics_id);
+    Corona::Ecs::destroy_image_entity(optics_id);
     auto frame = surface.begin_frame(snapshot, [&]() { return ui.acquire_write(hub); });
     expect(frame && frame->images(), "UI must remain accessible on an optics-idle surface");
     frame.reset();
@@ -90,13 +92,13 @@ void layer_retirement_does_not_retire_the_surface_or_ui() {
     expect(!stale_frame && !attempted_image_access, "surface removal must still guard image access");
     removed.wait();
     ui.retire().wait();
-    hub.destroy_image(ui_id);
+    Corona::Ecs::destroy_image_entity(ui_id);
 }
 
 void partial_image_acquisition_releases_image_and_surface_leases() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto optics_id = hub.create_image();
-    const auto ui_id = hub.create_image();
+    const auto optics_id = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
+    const auto ui_id = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     PublishedImage optics(optics_id);
     PublishedImage ui(ui_id);
     Corona::Systems::Detail::SurfaceFrameCoordinator surface;
@@ -120,14 +122,15 @@ void partial_image_acquisition_releases_image_and_surface_leases() {
            "partial acquisition must release the first storage lock");
     optics.retire().wait();
     surface.retire(1).wait();
-    hub.destroy_image(optics_id);
-    hub.destroy_image(ui_id);
-    expect(hub.image_handles().empty(), "retirement must leave no occupied slots");
+    Corona::Ecs::destroy_image_entity(optics_id);
+    Corona::Ecs::destroy_image_entity(ui_id);
+    expect(Corona::Ecs::view<Corona::ImageDevice>().empty(),
+           "retirement must leave no occupied slots");
 }
 
 void acquired_image_replaces_stale_frame_metadata() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto handle = hub.create_image();
+    const auto handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     PublishedImage producer(handle);
 
     // Display has copied an event, but has not acquired its image yet.
@@ -183,16 +186,16 @@ void acquired_image_replaces_stale_frame_metadata() {
         expect(writer.get() == updated.frame_index, "next writer observes Display writeback");
     }
     producer.retire().wait();
-    hub.destroy_image(handle);
+    Corona::Ecs::destroy_image_entity(handle);
 }
 
 void missing_images_clear_cached_frame_metadata() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto handle = hub.create_image();
+    const auto handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     PublishedImage producer(handle);
     const auto cached = producer;
     producer.retire().wait();
-    hub.destroy_image(handle);
+    Corona::Ecs::destroy_image_entity(handle);
 
     for (const auto& publication : {cached, PublishedImage{}}) {
         ImageFrameMetadata metadata{7, 1920, 1080, 20, 30, 1800, 900};

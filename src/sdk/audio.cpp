@@ -1,0 +1,155 @@
+#include <corona/events/acoustics_system_events.h>
+#include <corona/kernel/core/kernel_context.h>
+#include <corona/kernel/event/i_event_bus.h>
+#include <corona/ecs/structural_commands.h>
+#include <corona/resource/resource_manager.h>
+#include <corona/resource/types/audio.h>
+#include <corona/sdk/scene.h>
+#include <corona/shared_data_hub.h>
+#include <corona/systems/geometry/scene_commands.h>
+#include <corona/systems/optics/environment_commands.h>
+#include <corona/utils/path_utils.h>
+
+#include <utility>
+#include <vector>
+
+#include "scene_state.h"
+
+namespace Corona::Sdk {
+
+namespace {
+
+detail::SoundRecord* live_sound(detail::SceneState& state, SoundId id) {
+    if (id.bits == 0) return nullptr;
+    const auto index = static_cast<std::uint32_t>(id.bits & 0xffffffffu);
+    const auto generation = static_cast<std::uint32_t>(id.bits >> 32);
+    if (index == 0 || index > state.sounds.size()) return nullptr;
+    auto& record = state.sounds[index - 1];
+    if (!record || !record->alive) return nullptr;
+    if (record->generation != generation) return nullptr;
+    return record.get();
+}
+
+Corona::EnvironmentUpdateCommand environment_command(std::uintptr_t environment_handle,
+                                                     const EnvironmentDesc& desc) {
+    Corona::EnvironmentUpdateCommand command{};
+    command.environment_handle = environment_handle;
+    command.fields = Corona::EnvironmentField::SunDirection |
+                     Corona::EnvironmentField::SunIntensity |
+                     Corona::EnvironmentField::SkyIntensity |
+                     Corona::EnvironmentField::Gravity |
+                     Corona::EnvironmentField::FloorY |
+                     Corona::EnvironmentField::FloorRestitution |
+                     Corona::EnvironmentField::FixedDt;
+    command.sun_direction = ktm::fvec3{desc.sun_direction.x, desc.sun_direction.y,
+                                       desc.sun_direction.z};
+    command.sun_intensity = desc.sun_intensity;
+    command.sky_intensity = desc.sky_intensity;
+    command.gravity = ktm::fvec3{desc.gravity.x, desc.gravity.y, desc.gravity.z};
+    command.floor_y = desc.floor_y;
+    command.floor_restitution = desc.floor_restitution;
+    command.fixed_dt = desc.fixed_dt;
+    return command;
+}
+
+/// Import through the resource manager and keep only audio: the SDK's playback path is
+/// non-spatial, so a video resource is not something play_sound can use.
+std::uint64_t import_audio(const std::string& path) {
+    auto& manager = Corona::Resource::ResourceManager::get_instance();
+    const auto id = manager.import_sync(Corona::Utils::utf8_to_path(path));
+    if (id == Corona::Resource::IResource::INVALID_UID) return 0;
+
+    // acquire_read<T> is an unchecked cast; take the base and probe the concrete type.
+    auto handle = manager.acquire_read<Corona::Resource::IResource>(id);
+    if (!handle) return 0;
+    if (dynamic_cast<const Corona::Resource::Audio*>(&*handle) == nullptr) return 0;
+    return id;
+}
+
+}  // namespace
+
+Status Scene::set_environment(const EnvironmentDesc& environment) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+
+    if (impl_->environment_handle == 0) {
+        Corona::Ecs::CreateEnvironmentPayload payload{};
+        payload.environment.sun_position = ktm::fvec3{1.0f, 1.0f, 1.0f};
+        impl_->environment_handle =
+            Corona::Ecs::request_create_environment(std::move(payload));
+        if (impl_->environment_handle == 0) return Status::Internal;
+        Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnvironment,
+                                   impl_->environment_handle);
+    }
+
+    Corona::EnvironmentCommandChannel::instance().commands().push(
+        environment_command(impl_->environment_handle, environment));
+    ++impl_->revision;
+    return Status::Ok;
+}
+
+EnvironmentState Scene::environment() const {
+    if (!impl_ || !impl_->alive || impl_->environment_handle == 0) return EnvironmentState{};
+
+    const auto view =
+        Corona::environment_view(impl_->environment_handle).value_or(Corona::EnvironmentSnapshotRow{});
+    EnvironmentState result;
+    result.sun_direction = view.sun_direction;
+    result.sun_intensity = view.sun_intensity;
+    result.sky_intensity = view.sky_intensity;
+    result.gravity = view.gravity;
+    result.floor_y = view.floor_y;
+    result.floor_restitution = view.floor_restitution;
+    result.fixed_dt = view.fixed_dt;
+    return result;
+}
+
+Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (sound.path.empty()) return Status::InvalidArgument;
+
+    const auto resource_id = import_audio(sound.path);
+    if (resource_id == 0) return Status::IoError;
+
+    auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus();
+    if (event_bus == nullptr) return Status::ShuttingDown;
+    // acoustics_handle 0 is the non-spatial path: the sound has no position in the scene.
+    event_bus->publish<Corona::Events::PlayAudioEvent>({resource_id, sound.loop, 0});
+
+    auto record = std::make_unique<detail::SoundRecord>();
+    record->resource_id = resource_id;
+    record->volume = sound.volume;
+    record->alive = true;
+
+    const std::uint64_t index = impl_->sounds.size() + 1;
+    const std::uint32_t generation = record->generation;
+    impl_->sounds.push_back(std::move(record));
+    ++impl_->revision;
+
+    return SoundId{make_handle(static_cast<std::uint32_t>(index), generation)};
+}
+
+Status Scene::stop_sound(SoundId sound) {
+    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    auto* record = live_sound(*impl_, sound);
+    if (record == nullptr) return Status::NotFound;
+
+    if (auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus()) {
+        event_bus->publish<Corona::Events::StopAudioEvent>({record->resource_id, 0});
+    }
+    record->alive = false;
+    ++record->generation;
+    ++impl_->revision;
+    return Status::Ok;
+}
+
+
+std::uint32_t Scene::sound_count() const {
+    if (!impl_ || !impl_->alive) return 0;
+    std::uint32_t count = 0;
+    for (const auto& record : impl_->sounds) {
+        if (record && record->alive) ++count;
+    }
+    return count;
+}
+
+}  // namespace Corona::Sdk

@@ -156,7 +156,7 @@ float resolve_fixed_dt() {
     auto scenes = Corona::all_scenes();
     for (const auto& scene : scenes) {
         if (!scene.enabled || !scene.simulation_enabled || scene.environment == 0) continue;
-        if (const auto* environment = hub.try_environment(scene.environment)) {
+        if (const auto* environment = Corona::Ecs::try_get<Corona::EnvironmentDevice>(scene.environment)) {
             return std::clamp(environment->fixed_dt, kMinFixedDt, kMaxFixedDt);
         }
     }

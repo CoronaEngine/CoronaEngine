@@ -16,6 +16,7 @@
 #include <corona/resource/resource_manager.h>
 #include <corona/resource/types/image.h>
 #include <corona/resource/types/scene.h>
+#include <corona/ecs/structural_commands.h>
 #include <corona/shared_data_hub.h>
 #include <corona/systems/geometry/geometry_system.h>
 #include <corona/systems/optics/optics_system.h>
@@ -257,34 +258,7 @@ struct OpticsEventViewport {
 
 constexpr uint64_t kVisionRuntimeIdleEvictFrames = 240;
 
-void apply_pending_camera_viewport_updates() {
-    auto& hub = Corona::SharedDataHub::instance();
-    auto updates = hub.drain_camera_viewport_updates();
-    if (updates.empty()) {
-        return;
-    }
 
-    // 逐帧都会收到视口更新：聚合行降到 DEBUG（历史上 70 秒刷过 899 行完全相同的 INFO）。
-    CFW_LOG_DEBUG("Optics: applying {} camera viewport update(s)", updates.size());
-
-    for (const auto& update : updates) {
-        // 只在视口真的变化时打一条 INFO；重复的相同更新不再刷屏。
-        bool viewport_changed = false;
-        if (auto camera = Corona::find_camera(update.camera_handle)) {
-            viewport_changed = camera->surface != update.surface ||
-                               camera->view_open != update.view_open ||
-                               camera->view_x != update.x || camera->view_y != update.y ||
-                               camera->view_width != update.width ||
-                               camera->view_height != update.height;
-        }
-        if (Corona::Systems::apply_camera_viewport_update(hub, update) && viewport_changed) {
-            CFW_LOG_INFO("Optics: camera viewport handle={} surface={} open={} rect={}x{}+{},{} render={}x{}",
-                         update.camera_handle, update.surface, update.view_open, update.width,
-                         update.height, update.x, update.y, update.render_width,
-                         update.render_height);
-        }
-    }
-}
 
 std::vector<Corona::CameraStateUpdateCommand> apply_pending_camera_state_updates() {
     auto& hub = Corona::SharedDataHub::instance();
@@ -348,7 +322,10 @@ std::vector<Corona::CameraStateUpdateCommand> apply_pending_camera_state_updates
                     update.fields, Corona::CameraStateUpdateField::ViewState)) {
                 camera->view_open = update.view_open;
             }
-            if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::ViewState) ||
+            if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::Viewport)) {
+                // 视口矩形 + 渲染目标尺寸 + surface 归属：原 CameraViewportUpdateCommand 的语义。
+                Corona::Systems::apply_camera_viewport_update(hub, update);
+            }            if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::ViewState) ||
                 Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::ViewSettings)) {
                 camera->view_x = update.view_x;
                 camera->view_y = update.view_y;
@@ -368,30 +345,30 @@ void acknowledge_camera_state_updates(const std::vector<Corona::CameraStateUpdat
         // A newer request may arrive during this batch; its sequence must survive.
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionDenoise)) {
-            hub.acknowledge_camera_vision_denoise(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::Denoise, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionDenoiser)) {
-            hub.acknowledge_camera_vision_denoiser(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::Denoiser, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionReblurSettings)) {
-            hub.acknowledge_camera_vision_reblur_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::ReblurSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionPtSettings)) {
-            hub.acknowledge_camera_vision_pt_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::PtSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionRestirSettings)) {
-            hub.acknowledge_camera_vision_restir_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::RestirSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionRelaxSettings)) {
-            hub.acknowledge_camera_vision_relax_settings(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::RelaxSettings, update.sequence);
         }
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionAccumulation)) {
-            hub.acknowledge_camera_vision_accumulation(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::Accumulation, update.sequence);
         }
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionStablePlanes)) {
-            hub.acknowledge_camera_vision_stable_planes(update.camera_handle, update.sequence);
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::StablePlanes, update.sequence);
         }
     }
 }
@@ -453,7 +430,7 @@ void apply_pending_camera_releases() {
     auto& hub = Corona::SharedDataHub::instance();
     for (const auto& release : hub.drain_camera_releases()) {
         hub.clear_camera_state_updates(release.camera_handle);
-        hub.destroy_camera(release.camera_handle);
+        Corona::Ecs::destroy(release.camera_handle);
     }
 }
 
@@ -727,13 +704,21 @@ void prepare_enabled_denoiser_for_runtime_switch(vision::Pipeline& pipeline) {
 
 void apply_pending_default_surface_camera_update() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto update = hub.take_default_surface_camera_update();
+    // 默认 surface 是标量设置：版本号没变就不用重扫相机。
+    static std::uint64_t applied_version = 0;
+    const auto version = hub.default_surface_version();
+    if (version == applied_version) return;
+    applied_version = version;
+
+    const auto update = hub.default_surface();
     if (!update) return;
     for (const auto& scene : Corona::all_scenes()) {
         if (!scene.enabled) continue;
         auto camera = Corona::find_camera(select_scene_camera_handle(scene));
         if (!camera || !camera->follows_default_surface ||
-            (camera->surface && camera->surface != update->surface)) continue;
+            (camera->surface && camera->surface != update->surface)) {
+            continue;
+        }
         camera->surface = update->surface;
         camera->width = update->width;
         camera->height = update->height;
@@ -801,7 +786,7 @@ void add_vision_media_feedback(vision::DataWrap& settings, std::size_t imported_
 
 [[nodiscard]] Corona::EnvironmentDevice vision_environment_for_scene(const Corona::SceneDevice& scene) {
     if (scene.environment != 0) {
-        if (const auto* env = Corona::SharedDataHub::instance().try_environment(scene.environment)) {
+        if (const auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(scene.environment)) {
             return *env;
         }
     }
@@ -1648,7 +1633,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(void* su
 
     // Allocate one ImageStorage slot when this surface first needs an output.
     if (target.image_handle == 0) {
-        target.image_handle = Corona::SharedDataHub::instance().create_image();
+        target.image_handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
         target.published_image = Detail::PublishedImage(target.image_handle);
         // Clear any image and GPU receipts retained from a previous allocation.
         if (auto accessor =
@@ -1743,7 +1728,7 @@ void OpticsSystem::release_surface_target(SurfaceRenderTarget& target) {
         }
         *image = ImageDevice{};
     }
-    storage.destroy_image(target.image_handle);
+    Corona::Ecs::destroy_image_entity(target.image_handle);
     target.image_handle = 0;
     target.published_image = {};
 }
@@ -1831,7 +1816,6 @@ void apply_pending_optics_updates() {
 void OpticsSystem::apply_camera_and_transform_updates() {
     // Explicit viewport/state commands take precedence over default surface size.
     apply_pending_default_surface_camera_update();
-    apply_pending_camera_viewport_updates();
     const auto state_updates = apply_pending_camera_state_updates();
     apply_pending_camera_moves();
     apply_pending_transform_updates();

@@ -18,6 +18,7 @@
 /// 每个阶段把一类 device 的读写搬过来，最后删掉 device。
 
 #include <corona/ecs/components.h>
+#include <corona/kernel/runtime_context.h>
 
 #include <corona/kernel/entity_id.h>
 
@@ -83,10 +84,16 @@ class EntityIndex {
 /// actor / profile / scene 的实体生命周期与关系维护。
 class ActorWorld {
    public:
+    /// 活动上下文拥有时返回它持有的世界；否则回退到进程级世界。
     static ActorWorld& instance() {
-        static ActorWorld world;
-        return world;
+        if (auto* owned = RuntimeContext::find<ActorWorld>()) return *owned;
+        static ActorWorld legacy;
+        return legacy;
     }
+
+    /// 由 RuntimeContext 在装配阶段构造；单例路径仍是 instance()。
+    ActorWorld() = default;
+    ~ActorWorld() = default;
 
     /// 登记 registry 的 owner 线程（DAG 线程首次使用时调用，幂等）。
     void bind_owner_thread() {
@@ -243,8 +250,6 @@ class ActorWorld {
     [[nodiscard]] std::size_t bound_entities() const { return index_.size(); }
 
    private:
-    ActorWorld() = default;
-
     EntityIndex index_;
     mutable std::mutex thread_mutex_;
     std::thread::id owner_{};

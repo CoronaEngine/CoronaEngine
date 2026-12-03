@@ -32,6 +32,10 @@ def echo(msg: str) -> None:
 
 
 _STALE_EXTENSIONS = {".py", ".vue", ".js", ".ts", ".jsx", ".tsx", ".css", ".scss", ".mjs"}
+
+# 锁文件决定了用哪个包管理器安装：源里没有而目标里残留的锁文件必须先清掉，
+# 否则会按旧前端的方式（例如 pnpm --frozen-lockfile）安装新前端并失败。
+_LOCKFILE_NAMES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "npm-shrinkwrap.json"}
 _PROTECTED_DEPLOYED_ROOTS = (Path("data"), Path("runtime") / "generated", Path(".retired-plugins"))
 
 
@@ -103,7 +107,7 @@ def _cleanup_stale_files(sources: list[Path], dst_root: Path, ignore_fn) -> None
             if entry.is_dir():
                 _walk(entry)
                 dirs_to_check.append(entry)
-            elif entry.is_file() and entry.suffix in _STALE_EXTENSIONS:
+            elif entry.is_file() and (entry.suffix in _STALE_EXTENSIONS or entry.name in _LOCKFILE_NAMES):
                 rel = entry.relative_to(dst_root)
                 if not any((source_root / rel).exists() for source_root in source_roots):
                     echo(f"[editor-copy] Remove stale: {entry}")

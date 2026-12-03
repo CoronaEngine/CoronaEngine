@@ -49,6 +49,7 @@
 /// 之后所有请求一律经由队列结算 —— 见 `owner_expected()`。
 
 #include <corona/ecs/access.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/ecs/components.h>
 #include <corona/kernel/command/command_buffer.h>
 #include <corona/kernel/command/thread_affinity.h>
@@ -543,6 +544,8 @@ using TickBoundaryStopTask = void (*)();
 /// 通道本身：队列 + 拥有者线程标识 + 生命周期状态 + 诊断计数。
 class StructuralCommandChannel {
    public:
+    /// 由 RuntimeContext 拥有时在装配阶段构造；单例路径仍是 instance()。
+    StructuralCommandChannel() = default;
     using Buffer = Kernel::CommandBuffer<StructuralCommand, StructuralCommandKey,
                                          Kernel::CoalescePolicy::Fifo>;
 
@@ -573,8 +576,9 @@ class StructuralCommandChannel {
         std::numeric_limits<std::uint64_t>::max();
 
     static StructuralCommandChannel& instance() {
-        static StructuralCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<StructuralCommandChannel>()) return *owned;
+        static StructuralCommandChannel legacy;
+        return legacy;
     }
 
     StructuralCommandChannel(const StructuralCommandChannel&) = delete;
@@ -1112,7 +1116,6 @@ class StructuralCommandChannel {
     void record_applied_destroy() { note([](Stats& s) { ++s.applied_destroys; }); }
 
    private:
-    StructuralCommandChannel() = default;
 
     template <typename Mutate>
     void note(Mutate&& mutate) {

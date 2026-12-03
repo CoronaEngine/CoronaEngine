@@ -26,16 +26,18 @@ corona_add_system(script
         ${PROJECT_SOURCE_DIR}/include/corona/systems/script/python_lifecycle.h
         ${PROJECT_SOURCE_DIR}/include/corona/systems/script/python_runtime_coordinator.h
         script_system.cpp
-        ${PROJECT_SOURCE_DIR}/src/engine/engine_runtime_api.cpp
+
+        ${PROJECT_SOURCE_DIR}/src/systems/optics/vision_settings.cpp
         python/host_support_bindings.cpp
-        python/service_queue_bindings.cpp
-        python/python_api.cpp
+        python/dynamic_bindings.cpp
+            python/python_api.cpp
         python/python_path_config.cpp
         python/python_error_handler.cpp
         # The input queue the Python runtime drains carries no CEF types; keeping it
         # here means hosts without CEF still grant Python its input API.
         input_queue.cpp
     DEPENDENCIES
+        corona::dynamic_binding
         Python::Python
         nanobind-static
         corona::resource::manager
