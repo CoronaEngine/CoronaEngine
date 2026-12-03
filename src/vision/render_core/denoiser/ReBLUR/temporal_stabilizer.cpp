@@ -62,7 +62,7 @@ void ReblurFilter::compile_stabilization(Device &device) {
                     Uint j = (cache_center.cast<int>() + y * 18 + x).template cast<uint>();
                     Uint4 identity = cached_identity.read(j);
                     Float2 v = cached_luma.read(j).xy();
-                    Float w = (identity.w != 0u && all(g.identity.xyz() == identity.xyz())).cast<float>();
+                    Float w = (identity.w != 0u && all(g.identity.xyz().decay() == identity.xyz().decay())).template cast<float>();
                     means += v * w; moments += v * v * w; sum += w;
                 };
             };

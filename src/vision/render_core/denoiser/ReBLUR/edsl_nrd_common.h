@@ -40,7 +40,7 @@ inline Float4 IsInScreenBilinear(Float2 origin, Float2 size) {
 inline Float3 _NRD_SafeNormalize(Float3 v) { return v * rsqrt(dot(v, v) + 1e-9f); }
 inline Float2 _NRD_EncodeUnitVector(Float3 v, bool signedEncoding = false) {
     v /= dot(abs(v), make_float3(1.f));
-    Float2 signs = select(v.xy() >= 0.f, Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});
+    Float2 signs = select(v.xy().decay() >= make_float2(0.f), Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});
     Float2 oct = (1.f - abs(v.yx())) * signs;
     Float2 p = select(v.z >= 0.f, Float2{v.xy()}, oct);
     return signedEncoding ? p : p * .5f + .5f;
@@ -49,7 +49,7 @@ inline Float3 _NRD_DecodeUnitVector(Float2 p, bool signedEncoding = false, bool 
     if (!signedEncoding) p = p * 2.f - 1.f;
     Float3 n = make_float3(p, 1.f - abs(p.x) - abs(p.y));
     Float t = saturate(-n.z);
-    Float2 signs = select(n.xy() >= 0.f, Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});
+    Float2 signs = select(n.xy().decay() >= make_float2(0.f), Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});
     n = make_float3(n.xy() - t * signs, n.z);
     return normalizeResult ? normalize(n) : n;
 }

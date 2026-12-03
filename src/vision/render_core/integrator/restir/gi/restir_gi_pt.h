@@ -30,7 +30,7 @@ OC_STRUCT(vision, ReSTIRGIPTReference, fields, identity, metadata, hit_words) {}
 namespace vision::restir_gi {
 [[nodiscard]] inline Float2 standard_oct(const Float3 &normal) noexcept {
     Float3 n = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
-    Float2 wrapped = (1.f - abs(n.yx())) * select(n.xy() >= make_float2(0.f), Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});
+    Float2 wrapped = (1.f - abs(n.yx())) * select(n.xy().decay() >= make_float2(0.f), Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});
     return select(n.z >= 0.f, n.xy(), wrapped) * .5f + .5f;
 }
 [[nodiscard]] inline Float3 standard_unoct(const Float2 &encoded) noexcept {
