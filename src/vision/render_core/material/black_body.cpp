@@ -39,7 +39,9 @@ ScatterEval BlackBodyLobe::evaluate_local_impl(const Float3 &wo, const Float3 &w
                                                MaterialEvalMode mode, const Uint &flag,
                                                TransportMode tm) const noexcept {
     ScatterEval ret{*swl_};
-    ret.f = {swl_->dimension(), 0.f};
+    // Brace-initial is ambiguous here under GCC (SampledSpectrum vs DynamicArray<float>
+    // assignment), so name the constructor explicitly.
+    ret.f = SampledSpectrum(swl_->dimension(), 0.f);
     ret.pdfs = 1.f;
     return ret;
 }

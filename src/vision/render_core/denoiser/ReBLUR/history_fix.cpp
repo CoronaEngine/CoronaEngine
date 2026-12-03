@@ -24,7 +24,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
             Uint j = pixel_index(q, p.size);
             Uint4 identity = guides.identity.read(j);
             identity.w = select(guides.position.read(j).w > 0.f, identity.w, 0u);
-            identity_mismatch |= (identity.w == 0u || any(identity.xyz() != reference_identity.xyz())).cast<uint>();
+            identity_mismatch |= (identity.w == 0u || any(identity.xyz().decay() != reference_identity.xyz().decay())).template cast<uint>();
             Float4 fast_count = make_float4(0.f);
             $if(identity.w != 0u) { fast_count = make_float4(current_history.fast_count.read(j)); };
             cached_fast.write(entry, fast_count);
@@ -67,7 +67,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
                     Float4 nfast = cached_fast.read(j);
                     means += nfast.xy(); moments += nfast.xy() * nfast.xy();
                     $if(x != 0 || y != 0) {
-                        Float2 accept = make_float2(nfast.zw() >= fast_count.zw());
+                        Float2 accept = make_float2(nfast.zw().decay() >= fast_count.zw().decay());
                         count_sum += saturate(nfast.zw() / (p.fix_frames + 1e-6f)) * accept;
                         count_norm += accept;
                     };
@@ -84,7 +84,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
                             Float w = 1.f;
                             $if(!uniform_identity) {
                                 Uint4 identity = cached_identity.read(j);
-                                w = (identity.w != 0u && all(g.identity.xyz() == identity.xyz())).cast<float>();
+                                w = (identity.w != 0u && all(g.identity.xyz().decay() == identity.xyz().decay())).template cast<float>();
                             };
                             firefly_mean += fast * w; firefly_moment += fast * fast * w;
                             firefly_weight += w;
@@ -115,7 +115,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
                                     $if(!uniform_identity) {
                                         for (uint offset : {0u, 1u, 24u, 25u}) {
                                             Uint4 identity = cached_identity.read(cell + offset);
-                                            accepts &= identity.w != 0u && all(g.identity.xyz() == identity.xyz());
+                                            accepts &= identity.w != 0u && all(g.identity.xyz().decay() == identity.xyz().decay());
                                         }
                                     };
                                     $if(accepts) {

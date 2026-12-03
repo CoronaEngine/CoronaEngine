@@ -109,7 +109,9 @@ template<typename T>
 inline Bool valid_guide(const Var<T> &g) { return g.identity.w != 0u && g.position.w > 0.f; }
 template<typename T>
 inline Bool same_surface(const Var<Guide> &a, const Var<T> &b) {
-    return valid_guide(b) && all(a.identity.xyz() == b.identity.xyz());
+    // decay() first: comparing two Swizzles delegates to `vec == vec` inside the
+    // Swizzle template, which GCC cannot resolve at that point of instantiation.
+    return valid_guide(b) && all(a.identity.xyz().decay() == b.identity.xyz().decay());
 }
 inline Float frustum_size(const Var<FilterParam> &p, const Var<Guide> &g) {
     return max(min(p.size.x, p.size.y).cast<float>() * p.unproject * g.position.w, 1e-5f);
