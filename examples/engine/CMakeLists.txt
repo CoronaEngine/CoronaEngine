@@ -14,6 +14,12 @@ if(MSVC)
     target_sources(corona_engine PRIVATE runtime.manifest)
 endif()
 
+if(CORONA_ENABLE_CEF AND DEFINED CEF_INCLUDE_DIR)
+    # main() loads the CEF library before the first CEF call on macOS; the wrapper
+    # header lives in the CEF package rather than in the engine's own include tree.
+    target_include_directories(corona_engine PRIVATE ${CEF_INCLUDE_DIR})
+endif()
+
 set(CORONA_ENGINE_RUNTIME_DIR "" CACHE PATH
     "Optional short output directory for CoronaEngine and its runtime files")
 if(CORONA_ENGINE_RUNTIME_DIR)

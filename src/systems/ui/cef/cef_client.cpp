@@ -776,6 +776,10 @@ bool initialize_cef() {
     // honors DisableAllAtExitManagers() in ProcessCallbacksNow().
     settings.multi_threaded_message_loop = false;
     settings.windowless_rendering_enabled = true;
+    // The engine drives the loop itself (CefDoMessageLoopWork once per frame), which
+    // CEF only honours when it is told the pump is external. Without it the browser
+    // process runs but never delivers OnPaint on macOS.
+    settings.external_message_pump = true;
     settings.no_sandbox = true;
     apply_remote_debugging_port(settings);
     settings.log_severity = cef_log_severity_from_env();
@@ -827,7 +831,17 @@ bool initialize_cef() {
         set_cef_path(settings.cache_path, cache_path);
     }
 
+#ifdef __APPLE__
+    // CEF on macOS launches its Chromium subprocesses from a helper app bundle;
+    // the main binary cannot act as its own subprocess there. The bundle layout is
+    // assembled next to the executable by build_tools/cmake/corona_deploy_cef.cmake.
+    const std::string helper_name = exe_path.stem().string() + " Helper";
+    const auto helper_exe = exe_dir / ".." / "Frameworks" / (helper_name + ".app") /
+                            "Contents" / "MacOS" / helper_name;
+    set_cef_path(settings.browser_subprocess_path, helper_exe);
+#else
     set_cef_path(settings.browser_subprocess_path, exe_path);
+#endif
     set_cef_path(settings.resources_dir_path, exe_dir);
     set_cef_path(settings.locales_dir_path, exe_dir / "locales");
     CFW_LOG_INFO("CEF: Resource directory: {}", Utils::path_to_utf8(exe_dir));
