@@ -130,6 +130,8 @@ class DisplaySystem : public Kernel::SystemBase {
     std::unordered_map<uint64_t, SurfaceState> surface_states_;
     /// 该 surface 是否已经呈现过至少一帧完整场景；用于在场景缺帧时保持上一帧而不是闪成透明。
     std::unordered_map<uint64_t, bool> scene_presented_;
+    /// 连续保持了多久没呈现（帧数）；用于限制保持策略，避免场景层长期缺席时窗口冻结。
+    std::unordered_map<uint64_t, int> scene_hold_frames_;
     std::unordered_map<uint64_t, CompositeResources> composite_resources_;
     std::unordered_map<uint64_t, std::shared_ptr<Detail::SurfaceLifecycleAcks>>
         surface_acknowledgements_;

@@ -685,11 +685,15 @@ void DisplaySystem::update() {
             ui_receipt_ptr = nullptr;
         }
 
-        // 解耦显示节奏与场景节奏：这一帧没有新的场景图时保持屏幕上的上一帧，
-        // 而不是把 UI 层合成到透明背景上（那会表现为闪一下）。
-        if (has_optics && !use_optics_layer && scene_presented_[surface_id]) {
+        // 解耦显示节奏与场景节奏：这一帧没有新的场景图时先保持屏幕上的上一帧。
+        // 但不能无限跳过——否则场景层长期缺席时整个窗口会冻结（UI 也不再更新）。
+        // 最多连续跳过两帧，之后照常呈现，让 UI 保持响应。
+        if (has_optics && !use_optics_layer && scene_presented_[surface_id] &&
+            scene_hold_frames_[surface_id] < 2) {
+            ++scene_hold_frames_[surface_id];
             continue;
         }
+        scene_hold_frames_[surface_id] = 0;
 
         HardwareImage& bg_image = use_optics_layer ? *optics_img_ptr : transparent_storage_;
         HardwareImage& fg_image = use_ui_layer ? *ui_img_ptr : transparent_storage_;

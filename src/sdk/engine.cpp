@@ -186,7 +186,14 @@ Result<Scene> Engine::create_scene(const SceneDesc& desc) {
     if (state->scene_handle == 0) return Status::Internal;
     state->name = desc.name;
     impl_->scenes.push_back(state);
-    return Scene(state);
+
+    // 场景创建即应用默认环境：EnvironmentDesc 的默认值就是新场景的环境，
+    // 调用方（包括编辑器前端）不需要也不应该去覆盖它。
+    Scene scene(state);
+    EnvironmentDesc environment{};
+    corona_environment_desc_default(&environment);
+    (void)scene.set_environment(environment);
+    return scene;
 }
 
 Status Engine::destroy_scene(Scene scene) {
