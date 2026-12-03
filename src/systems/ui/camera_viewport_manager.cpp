@@ -10,18 +10,19 @@ namespace Corona::Systems::UI {
 namespace {
 
 void enqueue_update(const CameraViewportRecord& record, bool view_open) {
-    SharedDataHub::instance().enqueue_camera_viewport_update({
-        .camera_handle = record.camera_handle,
-        .surface = record.surface,
-        .view_open = view_open,
-        .x = record.x,
-        .y = record.y,
-        .width = record.width,
-        .height = record.height,
-        .render_width = record.render_width,
-        .render_height = record.render_height,
-        .authority = record.camera_authority,
-    });
+    Corona::CameraStateUpdateCommand command{};
+    command.camera_handle = record.camera_handle;
+    command.fields = Corona::CameraStateUpdateField::Viewport;
+    command.surface = record.surface;
+    command.view_open = view_open;
+    command.view_x = record.x;
+    command.view_y = record.y;
+    command.view_width = record.width;
+    command.view_height = record.height;
+    command.render_width = record.render_width;
+    command.render_height = record.render_height;
+    command.authority = record.camera_authority;
+    SharedDataHub::instance().enqueue_camera_state_update(std::move(command));
 }
 
 }  // namespace

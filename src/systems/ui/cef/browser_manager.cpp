@@ -10,7 +10,6 @@
 #include "cef_client.h"
 #include "cef_paths.h"
 #include "cef_process.h"
-#include "cef_window_operations.h"
 #include "cef_osr_mode.h"
 #include "horizon/core/logging.h"
 #include "corona/systems/ui/camera_viewport_manager.h"
@@ -198,7 +197,6 @@ void BrowserManager::remove_tab(int tab_id) {
     }
 
     destroy_tab_texture(tab);
-    notify_corona_window_closed(tab->window_token, tab->panel_id);
     // `removed` releases the tab here, once every reference above is dropped.
 }
 
@@ -224,10 +222,6 @@ void BrowserManager::update() {
         }
     }
 
-    // Retire cached viewport bindings with their scene.
-    for (const auto& entry : tabs_snapshot()) {
-        if (entry.tab) refresh_viewport_state(*entry.tab);
-    }
 
     // GPU actor-pick completions are produced by OpticsSystem on another thread;
     // resolve owned native requests only from this main-thread tick.

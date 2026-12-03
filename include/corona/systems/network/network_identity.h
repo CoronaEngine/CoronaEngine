@@ -175,7 +175,7 @@ private:
         out.profile_handle = actor_profiles->handles.front();
         out.profile_seq = Corona::Ecs::seq_of(out.profile_handle);
 
-        const auto* profile = hub_.try_profile(out.profile_handle);
+        const auto* profile = Corona::Ecs::try_get<Corona::ProfileDevice>(out.profile_handle);
         if (profile == nullptr) return std::nullopt;
 
         out.geometry_handle = profile->geometry_handle;
@@ -230,7 +230,7 @@ private:
             }
         }
         if (identity.acoustics_handle != 0) {
-            const auto* acoustics = hub_.try_acoustics(identity.acoustics_handle);
+            const auto* acoustics = Corona::Ecs::try_get<Corona::AcousticsDevice>(identity.acoustics_handle);
             if (acoustics != nullptr && acoustics->geometry_handle != 0) {
                 return acoustics->geometry_handle;
             }

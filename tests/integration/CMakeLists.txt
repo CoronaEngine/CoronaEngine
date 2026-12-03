@@ -1,3 +1,5 @@
+
+
 add_executable(corona_engine_startup_config_tests
     test_engine_startup_config.cpp
     ${PROJECT_SOURCE_DIR}/examples/engine/startup_config.cpp)
@@ -231,3 +233,6 @@ corona_use_vision_test_runtime(
     corona_vision_engine_scene_tests
     corona_vision_restir_estimator_tests
 )
+
+
+corona_tests_use_local_temp()

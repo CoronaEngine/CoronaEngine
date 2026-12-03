@@ -1,0 +1,83 @@
+# 前端重建约定
+
+旧前端（`CoronaEditor/editor/Frontend`）已整体删除。新的前端从这里开始，**不需要兼容任何旧
+页面、旧 JS 或旧 V8 接口**。引擎侧已经备好的东西只有一层：`window.coronaNative`。
+
+## 引擎提供了什么
+
+宿主调用 `Corona::Sdk::Bridge::install()` 后，页面里可用 `window.coronaNative`：
+
+```js
+const scene = coronaNative['scene.create']('main');
+const actor = coronaNative['actor.create'](scene, {
+  name: 'box',
+  transform: { position: [1, 2, 3] },
+});
+```
+
+- 全部方法名与参数见 `docs/cef-dynamic-bridge.md` 的「场景 SDK 接口」表（33 个）；
+- 调用**同步**，异常用 `try/catch` 捕获；
+- 结构化参数直接传 JS 对象；返回值已是解析后的对象；
+- 句柄（scene/actor/camera/model）都是小整数；
+- 回调运行在引擎主线程，长操作会卡帧——重活交给 Worker 或分批。
+
+## 前端需要遵守的约束
+
+| 约束 | 原因 |
+|---|---|
+| 通过 `file://` 加载（CEF 已开 `allow-file-access-from-files`） | 当前发行方式不开本地服务器 |
+| 不要依赖 `window.location` 路由 | `file://` 下 history 路由不可用；用 hash 路由 |
+| 首屏不要阻塞在模型导入上 | `actor.create` 需要模型 `ready`，先加载再建 actor |
+| 读取资产状态前至少等一帧 | 结构命令要等 DAG 结算 |
+
+## 目录约定
+
+```
+CoronaEditor/editor/Frontend/
+  package.json          # 构建脚本：npm run build → dist/
+  index.html
+  src/                  # 页面与逻辑
+```
+
+构建会通过 `build_tools/cmake/corona_editor.cmake` 调用 `editor_copy_and_build.py`：
+`Frontend/package.json` 存在即启用 Vite 构建，产物复制到 `CabbageEditor/Frontend`。文件不存在
+时编辑器 UI 构建自动跳过（当前状态），不影响引擎与 SDK 的构建。
+
+## 建议的最小骨架
+
+1. **状态层**：一个 `corona.ts` 封装 `window.coronaNative`，把字符串键的方法包成类型化函数；
+2. **场景树**：`scene.list` / `actor.list` 渲染，选中后调 `actor.info`；
+3. **属性面板**：`transform` / `visible` / `materials` 双向绑定，写入用 `set_*`；
+4. **资产面板**：`model.import` + 轮询 `model.state`，就绪后 `actor.create`（`geometry.model_id`）；
+5. **视口**：相机用 `camera.create` / `camera.set_active`，视口尺寸走 `camera.set_view`。
+
+## 还没接的东西
+
+- 事件推送（资产就绪、场景变化）尚未实现——当前只能轮询；
+- 编辑器服务（`editor_api`）随旧前端一起删除，新前端通过 `coronaNative` 直连 SDK；
+- 撤销/重做、序列化、多用户同步不在这一层，需要单独设计。
+
+## 工作区固定（重要）
+
+`CoronaEditor` 是独立仓库，且被 `build_tools/source_workspaces.py` **固定到一个提交**：
+
+```python
+EDITOR = SourceWorkspace(
+    key="editor",
+    ...
+    ref="chore/remove-frontend",
+    commit="b428bce6602df65ee1f84972767436cc5208035e",
+)
+```
+
+当前钉的是新前端骨架所在的分支；构建会复制并 Vite 构建它（产物 75kB）。
+
+引擎的配置/构建会把这个目录同步回该提交，**本地分支和未推送的工作区改动会被切换掉**
+（实测：本地分支被 detach，旧前端恢复）。因此新前端的开发流程是：
+
+1. 在 `CoronaEditor` 仓库的独立分支上开发（当前为 `chore/remove-frontend`）；
+2. 推送分支到远端并记录提交；
+3. 把 `EDITOR.commit` 改成新提交，然后运行 `python build_tools/dev.py editor-sync`；
+4. 之后引擎构建使用新前端。
+
+在第 3 步之前，构建使用固定提交里的旧前端；本地分支只存在于开发机上，不会被构建采用。

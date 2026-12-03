@@ -8,6 +8,7 @@
 # 自动发现并添加系统模块
 # ------------------------------------------------------------------------------
 add_subdirectory(kernel)
+add_subdirectory(dynamic_binding) # runtime dynamic binding core
 
 # 资源导入 / 缓存库（公共头在 include/corona/resource/）。各 system 都链接它，
 # 所以必须在系统模块之前定义。
@@ -44,6 +45,8 @@ unset(_system_name)
 # CoronaEngine 核心库
 # ==============================================================================
 add_library(CoronaEngine STATIC
+    scene_runtime.cpp
+    runtime_support.cpp
         engine.cpp
         shared_data_hub.cpp
         ${PROJECT_SOURCE_DIR}/include/corona/engine.h
@@ -151,6 +154,8 @@ if (BUILD_CORONA_EDITOR)
     corona_configure_corona_editor(CoronaEngine)
 endif ()
 
+add_subdirectory(sdk)               # Scene SDK (include/corona/sdk)
+add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
 add_subdirectory(vision)            # Local Vision renderer module
 
 message(STATUS "[CoronaEngine] Core engine library configured")

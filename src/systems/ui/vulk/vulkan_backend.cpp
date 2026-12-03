@@ -8,7 +8,7 @@
 #include <corona/kernel/event/i_event_bus.h>
 #include <corona/shared_data_hub.h>
 #include <corona/ecs/structural_commands.h>
-#include <corona/engine/engine_runtime_api.h>
+#include <corona/systems/display/default_surface.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -27,8 +27,7 @@ void sync_default_surface_camera_size(void* surface, uint32_t width, uint32_t he
 
     // UI presentation must never wait for scene/camera locks. A renderer or
     // geometry writer can hold them for longer than a keyboard gesture.
-    Corona::SharedDataHub::instance().enqueue_default_surface_camera_update(
-        {surface, width, height});
+    Corona::SharedDataHub::instance().set_default_surface(surface, width, height);
 }
 
 }  // namespace
@@ -77,7 +76,7 @@ bool VulkanBackend::initialize() {
     }
 
     surface_ = native_handle;
-    Corona::API::set_default_surface(surface_);
+    Corona::set_default_surface(surface_);
     if (auto* event_bus = Kernel::KernelContext::instance().event_bus()) {
         Corona::DisplaySurfaceCommand surface_command{};
         surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;

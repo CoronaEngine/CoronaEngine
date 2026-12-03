@@ -7,6 +7,7 @@
 // rehashed the map under a live iterator, and clear() during a scan was immediate
 // undefined behaviour ("add or delete an actor while a peer applies changes").
 #include <corona/systems/network/network_identity.h>
+#include <corona/ecs/structural_commands.h>
 
 #include <atomic>
 #include <chrono>
@@ -30,14 +31,14 @@ using Corona::Network::StorageID;
 
 /// Registers one actor device plus one profile device so build_identity() succeeds.
 std::uintptr_t make_actor(Corona::SharedDataHub& hub) {
-    const auto actor = hub.create_actor_component();
-    const auto profile = hub.create_profile_component();
+    const auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
+    const auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
     Corona::find_profiles(actor)->handles.push_back(profile);
     return actor;
 }
 
 void release_actor(Corona::SharedDataHub& hub, std::uintptr_t actor) {
-    hub.destroy_actor_component(actor);
+    Corona::Ecs::destroy(actor);
 }
 
 }  // namespace

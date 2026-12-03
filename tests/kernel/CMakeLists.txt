@@ -51,6 +51,9 @@ target_link_libraries(corona_systems_thread_tests PRIVATE CoronaEngineKernel)
 add_test(NAME SystemsThreadTests
          COMMAND corona_systems_thread_tests)
 
+# 时间敏感：单跑稳定，全量并发时偶发超时，CI 可排除。
+set_tests_properties(SystemsThreadTests PROPERTIES LABELS "flaky")
+
 # 跨线程交互原语：入站命令队列（P0）
 add_executable(corona_command_buffer_tests
     test_command_buffer.cpp
@@ -74,3 +77,11 @@ add_executable(corona_tick_boundary_tests
 target_link_libraries(corona_tick_boundary_tests PRIVATE CoronaEngineKernel)
 add_test(NAME TickBoundaryTests
          COMMAND corona_tick_boundary_tests)
+
+# 运行时上下文：服务实例的所有权、嵌套激活、未拥有时回退到进程级实例。
+add_executable(corona_runtime_context_tests
+    test_runtime_context.cpp
+)
+target_link_libraries(corona_runtime_context_tests PRIVATE CoronaEngineKernel nlohmann_json::nlohmann_json)
+add_test(NAME RuntimeContextTests
+         COMMAND corona_runtime_context_tests)

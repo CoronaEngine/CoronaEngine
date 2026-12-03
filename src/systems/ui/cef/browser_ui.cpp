@@ -1,6 +1,4 @@
 #include "browser_ui.h"
-
-#include <corona/engine/engine_runtime_api.h>
 #include <corona/systems/ui/camera_viewport_manager.h>
 
 #include <SDL3/SDL.h>
@@ -15,7 +13,6 @@
 #endif
 
 #include "browser_manager.h"
-#include "cef_script_input.h"
 #include "cef_client.h"
 #include "sdl/sdl_utils.h"
 
@@ -144,16 +141,6 @@ void BrowserInputHandler::clear_pending_events() {
 void BrowserInputHandler::process_sdl_key_event(const SDL_Event& event) {
     bool pressed = (event.type == SDL_EVENT_KEY_DOWN);
     int key_code = static_cast<int>(event.key.key);
-
-    // Scratch input must not depend on which CEF tab currently owns DOM focus.
-    const ScratchKeyNames scratch_key = scratch_key_names(event.key);
-    InputEvent scratch_event{};
-    scratch_event.kind = pressed ? "keyDown" : "keyUp";
-    scratch_event.code = scratch_key.code;
-    scratch_event.key = scratch_key.display;
-    // Modifiers are part of the key-down payload only; SDL input has no Web identity.
-    if (pressed) scratch_event.modifiers = scratch_key_modifiers(static_cast<SDL_Keymod>(event.key.mod));
-    enqueue_input_event(std::move(scratch_event));
 
     int scan_code = static_cast<int>(event.key.scancode);
     int modifiers = 0;

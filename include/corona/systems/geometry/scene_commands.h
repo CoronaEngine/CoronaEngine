@@ -17,8 +17,11 @@
 /// 若在 Geometry::update 里应用，Mechanics 会晚一帧看到成员变更。
 
 #include <corona/ecs/actor_world.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/kernel/command/command_buffer.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/shared_data_hub.h>
+#include <corona/kernel/runtime_context.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -61,8 +64,9 @@ class SceneCommandChannel {
                                          Kernel::CoalescePolicy::Fifo>;
 
     static SceneCommandChannel& instance() {
-        static SceneCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<SceneCommandChannel>()) return *owned;
+        static SceneCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }
@@ -95,7 +99,7 @@ inline bool apply_pending_scene_commands() {
 
     auto storage = Corona::all_scenes();
     for (const auto& command : commands) {
-        auto* scene = SharedDataHub::instance().try_scene(command.scene_handle);
+        auto* scene = Corona::Ecs::try_get<Corona::SceneDevice>(command.scene_handle);
         if (!scene) {
             continue;  // 场景已销毁：命令随场景一起作废
         }

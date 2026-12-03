@@ -121,7 +121,7 @@ void MechanicsSystem::update_physics(float fixed_dt) {
 
         // 若绑定了 environment：覆盖重力；接触只来自场景三角形。
         if (scene.environment != 0) {
-            if (const auto* env = SharedDataHub::instance().try_environment(scene.environment)) {
+            if (const auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(scene.environment)) {
                 gravity = env->gravity;
             }
         }

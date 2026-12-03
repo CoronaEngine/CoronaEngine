@@ -1,0 +1,390 @@
+#include "dynamic_bridge.h"
+
+#include <include/cef_frame.h>
+#include <include/cef_task.h>
+#include <include/cef_v8.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <mutex>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "cef_process.h"
+#include "cef_client.h"
+#include <corona/systems/ui/dynamic_bridge.h>
+
+namespace Corona::Systems::UI {
+namespace {
+
+constexpr const char* kBridgeObjectName = "coronaNative";
+constexpr const char* kListFunctionName = "__functions";
+
+/// 已经创建、尚未释放的上下文。只在 renderer 线程读写。
+std::mutex g_contexts_mutex;
+std::vector<CefRefPtr<CefV8Context>> g_contexts;
+
+std::string join_names(const std::vector<DynamicFuncDesc>& functions) {
+    std::string joined;
+    for (const auto& function : functions) {
+        if (!joined.empty()) {
+            joined += ',';
+        }
+        joined += function.name;
+    }
+    return joined;
+}
+
+/// 当前上下文的 JSON 全局函数；对象/数组与 JsonText 之间的桥。
+std::optional<std::string> stringify_current(const CefRefPtr<CefV8Value>& value) {
+    auto context = CefV8Context::GetCurrentContext();
+    if (!context) {
+        return std::nullopt;
+    }
+    auto json = context->GetGlobal()->GetValue("JSON");
+    if (!json || !json->IsObject()) {
+        return std::nullopt;
+    }
+    auto stringify = json->GetValue("stringify");
+    if (!stringify || !stringify->IsFunction()) {
+        return std::nullopt;
+    }
+    CefV8ValueList args{value};
+    auto result = stringify->ExecuteFunction(json, args);
+    if (!result || !result->IsString()) {
+        return std::nullopt;
+    }
+    return result->GetStringValue().ToString();
+}
+
+CefRefPtr<CefV8Value> parse_json_current(const std::string& text) {
+    auto context = CefV8Context::GetCurrentContext();
+    if (!context) {
+        return CefV8Value::CreateString(text);
+    }
+    auto json = context->GetGlobal()->GetValue("JSON");
+    if (!json || !json->IsObject()) {
+        return CefV8Value::CreateString(text);
+    }
+    auto parse = json->GetValue("parse");
+    if (!parse || !parse->IsFunction()) {
+        return CefV8Value::CreateString(text);
+    }
+    CefV8ValueList args{CefV8Value::CreateString(text)};
+    auto result = parse->ExecuteFunction(json, args);
+    if (!result) {
+        return CefV8Value::CreateString(text);
+    }
+    return result;
+}
+
+/// V8 值 → DynamicValue。对象/数组转成 JsonText，其余不支持的类型返回 false。
+bool from_v8(const CefRefPtr<CefV8Value>& value, DynamicValue& out) {
+    if (!value) {
+        return false;
+    }
+    if (value->IsBool()) {
+        out = value->GetBoolValue();
+        return true;
+    }
+    if (value->IsInt()) {
+        out = static_cast<std::int64_t>(value->GetIntValue());
+        return true;
+    }
+    if (value->IsUInt()) {
+        out = static_cast<std::int64_t>(value->GetDoubleValue());
+        return true;
+    }
+    if (value->IsDouble()) {
+        out = value->GetDoubleValue();
+        return true;
+    }
+    if (value->IsObject() || value->IsArray()) {
+        if (auto text = stringify_current(value)) {
+            out = JsonText{std::move(*text)};
+            return true;
+        }
+        return false;
+    }
+    if (value->IsString()) {
+        out = value->GetStringValue().ToString();
+        return true;
+    }
+    return false;
+}
+
+CefRefPtr<CefV8Value> to_v8(const DynamicValue& value) {
+    if (std::holds_alternative<std::monostate>(value)) {
+        return CefV8Value::CreateUndefined();
+    }
+    if (const auto* boolean = std::get_if<bool>(&value)) {
+        return CefV8Value::CreateBool(*boolean);
+    }
+    if (const auto* integer = std::get_if<std::int64_t>(&value)) {
+        if (*integer >= INT32_MIN && *integer <= INT32_MAX) {
+            return CefV8Value::CreateInt(static_cast<int32_t>(*integer));
+        }
+        return CefV8Value::CreateDouble(static_cast<double>(*integer));
+    }
+    if (const auto* number = std::get_if<double>(&value)) {
+        return CefV8Value::CreateDouble(*number);
+    }
+    if (const auto* json = std::get_if<JsonText>(&value)) {
+        return parse_json_current(json->text);
+    }
+    return CefV8Value::CreateString(std::get<std::string>(value));
+}
+
+class DynamicV8Handler final : public CefV8Handler {
+   public:
+    bool Execute(const CefString& name,
+                 CefRefPtr<CefV8Value> object,
+                 const CefV8ValueList& arguments,
+                 CefRefPtr<CefV8Value>& retval,
+                 CefString& exception) override {
+        (void)object;
+
+        const std::string function_name = name.ToString();
+        const auto& registry = DynamicFunctionRegistry::instance();
+
+        if (function_name == kListFunctionName) {
+            retval = CefV8Value::CreateString(join_names(registry.snapshot()));
+            return true;
+        }
+
+        const auto desc = registry.find(function_name);
+        if (!desc) {
+            exception = CefString(("unknown function: " + function_name).c_str());
+            return true;
+        }
+
+        std::vector<std::optional<DynamicValue>> raw;
+        raw.reserve(arguments.size());
+        for (const auto& argument : arguments) {
+            if (!argument || argument->IsUndefined() || argument->IsNull()) {
+                raw.push_back(std::nullopt);
+                continue;
+            }
+            DynamicValue value;
+            if (!from_v8(argument, value)) {
+                exception = CefString(
+                    ("parameter " + std::to_string(raw.size()) + " has an unsupported type").c_str());
+                return true;
+            }
+            raw.push_back(std::move(value));
+        }
+
+        std::string error;
+        const auto prepared = prepare_arguments(*desc, raw, error);
+        if (!prepared) {
+            exception = CefString(error.c_str());
+            return true;
+        }
+
+        // 诊断插桩：回调抛出的 C++ 异常若逃出 V8 handler，Chromium 会以 fail-fast 结束进程
+        // （没有 SEH/VEH 记录）。这里捕获并打印真实原因，再把它变成 JS 异常。
+        try {
+            retval = to_v8(desc->callback(*prepared));
+        } catch (const std::exception& error) {
+            std::fprintf(stderr, "[Bridge] callback failed: %s (method=%s)\n", error.what(),
+                         function_name.c_str());
+            std::fflush(stderr);
+            exception = CefString(error.what());
+            return true;
+        } catch (...) {
+            std::fprintf(stderr, "[Bridge] callback failed: unknown exception (method=%s)\n",
+                         function_name.c_str());
+            std::fflush(stderr);
+            exception = CefString("unknown exception");
+            return true;
+        }
+        return true;
+    }
+
+   private:
+    IMPLEMENT_REFCOUNTING(DynamicV8Handler);
+};
+
+/// 把一个上下文与注册表同步：新增函数挂上、已注销的摘掉。
+void sync_context(const CefRefPtr<CefV8Context>& context) {
+    if (!context || !context->IsValid() || !context->Enter()) {
+        return;
+    }
+
+    auto window = context->GetGlobal();
+    auto bridge = window->GetValue(kBridgeObjectName);
+    if (!bridge || !bridge->IsObject()) {
+        bridge = CefV8Value::CreateObject(nullptr, nullptr);
+        window->SetValue(kBridgeObjectName, bridge, V8_PROPERTY_ATTRIBUTE_NONE);
+    }
+
+    const auto functions = DynamicFunctionRegistry::instance().snapshot();
+
+    std::set<std::string> wanted{kListFunctionName};
+    for (const auto& function : functions) {
+        wanted.insert(function.name);
+    }
+
+    std::vector<CefString> existing;
+    bridge->GetKeys(existing);
+    for (const auto& key : existing) {
+        if (wanted.count(key.ToString()) == 0) {
+            bridge->DeleteValue(key);
+        }
+    }
+
+    CefRefPtr<CefV8Handler> handler = new DynamicV8Handler();
+    for (const auto& function : functions) {
+        bridge->SetValue(function.name, CefV8Value::CreateFunction(function.name, handler),
+                         V8_PROPERTY_ATTRIBUTE_NONE);
+    }
+    bridge->SetValue(kListFunctionName, CefV8Value::CreateFunction(kListFunctionName, handler),
+                     V8_PROPERTY_ATTRIBUTE_NONE);
+
+    context->Exit();
+}
+
+void sync_all_contexts() {
+    std::vector<CefRefPtr<CefV8Context>> contexts;
+    {
+        std::lock_guard<std::mutex> lock(g_contexts_mutex);
+        contexts = g_contexts;
+    }
+    for (const auto& context : contexts) {
+        sync_context(context);
+    }
+}
+
+class RefreshTask final : public CefTask {
+   public:
+    void Execute() override { sync_all_contexts(); }
+
+   private:
+    IMPLEMENT_REFCOUNTING(RefreshTask);
+};
+
+// 事件推送：记录每个页面已创建的 frame，事件以 ExecuteJavaScript 的方式投递。
+std::mutex g_pages_mutex;
+std::vector<CefRefPtr<CefFrame>> g_pages;
+
+std::string quote_js(const std::string& text) {
+    std::string out = "\"";
+    for (char c : text) {
+        if (c == '\\' || c == '"') {
+            out += '\\';
+            out += c;
+        } else if (c == '\n') {
+            out += "\\n";
+        } else {
+            out += c;
+        }
+    }
+    out += '"';
+    return out;
+}
+
+void run_event_on_ui_thread(const std::string& name, const std::string& payload) {
+    std::vector<CefRefPtr<CefFrame>> pages;
+    {
+        std::lock_guard<std::mutex> lock(g_pages_mutex);
+        pages = g_pages;
+    }
+    const std::string code = "window.__coronaEmit&&window.__coronaEmit(" + quote_js(name) + "," +
+                             (payload.empty() ? std::string{"null"} : payload) + ");";
+    for (const auto& frame : pages) {
+        if (frame && frame->IsValid()) {
+            frame->ExecuteJavaScript(code, "corona://event", 0);
+        }
+    }
+}
+
+class EventTask final : public CefTask {
+   public:
+    EventTask(std::string name, std::string payload)
+        : name_(std::move(name)), payload_(std::move(payload)) {}
+
+    void Execute() override { run_event_on_ui_thread(name_, payload_); }
+
+   private:
+    std::string name_;
+    std::string payload_;
+    IMPLEMENT_REFCOUNTING(EventTask);
+};
+
+class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
+   public:
+    void OnContextCreated(CefRefPtr<CefBrowser> browser,
+                          CefRefPtr<CefFrame> frame,
+                          CefRefPtr<CefV8Context> context) override {
+        (void)browser;
+        {
+            std::lock_guard<std::mutex> lock(g_contexts_mutex);
+            g_contexts.push_back(context);
+        }
+        if (frame && frame->IsValid()) {
+            std::lock_guard<std::mutex> lock(g_pages_mutex);
+            g_pages.push_back(frame);
+        }
+        sync_context(context);
+    }
+
+    void OnContextReleased(CefRefPtr<CefBrowser> browser,
+                           CefRefPtr<CefFrame> frame,
+                           CefRefPtr<CefV8Context> context) override {
+        (void)browser;
+        {
+            std::lock_guard<std::mutex> lock(g_contexts_mutex);
+            g_contexts.erase(std::remove_if(g_contexts.begin(), g_contexts.end(),
+                                            [&](const CefRefPtr<CefV8Context>& entry) {
+                                                return !entry || entry->IsSame(context);
+                                            }),
+                             g_contexts.end());
+        }
+        if (frame) {
+            std::lock_guard<std::mutex> lock(g_pages_mutex);
+            g_pages.erase(std::remove_if(g_pages.begin(), g_pages.end(),
+                                         [&](const CefRefPtr<CefFrame>& entry) {
+                                             return !entry || entry->GetIdentifier() == frame->GetIdentifier();
+                                         }),
+                          g_pages.end());
+        }
+    }
+
+   private:
+    IMPLEMENT_REFCOUNTING(DynamicRenderProcessHandler);
+};
+
+}  // namespace
+
+void publish_dynamic_event(const std::string& name, const std::string& json_payload) {
+    // 未初始化 CEF 的进程（scene-only 测试、无 UI 宿主）没有渲染进程，调用 CEF API 会直接
+    // 以 "invalid version" FATAL 退出，因此事件在这里丢弃。
+    if (!cef_runtime_initialized()) {
+        return;
+    }
+    if (CefCurrentlyOn(TID_UI)) {
+        run_event_on_ui_thread(name, json_payload);
+        return;
+    }
+    CefPostTask(TID_UI, new EventTask(name, json_payload));
+}
+
+void refresh_dynamic_functions() {
+    if (CefCurrentlyOn(TID_RENDERER)) {
+        sync_all_contexts();
+        return;
+    }
+    CefPostTask(TID_RENDERER, new RefreshTask());
+}
+
+void refresh_dynamic_functions_now() {
+    sync_all_contexts();
+}
+
+CefRefPtr<CefRenderProcessHandler> create_cef_render_process_handler() {
+    return new DynamicRenderProcessHandler();
+}
+
+}  // namespace Corona::Systems::UI

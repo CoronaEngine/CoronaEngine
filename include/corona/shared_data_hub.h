@@ -1,4 +1,5 @@
 #pragma once
+#include <corona/kernel/runtime_context.h>
 #include <corona/ecs/access.h>
 #include <corona/ecs/components.h>
 #include <nlohmann/json.hpp>
@@ -632,39 +633,20 @@ struct CameraMoveKey {
     }
 };
 
-struct CameraViewportUpdateCommand {
-    EntityId camera_handle{};
+/// 默认 surface：进程级设置，所有 follows_default_surface 且没有显式 surface 的相机套用它。
+/// 它不是相机命令，所以不入队：Optics 每 tick 读版本号，变化时广播。
+struct DefaultSurfaceUpdate {
     void* surface{};
-    bool view_open{false};
-    int x{120};
-    int y{120};
-    int width{960};
-    int height{540};
-    int render_width{960};
-    int render_height{540};
-    /// 远端 CEF 重构引入：命令序号（诊断用）
-    std::uint64_t sequence{};
-    /// 远端 CEF 重构引入：相机命令租约。owner 退役时等待在手命令，
-    /// apply_camera_viewport_update() 校验 active 后才写入。
-    std::shared_ptr<CameraCommandAuthority> authority;
-};
-
-/// 视口更新命令的合并键（LatestWins：同一台相机只保留最后一次视口状态）
-struct CameraViewportUpdateKey {
-    static EntityId get(const CameraViewportUpdateCommand& command) noexcept {
-        return command.camera_handle;
-    }
-};
-
-struct DefaultSurfaceCameraUpdateCommand {
-    void* surface{};
-    std::uint32_t width{}, height{};
+    std::uint32_t width{};
+    std::uint32_t height{};
 };
 
 enum class CameraStateUpdateField : std::uint32_t {
     None = 0,
     Surface = 1u << 0,
     Size = 1u << 1,
+    /// 视口矩形 + 渲染目标尺寸 + surface 归属（原 CameraViewportUpdateCommand 的语义）。
+    Viewport = 1u << 2,
     ViewState = 1u << 4,
     VisionRenderMode = 1u << 5,
     VisionDenoise = 1u << 8,
@@ -720,7 +702,35 @@ struct CameraStateUpdateCommand {
     int view_height{540};
     float move_speed{1.0f};
     std::uint64_t sequence{};
+    // Viewport 专用：窗口矩形与渲染目标是两个尺寸，不能混用 width/height。
+    int render_width{960};
+    int render_height{540};
+    bool viewport_rect_active{true};
+    // 远端 CEF 重构：owner 退役时作废在手命令，只在 authority 仍 active 时落地。
+    std::shared_ptr<CameraCommandAuthority> authority;
 };
+
+/// 一台相机请求过的某一项 Vision 设置。三种 payload 共用一份存储：
+/// 开关类用 enabled，去噪器用 denoiser，*Settings 用 json。
+struct CameraVisionRequest {
+    bool enabled{false};
+    CameraVisionDenoiser denoiser{CameraVisionDenoiser::Scene};
+    nlohmann::json json = nlohmann::json::object();
+    std::uint64_t sequence{0};
+};
+
+enum class CameraVisionSetting : std::uint8_t {
+    Denoise = 0,
+    Denoiser,
+    Accumulation,
+    StablePlanes,
+    ReblurSettings,
+    PtSettings,
+    RestirSettings,
+    RelaxSettings,
+};
+
+constexpr std::size_t kCameraVisionSettingCount = 8;
 
 struct CameraReleaseCommand {
     EntityId camera_handle{};
@@ -903,6 +913,7 @@ class ImageReadAccess {
 
 class SharedDataHub {
    public:
+    /// 活动上下文拥有时返回它持有的实例；否则回退到进程级实例。
     static SharedDataHub& instance();
 
     // The legacy scheduler can overlap Mechanics and Optics. Protect both the
@@ -916,66 +927,28 @@ class SharedDataHub {
     SharedDataHub(SharedDataHub&&) = delete;
     SharedDataHub& operator=(SharedDataHub&&) = delete;
 
-   private:
+   public:
+    /// 由 RuntimeContext 在装配阶段构造；单例路径仍是 instance()。
     SharedDataHub() = default;
 
    public:
     // 新的 Storage 类型定义，包含默认的容量和内存池参数
 
     // model_resource 已删除 Storage：组件直接挂在实体上。
-    EntityId create_model_resource();
-    void destroy_model_resource(EntityId handle);
-    [[nodiscard]] ModelResource* try_model_resource(EntityId handle);
-    [[nodiscard]] const ModelResource* try_model_resource(EntityId handle) const;
 
     // transform：`Corona::Ecs::Transform` 组件本体（旧 ModelTransform）。
-    EntityId create_transform();
-    void destroy_transform(EntityId handle);
-    [[nodiscard]] ModelTransform* try_transform(EntityId handle);
-    [[nodiscard]] const ModelTransform* try_transform(EntityId handle) const;
 
     // geometry 已删除 Storage：组件直接挂在实体上。
-    EntityId create_geometry();
-    void destroy_geometry(EntityId handle);
-    [[nodiscard]] GeometryDevice* try_geometry(EntityId handle);
-    [[nodiscard]] const GeometryDevice* try_geometry(EntityId handle) const;
-    [[nodiscard]] Ecs::ModelSource* try_model_source(EntityId handle);
 
     // mechanics 已删除 Storage：组件直接挂在实体上。
-    EntityId create_mechanics();
-    void destroy_mechanics(EntityId handle);
-    [[nodiscard]] MechanicsDevice* try_mechanics(EntityId handle);
-    [[nodiscard]] const MechanicsDevice* try_mechanics(EntityId handle) const;
-    [[nodiscard]] Ecs::Bounds* try_bounds(EntityId handle);
 
     // acoustics 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
-    EntityId create_acoustics();
-    void destroy_acoustics(EntityId handle);
-    [[nodiscard]] AcousticsDevice* try_acoustics(EntityId handle);
-    [[nodiscard]] const AcousticsDevice* try_acoustics(EntityId handle) const;
 
     // optics 已删除 Storage：组件直接挂在实体上。
-    EntityId create_optics();
-    void destroy_optics(EntityId handle);
-    [[nodiscard]] OpticsDevice* try_optics(EntityId handle);
-    [[nodiscard]] const OpticsDevice* try_optics(EntityId handle) const;
-    [[nodiscard]] Ecs::Visibility* try_visibility(EntityId handle);
 
     // profile 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
-    EntityId create_profile_component();
-    void destroy_profile_component(EntityId handle);
-    [[nodiscard]] ProfileDevice* try_profile(EntityId handle);
-    [[nodiscard]] const ProfileDevice* try_profile(EntityId handle) const;
 
     // actor 已删除 Storage：组件直接挂在实体上。
-    EntityId create_actor_component();
-    void destroy_actor_component(EntityId handle);
-    [[nodiscard]] ActorDevice* try_actor(EntityId handle);
-    [[nodiscard]] const ActorDevice* try_actor(EntityId handle) const;
-    [[nodiscard]] Ecs::StreamingPolicy* try_streaming(EntityId handle);
-    [[nodiscard]] Ecs::ModelPath* try_model_path(EntityId handle);
-    [[nodiscard]] Ecs::Profiles* try_profiles(EntityId handle);
-    [[nodiscard]] Ecs::FollowCamera* try_follow_camera(EntityId handle);
     void set_pinned(EntityId handle, bool pinned);
     [[nodiscard]] std::vector<EntityId> resolve_actor_geometry_handles(
         EntityId actor_handle);
@@ -989,37 +962,20 @@ class SharedDataHub {
     void clear_actor_metadata(EntityId actor_handle);
 
     // camera 已删除 Storage：组件直接挂在实体上。
-    EntityId create_camera();
-    void destroy_camera(EntityId handle);
-    [[nodiscard]] CameraDevice* try_camera(EntityId handle);
-    [[nodiscard]] const CameraDevice* try_camera(EntityId handle) const;
 
     // environment 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
-    EntityId create_environment();
-    void destroy_environment(EntityId handle);
-    [[nodiscard]] EnvironmentDevice* try_environment(EntityId handle);
-    [[nodiscard]] const EnvironmentDevice* try_environment(EntityId handle) const;
 
     // scene 已删除 Storage：组件直接挂在实体上。
-    EntityId create_scene();
-    void destroy_scene(EntityId handle);
-    [[nodiscard]] SceneDevice* try_scene(EntityId handle);
-    [[nodiscard]] const SceneDevice* try_scene(EntityId handle) const;
 
     // image 已删除 Storage：组件直接挂在实体上，跨线程访问用锁租约串行化。
-    EntityId create_image();
-    void destroy_image(EntityId handle);
     /// 摘掉该图的写租约表项（拥有者线程的销毁原语与 `destroy_image` 共用）。
     void forget_image_lock(EntityId handle);
     [[nodiscard]] ImageAccess image_write(EntityId handle);
-    [[nodiscard]] ImageReadAccess image_read(EntityId handle);
-    [[nodiscard]] std::vector<EntityId> image_handles();
 
     // ---- 变换（P2）：外部写走命令，外部读走快照 ----
     void enqueue_transform_update(TransformUpdateCommand command);
     std::vector<TransformUpdateCommand> drain_transform_updates();
     void publish_transform_snapshot();
-    [[nodiscard]] std::shared_ptr<const TransformSnapshot> transform_snapshot() const;
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_row(
         EntityId transform_handle) const;
     /// 有效值 = 快照（已提交）+ 待处理命令（pending）
@@ -1031,17 +987,14 @@ class SharedDataHub {
     /// 从几何槽位重建整份快照（Geometry，DAG 线程；每 tick 末尾调用）
     void publish_geometry_scene_snapshot();
     /// 当前快照（任意线程，可为 nullptr）
-    [[nodiscard]] std::shared_ptr<const GeometrySceneSnapshot> geometry_scene_snapshot() const;
     /// 某个几何句柄的当前快照行
     [[nodiscard]] std::optional<GeometrySceneRow> geometry_scene_row(EntityId geometry_handle) const;
 
     // ---- 相机快照（P1）：DAG 每 tick 发布，外部线程只读 ----
     /// 用一整份新快照替换当前快照（Optics，DAG 线程）
-    void publish_camera_snapshot(CameraSnapshot snapshot);
     /// 从相机槽位重建整份快照（Optics，DAG 线程；tick 内应用完命令之后调用）
     void publish_camera_snapshot();
     /// 当前快照（任意线程，可为 nullptr）
-    [[nodiscard]] std::shared_ptr<const CameraSnapshot> camera_snapshot() const;
     /// 创建相机时从槽位播种一行（主线程，仅创建路径），避免首帧读到空快照
     void seed_camera_snapshot(EntityId camera_handle);
     /// 销毁相机时移除该行（避免把已释放的槽位暴露给读者）
@@ -1053,50 +1006,21 @@ class SharedDataHub {
 
     void enqueue_camera_move(CameraMoveCommand command);
     std::vector<CameraMoveCommand> drain_camera_moves();
-    void enqueue_camera_viewport_update(CameraViewportUpdateCommand command);
-    std::vector<CameraViewportUpdateCommand> drain_camera_viewport_updates();
-    void enqueue_default_surface_camera_update(DefaultSurfaceCameraUpdateCommand command);
-    std::optional<DefaultSurfaceCameraUpdateCommand> take_default_surface_camera_update();
+    /// 默认 surface 是标量设置，不占队列：写入时递增版本号，Optics 每 tick 检查一次。
+    void set_default_surface(void* surface, std::uint32_t width, std::uint32_t height);
+    [[nodiscard]] std::uint64_t default_surface_version() const;
+    [[nodiscard]] std::optional<DefaultSurfaceUpdate> default_surface() const;
     void enqueue_camera_state_update(CameraStateUpdateCommand command);
     std::vector<CameraStateUpdateCommand> drain_camera_state_updates();
-    [[nodiscard]] std::optional<bool> requested_camera_vision_denoise(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_denoise(EntityId camera_handle,
-                                          std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<CameraVisionDenoiser> requested_camera_vision_denoiser(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_denoiser(EntityId camera_handle,
-                                           std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_reblur_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_reblur_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_pt_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_pt_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_restir_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_restir_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<nlohmann::json> requested_camera_vision_relax_settings(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_relax_settings(EntityId camera_handle,
-                                                   std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<bool> requested_camera_vision_accumulation(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_accumulation(EntityId camera_handle,
-                                               std::uint64_t applied_sequence);
-    [[nodiscard]] std::optional<bool> requested_camera_vision_stable_planes(
-        EntityId camera_handle) const;
-    void acknowledge_camera_vision_stable_planes(EntityId camera_handle,
-                                               std::uint64_t applied_sequence);
+    /// 相机请求过的 Vision 设置：标量开关用 enabled，去噪器用 denoiser，
+    /// *Settings 用 json。sequence 用于"渲染器慢一帧时不要用旧值覆盖新请求"。
+    [[nodiscard]] std::optional<CameraVisionRequest> requested_camera_vision(
+        EntityId camera_handle, CameraVisionSetting setting) const;
+    void acknowledge_camera_vision(EntityId camera_handle, CameraVisionSetting setting,
+                                   std::uint64_t applied_sequence);
     void clear_camera_state_updates(EntityId camera_handle);
     void enqueue_camera_release(CameraReleaseCommand command);
     std::vector<CameraReleaseCommand> drain_camera_releases();
-    void set_viewport_ui_mode(EntityId camera_handle, ViewportUiMode mode);
-    void set_viewport_ui_calibration(EntityId camera_handle,
-                                     const ViewportUiCalibration& calibration);
     [[nodiscard]] ViewportUiState viewport_ui_state(EntityId camera_handle) const;
     /// 远端 CEF 重构引入：直接写/清 session store 里的指针状态
 
@@ -1130,55 +1054,16 @@ class SharedDataHub {
     Kernel::CommandBuffer<CameraMoveCommand, CameraMoveKey,
                           Kernel::CoalescePolicy::LatestWins>
         camera_moves_;
-    // 视口更新：LatestWins（同一台相机只保留最后一次），P5 起统一走 CommandBuffer
-    Kernel::CommandBuffer<CameraViewportUpdateCommand, CameraViewportUpdateKey,
-                          Kernel::CoalescePolicy::LatestWins>
-        camera_viewport_updates_;
-    // 默认 surface 更新是"单槽"语义：容量 1 的 LatestWins —— 新命令覆盖旧命令，
-    // 取走即清空。key 恒为 0（结构体里没有句柄字段），因此共用默认 CommandKey。
-    Kernel::CommandBuffer<DefaultSurfaceCameraUpdateCommand,
-                          Kernel::CommandKey<DefaultSurfaceCameraUpdateCommand>,
-                          Kernel::CoalescePolicy::LatestWins>
-        default_surface_camera_update_{1};
+    // 默认 surface：标量 + 版本号，不占命令队列（Optics 每 tick 比对版本）。
+    mutable std::mutex default_surface_mutex_;
+    DefaultSurfaceUpdate default_surface_{};
+    std::uint64_t default_surface_version_{0};
     mutable std::mutex camera_state_update_mutex_;
     std::unordered_map<EntityId, CameraStateUpdateCommand>
         pending_camera_state_updates_;
-    struct RequestedCameraBool {
-        bool enabled{false};
-        std::uint64_t sequence{};
-    };
-    struct RequestedCameraDenoiser {
-        CameraVisionDenoiser type{CameraVisionDenoiser::Scene};
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedCameraDenoiser> requested_camera_vision_denoiser_;
-    struct RequestedReblurSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedReblurSettings> requested_camera_vision_reblur_settings_;
-    struct RequestedPtSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    struct RequestedRestirSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedPtSettings> requested_camera_vision_pt_settings_;
-    std::unordered_map<EntityId, RequestedRestirSettings> requested_camera_vision_restir_settings_;
-    struct RequestedRelaxSettings {
-        nlohmann::json value;
-        std::uint64_t sequence{};
-    };
-    std::unordered_map<EntityId, RequestedRelaxSettings> requested_camera_vision_relax_settings_;
-    // Retained after drain until the render thread commits or discards the request.
-    std::unordered_map<EntityId, RequestedCameraBool>
-        requested_camera_vision_denoise_;
-    std::unordered_map<EntityId, RequestedCameraBool>
-        requested_camera_vision_accumulation_;
-    std::unordered_map<EntityId, RequestedCameraBool>
-        requested_camera_vision_stable_planes_;
+    // 每台相机每个 setting 一份请求值：drain 之后保留，直到渲染线程确认或丢弃。
+    std::unordered_map<EntityId, std::array<CameraVisionRequest, kCameraVisionSettingCount>>
+        requested_camera_vision_;
     std::uint64_t camera_state_update_sequence_{0};
     // 相机释放：Fifo（不可合并 —— 创建/销毁顺序有意义），P5 起统一走 CommandBuffer
     Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,

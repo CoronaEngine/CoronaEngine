@@ -1,3 +1,18 @@
+
+# This host's write policy refuses directory creation under %TEMP% for the test binaries, which
+# breaks any fixture that lives there. Point TMP/TEMP at a writable directory inside the build
+# tree for every test registered in the calling directory.
+set(CORONA_TEST_TEMP_DIR "${CMAKE_BINARY_DIR}/test-temp")
+file(MAKE_DIRECTORY "${CORONA_TEST_TEMP_DIR}")
+function(corona_tests_use_local_temp)
+    get_property(_corona_directory_tests DIRECTORY PROPERTY TESTS)
+    if(_corona_directory_tests)
+        set_tests_properties(${_corona_directory_tests} PROPERTIES
+            ENVIRONMENT_MODIFICATION
+            "TMP=set:${CORONA_TEST_TEMP_DIR};TEMP=set:${CORONA_TEST_TEMP_DIR}")
+    endif()
+endfunction()
+
 # Engine tests mirror the main source modules; cross-system tests live in integration.
 # Ocarina discovers its backend, Slang builtins and plugins beside the executable.
 function(corona_use_vision_test_runtime)
@@ -24,4 +39,6 @@ if(CORONA_ENABLE_CEF)
     # where the CEF integration is built.
     add_subdirectory(systems/ui)
 endif()
+add_subdirectory(sdk)
+add_subdirectory(sdk_bridge)
 add_subdirectory(integration)

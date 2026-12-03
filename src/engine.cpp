@@ -1,10 +1,19 @@
 #include "corona/engine.h"
+#include "runtime_support.h"
 
 #include <corona/concurrency/thread_pool.h>
+#include <corona/ecs/actor_world.h>
 #include <corona/ecs/structural_commands.h>
+#include <corona/ecs/world.h>
+#include <corona/shared_data_hub.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/events/engine_events.h>
+#include <corona/systems/geometry/geometry_commands.h>
 #include <corona/systems/geometry/scene_commands.h>
 #include <corona/systems/optics/environment_commands.h>
+#include <corona/systems/optics/optics_commands.h>
+#include <corona/systems/acoustics/acoustics_commands.h>
+#include <corona/systems/mechanics/mechanics_commands.h>
 #include <corona/systems/mechanics/mechanics_structural_commands.h>
 #include <corona/kernel/event/i_event_stream.h>
 #include <horizon/core/logging.h>
@@ -33,6 +42,17 @@
 #include <thread>
 
 namespace Corona {
+
+namespace {
+}  // namespace
+
+
+
+// The shutdown subscription must outlive one poll, so the runtime owns it. It lives behind a
+// pointer to keep the event types out of the public header.
+struct EngineRuntime::ExitRequests {
+    Kernel::EventSubscription<Events::EngineShutdownEvent> shutdown;
+};
 
 // 保存 UiSystem 指针，用于主循环中直接调用
 #if CORONA_ENABLE_CEF
@@ -94,7 +114,7 @@ static void configure_structural_command_frame_period(Kernel::ISystemManager* sy
  * 速率门控按 M-β：120Hz tick 上，重链路各 60Hz（period_ticks = 2），
  * Display 每 tick 都跑但内容一致时会自己跳过 present。
  */
-static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
+static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineOptions& options) {
     // 从此刻起"会有线程来 drain 结构命令队列"：装配期（系统线程还不存在）的
     // 结构变更由调用线程直接应用，装配完成后一律排队结算。降级路径同样适用。
     Corona::Ecs::StructuralCommandChannel::instance().notify_owner_expected();
@@ -106,7 +126,7 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
         return;
     }
 
-    std::uint32_t tick_rate = 120;
+    std::uint32_t tick_rate = options.tick_rate != 0 ? options.tick_rate : 120;
     if (const char* rate_env = std::getenv("CORONA_SYSTEMS_DAG_TICK")) {
         const int parsed = std::atoi(rate_env);
         if (parsed >= 30 && parsed <= 480) {
@@ -114,15 +134,43 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
         }
     }
 
+    const auto has = [&options](std::uint32_t flag) {
+        return (options.systems & flag) != 0;
+    };
+    const bool with_mechanics = has(kEngineSystemMechanics);
+    const bool with_geometry = has(kEngineSystemGeometry);
+
     Kernel::SystemDagConfig config;
     config.tick_rate = tick_rate;
-    config.nodes = {
-        {"Mechanics", {}, 2, 0},
-        {"Geometry", {"Mechanics"}, 2, 0},
-        {"Acoustics", {"Mechanics"}, 2, 0},
-        {"Optics", {"Geometry"}, 2, 0},
-        {"Display", {"Optics"}, 1, 0},
-    };
+    if (with_mechanics) {
+        config.nodes.push_back({"Mechanics", {}, 2, 0});
+    }
+    if (with_geometry) {
+        Kernel::SystemDagNode node{"Geometry", {}, 2, 0};
+        if (with_mechanics) node.after = {"Mechanics"};
+        config.nodes.push_back(std::move(node));
+    }
+    if (has(kEngineSystemAcoustics)) {
+        Kernel::SystemDagNode node{"Acoustics", {}, 2, 0};
+        if (with_mechanics) node.after = {"Mechanics"};
+        config.nodes.push_back(std::move(node));
+    }
+    if (has(kEngineSystemOptics)) {
+        Kernel::SystemDagNode node{"Optics", {}, 2, 0};
+        if (with_geometry) node.after = {"Geometry"};
+        config.nodes.push_back(std::move(node));
+    }
+    if (has(kEngineSystemDisplay)) {
+        Kernel::SystemDagNode node{"Display", {}, 1, 0};
+        if (has(kEngineSystemOptics)) node.after = {"Optics"};
+        config.nodes.push_back(std::move(node));
+    }
+
+    if (config.nodes.empty()) {
+        configure_structural_command_frame_period(sys_mgr);
+        CFW_LOG_NOTICE("No DAG nodes requested; the assembled systems run on their own threads");
+        return;
+    }
 
     std::string error;
     if (!sys_mgr->configure_dag(config, &error)) {
@@ -138,6 +186,7 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
     // Environment 跨 Optics（光照）与 Mechanics（重力/固定步长）两个消费者，
     // 且 Mechanics 在 DAG 里排在 Optics 之前 —— 只有在边界应用才能同 tick 生效。
     sys_mgr->set_tick_boundary_hook([]() {
+        Corona::record_tick_boundary();
         // 结构命令最先应用：它们决定"本 tick 存在哪些实体"（ECS 单写者边界，P1）。
         // 必须在场景成员命令之前 —— 同 tick 的成员命令要能看到刚创建出来的实体。
         Corona::Ecs::apply_pending_structural_commands();
@@ -167,16 +216,15 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr) {
 // 构造与析构
 // ============================================================================
 
-Engine::Engine()
-    : kernel_(Kernel::KernelContext::instance()),
-      initialized_(false),
+EngineRuntime::EngineRuntime()
+    : initialized_(false),
       running_(false),
       exit_requested_(false),
       frame_number_(0),
       last_frame_time_(0.0f) {
 }
 
-Engine::~Engine() {
+EngineRuntime::~EngineRuntime() {
     if (running_.load()) {
         shutdown();
     }
@@ -186,13 +234,35 @@ Engine::~Engine() {
 // 生命周期管理
 // ============================================================================
 
-bool Engine::initialize() {
+bool EngineRuntime::initialize() { return initialize(EngineOptions{}); }
+
+bool EngineRuntime::initialize(const EngineOptions& options) {
     if (initialized_.load()) {
         return true;
     }
 
-    // 1. 初始化 KernelContext
-    if (!kernel_.initialize()) {
+    if (!engine_systems_valid(options.systems)) {
+        CFW_LOG_CRITICAL(
+            "Requested system set 0x{:x} is inconsistent: Optics needs Geometry, Display needs "
+            "Optics, and Geometry/Acoustics need Mechanics",
+            options.systems);
+        return false;
+    }
+
+    // 0. 让本运行时拥有命令通道实例：通道随运行时创建/销毁，而不是活到进程退出。
+    context_ = std::make_unique<RuntimeContext>();
+    context_->add<Corona::Ecs::StructuralCommandChannel>();
+    context_->add<GeometryCommandChannel>();
+    context_->add<SceneCommandChannel>();
+    context_->add<MechanicsCommandChannel>();
+    context_->add<MechanicsStructuralChannel>();
+    context_->add<OpticsCommandChannel>();
+    context_->add<EnvironmentCommandChannel>();
+    context_->add<AcousticsCommandChannel>();
+
+    // 1. 初始化 KernelContext（由本运行时拥有）
+    kernel_ = &context_->add<Kernel::KernelContext>();
+    if (!kernel_->initialize()) {
         CFW_LOG_CRITICAL("Failed to initialize KernelContext");
         return false;
     }
@@ -202,12 +272,17 @@ bool Engine::initialize() {
     CFW_LOG_NOTICE("====================================");
 
     // 2. 注册核心系统
-    if (!register_systems()) {
+    if (!register_systems(options.systems)) {
         CFW_LOG_CRITICAL("Failed to register systems");
         return false;
     }
 
-    auto& resource_manager = Resource::ResourceManager::get_instance();
+    auto& resource_manager = context_->add<Resource::ResourceManager>();
+    // ECS 世界持有组件（含 GPU 句柄）：放在资源管理器之后加入，析构时先于它释放。
+    (void)context_->add<Corona::Ecs::World>();
+    (void)context_->add<Corona::Ecs::ActorWorld>();
+    // 数据面（快照/命令通道/图像租约）最后加入，析构时最先释放。
+    (void)context_->add<Corona::SharedDataHub>();
     resource_manager.register_parser<Resource::TextParser>();
     resource_manager.register_parser<Resource::ImageParser>();
     // 交互式项目导入启用网格简化和自适应 LOD，降低大量物体场景的运行时几何量。
@@ -221,7 +296,7 @@ bool Engine::initialize() {
     resource_manager.register_parser<Resource::AudioParser>();
 
     // 3. 初始化所有系统
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (!sys_mgr || !sys_mgr->initialize_all()) {
         CFW_LOG_CRITICAL("Failed to initialize systems");
         return false;
@@ -232,7 +307,7 @@ bool Engine::initialize() {
     // 必须在 initialize_all() 之后：initialize() 是在 SystemManager 的锁内被调用的，
     // 此时按名字 get_system() 会重入同一把非递归锁。装配失败不阻断启动，回退到
     // "一个系统一条线程"的旧模式并打印原因 —— 编辑器起不来比跑得慢更糟。
-    configure_systems_dag(sys_mgr);
+    configure_systems_dag(sys_mgr, options);
 
     // 辅助任务线程池：显式在初始化末尾启动，线程数在日志里一眼可见。
     // 池承担几何/LOD 构建、LOD 落盘、拾取回读、网格运动完成、GPU 预热等任务，
@@ -254,14 +329,14 @@ bool Engine::initialize() {
     return true;
 }
 
-void Engine::run() {
+void EngineRuntime::run() {
     if (!initialized_.load()) {
         CFW_LOG_CRITICAL("Cannot run engine: not initialized");
         return;
     }
 
     if (running_.load()) {
-        CFW_LOG_WARNING("Engine is already running");
+        CFW_LOG_WARNING("EngineRuntime is already running");
         return;
     }
 
@@ -274,12 +349,10 @@ void Engine::run() {
 
     // Subscribe before workers start so a first-update failure cannot be lost.
     // Multiple failing workers must never block while the main thread exits.
-    auto shutdown_requests = kernel_.event_stream()
-        ->get_stream<Events::EngineShutdownEvent>()
-        ->subscribe({.max_queue_size = 1, .policy = Kernel::BackpressurePolicy::DropOldest});
+    poll_exit_signals();
 
     // 启动所有系统线程
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (sys_mgr) {
         sys_mgr->start_all();
     }
@@ -289,9 +362,9 @@ void Engine::run() {
     constexpr auto target_frame_duration = std::chrono::microseconds(16666);  // 60 FPS
 
     while (!exit_requested_.load()) {
-        if (shutdown_requests.try_pop()) {
-            CFW_LOG_WARNING("A system requested engine shutdown; leaving the main loop");
-            request_exit();
+        // Systems and the UI surface ask for an exit through the same flag a host loop polls.
+        poll_exit_signals();
+        if (exit_requested_.load()) {
             break;
         }
         auto frame_start_time = std::chrono::high_resolution_clock::now();
@@ -303,14 +376,6 @@ void Engine::run() {
 
         // 执行一帧
         tick();
-
-        // 检查 UI 系统是否请求退出（用户关闭窗口）
-#if CORONA_ENABLE_CEF
-        if (g_ui_system_ && !g_ui_system_->is_ui_running()) {
-            CFW_LOG_INFO("UI window closed, requesting engine exit...");
-            request_exit();
-        }
-#endif
 
         // 帧号递增
         frame_number_++;
@@ -333,18 +398,18 @@ void Engine::run() {
     running_.store(false);
 }
 
-void Engine::request_exit() {
+void EngineRuntime::request_exit() {
     exit_requested_.store(true);
 
-    CFW_LOG_NOTICE("Engine exit requested");
+    CFW_LOG_NOTICE("EngineRuntime exit requested");
 }
 
-void Engine::shutdown() {
+void EngineRuntime::shutdown() {
     if (!initialized_.load()) {
         return;
     }
 
-    auto* sys_mgr = kernel_.system_manager();
+    auto* sys_mgr = kernel_->system_manager();
     if (sys_mgr) {
 #if CORONA_ENABLE_CEF
         // UI stop retires all windows and camera surfaces through Display/Optics.
@@ -376,52 +441,62 @@ void Engine::shutdown() {
     CFW_LOG_NOTICE("====================================");
 
     // 关闭内核（SystemManager 的析构函数会自动调用 shutdown_all() 和 stop_all()）
-    // 注意：kernel_.shutdown() 会重置 logger，所以之后不能再使用 logger 指针
-    kernel_.shutdown();
+    // 注意：kernel_->shutdown() 会重置 logger，所以之后不能再使用 logger 指针
+    kernel_->shutdown();
+
+    // The subscription points into the kernel's stream, and the UI pointer into the system the
+    // runtime just destroyed. Both go stale here: a later poll must not touch either.
+    exit_requests_.reset();
+    g_ui_system_ = nullptr;
 
     initialized_.store(false);
 
-    // 不要在 kernel_.shutdown() 之后使用 logger，因为它已经被释放
+    // 不要在 kernel_->shutdown() 之后使用 logger，因为它已经被释放
 }
 
 // ============================================================================
 // 状态查询
 // ============================================================================
 
-bool Engine::is_initialized() const {
+bool EngineRuntime::is_initialized() const {
     return initialized_.load();
 }
 
-bool Engine::is_running() const {
+bool EngineRuntime::is_running() const {
     return running_.load();
+}
+
+bool EngineRuntime::exit_requested() const noexcept {
+    return exit_requested_.load(std::memory_order_acquire);
 }
 
 // ============================================================================
 // 系统访问
 // ============================================================================
 
-Kernel::KernelContext& Engine::kernel() {
-    return kernel_;
+Kernel::KernelContext& EngineRuntime::kernel() {
+    // Before initialize() the runtime has no kernel of its own; report the process-wide one.
+    return kernel_ != nullptr ? *kernel_ : Kernel::KernelContext::instance();
 }
 
-Kernel::ISystemManager* Engine::system_manager() {
-    return kernel_.system_manager();
+Kernel::ISystemManager* EngineRuntime::system_manager() {
+    return kernel_->system_manager();
 }
 
-Kernel::IEventBus* Engine::event_bus() {
-    return kernel_.event_bus();
+Kernel::IEventBus* EngineRuntime::event_bus() {
+    return kernel_->event_bus();
 }
 
-Kernel::IEventBusStream* Engine::event_stream() {
-    return kernel_.event_stream();
+Kernel::IEventBusStream* EngineRuntime::event_stream() {
+    return kernel_->event_stream();
 }
 
 // ============================================================================
 // 内部方法
 // ============================================================================
 
-bool Engine::register_systems() {
-    auto* sys_mgr = kernel_.system_manager();
+bool EngineRuntime::register_systems(std::uint32_t systems) {
+    auto* sys_mgr = kernel_->system_manager();
     if (!sys_mgr) {
         CFW_LOG_CRITICAL("SystemManager is null, cannot register systems");
         return false;
@@ -430,34 +505,50 @@ bool Engine::register_systems() {
     // 注册核心系统（按优先级自动排序）
     // Geometry(85) > Mechanics(75)：八叉树在同帧物理前重建，query_pairs() 时序正确
 
-    // Display System - 最高优先级
-    auto display_system = std::make_shared<Systems::DisplaySystem>();
-    sys_mgr->register_system(display_system);
+    if ((systems & kEngineSystemDisplay) != 0) {
+        // Display System - 最高优先级
+        auto display_system = std::make_shared<Systems::DisplaySystem>();
+        sys_mgr->register_system(display_system);
+    }
 
-    // Optics System (光学系统)
-    auto optics_system = std::make_shared<Systems::OpticsSystem>();
-    sys_mgr->register_system(optics_system);
+    if ((systems & kEngineSystemOptics) != 0) {
+        // Optics System (光学系统)
+        auto optics_system = std::make_shared<Systems::OpticsSystem>();
+        sys_mgr->register_system(optics_system);
+    }
 
-    // Geometry System (几何 + 八叉树宿主，原 SceneSystem 职责已并入)
-    auto geometry_system = std::make_shared<Systems::GeometrySystem>();
-    sys_mgr->register_system(geometry_system);
+    if ((systems & kEngineSystemGeometry) != 0) {
+        // Geometry System (几何 + 八叉树宿主，原 SceneSystem 职责已并入)
+        auto geometry_system = std::make_shared<Systems::GeometrySystem>();
+        sys_mgr->register_system(geometry_system);
+    }
 
-    // Mechanics System (力学系统)
-    sys_mgr->register_system(std::make_shared<Systems::MechanicsSystem>());
+    if ((systems & kEngineSystemMechanics) != 0) {
+        // Mechanics System (力学系统)
+        sys_mgr->register_system(std::make_shared<Systems::MechanicsSystem>());
+    }
 
-    // Acoustics System (声学系统)
-    sys_mgr->register_system(std::make_shared<Systems::AcousticsSystem>());
+    if ((systems & kEngineSystemAcoustics) != 0) {
+        // Acoustics System (声学系统)
+        sys_mgr->register_system(std::make_shared<Systems::AcousticsSystem>());
+    }
 
-    sys_mgr->register_system(std::make_shared<Systems::ScriptSystem>());
+    if ((systems & kEngineSystemScript) != 0) {
+        sys_mgr->register_system(std::make_shared<Systems::ScriptSystem>());
+    }
 
-    // Network System (ENet LAN collaborative editing)
-    sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
+    if ((systems & kEngineSystemNetwork) != 0) {
+        // Network System (ENet LAN collaborative editing)
+        sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
+    }
 
 #if CORONA_ENABLE_CEF
-    // UiSystem - 运行在主线程
-    auto ui_system = std::make_shared<Systems::UiSystem>();
-    g_ui_system_ = ui_system.get();  // 保存指针用于主循环
-    sys_mgr->register_system(ui_system);
+    if ((systems & kEngineSystemUi) != 0) {
+        // UiSystem - 运行在主线程
+        auto ui_system = std::make_shared<Systems::UiSystem>();
+        g_ui_system_ = ui_system.get();  // 保存指针用于主循环
+        sys_mgr->register_system(ui_system);
+    }
 #endif
 
     CFW_LOG_NOTICE("All core systems registered successfully");
@@ -465,7 +556,65 @@ bool Engine::register_systems() {
     return true;
 }
 
-void Engine::tick() {
+bool EngineRuntime::start() {
+    if (!initialized_.load()) {
+        CFW_LOG_CRITICAL("Cannot start engine: not initialized");
+        return false;
+    }
+    if (running_.load()) {
+        return true;
+    }
+    auto* sys_mgr = kernel_->system_manager();
+    if (sys_mgr == nullptr) {
+        CFW_LOG_CRITICAL("Cannot start engine: no system manager");
+        return false;
+    }
+    running_.store(true);
+    exit_requested_.store(false);
+    sys_mgr->start_all();
+    return true;
+}
+
+void EngineRuntime::step() {
+    if (!initialized_.load() || !running_.load()) {
+        return;
+    }
+    // A host that drives its own loop must see the same exit sources the embedded loop does.
+    poll_exit_signals();
+    tick();
+}
+
+void EngineRuntime::poll_exit_signals() {
+    if (exit_requested_.load(std::memory_order_relaxed)) {
+        return;
+    }
+
+    if (exit_requests_ == nullptr) {
+        auto* stream = kernel_ != nullptr ? kernel_->event_stream() : nullptr;
+        if (stream != nullptr) {
+            exit_requests_ = std::make_unique<ExitRequests>();
+            exit_requests_->shutdown =
+                stream->get_stream<Events::EngineShutdownEvent>()
+                    ->subscribe({.max_queue_size = 1,
+                                 .policy = Kernel::BackpressurePolicy::DropOldest});
+        }
+    }
+
+    if (exit_requests_ != nullptr && exit_requests_->shutdown.try_pop()) {
+        CFW_LOG_WARNING("A system requested engine shutdown; leaving the main loop");
+        request_exit();
+        return;
+    }
+
+#if CORONA_ENABLE_CEF
+    if (g_ui_system_ != nullptr && !g_ui_system_->is_ui_running()) {
+        CFW_LOG_INFO("UI window closed, requesting exit...");
+        request_exit();
+    }
+#endif
+}
+
+void EngineRuntime::tick() {
 #if CORONA_ENABLE_CEF
     // 在主线程中更新 UiSystem
     // SDL/CEF 必须在主线程中运行

@@ -1,4 +1,3 @@
-#include "bridge_worker.h"
 #include "cef_client.h"
 #include "cef_paths.h"
 #include <corona/utils/runtime_paths.h>
@@ -27,7 +26,6 @@
 
 #include "browser_manager.h"
 #include "cef_process.h"
-#include "python_service_bridge.h"
 #include "cef_osr_mode.h"
 #include "cef_shared_texture_probe.h"
 
@@ -76,6 +74,10 @@ bool should_preserve_alpha(BrowserTab* tab, CefRefPtr<CefBrowser> browser) {
 }
 
 }  // namespace
+
+bool cef_runtime_initialized() {
+    return g_cef_initialized.load(std::memory_order_acquire);
+}
 
 void apply_remote_debugging_port(CefSettings& settings) {
     settings.remote_debugging_port = cef_remote_debugging_port();
@@ -863,9 +865,6 @@ void shutdown_cef() {
         return;
     }
     CFW_LOG_INFO("CEF: Starting shutdown...");
-    // Bridge calls post their completion to a CEF task runner; stop the worker first so
-    // nothing posts into a torn-down CEF.
-    BridgeWorker::instance().stop();
     CefShutdown();
     CFW_LOG_INFO("CEF: Shutdown complete");
 }

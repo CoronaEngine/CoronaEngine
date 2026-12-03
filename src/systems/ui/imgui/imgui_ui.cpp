@@ -8,7 +8,6 @@
 #include "cef/browser_manager.h"
 #include "cef/cef_client.h"
 #include "cef/cef_process.h"
-#include "cef/cef_window_operations.h"
 #include "sdl/sdl_utils.h"
 #include <imgui.h>
 #include <imgui_internal.h> // DockBuilder default layout; pinned with the core library.
@@ -55,14 +54,7 @@ void set_visible(BrowserTab& tab, bool visible) {
     }
 }
 void request_close(BrowserTab& tab) {
-    // Let the Web session drain outstanding commands before destroying its context.
-    // Legacy camera pages retain their existing native close path.
-    if (!tab.panel_id.empty() && tab.client) {
-        if (auto browser = tab.client->GetBrowser()) {
-            request_corona_window_close(browser->GetIdentifier());
-            return;
-        }
-    }
+    // The Web interface that owned the close-request handshake is gone.\r
     tab.open = false;
 }
 }
@@ -75,12 +67,9 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
     while (SDL_PollEvent(&event)) {
         ImGui_ImplSDL3_ProcessEvent(&event);
         if (event.type == SDL_EVENT_QUIT) *context.running = false;
-        // The title-bar button goes through the same exit request the Web's close_process uses,
-        // so the scene is written before the process stops. If the request cannot be queued,
-        // stop anyway - a window that cannot be closed is worse than an unsaved scene.
         else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
                  event.window.windowID == SDL_GetWindowID(context.window)) {
-            if (!request_application_exit()) *context.running = false;
+            *context.running = false;
         }
         if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
             if (auto* captured = manager.get_tab(captured_tab_); captured && captured->client)
@@ -280,16 +269,19 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
             // The DOM rectangle is also the picking coordinate boundary.
             // Use it for the main view too, rather than stretching its image
             // across a different native-window rectangle.
-            SharedDataHub::instance().enqueue_camera_viewport_update({
-                .camera_handle = tab->web_camera_handle, .surface = surface, .view_open = false,
-                .x = x + static_cast<int>(tab->web_camera_x * sx),
-                .y = y + static_cast<int>(tab->web_camera_y * sy),
-                .width = std::max(1, static_cast<int>(tab->web_camera_width * sx)),
-                .height = std::max(1, static_cast<int>(tab->web_camera_height * sy)),
-                .render_width = std::max(1, static_cast<int>(tab->web_camera_render_width * sx)),
-                .render_height = std::max(1, static_cast<int>(tab->web_camera_render_height * sy)),
-                .authority = tab->web_camera_authority,
-            });
+            Corona::CameraStateUpdateCommand command{};
+            command.camera_handle = tab->web_camera_handle;
+            command.fields = Corona::CameraStateUpdateField::Viewport;
+            command.surface = surface;
+            command.view_open = false;
+            command.view_x = x + static_cast<int>(tab->web_camera_x * sx);
+            command.view_y = y + static_cast<int>(tab->web_camera_y * sy);
+            command.view_width = std::max(1, static_cast<int>(tab->web_camera_width * sx));
+            command.view_height = std::max(1, static_cast<int>(tab->web_camera_height * sy));
+            command.render_width = std::max(1, static_cast<int>(tab->web_camera_render_width * sx));
+            command.render_height = std::max(1, static_cast<int>(tab->web_camera_render_height * sy));
+            command.authority = tab->web_camera_authority;
+            SharedDataHub::instance().enqueue_camera_state_update(std::move(command));
         }
     }
     render_imgui_platform_windows(*context.vulkan_backend);

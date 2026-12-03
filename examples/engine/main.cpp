@@ -1,4 +1,6 @@
-#include <corona/engine.h>
+#include <corona/sdk/corona_sdk.h>
+#include <corona/systems/ui/dynamic_bridge.h>
+#include <corona/sdk/bridge.h>
 #include <horizon/core/logging.h>
 #if CORONA_ENABLE_CEF
 #include <corona/systems/ui/cef_runtime.h>
@@ -17,8 +19,8 @@
 #include <windows.h>
 #endif
 
-// 全局引擎实例指针，用于信号处理
-static Corona::Engine* g_engine = nullptr;
+// 全局引擎实例指针，用于信号处理。引擎本身由 SDK 持有，这里只是取地址。
+static Corona::Sdk::Engine* g_engine = nullptr;
 
 #ifdef _WIN32
 void log_signal_stack_trace() {
@@ -136,14 +138,40 @@ int main(int argc, char* argv[]) {
         "    |                                                                  |\n"
         "    |                      CoronaEngine v0.5.0                         |\n"
         "    |                                                                  |\n"
-        "    |              A Modern Game Engine Framework                      |\n"
+        "    |              A Modern Game EngineRuntime Framework                      |\n"
         "    |                                                                  |\n"
         "    +==================================================================+\n");
 
-    // 创建引擎实例
-    Corona::Engine engine;
+    // 引擎由 SDK 持有：宿主不再创建第二个 EngineRuntime，进程级服务只有一个 owner。
+    Corona::Sdk::Engine& engine = Corona::Sdk::Engine::instance();
+
+    // 一个有窗口的宿主需要的完整集合：场景栈 + Display + Script + Network + UI。
+    Corona::Sdk::EngineDesc desc{};
+    Corona::Sdk::corona_engine_desc_default(&desc);
+    desc.systems = Corona::Sdk::kSystemsScene | Corona::Sdk::kSystemDisplay |
+                   Corona::Sdk::kSystemNetwork | Corona::Sdk::kSystemScript |
+                   Corona::Sdk::kSystemUi;
+    desc.tick_rate = 120;
 
     g_engine = &engine;
+
+    // 场景 SDK 的全部接口注册成 window.coronaNative.*，页面加载时自动注入。
+    Corona::Sdk::Bridge::install();
+
+    // 运行时动态接口示例：注册一个 ping，页面里 window.coronaNative.ping("hi") 即可调用。
+    // 真接口由插件/宿主按同样方式注册，不需要为每个函数手写 V8 绑定。
+    {
+        Corona::Systems::UI::DynamicFuncDesc ping;
+        ping.name = "ping";
+        ping.params = {
+            Corona::Systems::UI::param<std::string>("message"),
+        };
+        ping.callback = [](const Corona::Systems::UI::DynamicArgs& args)
+            -> Corona::Systems::UI::DynamicValue {
+            return "pong: " + std::get<std::string>(args[0]);
+        };
+        Corona::Systems::UI::register_dynamic_function(std::move(ping));
+    }
 
     // 注册信号处理器
     std::signal(SIGINT, signal_handler);   // Ctrl+C
@@ -161,8 +189,9 @@ int main(int argc, char* argv[]) {
     // ========================================
     CFW_LOG_INFO("[Main] Initializing engine...");
 
-    if (!engine.initialize()) {
-        CFW_LOG_ERROR("[Main] Failed to initialize engine!");
+    const Corona::Sdk::Status status = engine.initialize(desc);
+    if (status != Corona::Sdk::Status::Ok) {
+        CFW_LOG_ERROR("[Main] Failed to initialize engine: {}", Corona::Sdk::to_string(status));
         CFW_LOG_FLUSH();
 #ifdef _WIN32
         // 初始化失败时进程处于"半初始化"状态：实测 CefInitialize 失败后，即使正常从 main
@@ -178,13 +207,16 @@ int main(int argc, char* argv[]) {
     // ========================================
     // 2. 启动主循环（在主线程中运行）
     // ========================================
-    // 注意：SDL/ImGui 必须在创建窗口的同一线程中处理事件
-    // 因此 engine.run() 必须在主线程中运行
+    // 注意：SDL/ImGui/CEF 必须在创建窗口的同一线程中处理事件，因此 tick() 必须与
+    // initialize() 同线程。SDK 的 tick() 自带节流（按 delta 补足墙钟时间）并驱动 UI 帧，
+    // 宿主只负责"下一帧要不要跑"。
     CFW_LOG_INFO("[Main] Starting engine main loop...");
     CFW_LOG_INFO("[Main] Press Ctrl+C to exit");
 
-    // 在主线程运行引擎主循环
-    engine.run();
+    constexpr double frame_seconds = 1.0 / 60.0;
+    while (!engine.should_exit()) {
+        engine.tick(frame_seconds);
+    }
 
     // ========================================
     // 3. 关闭引擎
@@ -192,6 +224,7 @@ int main(int argc, char* argv[]) {
     CFW_LOG_INFO("[Main] Shutting down engine...");
 
     engine.shutdown();
+    g_engine = nullptr;
 
     CFW_LOG_NOTICE(
         "[Main] Engine shutdown complete\n"
@@ -201,7 +234,6 @@ int main(int argc, char* argv[]) {
         "+==================================================================+\n");
 
     CFW_LOG_FLUSH();
-    g_engine = nullptr;
 
     // 跳过 atexit、静态析构与 DLL detach。
     // Windows 上用 TerminateProcess：ExitProcess / return 0 在 DLL detach 时会被
