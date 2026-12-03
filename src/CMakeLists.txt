@@ -90,7 +90,7 @@ if(TARGET corona_ui_system_shaders)
 endif()
 
 # 链接依赖
-target_link_libraries(CoronaEngine PUBLIC
+set(_corona_core_links
         corona::engine::kernel
         # engine.cpp 直接构造 / 注册 ResourceManager 的 parser，因此显式依赖资源库，
         # 而不是只靠各 system 的传递依赖。
@@ -100,13 +100,7 @@ target_link_libraries(CoronaEngine PUBLIC
         corona::system::mechanics
         corona::system::geometry
         corona::system::display
-        corona::system::network
-        corona::system::script
-)
-
-if(CORONA_ENABLE_CEF)
-    target_link_libraries(CoronaEngine PUBLIC corona::system::ui)
-endif()
+        corona::system::network)
 
 # Script and UI reference each other across their archives: the Python module entry
 # (PyInit_CoronaEngine) binds UI's CEF transport, and the script library imports that
@@ -123,19 +117,34 @@ if(CORONA_ENABLE_CEF)
     list(APPEND _corona_archive_cycle corona::system::ui)
 endif()
 list(APPEND _corona_archive_cycle nanobind-static)
+if(NOT MSVC AND NOT APPLE)
+    # The UI system publishes its frames through Display's default-surface registry,
+    # and Display is linked before the group: GNU ld scans an archive once, so the
+    # reference would be seen before the definition. Keep both in the same group.
+    list(APPEND _corona_archive_cycle corona::system::display)
+endif()
 
 if(MSVC)
-    # Nothing to add: the plain list above already resolves the cycle.
+    # MSVC's linker resolves the cycle whatever the archive order.
+    list(APPEND _corona_core_links ${_corona_archive_cycle})
 elseif(APPLE)
+    # ld64 has no --start-group, so the same archives are loaded in full below.
+    list(APPEND _corona_core_links ${_corona_archive_cycle})
     foreach(_corona_cycle_target IN LISTS _corona_archive_cycle)
         target_link_libraries(CoronaEngine PUBLIC
             "-Wl,-force_load,$<TARGET_FILE:${_corona_cycle_target}>")
     endforeach()
 else()
+    # GNU ld and lld scan an archive once, so the mutually referencing archives sit
+    # in one group. The members are linked *only* through the group expression: a
+    # plain entry next to it makes CMake emit the archives without their link
+    # interface (observed with CMake 4.4), which silently drops SDL, ImGui, CEF and
+    # the Python runtime from the executable's link line.
     string(REPLACE ";" "," _corona_cycle_list "${_corona_archive_cycle}")
-    target_link_libraries(CoronaEngine PUBLIC
-        "$<LINK_GROUP:RESCAN,${_corona_cycle_list}>")
+    list(APPEND _corona_core_links "$<LINK_GROUP:RESCAN,${_corona_cycle_list}>")
 endif()
+
+target_link_libraries(CoronaEngine PUBLIC ${_corona_core_links})
 
 unset(_corona_archive_cycle)
 unset(_corona_cycle_target)
