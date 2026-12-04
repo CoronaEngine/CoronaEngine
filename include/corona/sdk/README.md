@@ -36,7 +36,7 @@ int main() {
 | 事项 | 规则 |
 |---|---|
 | 引擎数量 | 一进程一个；多世界用**多场景** |
-| 线程 | `initialize` / `tick` / `shutdown` 在同一线程；写可从任意线程；读任意线程不阻塞 |
+| 线程 | `initialize` / `tick` / `shutdown` 在同一线程；写可从任意线程、在下一次 tick 落地；读走已发布快照 + 每场景一把互斥锁，永不等待 DAG |
 | 写入落地 | 写入入队，下一次 `tick()` 生效；读立刻返回新值（读己之写） |
 | 句柄 | 64 位（index + generation）；对象销毁后旧代理 `operator bool()` 为 false |
 | 头文件 | 只依赖 `<ktm/ktm.h>`，不暴露引擎/entt/SDL/CEF 头 |

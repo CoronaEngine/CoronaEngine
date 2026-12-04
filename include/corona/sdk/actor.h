@@ -14,7 +14,7 @@ namespace Corona::Sdk {
 class Actor {
    public:
     Actor() = default;
-    explicit operator bool() const noexcept;
+    explicit operator bool() const;
 
     [[nodiscard]] ActorId id() const;
     [[nodiscard]] std::string name() const;

@@ -60,6 +60,9 @@ int main() {
     engine.tick(0.0);
 
     CHECK(scene.actor_count() == 1);
+    // Answer from the published snapshot, never from the live registry: the caller thread does
+    // not own it. An actor with no model is Ready once Geometry has published.
+    CHECK(actor.asset_state() == AssetState::Ready);
 
     // Scene flags are readable straight after the write and stay after a tick.
     CHECK(scene.enabled());

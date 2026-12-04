@@ -235,20 +235,15 @@ void SharedDataHub::publish_camera_snapshot() {
 }
 
 
-void SharedDataHub::seed_camera_snapshot(EntityId camera_handle) {
+void SharedDataHub::seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device) {
     if (camera_handle == 0) {
         return;
     }
 
-    // 建相机时槽位刚分配，除创建者外无人持有引用；这里读一次把首行播种下去，
-    // 避免"创建后到首个 Optics tick 之间"的 get_* 读到默认值。
-    std::optional<CameraSnapshotRow> seeded;
-    if (const auto* camera = Ecs::try_get<CameraDevice>(camera_handle)) {
-        seeded = make_camera_row(camera_handle, *camera);
-    }
-    if (!seeded.has_value()) {
-        return;
-    }
+    // The caller built this value itself (it is the create payload), so seeding never reads the
+    // registry from a non-owner thread. It keeps the window between creation and the first
+    // Optics tick from answering with defaults.
+    const CameraSnapshotRow seeded = make_camera_row(camera_handle, device);
 
     CameraSnapshot next;
     if (auto current = camera_snapshot_.read()) {
@@ -259,9 +254,9 @@ void SharedDataHub::seed_camera_snapshot(EntityId camera_handle) {
                                return candidate.handle == camera_handle;
                            });
     if (it == next.rows.end()) {
-        next.rows.push_back(*seeded);
+        next.rows.push_back(seeded);
     } else {
-        *it = *seeded;
+        *it = seeded;
     }
     camera_snapshot_.publish(std::move(next));
 }
@@ -426,6 +421,13 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
         const auto& device = *geometry_it;
         auto row = geometry_scene_meta_row(device);
         row.handle = handle;
+        // `model_id` is resolved here, on the owner thread, so external readers never have to
+        // touch the registry to answer "which resource does this actor draw".
+        if (row.model_resource_handle != 0) {
+            if (const auto* resource = find_model_resource(row.model_resource_handle)) {
+                row.model_id = resource->model_id;
+            }
+        }
         const auto previous = geometry_scene_cache_.find(handle);
         if (previous != geometry_scene_cache_.end()) {
             const auto& cached = previous->second;

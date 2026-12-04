@@ -15,7 +15,12 @@ class Scene;
 ///
 /// There is one engine per process - `instance()` hands out the only one. Several worlds at once
 /// are several scenes, not several engines. `tick()` must be called from the thread that called
-/// `initialize()`; writes made from any thread land at the next `tick()`; reads never block.
+/// `initialize()` when the UI system is assembled (SDL/CEF are pumped there); with a scene-only
+/// assembly any single thread may tick, and concurrent tick calls are serialized. Writes land at
+/// the next `tick()`. Reads never wait for the DAG: engine state comes from published snapshots
+/// and the SDK's own bookkeeping is serialized by a per-scene mutex, so `Scene` / `Actor` /
+/// `Camera` calls may come from any thread. `shutdown()` runs on the owner thread, after the
+/// frame loop exits.
 class Engine {
    public:
     /// The process-wide engine. Valid from the first call; inert until `initialize()`.

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -55,16 +56,18 @@ struct CameraRecord {
 };
 
 struct SceneState {
+    /// Guards every field below. Recursive because public entry points call each other
+    /// (`actor_by_guid` -> `actor`, `bounds` -> `actors`); no lock is ever held across a call
+    /// that waits for the DAG (the blocking `request_create_*` happens outside it).
+    mutable std::recursive_mutex mutex;
     std::uintptr_t scene_handle = 0;
     std::uintptr_t environment_handle = 0;
-    // Writes are queued and land on the next tick; these mirrors give the read side the
-    // same read-your-writes behaviour the camera pose gets from the hub view.
+    // Writes are queued and land on the next tick. The SDK keeps these mirrors so reads answer
+    // from its own state instead of the registry: the seeded values match SceneDevice defaults
+    // (`enabled = true`, `simulation_enabled = false`, no active camera).
     bool enabled{true};
-    bool enabled_mirrored{false};
     bool simulation_enabled{false};
-    bool simulation_mirrored{false};
     std::uintptr_t active_camera{0};
-    bool active_camera_mirrored{false};
     std::vector<std::unique_ptr<ActorRecord>> actors;    ///< index 0 is ActorId index 1
     std::vector<std::unique_ptr<CameraRecord>> cameras;  ///< index 0 is CameraId index 1
     std::vector<std::unique_ptr<SoundRecord>> sounds;    ///< index 0 is SoundId index 1

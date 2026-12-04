@@ -71,6 +71,13 @@ corona_resource_copy_runtime_dlls(corona_sdk_material_tests)
 add_test(NAME SdkMaterialTests COMMAND corona_sdk_material_tests)
 set_tests_properties(SdkMaterialTests PROPERTIES TIMEOUT 180)
 
+# Concurrent SDK calls: the SDK's own tables must stay consistent under writers + readers.
+add_executable(corona_sdk_scene_threads_tests test_scene_threads.cpp)
+target_link_libraries(corona_sdk_scene_threads_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_scene_threads_tests)
+add_test(NAME SdkSceneThreadsTests COMMAND corona_sdk_scene_threads_tests)
+set_tests_properties(SdkSceneThreadsTests PROPERTIES TIMEOUT 300)
+
 add_executable(corona_sdk_environment_audio_tests test_environment_audio.cpp)
 target_link_libraries(corona_sdk_environment_audio_tests PRIVATE corona::sdk CoronaEngine)
 corona_resource_copy_runtime_dlls(corona_sdk_environment_audio_tests)

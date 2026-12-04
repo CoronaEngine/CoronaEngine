@@ -1,6 +1,7 @@
 #include <corona/sdk/engine.h>
 
 #include <corona/ecs/structural_commands.h>
+#include <corona/resource/resource_manager.h>
 #include <corona/systems/geometry/scene_commands.h>
 #include <corona/systems/mechanics/mechanics_structural_commands.h>
 #include <corona/systems/optics/environment_commands.h>
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -46,7 +48,13 @@ struct Engine::Impl {
 #endif
     std::uint32_t systems = 0;
     bool started_once = false;  ///< a runtime has been assembled and then torn down
+    /// Guards `scenes`; a Scene's own state is guarded by Scene::Impl::mutex.
+    mutable std::mutex scenes_mutex;
     std::vector<std::shared_ptr<Scene::Impl>> scenes;
+    /// Serializes the host entries that drive the runtime (`tick` / `flush` / `initialize` /
+    /// `shutdown`). It is not held by the SDK's Scene/Actor/Camera calls, so a scene write never
+    /// waits behind a frame.
+    mutable std::mutex host_mutex;
 };
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
@@ -64,6 +72,7 @@ Engine::operator bool() const noexcept {
 
 Status Engine::initialize(const EngineDesc& desc) {
     if (impl_ == nullptr) return Status::Internal;
+    std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
     if (impl_->runtime != nullptr) return Status::Ok;
 
     // A torn-down runtime cannot be assembled again in this process: the GPU stack does not
@@ -101,13 +110,30 @@ Status Engine::initialize(const EngineDesc& desc) {
 }
 
 void Engine::shutdown() {
-    if (impl_ == nullptr || impl_->runtime == nullptr) return;
+    if (impl_ == nullptr) return;
+    // Serializes against a concurrent tick/flush; the contexts below are not safe to tear down
+    // under a frame in progress.
+    std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
+    if (impl_->runtime == nullptr) return;
 
     // Scenes die first: their proxies must see a dead scene before the runtime goes away.
-    for (auto& state : impl_->scenes) {
-        if (state) state->alive = false;
+    std::vector<std::shared_ptr<Scene::Impl>> scenes;
+    {
+        std::lock_guard<std::mutex> lock(impl_->scenes_mutex);
+        scenes = impl_->scenes;
+        impl_->scenes.clear();
     }
-    impl_->scenes.clear();
+    for (auto& state : scenes) {
+        if (!state) continue;
+        std::lock_guard<std::recursive_mutex> scene_lock(state->mutex);
+        state->alive = false;
+        state->scene_handle = 0;
+        // A model stays pinned while its scene lives; nothing else will release these handles.
+        for (const auto& entry : state->models) {
+            (void)Corona::Resource::ResourceManager::get_instance().unpin(entry.first);
+        }
+        state->models.clear();
+    }
 
     impl_->owned->shutdown();
     impl_->owned.reset();
@@ -116,7 +142,11 @@ void Engine::shutdown() {
 }
 
 void Engine::tick(double delta_seconds) {
-    if (impl_ == nullptr || impl_->runtime == nullptr) return;
+    if (impl_ == nullptr) return;
+    // Two host threads ticking at once would pump the UI system twice and step the DAG twice.
+    // The lock serializes them; it is not held by any Scene/Actor/Camera call.
+    std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
+    if (impl_->runtime == nullptr) return;
 
     const auto started = std::chrono::steady_clock::now();
     const auto before = Corona::tick_boundary_count();
@@ -141,7 +171,9 @@ void Engine::tick(double delta_seconds) {
 }
 
 Status Engine::flush() {
-    if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;
+    if (impl_ == nullptr) return Status::ShuttingDown;
+    std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
+    if (impl_->runtime == nullptr) return Status::ShuttingDown;
 
     // Writes are queued; the DAG thread applies them at its next tick boundary. Waiting for the
     // queues to drain therefore means "the boundary that contains my writes has run". Camera and
@@ -181,11 +213,22 @@ bool Engine::should_exit() const {
 
 Result<Scene> Engine::create_scene(const SceneDesc& desc) {
     if (impl_ == nullptr || impl_->runtime == nullptr) return Status::ShuttingDown;
+
     auto state = std::make_shared<Scene::Impl>();
-    state->scene_handle = Corona::Ecs::request_create_scene(Corona::Ecs::CreateScenePayload{});
-    if (state->scene_handle == 0) return Status::Internal;
+    // The structural create waits for a DAG boundary; no engine lock is held across it.
+    const auto scene_handle = Corona::Ecs::request_create_scene(Corona::Ecs::CreateScenePayload{});
+    if (scene_handle == 0) return Status::Internal;
+    state->scene_handle = scene_handle;
     state->name = desc.name;
-    impl_->scenes.push_back(state);
+
+    {
+        std::lock_guard<std::mutex> lock(impl_->scenes_mutex);
+        if (impl_->runtime == nullptr) {
+            (void)Corona::Ecs::request_destroy_entity(scene_handle, "destroy_scene");
+            return Status::ShuttingDown;
+        }
+        impl_->scenes.push_back(state);
+    }
 
     // 场景创建即应用默认环境：EnvironmentDesc 的默认值就是新场景的环境，
     // 调用方（包括编辑器前端）不需要也不应该去覆盖它。
@@ -198,21 +241,36 @@ Result<Scene> Engine::create_scene(const SceneDesc& desc) {
 
 Status Engine::destroy_scene(Scene scene) {
     if (impl_ == nullptr || !scene) return Status::InvalidArgument;
-    const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), scene.impl_);
-    if (found == impl_->scenes.end()) return Status::NotFound;
-    auto state = *found;
-    state->alive = false;
-    if (state->scene_handle != 0) {
-        Corona::Ecs::request_destroy_entity(state->scene_handle, "destroy_scene");
-        state->scene_handle = 0;
+
+    std::shared_ptr<Scene::Impl> state;
+    {
+        std::lock_guard<std::mutex> lock(impl_->scenes_mutex);
+        const auto found = std::find(impl_->scenes.begin(), impl_->scenes.end(), scene.impl_);
+        if (found == impl_->scenes.end()) return Status::NotFound;
+        state = *found;
+        impl_->scenes.erase(found);
     }
-    impl_->scenes.erase(found);
+
+    std::lock_guard<std::recursive_mutex> scene_lock(state->mutex);
+    state->alive = false;
+    const auto handle = state->scene_handle;
+    state->scene_handle = 0;
+    if (handle != 0) {
+        (void)Corona::Ecs::request_destroy_entity(handle, "destroy_scene");
+    }
+    // Releasing the scene releases the pins it took: a model stays pinned while any of its
+    // scenes holds a reference.
+    for (const auto& entry : state->models) {
+        (void)Corona::Resource::ResourceManager::get_instance().unpin(entry.first);
+    }
+    state->models.clear();
     return Status::Ok;
 }
 
 std::vector<Scene> Engine::scenes() const {
     std::vector<Scene> result;
     if (impl_ == nullptr) return result;
+    std::lock_guard<std::mutex> lock(impl_->scenes_mutex);
     result.reserve(impl_->scenes.size());
     for (const auto& state : impl_->scenes) result.push_back(Scene(state));
     return result;
