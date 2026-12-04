@@ -1,0 +1,144 @@
+name: SDK build
+
+# Builds the SDK library and its consumers on every supported host, then runs the
+# headless shared-SDK smoke test. The SDK is the engine target other projects link
+# against, so a green matrix means "the SDK compiles and can be consumed" -- not
+# that rendering works, which needs a GPU and is covered by the example app.
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "include/**"
+      - "examples/**"
+      - "tests/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "build_tools/**"
+      - ".github/workflows/sdk-ci.yml"
+  push:
+    branches:
+      - main
+      - "fix/**"
+    # Same filter as pull_request: a docs-only push should not spend an hour of
+    # three-platform build time.
+    paths:
+      - "src/**"
+      - "include/**"
+      - "examples/**"
+      - "tests/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "build_tools/**"
+      - ".github/workflows/sdk-ci.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: sdk-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    # Cold runs download a per-platform CEF archive and every Conan dependency;
+    # warm runs reuse the package cache and finish far sooner.
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-gcc
+            runner: ubuntu-24.04
+            python: .venv/bin/python
+            smoke: build/conan/examples/release/examples/shared_sdk_smoke/Release/shared_sdk_smoke
+          - name: macos-arm64
+            runner: macos-latest
+            python: .venv/bin/python
+            smoke: build/conan/examples/release/examples/shared_sdk_smoke/Release/shared_sdk_smoke
+          - name: windows-msvc
+            runner: windows-2022
+            python: .venv/Scripts/python.exe
+            smoke: build/conan/examples/release/examples/shared_sdk_smoke/Release/shared_sdk_smoke.exe
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      # The presets require CMake 4; the runner images still ship 3.31.
+      - name: Set up CMake
+        uses: jwlawson/actions-setup-cmake@v2
+        with:
+          cmake-version: "4.0.x"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Conan's system recipes (egl, opengl, libudev, xkeyboard-config, xorg) only
+      # check their packages by default and abort when one is missing. Letting them
+      # install keeps the workflow independent of the X11/XCB package list, which
+      # grows whenever a dependency adds one. The runner has passwordless sudo.
+      - name: Allow Conan to install system packages (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl-dev libgl-dev
+          mkdir -p "$HOME/.conan2"
+          cat > "$HOME/.conan2/global.conf" <<'EOF'
+          tools.system.package_manager:mode=install
+          tools.system.package_manager:sudo=True
+          EOF
+
+      # The configure step bootstraps the project venv from
+      # build_tools/requirements-build.txt (Conan and Ninja) on first run.
+      - name: Cache Conan packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.conan2
+          key: conan-${{ runner.os }}-${{ hashFiles('build_tools/conanfile.py', 'build_tools/conan/recipes/**', 'build_tools/requirements-build.txt', 'build_tools/source_workspaces.py') }}
+          restore-keys: |
+            conan-${{ runner.os }}-
+
+      - name: Configure SDK (core family)
+        run: cmake --preset core-release
+
+      - name: Build SDK (core family)
+        run: cmake --build --preset core-release --target corona_sdk corona_sdk_full
+
+      # Consumers live in the examples family: corona_engine is the windowed host,
+      # shared_sdk_smoke is the headless one this job runs. dev.py names the family
+      # explicitly because the two targets infer different families on their own.
+      - name: Build SDK consumers
+        run: ${{ matrix.python }} build_tools/dev.py build corona_engine shared_sdk_smoke --configuration Release --target-family examples
+
+      - name: Run shared SDK smoke test
+        shell: bash
+        run: |
+          set -o pipefail
+          # The smoke executable links the engine and therefore CEF, but it is not the
+          # deployed host: point the platform loader at the runtime the engine target
+          # deployed so the smoke can run straight from the build tree.
+          engine_dir="build/conan/examples/release/examples/engine/Release"
+          case "${{ runner.os }}" in
+            macOS) export DYLD_FRAMEWORK_PATH="$PWD/$engine_dir/corona_engine.app/Contents/Frameworks" ;;
+            Windows) export PATH="$PWD/$engine_dir:$PATH" ;;
+            Linux) export LD_LIBRARY_PATH="$PWD/$engine_dir:${LD_LIBRARY_PATH:-}" ;;
+          esac
+          "${{ matrix.smoke }}" | tee smoke.log
+          grep -q "all checks passed" smoke.log
+
+      - name: Upload logs
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.name }}
+          path: |
+            build/**/logs/**
+            smoke.log
+          if-no-files-found: ignore
