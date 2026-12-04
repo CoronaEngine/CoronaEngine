@@ -77,7 +77,7 @@ build/conan/examples/relwithdebinfo/examples/engine/RelWithDebInfo
 ## 5. 其余集成测试（ctest）
 
 `tests/integration/` 下的 C++ 测试由 ctest 驱动（`corona_ui_multisurface_smoke`、启动配置、vision
-系列），`archive_driver.py` 是 `tests/systems/ui/` 的 C++ 测试 fixture。窗口/呈现请求的形状规则
+系列）。窗口/呈现请求的形状规则
 由 `RequestRulesTests` 单独覆盖（`tests/systems/ui/test_request_rules.cpp`），不需要 CEF 上下文；
 V8 适配器本身仍由 CEF 冒烟覆盖。构建与 CTest 方式见 [tests/README.md](../tests/README.md)。
 

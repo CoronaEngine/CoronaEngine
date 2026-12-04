@@ -4,8 +4,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
-from runtime.archive.parser import parse_archive
-from runtime.archive.writer import save_scene
+from archive.parser import parse_archive
+from archive.writer import save_scene
 
 
 def test_legacy_camera_backend_round_trip(tmp_path):

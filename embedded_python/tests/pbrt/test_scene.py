@@ -1,0 +1,46 @@
+"""PBRT scene import retains graphics state and named media."""
+from archive.pbrt import read_scene
+
+
+def test_include_and_instance_preserve_material_and_transform(tmp_path):
+    (tmp_path / "object.pbrt").write_text('''
+ObjectBegin "ball"
+Material "diffuse" "rgb reflectance" [.2 .4 .6]
+Shape "sphere"
+ObjectEnd
+''', encoding="utf-8")
+    source = tmp_path / "scene.pbrt"
+    source.write_text('''
+Film "rgb" "integer xresolution" [320] "integer yresolution" [240]
+Camera "perspective" "float fov" [45]
+WorldBegin
+Include "object.pbrt"
+Translate 1 2 3
+ObjectInstance "ball"
+''', encoding="utf-8")
+
+    result = read_scene(source, cache_directory=tmp_path / "geometry")
+
+    assert result["geometry_counts"] == {"sphere": 1}
+    actor, = result["scene"]["actors"]
+    assert actor["transform"]["position"] == [1., 2., 3.]
+    assert actor["material"]["principled"]["base_color"] == [.2, .4, .6]
+    camera, = result["scene"]["cameras"]
+    assert (camera["width"], camera["height"], camera["fov"]) == (320, 240, 45.)
+
+
+def test_medium_directives_import_homogeneous_media(tmp_path):
+    source = tmp_path / "scene.pbrt"
+    source.write_text('''
+WorldBegin
+MakeNamedMedium "fog" "string type" ["homogeneous"]
+MediumInterface "fog" ""
+Shape "sphere"
+''', encoding="utf-8")
+
+    result = read_scene(source, cache_directory=tmp_path / "geometry")
+
+    assert not result["diagnostics"]
+    assert result["scene"]["media"]["mediums"][0]["id"] == "fog"
+    assert result["scene"]["actors"][0]["medium_interface"] == {"inside": "fog", "outside": None}
+    assert len(result["scene"]["actors"]) == 1

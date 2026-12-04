@@ -4,55 +4,58 @@
 
 | 层 | 负责 | 不负责 |
 |---|---|---|
-| Vue | 页面、输入、临时 UI 状态、结果展示和 `src/api` 聚合 adapter | 场景事实、AI 业务、引擎对象 |
-| C++ | 场景/Actor/资源的当前内存值、渲染和 typed V8 具名绑定 | 在移动 Actor 时写入场景存档 |
-| Python | 项目场景存档的解析、校验与显式保存，以及项目文档的读写（内容与内容摘要，无配对脚本） | 场景事实、Blockly 图编辑与代码生成 |
+| C++ | 场景/Actor/资源的当前内存值、渲染、帧边界 | 存档格式、文档读写 |
+| 场景 SDK 桥（`src/sdk_bridge`） | 把 `Corona::Sdk` 暴露成进程级动态函数，参数校验与 JSON 形状 | 业务编排 |
+| Python | 宿主入口、生命周期、动态函数封装、存档解析/校验/写盘 | 场景事实、帧推进、渲染 |
 
-编辑器写操作只能经过 C++ 的 typed V8 具名绑定。底层引擎 API（例如 `camera()`、
-`geometry()`）属于 C++ 内部实现，Vue 不直接导入它们。
+Python 不持有场景：它调用的每个读操作都回到 C++，每个写操作都入队等宿主线程落地。
 
-Python 侧分两组：顶层的宿主支持（4 个 `m.def` + 载荷类型 `InputEvent`）与 `cef_py_bind.cpp`
-的编辑器传输（6 个，含服务队列的两个）。两组的名字只在绑定源码里声明；`tests/tools/python_surface.py` 只钉住安装顺序
-和已删除的名字。`CoronaEngine.script` 下的引擎对象模型曾作为第三组存在，随脚本运行时失去
-全部调用方后被删除。
+## 两个 Python 面
 
-## API 分层
+| 面 | 谁装 | 谁调 |
+|---|---|---|
+| 宿主支持：`send_log`、`python_runtime_phase`、`should_stop` | `host_support_bindings.cpp` | `host/logging.py`、`host/lifecycle.py`、`host/native.py` |
+| 场景接口：`dynamic_call`、`dynamic_functions` | `dynamic_bindings.cpp`（读 `DynamicFunctionRegistry`） | `sdk/calls.py` |
 
-- `include/corona/engine/engine_runtime_api.h`：C++ Engine Runtime 底层接口。
-- `src/systems/ui/cef/cef_v8_binding.cpp`：Web 唯一的 C++ 契约（typed V8 具名绑定）。
-- `src/systems/script/python/host_support_bindings.cpp`：`CoronaEngine` 顶层的宿主支持与 `InputEvent`。
-- `src/systems/ui/cef/cef_py_bind.cpp`：`CoronaEngine` 顶层的编辑器传输。
-- `editor/Frontend/src/api`：Vue 聚合契约 adapter。
-- `runtime/editor_host.py`：Python 宿主唯一入口——`WebBridgeService` 的服务白名单。
+第三面（`CoronaEngine.script` 引擎对象模型）随脚本运行时删除；没有 submodule。
 
-JSON manifest（api-name 表 + caller 掩码 + `EditorApiRegistry`/`NativeApiRegistry`）
-已删除；`api/editor_api.py` 与 `script_runtime/` 随脚本运行时一起删除，Python 只剩上面两组。
+`src/sdk_bridge` 在宿主初始化时就 `install()`（见
+[examples/engine/main.cpp](../examples/engine/main.cpp)），因此 Python 启动后可见全部
+`scene.*` / `actor.*` / `camera.*` / `model.*`；没装桥时 `sdk` 抛
+`BridgeError("NATIVE_UNAVAILABLE")`，而不是静默失败。
 
-底层接口只有一个 owner；跨层 adapter 不复制业务状态机。新增 Web 语义加一份 typed V8
-具名绑定（`editor_operation_table.h` 的一行），新增宿主支持再加一个 `m.def`；禁止新增第二份 schema。
+## 目录与依赖方向
 
-## Python 目录
+```
+main.py → host/bootstrap.py → host/lifecycle.py, host/loop.py, host/native.py
+sdk/*    → host/native.py          （只拿 dynamic_call，不 import archive）
+archive/*                          （不 import host 或 sdk：纯数据层）
+```
 
-| 目录 | 责任 |
-|---|---|
-| `main.py`、`runtime/bootstrap.py` | C++ 的 import 入口和一次性注册 |
-| `config` | 宿主启动路径和运行时配置值（不创建目录、不读配置文件） |
-| `runtime` | host、registry、生命周期和运行时数据 |
-| `plugins` | 项目存档服务，以及文件管理器使用的 Actor 模板 |
-
-历史 `api`、`backend`、`CoronaCore`、`CoronaPlugin`、`utils`、`scripts`、`script_runtime`
-目录已删除；仓内不再提供外部旧 import 兼容，新增代码不得重新引入这些路径。
+宿主不 import `sdk` 或 `archive`：入口只负责起停，不替调用方编排。
 
 ## 生命周期
 
-`runtime.editor_host` 负责 native module、Python service 注册、项目上下文、服务调用入口
-和关闭；`runtime.registry` 是唯一服务注册 owner。插件不自行创建第二个 host 或直接操作
-native 全局状态。
+```
+created → initializing → initialized → running → stop_requested → stopping → stopped
+```
 
-## 数据边界
+- 初始化幂等；关闭是终态，之后再 `start/initialize` 返回 `False`。
+- `main.loop()` 轮询 `should_stop()`，60 Hz 调 `update_runtime()`（相位上报 + 看门狗），
+  空闲睡 4 ms；退出时 `finally` 走同一条 `shutdown_runtime()`。
+- 看门狗用 `faulthandler`，2 秒无进展把线程栈写进
+  `<exe>/logs/python_faulthandler.log`；只在工作区启用，不覆盖帧间睡眠。
+- 解释器不做 `Py_Finalize`：清理必须发生在 `shutdown_runtime` 内。
 
-C++ 返回具名绑定定义的值对象。Python 可以维护任务状态和缓存，但不能把缓存当作场景
-事实；Vue 的状态也必须以 C++ 返回值或事件为准。
+## 线程与事实
 
-AI 功能由 Web 会话运行时承担：业务编排、模型网络请求、流式解析、队列、取消和内存密钥
-均在前端。主文档为独立面板提供启动会话。宿主保留通用项目文档读写，不注册 AITool。
+- Python 只在 script 线程运行（C++ 保证），不并发调用动态函数。
+- 写操作返回后要等宿主线程下一次 `tick()` 才落地；`scene.create` 返回的 id 立即可用，
+  但读到的是上一次提交值。
+- Python 里的任何缓存都只是任务状态，不是场景事实。
+
+## 不做的事
+
+- 不定义 Web → Python 的传输：前端 JSON 契约与队列绑定属于下一轮，由 C++ 侧决定。
+- 不在 Python 里推进帧。
+- 不提供第二份接口描述：函数名与参数形状的 owner 是 `src/sdk_bridge` 与绑定源码。
