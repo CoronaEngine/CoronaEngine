@@ -12,12 +12,16 @@
 
 #include <utility>
 #include <vector>
+#include <mutex>
 
 #include "scene_state.h"
 
 namespace Corona::Sdk {
 
 namespace {
+
+/// Short, never held across a call that waits for the DAG boundary.
+using SceneGuard = std::lock_guard<std::recursive_mutex>;
 
 detail::SoundRecord* live_sound(detail::SceneState& state, SoundId id) {
     if (id.bits == 0) return nullptr;
@@ -69,29 +73,54 @@ std::uint64_t import_audio(const std::string& path) {
 }  // namespace
 
 Status Scene::set_environment(const EnvironmentDesc& environment) {
-    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (!impl_) return Status::ShuttingDown;
 
-    if (impl_->environment_handle == 0) {
+    std::uintptr_t environment_handle = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        environment_handle = impl_->environment_handle;
+    }
+
+    // Creating the environment entity waits for a DAG boundary: never hold the scene lock for it.
+    if (environment_handle == 0) {
         Corona::Ecs::CreateEnvironmentPayload payload{};
         payload.environment.sun_position = ktm::fvec3{1.0f, 1.0f, 1.0f};
-        impl_->environment_handle =
-            Corona::Ecs::request_create_environment(std::move(payload));
-        if (impl_->environment_handle == 0) return Status::Internal;
+        environment_handle = Corona::Ecs::request_create_environment(std::move(payload));
+        if (environment_handle == 0) return Status::Internal;
+    }
+
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return Status::ShuttingDown;
+    if (impl_->environment_handle == 0) {
+        impl_->environment_handle = environment_handle;
         Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetEnvironment,
-                                   impl_->environment_handle);
+                                   environment_handle);
+    } else if (impl_->environment_handle != environment_handle) {
+        // Another thread created the scene's environment first; drop the loser instead of
+        // leaving an orphan.
+        (void)Corona::Ecs::request_destroy_entity(environment_handle, "duplicate_environment");
+        environment_handle = impl_->environment_handle;
     }
 
     Corona::EnvironmentCommandChannel::instance().commands().push(
-        environment_command(impl_->environment_handle, environment));
+        environment_command(environment_handle, environment));
     ++impl_->revision;
     return Status::Ok;
 }
 
 EnvironmentState Scene::environment() const {
-    if (!impl_ || !impl_->alive || impl_->environment_handle == 0) return EnvironmentState{};
+    if (!impl_) return EnvironmentState{};
+    std::uintptr_t environment_handle = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return EnvironmentState{};
+        environment_handle = impl_->environment_handle;
+    }
+    if (environment_handle == 0) return EnvironmentState{};
 
-    const auto view =
-        Corona::environment_view(impl_->environment_handle).value_or(Corona::EnvironmentSnapshotRow{});
+    const auto view = Corona::environment_view(environment_handle)
+                          .value_or(Corona::EnvironmentSnapshotRow{});
     EnvironmentState result;
     result.sun_direction = view.sun_direction;
     result.sun_intensity = view.sun_intensity;
@@ -104,32 +133,49 @@ EnvironmentState Scene::environment() const {
 }
 
 Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
-    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (!impl_) return Status::ShuttingDown;
     if (sound.path.empty()) return Status::InvalidArgument;
 
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+    }
+
+    // Importing may take a while; the scene lock stays out of it.
     const auto resource_id = import_audio(sound.path);
     if (resource_id == 0) return Status::IoError;
 
     auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus();
     if (event_bus == nullptr) return Status::ShuttingDown;
-    // acoustics_handle 0 is the non-spatial path: the sound has no position in the scene.
-    event_bus->publish<Corona::Events::PlayAudioEvent>({resource_id, sound.loop, 0});
 
     auto record = std::make_unique<detail::SoundRecord>();
     record->resource_id = resource_id;
     record->volume = sound.volume;
     record->alive = true;
 
-    const std::uint64_t index = impl_->sounds.size() + 1;
-    const std::uint32_t generation = record->generation;
-    impl_->sounds.push_back(std::move(record));
-    ++impl_->revision;
+    std::uint64_t sound_bits = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        const std::uint64_t index = impl_->sounds.size() + 1;
+        const std::uint32_t generation = record->generation;
+        sound_bits = make_handle(static_cast<std::uint32_t>(index), generation);
+        impl_->sounds.push_back(std::move(record));
+        ++impl_->revision;
+    }
 
-    return SoundId{make_handle(static_cast<std::uint32_t>(index), generation)};
+    // Publish after the record exists: a scene that died in between must not start a playback
+    // nothing tracks.
+    // acoustics_handle 0 is the non-spatial path: the sound has no position in the scene.
+    event_bus->publish<Corona::Events::PlayAudioEvent>({resource_id, sound.loop, 0});
+
+    return SoundId{sound_bits};
 }
 
 Status Scene::stop_sound(SoundId sound) {
-    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (!impl_) return Status::ShuttingDown;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return Status::ShuttingDown;
     auto* record = live_sound(*impl_, sound);
     if (record == nullptr) return Status::NotFound;
 
@@ -144,7 +190,9 @@ Status Scene::stop_sound(SoundId sound) {
 
 
 std::uint32_t Scene::sound_count() const {
-    if (!impl_ || !impl_->alive) return 0;
+    if (!impl_) return 0;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return 0;
     std::uint32_t count = 0;
     for (const auto& record : impl_->sounds) {
         if (record && record->alive) ++count;

@@ -139,6 +139,43 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
 
 
+SDK = ROOT / "src" / "sdk"
+
+# The scene SDK is called from CEF / Python / consumer threads; the registry belongs to the DAG
+# thread. It may enqueue structural commands and read published snapshots - nothing else.
+SDK_FORBIDDEN_ACCESS = (
+    "Ecs::try_get",
+    "Ecs::try_get_const",
+    "Ecs::get<",
+    "Ecs::emplace",
+    "Ecs::view<",
+    "Ecs::all_components",
+    "Ecs::World::instance",
+    "find_actor(",
+    "find_profiles(",
+    "find_geometry(",
+    "find_model_resource(",
+    "find_streaming(",
+    "find_model_path(",
+    "find_optics(",
+    "find_visibility(",
+    "find_transform(",
+)
+
+
+def test_the_scene_sdk_never_touches_the_registry_directly():
+    offenders = {}
+    for path in sorted(SDK.glob("*.cpp")):
+        text = read(path)
+        hit = sorted({name for name in SDK_FORBIDDEN_ACCESS if name in text})
+        if hit:
+            offenders[path.name] = hit
+    assert not offenders, (
+        "the scene SDK reads or writes the registry from its caller's thread; carry the value "
+        "in the structural payload, enqueue a command, or read the published snapshot "
+        f"instead: {offenders}")
+
+
 def registry_touches(path: Path):
     """[(line number, [token, ...], stripped line)] for every direct registry touch."""
     touches = []

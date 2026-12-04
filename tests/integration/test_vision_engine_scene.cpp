@@ -45,8 +45,9 @@ struct VisionEngineSceneTest {
     }
     static std::uintptr_t create_test_camera() {
         auto& hub = SharedDataHub::instance();
-        const auto handle = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
-        hub.seed_camera_snapshot(handle);
+        Corona::Ecs::CreateCameraPayload payload{};
+        const auto handle = Corona::Ecs::create_camera_entity(payload);
+        hub.seed_camera_snapshot(handle, payload.camera);
         return handle;
     }
     static void destroy_test_camera(std::uintptr_t handle) {

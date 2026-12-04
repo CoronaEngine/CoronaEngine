@@ -36,7 +36,7 @@ Engine& engine = Engine::instance();
 | 契约 | 内容 |
 |---|---|
 | 单引擎 | 一个进程只有一个 `Engine`；多世界用多场景 |
-| 线程 | `tick` / `initialize` / `shutdown` 只在同一线程调用；写可从任意线程；读任意线程不阻塞 |
+| 线程 | `tick` / `initialize` / `shutdown` 只在同一线程调用；写可从任意线程、下一次 tick 落地；读走快照，SDK 内部按场景串行化 |
 | 写延迟 | 写入入队，下一次 `tick()` 落地；读立刻返回新值（读己之写） |
 | 句柄 | 64 位；对象销毁后旧代理 `operator bool()` 为 false，操作返回 `StaleHandle` |
 
@@ -491,20 +491,26 @@ camera fov=45.0 near=0.10 far=1000.0
 
 | 操作 | 允许的线程 | 阻塞上限 |
 |---|---|---|
-| `initialize` / `shutdown` | 创建引擎的那一个线程 | 初始化需几秒（GPU 设备、系统） |
-| `tick(dt)` | 同上 | 等一次 tick 边界（≤200ms）+ 补足 `dt` |
+| `initialize` / `shutdown` | 创建引擎的那一个线程 | 初始化需几秒（GPU 设备、系统）；`shutdown` 与 `tick` 串行，不会在帧中途拆除 |
+| `tick(dt)` | 装配 UI/Display 时必须是初始化线程（SDL/CEF 在那里泵）；场景专用装配下任意单线程，并发调用会被串行化 | 等一次 tick 边界（≤200ms）+ 补足 `dt` |
 | `flush()` | 任意线程 | ≤100ms（超时返回 `Internal`） |
-| 结构操作（create/destroy actor/camera/scene） | 任意线程 | 结构命令需要等待 DAG 边界结算（一帧左右） |
+| 结构操作（create/destroy actor/camera/scene） | 任意线程 | 结构命令需要等待 DAG 边界结算（一帧左右）；SDK 自身的表由每场景互斥锁串行化 |
 | `import_model` | 任意线程 | **不阻塞**（异步解析） |
 | 写（set_transform / set_visible / set_pose / set_enabled / ...） | 任意线程 | 不阻塞（入队） |
-| 读（transform / pose / asset_state / assets / ...） | 任意线程 | 不阻塞（快照 ⊕ pending） |
+| 读（transform / pose / asset_state / assets / ...） | 任意线程 | 不阻塞（快照 ⊕ pending；引擎侧不等待 DAG） |
 
 规则：
 
-1. `initialize` / `tick` / `shutdown` 必须在同一个线程；
+1. `initialize` / `shutdown` 必须在同一个线程；装配 UI/Display 时 `tick` 也只能在那个线程
+   （SDL/CEF 的线程亲和），场景专用装配下 `tick` 可以从任意单线程调用，并发的 `tick` 由引擎
+   串行化；
 2. 写可以从任意线程发起，但**落地**发生在下一次 tick 边界；
 3. 读永远不会等待 DAG 线程，因此读到的可能是"刚写入但尚未落地"的值（读己之写）；
-4. 不要跨线程销毁 `Engine`——它是进程级单例，退出前在主线程 `shutdown()`。
+4. SDK 自己的句柄表（场景/actor/camera 记录）由**每场景一把递归互斥锁**保护：调用可以从任意
+   线程并发发起，临界区只包短操作，绝不跨"等待 DAG 边界"的调用；写线程之间、写与读之间不会
+   互相踩；
+5. 不要跨线程销毁 `Engine`——它是进程级单例，退出前在主线程 `shutdown()`。
+
 
 ---
 

@@ -61,7 +61,9 @@ void test_camera_seed_and_committed_read() {
 
     CHECK(!hub.camera_row(handle).has_value());
 
-    hub.seed_camera_snapshot(handle);
+    // The seeder takes the device value; these fixtures are single-threaded, so reading it back
+    // through find_camera is fine here (production code passes the create payload instead).
+    hub.seed_camera_snapshot(handle, *Corona::find_camera(handle));
     const auto row = hub.camera_row(handle);
     CHECK(row.has_value());
     CHECK(row->position.x == 1.0f && row->position.y == 2.0f && row->position.z == 3.0f);
@@ -84,7 +86,7 @@ void test_camera_pending_overlay() {
         camera->width = 800;
         camera->height = 600;
     }
-    hub.seed_camera_snapshot(handle);
+    hub.seed_camera_snapshot(handle, *Corona::find_camera(handle));
 
     Corona::CameraMoveCommand move{};
     move.camera_handle = handle;
@@ -520,9 +522,10 @@ void test_camera_api_construction_does_not_self_deadlock() {
     payload.camera.forward = ktm::fvec3{0.0f, 0.0f, 1.0f};
     payload.camera.world_up = ktm::fvec3{0.0f, 1.0f, 0.0f};
     payload.camera.fov = 45.0f;
+    const auto camera_device = payload.camera;
     const auto camera_handle = Corona::Ecs::create_camera_entity(std::move(payload));
     CHECK(camera_handle != 0);
-    Corona::SharedDataHub::instance().seed_camera_snapshot(camera_handle);
+    Corona::SharedDataHub::instance().seed_camera_snapshot(camera_handle, camera_device);
 
     const auto initial = Corona::SharedDataHub::instance().camera_view(camera_handle);
     CHECK(initial.position.z == -5.0f);   // 默认构造位置

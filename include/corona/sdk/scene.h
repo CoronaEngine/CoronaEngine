@@ -25,7 +25,7 @@ struct SceneId {
 class Scene {
    public:
     Scene() = default;
-    explicit operator bool() const noexcept;
+    explicit operator bool() const;
 
     [[nodiscard]] std::string name() const;
 

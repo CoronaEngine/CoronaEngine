@@ -556,6 +556,8 @@ struct GeometrySceneRow {
     std::size_t model_node_total{0};
     std::size_t model_node_roots{0};
     EntityId model_resource_handle{0};
+    /// 模型在 ResourceManager 里的句柄（读快照即可拿到，不必回头读 ECS）。
+    std::uint64_t model_id{0};
     std::optional<std::array<float, 6>> model_node_bounds;
     std::uint64_t collision_model_id{0};
     bool is_skinned{false};
@@ -949,6 +951,8 @@ class SharedDataHub {
     // profile 已删除 Storage：组件直接挂在实体上，句柄就是实体句柄。
 
     // actor 已删除 Storage：组件直接挂在实体上。
+    /// Owner thread only: writes StreamingPolicy through the registry. Off-thread callers carry
+    /// `pinned` in the actor create payload instead.
     void set_pinned(EntityId handle, bool pinned);
     [[nodiscard]] std::vector<EntityId> resolve_actor_geometry_handles(
         EntityId actor_handle);
@@ -996,7 +1000,7 @@ class SharedDataHub {
     void publish_camera_snapshot();
     /// 当前快照（任意线程，可为 nullptr）
     /// 创建相机时从槽位播种一行（主线程，仅创建路径），避免首帧读到空快照
-    void seed_camera_snapshot(EntityId camera_handle);
+    void seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device);
     /// 销毁相机时移除该行（避免把已释放的槽位暴露给读者）
     void remove_camera_snapshot_row(EntityId camera_handle);
     /// 读一行的已提交值（快照）

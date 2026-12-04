@@ -11,7 +11,7 @@ namespace Corona::Sdk {
 class Camera {
    public:
     Camera() = default;
-    explicit operator bool() const noexcept;
+    explicit operator bool() const;
 
     [[nodiscard]] CameraId id() const;
 

@@ -8,10 +8,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace Corona::Sdk {
 
 namespace {
+
+/// Short, never held across a call that waits for the DAG boundary.
+using SceneGuard = std::lock_guard<std::recursive_mutex>;
 
 detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id) {
     if (id.bits == 0) return nullptr;
@@ -57,7 +61,11 @@ Corona::CameraStateUpdateCommand projection_command(std::uintptr_t handle,
 }  // namespace
 
 Result<Camera> Scene::create_camera(const CameraDesc& desc) {
-    if (!impl_ || !impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
+    if (!impl_) return Status::ShuttingDown;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
+    }
 
     auto record = std::make_unique<detail::CameraRecord>();
 
@@ -73,31 +81,51 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
                             static_cast<float>(std::max(desc.view.height, 1));
     // The SDK has no surface concept: the host owns presentation.
     payload.camera.surface = nullptr;
+    // Seeding needs the device value the caller just built; reading it back from the registry
+    // after creation would be a non-owner-thread access.
+    const CameraDevice camera_device = payload.camera;
     record->handle = Corona::Ecs::request_create_camera(std::move(payload));
     if (record->handle == 0) return Status::Internal;
 
     auto& hub = Corona::SharedDataHub::instance();
     // Seed the first frame so a read between creation and the next Optics tick is not defaults.
-    hub.seed_camera_snapshot(record->handle);
+    hub.seed_camera_snapshot(record->handle, camera_device);
     hub.enqueue_camera_state_update(view_command(record->handle, desc.view));
 
     record->projection = desc.projection;
     hub.enqueue_camera_state_update(projection_command(record->handle, desc.projection));
     record->alive = true;
 
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddCamera,
-                               record->handle);
+    std::uint64_t camera_bits = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        // The scene may have been destroyed while the structural command was waiting.
+        if (!impl_->alive || impl_->scene_handle == 0) {
+            hub.enqueue_camera_release({.camera_handle = record->handle});
+            return Status::ShuttingDown;
+        }
 
-    const std::uint64_t index = impl_->cameras.size() + 1;
-    const std::uint32_t generation = record->generation;
-    impl_->cameras.push_back(std::move(record));
-    ++impl_->revision;
+        Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddCamera,
+                                   record->handle);
 
-    return Camera(impl_, camera_id(static_cast<std::size_t>(index), generation));
+        const std::uint64_t index = impl_->cameras.size() + 1;
+        const std::uint32_t generation = record->generation;
+        camera_bits = camera_id(static_cast<std::size_t>(index), generation).bits;
+        const auto handle = record->handle;
+        impl_->cameras.push_back(std::move(record));
+        // The engine auto-selects the first camera; mirror that so active_camera() answers
+        // without reading the registry.
+        if (impl_->active_camera == 0) impl_->active_camera = handle;
+        ++impl_->revision;
+    }
+
+    return Camera(impl_, CameraId{camera_bits});
 }
 
 Status Scene::destroy_camera(Camera camera) {
-    if (!impl_ || !impl_->alive) return Status::ShuttingDown;
+    if (!impl_) return Status::ShuttingDown;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return Status::ShuttingDown;
     if (!camera.scene_) return Status::NotFound;
     auto* record = live_camera(*impl_, camera.id_);
     if (record == nullptr) return Status::StaleHandle;
@@ -105,19 +133,35 @@ Status Scene::destroy_camera(Camera camera) {
     Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::RemoveCamera,
                                record->handle);
     Corona::SharedDataHub::instance().enqueue_camera_release({.camera_handle = record->handle});
+    const auto removed = record->handle;
     record->alive = false;
     ++record->generation;
+    // Mirror the engine's RemoveCamera rule: the next live camera takes over.
+    if (impl_->active_camera == removed) {
+        std::uintptr_t next = 0;
+        for (const auto& candidate : impl_->cameras) {
+            if (candidate && candidate->alive && candidate->handle != removed) {
+                next = candidate->handle;
+                break;
+            }
+        }
+        impl_->active_camera = next;
+    }
     ++impl_->revision;
     return Status::Ok;
 }
 
 Camera Scene::camera(CameraId id) const {
-    if (!impl_ || !impl_->alive || live_camera(*impl_, id) == nullptr) return Camera{};
+    if (!impl_) return Camera{};
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive || live_camera(*impl_, id) == nullptr) return Camera{};
     return Camera(impl_, id);
 }
 
 std::size_t Scene::camera_count() const {
-    if (!impl_ || !impl_->alive) return 0;
+    if (!impl_) return 0;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return 0;
     std::size_t count = 0;
     for (const auto& record : impl_->cameras) {
         if (record && record->alive) ++count;
@@ -127,7 +171,9 @@ std::size_t Scene::camera_count() const {
 
 std::vector<Camera> Scene::cameras() const {
     std::vector<Camera> result;
-    if (!impl_ || !impl_->alive) return result;
+    if (!impl_) return result;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return result;
     result.reserve(impl_->cameras.size());
     for (std::size_t i = 0; i < impl_->cameras.size(); ++i) {
         const auto& record = impl_->cameras[i];
@@ -147,14 +193,17 @@ std::vector<Camera> Scene::cameras() const {
 Camera::Camera(std::shared_ptr<Scene::Impl> scene, CameraId id)
     : scene_(std::move(scene)), id_(id) {}
 
-Camera::operator bool() const noexcept {
-    return scene_ != nullptr && live_camera(*scene_, id_) != nullptr;
+Camera::operator bool() const {
+    if (!scene_) return false;
+    SceneGuard lock(scene_->mutex);
+    return live_camera(*scene_, id_) != nullptr;
 }
 
 CameraId Camera::id() const { return id_; }
 
 Pose Camera::pose() const {
     if (!scene_) return Pose{};
+    SceneGuard lock(scene_->mutex);
     const auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Pose{};
 
@@ -170,6 +219,7 @@ Pose Camera::pose() const {
 
 Status Camera::set_pose(const Pose& pose) {
     if (!scene_) return Status::ShuttingDown;
+    SceneGuard lock(scene_->mutex);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
 
@@ -185,6 +235,7 @@ Status Camera::set_pose(const Pose& pose) {
 
 View Camera::view() const {
     if (!scene_) return View{};
+    SceneGuard lock(scene_->mutex);
     const auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return View{};
 
@@ -198,6 +249,7 @@ View Camera::view() const {
 
 Status Camera::set_view(const View& view) {
     if (!scene_) return Status::ShuttingDown;
+    SceneGuard lock(scene_->mutex);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
 
@@ -208,12 +260,14 @@ Status Camera::set_view(const View& view) {
 
 Projection Camera::projection() const {
     if (!scene_) return Projection{};
+    SceneGuard lock(scene_->mutex);
     const auto* record = live_camera(*scene_, id_);
     return record == nullptr ? Projection{} : record->projection;
 }
 
 Status Camera::set_projection(const Projection& projection) {
     if (!scene_) return Status::ShuttingDown;
+    SceneGuard lock(scene_->mutex);
     auto* record = live_camera(*scene_, id_);
     if (record == nullptr || record->handle == 0) return Status::StaleHandle;
     if (!std::isfinite(projection.near_plane) || !std::isfinite(projection.far_plane) ||
