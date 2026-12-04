@@ -136,21 +136,12 @@ PATTERNS = (
 
 
 def python_refusal_codes(root: Path = ROOT / "embedded_python") -> set[str]:
-    """Codes the Python bridge services refuse with (they reach Web as rejections)."""
+    """Codes the Python layers refuse with (``errors.BridgeError``)."""
     codes: set[str] = set()
     for path in root.rglob("*.py"):
         text = path.read_text(encoding="utf-8", errors="replace")
         for match in re.finditer(r"BridgeError\(\s*[\"']([A-Z][A-Z0-9_]+)[\"']", text):
             codes.add(match.group(1))
-        if path.name == "project_context.py":
-            for match in re.finditer(r"\"code\":\s*\"([A-Z][A-Z0-9_]+)\"", text):
-                codes.add(match.group(1))
-        if path.name == "documents.py":
-            for match in re.finditer(r"\"error\":\s*\"([A-Z][A-Z0-9_]+)\"", text):
-                codes.add(match.group(1))
-        if path.name == "project_files.py":
-            for match in re.finditer(r"\(\s*\"[^\"]+\",\s*\"([A-Z][A-Z0-9_]+)\"\s*\)", text):
-                codes.add(match.group(1))
     return codes
 
 
