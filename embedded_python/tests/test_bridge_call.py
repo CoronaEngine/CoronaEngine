@@ -1,10 +1,10 @@
-"""The SDK wrappers translate native behaviour into the codes callers branch on."""
+"""The bridge wrapper translates native behaviour into the codes callers branch on."""
 
 import pytest
 
+from bridge import available, call
 from errors import BridgeError
 from host import native
-from sdk import actor, calls, scene
 
 
 class FakeModule:
@@ -39,7 +39,7 @@ def test_a_call_forwards_the_registered_name_and_arguments():
     module = FakeModule(results={"scene.create": 7})
     native.install(module)
 
-    assert scene.create("main") == 7
+    assert call("scene.create", "main") == 7
     assert module.calls == [("scene.create", ("main",))]
 
 
@@ -47,13 +47,13 @@ def test_a_description_is_passed_through_unchanged():
     module = FakeModule(results={"actor.create": 3})
     native.install(module)
 
-    assert actor.create(1, {"name": "box"}) == 3
+    assert call("actor.create", 1, {"name": "box"}) == 3
     assert module.calls == [("actor.create", (1, {"name": "box"}))]
 
 
 def test_a_missing_module_is_native_unavailable():
     with pytest.raises(BridgeError) as error:
-        scene.create()
+        call("scene.create")
     assert error.value.code == "NATIVE_UNAVAILABLE"
 
 
@@ -61,7 +61,7 @@ def test_a_module_without_dynamic_call_is_native_unavailable():
     native.install(object())
 
     with pytest.raises(BridgeError) as error:
-        scene.create()
+        call("scene.create")
     assert error.value.code == "NATIVE_UNAVAILABLE"
 
 
@@ -69,7 +69,7 @@ def test_a_native_error_becomes_service_failed():
     native.install(FakeModule(error=ValueError("unknown function: scene.create")))
 
     with pytest.raises(BridgeError) as error:
-        scene.create()
+        call("scene.create")
     assert error.value.code == "SERVICE_FAILED"
     assert "unknown function" in error.value.message
 
@@ -78,9 +78,9 @@ def test_available_queries_the_registry_every_time():
     module = FakeModule(functions=["scene.create"])
     native.install(module)
 
-    assert calls.available() == ["scene.create"]
+    assert available() == ["scene.create"]
     module.functions = ["scene.create", "actor.create"]
-    assert calls.available() == ["scene.create", "actor.create"]
+    assert available() == ["scene.create", "actor.create"]
 
 
 def test_should_stop_reports_the_host_flag():

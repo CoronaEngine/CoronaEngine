@@ -1,8 +1,9 @@
 """Editor runtime lifecycle: one state machine, one watchdog, one shutdown path.
 
 The service registry and the Web dispatcher are gone: Web -> Python has no transport any more,
-and Python reaches the scene through ``sdk``. What remains is what the two host entrypoints
-need - an idempotent start, a stop flag, a frame hook and a single shutdown path.
+and Python reaches the scene through the native module's dynamic namespaces. What remains is what
+the two host entrypoints need - an idempotent start, a stop flag, a frame hook and a single
+shutdown path.
 """
 
 import logging

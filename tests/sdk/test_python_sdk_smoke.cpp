@@ -1,10 +1,10 @@
-// End-to-end: the Python wrapper package (`embedded_python/sdk`) drives the real scene SDK
-// through the same dynamic-function registry the CEF bridge installs.
+// End-to-end: the native module's generated namespaces (`CoronaEngine.scene.create(...)`) drive
+// the real scene SDK through the same dynamic-function registry the CEF bridge installs.
 //
-// The static guard only compares names between `embedded_python/sdk` and `sdk_bridge.cpp`. This
-// test proves the two halves agree on the wire: arguments, JSON shapes, handles and the resulting
-// engine state. It embeds CPython, imports the `CoronaEngine` module exactly as the engine's
-// script host does, and runs the wrapper code against a live engine.
+// The static guard only compares names between `embedded_python/mcp_server` and `sdk_bridge.cpp`.
+// This test proves the two halves agree on the wire: arguments, JSON shapes, handles and the
+// resulting engine state. It embeds CPython, imports the `CoronaEngine` module exactly as the
+// engine's script host does, and runs the namespace calls against a live engine.
 
 #include <corona/sdk/bridge.h>
 #include <corona/sdk/corona_sdk.h>
@@ -84,29 +84,30 @@ int main() {
                             std::string{CORONA_TEST_EMBEDDED_PYTHON} + "')\n";
     CHECK(run_python(bootstrap));
 
-    // 4. The documented wrapper surface, exercised through dynamic_call.
+    // 4. The namespaces the dynamic binding generates, exercised directly (no sdk/ package).
     const char* smoke = R"PY(
-from sdk import actor as sdk_actor
-from sdk import scene as sdk_scene
+import CoronaEngine as ce
 
-sid = sdk_scene.create("py-smoke")
+assert hasattr(ce, "scene") and hasattr(ce, "actor"), dir(ce)
+
+sid = ce.scene.create("py-smoke")
 assert isinstance(sid, int) and sid > 0, sid
 
-aid = sdk_actor.create(sid, {"name": "py-box", "guid": "py-smoke-box"})
+aid = ce.actor.create(sid, {"name": "py-box", "guid": "py-smoke-box"})
 assert isinstance(aid, int) and aid > 0, aid
 
-info = sdk_actor.info(sid, aid)
+info = ce.actor.info(sid, aid)
 assert info.get("name") == "py-box", info
 assert info.get("guid") == "py-smoke-box", info
 
-listed = sdk_actor.list(sid)
+listed = ce.actor.list(sid)
 assert any(row.get("id") == aid for row in listed), listed
 
-state = sdk_actor.asset_state(sid, aid)
+state = ce.actor.asset_state(sid, aid)
 assert state in ("queued", "loading", "ready"), state
 
-assert isinstance(sdk_scene.environment(sid), dict)
-assert isinstance(sdk_scene.info(sid), dict)
+assert isinstance(ce.scene.environment(sid), dict)
+assert isinstance(ce.scene.info(sid), dict)
 )PY";
     CHECK(run_python(smoke));
 

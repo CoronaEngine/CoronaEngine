@@ -1,8 +1,9 @@
 """Rules about the Python face: what it may reach, and what the module must keep installing.
 
 There are two Python surfaces and no third: the host support entries the embedded runtime calls,
-and the process-wide dynamic registry the scene SDK fills. The archive layer is pure Python and
-never touches either.
+and the process-wide dynamic registry, which the native module re-exports as namespaces
+(``CoronaEngine.scene.create``) and the MCP tools reach through ``bridge.call``. The archive layer
+is pure Python and never touches either.
 """
 from pathlib import Path
 import re
@@ -16,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 MODULE = ROOT / "src/systems/script/python/corona_engine_module.cpp"
 LOADER = "embedded_python/host/native.py"
-SDK_DIR = ROOT / "embedded_python/sdk"
+MCP_DIR = ROOT / "embedded_python/mcp_server"
 SDK_BRIDGE = ROOT / "src/sdk_bridge/sdk_bridge.cpp"
 
 # A file binds into the module if it declares a module-level `m.def("name"`, a
@@ -84,7 +85,7 @@ def _surface() -> tuple[dict[str, int], list[str], dict[str, str]]:
 
 def _called_by_python() -> set[str]:
     names = set()
-    for path in sorted(SDK_DIR.glob("*.py")):
+    for path in sorted(MCP_DIR.glob("*.py")):
         text = path.read_text(encoding="utf-8")
         names.update(re.findall(r'call\(\s*"([\w.]+)"', text))
     return names
@@ -140,18 +141,18 @@ def test_the_python_face_does_not_bypass_the_dynamic_registry():
         assert not list(SRC.rglob(retired)), f"{retired} came back"
 
 
-def test_the_sdk_package_only_calls_registered_dynamic_functions():
+def test_the_mcp_tools_only_call_registered_dynamic_functions():
     called = _called_by_python()
     registered = _registered_by_sdk_bridge()
 
-    assert called, "the sdk package calls no dynamic function - did the wrappers change shape?"
+    assert called, "the MCP tools call no dynamic function - did the wrappers change shape?"
     assert registered, "src/sdk_bridge registers no dynamic function - did the bridge change?"
     assert called - registered == set(), (
-        f"the sdk package calls names the bridge does not register: "
+        f"the MCP tools call names the bridge does not register: "
         f"{sorted(called - registered)}")
     assert {name for name in called
             if not name.startswith(python_surface.SDK_PREFIXES)} == set(), (
-        f"the sdk package calls outside its namespaces: {sorted(called)}")
+        f"the MCP tools call outside their namespaces: {sorted(called)}")
 
 
 def test_the_groups_do_not_overlap():

@@ -5,6 +5,7 @@
 #include <nanobind/stl/string.h>
 
 #include <cctype>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -23,6 +24,10 @@ using Corona::DynamicBinding::prepare_arguments;
 
 // 故意不析构：Python 解释器 finalize 之后再释放 nb::object 会踩到已销毁的运行时。
 nb::object* g_module = nullptr;
+
+// The namespace attributes created by the last refresh, so a function group that disappears can
+// be removed from the module instead of leaving a stale `CoronaEngine.scene` behind.
+std::vector<std::string> g_namespace_groups;
 
 nb::object json_module() {
     return nb::module_::import_("json");
@@ -130,7 +135,6 @@ bool is_identifier(const std::string& name) {
 }
 
 }  // namespace
-
 nanobind::object call_dynamic(const std::string& name, nanobind::tuple arguments) {
     return dispatch(name, arguments);
 }
@@ -158,14 +162,65 @@ void refresh_dynamic_bindings() {
     if (g_module == nullptr) {
         return;
     }
-    for (const auto& function : DynamicFunctionRegistry::instance().snapshot()) {
-        if (!is_identifier(function.name)) {
-            continue;  // 点名形式的接口只能走 dynamic_call
+    // Refresh runs at module init (GIL held) and may run later from C++ after a plugin registers
+    // functions; Ensure is recursive-safe, so pay for it only when the caller does not hold it.
+    const bool already_held = PyGILState_Check() != 0;
+    const PyGILState_STATE gil = already_held ? PyGILState_LOCKED : PyGILState_Ensure();
+    const auto release_gil = [&] {
+        if (!already_held) PyGILState_Release(gil);
+    };
+
+    try {
+        // Dotted names become namespaces: CoronaEngine.scene.create(...). The registry keeps the
+        // names, so nothing here is handwritten per interface.
+        nb::object types = nb::module_::import_("types");
+        std::map<std::string, nb::object> groups;
+        std::vector<std::string> group_names;
+        for (const auto& function : DynamicFunctionRegistry::instance().snapshot()) {
+            const auto dot = function.name.find('.');
+            if (dot == std::string::npos) {
+                if (!is_identifier(function.name)) {
+                    continue;
+                }
+                const std::string name = function.name;
+                (*g_module).attr(name.c_str()) = nb::cpp_function(
+                    [name](nb::args arguments) { return dispatch(name, arguments); });
+                continue;
+            }
+            const std::string group = function.name.substr(0, dot);
+            const std::string leaf = function.name.substr(dot + 1);
+            if (!is_identifier(group) || !is_identifier(leaf)) {
+                continue;
+            }
+            auto it = groups.find(group);
+            if (it == groups.end()) {
+                it = groups.emplace(group, types.attr("SimpleNamespace")()).first;
+                group_names.push_back(group);
+            }
+            const std::string name = function.name;
+            it->second.attr(leaf.c_str()) = nb::cpp_function(
+                [name](nb::args arguments) { return dispatch(name, arguments); },
+                nb::name(leaf.c_str()));
         }
-        const std::string name = function.name;
-        (*g_module).attr(name.c_str()) = nb::cpp_function(
-            [name](nb::args arguments) { return dispatch(name, arguments); });
+
+        for (auto& [group, namespace_object] : groups) {
+            (*g_module).attr(group.c_str()) = namespace_object;
+        }
+
+        for (const std::string& stale : g_namespace_groups) {
+            if (groups.find(stale) != groups.end()) {
+                continue;
+            }
+            if (PyObject_DelAttrString(g_module->ptr(), stale.c_str()) != 0) {
+                PyErr_Clear();
+            }
+        }
+        g_namespace_groups = std::move(group_names);
+    } catch (...) {
+        release_gil();
+        throw;
     }
+    release_gil();
 }
 
 }  // namespace Corona::Script::Python
