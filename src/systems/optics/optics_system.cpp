@@ -704,14 +704,11 @@ void prepare_enabled_denoiser_for_runtime_switch(vision::Pipeline& pipeline) {
 
 void apply_pending_default_surface_camera_update() {
     auto& hub = Corona::SharedDataHub::instance();
-    // 默认 surface 是标量设置：版本号没变就不用重扫相机。
-    static std::uint64_t applied_version = 0;
-    const auto version = hub.default_surface_version();
-    if (version == applied_version) return;
-    applied_version = version;
-
     const auto update = hub.default_surface();
-    if (!update) return;
+    if (!update || update->surface == nullptr) return;
+    // Scanned every frame instead of only when the surface version changes: a camera created
+    // after the host published its main surface still has to be bound to it, otherwise a scene
+    // created at runtime renders into nothing. The loop is a handful of cameras.
     for (const auto& scene : Corona::all_scenes()) {
         if (!scene.enabled) continue;
         auto camera = Corona::find_camera(select_scene_camera_handle(scene));
