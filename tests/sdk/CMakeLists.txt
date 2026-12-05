@@ -35,6 +35,41 @@ target_link_libraries(corona_sdk_scene_tests PRIVATE corona::sdk CoronaEngine)
 corona_resource_copy_runtime_dlls(corona_sdk_scene_tests)
 add_test(NAME SdkSceneTests COMMAND corona_sdk_scene_tests)
 
+# End-to-end: the Python wrapper package drives the scene SDK through the dynamic registry.
+if(NOT Python_BASE_PREFIX)
+    message(FATAL_ERROR
+        "[tests/sdk] SdkPythonBridgeTests needs Python_BASE_PREFIX (corona_python.cmake) to point "
+        "the embedded interpreter at its standard library")
+endif()
+add_executable(corona_sdk_python_smoke_tests test_python_sdk_smoke.cpp)
+target_link_libraries(corona_sdk_python_smoke_tests PRIVATE
+    corona::sdk_bridge
+    corona::sdk_full
+    CoronaEngine
+    Python::Python
+)
+target_compile_definitions(corona_sdk_python_smoke_tests PRIVATE
+    CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
+    CORONA_TEST_PYTHON_EXE="${Python_EXECUTABLE}"
+    CORONA_TEST_EMBEDDED_PYTHON="${PROJECT_SOURCE_DIR}/embedded_python"
+)
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_python_smoke_tests)
+endif()
+if(WIN32)
+    # Py_InitializeFromConfig needs the interpreter DLL next to the executable; the SDK tests do
+    # not link the script system, so nothing else deploys it.
+    file(GLOB _corona_python_dlls "${Python_BASE_PREFIX}/python3*.dll")
+    if(_corona_python_dlls)
+        add_custom_command(TARGET corona_sdk_python_smoke_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_corona_python_dlls}
+                    "$<TARGET_FILE_DIR:corona_sdk_python_smoke_tests>"
+        )
+    endif()
+endif()
+add_test(NAME SdkPythonBridgeTests COMMAND corona_sdk_python_smoke_tests)
+set_tests_properties(SdkPythonBridgeTests PROPERTIES TIMEOUT 120)
+
 # Legacy per-system-thread assembly: tick() must pace, not wait out the boundary budget.
 add_executable(corona_sdk_engine_fallback_tests test_engine_fallback.cpp)
 target_link_libraries(corona_sdk_engine_fallback_tests PRIVATE corona::sdk CoronaEngine)

@@ -35,10 +35,13 @@ C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用
 
 ## 边界
 
-- **Python 不持 tick**：`Corona::Sdk::Engine::tick()` 必须在调用 `initialize()` 的线程；
-  Python 的写入入队，由宿主线程落地，Python 只读已提交值。
+- **Python 不推进帧**：`tick()` / `pump_ui()` 都由宿主线程调用；Python 的写入入队，由 DAG 边界
+  落地，Python 只读已发布快照。
 - **只有一份 schema**：`sdk/` 只按名字调已注册的动态函数，不复制参数形状；桥那一侧
   （`src/sdk_bridge`）是唯一 owner。
+- **端到端验证**：`sdk/` 与 C++ 动态函数表除了静态名字守卫，还有
+  [tests/sdk/test_python_sdk_smoke.cpp](../tests/sdk/test_python_sdk_smoke.cpp) 跑真实引擎 +
+  嵌入式 CPython，用 `sdk.*` 建场景/建 Actor 并回读。
 - **archive 不依赖原生模块**：`archive/` 不 import `host/` 或 `sdk/`，可单独测试。
 
 ## 文档
