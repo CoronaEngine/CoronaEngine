@@ -4,12 +4,14 @@ add_library(corona_sdk_bridge STATIC
     sdk_bridge.cpp
     sdk_json.cpp
     sdk_json.h
+    sdk_schema.h
 )
 
 add_library(corona::sdk_bridge ALIAS corona_sdk_bridge)
 
 target_include_directories(corona_sdk_bridge
     PUBLIC $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
 target_compile_features(corona_sdk_bridge PUBLIC cxx_std_20)

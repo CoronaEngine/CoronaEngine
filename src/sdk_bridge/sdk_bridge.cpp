@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "sdk_json.h"
+#include "sdk_schema.h"
 
 namespace Corona::Sdk::Bridge {
 namespace {
@@ -179,6 +180,55 @@ void add(std::string name,
     }
 }
 
+// Typed dispatch: the handler's own signature says how each argument is decoded, so the registry
+// line carries no JSON plumbing. `arg_decoder<T>` is the bridge from DynamicValue to the C++ type
+// a handler asks for.
+template <class T>
+struct arg_decoder {
+    static T get(const DynamicArgs& args, std::size_t index) {
+        return decode_json<T>(as_json(args[index]));
+    }
+};
+
+template <>
+struct arg_decoder<std::uint32_t> {
+    static std::uint32_t get(const DynamicArgs& args, std::size_t index) {
+        return as_id(args[index]);
+    }
+};
+
+template <>
+struct arg_decoder<std::string> {
+    static std::string get(const DynamicArgs& args, std::size_t index) {
+        return as_string(args[index]);
+    }
+};
+
+template <>
+struct arg_decoder<bool> {
+    static bool get(const DynamicArgs& args, std::size_t index) {
+        return std::get<bool>(args[index]);
+    }
+};
+
+template <>
+struct arg_decoder<Json> {
+    static Json get(const DynamicArgs& args, std::size_t index) { return as_json(args[index]); }
+};
+
+template <class... Args, std::size_t... Index>
+DynamicValue invoke_typed(DynamicValue (*handler)(Args...), const DynamicArgs& args,
+                          std::index_sequence<Index...>) {
+    return handler(arg_decoder<std::remove_cvref_t<Args>>::get(args, Index)...);
+}
+
+template <class... Args>
+void add_typed(std::string name, std::vector<ParamSpec> params,
+               DynamicValue (*handler)(Args...)) {
+    add(std::move(name), std::move(params), [handler](const DynamicArgs& args) {
+        return invoke_typed(handler, args, std::index_sequence_for<Args...>{});
+    });
+}
 
 Json actor_json(std::uint32_t scene_id, const Actor& actor) {
     const Json info{{"id", actor_id_for(scene_id, actor)},
@@ -188,6 +238,321 @@ Json actor_json(std::uint32_t scene_id, const Actor& actor) {
                     {"asset", to_json(actor.asset_state())},
                     {"transform", to_json(actor.transform())}};
     return info;
+}
+
+// ============================================================================
+// Handlers. The registration table below owns names, parameter specs and JSON decoding; these
+// functions own the scene semantics.
+// ============================================================================
+
+DynamicValue do_engine_info() {
+    Engine& engine = Engine::instance();
+    return json_result(Json{{"version", "0.5.0"},
+                            {"initialized", static_cast<bool>(engine)},
+                            {"should_exit", engine.should_exit()}});
+}
+
+DynamicValue do_engine_exit() {
+    Engine::instance().request_exit();
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_list() {
+    Json list = Json::array();
+    auto& state = tables();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    for (const auto& [id, scene] : state.scenes) {
+        if (!scene) {
+            continue;
+        }
+        list.push_back(Json{{"id", id},
+                            {"name", scene.name()},
+                            {"enabled", scene.enabled()},
+                            {"simulation", scene.simulation_enabled()}});
+    }
+    return json_result(list);
+}
+
+DynamicValue do_scene_create(const std::string& name) {
+    SceneDesc desc{};
+    corona_scene_desc_default(&desc);
+    desc.name = name;
+
+    Scene scene = unwrap(Engine::instance().create_scene(desc), "create_scene");
+
+    auto& state = tables();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    const std::uint32_t id = state.allocate();
+    state.scenes.emplace(id, scene);
+    return DynamicValue{static_cast<std::int64_t>(id)};
+}
+
+DynamicValue do_scene_destroy(std::uint32_t id) {
+    Scene scene;
+    {
+        auto& state = tables();
+        std::lock_guard<std::mutex> lock(state.mutex);
+        const auto found = state.scenes.find(id);
+        if (found == state.scenes.end()) {
+            fail("unknown scene " + std::to_string(id));
+        }
+        scene = found->second;
+
+        for (auto it = state.actors.begin(); it != state.actors.end();) {
+            it = it->second.scene == id ? state.actors.erase(it) : std::next(it);
+        }
+        for (auto it = state.cameras.begin(); it != state.cameras.end();) {
+            it = it->second.scene == id ? state.cameras.erase(it) : std::next(it);
+        }
+        for (auto it = state.models.begin(); it != state.models.end();) {
+            it = it->second.scene == id ? state.models.erase(it) : std::next(it);
+        }
+        state.scenes.erase(found);
+    }
+    check(Engine::instance().destroy_scene(scene), "destroy_scene");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_info(std::uint32_t id) {
+    Scene scene = scene_or_throw(id);
+    const Camera active = scene.active_camera();
+    Json info{{"id", id},
+              {"name", scene.name()},
+              {"enabled", scene.enabled()},
+              {"simulation", scene.simulation_enabled()},
+              {"assets", to_json(scene.assets())},
+              {"bounds", to_json(scene.bounds())},
+              {"actors", scene.actor_count()},
+              {"cameras", scene.camera_count()},
+              {"active_camera", active ? Json(static_cast<std::int64_t>(camera_id_for(id, active)))
+                                       : Json(nullptr)}};
+    return json_result(info);
+}
+
+DynamicValue do_scene_set_name(std::uint32_t scene, const std::string& name) {
+    check(scene_or_throw(scene).set_name(name), "set_name");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_set_enabled(std::uint32_t scene, bool enabled) {
+    check(scene_or_throw(scene).set_enabled(enabled), "set_enabled");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_set_simulation_enabled(std::uint32_t scene, bool enabled) {
+    check(scene_or_throw(scene).set_simulation_enabled(enabled), "set_simulation_enabled");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_assets(std::uint32_t scene) {
+    return json_result(to_json(scene_or_throw(scene).assets()));
+}
+
+DynamicValue do_scene_set_environment(std::uint32_t scene, const EnvironmentDesc& environment) {
+    check(scene_or_throw(scene).set_environment(environment), "set_environment");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_environment(std::uint32_t scene) {
+    return json_result(to_json(scene_or_throw(scene).environment()));
+}
+
+DynamicValue do_actor_list(std::uint32_t scene_id) {
+    Scene scene = scene_or_throw(scene_id);
+    Json list = Json::array();
+    for (const Actor& actor : scene.actors()) {
+        if (actor) {
+            list.push_back(actor_json(scene_id, actor));
+        }
+    }
+    return json_result(list);
+}
+
+DynamicValue do_actor_create(std::uint32_t scene_id, const ActorDesc& actor_desc) {
+    Scene scene = scene_or_throw(scene_id);
+
+    ActorDesc desc = actor_desc;
+    if (desc.geometry.has_value() && desc.geometry->model_id != 0) {
+        // 句柄回译：前端拿到的是桥接表里的小整数，SDK 要引擎的 64 位 ModelId。
+        desc.geometry->model_id =
+            model_bits_or_throw(scene_id, static_cast<std::uint32_t>(desc.geometry->model_id));
+    }
+    Actor actor = unwrap(scene.create_actor(desc), "create_actor");
+    emit_scene_changed(scene_id);
+    return DynamicValue{static_cast<std::int64_t>(actor_id_for(scene_id, actor))};
+}
+
+DynamicValue do_actor_destroy(std::uint32_t scene_id, std::uint32_t actor_id) {
+    Scene scene = scene_or_throw(scene_id);
+    const Actor actor = actor_or_throw(actor_id);
+    check(scene.destroy_actor(actor), "destroy_actor");
+
+    auto& state = tables();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.actors.erase(actor_id);
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_info(std::uint32_t scene_id, std::uint32_t actor_id) {
+    const Actor actor = actor_or_throw(actor_id);
+    Json info = actor_json(scene_id, actor);
+    info["bounds"] = to_json(actor.bounds());
+    info["materials"] = Json::array();
+    for (const MaterialOverride& material : actor.material_overrides()) {
+        info["materials"].push_back(to_json(material));
+    }
+    return json_result(info);
+}
+
+DynamicValue do_actor_set_transform(std::uint32_t scene, std::uint32_t actor,
+                                    const Transform& transform) {
+    (void)scene;
+    check(actor_or_throw(actor).set_transform(transform), "set_transform");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_transform(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    return json_result(to_json(actor_or_throw(actor).transform()));
+}
+
+DynamicValue do_actor_set_visible(std::uint32_t scene, std::uint32_t actor, bool visible) {
+    (void)scene;
+    check(actor_or_throw(actor).set_visible(visible), "set_visible");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_set_name(std::uint32_t scene, std::uint32_t actor,
+                               const std::string& name) {
+    (void)scene;
+    check(actor_or_throw(actor).set_name(name), "set_name");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_set_materials(std::uint32_t scene, std::uint32_t actor,
+                                    const Json& materials) {
+    (void)scene;
+    if (!materials.is_array()) {
+        fail("materials must be an array");
+    }
+    std::vector<MaterialOverride> overrides;
+    overrides.reserve(materials.size());
+    for (const Json& entry : materials) {
+        overrides.push_back(material_from(entry));
+    }
+    check(actor_or_throw(actor).set_material_overrides(overrides), "set_material_overrides");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_bounds(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    return json_result(to_json(actor_or_throw(actor).bounds()));
+}
+
+DynamicValue do_actor_asset_state(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    return json_result(to_json(actor_or_throw(actor).asset_state()));
+}
+
+DynamicValue do_camera_list(std::uint32_t scene_id) {
+    Scene scene = scene_or_throw(scene_id);
+    const Camera active = scene.active_camera();
+    const std::uint32_t active_id = active ? camera_id_for(scene_id, active) : 0;
+
+    // 桥接表记录了这个场景里通过桥创建的相机；Scene 没有公开枚举接口。
+    Json list = Json::array();
+    {
+        auto& state = tables();
+        std::lock_guard<std::mutex> lock(state.mutex);
+        for (const auto& [id, entry] : state.cameras) {
+            if (entry.scene != scene_id || !entry.camera) {
+                continue;
+            }
+            const Camera& camera = entry.camera;
+            list.push_back(Json{{"id", id},
+                                {"active", id == active_id},
+                                {"pose", to_json(camera.pose())},
+                                {"view", to_json(camera.view())},
+                                {"projection", to_json(camera.projection())}});
+        }
+    }
+    return json_result(list);
+}
+
+DynamicValue do_camera_create(std::uint32_t scene_id, const CameraDesc& desc) {
+    Scene scene = scene_or_throw(scene_id);
+    Camera camera = unwrap(scene.create_camera(desc), "create_camera");
+    return DynamicValue{static_cast<std::int64_t>(camera_id_for(scene_id, camera))};
+}
+
+DynamicValue do_camera_destroy(std::uint32_t scene, std::uint32_t camera_id) {
+    Scene scene_or_fail = scene_or_throw(scene);
+    check(scene_or_fail.destroy_camera(camera_or_throw(camera_id)), "destroy_camera");
+
+    auto& state = tables();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.cameras.erase(camera_id);
+    return DynamicValue{};
+}
+
+DynamicValue do_camera_info(std::uint32_t scene, std::uint32_t camera) {
+    (void)scene;
+    const Camera camera_value = camera_or_throw(camera);
+    return json_result(Json{{"pose", to_json(camera_value.pose())},
+                            {"view", to_json(camera_value.view())},
+                            {"projection", to_json(camera_value.projection())}});
+}
+
+DynamicValue do_camera_set_pose(std::uint32_t scene, std::uint32_t camera, const Pose& pose) {
+    (void)scene;
+    check(camera_or_throw(camera).set_pose(pose), "set_pose");
+    return DynamicValue{};
+}
+
+DynamicValue do_camera_set_view(std::uint32_t scene, std::uint32_t camera, const View& view) {
+    (void)scene;
+    check(camera_or_throw(camera).set_view(view), "set_view");
+    return DynamicValue{};
+}
+
+DynamicValue do_camera_set_projection(std::uint32_t scene, std::uint32_t camera,
+                                      const Projection& projection) {
+    (void)scene;
+    check(camera_or_throw(camera).set_projection(projection), "set_projection");
+    return DynamicValue{};
+}
+
+DynamicValue do_camera_set_active(std::uint32_t scene, std::uint32_t camera) {
+    Scene scene_value = scene_or_throw(scene);
+    check(scene_value.set_active_camera(camera_or_throw(camera)), "set_active_camera");
+    return DynamicValue{};
+}
+
+DynamicValue do_model_import(std::uint32_t scene_id, const std::string& path,
+                             const GeometryDesc& desc) {
+    Scene scene = scene_or_throw(scene_id);
+    const ModelId model = unwrap(scene.import_model(path, desc), "import_model");
+
+    auto& state = tables();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    const std::uint32_t id = state.allocate();
+    state.models.emplace(id, ModelEntry{scene_id, model});
+    return DynamicValue{static_cast<std::int64_t>(id)};
+}
+
+DynamicValue do_model_state(std::uint32_t scene, std::uint32_t model) {
+    Scene scene_value = scene_or_throw(scene);
+    return json_result(to_json(scene_value.model_state(model_or_throw(model))));
+}
+
+DynamicValue do_model_release(std::uint32_t scene, std::uint32_t model_id) {
+    Scene scene_value = scene_or_throw(scene);
+    check(scene_value.release_model(model_or_throw(model_id)), "release_model");
+
+    auto& state = tables();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    state.models.erase(model_id);
+    return DynamicValue{};
 }
 
 }  // namespace
@@ -200,371 +565,90 @@ void install() {
     installed = true;
 
     // ---- engine ---------------------------------------------------------------
-    add("engine.info", {}, [](const DynamicArgs&) {
-        Engine& engine = Engine::instance();
-        return json_result(Json{{"version", "0.5.0"},
-                                {"initialized", static_cast<bool>(engine)},
-                                {"should_exit", engine.should_exit()}});
-    });
-
-    add("engine.exit", {}, [](const DynamicArgs&) {
-        Engine::instance().request_exit();
-        return DynamicValue{};
-    });
+    add_typed("engine.info", {}, &do_engine_info);
+    add_typed("engine.exit", {}, &do_engine_exit);
 
     // ---- scene ----------------------------------------------------------------
-    add("scene.list", {}, [](const DynamicArgs&) {
-        Json list = Json::array();
-        auto& state = tables();
-        std::lock_guard<std::mutex> lock(state.mutex);
-        for (const auto& [id, scene] : state.scenes) {
-            if (!scene) {
-                continue;
-            }
-            list.push_back(Json{{"id", id},
-                                {"name", scene.name()},
-                                {"enabled", scene.enabled()},
-                                {"simulation", scene.simulation_enabled()}});
-        }
-        return json_result(list);
-    });
-
-    add("scene.create", {param<const char*>("name", "")}, [](const DynamicArgs& args) {
-        SceneDesc desc{};
-        corona_scene_desc_default(&desc);
-        desc.name = as_string(args[0]);
-
-        Scene scene = unwrap(Engine::instance().create_scene(desc), "create_scene");
-
-        auto& state = tables();
-        std::lock_guard<std::mutex> lock(state.mutex);
-        const std::uint32_t id = state.allocate();
-        state.scenes.emplace(id, scene);
-        return DynamicValue{static_cast<std::int64_t>(id)};
-    });
-
-    add("scene.destroy", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t id = as_id(args[0]);
-        Scene scene;
-        {
-            auto& state = tables();
-            std::lock_guard<std::mutex> lock(state.mutex);
-            const auto found = state.scenes.find(id);
-            if (found == state.scenes.end()) {
-                fail("unknown scene " + std::to_string(id));
-            }
-            scene = found->second;
-
-            for (auto it = state.actors.begin(); it != state.actors.end();) {
-                it = it->second.scene == id ? state.actors.erase(it) : std::next(it);
-            }
-            for (auto it = state.cameras.begin(); it != state.cameras.end();) {
-                it = it->second.scene == id ? state.cameras.erase(it) : std::next(it);
-            }
-            for (auto it = state.models.begin(); it != state.models.end();) {
-                it = it->second.scene == id ? state.models.erase(it) : std::next(it);
-            }
-            state.scenes.erase(found);
-        }
-        check(Engine::instance().destroy_scene(scene), "destroy_scene");
-        return DynamicValue{};
-    });
-
-    add("scene.info", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t id = as_id(args[0]);
-        Scene scene = scene_or_throw(id);
-        const Camera active = scene.active_camera();
-        Json info{{"id", id},
-                  {"name", scene.name()},
-                  {"enabled", scene.enabled()},
-                  {"simulation", scene.simulation_enabled()},
-                  {"assets", to_json(scene.assets())},
-                  {"bounds", to_json(scene.bounds())},
-                  {"actors", scene.actor_count()},
-                  {"cameras", scene.camera_count()},
-                  {"active_camera", active ? Json(static_cast<std::int64_t>(
-                                                 camera_id_for(id, active)))
-                                           : Json(nullptr)}};
-        return json_result(info);
-    });
-
-    add("scene.set_name", {param<std::int64_t>("scene"), param<std::string>("name")},
-        [](const DynamicArgs& args) {
-            check(scene_or_throw(as_id(args[0])).set_name(as_string(args[1])), "set_name");
-            return DynamicValue{};
-        });
-
-    add("scene.set_enabled",
-        {param<std::int64_t>("scene"), param<bool>("enabled")}, [](const DynamicArgs& args) {
-            check(scene_or_throw(as_id(args[0])).set_enabled(std::get<bool>(args[1])),
-                  "set_enabled");
-            return DynamicValue{};
-        });
-
-    add("scene.set_simulation_enabled",
-        {param<std::int64_t>("scene"), param<bool>("enabled")}, [](const DynamicArgs& args) {
-            check(scene_or_throw(as_id(args[0]))
-                      .set_simulation_enabled(std::get<bool>(args[1])),
-                  "set_simulation_enabled");
-            return DynamicValue{};
-        });
-
-    add("scene.assets", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        return json_result(to_json(scene_or_throw(as_id(args[0])).assets()));
-    });
-
-    add("scene.set_environment",
-        {param<std::int64_t>("scene"), param<JsonText>("environment")},
-        [](const DynamicArgs& args) {
-            check(scene_or_throw(as_id(args[0])).set_environment(environment_from(as_json(args[1]))),
-                  "set_environment");
-            return DynamicValue{};
-        });
-
-    add("scene.environment", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        return json_result(to_json(scene_or_throw(as_id(args[0])).environment()));
-    });
+    add_typed("scene.list", {}, &do_scene_list);
+    add_typed("scene.create", {param<std::string>("name", "")}, &do_scene_create);
+    add_typed("scene.destroy", {param<std::int64_t>("scene")}, &do_scene_destroy);
+    add_typed("scene.info", {param<std::int64_t>("scene")}, &do_scene_info);
+    add_typed("scene.set_name", {param<std::int64_t>("scene"), param<std::string>("name")},
+              &do_scene_set_name);
+    add_typed("scene.set_enabled", {param<std::int64_t>("scene"), param<bool>("enabled")},
+              &do_scene_set_enabled);
+    add_typed("scene.set_simulation_enabled",
+              {param<std::int64_t>("scene"), param<bool>("enabled")},
+              &do_scene_set_simulation_enabled);
+    add_typed("scene.assets", {param<std::int64_t>("scene")}, &do_scene_assets);
+    add_typed("scene.set_environment",
+              {param<std::int64_t>("scene"), param<JsonText>("environment")},
+              &do_scene_set_environment);
+    add_typed("scene.environment", {param<std::int64_t>("scene")}, &do_scene_environment);
 
     // ---- actor ----------------------------------------------------------------
-    add("actor.list", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t scene_id = as_id(args[0]);
-        Scene scene = scene_or_throw(scene_id);
-        Json list = Json::array();
-        for (const Actor& actor : scene.actors()) {
-            if (actor) {
-                list.push_back(actor_json(scene_id, actor));
-            }
-        }
-        return json_result(list);
-    });
-
-    add("actor.create",
-        {param<std::int64_t>("scene"), param<JsonText>("desc")}, [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_id(args[0]);
-            Scene scene = scene_or_throw(scene_id);
-
-            ActorDesc desc = actor_desc_from(as_json(args[1]));
-            if (desc.geometry.has_value() && desc.geometry->model_id != 0) {
-                // 句柄回译：前端拿到的是桥接表里的小整数，SDK 要引擎的 64 位 ModelId。
-                desc.geometry->model_id = model_bits_or_throw(
-                    scene_id, static_cast<std::uint32_t>(desc.geometry->model_id));
-            }
-            Actor actor = unwrap(scene.create_actor(desc), "create_actor");
-            emit_scene_changed(scene_id);
-            return DynamicValue{static_cast<std::int64_t>(actor_id_for(scene_id, actor))};
-        });
-
-    add("actor.destroy", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
-        [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_id(args[0]);
-            const std::uint32_t actor_id = as_id(args[1]);
-            Scene scene = scene_or_throw(scene_id);
-            const Actor actor = actor_or_throw(actor_id);
-            check(scene.destroy_actor(actor), "destroy_actor");
-
-            auto& state = tables();
-            std::lock_guard<std::mutex> lock(state.mutex);
-            state.actors.erase(actor_id);
-            return DynamicValue{};
-        });
-
-    add("actor.info", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
-        [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_id(args[0]);
-            const std::uint32_t actor_id = as_id(args[1]);
-            const Actor actor = actor_or_throw(actor_id);
-            Json info = actor_json(scene_id, actor);
-            info["bounds"] = to_json(actor.bounds());
-            info["materials"] = Json::array();
-            for (const MaterialOverride& material : actor.material_overrides()) {
-                info["materials"].push_back(to_json(material));
-            }
-            return json_result(info);
-        });
-
-    add("actor.set_transform",
-        {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
-         param<JsonText>("transform")},
-        [](const DynamicArgs& args) {
-            check(actor_or_throw(as_id(args[1])).set_transform(transform_from(as_json(args[2]))),
-                  "set_transform");
-            return DynamicValue{};
-        });
-
-    add("actor.transform", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
-        [](const DynamicArgs& args) {
-            return json_result(to_json(actor_or_throw(as_id(args[1])).transform()));
-        });
-
-    add("actor.set_visible",
-        {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("visible")},
-        [](const DynamicArgs& args) {
-            check(actor_or_throw(as_id(args[1])).set_visible(std::get<bool>(args[2])),
-                  "set_visible");
-            return DynamicValue{};
-        });
-
-    add("actor.set_name",
-        {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
-         param<std::string>("name")},
-        [](const DynamicArgs& args) {
-            check(actor_or_throw(as_id(args[1])).set_name(as_string(args[2])), "set_name");
-            return DynamicValue{};
-        });
-
-    add("actor.set_materials",
-        {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
-         param<JsonText>("materials")},
-        [](const DynamicArgs& args) {
-            const Json list = as_json(args[2]);
-            if (!list.is_array()) {
-                fail("materials must be an array");
-            }
-            std::vector<MaterialOverride> overrides;
-            overrides.reserve(list.size());
-            for (const Json& entry : list) {
-                overrides.push_back(material_from(entry));
-            }
-            check(actor_or_throw(as_id(args[1])).set_material_overrides(overrides),
-                  "set_material_overrides");
-            return DynamicValue{};
-        });
-
-    add("actor.bounds", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
-        [](const DynamicArgs& args) {
-            return json_result(to_json(actor_or_throw(as_id(args[1])).bounds()));
-        });
-
-    add("actor.asset_state", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
-        [](const DynamicArgs& args) {
-            return json_result(to_json(actor_or_throw(as_id(args[1])).asset_state()));
-        });
+    add_typed("actor.list", {param<std::int64_t>("scene")}, &do_actor_list);
+    add_typed("actor.create", {param<std::int64_t>("scene"), param<JsonText>("desc")},
+              &do_actor_create);
+    add_typed("actor.destroy", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_destroy);
+    add_typed("actor.info", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_info);
+    add_typed("actor.set_transform",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<JsonText>("transform")},
+              &do_actor_set_transform);
+    add_typed("actor.transform", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_transform);
+    add_typed("actor.set_visible",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("visible")},
+              &do_actor_set_visible);
+    add_typed("actor.set_name",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<std::string>("name")},
+              &do_actor_set_name);
+    add_typed("actor.set_materials",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<JsonText>("materials")},
+              &do_actor_set_materials);
+    add_typed("actor.bounds", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_bounds);
+    add_typed("actor.asset_state", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_asset_state);
 
     // ---- camera ---------------------------------------------------------------
-    add("camera.list", {param<std::int64_t>("scene")}, [](const DynamicArgs& args) {
-        const std::uint32_t scene_id = as_id(args[0]);
-        Scene scene = scene_or_throw(scene_id);
-        const Camera active = scene.active_camera();
-        const std::uint32_t active_id = active ? camera_id_for(scene_id, active) : 0;
-
-        // 桥接表记录了这个场景里通过桥创建的相机；Scene 没有公开枚举接口。
-        Json list = Json::array();
-        {
-            auto& state = tables();
-            std::lock_guard<std::mutex> lock(state.mutex);
-            for (const auto& [id, entry] : state.cameras) {
-                if (entry.scene != scene_id || !entry.camera) {
-                    continue;
-                }
-                const Camera& camera = entry.camera;
-                list.push_back(Json{{"id", id},
-                                    {"active", id == active_id},
-                                    {"pose", to_json(camera.pose())},
-                                    {"view", to_json(camera.view())},
-                                    {"projection", to_json(camera.projection())}});
-            }
-        }
-        return json_result(list);
-    });
-
-    add("camera.create",
-        {param<std::int64_t>("scene"), param<JsonText>("desc", JsonText{"{}"})},
-        [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_id(args[0]);
-            Scene scene = scene_or_throw(scene_id);
-            CameraDesc desc = camera_desc_from(as_json(args[1]));
-            Camera camera = unwrap(scene.create_camera(desc), "create_camera");
-            return DynamicValue{static_cast<std::int64_t>(camera_id_for(scene_id, camera))};
-        });
-
-    add("camera.destroy", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
-        [](const DynamicArgs& args) {
-            const std::uint32_t camera_id = as_id(args[1]);
-            Scene scene = scene_or_throw(as_id(args[0]));
-            check(scene.destroy_camera(camera_or_throw(camera_id)), "destroy_camera");
-
-            auto& state = tables();
-            std::lock_guard<std::mutex> lock(state.mutex);
-            state.cameras.erase(camera_id);
-            return DynamicValue{};
-        });
-
-    add("camera.info", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
-        [](const DynamicArgs& args) {
-            const Camera camera = camera_or_throw(as_id(args[1]));
-            return json_result(Json{{"pose", to_json(camera.pose())},
-                                    {"view", to_json(camera.view())},
-                                    {"projection", to_json(camera.projection())}});
-        });
-
-    add("camera.set_pose",
-        {param<std::int64_t>("scene"), param<std::int64_t>("camera"), param<JsonText>("pose")},
-        [](const DynamicArgs& args) {
-            check(camera_or_throw(as_id(args[1])).set_pose(pose_from(as_json(args[2]))),
-                  "set_pose");
-            return DynamicValue{};
-        });
-
-    add("camera.set_view",
-        {param<std::int64_t>("scene"), param<std::int64_t>("camera"), param<JsonText>("view")},
-        [](const DynamicArgs& args) {
-            check(camera_or_throw(as_id(args[1])).set_view(view_from(as_json(args[2]))),
-                  "set_view");
-            return DynamicValue{};
-        });
-
-    add("camera.set_projection",
-        {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
-         param<JsonText>("projection")},
-        [](const DynamicArgs& args) {
-            check(camera_or_throw(as_id(args[1]))
-                      .set_projection(projection_from(as_json(args[2]))),
-                  "set_projection");
-            return DynamicValue{};
-        });
-
-    add("camera.set_active",
-        {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
-        [](const DynamicArgs& args) {
-            Scene scene = scene_or_throw(as_id(args[0]));
-            check(scene.set_active_camera(camera_or_throw(as_id(args[1]))), "set_active_camera");
-            return DynamicValue{};
-        });
+    add_typed("camera.list", {param<std::int64_t>("scene")}, &do_camera_list);
+    add_typed("camera.create",
+              {param<std::int64_t>("scene"), param<JsonText>("desc", JsonText{"{}"})},
+              &do_camera_create);
+    add_typed("camera.destroy", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
+              &do_camera_destroy);
+    add_typed("camera.info", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
+              &do_camera_info);
+    add_typed("camera.set_pose",
+              {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
+               param<JsonText>("pose")},
+              &do_camera_set_pose);
+    add_typed("camera.set_view",
+              {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
+               param<JsonText>("view")},
+              &do_camera_set_view);
+    add_typed("camera.set_projection",
+              {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
+               param<JsonText>("projection")},
+              &do_camera_set_projection);
+    add_typed("camera.set_active", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
+              &do_camera_set_active);
 
     // ---- model ----------------------------------------------------------------
-    add("model.import",
-        {param<std::int64_t>("scene"), param<std::string>("path"),
-         param<JsonText>("desc", JsonText{"{}"})},
-        [](const DynamicArgs& args) {
-            const std::uint32_t scene_id = as_id(args[0]);
-            Scene scene = scene_or_throw(scene_id);
-            GeometryDesc desc = geometry_from(as_json(args[2]));
-            const ModelId model = unwrap(scene.import_model(as_string(args[1]), desc), "import_model");
-
-            auto& state = tables();
-            std::lock_guard<std::mutex> lock(state.mutex);
-            const std::uint32_t id = state.allocate();
-            state.models.emplace(id, ModelEntry{scene_id, model});
-            return DynamicValue{static_cast<std::int64_t>(id)};
-        });
-
-    add("model.state", {param<std::int64_t>("scene"), param<std::int64_t>("model")},
-        [](const DynamicArgs& args) {
-            Scene scene = scene_or_throw(as_id(args[0]));
-            return json_result(to_json(scene.model_state(model_or_throw(as_id(args[1])))));
-        });
-
-    add("model.release", {param<std::int64_t>("scene"), param<std::int64_t>("model")},
-        [](const DynamicArgs& args) {
-            const std::uint32_t model_id = as_id(args[1]);
-            Scene scene = scene_or_throw(as_id(args[0]));
-            check(scene.release_model(model_or_throw(model_id)), "release_model");
-
-            auto& state = tables();
-            std::lock_guard<std::mutex> lock(state.mutex);
-            state.models.erase(model_id);
-            return DynamicValue{};
-        });
+    add_typed("model.import",
+              {param<std::int64_t>("scene"), param<std::string>("path"),
+               param<JsonText>("desc", JsonText{"{}"})},
+              &do_model_import);
+    add_typed("model.state", {param<std::int64_t>("scene"), param<std::int64_t>("model")},
+              &do_model_state);
+    add_typed("model.release", {param<std::int64_t>("scene"), param<std::int64_t>("model")},
+              &do_model_release);
 }
 
 void uninstall() {
