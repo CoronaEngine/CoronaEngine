@@ -14,7 +14,10 @@
 
 #include "cef_process.h"
 #include "cef_client.h"
+#include "browser_manager.h"
 #include <corona/systems/ui/dynamic_bridge.h>
+
+#include <horizon/core/logging.h>
 
 namespace Corona::Systems::UI {
 namespace {
@@ -265,10 +268,9 @@ class RefreshTask final : public CefTask {
     IMPLEMENT_REFCOUNTING(RefreshTask);
 };
 
-// 事件推送：记录每个页面已创建的 frame，事件以 ExecuteJavaScript 的方式投递。
-std::mutex g_pages_mutex;
-std::vector<CefRefPtr<CefFrame>> g_pages;
-
+// 事件推送：直接取每个标签页当前的 browser 主 frame 执行 JS。OnContextCreated 里记住的
+// frame 在页面重导航后会变成过期对象，ExecuteJavaScript 静默不生效——这是事件丢在
+// about:blank 上的原因，所以这里每次都从 BrowserManager 取活着的 browser。
 std::string quote_js(const std::string& text) {
     std::string out = "\"";
     for (char c : text) {
@@ -286,18 +288,26 @@ std::string quote_js(const std::string& text) {
 }
 
 void run_event_on_ui_thread(const std::string& name, const std::string& payload) {
-    std::vector<CefRefPtr<CefFrame>> pages;
-    {
-        std::lock_guard<std::mutex> lock(g_pages_mutex);
-        pages = g_pages;
-    }
     const std::string code = "window.__coronaEmit&&window.__coronaEmit(" + quote_js(name) + "," +
                              (payload.empty() ? std::string{"null"} : payload) + ");";
-    for (const auto& frame : pages) {
-        if (frame && frame->IsValid()) {
-            frame->ExecuteJavaScript(code, "corona://event", 0);
+    std::size_t dispatched = 0;
+    for (const auto& entry : BrowserManager::instance().tabs_snapshot()) {
+        auto* tab = entry.tab;
+        if (tab == nullptr || tab->client == nullptr) {
+            continue;
         }
+        const auto browser = tab->client->GetBrowser();
+        if (!browser) {
+            continue;
+        }
+        const auto frame = browser->GetMainFrame();
+        if (!frame || !frame->IsValid()) {
+            continue;
+        }
+        frame->ExecuteJavaScript(code, "corona://event", 0);
+        ++dispatched;
     }
+    CFW_LOG_DEBUG("[Bridge] event '{}' -> {} page(s)", name, dispatched);
 }
 
 class EventTask final : public CefTask {
@@ -319,13 +329,10 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
                           CefRefPtr<CefFrame> frame,
                           CefRefPtr<CefV8Context> context) override {
         (void)browser;
+        (void)frame;  // events dispatch through the live browser main frame, not this callback
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
             g_contexts.push_back(context);
-        }
-        if (frame && frame->IsValid()) {
-            std::lock_guard<std::mutex> lock(g_pages_mutex);
-            g_pages.push_back(frame);
         }
         sync_context(context);
     }
@@ -342,14 +349,8 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
                                             }),
                              g_contexts.end());
         }
-        if (frame) {
-            std::lock_guard<std::mutex> lock(g_pages_mutex);
-            g_pages.erase(std::remove_if(g_pages.begin(), g_pages.end(),
-                                         [&](const CefRefPtr<CefFrame>& entry) {
-                                             return !entry || entry->GetIdentifier() == frame->GetIdentifier();
-                                         }),
-                          g_pages.end());
-        }
+        // Nothing to release: event dispatch reads the live browser main frame each time.
+        (void)frame;
     }
 
    private:
