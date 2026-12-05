@@ -55,6 +55,10 @@ struct Engine::Impl {
     /// `shutdown`). It is not held by the SDK's Scene/Actor/Camera calls, so a scene write never
     /// waits behind a frame.
     mutable std::mutex host_mutex;
+    /// Serializes `pump_ui()`; shutdown takes it too, so a frame cannot be pumped into a runtime
+    /// that is being torn down. Never held by `tick()`, which is what lets a host pump on one
+    /// thread and step on another.
+    mutable std::mutex ui_mutex;
 };
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
@@ -112,8 +116,10 @@ Status Engine::initialize(const EngineDesc& desc) {
 void Engine::shutdown() {
     if (impl_ == nullptr) return;
     // Serializes against a concurrent tick/flush; the contexts below are not safe to tear down
-    // under a frame in progress.
+    // under a frame in progress. `ui_mutex` keeps a pump that is already running out of the
+    // teardown window.
     std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
+    std::lock_guard<std::mutex> ui_lock(impl_->ui_mutex);
     if (impl_->runtime == nullptr) return;
 
     // Scenes die first: their proxies must see a dead scene before the runtime goes away.
@@ -152,12 +158,18 @@ void Engine::tick(double delta_seconds) {
     const auto before = Corona::tick_boundary_count();
     impl_->runtime->step();
 
-    // Advance: when tick() returns, at least one engine frame has run. Bounded so a paused
-    // DAG cannot hang the host.
-    const auto deadline = started + std::chrono::milliseconds(200);
-    while (Corona::tick_boundary_count() == before &&
-           std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // The boundary counter only advances when a boundary source is installed: the systems DAG
+    // hook or the scene runtime's hook. The legacy per-system-thread path (`CORONA_SYSTEMS_DAG=0`
+    // or a DAG assembly failure) has no shared boundary, so waiting would burn the full budget
+    // on every frame; that path gets pacing only.
+    if (Corona::Ecs::StructuralCommandChannel::instance().tick_boundary_installed()) {
+        // Advance: when tick() returns, at least one engine frame has run. Bounded so a paused
+        // DAG cannot hang the host.
+        const auto deadline = started + std::chrono::milliseconds(200);
+        while (Corona::tick_boundary_count() == before &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
     }
 
     // Pace: honour the host's requested wall time for this frame.
@@ -168,6 +180,15 @@ void Engine::tick(double delta_seconds) {
             std::this_thread::sleep_for(wanted - elapsed);
         }
     }
+}
+
+bool Engine::pump_ui() {
+    if (impl_ == nullptr) return false;
+    // Not the host mutex: the pump must not queue behind a tick, or ticking on a worker thread
+    // would stall the UI.
+    std::lock_guard<std::mutex> ui_lock(impl_->ui_mutex);
+    if (impl_->runtime == nullptr) return false;
+    return impl_->runtime->pump_ui();
 }
 
 Status Engine::flush() {

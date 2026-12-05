@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <thread>
 
 namespace Corona {
 
@@ -114,6 +115,13 @@ class EngineRuntime {
     /// loop (the scene SDK) step instead of run.
     void step();
 
+    /// Pump the UI system (SDL/CEF) once. The UI stack has thread affinity: only the thread that
+    /// initialized this runtime may call it, and a runtime assembled without the UI system has
+    /// nothing to pump. A window close observed here is folded into the exit flag. `run()` pumps
+    /// inside its own loop; a host that drives `step()` calls this from its UI thread once per
+    /// frame. Returns true when a UI frame was pumped.
+    bool pump_ui();
+
     /**
      * @brief 请求退出引擎
      *
@@ -194,13 +202,14 @@ class EngineRuntime {
     /**
      * @brief 主循环的单次迭代
      *
-     * 更新帧时间、同步系统、处理事件
+     * 更新帧时间、同步系统、处理事件。不碰 UI：UI 由 `pump_ui()` 在初始化线程上泵。
      */
     void tick();
 
-    /// Fold the engine's exit sources into the exit flag: the shutdown event stream and the UI
-    /// surface. Called by `run()` and `step()`, so a host loop that steps gets the same behaviour
-    /// as the embedded main loop. Subscribes lazily on the first call.
+    /// Fold the engine's exit sources into the exit flag: the shutdown event stream. Called by
+    /// `run()` and `step()`, so a host loop that steps gets the same behaviour as the embedded
+    /// main loop. The UI surface is folded in by `pump_ui()` instead, because it belongs to the
+    /// UI thread; this function never touches SDL/CEF. Subscribes lazily on the first call.
     void poll_exit_signals();
 
     /// Owns the shutdown-event subscription; kept out of the header so the event types stay an
@@ -221,6 +230,8 @@ class EngineRuntime {
 
     uint64_t frame_number_;  ///< 当前帧号
     float last_frame_time_;  ///< 上一帧时间（秒）
+    /// The thread that initialized the runtime: the only one allowed to pump the UI stack.
+    std::thread::id owner_thread_{};
 };
 
 /// 已经完成的 DAG tick 边界次数（单调递增）。宿主用它确认"引擎又跑了一帧"。

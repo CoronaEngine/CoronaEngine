@@ -89,13 +89,6 @@ void configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
         return;
     }
 
-    manager->set_tick_boundary_hook([]() {
-        Corona::Ecs::apply_pending_structural_commands();
-        Corona::apply_pending_scene_commands();
-        Corona::apply_pending_mechanics_structural_commands();
-        Corona::apply_pending_environment_updates();
-    });
-    Corona::Ecs::StructuralCommandChannel::instance().notify_tick_boundary_installed();
     // 边界工作：计数 + 应用四条命令队列（结构/场景/力学结构/环境）。缺少它，SDK 的 tick()
     // 永远等不到边界，结构命令也不会落地。
     manager->set_tick_boundary_hook([]() { Corona::run_tick_boundary_work(); });
@@ -191,6 +184,11 @@ bool SceneRuntime::start() {
 void SceneRuntime::step() {
     // The DAG thread advances the systems; the full runtime's main-thread step is the UiSystem
     // hook, which the scene runtime does not have.
+}
+
+bool SceneRuntime::pump_ui() {
+    // No UI in this assembly.
+    return false;
 }
 
 void SceneRuntime::shutdown() {

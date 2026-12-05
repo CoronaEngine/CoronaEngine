@@ -43,6 +43,9 @@ int main() {
     // Initializing again is a no-op, not a second runtime.
     CHECK(Engine::instance().initialize(desc) == Status::Ok);
 
+    // A scene-only assembly has no UI, so pumping is a no-op rather than an error.
+    CHECK(!engine.pump_ui());
+
     // The host loop's exit sources: nothing has asked to stop yet, and request_exit() is the
     // one the signal handler uses.
     CHECK(!engine.should_exit());
@@ -76,6 +79,7 @@ int main() {
     engine.shutdown();
     CHECK(!static_cast<bool>(engine));
     CHECK(engine.flush() == Status::ShuttingDown);
+    CHECK(!engine.pump_ui());
 
     if (g_failures == 0) std::printf("SdkEngineTests: all checks passed\n");
     return g_failures == 0 ? 0 : 1;
