@@ -92,7 +92,7 @@ def _called_by_python() -> set[str]:
 
 def _registered_by_sdk_bridge() -> set[str]:
     text = SDK_BRIDGE.read_text(encoding="utf-8-sig")
-    return set(re.findall(r'add\(\s*"([\w.]+)"', text))
+    return set(re.findall(r'add_typed\(\s*"([\w.]+)"', text))
 
 
 def test_the_binding_is_still_discoverable():
