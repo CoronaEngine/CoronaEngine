@@ -1,8 +1,8 @@
 """The only place native exceptions become business codes.
 
-``BridgeError`` passes through untouched (it already carries a code). Everything else a native
-call raises is a failed operation, not a bad request: ``SERVICE_FAILED`` keeps the original text
-in the message, which is read by humans and never parsed.
+``call`` / ``available`` reach the process-wide dynamic registry from Python. Editor scripts use
+the namespaces the native module generates (``CoronaEngine.scene.create(...)``); this module is
+for Python code that wants the coded ``BridgeError`` instead of the raw native exception.
 """
 
 from errors import BridgeError
