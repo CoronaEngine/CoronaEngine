@@ -36,6 +36,19 @@ nb::object load_json(const std::string& text) {
     return json_module().attr("loads")(text);
 }
 
+/// Python str -> UTF-8. Uses the CPython API rather than a nanobind cast: the cast path
+/// depends on the STL caster being visible to every translation unit that converts, and the
+/// engine's UI build (where this module is compiled when CEF is on) failed it with "bad cast".
+std::string to_utf8(nb::handle value) {
+    Py_ssize_t length = 0;
+    const char* data = PyUnicode_AsUTF8AndSize(value.ptr(), &length);
+    if (data == nullptr) {
+        PyErr_Clear();
+        throw std::runtime_error("expected a string argument");
+    }
+    return std::string{data, static_cast<std::size_t>(length)};
+}
+
 /// Python 值 → DynamicValue。nullopt 表示 None/缺失；不支持的类型报错而不是静默变 None。
 std::optional<DynamicValue> from_python(nb::handle value) {
     if (value.is_none()) {
@@ -51,10 +64,10 @@ std::optional<DynamicValue> from_python(nb::handle value) {
         return DynamicValue{nb::cast<double>(value)};
     }
     if (nb::isinstance<nb::str>(value)) {
-        return DynamicValue{nb::cast<std::string>(value)};
+        return DynamicValue{to_utf8(value)};
     }
     if (nb::isinstance<nb::dict>(value) || nb::isinstance<nb::list>(value)) {
-        const auto text = nb::cast<std::string>(dump_json(value));
+        const auto text = to_utf8(dump_json(value));
         return DynamicValue{JsonText{text}};
     }
     throw std::invalid_argument("unsupported argument type");
