@@ -64,6 +64,16 @@ def run():
 
     editor.initialize_runtime()
     editor.start_runtime()
+
+    # The MCP face is opt-in and optional; a broken server or a missing fastmcp must not stop the
+    # editor from starting.
+    try:
+        from host import mcp as host_mcp
+
+        host_mcp.start_from_environment()
+    except Exception:
+        logging.getLogger(__name__).exception("event=mcp.start_failed")
+
     logging.getLogger(__name__).info("event=runtime.started")
 
 
