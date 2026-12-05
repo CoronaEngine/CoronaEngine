@@ -29,20 +29,39 @@ C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用
 | `host/lifecycle.py`、`host/loop.py` | 状态机、看门狗、帧循环 |
 | `host/native.py` | 唯一的 C++ 边界：模块加载、`dynamic_call`、`should_stop` |
 | `host/logging.py` | 把 Python 日志写进引擎日志（`send_log`） |
-| `sdk/` | `dynamic_call` 的 1:1 薄封装，无状态、不缓存 |
+| `bridge.py` | 唯一的动态调用出口：`call` / `available`，把原生异常翻成 `BridgeError` |
+| `CoronaEngine`（原生模块） | 运行期把注册表映射成 `scene/actor/camera/model/engine` 命名空间，编辑器脚本直接 `import` |
+| `mcp_server/` | 可选：FastMCP 工具层，经 `bridge.call` 调注册表 |
 | `archive/` | 纯数据层：解析、校验、写盘、外部场景导入 |
-| `tests/` | 59 个用例（archive + sdk + host），其中 2 个需要外部资产、默认 skip |
+| `tests/` | 约 78 个用例（archive + bridge + host + mcp），其中 2 个需要外部资产、默认 skip |
 
 ## 边界
 
 - **Python 不推进帧**：`tick()` / `pump_ui()` 都由宿主线程调用；Python 的写入入队，由 DAG 边界
   落地，Python 只读已发布快照。
-- **只有一份 schema**：`sdk/` 只按名字调已注册的动态函数，不复制参数形状；桥那一侧
-  （`src/sdk_bridge`）是唯一 owner。
-- **端到端验证**：`sdk/` 与 C++ 动态函数表除了静态名字守卫，还有
+- **只有一份 schema**：`bridge.py` 只按名字调已注册的动态函数，不复制参数形状；桥那一侧
+  （`src/sdk_bridge`）是唯一 owner。编辑器脚本用的 `CoronaEngine.scene.*` 同样由注册表生成。
+- **端到端验证**：`CoronaEngine` 命名空间与 C++ 动态函数表除了静态名字守卫，还有
   [tests/sdk/test_python_sdk_smoke.cpp](../tests/sdk/test_python_sdk_smoke.cpp) 跑真实引擎 +
-  嵌入式 CPython，用 `sdk.*` 建场景/建 Actor 并回读。
-- **archive 不依赖原生模块**：`archive/` 不 import `host/` 或 `sdk/`，可单独测试。
+  嵌入式 CPython，用 `CoronaEngine.scene.create(...)` 建场景/建 Actor 并回读。
+- **archive 不依赖原生模块**：`archive/` 不 import `host/` 或 `bridge.py`，可单独测试。
+
+## MCP（可选）
+
+设置 `CORONA_MCP=1`（或 `true` / `yes` / `on`）后，`host/bootstrap.py` 的 `run()` 会在启动运行时
+之后，在名为 `corona-mcp` 的 daemon 线程里起一个 FastMCP 服务。工具经 `bridge.call` 调注册表：
+`engine_info`、`scene_*`、`actor_*`、`camera_*`、`model_import`，共 20 个（清单见
+[mcp_server/tools.py](mcp_server/tools.py)）。
+
+- 默认**HTTP**传输：`http://127.0.0.1:8765/mcp`（`CORONA_MCP_HOST` / `CORONA_MCP_PORT` 可改）。
+  编辑器里不用 stdio：宿主把 `sys.stdout` 接管到了日志，C++ 日志也占着控制台，没有干净的协议流；
+  `CORONA_MCP_TRANSPORT=stdio` 只留给自己拥有进程 stdio 的测试宿主。
+- 启动失败（没装 `fastmcp`、工具模块出错、端口非法）只记 `event=mcp.start_failed` /
+  `event=mcp.port_*`，不影响编辑器启动。
+- 工具线程与宿主循环并发：写操作仍由引擎在下一帧落地，读的是已发布快照；Python 侧由 GIL 串行。
+- 工具里不得 `print()`；日志走引擎日志，不写协议通道。
+- 依赖：`fastmcp` 已列入 [runtime-requirements.txt](runtime-requirements.txt)，随引擎 Python
+  运行时部署；不启用 MCP 的宿主也会带上这份依赖（约 39 MB）。
 
 ## 文档
 
