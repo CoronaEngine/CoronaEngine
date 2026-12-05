@@ -321,6 +321,8 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     }
 
     initialized_.store(true);
+    // The UI stack (SDL/CEF) is bound to this thread; `pump_ui()` refuses any other caller.
+    owner_thread_ = std::this_thread::get_id();
 
     CFW_LOG_NOTICE("====================================");
     CFW_LOG_NOTICE("CoronaEngine Initialized Successfully");
@@ -374,7 +376,8 @@ void EngineRuntime::run() {
         last_frame_time_ = delta_duration.count();
         last_time = frame_start_time;
 
-        // 执行一帧
+        // 执行一帧：UI 泵与 DAG 步进分开，UI 只在初始化线程上泵。
+        pump_ui();
         tick();
 
         // 帧号递增
@@ -452,6 +455,7 @@ void EngineRuntime::shutdown() {
 #endif
 
     initialized_.store(false);
+    owner_thread_ = std::thread::id{};
 
     // 不要在 kernel_->shutdown() 之后使用 logger，因为它已经被释放
 }
@@ -607,30 +611,49 @@ void EngineRuntime::poll_exit_signals() {
         request_exit();
         return;
     }
-
-#if CORONA_ENABLE_CEF
-    if (g_ui_system_ != nullptr && !g_ui_system_->is_ui_running()) {
-        CFW_LOG_INFO("UI window closed, requesting exit...");
-        request_exit();
-    }
-#endif
+    // The UI surface is not polled here: it belongs to the UI thread and is folded into the exit
+    // flag by `pump_ui()`, so a host may step on a different thread without touching SDL/CEF.
 }
 
 void EngineRuntime::tick() {
-#if CORONA_ENABLE_CEF
-    // 在主线程中更新 UiSystem
-    // SDL/CEF 必须在主线程中运行
-    if (g_ui_system_) {
-        g_ui_system_->update();
-    }
-#endif
-
+    // The UI system is pumped by pump_ui() on the owner thread. `tick` only advances the
+    // engine's own frame state, which is why a host may run it on a different single thread.
+    //
     // 系统通过 SystemBase 的 delta_time() 和 frame_number() 访问帧信息
 
     // 同步所有系统（可选）
     // 其他系统在各自的线程中运行，主循环可以在这里进行跨系统的同步
 
     // 收集性能统计
+}
+
+bool EngineRuntime::pump_ui() {
+#if CORONA_ENABLE_CEF
+    if (g_ui_system_ == nullptr || !running_.load()) {
+        return false;
+    }
+    if (owner_thread_ != std::this_thread::get_id()) {
+        // One line, not one per frame: a host that pumps from the wrong thread would otherwise
+        // flood the log at frame rate.
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true)) {
+            CFW_LOG_ERROR(
+                "[Engine] pump_ui() called from a thread other than the one that initialized "
+                "the runtime; the UI stack (SDL/CEF) must stay on that thread");
+        }
+        return false;
+    }
+    g_ui_system_->update();
+    // Closing the window is a UI-thread event; fold it into the exit flag here so `tick()` never
+    // has to read UI state from another thread.
+    if (!g_ui_system_->is_ui_running()) {
+        CFW_LOG_INFO("UI window closed, requesting exit...");
+        request_exit();
+    }
+    return true;
+#else
+    return false;
+#endif
 }
 
 }  // namespace Corona

@@ -34,6 +34,10 @@ class SceneRuntime {
     /// Advance one frame.
     void step();
 
+    /// No UI in this assembly: nothing to pump, always false. It exists so the scene SDK can
+    /// treat both runtimes the same way.
+    bool pump_ui();
+
     void shutdown();
 
     /// 宿主请求退出：只置一个标志，任意线程可调用。

@@ -240,14 +240,15 @@ int main(int argc, char* argv[]) {
     // ========================================
     // 2. 启动主循环（在主线程中运行）
     // ========================================
-    // 注意：SDL/ImGui/CEF 必须在创建窗口的同一线程中处理事件，因此 tick() 必须与
-    // initialize() 同线程。SDK 的 tick() 自带节流（按 delta 补足墙钟时间）并驱动 UI 帧，
-    // 宿主只负责"下一帧要不要跑"。
+    // 注意：SDL/ImGui/CEF 必须在创建窗口的同一线程中处理事件。UI 泵与帧步进是分开的：
+    // `pump_ui()` 只能在 initialize() 的线程上调用（`engine` 装配了 UI 系统），`tick()` 负责
+    // DAG 步进与节流，可以从别的单线程驱动。这个示例两者都放在主线程上，每帧先泵 UI。
     CFW_LOG_INFO("[Main] Starting engine main loop...");
     CFW_LOG_INFO("[Main] Press Ctrl+C to exit");
 
     constexpr double frame_seconds = 1.0 / 60.0;
     while (!engine.should_exit()) {
+        engine.pump_ui();
         engine.tick(frame_seconds);
     }
 
