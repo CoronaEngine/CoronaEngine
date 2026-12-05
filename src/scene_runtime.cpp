@@ -96,8 +96,12 @@ void configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
 
     manager->set_dag_lifecycle_hooks(&Corona::Ecs::on_dag_thread_started,
                                      &Corona::Ecs::on_dag_thread_stopping);
-    CFW_LOG_NOTICE("[SceneRuntime] DAG enabled: {}Hz, Mechanics -> Geometry -> Optics",
-                   config.tick_rate);
+    std::string order;
+    for (const auto& node : config.nodes) {
+        if (!order.empty()) order += " -> ";
+        order += node.system;
+    }
+    CFW_LOG_NOTICE("[SceneRuntime] DAG enabled: {}Hz, {}", config.tick_rate, order);
 }
 
 }  // namespace

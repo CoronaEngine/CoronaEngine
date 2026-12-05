@@ -208,8 +208,13 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineO
     sys_mgr->set_dag_lifecycle_hooks(&Corona::Ecs::on_dag_thread_started,
                                      &Corona::Ecs::on_dag_thread_stopping);
 
-    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, order = Mechanics -> {{Geometry, Acoustics}} -> Optics -> Display",
-                   tick_rate);
+    std::string order;
+    for (const auto& node : config.nodes) {
+        if (!order.empty()) order += " -> ";
+        order += node.system;
+    }
+    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, {} node(s): {}", tick_rate,
+                   config.nodes.size(), order);
 }
 
 // ============================================================================
