@@ -284,6 +284,9 @@ DynamicValue do_scene_create(const std::string& name) {
     std::lock_guard<std::mutex> lock(state.mutex);
     const std::uint32_t id = state.allocate();
     state.scenes.emplace(id, scene);
+    // The editor keeps its own scene list; tell it a scene exists now instead of making the user
+    // hit refresh.
+    emit_scene_changed(id);
     return DynamicValue{static_cast<std::int64_t>(id)};
 }
 
@@ -310,6 +313,7 @@ DynamicValue do_scene_destroy(std::uint32_t id) {
         state.scenes.erase(found);
     }
     check(Engine::instance().destroy_scene(scene), "destroy_scene");
+    emit_scene_changed(id);
     return DynamicValue{};
 }
 
