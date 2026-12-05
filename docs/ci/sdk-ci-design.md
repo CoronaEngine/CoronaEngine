@@ -28,7 +28,7 @@
 5. `cmake --preset core-release`：创建 `.venv`、安装 requirements、执行 conan install、配置 core 目录；
 6. `cmake --build --preset core-release --target corona_sdk corona_sdk_full`：编译 SDK 库本体；
 7. `.venv 的 python build_tools/dev.py build corona_engine shared_sdk_smoke --configuration Release`：切到 examples 家族，编译两个消费方；
-8. 运行 `shared_sdk_smoke`，校验输出包含 `all checks passed`；
+8. 运行 `shared_sdk_smoke`（CI 无 GPU，运行时带 `CORONA_SMOKE_OPTICS=0` 退回最小场景栈），校验输出包含 `all checks passed`；
 9. 失败时上传 `build/**/logs/**` 与 smoke 输出。
 
 ## 触发条件

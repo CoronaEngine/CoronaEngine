@@ -130,6 +130,9 @@ jobs:
             Windows) export PATH="$PWD/$engine_dir:$PATH" ;;
             Linux) export LD_LIBRARY_PATH="$PWD/$engine_dir:${LD_LIBRARY_PATH:-}" ;;
           esac
+          # CI runners have no GPU. The smoke defaults to the full scene stack (Optics
+          # included); opt out so this headless job keeps checking the minimal stack.
+          export CORONA_SMOKE_OPTICS=0
           "${{ matrix.smoke }}" | tee smoke.log
           grep -q "all checks passed" smoke.log
 

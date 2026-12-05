@@ -59,6 +59,7 @@ LONG WINAPI unhandled_filter(EXCEPTION_POINTERS* info) {
 
 #include <cstdio>
 #include <cstdlib>
+#include <string_view>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -68,11 +69,16 @@ int main() {
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
-    // 默认只装场景栈；CORONA_SMOKE_OPTICS=1 时加上 Optics/Acoustics，复现原始崩溃场景。
-    desc.systems = kSystemGeometry | kSystemMechanics;
-    if (std::getenv("CORONA_SMOKE_OPTICS") != nullptr) {
-        desc.systems = kSystemsScene;
-    }
+    // 默认装完整场景栈（含 Optics）；无 GPU 的 CI runner 用 CORONA_SMOKE_OPTICS=0 退回
+    // 只装 Geometry/Mechanics 的最小栈。
+    const auto env_disabled = [](const char* name) {
+        const char* value = std::getenv(name);
+        if (value == nullptr || *value == '\0') return false;
+        const std::string_view text{value};
+        return text == "0" || text == "false" || text == "off" || text == "no";
+    };
+    const bool with_optics = !env_disabled("CORONA_SMOKE_OPTICS");
+    desc.systems = with_optics ? kSystemsScene : (kSystemGeometry | kSystemMechanics);
     desc.tick_rate = 60;
 
 #ifdef _WIN32
