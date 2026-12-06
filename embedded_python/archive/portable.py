@@ -10,7 +10,6 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from tempfile import NamedTemporaryFile
 
 from .errors import ArchiveParseError
-from .mediums import media_from_sections
 
 
 def atomic_replace(path, content):
@@ -89,7 +88,6 @@ def validate_assets(root, sections, *, verify_hashes, references=None):
         return path
 
     try:
-        media_from_sections(sections)
         if not manifest.resolve().is_relative_to(root):
             fail("unsafe_route", "Asset manifest is outside the project")
         document = json.loads(manifest.read_bytes())
@@ -138,28 +136,19 @@ def validate_assets(root, sections, *, verify_hashes, references=None):
                         fail("hash_mismatch", "Manifest asset hash mismatch", path)
             if verify_hashes and complete and digest.hexdigest() != bundle["sha256"]:
                 fail("bundle_hash_mismatch", "Bundle hash mismatch")
-        for section, fields in sections.items():
-            for key, value in fields.items():
-                if section == "actors" and key.endswith(".animation.sources"):
-                    values = json.loads(value)
-                    if (not isinstance(values, list) or not all(isinstance(r, str) and r for r in values)
-                            or len(set(values)) != len(values)):
-                        fail("invalid_animation_sources", "Invalid animation sources")
-                elif ((section == "actors" and key.endswith((".route", ".material.texture")))
-                      or (section in {"scripts", "terrain"} and key == "path") or _asset_route(value)):
-                    values = [value] if value else []
-                else:
-                    continue
-                for route in values:
-                    if not _asset_route(route) or route not in routes:
-                        error = ArchiveParseError("untrusted_asset_route", f"Unlisted resource in {section}.{key}: {route}",
-                                                  path=route, details={"field": f"{section}.{key}"})
-                        if references is None:
-                            raise error
-                        missing.append(error.to_diagnostic())
-                        continue
-                    if references is not None:
-                        references.add(route)
+        # A route is the only asset reference the format has: the actor's model path.
+        for key, value in sections.get("actors", {}).items():
+            if not key.endswith(".route") or not value:
+                continue
+            if not _asset_route(value) or value not in routes:
+                error = ArchiveParseError("untrusted_asset_route", f"Unlisted resource in actors.{key}: {value}",
+                                          path=value, details={"field": f"actors.{key}"})
+                if references is None:
+                    raise error
+                missing.append(error.to_diagnostic())
+                continue
+            if references is not None:
+                references.add(value)
         return missing
     except ArchiveParseError:
         raise

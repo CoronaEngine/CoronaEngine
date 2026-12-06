@@ -119,3 +119,30 @@ def test_a_raising_phase_reporter_cannot_abort_the_loop():
     assert "update_runtime" in prompted
     assert editor.updates == 1
     assert editor.shutdown_calls == 1
+
+
+def test_the_signal_drain_runs_once_per_update():
+    editor = FakeEditor()
+    drained = []
+    updates_at_drain = []
+
+    def drain():
+        drained.append(1)
+        updates_at_drain.append(editor.updates)
+
+    run_loop(FakeEngine(stop_after=2), editor, drain=drain)
+
+    assert len(drained) == editor.updates == 1
+    assert updates_at_drain == [0]          # before the editor sees the frame
+
+
+def test_a_raising_drain_cannot_abort_the_loop():
+    editor = FakeEditor()
+
+    def drain():
+        raise RuntimeError("handler blew up")
+
+    run_loop(FakeEngine(stop_after=2), editor, drain=drain)
+
+    assert editor.updates == 1
+    assert editor.shutdown_calls == 1

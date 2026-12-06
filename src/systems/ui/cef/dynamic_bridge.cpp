@@ -1,5 +1,7 @@
-#include "dynamic_bridge.h"
+﻿#include "dynamic_bridge.h"
 
+#include <include/cef_browser.h>
+#include <include/cef_dialog_handler.h>
 #include <include/cef_frame.h>
 #include <include/cef_task.h>
 #include <include/cef_v8.h>
@@ -323,6 +325,109 @@ class EventTask final : public CefTask {
     IMPLEMENT_REFCOUNTING(EventTask);
 };
 
+// ---------------------------------------------------------------------------
+// 文件对话框：用 CEF 自带的系统对话框。返回的绝对路径经 `editor.path` 事件回到页面；页面
+// 侧不需要第二个通道，也不用在 C++ 里认识"项目"或"场景"这两个词。
+// ---------------------------------------------------------------------------
+std::string escape_json(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (char c : text) {
+        if (c == '\\' || c == '"') {
+            out += '\\';
+            out += c;
+        } else if (static_cast<unsigned char>(c) < 0x20) {
+            continue;
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+class PickPathCallback final : public CefRunFileDialogCallback {
+   public:
+    void OnFileDialogDismissed(const std::vector<CefString>& file_paths) override {
+        std::string payload = R"({"path": null})";
+        if (!file_paths.empty() && !file_paths.front().empty()) {
+            payload = R"({"path": ")" + escape_json(file_paths.front().ToString()) + R"("})";
+        }
+        // Documented to arrive on the browser UI thread already.
+        run_event_on_ui_thread("editor.path", payload);
+    }
+
+   private:
+    IMPLEMENT_REFCOUNTING(PickPathCallback);
+};
+
+void run_pick_path_on_ui_thread(const std::string& title, const std::string& filter_list) {
+    std::vector<CefString> filters;
+    std::size_t start = 0;
+    while (start <= filter_list.size()) {
+        const auto comma = filter_list.find(',', start);
+        const auto chunk = filter_list.substr(
+            start, comma == std::string::npos ? std::string::npos : comma - start);
+        if (!chunk.empty()) {
+            filters.push_back(chunk);
+        }
+        if (comma == std::string::npos) {
+            break;
+        }
+        start = comma + 1;
+    }
+    for (const auto& entry : BrowserManager::instance().tabs_snapshot()) {
+        auto* tab = entry.tab;
+        if (tab == nullptr || tab->client == nullptr) {
+            continue;
+        }
+        const auto browser = tab->client->GetBrowser();
+        if (!browser) {
+            continue;
+        }
+        const auto host = browser->GetHost();
+        if (!host) {
+            continue;
+        }
+        host->RunFileDialog(FILE_DIALOG_OPEN, title, CefString(),
+                            filters, new PickPathCallback());
+        return;  // one dialog at a time; the first live browser is the editor
+    }
+    CFW_LOG_WARNING("[Bridge] editor.pick_path found no live browser");
+}
+
+class PickPathTask final : public CefTask {
+   public:
+    PickPathTask(std::string title, std::string filters)
+        : title_(std::move(title)), filters_(std::move(filters)) {}
+
+    void Execute() override { run_pick_path_on_ui_thread(title_, filters_); }
+
+   private:
+    std::string title_;
+    std::string filters_;
+    IMPLEMENT_REFCOUNTING(PickPathTask);
+};
+
+void install_file_dialog_function() {
+    DynamicFuncDesc desc;
+    desc.name = "editor.pick_path";
+    desc.params = {param<std::string>("title", ""), param<std::string>("filters", "")};
+    desc.callback = [](const DynamicArgs& args) -> DynamicValue {
+        const std::string title = args.size() > 0 ? std::get<std::string>(args[0])
+                                                  : std::string("打开");
+        const std::string filters = args.size() > 1
+                                        ? std::get<std::string>(args[1])
+                                        : std::string("scene.ini,*.xml,*.pbrt,*.json");
+        if (CefCurrentlyOn(TID_UI)) {
+            run_pick_path_on_ui_thread(title, filters);
+        } else {
+            CefPostTask(TID_UI, new PickPathTask(title, filters));
+        }
+        return DynamicValue{};
+    };
+    register_dynamic_function(std::move(desc));
+}
+
 class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
    public:
     void OnContextCreated(CefRefPtr<CefBrowser> browser,
@@ -330,6 +435,10 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
                           CefRefPtr<CefV8Context> context) override {
         (void)browser;
         (void)frame;  // events dispatch through the live browser main frame, not this callback
+        // CEF is up by the time a context exists, so this is the earliest safe place to hand the
+        // page a native file dialog.
+        static std::once_flag file_dialog_registered;
+        std::call_once(file_dialog_registered, [] { install_file_dialog_function(); });
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
             g_contexts.push_back(context);

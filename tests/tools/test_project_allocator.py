@@ -15,26 +15,21 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "embedded_python"))
 
 from archive.project import create_project_in  # noqa: E402
+from errors import BridgeError  # noqa: E402
 
 
 def _request(base: Path, stem: str = "creative_world") -> dict:
-    return {"base_dir": str(base), "dir_stem": stem, "display_base": "创造世界",
-            "world": {"type": "creative"}}
+    return {"base_dir": str(base), "dir_stem": stem, "display_base": "创造世界"}
 
 
-def test_a_multiplayer_project_accepts_the_role_key(tmp_path):
-    # The launcher sends `multiplayer` for host/guest worlds; the allocator has to forward
-    # the same keys `create_project` validates, or creation dies on the strict key check.
-    created = create_project_in({
-        "base_dir": str(tmp_path), "dir_stem": "multiplayer_host",
-        "display_base": "联机房主", "multiplayer": {"role": "host"}})
+def test_a_retired_world_key_is_refused(tmp_path):
+    # `[world]` and `[multiplayer]` are gone from the format; a caller still sending them is
+    # refused instead of having them silently written into scene.ini.
+    with pytest.raises(BridgeError) as raised:
+        create_project_in({"base_dir": str(tmp_path), "dir_stem": "multiplayer_host",
+                           "display_base": "联机房主", "multiplayer": {"role": "host"}})
 
-    scene = Path(created["path"]) / "scene.ini"
-    config = configparser.ConfigParser(interpolation=None)
-    config.read(scene, encoding="utf-8")
-
-    assert Path(created["path"]).name == "multiplayer_host_1"
-    assert config["multiplayer"]["role"] == "host"
+    assert raised.value.code == "INVALID_ARGUMENT"
 
 
 def test_directories_are_sequential_and_the_name_follows(tmp_path):
@@ -49,7 +44,11 @@ def test_directories_are_sequential_and_the_name_follows(tmp_path):
 
 def test_the_project_is_actually_written(tmp_path):
     created = create_project_in(_request(tmp_path))
-    assert (Path(created["path"]) / "scene.ini").is_file()
+    scene = Path(created["path"]) / "scene.ini"
+    assert scene.is_file()
+    config = configparser.ConfigParser(interpolation=None)
+    config.read(scene, encoding="utf-8")
+    assert set(config.sections()) == {"format", "scene", "sun", "actors"}
     assert Path(created["project_path"]) == Path(created["path"])
     assert Path(created["base_dir"]) == tmp_path
 

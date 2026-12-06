@@ -89,9 +89,39 @@ class _Host:
         return native.should_stop()
 
 
+def _drain_signals():
+    """Take one editor signal, run its handler and settle the result.
+
+    This is the composition root for editor signals: `project_service` registers the names on
+    import, and `signals` decides what they mean. Kept here so the runtime's own modules never
+    import the archive or the bridge.
+    """
+    request = native.signal_take()
+    if request is None:
+        return
+    request_id, name, payload = request
+    try:
+        import json
+
+        import project_service  # noqa: F401  (registers project.open/save/import/close)
+        import signals as editor_signals
+
+        result = editor_signals.dispatch(name, json.loads(payload) if payload else {})
+        native.signal_settle(request_id, True,
+                             json.dumps(result, ensure_ascii=False, default=str))
+    except Exception as error:
+        import json
+
+        native.signal_settle(request_id, False, json.dumps({
+            "code": getattr(error, "code", "SERVICE_FAILED"),
+            "message": str(error),
+        }, ensure_ascii=False))
+
+
 def loop():
     """Own the loop until the host asks it to stop; returns the shutdown snapshot."""
 
     return host_loop.run_loop(
         _Host, editor,
-        phase=editor._set_native_runtime_phase)
+        phase=editor._set_native_runtime_phase,
+        drain=_drain_signals)

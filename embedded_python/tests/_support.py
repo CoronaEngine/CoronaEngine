@@ -41,10 +41,3 @@ class MediaTestCase(unittest.TestCase):
                                    "scene": {"media": media, "actors": actors or [], "cameras": []}}),
                         encoding="utf-8")
         return parse_archive(str(path))
-
-
-    def live_state(self, root):
-        state = parse_archive(str(root))["scene"]
-        state.update(id="scene.ini", physics={}, sun={"enabled": False, "direction": [1, 1, 1]},
-                     grid={"enabled": False}, script="")
-        return state

@@ -1421,7 +1421,7 @@ Mechanics → Geometry → Optics 是<b>同一帧的因果链</b>；错相位会
 <tr><td class="f">render_backend</td><td class="t">CameraRenderBackend</td><td class="c">Native</td><td class="s">光栅 or 路径追踪。</td></tr>
 <tr><td class="f">vision_render_mode</td><td class="t">CameraVisionRenderMode</td><td class="c">PathTracing</td><td class="s">PT 每帧 1 spp；ReBLUR 持有时间历史。</td></tr>
 <tr><td class="f">vision_denoise / vision_denoiser</td><td class="t">bool / enum</td><td class="c">true / ReBLUR</td><td class="s">降噪开关与算法。</td></tr>
-<tr><td class="f">vision_{reblur,pt,restir,relax}_settings</td><td class="t">string(JSON)</td><td class="c">"{}"</td><td class="s">用户设定的参数。<b>会被写进场景存档</b>。</td></tr>
+<tr><td class="f">vision_{reblur,pt,restir,relax}_settings</td><td class="t">string(JSON)</td><td class="c">"{}"</td><td class="s">用户设定的参数。<b>不再写进场景存档</b>：存档只保留相机位姿，渲染参数等 SDK 有读写接口后再定。</td></tr>
 <tr><td class="f">vision_reblur_effective_settings</td><td class="t">string</td><td class="c">"{}"</td><td class="s"><b>运行时反馈，不序列化</b>：渲染器实际生效的值（可能被 clamp/修正）。</td></tr>
 <tr><td class="f">vision_pt_effective_settings / restir_effective / relax_effective</td><td class="t">string</td><td class="c">"{}"</td><td class="s">同上，三个降噪器各自的反馈。</td></tr>
 <tr><td class="f">vision_restir_applied_settings</td><td class="t">string</td><td class="c">""</td><td class="s">与运行时反馈匹配的覆盖值，<b>不序列化</b>。</td></tr>

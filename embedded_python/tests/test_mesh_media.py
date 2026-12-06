@@ -1,9 +1,6 @@
-"""Mesh media validation and persistence, independent of legacy cube fixtures."""
+"""Mesh media validation, independent of legacy cube fixtures."""
 from archive.errors import ArchiveParseError
-from archive.parser import parse_archive
-from archive.project import create_project
 from tests._support import MediaTestCase
-from archive.writer import save_scene
 
 
 class MeshMediaArchiveTests(MediaTestCase):
@@ -37,16 +34,3 @@ class MeshMediaArchiveTests(MediaTestCase):
                 media["boundaries"][0][field] = value
                 with self.assertRaises(ArchiveParseError):
                     self.snapshot(media)
-
-    def test_mesh_and_optional_normal_flip_survive_save_reopen(self):
-        for flip in (None, False, True):
-            with self.subTest(flip=flip):
-                project = self.root / ("project-" + str(flip))
-                create_project({"path": str(project), "name": "Mesh medium"})
-                media = self.mesh_medium()
-                if flip is not None:
-                    media["boundaries"][0]["flip_normals"] = flip
-                state = self.live_state(project)
-                state["media"] = media
-                save_scene({"project_path": str(project), "scene": state})
-                self.assertEqual(parse_archive(str(project))["scene"]["media"], media)

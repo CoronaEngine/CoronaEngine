@@ -5,8 +5,6 @@ import unittest
 from archive.errors import ArchiveParseError
 from archive.external_scene import parse_external_scene
 from archive.parser import parse_archive
-from archive.project import create_project
-from archive.writer import save_scene
 from tests._support import ENGINE_ROOT, MediaTestCase
 
 
@@ -46,12 +44,6 @@ class MitsubaMediaTests(MediaTestCase):
         snapshot_path = self.root / "imported.snapshot.json"
         snapshot_path.write_text(json.dumps(result), encoding="utf-8")
         self.assertEqual(parse_archive(str(snapshot_path))["scene"], scene)
-        project = self.root / "source-project"
-        create_project({"path": str(project), "name": "Volumetric Caustic"})
-        state = self.live_state(project)
-        state["media"] = parse_archive(str(snapshot_path))["scene"]["media"]
-        save_scene({"project_path": str(project), "scene": state})
-        self.assertEqual(parse_archive(str(project))["scene"]["media"], media)
 
 
     def test_named_medium_and_hg_are_shared_by_null_boundary_and_explicit_surface(self):

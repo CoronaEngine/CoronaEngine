@@ -34,10 +34,6 @@ def project_info(request):
     except (OSError, ValueError, configparser.Error) as error:
         raise BridgeError("INVALID_PROJECT_PATH", str(error)) from error
     return {"name": config.get("scene", "name", fallback=root.name),
-            "mode": config.get("world", "type", fallback="creative"),
-            "core_version": config.get("scene", "core_version", fallback=""),
-            "create_time": config.get("scene", "create_time", fallback=""),
-            "last_opened": config.get("scene", "last_opened", fallback=""),
             "project_path": str(root)}
 
 
@@ -50,7 +46,7 @@ def create_project_in(request):
     creator wins the race.
     """
     require_keys(request, required=('base_dir', 'dir_stem'),
-                 optional=('display_base', 'world', 'multiplayer', 'archive_session', 'project_path'))
+                 optional=('display_base', 'archive_session', 'project_path'))
     base = Path(request["base_dir"])
     stem = request["dir_stem"]
     display_base = request.get("display_base") or stem
@@ -73,11 +69,7 @@ def create_project_in(request):
 
 def create_project(request):
     require_keys(request, required=('path', 'name'),
-                 optional=('world', 'multiplayer', 'archive_session', 'project_path'))
-    # The archive has no world description: `[world]` carries the mode only. A caller still
-    # sending `prompt` is refused here rather than having it written back into scene.ini.
-    if "world" in request:
-        require_keys(request["world"], optional=('type',))
+                 optional=('archive_session', 'project_path'))
     target = Path(request["path"]).resolve()
     if target.exists():
         raise FileExistsError(str(target))
@@ -88,12 +80,8 @@ def create_project(request):
         config = configparser.ConfigParser(interpolation=None)
         config.read_dict({"format": {"type": "corona_scene_folder", "version": "1"},
                           "scene": {"name": request["name"] or target.name},
-                          "sun": {"sun_direction": "1.0, 1.0, 1.0", "enabled": "true"},
-                          "actors": {}, "scripts": {"path": ""},
-                          "terrain": {"type": "", "path": ""}})
-        for section in ("world", "multiplayer"):
-            if section in request:
-                config[section] = request[section]
+                          "sun": {"sun_direction": "1.0, 1.0, 1.0"},
+                          "actors": {}})
         for section in config.sections():
             for key, value in config.items(section):
                 config.set(section, key, value.replace("%", "%%"))
@@ -119,7 +107,7 @@ def update_metadata(request):
     from .writer import replace_sections
     _, path, original = _document(request["path"])
     fields = {k: v.strip() for k, v in request["settings"].items()
-              if k in {"name", "core_version"} and isinstance(v, str) and v.strip()}
+              if k == "name" and isinstance(v, str) and v.strip()}
     replace_sections(path, original, {"scene": fields})
     # `project_info` validates its own request shape; forward only the keys it accepts
     # instead of the `settings` body this call consumed.
