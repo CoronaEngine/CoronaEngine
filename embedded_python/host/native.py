@@ -99,3 +99,26 @@ def should_stop():
             logger().error("event=host.binding.unavailable binding=should_stop")
         raise BridgeError("NATIVE_UNAVAILABLE", "the host stop flag is not bound (should_stop)")
     return bool(stop())
+
+
+def signal_take():
+    """The next editor signal as ``(id, name, payload)``, or ``None``.
+
+    A host without the binding and a mailbox with nothing queued answer the same thing, so the
+    loop needs no special case for "the engine is not there".
+    """
+    module = load()
+    take = getattr(module, "signal_take", None) if module is not None else None
+    if not callable(take):
+        return None
+    return take()
+
+
+def signal_settle(request_id, ok, payload_json=""):
+    """Hand one editor signal's result back; False when the binding is missing."""
+    module = load()
+    settle = getattr(module, "signal_settle", None) if module is not None else None
+    if not callable(settle):
+        return False
+    settle(int(request_id), bool(ok), payload_json or "")
+    return True

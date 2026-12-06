@@ -24,13 +24,25 @@ def _report(phase, name):
         logger.debug("event=runtime.phase.report_failed phase=%s", name, exc_info=True)
 
 
+def _run_drain(drain):
+    """Run the signal drain; a failing handler must not abort the frame."""
+    if drain is None:
+        return
+    try:
+        drain()
+    except Exception:
+        logger.warning("event=runtime.signal.failed", exc_info=True)
+
+
 def run_loop(engine, editor, *, phase=lambda name: None, poll_interval=0.004,
-             update_period=1.0 / 60.0, clock=time.perf_counter, sleep=time.sleep):
+             update_period=1.0 / 60.0, clock=time.perf_counter, sleep=time.sleep,
+             drain=None):
     """Tick the editor on a fixed period and return the shutdown snapshot.
 
     ``engine`` is injected rather than imported so the loop stays testable without an
     interpreter. ``phase`` names what the loop is about to do; it is diagnostics only, and
-    ``_report`` keeps a raising reporter from changing the loop's behaviour.
+    ``_report`` keeps a raising reporter from changing the loop's behaviour. ``drain`` is the
+    editor-signal pickup; it runs once per update, before the editor sees the frame.
     """
     next_update = clock()
     snapshot = None
@@ -40,6 +52,7 @@ def run_loop(engine, editor, *, phase=lambda name: None, poll_interval=0.004,
             now = clock()
             if now >= next_update:
                 _report(phase, "update_runtime")
+                _run_drain(drain)
                 editor.update_runtime()
                 next_update += update_period
                 # A frame that overran its period must not leave a backlog of catch-up

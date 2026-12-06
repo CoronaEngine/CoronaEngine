@@ -2,6 +2,7 @@
 
 #include <corona/sdk/corona_sdk.h>
 
+#include <corona/systems/editor_signal.h>
 #include <corona/systems/ui/dynamic_bridge.h>
 
 #include <functional>
@@ -255,6 +256,27 @@ DynamicValue do_engine_info() {
 DynamicValue do_engine_exit() {
     Engine::instance().request_exit();
     return DynamicValue{};
+}
+
+DynamicValue do_engine_flush() {
+    check(Engine::instance().flush(), "flush");
+    return DynamicValue{};
+}
+
+// The editor page and the runtime talk through one opaque mailbox: the page posts a name plus
+// a JSON payload, the runtime settles a result, the page collects results. No signal name is
+// known here, so a new editor feature never adds a function to this table.
+DynamicValue do_editor_signal(const std::string& name, const std::string& payload) {
+    return DynamicValue{static_cast<std::int64_t>(
+        Corona::Editor::SignalMailbox::instance().post(name, payload))};
+}
+
+DynamicValue do_editor_results() {
+    Json list = Json::array();
+    for (const auto& result : Corona::Editor::SignalMailbox::instance().drain_results()) {
+        list.push_back(Json{{"id", result.id}, {"ok", result.ok}, {"json", result.json}});
+    }
+    return json_result(list);
 }
 
 DynamicValue do_scene_list() {
@@ -571,6 +593,13 @@ void install() {
     // ---- engine ---------------------------------------------------------------
     add_typed("engine.info", {}, &do_engine_info);
     add_typed("engine.exit", {}, &do_engine_exit);
+    add_typed("engine.flush", {}, &do_engine_flush);
+
+    // ---- editor signals -------------------------------------------------------
+    add_typed("editor.signal",
+              {param<std::string>("name", ""), param<std::string>("payload", "")},
+              &do_editor_signal);
+    add_typed("editor.results", {}, &do_editor_results);
 
     // ---- scene ----------------------------------------------------------------
     add_typed("scene.list", {}, &do_scene_list);

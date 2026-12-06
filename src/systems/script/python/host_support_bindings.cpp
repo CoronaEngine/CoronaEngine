@@ -1,12 +1,18 @@
 #include <horizon/core/logging.h>
+#include <corona/systems/editor_signal.h>
 #include <corona/systems/script/engine_scripts.h>
 #include <corona/systems/script/python_runtime_coordinator.h>
 #include <corona/systems/script/script_input.h>
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace nb = nanobind;
@@ -64,6 +70,21 @@ void BindHostSupport(nanobind::module_& m) {
         const auto* coordinator = Corona::Script::Python::active_python_runtime_coordinator();
         return coordinator && coordinator->stop_requested();
     }, "True once the host has asked the runtime to stop");
+
+    // The editor mailbox. The loop drains one signal per iteration and settles it; both ends
+    // stay name-free, because `embedded_python/signals.py` decides what a name means.
+    m.def("signal_take", []() -> std::optional<std::tuple<std::uint64_t, std::string, std::string>> {
+        auto request = Corona::Editor::SignalMailbox::instance().take();
+        if (!request) {
+            return std::nullopt;
+        }
+        return std::make_tuple(request->id, request->name, request->payload);
+    }, "The next editor signal as (id, name, payload), or None");
+
+    m.def("signal_settle", [](std::uint64_t id, bool ok, const std::string& json) {
+        Corona::Editor::SignalMailbox::instance().settle(id, ok, json);
+    }, nb::arg("id"), nb::arg("ok"), nb::arg("json"),
+       "Settle one editor signal so the page can collect its result");
 }
 
 }  // namespace EngineScripts

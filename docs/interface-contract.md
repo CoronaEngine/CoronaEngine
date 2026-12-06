@@ -1,4 +1,4 @@
-# 接口契约（C++ / Python）
+﻿# 接口契约（C++ / Python）
 
 这份文档是跨层接口的**手工快照**。名字的权威来源永远是绑定源码；本文只记录当前有哪些面、
 谁拥有形状、失败怎么表达。
@@ -12,7 +12,7 @@
 | 边界 | 方向 | 形状 |
 |---|---|---|
 | C++ → Python | 宿主持有 | 两个具名入口 `main.run` / `main.loop` |
-| Python → C++ | Python 调用 | 5 个原生名 + 进程级动态函数表 |
+| Python → C++ | Python 调用 | 7 个原生名 + 进程级动态函数表（按 `.` 生成命名空间） |
 
 ## C++ → Python
 
@@ -32,18 +32,41 @@ C++ 只按名字解析两个入口（[python_api.cpp](../src/systems/script/pyth
 | 宿主支持 | `send_log` | [host_support_bindings.cpp](../src/systems/script/python/host_support_bindings.cpp) | Python 日志写进引擎日志 |
 | | `python_runtime_phase` | 同上 | 更新原生侧诊断相位 |
 | | `should_stop` | 同上 | 宿主是否请求停止；无协调器时 `False` |
+| | `signal_take` | 同上 | 取一条编辑器信号 `(id, name, payload)`；无信号时 `None` |
+| | `signal_settle` | 同上 | 交回一条信号的结果 `(id, ok, json)`；C++ 不解释内容 |
 | 动态接口 | `dynamic_call` | [dynamic_bindings.cpp](../src/systems/script/python/dynamic_bindings.cpp) | 按名字调用注册表中的函数 |
 | | `dynamic_functions` | 同上 | 当前注册的全部名字 |
+| | `CoronaEngine.<group>.<method>` | 同上（运行期按注册名生成） | 命名空间：`scene` / `actor` / `camera` / `model` / `engine`，编辑器脚本直接调用 |
 
 `dynamic_call` 读的是进程级 `DynamicFunctionRegistry`——与 CEF 动态桥同一张表。SDK 桥
 （[sdk_bridge.cpp](../src/sdk_bridge/sdk_bridge.cpp)）把 `Corona::Sdk` 注册进去：
 
 | 组 | 名字 |
 |---|---|
-| `scene` | `create`、`destroy`、`info`、`set_name`、`set_enabled`、`set_simulation_enabled`、`assets`、`environment`、`set_environment` |
+| `engine` | `info`、`exit` |
+| `scene` | `list`、`create`、`destroy`、`info`、`set_name`、`set_enabled`、`set_simulation_enabled`、`assets`、`environment`、`set_environment` |
 | `actor` | `list`、`create`、`destroy`、`info`、`transform`、`set_transform`、`set_visible`、`set_name`、`set_materials`、`bounds`、`asset_state` |
 | `camera` | `list`、`create`、`destroy`、`info`、`set_pose`、`set_view`、`set_projection`、`set_active` |
 | `model` | `import`、`state`、`release` |
+
+命名空间由 `refresh_dynamic_bindings()` 在模块初始化时按注册名生成：带点的名字按 `.` 拆开，
+组是 `types.SimpleNamespace`（只能属性访问，不是子模块），没有点的名字直接挂成模块属性。
+命名空间在首次 `import CoronaEngine` 时定型；运行期新增的组需要重跑 `refresh_dynamic_bindings()`
+（C++ 侧目前没有调用点），`dynamic_call` 不受影响。
+
+## 编辑器信号（Web → Python）
+
+页面不直接改场景：它发一个**名字**，`embedded_python` 决定这个名字做什么。
+
+| 方向 | 入口 | 形状 |
+|---|---|---|
+| Web → C++ | `coronaNative['editor.signal'](name, payloadJson)` | 入队并返回 id；0 表示队列满 |
+| Web → C++ | `coronaNative['editor.results']()` | 取走已结算的结果 `[{id, ok, json}]` |
+| C++ → Python | `signal_take` / `signal_settle` | 见上表 |
+
+名字对 C++ 是不透明字符串；分发只在 `embedded_python/signals.py`，未注册的名字由运行时回
+`INVALID_ARGUMENT`。当前注册了 `project.open` / `project.save` / `project.import` /
+`project.close`。C++ 侧只有一张 64 条的信箱和三个函数，新增编辑器功能不需要再动 C++。
 
 ## 值形状
 
@@ -54,12 +77,18 @@ C++ 只按名字解析两个入口（[python_api.cpp](../src/systems/script/pyth
 
 ## 失败
 
-Python 侧统一抛 `BridgeError(code, message)`：
+失败分两种调用方式：
+
+- **直接调命名空间**（`CoronaEngine.scene.*`，编辑器脚本的默认方式）：抛原生异常。参数/名字
+  不合法 → `ValueError`；SDK 状态失败（如 `create_actor: NotReady`）→ `RuntimeError`。
+- **经 `bridge.py`**（需要错误码的 Python 代码、MCP 工具）：统一抛 `BridgeError(code, message)`。
+
+`BridgeError` 的码表：
 
 | 情形 | code |
 |---|---|
-| 原生模块缺失、缺 `dynamic_call`、缺 `should_stop`、SDK 桥未装 | `NATIVE_UNAVAILABLE` |
-| 原生调用抛错（未知函数、参数不合法） | `SERVICE_FAILED` |
+| 原生模块缺失、缺 `dynamic_call`、缺 `should_stop` | `NATIVE_UNAVAILABLE` |
+| 原生调用抛错（未知函数、参数不合法、SDK 状态失败） | `SERVICE_FAILED` |
 | 请求形状不合法（缺键、未知键、非法值） | `INVALID_ARGUMENT` |
 | 项目路径不可用 | `INVALID_PROJECT_PATH` |
 | 写盘失败 | `SAVE_FAILED` / `FILE_OPERATION_FAILED` |
@@ -100,6 +129,11 @@ Python 侧统一抛 `BridgeError(code, message)`：
 
 - 8 个命名空间 / 54 个方法的 Web 面（`window.corona.*`）与其 `editor_operation_table.h`。
 - `corona.bridge.call`、JSON 信封、服务白名单、`WebBridgeService` 与 dispatcher 注册。
+  **现在的编辑器信号不是它**：C++ 不持有名字、没有服务白名单、没有 dispatcher；名字只活在 Python 侧的表里。
 - `project_archive` / `project_files` 两个 Python 服务及其 11 个函数。
 
 新前端应当直接建在场景 SDK 与动态函数表上，不要再造一条按名字分发的桥。
+
+
+
+

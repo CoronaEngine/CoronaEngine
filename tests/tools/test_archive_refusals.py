@@ -68,8 +68,7 @@ def test_a_save_of_a_foreign_scene_is_refused(project):
     with pytest.raises(ValueError):
         save_scene({"project_path": str(project), "scene": {
             "id": "other.ini", "actors": [], "cameras": [], "active_camera_id": "",
-            "sun": {"enabled": True, "direction": [0, 1, 0]}, "physics": {},
-            "terrain": {"type": "", "path": ""}, "script": ""}})
+            "sun": {"direction": [0, 1, 0]}, "physics": {}}})
 
 
 def test_a_malformed_save_request_is_refused(project):
@@ -80,9 +79,11 @@ def test_a_malformed_save_request_is_refused(project):
 def test_update_metadata_consumes_settings_before_reading_the_project_info(tmp_path):
     # The panel posts `{path, settings}`; the function consumes `settings` and then reads the
     # stored metadata back through `project_info`, whose strict key check only accepts `path`.
+    # A setting the archive no longer stores is dropped instead of being written back.
     created = create_project({"path": str(tmp_path / "world"), "name": "Before"})
     saved = update_metadata({"path": created["path"],
                              "settings": {"name": "After", "core_version": "2.0.0"}})
 
     assert saved["name"] == "After"
-    assert saved["core_version"] == "2.0.0"
+    assert "core_version" not in saved
+    assert "core_version" not in (Path(created["path"]) / "scene.ini").read_text(encoding="utf-8")

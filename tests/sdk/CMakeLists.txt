@@ -70,6 +70,41 @@ endif()
 add_test(NAME SdkPythonBridgeTests COMMAND corona_sdk_python_smoke_tests)
 set_tests_properties(SdkPythonBridgeTests PROPERTIES TIMEOUT 120)
 
+# End-to-end: an editor signal opens a project archive, the engine builds the scene, and a live
+# edit travels back through project.save into the same archive.
+if(NOT Python_BASE_PREFIX)
+    message(FATAL_ERROR
+        "[tests/sdk] SdkEditorSignalTests needs Python_BASE_PREFIX (corona_python.cmake) to point "
+        "the embedded interpreter at its standard library")
+endif()
+add_executable(corona_sdk_editor_signal_tests test_editor_signal_e2e.cpp)
+target_include_directories(corona_sdk_editor_signal_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_link_libraries(corona_sdk_editor_signal_tests PRIVATE
+    corona::sdk_bridge
+    corona::sdk_full
+    CoronaEngine
+    Python::Python
+)
+target_compile_definitions(corona_sdk_editor_signal_tests PRIVATE
+    CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
+    CORONA_TEST_PYTHON_EXE="${Python_EXECUTABLE}"
+    CORONA_TEST_EMBEDDED_PYTHON="${PROJECT_SOURCE_DIR}/embedded_python"
+)
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_editor_signal_tests)
+endif()
+if(WIN32)
+    file(GLOB _corona_signal_python_dlls "${Python_BASE_PREFIX}/python3*.dll")
+    if(_corona_signal_python_dlls)
+        add_custom_command(TARGET corona_sdk_editor_signal_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_corona_signal_python_dlls}
+                    "$<TARGET_FILE_DIR:corona_sdk_editor_signal_tests>"
+        )
+    endif()
+endif()
+add_test(NAME SdkEditorSignalTests COMMAND corona_sdk_editor_signal_tests)
+set_tests_properties(SdkEditorSignalTests PROPERTIES TIMEOUT 120)
+
 # Legacy per-system-thread assembly: tick() must pace, not wait out the boundary budget.
 add_executable(corona_sdk_engine_fallback_tests test_engine_fallback.cpp)
 target_link_libraries(corona_sdk_engine_fallback_tests PRIVATE corona::sdk CoronaEngine)

@@ -1,4 +1,4 @@
-# CEF 动态接口注入
+﻿# CEF 动态接口注入
 
 把 C++ 能力暴露给页面，不需要为每个函数手写 V8 绑定：在运行时描述"函数名 + 参数规则 + 回调"，
 CEF 层在页面上下文创建时把它们挂成 `window.coronaNative.<name>`，也可以在页面运行期间增删。
@@ -142,6 +142,9 @@ await coronaNative["actor.create"](scene, {
 |---|---|---|
 | engine | `engine.info` | `()` → `{version, initialized, should_exit}` |
 | | `engine.exit` | `()` → `undefined` |
+| | `engine.flush` | `()` → `undefined`；等未结算的写入落地（保存前必须） |
+| editor | `editor.signal` | `(name, payloadJson)` → `id`；0 表示信箱满 |
+| | `editor.results` | `()` → `[{id, ok, json}]`；取走已结算的结果 |
 | scene | `scene.list` | `()` → `[{id,name,enabled,simulation}]` |
 | | `scene.create` | `(name?)` → `id` |
 | | `scene.destroy` | `(scene)` → `undefined` |
@@ -177,32 +180,41 @@ await coronaNative["actor.create"](scene, {
 - `actor.create` 的 `desc` 字段见上一节的 JSON 约定表。
 ## Python（nanobind）
 
-同一份注册表（`include/corona/dynamic_binding.h`）也服务嵌入的 Python。模块初始化时挂两个入口：
+同一份注册表（`include/corona/dynamic_binding.h`）也服务嵌入的 Python。`CoronaEngine` 是
+`PyImport_AppendInittab` 注册的内建模块，模块初始化时生成三种入口：
 
-| Python | 作用 |
+| Python 面 | 作用 |
 |---|---|
+| `CoronaEngine.<group>.<method>(...)` | 注册名按 `.` 拆出的命名空间（`scene` / `actor` / `camera` / `model` / `engine`），编辑器脚本直接用 |
 | `CoronaEngine.dynamic_call(name, *args)` | 按名字调用任意已注册函数（含带点的名字） |
-| `CoronaEngine.dynamic_functions()` | 当前注册的函数名 |
-| `CoronaEngine.<name>(...)` | 名字是合法标识符时，直接挂成模块属性 |
+| `CoronaEngine.dynamic_functions()` | 当前注册的全部名字 |
 
 ```python
-import CoronaEngine
+import CoronaEngine as ce
 
-CoronaEngine.dynamic_functions()                       # ['engine.info', 'scene.create', ...]
-info = CoronaEngine.dynamic_call("engine.info")
-scene = CoronaEngine.dynamic_call("scene.create", "main")
-CoronaEngine.dynamic_call("actor.create", scene, {"name": "box"})
+ce.dynamic_functions()                        # ['engine.info', 'scene.create', ...]
+scene = ce.scene.create("main")               # 注册表生成的命名空间
+ce.actor.create(scene, {"name": "box"})
+info = ce.dynamic_call("engine.info")         # 原始入口：按注册名调用
 ```
+
+命名空间是 `types.SimpleNamespace` 对象，只能属性访问（`from CoronaEngine import scene` 可以，
+`import CoronaEngine.scene` 不行）；没有点的名字（如 `ping`）直接挂成模块属性。命名空间在首次
+`import CoronaEngine` 时按当时的注册表生成；`refresh_dynamic_bindings()` 可以重跑并删除已消失
+的组，但 C++ 侧目前只在模块初始化时调用一次。
 
 约定与 CEF 侧一致：
 
 - 参数校验、默认值、变长规则由同一套 `ParamSpec` 执行；
 - `None` 视为缺省；`dict`/`list` 以 JSON 承载；其它不支持的类型报错；
-- 注册表在运行期变化后调用 `refresh_dynamic_bindings()`，合法标识符形式的新函数会挂到模块上
-  （带点的名字只能走 `dynamic_call`）。
+- 直接调用命名空间得到原生异常：参数/名字不合法是 `ValueError`，SDK 状态失败是
+  `RuntimeError`。需要带错误码的 `BridgeError` 时走 `embedded_python/bridge.py` 的
+  `call(name, *args)`（MCP 工具就是这样），它把其它异常包成
+  `BridgeError("SERVICE_FAILED", ...)`，模块缺失时抛 `BridgeError("NATIVE_UNAVAILABLE")`。
 
 分层：核心（`corona_dynamic_binding`）不依赖 CEF 也不依赖 Python；CEF 与 Python 各自只有一层
 注入代码。
+
 ## 端到端冒烟
 
 `examples/bridge_smoke` 同时启动引擎与 CEF：页面脚本通过 `coronaNative` 建场景、建 actor、

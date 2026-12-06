@@ -1,7 +1,12 @@
-"""Write live editor values into a portable scene without touching unrelated files."""
+"""Write live editor values into a portable scene without touching unrelated files.
+
+The archive mirrors the scene SDK: an actor row is `ActorDesc`, a camera row is
+`CameraDesc::pose`, and `[sun]` / `[physics]` are `EnvironmentDesc`. Nothing else is written,
+so there is no field table to keep in sync and no unknown key to reject -- if the SDK cannot
+express it, it does not belong in the file.
+"""
 
 import json
-import re
 from pathlib import Path
 
 from .parser import _actor_fields, _resolve_source
@@ -21,83 +26,60 @@ def _vector(values):
     return ", ".join(format(float(v), ".9g") for v in (x, y, z))
 
 
-def _actor_section(actors, original):
-    old = _actor_fields(original)
-    by_guid = {fields.get(key + ".actor_guid"): key for key, fields in old.items()
+def _stable_keys(actors, original):
+    """Keep an actor's existing section key so a save does not rename the whole block."""
+    by_guid = {fields.get(key + ".actor_guid"): key for key, fields in original.items()
                if fields.get(key + ".actor_guid")}
     used = set()
-    section = {}
+    keys = []
     for index, actor in enumerate(actors):
         name = actor["name"]
-        old_key = by_guid.get(actor["actor_guid"])
-        if old_key is None:
-            # Legacy entries have no GUID. A replacement Actor with a new GUID
-            # must not inherit extension fields from a removed namesake.
-            old_key = next((k for k, f in old.items() if not f.get(k + ".actor_guid")
-                            and f.get(k + ".name", k) == name), None)
-        key = old_key or name
+        key = by_guid.get(actor["actor_guid"])
+        if key is None:
+            # Legacy rows have no GUID; keep the old key while the name still matches.
+            key = next((k for k, f in original.items()
+                        if not f.get(k + ".actor_guid") and f.get(k + ".name", k) == name), None)
+        key = key or name
         if not key or any(c in key for c in ".=:\r\n[]#;") or key.casefold() in used:
             key = f"actor{index + 1}"
-            while key.casefold() in used or (key in old and key != old_key):
+            while key.casefold() in used or key in original:
                 key += "_"
         used.add(key.casefold())
-        # Preserve extension fields from the previous actor, including across renames.
-        fields = {k.partition(".")[2]: v for k, v in old.get(old_key, {}).items()}
-        fields.update({k: actor[k] for k in ("actor_guid", "actor_type", "name", "route", "follow_camera")})
-        for k in ("entity_id", "asset_id", "model_ref", "entity_type", "semantic_role", "source_plan_id",
-                  "source_batch_id", "source_scene_version", "actor_version"):
-            fields["runtime." + k] = actor[k]
-        for k in ("position", "rotation", "scale"):
-            fields["geometry." + k] = _vector(actor["geometry"][k])
+        keys.append(key)
+    return keys
+
+
+def _actor_section(actors, original):
+    section = {}
+    for key, actor in zip(_stable_keys(actors, _actor_fields(original)), actors):
+        section[f"{key}.actor_guid"] = _value(actor["actor_guid"])
+        section[f"{key}.name"] = _value(actor["name"])
+        section[f"{key}.route"] = _value(actor["route"])
+        for axis in ("position", "rotation", "scale"):
+            section[f"{key}.geometry.{axis}"] = _vector(actor["geometry"][axis])
+        section[f"{key}.visible"] = _value(actor["visible"])
+        section[f"{key}.material.overrides"] = _value(actor["material"]["overrides"])
         if actor.get("body_type"):
-            fields["mechanics.body_type"] = actor["body_type"]
-        fields["ik.chains"] = actor["ik_chains"]
-        fields["animation.sources"] = actor["animation_sources"]
-        for k in ("node_overrides", "node_resource", "node_unmatched"):
-            fields["model." + k] = actor["model_" + k]
-        fields["optics.visible"] = actor["visible"]
-        fields.pop("medium_interface", None)
-        if "medium_interface" in actor:
-            fields["medium_interface"] = actor["medium_interface"]
-        for k in ("diffuse", "emission", "metallic", "roughness", "specular", "shininess"):
-            fields.pop("optics." + k, None)
-        for k, value in actor["authored_optics"].items():
-            fields["optics." + k] = _vector(value) if isinstance(value, list) else value
-        fields["material.source"] = "model"
-        fields["material.overrides"] = actor["material"]["overrides"]
-        fields.pop("material.texture", None)
-        if actor["material"].get("texture"):
-            fields["material.texture"] = actor["material"]["texture"]
-        if actor["actor_type"] == "audio":
-            fields["audio_resource_id"] = actor["audio_resource_id"]
-        section.update({f"{key}.{k}": _value(v) for k, v in fields.items()})
+            section[f"{key}.mechanics.body_type"] = _value(actor["body_type"])
     return section
 
 
-def _camera_section(state, previous):
-    # Indexes change on reorder/delete. Only a matching camera ID inherits its extension fields.
-    old = {}
-    section = {}
-    for key, value in previous.items():
-        match = re.fullmatch(r"camera(\d+)\.(.+)", key)
-        if match:
-            if match[2] != "render_backend":
-                old.setdefault(int(match[1]), {})[match[2]] = value
-        elif key not in {"count", "active_id"}:
-            section[key] = value
-    by_id = {fields.get("id", f'{state["id"]}#camera{index}'): fields for index, fields in old.items()}
-    section.update(count=len(state["cameras"]), active_id=state["active_camera_id"])
+def _camera_section(state):
+    section = {"count": len(state["cameras"]), "active_id": state["active_camera_id"]}
     for index, camera in enumerate(state["cameras"]):
-        for suffix, value in by_id.get(camera["id"], {}).items():
-            section[f"camera{index}.{suffix}"] = value
-        for key in ("id", "name", "deletable", "position", "forward", "world_up", "fov",
-                    "vision_render_mode", "vision_denoise", "vision_denoiser",
-                    "vision_reblur_settings", "vision_pt_settings", "vision_restir_settings",
-                    "vision_relax_settings", "vision_accumulation", "vision_stable_planes", "vision_spp",
-                    "vision_max_depth", "width", "height", "move_speed", "view_open", "view_x", "view_y",
-                    "view_width", "view_height"):
-            value = camera[key]
-            section[f"camera{index}.{key}"] = _vector(value) if key in {"position", "forward", "world_up"} else _value(value)
+        section[f"camera{index}.id"] = _value(camera["id"])
+        for axis in ("position", "forward", "world_up"):
+            section[f"camera{index}.{axis}"] = _vector(camera[axis])
+        section[f"camera{index}.fov"] = _value(camera["fov"])
+    return section
+
+
+def _physics_section(physics):
+    section = {}
+    for key in ("gravity", "floor_y", "floor_restitution", "fixed_dt"):
+        if key in physics:
+            value = physics[key]
+            section[key] = _vector(value) if key == "gravity" else format(float(value), ".6f")
     return section
 
 
@@ -109,21 +91,26 @@ def save_scene(request):
         raise ValueError("Only the active portable scene.ini can be saved")
     recover_scene(root)
     _, original = _resolve_source(root)
-    updates = {"actors": _actor_section(state["actors"], original["actors"] if "actors" in original else {})}
+    updates = {"actors": _actor_section(state["actors"],
+                                        original["actors"] if "actors" in original else {})}
     if not request.get("actors_only"):
-        updates.update({
-            "sun": {"enabled": _value(state["sun"]["enabled"]), "sun_direction": _vector(state["sun"]["direction"])},
-            "physics": {k: _vector(v) if k == "gravity" else format(v, ".6f") for k, v in state["physics"].items()},
-            "camera": _camera_section(state, original["camera"] if "camera" in original else {}),
-            "terrain": state["terrain"], "scripts": {"path": state["script"]},
-        })
-        if original.has_section("grid") and original.remove_option("grid", "enabled"):
-            # Retire only the old switch. Preserve third-party keys in this section.
-            updates["grid"] = {} if original["grid"] else None
-        if request.get("metadata"):
-            updates["scene"] = request["metadata"]
-        if "media" in state:
-            updates["media"] = {"data": state["media"]}
+        updates["sun"] = {"sun_direction": _vector(state["sun"]["direction"])}
+        # An archive without physics stays without physics: no empty section is invented.
+        physics = _physics_section(state.get("physics", {}))
+        if physics:
+            updates["physics"] = physics
+        updates["camera"] = _camera_section(state)
+        name = (request.get("metadata") or {}).get("name")
+        if name:
+            updates["scene"] = {"name": name}
+        elif original.has_section("scene"):
+            # Rewrite the section so keys the format no longer has do not survive a save.
+            updates["scene"] = {"name": original.get("scene", "name", fallback="")}
+        # Sections the scene SDK cannot express: a full save drops them instead of carrying
+        # dead text. An actors-only save leaves the rest of the file alone.
+        for section in ("terrain", "scripts", "world", "multiplayer", "grid", "media"):
+            if original.has_section(section):
+                updates[section] = None
     replace_sections(path, original, updates)
     return {"ok": True, "status": "success", "filepath": str(path)}
 
@@ -133,8 +120,9 @@ def replace_sections(path, original, updates):
         if fields is None:
             original.remove_section(name)
             continue
-        # actors/camera are complete collections; deleted objects must disappear.
-        if name in {"actors", "camera", "media"}:
+        # These sections are ours end to end: a save replaces them, it does not merge into
+        # them. That is what keeps a key the format no longer has out of the next save.
+        if name in {"actors", "camera", "sun", "physics", "scene", "media"}:
             original.remove_section(name)
         if not original.has_section(name):
             original.add_section(name)
