@@ -104,6 +104,8 @@ struct VisionEngineSceneTest {
         ActorFixture moving(model, 0.f), stationary(model, -4.f);
         const auto scene = Corona::Ecs::create_scene_entity(Corona::Ecs::CreateScenePayload{});
         Corona::Ecs::try_get<Corona::SceneDevice>(scene)->actor_handles = {moving.actor, stationary.actor};
+        // Fixture note: no scene-command boundary runs in this test, so the derived membership
+        // cache is seeded directly instead of going through SceneMember/rebuild.
         {
             OpticsSystem system;
             auto& context = RHIContext::instance();

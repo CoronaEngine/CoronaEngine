@@ -45,6 +45,15 @@ class Actor {
     [[nodiscard]] Aabb bounds() const;
     [[nodiscard]] AssetState asset_state() const;
 
+    // ---- animation -----------------------------------------------------------------
+    // Playback control over the model's embedded clips. The player is polled by the engine's
+    // mechanics tick, so a write lands on the next frame; reads answer from the same snapshot
+    // the engine uses and never wait for the DAG. `play_animation` accepts the clip `id` first
+    // and falls back to a unique `name`; it reports `NotReady` while the clip is still importing.
+    [[nodiscard]] AnimationState animation_state() const;
+    Status play_animation(std::string_view clip, float blend_seconds = 0.2f);
+    Status pause_animation(bool paused);
+
    private:
     friend class Scene;
 

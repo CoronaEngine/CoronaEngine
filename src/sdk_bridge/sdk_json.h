@@ -62,6 +62,9 @@ MaterialOverride material_from(const Json& value);
 Json to_json(const CameraDesc& value);
 CameraDesc camera_desc_from(const Json& value);
 
+Json to_json(const AnimationClipInfo& value);
+Json to_json(const AnimationState& value);
+
 Json to_json(const ActorDesc& value);
 ActorDesc actor_desc_from(const Json& value);
 

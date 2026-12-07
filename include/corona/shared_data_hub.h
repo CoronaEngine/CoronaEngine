@@ -797,15 +797,14 @@ struct SceneDevice {
     bool enabled{true};
     bool simulation_enabled{false};
     EntityId environment{};
+    // 成员缓存（派生）：唯一权威是 Ecs::SceneMember + 场景实体的 Children。
+    // 只在 tick 边界由 rebuild_scene_member_cache() 写；系统只读，禁止直接修改。
     std::vector<EntityId> actor_handles;
     std::vector<EntityId> camera_handles;
     EntityId active_camera_handle{};
     // Authored scene.media is retained even when the current renderer disables it.
     std::shared_ptr<const nlohmann::json> authored_media;
     std::size_t authored_media_revision{};
-    ktm::fvec3 min_world;
-    ktm::fvec3 max_world;
-    ktm::fvec3 center_world;
 };
 
 struct ImageDevice {

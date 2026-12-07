@@ -140,6 +140,20 @@ class ActorWorld {
         return entity;
     }
 
+    /// 只为关系创建/查找实体（相机等没有 actor 组件的成员）。
+    Entity ensure_entity(EntityId handle) {
+        if (handle == kInvalidEntity) {
+            return kNullEntity;
+        }
+        if (const auto existing = index_.find(handle); existing != kNullEntity) {
+            return existing;
+        }
+        auto& world = World::instance();
+        const Entity entity = world.create<>();
+        index_.bind(handle, entity);
+        return entity;
+    }
+
     /// 为 actor 创建 profile 子实体（同一父实体下允许多个）。
     Entity create_profile(Entity actor, EntityId profile_handle) {
         if (actor == kNullEntity || profile_handle == kInvalidEntity) {
@@ -160,28 +174,29 @@ class ActorWorld {
 
     // ---- 关系（场景归属）----
 
-    /// 把 actor 加入场景。order 用于稳定遍历顺序（渲染/序列化）。
-    void attach_to_scene(Entity actor, Entity scene, std::uint32_t order) {
-        if (actor == kNullEntity || scene == kNullEntity) {
+    /// 把 actor/camera 加入场景。order 用于稳定遍历顺序（渲染/序列化）。
+    /// 同一成员重复加入同一场景是幂等的（保留原 order）。
+    void attach_to_scene(Entity member_entity, Entity scene, std::uint32_t order,
+                         SceneMemberKind kind = SceneMemberKind::Actor) {
+        if (member_entity == kNullEntity || scene == kNullEntity) {
             return;
         }
         auto& world = World::instance();
-        if (auto* member = world.try_get<SceneMember>(actor); member != nullptr) {
+        if (auto* member = world.try_get<SceneMember>(member_entity); member != nullptr) {
             if (member->scene == scene) {
-                member->order = order;
                 return;
             }
-            detach_from_scene(actor);
+            detach_from_scene(member_entity);
         }
-        world.emplace<SceneMember>(actor, SceneMember{scene, order});
+        world.emplace<SceneMember>(member_entity, SceneMember{scene, order, kind});
 
         auto* children = world.try_get<Children>(scene);
         if (children == nullptr) {
             children = &world.emplace<Children>(scene);
         }
-        if (std::find(children->value.begin(), children->value.end(), actor) ==
+        if (std::find(children->value.begin(), children->value.end(), member_entity) ==
             children->value.end()) {
-            children->value.push_back(actor);
+            children->value.push_back(member_entity);
         }
     }
 
@@ -204,24 +219,28 @@ class ActorWorld {
 
     // ---- 销毁 ----
 
-    /// 销毁 actor 及其全部 profile 子实体，并解除句柄绑定。
-    void destroy_actor(Entity actor) {
-        if (actor == kNullEntity || !World::instance().alive(actor)) {
+    /// 销毁关系实体（actor 或 camera）及其子实体，并解除句柄绑定。
+    /// 不触碰任何 device 实体：那些由结构命令负责。
+    void destroy_relation_entity(Entity entity) {
+        if (entity == kNullEntity || !World::instance().alive(entity)) {
             return;
         }
-        detach_from_scene(actor);
+        detach_from_scene(entity);
 
         auto& world = World::instance();
-        if (auto* children = world.try_get<Children>(actor); children != nullptr) {
+        if (auto* children = world.try_get<Children>(entity); children != nullptr) {
             const std::vector<Entity> owned = children->value;  // 复制：销毁过程中会改原容器
             for (const Entity child : owned) {
                 index_.unbind(index_.handle_of(child));
                 world.destroy(child);
             }
         }
-        index_.unbind(index_.handle_of(actor));
-        world.destroy(actor);
+        index_.unbind(index_.handle_of(entity));
+        world.destroy(entity);
     }
+
+    /// 销毁 actor 及其全部 profile 子实体，并解除句柄绑定。
+    void destroy_actor(Entity actor) { destroy_relation_entity(actor); }
 
     // ---- 查询 ----
 
@@ -229,14 +248,15 @@ class ActorWorld {
 
     [[nodiscard]] EntityId handle_of(Entity entity) const { return index_.handle_of(entity); }
 
-    /// 当前场景内的 actor（按 order 升序），供系统按"场景视图"遍历。
-    [[nodiscard]] std::vector<Entity> actors_in_scene(Entity scene) const {
+    /// 当前场景内的成员（指定种类，按 order 升序）。
+    [[nodiscard]] std::vector<Entity> members_in_scene(Entity scene, SceneMemberKind kind) const {
         std::vector<Entity> result;
         const auto& world = World::instance();
         if (const auto* children = world.try_get<Children>(scene); children != nullptr) {
             result.reserve(children->value.size());
             for (const Entity child : children->value) {
-                if (world.try_get<SceneMember>(child) != nullptr) {
+                const auto* member = world.try_get<SceneMember>(child);
+                if (member != nullptr && member->kind == kind) {
                     result.push_back(child);
                 }
             }
@@ -245,6 +265,16 @@ class ActorWorld {
             });
         }
         return result;
+    }
+
+    /// 当前场景内的 actor（按 order 升序），供系统按"场景视图"遍历。
+    [[nodiscard]] std::vector<Entity> actors_in_scene(Entity scene) const {
+        return members_in_scene(scene, SceneMemberKind::Actor);
+    }
+
+    /// 当前场景内的 camera（按 order 升序）。
+    [[nodiscard]] std::vector<Entity> cameras_in_scene(Entity scene) const {
+        return members_in_scene(scene, SceneMemberKind::Camera);
     }
 
     [[nodiscard]] std::size_t bound_entities() const { return index_.size(); }

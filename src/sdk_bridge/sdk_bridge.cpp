@@ -217,6 +217,13 @@ struct arg_decoder<bool> {
 };
 
 template <>
+struct arg_decoder<double> {
+    static double get(const DynamicArgs& args, std::size_t index) {
+        return as_double(args[index]);
+    }
+};
+
+template <>
 struct arg_decoder<Json> {
     static Json get(const DynamicArgs& args, std::size_t index) { return as_json(args[index]); }
 };
@@ -497,6 +504,25 @@ DynamicValue do_actor_asset_state(std::uint32_t scene, std::uint32_t actor) {
     return json_result(to_json(actor_or_throw(actor).asset_state()));
 }
 
+DynamicValue do_actor_animation_state(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    return json_result(to_json(actor_or_throw(actor).animation_state()));
+}
+
+DynamicValue do_actor_play_animation(std::uint32_t scene, std::uint32_t actor,
+                                     const std::string& clip, double blend_seconds) {
+    (void)scene;
+    check(actor_or_throw(actor).play_animation(clip, static_cast<float>(blend_seconds)),
+          "play_animation");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_pause_animation(std::uint32_t scene, std::uint32_t actor, bool paused) {
+    (void)scene;
+    check(actor_or_throw(actor).pause_animation(paused), "pause_animation");
+    return DynamicValue{};
+}
+
 DynamicValue do_camera_list(std::uint32_t scene_id) {
     Scene scene = scene_or_throw(scene_id);
     const Camera active = scene.active_camera();
@@ -666,6 +692,16 @@ void install() {
               &do_actor_bounds);
     add_typed("actor.asset_state", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
               &do_actor_asset_state);
+    add_typed("actor.animation_state",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_animation_state);
+    add_typed("actor.play_animation",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<std::string>("clip"), param<double>("blend_seconds", 0.2)},
+              &do_actor_play_animation);
+    add_typed("actor.pause_animation",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("paused")},
+              &do_actor_pause_animation);
 
     // ---- camera ---------------------------------------------------------------
     add_typed("camera.list", {param<std::int64_t>("scene")}, &do_camera_list);

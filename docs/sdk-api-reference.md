@@ -10,7 +10,7 @@
 | 0 | 使用前提与四条契约 |
 | 1 | `Engine`：初始化、tick、flush、场景管理 |
 | 2 | `Scene`：身份、Actor、相机、模型复用、环境、开关、音频、包围盒 |
-| 3 | `Actor`：变换、可见性、材质、包围盒、资产状态 |
+| 3 | `Actor`：变换、可见性、材质、包围盒、资产状态、动画 |
 | 4 | `Camera`：姿态、视口、投影 |
 | 5 | 类型与工具：句柄、数学、描述结构、默认值函数、状态码 |
 | 6 | 完整示例 |
@@ -363,6 +363,32 @@ for (std::uint32_t i = 0; i < a.material_count(); ++i) {
 const Aabb b = a.bounds();
 const AssetState st = a.asset_state();   // 轮询到 Ready 或 Failed
 ```
+
+### 3.1 动画
+
+模型自身内嵌的骨骼动画片段。`AnimationState` 是只读快照；`play_animation` / `pause_animation`
+把请求交给该 actor 的 `AnimationPlayer`，引擎在下一个 Mechanics tick 消费。
+
+| 接口 | 作用 |
+|---|---|
+| `AnimationState animation_state()` | 片段列表、当前/目标片段、时间、暂停、加载状态 |
+| `Status play_animation(std::string_view clip, float blend_seconds = 0.2f)` | 播放/切换；先按 `id` 匹配，再按唯一 `name` |
+| `Status pause_animation(bool paused)` | 冻结/恢复时间（不影响物理与变换） |
+
+```cpp
+// 轮询到 Ready 后片段才可用；列表为空时 play 返回 NotReady。
+const AnimationState st = a.animation_state();
+if (!st.clips.empty()) {
+    a.play_animation(st.clips[0].id, 0.3f);   // 带 0.3s 混合
+}
+a.pause_animation(true);                       // 冻结时间
+const AnimationState paused = a.animation_state();
+const double t = paused.time_seconds;          // 不再增长
+```
+
+`load_status` 取值：`none`（没有 player）、`loading`、`ready`、`error`（`load_error` 给出原因，
+例如 `ACTOR_HAS_NO_SKELETON`）。未就绪时 `play_animation` 返回 `Status::NotReady`，未知片段返回
+`Status::NotFound`。
 
 ---
 

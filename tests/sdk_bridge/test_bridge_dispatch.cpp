@@ -1,4 +1,4 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 33 个方法里的场景/actor 主链路。
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 36 个方法里的场景/actor 主链路。
 
 #include <corona/dynamic_binding.h>
 #include "sdk_json.h"
@@ -137,6 +137,25 @@ int main(int argc, char** argv) {
     {
         const Json assets = json_of(call("scene.assets", {std::int64_t{scene}}));
         check(assets["ready"].get<std::uint32_t>() >= 1, "scene.assets counts the actor");
+    }
+    {
+        // 动画命令：无动画的 actor 仍返回完整 JSON；控制命令在片段就绪前报告错误。
+        const Json state =
+            json_of(call("actor.animation_state", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(state.contains("clips") && state["clips"].is_array(),
+              "actor.animation_state has clips");
+        check(state["clips"].empty(), "actor.animation_state empty without a model");
+        check(state.contains("load_status"), "actor.animation_state has load_status");
+        check(throws([&] {
+                  (void)call("actor.play_animation",
+                             {std::int64_t{scene}, std::int64_t{actor}, std::string{"walk"}});
+              }),
+              "actor.play_animation reports NotReady before clips load");
+        check(throws([&] {
+                  (void)call("actor.pause_animation",
+                             {std::int64_t{scene}, std::int64_t{actor}, true});
+              }),
+              "actor.pause_animation reports NotReady before clips load");
     }
 
     // 模型复用：import_model 得到的桥接 id 必须回译成引擎 ModelId，否则 actor.create 会

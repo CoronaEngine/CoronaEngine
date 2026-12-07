@@ -121,6 +121,9 @@ MaterialOverride material_from(const Json& value) { return decode_json<MaterialO
 Json to_json(const CameraDesc& value) { return encode_json(value); }
 CameraDesc camera_desc_from(const Json& value) { return decode_json<CameraDesc>(value); }
 
+Json to_json(const AnimationClipInfo& value) { return encode_json(value); }
+Json to_json(const AnimationState& value) { return encode_json(value); }
+
 Json to_json(const ActorDesc& value) { return encode_json(value); }
 ActorDesc actor_desc_from(const Json& value) { return decode_json<ActorDesc>(value); }
 

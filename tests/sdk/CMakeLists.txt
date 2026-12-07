@@ -161,6 +161,27 @@ corona_resource_copy_runtime_dlls(corona_sdk_environment_audio_tests)
 add_test(NAME SdkEnvironmentAudioTests COMMAND corona_sdk_environment_audio_tests)
 set_tests_properties(SdkEnvironmentAudioTests PROPERTIES TIMEOUT 180)
 
+# 物理 P0：ActorDesc::mechanics -> MechanicsDevice + profile 关联（无模型，无 GPU 依赖）。
+add_executable(corona_sdk_mechanics_tests test_mechanics.cpp)
+target_link_libraries(corona_sdk_mechanics_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_mechanics_tests)
+add_test(NAME SdkMechanicsTests COMMAND corona_sdk_mechanics_tests)
+set_tests_properties(SdkMechanicsTests PROPERTIES TIMEOUT 180)
+
+# 物理 P0 端到端：重力下落 + EnvironmentDesc.floor_y 落地。
+add_executable(corona_sdk_physics_fall_tests test_physics_fall.cpp)
+target_link_libraries(corona_sdk_physics_fall_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_physics_fall_tests)
+add_test(NAME SdkPhysicsFallTests COMMAND corona_sdk_physics_fall_tests)
+set_tests_properties(SdkPhysicsFallTests PROPERTIES TIMEOUT 300)
+
+# 动画 P0：公开入口的参数校验与未就绪状态映射。
+add_executable(corona_sdk_animation_tests test_animation.cpp)
+target_link_libraries(corona_sdk_animation_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_animation_tests)
+add_test(NAME SdkAnimationTests COMMAND corona_sdk_animation_tests)
+set_tests_properties(SdkAnimationTests PROPERTIES TIMEOUT 180)
+
 # The public headers must compile for a consumer that has ktm and nothing else.
 add_executable(corona_sdk_header_consumer consumer.cpp)
 target_include_directories(corona_sdk_header_consumer PRIVATE ${PROJECT_SOURCE_DIR}/include)

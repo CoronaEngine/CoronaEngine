@@ -277,6 +277,9 @@ Status Engine::destroy_scene(Scene scene) {
     const auto handle = state->scene_handle;
     state->scene_handle = 0;
     if (handle != 0) {
+        // Retire the ActorWorld relation entities too. Structural destroy is applied before
+        // scene commands, so DestroyScene must not depend on the SceneDevice still existing.
+        Corona::push_scene_command(handle, Corona::SceneCommandKind::DestroyScene);
         (void)Corona::Ecs::request_destroy_entity(handle, "destroy_scene");
     }
     // Releasing the scene releases the pins it took: a model stays pinned while any of its

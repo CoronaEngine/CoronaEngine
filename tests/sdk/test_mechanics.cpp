@@ -1,0 +1,170 @@
+// ============================================================================
+// SDK 力学组件接线回归（P0）
+//
+// 不依赖模型导入或 GPU：证明 `ActorDesc::mechanics` 真的会创建一个
+// MechanicsDevice，并通过 profile 挂到 actor 上；参数映射、实体生命周期和
+// 已发布的力学快照都走通。
+// ============================================================================
+#include <corona/sdk/corona_sdk.h>
+
+#include <corona/ecs/access.h>
+#include <corona/ecs/structural_commands.h>
+#include <corona/shared_data_hub.h>
+#include <corona/systems/mechanics/mechanics_commands.h>
+
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+void check(bool condition, const char* what, int line) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL line %d: %s\n", line, what);
+        ++g_failures;
+    }
+}
+#define CHECK(expr) check((expr), #expr, __LINE__)
+
+/// Profiles carrying a body. The SDK does not expose the handle; the profile is the link the
+/// rest of the engine reads.
+std::vector<Corona::EntityId> body_profiles() {
+    std::vector<Corona::EntityId> result;
+    for (const auto entity : Corona::Ecs::view<Corona::ProfileDevice>()) {
+        const auto handle = Corona::Ecs::to_handle(entity);
+        const auto* profile = Corona::find_profile(handle);
+        if (profile != nullptr && profile->mechanics_handle != 0) {
+            result.push_back(handle);
+        }
+    }
+    return result;
+}
+
+Corona::Sdk::ActorDesc actor_with_body(const char* name, Corona::Sdk::BodyType type) {
+    Corona::Sdk::ActorDesc desc{};
+    corona_actor_desc_default(&desc);
+    desc.name = name;
+    desc.guid = std::string{"guid-"} + name;
+    Corona::Sdk::MechanicsDesc body{};
+    corona_mechanics_desc_default(&body);
+    body.body = type;
+    desc.mechanics = body;
+    return desc;
+}
+
+}  // namespace
+
+int main() {
+    using namespace Corona::Sdk;
+
+    const Status engine_status = Engine::instance().initialize();
+    CHECK(engine_status == Status::Ok);
+    if (engine_status != Status::Ok) return 1;
+    Engine& engine = Engine::instance();
+
+    auto scene_result = engine.create_scene();
+    CHECK(static_cast<bool>(scene_result));
+    if (!scene_result) return 1;
+    Scene scene = std::move(scene_result).value();
+
+    // ---- dynamic body: parameters map one-to-one ------------------------------------
+    ActorDesc desc = actor_with_body("body", BodyType::Dynamic);
+    desc.mechanics->mass = 2.5f;
+    desc.mechanics->restitution = 0.3f;
+    desc.mechanics->damping = 0.9f;
+    desc.mechanics->lock_linear[0] = true;
+    desc.mechanics->lock_angular[1] = true;
+
+    // Creating one actor must be a single bundled structural request, not one per component.
+    auto& structural = Corona::Ecs::StructuralCommandChannel::instance();
+    const auto requested_before = structural.stats().requested;
+
+    auto actor_result = scene.create_actor(desc);
+    CHECK(static_cast<bool>(actor_result));
+    if (!actor_result) return 1;
+    Actor actor = std::move(actor_result).value();
+
+    const auto requested_after = structural.stats().requested;
+    CHECK(requested_after - requested_before == 1);
+
+    engine.tick(0.0);
+    engine.tick(0.0);
+    engine.tick(0.0);
+    engine.tick(0.0);
+
+    const auto profiles = body_profiles();
+    CHECK(profiles.size() == 1);
+    if (profiles.size() != 1) return 1;
+
+    const auto* profile = Corona::find_profile(profiles.front());
+    CHECK(profile != nullptr);
+    if (profile == nullptr) return 1;
+    const Corona::EntityId mechanics_handle = profile->mechanics_handle;
+
+    const auto* mechanics = Corona::find_mechanics(mechanics_handle);
+    CHECK(mechanics != nullptr);
+    if (mechanics != nullptr) {
+        CHECK(mechanics->geometry_handle != 0);
+        CHECK(mechanics->mass == 2.5f);
+        CHECK(mechanics->restitution == 0.3f);
+        CHECK(mechanics->damping == 0.9f);
+        CHECK(mechanics->body_type == Corona::BodyType::Dynamic);
+        CHECK(mechanics->linear_lock_mask == 0b001);
+        CHECK(mechanics->angular_lock_mask == 0b010);
+    }
+    // The published snapshot is the read path external threads use.
+    const auto row = Corona::mechanics_view(mechanics_handle);
+    CHECK(row.has_value());
+    if (row) CHECK(row->mass == 2.5f);
+
+    // ---- body_type mapping ----------------------------------------------------------
+    struct Case {
+        BodyType sdk;
+        Corona::BodyType engine;
+    };
+    for (const auto& [sdk_type, engine_type] :
+         {Case{BodyType::Static, Corona::BodyType::Static},
+          Case{BodyType::Phantom, Corona::BodyType::Phantom}}) {
+        auto extra = scene.create_actor(actor_with_body(
+            engine_type == Corona::BodyType::Static ? "static" : "phantom", sdk_type));
+        CHECK(static_cast<bool>(extra));
+        if (!extra) continue;
+        engine.tick(0.0);
+        engine.tick(0.0);
+
+        const auto all = body_profiles();
+        // The first actor's profile is still present; the new one must be the extra entry.
+        CHECK(all.size() == 2);
+        Corona::EntityId extra_profile = 0;
+        for (const auto candidate : all) {
+            const auto* entry = Corona::find_profile(candidate);
+            if (entry != nullptr && entry->mechanics_handle != mechanics_handle) {
+                extra_profile = candidate;
+            }
+        }
+        CHECK(extra_profile != 0);
+        const auto* found_profile = Corona::find_profile(extra_profile);
+        CHECK(found_profile != nullptr);
+        if (found_profile != nullptr) {
+            const auto* body = Corona::find_mechanics(found_profile->mechanics_handle);
+            CHECK(body != nullptr);
+            if (body != nullptr) CHECK(body->body_type == engine_type);
+        }
+        CHECK(scene.destroy_actor(std::move(extra).value()) == Status::Ok);
+        engine.tick(0.0);
+        engine.tick(0.0);
+    }
+
+    // ---- destroying the actor destroys its body -------------------------------------
+    CHECK(scene.destroy_actor(actor) == Status::Ok);
+    engine.tick(0.0);
+    engine.tick(0.0);
+    engine.tick(0.0);
+    CHECK(body_profiles().empty());
+    CHECK(Corona::find_mechanics(mechanics_handle) == nullptr);
+
+    if (g_failures == 0) std::printf("SdkMechanicsTests: all checks passed\n");
+    Engine::instance().shutdown();
+    return g_failures == 0 ? 0 : 1;
+}
