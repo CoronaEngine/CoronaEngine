@@ -100,7 +100,11 @@ class SceneBuilder:
 
 
 def parse_external_scene(path, *, cache_directory=None):
+    import logging
+
+    log = logging.getLogger(__name__)
     source = Path(path).expanduser().resolve()
+    log.info("event=external.resolve source=%s", source)
     try:
         if source.suffix.lower() == ".xml":
             from .mitsuba import read_scene
@@ -108,7 +112,10 @@ def parse_external_scene(path, *, cache_directory=None):
             from .pbrt import read_scene
         else:
             raise ValueError("Expected a Mitsuba 3 XML or PBRT v4 file")
-        return read_scene(source, cache_directory=cache_directory)
+        log.info("event=external.reader_imported suffix=%s", source.suffix)
+        parsed = read_scene(source, cache_directory=cache_directory)
+        log.info("event=external.reader_done actors=%d", len(parsed.get("scene", {}).get("actors") or []))
+        return parsed
     except ArchiveParseError:
         raise
     except (OSError, ValueError, KeyError, IndexError, RecursionError) as exc:

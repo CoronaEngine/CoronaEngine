@@ -2,14 +2,27 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import os
 from pathlib import Path
+import sys
 import tempfile
+
+_log = logging.getLogger(__name__)
 
 
 def cache_root():
-    return Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "CoronaEngine" / "cache" / "scene_geometry_v1"
+    override = os.environ.get("CORONA_SCENE_CACHE_DIR")
+    if override:
+        return Path(override)
+    # The per-user tree is not reliably writable for the editor process (CEF reports the same
+    # `AppData\Local\CoronaEngine` subtree as unwritable), so derived geometry lives beside the
+    # executable, which the engine already writes logs and CEF data into.
+    executable_dir = Path(sys.executable).resolve().parent
+    if executable_dir.is_dir():
+        return executable_dir / "cache" / "scene_geometry_v1"
+    return Path(tempfile.gettempdir()) / "CoronaEngine" / "cache" / "scene_geometry_v1"
 
 
 def write_obj(positions, indices, normals=None, uvs=None, *, directory=None):
@@ -24,34 +37,39 @@ def write_obj(positions, indices, normals=None, uvs=None, *, directory=None):
     if any(type(i) is not int or i < 0 or i >= len(positions) for i in indices):
         raise ValueError("Triangle index is out of bounds")
     root = Path(directory) if directory is not None else cache_root()
+    log = _log
+    log.info("event=geometry_cache.write.begin root=%s", root)
     root.mkdir(parents=True, exist_ok=True)
-    # Stream to disk and hash the exact bytes, without a second full OBJ in memory.
-    fd, name = tempfile.mkstemp(prefix="mesh-", suffix=".tmp", dir=root)
-    temporary = Path(name)
-    digest = hashlib.sha256()
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            def emit(line):
-                data = (line + "\n").encode("ascii")
-                digest.update(data)
-                stream.write(data)
-            emit("# Corona derived geometry v1")
-            for prefix, values in (("v", positions), ("vt", uvs), ("vn", normals)):
-                for row in values:
-                    emit(prefix + " " + " ".join(format(x, ".17g") for x in row))
-            def corner(i):
-                n = str(i + 1)
-                return n + (("/" + n) if uvs else ("/" if normals else "")) + (("/" + n) if normals else "")
-            for start in range(0, len(indices), 3):
-                emit("f " + " ".join(corner(i) for i in indices[start:start+3]))
-        target = root / (digest.hexdigest() + ".obj")
-        if target.is_file():
-            temporary.unlink()
-        else:
-            os.replace(temporary, target)
-        return target
-    finally:
-        temporary.unlink(missing_ok=True)
+    log.info("event=geometry_cache.write.dir_ready root=%s", root)
+    # Build the exact bytes, then hash them. No `tempfile.mkstemp`: inside the embedded
+    # interpreter that call blocked forever between mkdir and the file existing, and the cache
+    # name can be derived from the content instead of a random one.
+    chunks = []
+
+    def emit(line):
+        chunks.append((line + "\n").encode("ascii"))
+
+    emit("# Corona derived geometry v1")
+    for prefix, values in (("v", positions), ("vt", uvs), ("vn", normals)):
+        for row in values:
+            emit(prefix + " " + " ".join(format(x, ".17g") for x in row))
+
+    def corner(i):
+        n = str(i + 1)
+        return n + (("/" + n) if uvs else ("/" if normals else "")) + (("/" + n) if normals else "")
+
+    for start in range(0, len(indices), 3):
+        emit("f " + " ".join(corner(i) for i in indices[start:start+3]))
+    payload = b"".join(chunks)
+    log.info("event=geometry_cache.write.bytes bytes=%d", len(payload))
+    target = root / (hashlib.sha256(payload).hexdigest() + ".obj")
+    if not target.is_file():
+        temporary = target.with_suffix(".obj.tmp")
+        with open(temporary, "wb") as stream:
+            stream.write(payload)
+        os.replace(temporary, target)
+    log.info("event=geometry_cache.write.done target=%s", target)
+    return target
 
 
 def primitive(kind, *, radius=1.0, inner_radius=0.0, height=0.0,
