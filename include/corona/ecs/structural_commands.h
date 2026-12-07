@@ -813,10 +813,21 @@ class StructuralCommandChannel {
         publish_tick_boundary();
 
         bool applied_any = false;
-        auto commands = commands_.drain();
-        if (!commands.empty()) {
+        // 一帧应用多少条结构命令由 **DAG** 决定，而不是由队列长度决定：批量导入一次压进来
+        // 775 条时，全部在本 tick 应用会把整帧撑爆，而帧的时长又会反过来拖慢下一个边界。
+        // 剩下的命令按原顺序留到下个边界，create/destroy 的先后不会被新到的命令插队。
+        auto incoming = commands_.drain();
+        if (!incoming.empty()) {
+            carryover_.insert(carryover_.end(),
+                              std::make_move_iterator(incoming.begin()),
+                              std::make_move_iterator(incoming.end()));
+        }
+        const std::size_t budget = apply_budget_per_tick();
+        const std::size_t count = std::min(budget, carryover_.size());
+        if (count > 0) {
             applied_any = true;
-            for (auto& command : commands) {
+            for (std::size_t index = 0; index < count; ++index) {
+                auto& command = carryover_[index];
                 auto request = command.request;
                 if (!request) {
                     continue;
@@ -838,6 +849,8 @@ class StructuralCommandChannel {
                     CFW_LOG_ERROR("[Ecs/StructuralCommand] {} failed: unknown exception", command.what);
                 }
             }
+            carryover_.erase(carryover_.begin(),
+                             carryover_.begin() + static_cast<std::ptrdiff_t>(count));
         }
 
         // 延迟销毁：同一个边界内、在**创建之后**应用（绝不销毁刚创建的东西），
@@ -1048,8 +1061,11 @@ class StructuralCommandChannel {
 
             const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - last_progress);
-            if (idle >= budget) {
-                // 慢 vs 卡死：到这里就是"连续一个预算没有任何边界完成" = 卡死。
+            // 只有"长时间完全没有边界"才算卡死。帧慢（一帧渲染十几秒）不算：命令会在下一个
+            // 边界被应用，等待方多等一会儿是正确行为。300 秒只是兜底，避免 DAG 线程整个
+            // 消失时把调用方永久挂住。
+            if (idle >= std::chrono::seconds(300)) {
+                // 慢 vs 卡死：到这里就是"连续五分钟没有任何边界完成" = 卡死。
                 if (!warned) {
                     record_slow_wait();  // 每条请求最多记一次，不重复计数
                 }
@@ -1123,6 +1139,21 @@ class StructuralCommandChannel {
         mutate(stats_);
     }
 
+    /// 上个边界没来得及应用、留到下次的命令（顺序在原队列之前）。
+    std::vector<StructuralCommand> carryover_;
+
+    /// 每 tick 最多应用的结构命令数。批量导入时一帧只做这么多，其余留到下个边界。
+    [[nodiscard]] static std::size_t apply_budget_per_tick() noexcept {
+        static const std::size_t budget = [] {
+            if (const char* env = std::getenv("CORONA_ECS_STRUCTURAL_APPLY_PER_TICK")) {
+                const long parsed = std::strtol(env, nullptr, 10);
+                if (parsed > 0 && parsed <= 4096) return static_cast<std::size_t>(parsed);
+            }
+            return std::size_t{8};
+        }();
+        return budget;
+    }
+
     Buffer commands_;
     Kernel::ThreadAffinity affinity_;
     std::atomic<bool> stopped_{false};            ///< 停机后拒绝新请求
@@ -1155,6 +1186,7 @@ inline bool apply_pending_structural_commands() {
     channel.affinity().bind_to_current_thread();
     return channel.apply_pending();
 }
+
 
 /// 注册一条额外的 tick 边界任务（装配期调用；拥有者线程执行）。
 /// 重复注册同一函数指针返回 false。
@@ -1430,3 +1462,4 @@ inline void on_dag_thread_stopping() {
 }
 
 }  // namespace Corona::Ecs
+
