@@ -96,8 +96,6 @@ def _drain_signals():
     import, and `signals` decides what they mean. Kept here so the runtime's own modules never
     import the archive or the bridge.
     """
-    # Module-level `logging` is shadowed by the `import logging` statements below; bind it here
-    # so the first log line cannot raise UnboundLocalError after taking the request.
     import json
     import logging
 
@@ -117,8 +115,6 @@ def _drain_signals():
                              json.dumps(result, ensure_ascii=False, default=str))
     except Exception as error:
         code = getattr(error, "code", "SERVICE_FAILED")
-        # A refusal that only reaches the page is invisible in the log, which is how two failed
-        # imports left no trace at all.
         logging.getLogger(__name__).error(
             "event=editor.signal.failed name=%s code=%s request=%s detail=%s",
             name, code, request_id, error, exc_info=True)
