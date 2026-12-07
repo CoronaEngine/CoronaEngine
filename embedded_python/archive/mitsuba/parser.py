@@ -52,6 +52,10 @@ def read_scene(source, *, cache_directory=None):
             root = ET.fromstring(text)
         except ET.ParseError as exc:
             raise ValueError(f"Invalid XML in {path}: {exc}") from exc
+        import logging
+        logging.getLogger(__name__).info(
+            "event=mitsuba.xml.parsed path=%s bytes=%d children=%d",
+            path, len(text), len(list(root)))
         if root.tag != "scene" or not root.get("version", "").startswith("3."):
             raise ValueError(f"Expected a Mitsuba 3 scene: {path}")
         result = []
@@ -159,8 +163,14 @@ def read_scene(source, *, cache_directory=None):
             near_plane=props.get("near_clip", .01), far_plane=props.get("far_clip", 10000),
         )
 
+    import logging
+
+    log = logging.getLogger(__name__)
+    log.info("event=mitsuba.appearance.begin nodes=%d", len(nodes))
     appearance = Appearance(builder,nodes,locations,value,numbers,vector,transform)
+    log.info("event=mitsuba.appearance.done")
     media = MitsubaMedia(appearance, nodes)
+    log.info("event=mitsuba.media_nodes.done")
     builder.media = media.media
 
     def visit(node, parent, stack=(), prefix=""):
@@ -210,6 +220,7 @@ def read_scene(source, *, cache_directory=None):
             if model.suffix.lower() != "."+kind:
                 raise ValueError(f"Shape type and file extension differ: {model}")
         else:
+            log.info("event=mitsuba.primitive.begin kind=%s cache=%s", kind, cache_directory)
             kwargs = {"directory": cache_directory}
             if kind == "sphere":
                 kwargs["radius"] = scalar("radius", 1)
@@ -222,15 +233,26 @@ def read_scene(source, *, cache_directory=None):
         if medium_interface is not None:
             builder.actors[-1]["medium_interface"] = medium_interface
 
+    import logging
+
+    log = logging.getLogger(__name__)
     sensors = [node for node in nodes if node.tag == "sensor"]
     if len(sensors) > 1:
         raise ValueError("Multiple source cameras are unsupported")
     if sensors:
         builder.cameras.append(camera(sensors[0]))
-    for node in nodes:
+    for index, node in enumerate(nodes):
+        if index % 100 == 0:
+            log.info("event=mitsuba.visit index=%d total=%d actors=%d",
+                     index, len(nodes), len(builder.actors))
         if node.tag == "shape" and node.get("type") != "shapegroup":
             visit(node, tr.identity())
         elif node.tag == "emitter":
             appearance.light(node)
+    log.info("event=mitsuba.visit_done actors=%d", len(builder.actors))
     validate_media(media.media, builder.actors)
-    return builder.snapshot()
+    log.info("event=mitsuba.media_done")
+    snapshot = builder.snapshot()
+    log.info("event=mitsuba.snapshot_done actors=%d",
+             len((snapshot.get("scene") or {}).get("actors") or []))
+    return snapshot

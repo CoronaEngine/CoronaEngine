@@ -96,13 +96,19 @@ def _drain_signals():
     import, and `signals` decides what they mean. Kept here so the runtime's own modules never
     import the archive or the bridge.
     """
+    # Module-level `logging` is shadowed by the `import logging` statements below; bind it here
+    # so the first log line cannot raise UnboundLocalError after taking the request.
+    import json
+    import logging
+
     request = native.signal_take()
     if request is None:
         return
     request_id, name, payload = request
+    logging.getLogger(__name__).info(
+        "event=editor.signal.taken name=%s request=%s payload=%dB", name, request_id,
+        len(payload or ""))
     try:
-        import json
-
         import project_service  # noqa: F401  (registers project.open/save/import/close)
         import signals as editor_signals
 
@@ -110,10 +116,14 @@ def _drain_signals():
         native.signal_settle(request_id, True,
                              json.dumps(result, ensure_ascii=False, default=str))
     except Exception as error:
-        import json
-
+        code = getattr(error, "code", "SERVICE_FAILED")
+        # A refusal that only reaches the page is invisible in the log, which is how two failed
+        # imports left no trace at all.
+        logging.getLogger(__name__).error(
+            "event=editor.signal.failed name=%s code=%s request=%s detail=%s",
+            name, code, request_id, error, exc_info=True)
         native.signal_settle(request_id, False, json.dumps({
-            "code": getattr(error, "code", "SERVICE_FAILED"),
+            "code": code,
             "message": str(error),
         }, ensure_ascii=False))
 

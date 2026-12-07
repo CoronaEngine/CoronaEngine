@@ -368,8 +368,14 @@ def parse_archive(input_path: str) -> dict[str, Any]:
                             project_root=str(source.parent), diagnostics=diagnostics)
             return snapshot
         if Path(input_path).suffix.lower() in {".xml", ".pbrt"}:
+            import logging
+
+            logging.getLogger(__name__).info("event=archive.external.begin path=%s", input_path)
             from .external_scene import parse_external_scene
-            return parse_external_scene(input_path)
+
+            parsed_external = parse_external_scene(input_path)
+            logging.getLogger(__name__).info("event=archive.external.done path=%s", input_path)
+            return parsed_external
         return _parse_archive_impl(input_path)
     except ArchiveParseError:
         raise
