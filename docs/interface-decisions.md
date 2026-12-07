@@ -219,3 +219,20 @@ UI 层出现任何 `geometry_storage().try_acquire_write` 都会失败；`try_ac
 `get_render_status` 只拿到计数，拿不到句柄；`set_model_node_state` 的入队校验也基于快照。
 需要"写入何时真正生效"时，快照里的 `model_node_revision` 就是天然的完成锚点（尚未接成
 Web 回执，见第 5 节）。
+
+## 9. 场景成员关系的所有权
+
+场景成员（actor / camera）只有一份可写真相，`SceneDevice` 上的列表是派生缓存：
+
+| 数据 | 角色 | 写者 |
+|---|---|---|
+| `Ecs::SceneMember{scene, order, kind}` + 场景实体的 `Children` | **唯一权威**（actor 与 camera 共用） | DAG 边界上的 `apply_pending_scene_commands()`，经 `ActorWorld` |
+| `SceneDevice::actor_handles / camera_handles` | **派生遍历缓存** | 只由 `rebuild_scene_member_cache()` 在同一批命令末尾重建；系统只读 |
+| `SceneDevice::enabled / simulation_enabled / environment / active_camera_handle` | 场景自身状态 | 场景命令 |
+| `Ecs::SceneBounds` | 场景包围盒 | 只有 Geometry 写，外部只读 |
+
+`AddActor / AddCamera / Remove* / Clear*` 只改关系；缓存按受影响场景每批重建一次。
+`DestroyActor / DestroyCamera / DestroyScene` 回收关系实体本身（device 实体由结构命令销毁，
+边界先结构后场景，所以这几个命令不依赖 `SceneDevice` 仍然存在）。创建 actor 时 bundle 在
+settle 前通过 `after_create` 钩子入队 `AddActor`，创建与入场景因此落在同一个 tick 边界内。
+

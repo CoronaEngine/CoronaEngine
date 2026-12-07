@@ -78,6 +78,9 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     // 常量：时间步、摩擦、休眠、惯量下限等（可按手感调参）
     const float friction_coeff = 0.35f;                                  // 动态（滑动）摩擦系数
     const float static_friction_coeff = 0.55f;                           // 静摩擦系数（坡面防微滑）
+    const float floor_eps = 0.01f;                                       // 地板接触容差
+    const float low_vel_threshold = 0.05f;                               // 地板低速衰减阈值
+    const float zero_vel_threshold = 0.01f;                              // 地板速度归零阈值
     const float sleep_threshold = 0.05f;                                 // 休眠速度阈值
     const float sleep_time_needed = 0.4f;                                // 静止多久后休眠
     const float min_inertia = 0.0001f;                                   // 最小转动惯量，防止除零
@@ -97,6 +100,12 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     auto scene_storage = Corona::all_scenes();
 
     ktm::fvec3 gravity = make_fvec3(0.0f, -9.8f, 0.0f);  // m/s²
+    // Environment floor. Inactive until an enabled scene carries an environment: the engine has
+    // no implicit floor when a scene never authored one. With several environments in one step
+    // the last enabled scene wins (the GPU floor stage takes one set of parameters per step).
+    bool floor_active = false;
+    float floor_y = 0.0f;
+    float floor_restitution = 0.6f;
 
     std::vector<std::uintptr_t> mechanics_handles;  // 本帧参与物理的 mechanics 去重列表
     mechanics_handles.reserve(64);
@@ -123,6 +132,9 @@ void MechanicsSystem::update_physics(float fixed_dt) {
         if (scene.environment != 0) {
             if (const auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(scene.environment)) {
                 gravity = env->gravity;
+                floor_y = env->floor_y;
+                floor_restitution = env->floor_restitution;
+                floor_active = true;
             }
         }
 
@@ -1091,10 +1103,22 @@ void MechanicsSystem::update_physics(float fixed_dt) {
         // triangle support below wakes the body for pose integration.
         const bool apply_velocity_locks = !impl_->body(h).sleeping;
 
-        // No implicit floor: absent triangle support means free fall at any height.
-        if (impl_->body(h).sleeping && !supported_bodies.contains(h)) {
-            impl_->body(h).sleeping = false;
-            impl_->body(h).reset_sleep_timer = true;
+        // A sleeping body stays asleep only while something holds it: triangle support or the
+        // environment floor. Re-test the current pose rather than the predicted box, so a floor
+        // lowered under a resting body wakes it on this step.
+        if (impl_->body(h).sleeping) {
+            bool supported = supported_bodies.contains(h);
+            if (!supported && floor_active) {
+                const auto& tx = step_transforms.at(data.transform_handle);
+                const float bottom = world_aabb_min_y(tx, data.local_min, data.local_max);
+                const bool floating = bottom > floor_y + floor_eps + 1e-4f;
+                const bool sunk = bottom < floor_y - floor_eps;
+                supported = !floating && !sunk;
+            }
+            if (!supported) {
+                impl_->body(h).sleeping = false;
+                impl_->body(h).reset_sleep_timer = true;
+            }
         }
 
         const bool advance = !impl_->body(h).sleeping && frame_params[h].body_type == BodyType::Dynamic;
@@ -1126,6 +1150,84 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     if (!flush_final_poses()) return;
     (void)gpu_batch.flush();  // An empty pose set still installs the integrated state.
 
+    // --- 阶段 6b：环境地板 ---
+    // The GPU stage keeps candidate impulses separate until the CPU has confirmed the transform
+    // it would write. An external edit that landed during the step cancels that body's response,
+    // exactly like the pose writeback above.
+    std::vector<GpuFloorSleepPipeline::FloorInput> floor_inputs;
+    std::vector<std::size_t> floor_targets;
+    std::vector<std::uint8_t> accepted_floor;
+    bool floor_evaluated = false;
+    if (floor_active) {
+        floor_inputs.reserve(mechanics_data.size());
+        floor_targets.reserve(mechanics_data.size());
+        for (std::size_t i = 0; i < mechanics_data.size(); ++i) {
+            if (impl_->shutdown_requested.load(std::memory_order_acquire)) {
+                return;
+            }
+            const auto& data = mechanics_data[i];
+            const auto h = data.handle;
+            const auto fp_it = frame_params.find(h);
+            if (fp_it == frame_params.end() || fp_it->second.body_type != BodyType::Dynamic) continue;
+            auto& body = impl_->body(h);
+            if (body.sleeping) continue;  // support/wake was decided before pose integration
+            // Before the import backfills the AABB the box would be a point at the origin; the
+            // collision mesh is absent then too, so the floor waits for the same readiness.
+            if (!data.is_skinned) {
+                const auto* mech_bounds = Corona::find_bounds(h);
+                if (mech_bounds == nullptr || !mech_bounds->valid) continue;
+            }
+            const auto& transform = step_transforms.at(data.transform_handle);
+            ktm::fvec3 floor_min, floor_max, floor_center;
+            world_aabb_from_local_bounds(transform, data.local_min, data.local_max, floor_min, floor_max,
+                                         floor_center);
+            (void)floor_max;
+            GpuFloorSleepPipeline::FloorInput input;
+            input.body = body_state_indices.at(h);
+            input.center = {floor_center.x, floor_center.y, floor_center.z};
+            input.inertia_inv = {data.inertia_inv_body.x, data.inertia_inv_body.y,
+                                 data.inertia_inv_body.z};
+            // Per-vertex lowest sampling (used for skinned meshes) is not wired yet: the box
+            // centre is the lever arm, and delta_y still corrects the pose because the row is
+            // marked non-skinned.
+            input.lowest = {floor_center.x, floor_min.y, floor_center.z};
+            const auto floor_rotation = body.orientation_quat.matrix3x3();
+            for (std::size_t col = 0; col < 3; ++col)
+                for (std::size_t row = 0; row < 3; ++row)
+                    input.rotation[col * 3 + row] = floor_rotation[col][row];
+            input.mass = fp_it->second.mass;
+            input.bottom = floor_min.y;
+            input.linear_lock = body.linear_lock;
+            input.angular_lock = body.angular_lock;
+            input.skinned = false;
+            input.enabled = true;
+            floor_inputs.push_back(input);
+            floor_targets.push_back(i);
+        }
+        const auto floor_contacts = impl_->gpu_floor_sleep->evaluate_floor(floor_inputs,
+            {floor_y, floor_eps, floor_restitution, gravity.y, fixed_dt, low_vel_threshold,
+             zero_vel_threshold, friction_coeff, static_friction_coeff});
+        floor_evaluated = true;
+        accepted_floor.assign(floor_inputs.size(), 0);
+        for (std::size_t i = 0; i < floor_contacts.size(); ++i) {
+            if (impl_->shutdown_requested.load(std::memory_order_acquire)) {
+                return;
+            }
+            if (!floor_contacts[i].contact) continue;
+            const auto& data = mechanics_data[floor_targets[i]];
+            const auto h = data.handle;
+            auto* tx_w = Corona::find_transform(data.transform_handle);
+            if (tx_w == nullptr) continue;
+            auto& expected = step_transforms.at(data.transform_handle);
+            if (!same_transform(*tx_w, expected)) continue;
+            if (!(impl_->body(h).linear_lock & kLockAxisY)) {
+                tx_w->position.y += floor_contacts[i].delta_y;
+            }
+            expected = *tx_w;
+            accepted_floor[i] = 1;
+        }
+    }
+
     // Measure residual overlap on the predicted contact plane after the final
     // translation correction. Testing predicted depth alone continually
     // resets quiet stacks because that pose still contains the gravity step.
@@ -1148,6 +1250,12 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     for (const auto& data : mechanics_data) {
         auto& body = impl_->body(data.handle);
         body.last_transform = step_transforms.at(data.transform_handle);
+    }
+
+    // Rebound velocities are committed on the same device state the sleep test reads. Only a
+    // step that evaluated the floor has a pending evaluation to commit.
+    if (floor_evaluated) {
+        impl_->gpu_floor_sleep->commit_floor(accepted_floor, &gpu_batch);
     }
 
     phase.emplace("physics.sleep");

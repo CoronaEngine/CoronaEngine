@@ -1558,6 +1558,8 @@ struct VisionEngineSceneTest {
         { auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(actor); profiles->handles = {profile}; }
         { auto* w = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment); w->sun_intensity = 0; w->sky_intensity = 1; }
         { auto w = Corona::find_scene(scene); w->actor_handles = {actor}; w->environment = environment; }
+        // Fixture note: no scene-command boundary runs in this test, so the derived membership
+        // cache is seeded directly instead of going through SceneMember/rebuild.
         if (material_test == "--imported-emission") {
             // Both external importers publish emission through Principled,
             // then materialization queues visibility for the same optics.

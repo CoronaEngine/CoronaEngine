@@ -67,6 +67,7 @@ inline const char* body_to_string(BodyType body) {
 // The overload set is forward-declared so the optional/vector/struct templates can call each
 // other regardless of definition order (two-phase lookup).
 inline bool encode_into(Json& out, float value);
+inline bool encode_into(Json& out, double value);
 inline bool encode_into(Json& out, int value);
 inline bool encode_into(Json& out, std::uint32_t value);
 inline bool encode_into(Json& out, std::uint64_t value);
@@ -85,6 +86,7 @@ template <class T>
 bool encode_into(Json& out, const T& value);
 
 inline bool decode_into(const Json& in, float& out);
+inline bool decode_into(const Json& in, double& out);
 inline bool decode_into(const Json& in, int& out);
 inline bool decode_into(const Json& in, std::uint32_t& out);
 inline bool decode_into(const Json& in, std::uint64_t& out);
@@ -107,6 +109,10 @@ bool decode_into(const Json& in, T& out);
 // ----------------------------------------------------------------------------
 
 inline bool encode_into(Json& out, float value) {
+    out = value;
+    return true;
+}
+inline bool encode_into(Json& out, double value) {
     out = value;
     return true;
 }
@@ -192,6 +198,10 @@ bool encode_into(Json& out, const T& value) {
 
 inline bool decode_into(const Json& in, float& out) {
     out = in.get<float>();
+    return true;
+}
+inline bool decode_into(const Json& in, double& out) {
+    out = in.get<double>();
     return true;
 }
 inline bool decode_into(const Json& in, int& out) {
@@ -479,6 +489,29 @@ struct schema<ActorDesc> {
         field("mechanics", &ActorDesc::mechanics),
         field("materials", &ActorDesc::materials),
         field("appearance", &ActorDesc::appearance),
+    };
+};
+
+template <>
+struct schema<AnimationClipInfo> {
+    static constexpr auto fields = std::tuple{
+        field("id", &AnimationClipInfo::id),
+        field("name", &AnimationClipInfo::name),
+        field("duration_seconds", &AnimationClipInfo::duration_seconds),
+    };
+};
+
+template <>
+struct schema<AnimationState> {
+    static constexpr auto fields = std::tuple{
+        field("clips", &AnimationState::clips),
+        field("current_clip", &AnimationState::current_clip),
+        field("target_clip", &AnimationState::target_clip),
+        field("time_seconds", &AnimationState::time_seconds),
+        field("transition_weight", &AnimationState::transition_weight),
+        field("paused", &AnimationState::paused),
+        field("load_status", &AnimationState::load_status),
+        field("load_error", &AnimationState::load_error),
     };
 };
 

@@ -132,7 +132,7 @@ Status Scene::destroy_camera(Camera camera) {
     auto* record = live_camera(*impl_, camera.id_);
     if (record == nullptr) return Status::StaleHandle;
 
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::RemoveCamera,
+    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyCamera,
                                record->handle);
     Corona::SharedDataHub::instance().enqueue_camera_release({.camera_handle = record->handle});
     const auto removed = record->handle;

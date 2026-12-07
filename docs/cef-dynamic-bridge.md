@@ -1,4 +1,4 @@
-﻿# CEF 动态接口注入
+# CEF 动态接口注入
 
 把 C++ 能力暴露给页面，不需要为每个函数手写 V8 绑定：在运行时描述"函数名 + 参数规则 + 回调"，
 CEF 层在页面上下文创建时把它们挂成 `window.coronaNative.<name>`，也可以在页面运行期间增删。
@@ -163,6 +163,9 @@ await coronaNative["actor.create"](scene, {
 | | `actor.set_visible` / `actor.set_name` | `(scene, actor, value)` |
 | | `actor.set_materials` | `(scene, actor, [material…])` |
 | | `actor.bounds` / `actor.asset_state` | `(scene, actor)` |
+| | `actor.animation_state` | `(scene, actor)` → `{clips,current_clip,target_clip,time_seconds,transition_weight,paused,load_status,load_error}` |
+| | `actor.play_animation` | `(scene, actor, clip[, blend_seconds=0.2])` |
+| | `actor.pause_animation` | `(scene, actor, paused)` |
 | camera | `camera.list` | `(scene)` → `[{id,active,pose,view,projection}]`，返回场景里的**全部**相机 |
 | | `camera.create` | `(scene, desc?)` → `id` |
 | | `camera.destroy` / `camera.info` | `(scene, camera)` |

@@ -834,12 +834,15 @@ void GeometrySystem::update() {
                 scene_state.stats.actor_unloaded  = unloaded;
             }
         }
-        auto scene_write = Corona::find_scene(scene_handle);
-        if (scene_write != nullptr) {
-            SceneDevice& scene_dev_write = *scene_write;
-            scene_dev_write.min_world = root_aabb.min;
-            scene_dev_write.max_world = root_aabb.max;
-            scene_dev_write.center_world = root_aabb.center();
+        // Scene bounds are Geometry-owned (`Ecs::SceneBounds`), not part of the externally
+        // writable SceneDevice state.
+        if (auto* scene_bounds =
+                Corona::Ecs::try_get<Corona::Ecs::SceneBounds>(scene_handle);
+            scene_bounds != nullptr) {
+            scene_bounds->min = root_aabb.min;
+            scene_bounds->max = root_aabb.max;
+            scene_bounds->center = root_aabb.center();
+            scene_bounds->valid = true;
         }
     }
 

@@ -23,6 +23,10 @@ struct ActorRecord {
     std::uint64_t model_uid = 0;   ///< 复用的模型句柄（0 = 走路径导入）
     std::uintptr_t transform_handle = 0;
     std::uintptr_t geometry_handle = 0;
+    /// 0 unless the actor asked for a body (`ActorDesc::mechanics`). Linked into the actor's
+    /// profile so Geometry/Mechanics can find it; the device is owned by the same destruction
+    /// path as the other component entities.
+    std::uintptr_t mechanics_handle = 0;
     std::uintptr_t optics_handle = 0;
     std::uintptr_t actor_handle = 0;
     std::uintptr_t profile_handle = 0;

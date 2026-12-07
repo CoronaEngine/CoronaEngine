@@ -3,6 +3,7 @@
 #include <corona/ecs/structural_commands.h>
 #include <corona/resource/model_import_options.h>
 #include <corona/resource/resource_manager.h>
+#include <corona/resource/types/animation_player.h>
 #include <corona/resource/types/scene.h>
 #include <corona/sdk/engine.h>
 #include <corona/shared_data_hub.h>
@@ -16,7 +17,10 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <mutex>
+#include <stdexcept>
+#include <string_view>
 
 #include "scene_state.h"
 
@@ -84,6 +88,26 @@ std::string mint_guid() {
     std::snprintf(buffer, sizeof(buffer), "sdk-%016llx",
                   static_cast<unsigned long long>(counter.fetch_add(1)));
     return buffer;
+}
+
+/// The SDK's `BodyType` and the engine's `Corona::BodyType` are different enums with different
+/// orders, so the mapping is explicit rather than a cast.
+Corona::BodyType to_engine_body_type(BodyType body) {
+    switch (body) {
+        case BodyType::Static:
+            return Corona::BodyType::Static;
+        case BodyType::Phantom:
+            return Corona::BodyType::Phantom;
+        case BodyType::Dynamic:
+            break;
+    }
+    return Corona::BodyType::Dynamic;
+}
+
+/// `bool lock[3]` -> bit0..2, the engine's axis-lock mask.
+std::uint8_t pack_axis_lock(const bool (&lock)[3]) {
+    return static_cast<std::uint8_t>((lock[0] ? 0x1u : 0u) | (lock[1] ? 0x2u : 0u) |
+                                     (lock[2] ? 0x4u : 0u));
 }
 
 Corona::Resource::ModelImportOptions import_options(const ActorDesc& desc) {
@@ -388,9 +412,11 @@ Status Scene::release_model(ModelId model) {
 
 Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     if (!impl_) return Status::ShuttingDown;
+    Corona::EntityId scene_handle = 0;
     {
         SceneGuard lock(impl_->mutex);
         if (!impl_->alive || impl_->scene_handle == 0) return Status::ShuttingDown;
+        scene_handle = impl_->scene_handle;
     }
 
     const std::uint64_t reuse_uid = desc.geometry ? desc.geometry->model_id : 0;
@@ -400,44 +426,16 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
     auto record = std::make_unique<detail::ActorRecord>();
 
-    // A partially created actor must not leave entities behind: the archive and the bridge both
-    // retry creation, and every retry would otherwise add five orphans. Destruction is
-    // fire-and-forget and idempotent, so it is safe on whatever exists so far.
-    const auto rollback = [&record, reuse_uid, this]() {
-        SceneGuard lock(impl_->mutex);
-        if (record->actor_handle != 0) {
-            (void)Corona::Ecs::request_destroy_entity(record->actor_handle,
-                                                      "rollback_actor_component");
-        }
-        if (record->profile_handle != 0) {
-            (void)Corona::Ecs::request_destroy_entity(record->profile_handle,
-                                                      "rollback_profile_component");
-        }
-        if (record->optics_handle != 0) {
-            (void)Corona::Ecs::request_destroy_entity(record->optics_handle, "rollback_optics");
-        }
-        if (record->geometry_handle != 0) {
-            (void)Corona::Ecs::request_destroy_entity(record->geometry_handle,
-                                                      "rollback_geometry");
-        }
-        if (record->transform_handle != 0) {
-            (void)Corona::Ecs::request_destroy_entity(record->transform_handle,
-                                                      "rollback_transform");
-        }
-        if (record->model_resource_handle != 0) {
-            (void)Corona::Ecs::request_destroy_entity(record->model_resource_handle,
-                                                      "rollback_model_resource");
-        }
-        if (reuse_uid != 0) {
-            // The reference was taken before the first entity existed; give it back so a failed
-            // reuse does not pin the model forever.
-            const auto model = impl_->models.find(reuse_uid);
-            if (model != impl_->models.end() && model->second.references > 0) {
-                --model->second.references;
-                if (model->second.references == 0) {
-                    Corona::Resource::ResourceManager::get_instance().unpin(reuse_uid);
-                    impl_->models.erase(model);
-                }
+    // A bundled create is all-or-nothing: the owner destroys partial entities if any step
+    // fails. The only caller-side bookkeeping left is the reused-model reference.
+    const auto release_reuse_reference = [reuse_uid, this]() {
+        if (reuse_uid == 0) return;
+        const auto model = impl_->models.find(reuse_uid);
+        if (model != impl_->models.end() && model->second.references > 0) {
+            --model->second.references;
+            if (model->second.references == 0) {
+                Corona::Resource::ResourceManager::get_instance().unpin(reuse_uid);
+                impl_->models.erase(model);
             }
         }
     };
@@ -445,94 +443,88 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     if (reuse_uid != 0) {
         // 复用已导入的模型：几何直接从共享资源构建，不再导入。
         if (model_state(ModelId{reuse_uid}) != AssetState::Ready) return Status::NotReady;
-        Corona::Ecs::CreateModelResourcePayload model_payload{};
-        model_payload.value.model_id = reuse_uid;
-        record->model_resource_handle =
-            Corona::Ecs::request_create_model_resource(std::move(model_payload));
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        // Reserve the reference before the structural request, so a concurrent destroy of the
+        // last actor cannot drop the model while this one is being built.
+        ++impl_->models[reuse_uid].references;
         record->model_uid = reuse_uid;
-        {
-            // Reserve the reference before the entity exists, so a concurrent destroy of the
-            // last actor cannot drop the model while this one is being built.
-            SceneGuard lock(impl_->mutex);
-            if (!impl_->alive) {
-                rollback();
-                return Status::ShuttingDown;
-            }
-            ++impl_->models[reuse_uid].references;
-        }
-    } else {
-        record->model_resource_handle =
-            Corona::Ecs::request_create_model_resource(Corona::Ecs::CreateModelResourcePayload{});
-    }
-    if (record->model_resource_handle == 0) {
-        rollback();
-        return Status::Internal;
     }
 
-    record->transform_handle =
-        Corona::Ecs::request_create_transform(Corona::Ecs::CreateTransformPayload{});
-    if (record->transform_handle == 0) {
-        rollback();
-        return Status::Internal;
-    }
-
-    Corona::Ecs::CreateGeometryPayload geometry_payload{};
-    geometry_payload.geometry.transform_handle = record->transform_handle;
-    geometry_payload.geometry.model_resource_handle = record->model_resource_handle;
-    geometry_payload.geometry.import_options = options;
+    // One structural command creates the model resource, transform, geometry, optional body,
+    // optics, profile and actor at the same tick boundary. The previous per-component requests
+    // had to wait for one boundary each (the next one needed the previous handle).
+    Corona::Ecs::CreateActorBundlePayload bundle{};
+    bundle.model_id = reuse_uid;
+    bundle.transform.position = desc.transform.position;
+    bundle.transform.euler_rotation = ktm::fvec3{desc.transform.rotation.pitch,
+                                                 desc.transform.rotation.yaw,
+                                                 desc.transform.rotation.roll};
+    bundle.transform.scale = desc.transform.scale;
+    bundle.visibility.visible = desc.visible;
+    bundle.geometry.import_options = options;
     // An empty path needs no import; anything else enters the async import of GeometrySystem.
-    geometry_payload.geometry.gpu_build_state =
+    bundle.geometry.gpu_build_state =
         reuse_uid != 0
             ? GeometryDevice::GpuBuildState::PendingBuild
             : (model_path.empty() ? GeometryDevice::GpuBuildState::Ready
                                   : GeometryDevice::GpuBuildState::PendingImport);
-    geometry_payload.model_source.path_utf8 = model_path;
-    record->geometry_handle = Corona::Ecs::request_create_geometry(std::move(geometry_payload));
-    if (record->geometry_handle == 0) {
-        rollback();
-        return Status::Internal;
-    }
-
-    Corona::Ecs::CreateOpticsPayload optics_payload{};
-    optics_payload.optics.geometry_handle = record->geometry_handle;
-    optics_payload.visibility.visible = desc.visible;
-    record->optics_handle = Corona::Ecs::request_create_optics(std::move(optics_payload));
-    if (record->optics_handle == 0) {
-        rollback();
-        return Status::Internal;
-    }
-
-    // The profile comes first: the actor payload carries its handle, so nothing has to read the
-    // registry back after creation. Every value below lands inside the structural command, on
-    // the DAG thread; the caller thread never touches a component again.
-    Corona::Ecs::CreateProfilePayload profile_payload{};
-    profile_payload.profile.optics_handle = record->optics_handle;
-    record->profile_handle = Corona::Ecs::request_create_profile(std::move(profile_payload));
-    if (record->profile_handle == 0) {
-        rollback();
-        return Status::Internal;
-    }
-
-    Corona::Ecs::CreateActorPayload actor_payload{};
+    bundle.model_source.path_utf8 = model_path;
     // GeometrySystem's load/unload path reads the model path and import options off the actor.
-    actor_payload.model_path.value = model_path;
-    actor_payload.actor.model_import_options = options;
+    bundle.model_path.value = model_path;
+    bundle.actor.model_import_options = options;
     // Imported renderer scenes keep their authored units: the streaming budget must not evict
     // them while the async import still reports a zero AABB.
-    actor_payload.streaming.pinned = options.scene_geometry;
-    actor_payload.profiles.handles.push_back(record->profile_handle);
-    record->actor_handle = Corona::Ecs::request_create_actor(std::move(actor_payload));
-    if (record->actor_handle == 0) {
-        rollback();
+    bundle.streaming.pinned = options.scene_geometry;
+    if (desc.mechanics) {
+        // A body is opt-in through `ActorDesc::mechanics`; Geometry backfills its AABB when the
+        // model import finishes.
+        bundle.create_mechanics = true;
+        bundle.mechanics.mass = desc.mechanics->mass;
+        bundle.mechanics.restitution = desc.mechanics->restitution;
+        bundle.mechanics.damping = desc.mechanics->damping;
+        bundle.mechanics.body_type = to_engine_body_type(desc.mechanics->body);
+        bundle.mechanics.linear_lock_mask = pack_axis_lock(desc.mechanics->lock_linear);
+        bundle.mechanics.angular_lock_mask = pack_axis_lock(desc.mechanics->lock_angular);
+    }
+    // Scene membership must land in the same tick boundary as the entity creation. The hook
+    // runs inside the bundle apply, which the boundary executes just before scene commands.
+    bundle.after_create = [scene_handle](Corona::EntityId actor) {
+        Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
+    };
+
+    const auto handles = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
+    if (handles.actor == 0) {
+        release_reuse_reference();
         return Status::Internal;
     }
+    record->model_resource_handle = handles.model_resource;
+    record->transform_handle = handles.transform;
+    record->geometry_handle = handles.geometry;
+    record->mechanics_handle = handles.mechanics;
+    record->optics_handle = handles.optics;
+    record->profile_handle = handles.profile;
+    record->actor_handle = handles.actor;
+
+    // The bundle landed but the scene may have been destroyed while the request was waiting.
+    // Destroy everything it created (fire-and-forget) and give the reused-model reference back.
+    const auto discard_created = [&handles, &release_reuse_reference]() {
+        for (const auto handle : {handles.actor, handles.profile, handles.optics,
+                                  handles.mechanics, handles.geometry, handles.transform,
+                                  handles.model_resource}) {
+            if (handle != 0) {
+                (void)Corona::Ecs::request_destroy_entity(handle, "rollback_actor_bundle");
+            }
+        }
+        release_reuse_reference();
+    };
 
     std::uint64_t actor_bits = 0;
     {
         SceneGuard lock(impl_->mutex);
-        // The scene may have been destroyed while the structural commands were waiting.
+        // The scene may have been destroyed while the structural command was waiting.
         if (!impl_->alive || impl_->scene_handle == 0) {
-            rollback();
+            discard_created();
             return Status::ShuttingDown;
         }
 
@@ -545,10 +537,6 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
         record->visible = desc.visible;
         Corona::SharedDataHub::instance().set_actor_guid(record->actor_handle, record->guid);
         record->alive = true;
-        push_transform(*record, desc.transform);
-
-        Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::AddActor,
-                                   record->actor_handle);
 
         const std::uint64_t index = impl_->actors.size() + 1;
         const std::uint32_t generation = record->generation;
@@ -569,7 +557,7 @@ Status Scene::destroy_actor(Actor actor) {
     auto* record = live_record(*impl_, actor.id_);
     if (record == nullptr) return Status::StaleHandle;
 
-    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::RemoveActor,
+    Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::DestroyActor,
                                record->actor_handle);
     impl_->by_guid.erase(record->guid);
 
@@ -594,6 +582,10 @@ Status Scene::destroy_actor(Actor actor) {
     }
     if (record->optics_handle != 0) {
         Corona::Ecs::request_destroy_entity(record->optics_handle, "destroy_optics");
+    }
+    // The body references the geometry, so it goes before it.
+    if (record->mechanics_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->mechanics_handle, "destroy_mechanics");
     }
     if (record->geometry_handle != 0) {
         Corona::Ecs::request_destroy_entity(record->geometry_handle, "destroy_geometry");
@@ -950,6 +942,107 @@ AssetState Actor::asset_state() const {
     const auto* record = live_record(*scene_, id_);
     if (record == nullptr) return AssetState::Failed;
     return asset_state_of(*record);
+}
+
+namespace {
+
+/// The player lives on the geometry component and is never replaced, so copying the shared_ptr
+/// under the scene lock keeps it alive for the caller even if the actor is destroyed right after.
+/// Callers must hold `state.mutex`.
+std::shared_ptr<Corona::Resource::AnimationPlayer> live_animation_player(detail::SceneState& state,
+                                                                        ActorId id) {
+    auto* record = live_record(state, id);
+    if (record == nullptr || record->geometry_handle == 0) return nullptr;
+    auto* geometry = Corona::find_geometry(record->geometry_handle);
+    return geometry != nullptr ? geometry->animation_player : nullptr;
+}
+
+/// `AnimationPlayer` reports preconditions as `std::invalid_argument` with a fixed code string.
+Status animation_status_from(const std::invalid_argument& error) {
+    const std::string_view what{error.what()};
+    if (what == "ANIMATION_NOT_READY") return Status::NotReady;
+    if (what == "ANIMATION_NOT_FOUND") return Status::NotFound;
+    if (what == "ACTOR_HAS_NO_ANIMATION") return Status::Unsupported;
+    if (what == "AMBIGUOUS_ANIMATION" || what == "ANIMATION_SOURCE_REMOVAL_PENDING" ||
+        what == "ANIMATION_IN_USE") {
+        return Status::InvalidArgument;
+    }
+    return Status::Internal;
+}
+
+}  // namespace
+
+AnimationState Actor::animation_state() const {
+    AnimationState state;
+    if (!scene_) {
+        state.load_status = "none";
+        return state;
+    }
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+    }
+    if (!player) {
+        state.load_status = "none";
+        return state;
+    }
+    const auto snapshot = player->snapshot();
+    state.clips.reserve(snapshot.clips.size());
+    for (const auto& clip : snapshot.clips) {
+        state.clips.push_back({clip.id, clip.name, clip.duration_seconds});
+    }
+    state.current_clip = snapshot.current;
+    state.target_clip = snapshot.target;
+    state.time_seconds = snapshot.time_seconds;
+    state.transition_weight = snapshot.transition_weight;
+    state.paused = snapshot.paused;
+    state.load_status = snapshot.load_status.empty() ? "loading" : snapshot.load_status;
+    state.load_error = snapshot.load_error;
+    return state;
+}
+
+Status Actor::play_animation(std::string_view clip, float blend_seconds) {
+    if (!scene_) return Status::ShuttingDown;
+    if (clip.empty() || !std::isfinite(blend_seconds) || blend_seconds < 0.0f) {
+        return Status::InvalidArgument;
+    }
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) {
+            return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+        }
+    }
+    try {
+        player->request_switch(clip, blend_seconds);
+    } catch (const std::invalid_argument& error) {
+        return animation_status_from(error);
+    } catch (const std::exception&) {
+        return Status::Internal;
+    }
+    return Status::Ok;
+}
+
+Status Actor::pause_animation(bool paused) {
+    if (!scene_) return Status::ShuttingDown;
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) {
+            return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+        }
+    }
+    try {
+        player->set_paused(paused);
+    } catch (const std::invalid_argument& error) {
+        return animation_status_from(error);
+    } catch (const std::exception&) {
+        return Status::Internal;
+    }
+    return Status::Ok;
 }
 
 Status Actor::set_name(std::string_view name) {

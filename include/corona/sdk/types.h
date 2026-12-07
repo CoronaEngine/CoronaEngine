@@ -248,6 +248,31 @@ struct SoundDesc {
 };
 
 // ============================================================================
+// Actor animation
+// ============================================================================
+
+/// One clip the imported model exposes. `id` is the stable handle to play; `name` is the
+/// authored name and may repeat across clips.
+struct AnimationClipInfo {
+    std::string id;
+    std::string name;
+    double duration_seconds{0.0};
+};
+
+/// Snapshot of one actor's animation player. `load_status` is "none" when the actor has no
+/// player (no geometry), "loading" before the first clip is bound, then "ready" or "error".
+struct AnimationState {
+    std::vector<AnimationClipInfo> clips;
+    std::string current_clip;   ///< empty before the first clip is ready
+    std::string target_clip;    ///< non-empty while a blended switch is in flight
+    double time_seconds{0.0};
+    float transition_weight{0.0f};
+    bool paused{false};
+    std::string load_status;    ///< "none" | "loading" | "ready" | "error"
+    std::string load_error;
+};
+
+// ============================================================================
 // World
 // ============================================================================
 
