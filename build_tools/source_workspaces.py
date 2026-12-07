@@ -57,7 +57,7 @@ EDITOR = SourceWorkspace(
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     # 新前端骨架：旧前端已删除，重建工作在这个分支上推进。
     ref="chore/remove-frontend",
-    commit="48ee9494cfb640e74e3df749689c52fa626c09d1",
+    commit="ec07beb14ee44cafcb7b2ea2f5f67a6d8f2b8df4",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
@@ -91,5 +91,3 @@ def rewrite_pin(key: str, commit: str, path: Path | None = None) -> bool:
         return False
     path.write_text(updated, encoding="utf-8")
     return True
-
-
