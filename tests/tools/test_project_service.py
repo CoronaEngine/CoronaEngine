@@ -150,9 +150,12 @@ def test_open_twice_is_a_conflict(engine, project):
 def test_a_failed_build_leaves_no_scene_behind(engine, project):
     engine.do_actor_create = lambda scene, desc: (_ for _ in ()).throw(RuntimeError("boom"))
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(BridgeError) as raised:
         project_service.open_project(str(project))
 
+    # The refusal names the actor, so a bad mesh is not reported as "the import failed".
+    assert raised.value.code == "ACTOR_CREATE_FAILED"
+    assert "Box" in str(raised.value)
     assert engine.scenes == {}
 
 

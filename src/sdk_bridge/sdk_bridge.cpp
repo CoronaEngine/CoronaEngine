@@ -1,10 +1,14 @@
 #include <corona/sdk/bridge.h>
 
 #include <corona/sdk/corona_sdk.h>
+#include <corona/resource/resource_manager.h>
+
+#include <horizon/core/logging.h>
 
 #include <corona/systems/editor_signal.h>
 #include <corona/systems/ui/dynamic_bridge.h>
 
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <stdexcept>
@@ -263,12 +267,27 @@ DynamicValue do_engine_flush() {
     return DynamicValue{};
 }
 
+// Import one image into the resource cache and hand back its id. The render frame then refers to
+// the id, so a scene whose materials carry textures no longer decodes images inside the frame.
+DynamicValue do_texture_import(const std::string& path) {
+    try {
+        const auto id = Corona::Resource::ResourceManager::get_instance().import_sync(
+            std::filesystem::u8path(path));
+        return DynamicValue{static_cast<std::int64_t>(id)};
+    } catch (const std::exception& error) {
+        fail(std::string("texture.import: ") + error.what());
+    }
+}
+
 // The editor page and the runtime talk through one opaque mailbox: the page posts a name plus
 // a JSON payload, the runtime settles a result, the page collects results. No signal name is
 // known here, so a new editor feature never adds a function to this table.
 DynamicValue do_editor_signal(const std::string& name, const std::string& payload) {
-    return DynamicValue{static_cast<std::int64_t>(
-        Corona::Editor::SignalMailbox::instance().post(name, payload))};
+    const std::uint64_t id = Corona::Editor::SignalMailbox::instance().post(name, payload);
+    CFW_LOG_INFO("[Bridge] editor.signal name={} id={} payload={}B mailbox={}",
+                 name, id, payload.size(),
+                 reinterpret_cast<std::uintptr_t>(&Corona::Editor::SignalMailbox::instance()));
+    return DynamicValue{static_cast<std::int64_t>(id)};
 }
 
 DynamicValue do_editor_results() {
@@ -594,6 +613,7 @@ void install() {
     add_typed("engine.info", {}, &do_engine_info);
     add_typed("engine.exit", {}, &do_engine_exit);
     add_typed("engine.flush", {}, &do_engine_flush);
+    add_typed("texture.import", {param<std::string>("path")}, &do_texture_import);
 
     // ---- editor signals -------------------------------------------------------
     add_typed("editor.signal",
@@ -692,3 +712,6 @@ void uninstall() {
 }
 
 }  // namespace Corona::Sdk::Bridge
+
+
+

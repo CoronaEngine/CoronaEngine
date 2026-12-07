@@ -6,6 +6,7 @@ format, then asks the SDK for the live objects through the dynamic registry. A r
 """
 from __future__ import annotations
 
+import logging
 import threading
 from pathlib import Path
 
@@ -15,6 +16,8 @@ from archive.errors import ArchiveParseError
 from archive.parser import parse_archive
 from archive.writer import save_scene
 from errors import BridgeError
+
+_log = logging.getLogger(__name__)
 
 #: Tests replace this with a fake registry; ``None`` means "use the real bridge".
 bridge_call = None
@@ -48,19 +51,89 @@ def _parse(path):
     return parsed
 
 
+def _preload_textures(actors):
+    """Import every material image before any actor exists.
+
+    The render frame builds materials from the appearance graph; if a texture arrives as a path
+    the frame decodes and uploads it, which stalls the DAG long enough for a blocking
+    `create_actor` to time out. Importing here (script thread, before the actors) leaves the
+    frame with an id it can reuse.
+    """
+    import logging
+
+    paths = set()
+    for actor in actors:
+        appearance = live.appearance_desc(actor) or {}
+        for slot in appearance.values():
+            if isinstance(slot, dict) and isinstance(slot.get("texture"), dict):
+                path = slot["texture"].get("path")
+                if path:
+                    paths.add(path)
+        normal = appearance.get("normal")
+        if isinstance(normal, dict) and normal.get("path"):
+            paths.add(normal["path"])
+    loaded = {}
+    for path in sorted(paths):
+        logging.getLogger(__name__).info("event=project.texture.begin path=%s", path)
+        try:
+            loaded[path] = _call("texture.import", path)
+        except Exception as error:  # a failed image must not abort the whole import
+            logging.getLogger(__name__).warning(
+                "event=project.texture.failed path=%s detail=%s", path, error)
+    if loaded:
+        logging.getLogger(__name__).info("event=project.texture.preloaded count=%d", len(loaded))
+    return loaded
+
+
+def _attach_preloaded(desc, loaded):
+    """Replace each texture path with the id of the image imported for it."""
+    appearance = desc.get("appearance") or {}
+    slots = [slot for slot in appearance.values() if isinstance(slot, dict)]
+    normal = appearance.get("normal")
+    if isinstance(normal, dict):
+        slots.append({"texture": normal})
+    for slot in slots:
+        texture = slot.get("texture")
+        if isinstance(texture, dict):
+            preloaded = loaded.get(texture.get("path"))
+            if preloaded:
+                texture["resource_id"] = preloaded
+
+
 def _build(parsed):
     """Create the scene and every object the archive authored; leave nothing behind on failure."""
     scene_data = parsed["scene"]
+    # Progress lines bracket each step: an access violation kills the process without a
+    # traceback, so the last line before the crash is the only record of how far it got.
+    _log.info("event=project.build.begin actors=%d cameras=%d",
+              len(scene_data.get("actors") or []), len(scene_data.get("cameras") or []))
     scene = _call("scene.create", scene_data["name"])
+    _log.info("event=project.build.scene.created scene=%s", scene)
     try:
         environment = live.environment_desc(scene_data)
         if environment:
+            _log.info("event=project.build.environment keys=%s", ",".join(sorted(environment)))
             _call("scene.set_environment", scene, environment)
-        actors = {
-            actor["actor_guid"]: _call("actor.create", scene,
-                                       live.actor_desc(actor, parsed["project_root"]))
-            for actor in scene_data["actors"]
-        }
+        actors = {}
+        _log.info("event=project.build.textures.begin")
+        loaded = _preload_textures(scene_data["actors"])
+        _log.info("event=project.build.actors.begin count=%d", len(scene_data["actors"]))
+        for index, actor in enumerate(scene_data["actors"]):
+            if index < 3 or index % 100 == 0:
+                _log.info("event=project.build.actor index=%d name=%s", index, actor.get("name", "?"))
+            desc = live.actor_desc(actor, parsed["project_root"])
+            _attach_preloaded(desc, loaded)
+            try:
+                handle = _call("actor.create", scene, desc)
+                actors[actor["actor_guid"]] = handle
+            except Exception as error:
+                # One bad mesh must not read as "the whole import failed": name the actor and
+                # the file the engine refused.
+                model = (desc.get("geometry") or {}).get("model", "<no model>")
+                raise BridgeError(
+                    "ACTOR_CREATE_FAILED",
+                    f"{actor.get('name', '?')!r} [{model}]: {error}",
+                ) from error
         cameras = [{"id": camera["id"], "camera": _call("camera.create", scene,
                                                         live.camera_desc(camera))}
                    for camera in scene_data["cameras"]]
@@ -101,12 +174,16 @@ def open_project(path):
 def import_scene(path):
     """Load a Mitsuba / PBRT / snapshot pick as a new editable scene."""
     with _lock:
+        _log.info("event=project.import.begin path=%s", path)
         try:
             parsed = parse_archive(str(Path(path).expanduser()))
         except ArchiveParseError as error:
             raise BridgeError("PROJECT_OPEN_FAILED", str(error)) from error
         except (OSError, ValueError) as error:
             raise BridgeError("INVALID_PROJECT_PATH", str(error)) from error
+        _log.info("event=project.import.parsed type=%s actors=%d read_only=%s",
+                  parsed.get("archive_type", ""), len((parsed.get("scene") or {}).get("actors") or []),
+                  bool(parsed.get("read_only")))
         if not parsed.get("read_only"):
             raise BridgeError("INVALID_ARGUMENT", "Use open_project for a project archive")
         built = _build(parsed)
