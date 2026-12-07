@@ -8,6 +8,7 @@ Everything here is pure: no bridge, no engine, no files.
 """
 from __future__ import annotations
 
+import math
 import os
 
 #: Fields of the SDK's `MaterialOverride` that a Principled import value can fill directly.
@@ -65,6 +66,109 @@ def _materials(actor):
     return []
 
 
+#: `ModelImportOptions::cache_key()` bits (include/corona/resource/model_import_options.h).
+#: `scene_geometry` is the one that matters here: it keeps the authored coordinates instead of
+#: the editor's normalizing import, which is what an external scene already carries.
+_IMPORT_FLAGS = {"scene_geometry": 1, "flip_uvs": 2, "flip_normals": 4, "face_normals": 8}
+
+
+def _import_flags(actor):
+    options = actor.get("import_options") or {}
+    flags = 0
+    for name, bit in _IMPORT_FLAGS.items():
+        if options.get(name):
+            flags |= bit
+    return flags
+
+
+def _slot(value):
+    """Lower one appearance expression into a `MaterialSlot`, or None when unexpressible."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return {"constant": [number, number, number]}
+    if isinstance(value, list):
+        if len(value) == 3 and all(isinstance(v, (int, float)) and not isinstance(v, bool)
+                                   for v in value):
+            return {"constant": [float(v) for v in value]}
+        return None
+    if not isinstance(value, dict):
+        return None
+    kind = value.get("kind")
+    if kind == "image":
+        return {"texture": {"path": str(value.get("path", "")),
+                            "encoding": str(value.get("encoding", "srgb"))}}
+    if kind == "sqrt":
+        inner = value.get("a")
+        slot = _slot(inner)
+        if slot is not None and "texture" in slot:
+            slot["texture_sqrt"] = True
+            return slot
+        # sqrt of a constant folds here; the renderer never sees it.
+        if isinstance(inner, (int, float)) and not isinstance(inner, bool):
+            root = math.sqrt(max(0.0, float(inner)))
+            return {"constant": [root, root, root]}
+        if isinstance(inner, list) and len(inner) == 3:
+            return {"constant": [math.sqrt(max(0.0, float(v))) for v in inner]}
+        return None
+    if kind == "multiply":
+        left, right = _slot(value.get("a")), _slot(value.get("b"))
+        if left and right:
+            for texture_side, constant_side in ((left, right), (right, left)):
+                if "texture" in texture_side and "constant" in constant_side:
+                    tint = constant_side["constant"]
+                    if all(abs(float(v) - 1.0) < 1e-6 for v in tint):
+                        # A white tint is a no-op; dropping it keeps the slot a plain image
+                        # node, which is the only composite-free shape the renderer validates.
+                        return {"texture": texture_side["texture"]}
+                    return {"texture": texture_side["texture"], "constant": tint}
+    if kind == "mix":
+        # A blend of two sources has no single typed shape here. Two cases stay honest:
+        # the same texture on both sides (a diffusetransmission material often does exactly
+        # that), or one side that is simply absent.
+        left, right = _slot(value.get("a")), _slot(value.get("b"))
+        if left and right:
+            if "texture" in left and left.get("texture") == right.get("texture"):
+                return left
+            weight = value.get("weight")
+            chosen = float(weight) if isinstance(weight, (int, float)) else 0.5
+            return right if chosen >= 0.5 else left
+        return left or right
+    return None
+
+
+_SLOT_KEYS = ("base_color", "roughness", "metallic", "transmission", "coat",
+              "coat_roughness", "emission")
+
+
+def appearance_desc(actor):
+    """The source material of one actor as the SDK's typed `PrincipledDesc`, or None.
+
+    Only `image` / `multiply` / `sqrt` survive; anything else (two-texture mixes, checkerboards)
+    is dropped instead of being baked into a wrong constant.
+    """
+    principled = (actor.get("material") or {}).get("principled")
+    if not isinstance(principled, dict):
+        return None
+    desc = {"material": "*", "two_sided": bool(principled.get("two_sided", False))}
+    for key in _SLOT_KEYS:
+        if key not in principled:
+            continue
+        slot = _slot(principled[key])
+        if slot is None:
+            # Two-texture mixes and checkerboards have no typed shape here; dropping the slot
+            # keeps the renderer's default instead of baking a wrong constant.
+            continue
+        desc[key] = slot
+    normal = principled.get("normal")
+    if isinstance(normal, dict) and normal.get("kind") == "image":
+        desc["normal"] = {"path": str(normal.get("path", "")),
+                          "encoding": str(normal.get("encoding", "srgb"))}
+    # A description that carries no slot has nothing the renderer could use.
+    return desc if len(desc) > 2 else None
+
+
 def actor_desc(actor, project_root):
     """`ActorDesc` JSON for one parsed actor. External scenes pass an absolute `route`."""
     transform = actor.get("transform") or {}
@@ -81,11 +185,20 @@ def actor_desc(actor, project_root):
     }
     route = _absolute(actor.get("route", ""), project_root)
     if route:
-        desc["geometry"] = {"model": route}
+        geometry = {"model": route}
+        # Without these bits the engine runs its editor import, which normalizes the mesh onto
+        # the origin; an external scene's vertices are already in world space.
+        flags = _import_flags(actor)
+        if flags:
+            geometry["import_flags"] = flags
+        desc["geometry"] = geometry
     body = (actor.get("mechanics") or {}).get("body_type")
     if body:
         # The SDK has no kinematic body; the closest authored state is a dynamic one.
         desc["mechanics"] = {"body": "dynamic" if body == "kinematic" else body}
+    appearance = appearance_desc(actor)
+    if appearance is not None:
+        desc["appearance"] = appearance
     return desc
 
 
@@ -172,3 +285,4 @@ def save_state(parsed, reads, cameras=None):
                                   or [1.0, 1.0, 1.0])},
         "physics": {key: live_environment.get(key, value) for key, value in authored_physics.items()},
     }
+

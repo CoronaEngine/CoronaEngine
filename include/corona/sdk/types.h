@@ -182,6 +182,40 @@ struct CameraDesc {
     Projection projection;
 };
 
+/// One image a material slot samples. The engine loads it from `path`; a scene file's own
+/// material graph is what names it, so the SDK carries the path rather than a texture id.
+struct MaterialTexture {
+    std::string path;
+    std::string encoding{"srgb"};  ///< "srgb" or "linear"
+    /// Set by the caller when it has already imported the image; the engine then reuses that
+    /// resource instead of decoding the file again inside the render frame.
+    std::optional<std::uint64_t> resource_id;
+};
+
+/// One Principled slot: a constant, a texture, or texture x constant. `texture_sqrt` covers the
+/// PBRT convention where a stored alpha is sqrt(roughness).
+struct MaterialSlot {
+    std::optional<ktm::fvec3> constant;
+    std::optional<MaterialTexture> texture;
+    bool texture_sqrt{false};
+};
+
+/// The renderer-independent source material of an actor, or of one of its mesh materials.
+/// `material`/`index` locate it the same way `MaterialOverride` does: `"*"` means every material.
+struct PrincipledDesc {
+    std::string material{"*"};
+    std::optional<std::uint32_t> index;
+    MaterialSlot base_color;
+    MaterialSlot roughness;
+    MaterialSlot metallic;
+    MaterialSlot transmission;
+    MaterialSlot coat;
+    MaterialSlot coat_roughness;
+    std::optional<MaterialTexture> normal;
+    std::optional<MaterialSlot> emission;
+    bool two_sided{false};
+};
+
 struct ActorDesc {
     CoronaHeader header;
     std::string name;
@@ -191,6 +225,9 @@ struct ActorDesc {
     std::optional<GeometryDesc> geometry;
     std::vector<MaterialOverride> materials;
     std::optional<MechanicsDesc> mechanics;
+    /// Source material, when the caller has one that is more expressive than a sparse override
+    /// (a scene file's texture graph). Overrides still win over it.
+    std::optional<PrincipledDesc> appearance;
 };
 
 struct SceneDesc {

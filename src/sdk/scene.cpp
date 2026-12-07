@@ -9,6 +9,7 @@
 #include <corona/systems/geometry/scene_commands.h>
 #include <corona/systems/optics/material_source.h>
 #include <corona/systems/optics/optics_commands.h>
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -155,9 +156,144 @@ void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverr
     if (record.optics_handle == 0) return;
     Corona::OpticsUpdateCommand command{};
     command.optics_handle = record.optics_handle;
+    // The material guard compares this against the device's geometry handle: leaving it 0 lets a
+    // later geometry update relabel the payload and drop it, which is how every material this
+    // scene ever pushed went missing.
+    command.geometry_handle = static_cast<Corona::EntityId>(record.geometry_handle);
     command.fields = Corona::OpticsField::MaterialOverrides;
     command.material_overrides =
         std::make_shared<const Corona::Materials::Overrides>(to_engine_overrides(overrides));
+    Corona::OpticsCommandChannel::instance().commands().push(command);
+}
+
+// ---- source appearance ----------------------------------------------------------------
+//
+// `Materials::Principled` carries two views of the same material: `surface` (flat numbers, what
+// the follow-camera overlay reads) and `expressions` (the renderer's slot graph, where an image
+// lives). Both are built here from one typed description so they cannot disagree, and wildcard
+// overrides are folded in before the graph is published - once `principled` is set the renderer
+// stops consulting `material_overrides` altogether.
+using SdkJson = nlohmann::json;
+
+SdkJson texture_node(const Corona::Sdk::MaterialTexture& texture) {
+    SdkJson node{{"kind", "image"},
+                 {"encoding", texture.encoding.empty() ? "srgb" : texture.encoding}};
+    // A pre-imported resource skips the in-frame decode; the path stays for diagnostics and for
+    // the renderer's image-pool identity.
+    if (texture.resource_id) {
+        node["resource_id"] = *texture.resource_id;
+    } else {
+        node["path"] = texture.path;
+    }
+    return node;
+}
+
+SdkJson slot_expression(const Corona::Sdk::MaterialSlot& slot, bool rgb) {
+    SdkJson value;
+    if (slot.texture) {
+        value = texture_node(*slot.texture);
+        if (slot.texture_sqrt) {
+            value = SdkJson{{"kind", "sqrt"}, {"a", value}};
+        }
+    }
+    if (slot.constant) {
+        SdkJson constant = rgb
+            ? SdkJson::array({slot.constant->x, slot.constant->y, slot.constant->z})
+            : SdkJson::array({slot.constant->x});
+        value = value.is_null()
+                    ? constant
+                    : SdkJson{{"kind", "multiply"}, {"a", value}, {"b", constant}};
+    }
+    return value;
+}
+
+float slot_scalar(const Corona::Sdk::MaterialSlot& slot, float fallback) {
+    return slot.constant ? slot.constant->x : fallback;
+}
+
+Corona::Materials::Principled to_engine_principled(
+        const Corona::Sdk::PrincipledDesc& appearance,
+        const std::vector<Corona::Sdk::MaterialOverride>& overrides) {
+    Corona::Materials::Principled result;
+    auto& surface = result.surface;
+
+    if (appearance.base_color.constant) {
+        surface.base_color = {appearance.base_color.constant->x, appearance.base_color.constant->y,
+                              appearance.base_color.constant->z, 1.0f};
+    }
+    surface.roughness = slot_scalar(appearance.roughness, surface.roughness);
+    surface.metallic = slot_scalar(appearance.metallic, surface.metallic);
+    surface.clearcoat = slot_scalar(appearance.coat, surface.clearcoat);
+    surface.clearcoat_roughness = slot_scalar(appearance.coat_roughness, surface.clearcoat_roughness);
+    if (appearance.emission && appearance.emission->constant) {
+        surface.emissive = {appearance.emission->constant->x, appearance.emission->constant->y,
+                            appearance.emission->constant->z};
+    }
+    surface.double_sided = appearance.two_sided;
+
+    SdkJson expressions = SdkJson::object();
+    const auto put = [&expressions](const char* key, const Corona::Sdk::MaterialSlot& slot,
+                                    bool rgb) {
+        SdkJson value = slot_expression(slot, rgb);
+        if (!value.is_null()) expressions[key] = std::move(value);
+    };
+    put("base_color", appearance.base_color, true);
+    put("roughness", appearance.roughness, false);
+    put("metallic", appearance.metallic, false);
+    put("transmission", appearance.transmission, false);
+    put("coat", appearance.coat, false);
+    put("coat_roughness", appearance.coat_roughness, false);
+    if (appearance.emission) put("emission", *appearance.emission, true);
+    if (appearance.normal) expressions["normal"] = texture_node(*appearance.normal);
+    expressions["two_sided"] = appearance.two_sided;
+
+    // No explicit setter is needed for the rest: the renderer applies per-material rows. Only
+    // the wildcard rows can be folded into one actor-wide graph.
+    for (const auto& row : overrides) {
+        if (!row.name.empty() && row.name != "*") continue;
+        if (row.base_color) {
+            surface.base_color = {row.base_color->r, row.base_color->g, row.base_color->b,
+                                  row.base_color->a};
+            expressions["base_color"] = SdkJson::array(
+                {row.base_color->r, row.base_color->g, row.base_color->b});
+        }
+        if (row.roughness) {
+            surface.roughness = *row.roughness;
+            expressions["roughness"] = *row.roughness;
+        }
+        if (row.metallic) {
+            surface.metallic = *row.metallic;
+            expressions["metallic"] = *row.metallic;
+        }
+        if (row.clearcoat) {
+            surface.clearcoat = *row.clearcoat;
+            expressions["coat"] = *row.clearcoat;
+        }
+        if (row.clearcoat_roughness) {
+            surface.clearcoat_roughness = *row.clearcoat_roughness;
+            expressions["coat_roughness"] = *row.clearcoat_roughness;
+        }
+        if (row.emissive) {
+            surface.emissive = {row.emissive->x, row.emissive->y, row.emissive->z};
+            expressions["emission"] =
+                SdkJson::array({row.emissive->x, row.emissive->y, row.emissive->z});
+        }
+    }
+
+    result.expressions = std::make_shared<const nlohmann::json>(std::move(expressions));
+    return result;
+}
+
+void push_principled(detail::ActorRecord& record,
+                     const Corona::Sdk::PrincipledDesc& appearance,
+                     const std::vector<Corona::Sdk::MaterialOverride>& overrides) {
+    if (record.optics_handle == 0) return;
+    Corona::OpticsUpdateCommand command{};
+    command.optics_handle = record.optics_handle;
+    command.geometry_handle = static_cast<Corona::EntityId>(record.geometry_handle);
+    command.fields = Corona::OpticsField::Principled;
+    command.principled = std::make_shared<const Corona::Materials::Principled>(
+        to_engine_principled(appearance, overrides));
     Corona::OpticsCommandChannel::instance().commands().push(command);
 }
 
@@ -416,6 +552,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
         record->materials = desc.materials;
         if (!record->materials.empty()) push_materials(*record, record->materials);
+        if (desc.appearance) push_principled(*record, *desc.appearance, record->materials);
 
         record->name = desc.name;
         record->guid = desc.guid.empty() ? mint_guid() : desc.guid;

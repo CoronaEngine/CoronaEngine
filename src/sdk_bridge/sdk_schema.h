@@ -433,6 +433,41 @@ struct schema<CameraDesc> {
 };
 
 template <>
+struct schema<MaterialTexture> {
+    static constexpr auto fields = std::tuple{
+        field("path", &MaterialTexture::path),
+        field("encoding", &MaterialTexture::encoding),
+        field("resource_id", &MaterialTexture::resource_id),
+    };
+};
+
+template <>
+struct schema<MaterialSlot> {
+    static constexpr auto fields = std::tuple{
+        field("constant", &MaterialSlot::constant),
+        field("texture", &MaterialSlot::texture),
+        field("texture_sqrt", &MaterialSlot::texture_sqrt),
+    };
+};
+
+template <>
+struct schema<PrincipledDesc> {
+    static constexpr auto fields = std::tuple{
+        field("material", &PrincipledDesc::material),
+        field("index", &PrincipledDesc::index),
+        field("base_color", &PrincipledDesc::base_color),
+        field("roughness", &PrincipledDesc::roughness),
+        field("metallic", &PrincipledDesc::metallic),
+        field("transmission", &PrincipledDesc::transmission),
+        field("coat", &PrincipledDesc::coat),
+        field("coat_roughness", &PrincipledDesc::coat_roughness),
+        field("normal", &PrincipledDesc::normal),
+        field("emission", &PrincipledDesc::emission),
+        field("two_sided", &PrincipledDesc::two_sided),
+    };
+};
+
+template <>
 struct schema<ActorDesc> {
     static void defaults(ActorDesc& value) { corona_actor_desc_default(&value); }
     static constexpr auto fields = std::tuple{
@@ -443,6 +478,7 @@ struct schema<ActorDesc> {
         field("geometry", &ActorDesc::geometry),
         field("mechanics", &ActorDesc::mechanics),
         field("materials", &ActorDesc::materials),
+        field("appearance", &ActorDesc::appearance),
     };
 };
 

@@ -1,4 +1,5 @@
 #include "vision_material_adapter.h"
+#include <horizon/core/logging.h>
 
 #include <corona/shared_data_hub.h>
 
@@ -42,6 +43,33 @@ std::shared_ptr<::vision::Material> create_vision_material(
     // Imported surfaces do not request Vision's default subsurface component.
     desc.set_value("subsurface_weight",0.f);
 
+    // Sparse rows that carry an index or a real name win over the `*` wildcard ones.
+    const auto apply_material_overrides = [&](Resource::MaterialParameters& value,
+                                              const std::string& material_name) {
+        if (!optics.material_overrides) return;
+        for (bool specific : {false, true}) {
+            for (const auto& row : *optics.material_overrides) {
+                if ((row.index.has_value() || row.material != "*") == specific &&
+                    row.matches(mesh_dev.materialIndex, material_name)) {
+                    row.apply(value);
+                }
+            }
+        }
+    };
+
+    {
+        // One-shot diagnostic: which material source did this actor actually reach the renderer
+        // with? Without it, "pushed but dropped" and "never pushed" look the same on screen.
+        static int logged = 0;
+        if (logged < 6) {
+            ++logged;
+            CFW_LOG_WARNING("[Appearance] build: principled={} expressions={} mesh_material={}",
+                            optics.principled != nullptr,
+                            optics.principled && optics.principled->expressions != nullptr,
+                            mesh_dev.material != nullptr);
+        }
+    }
+
     if (optics.principled && optics.principled->expressions) {
         const auto& p=*optics.principled->expressions;
         for (const char* key : {"alpha_mode", "alpha_cutoff", "has_base_texture", "workflow", "glossiness_factor"}) {
@@ -70,12 +98,8 @@ std::shared_ptr<::vision::Material> create_vision_material(
     }
 
     if (mesh_dev.material) {
-        const auto& source=mesh_dev.material->source;
-        auto value=static_cast<Resource::MaterialParameters>(source);
-        if (optics.material_overrides) for (bool specific:{false,true})
-            for (const auto& row:*optics.material_overrides)
-                if ((row.index.has_value() || row.material!="*")==specific &&
-                    row.matches(mesh_dev.materialIndex,source.name)) row.apply(value);
+        const auto& source=mesh_dev.material->source;        auto value=static_cast<Resource::MaterialParameters>(source);
+        apply_material_overrides(value, source.name);
         AppearanceJson color={value.base_color[0],value.base_color[1],value.base_color[2]};
         if (source.albedo_texture!=Resource::InvalidTextureId) {
             const AppearanceJson image={{"kind","image"},{"resource_id",source.albedo_texture}};
@@ -91,24 +115,34 @@ std::shared_ptr<::vision::Material> create_vision_material(
         return ::vision::Material::create_root(desc);
     }
 
-    // baseColor from MeshDevice::materialColor (RGBA, use RGB)
-    float r = mesh_dev.materialColor[0];
-    float g = mesh_dev.materialColor[1];
-    float b = mesh_dev.materialColor[2];
-    desc.set_value("color", ::vision::DataWrap::array({r, g, b}));
+    // No imported material: an external scene imports geometry only (`scene_geometry`), so the
+    // mesh's flat color and the optics defaults are the starting point and the caller's
+    // overrides drive it - dropping them here is what made every surface white.
+    Resource::MaterialParameters value{};
+    value.base_color = {mesh_dev.materialColor[0], mesh_dev.materialColor[1],
+                        mesh_dev.materialColor[2], mesh_dev.materialColor[3]};
+    value.roughness = optics.roughness;
+    value.metallic = optics.metallic;
+    value.clearcoat = clamp01(optics.clearcoat);
+    value.clearcoat_roughness = std::clamp(1.0f - optics.clearcoatGloss, 0.0001f, 1.0f);
+    apply_material_overrides(value, {});
+
+    desc.set_value("color",
+                   ::vision::DataWrap::array({value.base_color[0], value.base_color[1],
+                                              value.base_color[2]}));
 
     // Corona OpticsDevice exposes a Disney-style principled parameter set.
     // Map only fields that have a clear Vision principled_bsdf slot; unsupported
     // fields intentionally fall back to Vision defaults instead of pretending to
     // be visually equivalent.
-    desc.set_value("roughness", optics.roughness);
-    desc.set_value("metallic", optics.metallic);
+    desc.set_value("roughness", value.roughness);
+    desc.set_value("metallic", value.metallic);
     desc.set_value("subsurface_weight", clamp01(optics.subsurface));
     desc.set_value("anisotropic", std::clamp(optics.anisotropic, -1.0f, 1.0f));
     desc.set_value("sheen_weight", clamp01(optics.sheen));
     desc.set_value("sheen_tint", grayscale(optics.sheenTint));
-    desc.set_value("coat_weight", clamp01(optics.clearcoat));
-    desc.set_value("coat_roughness", std::clamp(1.0f - optics.clearcoatGloss, 0.0001f, 1.0f));
+    desc.set_value("coat_weight", clamp01(value.clearcoat));
+    desc.set_value("coat_roughness", std::clamp(value.clearcoat_roughness, 0.0001f, 1.0f));
 
     return ::vision::Material::create_root(desc);
 }
@@ -139,3 +173,5 @@ void attach_vision_emission(::vision::Scene& scene, ::vision::ShapeInstance& ins
 }
 
 }  // namespace Corona::Systems::Vision
+
+
