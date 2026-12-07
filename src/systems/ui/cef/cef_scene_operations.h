@@ -252,6 +252,8 @@ struct CameraRenderSettingsSnapshot {
     std::string archive_session, scene, camera_id, render_backend, output_mode, vision_render_mode, vision_denoiser;
     std::string family;
     nlohmann::json settings;
+    nlohmann::json requested;
+    nlohmann::json effective;
     bool vision_accumulation = false, vision_denoise = true, vision_stable_planes = true;
     bool pending = false;
 };

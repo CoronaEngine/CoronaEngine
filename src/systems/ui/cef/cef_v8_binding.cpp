@@ -732,6 +732,10 @@ CefRefPtr<CefV8Value> camera_render_settings_value(const CameraRenderSettingsSna
     result->SetValue("vision", vision, V8_PROPERTY_ATTRIBUTE_NONE);
     if (!snapshot.settings.is_discarded() && !snapshot.settings.is_null())
         result->SetValue("settings", json_to_v8(snapshot.settings), V8_PROPERTY_ATTRIBUTE_NONE);
+    if (!snapshot.requested.is_null())
+        result->SetValue("requested", json_to_v8(snapshot.requested), V8_PROPERTY_ATTRIBUTE_NONE);
+    if (!snapshot.effective.is_null())
+        result->SetValue("effective", json_to_v8(snapshot.effective), V8_PROPERTY_ATTRIBUTE_NONE);
     return result;
 }
 

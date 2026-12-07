@@ -2700,6 +2700,10 @@ SceneReply apply_native_camera_render_settings(const SceneRequest& request) {
         auto requested = API::get_requested_vision_settings(family, engine.get_handle());
         auto effective = API::get_effective_vision_settings(family, engine.get_handle());
         if (request.method == SceneMethod::ReadCameraRenderSettings) {
+            // Keep the applied feedback independent of the legacy merged settings.
+            auto& snapshot = reply.read.camera_render_settings;
+            snapshot.requested = requested;
+            snapshot.effective = effective;
             // The runtime mode may deny a media request, and only the integrator can report
             // that. Overlaying the request over the effective settings would fabricate an
             // accepted state, so those two policy keys always come from the applied side.
