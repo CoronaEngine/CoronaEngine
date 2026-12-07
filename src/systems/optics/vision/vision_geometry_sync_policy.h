@@ -13,9 +13,6 @@ struct VisionGeometrySyncDebounce {
     using Clock = std::chrono::steady_clock;
     std::optional<Clock::time_point> first_dirty;
     std::uint32_t stable_frames{};
-    // A rebuild restages the whole scene. While changes keep arriving (a bulk import adds one
-    // actor per frame) any rebuild lands in the middle of a blocking structural command and eats
-    // its no-progress budget. So a burst rebuilds only after a hard ceiling, not on a timer.
     static constexpr std::chrono::milliseconds kBurstCeiling{30000};
 
     void reset() noexcept {

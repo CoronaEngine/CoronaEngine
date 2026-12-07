@@ -813,9 +813,6 @@ class StructuralCommandChannel {
         publish_tick_boundary();
 
         bool applied_any = false;
-        // 一帧应用多少条结构命令由 **DAG** 决定，而不是由队列长度决定：批量导入一次压进来
-        // 775 条时，全部在本 tick 应用会把整帧撑爆，而帧的时长又会反过来拖慢下一个边界。
-        // 剩下的命令按原顺序留到下个边界，create/destroy 的先后不会被新到的命令插队。
         auto incoming = commands_.drain();
         if (!incoming.empty()) {
             carryover_.insert(carryover_.end(),
@@ -1061,11 +1058,7 @@ class StructuralCommandChannel {
 
             const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - last_progress);
-            // 只有"长时间完全没有边界"才算卡死。帧慢（一帧渲染十几秒）不算：命令会在下一个
-            // 边界被应用，等待方多等一会儿是正确行为。300 秒只是兜底，避免 DAG 线程整个
-            // 消失时把调用方永久挂住。
             if (idle >= std::chrono::seconds(300)) {
-                // 慢 vs 卡死：到这里就是"连续五分钟没有任何边界完成" = 卡死。
                 if (!warned) {
                     record_slow_wait();  // 每条请求最多记一次，不重复计数
                 }
@@ -1139,10 +1132,8 @@ class StructuralCommandChannel {
         mutate(stats_);
     }
 
-    /// 上个边界没来得及应用、留到下次的命令（顺序在原队列之前）。
     std::vector<StructuralCommand> carryover_;
 
-    /// 每 tick 最多应用的结构命令数。批量导入时一帧只做这么多，其余留到下个边界。
     [[nodiscard]] static std::size_t apply_budget_per_tick() noexcept {
         static const std::size_t budget = [] {
             if (const char* env = std::getenv("CORONA_ECS_STRUCTURAL_APPLY_PER_TICK")) {

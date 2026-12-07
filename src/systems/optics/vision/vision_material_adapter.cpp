@@ -43,7 +43,6 @@ std::shared_ptr<::vision::Material> create_vision_material(
     // Imported surfaces do not request Vision's default subsurface component.
     desc.set_value("subsurface_weight",0.f);
 
-    // Sparse rows that carry an index or a real name win over the `*` wildcard ones.
     const auto apply_material_overrides = [&](Resource::MaterialParameters& value,
                                               const std::string& material_name) {
         if (!optics.material_overrides) return;
@@ -58,8 +57,6 @@ std::shared_ptr<::vision::Material> create_vision_material(
     };
 
     {
-        // One-shot diagnostic: which material source did this actor actually reach the renderer
-        // with? Without it, "pushed but dropped" and "never pushed" look the same on screen.
         static int logged = 0;
         if (logged < 6) {
             ++logged;
@@ -115,9 +112,6 @@ std::shared_ptr<::vision::Material> create_vision_material(
         return ::vision::Material::create_root(desc);
     }
 
-    // No imported material: an external scene imports geometry only (`scene_geometry`), so the
-    // mesh's flat color and the optics defaults are the starting point and the caller's
-    // overrides drive it - dropping them here is what made every surface white.
     Resource::MaterialParameters value{};
     value.base_color = {mesh_dev.materialColor[0], mesh_dev.materialColor[1],
                         mesh_dev.materialColor[2], mesh_dev.materialColor[3]};

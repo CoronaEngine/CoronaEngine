@@ -103,8 +103,6 @@ def _attach_preloaded(desc, loaded):
 def _build(parsed):
     """Create the scene and every object the archive authored; leave nothing behind on failure."""
     scene_data = parsed["scene"]
-    # Progress lines bracket each step: an access violation kills the process without a
-    # traceback, so the last line before the crash is the only record of how far it got.
     _log.info("event=project.build.begin actors=%d cameras=%d",
               len(scene_data.get("actors") or []), len(scene_data.get("cameras") or []))
     scene = _call("scene.create", scene_data["name"])
@@ -127,8 +125,6 @@ def _build(parsed):
                 handle = _call("actor.create", scene, desc)
                 actors[actor["actor_guid"]] = handle
             except Exception as error:
-                # One bad mesh must not read as "the whole import failed": name the actor and
-                # the file the engine refused.
                 model = (desc.get("geometry") or {}).get("model", "<no model>")
                 raise BridgeError(
                     "ACTOR_CREATE_FAILED",

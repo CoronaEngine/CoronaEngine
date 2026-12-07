@@ -66,9 +66,6 @@ def _materials(actor):
     return []
 
 
-#: `ModelImportOptions::cache_key()` bits (include/corona/resource/model_import_options.h).
-#: `scene_geometry` is the one that matters here: it keeps the authored coordinates instead of
-#: the editor's normalizing import, which is what an external scene already carries.
 _IMPORT_FLAGS = {"scene_geometry": 1, "flip_uvs": 2, "flip_normals": 4, "face_normals": 8}
 
 
@@ -105,7 +102,6 @@ def _slot(value):
         if slot is not None and "texture" in slot:
             slot["texture_sqrt"] = True
             return slot
-        # sqrt of a constant folds here; the renderer never sees it.
         if isinstance(inner, (int, float)) and not isinstance(inner, bool):
             root = math.sqrt(max(0.0, float(inner)))
             return {"constant": [root, root, root]}
@@ -119,14 +115,9 @@ def _slot(value):
                 if "texture" in texture_side and "constant" in constant_side:
                     tint = constant_side["constant"]
                     if all(abs(float(v) - 1.0) < 1e-6 for v in tint):
-                        # A white tint is a no-op; dropping it keeps the slot a plain image
-                        # node, which is the only composite-free shape the renderer validates.
                         return {"texture": texture_side["texture"]}
                     return {"texture": texture_side["texture"], "constant": tint}
     if kind == "mix":
-        # A blend of two sources has no single typed shape here. Two cases stay honest:
-        # the same texture on both sides (a diffusetransmission material often does exactly
-        # that), or one side that is simply absent.
         left, right = _slot(value.get("a")), _slot(value.get("b"))
         if left and right:
             if "texture" in left and left.get("texture") == right.get("texture"):
@@ -157,15 +148,12 @@ def appearance_desc(actor):
             continue
         slot = _slot(principled[key])
         if slot is None:
-            # Two-texture mixes and checkerboards have no typed shape here; dropping the slot
-            # keeps the renderer's default instead of baking a wrong constant.
             continue
         desc[key] = slot
     normal = principled.get("normal")
     if isinstance(normal, dict) and normal.get("kind") == "image":
         desc["normal"] = {"path": str(normal.get("path", "")),
                           "encoding": str(normal.get("encoding", "srgb"))}
-    # A description that carries no slot has nothing the renderer could use.
     return desc if len(desc) > 2 else None
 
 
@@ -186,8 +174,6 @@ def actor_desc(actor, project_root):
     route = _absolute(actor.get("route", ""), project_root)
     if route:
         geometry = {"model": route}
-        # Without these bits the engine runs its editor import, which normalizes the mesh onto
-        # the origin; an external scene's vertices are already in world space.
         flags = _import_flags(actor)
         if flags:
             geometry["import_flags"] = flags

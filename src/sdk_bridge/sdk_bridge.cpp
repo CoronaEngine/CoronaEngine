@@ -267,8 +267,6 @@ DynamicValue do_engine_flush() {
     return DynamicValue{};
 }
 
-// Import one image into the resource cache and hand back its id. The render frame then refers to
-// the id, so a scene whose materials carry textures no longer decodes images inside the frame.
 DynamicValue do_texture_import(const std::string& path) {
     try {
         const auto id = Corona::Resource::ResourceManager::get_instance().import_sync(

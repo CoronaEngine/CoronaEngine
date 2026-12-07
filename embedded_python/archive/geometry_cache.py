@@ -16,9 +16,6 @@ def cache_root():
     override = os.environ.get("CORONA_SCENE_CACHE_DIR")
     if override:
         return Path(override)
-    # The per-user tree is not reliably writable for the editor process (CEF reports the same
-    # `AppData\Local\CoronaEngine` subtree as unwritable), so derived geometry lives beside the
-    # executable, which the engine already writes logs and CEF data into.
     executable_dir = Path(sys.executable).resolve().parent
     if executable_dir.is_dir():
         return executable_dir / "cache" / "scene_geometry_v1"
@@ -41,9 +38,6 @@ def write_obj(positions, indices, normals=None, uvs=None, *, directory=None):
     log.info("event=geometry_cache.write.begin root=%s", root)
     root.mkdir(parents=True, exist_ok=True)
     log.info("event=geometry_cache.write.dir_ready root=%s", root)
-    # Build the exact bytes, then hash them. No `tempfile.mkstemp`: inside the embedded
-    # interpreter that call blocked forever between mkdir and the file existing, and the cache
-    # name can be derived from the content instead of a random one.
     chunks = []
 
     def emit(line):

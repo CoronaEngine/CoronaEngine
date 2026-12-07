@@ -167,8 +167,6 @@ class CoronaEditor:
                 faulthandler.enable(file=cls._runtime_watchdog_file, all_threads=True)
                 logger.info("event=runtime.watchdog.armed path=%s", output_path)
             faulthandler.cancel_dump_traceback_later()
-            # Repeat: a genuine hang blocks the loop, so a one-shot dump could fire before the
-            # stuck work even starts and leave no record of the hang itself.
             faulthandler.dump_traceback_later(
                 2.0, repeat=True, file=cls._runtime_watchdog_file)
         except Exception:

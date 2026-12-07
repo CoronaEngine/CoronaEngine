@@ -156,9 +156,6 @@ void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverr
     if (record.optics_handle == 0) return;
     Corona::OpticsUpdateCommand command{};
     command.optics_handle = record.optics_handle;
-    // The material guard compares this against the device's geometry handle: leaving it 0 lets a
-    // later geometry update relabel the payload and drop it, which is how every material this
-    // scene ever pushed went missing.
     command.geometry_handle = static_cast<Corona::EntityId>(record.geometry_handle);
     command.fields = Corona::OpticsField::MaterialOverrides;
     command.material_overrides =
@@ -166,20 +163,11 @@ void push_materials(detail::ActorRecord& record, const std::vector<MaterialOverr
     Corona::OpticsCommandChannel::instance().commands().push(command);
 }
 
-// ---- source appearance ----------------------------------------------------------------
-//
-// `Materials::Principled` carries two views of the same material: `surface` (flat numbers, what
-// the follow-camera overlay reads) and `expressions` (the renderer's slot graph, where an image
-// lives). Both are built here from one typed description so they cannot disagree, and wildcard
-// overrides are folded in before the graph is published - once `principled` is set the renderer
-// stops consulting `material_overrides` altogether.
 using SdkJson = nlohmann::json;
 
 SdkJson texture_node(const Corona::Sdk::MaterialTexture& texture) {
     SdkJson node{{"kind", "image"},
                  {"encoding", texture.encoding.empty() ? "srgb" : texture.encoding}};
-    // A pre-imported resource skips the in-frame decode; the path stays for diagnostics and for
-    // the renderer's image-pool identity.
     if (texture.resource_id) {
         node["resource_id"] = *texture.resource_id;
     } else {
@@ -247,8 +235,6 @@ Corona::Materials::Principled to_engine_principled(
     if (appearance.normal) expressions["normal"] = texture_node(*appearance.normal);
     expressions["two_sided"] = appearance.two_sided;
 
-    // No explicit setter is needed for the rest: the renderer applies per-material rows. Only
-    // the wildcard rows can be folded into one actor-wide graph.
     for (const auto& row : overrides) {
         if (!row.name.empty() && row.name != "*") continue;
         if (row.base_color) {
