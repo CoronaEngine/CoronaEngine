@@ -173,16 +173,9 @@ def _cleanup(root, manifest, references, dry_run):
     missing = validate_assets(root, {}, verify_hashes=True)
     if missing:
         return {"diagnostics": missing}
-    if (root / "scene.ini").is_file() or (root / "project.json").is_file():
-        if (root / "project.json").is_file():
-            from .project_v2 import referenced_routes
-            references = set(references) | referenced_routes(root)
-        else:
-            from .project import validate_project
-            scene = validate_project({"path": str(root)})
-            if not scene["ok"]:
-                return {"diagnostics": scene["diagnostics"]}
-            references = set(references) | set(scene["references"])
+    if (root / "project.json").is_file():
+        from .project_v2 import referenced_routes
+        references = set(references) | referenced_routes(root)
     bundles = manifest["bundles"]
     owner = {f["path"]: b for b in bundles for f in b["files"]}
     keep = set()

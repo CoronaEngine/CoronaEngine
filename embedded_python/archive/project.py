@@ -1,59 +1,42 @@
-"""Project lifecycle for v2 project.json archives and legacy scene.ini projects."""
+"""Project lifecycle for v2 project.json archives."""
 
-import configparser
-import json
-from .arguments import require_keys
 from pathlib import Path
 import tempfile
 import time
 
+from .arguments import require_keys
 from .errors import ArchiveParseError
-from .parser import _resolve_source
-from .portable import recover_scene, validate_assets
 from . import project_v2
 from errors import BridgeError
 
 
-def _document(path):
+def _project_root(path) -> Path:
     root = Path(path).expanduser().resolve()
-    if root.name == "scene.ini" and not root.is_dir():
+    if root.is_file():
         root = root.parent
-    if (root / project_v2.PROJECT_FILE).is_file():
-        return root, None, None
-    if (root / "scene.ini").is_symlink():
-        raise ValueError("scene.ini must belong to the project")
-    recover_scene(root)
-    scene, config = _resolve_source(root)
-    return root, scene, config
+    if not project_v2.is_project(root):
+        raise ArchiveParseError(
+            "UNSUPPORTED_PROJECT_FORMAT",
+            "Expected a v2 project.json project",
+            path=str(root),
+        )
+    return root
 
 
 def project_info(request):
-    require_keys(request, required=('path',), optional=('archive_session', 'project_path'))
+    require_keys(request, required=("path",), optional=("archive_session", "project_path"))
     try:
-        root = Path(request["path"]).expanduser().resolve()
-        if root.is_file():
-            root = root.parent
-        if project_v2.is_project(root):
-            return project_v2.project_info(root)
-        root, _, config = _document(request["path"])
+        return project_v2.project_info(_project_root(request["path"]))
     except ArchiveParseError as error:
         raise BridgeError("INVALID_PROJECT_PATH", str(error)) from error
-    except (OSError, ValueError, configparser.Error) as error:
+    except (OSError, ValueError) as error:
         raise BridgeError("INVALID_PROJECT_PATH", str(error)) from error
-    return {"name": config.get("scene", "name", fallback=root.name),
-            "project_path": str(root)}
 
 
 def create_project_in(request):
-    """Create a project in a fresh directory under a base directory.
-
-    The caller supplies where and what to call it; this side owns the directory naming, because
-    it also owns everything that goes inside. create_project() refuses an existing target and
-    stages its writes atomically, so this only has to pick a free name and retry when another
-    creator wins the race.
-    """
-    require_keys(request, required=('base_dir', 'dir_stem'),
-                 optional=('display_base', 'archive_session', 'project_path'))
+    """Create a project in a fresh directory under a base directory."""
+    require_keys(request, required=("base_dir", "dir_stem"),
+                 optional=("display_base", "archive_session", "project_path"))
     base = Path(request["base_dir"])
     stem = request["dir_stem"]
     display_base = request.get("display_base") or stem
@@ -75,8 +58,8 @@ def create_project_in(request):
 
 
 def create_project(request):
-    require_keys(request, required=('path', 'name'),
-                 optional=('archive_session', 'project_path'))
+    require_keys(request, required=("path", "name"),
+                 optional=("archive_session", "project_path"))
     target = Path(request["path"]).resolve()
     if target.exists():
         raise FileExistsError(str(target))
@@ -91,7 +74,7 @@ def create_project(request):
                 staged.rename(target)
                 break
             except OSError as error:
-                if (getattr(error, 'winerror', None) not in {5, 32, 33}
+                if (getattr(error, "winerror", None) not in {5, 32, 33}
                         or target.exists() or attempt == 5):
                     raise
                 time.sleep(0.025 * 2 ** attempt)
@@ -99,51 +82,22 @@ def create_project(request):
 
 
 def update_metadata(request):
-    require_keys(request, required=('path', 'settings'), optional=('archive_session', 'project_path'))
-    from .writer import replace_sections
-    root, _, original = _document(request["path"])
+    require_keys(request, required=("path", "settings"),
+                 optional=("archive_session", "project_path"))
+    root = _project_root(request["path"])
     fields = {k: v.strip() for k, v in request["settings"].items()
               if k == "name" and isinstance(v, str) and v.strip()}
-    if original is None:
-        if "name" in fields:
-            return project_v2.rename_project(root, fields["name"])
-        return project_v2.project_info(root)
-    replace_sections(root / "scene.ini", original, {"scene": fields})
-    # `project_info` validates its own request shape; forward only the keys it accepts
-    # instead of the `settings` body this call consumed.
-    return project_info({"path": request["path"],
-                         **{key: request[key] for key in ("archive_session", "project_path") if key in request}})
+    if "name" in fields:
+        return project_v2.rename_project(root, fields["name"])
+    return project_v2.project_info(root)
 
 
 def validate_project(request):
-    require_keys(request, required=('path',), optional=('references', 'verify_hashes', 'archive_session', 'project_path'))
-    path = Path(request["path"])
-    root = path.expanduser().resolve()
-    if root.is_file():
-        root = root.parent
-    if project_v2.is_project(root):
-        return project_v2.validate_project(root)
-    result = {"ok": False, "status": "invalid", "path": str(path), "assetCount": 0,
-              "totalBytes": 0, "diagnostics": [], "references": []}
+    require_keys(request, required=("path",),
+                 optional=("references", "verify_hashes", "archive_session", "project_path"))
     try:
-        root, _, config = _document(path)
-        result.update(status="portable_v1", path=str(root))
-        references = set()
-        diagnostics = validate_assets(root, {s: dict(config[s]) for s in config.sections()},
-                                      verify_hashes=request.get("verify_hashes", True), references=references)
-        manifest = json.loads((root / "assets.manifest.json").read_bytes())
-        files = [f for bundle in manifest["bundles"] for f in bundle["files"]]
-        result.update(ok=not diagnostics, diagnostics=diagnostics, references=sorted(references),
-                      assetCount=len(files), totalBytes=sum(f["size"] for f in files))
+        return project_v2.validate_project(_project_root(request["path"]))
     except ArchiveParseError as exc:
-        if exc.code == "UNSUPPORTED_ARCHIVE_VERSION":
-            result["status"] = "unsupported_version"
-        elif result["status"] != "portable_v1" and (path / "scene.ini").exists():
-            result["status"] = "malformed"
-        diagnostic = exc.to_diagnostic()
-        if exc.code == "UNSUPPORTED_VISION_ARCHIVE":
-            diagnostic["code"] = "unsupported_vision_archive"
-        result["diagnostics"] = [diagnostic]
-    except (ValueError, OSError, configparser.Error) as exc:
-        result["diagnostics"] = [{"code": "invalid_scene_format", "path": str(path), "message": str(exc)}]
-    return result
+        return {"ok": False, "status": "invalid", "path": str(request["path"]),
+                "assetCount": 0, "totalBytes": 0,
+                "diagnostics": [exc.to_diagnostic()], "references": []}

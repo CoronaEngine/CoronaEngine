@@ -93,5 +93,5 @@ MyProject_1/
 
 ## 兼容
 
-- 旧目录含 `scene.ini`、`assets.manifest.json`、`Assets/` 时仍按 v1 读取和保存；
-- 旧项目不会自动迁移；需要时可在后续版本提供显式升级。
+- 只接受 v2 `project.json` 工程。
+- 旧 `scene.ini` / `assets.manifest.json` / `Assets/` 目录会以 `UNSUPPORTED_PROJECT_FORMAT` 明确拒绝，不再读取或迁移。

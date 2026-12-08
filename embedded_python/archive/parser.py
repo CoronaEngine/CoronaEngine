@@ -43,46 +43,6 @@ def _actor_fields(section: configparser.SectionProxy) -> dict[str, dict[str, str
     return fields
 
 
-def _read_ini(path: Path) -> configparser.ConfigParser:
-    if not path.is_file():
-        raise ArchiveParseError(
-            "ARCHIVE_FILE_NOT_FOUND", f"Archive file does not exist: {path}", path=str(path)
-        )
-    config = configparser.ConfigParser()
-    try:
-        with path.open("r", encoding="utf-8-sig") as stream:
-            config.read_file(stream)
-    except (OSError, configparser.Error) as exc:
-        raise ArchiveParseError(
-            "ARCHIVE_PARSE_FAILED", f"Unable to parse archive file: {exc}", path=str(path)
-        ) from exc
-    return config
-
-
-def _resolve_source(source: Path) -> tuple[Path, configparser.ConfigParser]:
-    selected = source / "scene.ini" if source.is_dir() else source
-    if selected.name != "scene.ini":
-        raise ArchiveParseError(
-            "UNSUPPORTED_ARCHIVE_TYPE", "Expected a scene directory or scene.ini", path=str(selected)
-        )
-    config = _read_ini(selected)
-    if (config.get("format", "type", fallback="") != "corona_scene_folder"
-            or config.getint("format", "version", fallback=0) != 1):
-        raise ArchiveParseError(
-            "UNSUPPORTED_ARCHIVE_VERSION", "Expected corona_scene_folder version 1", path=str(selected)
-        )
-    # Old external Vision documents are not Corona scenes. Reject the marker
-    # before reading actors so proxy geometry is never mistaken for the scene.
-    if any(config.has_section(section) for section in (
-        "vision", "vision_document", "vision_bindings", "vision_unsupported_shapes"
-    )):
-        raise ArchiveParseError(
-            "UNSUPPORTED_VISION_ARCHIVE", "External Vision archives are no longer supported",
-            path=str(selected),
-        )
-    return selected, config
-
-
 def _legacy_material(section: configparser.SectionProxy, key: str) -> dict[str, Any] | None:
     """Collapse the retired per-actor optics keys into one whole-material override."""
     override: dict[str, Any] = {"name": "*"}
@@ -341,7 +301,7 @@ def _finite_number(value: str, field: str) -> float:
 
 
 def _parse_config(config: configparser.ConfigParser, root: Path, scene_file: Path,
-                  scene_route: str = "scene.ini") -> dict[str, Any]:
+                  scene_route: str) -> dict[str, Any]:
     scene_section = config["scene"] if config.has_section("scene") else {}
     actors_section = config["actors"] if config.has_section("actors") else None
     actor_fields = _actor_fields(actors_section) if actors_section else {}
@@ -458,18 +418,6 @@ def _parse_config(config: configparser.ConfigParser, root: Path, scene_file: Pat
     }
 
 
-def _parse_archive_impl(input_path: str) -> dict[str, Any]:
-    source = Path(input_path).expanduser().resolve()
-    scene_file, config = _resolve_source(source)
-    if (config.get("format", "type", fallback="") != "corona_scene_folder"
-            or config.getint("format", "version", fallback=0) != 1):
-        raise ArchiveParseError(
-            "UNSUPPORTED_ARCHIVE_VERSION", "Expected corona_scene_folder version 1",
-            path=str(scene_file),
-        )
-    return _parse_config(config, scene_file.parent, scene_file, "scene.ini")
-
-
 def parse_archive(input_path: str) -> dict[str, Any]:
     """Parse an archive without creating engine or Python scene entities."""
     try:
@@ -510,7 +458,11 @@ def parse_archive(input_path: str) -> dict[str, Any]:
         parsed_project = parse_project(Path(input_path))
         if parsed_project is not None:
             return parsed_project
-        return _parse_archive_impl(input_path)
+        raise ArchiveParseError(
+            "UNSUPPORTED_PROJECT_FORMAT",
+            "Expected a v2 project.json project",
+            path=str(input_path),
+        )
     except ArchiveParseError:
         raise
     except (configparser.Error, OSError, TypeError, ValueError) as exc:
