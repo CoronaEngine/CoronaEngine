@@ -1,4 +1,4 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 45 个方法里的场景/actor 主链路。
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 47 个方法里的场景/actor 主链路。
 
 #include <corona/dynamic_binding.h>
 #include "sdk_json.h"
@@ -266,6 +266,20 @@ int main(int argc, char** argv) {
               (void)call("model.state", {std::int64_t{1}, std::int64_t{2}});
           }),
           "unknown model throws");
+
+    {
+        // 截图：参数/未知句柄同步报错；真实捕获需要渲染管线，测试只覆盖入口形状。
+        check(throws([&] {
+                  (void)call("scene.request_screenshot",
+                             {std::int64_t{scene}, JsonText{R"({"path":""})"}});
+              }),
+              "scene.request_screenshot rejects an empty path");
+        check(throws([&] {
+                  (void)call("scene.screenshot_state",
+                             {std::int64_t{scene}, std::int64_t{0}});
+              }),
+              "scene.screenshot_state rejects an unknown id");
+    }
 
     // 销毁
     call("actor.destroy", {std::int64_t{scene}, std::int64_t{actor}});

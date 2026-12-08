@@ -456,6 +456,49 @@ DynamicValue do_scene_sound_count(std::uint32_t scene_id) {
     return DynamicValue{static_cast<std::int64_t>(scene_or_throw(scene_id).sound_count())};
 }
 
+DynamicValue do_scene_request_screenshot(std::uint32_t scene_id, const Json& desc) {
+    Scene scene = scene_or_throw(scene_id);
+    if (!desc.is_object()) fail("screenshot desc must be an object");
+
+    ScreenshotDesc shot{};
+    corona_screenshot_desc_default(&shot);
+    if (const auto it = desc.find("path"); it != desc.end()) shot.path = it->get<std::string>();
+    if (const auto it = desc.find("camera"); it != desc.end() && !it->is_null()) {
+        const std::int64_t camera = it->get<std::int64_t>();
+        if (camera < 0 || static_cast<std::uint64_t>(camera) > 0xFFFFFFFFull) {
+            fail("screenshot.camera is out of range");
+        }
+        if (camera != 0) {
+            shot.camera = camera_or_throw(static_cast<std::uint32_t>(camera)).id();
+        }
+    }
+    if (const auto it = desc.find("render_frames"); it != desc.end()) {
+        shot.render_frames = it->get<unsigned>();
+    }
+    if (const auto it = desc.find("warmup_frames"); it != desc.end()) {
+        shot.warmup_frames = it->get<unsigned>();
+    }
+    if (const auto it = desc.find("timings_path"); it != desc.end()) {
+        shot.timings_path = it->get<std::string>();
+    }
+
+    const ScreenshotId id = unwrap(scene.request_screenshot(shot), "request_screenshot");
+    return DynamicValue{static_cast<std::int64_t>(id.bits)};
+}
+
+DynamicValue do_scene_screenshot_state(std::uint32_t scene_id, std::int64_t screenshot_bits) {
+    Scene scene = scene_or_throw(scene_id);
+    const ScreenshotState state =
+        scene.screenshot_state(ScreenshotId{static_cast<std::uint64_t>(screenshot_bits)});
+    if (state.status == Status::StaleHandle) fail("screenshot id is stale");
+    return json_result(Json{
+        {"done", state.done},
+        {"ok", state.ok},
+        {"status", Corona::Sdk::to_string(state.status)},
+        {"path", state.path},
+    });
+}
+
 DynamicValue do_actor_list(std::uint32_t scene_id) {
     Scene scene = scene_or_throw(scene_id);
     Json list = Json::array();
@@ -781,6 +824,12 @@ void install() {
               {param<std::int64_t>("scene"), param<std::int64_t>("sound")},
               &do_scene_stop_sound);
     add_typed("scene.sound_count", {param<std::int64_t>("scene")}, &do_scene_sound_count);
+    add_typed("scene.request_screenshot",
+              {param<std::int64_t>("scene"), param<JsonText>("desc")},
+              &do_scene_request_screenshot);
+    add_typed("scene.screenshot_state",
+              {param<std::int64_t>("scene"), param<std::int64_t>("screenshot")},
+              &do_scene_screenshot_state);
 
     // ---- actor ----------------------------------------------------------------
     add_typed("actor.list", {param<std::int64_t>("scene")}, &do_actor_list);

@@ -39,6 +39,9 @@ struct CameraId {
 struct SoundId {
     std::uint64_t bits{0};
 };
+struct ScreenshotId {
+    std::uint64_t bits{0};
+};
 
 [[nodiscard]] constexpr std::uint64_t make_handle(std::uint32_t index,
                                                   std::uint32_t generation) noexcept {
@@ -282,6 +285,26 @@ struct SoundDesc {
     ActorId source{};
 };
 
+/// One offscreen capture. `camera` 0 = the scene's active camera. `render_frames` > 0 asks the
+/// vision path for fixed-frame capture; 0 keeps the normal next-frame screenshot.
+struct ScreenshotDesc {
+    CoronaHeader header;
+    std::string path;
+    CameraId camera{};
+    unsigned render_frames{0};
+    unsigned warmup_frames{0};
+    std::string timings_path;
+};
+
+/// Poll result for an asynchronous capture. `done == false` means the optics thread has not
+/// answered yet; `ok` is only meaningful once done is true.
+struct ScreenshotState {
+    bool done{false};
+    bool ok{false};
+    Status status{Status::NotReady};
+    std::string path;
+};
+
 // ============================================================================
 // Actor animation
 // ============================================================================
@@ -349,5 +372,6 @@ void corona_mechanics_desc_default(MechanicsDesc* desc) noexcept;
 void corona_camera_desc_default(CameraDesc* desc) noexcept;
 void corona_environment_desc_default(EnvironmentDesc* desc) noexcept;
 void corona_sound_desc_default(SoundDesc* desc) noexcept;
+void corona_screenshot_desc_default(ScreenshotDesc* desc) noexcept;
 
 }  // namespace Corona::Sdk

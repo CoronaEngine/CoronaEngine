@@ -296,6 +296,8 @@ scene.set_simulation_enabled(true);    // 只跑物理
 | `Result<SoundId> play_sound(const SoundDesc&)` | 播放音频；`SoundDesc::source` 非 0 时绑定到该 actor 做 3D 空间化 |
 | `Status stop_sound(SoundId)` | 停止这一次播放（同资源多实例互不影响） |
 | `std::uint32_t sound_count()` | 存活音频数量 |
+| `Result<ScreenshotId> request_screenshot(const ScreenshotDesc&)` | 请求一次离屏截图；0 = 场景活动相机，异步完成 |
+| `ScreenshotState screenshot_state(ScreenshotId)` | 轮询截图结果（`done/ok/status/path`） |
 
 ```cpp
 const Aabb box = scene.bounds();
@@ -477,6 +479,8 @@ CameraDesc      { header, pose, view, projection }
 EnvironmentDesc { header, sun_direction, sun_intensity, sky_intensity,
                   gravity, floor_y, floor_restitution, fixed_dt }
 SoundDesc       { header, path, loop, volume, source }
+ScreenshotDesc  { header, path, camera, render_frames, warmup_frames, timings_path }
+ScreenshotState { done, ok, status, path }
 MaterialOverride{ name, index, base_color?, emissive?, metallic?, roughness?, ... }
 MaterialState   { 同名字段 + 默认值 }
 AssetSummary    { ready, loading, failed }        // Scene::assets()

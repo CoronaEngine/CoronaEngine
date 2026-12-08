@@ -84,6 +84,22 @@ int main() {
 
     // A destroyed camera invalidates its proxies.
     const auto id = camera.id();
+    // Screenshot requests are asynchronous: argument/camera errors are synchronous, the actual
+    // capture completes through a promise and is polled via screenshot_state().
+    ScreenshotDesc shot{};
+    CHECK(!static_cast<bool>(scene.request_screenshot(shot)));  // empty path
+    shot.path = "sdk-screenshot-test.png";
+    shot.camera = CameraId{0xDEADBEEFu};
+    CHECK(!static_cast<bool>(scene.request_screenshot(shot)));  // unknown camera
+    shot.camera = camera.id();
+    auto request = scene.request_screenshot(shot);
+    CHECK(static_cast<bool>(request));
+    if (request) {
+        const auto state = scene.screenshot_state(request.value());
+        CHECK(state.status == Status::NotReady || state.status == Status::Internal);
+    }
+    CHECK(scene.screenshot_state(ScreenshotId{0}).status == Status::StaleHandle);
+
     CHECK(scene.destroy_camera(camera) == Status::Ok);
     engine.tick(0.0);
     CHECK(!static_cast<bool>(camera));
