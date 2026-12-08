@@ -114,6 +114,10 @@ GeometryDesc geometry_from(const Json& value) { return decode_json<GeometryDesc>
 
 Json to_json(const MechanicsDesc& value) { return encode_json(value); }
 MechanicsDesc mechanics_from(const Json& value) { return decode_json<MechanicsDesc>(value); }
+Json to_json(const MechanicsState& value) { return encode_json(value); }
+MechanicsState mechanics_state_from(const Json& value) {
+    return decode_json<MechanicsState>(value);
+}
 
 Json to_json(const MaterialOverride& value) { return encode_json(value); }
 MaterialOverride material_from(const Json& value) { return decode_json<MaterialOverride>(value); }

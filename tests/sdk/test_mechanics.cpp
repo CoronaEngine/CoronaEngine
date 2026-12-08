@@ -118,6 +118,32 @@ int main() {
     CHECK(row.has_value());
     if (row) CHECK(row->mass == 2.5f);
 
+    // ---- runtime parameters go through MechanicsUpdateCommand ------------------------
+    MechanicsState runtime = actor.mechanics();
+    CHECK(runtime.body == BodyType::Dynamic);
+    CHECK(runtime.mass == 2.5f);
+    CHECK(runtime.restitution == 0.3f);
+    CHECK(runtime.damping == 0.9f);
+    CHECK(runtime.lock_linear[0] && !runtime.lock_linear[1]);
+    CHECK(!runtime.lock_angular[0] && runtime.lock_angular[1]);
+
+    MechanicsState updated = runtime;
+    updated.mass = 4.25f;
+    updated.restitution = 0.1f;
+    updated.damping = 0.5f;
+    updated.body = BodyType::Kinematic;
+    updated.lock_linear[0] = false;
+    updated.lock_linear[2] = true;
+    CHECK(actor.set_mechanics(updated) == Status::Ok);
+    engine.tick(0.0);
+    engine.tick(0.0);
+    const auto read_back = actor.mechanics();
+    CHECK(read_back.body == BodyType::Kinematic);
+    CHECK(read_back.mass == 4.25f);
+    CHECK(read_back.restitution == 0.1f);
+    CHECK(read_back.damping == 0.5f);
+    CHECK(!read_back.lock_linear[0] && read_back.lock_linear[2]);
+
     // ---- body_type mapping ----------------------------------------------------------
     struct Case {
         BodyType sdk;
@@ -125,9 +151,12 @@ int main() {
     };
     for (const auto& [sdk_type, engine_type] :
          {Case{BodyType::Static, Corona::BodyType::Static},
-          Case{BodyType::Phantom, Corona::BodyType::Phantom}}) {
-        auto extra = scene.create_actor(actor_with_body(
-            engine_type == Corona::BodyType::Static ? "static" : "phantom", sdk_type));
+          Case{BodyType::Phantom, Corona::BodyType::Phantom},
+          Case{BodyType::Kinematic, Corona::BodyType::Kinematic}}) {
+        const char* name = engine_type == Corona::BodyType::Static    ? "static"
+                           : engine_type == Corona::BodyType::Phantom ? "phantom"
+                                                                      : "kinematic";
+        auto extra = scene.create_actor(actor_with_body(name, sdk_type));
         CHECK(static_cast<bool>(extra));
         if (!extra) continue;
         engine.tick(0.0);
@@ -163,6 +192,24 @@ int main() {
     engine.tick(0.0);
     CHECK(body_profiles().empty());
     CHECK(Corona::find_mechanics(mechanics_handle) == nullptr);
+
+    // ---- an actor without a body reports defaults and rejects the setter -------------
+    ActorDesc plain{};
+    corona_actor_desc_default(&plain);
+    plain.name = "no-body";
+    auto plain_result = scene.create_actor(plain);
+    CHECK(static_cast<bool>(plain_result));
+    if (plain_result) {
+        Actor no_body = std::move(plain_result).value();
+        MechanicsState state{};
+        CHECK(no_body.set_mechanics(state) == Status::NotFound);
+        const auto defaults = no_body.mechanics();
+        CHECK(defaults.body == BodyType::Dynamic);
+        CHECK(defaults.mass == 1.0f);
+        CHECK(scene.destroy_actor(no_body) == Status::Ok);
+        engine.tick(0.0);
+        engine.tick(0.0);
+    }
 
     if (g_failures == 0) std::printf("SdkMechanicsTests: all checks passed\n");
     Engine::instance().shutdown();

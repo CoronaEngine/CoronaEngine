@@ -343,6 +343,8 @@ if (bgm) scene.stop_sound(bgm.value());
 | `Status set_material_overrides(std::span<const MaterialOverride>)` | 写覆盖 |
 | `Aabb bounds()` | 模型包围盒（异步导入就绪前为空） |
 | `AssetState asset_state()` | `Queued / Loading / Ready / Failed` |
+| `MechanicsState mechanics()` | 运行期刚体参数；没有刚体时返回默认值 |
+| `Status set_mechanics(const MechanicsState&)` | 运行期改质量/恢复/阻尼/体类型/轴锁；没有刚体返回 `NotFound` |
 
 ```cpp
 Actor a = /* ... */;
@@ -463,7 +465,8 @@ EngineDesc      { header, systems, tick_rate }
 SceneDesc       { header, name }
 ActorDesc       { header, name, guid, transform, visible, geometry?, materials, mechanics? }
 GeometryDesc    { header, model, import_flags, scale }
-MechanicsDesc   { header, body_type, mass, friction, restitution }
+MechanicsDesc   { header, body, mass, restitution, damping, lock_linear, lock_angular }
+MechanicsState  { body, mass, restitution, damping, lock_linear, lock_angular }
 CameraDesc      { header, pose, view, projection }
 EnvironmentDesc { header, sun_direction, sun_intensity, sky_intensity,
                   gravity, floor_y, floor_restitution, fixed_dt }

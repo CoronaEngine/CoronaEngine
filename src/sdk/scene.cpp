@@ -8,6 +8,7 @@
 #include <corona/sdk/engine.h>
 #include <corona/shared_data_hub.h>
 #include <corona/systems/geometry/scene_commands.h>
+#include <corona/systems/mechanics/mechanics_commands.h>
 #include <corona/systems/optics/material_source.h>
 #include <corona/systems/optics/optics_commands.h>
 #include <nlohmann/json.hpp>
@@ -98,10 +99,26 @@ Corona::BodyType to_engine_body_type(BodyType body) {
             return Corona::BodyType::Static;
         case BodyType::Phantom:
             return Corona::BodyType::Phantom;
+        case BodyType::Kinematic:
+            return Corona::BodyType::Kinematic;
         case BodyType::Dynamic:
             break;
     }
     return Corona::BodyType::Dynamic;
+}
+
+BodyType to_sdk_body_type(Corona::BodyType body) {
+    switch (body) {
+        case Corona::BodyType::Static:
+            return BodyType::Static;
+        case Corona::BodyType::Phantom:
+            return BodyType::Phantom;
+        case Corona::BodyType::Kinematic:
+            return BodyType::Kinematic;
+        case Corona::BodyType::Dynamic:
+            break;
+    }
+    return BodyType::Dynamic;
 }
 
 /// `bool lock[3]` -> bit0..2, the engine's axis-lock mask.
@@ -1046,6 +1063,57 @@ Status Actor::pause_animation(bool paused) {
     } catch (const std::exception&) {
         return Status::Internal;
     }
+    return Status::Ok;
+}
+
+MechanicsState Actor::mechanics() const {
+    MechanicsState state;
+    if (!scene_) return state;
+    Corona::EntityId handle = 0;
+    {
+        SceneGuard lock(scene_->mutex);
+        const auto* record = live_record(*scene_, id_);
+        if (record == nullptr || record->mechanics_handle == 0) return state;
+        handle = record->mechanics_handle;
+    }
+    const auto row = Corona::mechanics_view(handle);
+    if (!row) return state;
+    state.body = to_sdk_body_type(row->body_type);
+    state.mass = row->mass;
+    state.restitution = row->restitution;
+    state.damping = row->damping;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        state.lock_linear[axis] = (row->linear_lock_mask & (1u << axis)) != 0;
+        state.lock_angular[axis] = (row->angular_lock_mask & (1u << axis)) != 0;
+    }
+    return state;
+}
+
+Status Actor::set_mechanics(const MechanicsState& state) {
+    if (!scene_) return Status::ShuttingDown;
+    Corona::EntityId handle = 0;
+    {
+        SceneGuard lock(scene_->mutex);
+        const auto* record = live_record(*scene_, id_);
+        if (record == nullptr) return Status::StaleHandle;
+        handle = record->mechanics_handle;
+    }
+    if (handle == 0) return Status::NotFound;
+    if (!std::isfinite(state.mass) || state.mass <= 0.0f || !std::isfinite(state.restitution) ||
+        !std::isfinite(state.damping) || state.restitution < 0.0f || state.damping < 0.0f) {
+        return Status::InvalidArgument;
+    }
+
+    Corona::MechanicsUpdateCommand command{};
+    command.mechanics_handle = handle;
+    command.fields = Corona::MechanicsField::All;
+    command.mass = state.mass;
+    command.restitution = state.restitution;
+    command.damping = state.damping;
+    command.body_type = to_engine_body_type(state.body);
+    command.linear_lock_mask = pack_axis_lock(state.lock_linear);
+    command.angular_lock_mask = pack_axis_lock(state.lock_angular);
+    Corona::MechanicsCommandChannel::instance().commands().push(command);
     return Status::Ok;
 }
 

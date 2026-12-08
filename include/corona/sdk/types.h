@@ -92,7 +92,7 @@ struct AssetSummary {
 };
 
 enum class AssetState : std::uint32_t { Queued, Loading, Ready, Failed };
-enum class BodyType : std::uint32_t { Static, Dynamic, Phantom };
+enum class BodyType : std::uint32_t { Static, Dynamic, Phantom, Kinematic };
 
 struct GeometryDesc {
     CoronaHeader header;
@@ -147,6 +147,17 @@ struct MaterialState {
 
 struct MechanicsDesc {
     CoronaHeader header;
+    BodyType body{BodyType::Dynamic};
+    float mass{1.0f};
+    float restitution{0.8f};
+    float damping{0.99f};
+    bool lock_linear[3]{};
+    bool lock_angular[3]{};
+};
+
+/// Runtime mechanics parameters. Unlike the create-time `MechanicsDesc` this has no header: it
+/// is a value snapshot, not a versioned wire struct.
+struct MechanicsState {
     BodyType body{BodyType::Dynamic};
     float mass{1.0f};
     float restitution{0.8f};
