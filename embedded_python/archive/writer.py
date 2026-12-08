@@ -59,6 +59,9 @@ def _actor_section(actors, original):
             section[f"{key}.geometry.{axis}"] = _vector(actor["geometry"][axis])
         if actor.get("import_flags"):
             section[f"{key}.geometry.import_flags"] = _value(actor["import_flags"])
+        if abs(float(actor.get("import_scale", 1.0)) - 1.0) > 1e-9:
+            section[f"{key}.geometry.import_scale"] = format(
+                float(actor["import_scale"]), ".9g")
         section[f"{key}.visible"] = _value(actor["visible"])
         section[f"{key}.material.overrides"] = _value(actor["material"]["overrides"])
         mechanics = actor.get("mechanics") or {}

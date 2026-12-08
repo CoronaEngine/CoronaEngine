@@ -180,6 +180,9 @@ def actor_desc(actor, project_root):
         flags = _import_flags(actor)
         if flags:
             geometry["import_flags"] = flags
+        scale = float(actor.get("import_scale", 1.0))
+        if abs(scale - 1.0) > 1e-9:
+            geometry["scale"] = scale
         desc["geometry"] = geometry
     body = (actor.get("mechanics") or {}).get("body_type")
     mechanics = {}
@@ -290,6 +293,7 @@ def save_state(parsed, reads, cameras=None):
             "name": live_actor.get("name") or source.get("name", ""),
             "route": source.get("route", ""),
             "import_flags": int(source.get("import_flags", 0) or 0),
+            "import_scale": float(source.get("import_scale", 1.0)),
             "geometry": _geometry(live_actor.get("transform")),
             "visible": bool(live_actor.get("visible", source.get("visible", True))),
             "material": {"overrides": live_actor.get("materials") or _materials(source)},
