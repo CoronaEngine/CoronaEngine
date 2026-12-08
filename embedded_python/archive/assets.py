@@ -223,6 +223,8 @@ def asset_operation(req):
         raise BridgeError("INVALID_ARGUMENT", f"Unknown asset operation {op}")
     require_keys(req, required=("root", "op") + spec["required"], optional=spec["optional"])
     root = Path(req["root"]).resolve()
+    if not (root / "project.json").is_file():
+        raise BridgeError("INVALID_ARGUMENT", "Asset operations require a v2 project.json project")
     with _lock:
         try:
             op = req["op"]
