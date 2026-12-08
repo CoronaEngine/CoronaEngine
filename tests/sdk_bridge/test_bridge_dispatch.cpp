@@ -1,4 +1,4 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 47 个方法里的场景/actor 主链路。
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 49 个方法里的场景/actor 主链路。
 
 #include <corona/dynamic_binding.h>
 #include "sdk_json.h"
@@ -256,6 +256,27 @@ int main(int argc, char** argv) {
               }),
               "unknown bridge model id raises instead of crashing");
     }
+    {
+        // 相机渲染设置：默认 PT，写入经 camera 命令队列，读取走快照。
+        const std::uint32_t vision_camera =
+            id_of(call("camera.create", {std::int64_t{scene}}));
+        settle();
+        const Json defaults =
+            json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
+        check(defaults["render_mode"] == "path_tracing", "camera.vision defaults to PT");
+        call("camera.set_vision",
+             {std::int64_t{scene}, std::int64_t{vision_camera},
+              JsonText{R"({"render_mode":"restir","denoiser":"reblur","denoise":true})"}});
+        settle();
+        const Json updated =
+            json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
+        check(updated["render_mode"] == "restir", "camera.set_vision updates mode");
+        check(updated["denoiser"] == "reblur", "camera.set_vision updates denoiser");
+        check(updated["denoise"] == true, "camera.set_vision updates denoise");
+        call("camera.destroy", {std::int64_t{scene}, std::int64_t{vision_camera}});
+        settle();
+    }
+
     // 错误路径
     check(throws([] { (void)call("scene.info", {std::int64_t{9999}}); }), "unknown scene throws");
     check(throws([&] {

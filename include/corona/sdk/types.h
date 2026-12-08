@@ -191,6 +191,14 @@ struct MoveState {
     bool collided{false};
 };
 
+/// Rendering choices for one camera. `render_mode`: path_tracing / restir / ssat /
+/// progressive_path_tracing / svgf; `denoiser`: scene / svgf / reblur / relax.
+struct VisionSettings {
+    std::string render_mode{"path_tracing"};
+    std::string denoiser{"scene"};
+    bool denoise{false};
+};
+
 struct Pose {
     ktm::fvec3 position;
     ktm::fvec3 forward{0.0f, 0.0f, 1.0f};

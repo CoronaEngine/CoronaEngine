@@ -746,6 +746,34 @@ DynamicValue do_camera_set_projection(std::uint32_t scene, std::uint32_t camera,
     return DynamicValue{};
 }
 
+DynamicValue do_camera_vision(std::uint32_t scene, std::uint32_t camera) {
+    (void)scene;
+    const VisionSettings settings = camera_or_throw(camera).vision();
+    return json_result(Json{
+        {"render_mode", settings.render_mode},
+        {"denoiser", settings.denoiser},
+        {"denoise", settings.denoise},
+    });
+}
+
+DynamicValue do_camera_set_vision(std::uint32_t scene, std::uint32_t camera, const Json& desc) {
+    (void)scene;
+    if (!desc.is_object()) fail("vision settings must be an object");
+    Camera camera_value = camera_or_throw(camera);
+    VisionSettings settings = camera_value.vision();
+    if (const auto it = desc.find("render_mode"); it != desc.end()) {
+        settings.render_mode = it->get<std::string>();
+    }
+    if (const auto it = desc.find("denoiser"); it != desc.end()) {
+        settings.denoiser = it->get<std::string>();
+    }
+    if (const auto it = desc.find("denoise"); it != desc.end()) {
+        settings.denoise = it->get<bool>();
+    }
+    check(camera_value.set_vision(settings), "set_vision");
+    return DynamicValue{};
+}
+
 DynamicValue do_camera_set_active(std::uint32_t scene, std::uint32_t camera) {
     Scene scene_value = scene_or_throw(scene);
     check(scene_value.set_active_camera(camera_or_throw(camera)), "set_active_camera");
@@ -915,6 +943,13 @@ void install() {
               {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
                param<JsonText>("projection")},
               &do_camera_set_projection);
+    add_typed("camera.vision",
+              {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
+              &do_camera_vision);
+    add_typed("camera.set_vision",
+              {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
+               param<JsonText>("settings")},
+              &do_camera_set_vision);
     add_typed("camera.set_active", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
               &do_camera_set_active);
 

@@ -181,6 +181,8 @@ await coronaNative["actor.create"](scene, {
 | | `camera.create` | `(scene, desc?)` → `id` |
 | | `camera.destroy` / `camera.info` | `(scene, camera)` |
 | | `camera.set_pose` / `set_view` / `set_projection` | `(scene, camera, value)` |
+| | `camera.vision` | `(scene, camera)` → `{render_mode,denoiser,denoise}` |
+| | `camera.set_vision` | `(scene, camera, {render_mode?,denoiser?,denoise?})` |
 | | `camera.set_active` | `(scene, camera)` |
 | model | `model.import` | `(scene, path, desc?)` → `id` |
 | | `model.state` | `(scene, model)` → `"queued"｜"loading"｜"ready"｜"failed"` |
