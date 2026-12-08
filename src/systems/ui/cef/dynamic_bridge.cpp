@@ -1,4 +1,4 @@
-﻿#include "dynamic_bridge.h"
+#include "dynamic_bridge.h"
 
 #include <include/cef_browser.h>
 #include <include/cef_dialog_handler.h>
@@ -360,20 +360,23 @@ class PickPathCallback final : public CefRunFileDialogCallback {
     IMPLEMENT_REFCOUNTING(PickPathCallback);
 };
 
-void run_pick_path_on_ui_thread(const std::string& title, const std::string& filter_list) {
+void run_pick_path_on_ui_thread(const std::string& title, const std::string& filter_list,
+                                bool folder) {
     std::vector<CefString> filters;
-    std::size_t start = 0;
-    while (start <= filter_list.size()) {
-        const auto comma = filter_list.find(',', start);
-        const auto chunk = filter_list.substr(
-            start, comma == std::string::npos ? std::string::npos : comma - start);
-        if (!chunk.empty()) {
-            filters.push_back(chunk);
+    if (!folder) {
+        std::size_t start = 0;
+        while (start <= filter_list.size()) {
+            const auto comma = filter_list.find(',', start);
+            const auto chunk = filter_list.substr(
+                start, comma == std::string::npos ? std::string::npos : comma - start);
+            if (!chunk.empty()) {
+                filters.push_back(chunk);
+            }
+            if (comma == std::string::npos) {
+                break;
+            }
+            start = comma + 1;
         }
-        if (comma == std::string::npos) {
-            break;
-        }
-        start = comma + 1;
     }
     for (const auto& entry : BrowserManager::instance().tabs_snapshot()) {
         auto* tab = entry.tab;
@@ -388,8 +391,8 @@ void run_pick_path_on_ui_thread(const std::string& title, const std::string& fil
         if (!host) {
             continue;
         }
-        host->RunFileDialog(FILE_DIALOG_OPEN, title, CefString(),
-                            filters, new PickPathCallback());
+        host->RunFileDialog(folder ? FILE_DIALOG_OPEN_FOLDER : FILE_DIALOG_OPEN, title,
+                            CefString(), filters, new PickPathCallback());
         return;  // one dialog at a time; the first live browser is the editor
     }
     CFW_LOG_WARNING("[Bridge] editor.pick_path found no live browser");
@@ -397,31 +400,36 @@ void run_pick_path_on_ui_thread(const std::string& title, const std::string& fil
 
 class PickPathTask final : public CefTask {
    public:
-    PickPathTask(std::string title, std::string filters)
-        : title_(std::move(title)), filters_(std::move(filters)) {}
+    PickPathTask(std::string title, std::string filters, bool folder)
+        : title_(std::move(title)), filters_(std::move(filters)), folder_(folder) {}
 
-    void Execute() override { run_pick_path_on_ui_thread(title_, filters_); }
+    void Execute() override { run_pick_path_on_ui_thread(title_, filters_, folder_); }
 
    private:
     std::string title_;
     std::string filters_;
+    bool folder_{false};
     IMPLEMENT_REFCOUNTING(PickPathTask);
 };
 
 void install_file_dialog_function() {
     DynamicFuncDesc desc;
     desc.name = "editor.pick_path";
-    desc.params = {param<std::string>("title", ""), param<std::string>("filters", "")};
+    desc.params = {param<std::string>("title", ""), param<std::string>("filters", ""),
+                   param<bool>("folder", false)};
     desc.callback = [](const DynamicArgs& args) -> DynamicValue {
         const std::string title = args.size() > 0 ? std::get<std::string>(args[0])
                                                   : std::string("打开");
         const std::string filters = args.size() > 1
                                         ? std::get<std::string>(args[1])
                                         : std::string("scene.ini,*.xml,*.pbrt,*.json");
+        const bool folder = args.size() > 2 && std::holds_alternative<bool>(args[2])
+                                ? std::get<bool>(args[2])
+                                : false;
         if (CefCurrentlyOn(TID_UI)) {
-            run_pick_path_on_ui_thread(title, filters);
+            run_pick_path_on_ui_thread(title, filters, folder);
         } else {
-            CefPostTask(TID_UI, new PickPathTask(title, filters));
+            CefPostTask(TID_UI, new PickPathTask(title, filters, folder));
         }
         return DynamicValue{};
     };
