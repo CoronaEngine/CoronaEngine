@@ -5,7 +5,7 @@
 1. **宿主**：给 C++ 两个入口（`main.run` / `main.loop`），跑生命周期与看门狗；
 2. **场景读写**：把进程级动态函数表（`scene.*` / `actor.*` / `camera.*` / `model.*`）包成
    Python 函数，供脚本与测试调用；
-3. **存档库**：`scene.ini` 项目与外部场景（Mitsuba / PBRT）的解析、校验、原子写盘。
+3. **存档库**：`project.json` 工程、JSON 场景与外部场景（Mitsuba / PBRT）的解析、校验、原子写盘。
 
 它**不再**是编辑器后端：没有 Web 服务、没有 JSON 信封、没有服务注册表。
 
