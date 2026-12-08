@@ -15,7 +15,7 @@ from errors import BridgeError  # noqa: E402
 HEADER = "[format]\ntype=corona_scene_folder\nversion=1\n"
 SCENE = (
     "[scene]\nname = World\n"
-    "[sun]\nsun_direction=0, 1, 0\n"
+    "[environment]\nsun_direction=0, 1, 0\n"
     "[camera]\ncount=2\nactive_id=second\n"
     "camera0.id=main\ncamera0.position=0, 1, -5\n"
     "camera1.id=second\ncamera1.position=3, 2, -8\ncamera1.fov=35\n"

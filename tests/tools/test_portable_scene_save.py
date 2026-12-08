@@ -41,8 +41,7 @@ def _save(root, scene):
     return save_scene({"project_path": str(root), "scene": {
         "id": scene["route"], "active_camera_id": scene["active_camera_id"],
         "cameras": scene["cameras"], "actors": scene["actors"],
-        "sun": {"direction": scene["environment"]["sun_direction"]},
-        "physics": scene["environment"]["physics"],
+        "environment": scene["environment"],
     }})
 
 

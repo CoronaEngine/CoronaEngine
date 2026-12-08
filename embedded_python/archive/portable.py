@@ -28,6 +28,7 @@ def atomic_replace(path, content):
 
 def write_ini_sections(path, original, updates):
     # Replace only edited sections, retaining user comments/formatting elsewhere.
+    # A None payload means "removed"; it is still passed here so its chunk is dropped.
     text = path.read_bytes().decode("utf-8-sig") if path.exists() else ""
     newline = "\r\n" if "\r\n" in text else "\n"
     chunks = re.split(r"(?m)^(?=[ \t]*\[)", text.replace("\r\n", "\n"))

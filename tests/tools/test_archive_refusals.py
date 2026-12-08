@@ -68,7 +68,7 @@ def test_a_save_of_a_foreign_scene_is_refused(project):
     with pytest.raises(ValueError):
         save_scene({"project_path": str(project), "scene": {
             "id": "other.ini", "actors": [], "cameras": [], "active_camera_id": "",
-            "sun": {"direction": [0, 1, 0]}, "physics": {}}})
+            "environment": {}}})
 
 
 def test_a_malformed_save_request_is_refused(project):

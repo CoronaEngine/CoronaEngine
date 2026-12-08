@@ -1,7 +1,7 @@
 """Write live editor values into a portable scene without touching unrelated files.
 
 The archive mirrors the scene SDK: an actor row is `ActorDesc`, a camera row is
-`CameraDesc::pose`, and `[sun]` / `[physics]` are `EnvironmentDesc`. Nothing else is written,
+`CameraDesc::pose`, and `[environment]` is `EnvironmentDesc`. Nothing else is written,
 so there is no field table to keep in sync and no unknown key to reject -- if the SDK cannot
 express it, it does not belong in the file.
 """
@@ -95,25 +95,18 @@ def _camera_section(state):
     return section
 
 
-def _sun_section(sun):
-    section = {"sun_direction": _vector(sun["direction"])}
-    for field in ("sun_intensity", "sky_intensity"):
-        if field in sun:
-            section[field] = format(float(sun[field]), ".9g")
+def _environment_section(environment):
+    section = {"sun_direction": _vector(environment.get("sun_direction") or [1.0, 1.0, 1.0])}
+    section["gravity"] = _vector(environment.get("gravity") or [0.0, -9.8, 0.0])
+    for field, default in (("sun_intensity", 200.0), ("sky_intensity", 300.0),
+                           ("floor_y", 0.0), ("floor_restitution", 0.6),
+                           ("fixed_dt", 1.0 / 60.0)):
+        section[field] = format(float(environment.get(field, default)), ".9g")
     return section
 
 
 def _scene_section(name, enabled, simulation):
     return {"name": name, "enabled": _value(enabled), "simulation": _value(simulation)}
-
-
-def _physics_section(physics):
-    section = {}
-    for key in ("gravity", "floor_y", "floor_restitution", "fixed_dt"):
-        if key in physics:
-            value = physics[key]
-            section[key] = _vector(value) if key == "gravity" else format(float(value), ".6f")
-    return section
 
 
 def save_scene(request):
@@ -127,10 +120,11 @@ def save_scene(request):
     updates = {"actors": _actor_section(state["actors"],
                                         original["actors"] if "actors" in original else {})}
     if not request.get("actors_only"):
-        updates["sun"] = _sun_section(state["sun"])
-        # Environment values are always SDK-expressible; write the full set so a project
-        # created in the editor and saved once can be reopened with the same lighting/floor.
-        updates["physics"] = _physics_section(state.get("physics", {}))
+        # Environment is one section, matching EnvironmentDesc. The old [sun]/[physics]
+        # spelling is not read anymore and is removed by a full save.
+        updates["environment"] = _environment_section(state["environment"])
+        updates["sun"] = None
+        updates["physics"] = None
         updates["camera"] = _camera_section(state)
         name = (request.get("metadata") or {}).get("name") or state.get("name")
         if not name and original.has_section("scene"):
@@ -156,7 +150,7 @@ def replace_sections(path, original, updates):
             continue
         # These sections are ours end to end: a save replaces them, it does not merge into
         # them. That is what keeps a key the format no longer has out of the next save.
-        if name in {"actors", "camera", "sun", "physics", "scene", "media"}:
+        if name in {"actors", "camera", "environment", "scene", "media"}:
             original.remove_section(name)
         if not original.has_section(name):
             original.add_section(name)

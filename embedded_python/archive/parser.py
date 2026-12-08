@@ -406,28 +406,25 @@ def _parse_archive_impl(input_path: str) -> dict[str, Any]:
                 }
             )
     project_name = scene_section.get("name", root.name)
-    environment: dict[str, Any] = {
-        "sun_direction": _float3(
-            config.get("sun", "sun_direction", fallback="1, 1, 1"),
-            (1.0, 1.0, 1.0),
-        ),
-    }
-    sun_section = config["sun"] if config.has_section("sun") else {}
-    for field in ("sun_intensity", "sky_intensity"):
-        if field in sun_section:
-            environment[field] = _finite_number(sun_section[field], f"sun.{field}")
-    physics = {}
-    if config.has_section("physics"):
-        section = config["physics"]
+    environment: dict[str, Any] = {}
+    if config.has_section("environment"):
+        section = config["environment"]
+        environment["sun_direction"] = _float3(
+            section.get("sun_direction", "1, 1, 1"), (1.0, 1.0, 1.0)
+        )
         if "gravity" in section:
-            physics["gravity"] = _float3(section["gravity"], (0.0, -9.8, 0.0))
-        for field in ("floor_y", "floor_restitution", "fixed_dt"):
+            environment["gravity"] = _float3(section["gravity"], (0.0, -9.8, 0.0))
+        for field in ("sun_intensity", "sky_intensity", "floor_y",
+                      "floor_restitution", "fixed_dt"):
             if field in section:
-                physics[field] = _finite_number(section[field], f"physics.{field}")
-        if ("fixed_dt" in physics and physics["fixed_dt"] <= 0
-                or "floor_restitution" in physics and not 0 <= physics["floor_restitution"] <= 1):
-            raise ArchiveParseError("INVALID_PHYSICS", "Physics requires fixed_dt > 0 and restitution in [0, 1]")
-    environment["physics"] = physics
+                environment[field] = _finite_number(section[field], f"environment.{field}")
+        if ("fixed_dt" in environment and environment["fixed_dt"] <= 0
+                or "floor_restitution" in environment
+                and not 0 <= environment["floor_restitution"] <= 1):
+            raise ArchiveParseError(
+                "INVALID_ENVIRONMENT",
+                "environment requires fixed_dt > 0 and restitution in [0, 1]",
+            )
     return {
         "schema_version": 1,
         "archive_type": "portable_scene",

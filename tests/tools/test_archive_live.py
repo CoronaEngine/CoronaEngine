@@ -13,8 +13,7 @@ from archive.writer import save_scene  # noqa: E402
 HEADER = "[format]\ntype=corona_scene_folder\nversion=1\n"
 SCENE = (
     "[scene]\nname = World\n"
-    "[sun]\nsun_direction=0, 1, 0\n"
-    "[physics]\ngravity=0, -9.8, 0\nfloor_y=0.0\n"
+    "[environment]\nsun_direction=0, 1, 0\ngravity=0, -9.8, 0\nfloor_y=0.0\n"
     "[camera]\ncount=2\nactive_id=second\n"
     "camera0.id=main\ncamera0.position=0, 1, -5\ncamera0.fov=60\n"
     "camera1.id=second\ncamera1.position=3, 2, -8\ncamera1.fov=35\n"
@@ -50,11 +49,7 @@ def _identity_reads(parsed):
     mapping = [{"id": camera["id"], "camera": index + 1}
                for index, camera in enumerate(scene["cameras"])]
     active = next(entry["camera"] for entry in mapping if entry["id"] == scene["active_camera_id"])
-    environment = dict(scene["environment"]["physics"])
-    environment["sun_direction"] = scene["environment"]["sun_direction"]
-    for key in ("sun_intensity", "sky_intensity"):
-        if key in scene["environment"]:
-            environment[key] = scene["environment"][key]
+    environment = dict(scene["environment"])
 
     def mechanics_of(actor):
         authored = actor.get("mechanics") or {}
@@ -155,9 +150,8 @@ def test_save_state_round_trips_through_the_writer(tmp_path):
     assert after["actors"] == before["actors"]
     assert after["cameras"] == before["cameras"]
     assert after["active_camera_id"] == "second"
-    for key in before["environment"]["physics"]:
-        assert after["environment"]["physics"][key] == before["environment"]["physics"][key]
-    assert after["environment"]["sun_direction"] == before["environment"]["sun_direction"]
+    for key, value in before["environment"].items():
+        assert after["environment"][key] == value
 
 
 def test_save_state_drops_an_actor_the_live_scene_no_longer_has(tmp_path):
@@ -174,8 +168,8 @@ def test_save_state_drops_an_actor_the_live_scene_no_longer_has(tmp_path):
 
 FULL = (
     "[scene]\nname=Full\nenabled=false\nsimulation=true\n"
-    "[sun]\nsun_direction=0, 1, 0\nsun_intensity=42\nsky_intensity=84\n"
-    "[physics]\ngravity=0, -4, 0\nfloor_y=-1\nfloor_restitution=0.25\nfixed_dt=0.02\n"
+    "[environment]\nsun_direction=0, 1, 0\nsun_intensity=42\nsky_intensity=84\n"
+    "gravity=0, -4, 0\nfloor_y=-1\nfloor_restitution=0.25\nfixed_dt=0.02\n"
     "[camera]\ncount=1\nactive_id=cam\n"
     "camera0.id=cam\ncamera0.position=1, 2, 3\ncamera0.fov=50\n"
     "camera0.view_open=true\ncamera0.view_width=800\ncamera0.view_height=600\n"
@@ -200,6 +194,29 @@ def _full_project(tmp_path):
         '{"format":"corona_scene_assets","version":1,"bundles":[]}', encoding="utf-8")
     (root / "scene.ini").write_text(HEADER + FULL, encoding="utf-8")
     return root
+
+
+def test_old_sun_and_physics_sections_are_removed(tmp_path):
+    root = tmp_path / "legacy"
+    (root / "Assets").mkdir(parents=True)
+    (root / "assets.manifest.json").write_text(
+        '{"format":"corona_scene_assets","version":1,"bundles":[]}', encoding="utf-8")
+    (root / "scene.ini").write_text(
+        HEADER + "[sun]\nsun_direction=0, 1, 0\n"
+        "[physics]\ngravity=0, -9.8, 0\nfloor_y=0.0\n", encoding="utf-8")
+    parsed = parse_archive(str(root))
+    assert parsed["scene"]["environment"] == {}
+
+    reads, mapping = _identity_reads(parsed)
+    state = live.save_state(parsed, reads, mapping)
+    save_scene({"project_path": str(root), "scene": state})
+    text = (root / "scene.ini").read_text(encoding="utf-8")
+    assert "[sun]" not in text
+    assert "[physics]" not in text
+    assert "[environment]" in text
+    after = parse_archive(str(root))["scene"]["environment"]
+    assert after["sun_direction"] == [1.0, 1.0, 1.0]
+    assert after["gravity"] == [0.0, -9.8, 0.0]
 
 
 def test_full_sdk_state_round_trips(tmp_path):
@@ -238,4 +255,4 @@ def test_full_sdk_state_round_trips(tmp_path):
     assert after["cameras"] == scene["cameras"]
     assert after["enabled"] is False and after["simulation"] is True
     assert after["environment"]["sun_intensity"] == 42.0
-    assert after["environment"]["physics"]["fixed_dt"] == 0.02
+    assert after["environment"]["fixed_dt"] == 0.02
