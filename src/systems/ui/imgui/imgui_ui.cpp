@@ -112,6 +112,7 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
     auto snapshot = manager.tabs_snapshot();
     std::sort(snapshot.begin(), snapshot.end(), [](auto a, auto b) { return a.tab_id < b.tab_id; });
     std::vector<ContentRect> contents;
+    int main_tab_id = -1;
     for (auto [tab_id, tab] : snapshot) {
         if (!tab || !tab->open) {
             if (tab) set_visible(*tab, false);
@@ -175,6 +176,7 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
             if (is_valid_texture_id(tab->texture_id)) ImGui::Image(tab->texture_id, size);
             else ImGui::Dummy(size);
             contents.push_back({tab_id, ImGui::GetWindowViewport()->ID, origin, size, ImGui::IsItemHovered()});
+            if (main) main_tab_id = tab_id;
         }
         if (main) end_main_workspace();
         else {
@@ -189,6 +191,10 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
     // until release, even when the pointer leaves the item/window.
     int hit = -1;
     for (const auto& content : contents) if (content.hovered) hit = content.tab_id;
+    // The dock host covers the content area, so the full-window CEF image is not the
+    // topmost ImGui item even where no panel is. Any empty point still belongs to the
+    // main workspace: otherwise camera drag/scroll never reaches the Web viewport.
+    if (hit < 0 && main_tab_id >= 0) hit = main_tab_id;
     bool clicked = false;
     for (int button = 0; button < 3; ++button) clicked |= ImGui::IsMouseClicked(button);
     if (clicked && captured_tab_ < 0) {
