@@ -99,7 +99,9 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
         // The first-run skeleton: side and bottom zones the user can drop panels into.
         // Which panel lands where is the user's layout, remembered by ImGui.
         ImGui::DockBuilderAddNode(dockspace_, ImGuiDockNodeFlags_DockSpace);
-        ImGui::DockBuilderSetNodeSize(dockspace_, main_viewport->WorkSize);
+        ImGui::DockBuilderSetNodeSize(
+            dockspace_, ImVec2(main_viewport->WorkSize.x,
+                               main_viewport->WorkSize.y - 66.0f - 24.0f));
         auto center = dockspace_;
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, nullptr, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, nullptr, &center);
