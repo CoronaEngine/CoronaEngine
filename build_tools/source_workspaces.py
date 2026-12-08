@@ -57,7 +57,7 @@ EDITOR = SourceWorkspace(
     url="https://github.com/CoronaEngine/CoronaEditor.git",
     # 前端随 feat/system-wiring 分支交付；main 保持发布基线不变。
     ref="feat/system-wiring",
-    commit="35e1cebc49a6a4a0393ae63fb41bdad4547fdb43",
+    commit="35caff058a0f8852c4abba059a38fc47834fed72",
 )
 
 WORKSPACES = (HORIZON, EDITOR)
