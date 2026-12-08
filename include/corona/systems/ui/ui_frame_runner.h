@@ -21,6 +21,8 @@ class UiFrameRunner {
     int captured_tab_ = -1;
     int hovered_tab_ = -1;
     unsigned int dockspace_ = 0;
+    unsigned int outliner_dock_ = 0;
+    unsigned int properties_dock_ = 0;
     unsigned int panel_dock_ = 0;
 };
 }
