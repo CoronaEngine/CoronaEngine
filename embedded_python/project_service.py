@@ -255,6 +255,7 @@ def current():
 
 signals.register("project.open", lambda payload: open_project(payload["path"]))
 signals.register("project.create", lambda payload: create_project(payload))
+signals.register("project.current", lambda payload: current())
 signals.register("project.save", lambda payload: save_project(metadata=payload.get("metadata")))
 signals.register("project.import", lambda payload: import_scene(payload["path"]))
 signals.register("project.close", lambda payload: (close_project(), {"closed": True})[1])
