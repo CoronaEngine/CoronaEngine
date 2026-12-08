@@ -254,6 +254,7 @@ Json actor_json(std::uint32_t scene_id, const Actor& actor) {
                     {"guid", actor.guid()},
                     {"name", actor.name()},
                     {"visible", actor.visible()},
+                    {"has_body", actor.has_body()},
                     {"asset", to_json(actor.asset_state())},
                     {"transform", to_json(actor.transform())}};
     return info;

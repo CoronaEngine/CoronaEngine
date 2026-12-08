@@ -867,6 +867,14 @@ using SceneRange = Ecs::ComponentRange<SceneDevice>;
 /// 便捷：按句柄取 GeometryDevice 组件（无锁）。
 [[nodiscard]] GeometryDevice* find_geometry(EntityId handle);
 
+/// 跨线程安全的动画控制对象：GeometryDevice 持有它，调用方只拿 shared_ptr 副本。
+/// 播放器自身的方法都加锁，不把 scene component 暴露给 SDK 线程。
+[[nodiscard]] inline std::shared_ptr<Resource::AnimationPlayer> find_animation_player(
+    EntityId handle) {
+    auto* geometry = find_geometry(handle);
+    return geometry != nullptr ? geometry->animation_player : nullptr;
+}
+
 /// 便捷：按句柄取 ModelSource 组件（无锁）。
 [[nodiscard]] Ecs::ModelSource* find_model_source(EntityId handle);
 
