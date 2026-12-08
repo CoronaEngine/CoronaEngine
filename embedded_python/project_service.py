@@ -130,9 +130,13 @@ def _build(parsed):
                     "ACTOR_CREATE_FAILED",
                     f"{actor.get('name', '?')!r} [{model}]: {error}",
                 ) from error
-        cameras = [{"id": camera["id"], "camera": _call("camera.create", scene,
-                                                        live.camera_desc(camera))}
-                   for camera in scene_data["cameras"]]
+        cameras = []
+        for camera in scene_data["cameras"]:
+            handle = _call("camera.create", scene, live.camera_desc(camera))
+            vision = live.camera_vision(camera)
+            if vision:
+                _call("camera.set_vision", scene, handle, vision)
+            cameras.append({"id": camera["id"], "camera": handle})
         # External scenes carry no active camera id; an imported scene still needs one.
         active_id = scene_data.get("active_camera_id")
         active = next((entry["camera"] for entry in cameras if entry["id"] == active_id), None)
@@ -141,6 +145,10 @@ def _build(parsed):
             active = cameras[0]["camera"]
         if active is not None:
             _call("camera.set_active", scene, active)
+        if not bool(scene_data.get("enabled", True)):
+            _call("scene.set_enabled", scene, False)
+        if bool(scene_data.get("simulation", False)):
+            _call("scene.set_simulation_enabled", scene, True)
     except Exception:
         _call("scene.destroy", scene)
         raise
@@ -238,11 +246,23 @@ def import_scene(path):
 
 
 def _reads(scene):
+    actors = []
+    for actor in _call("actor.list", scene):
+        info = _call("actor.info", scene, actor["id"])
+        if info.get("has_body"):
+            info["mechanics"] = _call("actor.mechanics", scene, actor["id"])
+        actors.append(info)
+    cameras = []
+    for camera in _call("camera.list", scene):
+        entry = dict(camera)
+        entry["vision"] = _call("camera.vision", scene, camera["id"])
+        cameras.append(entry)
     return {
         "environment": _call("scene.environment", scene),
         "active_camera": _call("scene.info", scene).get("active_camera"),
-        "actors": [_call("actor.info", scene, actor["id"]) for actor in _call("actor.list", scene)],
-        "cameras": _call("camera.list", scene),
+        "scene": _call("scene.info", scene),
+        "actors": actors,
+        "cameras": cameras,
     }
 
 

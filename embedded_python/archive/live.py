@@ -70,12 +70,15 @@ _IMPORT_FLAGS = {"scene_geometry": 1, "flip_uvs": 2, "flip_normals": 4, "face_no
 
 
 def _import_flags(actor):
-    options = actor.get("import_options") or {}
-    flags = 0
-    for name, bit in _IMPORT_FLAGS.items():
-        if options.get(name):
-            flags |= bit
-    return flags
+    options = actor.get("import_options")
+    if options:
+        flags = 0
+        for name, bit in _IMPORT_FLAGS.items():
+            if options.get(name):
+                flags |= bit
+        return flags
+    value = actor.get("import_flags", 0)
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
 def _slot(value):
@@ -179,9 +182,19 @@ def actor_desc(actor, project_root):
             geometry["import_flags"] = flags
         desc["geometry"] = geometry
     body = (actor.get("mechanics") or {}).get("body_type")
+    mechanics = {}
     if body:
-        # The SDK has no kinematic body; the closest authored state is a dynamic one.
-        desc["mechanics"] = {"body": "dynamic" if body == "kinematic" else body}
+        mechanics["body"] = body
+        for key in ("mass", "restitution", "damping"):
+            value = (actor.get("mechanics") or {}).get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                mechanics[key] = float(value)
+        for key in ("lock_linear", "lock_angular"):
+            value = (actor.get("mechanics") or {}).get(key)
+            if isinstance(value, list) and len(value) == 3:
+                mechanics[key] = [bool(item) for item in value]
+    if mechanics:
+        desc["mechanics"] = mechanics
     appearance = appearance_desc(actor)
     if appearance is not None:
         desc["appearance"] = appearance
@@ -190,7 +203,7 @@ def actor_desc(actor, project_root):
 
 def camera_desc(camera):
     """`CameraDesc` JSON for one parsed camera row."""
-    return {
+    desc = {
         "pose": {
             "position": list(camera.get("position") or [0.0, 0.0, -5.0]),
             "forward": list(camera.get("forward") or [0.0, 0.0, 1.0]),
@@ -198,6 +211,27 @@ def camera_desc(camera):
             "fov": float(camera.get("fov", 45.0)),
         }
     }
+    view = camera.get("view") or {}
+    if view:
+        desc["view"] = {
+            "open": bool(view.get("open", True)),
+            "width": int(view.get("width", 1280)),
+            "height": int(view.get("height", 720)),
+        }
+    projection = camera.get("projection") or {}
+    if projection:
+        desc["projection"] = {
+            "near_plane": float(projection.get("near_plane", 0.1)),
+            "far_plane": float(projection.get("far_plane", 1000.0)),
+            "mirrored": bool(projection.get("mirrored", False)),
+        }
+    return desc
+
+
+def camera_vision(camera):
+    """Vision/denoiser override for one camera, or None when the archive authored none."""
+    vision = camera.get("vision") or {}
+    return dict(vision) if vision else None
 
 
 def environment_desc(scene):
@@ -206,6 +240,9 @@ def environment_desc(scene):
     desc = {}
     if environment.get("sun_direction"):
         desc["sun_direction"] = list(environment["sun_direction"])
+    for key in ("sun_intensity", "sky_intensity"):
+        if key in environment:
+            desc[key] = float(environment[key])
     for key, value in (environment.get("physics") or {}).items():
         desc[key] = list(value) if key == "gravity" else float(value)
     return desc
@@ -233,26 +270,48 @@ def save_state(parsed, reads, cameras=None):
     actors = []
     for guid, live_actor in live_actors.items():
         source = base.get(guid, {})
+        source_mechanics = source.get("mechanics") or {}
+        mechanics = {}
+        if live_actor.get("has_body") or "mechanics" in live_actor:
+            live_mechanics = live_actor.get("mechanics") or {}
+            body = live_mechanics.get("body") or source_mechanics.get("body_type")
+            if body:
+                mechanics["body_type"] = body
+            for key in ("mass", "restitution", "damping"):
+                value = live_mechanics.get(key, source_mechanics.get(key))
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    mechanics[key] = float(value)
+            for key in ("lock_linear", "lock_angular"):
+                value = live_mechanics.get(key, source_mechanics.get(key))
+                if isinstance(value, list) and len(value) == 3:
+                    mechanics[key] = [bool(item) for item in value]
         actors.append({
             "actor_guid": guid,
             "name": live_actor.get("name") or source.get("name", ""),
             "route": source.get("route", ""),
+            "import_flags": int(source.get("import_flags", 0) or 0),
             "geometry": _geometry(live_actor.get("transform")),
             "visible": bool(live_actor.get("visible", source.get("visible", True))),
             "material": {"overrides": live_actor.get("materials") or _materials(source)},
-            "body_type": (source.get("mechanics") or {}).get("body_type", ""),
+            "mechanics": mechanics,
         })
 
     archive_ids = {entry["camera"]: entry["id"] for entry in (cameras or [])}
+    source_cameras = {camera["id"]: camera for camera in scene["cameras"]}
     rows = []
     for entry in reads.get("cameras", []):
         pose = entry.get("pose") or {}
+        archive_id = archive_ids.get(entry.get("id"), f'{scene["route"]}#camera{len(rows)}')
+        source = source_cameras.get(archive_id, {})
         rows.append({
-            "id": archive_ids.get(entry.get("id"), f'{scene["route"]}#camera{len(rows)}'),
+            "id": archive_id,
             "position": list(pose.get("position") or [0.0, 0.0, -5.0]),
             "forward": list(pose.get("forward") or [0.0, 0.0, 1.0]),
             "world_up": list(pose.get("world_up") or [0.0, 1.0, 0.0]),
             "fov": float(pose.get("fov", 45.0)),
+            "view": dict(entry.get("view") or source.get("view") or {}),
+            "projection": dict(entry.get("projection") or source.get("projection") or {}),
+            "vision": dict(entry.get("vision") or source.get("vision") or {}),
         })
     active = archive_ids.get(reads.get("active_camera"), scene["active_camera_id"])
     if active not in {row["id"] for row in rows}:
@@ -261,14 +320,28 @@ def save_state(parsed, reads, cameras=None):
     environment = scene.get("environment") or {}
     live_environment = reads.get("environment") or {}
     authored_physics = environment.get("physics") or {}
+    physics = {}
+    for key, default in (("gravity", [0.0, -9.8, 0.0]), ("floor_y", 0.0),
+                         ("floor_restitution", 0.6), ("fixed_dt", 1.0 / 60.0)):
+        value = live_environment.get(key, authored_physics.get(key, default))
+        physics[key] = list(value) if key == "gravity" else float(value)
+    live_scene = reads.get("scene") or {}
     return {
         "id": "scene.ini",
+        "name": live_scene.get("name") or scene.get("name", ""),
+        "enabled": bool(live_scene.get("enabled", scene.get("enabled", True))),
+        "simulation": bool(live_scene.get("simulation", scene.get("simulation", False))),
         "actors": actors,
         "cameras": rows,
         "active_camera_id": active,
-        "sun": {"direction": list(live_environment.get("sun_direction")
-                                  or environment.get("sun_direction")
-                                  or [1.0, 1.0, 1.0])},
-        "physics": {key: live_environment.get(key, value) for key, value in authored_physics.items()},
+        "sun": {
+            "direction": list(live_environment.get("sun_direction")
+                              or environment.get("sun_direction") or [1.0, 1.0, 1.0]),
+            "sun_intensity": float(live_environment.get(
+                "sun_intensity", environment.get("sun_intensity", 200.0))),
+            "sky_intensity": float(live_environment.get(
+                "sky_intensity", environment.get("sky_intensity", 300.0))),
+        },
+        "physics": physics,
     }
 

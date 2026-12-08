@@ -1,4 +1,4 @@
-"""A camera row is the SDK pose and nothing else; older camera keys are neither read nor written."""
+"""Camera rows carry pose plus the supported view/projection/vision fields; older keys are ignored."""
 from pathlib import Path
 import sys
 
@@ -8,7 +8,7 @@ from archive.parser import parse_archive
 from archive.writer import save_scene
 
 MANIFEST = '{"format":"corona_scene_assets","version":1,"bundles":[]}'
-POSE_KEYS = ["forward", "fov", "id", "position", "world_up"]
+CAMERA_KEYS = ["forward", "fov", "id", "position", "projection", "view", "vision", "world_up"]
 
 
 def _save(root, scene):
@@ -33,12 +33,16 @@ def test_legacy_camera_keys_are_not_read_or_written(tmp_path):
         encoding="utf-8")
 
     scene = parse_archive(str(path))["scene"]
-    assert [sorted(camera) for camera in scene["cameras"]] == [POSE_KEYS] * 3
+    assert [sorted(camera) for camera in scene["cameras"]] == [CAMERA_KEYS] * 3
+    assert scene["cameras"][0]["vision"] == {"render_mode": "restir"}
+    assert scene["cameras"][1]["vision"] == {"denoiser": "reblur"}
+    assert scene["cameras"][2]["vision"] == {}
 
     _save(tmp_path, scene)
 
     text = path.read_text(encoding="utf-8")
-    for gone in ("render_backend", "vision_render_mode", "vision_denoiser", "view_x",
-                 "width", "deletable", "custom_setting", "enabled = true"):
+    for gone in ("render_backend", "view_x", "width", "deletable", "custom_setting"):
         assert gone not in text
+    assert "vision_render_mode" in text
+    assert "vision_denoiser" in text
     assert parse_archive(str(path))["scene"]["cameras"] == scene["cameras"]
