@@ -1,4 +1,4 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 36 个方法里的场景/actor 主链路。
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 39 个方法里的场景/actor 主链路。
 
 #include <corona/dynamic_binding.h>
 #include "sdk_json.h"
@@ -137,6 +137,22 @@ int main(int argc, char** argv) {
     {
         const Json assets = json_of(call("scene.assets", {std::int64_t{scene}}));
         check(assets["ready"].get<std::uint32_t>() >= 1, "scene.assets counts the actor");
+    }
+    {
+        // Audio surface: count works without an audio device; a missing file is a hard error.
+        const auto count = std::get<std::int64_t>(
+            call("scene.sound_count", {std::int64_t{scene}}));
+        check(count == 0, "scene.sound_count starts at zero");
+        check(throws([&] {
+                  (void)call("scene.play_sound",
+                             {std::int64_t{scene},
+                              JsonText{R"({"path":"definitely-not-audio.wav"})"}});
+              }),
+              "scene.play_sound fails for a missing file");
+        check(throws([&] {
+                  (void)call("scene.stop_sound", {std::int64_t{scene}, std::int64_t{0}});
+              }),
+              "scene.stop_sound rejects an unknown id");
     }
     {
         // 动画命令：无动画的 actor 仍返回完整 JSON；控制命令在片段就绪前报告错误。

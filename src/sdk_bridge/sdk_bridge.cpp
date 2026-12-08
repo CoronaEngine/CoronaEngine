@@ -224,6 +224,13 @@ struct arg_decoder<double> {
 };
 
 template <>
+struct arg_decoder<std::int64_t> {
+    static std::int64_t get(const DynamicArgs& args, std::size_t index) {
+        return as_int(args[index]);
+    }
+};
+
+template <>
 struct arg_decoder<Json> {
     static Json get(const DynamicArgs& args, std::size_t index) { return as_json(args[index]); }
 };
@@ -405,6 +412,48 @@ DynamicValue do_scene_set_environment(std::uint32_t scene, const EnvironmentDesc
 
 DynamicValue do_scene_environment(std::uint32_t scene) {
     return json_result(to_json(scene_or_throw(scene).environment()));
+}
+
+// Audio: the JSON desc mirrors SoundDesc, but `source` is a bridge actor id that must be
+// translated to the SDK's ActorId before playback.
+DynamicValue do_scene_play_sound(std::uint32_t scene_id, const Json& desc) {
+    Scene scene = scene_or_throw(scene_id);
+    if (!desc.is_object()) fail("sound desc must be an object");
+
+    SoundDesc sound{};
+    corona_sound_desc_default(&sound);
+    if (const auto it = desc.find("path"); it != desc.end()) {
+        sound.path = it->get<std::string>();
+    }
+    if (sound.path.empty()) fail("sound.path is required");
+    if (const auto it = desc.find("volume"); it != desc.end()) {
+        sound.volume = it->get<float>();
+    }
+    if (const auto it = desc.find("loop"); it != desc.end()) {
+        sound.loop = it->get<bool>();
+    }
+    if (const auto it = desc.find("source"); it != desc.end() && !it->is_null()) {
+        const std::int64_t source = it->get<std::int64_t>();
+        if (source < 0 || static_cast<std::uint64_t>(source) > 0xFFFFFFFFull) {
+            fail("sound.source is out of range");
+        }
+        if (source != 0) {
+            sound.source = actor_or_throw(static_cast<std::uint32_t>(source)).id();
+        }
+    }
+
+    const SoundId id = unwrap(scene.play_sound(sound), "play_sound");
+    return DynamicValue{static_cast<std::int64_t>(id.bits)};
+}
+
+DynamicValue do_scene_stop_sound(std::uint32_t scene_id, std::int64_t sound_bits) {
+    Scene scene = scene_or_throw(scene_id);
+    check(scene.stop_sound(SoundId{static_cast<std::uint64_t>(sound_bits)}), "stop_sound");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_sound_count(std::uint32_t scene_id) {
+    return DynamicValue{static_cast<std::int64_t>(scene_or_throw(scene_id).sound_count())};
 }
 
 DynamicValue do_actor_list(std::uint32_t scene_id) {
@@ -662,6 +711,13 @@ void install() {
               {param<std::int64_t>("scene"), param<JsonText>("environment")},
               &do_scene_set_environment);
     add_typed("scene.environment", {param<std::int64_t>("scene")}, &do_scene_environment);
+    add_typed("scene.play_sound",
+              {param<std::int64_t>("scene"), param<JsonText>("desc")},
+              &do_scene_play_sound);
+    add_typed("scene.stop_sound",
+              {param<std::int64_t>("scene"), param<std::int64_t>("sound")},
+              &do_scene_stop_sound);
+    add_typed("scene.sound_count", {param<std::int64_t>("scene")}, &do_scene_sound_count);
 
     // ---- actor ----------------------------------------------------------------
     add_typed("actor.list", {param<std::int64_t>("scene")}, &do_actor_list);

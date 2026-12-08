@@ -27,7 +27,8 @@ namespace Corona::Systems {
  * 使用单个 ma_engine 自动混音，支持同时播放多个音频。
  * 每个活跃音频拥有一个 ma_sound，由 ma_audio_buffer 直接引用资源 PCM
  * （零拷贝）；通过持有 ResourceManager 的 ReadHandle 保活资源，避免播放
- * 期间被淘汰/释放。
+ * 期间被淘汰/释放。空间音频绑定到 actor 的 AcousticsDevice，由其 transform
+ * 每帧更新位置；无音频设备时系统保持 inert，不影响引擎启动。
  */
 class AcousticsSystem : public Kernel::SystemBase {
    public:
@@ -52,6 +53,8 @@ class AcousticsSystem : public Kernel::SystemBase {
         std::uint64_t resource_id{0};
         EntityId acoustics_handle{0};  // 空间音频主键（AcousticsStorage handle）；0=全局非空间
         bool spatial{false};                 // acoustics_handle != 0
+        std::uint64_t playback_id{0};        // 调用方分配的播放标识（精确停止用）
+        float volume{1.0f};                  // 非空间播放的音量乘子
         Resource::ReadHandle<Resource::Audio> handle;  // 保活 + 防淘汰，PCM 零拷贝来源
         ma_audio_buffer buffer{};                      // 指向 handle->samples()
         ma_sound sound{};                              // 由 buffer 供数据
@@ -61,9 +64,11 @@ class AcousticsSystem : public Kernel::SystemBase {
     };
 
     /// 处理播放命令（在 update 线程中调用）
-    void process_play_request(std::uint64_t resource_id, bool loop, EntityId acoustics_handle);
-    /// 处理停止命令：acoustics_handle != 0 时按句柄停止，否则按 resource_id 停止
-    void process_stop_request(std::uint64_t resource_id, EntityId acoustics_handle);
+    void process_play_request(std::uint64_t resource_id, bool loop, float volume,
+                              EntityId acoustics_handle, std::uint64_t playback_id);
+    /// 处理停止命令：playback_id 优先，其次空间句柄，最后按 resource_id 停止非空间实例
+    void process_stop_request(std::uint64_t resource_id, EntityId acoustics_handle,
+                              std::uint64_t playback_id);
     /// 释放单个播放占用的 miniaudio 资源（不从容器移除）
     static void destroy_playback(ActivePlayback& ap);
     /// 每帧更新 listener（活动相机）与各空间声音的位置

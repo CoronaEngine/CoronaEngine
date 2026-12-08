@@ -313,6 +313,7 @@ struct ActorBundleHandles {
     EntityId geometry{0};
     EntityId mechanics{0};
     EntityId optics{0};
+    EntityId acoustics{0};
     EntityId profile{0};
     EntityId actor{0};
 };
@@ -337,6 +338,8 @@ struct CreateActorBundlePayload {
     Bounds bounds{};
     OpticsDevice optics{};
     Visibility visibility{};
+    /// Every actor gets one acoustics device so its transform can drive a spatial sound.
+    AcousticsDevice acoustics{};
     ActorDevice actor{};
     StreamingPolicy streaming{};
     ModelPath model_path{};
@@ -474,16 +477,16 @@ struct StructuralCommandKey {
 }
 
 /// 一条 bundle 命令内创建 actor 及其全部子实体。
-///
-/// 依赖顺序：model → transform → geometry → mechanics → optics → profile → actor。每条
-/// `create_*_entity` 只碰 registry；句柄在创建后立即回填到下一层。任何一步抛异常都把已建
-/// 实体按相反顺序销毁后再抛出，失败请求不会留下半套 actor。
+/// 依赖顺序：model → transform → geometry → mechanics → acoustics → optics → profile → actor。
+/// 每条 `create_*_entity` 只碰 registry；句柄在创建后立即回填到下一层。任何一步抛异常都把
+/// 已建实体按相反顺序销毁后再抛出，失败请求不会留下半套 actor。
 [[nodiscard]] inline EntityId create_actor_bundle_entity(CreateActorBundlePayload payload) {
     ActorBundleHandles handles;
     const auto rollback = [&handles]() noexcept {
         if (handles.actor != 0) destroy(handles.actor);
         if (handles.profile != 0) destroy(handles.profile);
         if (handles.optics != 0) destroy(handles.optics);
+        if (handles.acoustics != 0) destroy(handles.acoustics);
         if (handles.mechanics != 0) destroy(handles.mechanics);
         if (handles.geometry != 0) destroy(handles.geometry);
         if (handles.transform != 0) destroy(handles.transform);
@@ -525,6 +528,10 @@ struct StructuralCommandKey {
         }
 
         payload.optics.geometry_handle = handles.geometry;
+        payload.acoustics.geometry_handle = handles.geometry;
+        handles.acoustics = require(
+            create_acoustics_entity(CreateAcousticsPayload{std::move(payload.acoustics)}),
+            "acoustics");
         handles.optics = require(
             create_optics_entity(CreateOpticsPayload{std::move(payload.optics),
                                                      payload.visibility}),
@@ -533,6 +540,7 @@ struct StructuralCommandKey {
         CreateProfilePayload profile_payload{};
         profile_payload.profile.optics_handle = handles.optics;
         profile_payload.profile.mechanics_handle = handles.mechanics;
+        profile_payload.profile.acoustics_handle = handles.acoustics;
         handles.profile = require(create_profile_entity(std::move(profile_payload)), "profile");
 
         CreateActorPayload actor_payload{};

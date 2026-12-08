@@ -24,12 +24,16 @@ bool AcousticsSystem::initialize(Kernel::ISystemContext* ctx) {
     // --- miniaudio engine 初始化（自带默认设备 + 混音） ---
     ma_result res = ma_engine_init(nullptr, &engine_);
     if (res != MA_SUCCESS) {
-        CFW_LOG_ERROR("AcousticsSystem: ma_engine_init failed: {}", static_cast<int>(res));
-        return false;
+        // 没有音频设备不应该阻断整个引擎启动：保持 inert，播放请求直接忽略。
+        CFW_LOG_WARNING(
+            "AcousticsSystem: ma_engine_init failed ({}); audio stays inert, engine startup "
+            "continues",
+            static_cast<int>(res));
+        engine_ready_ = false;
+    } else {
+        engine_ready_ = true;
+        CFW_LOG_NOTICE("AcousticsSystem: miniaudio engine initialized successfully");
     }
-    engine_ready_ = true;
-
-    CFW_LOG_NOTICE("AcousticsSystem: miniaudio engine initialized successfully");
 
     // --- 订阅播放事件 ---
     if (auto* event_bus = ctx->event_bus()) {
@@ -64,15 +68,20 @@ void AcousticsSystem::destroy_playback(ActivePlayback& ap) {
     // ap.handle 在 ActivePlayback 析构时自动释放（unref + 解锁）。
 }
 
-void AcousticsSystem::process_play_request(std::uint64_t resource_id, bool loop, EntityId acoustics_handle) {
+void AcousticsSystem::process_play_request(std::uint64_t resource_id, bool loop, float volume,
+                                           EntityId acoustics_handle,
+                                           std::uint64_t playback_id) {
     if (!engine_ready_) {
         return;
     }
 
     const bool spatial = (acoustics_handle != 0);
 
-    // 如果已在播放，先停掉旧实例（空间音频按句柄去重，全局按 resource_id 去重）
-    process_stop_request(resource_id, acoustics_handle);
+    // 空间音频：一个 acoustics device 同时只承载一个声音，新播放替换旧实例。
+    // 非空间实例允许同一资源多份并发（各自有 playback_id）。
+    if (spatial) {
+        process_stop_request(resource_id, acoustics_handle, 0);
+    }
 
     // 从资源管理器取 Audio（持有 handle 保活 + 防淘汰，整段播放期间有效）
     auto handle = Resource::ResourceManager::get_instance().acquire_read<Resource::Audio>(resource_id);
@@ -93,6 +102,8 @@ void AcousticsSystem::process_play_request(std::uint64_t resource_id, bool loop,
     ap->acoustics_handle = acoustics_handle;
     ap->spatial = spatial;
     ap->loop = loop;
+    ap->playback_id = playback_id;
+    ap->volume = volume;
     ap->handle = std::move(handle);
 
     const auto& ap_pcm = ap->handle->samples();
@@ -136,6 +147,9 @@ void AcousticsSystem::process_play_request(std::uint64_t resource_id, bool loop,
     }
 
     ma_sound_set_looping(&ap->sound, loop ? MA_TRUE : MA_FALSE);
+    // Spatial volume comes from the actor's AcousticsDevice in update_spatial; multiplying the
+    // event volume here as well would square it. Non-spatial instances use it directly.
+    ma_sound_set_volume(&ap->sound, spatial ? 1.0f : volume);
 
     res = ma_sound_start(&ap->sound);
     if (res != MA_SUCCESS) {
@@ -151,7 +165,8 @@ void AcousticsSystem::process_play_request(std::uint64_t resource_id, bool loop,
                  resource_id, meta.sample_rate, meta.channels, loop, spatial);
 }
 
-void AcousticsSystem::process_stop_request(std::uint64_t resource_id, EntityId acoustics_handle) {
+void AcousticsSystem::process_stop_request(std::uint64_t resource_id, EntityId acoustics_handle,
+                                           std::uint64_t playback_id) {
     std::lock_guard lock(playback_mutex_);
     for (auto it = active_playbacks_.begin(); it != active_playbacks_.end();) {
         if (!*it) {
@@ -159,10 +174,14 @@ void AcousticsSystem::process_stop_request(std::uint64_t resource_id, EntityId a
             continue;
         }
         const auto& ap = **it;
-        // 空间音频按句柄匹配；全局按 resource_id 匹配。
-        const bool match = (acoustics_handle != 0)
-                               ? (ap.acoustics_handle == acoustics_handle)
-                               : (!ap.spatial && ap.resource_id == resource_id);
+        bool match = false;
+        if (playback_id != 0) {
+            match = ap.playback_id == playback_id;
+        } else if (acoustics_handle != 0) {
+            match = ap.acoustics_handle == acoustics_handle;
+        } else {
+            match = !ap.spatial && ap.resource_id == resource_id;
+        }
         if (match) {
             destroy_playback(**it);
             it = active_playbacks_.erase(it);
@@ -202,20 +221,26 @@ void apply_pending_acoustics_updates() {
 }  // namespace
 
 void AcousticsSystem::update() {
-    // 先落地外部提交的声学参数，再处理播放/停止请求。
+    // 即使没有音频设备也要落地参数并发布快照；播放/停止请求直接丢弃，避免队列无界增长。
     apply_pending_acoustics_updates();
-    // Playback/API readers use committed snapshots once pending values drain.
     Corona::publish_acoustics_snapshot();
+    if (!engine_ready_) {
+        std::lock_guard lock(cmd_mutex_);
+        pending_plays_.clear();
+        pending_stops_.clear();
+        return;
+    }
 
     // --- 消费命令队列 ---
     {
         std::lock_guard lock(cmd_mutex_);
         for (const auto& cmd : pending_plays_) {
-            process_play_request(cmd.resource_id, cmd.loop, cmd.acoustics_handle);
+            process_play_request(cmd.resource_id, cmd.loop, cmd.volume, cmd.acoustics_handle,
+                                 cmd.playback_id);
         }
         pending_plays_.clear();
         for (const auto& cmd : pending_stops_) {
-            process_stop_request(cmd.resource_id, cmd.acoustics_handle);
+            process_stop_request(cmd.resource_id, cmd.acoustics_handle, cmd.playback_id);
         }
         pending_stops_.clear();
     }

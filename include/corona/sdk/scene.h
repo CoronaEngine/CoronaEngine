@@ -80,7 +80,8 @@ class Scene {
     [[nodiscard]] AssetSummary assets() const;
 
     // ---- scene audio ----------------------------------------------------------------
-    // Scene-level: no position, so no spatialisation. A handle lives until the playback stops.
+    // Without `SoundDesc::source` the sound is scene-level (no position). With it, the sound is
+    // spatial and follows that actor's transform. A handle lives until the playback stops.
     Result<SoundId> play_sound(const SoundDesc& sound);
     Status stop_sound(SoundId sound);
     [[nodiscard]] std::uint32_t sound_count() const;

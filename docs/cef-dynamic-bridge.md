@@ -155,6 +155,9 @@ await coronaNative["actor.create"](scene, {
 | | `scene.assets` | `(scene)` → `{ready,loading,failed}` |
 | | `scene.set_environment` | `(scene, env)` |
 | | `scene.environment` | `(scene)` → `env` |
+| | `scene.play_sound` | `(scene, {path, volume?, loop?, source?})` → sound id；`source` 是 actor id（空间音频） |
+| | `scene.stop_sound` | `(scene, sound)` |
+| | `scene.sound_count` | `(scene)` → `n` |
 | actor | `actor.list` | `(scene)` → `[{id,guid,name,visible,asset,transform}]` |
 | | `actor.create` | `(scene, desc)` → `id` |
 | | `actor.destroy` | `(scene, actor)` |

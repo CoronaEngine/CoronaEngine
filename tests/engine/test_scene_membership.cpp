@@ -181,8 +181,8 @@ int main() {
     Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(camera));
     Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(created.actor));
     for (const auto handle : {actor_a, actor_b, camera, created.actor, created.profile,
-                              created.optics, created.geometry, created.mechanics,
-                              created.transform, created.model_resource}) {
+                              created.optics, created.acoustics, created.geometry,
+                              created.mechanics, created.transform, created.model_resource}) {
         if (handle != 0) Ecs::destroy(handle);  // device entity, distinct from the relation entity
     }
     for (const auto handle : {scene_handle, other_scene}) {
