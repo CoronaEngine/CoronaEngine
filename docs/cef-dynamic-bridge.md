@@ -163,7 +163,7 @@ await coronaNative["actor.create"](scene, {
 | actor | `actor.list` | `(scene)` → `[{id,guid,name,visible,asset,transform}]` |
 | | `actor.create` | `(scene, desc)` → `id` |
 | | `actor.destroy` | `(scene, actor)` |
-| | `actor.info` | `(scene, actor)` → `{…,bounds,materials}` |
+| | `actor.info` | `(scene, actor)` → `{…,bounds,materials,has_body}` |
 | | `actor.set_transform` / `actor.transform` | `(scene, actor[, transform])` |
 | | `actor.set_visible` / `actor.set_name` | `(scene, actor, value)` |
 | | `actor.set_materials` | `(scene, actor, [material…])` |
