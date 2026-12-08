@@ -249,12 +249,23 @@ def _parse_actor(
         if import_flags < 0 or import_flags > 0xFFFF:
             raise ArchiveParseError("INVALID_IMPORT_FLAGS", f"Import flags out of range for {key}")
 
+    import_scale = _finite_number(
+        section.get(f"{key}.geometry.import_scale", fallback="1"),
+        f"{key}.geometry.import_scale",
+    )
+    if import_scale <= 0:
+        raise ArchiveParseError(
+            "INVALID_IMPORT_SCALE", f"Import scale must be positive for {key}",
+            details={"actor_name": section.get(f"{key}.name", key)},
+        )
+
     return {
         "name": section.get(f"{key}.name", key),
         "actor_guid": section.get(f"{key}.actor_guid", ""),
         "route": route,
         "asset_path": str(asset_path),
         "import_flags": import_flags,
+        "import_scale": import_scale,
         "transform": {
             "position": _float3(
                 section.get(f"{key}.geometry.position", "0, 0, 0"), (0.0, 0.0, 0.0)

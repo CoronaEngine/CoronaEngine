@@ -106,6 +106,19 @@ def test_actor_desc_maps_the_authored_fields(tmp_path):
     assert desc["mechanics"] == {"body": "kinematic"}
 
 
+def test_actor_desc_carries_the_import_scale(tmp_path):
+    actor = {
+        "name": "Scaled", "actor_guid": "scaled", "route": str(tmp_path / "mesh.obj"),
+        "import_scale": 0.5,
+        "transform": {"position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+        "visible": True, "mechanics": {}, "material": {"overrides": []},
+    }
+
+    desc = live.actor_desc(actor, str(tmp_path))
+
+    assert desc["geometry"] == {"model": str(tmp_path / "mesh.obj"), "scale": 0.5}
+
+
 def test_actor_desc_keeps_an_external_route_absolute(tmp_path):
     actor = {
         "name": "Surface", "actor_guid": "external-1", "route": str(tmp_path / "mesh.obj"),
@@ -178,7 +191,7 @@ FULL = (
     "[actors]\n"
     "a.name=FullActor\na.actor_guid=gfull\na.route=\n"
     "a.geometry.position=1, 2, 3\na.geometry.rotation=0, 0, 0\na.geometry.scale=1, 1, 1\n"
-    "a.geometry.import_flags=3\n"
+    "a.geometry.import_flags=3\na.geometry.import_scale=0.5\n"
     "a.visible=true\n"
     "a.mechanics.body_type=kinematic\na.mechanics.mass=3\na.mechanics.restitution=0.2\n"
     "a.mechanics.damping=0.5\n"
@@ -230,6 +243,7 @@ def test_full_sdk_state_round_trips(tmp_path):
     assert scene["environment"]["sun_intensity"] == 42.0
     assert scene["environment"]["sky_intensity"] == 84.0
     assert actor["import_flags"] == 3
+    assert actor["import_scale"] == 0.5
     assert actor["mechanics"] == {
         "body_type": "kinematic", "mass": 3.0, "restitution": 0.2, "damping": 0.5,
         "lock_linear": [True, False, True], "lock_angular": [False, True, False],
@@ -246,7 +260,6 @@ def test_full_sdk_state_round_trips(tmp_path):
     assert live.camera_desc(camera)["view"]["width"] == 800
     assert live.camera_vision(camera)["denoiser"] == "relax"
     assert live.environment_desc(scene)["sun_intensity"] == 42.0
-
     reads, mapping = _identity_reads(parsed)
     state = live.save_state(parsed, reads, mapping)
     save_scene({"project_path": str(root), "scene": state})
