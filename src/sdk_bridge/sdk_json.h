@@ -55,6 +55,8 @@ GeometryDesc geometry_from(const Json& value);
 
 Json to_json(const MechanicsDesc& value);
 MechanicsDesc mechanics_from(const Json& value);
+Json to_json(const MechanicsState& value);
+MechanicsState mechanics_state_from(const Json& value);
 
 Json to_json(const MaterialOverride& value);
 MaterialOverride material_from(const Json& value);

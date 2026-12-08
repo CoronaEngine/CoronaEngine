@@ -1,4 +1,4 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 39 个方法里的场景/actor 主链路。
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 41 个方法里的场景/actor 主链路。
 
 #include <corona/dynamic_binding.h>
 #include "sdk_json.h"
@@ -172,6 +172,36 @@ int main(int argc, char** argv) {
                              {std::int64_t{scene}, std::int64_t{actor}, true});
               }),
               "actor.pause_animation reports NotReady before clips load");
+    }
+    {
+        // 力学参数：无刚体的 actor 返回默认值，set 报 NotFound；有刚体的 actor 可运行期修改。
+        const Json defaults = json_of(
+            call("actor.mechanics", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(defaults["body"] == "dynamic", "actor.mechanics defaults to dynamic");
+        check(defaults["mass"] == 1.0, "actor.mechanics default mass");
+        check(throws([&] {
+                  (void)call("actor.set_mechanics",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              JsonText{R"({"body":"dynamic","mass":2})"}});
+              }),
+              "actor.set_mechanics rejects an actor without a body");
+
+        const std::uint32_t body_actor = id_of(call(
+            "actor.create",
+            {std::int64_t{scene},
+             JsonText{R"({"name":"body","mechanics":{"body":"dynamic","mass":2}})"}}));
+        settle();
+        call("actor.set_mechanics",
+             {std::int64_t{scene}, std::int64_t{body_actor},
+              JsonText{R"({"body":"kinematic","mass":3,"restitution":0.2,"damping":0.5,"lock_linear":[false,true,false],"lock_angular":[true,false,false]})"}});
+        settle();
+        const Json updated = json_of(
+            call("actor.mechanics", {std::int64_t{scene}, std::int64_t{body_actor}}));
+        check(updated["body"] == "kinematic", "actor.set_mechanics updates body type");
+        check(updated["mass"] == 3.0, "actor.set_mechanics updates mass");
+        check(updated["lock_linear"][1] == true, "actor.set_mechanics updates linear lock");
+        call("actor.destroy", {std::int64_t{scene}, std::int64_t{body_actor}});
+        settle();
     }
 
     // 模型复用：import_model 得到的桥接 id 必须回译成引擎 ModelId，否则 actor.create 会

@@ -45,6 +45,14 @@ class Actor {
     [[nodiscard]] Aabb bounds() const;
     [[nodiscard]] AssetState asset_state() const;
 
+    // ---- mechanics -----------------------------------------------------------------
+    // Runtime body parameters. `mechanics()` reads the published snapshot (plus any pending
+    // edit); `set_mechanics()` writes through the mechanics command channel and lands on the
+    // next mechanics tick. An actor created without `ActorDesc::mechanics` reports the defaults
+    // and returns NotFound from the setter.
+    [[nodiscard]] MechanicsState mechanics() const;
+    Status set_mechanics(const MechanicsState& state);
+
     // ---- animation -----------------------------------------------------------------
     // Playback control over the model's embedded clips. The player is polled by the engine's
     // mechanics tick, so a write lands on the next frame; reads answer from the same snapshot

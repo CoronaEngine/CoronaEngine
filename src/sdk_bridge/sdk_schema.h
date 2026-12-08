@@ -49,7 +49,10 @@ inline BodyType body_from(const std::string& name) {
     if (name == "phantom") {
         return BodyType::Phantom;
     }
-    throw std::runtime_error("body must be static, dynamic or phantom");
+    if (name == "kinematic") {
+        return BodyType::Kinematic;
+    }
+    throw std::runtime_error("body must be static, dynamic, kinematic or phantom");
 }
 
 inline const char* body_to_string(BodyType body) {
@@ -60,6 +63,8 @@ inline const char* body_to_string(BodyType body) {
             return "dynamic";
         case BodyType::Phantom:
             return "phantom";
+        case BodyType::Kinematic:
+            return "kinematic";
     }
     return "dynamic";
 }
@@ -406,6 +411,18 @@ struct schema<MechanicsDesc> {
         field("damping", &MechanicsDesc::damping),
         field("lock_linear", &MechanicsDesc::lock_linear),
         field("lock_angular", &MechanicsDesc::lock_angular),
+    };
+};
+
+template <>
+struct schema<MechanicsState> {
+    static constexpr auto fields = std::tuple{
+        field("body", &MechanicsState::body),
+        field("mass", &MechanicsState::mass),
+        field("restitution", &MechanicsState::restitution),
+        field("damping", &MechanicsState::damping),
+        field("lock_linear", &MechanicsState::lock_linear),
+        field("lock_angular", &MechanicsState::lock_angular),
     };
 };
 

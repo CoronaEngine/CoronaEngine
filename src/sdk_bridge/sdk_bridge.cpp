@@ -558,6 +558,18 @@ DynamicValue do_actor_animation_state(std::uint32_t scene, std::uint32_t actor) 
     return json_result(to_json(actor_or_throw(actor).animation_state()));
 }
 
+DynamicValue do_actor_mechanics(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    return json_result(to_json(actor_or_throw(actor).mechanics()));
+}
+
+DynamicValue do_actor_set_mechanics(std::uint32_t scene, std::uint32_t actor,
+                                    const MechanicsState& state) {
+    (void)scene;
+    check(actor_or_throw(actor).set_mechanics(state), "set_mechanics");
+    return DynamicValue{};
+}
+
 DynamicValue do_actor_play_animation(std::uint32_t scene, std::uint32_t actor,
                                      const std::string& clip, double blend_seconds) {
     (void)scene;
@@ -751,6 +763,13 @@ void install() {
     add_typed("actor.animation_state",
               {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
               &do_actor_animation_state);
+    add_typed("actor.mechanics",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_mechanics);
+    add_typed("actor.set_mechanics",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<JsonText>("state")},
+              &do_actor_set_mechanics);
     add_typed("actor.play_animation",
               {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
                param<std::string>("clip"), param<double>("blend_seconds", 0.2)},
