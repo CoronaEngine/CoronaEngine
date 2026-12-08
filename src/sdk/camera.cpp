@@ -3,12 +3,15 @@
 #include <corona/ecs/structural_commands.h>
 #include <corona/shared_data_hub.h>
 #include <corona/systems/geometry/scene_commands.h>
+#include <corona/systems/optics/vision_settings.h>
 
 #include "scene_state.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <mutex>
+#include <string>
 
 namespace Corona::Sdk {
 
@@ -16,6 +19,33 @@ namespace {
 
 /// Short, never held across a call that waits for the DAG boundary.
 using SceneGuard = std::lock_guard<std::recursive_mutex>;
+
+std::string lowercase(std::string_view text) {
+    std::string value{text};
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    return value;
+}
+
+bool valid_render_mode(std::string_view mode) {
+    const auto value = lowercase(mode);
+    return value == "path_tracing" || value == "restir" || value == "ssat" ||
+           value == "svgf" || value == "progressive_path_tracing";
+}
+
+bool valid_denoiser(std::string_view denoiser) {
+    const auto value = lowercase(denoiser);
+    return value == "scene" || value == "svgf" || value == "reblur" || value == "relax";
+}
+
+detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id);
+
+std::uintptr_t camera_handle_of(detail::SceneState& scene, CameraId id) {
+    SceneGuard lock(scene.mutex);
+    const auto* record = live_camera(scene, id);
+    return record != nullptr ? record->handle : 0;
+}
 
 detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id) {
     if (id.bits == 0) return nullptr;
@@ -281,6 +311,31 @@ Status Camera::set_projection(const Projection& projection) {
     Corona::SharedDataHub::instance().enqueue_camera_state_update(
         projection_command(record->handle, projection));
     return Status::Ok;
+}
+
+Status Camera::set_vision(const VisionSettings& settings) {
+    if (!scene_) return Status::ShuttingDown;
+    if (!valid_render_mode(settings.render_mode) || !valid_denoiser(settings.denoiser)) {
+        return Status::InvalidArgument;
+    }
+    const auto handle = camera_handle_of(*scene_, id_);
+    if (handle == 0) return Status::StaleHandle;
+
+    Corona::API::set_vision_render_mode(settings.render_mode, handle);
+    Corona::API::set_vision_denoiser(settings.denoiser, handle);
+    Corona::API::set_vision_denoise(settings.denoise, handle);
+    return Status::Ok;
+}
+
+VisionSettings Camera::vision() const {
+    VisionSettings settings;
+    if (!scene_) return settings;
+    const auto handle = camera_handle_of(*scene_, id_);
+    if (handle == 0) return settings;
+    settings.render_mode = Corona::API::get_vision_render_mode(handle);
+    settings.denoiser = Corona::API::get_vision_denoiser(handle);
+    settings.denoise = Corona::API::get_vision_denoise(handle);
+    return settings;
 }
 
 }  // namespace Corona::Sdk

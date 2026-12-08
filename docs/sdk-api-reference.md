@@ -418,6 +418,8 @@ const double t = paused.time_seconds;          // 不再增长
 | `Status set_view(const View&)` | 写视口 |
 | `Projection projection()` | 近/远裁剪面、是否镜像 |
 | `Status set_projection(const Projection&)` | 写投影 |
+| `VisionSettings vision()` | 当前渲染模式/降噪器/降噪开关（快照） |
+| `Status set_vision(const VisionSettings&)` | 写渲染模式/降噪器/降噪开关（命令队列，下一 optics tick 生效） |
 
 ```cpp
 Pose p = cam.pose();
@@ -462,6 +464,7 @@ Aabb         { min, max }
 Pose         { position, forward, world_up, fov }
 View         { open, width, height }
 Projection   { near_plane, far_plane, mirrored }
+VisionSettings { render_mode, denoiser, denoise }
 ```
 
 ### 描述结构（每个都以 `CoronaHeader{size, version}` 开头）

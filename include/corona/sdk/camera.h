@@ -6,8 +6,8 @@
 
 namespace Corona::Sdk {
 
-/// One camera in a scene: a pose, a viewport rectangle and a projection. Rendering settings are
-/// not part of the SDK; a camera describes where the eye is, not how the frame is produced.
+/// One camera in a scene: a pose, a viewport rectangle, a projection and the vision/denoiser
+/// selection. A camera describes where the eye is and how the frame is produced.
 class Camera {
    public:
     Camera() = default;
@@ -23,6 +23,11 @@ class Camera {
 
     [[nodiscard]] Projection projection() const;
     Status set_projection(const Projection& projection);
+
+    /// Vision/denoiser selection. Writes go through the camera state command queue and land on
+    /// the optics tick; reads come from the published camera snapshot.
+    Status set_vision(const VisionSettings& settings);
+    [[nodiscard]] VisionSettings vision() const;
 
    private:
     friend class Scene;
