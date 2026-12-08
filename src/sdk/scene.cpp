@@ -1,7 +1,9 @@
 #include <corona/sdk/scene.h>
 
 #include <corona/ecs/structural_commands.h>
+#include <corona/events/optics_system_events.h>
 #include <corona/kernel/core/kernel_context.h>
+#include <corona/kernel/event/i_event_bus.h>
 #include <corona/kernel/system/i_system_manager.h>
 #include <corona/resource/model_import_options.h>
 #include <corona/resource/resource_manager.h>
@@ -19,10 +21,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -1323,6 +1327,100 @@ Status Actor::set_name(std::string_view name) {
     record->name = std::string{name};
     ++scene_->revision;
     return Status::Ok;
+}
+
+Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
+    if (!impl_) return Status::ShuttingDown;
+    if (desc.path.empty() || desc.path.find('\0') != std::string::npos) {
+        return Status::InvalidArgument;
+    }
+
+    std::uintptr_t camera_handle = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        if (desc.camera.bits != 0) {
+            const auto* camera = live_camera_record(*impl_, desc.camera);
+            if (camera == nullptr || camera->handle == 0) return Status::NotFound;
+            camera_handle = camera->handle;
+        } else {
+            const auto active = impl_->active_camera;
+            for (const auto& camera : impl_->cameras) {
+                if (camera && camera->alive && camera->handle == active) {
+                    camera_handle = active;
+                    break;
+                }
+            }
+            if (camera_handle == 0) return Status::NotFound;
+        }
+    }
+
+    auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus();
+    if (event_bus == nullptr) return Status::ShuttingDown;
+
+    auto promise = std::make_shared<std::promise<bool>>();
+    auto capture = promise->get_future().share();
+    Corona::Events::ScreenshotRequestEvent event{};
+    event.camera_handle = camera_handle;
+    event.file_path = desc.path;
+    event.completion_promise = promise;
+    event.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    event.render_frames = desc.render_frames;
+    event.warmup_frames = desc.warmup_frames;
+    event.timings_path = desc.timings_path;
+
+    std::uint64_t bits = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        auto record = std::make_unique<detail::ScreenshotRecord>();
+        record->path = desc.path;
+        record->capture = capture;
+        const std::uint64_t index = impl_->screenshots.size() + 1;
+        bits = make_handle(static_cast<std::uint32_t>(index), 1);
+        impl_->screenshots.push_back(std::move(record));
+        ++impl_->revision;
+    }
+
+    // Publish after the record exists: an immediate rejection (bad camera/deadline) still has a
+    // state cell to answer through.
+    event_bus->publish<Corona::Events::ScreenshotRequestEvent>(event);
+    return ScreenshotId{bits};
+}
+
+ScreenshotState Scene::screenshot_state(ScreenshotId id) const {
+    ScreenshotState state;
+    if (!impl_ || id.bits == 0) {
+        state.status = Status::StaleHandle;
+        return state;
+    }
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) {
+        state.status = Status::ShuttingDown;
+        return state;
+    }
+    const auto index = static_cast<std::uint32_t>(id.bits & 0xffffffffu);
+    const auto generation = static_cast<std::uint32_t>(id.bits >> 32);
+    if (index == 0 || index > impl_->screenshots.size()) {
+        state.status = Status::StaleHandle;
+        return state;
+    }
+    auto& record = impl_->screenshots[index - 1];
+    if (!record || record->generation != generation) {
+        state.status = Status::StaleHandle;
+        return state;
+    }
+    if (!record->done && record->capture.valid() &&
+        record->capture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        record->ok = record->capture.get();
+        record->done = true;
+    }
+    state.done = record->done;
+    state.ok = record->ok;
+    state.path = record->path;
+    state.status = record->done ? (record->ok ? Status::Ok : Status::Internal)
+                                : Status::NotReady;
+    return state;
 }
 
 }  // namespace Corona::Sdk

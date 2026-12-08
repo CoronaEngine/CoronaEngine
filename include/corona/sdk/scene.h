@@ -86,6 +86,11 @@ class Scene {
     Status stop_sound(SoundId sound);
     [[nodiscard]] std::uint32_t sound_count() const;
 
+    // ---- screenshots ----------------------------------------------------------------
+    // The optics thread captures on a later frame; poll the returned id with screenshot_state.
+    Result<ScreenshotId> request_screenshot(const ScreenshotDesc& desc);
+    [[nodiscard]] ScreenshotState screenshot_state(ScreenshotId id) const;
+
    private:
     friend class Engine;
     friend class Actor;

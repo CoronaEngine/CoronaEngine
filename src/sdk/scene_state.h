@@ -10,6 +10,7 @@
 #include <corona/sdk/scene.h>
 
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -62,6 +63,14 @@ struct SoundRecord {
     bool alive = false;
 };
 
+struct ScreenshotRecord {
+    std::string path;
+    std::shared_future<bool> capture;
+    bool done = false;
+    bool ok = false;
+    std::uint32_t generation = 1;
+};
+
 struct CameraRecord {
     std::uintptr_t handle = 0;
     // The engine keeps the clip range as a local mirror on the owner side, not in the slot, so
@@ -87,6 +96,7 @@ struct SceneState {
     std::vector<std::unique_ptr<ActorRecord>> actors;    ///< index 0 is ActorId index 1
     std::vector<std::unique_ptr<CameraRecord>> cameras;  ///< index 0 is CameraId index 1
     std::vector<std::unique_ptr<SoundRecord>> sounds;    ///< index 0 is SoundId index 1
+    std::vector<std::unique_ptr<ScreenshotRecord>> screenshots;
     std::unordered_map<std::uint64_t, ModelRecord> models;
     std::unordered_map<std::string, std::uint64_t> by_guid;
     std::string name;

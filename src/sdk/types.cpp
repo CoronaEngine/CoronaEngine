@@ -64,4 +64,9 @@ void corona_sound_desc_default(SoundDesc* desc) noexcept {
     desc->header = CoronaHeader{static_cast<std::uint32_t>(sizeof(SoundDesc)), kStructVersion};
 }
 
+void corona_screenshot_desc_default(ScreenshotDesc* desc) noexcept {
+    if (desc == nullptr) return;
+    desc->header = CoronaHeader{static_cast<std::uint32_t>(sizeof(ScreenshotDesc)), kStructVersion};
+}
+
 }  // namespace Corona::Sdk

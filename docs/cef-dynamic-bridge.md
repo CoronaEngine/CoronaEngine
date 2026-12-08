@@ -158,6 +158,8 @@ await coronaNative["actor.create"](scene, {
 | | `scene.play_sound` | `(scene, {path, volume?, loop?, source?})` → sound id；`source` 是 actor id（空间音频） |
 | | `scene.stop_sound` | `(scene, sound)` |
 | | `scene.sound_count` | `(scene)` → `n` |
+| | `scene.request_screenshot` | `(scene, {path, camera?, render_frames?, warmup_frames?, timings_path?})` → screenshot id |
+| | `scene.screenshot_state` | `(scene, screenshot)` → `{done, ok, status, path}` |
 | actor | `actor.list` | `(scene)` → `[{id,guid,name,visible,asset,transform}]` |
 | | `actor.create` | `(scene, desc)` → `id` |
 | | `actor.destroy` | `(scene, actor)` |
