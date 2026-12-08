@@ -11,7 +11,7 @@ from threading import RLock
 from time import sleep
 
 from .errors import ArchiveParseError
-from .portable import atomic_replace, validate_assets
+from .portable import atomic_replace, asset_layout, validate_assets
 from .arguments import require_keys
 from errors import BridgeError
 
@@ -45,8 +45,9 @@ def _contained(root, path):
 
 
 def _read_manifest(root, allow_missing):
-    path = _contained(root, root / "assets.manifest.json")
-    if not path.exists() and (allow_missing or not (root / "Assets").exists()):
+    manifest_path, store, _ = asset_layout(root)
+    path = _contained(root, manifest_path)
+    if not path.exists() and (allow_missing or not store.exists()):
         return {"format": "corona_scene_assets", "version": 1, "bundles": []}
     try:
         data = json.loads(path.read_bytes())
@@ -58,7 +59,8 @@ def _read_manifest(root, allow_missing):
 
 
 def _publish(root, manifest):
-    atomic_replace(_contained(root, root / "assets.manifest.json"),
+    manifest_path, _, _ = asset_layout(root)
+    atomic_replace(_contained(root, manifest_path),
                    (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode())
 
 
@@ -105,8 +107,9 @@ def _stage_bundle(root, manifest, category, sources, installed, *, extra_depende
                     digest.update(chunk)
             files[relative] = {"sha256": digest.hexdigest(), "size": target.stat().st_size}
         sha = total.hexdigest()
-        directory = PurePosixPath("Assets", category, sha[:12])
-        destination = _contained(root / "Assets", root / directory)
+        _, store, route_prefix = asset_layout(root)
+        directory = PurePosixPath(route_prefix, category, sha[:12])
+        destination = _contained(store, root / directory)
         main = str(directory / staged[0][0])
         entries = [{"path": str(directory / rel), **files[rel]} for rel, _ in staged]
         bundle = {"type": "model" if category == "Models" else category.lower(), "sha256": sha,
@@ -155,12 +158,13 @@ def _import(root, manifest, req):
             bundle = _stage_bundle(root, manifest, "Actors",
                                    [{"relative": source.name, "content": out.getvalue().encode()}],
                                    installed, extra_dependencies=[bundle["main"]])
-        if len(manifest["bundles"]) != before or not (root / "assets.manifest.json").exists():
+        if len(manifest["bundles"]) != before or not asset_layout(root)[0].exists():
             _publish(root, manifest)
     except BaseException:
         # Only directories installed by this transaction can be rolled back.
+        _, store, _ = asset_layout(root)
         for directory in reversed(installed):
-            shutil.rmtree(_contained(root / "Assets", directory))
+            shutil.rmtree(_contained(store, directory))
         raise
     return bundle
 
@@ -169,12 +173,16 @@ def _cleanup(root, manifest, references, dry_run):
     missing = validate_assets(root, {}, verify_hashes=True)
     if missing:
         return {"diagnostics": missing}
-    if (root / "scene.ini").is_file():
-        from .project import validate_project
-        scene = validate_project({"path": str(root)})
-        if not scene["ok"]:
-            return {"diagnostics": scene["diagnostics"]}
-        references = set(references) | set(scene["references"])
+    if (root / "scene.ini").is_file() or (root / "project.json").is_file():
+        if (root / "project.json").is_file():
+            from .project_v2 import referenced_routes
+            references = set(references) | referenced_routes(root)
+        else:
+            from .project import validate_project
+            scene = validate_project({"path": str(root)})
+            if not scene["ok"]:
+                return {"diagnostics": scene["diagnostics"]}
+            references = set(references) | set(scene["references"])
     bundles = manifest["bundles"]
     owner = {f["path"]: b for b in bundles for f in b["files"]}
     keep = set()
@@ -190,11 +198,12 @@ def _cleanup(root, manifest, references, dry_run):
         manifest["bundles"] = [b for b in bundles if b["main"] in keep]
         _publish(root, manifest)
         retained = {f["path"] for b in manifest["bundles"] for f in b["files"]}
+        _, store, _ = asset_layout(root)
         for route in files.keys() - retained:
             path = _contained(root, root / route)
             path.unlink(missing_ok=True)
             for parent in path.parents:
-                if parent == root / "Assets":
+                if parent == store:
                     break
                 try:
                     parent.rmdir()
@@ -228,7 +237,7 @@ def asset_operation(req):
                 return actor_descriptor(req["source"], root)
             manifest = _read_manifest(root, req.get("allow_missing", False))
             if op == "ensure":
-                if not (root / "assets.manifest.json").exists():
+                if not asset_layout(root)[0].exists():
                     root.mkdir(parents=True, exist_ok=True)
                     _publish(root, manifest)
                 return {"ok": True}

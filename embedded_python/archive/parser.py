@@ -340,11 +340,8 @@ def _finite_number(value: str, field: str) -> float:
     return number
 
 
-def _parse_archive_impl(input_path: str) -> dict[str, Any]:
-    source = Path(input_path).expanduser().resolve()
-    scene_file, config = _resolve_source(source)
-    root = scene_file.parent
-    scene_route = "scene.ini"
+def _parse_config(config: configparser.ConfigParser, root: Path, scene_file: Path,
+                  scene_route: str = "scene.ini") -> dict[str, Any]:
     scene_section = config["scene"] if config.has_section("scene") else {}
     actors_section = config["actors"] if config.has_section("actors") else None
     actor_fields = _actor_fields(actors_section) if actors_section else {}
@@ -461,6 +458,18 @@ def _parse_archive_impl(input_path: str) -> dict[str, Any]:
     }
 
 
+def _parse_archive_impl(input_path: str) -> dict[str, Any]:
+    source = Path(input_path).expanduser().resolve()
+    scene_file, config = _resolve_source(source)
+    if (config.get("format", "type", fallback="") != "corona_scene_folder"
+            or config.getint("format", "version", fallback=0) != 1):
+        raise ArchiveParseError(
+            "UNSUPPORTED_ARCHIVE_VERSION", "Expected corona_scene_folder version 1",
+            path=str(scene_file),
+        )
+    return _parse_config(config, scene_file.parent, scene_file, "scene.ini")
+
+
 def parse_archive(input_path: str) -> dict[str, Any]:
     """Parse an archive without creating engine or Python scene entities."""
     try:
@@ -496,6 +505,11 @@ def parse_archive(input_path: str) -> dict[str, Any]:
             parsed_external = parse_external_scene(input_path)
             logging.getLogger(__name__).info("event=archive.external.done path=%s", input_path)
             return parsed_external
+        from .project_v2 import parse_project
+
+        parsed_project = parse_project(Path(input_path))
+        if parsed_project is not None:
+            return parsed_project
         return _parse_archive_impl(input_path)
     except ArchiveParseError:
         raise

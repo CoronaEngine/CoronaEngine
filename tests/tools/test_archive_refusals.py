@@ -56,7 +56,7 @@ def test_project_info_on_a_missing_project_is_refused(project, tmp_path):
 
 
 def test_a_malformed_archive_carries_its_own_code(project):
-    (project / "scene.ini").write_text("this is not an ini\n", encoding="utf-8")
+    (project / "project.json").write_text("{not json", encoding="utf-8")
 
     with pytest.raises(ArchiveParseError) as raised:
         parse_archive(str(project))
@@ -86,4 +86,5 @@ def test_update_metadata_consumes_settings_before_reading_the_project_info(tmp_p
 
     assert saved["name"] == "After"
     assert "core_version" not in saved
-    assert "core_version" not in (Path(created["path"]) / "scene.ini").read_text(encoding="utf-8")
+    project_file = Path(created["path"]) / "project.json"
+    assert "core_version" not in project_file.read_text(encoding="utf-8")
