@@ -168,6 +168,10 @@ await coronaNative["actor.create"](scene, {
 | | `actor.bounds` / `actor.asset_state` | `(scene, actor)` |
 | | `actor.mechanics` | `(scene, actor)` → `{body,mass,restitution,damping,lock_linear,lock_angular}` |
 | | `actor.set_mechanics` | `(scene, actor, state)` |
+| | `actor.move` | `(scene, actor, {velocity:[x,y,z], dt?, jump?, turn?, facing?})` |
+| | `actor.move_state` | `(scene, actor)` → `{valid,status,grounded,ceiling,collided,position,normal,rotation}` |
+| | `actor.set_foot_plant` | `(scene, actor, bone, chain_length?, damping?, weight_decay?)` |
+| | `actor.clear_foot_plant` | `(scene, actor, bone)` |
 | | `actor.animation_state` | `(scene, actor)` → `{clips,current_clip,target_clip,time_seconds,transition_weight,paused,load_status,load_error}` |
 | | `actor.play_animation` | `(scene, actor, clip[, blend_seconds=0.2])` |
 | | `actor.pause_animation` | `(scene, actor, paused)` |

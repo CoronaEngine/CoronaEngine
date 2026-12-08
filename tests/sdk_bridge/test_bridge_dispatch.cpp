@@ -1,4 +1,4 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 41 个方法里的场景/actor 主链路。
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 45 个方法里的场景/actor 主链路。
 
 #include <corona/dynamic_binding.h>
 #include "sdk_json.h"
@@ -202,6 +202,30 @@ int main(int argc, char** argv) {
         check(updated["lock_linear"][1] == true, "actor.set_mechanics updates linear lock");
         call("actor.destroy", {std::int64_t{scene}, std::int64_t{body_actor}});
         settle();
+    }
+    {
+        // 角色控制/IK：没有活动相机与蒙皮模型时必须给出明确错误，而不是静默排队。
+        const Json movement = json_of(
+            call("actor.move_state", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(movement["valid"] == false, "actor.move_state starts invalid");
+        check(throws([&] {
+                  (void)call("actor.move",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              JsonText{R"({"velocity":[1,0,0]})"}});
+              }),
+              "actor.move requires an active camera");
+        check(throws([&] {
+                  (void)call("actor.set_foot_plant",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              std::string{""}});
+              }),
+              "actor.set_foot_plant rejects an empty bone");
+        check(throws([&] {
+                  (void)call("actor.clear_foot_plant",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              std::string{"foot"}});
+              }),
+              "actor.clear_foot_plant rejects an actor without a skinned model");
     }
 
     // 模型复用：import_model 得到的桥接 id 必须回译成引擎 ModelId，否则 actor.create 会

@@ -53,6 +53,19 @@ class Actor {
     [[nodiscard]] MechanicsState mechanics() const;
     Status set_mechanics(const MechanicsState& state);
 
+    // ---- character movement / IK ----------------------------------------------------
+    // `move` queues one world-space step against the scene's active camera and the current GPU
+    // collision mesh; `move_state` returns the last completed step. Both need a body and a
+    // skinned/loaded mesh to actually move (reported as NotReady otherwise).
+    Status move(const MoveInput& input);
+    [[nodiscard]] MoveState move_state() const;
+
+    // FootPlant chains are edits to the GeometryDevice's IK list and land on the next geometry
+    // tick. The bone must exist uniquely in the model skeleton and be a non-root leaf.
+    Status set_foot_plant(std::string_view bone, int chain_length = 3,
+                          float damping = 0.88f, float weight_decay = 0.8f);
+    Status clear_foot_plant(std::string_view bone);
+
     // ---- animation -----------------------------------------------------------------
     // Playback control over the model's embedded clips. The player is polled by the engine's
     // mechanics tick, so a write lands on the next frame; reads answer from the same snapshot

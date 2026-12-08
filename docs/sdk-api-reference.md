@@ -345,6 +345,10 @@ if (bgm) scene.stop_sound(bgm.value());
 | `AssetState asset_state()` | `Queued / Loading / Ready / Failed` |
 | `MechanicsState mechanics()` | 运行期刚体参数；没有刚体时返回默认值 |
 | `Status set_mechanics(const MechanicsState&)` | 运行期改质量/恢复/阻尼/体类型/轴锁；没有刚体返回 `NotFound` |
+| `Status move(const MoveInput&)` | 提交一步世界空间移动（需要活动相机、刚体与已加载网格；异步完成） |
+| `MoveState move_state()` | 最近一步移动的完成结果（`valid`/`status`/`grounded`/`ceiling`/`collided`/位姿） |
+| `Status set_foot_plant(bone, chain_length, damping, weight_decay)` | 为蒙皮模型注册脚踩地 IK 链（需唯一非根叶子骨骼） |
+| `Status clear_foot_plant(bone)` | 移除该骨骼的 FootPlant 链 |
 
 ```cpp
 Actor a = /* ... */;
@@ -467,6 +471,8 @@ ActorDesc       { header, name, guid, transform, visible, geometry?, materials, 
 GeometryDesc    { header, model, import_flags, scale }
 MechanicsDesc   { header, body, mass, restitution, damping, lock_linear, lock_angular }
 MechanicsState  { body, mass, restitution, damping, lock_linear, lock_angular }
+MoveInput       { velocity, dt, jump, turn, facing }
+MoveState       { valid, status, position, normal, rotation, grounded, ceiling, collided }
 CameraDesc      { header, pose, view, projection }
 EnvironmentDesc { header, sun_direction, sun_intensity, sky_intensity,
                   gravity, floor_y, floor_restitution, fixed_dt }

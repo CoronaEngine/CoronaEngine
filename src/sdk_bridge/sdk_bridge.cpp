@@ -570,6 +570,57 @@ DynamicValue do_actor_set_mechanics(std::uint32_t scene, std::uint32_t actor,
     return DynamicValue{};
 }
 
+DynamicValue do_actor_move(std::uint32_t scene, std::uint32_t actor, const Json& input) {
+    (void)scene;
+    if (!input.is_object()) fail("move input must be an object");
+    MoveInput move{};
+    if (const auto it = input.find("velocity"); it != input.end()) {
+        if (!it->is_array() || it->size() != 3) fail("move.velocity must be [x,y,z]");
+        move.velocity = ktm::fvec3{(*it)[0].get<float>(), (*it)[1].get<float>(),
+                                   (*it)[2].get<float>()};
+    }
+    if (const auto it = input.find("dt"); it != input.end()) move.dt = it->get<float>();
+    if (const auto it = input.find("jump"); it != input.end()) move.jump = it->get<bool>();
+    if (const auto it = input.find("turn"); it != input.end()) move.turn = it->get<bool>();
+    if (const auto it = input.find("facing"); it != input.end()) move.facing = it->get<float>();
+    check(actor_or_throw(actor).move(move), "move");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_move_state(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    const MoveState state = actor_or_throw(actor).move_state();
+    return json_result(Json{
+        {"valid", state.valid},
+        {"status", Corona::Sdk::to_string(state.status)},
+        {"grounded", state.grounded},
+        {"ceiling", state.ceiling},
+        {"collided", state.collided},
+        {"position", {state.position.x, state.position.y, state.position.z}},
+        {"normal", {state.normal.x, state.normal.y, state.normal.z}},
+        {"rotation", {state.rotation.x, state.rotation.y, state.rotation.z}},
+    });
+}
+
+DynamicValue do_actor_set_foot_plant(std::uint32_t scene, std::uint32_t actor,
+                                     const std::string& bone, std::int64_t chain_length,
+                                     double damping, double weight_decay) {
+    (void)scene;
+    if (chain_length < 0 || chain_length > 64) fail("chain_length is out of range");
+    check(actor_or_throw(actor).set_foot_plant(bone, static_cast<int>(chain_length),
+                                               static_cast<float>(damping),
+                                               static_cast<float>(weight_decay)),
+          "set_foot_plant");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_clear_foot_plant(std::uint32_t scene, std::uint32_t actor,
+                                       const std::string& bone) {
+    (void)scene;
+    check(actor_or_throw(actor).clear_foot_plant(bone), "clear_foot_plant");
+    return DynamicValue{};
+}
+
 DynamicValue do_actor_play_animation(std::uint32_t scene, std::uint32_t actor,
                                      const std::string& clip, double blend_seconds) {
     (void)scene;
@@ -770,6 +821,22 @@ void install() {
               {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
                param<JsonText>("state")},
               &do_actor_set_mechanics);
+    add_typed("actor.move",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<JsonText>("input")},
+              &do_actor_move);
+    add_typed("actor.move_state",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_move_state);
+    add_typed("actor.set_foot_plant",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<std::string>("bone"), param<std::int64_t>("chain_length", 3),
+               param<double>("damping", 0.88), param<double>("weight_decay", 0.8)},
+              &do_actor_set_foot_plant);
+    add_typed("actor.clear_foot_plant",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<std::string>("bone")},
+              &do_actor_clear_foot_plant);
     add_typed("actor.play_animation",
               {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
                param<std::string>("clip"), param<double>("blend_seconds", 0.2)},

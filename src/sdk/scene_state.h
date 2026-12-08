@@ -18,6 +18,13 @@
 
 namespace Corona::Sdk::detail {
 
+/// The mesh-move completion runs on the mechanics thread; the record can die before it lands,
+/// so the cell is shared and the actor keeps a reference for `move_state()`.
+struct MoveStateCell {
+    std::mutex mutex;
+    Corona::Sdk::MoveState state;
+};
+
 struct ActorRecord {
     std::uintptr_t model_resource_handle = 0;
     std::uint64_t model_uid = 0;   ///< 复用的模型句柄（0 = 走路径导入）
@@ -33,6 +40,7 @@ struct ActorRecord {
     std::uintptr_t optics_handle = 0;
     std::uintptr_t actor_handle = 0;
     std::uintptr_t profile_handle = 0;
+    std::shared_ptr<MoveStateCell> move_state;
     std::vector<Corona::Sdk::MaterialOverride> materials;
     std::string name;
     std::string guid;
