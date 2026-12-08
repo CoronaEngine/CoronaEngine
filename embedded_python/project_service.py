@@ -163,18 +163,17 @@ def create_project(payload):
     return open_project(created["path"])
 
 
-def recent_project(payload):
-    """Return the newest project under the default (or supplied) project base.
+def recent_projects(payload):
+    """Return projects under the default (or supplied) project base, newest first.
 
-    The start page uses this after the CEF profile has been recycled: the project exists on
-    disk, but the page has no path to show yet.
+    The start page renders this as a list; it no longer auto-opens the newest one.
     """
     base = Path((payload or {}).get("base_dir") or "CoronaProjects").expanduser()
     if not base.is_absolute():
         base = (Path.cwd() / base).resolve()
     if not base.is_dir():
-        return None
-    candidates = []
+        return []
+    projects = []
     for entry in base.iterdir():
         if not entry.is_dir():
             continue
@@ -182,13 +181,13 @@ def recent_project(payload):
         if not scene.is_file():
             continue
         try:
-            candidates.append((scene.stat().st_mtime, entry))
+            modified = scene.stat().st_mtime
         except OSError:
             continue
-    if not candidates:
-        return None
-    _, latest = max(candidates, key=lambda item: item[0])
-    return {"path": str(latest), "name": latest.name}
+        projects.append((modified, entry))
+    projects.sort(key=lambda item: item[0], reverse=True)
+    return [{"path": str(entry), "name": entry.name, "modified": modified}
+            for modified, entry in projects[:20]]
 
 
 def open_project(path):
@@ -284,7 +283,7 @@ def current():
 signals.register("project.open", lambda payload: open_project(payload["path"]))
 signals.register("project.create", lambda payload: create_project(payload))
 signals.register("project.current", lambda payload: current())
-signals.register("project.recent", lambda payload: recent_project(payload))
+signals.register("project.recent", lambda payload: recent_projects(payload))
 signals.register("project.save", lambda payload: save_project(metadata=payload.get("metadata")))
 signals.register("project.import", lambda payload: import_scene(payload["path"]))
 signals.register("project.close", lambda payload: (close_project(), {"closed": True})[1])
