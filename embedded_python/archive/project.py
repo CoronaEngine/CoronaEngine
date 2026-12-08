@@ -80,7 +80,7 @@ def create_project(request):
         config = configparser.ConfigParser(interpolation=None)
         config.read_dict({"format": {"type": "corona_scene_folder", "version": "1"},
                           "scene": {"name": request["name"] or target.name},
-                          "sun": {"sun_direction": "1.0, 1.0, 1.0"},
+                          "environment": {"sun_direction": "1.0, 1.0, 1.0"},
                           "actors": {}})
         for section in config.sections():
             for key, value in config.items(section):

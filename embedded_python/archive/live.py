@@ -240,11 +240,11 @@ def environment_desc(scene):
     desc = {}
     if environment.get("sun_direction"):
         desc["sun_direction"] = list(environment["sun_direction"])
-    for key in ("sun_intensity", "sky_intensity"):
+    for key in ("sun_intensity", "sky_intensity", "floor_y", "floor_restitution", "fixed_dt"):
         if key in environment:
             desc[key] = float(environment[key])
-    for key, value in (environment.get("physics") or {}).items():
-        desc[key] = list(value) if key == "gravity" else float(value)
+    if environment.get("gravity"):
+        desc["gravity"] = list(environment["gravity"])
     return desc
 
 
@@ -319,12 +319,18 @@ def save_state(parsed, reads, cameras=None):
 
     environment = scene.get("environment") or {}
     live_environment = reads.get("environment") or {}
-    authored_physics = environment.get("physics") or {}
-    physics = {}
-    for key, default in (("gravity", [0.0, -9.8, 0.0]), ("floor_y", 0.0),
-                         ("floor_restitution", 0.6), ("fixed_dt", 1.0 / 60.0)):
-        value = live_environment.get(key, authored_physics.get(key, default))
-        physics[key] = list(value) if key == "gravity" else float(value)
+    environment_out = {}
+    for key, default in (
+        ("sun_direction", [1.0, 1.0, 1.0]),
+        ("sun_intensity", 200.0),
+        ("sky_intensity", 300.0),
+        ("gravity", [0.0, -9.8, 0.0]),
+        ("floor_y", 0.0),
+        ("floor_restitution", 0.6),
+        ("fixed_dt", 1.0 / 60.0),
+    ):
+        value = live_environment.get(key, environment.get(key, default))
+        environment_out[key] = list(value) if key in ("sun_direction", "gravity") else float(value)
     live_scene = reads.get("scene") or {}
     return {
         "id": "scene.ini",
@@ -334,14 +340,6 @@ def save_state(parsed, reads, cameras=None):
         "actors": actors,
         "cameras": rows,
         "active_camera_id": active,
-        "sun": {
-            "direction": list(live_environment.get("sun_direction")
-                              or environment.get("sun_direction") or [1.0, 1.0, 1.0]),
-            "sun_intensity": float(live_environment.get(
-                "sun_intensity", environment.get("sun_intensity", 200.0))),
-            "sky_intensity": float(live_environment.get(
-                "sky_intensity", environment.get("sky_intensity", 300.0))),
-        },
-        "physics": physics,
+        "environment": environment_out,
     }
 

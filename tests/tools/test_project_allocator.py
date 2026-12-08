@@ -48,7 +48,7 @@ def test_the_project_is_actually_written(tmp_path):
     assert scene.is_file()
     config = configparser.ConfigParser(interpolation=None)
     config.read(scene, encoding="utf-8")
-    assert set(config.sections()) == {"format", "scene", "sun", "actors"}
+    assert set(config.sections()) == {"format", "scene", "environment", "actors"}
     assert Path(created["project_path"]) == Path(created["path"])
     assert Path(created["base_dir"]) == tmp_path
 

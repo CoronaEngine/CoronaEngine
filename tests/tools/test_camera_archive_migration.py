@@ -15,8 +15,7 @@ def _save(root, scene):
     return save_scene({"project_path": str(root), "scene": {
         "id": scene["route"], "active_camera_id": scene["active_camera_id"],
         "cameras": scene["cameras"], "actors": [],
-        "sun": {"direction": scene["environment"]["sun_direction"]},
-        "physics": scene["environment"]["physics"],
+        "environment": scene["environment"],
     }})
 
 
@@ -25,7 +24,7 @@ def test_legacy_camera_keys_are_not_read_or_written(tmp_path):
     (tmp_path / "assets.manifest.json").write_text(MANIFEST, encoding="utf-8")
     path.write_text(
         "[format]\ntype=corona_scene_folder\nversion=1\n"
-        "[sun]\nenabled=true\nsun_direction=0, 1, 0\n"
+        "[environment]\nsun_direction=0, 1, 0\n"
         "[camera]\ncount=3\n"
         "camera0.render_backend=native\ncamera0.vision_render_mode=restir\n"
         "camera0.view_x=120\ncamera0.width=1920\ncamera0.deletable=true\n"
