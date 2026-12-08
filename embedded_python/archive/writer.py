@@ -57,10 +57,17 @@ def _actor_section(actors, original):
         section[f"{key}.route"] = _value(actor["route"])
         for axis in ("position", "rotation", "scale"):
             section[f"{key}.geometry.{axis}"] = _vector(actor["geometry"][axis])
+        if actor.get("import_flags"):
+            section[f"{key}.geometry.import_flags"] = _value(actor["import_flags"])
         section[f"{key}.visible"] = _value(actor["visible"])
         section[f"{key}.material.overrides"] = _value(actor["material"]["overrides"])
-        if actor.get("body_type"):
-            section[f"{key}.mechanics.body_type"] = _value(actor["body_type"])
+        mechanics = actor.get("mechanics") or {}
+        if not mechanics and actor.get("body_type"):
+            mechanics = {"body_type": actor["body_type"]}
+        for field in ("body_type", "mass", "restitution", "damping",
+                      "lock_linear", "lock_angular"):
+            if field in mechanics:
+                section[f"{key}.mechanics.{field}"] = _value(mechanics[field])
     return section
 
 
@@ -71,7 +78,33 @@ def _camera_section(state):
         for axis in ("position", "forward", "world_up"):
             section[f"camera{index}.{axis}"] = _vector(camera[axis])
         section[f"camera{index}.fov"] = _value(camera["fov"])
+        view = camera.get("view") or {}
+        for field in ("open", "width", "height"):
+            if field in view:
+                section[f"camera{index}.view_{field}"] = _value(view[field])
+        projection = camera.get("projection") or {}
+        for field in ("near_plane", "far_plane"):
+            if field in projection:
+                section[f"camera{index}.{field}"] = _value(projection[field])
+        if "mirrored" in projection:
+            section[f"camera{index}.projection_mirrored"] = _value(projection["mirrored"])
+        vision = camera.get("vision") or {}
+        for field in ("render_mode", "denoiser", "denoise"):
+            if field in vision:
+                section[f"camera{index}.vision_{field}"] = _value(vision[field])
     return section
+
+
+def _sun_section(sun):
+    section = {"sun_direction": _vector(sun["direction"])}
+    for field in ("sun_intensity", "sky_intensity"):
+        if field in sun:
+            section[field] = format(float(sun[field]), ".9g")
+    return section
+
+
+def _scene_section(name, enabled, simulation):
+    return {"name": name, "enabled": _value(enabled), "simulation": _value(simulation)}
 
 
 def _physics_section(physics):
@@ -94,18 +127,19 @@ def save_scene(request):
     updates = {"actors": _actor_section(state["actors"],
                                         original["actors"] if "actors" in original else {})}
     if not request.get("actors_only"):
-        updates["sun"] = {"sun_direction": _vector(state["sun"]["direction"])}
-        # An archive without physics stays without physics: no empty section is invented.
-        physics = _physics_section(state.get("physics", {}))
-        if physics:
-            updates["physics"] = physics
+        updates["sun"] = _sun_section(state["sun"])
+        # Environment values are always SDK-expressible; write the full set so a project
+        # created in the editor and saved once can be reopened with the same lighting/floor.
+        updates["physics"] = _physics_section(state.get("physics", {}))
         updates["camera"] = _camera_section(state)
-        name = (request.get("metadata") or {}).get("name")
-        if name:
-            updates["scene"] = {"name": name}
-        elif original.has_section("scene"):
-            # Rewrite the section so keys the format no longer has do not survive a save.
-            updates["scene"] = {"name": original.get("scene", "name", fallback="")}
+        name = (request.get("metadata") or {}).get("name") or state.get("name")
+        if not name and original.has_section("scene"):
+            name = original.get("scene", "name", fallback="")
+        updates["scene"] = _scene_section(
+            name or "",
+            bool(state.get("enabled", True)),
+            bool(state.get("simulation", False)),
+        )
         # Sections the scene SDK cannot express: a full save drops them instead of carrying
         # dead text. An actors-only save leaves the rest of the file alone.
         for section in ("terrain", "scripts", "world", "multiplayer", "grid", "media"):

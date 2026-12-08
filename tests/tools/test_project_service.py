@@ -63,7 +63,14 @@ class FakeEngine:
         return self.environments.get(scene, {})
 
     def do_scene_info(self, scene):
-        return {"active_camera": self.active.get(scene)}
+        return {"active_camera": self.active.get(scene), "name": self.scenes[scene]["name"],
+                "enabled": True, "simulation": False}
+
+    def do_scene_set_enabled(self, scene, enabled):
+        self.scenes[scene]["enabled"] = enabled
+
+    def do_scene_set_simulation_enabled(self, scene, enabled):
+        self.scenes[scene]["simulation"] = enabled
 
     def do_actor_create(self, scene, desc):
         handle = self._allocate()
@@ -79,7 +86,15 @@ class FakeEngine:
         record = self.actors[actor]
         return {"id": actor, "guid": record["guid"], "name": record["name"],
                 "visible": record["visible"], "transform": record["transform"],
+                "has_body": bool(record.get("mechanics")),
+                "mechanics": record.get("mechanics"),
                 "materials": record["materials"]}
+
+    def do_actor_mechanics(self, scene, actor):
+        return self.actors[actor].get("mechanics") or {
+            "body": "dynamic", "mass": 1.0, "restitution": 0.8, "damping": 0.99,
+            "lock_linear": [False, False, False], "lock_angular": [False, False, False],
+        }
 
     def do_camera_create(self, scene, desc):
         handle = self._allocate()
@@ -89,8 +104,18 @@ class FakeEngine:
 
     def do_camera_list(self, scene):
         return [{"id": handle, "active": self.active.get(scene) == handle,
-                 "pose": self.cameras[handle]["pose"]}
+                 "pose": self.cameras[handle]["pose"],
+                 "view": self.cameras[handle].get("view", {}),
+                 "projection": self.cameras[handle].get("projection", {})}
                 for handle in self.scenes[scene]["cameras"]]
+
+    def do_camera_vision(self, scene, camera):
+        return self.cameras[camera].get("vision") or {
+            "render_mode": "path_tracing", "denoiser": "scene", "denoise": False,
+        }
+
+    def do_camera_set_vision(self, scene, camera, vision):
+        self.cameras[camera]["vision"] = vision
 
     def do_camera_set_active(self, scene, camera):
         self.active[scene] = camera
@@ -242,4 +267,6 @@ def test_signals_route_to_the_service(engine, project):
 
 
 def test_the_registered_signal_names_are_stable():
-    assert signals.names() == ["project.close", "project.import", "project.open", "project.save"]
+    assert signals.names() == ["project.close", "project.create", "project.current",
+                               "project.import", "project.open", "project.recent",
+                               "project.save"]
