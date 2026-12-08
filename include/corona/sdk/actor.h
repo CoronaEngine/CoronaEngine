@@ -51,6 +51,7 @@ class Actor {
     // next mechanics tick. An actor created without `ActorDesc::mechanics` reports the defaults
     // and returns NotFound from the setter.
     [[nodiscard]] MechanicsState mechanics() const;
+    [[nodiscard]] bool has_body() const;
     Status set_mechanics(const MechanicsState& state);
 
     // ---- character movement / IK ----------------------------------------------------

@@ -120,6 +120,7 @@ int main() {
 
     // ---- runtime parameters go through MechanicsUpdateCommand ------------------------
     MechanicsState runtime = actor.mechanics();
+    CHECK(actor.has_body());
     CHECK(runtime.body == BodyType::Dynamic);
     CHECK(runtime.mass == 2.5f);
     CHECK(runtime.restitution == 0.3f);
@@ -238,6 +239,7 @@ int main() {
     if (plain_result) {
         Actor no_body = std::move(plain_result).value();
         MechanicsState state{};
+        CHECK(!no_body.has_body());
         CHECK(no_body.set_mechanics(state) == Status::NotFound);
         const auto defaults = no_body.mechanics();
         CHECK(defaults.body == BodyType::Dynamic);

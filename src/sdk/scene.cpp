@@ -106,7 +106,6 @@ Status edit_foot_plant(detail::SceneState& state, ActorId id, std::string_view b
     }
 
     std::uintptr_t geometry_handle = 0;
-    std::uintptr_t model_resource_handle = 0;
     {
         SceneGuard lock(state.mutex);
         const auto* record = live_record(state, id);
@@ -114,16 +113,15 @@ Status edit_foot_plant(detail::SceneState& state, ActorId id, std::string_view b
         // FootPlant is driven by the mechanics ground cache, which only walks actors with a body.
         if (record->mechanics_handle == 0) return Status::NotFound;
         geometry_handle = record->geometry_handle;
-        model_resource_handle = record->model_resource_handle;
     }
     if (geometry_handle == 0) return Status::NotReady;
 
-    const auto* model = Corona::find_model_resource(model_resource_handle);
-    if (model == nullptr || model->model_id == 0) return Status::NotReady;
+    const auto row = Corona::SharedDataHub::instance().geometry_scene_row(geometry_handle);
+    if (!row || row->model_id == 0) return Status::NotReady;
 
     auto scene_read =
         Corona::Resource::ResourceManager::get_instance().acquire_read<Corona::Resource::Scene>(
-            model->model_id);
+            row->model_id);
     if (!scene_read.valid() || !scene_read->data.skeleton.has_value()) return Status::NotReady;
     const auto& skeleton = *scene_read->data.skeleton;
 
@@ -137,8 +135,6 @@ Status edit_foot_plant(detail::SceneState& state, ActorId id, std::string_view b
         return Status::InvalidArgument;
     }
 
-    const auto row = Corona::SharedDataHub::instance().geometry_scene_row(geometry_handle);
-    if (!row) return Status::NotReady;
     std::vector<Corona::Resource::IkChain> chains;
     if (row->ik_chains) chains = *row->ik_chains;
 
@@ -1085,8 +1081,7 @@ std::shared_ptr<Corona::Resource::AnimationPlayer> live_animation_player(detail:
                                                                         ActorId id) {
     auto* record = live_record(state, id);
     if (record == nullptr || record->geometry_handle == 0) return nullptr;
-    auto* geometry = Corona::find_geometry(record->geometry_handle);
-    return geometry != nullptr ? geometry->animation_player : nullptr;
+    return Corona::find_animation_player(record->geometry_handle);
 }
 
 /// `AnimationPlayer` reports preconditions as `std::invalid_argument` with a fixed code string.
@@ -1177,10 +1172,16 @@ Status Actor::pause_animation(bool paused) {
     return Status::Ok;
 }
 
+bool Actor::has_body() const {
+    if (!scene_) return false;
+    SceneGuard lock(scene_->mutex);
+    const auto* record = live_record(*scene_, id_);
+    return record != nullptr && record->mechanics_handle != 0;
+}
+
 MechanicsState Actor::mechanics() const {
     MechanicsState state;
-    if (!scene_) return state;
-    Corona::EntityId handle = 0;
+    if (!scene_) return state;    Corona::EntityId handle = 0;
     {
         SceneGuard lock(scene_->mutex);
         const auto* record = live_record(*scene_, id_);
