@@ -147,6 +147,22 @@ def _build(parsed):
     return {"scene": scene, "actors": actors, "cameras": cameras, "active": active_id}
 
 
+def create_project(payload):
+    """Create a fresh project archive and immediately open it.
+
+    The editor's start page sends either ``base_dir`` + ``dir_stem`` (allocate a new directory)
+    or an explicit ``path`` + ``name``; creation and opening are one signal so the page never
+    sees a half-open project.
+    """
+    from archive import project as archive_project
+
+    if payload.get("base_dir"):
+        created = archive_project.create_project_in(payload)
+    else:
+        created = archive_project.create_project(payload)
+    return open_project(created["path"])
+
+
 def open_project(path):
     """Parse a project archive and build its scene. Returns the live mapping and diagnostics."""
     with _lock:
@@ -238,6 +254,7 @@ def current():
 
 
 signals.register("project.open", lambda payload: open_project(payload["path"]))
+signals.register("project.create", lambda payload: create_project(payload))
 signals.register("project.save", lambda payload: save_project(metadata=payload.get("metadata")))
 signals.register("project.import", lambda payload: import_scene(payload["path"]))
 signals.register("project.close", lambda payload: (close_project(), {"closed": True})[1])
