@@ -1,6 +1,6 @@
 # Corona 项目存档（v2）
 
-编辑器创建的新项目使用 v2 目录格式。旧的 `scene.ini` 项目仍可打开和保存，不会被强制改写。
+编辑器只使用 v2 目录格式：`project.json` + `scenes/*.scene.json` + `assets/index.json`。旧 `scene.ini` 项目会被明确拒绝。
 
 ```text
 MyProject_1/
