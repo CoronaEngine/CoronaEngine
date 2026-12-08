@@ -3,10 +3,13 @@ from pathlib import Path
 import json
 import sys
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "embedded_python"))
 
 from archive.assets import asset_operation  # noqa: E402
+from archive.errors import ArchiveParseError  # noqa: E402
 from archive.parser import parse_archive  # noqa: E402
 from archive.project import create_project, project_info, update_metadata  # noqa: E402
 from archive.writer import save_scene  # noqa: E402
@@ -78,17 +81,15 @@ def test_an_actor_can_reference_a_content_addressed_asset(tmp_path):
     assert parsed["scene"]["environment"]["sun_direction"] == [0.0, 1.0, 0.0]
 
 
-def test_legacy_scene_ini_is_still_parseable(tmp_path):
+def test_legacy_scene_ini_is_refused(tmp_path):
     root = tmp_path / "legacy"
     root.mkdir()
-    (root / "assets.manifest.json").write_text(
-        '{"format":"corona_scene_assets","version":1,"bundles":[]}\n', encoding="utf-8")
     (root / "scene.ini").write_text(
         "[format]\ntype=corona_scene_folder\nversion=1\n\n"
         "[scene]\nname=Legacy\n\n"
         "[environment]\nsun_direction=1, 1, 1\n\n"
         "[actors]\n", encoding="utf-8")
 
-    parsed = parse_archive(str(root))
-    assert parsed["project"]["name"] == "Legacy"
-    assert parsed["scene"]["route"] == "scene.ini"
+    with pytest.raises(ArchiveParseError) as raised:
+        parse_archive(str(root))
+    assert raised.value.code == "UNSUPPORTED_PROJECT_FORMAT"

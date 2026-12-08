@@ -216,7 +216,7 @@ def rename_project(root: Path, name: str) -> dict[str, Any]:
 def save_scene(root: Path, state: dict[str, Any], request: dict[str, Any]) -> dict[str, Any]:
     manifest = load_manifest(root)
     scene_id = state.get("id")
-    if not isinstance(scene_id, str) or scene_id == "scene.ini":
+    if not isinstance(scene_id, str):
         scene_id = None
     if scene_id is not None and not any(
             entry["id"] == scene_id or entry["path"] == scene_id for entry in manifest["scenes"]):

@@ -9,8 +9,7 @@ express it, it does not belong in the file.
 import json
 from pathlib import Path
 
-from .parser import _actor_fields, _resolve_source
-from .portable import recover_scene, validate_assets, write_ini_sections
+from .parser import _actor_fields
 
 
 def _value(value):
@@ -117,52 +116,6 @@ def save_scene(request):
     state = request["scene"]
     from .project_v2 import is_project, save_scene as save_project_v2
 
-    if is_project(root):
-        return save_project_v2(root, state, request)
-    path = root / "scene.ini"
-    if state["id"] != path.name or path.is_symlink():
-        raise ValueError("Only the active portable scene.ini can be saved")
-    recover_scene(root)
-    _, original = _resolve_source(root)
-    updates = {"actors": _actor_section(state["actors"],
-                                        original["actors"] if "actors" in original else {})}
-    if not request.get("actors_only"):
-        # Environment is one section, matching EnvironmentDesc. The old [sun]/[physics]
-        # spelling is not read anymore and is removed by a full save.
-        updates["environment"] = _environment_section(state["environment"])
-        updates["sun"] = None
-        updates["physics"] = None
-        updates["camera"] = _camera_section(state)
-        name = (request.get("metadata") or {}).get("name") or state.get("name")
-        if not name and original.has_section("scene"):
-            name = original.get("scene", "name", fallback="")
-        updates["scene"] = _scene_section(
-            name or "",
-            bool(state.get("enabled", True)),
-            bool(state.get("simulation", False)),
-        )
-        # Sections the scene SDK cannot express: a full save drops them instead of carrying
-        # dead text. An actors-only save leaves the rest of the file alone.
-        for section in ("terrain", "scripts", "world", "multiplayer", "grid", "media"):
-            if original.has_section(section):
-                updates[section] = None
-    replace_sections(path, original, updates)
-    return {"ok": True, "status": "success", "filepath": str(path)}
-
-
-def replace_sections(path, original, updates):
-    for name, fields in updates.items():
-        if fields is None:
-            original.remove_section(name)
-            continue
-        # These sections are ours end to end: a save replaces them, it does not merge into
-        # them. That is what keeps a key the format no longer has out of the next save.
-        if name in {"actors", "camera", "environment", "scene", "media"}:
-            original.remove_section(name)
-        if not original.has_section(name):
-            original.add_section(name)
-        for key, value in fields.items():
-            original.set(name, key, _value(value).replace("%", "%%"))
-    validate_assets(path.parent, {s: dict(original[s]) for s in original.sections()}, verify_hashes=False)
-
-    write_ini_sections(path, original, updates)
+    if not is_project(root):
+        raise ValueError("Only a v2 project.json project can be saved")
+    return save_project_v2(root, state, request)

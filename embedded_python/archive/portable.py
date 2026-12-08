@@ -1,9 +1,6 @@
-"""Portable scene file transactions and asset-reference validation."""
+"""Portable project transactions and asset-reference validation."""
 
-import configparser
 import hashlib
-import io
-import re
 import json
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -26,60 +23,9 @@ def atomic_replace(path, content):
             temporary.unlink(missing_ok=True)
 
 
-def write_ini_sections(path, original, updates):
-    # Replace only edited sections, retaining user comments/formatting elsewhere.
-    # A None payload means "removed"; it is still passed here so its chunk is dropped.
-    text = path.read_bytes().decode("utf-8-sig") if path.exists() else ""
-    newline = "\r\n" if "\r\n" in text else "\n"
-    chunks = re.split(r"(?m)^(?=[ \t]*\[)", text.replace("\r\n", "\n"))
-    pending = {}
-    for name in updates:
-        if not original.has_section(name):
-            pending[name] = ""
-            continue
-        partial = configparser.ConfigParser(interpolation=None)
-        partial.optionxform = original.optionxform
-        partial[name] = dict(original.items(name, raw=True))
-        stream = io.StringIO()
-        partial.write(stream)
-        pending[name] = stream.getvalue()
-    for index, chunk in enumerate(chunks):
-        header = re.match(r"[ \t]*\[([^]\n]+)\]", chunk)
-        if header and header[1] in pending:
-            chunks[index] = pending.pop(header[1])
-    output = "".join(chunks)
-    if pending:
-        output = (output.rstrip("\n") + "\n\n" if output else "") + "".join(pending.values())
-    atomic_replace(path, output.replace("\n", newline).encode("utf-8"))
-
-
-def recover_scene(root):
-    """Honor an interrupted transaction left by an older editor."""
-    marker = root / ".scene-save.transaction"
-    if not marker.is_file():
-        return
-    backup = root / ".scene.ini.backup"
-    try:
-        if backup.is_symlink() or not backup.is_file():
-            raise OSError("Scene transaction backup is missing or invalid")
-        atomic_replace(root / "scene.ini", backup.read_bytes())
-        marker.unlink()
-        backup.unlink()
-    except OSError as exc:
-        raise ArchiveParseError("scene_recovery_failed", str(exc), path=str(root)) from exc
-
-
-def _asset_route(route):
-    return (isinstance(route, str) and route.startswith("Assets/") and "\\" not in route
-            and not PureWindowsPath(route).drive and ".." not in PurePosixPath(route).parts
-            and ":" not in route and "\0" not in route)
-
-
 def asset_layout(root):
-    """Return (manifest, store, route_prefix) for v2 or legacy projects."""
-    if (root / "assets" / "index.json").is_file() or (root / "project.json").is_file():
-        return root / "assets" / "index.json", root / "assets" / "objects", "assets/objects"
-    return root / "assets.manifest.json", root / "Assets", "Assets"
+    """Return (manifest, store, route_prefix) for the v2 content-addressed store."""
+    return root / "assets" / "index.json", root / "assets" / "objects", "assets/objects"
 
 
 def _route_prefix(route, prefix):

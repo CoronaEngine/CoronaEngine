@@ -185,12 +185,11 @@ def recent_projects(payload):
     for entry in base.iterdir():
         if not entry.is_dir():
             continue
-        scene = entry / "scene.ini"
         project = entry / "project.json"
-        if not scene.is_file() and not project.is_file():
+        if not project.is_file():
             continue
         try:
-            modified = (project if project.is_file() else scene).stat().st_mtime
+            modified = project.stat().st_mtime
         except OSError:
             continue
         projects.append((modified, entry))
