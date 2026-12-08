@@ -331,6 +331,7 @@ if (bgm) scene.stop_sound(bgm.value());
 |---|---|
 | `explicit operator bool()` | 代理是否仍指向存活实体 |
 | `ActorId id()` | 句柄 |
+| `bool has_body()` | 是否拥有 MechanicsDevice；存档用它区分“无刚体”和默认刚体 |
 | `std::string name()` | 名字（可用 `set_name` 修改） |
 | `Status set_name(std::string_view)` | 重命名；纯 SDK 侧元数据 |
 | `std::string guid()` | 稳定身份（未指定时 SDK 自动生成 `sdk-xxxx`） |
