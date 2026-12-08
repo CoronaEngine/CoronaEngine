@@ -439,6 +439,7 @@ void install_file_dialog_function() {
 }
 
 std::string editor_panel_title(std::string_view kind) {
+    if (kind == "outliner") return "大纲";
     if (kind == "camera") return "相机";
     if (kind == "audio") return "音频";
     if (kind == "assets") return "资产";

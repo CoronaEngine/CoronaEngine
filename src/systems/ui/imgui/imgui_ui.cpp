@@ -107,6 +107,11 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, &left, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, &right, &center);
         ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.28f, &bottom, &center);
+        ImGuiID right_top = 0;
+        ImGuiID right_bottom = 0;
+        ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.36f, &right_top, &right_bottom);
+        outliner_dock_ = right_top;
+        properties_dock_ = right_bottom;
         panel_dock_ = right;
         ImGui::DockBuilderFinish(dockspace_);
     }
@@ -133,8 +138,15 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
         ImGui::SetNextWindowClass(&window_class);
         if (!main && !tab->camera_view) {
             // Editor panels are dockable from the first frame; ImGui remembers the layout.
-            ImGui::SetNextWindowDockID(panel_dock_ != 0 ? panel_dock_ : dockspace_,
-                                       ImGuiCond_FirstUseEver);
+            ImGuiID target = dockspace_;
+            if (tab->panel_id == "corona.outliner" && outliner_dock_ != 0) {
+                target = outliner_dock_;
+            } else if (!tab->panel_id.empty() && properties_dock_ != 0) {
+                target = properties_dock_;
+            } else if (panel_dock_ != 0) {
+                target = panel_dock_;
+            }
+            ImGui::SetNextWindowDockID(target, ImGuiCond_FirstUseEver);
         }
         if (!main && !tab->laid_out) {
             ImGui::SetNextWindowSize(ImVec2(static_cast<float>(std::max(tab->width, 320)),
