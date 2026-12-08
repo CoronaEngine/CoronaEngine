@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <mutex>
 #include <set>
 #include <string>
@@ -18,6 +19,7 @@
 #include "cef_client.h"
 #include "browser_manager.h"
 #include <corona/systems/ui/dynamic_bridge.h>
+#include <corona/utils/runtime_paths.h>
 
 #include <horizon/core/logging.h>
 
@@ -436,6 +438,67 @@ void install_file_dialog_function() {
     register_dynamic_function(std::move(desc));
 }
 
+std::string editor_panel_title(std::string_view kind) {
+    if (kind == "camera") return "相机";
+    if (kind == "audio") return "音频";
+    if (kind == "assets") return "资产";
+    if (kind == "actor") return "Actor";
+    if (kind == "material") return "材质";
+    return std::string{kind};
+}
+
+void create_editor_panel_on_ui_thread(std::string kind) {
+    if (kind.empty()) return;
+    auto& manager = BrowserManager::instance();
+    const std::string panel_id = "corona." + kind;
+    if (auto* existing = manager.find_tab_by_panel_id(panel_id)) {
+        existing->native_focus_requested = true;
+        return;
+    }
+
+    const auto index =
+        Utils::editor_directory() / "Frontend" / "dist" / "index.html";
+    if (!std::filesystem::exists(index)) {
+        CFW_LOG_WARNING("[Bridge] editor.create_panel: frontend missing at {}",
+                        Utils::path_to_utf8(index));
+        return;
+    }
+
+    const int tab_id = manager.create_tab(Utils::path_to_utf8(index), "/Panel/" + kind,
+                                          TabKind::Panel, 420, 520, 180, 140);
+    if (auto* tab = manager.get_tab(tab_id)) {
+        tab->panel_id = panel_id;
+        tab->panel_title = editor_panel_title(kind);
+    }
+}
+
+class CreatePanelTask final : public CefTask {
+   public:
+    explicit CreatePanelTask(std::string kind) : kind_(std::move(kind)) {}
+    void Execute() override { create_editor_panel_on_ui_thread(kind_); }
+
+   private:
+    std::string kind_;
+    IMPLEMENT_REFCOUNTING(CreatePanelTask);
+};
+
+void install_editor_panel_function() {
+    DynamicFuncDesc desc;
+    desc.name = "editor.create_panel";
+    desc.params = {param<std::string>("kind", "")};
+    desc.callback = [](const DynamicArgs& args) -> DynamicValue {
+        const std::string kind = args.size() > 0 ? std::get<std::string>(args[0])
+                                                 : std::string{};
+        if (CefCurrentlyOn(TID_UI)) {
+            create_editor_panel_on_ui_thread(kind);
+        } else {
+            CefPostTask(TID_UI, new CreatePanelTask(kind));
+        }
+        return DynamicValue{};
+    };
+    register_dynamic_function(std::move(desc));
+}
+
 class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
    public:
     void OnContextCreated(CefRefPtr<CefBrowser> browser,
@@ -446,7 +509,10 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
         // CEF is up by the time a context exists, so this is the earliest safe place to hand the
         // page a native file dialog.
         static std::once_flag file_dialog_registered;
-        std::call_once(file_dialog_registered, [] { install_file_dialog_function(); });
+        std::call_once(file_dialog_registered, [] {
+            install_file_dialog_function();
+            install_editor_panel_function();
+        });
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
             g_contexts.push_back(context);
