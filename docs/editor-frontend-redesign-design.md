@@ -1,6 +1,6 @@
 # 编辑器前端重设计：Unity 风单窗口布局
 
-- 状态：设计已确认，等待实现
+- 状态：已实现（2026-12-08）
 - 日期：2026-12-08
 - 适用工程：`CoronaEditor/editor/Frontend`（前端仓库），引擎侧不改动
 - 相关文档：`docs/frontend-redesign-contract.md`（前端契约）、`docs/blueprint-frontend.md`（蓝图）
@@ -320,7 +320,8 @@ hash 路由（`#scene` / `#blueprint` / `#/Panel/<kind>`）、蓝图自动保存
 
 | 文件 | 改动 |
 |---|---|
-| `src/styles.css` | **重写**：令牌 + 布局网格 + 组件类，删除三段旧主题（约 1625 行 → 一层次，预计 700–900 行） |
+| `src/styles/{tokens,base,components,chrome,dock,inspector,start,blueprint}.css` + `src/styles/index.css` | **重写**：令牌 / 基础 / 控件 / 骨架 / 层级 / 检查器 / 启动页 / 蓝图，由 `index.css` 汇总；删除旧的单文件 `src/styles.css`（原 1625 行三段主题叠加） |
+| `src/ui/labels.ts`、`src/ui/errors.ts` | **新增**：资产状态中文映射、错误文案提取（原本在三个组件里各写一份），带单元测试 |
 | `src/App.vue` | 模板重排为五区网格；`ProjectBar` 迁入顶栏；状态文案提升到 `App` 交给底栏；移除 `dockMode` 状态与「打开项目即建原生面板 / 隐藏右栏」的逻辑，改为 `☰ 面板` 菜单按需调用 `openPanel(kind)`；脚本中相机/选择逻辑保持不变 |
 | `src/components/ProjectBar.vue` | 由独立固定栏改为顶栏内的按钮组；新增 `status` / `error` 事件把文案交给 `App` |
 | `src/components/StartPage.vue` | 模板与样式重做（脚本不动） |
