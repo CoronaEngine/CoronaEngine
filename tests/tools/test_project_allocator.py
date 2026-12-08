@@ -5,7 +5,7 @@ Python to create the project - while Python creates its own directories anyway. 
 behaviour that replaced it: sequential names, occupied slots skipped, and the display name
 following the directory index so the two cannot disagree.
 """
-import configparser
+import json
 from pathlib import Path
 import sys
 
@@ -44,11 +44,18 @@ def test_directories_are_sequential_and_the_name_follows(tmp_path):
 
 def test_the_project_is_actually_written(tmp_path):
     created = create_project_in(_request(tmp_path))
-    scene = Path(created["path"]) / "scene.ini"
-    assert scene.is_file()
-    config = configparser.ConfigParser(interpolation=None)
-    config.read(scene, encoding="utf-8")
-    assert set(config.sections()) == {"format", "scene", "environment", "actors"}
+    root = Path(created["path"])
+    project_file = root / "project.json"
+    scene_file = root / "scenes" / "main.scene.json"
+    index_file = root / "assets" / "index.json"
+    assert project_file.is_file()
+    assert scene_file.is_file()
+    assert index_file.is_file()
+    project = json.loads(project_file.read_text(encoding="utf-8"))
+    scene = json.loads(scene_file.read_text(encoding="utf-8"))
+    assert project["schema"] == "corona.project/1"
+    assert scene["schema"] == "corona.scene/1"
+    assert project["startup_scene"] == scene["id"]
     assert Path(created["project_path"]) == Path(created["path"])
     assert Path(created["base_dir"]) == tmp_path
 

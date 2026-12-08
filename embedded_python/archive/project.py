@@ -1,7 +1,6 @@
-"""Project lifecycle and section edits for portable scene.ini archives."""
+"""Project lifecycle for v2 project.json archives and legacy scene.ini projects."""
 
 import configparser
-import io
 import json
 from .arguments import require_keys
 from pathlib import Path
@@ -10,7 +9,8 @@ import time
 
 from .errors import ArchiveParseError
 from .parser import _resolve_source
-from .portable import atomic_replace, recover_scene, validate_assets
+from .portable import recover_scene, validate_assets
+from . import project_v2
 from errors import BridgeError
 
 
@@ -18,6 +18,8 @@ def _document(path):
     root = Path(path).expanduser().resolve()
     if root.name == "scene.ini" and not root.is_dir():
         root = root.parent
+    if (root / project_v2.PROJECT_FILE).is_file():
+        return root, None, None
     if (root / "scene.ini").is_symlink():
         raise ValueError("scene.ini must belong to the project")
     recover_scene(root)
@@ -28,6 +30,11 @@ def _document(path):
 def project_info(request):
     require_keys(request, required=('path',), optional=('archive_session', 'project_path'))
     try:
+        root = Path(request["path"]).expanduser().resolve()
+        if root.is_file():
+            root = root.parent
+        if project_v2.is_project(root):
+            return project_v2.project_info(root)
         root, _, config = _document(request["path"])
     except ArchiveParseError as error:
         raise BridgeError("INVALID_PROJECT_PATH", str(error)) from error
@@ -76,19 +83,8 @@ def create_project(request):
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".creating-", dir=target.parent) as tmp:
         staged = Path(tmp) / "project"
-        (staged / "Assets").mkdir(parents=True)
-        config = configparser.ConfigParser(interpolation=None)
-        config.read_dict({"format": {"type": "corona_scene_folder", "version": "1"},
-                          "scene": {"name": request["name"] or target.name},
-                          "environment": {"sun_direction": "1.0, 1.0, 1.0"},
-                          "actors": {}})
-        for section in config.sections():
-            for key, value in config.items(section):
-                config.set(section, key, value.replace("%", "%%"))
-        stream = io.StringIO()
-        config.write(stream)
-        atomic_replace(staged / "scene.ini", stream.getvalue().encode())
-        atomic_replace(staged / "assets.manifest.json", b'{"format":"corona_scene_assets","version":1,"bundles":[]}\n')
+        staged.mkdir(parents=True)
+        project_v2.write_project(staged, request["name"] or target.name)
         # Keep publication atomic when Windows briefly holds the staged directory.
         for attempt in range(6):
             try:
@@ -105,10 +101,14 @@ def create_project(request):
 def update_metadata(request):
     require_keys(request, required=('path', 'settings'), optional=('archive_session', 'project_path'))
     from .writer import replace_sections
-    _, path, original = _document(request["path"])
+    root, _, original = _document(request["path"])
     fields = {k: v.strip() for k, v in request["settings"].items()
               if k == "name" and isinstance(v, str) and v.strip()}
-    replace_sections(path, original, {"scene": fields})
+    if original is None:
+        if "name" in fields:
+            return project_v2.rename_project(root, fields["name"])
+        return project_v2.project_info(root)
+    replace_sections(root / "scene.ini", original, {"scene": fields})
     # `project_info` validates its own request shape; forward only the keys it accepts
     # instead of the `settings` body this call consumed.
     return project_info({"path": request["path"],
@@ -118,6 +118,11 @@ def update_metadata(request):
 def validate_project(request):
     require_keys(request, required=('path',), optional=('references', 'verify_hashes', 'archive_session', 'project_path'))
     path = Path(request["path"])
+    root = path.expanduser().resolve()
+    if root.is_file():
+        root = root.parent
+    if project_v2.is_project(root):
+        return project_v2.validate_project(root)
     result = {"ok": False, "status": "invalid", "path": str(path), "assetCount": 0,
               "totalBytes": 0, "diagnostics": [], "references": []}
     try:

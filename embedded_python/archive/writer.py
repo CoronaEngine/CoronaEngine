@@ -114,8 +114,12 @@ def _scene_section(name, enabled, simulation):
 
 def save_scene(request):
     root = Path(request["project_path"]).resolve(strict=True)
-    path = root / "scene.ini"
     state = request["scene"]
+    from .project_v2 import is_project, save_scene as save_project_v2
+
+    if is_project(root):
+        return save_project_v2(root, state, request)
+    path = root / "scene.ini"
     if state["id"] != path.name or path.is_symlink():
         raise ValueError("Only the active portable scene.ini can be saved")
     recover_scene(root)

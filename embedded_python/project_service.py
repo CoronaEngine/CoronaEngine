@@ -186,10 +186,11 @@ def recent_projects(payload):
         if not entry.is_dir():
             continue
         scene = entry / "scene.ini"
-        if not scene.is_file():
+        project = entry / "project.json"
+        if not scene.is_file() and not project.is_file():
             continue
         try:
-            modified = scene.stat().st_mtime
+            modified = (project if project.is_file() else scene).stat().st_mtime
         except OSError:
             continue
         projects.append((modified, entry))
@@ -209,7 +210,7 @@ def open_project(path):
         _project = {"root": parsed["project_root"], "parsed": parsed, **built}
         return {
             "project_path": parsed["project_root"],
-            "name": parsed["scene"]["name"],
+            "name": parsed.get("project", {}).get("name") or parsed["scene"]["name"],
             "scene": built["scene"],
             "actors": built["actors"],
             "cameras": built["cameras"],
@@ -296,7 +297,9 @@ def current():
     with _lock:
         if _project is None:
             return None
-        return {"project_path": _project["root"], "name": _project["parsed"]["scene"]["name"],
+        return {"project_path": _project["root"],
+                "name": _project["parsed"].get("project", {}).get("name")
+                or _project["parsed"]["scene"]["name"],
                 "scene": _project["scene"], "active_camera": _project["active"]}
 
 

@@ -337,7 +337,7 @@ def save_state(parsed, reads, cameras=None):
         environment_out[key] = list(value) if key in ("sun_direction", "gravity") else float(value)
     live_scene = reads.get("scene") or {}
     return {
-        "id": "scene.ini",
+        "id": scene.get("route") or "scene.ini",
         "name": live_scene.get("name") or scene.get("name", ""),
         "enabled": bool(live_scene.get("enabled", scene.get("enabled", True))),
         "simulation": bool(live_scene.get("simulation", scene.get("simulation", False))),
