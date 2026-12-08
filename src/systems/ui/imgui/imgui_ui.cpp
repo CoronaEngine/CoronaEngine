@@ -101,18 +101,9 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
         ImGui::DockBuilderAddNode(dockspace_, ImGuiDockNodeFlags_DockSpace);
         ImGui::DockBuilderSetNodeSize(dockspace_, main_viewport->WorkSize);
         auto center = dockspace_;
-        ImGuiID left = 0;
-        ImGuiID right = 0;
-        ImGuiID bottom = 0;
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, &left, &center);
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, &right, &center);
-        ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.28f, &bottom, &center);
-        ImGuiID right_top = 0;
-        ImGuiID right_bottom = 0;
-        ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.36f, &right_top, &right_bottom);
-        outliner_dock_ = right_top;
-        properties_dock_ = right_bottom;
-        panel_dock_ = right;
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.22f, nullptr, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.28f, nullptr, &center);
+        ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.28f, nullptr, &center);
         ImGui::DockBuilderFinish(dockspace_);
     }
     draw_editor_dockspace(dockspace_, main_viewport);
@@ -137,16 +128,11 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
         if (tab->camera_view) window_class.ViewportFlagsOverrideSet = ImGuiViewportFlags_NoAutoMerge;
         ImGui::SetNextWindowClass(&window_class);
         if (!main && !tab->camera_view) {
-            // Editor panels are dockable from the first frame; ImGui remembers the layout.
-            ImGuiID target = dockspace_;
-            if (tab->panel_id == "corona.outliner" && outliner_dock_ != 0) {
-                target = outliner_dock_;
-            } else if (!tab->panel_id.empty() && properties_dock_ != 0) {
-                target = properties_dock_;
-            } else if (panel_dock_ != 0) {
-                target = panel_dock_;
-            }
-            ImGui::SetNextWindowDockID(target, ImGuiCond_FirstUseEver);
+            // Panels open below the HTML top/project bars and are dockable by dragging.
+            ImGui::SetNextWindowPos(
+                ImVec2(main_viewport->Pos.x + static_cast<float>(tab->initial_x),
+                       main_viewport->Pos.y + static_cast<float>(tab->initial_y)),
+                ImGuiCond_FirstUseEver);
         }
         if (!main && !tab->laid_out) {
             ImGui::SetNextWindowSize(ImVec2(static_cast<float>(std::max(tab->width, 320)),

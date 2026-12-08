@@ -466,7 +466,7 @@ void create_editor_panel_on_ui_thread(std::string kind) {
     }
 
     const int tab_id = manager.create_tab(Utils::path_to_utf8(index), "/Panel/" + kind,
-                                          TabKind::Panel, 420, 520, 180, 140);
+                                          TabKind::Panel, 420, 520, 180, 120);
     if (auto* tab = manager.get_tab(tab_id)) {
         tab->panel_id = panel_id;
         tab->panel_title = editor_panel_title(kind);
