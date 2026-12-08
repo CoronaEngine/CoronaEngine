@@ -144,6 +144,42 @@ int main() {
     CHECK(read_back.damping == 0.5f);
     CHECK(!read_back.lock_linear[0] && read_back.lock_linear[2]);
 
+    // ---- foot plant and character movement ------------------------------------------
+    // No active camera yet: movement must report NotFound instead of queueing silently.
+    MoveInput move{};
+    move.velocity = ktm::fvec3{1.0f, 0.0f, 0.0f};
+    move.dt = 1.0f / 60.0f;
+    CHECK(actor.move(move) == Status::NotFound);
+    CHECK(actor.move_state().valid == false);
+
+    // FootPlant validates its arguments before touching the model.
+    CHECK(actor.set_foot_plant("", 3, 0.88f, 0.8f) == Status::InvalidArgument);
+    CHECK(actor.set_foot_plant("foot", 1, 0.88f, 0.8f) == Status::InvalidArgument);
+    CHECK(actor.set_foot_plant("foot", 3, 1.5f, 0.8f) == Status::InvalidArgument);
+    CHECK(actor.set_foot_plant("foot", 3, 0.88f, -1.0f) == Status::InvalidArgument);
+    // The test actor has no skinned model, so both edits report NotReady.
+    CHECK(actor.set_foot_plant("foot", 3, 0.88f, 0.8f) == Status::NotReady);
+    CHECK(actor.clear_foot_plant("foot") == Status::NotReady);
+
+    CameraDesc camera_desc{};
+    corona_camera_desc_default(&camera_desc);
+    camera_desc.pose.position = ktm::fvec3{0.0f, 0.0f, -5.0f};
+    auto camera_result = scene.create_camera(camera_desc);
+    CHECK(static_cast<bool>(camera_result));
+    if (camera_result) {
+        Camera camera = std::move(camera_result).value();
+        CHECK(scene.set_active_camera(camera) == Status::Ok);
+        engine.tick(0.0);
+        engine.tick(0.0);
+
+        CHECK(actor.move(move) == Status::Ok);
+        for (int i = 0; i < 6; ++i) engine.tick(1.0 / 60.0);
+        const auto movement = actor.move_state();
+        CHECK(movement.valid == false);  // unresolved geometry is unavailable, not a crash
+        CHECK(movement.status == Status::NotReady);
+        CHECK(scene.destroy_camera(std::move(camera)) == Status::Ok);
+    }
+
     // ---- body_type mapping ----------------------------------------------------------
     struct Case {
         BodyType sdk;

@@ -166,6 +166,28 @@ struct MechanicsState {
     bool lock_angular[3]{};
 };
 
+/// One character-movement step. `velocity` is world-space (the engine walks the mesh directly);
+/// `dt` must be in (0, 0.05]. The step is queued and completes asynchronously.
+struct MoveInput {
+    ktm::fvec3 velocity;
+    float dt{1.0f / 60.0f};
+    bool jump{false};
+    bool turn{false};
+    float facing{0.0f};
+};
+
+/// Result of the most recently completed move step for an actor.
+struct MoveState {
+    bool valid{false};
+    Status status{Status::NotReady};
+    ktm::fvec3 position;
+    ktm::fvec3 normal;
+    ktm::fvec3 rotation;
+    bool grounded{false};
+    bool ceiling{false};
+    bool collided{false};
+};
+
 struct Pose {
     ktm::fvec3 position;
     ktm::fvec3 forward{0.0f, 0.0f, 1.0f};
