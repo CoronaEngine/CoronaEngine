@@ -239,12 +239,14 @@ struct EnvironmentDesc {
 
 using EnvironmentState = EnvironmentDesc;
 
-/// Scene-level audio: no position, so no spatialisation.
+/// Scene-level audio by default; set `source` to an actor for 3D positional playback.
 struct SoundDesc {
     CoronaHeader header;
     std::string path;
     float volume{1.0f};
     bool loop{false};
+    /// 0 = non-spatial scene sound; a live actor id binds the sound to that actor's transform.
+    ActorId source{};
 };
 
 // ============================================================================

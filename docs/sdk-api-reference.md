@@ -293,8 +293,8 @@ scene.set_simulation_enabled(true);    // 只跑物理
 |---|---|
 | `Aabb bounds()` | 所有 actor 包围盒的并集 |
 | `AssetSummary assets()` | 场景内 actor 的资产汇总：`ready` / `loading` / `failed` |
-| `Result<SoundId> play_sound(const SoundDesc&)` | 播放一段非空间音频 |
-| `Status stop_sound(SoundId)` | 停止 |
+| `Result<SoundId> play_sound(const SoundDesc&)` | 播放音频；`SoundDesc::source` 非 0 时绑定到该 actor 做 3D 空间化 |
+| `Status stop_sound(SoundId)` | 停止这一次播放（同资源多实例互不影响） |
 | `std::uint32_t sound_count()` | 存活音频数量 |
 
 ```cpp
@@ -308,11 +308,17 @@ SoundDesc sd{};
 corona_sound_desc_default(&sd);
 sd.path = "assets/bgm.ogg";
 sd.loop = true;
-auto sr = scene.play_sound(sd);
-if (sr) {
-    SoundId id = sr.value();
-    scene.stop_sound(id);
-}
+auto bgm = scene.play_sound(sd);          // 非空间，全局播放
+
+SoundDesc step{};
+corona_sound_desc_default(&step);
+step.path = "assets/footstep.wav";
+step.source = actor.id();                 // 空间音频：跟随 actor 的位置
+step.volume = 0.8f;
+auto one = scene.play_sound(step);
+// stop 按单次播放精确匹配
+if (one) scene.stop_sound(one.value());
+if (bgm) scene.stop_sound(bgm.value());
 ```
 
 ---
@@ -461,7 +467,7 @@ MechanicsDesc   { header, body_type, mass, friction, restitution }
 CameraDesc      { header, pose, view, projection }
 EnvironmentDesc { header, sun_direction, sun_intensity, sky_intensity,
                   gravity, floor_y, floor_restitution, fixed_dt }
-SoundDesc       { header, path, loop, volume }
+SoundDesc       { header, path, loop, volume, source }
 MaterialOverride{ name, index, base_color?, emissive?, metallic?, roughness?, ... }
 MaterialState   { 同名字段 + 默认值 }
 AssetSummary    { ready, loading, failed }        // Scene::assets()

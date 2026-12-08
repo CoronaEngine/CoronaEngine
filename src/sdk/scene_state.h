@@ -27,6 +27,9 @@ struct ActorRecord {
     /// profile so Geometry/Mechanics can find it; the device is owned by the same destruction
     /// path as the other component entities.
     std::uintptr_t mechanics_handle = 0;
+    /// Every actor owns one acoustics device (linked through its profile) so a sound can be
+    /// bound to its transform without creating entities at playback time.
+    std::uintptr_t acoustics_handle = 0;
     std::uintptr_t optics_handle = 0;
     std::uintptr_t actor_handle = 0;
     std::uintptr_t profile_handle = 0;
@@ -46,6 +49,7 @@ struct ModelRecord {
 struct SoundRecord {
     std::uint64_t resource_id = 0;
     float volume = 1.0f;
+    std::uintptr_t acoustics_handle = 0;  ///< 0 = non-spatial; else the actor's audio device
     std::uint32_t generation = 1;
     bool alive = false;
 };

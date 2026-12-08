@@ -15,7 +15,7 @@ const actor = coronaNative['actor.create'](scene, {
 });
 ```
 
-- 全部方法名与参数见 `docs/cef-dynamic-bridge.md` 的「场景 SDK 接口」表（36 个）；
+- 全部方法名与参数见 `docs/cef-dynamic-bridge.md` 的「场景 SDK 接口」表（39 个）；
 - 调用**同步**，异常用 `try/catch` 捕获；
 - 结构化参数直接传 JS 对象；返回值已是解析后的对象；
 - 句柄（scene/actor/camera/model）都是小整数；

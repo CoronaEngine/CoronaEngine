@@ -503,13 +503,14 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     record->geometry_handle = handles.geometry;
     record->mechanics_handle = handles.mechanics;
     record->optics_handle = handles.optics;
+    record->acoustics_handle = handles.acoustics;
     record->profile_handle = handles.profile;
     record->actor_handle = handles.actor;
 
     // The bundle landed but the scene may have been destroyed while the request was waiting.
     // Destroy everything it created (fire-and-forget) and give the reused-model reference back.
     const auto discard_created = [&handles, &release_reuse_reference]() {
-        for (const auto handle : {handles.actor, handles.profile, handles.optics,
+        for (const auto handle : {handles.actor, handles.profile, handles.optics, handles.acoustics,
                                   handles.mechanics, handles.geometry, handles.transform,
                                   handles.model_resource}) {
             if (handle != 0) {
@@ -582,6 +583,9 @@ Status Scene::destroy_actor(Actor actor) {
     }
     if (record->optics_handle != 0) {
         Corona::Ecs::request_destroy_entity(record->optics_handle, "destroy_optics");
+    }
+    if (record->acoustics_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->acoustics_handle, "destroy_acoustics");
     }
     // The body references the geometry, so it goes before it.
     if (record->mechanics_handle != 0) {
