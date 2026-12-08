@@ -443,7 +443,7 @@ std::string editor_panel_title(std::string_view kind) {
     if (kind == "camera") return "相机";
     if (kind == "audio") return "音频";
     if (kind == "assets") return "资产";
-    if (kind == "actor") return "Actor";
+    if (kind == "actor") return "对象";
     if (kind == "material") return "材质";
     return std::string{kind};
 }
