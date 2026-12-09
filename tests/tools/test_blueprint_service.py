@@ -134,3 +134,66 @@ def test_a_hand_edited_module_reports_source_stale(project):
     (project / "blueprints" / "bp-abc-123456.py").write_bytes(b"hand = 1\n")
     got = blueprint_service.get_document(1, "bp-abc-123456")
     assert got["source"] == "hand = 1\n" and got["source_stale"] is True
+
+
+def test_a_missing_project_folder_is_refused(project):
+    import shutil
+
+    shutil.rmtree(project)
+    with pytest.raises(BridgeError) as error:
+        _save(project)
+    assert error.value.code == "SAVE_FAILED"
+
+
+def test_save_refuses_a_document_of_another_scene(project):
+    _save(project)
+    path = project / "blueprints" / "bp-abc-123456.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["scene"] = "another-scene"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(BridgeError) as error:
+        _save(project)
+    assert error.value.code == "BLUEPRINT_NOT_FOUND"
+    assert json.loads(path.read_text(encoding="utf-8"))["scene"] == "another-scene"
+
+
+def test_delete_refuses_a_document_of_another_scene(project):
+    _save(project)
+    path = project / "blueprints" / "bp-abc-123456.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["scene"] = "another-scene"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.delete_document(1, "bp-abc-123456")
+    assert error.value.code == "BLUEPRINT_NOT_FOUND"
+    assert path.exists()
+
+
+def test_a_foreign_scene_is_refused(project):
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.list_documents(2)
+    assert error.value.code == "NO_SCENE_KEY"
+
+
+def test_operations_without_an_open_project_are_refused(monkeypatch):
+    monkeypatch.setattr(project_service, "_project", None)
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.list_documents(1)
+    assert error.value.code == "NO_ACTIVE_PROJECT"
+
+
+def test_malformed_save_payloads_are_refused(project):
+    graph = {"version": 1, "nodes": [], "edges": []}
+    payloads = [
+        {},
+        {"id": "../x", "name": "A", "graph": graph, "python": "x = 1\n"},
+        {"id": "bp-abc-123456", "name": "", "graph": graph, "python": "x = 1\n"},
+        {"id": "bp-abc-123456", "name": "A", "graph": {"version": 1, "nodes": []}, "python": "x = 1\n"},
+        {"id": "bp-abc-123456", "name": "A", "graph": graph, "python": ""},
+    ]
+    for payload in payloads:
+        with pytest.raises(BridgeError) as error:
+            blueprint_service.save_document(1, payload)
+        assert error.value.code == "INVALID_ARGUMENT", payload

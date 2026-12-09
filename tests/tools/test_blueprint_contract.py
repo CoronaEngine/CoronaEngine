@@ -49,11 +49,16 @@ def test_handlers_have_the_four_event_keys(sample):
 
 def test_line_map_points_at_real_statements(sample):
     lines = FIXTURE.read_text(encoding="utf-8").splitlines()
-    assert 16 in sample.__line_map__ and 29 in sample.__line_map__
-    for line, node_id in sample.__line_map__.items():
-        assert node_id
-        assert lines[line - 1].strip(), f"line {line} is blank"
-    assert set(sample.__line_map__.values()) == {"n1", "n2", "n3", "n4", "n5"}
+    expected = {
+        16: "score = 0",
+        17: 'ctx.log("游戏开始")',
+        21: 'ctx.log("胜利")',
+        27: "score = score + (1)",
+        29: 'ctx.set_visible("8f2a…-guid", False)',
+    }
+    assert sample.__line_map__ == {16: "n1", 17: "n2", 21: "n3", 27: "n4", 29: "n5"}
+    for line, statement in expected.items():
+        assert lines[line - 1].strip() == statement, f"line {line}"
 
 
 def test_the_key_handler_is_a_generator_that_resumes_after_wait(sample):
