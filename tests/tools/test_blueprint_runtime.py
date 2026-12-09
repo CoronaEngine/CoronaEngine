@@ -184,6 +184,18 @@ class FakeBridge:
             return None
         if name == "actor.set_visible":
             return None
+        if name == "actor.create":
+            self.actors.append({"id": 9, "guid": "g-9"})
+            self.transforms[9] = {"position": [0.0, 0.0, 0.0],
+                                  "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0},
+                                  "scale": [1.0, 1.0, 1.0]}
+            return 9
+        if name == "actor.info":
+            return {"id": args[1], "guid": "g-9"}
+        if name == "actor.destroy":
+            return None
+        if name == "actor.play_animation":
+            return None
         if name == "camera.list":
             return list(self.cameras)
         if name == "camera.set_active":
@@ -217,3 +229,30 @@ def test_bridge_context_ignores_an_unknown_guid(caplog):
         ctx.set_visible("g-missing", True)
     assert not [name for name, _ in fake.calls if name == "actor.set_transform"]
     assert "event=blueprint.actor_missing" in caplog.text
+
+
+def test_bridge_context_writes_rotation_scale_and_animation():
+    fake = FakeBridge()
+    ctx = blueprint_runtime.BridgeContext(5, call=fake)
+
+    ctx.set_rotation("g-1", 0.1, 0.2, 0.3)
+    assert fake.transforms[3]["rotation"] == {"pitch": 0.1, "yaw": 0.2, "roll": 0.3}
+
+    ctx.set_scale("g-1", 2.0, 2.0, 2.0)
+    assert fake.transforms[3]["scale"] == [2.0, 2.0, 2.0]
+
+    ctx.play_animation("g-1", "Run", 0.2)
+    assert ("actor.play_animation", (5, 3, "Run", 0.2)) in fake.calls
+
+
+def test_bridge_context_creates_and_destroys_an_actor():
+    fake = FakeBridge()
+    ctx = blueprint_runtime.BridgeContext(5, call=fake)
+
+    guid = ctx.create_actor("wolf.fbx", 1.0, 2.0, 3.0)
+    assert guid == "g-9"
+    created = [args for name, args in fake.calls if name == "actor.create"][0]
+    assert created[1]["geometry"]["model"] == "wolf.fbx"
+
+    ctx.destroy_actor("g-9")
+    assert ("actor.destroy", (5, 9)) in fake.calls
