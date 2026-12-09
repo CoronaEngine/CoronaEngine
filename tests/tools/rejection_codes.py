@@ -57,6 +57,9 @@ SCENE = {
     "DOCUMENT_CONFLICT",         # commit compare-and-swap lost; reload the document then retry
     "INVALID_PROJECT_DOCUMENT",  # the document route is outside the project or not JSON
     "SAVE_FAILED",            # the scene could not be written
+    "NO_SCENE_KEY",           # the live scene is not one of the open project's scenes
+    "BLUEPRINT_NOT_FOUND",    # no blueprint document with that id in this project scene
+    "BLUEPRINT_SYNTAX_ERROR", # the generated module does not parse; details carry the line
     "CAPTURE_FAILED",         # the screenshot could not be taken
     "COMPONENT_NOT_FOUND",    # the imported model has no such component
     "INVALID_BOUNDS",         # the requested rectangle is degenerate
