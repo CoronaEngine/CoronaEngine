@@ -302,6 +302,24 @@ def current():
                 "scene": _project["scene"], "active_camera": _project["active"]}
 
 
+def project_root():
+    """The open project's root directory, or ``None`` when nothing is open."""
+    with _lock:
+        return None if _project is None else _project["root"]
+
+
+def scene_key(bridge_scene):
+    """The project scene id a live bridge scene handle belongs to, or ``None``.
+
+    Blueprint documents are keyed by the project's stable scene id, never by the
+    bridge's per-process handle: the handle is an index that moves between sessions.
+    """
+    with _lock:
+        if _project is None or _project["scene"] != bridge_scene:
+            return None
+        return _project["parsed"]["scene"]["id"]
+
+
 signals.register("project.open", lambda payload: open_project(payload["path"]))
 signals.register("project.create", lambda payload: create_project(payload))
 signals.register("project.current", lambda payload: current())
