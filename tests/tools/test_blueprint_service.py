@@ -103,3 +103,34 @@ def test_failure_payload_carries_details():
     error = BridgeError("BLUEPRINT_SYNTAX_ERROR", "第 1 行", details={"line": 1})
     assert signals.failure_payload(error) == {"code": "BLUEPRINT_SYNTAX_ERROR",
                                               "message": "第 1 行", "details": {"line": 1}}
+
+
+def _save(project, name="蓝图 1", python="x = 1\n"):
+    return blueprint_service.save_document(1, {
+        "id": "bp-abc-123456", "name": name,
+        "graph": {"version": 1, "nodes": [], "edges": []}, "variables": [], "python": python})
+
+
+def test_delete_removes_both_files(project):
+    _save(project)
+    assert blueprint_service.delete_document(1, "bp-abc-123456") == {"deleted": True}
+    assert not (project / "blueprints" / "bp-abc-123456.json").exists()
+    assert not (project / "blueprints" / "bp-abc-123456.py").exists()
+
+
+def test_delete_of_a_missing_document_reports_false(project):
+    assert blueprint_service.delete_document(1, "bp-abc-123456") == {"deleted": False}
+
+
+def test_a_missing_module_reports_source_stale(project):
+    _save(project)
+    (project / "blueprints" / "bp-abc-123456.py").unlink()
+    got = blueprint_service.get_document(1, "bp-abc-123456")
+    assert got["source"] == "" and got["source_stale"] is True
+
+
+def test_a_hand_edited_module_reports_source_stale(project):
+    _save(project)
+    (project / "blueprints" / "bp-abc-123456.py").write_bytes(b"hand = 1\n")
+    got = blueprint_service.get_document(1, "bp-abc-123456")
+    assert got["source"] == "hand = 1\n" and got["source_stale"] is True
