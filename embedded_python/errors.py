@@ -6,10 +6,11 @@ vocabulary lives in ``tests/tools/rejection_codes.py`` so the guard and the cont
 
 
 class BridgeError(Exception):
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, details: dict | None = None):
         super().__init__(message)
         self.code = code or "SERVICE_FAILED"
         self.message = message or ""
+        self.details = details or None
 
 
 __all__ = ["BridgeError"]

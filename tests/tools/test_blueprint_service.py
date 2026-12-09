@@ -4,6 +4,7 @@ The project service is faked at the state level: ``_project`` is the only thing 
 blueprint service reads, so the fixture installs one instead of building a scene.
 """
 import json
+import hashlib
 import sys
 from pathlib import Path
 
@@ -13,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
 import blueprint_service  # noqa: E402
 import project_service  # noqa: E402
+import signals  # noqa: E402
 from archive.project import create_project  # noqa: E402
 from errors import BridgeError  # noqa: E402
 
@@ -47,3 +49,57 @@ def test_ids_outside_the_pattern_are_refused(project):
 def test_scene_key_follows_the_open_project(project):
     assert project_service.scene_key(1) == "scene-1"
     assert project_service.scene_key(2) is None
+
+
+def test_save_writes_the_graph_and_the_module(project):
+    result = blueprint_service.save_document(1, {
+        "id": "bp-abc-123456", "name": "蓝图 1",
+        "graph": {"version": 1, "nodes": [], "edges": []}, "variables": [],
+        "python": "HANDLERS = {'start': [], 'tick': [], 'key_down': [], 'key_up': []}\n"})
+    assert result["source_stale"] is False
+    folder = project / "blueprints"
+    assert (folder / "bp-abc-123456.py").read_text(encoding="utf-8").startswith("HANDLERS")
+    document = json.loads((folder / "bp-abc-123456.json").read_text(encoding="utf-8"))
+    assert document["format"] == "corona.blueprint/1"
+    assert document["scene"] == "scene-1"
+    assert document["python"]["sha256"] == hashlib.sha256(
+        (folder / "bp-abc-123456.py").read_bytes()).hexdigest()
+
+
+def test_save_rejects_syntax_errors_without_writing(project):
+    payload = {"id": "bp-abc-123456", "name": "蓝图 1",
+               "graph": {"version": 1, "nodes": [], "edges": []}, "variables": [],
+               "python": "def broken(:\n"}
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.save_document(1, payload)
+    assert error.value.code == "BLUEPRINT_SYNTAX_ERROR"
+    assert error.value.details["line"] == 1
+    assert not (project / "blueprints").exists()
+
+
+def test_save_is_atomic_when_the_manifest_write_fails(monkeypatch, project):
+    base = {"id": "bp-abc-123456", "name": "旧名字",
+            "graph": {"version": 1, "nodes": [], "edges": []}, "variables": [],
+            "python": "旧代码\n"}
+    blueprint_service.save_document(1, base)
+    import archive.portable as portable
+    real_replace = portable.os.replace
+
+    def replace(source, target):
+        if str(target).endswith(".json"):
+            raise OSError("disk full")
+        return real_replace(source, target)
+
+    monkeypatch.setattr(portable.os, "replace", replace)
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.save_document(1, {**base, "name": "新名字", "python": "新代码\n"})
+    assert error.value.code == "SAVE_FAILED"
+    folder = project / "blueprints"
+    assert json.loads((folder / "bp-abc-123456.json").read_text(encoding="utf-8"))["name"] == "旧名字"
+    assert (folder / "bp-abc-123456.py").read_text(encoding="utf-8") == "新代码\n"
+
+
+def test_failure_payload_carries_details():
+    error = BridgeError("BLUEPRINT_SYNTAX_ERROR", "第 1 行", details={"line": 1})
+    assert signals.failure_payload(error) == {"code": "BLUEPRINT_SYNTAX_ERROR",
+                                              "message": "第 1 行", "details": {"line": 1}}
