@@ -194,6 +194,24 @@ def save_document(scene, payload):
     return {"id": blueprint_id, "updated_at": updated_at, "source_stale": False}
 
 
+def delete_document(scene, blueprint_id):
+    """Remove a document and its module; missing files are not an error."""
+    root = _open_root()
+    _require_scene(scene)
+    blueprint_id = _blueprint_id(blueprint_id)
+    removed = False
+    for path in (_document_path(root, blueprint_id), _module_path(root, blueprint_id)):
+        try:
+            path.unlink()
+            removed = True
+        except FileNotFoundError:
+            continue
+        except OSError as error:
+            raise BridgeError("SAVE_FAILED", f"Cannot delete blueprint {blueprint_id}: {error}") from error
+    return {"deleted": removed}
+
+
 signals.register("blueprint.list", lambda payload: list_documents(payload.get("scene")))
 signals.register("blueprint.get", lambda payload: get_document(payload.get("scene"), payload.get("id")))
 signals.register("blueprint.save", lambda payload: save_document(payload.get("scene"), payload))
+signals.register("blueprint.delete", lambda payload: delete_document(payload.get("scene"), payload.get("id")))
