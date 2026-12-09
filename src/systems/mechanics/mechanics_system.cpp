@@ -78,6 +78,9 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     // 常量：时间步、摩擦、休眠、惯量下限等（可按手感调参）
     const float friction_coeff = 0.35f;                                  // 动态（滑动）摩擦系数
     const float static_friction_coeff = 0.55f;                           // 静摩擦系数（坡面防微滑）
+    const float floor_eps = 0.01f;                                       // 地板接触容差
+    const float low_vel_threshold = 0.05f;                               // 地板低速衰减阈值
+    const float zero_vel_threshold = 0.01f;                              // 地板速度归零阈值
     const float sleep_threshold = 0.05f;                                 // 休眠速度阈值
     const float sleep_time_needed = 0.4f;                                // 静止多久后休眠
     const float min_inertia = 0.0001f;                                   // 最小转动惯量，防止除零
@@ -97,6 +100,12 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     auto scene_storage = Corona::all_scenes();
 
     ktm::fvec3 gravity = make_fvec3(0.0f, -9.8f, 0.0f);  // m/s²
+    // Environment floor. Inactive until an enabled scene carries an environment: the engine has
+    // no implicit floor when a scene never authored one. With several environments in one step
+    // the last enabled scene wins (the GPU floor stage takes one set of parameters per step).
+    bool floor_active = false;
+    float floor_y = 0.0f;
+    float floor_restitution = 0.6f;
 
     std::vector<std::uintptr_t> mechanics_handles;  // 本帧参与物理的 mechanics 去重列表
     mechanics_handles.reserve(64);
@@ -121,8 +130,11 @@ void MechanicsSystem::update_physics(float fixed_dt) {
 
         // 若绑定了 environment：覆盖重力；接触只来自场景三角形。
         if (scene.environment != 0) {
-            if (const auto* env = SharedDataHub::instance().try_environment(scene.environment)) {
+            if (const auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(scene.environment)) {
                 gravity = env->gravity;
+                floor_y = env->floor_y;
+                floor_restitution = env->floor_restitution;
+                floor_active = true;
             }
         }
 
@@ -1091,10 +1103,22 @@ void MechanicsSystem::update_physics(float fixed_dt) {
         // triangle support below wakes the body for pose integration.
         const bool apply_velocity_locks = !impl_->body(h).sleeping;
 
-        // No implicit floor: absent triangle support means free fall at any height.
-        if (impl_->body(h).sleeping && !supported_bodies.contains(h)) {
-            impl_->body(h).sleeping = false;
-            impl_->body(h).reset_sleep_timer = true;
+        // A sleeping body stays asleep only while something holds it: triangle support or the
+        // environment floor. Re-test the current pose rather than the predicted box, so a floor
+        // lowered under a resting body wakes it on this step.
+        if (impl_->body(h).sleeping) {
+            bool supported = supported_bodies.contains(h);
+            if (!supported && floor_active) {
+                const auto& tx = step_transforms.at(data.transform_handle);
+                const float bottom = world_aabb_min_y(tx, data.local_min, data.local_max);
+                const bool floating = bottom > floor_y + floor_eps + 1e-4f;
+                const bool sunk = bottom < floor_y - floor_eps;
+                supported = !floating && !sunk;
+            }
+            if (!supported) {
+                impl_->body(h).sleeping = false;
+                impl_->body(h).reset_sleep_timer = true;
+            }
         }
 
         const bool advance = !impl_->body(h).sleeping && frame_params[h].body_type == BodyType::Dynamic;
@@ -1126,6 +1150,84 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     if (!flush_final_poses()) return;
     (void)gpu_batch.flush();  // An empty pose set still installs the integrated state.
 
+    // --- 阶段 6b：环境地板 ---
+    // The GPU stage keeps candidate impulses separate until the CPU has confirmed the transform
+    // it would write. An external edit that landed during the step cancels that body's response,
+    // exactly like the pose writeback above.
+    std::vector<GpuFloorSleepPipeline::FloorInput> floor_inputs;
+    std::vector<std::size_t> floor_targets;
+    std::vector<std::uint8_t> accepted_floor;
+    bool floor_evaluated = false;
+    if (floor_active) {
+        floor_inputs.reserve(mechanics_data.size());
+        floor_targets.reserve(mechanics_data.size());
+        for (std::size_t i = 0; i < mechanics_data.size(); ++i) {
+            if (impl_->shutdown_requested.load(std::memory_order_acquire)) {
+                return;
+            }
+            const auto& data = mechanics_data[i];
+            const auto h = data.handle;
+            const auto fp_it = frame_params.find(h);
+            if (fp_it == frame_params.end() || fp_it->second.body_type != BodyType::Dynamic) continue;
+            auto& body = impl_->body(h);
+            if (body.sleeping) continue;  // support/wake was decided before pose integration
+            // Before the import backfills the AABB the box would be a point at the origin; the
+            // collision mesh is absent then too, so the floor waits for the same readiness.
+            if (!data.is_skinned) {
+                const auto* mech_bounds = Corona::find_bounds(h);
+                if (mech_bounds == nullptr || !mech_bounds->valid) continue;
+            }
+            const auto& transform = step_transforms.at(data.transform_handle);
+            ktm::fvec3 floor_min, floor_max, floor_center;
+            world_aabb_from_local_bounds(transform, data.local_min, data.local_max, floor_min, floor_max,
+                                         floor_center);
+            (void)floor_max;
+            GpuFloorSleepPipeline::FloorInput input;
+            input.body = body_state_indices.at(h);
+            input.center = {floor_center.x, floor_center.y, floor_center.z};
+            input.inertia_inv = {data.inertia_inv_body.x, data.inertia_inv_body.y,
+                                 data.inertia_inv_body.z};
+            // Per-vertex lowest sampling (used for skinned meshes) is not wired yet: the box
+            // centre is the lever arm, and delta_y still corrects the pose because the row is
+            // marked non-skinned.
+            input.lowest = {floor_center.x, floor_min.y, floor_center.z};
+            const auto floor_rotation = body.orientation_quat.matrix3x3();
+            for (std::size_t col = 0; col < 3; ++col)
+                for (std::size_t row = 0; row < 3; ++row)
+                    input.rotation[col * 3 + row] = floor_rotation[col][row];
+            input.mass = fp_it->second.mass;
+            input.bottom = floor_min.y;
+            input.linear_lock = body.linear_lock;
+            input.angular_lock = body.angular_lock;
+            input.skinned = false;
+            input.enabled = true;
+            floor_inputs.push_back(input);
+            floor_targets.push_back(i);
+        }
+        const auto floor_contacts = impl_->gpu_floor_sleep->evaluate_floor(floor_inputs,
+            {floor_y, floor_eps, floor_restitution, gravity.y, fixed_dt, low_vel_threshold,
+             zero_vel_threshold, friction_coeff, static_friction_coeff});
+        floor_evaluated = true;
+        accepted_floor.assign(floor_inputs.size(), 0);
+        for (std::size_t i = 0; i < floor_contacts.size(); ++i) {
+            if (impl_->shutdown_requested.load(std::memory_order_acquire)) {
+                return;
+            }
+            if (!floor_contacts[i].contact) continue;
+            const auto& data = mechanics_data[floor_targets[i]];
+            const auto h = data.handle;
+            auto* tx_w = Corona::find_transform(data.transform_handle);
+            if (tx_w == nullptr) continue;
+            auto& expected = step_transforms.at(data.transform_handle);
+            if (!same_transform(*tx_w, expected)) continue;
+            if (!(impl_->body(h).linear_lock & kLockAxisY)) {
+                tx_w->position.y += floor_contacts[i].delta_y;
+            }
+            expected = *tx_w;
+            accepted_floor[i] = 1;
+        }
+    }
+
     // Measure residual overlap on the predicted contact plane after the final
     // translation correction. Testing predicted depth alone continually
     // resets quiet stacks because that pose still contains the gravity step.
@@ -1148,6 +1250,12 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     for (const auto& data : mechanics_data) {
         auto& body = impl_->body(data.handle);
         body.last_transform = step_transforms.at(data.transform_handle);
+    }
+
+    // Rebound velocities are committed on the same device state the sleep test reads. Only a
+    // step that evaluated the floor has a pending evaluation to commit.
+    if (floor_evaluated) {
+        impl_->gpu_floor_sleep->commit_floor(accepted_floor, &gpu_batch);
     }
 
     phase.emplace("physics.sleep");
@@ -1327,7 +1435,7 @@ void MechanicsSystem::update_physics(float fixed_dt) {
 //
 // 数据流：CPU 动画采样/FK/IK → 骨骼矩阵上传 → GPU 蒙皮/AABB 归约 →
 //         GPU 拷贝到 vertexBuffer/vertexStorageBuffer。绑定顶点和权重缓存在 GPU。
-//         LOD0 直接供 GPU 碰撞消费；仅活跃 Vision 相机请求 CPU 顶点副本。
+//         LOD0 GPU 输出同时供碰撞和 Vision 消费。
 //         GPU 失败直接向系统错误处理器传播，不发布该批结果或继续物理步进。
 //
 // LOD1..N 经 GeometrySystem::get_skinning_lod_targets() 借出引用计数句柄和源 LOD
@@ -1369,19 +1477,6 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
     // The next physics step replaces it (also discarding earlier catch-up samples).
     const auto& pending_ik_updates = impl_->deferred_ik_target_updates;
 
-    // Vision still imports CPU geometry; rasterization and mechanics consume GPU buffers.
-    bool vision_readback = false;
-    for (const auto& enabled_scene : Corona::all_scenes()) {
-        if (!enabled_scene.enabled) continue;
-        for (auto camera_handle : enabled_scene.camera_handles) {
-            auto camera = Corona::find_camera(camera_handle);
-            if (camera && camera->surface && camera->render_backend == CameraRenderBackend::Vision) {
-                vision_readback = true;
-                break;
-            }
-        }
-        if (vision_readback) break;
-    }
     std::vector<std::uint64_t> active_gpu_keys;
     const auto invalidate_skin = [&](std::uintptr_t key) {
         impl_->skinned_collision_cache.erase(key);
@@ -1392,7 +1487,10 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         const bool had_skin = geometry->is_skinned || geometry->skeleton_cache_model_id != 0;
         geometry->is_skinned = false;
         geometry->skinned_aabb_valid = false;
-        geometry->skinned_cpu_vertices.clear();
+        {
+            std::lock_guard lock(hub.skinned_output_mutex);
+            geometry->skinned_mesh_outputs.clear();
+        }
         geometry->skeleton_cache_model_id = 0;
         geometry->bone_name_to_node_idx.clear();
         geometry->leaf_bone_names.clear();
@@ -1418,10 +1516,10 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         std::vector<Resource::IkChain> chains;
         std::vector<std::array<float, 16>> locals, finals;
         std::vector<GpuSkinningPipeline::Request> requests;
-        std::vector<Horizon::HardwareBuffer> vertex_targets, storage_targets;
+        std::vector<HardwareBuffer> vertex_targets, storage_targets;
         std::unordered_map<std::uint64_t, std::size_t> lod0_meshes;
         std::vector<GpuCollisionPipeline::VertexSource> collision_sources;
-        std::vector<std::vector<std::byte>> blobs;
+        std::vector<SkinnedMeshOutput> outputs;
         ktm::fvec3 bounds_min{}, bounds_max{};
         bool bounds_valid{}, collision_ready{};
     };
@@ -1433,8 +1531,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
                geometry.gpu_build_state == GeometryDevice::GpuBuildState::Ready &&
                geometry.mesh_handles.size() == job.mesh_count)) return false;
         for (std::size_t i = 0; i < job.mesh_count; ++i) {
-            if (!geometry.mesh_handles[i].vertexBuffer.same_resource(job.vertex_targets[i]) ||
-                !geometry.mesh_handles[i].vertexStorageBuffer.same_resource(job.storage_targets[i])) return false;
+            if (geometry.mesh_handles[i].vertexBuffer != job.vertex_targets[i] ||
+                geometry.mesh_handles[i].vertexStorageBuffer != job.storage_targets[i]) return false;
         }
         return true;
     };
@@ -1508,8 +1606,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
 
         // ---- 第 4 步：brief 写锁释放 IK 锚点 + 拷出 buffer 句柄 ----
         // HardwareBuffer 为引用计数句柄，可拷贝；拷出后锁外提交 GPU 蒙皮和拷贝。
-        std::vector<Horizon::HardwareBuffer> vbufs;
-        std::vector<Horizon::HardwareBuffer> vstoragebufs;
+        std::vector<HardwareBuffer> vbufs;
+        std::vector<HardwareBuffer> vstoragebufs;
         std::size_t mesh_count = 0;
         std::vector<Resource::IkChain> ik_chains;  // 锁外跑 CCD 用（拷出避免持锁）
         EntityId ik_transform_handle = 0;
@@ -1590,8 +1688,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         job.storage_targets = vstoragebufs;
         const auto append_request = [&](std::size_t mi, std::size_t lod_index,
                                         const auto& vertices, const auto& weights,
-                                        const Horizon::HardwareBuffer& vb,
-                                        const Horizon::HardwareBuffer& sb, bool readback) {
+                                        const HardwareBuffer& vb,
+                                        const HardwareBuffer& sb) {
             if (vertices.empty() || weights.size() != vertices.size()) return;
             // Unloaded LODs have no GPU consumer and must not consume work/cache space.
             if (lod_index != 0 && !vb && !sb) return;
@@ -1599,20 +1697,20 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
             auto [entry, inserted] = impl_->gpu_skinning_keys.try_emplace(identity, 0);
             if (inserted) entry->second = impl_->next_gpu_skinning_key++;
             const auto key = entry->second;
-            job.requests.push_back({key, model_id, vertices, weights, vb, sb, readback, true});
+            job.requests.push_back({key, model_id, vertices, weights, vb, sb, false, true});
             if (lod_index == 0) job.lod0_meshes.emplace(key, mi);
         };
         for (std::size_t mi = 0; mi < mesh_count && mi < scene.data.meshes.size(); ++mi) {
             const auto& mesh = scene.data.meshes[mi];
             if (mesh.bone_weights.empty() || mesh.bone_weights.size() != mesh.vertices.size()) continue;
-            append_request(mi, 0, mesh.vertices, mesh.bone_weights, vbufs[mi], vstoragebufs[mi], vision_readback);
+            append_request(mi, 0, mesh.vertices, mesh.bone_weights, vbufs[mi], vstoragebufs[mi]);
             for (const auto& target : lod_targets[mi]) {
                 const std::size_t li = target.source_lod_index;
                 if (li >= mesh.lod_levels.size()) continue;
                 const auto& lod = mesh.lod_levels[li];
                 if (lod.vertices.empty() || lod.indices.empty()) continue;
                 append_request(mi, li + 1, lod.vertices, lod.bone_weights,
-                               target.vertex_buffer, target.storage_buffer, false);
+                               target.vertex_buffer, target.storage_buffer);
             }
         }
         frame_jobs.push_back(std::move(job));
@@ -1718,7 +1816,17 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
     // held while recording, submitting or waiting.
     std::vector<GpuSkinningPipeline::Batch> skin_batches;
     skin_batches.reserve(frame_jobs.size());
-    for (const auto& job : frame_jobs) skin_batches.push_back({job.requests, job.finals});
+    std::unique_lock output_lock(hub.skinned_output_mutex);
+    for (auto& job : frame_jobs) {
+        if (const auto* geometry = Corona::find_geometry(job.geometry)) {
+            for (auto& request : job.requests) {
+                const auto mesh = job.lod0_meshes.find(request.key);
+                if (mesh == job.lod0_meshes.end()) continue;
+                request.output_target = geometry->skinning_write_buffer(mesh->second, job.model, request.vertices.size_bytes());
+            }
+        }
+        skin_batches.push_back({job.requests, job.finals});
+    }
     std::vector<GpuSkinningPipeline::Result> skin_results;
     if (!skin_batches.empty()) {
         Corona::Diagnostics::PhaseScope skin_phase{"Mechanics", "skinned:gpu_skinning"};
@@ -1731,14 +1839,12 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
     std::size_t result_offset = 0;
     for (auto& job : frame_jobs) {
         Corona::Diagnostics::PhaseScope job_phase{"Mechanics", "skinned:collision_refresh"};
-        std::unordered_map<std::size_t, GpuSkinningPipeline::Result> lod0_results;
-        job.blobs.resize(job.mesh_count);
+        job.outputs.resize(job.mesh_count);
         for (std::size_t i = 0; i < job.requests.size(); ++i) {
             auto& result = skin_results.at(result_offset++);
             const auto mesh = job.lod0_meshes.find(result.key);
             if (mesh == job.lod0_meshes.end()) continue;
-            job.blobs[mesh->second] = std::move(result.vertices);
-            lod0_results.emplace(mesh->second, std::move(result));
+            job.outputs[mesh->second] = {std::move(result.output), job.model, result.pose_revision, result.min_xyz, result.max_xyz};
         }
         { auto geometry = Corona::find_geometry(job.geometry);
           if (!geometry || !still_current(*geometry, job)) continue; }
@@ -1779,23 +1885,23 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
                 job.bounds_valid = true;
             };
             for (const auto& segment : sc.submeshes) {
-                const auto output = lod0_results.find(segment.source_mesh_index);
-                if (output == lod0_results.end()) {
+                if (segment.source_mesh_index >= job.outputs.size() || !job.outputs[segment.source_mesh_index].vertices) {
                     include_point(segment.bind_min);
                     include_point(segment.bind_max);
                     continue;
                 }
-                job.collision_sources.push_back({output->second.output, segment.vertex_base,
-                                                segment.vertex_count, segment.source_transform, output->second.pose_revision});
-                job.pose_revision ^= output->second.pose_revision + 0x9e3779b97f4a7c15ULL +
+                const auto& output = job.outputs[segment.source_mesh_index];
+                job.collision_sources.push_back({output.vertices, segment.vertex_base,
+                                                segment.vertex_count, segment.source_transform, output.revision});
+                job.pose_revision ^= output.revision + 0x9e3779b97f4a7c15ULL +
                     (job.pose_revision<<6) + (job.pose_revision>>2);
                 const auto matrix = make_fmat4x4_colmajor(segment.source_transform);
                 // Transform the GPU-reduced source box, never scan skinned CPU positions.
                 for (int corner = 0; corner < 8; ++corner) {
                     const auto p = matrix * make_fvec4(
-                        (corner & 1) ? output->second.max_xyz[0] : output->second.min_xyz[0],
-                        (corner & 2) ? output->second.max_xyz[1] : output->second.min_xyz[1],
-                        (corner & 4) ? output->second.max_xyz[2] : output->second.min_xyz[2], 1);
+                        (corner & 1) ? output.max_xyz[0] : output.min_xyz[0],
+                        (corner & 2) ? output.max_xyz[1] : output.min_xyz[1],
+                        (corner & 4) ? output.max_xyz[2] : output.min_xyz[2], 1);
                     include_point(make_fvec3(p.x, p.y, p.z));
                 }
             }
@@ -1803,11 +1909,18 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         }
     }
     std::vector<GpuCollisionPipeline::VertexUpdate> collision_updates;
-    for (const auto& job : frame_jobs)
-        if (job.collision_ready) collision_updates.push_back({job.geometry, job.collision_sources, dt});
+    bool shared_collision_input = false;
+    for (const auto& job : frame_jobs) {
+        if (!job.collision_ready) continue;
+        collision_updates.push_back({job.geometry, job.collision_sources, dt});
+        shared_collision_input = shared_collision_input || std::any_of(job.requests.begin(), job.requests.end(),
+            [](const auto& request) { return static_cast<bool>(request.output_target); });
+    }
     if (!collision_updates.empty()) {
         Corona::Diagnostics::PhaseScope collision_phase{"Mechanics", "skinned:gpu_collision"};
-        impl_->gpu_collision->update_vertices(collision_updates, false);
+        // A shared skin output can change queue-family ownership immediately after
+        // publication. Finish every collision read of it before releasing the lock.
+        impl_->gpu_collision->update_vertices(collision_updates, shared_collision_input);
     }
 
     // Publish only after both batches succeed. Revalidate identity because scene
@@ -1818,8 +1931,7 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         {
             auto geometry = Corona::find_geometry(job.geometry);
             if (geometry && still_current(*geometry, job)) {
-                geometry->skinned_cpu_vertices = vision_readback
-                    ? std::move(job.blobs) : std::vector<std::vector<std::byte>>{};
+                geometry->skinned_mesh_outputs = std::move(job.outputs);
                 geometry->skinned_aabb_valid = job.bounds_valid;
                 geometry->skin_pose_revision = job.pose_revision;
                 if (job.bounds_valid) {
@@ -1829,6 +1941,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
             }
         }
     }
+
+    output_lock.unlock();
 
     // Prepare one new resident mesh per animation update, including Phantom and
     // paused scenes. Never wait for background compilation just to do optional

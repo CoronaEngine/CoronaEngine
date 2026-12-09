@@ -8,7 +8,7 @@ from _restir_cpu import body
 from test_gi_ideal_glass import PROGRAM, ROOT
 
 TEMP = ROOT / '.workspace/tmp/restir-gi-signal-mis-20261115/signals'
-SOURCE = ROOT / 'vision/src/base/integral/integrator.cpp'
+SOURCE = ROOT / 'src/vision/base/integral/integrator.cpp'
 
 
 def run(program, name):
@@ -64,7 +64,7 @@ int main(){try{
 
 
 def test_actual_per_plane_signal_events_keep_prefix_and_remove_fresh_once():
-    source = (ROOT / 'vision/src/render_core/integrator/restir/gi/restir_gi.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/render_core/integrator/restir/gi/restir_gi.cpp').read_text(encoding='utf-8-sig')
     helpers = []
     for signature in ('void gi_signal_switch_plane(', 'void gi_signal_commit(', 'void gi_signal_commit_visit('):
         assert signature in source, f'GI per-plane production helper missing: {signature}'
@@ -73,10 +73,10 @@ def test_actual_per_plane_signal_events_keep_prefix_and_remove_fresh_once():
     assert 'capture.on_signal =' in source, 'GI signal events are not connected to plane accumulation'
     declaration, implementation = body(source, 'capture.on_signal =')
     callback = declaration + implementation + ';'
-    policy = (ROOT / 'vision/src/base/scattering/gi_ideal_glass.h').read_text(encoding='utf-8-sig')
+    policy = (ROOT / 'src/vision/base/scattering/gi_ideal_glass.h').read_text(encoding='utf-8-sig')
     declaration, implementation = body(policy, 'Bool gi_camera_emission_owned_by_di(')
     helpers.append(declaration + implementation)
-    native = (ROOT / 'vision/src/render_core/integrator/restir/gi/restir_gi_denoiser.h').read_text(encoding='utf-8-sig')
+    native = (ROOT / 'src/vision/render_core/integrator/restir/gi/restir_gi_denoiser.h').read_text(encoding='utf-8-sig')
     native_helpers = []
     for signature in ('Float native_reblur_combine_hit(', 'Float4 native_reblur_commit('):
         declaration, implementation = body(native, signature)

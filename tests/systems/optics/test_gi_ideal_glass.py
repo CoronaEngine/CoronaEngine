@@ -11,8 +11,8 @@ import tempfile
 
 from _restir_cpu import body
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'vision/src').is_dir())
-HEADER = ROOT / 'vision/src/base/scattering/gi_ideal_glass.h'
+ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'src/vision').is_dir())
+HEADER = ROOT / 'src/vision/base/scattering/gi_ideal_glass.h'
 TEMP = ROOT / '.workspace/tmp/optics-tests/gi-ideal-glass'
 
 PROGRAM = r'''
@@ -187,7 +187,7 @@ def test_branch_depth_and_incident_direction_distinguish_revisited_endpoints():
 
 
 def test_actual_material_sample_dispatch_preserves_default_and_individual_normal_paths():
-    source = (ROOT / 'vision/src/base/scattering/material.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/base/scattering/material.cpp').read_text(encoding='utf-8-sig')
     helpers = HEADER.read_text(encoding='utf-8-sig')
     extracted = []
     for text, signature in ((helpers, 'BSDFSample gi_ideal_glass_branch('),
@@ -265,7 +265,7 @@ int main(){
 
 
 def test_actual_gi_dielectric_sampling_enumeration_continuous_evaluation_and_guides_agree():
-    source = (ROOT / 'vision/src/render_core/material/principled_bsdf.cpp').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/render_core/material/principled_bsdf.cpp').read_text(encoding='utf-8-sig')
     declaration, implementation = body(source, 'class GIIdealDielectricLobe final')
     class_source = declaration + implementation + ';'
     helpers = HEADER.read_text(encoding='utf-8-sig')

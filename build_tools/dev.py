@@ -9,9 +9,11 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from build_tools.git_workspace import (ensure_workspace, head_on_remote, inspect_workspace,
-                                      remote_version_advice, sync_workspace)
+                                      print_stale_local_paths, remote_version_advice,
+                                      stale_workspace_paths, sync_workspace)
 from build_tools.git_tool import ensure_git
 from build_tools.ninja_tool import ensure_ninja
+from build_tools.tooling import ensure_proxy_bypass, ensure_tools_on_path
 from build_tools.paths import LOCAL_RECIPES, REPO_ROOT
 from build_tools.source_workspaces import WORKSPACES, find_workspace, rewrite_pin
 from build_tools.workflow import (
@@ -162,6 +164,11 @@ def install(configuration: str, target_family: str, *, update: bool = False) -> 
 
 
 def execute(args: argparse.Namespace) -> None:
+    # dev.py runs inside .venv but nothing activates it; make the environment's
+    # console scripts (conan, ninja) resolvable by every child process, and keep
+    # the hosts whose downloads are faster directly off the inherited proxy.
+    ensure_tools_on_path()
+    ensure_proxy_bypass()
     targets = args.targets or [DEFAULT_TARGET]
     configuration = args.configuration
     target_family = args.target_family or target_family_for_targets(targets)
@@ -180,6 +187,9 @@ def execute(args: argparse.Namespace) -> None:
                 print(status.summary())
                 for note in status.advice():
                     print(f"[WARN] {note}")
+                # Edits left on paths the lock no longer contains are the one kind of
+                # local change that cannot be merged back; surface them without a build.
+                print_stale_local_paths(workspace, stale_workspace_paths(REPO_ROOT, workspace))
                 for note in remote_version_advice(REPO_ROOT, workspace):
                     print(f"[WARN] {note}")
         run_command(("conan", "--version"), cwd=REPO_ROOT)
@@ -254,7 +264,7 @@ def create_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        execute(create_parser().parse_args(argv))
+        execute(create_parser().parse_intermixed_args(argv))
         return 0
     except CommandError as error:
         print(f"[ERROR] {error}", file=sys.stderr)

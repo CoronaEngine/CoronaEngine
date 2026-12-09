@@ -21,8 +21,6 @@
 
 #include "cef/browser_manager.h"
 #include "cef/cef_client.h"
-#include "cef/native_api_types.h"
-#include "collaborative_editor_runtime.h"
 
 namespace Corona::Systems {
 
@@ -45,7 +43,7 @@ void create_initial_frontend_tab() {
     }
 
     const int tab_id = UI::BrowserManager::instance().create_tab(
-        Utils::path_to_utf8(frontend_index), "/StartScreen", UI::TabKind::MainWorkspace, 1920, 1080);
+        Utils::path_to_utf8(frontend_index), "/MainPage", UI::TabKind::MainWorkspace, 1920, 1080);
     CFW_LOG_INFO("UiSystem: Initial Vue/CEF tab created: ID={}", tab_id);
 }
 
@@ -181,18 +179,11 @@ void UiSystem::update() {
 
     // CEF editor API callbacks share this thread. The watchdog can report a stall
     // only after the blocking callback returns.
-    UI::report_stuck_native_api_request();
-
     // System threads have the same failure mode one level down: a blocking storage
     // or resource lock inside update() freezes that system with no log line at all.
     // This main loop is the only thread guaranteed to keep ticking, so it is also
     // the watchdog for "which system is stuck in which stage".
     Corona::Diagnostics::report_stuck_thread_phases();
-
-    // Collaborative scene mutations must run on the UI/engine main thread and
-    // must not depend on the lifetime of a particular Vue network page.
-    UI::tick_collaborative_editor_runtime();
-    UI::tick_native_animation_updates();
 
     static UI::UiFrameRunner frame_runner;
     UI::UiFrameContext context{

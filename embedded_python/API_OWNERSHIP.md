@@ -1,42 +1,39 @@
 # API Ownership
 
-跨层契约按调用方分裂：Web 走 typed V8 具名绑定；Python 侧是**两组**——宿主支持（4 个 `m.def`
-加它们的载荷类型 `InputEvent`）与编辑器传输（服务派发器与项目会话）。Web 面与这两组都不重叠。
-JSON manifest 与脚本运行时契约都已删除；随脚本运行时一起留下的引擎对象模型也已删除（见"历史"）。
+跨层契约按调用方分裂，Python 侧只有**两组**，互不重叠：
 
-| 语义 | C++ owner | Python 侧 | Vue 侧 |
+| 语义 | C++ owner | Python 侧 | 调用方 |
 |---|---|---|---|
-| Web ↔ C++ | `src/systems/ui/cef/cef_v8_binding.cpp` 的 typed V8 具名绑定 | 不参与 | `src/api/editorApi.js` |
-| Web → Python 服务 | `src/systems/ui/editor_api/python_service_bridge.cpp`（只做传输） | `runtime/editor_host.py` 的服务白名单 | `corona.bridge.call` |
-| Python 宿主 ↔ C++ | `src/systems/script/python/host_support_bindings.cpp` 的 `send_log`、`drain_input_events`、`python_runtime_phase`、`should_stop`；`src/systems/ui/cef/cef_py_bind.cpp` 的 `active_project_path`、`active_project_session`、`register_python_script_service_dispatcher`、`unregister_python_script_service_dispatcher` | `runtime/native_engine.py` 只取模块，不包 schema | 不参与 |
-| 载荷类型 | 同一文件的 `InputEvent`（顶层，字段与 `input.dispatch` 同名） | 与 `drain_input_events` 同层；名字由 `host_support_bindings.cpp` 声明 | 不参与 |
+| 宿主支持 | [`host_support_bindings.cpp`](../src/systems/script/python/host_support_bindings.cpp) 的 `send_log`、`python_runtime_phase`、`should_stop` | `host/native.py`、`host/logging.py`、`host/lifecycle.py` | 宿主自身 |
+| 场景接口 | [`sdk_bridge.cpp`](../src/sdk_bridge/sdk_bridge.cpp) 注册的 `scene.*` / `actor.*` / `camera.*` / `model.*` | `bridge.py`（错误码出口）+ `CoronaEngine` 运行期命名空间（C++ 生成） | 编辑器脚本、MCP 工具与测试 |
+| 存档 | 无（纯 Python） | `archive/` | 直接调用 `archive.*` 的代码 |
+
+`dynamic_call` / `dynamic_functions` 由 [`dynamic_bindings.cpp`](../src/systems/script/python/dynamic_bindings.cpp)
+绑定，读的是进程级 `DynamicFunctionRegistry`——与 CEF 动态桥同一张表。`dynamic_bindings.cpp`
+还按名字里的 `.` 生成 `CoronaEngine.scene/actor/camera/model/engine` 命名空间，所以新增一个
+场景函数不需要任何 Python 改动。
+
+`mcp_server/` 不是第三组 API：它只经 `bridge.py` 调动态函数，不直接 import `host/native.py`，
+因此场景接口的 owner 仍然只有一个。
 
 ## 规则
 
-1. C++ 持有场景、Actor、资源、变换和 revision 的权威事实。
-2. Web 只能调用 typed V8 具名契约；不得再引入 api-name 表、caller 掩码或 JSON 传输。
-3. Python 只有一类入口：`CoronaEngine` 顶层的宿主支持（含 `InputEvent`）。编辑器语义
-   （场景、相机、窗口、项目）**不能**从 Python 直接到达 C++，只能经 Web 的 typed V8 或
-   Python 服务；跨层 adapter 不复制校验、状态机或错误码。这条规则有可执行断言兜底：
-   `test_python_native_surface.py` 拒绝任何引用场景操作层（`execute_scene_operation`、
-   `SceneRequest`、`SceneMethod`、`cef_scene_operations.h` 等）的 Python 绑定。
-4. 新增语义：Web 加一份 V8 具名绑定（`editor_operation_table.h` 里的一行），宿主支持再加
-   一个 `m.def`；两者都不再需要在 `tests/tools/` 的手写名单里逐名登记（逐名校验已删除）。
-   契约文档 `docs/interface-contract.md` 是手工维护的快照，改完接口要自己更新。禁止新增
-   第二份 schema。
-5. 服务调用只有一个入口：`corona.bridge.call` 经 `WebBridgeService` 白名单进入 Python，
-   Python 结果按 `{success, data, code}` 原样回传，不在中途重建 schema。
-6. **载荷类型跟着产出它的函数走**：`drain_input_events()` 是顶层函数，`InputEvent` 就留在
-   顶层。这条规则决定了宿主面的分组结构。
-7. **模块上不放大块能力**：引擎对象模型（`Scene`/`Actor`/`Camera`/…）曾经导出过一次，
-   仓内没有任何消费者，于是被删除。要不要重新给 Python 场景读写能力，是产品决定；
-   重启它应当是一次明确的、带调用方的设计，而不是把旧绑定搬回来。
+1. **一份 schema**：Python 侧只传名字和参数；参数形状由 `src/sdk_bridge` 拥有。
+   禁止在 Python 里定义第二套 desc/transform 校验。
+2. **只调已注册的名字**：`mcp_server/` 里的每个 `call("...")` 都必须能在 `src/sdk_bridge`
+   里找到；`CoronaEngine` 命名空间本身就是从注册表生成的。守卫测试
+   `tests/tools/test_python_native_surface.py` 会比对两张表。
+3. **错误只有一个出口**：`bridge.py` 把缺绑定翻成 `NATIVE_UNAVAILABLE`、把原生异常翻成
+   `SERVICE_FAILED`；`BridgeError` 原样上抛。码表在
+   [`tests/tools/rejection_codes.py`](../tests/tools/rejection_codes.py)。
+4. **archive 不依赖原生模块**：它不 import `host/`，也不 import `bridge.py`；解析失败抛
+   `ArchiveParseError`（自带 code），数据级问题进 `diagnostics`。
+5. **不把场景事实搬进 Python**：缓存只能是任务状态。读值永远来自 `dynamic_call`。
+6. **不重新引入已删的面**：`CoronaEngine.script` 对象模型、Web dispatcher、服务队列、
+   服务白名单、JSON 信封都不再存在；要重启其中任何一个，需要明确的设计与调用方。
 
 ## 历史
 
-`backend`、`CoronaCore`、`CoronaPlugin`、`utils`、`scripts`、`runtime.legacy*`、
-`script_runtime/`（含 `native_scene_adapter.py`）、`api/`（`editor_api.py`）、
-`FileScripts` 服务与 JSON manifest（api-name 表 + `EditorApiRegistry` +
-`NativeApiRegistry` + `_invoke_cpp_*` 绑定）均已删除，不提供兼容层。
-引擎对象模型（`engine_bindings.cpp` 的 `BindEngineObjectModel`、`CoronaEngine.script` 下的
-9 个类）随后也删除了：它是脚本运行时的脚本 API，随脚本运行时一起失去调用方。
+`backend`、`CoronaCore`、`CoronaPlugin`、`utils`、`scripts`、`script_runtime/`、`api/`、
+`plugins/`、`runtime/registry.py`、`runtime/editor_host.py` 的 `WebBridgeService` 与
+dispatcher，以及 JSON manifest 均已删除，不提供兼容层。

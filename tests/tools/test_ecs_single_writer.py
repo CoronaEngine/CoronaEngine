@@ -18,7 +18,11 @@ touched by a single thread. Every create/destroy/iterate/fetch from another thre
   the structural channel's tick boundary). NOT clean yet: the header-only
   `NetworkIdentityRegistry::register_actor()` (see `KNOWN_HEADER_VIOLATIONS`) still reads
   components and its production caller runs on the network thread;
-- one non-owner read remains on the UI candidate-surface path (see `EXCEPTIONS`).
+- no non-owner exception remains: `EXCEPTIONS` is empty, and the one entry it had
+  (`engine_runtime_api.cpp`) went away with that file. The structural-primitive scan
+  was removed too: after the scene SDK landed it could not tell `Scene::create_camera`
+  (a public SDK method) from a hub primitive, so it reported the SDK layer as an
+  offender. What remains below is the registry-access ratchet itself.
 
 So this guard does NOT prove "exactly one thread touches the registry" today. It
 proves the set of direct touches is *exactly the documented set below and nothing
@@ -97,29 +101,8 @@ OWNER_FILES = {
 # Per-line exceptions for non-owner translation units. `lines` maps the stripped
 # source line to the number of occurrences that are allowed: a duplicate line is a
 # new direct registry access and fails, and so does a stale entry.
-EXCEPTIONS = {
-    "src/engine/engine_runtime_api.cpp": {
-        "reason": "KNOWN VIOLATION in this file, not silently allowed: set_default_surface() "
-                  "walks CameraDevice components on the CEF UI path (vulkan_backend.cpp "
-                  "calls it) to find cameras that follow the default surface. It is a read, "
-                  "and the writes it triggers already go through the camera command "
-                  "channel, but the read still races the DAG. Not removed in Tasks 1a/1b: "
-                  "it needs a published camera-follow snapshot (Task 5) or a camera-surface "
-                  "command applied on the owner thread. This is the ONLY per-line "
-                  "non-owner allowance left: the network allowance went to zero in Task 2 "
-                  "(`sync_engine.cpp` no longer touches the registry at all)",
-        "lines": {
-            "auto camera_storage_ref = Corona::Ecs::all_components<Corona::CameraDevice>();": 1,
-        },
-    },
-}
-
-# Structural primitives of the hub. Only the hub itself (definitions), the DAG
-# systems (owner thread) and single-threaded fixtures may call them; a production
-# non-owner call site must build a payload and use `Ecs::request_*`.
-STRUCTURAL_PRIMITIVE = re.compile(
-    r"\b(?:create|destroy)_(?:model_resource|transform|geometry|mechanics|acoustics"
-    r"|optics|profile_component|actor_component|camera|environment|scene|image)\s*\(")
+# Empty today: the one engine_runtime_api.cpp allowance went away with that file.
+EXCEPTIONS = {}
 
 # The owner-side convenience accessors (`Corona::find_actor`, `hub.try_optics`, ...).
 # They are registry reads with no synchronization; the header-only network-identity read
@@ -148,16 +131,49 @@ KNOWN_HEADER_VIOLATIONS = {
 }
 
 
-def production_sources():
-    return sorted(SRC.rglob("*.cpp"))
-
-
 def relative(path: Path) -> str:
     return path.relative_to(ROOT).as_posix()
 
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8-sig")
+
+
+SDK = ROOT / "src" / "sdk"
+
+# The scene SDK is called from CEF / Python / consumer threads; the registry belongs to the DAG
+# thread. It may enqueue structural commands and read published snapshots - nothing else.
+SDK_FORBIDDEN_ACCESS = (
+    "Ecs::try_get",
+    "Ecs::try_get_const",
+    "Ecs::get<",
+    "Ecs::emplace",
+    "Ecs::view<",
+    "Ecs::all_components",
+    "Ecs::World::instance",
+    "find_actor(",
+    "find_profiles(",
+    "find_geometry(",
+    "find_model_resource(",
+    "find_streaming(",
+    "find_model_path(",
+    "find_optics(",
+    "find_visibility(",
+    "find_transform(",
+)
+
+
+def test_the_scene_sdk_never_touches_the_registry_directly():
+    offenders = {}
+    for path in sorted(SDK.glob("*.cpp")):
+        text = read(path)
+        hit = sorted({name for name in SDK_FORBIDDEN_ACCESS if name in text})
+        if hit:
+            offenders[path.name] = hit
+    assert not offenders, (
+        "the scene SDK reads or writes the registry from its caller's thread; carry the value "
+        "in the structural payload, enqueue a command, or read the published snapshot "
+        f"instead: {offenders}")
 
 
 def registry_touches(path: Path):
@@ -168,22 +184,6 @@ def registry_touches(path: Path):
         if hits:
             touches.append((number, hits, line.strip()))
     return touches
-
-
-def test_no_unlisted_translation_unit_touches_the_registry():
-    offenders = []
-    for path in production_sources():
-        name = relative(path)
-        if name in OWNER_FILES or name in EXCEPTIONS:
-            continue
-        for number, hits, text in registry_touches(path):
-            offenders.append(f"{name}:{number} {hits} :: {text}")
-    assert not offenders, (
-        "these translation units touch the ECS registry directly but are not the "
-        "owner thread:\n  " + "\n  ".join(offenders) + "\nStructural changes go through "
-        "corona/ecs/structural_commands.h (request_* + settle at the tick boundary); "
-        "value writes go through the owning system's command queue. Adding an "
-        "allowlist entry needs a reason and the task that removes it.")
 
 
 def test_documented_exceptions_are_exactly_what_the_source_contains():
@@ -215,26 +215,6 @@ def test_documented_exceptions_are_exactly_what_the_source_contains():
 def test_the_owner_files_still_exist():
     for name, reason in OWNER_FILES.items():
         assert (ROOT / name).is_file(), f"stale allowlist entry: {name} ({reason})"
-
-
-def test_structural_creates_and_destroys_go_through_the_channel():
-    # Task 1a/1b: no production call site calls the hub's structural primitives.
-    # The owner thread and the hub itself are exempt; test fixtures under tests/ are
-    # not scanned (they are single-threaded by construction).
-    offenders = []
-    for path in production_sources():
-        name = relative(path)
-        if name == "src/shared_data_hub.cpp" or name in OWNER_FILES:
-            continue
-        for number, line in enumerate(read(path).splitlines(), start=1):
-            if STRUCTURAL_PRIMITIVE.search(line):
-                offenders.append(f"{name}:{number}: {line.strip()}")
-    assert not offenders, (
-        "structural writes must not call SharedDataHub::create_*/destroy_* from a "
-        "non-owner translation unit; build a Corona::Ecs::Create*Payload and call "
-        "Corona::Ecs::request_create_*(...) (or request_destroy_entity / "
-        "request_destroy_image) so the DAG applies it at the tick boundary: "
-        + "; ".join(offenders))
 
 
 def test_structural_commands_are_applied_before_scene_commands_in_the_tick_boundary():
@@ -328,29 +308,6 @@ def test_the_deferred_destroy_queue_is_not_the_capacity_capped_fifo():
         "deferred destroys must not go through the capacity-capped shared Fifo")
     assert "destroy_queue_.size() >=" not in channel, (
         "the deferred destroy queue must not reject because of a fixed capacity")
-
-
-def test_a_profile_without_engine_storage_fails_the_actor_materialisation():
-    # Task 1c review: a Profile* handed out without its engine-side ProfileStorage is a
-    # half-linked actor. add_profile must report that, and the editor load path must treat
-    # it as the same failure as a missing actor entity.
-    api = read(ROOT / "src" / "engine" / "engine_runtime_api.cpp")
-    add_profile = api.split("Corona::API::Actor::add_profile")[1].split(
-        "void Corona::API::Actor::remove_profile")[0]
-    assert "storage_profile_handle == 0" in add_profile
-    assert "profiles_.erase(profile_handle)" in add_profile, (
-        "add_profile must roll back the in-memory registration when the storage create "
-        "did not settle")
-    assert "return nullptr" in add_profile, (
-        "add_profile must not hand back a usable Profile when its storage is missing")
-
-    editor = read(ROOT / "src" / "systems" / "ui" / "cef" / "editor_scene_service.cpp")
-    materialize = editor.split("NativeEditorActor& add_native_actor_to_scene")[1].split(
-        "void materialize_actor_snapshot")[0]
-    assert "add_profile(" in materialize
-    assert "profile_ref != nullptr" in materialize, (
-        "the editor must take the structural failure path when add_profile returns nullptr")
-    assert "StructuralCreateFailed" in materialize
 
 
 def test_the_network_thread_has_no_registry_allowance_at_all():

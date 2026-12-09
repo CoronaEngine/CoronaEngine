@@ -47,10 +47,31 @@ struct SceneTag {
     std::uint64_t scene_id{0};
 };
 
+/// 场景成员的种类：actor 和 camera 共用一套关系。
+enum class SceneMemberKind : std::uint8_t {
+    Actor = 0,
+    Camera = 1,
+};
+
 /// 实体属于哪个场景，以及在场景内的稳定顺序（渲染/序列化都按它排序）。
+/// `SceneDevice::actor_handles / camera_handles` 是这份关系的派生缓存。
 struct SceneMember {
     Entity scene{kNullEntity};
     std::uint32_t order{0};
+    SceneMemberKind kind{SceneMemberKind::Actor};
+};
+
+/// 场景包围盒：由 Geometry 拥有，外部只读快照/查询。
+struct SceneBounds {
+    ktm::fvec3 min;
+    ktm::fvec3 max;
+    ktm::fvec3 center;
+    bool valid{false};
+    SceneBounds() {
+        min.x = min.y = min.z = 0.0f;
+        max.x = max.y = max.z = 0.0f;
+        center.x = center.y = center.z = 0.0f;
+    }
 };
 
 /// 父子层级（显式双向，避免每次查询时反查）。

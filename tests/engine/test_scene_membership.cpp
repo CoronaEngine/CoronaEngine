@@ -1,0 +1,196 @@
+// ============================================================================
+// 场景成员关系契约（P0 职责收敛）
+//
+// 唯一权威：Ecs::SceneMember + 场景实体的 Children（actor 与 camera 共用）。
+// 派生缓存：SceneDevice::actor_handles / camera_handles，只由边界重建函数写。
+//
+// 覆盖：
+//   1. AddActor/AddCamera 后缓存与关系一致（种类、顺序、active camera）
+//   2. Remove/Clear 只摘关系，重建后缓存同步
+//   3. 重复加入幂等，不产生重复项
+//   4. 跨场景移动时旧场景缓存同样被重建
+// ============================================================================
+#include <corona/ecs/access.h>
+#include <corona/ecs/actor_world.h>
+#include <corona/ecs/structural_commands.h>
+#include <corona/shared_data_hub.h>
+#include <corona/systems/geometry/scene_commands.h>
+
+#include <cstdio>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+void check(bool condition, const char* what, int line) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL line %d: %s\n", line, what);
+        ++g_failures;
+    }
+}
+#define CHECK(expr) check((expr), #expr, __LINE__)
+
+using Corona::Ecs::ActorWorld;
+using Corona::Ecs::SceneMember;
+using Corona::Ecs::SceneMemberKind;
+using Corona::Ecs::World;
+
+void settle() { (void)Corona::apply_pending_scene_commands(); }
+
+Corona::EntityId add_actor(Corona::EntityId scene, Corona::EntityId actor) {
+    Corona::push_scene_command(scene, Corona::SceneCommandKind::AddActor, actor);
+    settle();
+    return actor;
+}
+
+Corona::EntityId add_camera(Corona::EntityId scene, Corona::EntityId camera) {
+    Corona::push_scene_command(scene, Corona::SceneCommandKind::AddCamera, camera);
+    settle();
+    return camera;
+}
+
+/// 关系投影：缓存必须与 SceneMember 查询结果逐项一致。
+bool cache_matches_relation(Corona::EntityId scene_handle) {
+    const auto* scene = Corona::Ecs::try_get<Corona::SceneDevice>(scene_handle);
+    if (scene == nullptr) return false;
+    const auto scene_entity = ActorWorld::instance().find(scene_handle);
+    if (scene_entity == Corona::Ecs::kNullEntity) return false;
+
+    std::vector<Corona::EntityId> actors;
+    for (const auto entity : ActorWorld::instance().actors_in_scene(scene_entity)) {
+        actors.push_back(ActorWorld::instance().handle_of(entity));
+    }
+    std::vector<Corona::EntityId> cameras;
+    for (const auto entity : ActorWorld::instance().cameras_in_scene(scene_entity)) {
+        cameras.push_back(ActorWorld::instance().handle_of(entity));
+    }
+    return scene->actor_handles == actors && scene->camera_handles == cameras;
+}
+
+const SceneMember* member_of(const Corona::EntityId handle) {
+    const auto entity = ActorWorld::instance().find(handle);
+    if (entity == Corona::Ecs::kNullEntity) return nullptr;
+    return World::instance().try_get<SceneMember>(entity);
+}
+
+}  // namespace
+
+int main() {
+    using namespace Corona;
+
+    const auto scene_handle = Ecs::create_scene_entity(Ecs::CreateScenePayload{});
+    const auto other_scene = Ecs::create_scene_entity(Ecs::CreateScenePayload{});
+    const auto actor_a = Ecs::create_actor_entity(Ecs::CreateActorPayload{});
+    const auto actor_b = Ecs::create_actor_entity(Ecs::CreateActorPayload{});
+    const auto camera = Ecs::create_camera_entity(Ecs::CreateCameraPayload{});
+
+    auto* scene = Ecs::try_get<SceneDevice>(scene_handle);
+    auto* other = Ecs::try_get<SceneDevice>(other_scene);
+    CHECK(scene != nullptr && other != nullptr);
+    if (scene == nullptr || other == nullptr) return 1;
+
+    // ---- add actor / camera -------------------------------------------------------
+    add_actor(scene_handle, actor_a);
+    add_actor(scene_handle, actor_b);
+    CHECK((scene->actor_handles == std::vector<EntityId>{actor_a, actor_b}));
+    CHECK(scene->camera_handles.empty());
+    CHECK(cache_matches_relation(scene_handle));
+    const auto* member_a = member_of(actor_a);
+    CHECK(member_a != nullptr && member_a->kind == SceneMemberKind::Actor);
+    CHECK(member_a != nullptr && member_a->order == 0);
+
+    add_camera(scene_handle, camera);
+    CHECK((scene->camera_handles == std::vector<EntityId>{camera}));
+    CHECK((scene->actor_handles == std::vector<EntityId>{actor_a, actor_b}));
+    CHECK(scene->active_camera_handle == camera);
+    CHECK(cache_matches_relation(scene_handle));
+    const auto* member_cam = member_of(camera);
+    CHECK(member_cam != nullptr && member_cam->kind == SceneMemberKind::Camera);
+
+    // ---- duplicate add is idempotent ---------------------------------------------
+    add_actor(scene_handle, actor_a);
+    CHECK((scene->actor_handles == std::vector<EntityId>{actor_a, actor_b}));
+    CHECK(cache_matches_relation(scene_handle));
+
+    // ---- remove keeps the entity, only drops membership --------------------------
+    Corona::push_scene_command(scene_handle, SceneCommandKind::RemoveActor, actor_a);
+    settle();
+    CHECK((scene->actor_handles == std::vector<EntityId>{actor_b}));
+    CHECK(member_of(actor_a) == nullptr);
+    CHECK(member_of(actor_b) != nullptr);
+    CHECK(cache_matches_relation(scene_handle));
+
+    // ---- cross-scene move rebuilds the old scene's cache too ---------------------
+    add_actor(scene_handle, actor_a);
+    add_actor(other_scene, actor_a);
+    CHECK(scene->actor_handles == std::vector<EntityId>{actor_b});
+    CHECK((other->actor_handles == std::vector<EntityId>{actor_a}));
+    CHECK(cache_matches_relation(scene_handle));
+    CHECK(cache_matches_relation(other_scene));
+    CHECK(member_of(actor_a)->scene == ActorWorld::instance().find(other_scene));
+
+    // ---- clear: actors only, camera survives -------------------------------------
+    Corona::push_scene_command(other_scene, SceneCommandKind::ClearActors, 0);
+    settle();
+    CHECK(other->actor_handles.empty());
+    add_camera(other_scene, camera);
+    CHECK((other->camera_handles == std::vector<EntityId>{camera}));
+    Corona::push_scene_command(other_scene, SceneCommandKind::ClearCameras, 0);
+    settle();
+    CHECK(other->camera_handles.empty());
+    CHECK(other->active_camera_handle == 0);
+    CHECK(cache_matches_relation(other_scene));
+
+    // ---- bundle hook: creation and membership in one boundary -------------------
+    // The hook runs inside the bundle apply, so the AddActor command is queued before the
+    // boundary's scene drain. In this single-threaded fixture the structural apply is inline;
+    // the real DAG applies structural commands and then scene commands in the same tick.
+    Corona::Ecs::CreateActorBundlePayload bundle{};
+    bundle.after_create = [scene_handle](Corona::EntityId actor) {
+        Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
+    };
+    const auto created = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
+    CHECK(created.actor != 0);
+    CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b}));
+    settle();
+    CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b, created.actor}));
+    CHECK(cache_matches_relation(scene_handle));
+
+    // ---- destroy commands retire the relation entities (device lifetime is separate) -----
+    Corona::push_scene_command(scene_handle, SceneCommandKind::DestroyActor, actor_b);
+    settle();
+    CHECK((scene->actor_handles == std::vector<Corona::EntityId>{created.actor}));
+    CHECK(ActorWorld::instance().find(actor_b) == Corona::Ecs::kNullEntity);
+    CHECK(cache_matches_relation(scene_handle));
+
+    Corona::push_scene_command(other_scene, SceneCommandKind::DestroyCamera, camera);
+    settle();
+    CHECK(ActorWorld::instance().find(camera) == Corona::Ecs::kNullEntity);
+
+    Corona::push_scene_command(other_scene, SceneCommandKind::DestroyScene, 0);
+    settle();
+    CHECK(ActorWorld::instance().find(other_scene) == Corona::Ecs::kNullEntity);
+    CHECK(other->actor_handles.empty());
+    CHECK(other->camera_handles.empty());
+
+    // ---- cleanup ------------------------------------------------------------------
+    Corona::push_scene_command(scene_handle, SceneCommandKind::ClearActors, 0);
+    settle();
+    Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(actor_b));
+    Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(actor_a));
+    Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(camera));
+    Ecs::ActorWorld::instance().destroy_actor(ActorWorld::instance().find(created.actor));
+    for (const auto handle : {actor_a, actor_b, camera, created.actor, created.profile,
+                              created.optics, created.geometry, created.mechanics,
+                              created.transform, created.model_resource}) {
+        if (handle != 0) Ecs::destroy(handle);  // device entity, distinct from the relation entity
+    }
+    for (const auto handle : {scene_handle, other_scene}) {
+        const auto entity = Ecs::ActorWorld::instance().find(handle);
+        if (entity != Ecs::kNullEntity) World::instance().destroy(entity);
+        Ecs::destroy(handle);
+    }
+
+    if (g_failures == 0) std::printf("SceneMembershipTests: all checks passed\n");
+    return g_failures == 0 ? 0 : 1;
+}

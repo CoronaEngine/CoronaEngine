@@ -1,3 +1,5 @@
+
+
 add_executable(corona_engine_startup_config_tests
     test_engine_startup_config.cpp
     ${PROJECT_SOURCE_DIR}/examples/engine/startup_config.cpp)
@@ -36,7 +38,7 @@ set_tests_properties(EngineStartupConfigTests EngineStartupConfigDeploymentTests
 # and could never link. Nothing references it any more.
 
 add_executable(corona_vision_reblur_tests test_vision_reblur.cpp)
-target_include_directories(corona_vision_reblur_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+target_include_directories(corona_vision_reblur_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_reblur_tests PRIVATE
     corona::engine vision-all_libs vision-reblur-kernels)
 add_test(NAME VisionReblurTests COMMAND corona_vision_reblur_tests)
@@ -46,7 +48,7 @@ set_tests_properties(VisionReblurTests PROPERTIES
 
 if(TARGET vision-reblur-scheduler)
     add_executable(corona_vision_reblur_edsl_tests test_vision_reblur_edsl.cpp)
-    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_edsl_tests PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
     add_test(NAME VisionReblurEdslTests COMMAND corona_vision_reblur_edsl_tests)
@@ -55,12 +57,12 @@ if(TARGET vision-reblur-scheduler)
         RUN_SERIAL TRUE TIMEOUT 300)
 
     add_executable(corona_vision_reblur_replay test_vision_reblur_replay.cpp)
-    target_include_directories(corona_vision_reblur_replay PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+    target_include_directories(corona_vision_reblur_replay PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_replay PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
 
     add_executable(corona_vision_reblur_scheduler_tests test_vision_reblur_scheduler.cpp)
-    target_include_directories(corona_vision_reblur_scheduler_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+    target_include_directories(corona_vision_reblur_scheduler_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_scheduler_tests PRIVATE vision-reblur-scheduler nlohmann_json::nlohmann_json)
     add_test(NAME VisionReblurSchedulerTests COMMAND corona_vision_reblur_scheduler_tests
         --digest-fixture "${CMAKE_CURRENT_SOURCE_DIR}/data/reblur-scheduler-4.14.3.json")
@@ -77,7 +79,7 @@ if(TARGET test-thin-lens)
         RUN_SERIAL TRUE TIMEOUT 300)
 endif()
 add_executable(corona_vision_relax_scene_tests test_vision_relax_producers.cpp)
-target_include_directories(corona_vision_relax_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+target_include_directories(corona_vision_relax_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_relax_scene_tests PRIVATE corona::engine vision-all_libs vision-relax-filter)
 add_test(NAME VisionRelaxPT COMMAND corona_vision_relax_scene_tests pt)
 add_test(NAME VisionRelaxReSTIR COMMAND corona_vision_relax_scene_tests restir)
@@ -87,7 +89,7 @@ set_tests_properties(VisionRelaxPT VisionRelaxReSTIR VisionRelaxLifecycle PROPER
     RUN_SERIAL TRUE TIMEOUT 300)
 
 add_executable(corona_vision_relax_tests test_vision_relax.cpp test_vision_relax_passes.cpp)
-target_include_directories(corona_vision_relax_tests PRIVATE ${CMAKE_SOURCE_DIR}/vision/src)
+target_include_directories(corona_vision_relax_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_relax_tests PRIVATE vision-relax-filter)
 add_test(NAME VisionRelaxHelpers COMMAND corona_vision_relax_tests helpers)
 add_test(NAME VisionRelaxPrepass COMMAND corona_vision_relax_tests prepass)
@@ -107,6 +109,14 @@ set_tests_properties(VisionShaderBindingTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:ocarina-backend-vulkan-compute>"
     RUN_SERIAL TRUE TIMEOUT 120)
 
+add_executable(corona_vision_skinned_geometry_tests test_vision_skinned_geometry.cpp)
+target_include_directories(corona_vision_skinned_geometry_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/src/systems/mechanics ${CMAKE_SOURCE_DIR}/src/vision)
+target_link_libraries(corona_vision_skinned_geometry_tests PRIVATE corona::engine corona_mechanics_system vision-all_libs)
+add_test(NAME VisionSkinnedGeometryTests COMMAND corona_vision_skinned_geometry_tests)
+set_tests_properties(VisionSkinnedGeometryTests PROPERTIES
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>" RUN_SERIAL TRUE TIMEOUT 300)
+
 add_executable(corona_vision_engine_scene_tests
     test_vision_engine_scene.cpp
     test_vision_svgf_reprojection.cpp
@@ -114,18 +124,20 @@ add_executable(corona_vision_engine_scene_tests
 target_include_directories(corona_vision_engine_scene_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src/systems/optics
-    ${CMAKE_SOURCE_DIR}/vision/src)
+    ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_engine_scene_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionEngineSceneTests COMMAND corona_vision_engine_scene_tests)
 add_test(NAME VisionCameraSettingsTests COMMAND corona_vision_engine_scene_tests --cpu-only)
 add_test(NAME VisionSharedDisplayTests COMMAND corona_vision_engine_scene_tests --shared-display)
+add_test(NAME VisionSunDirectionTests COMMAND corona_vision_engine_scene_tests --sun-direction)
 add_test(NAME VisionHotfixRendererTests COMMAND corona_vision_engine_scene_tests --hotfix)
 set_tests_properties(VisionHotfixRendererTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
     RUN_SERIAL TRUE TIMEOUT 300)
 add_test(NAME VisionImportedEmissionTests COMMAND corona_vision_engine_scene_tests --imported-emission)
-set_tests_properties(VisionCameraSettingsTests VisionSharedDisplayTests VisionImportedEmissionTests PROPERTIES
+add_test(NAME VisionModelBaseColorTests COMMAND corona_vision_engine_scene_tests --model-base-color)
+set_tests_properties(VisionCameraSettingsTests VisionSharedDisplayTests VisionSunDirectionTests VisionImportedEmissionTests VisionModelBaseColorTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
     RUN_SERIAL TRUE TIMEOUT 300)
 set_tests_properties(VisionEngineSceneTests PROPERTIES
@@ -137,7 +149,7 @@ add_executable(corona_vision_restir_estimator_tests
     test_vision_restir_continuation.cpp
     test_vision_principled_stable_planes.cpp)
 target_include_directories(corona_vision_restir_estimator_tests PRIVATE
-    ${CMAKE_SOURCE_DIR}/vision/src)
+    ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_restir_estimator_tests PRIVATE
     corona::engine vision-all_libs vision-integrator-ReSTIR)
 add_test(NAME VisionReSTIREstimatorTests COMMAND corona_vision_restir_estimator_tests)
@@ -157,17 +169,19 @@ set_tests_properties(VisionReSTIREstimatorTests PROPERTIES
     RUN_SERIAL TRUE
     TIMEOUT 900)
 add_test(NAME VisionReSTIRVisibilityMIS
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/vision/src/tests/test_restir_visibility_mis.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_visibility_mis.py)
 set_tests_properties(VisionReSTIRVisibilityMIS PROPERTIES TIMEOUT 30)
 add_test(NAME VisionReSTIRPairwiseMIS
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/vision/src/tests/test_restir_pairwise_mis.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_pairwise_mis.py)
 add_test(NAME VisionReSTIRGISupport
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/vision/src/tests/test_restir_gi_support.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_gi_support.py)
 set_tests_properties(VisionReSTIRPairwiseMIS VisionReSTIRGISupport PROPERTIES TIMEOUT 30)
 
 
 
 
+if(CORONA_ENABLE_CEF)
+    # The multisurface smoke probe drives the CEF UI system's surface policy.
 add_executable(corona_ui_multisurface_smoke
     ui_multisurface_smoke.cpp
     ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
@@ -196,6 +210,7 @@ set_tests_properties(UiMultiSurfaceSmoke PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 180
 )
+endif()
 
 # Keep the Conan loader next to every probe executable. Windows searches the
 # executable directory before system directories, regardless of CTest's PATH.
@@ -206,3 +221,18 @@ foreach(_target IN LISTS _integration_targets)
         horizon_install_vulkan_runtime(${_target})
     endif()
 endforeach()
+
+corona_use_vision_test_runtime(
+    corona_vision_reblur_tests
+    corona_vision_reblur_edsl_tests
+    corona_vision_reblur_replay
+    corona_vision_relax_tests
+    corona_vision_relax_scene_tests
+    corona_vision_shader_binding_tests
+    corona_vision_skinned_geometry_tests
+    corona_vision_engine_scene_tests
+    corona_vision_restir_estimator_tests
+)
+
+
+corona_tests_use_local_temp()

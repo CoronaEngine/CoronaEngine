@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cstdint>
-#include <horizon.h>
+#include <Horizon.h>
 #include "gpu_submission_batch.h"
 
 namespace Corona::Systems {
@@ -11,7 +11,7 @@ namespace Corona::Systems {
 // same CPU thread; retaining this view does not create a state snapshot.
 // A pending readiness token requires recording the consumer in the same batch.
 struct GpuRigidVelocityView {
-    Horizon::HardwareBuffer buffer;
+    HardwareBuffer buffer;
     std::uint32_t count{};
     std::shared_ptr<GpuSubmissionState> readiness;
 };
@@ -19,7 +19,7 @@ struct GpuRigidVelocityView {
 // Explicit writable destination for projected velocities. Keep it alive until
 // the consumer completes; it must not alias that consumer's velocity source.
 struct GpuRigidVelocityTarget {
-    Horizon::HardwareBuffer buffer;
+    HardwareBuffer buffer;
     std::uint32_t count{};
     std::shared_ptr<GpuSubmissionState> readiness;
 };

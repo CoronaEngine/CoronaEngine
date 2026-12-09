@@ -40,6 +40,15 @@ void* native_surface_from_sdl_window(SDL_Window* window) {
         SDL_GetWindowProperties(window),
         SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
         nullptr);
+#elif defined(__linux__)
+    // X11: the window id is the presentation handle. Horizon creates the Vulkan
+    // surface from it with its own display connection. Wayland would need the
+    // wl_display/wl_surface pair and is not wired up yet.
+    const SDL_WindowID x11_window = static_cast<SDL_WindowID>(SDL_GetNumberProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    if (x11_window != 0) {
+        native_handle = reinterpret_cast<void*>(static_cast<uintptr_t>(x11_window));
+    }
 #endif
     return native_handle;
 }
@@ -88,14 +97,12 @@ bool SdlWindowManager::adopt_platform_window(SDL_Window* window) {
     managed.window = window;
     managed.window_id = id;
     managed.surface = surface;
-    managed.pending_show = true;
     windows_[id] = managed;
     if (auto* bus = Kernel::KernelContext::instance().event_bus()) {
         // Platform creation runs on the UI thread. Display may be busy compiling
         // a scene, and native surface creation may need this thread to dispatch
-        // OS messages. Enqueue registration without blocking it. Display drains
-        // surface commands before UI frames; the existing first-present ticket
-        // keeps this window hidden until registration and presentation succeed.
+        // OS messages. Enqueue registration without blocking it: Display drains
+        // surface commands before UI frames.
         Corona::DisplaySurfaceCommand surface_command{};
         surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
         surface_command.surface = surface;
@@ -209,19 +216,6 @@ bool SdlWindowManager::destroy_secondary_window(void* surface) {
     CFW_LOG_INFO("SdlWindowManager: secondary window destroyed (id={}, surface={})",
                  window_id, surface);
     return true;
-}
-
-void SdlWindowManager::reveal_pending_window(void* surface) {
-    if (surface == nullptr) {
-        return;
-    }
-    for (auto& [id, managed] : windows_) {
-        if (managed.surface == surface && managed.pending_show) {
-            SDL_ShowWindow(managed.window);
-            managed.pending_show = false;
-            return;
-        }
-    }
 }
 
 }  // namespace Corona::Systems::UI

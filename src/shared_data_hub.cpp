@@ -37,8 +37,9 @@ ktm::fmat4x4 Ecs::Transform::compute_matrix() const {
 }
 
 SharedDataHub& SharedDataHub::instance() {
-    static SharedDataHub instance;
-    return instance;
+    if (auto* owned = Corona::RuntimeContext::find<SharedDataHub>()) return *owned;
+    static SharedDataHub legacy;
+    return legacy;
 }
 
 // Storage accessors definitions
@@ -47,134 +48,35 @@ SharedDataHub& SharedDataHub::instance() {
 // `Ecs::create_*_entity()`（`include/corona/ecs/structural_commands.h`），由 tick
 // 边界的应用器调用。这些包装保留给单线程测试夹具与引擎装配期（还没有 DAG 线程）。
 // 生产调用点一律走 `Ecs::request_create_*()` / `Ecs::request_destroy_entity()`。
-EntityId SharedDataHub::create_model_resource() {
-    return Ecs::create_model_resource_entity(Ecs::CreateModelResourcePayload{});
-}
-void SharedDataHub::destroy_model_resource(EntityId handle) { Ecs::destroy(handle); }
-ModelResource* SharedDataHub::try_model_resource(EntityId handle) {
+ModelResource* find_model_resource(EntityId handle) {
     return Ecs::try_get<ModelResource>(handle);
 }
-const ModelResource* SharedDataHub::try_model_resource(EntityId handle) const {
-    return Ecs::try_get_const<ModelResource>(handle);
-}
-ModelResource* find_model_resource(EntityId handle) {
-    return SharedDataHub::instance().try_model_resource(handle);
-}
-
-EntityId SharedDataHub::create_transform() {
-    return Ecs::create_transform_entity(Ecs::CreateTransformPayload{});
-}
-void SharedDataHub::destroy_transform(EntityId handle) { Ecs::destroy(handle); }
-ModelTransform* SharedDataHub::try_transform(EntityId handle) {
+ModelTransform* find_transform(EntityId handle) {
     return Ecs::try_get<ModelTransform>(handle);
 }
-const ModelTransform* SharedDataHub::try_transform(EntityId handle) const {
-    return Ecs::try_get_const<ModelTransform>(handle);
-}
-ModelTransform* find_transform(EntityId handle) {
-    return SharedDataHub::instance().try_transform(handle);
-}
-
-EntityId SharedDataHub::create_geometry() {
-    return Ecs::create_geometry_entity(Ecs::CreateGeometryPayload{});
-}
-void SharedDataHub::destroy_geometry(EntityId handle) { Ecs::destroy(handle); }
-GeometryDevice* SharedDataHub::try_geometry(EntityId handle) {
+GeometryDevice* find_geometry(EntityId handle) {
     return Ecs::try_get<GeometryDevice>(handle);
 }
-const GeometryDevice* SharedDataHub::try_geometry(EntityId handle) const {
-    return Ecs::try_get_const<GeometryDevice>(handle);
-}
-GeometryDevice* find_geometry(EntityId handle) {
-    return SharedDataHub::instance().try_geometry(handle);
-}
-Ecs::ModelSource* SharedDataHub::try_model_source(EntityId handle) {
+Ecs::ModelSource* find_model_source(EntityId handle) {
     return Ecs::try_get<Ecs::ModelSource>(handle);
 }
-Ecs::ModelSource* find_model_source(EntityId handle) {
-    return SharedDataHub::instance().try_model_source(handle);
-}
-
-EntityId SharedDataHub::create_mechanics() {
-    return Ecs::create_mechanics_entity(Ecs::CreateMechanicsPayload{});
-}
-void SharedDataHub::destroy_mechanics(EntityId handle) { Ecs::destroy(handle); }
-MechanicsDevice* SharedDataHub::try_mechanics(EntityId handle) {
+MechanicsDevice* find_mechanics(EntityId handle) {
     return Ecs::try_get<MechanicsDevice>(handle);
 }
-const MechanicsDevice* SharedDataHub::try_mechanics(EntityId handle) const {
-    return Ecs::try_get_const<MechanicsDevice>(handle);
-}
-MechanicsDevice* find_mechanics(EntityId handle) {
-    return SharedDataHub::instance().try_mechanics(handle);
-}
-Ecs::Bounds* SharedDataHub::try_bounds(EntityId handle) {
+Ecs::Bounds* find_bounds(EntityId handle) {
     return Ecs::try_get<Ecs::Bounds>(handle);
 }
-Ecs::Bounds* find_bounds(EntityId handle) {
-    return SharedDataHub::instance().try_bounds(handle);
-}
-
-EntityId SharedDataHub::create_acoustics() {
-    return Ecs::create_acoustics_entity(Ecs::CreateAcousticsPayload{});
-}
-void SharedDataHub::destroy_acoustics(EntityId handle) { Ecs::destroy(handle); }
-AcousticsDevice* SharedDataHub::try_acoustics(EntityId handle) {
-    return Ecs::try_get<AcousticsDevice>(handle);
-}
-const AcousticsDevice* SharedDataHub::try_acoustics(EntityId handle) const {
-    return Ecs::try_get_const<AcousticsDevice>(handle);
-}
-
-EntityId SharedDataHub::create_optics() {
-    return Ecs::create_optics_entity(Ecs::CreateOpticsPayload{});
-}
-void SharedDataHub::destroy_optics(EntityId handle) { Ecs::destroy(handle); }
-OpticsDevice* SharedDataHub::try_optics(EntityId handle) {
+OpticsDevice* find_optics(EntityId handle) {
     return Ecs::try_get<OpticsDevice>(handle);
 }
-const OpticsDevice* SharedDataHub::try_optics(EntityId handle) const {
-    return Ecs::try_get_const<OpticsDevice>(handle);
-}
-OpticsDevice* find_optics(EntityId handle) {
-    return SharedDataHub::instance().try_optics(handle);
-}
-Ecs::Visibility* SharedDataHub::try_visibility(EntityId handle) {
+Ecs::Visibility* find_visibility(EntityId handle) {
     return Ecs::try_get<Ecs::Visibility>(handle);
 }
-Ecs::Visibility* find_visibility(EntityId handle) {
-    return SharedDataHub::instance().try_visibility(handle);
-}
-
-EntityId SharedDataHub::create_profile_component() {
-    return Ecs::create_profile_entity(Ecs::CreateProfilePayload{});
-}
-void SharedDataHub::destroy_profile_component(EntityId handle) { Ecs::destroy(handle); }
-ProfileDevice* SharedDataHub::try_profile(EntityId handle) {
+ProfileDevice* find_profile(EntityId handle) {
     return Ecs::try_get<ProfileDevice>(handle);
 }
-const ProfileDevice* SharedDataHub::try_profile(EntityId handle) const {
-    return Ecs::try_get_const<ProfileDevice>(handle);
-}
-ProfileDevice* find_profile(EntityId handle) {
-    return SharedDataHub::instance().try_profile(handle);
-}
-
-EntityId SharedDataHub::create_actor_component() {
-    return Ecs::create_actor_entity(Ecs::CreateActorPayload{});
-}
-void SharedDataHub::destroy_actor_component(EntityId handle) { Ecs::destroy(handle); }
-ActorDevice* SharedDataHub::try_actor(EntityId handle) {
-    return Ecs::try_get<ActorDevice>(handle);
-}
-const ActorDevice* SharedDataHub::try_actor(EntityId handle) const {
-    return Ecs::try_get_const<ActorDevice>(handle);
-}
 ActorDevice* find_actor(EntityId handle) {
-    return SharedDataHub::instance().try_actor(handle);
-}
-Ecs::StreamingPolicy* SharedDataHub::try_streaming(EntityId handle) {
-    return Ecs::try_get<Ecs::StreamingPolicy>(handle);
+    return Ecs::try_get<ActorDevice>(handle);
 }
 void SharedDataHub::set_pinned(EntityId handle, bool pinned) {
     if (auto* streaming = Ecs::try_get<Ecs::StreamingPolicy>(handle)) {
@@ -182,25 +84,16 @@ void SharedDataHub::set_pinned(EntityId handle, bool pinned) {
     }
 }
 Ecs::StreamingPolicy* find_streaming(EntityId handle) {
-    return SharedDataHub::instance().try_streaming(handle);
-}
-Ecs::ModelPath* SharedDataHub::try_model_path(EntityId handle) {
-    return Ecs::try_get<Ecs::ModelPath>(handle);
+    return Ecs::try_get<Ecs::StreamingPolicy>(handle);
 }
 Ecs::ModelPath* find_model_path(EntityId handle) {
-    return SharedDataHub::instance().try_model_path(handle);
-}
-Ecs::Profiles* SharedDataHub::try_profiles(EntityId handle) {
-    return Ecs::try_get<Ecs::Profiles>(handle);
+    return Ecs::try_get<Ecs::ModelPath>(handle);
 }
 Ecs::Profiles* find_profiles(EntityId handle) {
-    return SharedDataHub::instance().try_profiles(handle);
-}
-Ecs::FollowCamera* SharedDataHub::try_follow_camera(EntityId handle) {
-    return Ecs::try_get<Ecs::FollowCamera>(handle);
+    return Ecs::try_get<Ecs::Profiles>(handle);
 }
 Ecs::FollowCamera* find_follow_camera(EntityId handle) {
-    return SharedDataHub::instance().try_follow_camera(handle);
+    return Ecs::try_get<Ecs::FollowCamera>(handle);
 }
 
 std::vector<std::uintptr_t> SharedDataHub::resolve_actor_geometry_handles(
@@ -214,25 +107,25 @@ std::vector<std::uintptr_t> SharedDataHub::resolve_actor_geometry_handles(
         }
     };
 
-    const auto* actor = try_actor(actor_handle);
+    const auto* actor = Ecs::try_get<ActorDevice>(actor_handle);
     if (!actor) {
         return geometry_handles;
     }
     const auto* actor_profiles = find_profiles(actor_handle);
     for (const auto profile_handle : actor_profiles != nullptr ? actor_profiles->handles
                                                               : std::vector<EntityId>{}) {
-        const auto* profile = try_profile(profile_handle);
+        const auto* profile = Ecs::try_get<ProfileDevice>(profile_handle);
         if (!profile) {
             continue;
         }
         append_geometry(profile->geometry_handle);
-        if (const auto* mechanics = try_mechanics(profile->mechanics_handle)) {
+        if (const auto* mechanics = Ecs::try_get<MechanicsDevice>(profile->mechanics_handle)) {
             append_geometry(mechanics->geometry_handle);
         }
-        if (const auto* optics = try_optics(profile->optics_handle)) {
+        if (const auto* optics = Ecs::try_get<OpticsDevice>(profile->optics_handle)) {
             append_geometry(optics->geometry_handle);
         }
-        if (const auto* acoustics = try_acoustics(profile->acoustics_handle)) {
+        if (const auto* acoustics = Ecs::try_get<AcousticsDevice>(profile->acoustics_handle)) {
             append_geometry(acoustics->geometry_handle);
         }
     }
@@ -266,52 +159,13 @@ void SharedDataHub::clear_actor_metadata(EntityId actor_handle) {
     std::lock_guard<std::mutex> lock(actor_metadata_mutex_);
     actor_guids_.erase(actor_handle);
 }
-
-EntityId SharedDataHub::create_camera() {
-    return Ecs::create_camera_entity(Ecs::CreateCameraPayload{});
-}
-void SharedDataHub::destroy_camera(EntityId handle) { Ecs::destroy(handle); }
-CameraDevice* SharedDataHub::try_camera(EntityId handle) {
+CameraDevice* find_camera(EntityId handle) {
     return Ecs::try_get<CameraDevice>(handle);
 }
-const CameraDevice* SharedDataHub::try_camera(EntityId handle) const {
-    return Ecs::try_get_const<CameraDevice>(handle);
-}
-CameraDevice* find_camera(EntityId handle) {
-    return SharedDataHub::instance().try_camera(handle);
-}
-
-EntityId SharedDataHub::create_environment() {
-    return Ecs::create_environment_entity(Ecs::CreateEnvironmentPayload{});
-}
-void SharedDataHub::destroy_environment(EntityId handle) { Ecs::destroy(handle); }
-EnvironmentDevice* SharedDataHub::try_environment(EntityId handle) {
-    return Ecs::try_get<EnvironmentDevice>(handle);
-}
-const EnvironmentDevice* SharedDataHub::try_environment(EntityId handle) const {
-    return Ecs::try_get_const<EnvironmentDevice>(handle);
-}
-
-EntityId SharedDataHub::create_scene() {
-    return Ecs::create_scene_entity(Ecs::CreateScenePayload{});
-}
-void SharedDataHub::destroy_scene(EntityId handle) { Ecs::destroy(handle); }
-SceneDevice* SharedDataHub::try_scene(EntityId handle) {
+SceneDevice* find_scene(EntityId handle) {
     return Ecs::try_get<SceneDevice>(handle);
 }
-const SceneDevice* SharedDataHub::try_scene(EntityId handle) const {
-    return Ecs::try_get_const<SceneDevice>(handle);
-}
-SceneDevice* find_scene(EntityId handle) {
-    return SharedDataHub::instance().try_scene(handle);
-}
 
-EntityId SharedDataHub::create_image() {
-    return Ecs::create_image_entity(Ecs::CreateImagePayload{});
-}
-void SharedDataHub::destroy_image(EntityId handle) {
-    Ecs::destroy_image_entity(handle);
-}
 void SharedDataHub::forget_image_lock(EntityId handle) {
     std::lock_guard<std::mutex> guard(image_locks_mutex_);
     image_locks_.erase(handle);
@@ -328,19 +182,6 @@ ImageAccess SharedDataHub::image_write(EntityId handle) {
     auto owner = image_lock_for(handle);
     std::unique_lock<std::shared_mutex> lock(*owner);
     return ImageAccess(std::move(lock), std::move(owner), handle, Ecs::try_get<ImageDevice>(handle));
-}
-ImageReadAccess SharedDataHub::image_read(EntityId handle) {
-    auto owner = image_lock_for(handle);
-    std::shared_lock<std::shared_mutex> lock(*owner);
-    return ImageReadAccess(std::move(lock), std::move(owner), handle,
-                           Ecs::try_get<ImageDevice>(handle));
-}
-std::vector<EntityId> SharedDataHub::image_handles() {
-    std::vector<EntityId> handles;
-    for (const auto entity : Ecs::view<ImageDevice>()) {
-        handles.push_back(Ecs::to_handle(entity));
-    }
-    return handles;
 }
 
 namespace {
@@ -368,8 +209,6 @@ CameraSnapshotRow make_camera_row(EntityId handle, const CameraDevice& camera) {
     row.view_width = camera.view_width;
     row.view_height = camera.view_height;
     row.move_speed = camera.move_speed;
-    row.output_mode = camera.output_mode;
-    row.render_backend = camera.render_backend;
     row.vision_render_mode = camera.vision_render_mode;
     row.vision_denoise = camera.vision_denoise;
     row.vision_denoiser = camera.vision_denoiser;
@@ -380,9 +219,6 @@ CameraSnapshotRow make_camera_row(EntityId handle, const CameraDevice& camera) {
 
 }  // namespace
 
-void SharedDataHub::publish_camera_snapshot(CameraSnapshot snapshot) {
-    camera_snapshot_.publish(std::move(snapshot));
-}
 
 void SharedDataHub::publish_camera_snapshot() {
     CameraSnapshot snapshot;
@@ -398,24 +234,16 @@ void SharedDataHub::publish_camera_snapshot() {
     camera_snapshot_.publish(std::move(snapshot));
 }
 
-std::shared_ptr<const CameraSnapshot> SharedDataHub::camera_snapshot() const {
-    return camera_snapshot_.read();
-}
 
-void SharedDataHub::seed_camera_snapshot(EntityId camera_handle) {
+void SharedDataHub::seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device) {
     if (camera_handle == 0) {
         return;
     }
 
-    // 建相机时槽位刚分配，除创建者外无人持有引用；这里读一次把首行播种下去，
-    // 避免"创建后到首个 Optics tick 之间"的 get_* 读到默认值。
-    std::optional<CameraSnapshotRow> seeded;
-    if (const auto* camera = try_camera(camera_handle)) {
-        seeded = make_camera_row(camera_handle, *camera);
-    }
-    if (!seeded.has_value()) {
-        return;
-    }
+    // The caller built this value itself (it is the create payload), so seeding never reads the
+    // registry from a non-owner thread. It keeps the window between creation and the first
+    // Optics tick from answering with defaults.
+    const CameraSnapshotRow seeded = make_camera_row(camera_handle, device);
 
     CameraSnapshot next;
     if (auto current = camera_snapshot_.read()) {
@@ -426,9 +254,9 @@ void SharedDataHub::seed_camera_snapshot(EntityId camera_handle) {
                                return candidate.handle == camera_handle;
                            });
     if (it == next.rows.end()) {
-        next.rows.push_back(*seeded);
+        next.rows.push_back(seeded);
     } else {
-        *it = *seeded;
+        *it = seeded;
     }
     camera_snapshot_.publish(std::move(next));
 }
@@ -505,12 +333,6 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
                 view.height = update.height;
                 view.aspect = static_cast<float>(update.width) /
                               static_cast<float>(std::max(update.height, 1u));
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::OutputMode)) {
-                view.output_mode = update.output_mode;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::RenderBackend)) {
-                view.render_backend = update.render_backend;
             }
             if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionRenderMode)) {
                 view.vision_render_mode = update.vision_render_mode;
@@ -599,6 +421,13 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
         const auto& device = *geometry_it;
         auto row = geometry_scene_meta_row(device);
         row.handle = handle;
+        // `model_id` is resolved here, on the owner thread, so external readers never have to
+        // touch the registry to answer "which resource does this actor draw".
+        if (row.model_resource_handle != 0) {
+            if (const auto* resource = find_model_resource(row.model_resource_handle)) {
+                row.model_id = resource->model_id;
+            }
+        }
         const auto previous = geometry_scene_cache_.find(handle);
         if (previous != geometry_scene_cache_.end()) {
             const auto& cached = previous->second;
@@ -631,9 +460,6 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
     geometry_scene_snapshot_.publish(std::move(snapshot));
 }
 
-std::shared_ptr<const GeometrySceneSnapshot> SharedDataHub::geometry_scene_snapshot() const {
-    return geometry_scene_snapshot_.read();
-}
 
 std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geometry_handle) const {
     if (geometry_handle == 0) {
@@ -651,9 +477,6 @@ std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geome
     return std::nullopt;
 }
 
-std::shared_ptr<const TransformSnapshot> SharedDataHub::transform_snapshot() const {
-    return transform_snapshot_.read();
-}
 
 std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
     EntityId transform_handle) const {
@@ -722,30 +545,22 @@ std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
     return camera_moves_.drain();
 }
 
-void SharedDataHub::enqueue_camera_viewport_update(CameraViewportUpdateCommand command) {
-    if (command.camera_handle == 0) {
-        return;
-    }
-    // LatestWins：同一台相机只保留最后一次视口状态；出队顺序由 buffer 内部序列决定。
-    camera_viewport_updates_.push(std::move(command));
+void SharedDataHub::set_default_surface(void* surface, std::uint32_t width, std::uint32_t height) {
+    if (surface == nullptr || width == 0 || height == 0) return;
+    std::lock_guard<std::mutex> guard(default_surface_mutex_);
+    default_surface_ = DefaultSurfaceUpdate{surface, width, height};
+    ++default_surface_version_;
 }
 
-std::vector<CameraViewportUpdateCommand> SharedDataHub::drain_camera_viewport_updates() {
-    return camera_viewport_updates_.drain();
+std::uint64_t SharedDataHub::default_surface_version() const {
+    std::lock_guard<std::mutex> guard(default_surface_mutex_);
+    return default_surface_version_;
 }
 
-void SharedDataHub::enqueue_default_surface_camera_update(DefaultSurfaceCameraUpdateCommand command) {
-    if (!command.surface || command.width == 0 || command.height == 0) return;
-    // 容量 1 + LatestWins = 单槽：新命令覆盖旧命令。
-    default_surface_camera_update_.push(command);
-}
-
-std::optional<DefaultSurfaceCameraUpdateCommand> SharedDataHub::take_default_surface_camera_update() {
-    auto updates = default_surface_camera_update_.drain();
-    if (updates.empty()) {
-        return std::nullopt;
-    }
-    return updates.front();
+std::optional<DefaultSurfaceUpdate> SharedDataHub::default_surface() const {
+    std::lock_guard<std::mutex> guard(default_surface_mutex_);
+    if (default_surface_version_ == 0) return std::nullopt;
+    return default_surface_;
 }
 
 void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command) {
@@ -775,54 +590,69 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
         pending.width = command.width;
         pending.height = command.height;
     }
-    if (has_camera_state_field(command.fields, CameraStateUpdateField::OutputMode)) {
-        pending.output_mode = command.output_mode;
-    }
-    if (has_camera_state_field(command.fields, CameraStateUpdateField::RenderBackend)) {
-        pending.render_backend = command.render_backend;
+    if (has_camera_state_field(command.fields, CameraStateUpdateField::Viewport)) {
+        // 视口合并：窗口矩形、渲染目标尺寸、surface 归属与命令租约一起带走，
+        // 否则 drain 出来的是默认值。
+        pending.surface = command.surface;
+        pending.view_open = command.view_open;
+        pending.view_x = command.view_x;
+        pending.view_y = command.view_y;
+        pending.view_width = command.view_width;
+        pending.view_height = command.view_height;
+        pending.render_width = command.render_width;
+        pending.render_height = command.render_height;
+        pending.viewport_rect_active = command.viewport_rect_active;
+        pending.authority = command.authority;
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionRenderMode)) {
         pending.vision_render_mode = command.vision_render_mode;
     }
+    // 每台相机的请求值按 setting 存一份，drain 之后保留到渲染线程确认。
+    auto remember = [&](CameraVisionSetting setting, auto&& fill) {
+        auto& slot = requested_camera_vision_[command.camera_handle]
+                          [static_cast<std::size_t>(setting)];
+        fill(slot);
+        slot.sequence = pending.sequence;
+    };
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionDenoise)) {
         pending.vision_denoise = command.vision_denoise;
-        requested_camera_vision_denoise_[command.camera_handle] = {
-            command.vision_denoise, pending.sequence};
+        remember(CameraVisionSetting::Denoise,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_denoise; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionDenoiser)) {
         pending.vision_denoiser = command.vision_denoiser;
-        requested_camera_vision_denoiser_[command.camera_handle] = {
-            command.vision_denoiser, pending.sequence};
+        remember(CameraVisionSetting::Denoiser,
+                 [&](CameraVisionRequest& r) { r.denoiser = command.vision_denoiser; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionReblurSettings)) {
         pending.vision_reblur_settings = command.vision_reblur_settings;
-        requested_camera_vision_reblur_settings_[command.camera_handle] = {
-            command.vision_reblur_settings, pending.sequence};
+        remember(CameraVisionSetting::ReblurSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_reblur_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionPtSettings)) {
         pending.vision_pt_settings = command.vision_pt_settings;
-        requested_camera_vision_pt_settings_[command.camera_handle] = {
-            command.vision_pt_settings, pending.sequence};
+        remember(CameraVisionSetting::PtSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_pt_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionRestirSettings)) {
         pending.vision_restir_settings = command.vision_restir_settings;
-        requested_camera_vision_restir_settings_[command.camera_handle] = {
-            command.vision_restir_settings, pending.sequence};
+        remember(CameraVisionSetting::RestirSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_restir_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionRelaxSettings)) {
         pending.vision_relax_settings = command.vision_relax_settings;
-        requested_camera_vision_relax_settings_[command.camera_handle] = {
-            command.vision_relax_settings, pending.sequence};
+        remember(CameraVisionSetting::RelaxSettings,
+                 [&](CameraVisionRequest& r) { r.json = command.vision_relax_settings; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionAccumulation)) {
         pending.vision_accumulation = command.vision_accumulation;
-        requested_camera_vision_accumulation_[command.camera_handle] = {
-            command.vision_accumulation, pending.sequence};
+        remember(CameraVisionSetting::Accumulation,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_accumulation; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionStablePlanes)) {
         pending.vision_stable_planes = command.vision_stable_planes;
-        requested_camera_vision_stable_planes_[command.camera_handle] = {
-            command.vision_stable_planes, pending.sequence};
+        remember(CameraVisionSetting::StablePlanes,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_stable_planes; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::ViewState)) {
         pending.view_open = command.view_open;
@@ -854,162 +684,32 @@ std::vector<CameraStateUpdateCommand> SharedDataHub::drain_camera_state_updates(
     return updates;
 }
 
-std::optional<bool> SharedDataHub::requested_camera_vision_denoise(
-    EntityId camera_handle) const {
+std::optional<CameraVisionRequest> SharedDataHub::requested_camera_vision(
+    EntityId camera_handle, CameraVisionSetting setting) const {
     std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoise_.find(camera_handle);
-    if (it != requested_camera_vision_denoise_.end()) {
-        return it->second.enabled;
-    }
-    return std::nullopt;
+    const auto it = requested_camera_vision_.find(camera_handle);
+    if (it == requested_camera_vision_.end()) return std::nullopt;
+    const auto& slot = it->second[static_cast<std::size_t>(setting)];
+    if (slot.sequence == 0) return std::nullopt;
+    return slot;
 }
 
-std::optional<CameraVisionDenoiser> SharedDataHub::requested_camera_vision_denoiser(
-    EntityId camera_handle) const {
+void SharedDataHub::acknowledge_camera_vision(EntityId camera_handle,
+                                              CameraVisionSetting setting,
+                                              std::uint64_t applied_sequence) {
     std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoiser_.find(camera_handle);
-    if (it != requested_camera_vision_denoiser_.end()) return it->second.type;
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_denoiser(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoiser_.find(camera_handle);
-    if (it != requested_camera_vision_denoiser_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_denoiser_.erase(it);
-    }
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_reblur_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_reblur_settings_.find(camera_handle);
-    if (it != requested_camera_vision_reblur_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_pt_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_pt_settings_.find(camera_handle);
-    if (it != requested_camera_vision_pt_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_restir_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_restir_settings_.find(camera_handle);
-    if (it != requested_camera_vision_restir_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-std::optional<nlohmann::json> SharedDataHub::requested_camera_vision_relax_settings(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_relax_settings_.find(camera_handle);
-    if (it != requested_camera_vision_relax_settings_.end()) return it->second.value;
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_reblur_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_reblur_settings_.find(camera_handle);
-    if (it != requested_camera_vision_reblur_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_reblur_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_pt_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_pt_settings_.find(camera_handle);
-    if (it != requested_camera_vision_pt_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_pt_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_restir_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_restir_settings_.find(camera_handle);
-    if (it != requested_camera_vision_restir_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_restir_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_relax_settings(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_relax_settings_.find(camera_handle);
-    if (it != requested_camera_vision_relax_settings_.end() && it->second.sequence <= applied_sequence) {
-        requested_camera_vision_relax_settings_.erase(it);
-    }
-}
-
-void SharedDataHub::acknowledge_camera_vision_denoise(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_denoise_.find(camera_handle);
-    if (it != requested_camera_vision_denoise_.end() &&
-        it->second.sequence <= applied_sequence) {
-        requested_camera_vision_denoise_.erase(it);
-    }
-}
-
-std::optional<bool> SharedDataHub::requested_camera_vision_accumulation(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_accumulation_.find(camera_handle);
-    if (it != requested_camera_vision_accumulation_.end()) {
-        return it->second.enabled;
-    }
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_accumulation(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_accumulation_.find(camera_handle);
-    if (it != requested_camera_vision_accumulation_.end() &&
-        it->second.sequence <= applied_sequence) {
-        requested_camera_vision_accumulation_.erase(it);
-    }
-}
-
-std::optional<bool> SharedDataHub::requested_camera_vision_stable_planes(
-    EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_stable_planes_.find(camera_handle);
-    if (it != requested_camera_vision_stable_planes_.end()) {
-        return it->second.enabled;
-    }
-    return std::nullopt;
-}
-
-void SharedDataHub::acknowledge_camera_vision_stable_planes(
-    EntityId camera_handle, std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_stable_planes_.find(camera_handle);
-    if (it != requested_camera_vision_stable_planes_.end() &&
-        it->second.sequence <= applied_sequence) {
-        requested_camera_vision_stable_planes_.erase(it);
+    const auto it = requested_camera_vision_.find(camera_handle);
+    if (it == requested_camera_vision_.end()) return;
+    auto& slot = it->second[static_cast<std::size_t>(setting)];
+    if (slot.sequence != 0 && slot.sequence <= applied_sequence) {
+        slot = CameraVisionRequest{};
     }
 }
 
 void SharedDataHub::clear_camera_state_updates(EntityId camera_handle) {
     std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
     pending_camera_state_updates_.erase(camera_handle);
-    requested_camera_vision_denoise_.erase(camera_handle);
-    requested_camera_vision_denoiser_.erase(camera_handle);
-    requested_camera_vision_reblur_settings_.erase(camera_handle);
-    requested_camera_vision_pt_settings_.erase(camera_handle);
-    requested_camera_vision_restir_settings_.erase(camera_handle);
-    requested_camera_vision_relax_settings_.erase(camera_handle);
-    requested_camera_vision_accumulation_.erase(camera_handle);
-    requested_camera_vision_stable_planes_.erase(camera_handle);
+    requested_camera_vision_.erase(camera_handle);
 }
 
 void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
@@ -1018,7 +718,6 @@ void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
     }
 
     clear_camera_state_updates(command.camera_handle);
-    camera_viewport_updates_.erase(command.camera_handle);
     // Fifo：同一相机多次释放不会被合并，顺序保持不变。
     camera_releases_.push(command);
 }
@@ -1027,28 +726,7 @@ std::vector<CameraReleaseCommand> SharedDataHub::drain_camera_releases() {
     return camera_releases_.drain();
 }
 
-void SharedDataHub::set_viewport_ui_mode(EntityId camera_handle, ViewportUiMode mode) {
-    if (camera_handle == 0) {
-        return;
-    }
 
-    std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
-    auto& state = viewport_ui_states_[camera_handle];
-    state.camera_handle = camera_handle;
-    state.mode = mode;
-}
-
-void SharedDataHub::set_viewport_ui_calibration(EntityId camera_handle,
-                                                const ViewportUiCalibration& calibration) {
-    if (camera_handle == 0) {
-        return;
-    }
-
-    std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
-    auto& state = viewport_ui_states_[camera_handle];
-    state.camera_handle = camera_handle;
-    state.calibration = calibration;
-}
 
 ViewportUiState SharedDataHub::viewport_ui_state(EntityId camera_handle) const {
     std::lock_guard<std::mutex> lock(viewport_ui_mutex_);

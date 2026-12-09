@@ -64,7 +64,7 @@ int main() {
 ''', encoding='utf-8')
     compiler = shutil.which('g++') or shutil.which('clang++')
     assert compiler, 'A C++ compiler is required for the CPU reference math oracle'
-    build = subprocess.run([compiler, '-std=c++20', '-O0', '-I'+str(ROOT/'vision/src/render_core/integrator'),
+    build = subprocess.run([compiler, '-std=c++20', '-O0', '-I'+str(ROOT/'src/vision/render_core/integrator'),
                             str(source), '-o', str(binary)], capture_output=True, text=True)
     assert build.returncode == 0, build.stdout + build.stderr
     result = subprocess.run([str(binary)], capture_output=True, text=True)

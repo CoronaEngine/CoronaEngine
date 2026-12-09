@@ -1,12 +1,18 @@
 #include <horizon/core/logging.h>
+#include <corona/systems/editor_signal.h>
 #include <corona/systems/script/engine_scripts.h>
 #include <corona/systems/script/python_runtime_coordinator.h>
 #include <corona/systems/script/script_input.h>
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace nb = nanobind;
@@ -52,39 +58,6 @@ void BindHostSupport(nanobind::module_& m) {
                   PY_LOG_INFO("{}", message.c_str());  // Default to INFO
               } }, nb::arg("level"), nb::arg("message"), "Send a log message to the engine logger with specified level");
 
-    // SDL and scoped Web V8 events share one owned native queue.
-    //
-    // The fields are the names the Web request used, not positional slots: `kind` is the
-    // wire `type` ("keyDown"/"keyUp"/"mouse"), and the identity fields say which archive,
-    // scene and camera the accepted request belonged to. They are empty for SDL input.
-    using InputEvent = Corona::Systems::UI::InputEvent;
-    nb::class_<InputEvent>(m, "InputEvent")
-        .def_ro("kind", &InputEvent::kind, "\"keyDown\", \"keyUp\" or \"mouse\" - the Web spelling")
-        .def_ro("archive_session", &InputEvent::archive_session,
-                "Archive of the accepted Web request; empty for SDL input")
-        .def_ro("scene_id", &InputEvent::scene_id,
-                "Scene of the accepted Web request; empty for SDL input")
-        .def_ro("camera_id", &InputEvent::camera_id,
-                "Camera of the accepted Web request; empty for SDL input")
-        .def_ro("code", &InputEvent::code, "Key code, e.g. \"KeyJ\"; empty for mouse events")
-        .def_ro("key", &InputEvent::key, "Key as the layout displays it; empty for mouse events")
-        .def_ro("modifiers", &InputEvent::modifiers,
-                "Modifiers string on keyDown; empty on keyUp and for mouse events")
-        .def_ro("event", &InputEvent::event,
-                "Mouse event: move/mousedown/mouseup/click/wheel; empty for key events")
-        .def_ro("button", &InputEvent::button,
-                "Mouse button for mousedown/mouseup/click; may be empty")
-        .def_ro("x", &InputEvent::x, "Mouse position in CSS pixels")
-        .def_ro("y", &InputEvent::y, "Mouse position in CSS pixels")
-        .def_ro("viewport_x", &InputEvent::viewport_x, "Viewport rectangle the event was scoped to")
-        .def_ro("viewport_y", &InputEvent::viewport_y)
-        .def_ro("viewport_width", &InputEvent::viewport_width)
-        .def_ro("viewport_height", &InputEvent::viewport_height);
-
-    m.def("drain_input_events", []() -> std::vector<InputEvent> {
-        return Corona::Systems::UI::drain_input_events();
-    }, "Drain current SDL and scoped Web input events");
-
     m.def("python_runtime_phase", [](const std::string& phase) {
         if (auto* coordinator = Corona::Script::Python::active_python_runtime_coordinator()) {
             coordinator->set_execution_phase(phase);
@@ -97,6 +70,21 @@ void BindHostSupport(nanobind::module_& m) {
         const auto* coordinator = Corona::Script::Python::active_python_runtime_coordinator();
         return coordinator && coordinator->stop_requested();
     }, "True once the host has asked the runtime to stop");
+
+    // The editor mailbox. The loop drains one signal per iteration and settles it; both ends
+    // stay name-free, because `embedded_python/signals.py` decides what a name means.
+    m.def("signal_take", []() -> std::optional<std::tuple<std::uint64_t, std::string, std::string>> {
+        auto request = Corona::Editor::SignalMailbox::instance().take();
+        if (!request) {
+            return std::nullopt;
+        }
+        return std::make_tuple(request->id, request->name, request->payload);
+    }, "The next editor signal as (id, name, payload), or None");
+
+    m.def("signal_settle", [](std::uint64_t id, bool ok, const std::string& json) {
+        Corona::Editor::SignalMailbox::instance().settle(id, ok, json);
+    }, nb::arg("id"), nb::arg("ok"), nb::arg("json"),
+       "Settle one editor signal so the page can collect its result");
 }
 
 }  // namespace EngineScripts

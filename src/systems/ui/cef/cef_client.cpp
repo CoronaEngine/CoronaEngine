@@ -1,9 +1,10 @@
-#include "bridge_worker.h"
 #include "cef_client.h"
 #include "cef_paths.h"
 #include <corona/utils/runtime_paths.h>
 
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 
 #include <cstdlib>
 #include <cstring>
@@ -25,7 +26,6 @@
 
 #include "browser_manager.h"
 #include "cef_process.h"
-#include "python_service_bridge.h"
 #include "cef_osr_mode.h"
 #include "cef_shared_texture_probe.h"
 
@@ -74,6 +74,10 @@ bool should_preserve_alpha(BrowserTab* tab, CefRefPtr<CefBrowser> browser) {
 }
 
 }  // namespace
+
+bool cef_runtime_initialized() {
+    return g_cef_initialized.load(std::memory_order_acquire);
+}
 
 void apply_remote_debugging_port(CefSettings& settings) {
     settings.remote_debugging_port = cef_remote_debugging_port();
@@ -147,6 +151,21 @@ void OffscreenRenderHandler::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, P
     (void)browser;
     (void)dirty_rects;
 
+#if !defined(_WIN32)
+    // Accelerated OSR hands the compositor a shared texture: a D3D11 handle on
+    // Windows, which is the only place this build requests it. A callback here
+    // means CEF took a transport the platform does not implement, so report it
+    // once instead of pretending to consume the frame.
+    (void)type;
+    (void)info;
+    static std::atomic_bool unsupported_reported{false};
+    if (!unsupported_reported.exchange(true, std::memory_order_relaxed)) {
+        CFW_LOG_WARNING(
+            "[CEF/OSR] accelerated paints are not implemented on this platform; "
+            "using the shared-memory paint path");
+    }
+    return;
+#else
     const auto handle = reinterpret_cast<std::uintptr_t>(info.shared_texture_handle);
 
     if (type == PET_POPUP) {
@@ -176,6 +195,7 @@ void OffscreenRenderHandler::OnAcceleratedPaint(CefRefPtr<CefBrowser> browser, P
     }
 
     probe_cef_shared_texture(handle, info.extra.coded_size.width, info.extra.coded_size.height);
+#endif  // _WIN32
 }
 
 void OffscreenRenderHandler::record_dirty_stats(PaintElementType type, const RectList& dirty_rects,
@@ -625,6 +645,7 @@ bool prepare_cef_cache_dir(const std::filesystem::path& dir) {
     return true;
 }
 
+#if defined(_WIN32)
 // 读取当前进程令牌的完整性级别 RID（0x1000=Low, 0x2000=Medium, 0x3000=High）。
 // 低完整性级别进程无法写入 Medium 标签的目录，是 profile 锁文件失败的典型原因。
 int cef_process_integrity_rid() {
@@ -679,6 +700,15 @@ std::string integrity_description() {
     return buffer;
 }
 
+#else
+
+// The integrity level is a Windows process-token concept. The POSIX builds have no
+// equivalent, so the diagnostic simply reports that it does not apply instead of
+// carrying a second token implementation.
+std::string integrity_description() { return "n/a"; }
+
+#endif  // _WIN32
+
 // 默认记录 libcef 的 ERROR 级别日志：CefInitialize 失败的真实原因由 libcef 自己打印，
 // 设为 FATAL 会把 "Lock file can not be created" 之类关键信息全部吞掉。
 cef_log_severity_t cef_log_severity_from_env() {
@@ -732,7 +762,9 @@ bool initialize_cef() {
         return false;
     }
 
-    CefMainArgs main_args(GetModuleHandle(nullptr));
+    // Windows takes the instance handle; POSIX takes main()'s arguments, which the
+    // CEF process dispatch recorded before handing control back to the engine.
+    CefMainArgs main_args = cef_main_args();
     CefRefPtr<CefApp> app = create_cef_app();
 
     CefSettings settings;
@@ -744,6 +776,10 @@ bool initialize_cef() {
     // honors DisableAllAtExitManagers() in ProcessCallbacksNow().
     settings.multi_threaded_message_loop = false;
     settings.windowless_rendering_enabled = true;
+    // The engine drives the loop itself (CefDoMessageLoopWork once per frame), which
+    // CEF only honours when it is told the pump is external. Without it the browser
+    // process runs but never delivers OnPaint on macOS.
+    settings.external_message_pump = true;
     settings.no_sandbox = true;
     apply_remote_debugging_port(settings);
     settings.log_severity = cef_log_severity_from_env();
@@ -795,7 +831,17 @@ bool initialize_cef() {
         set_cef_path(settings.cache_path, cache_path);
     }
 
+#ifdef __APPLE__
+    // CEF on macOS launches its Chromium subprocesses from a helper app bundle;
+    // the main binary cannot act as its own subprocess there. The bundle layout is
+    // assembled next to the executable by build_tools/cmake/corona_deploy_cef.cmake.
+    const std::string helper_name = exe_path.stem().string() + " Helper";
+    const auto helper_exe = exe_dir / ".." / "Frameworks" / (helper_name + ".app") /
+                            "Contents" / "MacOS" / helper_name;
+    set_cef_path(settings.browser_subprocess_path, helper_exe);
+#else
     set_cef_path(settings.browser_subprocess_path, exe_path);
+#endif
     set_cef_path(settings.resources_dir_path, exe_dir);
     set_cef_path(settings.locales_dir_path, exe_dir / "locales");
     CFW_LOG_INFO("CEF: Resource directory: {}", Utils::path_to_utf8(exe_dir));
@@ -833,9 +879,6 @@ void shutdown_cef() {
         return;
     }
     CFW_LOG_INFO("CEF: Starting shutdown...");
-    // Bridge calls post their completion to a CEF task runner; stop the worker first so
-    // nothing posts into a torn-down CEF.
-    BridgeWorker::instance().stop();
     CefShutdown();
     CFW_LOG_INFO("CEF: Shutdown complete");
 }

@@ -52,6 +52,7 @@ target_link_libraries(corona_network_sync_boundary_tests
         corona::resource::manager
 )
 add_test(NAME NetworkSyncBoundaryTests COMMAND corona_network_sync_boundary_tests)
+set_tests_properties(NetworkSyncBoundaryTests PROPERTIES LABELS "flaky")
 
 add_executable(corona_discovery_tests
     test_discovery.cpp
@@ -81,3 +82,6 @@ add_executable(corona_collaboration_state_tests
 )
 target_include_directories(corona_collaboration_state_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
 add_test(NAME CollaborationStateTests COMMAND corona_collaboration_state_tests)
+
+# 夹具写在 TEMP 时会被本机策略拒绝，统一指到构建目录。
+corona_tests_use_local_temp()

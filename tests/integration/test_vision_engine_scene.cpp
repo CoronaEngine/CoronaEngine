@@ -1,6 +1,8 @@
+#include "vision/vision_shared_buffer.h"
+#include <corona/ecs/structural_commands.h>
 #include <corona/systems/optics/optics_system.h>
 #include <corona/systems/optics/optics_commands.h>
-#include <corona/engine/engine_runtime_api.h>
+#include <corona/systems/optics/vision_settings.h>
 #include "base/mgr/global.h"
 #include "base/mgr/pipeline.h"
 #include "base/scattering/material.h"
@@ -8,7 +10,10 @@
 #include "base/sensor/sensor.h"
 #include "hotfix/module_interface.h"
 #include "vision/vision_camera_adapter.h"
+#include "vision/vision_light_adapter.h"
+#include "vision/vision_material_adapter.h"
 #include <corona/resource/resource_manager.h>
+#include <corona/resource/types/image.h>
 #include <corona/resource/types/scene.h>
 #include <nlohmann/json.hpp>
 #include "vision/vision_zero_copy_bridge.h"
@@ -19,6 +24,7 @@
 #include <stdexcept>
 #include <iomanip>
 #include <sstream>
+#include <string_view>
 #include <chrono>
 #include <limits>
 #include <array>
@@ -39,15 +45,16 @@ struct VisionEngineSceneTest {
     }
     static std::uintptr_t create_test_camera() {
         auto& hub = SharedDataHub::instance();
-        const auto handle = hub.create_camera();
-        hub.seed_camera_snapshot(handle);
+        Corona::Ecs::CreateCameraPayload payload{};
+        const auto handle = Corona::Ecs::create_camera_entity(payload);
+        hub.seed_camera_snapshot(handle, payload.camera);
         return handle;
     }
     static void destroy_test_camera(std::uintptr_t handle) {
         auto& hub = SharedDataHub::instance();
         hub.clear_camera_state_updates(handle);
         hub.remove_camera_snapshot_row(handle);
-        hub.destroy_camera(handle);
+        Corona::Ecs::destroy(handle);
     }
     static void check_camera_command_snapshots() {
         auto& hub = SharedDataHub::instance();
@@ -85,10 +92,10 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_accumulation(camera) &&
                    !Corona::API::get_requested_vision_stable_planes(camera),
                "acknowledged getters must retain applied settings after pending commands are drained");
-        expect(!hub.requested_camera_vision_denoise(camera) &&
-                   !hub.requested_camera_vision_denoiser(camera) &&
-                   !hub.requested_camera_vision_accumulation(camera) &&
-                   !hub.requested_camera_vision_stable_planes(camera) &&
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::Denoise) &&
+                   !hub.requested_camera_vision(camera, Corona::CameraVisionSetting::Denoiser) &&
+                   !hub.requested_camera_vision(camera, Corona::CameraVisionSetting::Accumulation) &&
+                   !hub.requested_camera_vision(camera, Corona::CameraVisionSetting::StablePlanes) &&
                    hub.drain_camera_state_updates().empty() && hub.drain_camera_moves().empty(),
                "the command boundary must consume updates and retire their acknowledged requests");
         expect(before->vision_render_mode == CameraVisionRenderMode::PathTracing && before->vision_denoise &&
@@ -100,13 +107,34 @@ struct VisionEngineSceneTest {
                "the next published snapshot must remove released cameras");
         destroy_test_camera(other);
     }
+    static void check_atmospheric_lighting_state() {
+        EnvironmentDevice env{};
+        env.sun_position = {0.f, 0.f, 2.f};
+        env.sun_intensity = 0.f;
+        env.sky_intensity = 3.f;
+        const auto sky = Vision::make_vision_lighting_state(env);
+        expect(sky.mode == Vision::VisionLightingMode::Atmosphere && sky.sky_intensity == 3.f &&
+                   sky.sun_direction == std::array<float, 3>{0.f, 0.f, 1.f},
+               "sky-only lighting must retain the transformed sun direction and sky scale");
+        env.sky_intensity = 4.f;
+        expect(Vision::make_vision_lighting_state(env) != sky, "sky intensity changes must reach the lighting update");
+        env.sky_intensity = 3.f;
+        env.sun_position.z = -2.f;
+        expect(Vision::make_vision_lighting_state(env) != sky, "moving a disabled sun must update an active sky");
+        env.sky_intensity = 0.f;
+        expect(Vision::vision_lighting_mode(env) == Vision::VisionLightingMode::None, "zero sky must disable the atmosphere");
+        env.sky_intensity = 3.f;
+        env.authored_lighting = std::make_shared<const nlohmann::json>(nlohmann::json::object());
+        expect(Vision::vision_lighting_mode(env) == Vision::VisionLightingMode::Authored,
+               "authored lighting must take precedence over the procedural sky");
+    }
     static void check_mode_api() {
         auto& hub = SharedDataHub::instance();
         const auto handle = create_test_camera();
         expect(Corona::API::get_vision_denoise(handle),
                "new camera denoise must retain its enabled default");
         expect(Corona::API::get_requested_vision_denoise(handle) &&
-                   !hub.requested_camera_vision_denoise(handle).has_value(),
+                   !hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value(),
                "new cameras must have no retained denoise request");
         // Exercise queued false -> true transitions independently of defaults.
         { auto camera = Corona::find_camera(handle); camera->vision_denoise = false; }
@@ -142,8 +170,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = updates[0].vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoise(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    Corona::API::get_requested_vision_denoise(handle),
                "acknowledged requests must be erased and persistence must fall back to committed state");
         expect(Corona::API::get_vision_denoise(handle) &&
@@ -167,8 +195,8 @@ struct VisionEngineSceneTest {
                    updates[0].fields == (CameraStateUpdateField::VisionRenderMode |
                                          CameraStateUpdateField::VisionDenoise),
                "merging a later algorithm command must retain pending denoise");
-        hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoise(handle).has_value(),
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value(),
                "a merged command sequence must acknowledge its earlier denoise field");
 
         Corona::API::set_vision_render_mode("restir", handle);
@@ -203,7 +231,7 @@ struct VisionEngineSceneTest {
                    updates[0].fields == (CameraStateUpdateField::VisionRenderMode |
                                          CameraStateUpdateField::VisionDenoise),
                "explicit persisted false must override the legacy SVGF default");
-        expect(hub.requested_camera_vision_denoise(handle).has_value() &&
+        expect(hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    !Corona::API::get_requested_vision_denoise(handle),
                "an in-flight false request must remain a present false preference");
 
@@ -217,15 +245,15 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = in_flight.vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoise(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, in_flight.sequence);
         expect(hub.camera_row(handle)->vision_denoise && !Corona::API::get_vision_denoise(handle) &&
-                   hub.requested_camera_vision_denoise(handle).has_value() &&
+                   hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    !Corona::API::get_requested_vision_denoise(handle),
                "acknowledging an older in-flight request must not erase a newer queued false");
         updates = hub.drain_camera_state_updates();
         expect(updates.size() == 1 && !updates[0].vision_denoise,
                "newer false must remain queued after the old request is acknowledged");
-        hub.acknowledge_camera_vision_denoise(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, in_flight.sequence);
         expect(!Corona::API::get_requested_vision_denoise(handle),
                "a repeated old acknowledgement must not erase a newer in-flight request");
         {
@@ -233,8 +261,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = updates[0].vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoise(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    !Corona::API::get_requested_vision_denoise(handle),
                "latest acknowledgement must remove transient state and expose committed false");
         {
@@ -249,7 +277,7 @@ struct VisionEngineSceneTest {
         updates = hub.drain_camera_state_updates();
         Corona::API::set_vision_denoise(true, handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_denoise(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear both queued and in-flight denoise requests");
         const auto releases = hub.drain_camera_releases();
@@ -273,16 +301,16 @@ struct VisionEngineSceneTest {
                "save must see the accepted accumulation request before render-thread commit");
         const auto old_sequence = updates[0].sequence;
         Corona::API::set_vision_accumulation(false, handle);
-        hub.acknowledge_camera_vision_accumulation(handle, old_sequence);
-        expect(hub.requested_camera_vision_accumulation(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Accumulation, old_sequence);
+        expect(hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Accumulation).has_value() &&
                    !Corona::API::get_requested_vision_accumulation(handle),
                "a stale ACK must not erase a newer explicit false");
         updates = hub.drain_camera_state_updates();
         expect(updates.size() == 1 && !updates[0].vision_accumulation &&
                    updates[0].fields == CameraStateUpdateField::VisionAccumulation,
                "the accumulation setter must change only its own field");
-        hub.acknowledge_camera_vision_accumulation(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_accumulation(handle).has_value(),
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Accumulation, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Accumulation).has_value(),
                "committed accumulation requests must retire");
 
         for (const auto* mode : {"path_tracing", "restir"}) {
@@ -302,8 +330,8 @@ struct VisionEngineSceneTest {
                 camera->vision_denoise = updates[0].vision_denoise;
             }
             hub.publish_camera_snapshot();
-            hub.acknowledge_camera_vision_accumulation(handle, updates[0].sequence);
-            hub.acknowledge_camera_vision_denoise(handle, updates[0].sequence);
+            hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Accumulation, updates[0].sequence);
+            hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, updates[0].sequence);
             expect(Corona::API::get_vision_render_mode(handle) == mode &&
                        Corona::API::get_vision_accumulation(handle) && Corona::API::get_vision_denoise(handle),
                    "camera snapshots must expose three independent settings");
@@ -319,7 +347,7 @@ struct VisionEngineSceneTest {
                "an explicit saved false must override the legacy progressive default");
         Corona::API::set_vision_accumulation(true, handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_accumulation(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Accumulation).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear queued and in-flight accumulation preferences");
         hub.drain_camera_releases();
@@ -331,7 +359,7 @@ struct VisionEngineSceneTest {
         const auto other = create_test_camera();
         expect(Corona::API::get_vision_stable_planes(handle) &&
                    Corona::API::get_requested_vision_stable_planes(handle) &&
-                   !hub.requested_camera_vision_stable_planes(handle).has_value(),
+                   !hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value(),
                "new cameras must enable stable planes without a pending request");
         Corona::API::set_vision_stable_planes(false, handle);
         expect(hub.camera_row(handle)->vision_stable_planes && !Corona::API::get_vision_stable_planes(handle) &&
@@ -351,10 +379,10 @@ struct VisionEngineSceneTest {
             camera->vision_stable_planes = in_flight.vision_stable_planes;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_stable_planes(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes, in_flight.sequence);
         expect(!hub.camera_row(handle)->vision_stable_planes && Corona::API::get_vision_stable_planes(handle) &&
                    Corona::API::get_requested_vision_stable_planes(handle) &&
-                   hub.requested_camera_vision_stable_planes(handle).has_value(),
+                   hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value(),
                "an old stable-plane acknowledgement must preserve the newer request");
         for (const auto* mode : {"path_tracing", "restir", "ssat"}) {
             Corona::API::set_vision_stable_planes(false, handle);
@@ -375,8 +403,8 @@ struct VisionEngineSceneTest {
                 camera->vision_render_mode = updates[0].vision_render_mode;
             }
             hub.publish_camera_snapshot();
-            hub.acknowledge_camera_vision_stable_planes(handle, updates[0].sequence);
-            expect(!hub.requested_camera_vision_stable_planes(handle).has_value() &&
+            hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes, updates[0].sequence);
+            expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value() &&
                        !Corona::API::get_requested_vision_stable_planes(handle) &&
                        Corona::API::get_vision_stable_planes(other),
                    "stable-plane acknowledgement must expose committed state without changing other cameras");
@@ -390,7 +418,7 @@ struct VisionEngineSceneTest {
         hub.drain_camera_state_updates();
         Corona::API::set_vision_stable_planes(false, handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_stable_planes(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::StablePlanes).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear queued and in-flight stable-plane requests");
         hub.drain_camera_releases();
@@ -402,7 +430,7 @@ struct VisionEngineSceneTest {
         const auto handle = create_test_camera();
         const auto other = create_test_camera();
         expect(Corona::API::get_vision_denoiser(handle) == "reblur" &&
-                   !hub.requested_camera_vision_denoiser(handle).has_value(),
+                   !hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value(),
                "new cameras must retain REBLUR without a pending override");
         { auto camera = Corona::find_camera(handle); camera->vision_denoiser = CameraVisionDenoiser::Scene; }
         hub.publish_camera_snapshot();
@@ -427,8 +455,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoise = in_flight.vision_denoise;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoiser(handle, in_flight.sequence);
-        hub.acknowledge_camera_vision_denoise(handle, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoiser, in_flight.sequence);
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, in_flight.sequence);
         expect(hub.camera_row(handle)->vision_denoiser == CameraVisionDenoiser::ReBLUR &&
                    Corona::API::get_vision_denoiser(handle) == "svgf" &&
                    Corona::API::get_requested_vision_denoiser(handle) == "svgf",
@@ -441,8 +469,8 @@ struct VisionEngineSceneTest {
             camera->vision_denoiser = updates[0].vision_denoiser;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_denoiser(handle, updates[0].sequence);
-        expect(!hub.requested_camera_vision_denoiser(handle).has_value() &&
+        hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoiser, updates[0].sequence);
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value() &&
                    Corona::API::get_requested_vision_denoiser(handle) == "svgf" &&
                    Corona::API::get_vision_denoise(handle),
                "acknowledged denoiser preferences must fall back to committed state");
@@ -450,7 +478,7 @@ struct VisionEngineSceneTest {
         expect(hub.drain_camera_state_updates().empty(), "unknown denoisers must be ignored");
         Corona::API::set_vision_denoiser("scene", handle);
         hub.enqueue_camera_release({handle});
-        expect(!hub.requested_camera_vision_denoiser(handle).has_value() &&
+        expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value() &&
                    hub.drain_camera_state_updates().empty(),
                "camera release must clear pending denoiser preferences");
         hub.drain_camera_releases();
@@ -469,7 +497,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_reblur_settings(other) == "{}",
                "REBLUR preferences must remain camera-local and persistable while in flight");
         Corona::API::set_vision_reblur_settings(R"({"max_history":20})", camera);
-        hub.acknowledge_camera_vision_reblur_settings(camera, updates[0].sequence);
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_reblur_settings(camera) == R"({"max_history":20})",
                "older acknowledgements must preserve newer REBLUR settings");
         updates = hub.drain_camera_state_updates();
@@ -478,13 +506,13 @@ struct VisionEngineSceneTest {
             state->vision_reblur_settings = updates[0].vision_reblur_settings;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_reblur_settings(camera, updates[0].sequence);
-        expect(!hub.requested_camera_vision_reblur_settings(camera).has_value() &&
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings, updates[0].sequence);
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings).has_value() &&
                    Corona::API::get_requested_vision_reblur_settings(camera) == R"({"max_history":20})",
                "saving after acknowledgement must use the committed camera values");
         Corona::API::set_vision_reblur_settings("{}", camera);
         hub.enqueue_camera_release({camera});
-        expect(!hub.requested_camera_vision_reblur_settings(camera) && hub.drain_camera_state_updates().empty(),
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::ReblurSettings) && hub.drain_camera_state_updates().empty(),
                "camera release must discard REBLUR requests");
         hub.drain_camera_releases();
         destroy_test_camera(camera);
@@ -505,7 +533,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_relax_settings(other) == "{}",
                "RELAX preferences must remain camera-local and persistable while in flight");
         Corona::API::set_vision_relax_settings(R"({"diffuse_history":20})", camera);
-        hub.acknowledge_camera_vision_relax_settings(camera, updates[0].sequence);
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_relax_settings(camera) == R"({"diffuse_history":20})",
                "older acknowledgements must preserve newer RELAX settings");
         updates = hub.drain_camera_state_updates();
@@ -514,13 +542,13 @@ struct VisionEngineSceneTest {
             state->vision_relax_settings = updates[0].vision_relax_settings;
         }
         hub.publish_camera_snapshot();
-        hub.acknowledge_camera_vision_relax_settings(camera, updates[0].sequence);
-        expect(!hub.requested_camera_vision_relax_settings(camera).has_value() &&
+        hub.acknowledge_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings, updates[0].sequence);
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings).has_value() &&
                    Corona::API::get_requested_vision_relax_settings(camera) == R"({"diffuse_history":20})",
                "saving after acknowledgement must use the committed camera values");
         Corona::API::set_vision_relax_settings("{}", camera);
         hub.enqueue_camera_release({camera});
-        expect(!hub.requested_camera_vision_relax_settings(camera) && hub.drain_camera_state_updates().empty(),
+        expect(!hub.requested_camera_vision(camera, Corona::CameraVisionSetting::RelaxSettings) && hub.drain_camera_state_updates().empty(),
                "camera release must discard RELAX requests");
         hub.drain_camera_releases();
         destroy_test_camera(camera);
@@ -648,8 +676,8 @@ struct VisionEngineSceneTest {
                                   vision::Pipeline* previous_pipeline = nullptr) {
         const auto source_settings = pipeline.renderer().integrator()->settings();
         auto& hub = SharedDataHub::instance();
-        const auto first = hub.create_camera();
-        const auto second = hub.create_camera();
+        const auto first = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+        const auto second = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         const std::string settings = R"({"max_depth":0,"min_depth":2,"rr_threshold":0.5})";
         Corona::API::set_vision_pt_settings(settings, first);
         auto updates = hub.drain_camera_state_updates();
@@ -657,7 +685,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_pt_settings(second) == "{}",
                "PT preferences must be persistable while in flight and independent per camera");
         Corona::API::set_vision_pt_settings(R"({"max_depth":8})", first);
-        hub.acknowledge_camera_vision_pt_settings(first, updates[0].sequence);
+        hub.acknowledge_camera_vision(first, Corona::CameraVisionSetting::PtSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_pt_settings(first) == R"({"max_depth":8})",
                "an older acknowledgement must not discard a newer PT preference");
         hub.clear_camera_state_updates(first);
@@ -712,14 +740,14 @@ struct VisionEngineSceneTest {
         pipeline.remove_view_context(second);
         for (auto handle : {first, second}) {
             hub.clear_camera_state_updates(handle);
-            hub.destroy_camera(handle);
+            Corona::Ecs::destroy(handle);
         }
         std::cout << "PASS: camera-local PT parameters, history reset, GPU depth and scene defaults\n";
     }
     static void check_restir_settings(OpticsSystem& system, vision::Pipeline& pipeline) {
         auto& hub = SharedDataHub::instance();
-        const auto first = hub.create_camera();
-        const auto second = hub.create_camera();
+        const auto first = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+        const auto second = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         const std::string settings = R"({"max_depth":3,"min_depth":2,"rr_threshold":0.5,
           "direct":{"M_light":7,"M_bsdf":2,"max_age":12,"diffuse_factor":0.2,
             "temporal":{"open":false,"history_limit":4,"theta":25,"depth":0.2,"radius":6},
@@ -734,7 +762,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_restir_settings(second) == "{}",
                "ReSTIR settings must be queued independently per camera and persist while in flight");
         Corona::API::set_vision_restir_settings(R"({"direct":{"max_age":8}})", first);
-        hub.acknowledge_camera_vision_restir_settings(first, updates[0].sequence);
+        hub.acknowledge_camera_vision(first, Corona::CameraVisionSetting::RestirSettings, updates[0].sequence);
         expect(Corona::API::get_requested_vision_restir_settings(first) == R"({"direct":{"max_age":8}})",
                "an old acknowledgement must retain a newer ReSTIR request");
         hub.clear_camera_state_updates(first);
@@ -865,15 +893,15 @@ struct VisionEngineSceneTest {
         pipeline.remove_view_context(second);
         for (auto camera : {first, second}) {
             hub.clear_camera_state_updates(camera);
-            hub.destroy_camera(camera);
+            Corona::Ecs::destroy(camera);
         }
         std::cout << "PASS: camera-local ReSTIR settings, GPU contributions, recompilation and history\n";
     }
     static void check_independent_denoiser(OpticsSystem& system, vision::Pipeline& pipeline,
                                           const char* algorithm) {
         auto& hub = Corona::SharedDataHub::instance();
-        const auto first_camera = hub.create_camera();
-        const auto second_camera = hub.create_camera();
+        const auto first_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
+        const auto second_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         auto prepare = [&](std::uintptr_t camera, CameraVisionDenoiser type, bool enabled = true) {
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
                        16, 16, enabled, false, true, type), "denoiser selection must prepare a usable view");
@@ -989,8 +1017,8 @@ struct VisionEngineSceneTest {
         pipeline.commit_command();
         pipeline.remove_view_context(first_camera);
         pipeline.remove_view_context(second_camera);
-        hub.destroy_camera(first_camera);
-        hub.destroy_camera(second_camera);
+        Corona::Ecs::destroy(first_camera);
+        Corona::Ecs::destroy(second_camera);
     }
     static void check_independent_stable_planes(OpticsSystem& system, vision::Pipeline& pipeline) {
         auto prepare = [&](std::uintptr_t handle, bool enabled) {
@@ -1206,13 +1234,58 @@ struct VisionEngineSceneTest {
         render(*engine_return, "Engine-ReSTIR-return", false);
         engine_restir.reset(); engine_pt.reset(); engine_return.reset();
     }
-    static void check_shared_display(vision::Pipeline& pipeline) {
+    static void check_external_buffer_handoff(ocarina::Device& device) {
+        // An odd logical size exercises dedicated allocation padding. Each lane
+        // remains in flight until it is reused, just like the two camera windows.
+        constexpr uint32_t words = 257;
+        using Data = std::array<uint32_t, words>;
+        struct Lane {
+            ocarina::Buffer<uint32_t> producer;
+            HardwareBuffer imported;
+            HardwareBuffer readback{std::tuple_size_v<Data>, sizeof(uint32_t), HardwareBuffer::Usage::StorageBuffer};
+            HardwareExecutor consumer;
+            Data expected{};
+            bool submitted{};
+        };
+        std::array<Lane, 2> lanes;
+        auto stream = device.create_stream();
+        const auto retire = [](Lane& lane) {
+            if (!lane.submitted) return;
+            lane.consumer.wait();
+            Data actual{};
+            expect(lane.readback.copyToData(actual) && actual == lane.expected,
+                   "consumer must read the current camera and frame in all 257 words");
+        };
+        for (auto& lane : lanes) {
+            lane.producer = device.create_exported_buffer<uint32_t>(words, "handoff test");
+            lane.imported = Vision::import_vision_buffer(device, lane.producer.handle(),
+                lane.producer.size(), lane.producer.element_size());
+        }
+        for (uint32_t frame = 0; frame < 48; ++frame) {
+            auto& lane = lanes[frame % lanes.size()];
+            retire(lane);
+            device.set_buffer_external_ownership(lane.producer.handle(), false);
+            for (uint32_t i = 0; i < words; ++i) lane.expected[i] = frame * words + i;
+            stream << lane.producer.upload(lane.expected.data())
+                   << ocarina::synchronize() << ocarina::commit();
+            device.set_buffer_external_ownership(lane.producer.handle(), true);
+            (lane.consumer << lane.imported.acquireFromExternal()
+                           << lane.imported.copyTo(lane.readback)
+                           << lane.imported.releaseToExternal()).commit();
+            lane.submitted = true;
+        }
+        for (auto& lane : lanes) retire(lane);
+        std::cout << "PASS: 48 two-lane external Vulkan buffer handoffs\n";
+    }
+
+    static void check_shared_display(vision::Pipeline& pipeline, CameraDevice camera) {
         const auto resolution = pipeline.frame_buffer()->resolution();
+        check_external_buffer_handoff(pipeline.device());
         Vision::VisionZeroCopyBridge bridge;
         expect(bridge.ensure(pipeline, resolution.x, resolution.y),
                "Vision display must export and import Vulkan external memory");
         const auto shared_size = uint64_t(resolution.x) * resolution.y * sizeof(ocarina::float4);
-        expect(bridge.imported().get_byte_size() == shared_size,
+        expect(bridge.imported().getElementCount() * bridge.imported().getElementSize() == shared_size,
                "shared display must export one float4 per pixel");
         {
             const auto imported = bridge.imported();
@@ -1220,24 +1293,40 @@ struct VisionEngineSceneTest {
                 pipeline.upload_data();
                 pipeline.display(1.0 / 60.0);
                 expect(bridge.ensure(pipeline, resolution.x, resolution.y) &&
-                           bridge.render_display(pipeline, 1.f, nullptr, false),
+                           bridge.render_display(pipeline, 1.f, nullptr),
                        "consecutive Vision frames must transfer through the shared buffer");
+                HardwareExecutor consumer;
+                (consumer << imported.acquireFromExternal() << imported.releaseToExternal()).commit().wait();
                 expect(bridge.valid() && !bridge.failed() &&
-                           bridge.imported().same_resource(imported),
+                           bridge.imported() == imported,
                        "steady-state display must reuse its shared allocation");
             }
         }
+        // Exercise the same GPU hit query as Pipeline::on_touch on the displayed scene.
+        const auto pick_center = [&] {
+            auto* fb = pipeline.frame_buffer();
+            auto& hits = fb->hit_buffer();
+            pipeline.stream() << fb->compute_hit(0, {resolution.x / 2, resolution.y / 2})
+                              << hits.download(0, 1) << ocarina::synchronize() << ocarina::commit();
+            return hits[0];
+        };
+        auto hit = pick_center();
+        expect(!hit.is_miss() && hit.inst_id == 0, "center pixel must pick the receiver instance");
+        camera.forward = {0, 0, -1};
+        Vision::sync_vision_camera(pipeline, camera);
+        pipeline.upload_data();
+        expect(pick_center().is_miss(), "picking away from the receiver must clear the previous hit");
         expect(bridge.ensure(pipeline, resolution.x + 1, resolution.y),
                "shared buffer resize must reallocate and import successfully");
-        expect(!bridge.render_display(pipeline, 1.f, nullptr, false) && bridge.failed() && !bridge.valid(),
+        expect(!bridge.render_display(pipeline, 1.f, nullptr) && bridge.failed() && !bridge.valid(),
                "mismatched framebuffer must fail instead of publishing stale pixels");
         expect(!bridge.ensure(pipeline, resolution.x, resolution.y) &&
-                   !bridge.render_display(pipeline, 1.f, nullptr, false),
+                   !bridge.render_display(pipeline, 1.f, nullptr),
                "a failed bridge must remain stopped until view recreation");
 
         Vision::VisionZeroCopyBridge recreated;
         expect(recreated.ensure(pipeline, resolution.x, resolution.y) &&
-                   recreated.render_display(pipeline, 1.f, nullptr, false),
+                   recreated.render_display(pipeline, 1.f, nullptr),
                "view recreation must restore shared GPU display after a failure");
         Vision::VisionZeroCopyBridge empty;
         expect(!empty.ensure(pipeline, 0, resolution.y) && empty.failed() &&
@@ -1336,14 +1425,117 @@ struct VisionEngineSceneTest {
         pipeline.remove_view_context(402u);
         std::cout << "PASS: hotfix rebuilds base and camera GPU kernels while retaining view state\n";
     }
+    static void check_sun_direction_update(OpticsSystem& system, vision::Pipeline& pipeline, EnvironmentDevice env) {
+        using namespace vision;
+        using namespace ocarina;
+        auto& runtime = system.active_vision_runtime();
+        auto sync = [&] { expect(system.sync_engine_vision_lighting(runtime, env), "lighting update failed"); };
+        env.sun_position = {1.f, .4f, 0.f};
+        env.sun_intensity = 10.f;
+        sync();
+        const bool accumulate = pipeline.renderer().integrator()->impl_type() == "pt";
+        for (auto id : {701u, 702u}) {
+            expect(system.prepare_vision_camera_view(runtime, id, 16, 16, false, accumulate), "prepare sun direction test view");
+            render(pipeline, "sun-direction-before-edit");
+        }
+        pipeline.activate_view_context(0u);
+        auto compile_probe = [&] {
+            const auto& sampler = pipeline.renderer().light_sampler();
+            const auto sky = sampler->env_index();
+            expect(sampler->light_num() == 2u, "fixture needs one sun and one environment");
+            ocarina::Kernel kernel = [&](BufferVar<float4> out) {
+                SampledWavelengths swl{3u};
+                auto n = make_float3(0.f, 1.f, 0.f);
+                LightSampleContext ref{make_float3(0.f), n, n};
+                auto u = make_float2(.34f, .68f);
+                auto sun = sampler->sample_wi(SampledLight{1u - sky, 1.f}, ref, u, swl);
+                auto sample = sampler->sample_wi(SampledLight{sky, 1.f}, ref, u, swl);
+                auto miss = sampler->evaluate_miss_wi(ref, normalize(make_float3(1.f, .4f, 0.f)), swl);
+                out.write(0u, make_float4(normalize(sun.p_light - ref.pos), miss.pdf));
+                out.write(1u, make_float4(miss.L.vec3(), sample.eval.pdf));
+                out.write(2u, make_float4(normalize(sample.p_light - ref.pos), 1.f));
+            };
+            return pipeline.device().compile(kernel, "sun-direction-probe");
+        };
+        auto output = pipeline.device().create_buffer<float4>(3);
+        auto read = [&](auto& shader) {
+            std::array<float4, 3> values{};
+            pipeline.stream() << shader(output).dispatch(1u) << output.download(values.data()) << synchronize() << commit();
+            return values;
+        };
+        auto shader = compile_probe();
+        auto before = read(shader);
+        auto original_sky = pipeline.scene().light_manager().env_light();
+        env.sun_position.x = -1.f;
+        sync();
+        expect(pipeline.scene().light_manager().env_light() == original_sky, "direction edit must preserve the sky");
+        for (auto id : {701u, 702u}) {
+            expect(pipeline.activate_view_context(id) && pipeline.frame_index() == 0u, "each view must discard old lighting");
+        }
+        // Compare the first rendered frame, with the pre-edit reservoirs still allocated.
+        auto first_frame = [&] {
+            expect(pipeline.activate_view_context(701u) && pipeline.frame_index() == 0u, "expected fresh view history");
+            pipeline.upload_data();
+            pipeline.display(1.0 / 60.0);
+            std::vector<float4> pixels(pipeline.pixel_num());
+            pipeline.stream() << pipeline.frame_buffer()->rt_buffer().device_buffer().download(pixels.data())
+                              << synchronize() << commit();
+            pipeline.activate_view_context(0u);
+            return pixels;
+        };
+        const auto live_pixels = first_frame();
+        auto after = read(shader);
+        expect(before[0].x > .9f && after[0].x < -.9f && before[0].w > after[0].w &&
+                   before[1].x > after[1].x, "compiled shader must see the rotated sun, radiance and sky PDF");
+        // Force a topology change and compare against fresh tables, including sampling at a fixed random variate.
+        const float sky_scale = env.sky_intensity;
+        env.sky_intensity = 0.f;
+        sync();
+        env.sky_intensity = sky_scale;
+        sync();
+        auto fresh_shader = compile_probe();
+        auto fresh = read(fresh_shader);
+        for (size_t i = 0; i < fresh.size(); ++i)
+            for (size_t c = 0; c < 4; ++c)
+                expect(std::abs(fresh[i][c] - after[i][c]) < 1e-5f, "live lighting must match fully rebuilt lighting");
+        const auto rebuilt_pixels = first_frame();
+        for (size_t i = 0; i < live_pixels.size(); ++i)
+            for (size_t c = 0; c < 3; ++c)
+                expect(std::abs(live_pixels[i][c] - rebuilt_pixels[i][c]) < 1e-5f,
+                       "first frame after the edit must match fully rebuilt lighting");
+        std::cout << "PASS: " << pipeline.renderer().integrator()->impl_type() << " sun direction, sampling/PDF and view histories\n";
+    }
+
+    static void check_model_base_color_texture() {
+        auto image = std::make_shared<Resource::Image>("embedded-base-color-test");
+        unsigned char pixel[] = {128, 255, 0, 255};
+        image->set_data(pixel, 1, 1, 4);
+        auto& resources = Resource::ResourceManager::get_instance();
+        expect(resources.add_resource(image->get_uid(), image), "register the in-memory model texture");
+
+        auto imported = std::make_shared<MeshMaterialDevice>();
+        imported->source.albedo_texture = image->get_uid();
+        MeshDevice mesh{};
+        mesh.material = imported;
+        auto overrides = std::make_shared<Materials::Overrides>(1);
+        overrides->front().base_color = std::array{0.5f, 0.25f, 1.f, 1.f};
+        OpticsDevice optics{};
+        optics.material_overrides = overrides;
+        auto material = Vision::create_vision_material(optics, mesh);
+        const auto color = material->input_slot("color")->average();
+        // sRGB code 128 decodes to 0.21586 in linear space.
+        expect(color.size() == 3 && std::abs(color[0] - 0.10793f) < 1e-5f &&
+                   color[1] == 0.25f && color[2] == 0.f,
+               "model base color must multiply the decoded texture by the resolved factor");
+        resources.remove_cache(image->get_uid());
+    }
+
     static void run(bool shared_display_only = false, bool hotfix_only = false,
-                    bool imported_emission_only = false) {
+                    std::string_view material_test = {}, bool sun_direction_only = false) {
         namespace fs = std::filesystem;
         const auto base = fs::current_path() / "engine-scene-test-assets";
         fs::create_directories(base);
         std::ofstream(base / "receiver.obj") << "v -100 -100 0\nv 0 100 0\nv 100 -100 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n";
-        ocarina::DynamicModule::clear_search_path();
-        ocarina::RHIContext::instance().init(fs::current_path());
         static auto device = ocarina::RHIContext::instance().create_device();
         device.init_rtx();
         vision::Global::instance().set_device(&device);
@@ -1351,22 +1543,24 @@ struct VisionEngineSceneTest {
         Resource::ModelImportOptions options; options.scene_geometry = true;
         auto id = Resource::ResourceManager::get_instance().import_sync(base / "receiver.obj", options);
         expect(id != 0, "Corona must import the mesh fixture");
-        const auto model = hub.create_model_resource();
-        const auto transform = hub.create_transform();
-        const auto geometry = hub.create_geometry();
-        const auto optics = hub.create_optics();
-        const auto profile = hub.create_profile_component();
-        const auto actor = hub.create_actor_component();
-        const auto environment = hub.create_environment();
-        const auto scene = hub.create_scene();
-        { auto* w = hub.try_model_resource(model); w->model_id = id; }
+        const auto model = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
+        const auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+        const auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+        const auto optics = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
+        const auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+        const auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
+        const auto environment = Corona::Ecs::create_environment_entity(Corona::Ecs::CreateEnvironmentPayload{});
+        const auto scene = Corona::Ecs::create_scene_entity(Corona::Ecs::CreateScenePayload{});
+        { auto* w = Corona::Ecs::try_get<Corona::ModelResource>(model); w->model_id = id; }
         { auto w = Corona::find_geometry(geometry); w->model_resource_handle = model; w->transform_handle = transform; }
         { auto w = Corona::find_optics(optics); w->geometry_handle = geometry; }
-        { auto w = hub.try_profile(profile); w->geometry_handle = geometry; w->optics_handle = optics; }
-        { auto w = Corona::find_actor(actor); w->profile_handles = {profile}; }
-        { auto* w = hub.try_environment(environment); w->sun_intensity = 0; w->sky_intensity = 1; }
+        { auto w = Corona::Ecs::try_get<Corona::ProfileDevice>(profile); w->geometry_handle = geometry; w->optics_handle = optics; }
+        { auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(actor); profiles->handles = {profile}; }
+        { auto* w = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment); w->sun_intensity = 0; w->sky_intensity = 1; }
         { auto w = Corona::find_scene(scene); w->actor_handles = {actor}; w->environment = environment; }
-        if (imported_emission_only) {
+        // Fixture note: no scene-command boundary runs in this test, so the derived membership
+        // cache is seeded directly instead of going through SceneMember/rebuild.
+        if (material_test == "--imported-emission") {
             // Both external importers publish emission through Principled,
             // then materialization queues visibility for the same optics.
             auto material = std::make_shared<Materials::Principled>();
@@ -1390,9 +1584,9 @@ struct VisionEngineSceneTest {
             queue.push(visible);
             for (const auto& update : queue.drain()) {
                 auto w = Corona::find_optics(update.optics_handle);
-                apply_optics_update(*w, update);
+                apply_optics_update(*w, *Corona::Ecs::try_get<Corona::Ecs::Visibility>(update.optics_handle), update);
             }
-            auto* env = hub.try_environment(environment);
+            auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment);
             env->sky_intensity = 0.f;
             env->authored_lighting = std::make_shared<const nlohmann::json>(nlohmann::json{
                 {"directionals", nlohmann::json::array()}, {"environments", nlohmann::json::array()}});
@@ -1409,7 +1603,9 @@ struct VisionEngineSceneTest {
             render(*pt, "Corona-PT");
             if (hotfix_only) {
                 check_hotfix_renderers(*pt);
-            } else if (imported_emission_only) {
+            } else if (material_test == "--model-base-color") {
+                check_model_base_color_texture();
+            } else if (material_test == "--imported-emission") {
                 unsigned area_lights = 0;
                 for (const auto& light : pt->scene().light_manager().lights()) {
                     if (light->match(vision::LightType::Area)) ++area_lights;
@@ -1420,8 +1616,14 @@ struct VisionEngineSceneTest {
                 Vision::sync_vision_camera(*restir, camera);
                 render(*restir, "Imported-emission-ReSTIR");
                 std::cout << "PASS: imported emission survives visibility and lights PT/ReSTIR without a sky\n";
+            } else if (sun_direction_only) {
+                check_sun_direction_update(system, *pt, *Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment));
+                system.apply_vision_render_mode(CameraVisionRenderMode::ReSTIR);
+                auto restir = vision::Global::instance().pipeline_shared();
+                Vision::sync_vision_camera(*restir, camera);
+                check_sun_direction_update(system, *restir, *Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment));
             } else if (shared_display_only) {
-                check_shared_display(*pt);
+                check_shared_display(*pt, camera);
             } else {
                 check_pt_settings(system, *pt);
                 check_independent_denoiser(system, *pt, "pt");
@@ -1448,15 +1650,15 @@ struct VisionEngineSceneTest {
                 check_restir_settings(system, *restir);
             }
         }
-        hub.destroy_scene(scene);
-        hub.destroy_environment(environment);
-        hub.destroy_actor_component(actor);
-        hub.destroy_profile_component(profile);
-        hub.destroy_optics(optics);
-        hub.destroy_geometry(geometry);
-        hub.destroy_transform(transform);
-        hub.destroy_model_resource(model);
-        if (!shared_display_only && !hotfix_only && !imported_emission_only) {
+        Corona::Ecs::destroy(scene);
+        Corona::Ecs::destroy(environment);
+        Corona::Ecs::destroy(actor);
+        Corona::Ecs::destroy(profile);
+        Corona::Ecs::destroy(optics);
+        Corona::Ecs::destroy(geometry);
+        Corona::Ecs::destroy(transform);
+        Corona::Ecs::destroy(model);
+        if (!shared_display_only && !hotfix_only && material_test.empty() && !sun_direction_only) {
             // Exercise the embedded base fallback after removing the fixture's
             // geometry/environment, so its deterministic output is black.
             vision::Global::instance().set_device(&device);
@@ -1480,16 +1682,22 @@ int main(int argc, char** argv) {
         }
     } runtime_cleanup;
     try {
+        if (argc == 2 && std::string(argv[1]) == "--sun-direction") {
+            Corona::Systems::VisionEngineSceneTest::run(false, false, {}, true);
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--hotfix") {
-            Corona::Systems::VisionEngineSceneTest::run(false, true, false);
+            Corona::Systems::VisionEngineSceneTest::run(false, true);
             return 0;
         }
         // Keep the imported-material regression independent of the camera API
         // contract suite; its fixture supplies the camera directly.
-        if (argc == 2 && std::string(argv[1]) == "--imported-emission") {
-            Corona::Systems::VisionEngineSceneTest::run(false, false, true);
+        if (argc == 2 && (std::string_view(argv[1]) == "--imported-emission" ||
+                          std::string_view(argv[1]) == "--model-base-color")) {
+            Corona::Systems::VisionEngineSceneTest::run(false, false, argv[1]);
             return 0;
         }
+        Corona::Systems::VisionEngineSceneTest::check_atmospheric_lighting_state();
         Corona::Systems::VisionEngineSceneTest::check_camera_command_snapshots();
         Corona::Systems::VisionEngineSceneTest::check_mode_api();
         Corona::Systems::VisionEngineSceneTest::check_accumulation_api();

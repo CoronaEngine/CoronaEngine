@@ -11,7 +11,9 @@
 /// 看到新的回调；DAG 降级路径下由 MechanicsSystem::update() 兜底调用（幂等）。
 
 #include <corona/kernel/command/command_buffer.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/shared_data_hub.h>
+#include <corona/kernel/runtime_context.h>
 
 #include <algorithm>
 #include <array>
@@ -49,8 +51,9 @@ class MechanicsStructuralChannel {
                                          Kernel::CoalescePolicy::Fifo>;
 
     static MechanicsStructuralChannel& instance() {
-        static MechanicsStructuralChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<MechanicsStructuralChannel>()) return *owned;
+        static MechanicsStructuralChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }

@@ -1,0 +1,15 @@
+# Tooling the build itself needs, installed into the project virtual environment.
+# Deliberately short: every entry here is resolved on a machine that has nothing but
+# a supported CPython interpreter. Everything else (Git, CMake, a C++ toolchain) stays a
+# documented system prerequisite.
+#
+# Versions are exact on purpose:
+#   - a range such as "conan>=2.28,<3" makes pip crawl every release's metadata
+#     before choosing one, which turned a first configure into a multi-minute
+#     resolver run;
+#   - the Conan version also decides which cache layout and package ids the checkout
+#     produces, so it belongs in the repository next to the recipes.
+conan==2.31.2
+ninja==1.13.2
+# Node tar archives use the data extraction filter, also on early 3.10/3.11.
+backports.tarfile==1.2.0

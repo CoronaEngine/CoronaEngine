@@ -3,6 +3,13 @@
 #
 # CEF is provided by the Conan package cef-binary. CMake only consumes the
 # unpacked CEF root and builds libcef_dll_wrapper from that package.
+#
+# CEF deployment has exactly one implementation: corona_install_cef_runtime().
+# Targets reached through corona_add_example() and directly configured targets
+# such as examples/engine used to deploy CEF through two different code paths
+# with two different file sets, so the engine and the examples disagreed about
+# locales and about CEF's own vulkan-1.dll. The function is declared before the
+# "CEF disabled" early return, so callers never have to test whether it exists.
 # ==============================================================================
 
 include_guard(GLOBAL)
@@ -10,25 +17,91 @@ include_guard(GLOBAL)
 option(CORONA_ENABLE_CEF "Enable CEF integration for CoronaEngine" ON)
 
 set(CEF_AVAILABLE OFF)
-if(NOT CORONA_ENABLE_CEF)
+
+# ------------------------------------------------------------------------------
+# Deploy the CEF payload next to an executable
+#
+# An executable that calls CefInitialize needs the payload beside it: CefSettings
+# points resources_dir_path and locales_dir_path at the executable's directory,
+# and libcef.dll resolves from there. The Conan package keeps the binaries per
+# configuration and the resources in Resources/, so both parts are copied here
+# instead of relying on whoever runs the build to do it by hand.
+#
+# vulkan-1.dll is deliberately not taken from CEF: the engine already deploys the
+# Vulkan loader it was built against (see horizon_install_vulkan_runtime), and
+# replacing it with CEF's copy would change that.
+# ------------------------------------------------------------------------------
+function(corona_install_cef_runtime target_name)
+    if(NOT TARGET ${target_name})
+        message(FATAL_ERROR "corona_install_cef_runtime: target '${target_name}' does not exist")
+    endif()
+    if(NOT CORONA_ENABLE_CEF OR NOT CEF_AVAILABLE)
+        return()
+    endif()
+    if(NOT DEFINED CEF_ROOT OR CEF_ROOT STREQUAL "")
+        message(FATAL_ERROR
+            "[Corona:CEF] CEF runtime copy requires CEF_ROOT from the Conan cef-binary package.")
+    endif()
+    if(WIN32 AND NOT IS_DIRECTORY "${CEF_RES_DIR}")
+        message(FATAL_ERROR "[Corona:CEF] CEF resources not found: ${CEF_RES_DIR}")
+    endif()
+
+    # Debug uses the CEF Debug binaries; Release, RelWithDebInfo and MinSizeRel use
+    # the Release runtime, matching how the Conan package ships them. The payload
+    # differs per host -- DLLs on Windows, the framework bundle on macOS, the
+    # shared library plus resource files on Linux -- so the copy lives in a script
+    # that receives the configuration and the destination directory.
+    add_custom_command(
+        TARGET ${target_name}
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND}
+            "-DCEF_ROOT=${CEF_ROOT}"
+            "-DCEF_CONFIG=$<CONFIG>"
+            "-DDEST=$<TARGET_FILE_DIR:${target_name}>"
+            "-DCEF_EXE=$<TARGET_FILE:${target_name}>"
+            "-DAPP_NAME=${target_name}"
+            -P "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_deploy_cef.cmake"
+        COMMENT "[Corona:CEF] Deploy CEF runtime -> ${target_name}"
+        VERBATIM)
+endfunction()
+
+if(CORONA_ENABLE_CEF)
+    # Sources gate their CEF includes on `#if CORONA_ENABLE_CEF`. Define it in both
+    # cases so the disabled build is a compile-time constant rather than an
+    # undefined macro, and so nothing can silently include CEF by accident.
+    add_compile_definitions(CORONA_ENABLE_CEF=1)
+else()
+    add_compile_definitions(CORONA_ENABLE_CEF=0)
+    # The option is cached, and Conan writes its variables without FORCE, so a build
+    # directory configured while `with_cef=False` keeps the old value even after the
+    # dependency is installed. That would silently produce a UI-less engine, so make
+    # the mismatch loud instead.
+    if(DEFINED cef-binary_DIR AND NOT cef-binary_DIR STREQUAL "")
+        message(FATAL_ERROR
+            "[Corona:CEF] The cef-binary dependency is installed, but CORONA_ENABLE_CEF "
+            "is OFF in this build directory's cache (it was configured before the CEF "
+            "dependency was enabled). Run 'python build_tools/dev.py rebuild' to "
+            "regenerate the cache with CEF enabled.")
+    endif()
     message(STATUS "CEF: disabled")
     return()
 endif()
 
-if(NOT DEFINED CORONA_CEF_ROOT OR CORONA_CEF_ROOT STREQUAL "")
-    find_package(cef-binary CONFIG REQUIRED)
-    if(DEFINED cef-binary_INCLUDE_DIR AND NOT cef-binary_INCLUDE_DIR STREQUAL "")
-        get_filename_component(CORONA_CEF_ROOT "${cef-binary_INCLUDE_DIR}" DIRECTORY)
-    endif()
-endif()
-
-if(NOT DEFINED CORONA_CEF_ROOT OR CORONA_CEF_ROOT STREQUAL "")
+# Resolve the package from the CMakeDeps config that `conan install` rewrites on
+# every configure. Do not add a CORONA_CEF_ROOT cache variable as a second source:
+# Conan writes toolchain variables with `set(... CACHE STRING ...)` and no FORCE, so
+# a cached path survives a rebuilt CEF package and the build silently keeps using
+# the previous package folder. Override with the standard `cef-binary_DIR` instead.
+find_package(cef-binary CONFIG REQUIRED)
+if(NOT DEFINED cef-binary_INCLUDE_DIR OR cef-binary_INCLUDE_DIR STREQUAL "")
     message(FATAL_ERROR
-        "CEF is enabled but CORONA_CEF_ROOT is not set. "
-        "Run 'conda run -n coronaengine-dev python build_tools/dev.py configure' so cef-binary provides it.")
+        "CEF is enabled but the cef-binary package did not expose cef-binary_INCLUDE_DIR. "
+        "Run 'python build_tools/dev.py configure' so the "
+        "Conan dependency is installed.")
 endif()
 
-get_filename_component(CEF_ROOT "${CORONA_CEF_ROOT}" ABSOLUTE)
+get_filename_component(CEF_ROOT "${cef-binary_INCLUDE_DIR}" ABSOLUTE)
+get_filename_component(CEF_ROOT "${CEF_ROOT}" DIRECTORY)
 set(CEF_INCLUDE_DIR "${CEF_ROOT}/include")
 set(CEF_RES_DIR "${CEF_ROOT}/Resources")
 
@@ -58,49 +131,53 @@ else()
 endif()
 
 set(CEF_BIN_DIR "${CEF_ROOT}/${CEF_CFG_DIR}")
-set(CEF_LIBCEF_DEBUG "${CEF_ROOT}/Debug/libcef.lib")
-set(CEF_LIBCEF_RELEASE "${CEF_ROOT}/Release/libcef.lib")
-set(CEF_SANDBOX_LIB "${CEF_BIN_DIR}/cef_sandbox.lib")
 
-# An executable that calls CefInitialize needs the CEF payload next to it: CefSettings
-# points resources_dir_path and locales_dir_path at the executable's directory, and
-# libcef.dll resolves from there. The Conan package keeps the binaries per configuration
-# and the resources in Resources/, so both parts are copied here instead of relying on
-# whoever runs the build to do it by hand.
-#
-# vulkan-1.dll is deliberately not taken from CEF: the engine already deploys the Vulkan
-# loader it was built against, and replacing it with CEF's copy would change that.
-function(corona_install_cef_runtime target_name)
-    if(NOT TARGET ${target_name})
-        message(FATAL_ERROR "corona_install_cef_runtime: target '${target_name}' does not exist")
+# How CEF is linked is platform specific:
+#   Windows  an import library beside libcef.dll           (Debug/Release/libcef.lib)
+#   Linux    the shared library itself                     (Debug/Release/libcef.so)
+#   macOS    a framework, loaded at runtime by cef_library_loader; there is no
+#            library to link, only the system frameworks CEF's own build declares
+# Consumers link CEF_LINK_LIBRARIES instead of naming files, so the platform
+# logic stays here instead of being repeated in every target that embeds CEF.
+set(CEF_LIBCEF_DEBUG "")
+set(CEF_LIBCEF_RELEASE "")
+set(CEF_LINK_LIBRARIES libcef_dll_wrapper)
+
+if(APPLE)
+    # The framework name contains spaces, so it cannot be a plain link item: CMake
+    # splits such an item into separate arguments and the linker sees "Embedded".
+    # An imported target carries the path to the framework binary intact instead.
+    if(NOT TARGET cef_chromium_framework)
+        add_library(cef_chromium_framework SHARED IMPORTED GLOBAL)
+        set_target_properties(cef_chromium_framework PROPERTIES
+            IMPORTED_LOCATION_RELEASE
+                "${CEF_ROOT}/Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+            IMPORTED_LOCATION_DEBUG
+                "${CEF_ROOT}/Debug/Chromium Embedded Framework.framework/Chromium Embedded Framework")
     endif()
-    if(NOT CORONA_ENABLE_CEF OR NOT CEF_AVAILABLE)
-        return()
+    list(APPEND CEF_LINK_LIBRARIES
+        cef_chromium_framework
+        "-framework AppKit" "-framework Cocoa" "-framework IOSurface")
+else()
+    if(WIN32)
+        set(_corona_cef_library_suffix ".lib")
+    else()
+        set(_corona_cef_library_suffix ".so")
     endif()
+    set(CEF_LIBCEF_DEBUG "${CEF_ROOT}/Debug/libcef${_corona_cef_library_suffix}")
+    set(CEF_LIBCEF_RELEASE "${CEF_ROOT}/Release/libcef${_corona_cef_library_suffix}")
+    # One generator-expression item, not the debug/optimized keywords: a static
+    # library records those keywords in its interface, and the consumer of a
+    # multi-config generator then has to re-resolve them. A single path chosen by
+    # config survives that trip, which is what the Linux link was missing.
+    list(APPEND CEF_LINK_LIBRARIES
+        "$<IF:$<CONFIG:Debug>,${CEF_LIBCEF_DEBUG},${CEF_LIBCEF_RELEASE}>")
+    unset(_corona_cef_library_suffix)
+endif()
 
-    set(_cef_config_root "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug,${CEF_ROOT}/Release>")
-    set(_cef_files
-        "${_cef_config_root}/libcef.dll"
-        "${_cef_config_root}/chrome_elf.dll"
-        "${_cef_config_root}/d3dcompiler_47.dll"
-        "${_cef_config_root}/dxcompiler.dll"
-        "${_cef_config_root}/dxil.dll"
-        "${_cef_config_root}/libEGL.dll"
-        "${_cef_config_root}/libGLESv2.dll"
-        "${_cef_config_root}/v8_context_snapshot.bin"
-        "${_cef_config_root}/vk_swiftshader.dll"
-        "${_cef_config_root}/vk_swiftshader_icd.json")
-
-    add_custom_command(
-        TARGET ${target_name}
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target_name}>"
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${_cef_files}
-            "$<TARGET_FILE_DIR:${target_name}>"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CEF_RES_DIR}"
-            "$<TARGET_FILE_DIR:${target_name}>"
-        COMMENT "[Corona:CEF] Deploy CEF runtime -> ${target_name}"
-        VERBATIM)
-endfunction()
+if(WIN32)
+    set(CEF_SANDBOX_LIB "${CEF_BIN_DIR}/cef_sandbox.lib")
+else()
+    # POSIX uses the chrome-sandbox helper executable instead of a link-time lib.
+    set(CEF_SANDBOX_LIB "")
+endif()

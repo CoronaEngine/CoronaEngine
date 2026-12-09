@@ -32,6 +32,10 @@ def echo(msg: str) -> None:
 
 
 _STALE_EXTENSIONS = {".py", ".vue", ".js", ".ts", ".jsx", ".tsx", ".css", ".scss", ".mjs"}
+
+# 锁文件决定了用哪个包管理器安装：源里没有而目标里残留的锁文件必须先清掉，
+# 否则会按旧前端的方式（例如 pnpm --frozen-lockfile）安装新前端并失败。
+_LOCKFILE_NAMES = {"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "npm-shrinkwrap.json"}
 _PROTECTED_DEPLOYED_ROOTS = (Path("data"), Path("runtime") / "generated", Path(".retired-plugins"))
 
 
@@ -103,7 +107,7 @@ def _cleanup_stale_files(sources: list[Path], dst_root: Path, ignore_fn) -> None
             if entry.is_dir():
                 _walk(entry)
                 dirs_to_check.append(entry)
-            elif entry.is_file() and entry.suffix in _STALE_EXTENSIONS:
+            elif entry.is_file() and (entry.suffix in _STALE_EXTENSIONS or entry.name in _LOCKFILE_NAMES):
                 rel = entry.relative_to(dst_root)
                 if not any((source_root / rel).exists() for source_root in source_roots):
                     echo(f"[editor-copy] Remove stale: {entry}")
@@ -245,16 +249,35 @@ def _select_npm_tmp_dir(frontend_dir: Path) -> Optional[Path]:
     return None
 
 
+def node_layout(node_dir: Path) -> tuple[Optional[Path], Optional[Path]]:
+    """Return (npm, bin directory) inside an unpacked Node distribution.
+
+    The official Windows archive keeps npm.cmd beside node.exe; the POSIX archives
+    put both under bin/. A caller that only prepends node_dir to PATH finds npm on
+    Windows and nothing on Linux, where npm's shebang also needs node on PATH.
+    """
+    if os.name == "nt":
+        candidates = (node_dir / "npm.cmd", node_dir / "npm.exe", node_dir / "npm")
+        bin_dir = node_dir
+    else:
+        candidates = (node_dir / "bin" / "npm", node_dir / "npm")
+        bin_dir = node_dir / "bin"
+    npm = next((candidate for candidate in candidates if candidate.is_file()), None)
+    if not bin_dir.is_dir():
+        bin_dir = node_dir
+    return npm, bin_dir
+
+
 def maybe_run_npm(frontend_dir: Path, node_dir: Path) -> int:
     if not frontend_dir.is_dir():
         echo(f"[npm-build] ERROR: Frontend directory not found: {frontend_dir}")
         return 1
-    npm_cmd = node_dir / ("npm.cmd" if os.name == "nt" else "npm")
-    if not npm_cmd.is_file():
-        echo(f"[npm-build] ERROR: npm executable not found: {npm_cmd}")
+    npm_cmd, bin_dir = node_layout(node_dir)
+    if npm_cmd is None:
+        echo(f"[npm-build] ERROR: npm executable not found under {node_dir}")
         return 127
     env = os.environ.copy()
-    env["PATH"] = str(node_dir) + os.pathsep + env.get("PATH", "")
+    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     tmp_dir = _select_npm_tmp_dir(frontend_dir)
     if tmp_dir is not None:
         for key in ("TMP", "TEMP", "TMPDIR"):

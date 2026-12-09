@@ -1,0 +1,245 @@
+"""The project service orchestrates archive I/O and SDK calls; the engine is a fake here."""
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
+
+import project_service  # noqa: E402
+import signals  # noqa: E402
+from archive.project import create_project  # noqa: E402
+from errors import BridgeError  # noqa: E402
+
+HEADER = "[format]\ntype=corona_scene_folder\nversion=1\n"
+SCENE = (
+    "[scene]\nname = World\n"
+    "[sun]\nsun_direction=0, 1, 0\n"
+    "[camera]\ncount=2\nactive_id=second\n"
+    "camera0.id=main\ncamera0.position=0, 1, -5\n"
+    "camera1.id=second\ncamera1.position=3, 2, -8\ncamera1.fov=35\n"
+    "[actors]\n"
+    "box.name=Box\nbox.actor_guid=g1\nbox.route=\n"
+    "box.geometry.position=1, 2, 3\nbox.visible=false\n"
+    'box.material.overrides=[{"name":"*","metallic":0.5}]\n'
+    "box.mechanics.body_type=static\n"
+)
+
+
+class FakeEngine:
+    """The subset of the dynamic registry the service uses, with its own bookkeeping."""
+
+    def __init__(self):
+        self.calls = []
+        self.scenes = {}
+        self.next_id = 1
+        self.actors = {}
+        self.cameras = {}
+        self.environments = {}
+        self.active = {}
+
+    def __call__(self, name, *args):
+        self.calls.append(name)
+        return getattr(self, "do_" + name.replace(".", "_"))(*args)
+
+    def _allocate(self):
+        handle = self.next_id
+        self.next_id += 1
+        return handle
+
+    def do_scene_create(self, scene_name):
+        handle = self._allocate()
+        self.scenes[handle] = {"name": scene_name, "actors": [], "cameras": []}
+        return handle
+
+    def do_scene_destroy(self, scene):
+        self.scenes.pop(scene, None)
+
+    def do_scene_set_environment(self, scene, environment):
+        self.environments[scene] = environment
+
+    def do_scene_environment(self, scene):
+        return self.environments.get(scene, {})
+
+    def do_scene_info(self, scene):
+        return {"active_camera": self.active.get(scene)}
+
+    def do_actor_create(self, scene, desc):
+        handle = self._allocate()
+        self.scenes[scene]["actors"].append(handle)
+        self.actors[handle] = dict(desc, id=handle, scene=scene)
+        return handle
+
+    def do_actor_list(self, scene):
+        return [{"id": handle, "guid": self.actors[handle]["guid"]}
+                for handle in self.scenes[scene]["actors"]]
+
+    def do_actor_info(self, scene, actor):
+        record = self.actors[actor]
+        return {"id": actor, "guid": record["guid"], "name": record["name"],
+                "visible": record["visible"], "transform": record["transform"],
+                "materials": record["materials"]}
+
+    def do_camera_create(self, scene, desc):
+        handle = self._allocate()
+        self.scenes[scene]["cameras"].append(handle)
+        self.cameras[handle] = dict(desc, id=handle, scene=scene)
+        return handle
+
+    def do_camera_list(self, scene):
+        return [{"id": handle, "active": self.active.get(scene) == handle,
+                 "pose": self.cameras[handle]["pose"]}
+                for handle in self.scenes[scene]["cameras"]]
+
+    def do_camera_set_active(self, scene, camera):
+        self.active[scene] = camera
+
+    def do_engine_flush(self):
+        return None
+
+
+@pytest.fixture(autouse=True)
+def reset_service():
+    """The service keeps one project in module state; no test may inherit it."""
+    project_service._project = None
+    project_service.bridge_call = None
+    yield
+    project_service._project = None
+    project_service.bridge_call = None
+
+
+@pytest.fixture
+def engine():
+    fake = FakeEngine()
+    project_service.bridge_call = fake
+    yield fake
+
+
+@pytest.fixture
+def project(tmp_path):
+    root = tmp_path / "world"
+    (root / "Assets").mkdir(parents=True)
+    (root / "assets.manifest.json").write_text(
+        '{"format":"corona_scene_assets","version":1,"bundles":[]}', encoding="utf-8")
+    (root / "scene.ini").write_text(HEADER + SCENE, encoding="utf-8")
+    return root
+
+
+def test_open_builds_the_scene_and_returns_the_mapping(engine, project):
+    opened = project_service.open_project(str(project))
+
+    assert engine.scenes[opened["scene"]]["name"] == "World"
+    assert opened["name"] == "World"
+    assert list(opened["actors"]) == ["g1"]
+    assert [entry["id"] for entry in opened["cameras"]] == ["main", "second"]
+    assert opened["active_camera"] == "second"
+    assert engine.active[opened["scene"]] == opened["cameras"][1]["camera"]
+    assert opened["diagnostics"] == []
+
+
+def test_open_twice_is_a_conflict(engine, project):
+    project_service.open_project(str(project))
+
+    with pytest.raises(BridgeError) as raised:
+        project_service.open_project(str(project))
+
+    assert raised.value.code == "CONFLICT"
+
+
+def test_a_failed_build_leaves_no_scene_behind(engine, project):
+    engine.do_actor_create = lambda scene, desc: (_ for _ in ()).throw(RuntimeError("boom"))
+
+    with pytest.raises(BridgeError) as raised:
+        project_service.open_project(str(project))
+
+    assert raised.value.code == "ACTOR_CREATE_FAILED"
+    assert "Box" in str(raised.value)
+    assert engine.scenes == {}
+
+
+def test_save_without_a_project_is_refused(engine):
+    with pytest.raises(BridgeError) as raised:
+        project_service.save_project()
+
+    assert raised.value.code == "NO_ACTIVE_PROJECT"
+
+
+def test_save_flushes_before_it_reads(engine, project):
+    project_service.open_project(str(project))
+    engine.calls.clear()
+
+    written = project_service.save_project()
+
+    assert engine.calls.index("engine.flush") < engine.calls.index("actor.list")
+    assert Path(written["filepath"]).is_file()
+    assert "g1" in (project / "scene.ini").read_text(encoding="utf-8")
+
+
+def test_close_destroys_the_scene(engine, project):
+    opened = project_service.open_project(str(project))
+
+    project_service.close_project()
+
+    assert opened["scene"] not in engine.scenes
+    assert project_service.current() is None
+
+
+def test_a_missing_path_is_refused(engine, tmp_path):
+    with pytest.raises(BridgeError) as raised:
+        project_service.open_project(str(tmp_path / "missing"))
+
+    assert raised.value.code == "PROJECT_OPEN_FAILED"
+
+
+def test_import_builds_a_scene_from_a_read_only_snapshot(engine, tmp_path):
+    mesh = tmp_path / "mesh.obj"
+    mesh.write_bytes(b"x")
+    snapshot = tmp_path / "scene.snapshot.json"
+    snapshot.write_text(json.dumps({
+        "schema_version": 1, "read_only": True, "archive_type": "read_only_snapshot",
+        "source_path": str(tmp_path / "source.pbrt"),
+        "scene": {
+            "route": "scene.snapshot.json", "name": "Imported",
+            "actors": [{
+                "name": "Surface", "actor_guid": "external-1", "route": str(mesh),
+                "transform": {"position": [0, 1, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+                "visible": True, "material": {"overrides": []},
+                "mechanics": {"body_type": "phantom"},
+            }],
+            "cameras": [],
+            "environment": {"sun_direction": [0, 1, 0]},
+        },
+    }), encoding="utf-8")
+
+    imported = project_service.import_scene(str(snapshot))
+
+    assert imported["archive_type"] == "read_only_snapshot"
+    assert engine.scenes[imported["scene"]]["name"] == "Imported"
+    created = engine.actors[list(imported["actors"].values())[0]]
+    assert created["geometry"] == {"model": str(mesh)}
+    assert created["mechanics"] == {"body": "phantom"}
+
+
+def test_import_refuses_a_project_archive(engine, project):
+    with pytest.raises(BridgeError) as raised:
+        project_service.import_scene(str(project))
+
+    assert raised.value.code == "INVALID_ARGUMENT"
+
+
+def test_signals_route_to_the_service(engine, project):
+    with pytest.raises(BridgeError) as raised:
+        signals.dispatch("project.save")
+    assert raised.value.code == "NO_ACTIVE_PROJECT"
+
+    opened = signals.dispatch("project.open", {"path": str(project)})
+    assert opened["name"] == "World"
+
+    with pytest.raises(BridgeError) as unknown:
+        signals.dispatch("project.nope")
+    assert unknown.value.code == "INVALID_ARGUMENT"
+
+
+def test_the_registered_signal_names_are_stable():
+    assert signals.names() == ["project.close", "project.import", "project.open", "project.save"]

@@ -23,6 +23,10 @@ struct BrowserTab;  // 前向声明
 // initialize_cef() so the policy-to-settings wiring stays unit-testable.
 void apply_remote_debugging_port(CefSettings& settings);
 
+/// CEF 是否已初始化。未初始化的进程（scene-only 测试、无 UI 宿主）不能调用任何 CEF API，
+/// 包括 CefPostTask/ExecuteJavaScript；事件推送入口必须先检查它。
+bool cef_runtime_initialized();
+
 // ============================================================================
 // 离屏渲染处理器
 // ============================================================================

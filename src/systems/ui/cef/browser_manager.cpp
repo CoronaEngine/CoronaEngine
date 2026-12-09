@@ -10,7 +10,6 @@
 #include "cef_client.h"
 #include "cef_paths.h"
 #include "cef_process.h"
-#include "cef_window_operations.h"
 #include "cef_osr_mode.h"
 #include "horizon/core/logging.h"
 #include "corona/systems/ui/camera_viewport_manager.h"
@@ -81,6 +80,7 @@ int BrowserManager::create_tab(const std::string& url, const std::string& path, 
 
     // Create Offscreen Browser
     CefWindowInfo window_info;
+#if defined(_WIN32)
     HWND hwnd = NULL;
     if (main_window_) {
         // SDL3 获取原生 Windows 句柄的标准方法
@@ -101,6 +101,13 @@ int BrowserManager::create_tab(const std::string& url, const std::string& path, 
         window_info.shared_texture_enabled = 1;
         CFW_LOG_NOTICE("create_tab: id={}, shared texture OSR enabled (CORONA_CEF_ACCELERATED_OSR=1)", id);
     }
+#else
+    // Offscreen rendering needs no parent window outside Windows: CEF paints into
+    // shared memory and the compositor blits the result. The handle type is an
+    // integer there, so 0 is the documented "no parent" value (nullptr would not
+    // convert).
+    window_info.SetAsWindowless(0);
+#endif
 
     CefBrowserSettings browser_settings;
     browser_settings.windowless_frame_rate = resolve_windowless_frame_rate();
@@ -190,7 +197,6 @@ void BrowserManager::remove_tab(int tab_id) {
     }
 
     destroy_tab_texture(tab);
-    notify_corona_window_closed(tab->window_token, tab->panel_id);
     // `removed` releases the tab here, once every reference above is dropped.
 }
 
@@ -216,10 +222,6 @@ void BrowserManager::update() {
         }
     }
 
-    // Retire cached viewport bindings with their scene.
-    for (const auto& entry : tabs_snapshot()) {
-        if (entry.tab) refresh_viewport_state(*entry.tab);
-    }
 
     // GPU actor-pick completions are produced by OpticsSystem on another thread;
     // resolve owned native requests only from this main-thread tick.

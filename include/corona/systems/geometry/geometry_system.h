@@ -3,7 +3,7 @@
 #include <corona/kernel/entity_id.h>
 namespace Corona { struct MeshMaterialDevice; }
 
-#include <horizon.h>
+#include <Horizon.h>
 
 #include <corona/events/geometry_system_events.h>
 #include <corona/events/scene_system_events.h>
@@ -11,7 +11,6 @@ namespace Corona { struct MeshMaterialDevice; }
 #include <corona/kernel/event/i_event_stream.h>
 #include <corona/kernel/system/system_base.h>
 #include <corona/math/frustum.h>
-#include <corona/systems/geometry/mesh_draw_bounds.h>
 #include <corona/memory/gpu_mem_ledger.h>
 #include <corona/spatial/aabb.h>
 
@@ -104,7 +103,7 @@ struct MemoryReport {
 // ========================================
 //
 // 网格简化由资源导入管线完成（使用 meshoptimizer 库，参见
-// modules/corona_resource 中的 parse_common.h）。
+// src/resource/types/parse_common.h）。
 // 导入时已生成多级 LOD 数据（MeshData::lod_levels），
 // 本系统负责：
 //   1. 将导入时生成的 CPU 端 LOD 数据上传为 GPU 缓冲（upload_lod_from_scene_data）
@@ -121,12 +120,10 @@ struct MemoryReport {
  *
  */
 struct LODMeshBuffers {
-    Horizon::HardwareBuffer shadow_index_buffer;
-    Geometry::MeshDrawClusters draw_clusters;
-    Horizon::HardwareBuffer vertex_buffer;    // GPU 顶点缓冲（Vertex Shader 读取）
-    Horizon::HardwareBuffer index_buffer;     // GPU 索引缓冲（组装三角形）
-    Horizon::HardwareBuffer vertex_storage;   // GPU 顶点 StorageBuffer（Compute Shader 用）
-    Horizon::HardwareBuffer index_storage;    // GPU 索引 StorageBuffer（Compute Shader 用）
+    HardwareBuffer vertex_buffer;    // GPU 顶点缓冲（Vertex Shader 读取）
+    HardwareBuffer index_buffer;     // GPU 索引缓冲（组装三角形）
+    HardwareBuffer vertex_storage;   // GPU 顶点 StorageBuffer（Compute Shader 用）
+    HardwareBuffer index_storage;    // GPU 索引 StorageBuffer（Compute Shader 用）
     float  error            = 0.0f;  // 该级别的几何误差（QEM 计算得出，用于调试）
     float  screen_threshold = 1.0f;  // 屏幕占比阈值：低于此值时切换到此级别（legacy 回退用）
     // 模型空间几何误差（meshopt result_error × simplifyScale）。运行时 × actor_scale 得
@@ -353,10 +350,10 @@ class GeometrySystem : public Kernel::SystemBase {
     /// 渲染用的一组 GPU 缓冲（顶点/索引 + 对应 StorageBuffer）
     /// select_render_buffers 的入参（fallback）与返回值均为此类型。
     struct RenderMeshBuffers {
-        Horizon::HardwareBuffer vertex;
-        Horizon::HardwareBuffer index;
-        Horizon::HardwareBuffer vertex_storage;
-        Horizon::HardwareBuffer index_storage;
+        HardwareBuffer vertex;
+        HardwareBuffer index;
+        HardwareBuffer vertex_storage;
+        HardwareBuffer index_storage;
         std::uint32_t vertex_count = 0;
         std::uint32_t index_count = 0;
         std::uint32_t max_index = 0;
@@ -377,7 +374,7 @@ class GeometrySystem : public Kernel::SystemBase {
         uint32_t               object_id = 0;
         ktm::fmat4x4           instance_transform{ktm::fmat4x4::from_eye()};
         RenderMeshBuffers      geo;              ///< LOD 解析后的几何缓冲
-        Horizon::HardwareImage texture;          ///< 贴图句柄（null = 无贴图）
+        HardwareImage texture;          ///< 贴图句柄（null = 无贴图）
         std::shared_ptr<const MeshMaterialDevice> material;
         std::uint32_t material_index = 0;
         std::array<float, 4>   material_color = {1.f, 1.f, 1.f, 1.f}; ///< 材质颜色 RGBA
@@ -386,34 +383,6 @@ class GeometrySystem : public Kernel::SystemBase {
         std::uint32_t          vertex_count = 0;
         std::uint32_t          index_count = 0;
         std::uint32_t          max_index = 0;
-    };
-
-    struct ShadowLodQuery {
-        bool enabled = false;
-        float world_units_per_texel = 0.0f;
-    };
-
-    /// Solar shadow/RSM draw handles. Material resources are retained references;
-    /// geometry and texture contents are never copied into a scene snapshot.
-    struct ShadowMeshSlot {
-        Geometry::MeshDrawClusters draw_clusters;
-        Horizon::HardwareImage texture;
-        std::shared_ptr<const MeshMaterialDevice> material;
-        std::uint32_t material_index = 0;
-        std::array<float,4> material_color{1.f,1.f,1.f,1.f};
-        uint32_t          mesh_index = 0;
-        uint32_t          instance_index = 0;
-        uint32_t          object_id = 0;
-        ktm::fmat4x4      instance_transform{ktm::fmat4x4::from_eye()};
-        RenderMeshBuffers geo;
-        bool              valid = false;
-        std::uint32_t     vertex_count = 0;
-        std::uint32_t     index_count = 0;
-        std::uint32_t     max_index = 0;
-        // Mesh-local conservative bounds. Deforming meshes remain uncullable
-        // until a bound for the same pose is available.
-        std::array<float, 3> bounds_min{}, bounds_max{};
-        bool bounds_valid = false;
     };
 
     /// 查询一个 geometry 的所有 MeshSlot（常驻路由，无相机上下文）。
@@ -448,28 +417,6 @@ class GeometrySystem : public Kernel::SystemBase {
         const ktm::fmat4x4& instance_transform,
         const RenderMeshBuffers& fallback) const;
 
-    /// Shadow-pass routing: selects the coarsest ready level whose geometric
-    /// error fits within one shadow texel, never falling back to a coarser
-    /// level than the requested target.
-    [[nodiscard]] std::vector<MeshSlot> query_shadow_mesh_slots(
-        EntityId geometry_handle,
-        float world_units_per_texel,
-        float max_abs_scale,
-        std::uint64_t frame = 0) const;
-
-    /// Batch shadow routing for all cascades. Acquires Geometry Storage and the
-    /// LOD cache once, aggregates demand once per mesh, and returns one slot
-    /// vector per input cascade. Disabled cascades return an empty vector.
-    [[nodiscard]] std::vector<std::vector<ShadowMeshSlot>> query_shadow_mesh_slots_batch(
-        EntityId geometry_handle,
-        std::span<const ShadowLodQuery> cascades,
-        float max_abs_scale,
-        std::uint64_t frame = 0) const;
-
-    void request_shadow_lod(EntityId geometry_handle, uint32_t mesh_index,
-                            float world_units_per_texel, float max_abs_scale,
-                            std::uint64_t frame) const;
-
     /// 一站式渲染缓冲选择（渲染线程调用，线程安全）。
     ///
     /// 内部流程：compute_screen_ratio() → 选 LOD 级别 → 降级到已就绪级别，
@@ -490,13 +437,6 @@ class GeometrySystem : public Kernel::SystemBase {
         float                   camera_fov_deg,
         const ktm::fvec3&       world_center,
         float                   bounding_radius,
-        const RenderMeshBuffers& fallback) const;
-
-    [[nodiscard]] RenderMeshBuffers select_shadow_render_buffers(
-        EntityId geometry_handle,
-        uint32_t mesh_index,
-        float world_units_per_texel,
-        float max_abs_scale,
         const RenderMeshBuffers& fallback) const;
 
     /// 驻留路由（渲染线程调用，线程安全，**不做屏幕占比选级**）。
@@ -585,14 +525,14 @@ class GeometrySystem : public Kernel::SystemBase {
     /// @param geometry_handle GeometryDevice 句柄
     /// @param mesh_index      子网格索引
     /// @return 各 LOD 级别的 (vertexBuffer, vertexStorageBuffer) 句柄对，含 LOD0
-    [[nodiscard]] std::vector<std::pair<Horizon::HardwareBuffer, Horizon::HardwareBuffer>>
+    [[nodiscard]] std::vector<std::pair<HardwareBuffer, HardwareBuffer>>
     get_skinning_targets(EntityId geometry_handle, uint32_t mesh_index) const;
 
     struct SkinningLodTarget {
         // Stable index in MeshData::lod_levels, independent of CPU residency.
         int source_lod_index = -1;
-        Horizon::HardwareBuffer vertex_buffer;
-        Horizon::HardwareBuffer storage_buffer;
+        HardwareBuffer vertex_buffer;
+        HardwareBuffer storage_buffer;
     };
 
     /// Simplified LODs only (LOD1..N), with their original MeshData::lod_levels

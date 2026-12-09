@@ -9,10 +9,15 @@
 /// 避免每加一个命令类型就让全仓 600 个 TU 重编。
 
 #include <corona/kernel/command/command_buffer.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/systems/optics/material_source.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/kernel/command/snapshot_channel.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/shared_data_hub.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/ecs/access.h>
+#include <corona/kernel/runtime_context.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -192,8 +197,9 @@ class OpticsCommandChannel {
                                          Kernel::CoalescePolicy::LatestWins>;
 
     static OpticsCommandChannel& instance() {
-        static OpticsCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<OpticsCommandChannel>()) return *owned;
+        static OpticsCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }

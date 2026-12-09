@@ -28,13 +28,29 @@ set(CORONA_EDITOR_SOURCE_DIR "${PROJECT_SOURCE_DIR}/CoronaEditor")
 set(CORONA_EMBEDDED_PYTHON_SOURCE_DIR "${PROJECT_SOURCE_DIR}/embedded_python")
 
 function(corona_validate_editor_sources)
+    # The editor workspace is only consumed when the editor is built. Validating
+    # it unconditionally made `-o with_editor=False` useless: a checkout without
+    # the editor assets could not even reach the engine-only targets, and a first
+    # cross-platform bring-up would have to clone the editor plus its Node.js
+    # toolchain before compiling a single engine file.
+    if(NOT BUILD_CORONA_EDITOR)
+        message(STATUS "[Corona:Editor] Editor build disabled; skipping source validation")
+        return()
+    endif()
+
+    # 旧前端已整体删除、新前端尚未落地：此时关掉编辑器 UI 构建，而不是让整个配置失败。
+    if(NOT EXISTS "${CORONA_EDITOR_SOURCE_DIR}/editor/Frontend/package.json")
+        message(STATUS "[Corona:Editor] Frontend sources are absent; disabling the editor UI build until the redesigned frontend lands")
+        set(BUILD_CORONA_EDITOR OFF CACHE BOOL "Build the Corona editor UI" FORCE)
+        return()
+    endif()
+
     if(NOT IS_DIRECTORY "${CORONA_EDITOR_SOURCE_DIR}/assets"
-       OR NOT EXISTS "${CORONA_EDITOR_SOURCE_DIR}/editor/Frontend/package.json"
        OR NOT EXISTS "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/main.py"
        OR NOT EXISTS "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/requirements.txt")
         message(FATAL_ERROR
             "[Corona:Editor] Incomplete workspace at ${CORONA_EDITOR_SOURCE_DIR} or ${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}. "
-            "Run 'conda run -n coronaengine-dev python build_tools/dev.py configure'.")
+            "Run 'python build_tools/dev.py configure'.")
     endif()
     message(STATUS "[Corona:Editor] Source checkout: ${CORONA_EDITOR_SOURCE_DIR}")
     message(STATUS "[Corona:Editor] Python sources: ${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}")
@@ -79,7 +95,11 @@ function(corona_install_corona_editor target_name core_target)
 
     set(_CORONA_PY_SCRIPT "${CORONA_BUILD_SCRIPTS_DIR}/editor_copy_and_build.py")
     if(NOT CORONA_NODE_DIR OR NOT IS_DIRECTORY "${CORONA_NODE_DIR}")
-        message(FATAL_ERROR "[Corona:Editor] Conda Node.js is unavailable; re-run CMake configure.")
+        message(FATAL_ERROR
+            "[Corona:Editor] CORONA_NODE_DIR is not a usable directory: '${CORONA_NODE_DIR}'.\n"
+            "  Point -DCORONA_NODE_DIR or the CORONA_NODE_DIR environment variable at an\n"
+            "  unpacked Node.js 22.19.0 distribution, or configure without it so the build\n"
+            "  provisions one.")
     endif()
     set(_CORONA_NODE_DIR "${CORONA_NODE_DIR}")
 

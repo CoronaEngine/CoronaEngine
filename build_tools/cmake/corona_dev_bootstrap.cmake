@@ -28,6 +28,12 @@ function(corona_watch_source_workspace worktree)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_git_inputs})
 endfunction()
 
+# Included at file scope, not inside the function: corona_venv.cmake defines the
+# minimum CPython version, and a function-local definition would
+# disappear before corona_python.cmake runs in the directory scope. Included by
+# path so this module also works for callers that do not set CMAKE_MODULE_PATH.
+include("${CMAKE_CURRENT_LIST_DIR}/corona_venv.cmake")
+
 function(corona_dev_bootstrap)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CORONA_BUILD_TOOLS_DIR}/source_workspaces.py"
@@ -35,11 +41,9 @@ function(corona_dev_bootstrap)
         "${CORONA_BUILD_TOOLS_DIR}/dev.py"
         "${CORONA_BUILD_TOOLS_DIR}/git_tool.py"
         "${CORONA_BUILD_TOOLS_DIR}/ninja_tool.py"
-        "${CORONA_BUILD_TOOLS_DIR}/conda_environment.py"
+        "${CORONA_BUILD_TOOLS_DIR}/tooling.py"
+        "${CORONA_BUILD_TOOLS_DIR}/requirements-build.txt"
         "${CORONA_BUILD_TOOLS_DIR}/file_lock.py")
-    if(NOT DEFINED CORONA_CONDA_ENV OR CORONA_CONDA_ENV STREQUAL "")
-        set(CORONA_CONDA_ENV "coronaengine-dev" CACHE STRING "Conda environment used by CoronaEngine development tools")
-    endif()
     if(NOT DEFINED CORONA_DEV_CONFIGURATION OR CORONA_DEV_CONFIGURATION STREQUAL "")
         set(CORONA_DEV_CONFIGURATION "RelWithDebInfo" CACHE STRING "CoronaEngine developer configuration")
     endif()
@@ -73,73 +77,15 @@ function(corona_dev_bootstrap)
     set(_corona_build_environment
         "${CMAKE_CURRENT_SOURCE_DIR}/build/conan/${CORONA_DEV_TARGET_FAMILY}/${_corona_configuration_slug}/generators/dev_build_environment.cmake")
     if(NOT DEFINED ENV{CORONA_DEV_BOOTSTRAP_ACTIVE})
-        # Search for conda in multiple locations:
-        # - conda.exe in Scripts/ (works in Git Bash)
-        # - conda.bat in condabin/ (works in cmd/PowerShell)
-        # - conda in PATH (Unix-like systems)
-        find_program(_corona_conda
-            NAMES conda.exe conda.bat conda
-            PATHS
-                "$ENV{CONDA_PREFIX}/Scripts"
-                "$ENV{CONDA_PREFIX}/condabin"
-                "$ENV{USERPROFILE}/miniforge3/Scripts"
-                "$ENV{USERPROFILE}/miniforge3/condabin"
-                "$ENV{USERPROFILE}/miniconda3/Scripts"
-                "$ENV{USERPROFILE}/miniconda3/condabin"
-                "$ENV{USERPROFILE}/anaconda3/Scripts"
-                "$ENV{USERPROFILE}/anaconda3/condabin"
-                "$ENV{HOME}/miniconda3/Scripts"
-                "$ENV{HOME}/miniconda3/condabin"
-                "$ENV{HOME}/anaconda3/Scripts"
-                "$ENV{HOME}/anaconda3/condabin"
-            DOC "Conda package manager executable"
-            REQUIRED
-        )
-
-        # Check if conda environment exists
-        # Note: conda create --yes will REMOVE and recreate existing environments, so we must check first
-        execute_process(
-            COMMAND "${_corona_conda}" env list --json
-            OUTPUT_VARIABLE _conda_env_list_json
-            ERROR_QUIET
-        )
-
-        string(JSON _conda_env_count ERROR_VARIABLE _json_error LENGTH "${_conda_env_list_json}" "envs")
-        set(_env_exists FALSE)
-        if(NOT _json_error AND _conda_env_count GREATER 0)
-            math(EXPR _conda_env_last_index "${_conda_env_count} - 1")
-            foreach(_env_index RANGE 0 ${_conda_env_last_index})
-                string(JSON _env_path GET "${_conda_env_list_json}" "envs" ${_env_index})
-                file(TO_CMAKE_PATH "${_env_path}" _env_normalized)
-                get_filename_component(_env_name "${_env_normalized}" NAME)
-                if(_env_name STREQUAL "${CORONA_CONDA_ENV}")
-                    set(_env_exists TRUE)
-                    break()
-                endif()
-            endforeach()
-        endif()
-
-        if(NOT _env_exists)
-            message(STATUS "Creating conda environment '${CORONA_CONDA_ENV}' (this may take a few minutes)...")
-            execute_process(
-                COMMAND "${_corona_conda}" create --yes --name "${CORONA_CONDA_ENV}"
-                        --override-channels --channel conda-forge
-                        "python>=3.13,<3.14" "conan>=2.28,<3"
-                RESULT_VARIABLE _corona_env_create_result
-                COMMAND_ECHO STDOUT
-            )
-            if(NOT _corona_env_create_result EQUAL 0)
-                message(FATAL_ERROR
-                    "Failed to create conda environment '${CORONA_CONDA_ENV}' (exit code ${_corona_env_create_result}).")
-            endif()
-        else()
-            message(STATUS "Using existing conda environment '${CORONA_CONDA_ENV}'")
-        endif()
+        # Create the project virtual environment and keep
+        # build_tools/requirements-build.txt installed in it. This replaces the Conda
+        # environment the build used to create: the only Python-provided tools are
+        # Conan and Ninja, both available from PyPI.
+        corona_ensure_dev_venv("${CMAKE_CURRENT_SOURCE_DIR}" _corona_dev_python)
 
         message(STATUS "Running CoronaEngine dependency bootstrap...")
         execute_process(
-            COMMAND "${_corona_conda}" run --name "${CORONA_CONDA_ENV}" --no-capture-output
-                    python "${CORONA_BUILD_TOOLS_DIR}/dev.py" _bootstrap
+            COMMAND "${_corona_dev_python}" "${CORONA_BUILD_TOOLS_DIR}/dev.py" _bootstrap
                     --configuration "${CORONA_DEV_CONFIGURATION}"
                     --target-family "${CORONA_DEV_TARGET_FAMILY}"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

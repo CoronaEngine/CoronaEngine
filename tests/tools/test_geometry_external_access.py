@@ -1,11 +1,9 @@
 """Only the geometry owner touches GeometryStorage slots.
 
-Scene state reaches the editor through GeometrySceneSnapshot, and writes go through
+Scene state reaches consumers through GeometrySceneSnapshot, and writes go through
 GeometryCommandChannel; a cross-thread `try_acquire_write` on a geometry slot would put two
-writers on data the DAG owns. The single allowed read fetches the AnimationPlayer control
-object: every one of its methods (set_sources / set_paused / request_switch / snapshot) takes
-the player's own mutex, so it is a cross-thread-safe control surface, not scene state. A
-snapshot copy would duplicate its state and add a tick of latency without removing a lock.
+writers on data the DAG owns. No UI translation unit reads a slot any more: the animation-player
+control surface that used to be the one exception lived in the deleted editor layer.
 """
 
 import re
@@ -15,9 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 UI = ROOT / "src" / "systems" / "ui"
 
 # file name -> why this read is allowed
-ALLOWED_READS = {
-    "editor_actor_projection.cpp": "AnimationPlayer 是活控制对象，不是场景状态",
-}
+ALLOWED_READS = {}
 
 WRITE = re.compile(r"geometry_storage\(\)[\s\S]{0,120}?try_acquire_write")
 READ = re.compile(r"geometry_storage\(\)[\s\S]{0,120}?try_acquire_read")
@@ -42,6 +38,5 @@ def test_geometry_reads_are_the_documented_exception_only():
 
 
 def test_the_exception_is_still_real():
-    # Shrink this set when the player gains a snapshot-based control surface; growing it
-    # needs a reason above.
-    assert set(ALLOWED_READS) == {"editor_actor_projection.cpp"}
+    # Growing this set needs a reason above; an empty set is the current, verified state.
+    assert set(ALLOWED_READS) == set()

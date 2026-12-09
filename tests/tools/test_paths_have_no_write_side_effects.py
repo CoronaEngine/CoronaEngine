@@ -1,8 +1,8 @@
 """Resolving a path never touches the disk, and the field set stays minimal.
 
 `paths_config` used to `mkdir` the active project's ``media/`` and ``models/``
-while resolving them, and `runtime.editor_host` calls `get_default_paths()` at
-import time. Opening the editor therefore created two empty directories beside
+while resolving them, and `host.bootstrap` calls `get_default_paths()` at
+import time. Opening the runtime therefore created two empty directories beside
 the executable - or under the current working directory when no project was open
 yet - even when nothing was ever written into them. In a read-only install
 directory the same ``mkdir`` turned startup into a ``PermissionError``.
@@ -56,13 +56,13 @@ def test_the_unused_project_path_helpers_stay_deleted():
 
 def test_the_host_does_not_publish_a_frontend_url():
     """The frontend is CEF's to locate; a Python copy of that path had no reader."""
-    from runtime.editor_host import CoronaEditor
+    from host.lifecycle import CoronaEditor
 
     assert not hasattr(CoronaEditor, "url")
 
 
 def test_the_editor_startup_import_creates_nothing(tmp_path):
-    """`import runtime.editor_host` is where the old startup write happened."""
+    """`import host.bootstrap` is where the old startup write happened."""
     environment = dict(
         os.environ,
         PYTHONPATH=str(ROOT / "embedded_python"),
@@ -73,7 +73,7 @@ def test_the_editor_startup_import_creates_nothing(tmp_path):
     # bootstrap resolves the same paths through get_app_config(), so both
     # startup callers have to stay read-only.
     script = (
-        "import runtime.editor_host\n"
+        "import host.bootstrap\n"
         "from config.app_config import get_app_config\n"
         "get_app_config()\n"
     )
