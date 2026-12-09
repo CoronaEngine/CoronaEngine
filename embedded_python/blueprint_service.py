@@ -184,8 +184,14 @@ def save_document(scene, payload):
         "variables": variables,
         "python": {"file": f"{blueprint_id}.py", "sha256": digest},
     }
+    existing = _document_path(root, blueprint_id)
+    if existing.is_file() and _read_document(existing).get("scene") != scene_key:
+        # 同一份 id 属于别的场景：覆盖会把它从那个场景里偷走。
+        raise BridgeError("BLUEPRINT_NOT_FOUND", f"Blueprint {blueprint_id} belongs to another scene")
+    if not root.is_dir():
+        raise BridgeError("SAVE_FAILED", f"Project folder is missing: {root}")
     try:
-        _documents_dir(root).mkdir(parents=True, exist_ok=True)
+        _documents_dir(root).mkdir(parents=False, exist_ok=True)
         atomic_replace(_module_path(root, blueprint_id), module_bytes)
         atomic_replace(_document_path(root, blueprint_id),
                        (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
@@ -197,8 +203,11 @@ def save_document(scene, payload):
 def delete_document(scene, blueprint_id):
     """Remove a document and its module; missing files are not an error."""
     root = _open_root()
-    _require_scene(scene)
+    scene_key = _require_scene(scene)
     blueprint_id = _blueprint_id(blueprint_id)
+    existing = _document_path(root, blueprint_id)
+    if existing.is_file() and _read_document(existing).get("scene") != scene_key:
+        raise BridgeError("BLUEPRINT_NOT_FOUND", f"Blueprint {blueprint_id} belongs to another scene")
     removed = False
     for path in (_document_path(root, blueprint_id), _module_path(root, blueprint_id)):
         try:

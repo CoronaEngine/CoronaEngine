@@ -34,9 +34,15 @@ def fake_modules(monkeypatch):
     def install(dispatch):
         signals = types.ModuleType("signals")
         signals.dispatch = dispatch
+        signals.failure_payload = lambda error: {
+            "code": getattr(error, "code", "SERVICE_FAILED"),
+            "message": str(error),
+        }
         project_service = types.ModuleType("project_service")
+        blueprint_service = types.ModuleType("blueprint_service")
         monkeypatch.setitem(sys.modules, "signals", signals)
         monkeypatch.setitem(sys.modules, "project_service", project_service)
+        monkeypatch.setitem(sys.modules, "blueprint_service", blueprint_service)
 
     return install
 
