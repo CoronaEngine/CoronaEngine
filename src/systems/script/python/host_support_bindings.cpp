@@ -85,6 +85,31 @@ void BindHostSupport(nanobind::module_& m) {
         Corona::Editor::SignalMailbox::instance().settle(id, ok, json);
     }, nb::arg("id"), nb::arg("ok"), nb::arg("json"),
        "Settle one editor signal so the page can collect its result");
+
+    // Game input. In gameplay mode the UI frame queues SDL key/mouse events here and the Web
+    // page receives none; in UI mode the page owns input and this stays empty.
+    m.def("input_take", [] {
+        nb::list events;
+        for (const auto& event : Corona::Systems::UI::drain_input_events()) {
+            nb::dict item;
+            item["kind"] = event.kind;
+            item["code"] = event.code;
+            item["key"] = event.key;
+            item["modifiers"] = event.modifiers;
+            item["event"] = event.event;
+            item["button"] = event.button;
+            item["x"] = event.x;
+            item["y"] = event.y;
+            item["dx"] = event.dx;
+            item["dy"] = event.dy;
+            events.append(item);
+        }
+        return events;
+    }, "Drain the game input events collected since the last frame");
+
+    m.def("input_mode", [](int mode) {
+        Corona::Systems::UI::set_game_input_mode(mode);
+    }, nb::arg("mode"), "0 = gameplay (engine owns input), 1 = ui (the Web page owns it)");
 }
 
 }  // namespace EngineScripts

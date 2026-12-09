@@ -1,5 +1,6 @@
 #include <corona/systems/script/script_input.h>
 
+#include <atomic>
 #include <mutex>
 #include <utility>
 #include <vector>
@@ -17,6 +18,7 @@ struct QueuedInput {
 
 std::mutex input_mutex;
 std::vector<QueuedInput> input_queue;
+std::atomic<int> game_mode{0};
 
 }  // namespace
 
@@ -39,6 +41,14 @@ std::vector<InputEvent> drain_input_events() {
         }
     }
     return events;
+}
+
+void set_game_input_mode(int mode) {
+    game_mode.store(mode);
+}
+
+int game_input_mode() {
+    return game_mode.load();
 }
 
 }  // namespace Corona::Systems::UI

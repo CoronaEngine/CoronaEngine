@@ -2,9 +2,11 @@
 #include <corona/systems/ui/vulkan_backend.h>
 #include <corona/systems/ui/sdl_window_manager.h>
 #include <corona/systems/ui/camera_viewport_manager.h>
+#include <corona/systems/script/script_input.h>
 #include <corona/shared_data_hub.h>
 #include "imgui_platform.h"
 #include "imgui_workspace.h"
+#include "input_mode.h"
 #include "cef/browser_manager.h"
 #include "cef/cef_client.h"
 #include "cef/cef_process.h"
@@ -59,13 +61,114 @@ void request_close(BrowserTab& tab) {
 }
 }
 
+namespace {
+
+std::string game_key_code(SDL_Keycode key) {
+    if (key >= SDLK_A && key <= SDLK_Z) {
+        return std::string("Key") + static_cast<char>('A' + (key - SDLK_A));
+    }
+    if (key >= SDLK_0 && key <= SDLK_9) {
+        return std::string("Digit") + static_cast<char>('0' + (key - SDLK_0));
+    }
+    switch (key) {
+        case SDLK_ESCAPE: return "Escape";
+        case SDLK_SPACE: return "Space";
+        case SDLK_RETURN: return "Enter";
+        case SDLK_TAB: return "Tab";
+        case SDLK_BACKSPACE: return "Backspace";
+        case SDLK_DELETE: return "Delete";
+        case SDLK_LEFT: return "ArrowLeft";
+        case SDLK_RIGHT: return "ArrowRight";
+        case SDLK_UP: return "ArrowUp";
+        case SDLK_DOWN: return "ArrowDown";
+        case SDLK_LSHIFT: return "ShiftLeft";
+        case SDLK_RSHIFT: return "ShiftRight";
+        case SDLK_LCTRL: return "ControlLeft";
+        case SDLK_RCTRL: return "ControlRight";
+        case SDLK_LALT: return "AltLeft";
+        case SDLK_RALT: return "AltRight";
+        default: return {};
+    }
+}
+
+void enqueue_game_key(const SDL_Event& event) {
+    auto code = game_key_code(event.key.key);
+    if (code.empty()) return;
+    InputEvent input;
+    input.kind = event.type == SDL_EVENT_KEY_DOWN ? "keyDown" : "keyUp";
+    input.code = std::move(code);
+    enqueue_input_event(std::move(input));
+}
+
+void enqueue_game_mouse(const SDL_Event& event) {
+    InputEvent input;
+    input.kind = "mouse";
+    switch (event.type) {
+        case SDL_EVENT_MOUSE_MOTION:
+            input.event = "move";
+            input.x = event.motion.x;
+            input.y = event.motion.y;
+            input.dx = event.motion.xrel;
+            input.dy = event.motion.yrel;
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            input.event = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up";
+            input.x = event.button.x;
+            input.y = event.button.y;
+            switch (event.button.button) {
+                case SDL_BUTTON_LEFT: input.button = "left"; break;
+                case SDL_BUTTON_RIGHT: input.button = "right"; break;
+                case SDL_BUTTON_MIDDLE: input.button = "middle"; break;
+                case SDL_BUTTON_X1: input.button = "x1"; break;
+                case SDL_BUTTON_X2: input.button = "x2"; break;
+                default: input.button = "unknown"; break;
+            }
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            input.event = "wheel";
+            input.dx = event.wheel.x;
+            input.dy = event.wheel.y;
+            break;
+        default:
+            return;
+    }
+    enqueue_input_event(std::move(input));
+}
+
+// Apply the side effects of the game input mode once per change: the Web page owns input
+// in UI mode (cursor free, text input/IME on); gameplay locks the cursor and keeps SDL
+// text input off so keys reach the queue unfiltered.
+void apply_game_input_mode(SDL_Window* window, bool game, bool ui) {
+    static bool applied = false;
+    static bool applied_game = false;
+    static bool applied_ui = false;
+    if (applied && applied_game == game && applied_ui == ui) return;
+    applied = true;
+    applied_game = game;
+    applied_ui = ui;
+    if (!game || window == nullptr) return;
+    if (ui) {
+        SDL_SetWindowRelativeMouseMode(window, false);
+        SDL_StartTextInput(window);
+    } else {
+        SDL_SetWindowRelativeMouseMode(window, true);
+        SDL_StopTextInput(window);
+    }
+}
+
+}  // namespace
+
 void UiFrameRunner::run_frame(UiFrameContext& context) {
     if (!context.running || !context.active_tab_id || !context.vulkan_backend) return;
     auto& manager = BrowserManager::instance();
     auto& io = ImGui::GetIO();
+    const bool game = game_mode_enabled();
+    const bool game_ui = game && game_input_mode() != 0;
+    apply_game_input_mode(context.window, game, game_ui);
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-        ImGui_ImplSDL3_ProcessEvent(&event);
+        if (!game || game_ui) ImGui_ImplSDL3_ProcessEvent(&event);
         if (event.type == SDL_EVENT_QUIT) *context.running = false;
         else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
                  event.window.windowID == SDL_GetWindowID(context.window)) {
@@ -77,6 +180,18 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
             focus_browser_tab_exclusively(-1);
             captured_tab_ = -1;
             *context.active_tab_id = -1;
+        }
+        if (game && !game_ui) {
+            // Gameplay: the engine owns the keyboard and mouse; the Web page sees nothing.
+            if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
+                enqueue_game_key(event);
+            } else if (event.type == SDL_EVENT_MOUSE_MOTION ||
+                       event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                       event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                       event.type == SDL_EVENT_MOUSE_WHEEL) {
+                enqueue_game_mouse(event);
+            }
+            continue;
         }
         auto* active = manager.get_tab(*context.active_tab_id);
         if (!active || !active->cef_visible || !active->client) continue;
@@ -186,49 +301,65 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
         if (!open) request_close(*tab);
     }
 
-    // Input ownership is decided from the visible content item, not WantCaptureMouse:
-    // ImGui also reports capture for a Web image. A press keeps its original browser
-    // until release, even when the pointer leaves the item/window.
-    int hit = -1;
-    for (const auto& content : contents) if (content.hovered) hit = content.tab_id;
-    // The dock host covers the content area, so the full-window CEF image is not the
-    // topmost ImGui item even where no panel is. Any empty point still belongs to the
-    // main workspace: otherwise camera drag/scroll never reaches the Web viewport.
-    if (hit < 0 && main_tab_id >= 0) hit = main_tab_id;
-    bool clicked = false;
-    for (int button = 0; button < 3; ++button) clicked |= ImGui::IsMouseClicked(button);
-    if (clicked && captured_tab_ < 0) {
-        captured_tab_ = hit;
-        *context.active_tab_id = hit;
-        focus_browser_tab_exclusively(hit);
-    }
-    const int target = captured_tab_ >= 0 ? captured_tab_ : hit;
-    for (const auto& content : contents) {
-        auto* tab = manager.get_tab(content.tab_id);
-        if (!tab || !tab->client) continue;
-        auto browser = tab->client->GetBrowser();
-        if (!browser) continue;
-        const auto modifiers = MouseUtils::make_modifiers(io.MouseDown[0], io.MouseDown[1], io.KeyShift, io.KeyCtrl, io.KeyAlt);
-        auto mouse = MouseUtils::create_mouse_event_ex(io.MousePos.x, io.MousePos.y,
-            content.origin.x, content.origin.y, modifiers);
-        if (content.tab_id == hovered_tab_ && content.tab_id != target)
-            browser->GetHost()->SendMouseMoveEvent(mouse, true);
-        if (content.tab_id != target) continue;
-        browser->GetHost()->SendMouseMoveEvent(mouse, false);
-        constexpr CefBrowserHost::MouseButtonType buttons[] = {MBT_LEFT, MBT_RIGHT, MBT_MIDDLE};
-        for (int button = 0; button < 3; ++button) {
-            if (ImGui::IsMouseClicked(button)) browser->GetHost()->SendMouseClickEvent(mouse, buttons[button], false, io.MouseClickedCount[button]);
-            if (ImGui::IsMouseReleased(button)) browser->GetHost()->SendMouseClickEvent(mouse, buttons[button], true, io.MouseClickedCount[button]);
+    if (game && !game_ui) {
+        // Gameplay owns input: release Web focus so no key is routed to the page.
+        if (*context.active_tab_id >= 0) {
+            *context.active_tab_id = -1;
+            focus_browser_tab_exclusively(-1);
         }
-        if (io.MouseWheel || io.MouseWheelH)
-            browser->GetHost()->SendMouseWheelEvent(mouse, static_cast<int>(io.MouseWheelH * 120), static_cast<int>(io.MouseWheel * 120));
+        input_handler_.clear_pending_events();
+        captured_tab_ = -1;
+        hovered_tab_ = -1;
+    } else {
+        if (game_ui && *context.active_tab_id < 0 && main_tab_id >= 0) {
+            // Entering UI mode: the page needs tab focus to receive keys.
+            *context.active_tab_id = main_tab_id;
+            focus_browser_tab_exclusively(main_tab_id);
+        }
+        // Input ownership is decided from the visible content item, not WantCaptureMouse:
+        // ImGui also reports capture for a Web image. A press keeps its original browser
+        // until release, even when the pointer leaves the item/window.
+        int hit = -1;
+        for (const auto& content : contents) if (content.hovered) hit = content.tab_id;
+        // The dock host covers the content area, so the full-window CEF image is not the
+        // topmost ImGui item even where no panel is. Any empty point still belongs to the
+        // main workspace: otherwise camera drag/scroll never reaches the Web viewport.
+        if (hit < 0 && main_tab_id >= 0) hit = main_tab_id;
+        bool clicked = false;
+        for (int button = 0; button < 3; ++button) clicked |= ImGui::IsMouseClicked(button);
+        if (clicked && captured_tab_ < 0) {
+            captured_tab_ = hit;
+            *context.active_tab_id = hit;
+            focus_browser_tab_exclusively(hit);
+        }
+        const int target = captured_tab_ >= 0 ? captured_tab_ : hit;
+        for (const auto& content : contents) {
+            auto* tab = manager.get_tab(content.tab_id);
+            if (!tab || !tab->client) continue;
+            auto browser = tab->client->GetBrowser();
+            if (!browser) continue;
+            const auto modifiers = MouseUtils::make_modifiers(io.MouseDown[0], io.MouseDown[1], io.KeyShift, io.KeyCtrl, io.KeyAlt);
+            auto mouse = MouseUtils::create_mouse_event_ex(io.MousePos.x, io.MousePos.y,
+                content.origin.x, content.origin.y, modifiers);
+            if (content.tab_id == hovered_tab_ && content.tab_id != target)
+                browser->GetHost()->SendMouseMoveEvent(mouse, true);
+            if (content.tab_id != target) continue;
+            browser->GetHost()->SendMouseMoveEvent(mouse, false);
+            constexpr CefBrowserHost::MouseButtonType buttons[] = {MBT_LEFT, MBT_RIGHT, MBT_MIDDLE};
+            for (int button = 0; button < 3; ++button) {
+                if (ImGui::IsMouseClicked(button)) browser->GetHost()->SendMouseClickEvent(mouse, buttons[button], false, io.MouseClickedCount[button]);
+                if (ImGui::IsMouseReleased(button)) browser->GetHost()->SendMouseClickEvent(mouse, buttons[button], true, io.MouseClickedCount[button]);
+            }
+            if (io.MouseWheel || io.MouseWheelH)
+                browser->GetHost()->SendMouseWheelEvent(mouse, static_cast<int>(io.MouseWheelH * 120), static_cast<int>(io.MouseWheel * 120));
+        }
+        hovered_tab_ = target;
+        if (!io.MouseDown[0] && !io.MouseDown[1] && !io.MouseDown[2]) captured_tab_ = -1;
+        if (auto* active = manager.get_tab(*context.active_tab_id); active && active->cef_visible && active->client) {
+            if (auto browser = active->client->GetBrowser()) input_handler_.send_key_events_to_browser(browser);
+        }
+        input_handler_.clear_pending_events();
     }
-    hovered_tab_ = target;
-    if (!io.MouseDown[0] && !io.MouseDown[1] && !io.MouseDown[2]) captured_tab_ = -1;
-    if (auto* active = manager.get_tab(*context.active_tab_id); active && active->cef_visible && active->client) {
-        if (auto browser = active->client->GetBrowser()) input_handler_.send_key_events_to_browser(browser);
-    }
-    input_handler_.clear_pending_events();
 
     ImGui::Render();
     ImGui::UpdatePlatformWindows();
@@ -261,7 +392,7 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
             tab->content_screen_y = screen_y;
             tab->content_screen_scale = sx;
         }
-        if (content.tab_id == *context.active_tab_id) {
+        if ((!game || game_ui) && content.tab_id == *context.active_tab_id) {
             SDL_StartTextInput(window);
             CefRect caret;
             { std::lock_guard lock(tab->mutex); caret = tab->ime_caret; }
