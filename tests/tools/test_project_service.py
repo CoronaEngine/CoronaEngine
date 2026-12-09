@@ -278,6 +278,11 @@ def test_signals_route_to_the_service(engine, project):
 
 
 def test_the_registered_signal_names_are_stable():
-    assert signals.names() == ["project.close", "project.create", "project.current",
-                               "project.import", "project.open", "project.recent",
-                               "project.save"]
+    # The runtime imports both services at the composition root; import them here too so the
+    # expected set does not depend on which test file pytest collected first.
+    import blueprint_service  # noqa: F401
+
+    assert signals.names() == ["blueprint.delete", "blueprint.get", "blueprint.list",
+                               "blueprint.save", "project.close", "project.create",
+                               "project.current", "project.import", "project.open",
+                               "project.recent", "project.save"]
