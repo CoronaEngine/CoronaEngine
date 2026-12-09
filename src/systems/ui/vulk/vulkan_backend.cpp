@@ -8,7 +8,7 @@
 #include <corona/kernel/event/i_event_bus.h>
 #include <corona/shared_data_hub.h>
 #include <corona/ecs/structural_commands.h>
-#include <corona/engine/engine_runtime_api.h>
+#include <corona/systems/display/default_surface.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -18,18 +18,7 @@
 
 namespace {
 
-[[nodiscard]] Corona::Horizon::RasterizerPipelineDesc make_ui_pipeline_desc() {
-    Corona::Horizon::RasterizerPipelineDesc desc;
-    desc.debug_name = "corona.ui_quad";
-    // 新版 Horizon: 字段扁平化，没有 cull_mode
-    desc.depth_test_enabled = false;
-    desc.depth_write_enabled = false;
-    // 新版没有 stencil_test_enabled
-    return desc;
-}
-
-constexpr auto kUiRenderTargetUsage =
-    Corona::Horizon::ImageUsage_Sampled | Corona::Horizon::ImageUsage_Storage;
+constexpr auto kUiRenderTargetUsage = HardwareImage::Usage::SampledStorageImage;
 
 void sync_default_surface_camera_size(void* surface, uint32_t width, uint32_t height) {
     if (surface == nullptr || width == 0 || height == 0) {
@@ -38,8 +27,7 @@ void sync_default_surface_camera_size(void* surface, uint32_t width, uint32_t he
 
     // UI presentation must never wait for scene/camera locks. A renderer or
     // geometry writer can hold them for longer than a keyboard gesture.
-    Corona::SharedDataHub::instance().enqueue_default_surface_camera_update(
-        {surface, width, height});
+    Corona::SharedDataHub::instance().set_default_surface(surface, width, height);
 }
 
 }  // namespace
@@ -80,6 +68,12 @@ bool VulkanBackend::initialize() {
         SDL_GetWindowProperties(window_),
         SDL_PROP_WINDOW_COCOA_WINDOW_POINTER,
         nullptr);
+#elif defined(__linux__)
+    const SDL_WindowID x11_window = static_cast<SDL_WindowID>(SDL_GetNumberProperty(
+        SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    if (x11_window != 0) {
+        native_handle = reinterpret_cast<void*>(static_cast<uintptr_t>(x11_window));
+    }
 #endif
 
     if (native_handle == nullptr) {
@@ -88,7 +82,7 @@ bool VulkanBackend::initialize() {
     }
 
     surface_ = native_handle;
-    Corona::API::set_default_surface(surface_);
+    Corona::set_default_surface(surface_);
     if (auto* event_bus = Kernel::KernelContext::instance().event_bus()) {
         Corona::DisplaySurfaceCommand surface_command{};
         surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
@@ -254,16 +248,8 @@ bool VulkanBackend::ensure_pipeline() {
         return true;
     }
 
-    pipeline_.emplace(ui_quad_vert_glsl, ui_quad_frag_glsl, make_ui_pipeline_desc());
-    // getRasterizerPipelineID() 已移除；有效性改用 explicit operator bool()。
-    pipeline_ready_ = static_cast<bool>(*pipeline_);
-
-    if (pipeline_ready_) {
-        CFW_LOG_INFO("VulkanBackend: ui quad pipeline created");
-    } else {
-        CFW_LOG_ERROR("VulkanBackend: ui quad pipeline creation returned invalid pipeline id");
-    }
-
+    pipeline_.emplace(::RasterPipeline<>::State{.depthWrite=false});
+    pipeline_ready_ = true;
     return pipeline_ready_;
 }
 
@@ -370,13 +356,6 @@ void VulkanBackend::present_surface(void* surface) {
     render->resources.frame_ready = false;
 }
 
-bool VulkanBackend::first_present_ready(void* surface) const {
-    const auto it = surfaces_.find(surface);
-    if (it == surfaces_.end()) return false;
-    const auto result = it->second->first_present_ticket.result();
-    return result && result->status == UI::DisplaySurfaceResult::Status::Succeeded;
-}
-
 void VulkanBackend::rebuild(void* surface, uint32_t pixel_w, uint32_t pixel_h) {
     if (!initialized_ || pixel_w == 0 || pixel_h == 0) {
         return;
@@ -440,7 +419,7 @@ uint32_t VulkanBackend::surface_height(void* surface) const {
 }
 
 bool VulkanBackend::ensure_render_target(ViewportRenderResources& resources, uint32_t width, uint32_t height,
-                                         Horizon::ImageUsageFlags usage) {
+                                         HardwareImage::Usage usage) {
     if (width == 0 || height == 0) {
         return false;
     }
@@ -452,21 +431,15 @@ bool VulkanBackend::ensure_render_target(ViewportRenderResources& resources, uin
     // SRGBA8_UNORM does not support VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT on many GPUs.
     // When the render target is used as a storage image, use a storage-capable format
     // (RGBA16_FLOAT) to avoid VK_ERROR_FORMAT_NOT_SUPPORTED.
-    const Horizon::ImageUsageFlags target_usage = usage | Horizon::ImageUsage_ColorAttachment;
-    const Horizon::Format target_format =
-        ((target_usage & Horizon::ImageUsage_Storage) != 0) ? Horizon::Format::RGBA16_FLOAT : Horizon::Format::SRGBA8_UNORM;
+    const bool storage = usage == HardwareImage::Usage::StorageImage || usage == HardwareImage::Usage::SampledStorageImage;
+    const auto target_format = storage ? HardwareImage::Format::RGBA16_FLOAT : HardwareImage::Format::RGBA8_SRGB;
 
-    Horizon::HardwareImage new_target(Horizon::HardwareImageDesc::texture_2d(
-        width,
-        height,
-        target_format,
-        target_usage,
-        "ui.render_target"));
+    HardwareImage new_target(width, height, target_format, usage);
     if (!new_target) {
         CFW_LOG_ERROR("VulkanBackend: create render target failed ({}x{})", width, height);
         return false;
     }
-    new_target.set_clear_color(0.0f, 0.0f, 0.0f, 0.0f);
+    new_target.setClearColor(0.0f, 0.0f, 0.0f, 0.0f);
     resources.render_target = std::move(new_target);
     resources.width = width;
     resources.height = height;

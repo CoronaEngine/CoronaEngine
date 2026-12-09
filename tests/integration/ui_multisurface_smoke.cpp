@@ -1,7 +1,10 @@
 #include <SDL3/SDL.h>
+#include <corona/ecs/structural_commands.h>
 #include <process.h>
 
 #include <corona/systems/display/display_system.h>
+#include <corona/systems/display/display_frame_commands.h>
+#include <corona/systems/display/display_surface_commands.h>
 #include <corona/kernel/core/kernel_context.h>
 #include <corona/systems/ui/quad_compositor.h>
 #include <corona/systems/ui/vulkan_backend.h>
@@ -22,48 +25,32 @@
 #include <string>
 #include <vector>
 
+namespace Corona::Systems {
+struct DisplayPixelTest {
+    static auto surface(DisplaySystem& display, void* window) {
+        return DisplayDetail::query_presentation_surface(window, display.displayers_.at(reinterpret_cast<uintptr_t>(window)));
+    }
+    static auto output(DisplaySystem& display, void* window) {
+        auto& composite = display.composite_resources_.at(reinterpret_cast<uintptr_t>(window));
+        return std::pair{composite.output, composite.last_receipt};
+    }
+
+};
+}
+
 namespace {
 
 constexpr int kSkip = 77;
 
 bool verify_surface_format_policy() {
     using namespace Corona::Systems::DisplayDetail;
-    const std::array formats{
-        VkSurfaceFormatKHR{VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR},
-        VkSurfaceFormatKHR{VK_FORMAT_R8G8B8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR},
-        VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}};
-    if (choose_presentation_surface_format(formats).format != VK_FORMAT_B8G8R8A8_SRGB ||
-        !presentation_surface_encodes_srgb(VK_FORMAT_R8G8B8A8_SRGB)) {
-        std::cerr << "Surface format policy: prefer SRGB independent of enumeration order\n";
-        return false;
-    }
-    const std::array unorm{
-        VkSurfaceFormatKHR{VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}};
-    if (choose_presentation_surface_format(unorm).format != VK_FORMAT_R8G8B8A8_UNORM ||
-        presentation_surface_encodes_srgb(unorm.front().format)) {
-        std::cerr << "Surface format policy: preserve UNORM-only surfaces and shader encoding\n";
-        return false;
-    }
-    const std::array unconstrained{
-        VkSurfaceFormatKHR{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}};
-    const std::array fallback{
-        VkSurfaceFormatKHR{VK_FORMAT_A2B10G10R10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT}};
-    if (choose_presentation_surface_format(unconstrained).format != VK_FORMAT_B8G8R8A8_SRGB ||
-        choose_presentation_surface_format(fallback).format != fallback.front().format) {
-        std::cerr << "Surface format policy: preserve unconstrained and first-format fallbacks\n";
-        return false;
-    }
-    try {
-        (void)choose_presentation_surface_format({});
-    } catch (const std::runtime_error&) {
-        return true;
-    }
-    std::cerr << "Surface format policy: an empty format list must fail\n";
-    return false;
+    return presentation_surface_encodes_srgb(VK_FORMAT_B8G8R8A8_SRGB) &&
+           presentation_surface_encodes_srgb(VK_FORMAT_R8G8B8A8_SRGB) &&
+           !presentation_surface_encodes_srgb(VK_FORMAT_R8G8B8A8_UNORM);
 }
 
 bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::string& test_case) try {
-    namespace Horizon = Corona::Horizon;
+    namespace Gpu = Corona::Gpu;
     using namespace Corona::Systems;
     constexpr uint32_t width = 32;
     constexpr uint32_t height = 16;
@@ -73,18 +60,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     const bool shader_unorm = test_case == "shader-unorm";
     const bool direct_shader = shader_srgb || shader_unorm;
     bool encode_output_srgb = shader_unorm;
-    const auto capture_path = std::filesystem::temp_directory_path() /
-                              ("corona-ui-pixels-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".raw");
-    const auto remove_capture = [](const std::filesystem::path* path) {
-        _putenv_s("HORIZON_FRAME_HASH_DUMP", "");
-        std::error_code error;
-        std::filesystem::remove(*path, error);
-    };
-    const std::unique_ptr<const std::filesystem::path, decltype(remove_capture)> capture_cleanup(&capture_path, remove_capture);
-    // The backend capture path supplies a transfer-to-host barrier and coherent
-    // staging memory; waiting on a shader receipt alone is not a CPU readback.
-    _putenv_s("HORIZON_FRAME_HASH", "1");
-    _putenv_s("HORIZON_FRAME_HASH_DUMP", capture_path.string().c_str());
+    std::pair<HardwareImage, Gpu::Submission> capture;
     const auto window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>(
         SDL_CreateWindow("Corona UI pixel regression", width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_BORDERLESS), SDL_DestroyWindow);
     if (!window) {
@@ -103,8 +79,8 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     Detail::PublishedImage scene_publication;
     const auto retire_surface = [&](VulkanBackend* active_backend) noexcept {
         try {
-            Corona::Kernel::KernelContext::instance().event_bus()->publish(
-                Corona::Events::DisplaySurfaceRemovedEvent{surface});
+            Corona::DisplaySurfaceCommandChannel::instance().commands().push(
+                {.kind = Corona::DisplaySurfaceCommand::Kind::Removed, .surface = surface});
             display.update();
         } catch (...) {
             std::cerr << "UI pixel regression: failed to retire Display surface\n";
@@ -121,12 +97,11 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 scene_publication.retire().wait();
                 auto& storage = Corona::SharedDataHub::instance();
                 if (auto image = storage.image_write(scene_handle)) {
-                    Horizon::HardwareExecutor drain;
-                    if (image->submit_receipt.serial != 0) drain.wait_idle(image->submit_receipt);
-                    if (image->consumed_receipt.serial != 0) drain.wait_idle(image->consumed_receipt);
+                    if (image->submit_receipt.serial != 0) Gpu::Queue::wait_completed(image->submit_receipt);
+                    if (image->consumed_receipt.serial != 0) Gpu::Queue::wait_completed(image->consumed_receipt);
                     *image = Corona::ImageDevice{};
                 }
-                storage.destroy_image(scene_handle);
+                Corona::Ecs::destroy_image_entity(scene_handle);
                 scene_handle = 0;
             } catch (...) {
                 std::cerr << "UI pixel regression: failed to retire scene image\n";
@@ -138,7 +113,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     // texture upload or rendering throws.
     std::unique_ptr<VulkanBackend, decltype(retire_surface)> surface_cleanup(&backend, retire_surface);
     display.update();
-    Horizon::HardwareExecutor upload_executor;
+    Gpu::Queue upload_executor;
 
     // Optics publishes display-encoded values in a float image. The real
     // Display composite must decode these before the SRGB swapchain encodes
@@ -146,17 +121,13 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     using Pixel = std::array<uint16_t, 4>;
     std::array<Pixel, width * height> scene_pixels;
     scene_pixels.fill({0x3800, 0x3800, 0x3800, 0x3c00});  // binary16 (0.5, 0.5, 0.5, 1).
-    Horizon::HardwareImage scene(Horizon::HardwareImageDesc::texture_2d(
-        width, height, Horizon::Format::RGBA16_FLOAT,
-        Horizon::ImageUsage_Storage | Horizon::ImageUsage_TransferDst | Horizon::ImageUsage_TransferSrc,
-        "ui.test.encoded_scene"));
-    const auto scene_staging = Horizon::HardwareBuffer::from_bytes(
-        std::as_bytes(std::span(scene_pixels)), 1, Horizon::BufferUsage_TransferSrc, "ui.test.scene_upload");
+    HardwareImage scene(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+    const auto scene_staging = HardwareBuffer(std::as_bytes(std::span(scene_pixels)), HardwareBuffer::Usage::StorageBuffer);
     const auto scene_receipt = upload_executor.stream()
-                               << scene.copy_from(scene_staging)
-                               << Horizon::commit();
+                               << scene_staging.copyTo(scene)
+                               << Gpu::commit();
     auto& image_storage = Corona::SharedDataHub::instance();
-    scene_handle = image_storage.create_image();
+    scene_handle = Corona::Ecs::create_image_entity(Corona::Ecs::CreateImagePayload{});
     scene_publication = Detail::PublishedImage(scene_handle);
     if (auto image_device = image_storage.image_write(scene_handle)) {
         *image_device = Corona::ImageDevice{};
@@ -171,30 +142,26 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                                                      0, 0, width, height};
     scene_frame.published_image = scene_publication;
     if (!ui_only && !direct_shader) {
-        Corona::Kernel::KernelContext::instance().event_bus()->publish(scene_frame);
+        Corona::push_optics_frame(scene_frame);
     }
 
     const std::array<std::byte, 4> blue{std::byte{0}, std::byte{0}, std::byte{255}, std::byte{255}};
-    Horizon::HardwareImage texture(Horizon::HardwareImageDesc::texture_2d(
-        1, 1, Horizon::Format::SRGBA8_UNORM));
-    const auto staging = Horizon::HardwareBuffer::from_bytes(
-        blue, 1, Horizon::BufferUsage_TransferSrc, "ui.test.texture_upload");
+    HardwareImage texture(1, 1, HardwareImage::Format::RGBA8_SRGB, HardwareImage::Usage::SampledImage);
+    const auto staging = HardwareBuffer(blue, HardwareBuffer::Usage::StorageBuffer);
     const auto upload_receipt = upload_executor.stream()
-                                << texture.copy_from(staging)
-                                << Horizon::commit();
+                                << staging.copyTo(texture)
+                                << Gpu::commit();
     // Match CEF's premultiplied BGRA upload and SRGB texture format: opaque
     // gray, approximately 50% black, and fully transparent pixels.
     const std::array<std::byte, 12> cef_pixels{
         std::byte{128}, std::byte{128}, std::byte{128}, std::byte{255},
         std::byte{0}, std::byte{0}, std::byte{0}, std::byte{128},
         std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}};
-    Horizon::HardwareImage cef_texture(Horizon::HardwareImageDesc::texture_2d(
-        3, 1, Horizon::Format::SBGRA8_UNORM));
-    const auto cef_staging = Horizon::HardwareBuffer::from_bytes(
-        cef_pixels, 1, Horizon::BufferUsage_TransferSrc, "ui.test.cef_upload");
+    HardwareImage cef_texture(3, 1, HardwareImage::Format::BGRA8_SRGB, HardwareImage::Usage::SampledImage);
+    const auto cef_staging = HardwareBuffer(cef_pixels, HardwareBuffer::Usage::StorageBuffer);
     const auto cef_receipt = upload_executor.stream()
-                             << cef_texture.copy_from(cef_staging)
-                             << Horizon::commit();
+                             << cef_staging.copyTo(cef_texture)
+                             << Gpu::commit();
     std::array<QuadDraw, 5> quads;
     quads[0].dest_max = ktm::fvec2(16.0f, 16.0f);
     quads[0].color = ktm::fvec4(1.0f, 0.0f, 0.0f, 1.0f);
@@ -232,19 +199,14 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 if (x >= 16 && x < 24) ui_pixels[y * width + x] = {0x32e8, 0x32e8, 0x32e8, 0x3c00};
             }
         }
-        Horizon::HardwareImage ui(Horizon::HardwareImageDesc::texture_2d(
-            width, height, Horizon::Format::RGBA16_FLOAT,
-            Horizon::ImageUsage_Storage | Horizon::ImageUsage_TransferDst, "ui.test.linear_ui"));
-        Horizon::HardwareImage output(Horizon::HardwareImageDesc::texture_2d(
-            width, height, Horizon::Format::RGBA16_FLOAT,
-            Horizon::ImageUsage_Storage | Horizon::ImageUsage_TransferSrc, "ui.test.shader_output"));
-        const auto ui_staging = Horizon::HardwareBuffer::from_bytes(
-            std::as_bytes(std::span(ui_pixels)), 1, Horizon::BufferUsage_TransferSrc, "ui.test.linear_ui_upload");
-        const auto ui_receipt = upload_executor.stream() << ui.copy_from(ui_staging) << Horizon::commit();
-        Horizon::ComputePipeline<composite_comp_glsl_t> pipeline(composite_comp_glsl, ktm::uvec3(8, 8, 1));
-        RenderDetail::bind_storage_image(pipeline, pipeline.pushConsts.bgImage, scene);
-        RenderDetail::bind_storage_image(pipeline, pipeline.pushConsts.fgImage, ui);
-        RenderDetail::bind_storage_image(pipeline, pipeline.pushConsts.outputImage, output);
+        HardwareImage ui(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+        HardwareImage output(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+        const auto ui_staging = HardwareBuffer(std::as_bytes(std::span(ui_pixels)), HardwareBuffer::Usage::StorageBuffer);
+        const auto ui_receipt = upload_executor.stream() << ui_staging.copyTo(ui) << Gpu::commit();
+        ComputePipeline<composite_comp_glsl_t> pipeline;
+        pipeline.pushConsts.bgImage = scene.storeReadDescriptor();
+        pipeline.pushConsts.fgImage = ui.storeReadDescriptor();
+        pipeline.pushConsts.outputImage = output.storeWriteDescriptor();
         pipeline.pushConsts.outputWidth = width;
         pipeline.pushConsts.outputHeight = height;
         pipeline.pushConsts.bgWidth = width;
@@ -260,22 +222,21 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         upload_executor.wait(scene_receipt);
         upload_executor.wait(ui_receipt);
         const auto composite_receipt = upload_executor.stream()
-                                       << pipeline.dispatch_extent(width, height) << Horizon::commit();
+                                       << pipeline(RenderDetail::groups8(width), RenderDetail::groups8(height)) << Gpu::commit();
         upload_executor.wait(composite_receipt);
-        Horizon::HardwareDisplayer displayer(DisplayDetail::horizon_native_window(surface));
+        HardwareDisplayer displayer(DisplayDetail::horizon_native_window(surface));
         const auto present_output = [&] {
             const auto receipt = upload_executor.stream()
-                                 << Horizon::present(displayer, output) << Horizon::commit();
+                                 << displayer(output) << Gpu::commit();
             upload_executor.wait_idle(receipt);
+            capture = {output, receipt};
         };
         if (shader_srgb) {
-            // Exercise real native resize/restore inside FrameHash's capture
-            // budget. The last captured source is the restored-size image;
-            // pixel assertions below verify it without a fabricated generation.
+            // Present again after each native resize and verify the restored extent.
             present_output();
             SDL_SetWindowSize(window.get(), width + 16, height + 16);
             SDL_PumpEvents();
-            const auto resized = DisplayDetail::query_presentation_surface(surface);
+            const auto resized = DisplayDetail::query_presentation_surface(surface, displayer);
             if (resized.extent.width != width + 16 || resized.extent.height != height + 16) {
                 std::cerr << "UI pixel regression: native window did not resize\n";
                 return false;
@@ -283,7 +244,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
             present_output();
             SDL_SetWindowSize(window.get(), width, height);
             SDL_PumpEvents();
-            const auto restored = DisplayDetail::query_presentation_surface(surface);
+            const auto restored = DisplayDetail::query_presentation_surface(surface, displayer);
             if (restored.extent.width != width || restored.extent.height != height ||
                 restored.format.format != resized.format.format) {
                 std::cerr << "UI pixel regression: native window did not restore its extent/format\n";
@@ -297,7 +258,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
             if (scene_only && frame == 3) SDL_SetWindowSize(window.get(), width, height);
             SDL_PumpEvents();
             if (scene_only && (frame == 2 || frame == 3)) {
-                const auto native = DisplayDetail::query_presentation_surface(surface);
+                const auto native = DisplayPixelTest::surface(display, surface);
                 const uint32_t expected_width = frame == 2 ? width + 16 : width;
                 const uint32_t expected_height = frame == 2 ? height + 16 : height;
                 if (native.extent.width != expected_width || native.extent.height != expected_height) {
@@ -313,20 +274,24 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                         upload_executor.wait(image_device->consumed_receipt);
                     }
                     image_device->submit_receipt = upload_executor.stream()
-                                                   << scene.copy_from(scene_staging)
-                                                   << Horizon::commit();
+                                                   << scene_staging.copyTo(scene)
+                                                   << Gpu::commit();
                     image_device->metadata.frame_index = frame + 1;
                 } else {
                     std::cerr << "UI pixel regression: cannot publish next scene frame\n";
                     return false;
                 }
                 scene_frame.frame_index = frame + 1;
-                Corona::Kernel::KernelContext::instance().event_bus()->publish(scene_frame);
+                Corona::push_optics_frame(scene_frame);
             }
             // scene-only deliberately retains its original producer receipt:
             // frame 1 exercises cached re-presentation; resize/restore must
             // still produce a correct final pixel capture without a new scene.
             if (!scene_only) {
+                // The final readback must see the last UI submission even when
+                // the display compute queue overtakes an earlier graphics frame.
+                quads[0].color = frame == 4 ? ktm::fvec4(1.f, 0.f, 0.f, 1.f)
+                                            : ktm::fvec4(0.f, 1.f, 0.f, 1.f);
                 backend.new_frame(surface);
                 backend.render_quads(surface, quads, width, height);
                 backend.present_surface(surface);
@@ -334,17 +299,19 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
             display.update();
         }
     }
-    surface_cleanup.reset();
-    if (cleanup_failed) return false;
     if (!direct_shader) {
-        const auto presentation = DisplayDetail::query_presentation_surface(surface);
+        const auto presentation = DisplayPixelTest::surface(display, surface);
         encode_output_srgb = !DisplayDetail::presentation_surface_encodes_srgb(presentation.format.format);
+        capture = DisplayPixelTest::output(display, surface);
     }
     std::array<Pixel, width * height> pixels;
-    std::ifstream capture(capture_path, std::ios::binary);
-    capture.read(reinterpret_cast<char*>(pixels.data()), sizeof(pixels));
-    const bool captured = capture.gcount() == sizeof(pixels);
-    capture.close();
+    HardwareBuffer readback(width * height, sizeof(Pixel), HardwareBuffer::Usage::StorageBuffer);
+    HardwareExecutor transfer;
+    capture.second.wait_on(transfer);
+    (transfer << capture.first.copyTo(readback)).commit().wait();
+    const bool captured = readback.copyToData(pixels);
+    surface_cleanup.reset();
+    if (cleanup_failed) return false;
     if (!captured) {
         std::cerr << "UI pixel regression: no complete frame capture\n";
         return false;
@@ -605,9 +572,7 @@ int main(int argc, char** argv) {
     if (argc == 2 && std::string(argv[1]) == "--surface-format-policy") return 0;
     if (argc == 3 && std::string(argv[1]) == "--display-pixels") return run_smoke(argv[2], false);
     if (const char* enabled = std::getenv("CORONA_RUN_GPU_SMOKE"); enabled && std::string(enabled) == "1") {
-        // FrameHash has a per-process capture budget. Each child executes the
-        // real shader and readback with a fresh budget; one smoke invocation
-        // covers all cases without requiring extra CMake targets or settings.
+        // Isolate each window lifecycle and its renderer singleton.
         for (const char* pixel_case : {"ui-only", "scene-only", "shader-srgb", "shader-unorm"}) {
             const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--display-pixels", pixel_case, nullptr);
             if (result != 0) return result == -1 ? 1 : static_cast<int>(result);

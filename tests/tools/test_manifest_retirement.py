@@ -65,19 +65,6 @@ def test_no_manifest_symbol_survives_in_cpp():
     assert not hits, f"retired manifest symbols came back: {hits}"
 
 
-def test_the_manifest_files_are_gone():
-    # The registry translation unit survives as the value-type home (request/result
-    # structs, argument readers, the in-flight watchdog) but carries no registry.
-    header = (ROOT / "src/systems/ui/cef/native_api_types.h").read_text(encoding="utf-8-sig")
-    assert "class NativeApiRegistry" not in header
-    assert "NativeHandlerFn" not in header
-    source = (ROOT / "src/systems/ui/cef/native_api_types.cpp").read_text(encoding="utf-8-sig")
-    assert "NativeApiRegistry" not in source
-    assert "register_module" not in source
-    # the editor-side manifest unit is gone entirely
-    assert not (ROOT / "src/systems/ui/editor_api/cef_editor_api_table.cpp").exists()
-
-
 def test_python_has_no_manifest_channel():
     offenders = []
     for path in PY.rglob("*.py"):

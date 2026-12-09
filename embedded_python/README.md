@@ -1,44 +1,78 @@
-# Corona Engine Editor
+# Corona Engine — Embedded Python runtime
 
-`embedded_python` 是嵌入引擎进程的编辑器 Python 运行时，不是独立 Web 后端。
+`embedded_python` 是嵌入引擎进程的 Python 运行时。它只做三件事：
 
-Python 负责项目场景存档的解析、校验与显式保存，以及 Web 提交文档的读写；
-C++ 持有场景、Actor、资源、变换和 revision 的权威状态；Vue 负责页面、输入和结果展示。
-跨层业务只能调用 C++ 的 typed V8 具名绑定，Vue 只做薄适配。Python 侧只有顶层宿主支持入口
-（4 个 `m.def` + 载荷类型 `InputEvent`）与 `cef_py_bind.cpp` 的编辑器传输（6 个）；编辑器语义
-不经 Python 到达 C++。
+1. **宿主**：给 C++ 两个入口（`main.run` / `main.loop`），跑生命周期与看门狗；
+2. **场景读写**：把进程级动态函数表（`scene.*` / `actor.*` / `camera.*` / `model.*`）包成
+   Python 函数，供脚本与测试调用；
+3. **存档库**：`scene.ini` 项目与外部场景（Mitsuba / PBRT）的解析、校验、原子写盘。
 
-## 入口文档
+它**不再**是编辑器后端：没有 Web 服务、没有 JSON 信封、没有服务注册表。
 
-- [ARCHITECTURE.md](ARCHITECTURE.md)：层次、目录职责和依赖方向。
-- [API_OWNERSHIP.md](API_OWNERSHIP.md)：公共业务语义的 owner 和调用规则。
-- [config/BOUNDARY.md](config/BOUNDARY.md)：路径和运行时配置边界。
-- [runtime/BOUNDARY.md](runtime/BOUNDARY.md)：Python host、registry 和生命周期。
-- [plugins/BOUNDARY.md](plugins/BOUNDARY.md)：编辑器插件边界。
+## 入口
 
-Vue 源码在 `CoronaEditor` checkout 里，与本目录一起部署到 `<exe>/CabbageEditor/`，
-它自己的边界文档在那边。
+```python
+import main
 
-## 目录职责
+main.run()    # 初始化运行时，立即返回
+main.loop()   # 在自己的线程上进入帧循环，直到宿主请求停止
+```
 
-| 目录 | 职责 |
+C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用（见
+[python_api.cpp](../src/systems/script/python/python_api.cpp)）。
+
+## 目录
+
+| 路径 | 职责 |
 |---|---|
-| `main.py`、`runtime/bootstrap.py` | C++ 的 import 入口和一次性注册 |
-| `config` | 宿主启动路径和运行时配置值 |
-| `runtime` | 嵌入式 Python host、服务注册、生命周期和运行时数据 |
-| `runtime/archive` | 场景/项目的解析、校验与原子写盘 |
-| `plugins` | ProjectArchive 存档门面，以及文件管理器使用的 Actor 模板 |
+| `main.py`、`host/bootstrap.py` | 两个入口与一次性初始化 |
+| `host/lifecycle.py`、`host/loop.py` | 状态机、看门狗、帧循环 |
+| `host/native.py` | 唯一的 C++ 边界：模块加载、`dynamic_call`、`should_stop` |
+| `host/logging.py` | 把 Python 日志写进引擎日志（`send_log`） |
+| `bridge.py` | 唯一的动态调用出口：`call` / `available`，把原生异常翻成 `BridgeError` |
+| `CoronaEngine`（原生模块） | 运行期把注册表映射成 `scene/actor/camera/model/engine` 命名空间，编辑器脚本直接 `import` |
+| `mcp_server/` | 可选：FastMCP 工具层，经 `bridge.call` 调注册表 |
+| `archive/` | 纯数据层：解析、校验、写盘、外部场景导入 |
+| `tests/` | 约 78 个用例（archive + bridge + host + mcp），其中 2 个需要外部资产、默认 skip |
 
-项目的 `Scripts/files` 保存 Web 提交的工作区文档；记录的 revision 是该文档的内容摘要，
-文档不再配对脚本文件。旧 `api`、`backend`、
-`CoronaCore`、`CoronaPlugin`、`utils`、`scripts`、`script_runtime` 目录已删除，新增代码
-不得重新引入这些路径。
+## 边界
 
-## API 规则
+- **Python 不推进帧**：`tick()` / `pump_ui()` 都由宿主线程调用；Python 的写入入队，由 DAG 边界
+  落地，Python 只读已发布快照。
+- **只有一份 schema**：`bridge.py` 只按名字调已注册的动态函数，不复制参数形状；桥那一侧
+  （`src/sdk_bridge`）是唯一 owner。编辑器脚本用的 `CoronaEngine.scene.*` 同样由注册表生成。
+- **端到端验证**：`CoronaEngine` 命名空间与 C++ 动态函数表除了静态名字守卫，还有
+  [tests/sdk/test_python_sdk_smoke.cpp](../tests/sdk/test_python_sdk_smoke.cpp) 跑真实引擎 +
+  嵌入式 CPython，用 `CoronaEngine.scene.create(...)` 建场景/建 Actor 并回读。
+- **archive 不依赖原生模块**：`archive/` 不 import `host/` 或 `bridge.py`，可单独测试。
 
-跨层契约按调用方分裂，互相不重叠：Web 使用 C++ 的 typed V8 具名契约
-（`window.corona.*`，加一个 `corona.bridge` 进入 Python 服务）；Python 侧是顶层宿主支持
-（4 个 `m.def` + `InputEvent`）与编辑器传输（6 个）。两组的名字只在绑定源码里声明；
-`tests/tools/python_surface.py` 只钉住安装顺序与已删除的名字。JSON manifest、`api/editor_api.py`
-与 18 条脚本契约随脚本运行时一起删除；脚本对象模型（`CoronaEngine.script`）随后也删除。
-场景事实始终由 C++ 持有。
+## MCP（可选）
+
+设置 `CORONA_MCP=1`（或 `true` / `yes` / `on`）后，`host/bootstrap.py` 的 `run()` 会在启动运行时
+之后，在名为 `corona-mcp` 的 daemon 线程里起一个 FastMCP 服务。工具经 `bridge.call` 调注册表：
+`engine_info`、`scene_*`、`actor_*`、`camera_*`、`model_import`，共 20 个（清单见
+[mcp_server/tools.py](mcp_server/tools.py)）。
+
+- 默认**HTTP**传输：`http://127.0.0.1:8765/mcp`（`CORONA_MCP_HOST` / `CORONA_MCP_PORT` 可改）。
+  编辑器里不用 stdio：宿主把 `sys.stdout` 接管到了日志，C++ 日志也占着控制台，没有干净的协议流；
+  `CORONA_MCP_TRANSPORT=stdio` 只留给自己拥有进程 stdio 的测试宿主。
+- 启动失败（没装 `fastmcp`、工具模块出错、端口非法）只记 `event=mcp.start_failed` /
+  `event=mcp.port_*`，不影响编辑器启动。
+- 工具线程与宿主循环并发：写操作仍由引擎在下一帧落地，读的是已发布快照；Python 侧由 GIL 串行。
+- 工具里不得 `print()`；日志走引擎日志，不写协议通道。
+- 依赖：`fastmcp` 已列入 [runtime-requirements.txt](runtime-requirements.txt)，随引擎 Python
+  运行时部署；不启用 MCP 的宿主也会带上这份依赖（约 39 MB）。
+
+## 文档
+
+- [ARCHITECTURE.md](ARCHITECTURE.md)：层次、依赖方向、生命周期。
+- [API_OWNERSHIP.md](API_OWNERSHIP.md)：两个 Python 面的 owner 与规则。
+- [config/BOUNDARY.md](config/BOUNDARY.md)：路径与运行时配置边界。
+- [host/BOUNDARY.md](host/BOUNDARY.md)：宿主机制与原生边界。
+- [../docs/interface-contract.md](../docs/interface-contract.md)：跨层契约快照。
+
+## 历史
+
+`api/`、`backend/`、`CoronaCore`、`CoronaPlugin`、`utils/`、`scripts/`、`script_runtime/`、
+`plugins/` 与 `runtime/` 已删除；Web → Python 的桥（dispatcher、服务队列、`WebBridgeService`）
+随 Web 面一起删除，不提供兼容层。新增代码不得重新引入这些路径或名字。

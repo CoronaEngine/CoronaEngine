@@ -1,0 +1,217 @@
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 36 个方法里的场景/actor 主链路。
+
+#include <corona/dynamic_binding.h>
+#include "sdk_json.h"
+#include <corona/sdk/bridge.h>
+
+#include <corona/sdk/corona_sdk.h>
+
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const char* what) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL: %s\n", what);
+        ++g_failures;
+    }
+}
+
+using Corona::DynamicBinding::DynamicArgs;
+using Corona::DynamicBinding::DynamicFunctionRegistry;
+using Corona::DynamicBinding::DynamicValue;
+using Corona::DynamicBinding::JsonText;
+using Corona::DynamicBinding::prepare_arguments;
+using Corona::Sdk::Bridge::Json;
+
+DynamicValue call(const std::string& name, std::vector<std::optional<DynamicValue>> args = {}) {
+    const auto desc = DynamicFunctionRegistry::instance().find(name);
+    if (!desc) {
+        throw std::runtime_error("not registered: " + name);
+    }
+    std::string error;
+    const auto prepared = prepare_arguments(*desc, args, error);
+    if (!prepared) {
+        throw std::runtime_error(error);
+    }
+    return desc->callback(*prepared);
+}
+
+Json json_of(const DynamicValue& value) {
+    const auto* text = std::get_if<JsonText>(&value);
+    if (text == nullptr) {
+        throw std::runtime_error("expected json result");
+    }
+    return Json::parse(text->text);
+}
+
+std::uint32_t id_of(const DynamicValue& value) {
+    return static_cast<std::uint32_t>(std::get<std::int64_t>(value));
+}
+
+bool throws(const std::function<void()>& action) {
+    try {
+        action();
+    } catch (const std::exception&) {
+        return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    using namespace Corona::Sdk;
+
+    Corona::Sdk::Bridge::install();
+
+    EngineDesc desc{};
+    corona_engine_desc_default(&desc);
+    desc.systems = kSystemsScene;
+    desc.tick_rate = 60;
+    if (Engine::instance().initialize(desc) != Status::Ok) {
+        std::fprintf(stderr, "FAIL: engine initialize\n");
+        return 1;
+    }
+
+    // engine.info
+    {
+        const Json info = json_of(call("engine.info"));
+        check(info["version"] == "0.5.0", "engine.info version");
+        check(info["initialized"] == true, "engine.info initialized");
+    }
+
+    // scene.create / list / info
+    const std::uint32_t scene = id_of(call("scene.create", {std::string{"main"}}));
+    {
+        const Json list = json_of(call("scene.list"));
+        check(list.size() == 1, "scene.list has one entry");
+        check(list[0]["name"] == "main", "scene.list name");
+        check(list[0]["id"].get<std::uint32_t>() == scene, "scene.list id matches");
+    }
+    {
+        const Json info = json_of(call("scene.info", {std::int64_t{scene}}));
+        check(info["name"] == "main", "scene.info name");
+        check(info["enabled"] == true, "scene.info enabled");
+        check(info["actors"] == 0, "scene.info actors");
+        check(info["assets"]["ready"] == 0, "scene.info assets");
+    }
+
+    // 结构命令要等 DAG 结算，查询前推进几帧。
+    auto settle = [] { for (int i = 0; i < 4; ++i) Engine::instance().tick(1.0 / 60.0); };
+
+    const std::uint32_t actor = id_of(call(
+        "actor.create", {std::int64_t{scene},
+                         JsonText{R"({"name":"box","transform":{"position":[1,2,3]},"visible":true})"}}));
+    settle();
+    {
+        const Json info = json_of(call("actor.info", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(info["name"] == "box", "actor.info name");
+        check(info["transform"]["position"][1] == 2.0, "actor.info transform");
+        check(info["visible"] == true, "actor.info visible");
+        check(info["asset"] == "ready", "actor.info asset (no model)");
+    }
+    {
+        settle();
+        call("actor.set_transform",
+             {std::int64_t{scene}, std::int64_t{actor},
+              JsonText{R"({"position":[4,5,6]})"}});
+        const Json transform = json_of(
+            call("actor.transform", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(transform["position"][0] == 4.0, "actor.set_transform reflected");
+    }
+    {
+        call("actor.set_visible", {std::int64_t{scene}, std::int64_t{actor}, false});
+        const Json info = json_of(call("actor.info", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(info["visible"] == false, "actor.set_visible reflected");
+    }
+    {
+        const Json bounds = json_of(call("actor.bounds", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(bounds.contains("min") && bounds.contains("max"), "actor.bounds shape");
+    }
+    {
+        const Json assets = json_of(call("scene.assets", {std::int64_t{scene}}));
+        check(assets["ready"].get<std::uint32_t>() >= 1, "scene.assets counts the actor");
+    }
+    {
+        // 动画命令：无动画的 actor 仍返回完整 JSON；控制命令在片段就绪前报告错误。
+        const Json state =
+            json_of(call("actor.animation_state", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(state.contains("clips") && state["clips"].is_array(),
+              "actor.animation_state has clips");
+        check(state["clips"].empty(), "actor.animation_state empty without a model");
+        check(state.contains("load_status"), "actor.animation_state has load_status");
+        check(throws([&] {
+                  (void)call("actor.play_animation",
+                             {std::int64_t{scene}, std::int64_t{actor}, std::string{"walk"}});
+              }),
+              "actor.play_animation reports NotReady before clips load");
+        check(throws([&] {
+                  (void)call("actor.pause_animation",
+                             {std::int64_t{scene}, std::int64_t{actor}, true});
+              }),
+              "actor.pause_animation reports NotReady before clips load");
+    }
+
+    // 模型复用：import_model 得到的桥接 id 必须回译成引擎 ModelId，否则 actor.create 会
+    // 抛 NotReady（曾经的闪退根因）。
+    if (argc > 1) {
+        const std::uint32_t model = id_of(call(
+            "model.import", {std::int64_t{scene}, std::string{argv[1]}}));
+        std::string state;
+        for (int frame = 0; frame < 900; ++frame) {
+            state = json_of(call("model.state", {std::int64_t{scene}, std::int64_t{model}}))
+                        .get<std::string>();
+            if (state == "ready" || state == "failed") break;
+            Engine::instance().tick(1.0 / 120.0);
+        }
+        check(state == "ready", "model import reaches ready");
+
+        const std::string desc =
+            R"({"name":"reuse","geometry":{"model_id":)" + std::to_string(model) + "}}";
+        const bool created = !throws([&] {
+            (void)call("actor.create", {std::int64_t{scene}, JsonText{desc}});
+        });
+        check(created, "actor.create accepts the bridge model id");
+
+        check(throws([&] {
+                  (void)call("actor.create",
+                             {std::int64_t{scene},
+                              JsonText{R"({"name":"bad","geometry":{"model_id":99999}})"}});
+              }),
+              "unknown bridge model id raises instead of crashing");
+    }
+    // 错误路径
+    check(throws([] { (void)call("scene.info", {std::int64_t{9999}}); }), "unknown scene throws");
+    check(throws([&] {
+              (void)call("actor.create", {std::int64_t{scene}, JsonText{R"({"name":5})"}});
+          }),
+          "wrong-typed field throws");
+    check(throws([] {
+              (void)call("model.state", {std::int64_t{1}, std::int64_t{2}});
+          }),
+          "unknown model throws");
+
+    // 销毁
+    call("actor.destroy", {std::int64_t{scene}, std::int64_t{actor}});
+    check(throws([&] {
+              (void)call("actor.info", {std::int64_t{scene}, std::int64_t{actor}});
+          }),
+          "destroyed actor is unknown");
+    call("scene.destroy", {std::int64_t{scene}});
+    check(json_of(call("scene.list")).empty(), "scene.destroy removes it");
+
+    Corona::Sdk::Bridge::uninstall();
+    check(DynamicFunctionRegistry::instance().size() == 0, "uninstall clears the registry");
+
+    Engine::instance().shutdown();
+    if (g_failures == 0) {
+        std::printf("SdkBridgeDispatchTests: all checks passed\n");
+    }
+    return g_failures == 0 ? 0 : 1;
+}

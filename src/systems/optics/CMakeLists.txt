@@ -5,8 +5,6 @@
 corona_add_system(optics
     SOURCES
         optics_system.cpp
-        native_lighting.cpp
-        retain_submission.cpp
         hardware.h
         vision/vision_material_adapter.cpp
         vision/vision_material_adapter.h
@@ -16,8 +14,6 @@ corona_add_system(optics
         vision/vision_geometry_adapter.h
         vision/vision_camera_adapter.cpp
         vision/vision_camera_adapter.h
-        vision/vision_diagnostic_adapter.cpp
-        vision/vision_diagnostic_adapter.h
         vision/vision_light_adapter.cpp
         vision/vision_light_adapter.h
         vision/vision_render_mode_config.cpp
@@ -27,23 +23,22 @@ corona_add_system(optics
         vision/vision_interop_lifetime.h
         vision/vision_auto_exposure.h
         vision/vision_display_sampling.h
+        vision/vision_skinning_bridge.cpp
+        vision/vision_skinning_bridge.h
+        vision/vision_shared_buffer.h
         vision/vision_zero_copy_bridge.cpp
         vision/vision_zero_copy_bridge.h
     DEPENDENCIES
         Horizon
         corona::resource::manager
     INCLUDE_DIRS
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 
-# Only the compatibility bridge sees Horizon's private command recorder. Do not
-# expose this include root to Vision: both projects have headers named core/*.
-set_source_files_properties(retain_submission.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/Horizon/src")
 target_link_libraries(corona_optics_system PRIVATE horizon::volk)
 
 # vision-all_libs is linked PRIVATEly here on purpose: vision bundles its own
-# copy of Dear ImGui v1.80 under vision/src/ext/window/imgui and exposes it via
+# copy of Dear ImGui v1.80 under src/vision/ext/window/imgui and exposes it via
 # PUBLIC include directories on vision-window-imgui. If propagated transitively
 # to CoronaEngine, that include path is searched before build/_deps/imgui-src
 # (v1.92.5), causing <imgui.h> to resolve to the old bundled copy and breaking
@@ -62,19 +57,8 @@ if(MSVC)
     )
 endif()
 
-
-
 helicon_compile_shaders(corona_optics_system
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../common/raster_geometry.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/follow_camera.slang"
+    RASTER_PAIRS shaders/follow_camera.pipeline.hpp shaders/follow_camera_vert.slang shaders/follow_camera_frag.slang
     OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
 )
-
-# Native shader changes must invalidate the translation unit and hardcoded cache.
-file(GLOB OPTICS_SHADER_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*.glsl")
-set_property(SOURCE optics_system.cpp APPEND PROPERTY OBJECT_DEPENDS "${OPTICS_SHADER_SOURCES}")
-
-# Helicon tracks entry files. Shared GLSL includes must also invalidate their
-# generated headers, otherwise a change can compile against stale SPIR-V.
-foreach(OPTICS_SCREEN_ENTRY lighting.comp.glsl screen_gi.comp.glsl screen_filter.comp.glsl shadow.vert.glsl shadow.frag.glsl)
-    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders/shaders/${OPTICS_SCREEN_ENTRY}.hpp"
-        APPEND DEPENDS ${OPTICS_SHADER_SOURCES})
-endforeach()

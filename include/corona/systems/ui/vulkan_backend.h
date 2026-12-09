@@ -55,7 +55,6 @@ class VulkanBackend {
 
     // Publish `surface`'s render target to DisplaySystem (UIFrameReadyEvent).
     void present_surface(void* surface);
-    [[nodiscard]] bool first_present_ready(void* surface) const;
 
     // Recreate `surface`'s render target at the given pixel size (on window resize).
     void rebuild(void* surface, uint32_t pixel_w, uint32_t pixel_h);
@@ -72,7 +71,7 @@ class VulkanBackend {
     // Ensure `resources` holds a render target of the given size, (re)creating it on
     // size change. Shared with the quad compositor.
     static bool ensure_render_target(ViewportRenderResources& resources, uint32_t width, uint32_t height,
-                                     Horizon::ImageUsageFlags usage = Horizon::ImageUsage_Sampled);
+                                     HardwareImage::Usage usage = HardwareImage::Usage::SampledImage);
 
    private:
     // Per-surface rendering + presentation state.
@@ -105,7 +104,7 @@ class VulkanBackend {
     // Shared across all surfaces (single-threaded UI rendering).
     QuadCompositor compositor_;
     ImGuiRenderer imgui_renderer_;
-    std::optional<Horizon::RasterizerPipeline<ui_quad_vert_glsl_t, ui_quad_frag_glsl_t>> pipeline_;
+    std::optional<RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>> pipeline_;
 };
 
 }  // namespace Corona::Systems

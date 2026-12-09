@@ -12,7 +12,7 @@ import pytest
 from test_shadow_ray_endpoint import extract_function
 
 ROOT=Path(__file__).resolve().parents[3]
-HEADER=ROOT/'vision/src/base/integral/restir_shadow.h'
+HEADER=ROOT/'src/vision/base/integral/restir_shadow.h'
 TEMP=ROOT/'.workspace/tmp/restir-shadow-audit-20261115/production-tests'
 
 SHIM=r'''
@@ -95,9 +95,9 @@ int main(int argc,char**argv){try{std::string mode=argv[1];if(mode=="late")late_
 
 @lru_cache(None)
 def executable():
-    interaction=(ROOT/'vision/src/base/scattering/interaction.h').read_text(encoding='utf-8-sig')
+    interaction=(ROOT/'src/vision/base/scattering/interaction.h').read_text(encoding='utf-8-sig')
     horizon=(ROOT/'Horizon/src/dsl/types/rtx.h').read_text(encoding='utf-8-sig')
-    common=(ROOT/'vision/src/render_core/integrator/restir/di/common.h').read_text(encoding='utf-8-sig')
+    common=(ROOT/'src/vision/render_core/integrator/restir/di/common.h').read_text(encoding='utf-8-sig')
     offset=extract_function(horizon,'inline float3 offset_ray_origin(')
     evaluate=extract_function(common,'[[nodiscard]] inline TriangleSample evaluate_light_point(')
     if HEADER.exists():

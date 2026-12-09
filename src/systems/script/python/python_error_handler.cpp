@@ -4,8 +4,11 @@
 // src/script/python/python_error_handler.cpp
 
 #include <nanobind/nanobind.h>
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 
+#include <filesystem>
 #include <iostream>
 
 namespace Corona::Script::Python {
@@ -34,6 +37,9 @@ auto log_python_error(const nanobind::python_error& e) -> void {
 
 auto wstr_to_str(const std::wstring& wstr) -> std::string {
     if (wstr.empty()) return {};
+#if defined(_WIN32)
+    // CPython on Windows speaks UTF-16 internally, so the conversion has to be
+    // explicit: a narrow std::string built from a path is ANSI, not UTF-8.
     int len = WideCharToMultiByte(CP_UTF8, 0, wstr.c_str(),
                                   static_cast<int>(wstr.size()),
                                   nullptr, 0, nullptr, nullptr);
@@ -43,6 +49,11 @@ auto wstr_to_str(const std::wstring& wstr) -> std::string {
                         static_cast<int>(wstr.size()),
                         out.data(), len, nullptr, nullptr);
     return out;
+#else
+    // POSIX paths are UTF-8 in the narrow form, and std::filesystem owns the
+    // wchar_t conversion for the native encoding.
+    return std::filesystem::path(wstr).string();
+#endif
 }
 
 }  // namespace Corona::Script::Python

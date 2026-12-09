@@ -1,6 +1,6 @@
 #pragma once
 
-#include <horizon.h>
+#include <Horizon.h>
 
 #include <corona/shared_data_hub.h>  // MeshDevice
 
@@ -23,16 +23,13 @@ namespace Corona::Systems {
 /// texture created for an early batch remains reusable by later batches.
 struct SceneGpuTextureCache {
     struct Entry {
-        Horizon::HardwareImage image;
+        HardwareImage image;
         std::shared_ptr<Corona::Memory::GpuMemToken> mem;
         std::size_t gpu_bytes = 0;
         bool valid = false;
     };
 
-    // A source image can be used as both colour and data. Separate views are
-    // required so the data binding never gets the sRGB transfer function.
     std::unordered_map<std::uint64_t, Entry> entries;
-    std::unordered_map<std::uint64_t, Entry> linear_entries;
     std::unordered_map<std::uint32_t, std::shared_ptr<const MeshMaterialDevice>> materials;
 };
 

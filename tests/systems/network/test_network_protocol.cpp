@@ -1,4 +1,5 @@
 #include <corona/systems/network/file_transfer.h>
+#include <corona/ecs/structural_commands.h>
 #include <corona/systems/network/lww_state.h>
 #include <corona/systems/network/network_identity.h>
 #include <corona/systems/network/network_system.h>
@@ -930,28 +931,23 @@ void test_network_system_repeated_start_preserves_active_role() {
 void test_actor_device_follow_camera_defaults_false_and_round_trips() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto actor = hub.create_actor_component();
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
 
-    {
-        auto a = Corona::find_actor(actor);
-        expect_true(!a->follow_camera, "actor follow-camera flag defaults to false");
-    }
-    {
-        auto a = Corona::find_actor(actor);
-        a->follow_camera = true;
-    }
-    {
-        auto a = Corona::find_actor(actor);
-        expect_true(a->follow_camera, "actor follow-camera flag round trips");
+    auto* follow = Corona::find_follow_camera(actor);
+    expect_true(follow != nullptr, "new actor has a follow-camera component");
+    if (follow) {
+        expect_true(!follow->enabled, "actor follow-camera flag defaults to false");
+        follow->enabled = true;
+        expect_true(Corona::find_follow_camera(actor)->enabled, "actor follow-camera flag round trips");
     }
 
-    hub.destroy_actor_component(actor);
+    Corona::Ecs::destroy(actor);
 }
 
 void test_actor_metadata_guid_round_trips_and_clears() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto actor = hub.create_actor_component();
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
     hub.set_actor_guid(actor, "actor-meta-guid");
     expect_true(hub.actor_guid(actor) == "actor-meta-guid",
                 "actor metadata guid round trips");
@@ -960,36 +956,36 @@ void test_actor_metadata_guid_round_trips_and_clears() {
     expect_true(hub.actor_guid(actor).empty(),
                 "actor metadata guid clears on empty value");
 
-    hub.destroy_actor_component(actor);
+    Corona::Ecs::destroy(actor);
 }
 
 
 void test_actor_metadata_handle_cleanup_removes_guid() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto actor = hub.create_actor_component();
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
     hub.set_actor_guid(actor, "actor-cleanup");
 
     hub.clear_actor_metadata(actor);
     expect_true(hub.actor_guid(actor).empty(),
                 "actor metadata cleanup removes guid");
 
-    hub.destroy_actor_component(actor);
-    auto reused = hub.create_actor_component();
+    Corona::Ecs::destroy(actor);
+    auto reused = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
     expect_true(hub.actor_guid(reused).empty(),
                 "fresh or reused actor handle has no stale guid");
-    hub.destroy_actor_component(reused);
+    Corona::Ecs::destroy(reused);
 }
 
 
 void test_network_identity_registry_resolves_actor_components() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
-    auto geometry = hub.create_geometry();
-    auto optics = hub.create_optics();
-    auto profile = hub.create_profile_component();
-    auto actor = hub.create_actor_component();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    auto optics = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
+    auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
 
     {
         auto g = Corona::find_geometry(geometry);
@@ -1000,13 +996,10 @@ void test_network_identity_registry_resolves_actor_components() {
         o->geometry_handle = geometry;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->optics_handle = optics;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-guid", actor),
@@ -1022,33 +1015,30 @@ void test_network_identity_registry_resolves_actor_components() {
     expect_true(resolved->transform_seq == Corona::Ecs::seq_of(transform),
                 "transform seq resolved");
 
-    hub.destroy_actor_component(actor);
-    hub.destroy_profile_component(profile);
-    hub.destroy_optics(optics);
-    hub.destroy_geometry(geometry);
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(actor);
+    Corona::Ecs::destroy(profile);
+    Corona::Ecs::destroy(optics);
+    Corona::Ecs::destroy(geometry);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_network_identity_registry_tracks_local_ownership() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
-    auto geometry = hub.create_geometry();
-    auto profile = hub.create_profile_component();
-    auto actor = hub.create_actor_component();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
 
     {
         auto g = Corona::find_geometry(geometry);
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-remote-owner", actor, false),
@@ -1059,32 +1049,29 @@ void test_network_identity_registry_tracks_local_ownership() {
     expect_true(ownership.has_value(), "registered actor ownership resolves");
     expect_true(ownership && !*ownership, "registered actor can be remote-owned");
 
-    hub.destroy_actor_component(actor);
-    hub.destroy_profile_component(profile);
-    hub.destroy_geometry(geometry);
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(actor);
+    Corona::Ecs::destroy(profile);
+    Corona::Ecs::destroy(geometry);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_network_identity_registry_applies_pending_ownership_override() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
-    auto geometry = hub.create_geometry();
-    auto profile = hub.create_profile_component();
-    auto actor = hub.create_actor_component();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
 
     {
         auto g = Corona::find_geometry(geometry);
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     registry.set_actor_ownership("actor-pending-owner", false);
@@ -1095,19 +1082,19 @@ void test_network_identity_registry_applies_pending_ownership_override() {
     expect_true(resolved && !resolved->locally_owned,
                 "pending remote ownership overrides registration default");
 
-    hub.destroy_actor_component(actor);
-    hub.destroy_profile_component(profile);
-    hub.destroy_geometry(geometry);
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(actor);
+    Corona::Ecs::destroy(profile);
+    Corona::Ecs::destroy(geometry);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_sync_engine_marks_actor_dirty_entries_with_guid() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
-    auto geometry = hub.create_geometry();
-    auto profile = hub.create_profile_component();
-    auto actor = hub.create_actor_component();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
 
     {
         auto t = Corona::find_transform(transform);
@@ -1118,13 +1105,10 @@ void test_sync_engine_marks_actor_dirty_entries_with_guid() {
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-guid-sync", actor),
@@ -1149,10 +1133,10 @@ void test_sync_engine_marks_actor_dirty_entries_with_guid() {
     expect_true(!outgoing.empty(), "sync packet exists");
     if (outgoing.empty()) {
         sync.shutdown();
-        hub.destroy_actor_component(actor);
-        hub.destroy_profile_component(profile);
-        hub.destroy_geometry(geometry);
-        hub.destroy_transform(transform);
+        Corona::Ecs::destroy(actor);
+        Corona::Ecs::destroy(profile);
+        Corona::Ecs::destroy(geometry);
+        Corona::Ecs::destroy(transform);
         return;
     }
 
@@ -1168,24 +1152,24 @@ void test_sync_engine_marks_actor_dirty_entries_with_guid() {
     expect_true(found_actor_operation, "editor sync transform carries actor guid");
 
     sync.shutdown();
-    hub.destroy_actor_component(actor);
-    hub.destroy_profile_component(profile);
-    hub.destroy_geometry(geometry);
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(actor);
+    Corona::Ecs::destroy(profile);
+    Corona::Ecs::destroy(geometry);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_sync_engine_emits_optics_but_not_local_handles() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
-    auto model_resource = hub.create_model_resource();
-    auto geometry = hub.create_geometry();
-    auto optics = hub.create_optics();
-    auto profile = hub.create_profile_component();
-    auto actor = hub.create_actor_component();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    auto model_resource = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
+    auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    auto optics = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
+    auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
 
     {
-        auto* mr = hub.try_model_resource(model_resource);
+        auto* mr = Corona::Ecs::try_get<Corona::ModelResource>(model_resource);
         mr->model_id = 7;
     }
     {
@@ -1198,14 +1182,11 @@ void test_sync_engine_emits_optics_but_not_local_handles() {
         o->geometry_handle = geometry;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
         p->optics_handle = optics;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-transform-only", actor),
@@ -1239,21 +1220,21 @@ void test_sync_engine_emits_optics_but_not_local_handles() {
     expect_true(found_optics, "sync emits optics editor operation");
 
     sync.shutdown();
-    hub.destroy_actor_component(actor);
-    hub.destroy_profile_component(profile);
-    hub.destroy_optics(optics);
-    hub.destroy_geometry(geometry);
-    hub.destroy_model_resource(model_resource);
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(actor);
+    Corona::Ecs::destroy(profile);
+    Corona::Ecs::destroy(optics);
+    Corona::Ecs::destroy(geometry);
+    Corona::Ecs::destroy(model_resource);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_sync_engine_does_not_emit_remote_owned_transform() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
-    auto geometry = hub.create_geometry();
-    auto profile = hub.create_profile_component();
-    auto actor = hub.create_actor_component();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
+    auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
+    auto profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
+    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
 
     {
         auto t = Corona::find_transform(transform);
@@ -1264,13 +1245,10 @@ void test_sync_engine_does_not_emit_remote_owned_transform() {
         g->transform_handle = transform;
     }
     {
-        auto* p = hub.try_profile(profile);
+        auto* p = Corona::Ecs::try_get<Corona::ProfileDevice>(profile);
         p->geometry_handle = geometry;
     }
-    {
-        auto a = Corona::find_actor(actor);
-        a->profile_handles.push_back(profile);
-    }
+    Corona::find_profiles(actor)->handles.push_back(profile);
 
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-remote-transform", actor, false),
@@ -1320,16 +1298,16 @@ void test_sync_engine_does_not_emit_remote_owned_transform() {
                 "sync dirty does not emit remote-owned actor transform");
 
     sync.shutdown();
-    hub.destroy_actor_component(actor);
-    hub.destroy_profile_component(profile);
-    hub.destroy_geometry(geometry);
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(actor);
+    Corona::Ecs::destroy(profile);
+    Corona::Ecs::destroy(geometry);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_sync_engine_does_not_emit_unregistered_transform_when_mapping_enabled() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
     {
         auto t = Corona::find_transform(transform);
         t->position.x = 11.0f;
@@ -1379,13 +1357,13 @@ void test_sync_engine_does_not_emit_unregistered_transform_when_mapping_enabled(
                 "sync dirty does not emit unregistered transform when mapping is enabled");
 
     sync.shutdown();
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_sync_engine_drops_unresolved_actor_transform() {
     auto& hub = Corona::SharedDataHub::instance();
 
-    auto transform = hub.create_transform();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
     {
         auto t = Corona::find_transform(transform);
         t->position.x = 1.0f;
@@ -1437,12 +1415,12 @@ void test_sync_engine_drops_unresolved_actor_transform() {
     }
 
     sync.shutdown();
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(transform);
 }
 
 void test_sync_engine_rejects_legacy_dirty_for_resolved_actor() {
     auto& hub = Corona::SharedDataHub::instance();
-    auto transform = hub.create_transform();
+    auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
     {
         auto t = Corona::find_transform(transform);
         t->position.x = 4.0f;
@@ -1483,7 +1461,7 @@ void test_sync_engine_rejects_legacy_dirty_for_resolved_actor() {
                     "legacy dirty cannot bypass LWW for resolved actor");
     }
     sync.shutdown();
-    hub.destroy_transform(transform);
+    Corona::Ecs::destroy(transform);
 }
 
 }  // namespace

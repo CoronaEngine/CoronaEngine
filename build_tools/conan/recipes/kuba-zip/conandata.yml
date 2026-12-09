@@ -1,0 +1,9 @@
+sources:
+  0.3.0:
+    # Re-verified against the live upstream on 2026-11-28. The ConanCenter recipe
+    # pins feb70ae0..., which no longer matches what github.com serves for this tag
+    # (GitHub regenerates archive tarballs, and this repository's assimp dependency
+    # needs kuba-zip built from source). Keep this in sync with the URL below: if a
+    # cold build reports "sha256 hash failed", download the URL and replace the hash.
+    sha256: 2ca9c1bdfb1666837489f1b5bc18730556eadc40d8523fae6c23a55fd0d8e120
+    url: https://github.com/kuba--/zip/archive/v0.3.0.tar.gz

@@ -44,8 +44,10 @@ HORIZON = SourceWorkspace(
     name="Horizon",
     directory=Path("Horizon"),
     url="https://github.com/CoronaEngine/Horizon.git",
-    ref="gi_dev",
-    commit="abfd3d0c57e86e6be64405e05bb0303d890a0bd1",
+    # 该分支在 main 之上加了 Linux 的 X11 呈现面（vkCreateXlibSurfaceKHR）与 FIFO
+    # 呈现模式；合回 main 后再把 ref 切回 main。
+    ref="fix/linux-x11-presentation",
+    commit="973eebf5ca9a14aa6b43d69cb626c7137551ea35",
 )
 
 EDITOR = SourceWorkspace(
@@ -53,8 +55,9 @@ EDITOR = SourceWorkspace(
     name="CoronaEditor",
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
-    ref="codex/remove-story-world",
-    commit="c2f090e70f200d7051441aac55bcc668e988e56a",
+    # 前端随 main 交付：蓝图节点图与 Python 编译器都在这个分支上。
+    ref="main",
+    commit="ffaf55b4a3af1630b856854da53bf0180ca7f34b",
 )
 
 WORKSPACES = (HORIZON, EDITOR)

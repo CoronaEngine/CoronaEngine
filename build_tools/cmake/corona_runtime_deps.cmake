@@ -21,6 +21,10 @@
 
 include_guard(GLOBAL)
 
+# Captured at include time: inside a function CMAKE_CURRENT_LIST_DIR resolves to
+# the caller's directory (the example target), not to this file.
+set(_CORONA_RUNTIME_DEPS_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
 # ------------------------------------------------------------------------------
 # Function: copy one dependency target's runtime file next to an executable
 # ------------------------------------------------------------------------------
@@ -107,115 +111,127 @@ function(corona_install_runtime_deps target_name)
         )
     endif()
 
-    if(WIN32 AND DEFINED Python_EXECUTABLE)
-        if(DEFINED Python_RUNTIME_LIBRARY_DIRS
-           AND EXISTS "${Python_RUNTIME_LIBRARY_DIRS}/Lib"
-           AND EXISTS "${Python_RUNTIME_LIBRARY_DIRS}/DLLs")
-            set(_CORONA_PY_ENV_DIR "${Python_RUNTIME_LIBRARY_DIRS}")
-        else()
-            get_filename_component(_CORONA_PY_ENV_DIR "${Python_EXECUTABLE}" DIRECTORY)
-        endif()
-        set(_CORONA_PY_LIB_DIR "${_CORONA_PY_ENV_DIR}/Lib")
-        set(_CORONA_PY_DLL_DIR "${_CORONA_PY_ENV_DIR}/DLLs")
-        if(EXISTS "${_CORONA_PY_LIB_DIR}" AND EXISTS "${_CORONA_PY_DLL_DIR}")
-            # The standard library is ~2 GB / 53k files, and cmake -E copy_directory_if_different
-            # compares file contents on every build. The script keeps a size+mtime manifest and
-            # only copies what changed; an unchanged tree costs one stat per file.
-            set(_CORONA_PY_RUNTIME_DIR "${_CORONA_DESTINATION_DIR}/python-runtime")
-            set(_CORONA_PY_DEPLOY_SCRIPT "${CORONA_BUILD_SCRIPTS_DIR}/deploy_python_runtime.py")
-            # requirements.txt lists the dev environment's tooling packages (numpy, Pillow)
-            # and is validated by check_pip_modules; the runtime has its own list so the
-            # engine only ships the standard library unless a script explicitly needs more.
-            set(_CORONA_PY_REQUIREMENTS
-                "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/runtime-requirements.txt")
-            set(_CORONA_PY_REQUIREMENTS_ARGS)
-            if(EXISTS "${_CORONA_PY_REQUIREMENTS}")
-                list(APPEND _CORONA_PY_REQUIREMENTS_ARGS --requirements "${_CORONA_PY_REQUIREMENTS}")
-            else()
-                message(WARNING
-                    "[Corona:RuntimeDeps] Python requirements file missing; deploying the whole environment")
-            endif()
-            if(EXISTS "${_CORONA_PY_DEPLOY_SCRIPT}" AND DEFINED Python_EXECUTABLE)
-                add_custom_command(
-                    TARGET ${target_name}
-                    POST_BUILD
-                    COMMAND "${Python_EXECUTABLE}" "${_CORONA_PY_DEPLOY_SCRIPT}"
-                        --source-lib "${_CORONA_PY_LIB_DIR}"
-                        --source-dlls "${_CORONA_PY_DLL_DIR}"
-                        --destination "${_CORONA_PY_RUNTIME_DIR}"
-                        ${_CORONA_PY_REQUIREMENTS_ARGS}
-                    COMMENT "[Corona:RuntimeDeps] Deploy Python runtime (incremental) -> ${target_name}"
-                    VERBATIM
-                )
-            else()
-                add_custom_command(
-                    TARGET ${target_name}
-                    POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                        "${_CORONA_PY_LIB_DIR}"
-                        "${_CORONA_PY_RUNTIME_DIR}/Lib"
-                    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                        "${_CORONA_PY_DLL_DIR}"
-                        "${_CORONA_PY_RUNTIME_DIR}/DLLs"
-                    COMMENT "[Corona:RuntimeDeps] Deploy Python standard library and modules (full) -> ${target_name}"
-                    VERBATIM
-                )
-            endif()
-        else()
+    # Deploy the Python runtime beside the executable. corona_python_layout owns
+    # the on-disk layout; this block only decides which source trees feed it.
+    # On Windows the stdlib (Lib/) and the extension modules (DLLs/) are
+    # siblings; on POSIX lib-dynload/ already sits inside lib/pythonX.Y/, so one
+    # root covers both. The deployed shape must match what
+    # python_path_config.cpp resolves, or a relocated build starts without a
+    # standard library.
+    if(DEFINED Python_EXECUTABLE)
+        include("${_CORONA_RUNTIME_DEPS_DIR}/corona_python_layout.cmake")
+        corona_python_layout(_CORONA_PY_ENV_DIR _CORONA_PY_STDLIB_REL _CORONA_PY_EXT_MODULES_REL)
+
+        if(_CORONA_PY_ENV_DIR STREQUAL "")
             message(WARNING
-                "[Corona:RuntimeDeps] Python runtime directories are incomplete: ${_CORONA_PY_ENV_DIR}")
-        endif()
-    endif()
+                "[Corona:RuntimeDeps] Python environment unresolved; skipping the packaged runtime")
+        else()
+            set(_CORONA_PY_STDLIB_DIR "${_CORONA_PY_ENV_DIR}/${_CORONA_PY_STDLIB_REL}")
+            set(_CORONA_PY_EXT_MODULES_DIR "${_CORONA_PY_ENV_DIR}/${_CORONA_PY_EXT_MODULES_REL}")
+            set(_CORONA_PY_RUNTIME_DIR "${_CORONA_DESTINATION_DIR}/python-runtime")
 
-    if(CORONA_ENABLE_CEF)
-        if(NOT CEF_AVAILABLE OR NOT DEFINED CEF_ROOT OR CEF_ROOT STREQUAL "")
-            message(FATAL_ERROR
-                "[Corona:RuntimeDeps] CEF runtime copy requires CEF_ROOT from the Conan cef-binary package.")
-        endif()
-
-        set(_CORONA_CEF_BIN_DIR "${CEF_ROOT}/$<IF:$<CONFIG:Debug>,Debug,Release>")
-        set(_CORONA_CEF_RES_DIR "${CEF_ROOT}/Resources")
-
-        # CEF expects locales/, .pak and .dat files next to the exe. The distribution ships 220
-        # locale packs (~48 MB) while the engine pins a single locale
-        # (settings.locale = "zh-CN" in src/systems/ui/cef/cef_client.cpp), so copy the resource
-        # files without locales/ and then only the packs that can actually be selected. en-US is
-        # kept because it is CEF's own documented fallback locale.
-        file(GLOB _CORONA_CEF_RES_ENTRIES "${_CORONA_CEF_RES_DIR}/*")
-        set(_CORONA_CEF_RES_KEPT)
-        foreach(_entry IN LISTS _CORONA_CEF_RES_ENTRIES)
-            get_filename_component(_entry_name "${_entry}" NAME)
-            if(NOT _entry_name STREQUAL "locales")
-                list(APPEND _CORONA_CEF_RES_KEPT "${_entry}")
+            # (source|relative destination). CMake lists cannot hold pairs; the
+            # separator never appears in a path handed to this block.
+            set(_CORONA_PY_ROOTS)
+            if(EXISTS "${_CORONA_PY_STDLIB_DIR}")
+                list(APPEND _CORONA_PY_ROOTS "${_CORONA_PY_STDLIB_DIR}|${_CORONA_PY_STDLIB_REL}")
             endif()
-        endforeach()
+            # A nested lib-dynload is already part of the stdlib root.
+            if(_CORONA_PY_EXT_MODULES_REL STREQUAL "DLLs" AND EXISTS "${_CORONA_PY_EXT_MODULES_DIR}")
+                list(APPEND _CORONA_PY_ROOTS "${_CORONA_PY_EXT_MODULES_DIR}|${_CORONA_PY_EXT_MODULES_REL}")
+            endif()
 
-        set(_CORONA_CEF_KEPT_LOCALES zh-CN en-US)
-        set(_CORONA_CEF_LOCALE_PAKS)
-        foreach(_locale IN LISTS _CORONA_CEF_KEPT_LOCALES)
-            if(EXISTS "${_CORONA_CEF_RES_DIR}/locales/${_locale}.pak")
-                list(APPEND _CORONA_CEF_LOCALE_PAKS "${_CORONA_CEF_RES_DIR}/locales/${_locale}.pak")
+            set(_CORONA_PY_ROOT_ARGS)
+            set(_CORONA_PY_FALLBACK_COMMANDS)
+            foreach(_corona_py_root IN LISTS _CORONA_PY_ROOTS)
+                string(REPLACE "|" ";" _corona_py_pair "${_corona_py_root}")
+                list(GET _corona_py_pair 0 _corona_py_source)
+                list(GET _corona_py_pair 1 _corona_py_dest_rel)
+                list(APPEND _CORONA_PY_ROOT_ARGS --root "${_corona_py_source}" "${_corona_py_dest_rel}")
+                list(APPEND _CORONA_PY_FALLBACK_COMMANDS
+                    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+                        "${_corona_py_source}" "${_CORONA_PY_RUNTIME_DIR}/${_corona_py_dest_rel}")
+            endforeach()
+
+            # The interpreter shared library lives outside the stdlib tree
+            # (env/lib), so it needs its own copy step. Shipping it next to the
+            # deployed stdlib plus the BUILD_RPATH below is what lets a relocated
+            # POSIX build find the interpreter at all.
+            set(_CORONA_PY_SHARED_COMMANDS)
+            if(NOT WIN32)
+                file(GLOB _CORONA_PY_SHARED_LIBS "${_CORONA_PY_ENV_DIR}/lib/libpython*.so*")
+                if(_CORONA_PY_SHARED_LIBS)
+                    list(APPEND _CORONA_PY_SHARED_COMMANDS
+                        COMMAND ${CMAKE_COMMAND} -E make_directory "${_CORONA_PY_RUNTIME_DIR}/lib"
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                            ${_CORONA_PY_SHARED_LIBS} "${_CORONA_PY_RUNTIME_DIR}/lib")
+                endif()
+                if(APPLE)
+                    set(_corona_py_origin "@loader_path")
+                else()
+                    set(_corona_py_origin "$ORIGIN")
+                endif()
+                # Keep the build-tree RPATH CMake already computed and add the
+                # deployed location; the build tree has the environment, a
+                # relocated one only has this copy.
+                set_property(TARGET ${target_name} APPEND PROPERTY
+                    BUILD_RPATH "${_corona_py_origin}/python-runtime/lib")
+            endif()
+
+            if(NOT _CORONA_PY_ROOTS)
+                message(WARNING
+                    "[Corona:RuntimeDeps] Python runtime directories are incomplete: ${_CORONA_PY_ENV_DIR}")
             else()
-                message(WARNING "[Corona:RuntimeDeps] CEF locale pack missing: ${_locale}.pak")
-            endif()
-        endforeach()
+                # requirements.txt lists the dev environment's tooling packages
+                # (numpy, Pillow) and is validated by check_pip_modules; the
+                # runtime has its own list so the engine only ships the standard
+                # library unless a script explicitly needs more.
+                set(_CORONA_PY_REQUIREMENTS
+                    "${CORONA_EMBEDDED_PYTHON_SOURCE_DIR}/runtime-requirements.txt")
+                set(_CORONA_PY_REQUIREMENTS_ARGS)
+                if(EXISTS "${_CORONA_PY_REQUIREMENTS}")
+                    list(APPEND _CORONA_PY_REQUIREMENTS_ARGS --requirements "${_CORONA_PY_REQUIREMENTS}")
+                else()
+                    message(WARNING
+                        "[Corona:RuntimeDeps] Python requirements file missing; deploying the whole environment")
+                endif()
 
-        # Copy CEF runtime files next to the exe. Debug uses CEF Debug binaries;
-        # Release, RelWithDebInfo, and MinSizeRel use the Release runtime.
-        add_custom_command(TARGET ${target_name} POST_BUILD
-                COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                "${_CORONA_CEF_BIN_DIR}"
-                "${_CORONA_DESTINATION_DIR}"
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${_CORONA_CEF_RES_KEPT}
-                "${_CORONA_DESTINATION_DIR}"
-                COMMAND ${CMAKE_COMMAND} -E make_directory
-                "${_CORONA_DESTINATION_DIR}/locales"
-                COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${_CORONA_CEF_LOCALE_PAKS}
-                "${_CORONA_DESTINATION_DIR}/locales"
-        )
+                set(_CORONA_PY_DEPLOY_SCRIPT "${CORONA_BUILD_SCRIPTS_DIR}/deploy_python_runtime.py")
+                if(EXISTS "${_CORONA_PY_DEPLOY_SCRIPT}")
+                    # The standard library is ~2 GB / 53k files, and
+                    # copy_directory_if_different compares file contents on every
+                    # build. The script keeps a size+mtime manifest and only
+                    # copies what changed; an unchanged tree costs one stat per
+                    # file.
+                    add_custom_command(
+                        TARGET ${target_name}
+                        POST_BUILD
+                        COMMAND "${Python_EXECUTABLE}" "${_CORONA_PY_DEPLOY_SCRIPT}"
+                            ${_CORONA_PY_ROOT_ARGS}
+                            --destination "${_CORONA_PY_RUNTIME_DIR}"
+                            ${_CORONA_PY_REQUIREMENTS_ARGS}
+                        ${_CORONA_PY_SHARED_COMMANDS}
+                        COMMENT "[Corona:RuntimeDeps] Deploy Python runtime (incremental) -> ${target_name}"
+                        VERBATIM
+                    )
+                else()
+                    add_custom_command(
+                        TARGET ${target_name}
+                        POST_BUILD
+                        ${_CORONA_PY_FALLBACK_COMMANDS}
+                        ${_CORONA_PY_SHARED_COMMANDS}
+                        COMMENT "[Corona:RuntimeDeps] Deploy Python standard library and modules (full) -> ${target_name}"
+                        VERBATIM
+                    )
+                endif()
+            endif()
+        endif()
     endif()
+
+    # CEF payload: binaries plus the pruned locale set. One implementation, shared
+    # with directly configured targets such as examples/engine, which used to
+    # deploy a different file set than examples built through corona_add_example().
+    corona_install_cef_runtime(${target_name})
 
     # CEF also ships vulkan-1.dll. Deploy our Conan loader last so the final
     # runtime matches the package linked by Ocarina and used by Horizon/Volk.
@@ -258,32 +274,13 @@ function(corona_configure_runtime_deps target_name)
     endif()
 
     set(_CORONA_ALL_DEPS)
-    if(DEFINED Python_EXECUTABLE)
-        get_filename_component(_CORONA_PY_ENV_DIR "${Python_EXECUTABLE}" DIRECTORY)
-        set(_CORONA_PY_DLL_DIRS "${_CORONA_PY_ENV_DIR}")
-        if(DEFINED Python_RUNTIME_LIBRARY_DIRS
-           AND EXISTS "${Python_RUNTIME_LIBRARY_DIRS}/Lib")
-            list(PREPEND _CORONA_PY_DLL_DIRS "${Python_RUNTIME_LIBRARY_DIRS}")
-        endif()
-        list(APPEND _CORONA_PY_DLL_DIRS "${_CORONA_PY_ENV_DIR}/DLLs")
+    if(WIN32 AND Python_BASE_PREFIX)
+        set(_CORONA_PY_DLL_DIRS "${Python_BASE_PREFIX}" "${Python_BASE_PREFIX}/DLLs"
+                               "${Python_BASE_PREFIX}/Library/bin")
         foreach(_corona_py_dll_dir IN LISTS _CORONA_PY_DLL_DIRS)
-            file(GLOB _corona_py_dlls "${_corona_py_dll_dir}/*.dll")
-            file(GLOB _corona_py_pdbs "${_corona_py_dll_dir}/*.pdb")
-            list(APPEND _CORONA_PY_DLLS ${_corona_py_dlls})
-            list(APPEND _CORONA_PY_PDBS ${_corona_py_pdbs})
+            file(GLOB _corona_py_files "${_corona_py_dll_dir}/*.dll" "${_corona_py_dll_dir}/*.pdb")
+            list(APPEND _CORONA_ALL_DEPS ${_corona_py_files})
         endforeach()
-        # Conda keeps native runtime dependencies such as OpenSSL in Library/bin,
-        # beside the Python DLLs in DLLs.
-        file(GLOB _CORONA_CONDA_DLLS "${_CORONA_PY_ENV_DIR}/Library/bin/*.dll")
-        file(GLOB _CORONA_CONDA_PDBS "${_CORONA_PY_ENV_DIR}/Library/bin/*.pdb")
-        list(APPEND _CORONA_PY_DLLS ${_CORONA_CONDA_DLLS})
-        list(APPEND _CORONA_PY_PDBS ${_CORONA_CONDA_PDBS})
-        if(_CORONA_PY_DLLS)
-            list(APPEND _CORONA_ALL_DEPS ${_CORONA_PY_DLLS})
-        endif()
-        if(_CORONA_PY_PDBS)
-            list(APPEND _CORONA_ALL_DEPS ${_CORONA_PY_PDBS})
-        endif()
     endif()
 
     if(NOT _CORONA_ALL_DEPS)

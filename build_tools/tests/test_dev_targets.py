@@ -42,10 +42,15 @@ class SourceWorkspaceWorkflowTests(unittest.TestCase):
         with mock.patch.object(dev, "ensure_git"), mock.patch.object(dev, "run_command"), \
                 mock.patch.object(dev, "inspect_workspace"), \
                 mock.patch.object(dev, "remote_version_advice", return_value=()) as remote, \
+                mock.patch.object(dev, "stale_workspace_paths", return_value=()) as stale, \
                 mock.patch.object(dev, "ensure_workspace") as ensure, \
                 mock.patch.object(dev, "sync_workspace") as sync:
             dev.execute(dev.create_parser().parse_args(["status"]))
         self.assertEqual(remote.call_args_list, [
+            mock.call(dev.REPO_ROOT, HORIZON), mock.call(dev.REPO_ROOT, EDITOR),
+        ])
+        # Every workspace is also checked for edits the lock no longer contains.
+        self.assertEqual(stale.call_args_list, [
             mock.call(dev.REPO_ROOT, HORIZON), mock.call(dev.REPO_ROOT, EDITOR),
         ])
         ensure.assert_not_called()
@@ -86,25 +91,25 @@ class CmakeBuildForwardsEveryTargetTests(unittest.TestCase):
 
 class ExecuteForwardsEveryParsedTargetTests(unittest.TestCase):
     def test_parser_keeps_every_positional_target(self):
-        args = dev.create_parser().parse_args([
-            "build", "--target-family", "examples", "--configuration", "RelWithDebInfo",
-            "corona_engine", "corona_cef_app_tests", "corona_ui_surface_lifecycle_tests",
-        ])
+        with mock.patch.object(dev, "execute") as execute:
+            self.assertEqual(dev.main([
+                "build", "--target-family", "examples", "--configuration", "RelWithDebInfo",
+                "corona_engine", "corona_cef_app_tests", "corona_ui_surface_lifecycle_tests",
+            ]), 0)
         self.assertEqual(
             ["corona_engine", "corona_cef_app_tests", "corona_ui_surface_lifecycle_tests"],
-            args.targets,
+            execute.call_args.args[0].targets,
         )
 
     def test_execute_passes_every_target_to_cmake_build(self):
-        args = dev.create_parser().parse_args([
-            "build", "--target-family", "examples",
-            "corona_engine", "corona_cef_app_tests", "corona_ui_surface_lifecycle_tests",
-        ])
         with mock.patch.object(dev, "install"), \
                 mock.patch.object(dev, "ensure_ninja"), \
                 mock.patch.object(dev, "cmake_configure"), \
                 mock.patch.object(dev, "cmake_build") as cmake_build:
-            dev.execute(args)
+            self.assertEqual(dev.main([
+                "build", "--target-family", "examples",
+                "corona_engine", "corona_cef_app_tests", "corona_ui_surface_lifecycle_tests",
+            ]), 0)
         cmake_build.assert_called_once()
         forwarded = cmake_build.call_args.args[2]
         self.assertEqual(

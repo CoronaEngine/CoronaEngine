@@ -1,9 +1,12 @@
 #include <horizon/core/logging.h>
 #include <corona/systems/script/python_api.h>
 #include <corona/systems/script/script_system.h>
+#if defined(_WIN32)
 #include <windows.h>
+#endif
 
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 
 namespace Corona::Systems {
@@ -47,11 +50,20 @@ void ScriptSystem::stop() {
         kShutdownTimeout.count());
     const auto diagnostics = python_api_->shutdown_diagnostics();
     std::cerr << diagnostics << std::endl;
+#if defined(_WIN32)
+    // Only Windows has a debugger output channel worth mirroring to.
     ::OutputDebugStringA((diagnostics + "\n").c_str());
+#endif
     CFW_LOG_CRITICAL("{}", diagnostics);
     CFW_LOG_FLUSH();
     std::cerr.flush();
+#if defined(_WIN32)
     ::TerminateProcess(::GetCurrentProcess(), 1);
+#else
+    // A worker that cannot be stopped makes a clean exit impossible: skip atexit and
+    // static destructors, which would block on the same interpreter.
+    std::_Exit(1);
+#endif
 }
 
 void ScriptSystem::update() {

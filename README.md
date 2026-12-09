@@ -6,25 +6,50 @@
 
 | 工具 | 要求 |
 | --- | --- |
-| Git | 构建时复用可用的 Git；缺失时由 Conda 自动安装。首次获取本仓库源码仍需 Git 或其他下载方式 |
-| [Miniforge](https://github.com/conda-forge/miniforge) / [Miniconda / Conda](https://docs.conda.io/) | 管理 Python、Conan、Git、Ninja 和 Node.js；无需单独安装这些工具 |
+| Git | 系统前置要求，构建不会代装。首次获取本仓库源码也需要 Git 或其他下载方式 |
+| CPython | 支持启用 GIL 的 CPython 3.10 及以上 3.x 版本，需要开发头文件和链接库。引擎按选中的次版本编译并打包对应运行时。自动查找不到支持的解释器时，构建会下载锁定的发行包 |
 | CMake | 4.0 或更高版本，与 Horizon 的最低要求一致 |
-| Ninja | 工程使用 Ninja Multi-Config；复用可用的 Ninja，缺失时由 Conda 自动安装 |
+| Ninja | 工程使用 Ninja Multi-Config。由 pip 安装进 `.venv`，也可复用 PATH 中可用的 Ninja |
 | Visual Studio 或 Build Tools | 安装“使用 C++ 的桌面开发”、MSVC x64/x86 工具集与 Windows SDK |
 | Vulkan 开发组件 | Vulkan-Headers、Vulkan Loader、Volk、VMA 与 Slang 由 Conan 管理；默认构建无需安装 Vulkan SDK |
 
 ## 开发工具环境
 
-CMake Configure 会自动创建或复用 `coronaengine-dev` 环境（可通过 `CORONA_CONDA_ENV` 指定环境名称）。
-首次调用 Git 前会检查 `git --version`，复用 PATH 或当前 Conda 环境中可用的 Git。
-缺失或无法运行时，通过 conda-forge 安装到运行 `dev.py` 的 Python 所属 Conda 环境，安装后复检；
-已有 Git 包但程序损坏时执行修复。新装 Git 的路径只加入当前进程及子进程的 PATH，不修改系统环境变量。
-该检查覆盖 CMake bootstrap 和直接运行 `dev.py` 的构建、同步及状态命令；`clean` 不需要 Git。
-直接使用脚本时，应通过 `conda run -n coronaengine-dev python build_tools/dev.py ...` 或激活该环境运行。
-Git、Ninja 与 Node.js 安装共用环境目录内的 `conda-meta/corona-tools.lock`，避免多个 preset 同时修改环境。
+CMake Configure 会在仓库根目录创建或复用 `.venv`（可用 `CORONA_VENV` 指定其他位置），
+并在其中安装 `build_tools/requirements-build.txt` 锁定的构建依赖。
+首次配置可用 `-DCORONA_PYTHON=<解释器路径>` 指定版本。自动选择时，Windows 先尝试 `py -3`，
+随后各平台依次尝试 PATH 上的 `python3`、`python` 和 CMake 能找到的其他受支持解释器。
+如果本机查找失败，构建会下载并校验锁定的 python-build-standalone 发行包（当前为 CPython 3.13.18），
+解压到 `.workspace/cache/tools/python/<版本>/`，再用它创建虚拟环境。
+该发行包包含开发头文件和链接库，覆盖 Windows x64、Linux x86_64 和 macOS arm64/x86_64。
+离线配置可用 `CORONA_MANAGED_PYTHON_DIR` 指向已解压发行包的父目录（其下应有 `python/`）。
 
-Ninja 在 Conan 编译依赖前检查：优先复用当前构建目录缓存、PATH 或 Conda 环境中能通过
-`ninja --version` 检查的程序，否则由 conda-forge 自动安装或修复到当前 Python 所属 Conda 环境。
+后续配置复用该虚拟环境。切换 Python 次版本时，可用 `CORONA_VENV` 指向单独的虚拟环境，再重新配置并编译。
+分别发布多个次版本的产物时，可用 `-B` 为每个版本指定独立的构建目录。
+`.venv` 已加入 `.gitignore`。
+
+`dev.py` 启动时会把 `.venv` 的脚本目录放到 `PATH` 最前，因此其中的 `conan`、`ninja`
+对自身及子进程都可见，无需先激活环境：直接运行
+`python build_tools/dev.py ...`（用 `.venv` 的解释器）即可。
+版本与 `requirements-build.txt` 完全一致的配置不会调用 pip，因此离线也能重复 Configure；
+只有钉版变化或环境损坏时才联网安装。
+
+构建不写用户或系统的环境变量：`dev.py` 与 `conan_cache.py` 只调整自身进程的环境。
+`PATH` 会把 `.venv` 的脚本目录放在最前；对直连明显更快的下载源（目前是
+`cef-builds.spotifycdn.com`，CEF 的 318 MB 归档）会在子进程环境里补一条 `NO_PROXY`，
+GitHub 等其他地址继续沿用机器已有的代理设置，因此重新 Configure 不需要改任何全局配置。
+
+宿主机不允许仓库内的程序写仓库外的缓存时（安全软件按"程序所在目录"限制时会出现），
+把 venv 与 Node.js 放到仓库外，并在 git 忽略的 `build_tools/cmake/corona_local.cmake` 里
+记录这两个路径（模板见同目录的 `corona_local.cmake.example`）。CMake 会自动包含该文件，
+命令行 `-D` 仍然优先。不要为此修改系统或用户环境变量。
+
+Git 不作为构建产物提供：首次调用 Git 前会检查 `git --version`，复用 PATH 中可用的 Git，
+缺失或无法运行时给出安装指引并终止。该检查覆盖 CMake bootstrap 和直接运行 `dev.py`
+的构建、同步及状态命令；`clean` 不需要 Git。
+
+Ninja 在 Conan 编译依赖前检查：优先复用当前构建目录缓存、`PATH` 或 `.venv` 中能通过
+`ninja --version` 检查的程序，否则用 `python -m pip install ninja` 安装到 `.venv`。
 路径随构建环境传回外层 CMake，不修改系统 PATH。CMake 在 `project()` 前修复失效的 Ninja 缓存；
 `build-fast` 遇到失效缓存时先重新配置再构建。`status`、源码同步和 `clean` 不安装 Ninja，
 `conan_cache.py update` 也会在编译依赖前准备 Ninja。
@@ -45,6 +70,8 @@ Horizon 和 CoronaEditor 统一由 `build_tools/git_workspace.py` 管理，分�
 并递归初始化该提交记录的子模块，不经过临时克隆目录。失败时清理本次新建的目录，以便重试。
 Python 中的 commit 是构建基准。已有副本的 HEAD 与它一致时直接复用；不一致时切换到该 commit 并更新子模块，目标提交本地缺失时才获取远端。
 切换由普通 Git checkout 保护：不冲突的修改及未跟踪文件会保留，不因工作区有修改就直接报错。
+同步和 `status` 还会指出"本地改动的路径在锁定提交里已不存在"的情况（通常是上游把文件移走了）：
+这类改动无法合回，应迁移到新位置而不是 stash；checkout 被拒时错误信息里也会列出这些路径。
 只有切换确实会覆盖本地内容、目标提交不可用或子模块同步失败等实际错误才终止；不会退回使用其他版本继续构建。
 HEAD 已一致时仍允许本地修改参与构建。
 同步保留含有额外提交的分支，必要时检出为 detached HEAD；已有浅克隆在需要目标提交时才补全历史。
@@ -70,9 +97,10 @@ Python 依赖检查使用 `CoronaEditor/editor/requirements.txt`；构建时将�
 `clean` 清理构建产物时保留 `build/.locks/`；`rebuild` 只清理当前目标族和配置的构建目录。
 Python 层使用固定的 PyTorch/torchvision CPU wheels，不需要 CUDA。缺包或版本不符时，pip 按完整
 `requirements.txt` 安装；安装或复检失败会终止配置。
-启用编辑器时，CMake 使用该环境的 Python 自动检查 Node.js **22.19.0** 和 npm；
-缺失、版本不符或安装损坏时，通过 conda-forge 安装或修复到同一环境，已有环境也会补齐。
-首次安装需要联网，后续配置在工具可用时直接复用，不调用 Conda 安装。
+启用编辑器时，CMake 使用项目 Python 自动检查 Node.js **22.19.0** 和 npm；
+缺失或版本不符时，下载 Node 官方发行包（SHA-256 与 `nodejs.org/SHASUMS256.txt` 校验）到
+`.workspace/cache/tools/node/`，校验失败会重试并最终终止。无法访问外网时，可自行解压官方发行包并用
+`-DCORONA_NODE_DIR=<解压目录>` 指定，跳过下载。
 前端构建使用检查得到的绝对路径，无需手动激活环境，也不依赖系统 Node.js 或仓库内的副本。
 `node_modules` 仍保留在前端构建目录中。关闭 `BUILD_CORONA_EDITOR` 时不检查或安装 Node.js。
 
@@ -98,7 +126,7 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 也可以通过开发脚本依次准备依赖、配置和编译：
 
 ```powershell
-conda run -n coronaengine-dev python build_tools/dev.py build corona_engine
+.venv\Scripts\python build_tools\dev.py build corona_engine
 ```
 
 ## 构建系统目录
@@ -120,7 +148,7 @@ conda run -n coronaengine-dev python build_tools/dev.py build corona_engine
 构建工具测试使用开发环境运行：
 
 ```powershell
-conda run -n coronaengine-dev python -m pytest build_tools/tests
+.venv\Scripts\python -m pytest build_tools/tests
 ```
 
 引擎核心测试统一放在根目录 `tests/`，按模块组织；目录约定和运行方式见 [测试说明](tests/README.md)。

@@ -53,7 +53,7 @@ endfunction()
 # - Optionally copy shared assets next to the built executable.
 # ------------------------------------------------------------------------------
 function(corona_add_example)
-    set(options COPY_ASSETS)
+    set(options COPY_ASSETS NO_EDITOR)
     set(oneValueArgs NAME)
     set(multiValueArgs SOURCES)
     cmake_parse_arguments(CORONA_EX "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
@@ -93,7 +93,8 @@ function(corona_add_example)
         corona_resource_copy_runtime_dlls(${CORONA_EX_NAME})
     endif()
 
-    if(BUILD_CORONA_EDITOR)
+    # 编辑器前端资源只属于带前端的宿主；纯 SDK 示例不需要，也不该拖进 Vite 构建。
+    if(BUILD_CORONA_EDITOR AND NOT CORONA_EX_NO_EDITOR)
         corona_install_corona_editor(${CORONA_EX_NAME} CoronaEngine)
     endif()
 

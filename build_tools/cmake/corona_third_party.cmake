@@ -64,9 +64,16 @@ find_package(nlohmann_json CONFIG REQUIRED)
 find_package(tinyexr CONFIG REQUIRED)
 find_package(meshoptimizer CONFIG REQUIRED)
 find_package(astc-encoder CONFIG REQUIRED)
-find_package(ffmpeg CONFIG REQUIRED)
+# FFmpeg is optional. corona_ffmpeg.cmake turns missing components into a warning
+# plus CORONA_RESOURCE_HAVE_FFMPEG=FALSE, so requiring the package here would make
+# that documented degradation path unreachable while also blocking platforms whose
+# FFmpeg recipe is not available yet.
+find_package(ffmpeg CONFIG QUIET)
 find_package(quill CONFIG REQUIRED)
-find_package(entt CONFIG REQUIRED)
+# The package name is "EnTT", not "entt": Conan's recipe writes EnTTConfig.cmake and
+# EnTTTargets.cmake. The lowercase spelling only matched on Windows and macOS, whose
+# filesystems ignore case; on Linux find_package(entt) resolves nothing.
+find_package(EnTT CONFIG REQUIRED)
 # entt 是 header-only，且 shared_data_hub.h（几乎每个目标都包含）要用它。
 # 逐个 target 链接不现实，这里直接把它的 include 目录下放到所有目标。
 get_target_property(CORONA_ENTT_INCLUDE_DIRS EnTT::EnTT INTERFACE_INCLUDE_DIRECTORIES)

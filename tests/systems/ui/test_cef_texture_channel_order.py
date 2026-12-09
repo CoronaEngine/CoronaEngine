@@ -27,11 +27,11 @@ VIEW_CONVERSION = "std::swap(pixels[i], pixels[i + 2]);"
 # popup 侧转换：按通道索引把 B/R 对调（`pixels_[i*k+0] = src[i*k+2];`）。
 POPUP_CONVERSION = "pixels_[i * kChannels + 0] = src[i * kChannels + 2];"
 
-RGBA_FORMAT = "Horizon::Format::SRGBA8_UNORM"
-BGRA_FORMAT = "Horizon::Format::SBGRA8_UNORM"
+RGBA_FORMAT = "HardwareImage::Format::RGBA8_SRGB"
+BGRA_FORMAT = "HardwareImage::Format::BGRA8_SRGB"
 
 # 只检查 CEF 浏览器纹理那一处声明，避免被同文件里其它纹理格式干扰。
-BROWSER_TEXTURE_MARKER = '"cef.browser_texture"'
+BROWSER_TEXTURE_MARKER = "owned.image = HardwareImage("
 
 
 def _read(path: Path) -> str:
@@ -40,10 +40,10 @@ def _read(path: Path) -> str:
 
 
 def _browser_texture_declaration(text: str) -> str:
-    """截取 `cef.browser_texture` 创建点附近的片段（格式声明与调试名在同一个表达式里）。"""
+    """截取浏览器纹理的原生构造表达式。"""
     index = text.find(BROWSER_TEXTURE_MARKER)
     assert index != -1, f"未找到 CEF 浏览器纹理的创建点（{BROWSER_TEXTURE_MARKER}）"
-    return text[max(0, index - 800) : index + 200]
+    return text[index : text.index(";", index)]
 
 
 def test_browser_texture_declares_exactly_one_channel_order():

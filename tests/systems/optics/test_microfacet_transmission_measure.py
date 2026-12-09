@@ -90,9 +90,9 @@ def evaluate(expression, values):
 
 @pytest.fixture(scope="module")
 def formulas():
-    header = (ROOT / "vision/src/base/scattering/microfacet.h").read_text(encoding="utf-8-sig")
-    source = (ROOT / "vision/src/base/scattering/microfacet.cpp").read_text(encoding="utf-8-sig")
-    optics = (ROOT / "vision/src/math/optics.h").read_text(encoding="utf-8-sig")
+    header = (ROOT / "src/vision/base/scattering/microfacet.h").read_text(encoding="utf-8-sig")
+    source = (ROOT / "src/vision/base/scattering/microfacet.cpp").read_text(encoding="utf-8-sig")
+    optics = (ROOT / "src/vision/math/optics.h").read_text(encoding="utf-8-sig")
     return dict(
         pdf=function_body(header, "PDF_wi_transmission(const oc_float<p> &PDF_wh"),
         btdf=function_body(source, "oc_float<p> BTDF_div_ft("),

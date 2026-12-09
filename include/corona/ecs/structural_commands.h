@@ -49,6 +49,7 @@
 /// 之后所有请求一律经由队列结算 —— 见 `owner_expected()`。
 
 #include <corona/ecs/access.h>
+#include <corona/kernel/runtime_context.h>
 #include <corona/ecs/components.h>
 #include <corona/kernel/command/command_buffer.h>
 #include <corona/kernel/command/thread_affinity.h>
@@ -65,9 +66,11 @@
 #include <cstdlib>
 #include <deque>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -299,6 +302,59 @@ struct CreateActorPayload {
     FollowCamera follow_camera;
 };
 
+/// Handles produced by one bundled actor creation.
+///
+/// The owner fills this while it holds the request slot; a waiter may read it as soon as the
+/// request settles. Every field stays 0 when the bundle fails (partial entities are destroyed
+/// before the failure is settled).
+struct ActorBundleHandles {
+    EntityId model_resource{0};
+    EntityId transform{0};
+    EntityId geometry{0};
+    EntityId mechanics{0};
+    EntityId optics{0};
+    EntityId profile{0};
+    EntityId actor{0};
+};
+
+/// `create_actor_bundle`: create an actor and all of its component entities in **one** tick
+/// boundary.
+///
+/// Each `create_*` call settles a synchronous structural request, i.e. waits for a tick boundary.
+/// Creating an actor out of those pieces costs 6-7 boundaries and 6-7 queue entries. This payload
+/// carries the whole set instead: the owner creates the entities in dependency order, backfills
+/// the handles, and the single request settles once. The caller reads `handles` afterwards.
+struct CreateActorBundlePayload {
+    // ---- model resource --------------------------------------------------------------
+    /// Non-zero reuses an already imported model; 0 creates an empty resource entry that
+    /// Geometry fills in after the async import.
+    std::uint64_t model_id{0};
+
+    // ---- authored state --------------------------------------------------------------
+    ModelTransform transform{};
+    bool create_mechanics{false};
+    MechanicsDevice mechanics{};
+    Bounds bounds{};
+    OpticsDevice optics{};
+    Visibility visibility{};
+    ActorDevice actor{};
+    StreamingPolicy streaming{};
+    ModelPath model_path{};
+    FollowCamera follow_camera{};
+
+    // ---- geometry / import -----------------------------------------------------------
+    GeometryDevice geometry{};
+    ModelSource model_source{};
+
+    /// Output. The owner writes it before settling; a waiter reads it after the request returns.
+    std::shared_ptr<ActorBundleHandles> handles{};
+
+    /// Optional follow-up, run by the owner thread **inside** the bundle apply (after the actor
+    /// entity exists, before the request settles). A hook that enqueues scene membership lands
+    /// in the same tick boundary: structural commands are applied just before scene commands.
+    std::function<void(EntityId)> after_create{};
+};
+
 /// `create_camera`
 struct CreateCameraPayload {
     CameraDevice camera;
@@ -329,7 +385,7 @@ struct DestroyEntityPayload {
 using StructuralPayload = std::variant<
     CreateModelResourcePayload, CreateTransformPayload, CreateGeometryPayload,
     CreateMechanicsPayload, CreateOpticsPayload, CreateAcousticsPayload,
-    CreateProfilePayload, CreateActorPayload, CreateCameraPayload,
+    CreateProfilePayload, CreateActorPayload, CreateActorBundlePayload, CreateCameraPayload,
     CreateEnvironmentPayload, CreateScenePayload, CreateImagePayload,
     DestroyEntityPayload>;
 
@@ -417,6 +473,91 @@ struct StructuralCommandKey {
     return to_handle(entity);
 }
 
+/// 一条 bundle 命令内创建 actor 及其全部子实体。
+///
+/// 依赖顺序：model → transform → geometry → mechanics → optics → profile → actor。每条
+/// `create_*_entity` 只碰 registry；句柄在创建后立即回填到下一层。任何一步抛异常都把已建
+/// 实体按相反顺序销毁后再抛出，失败请求不会留下半套 actor。
+[[nodiscard]] inline EntityId create_actor_bundle_entity(CreateActorBundlePayload payload) {
+    ActorBundleHandles handles;
+    const auto rollback = [&handles]() noexcept {
+        if (handles.actor != 0) destroy(handles.actor);
+        if (handles.profile != 0) destroy(handles.profile);
+        if (handles.optics != 0) destroy(handles.optics);
+        if (handles.mechanics != 0) destroy(handles.mechanics);
+        if (handles.geometry != 0) destroy(handles.geometry);
+        if (handles.transform != 0) destroy(handles.transform);
+        if (handles.model_resource != 0) destroy(handles.model_resource);
+        handles = {};
+    };
+    const auto require = [&rollback](EntityId handle, const char* what) -> EntityId {
+        if (handle == 0) {
+            rollback();
+            throw std::runtime_error(std::string{"create_actor_bundle: "} + what +
+                                     " produced no entity");
+        }
+        return handle;
+    };
+    try {
+        CreateModelResourcePayload model_payload{};
+        model_payload.value.model_id = payload.model_id;
+        handles.model_resource = require(
+            create_model_resource_entity(std::move(model_payload)), "model resource");
+
+        CreateTransformPayload transform_payload{};
+        transform_payload.value = payload.transform;
+        handles.transform = require(create_transform_entity(std::move(transform_payload)),
+                                    "transform");
+
+        payload.geometry.transform_handle = handles.transform;
+        payload.geometry.model_resource_handle = handles.model_resource;
+        handles.geometry = require(
+            create_geometry_entity(CreateGeometryPayload{std::move(payload.geometry),
+                                                         std::move(payload.model_source)}),
+            "geometry");
+
+        if (payload.create_mechanics) {
+            payload.mechanics.geometry_handle = handles.geometry;
+            handles.mechanics = require(
+                create_mechanics_entity(
+                    CreateMechanicsPayload{std::move(payload.mechanics), payload.bounds}),
+                "mechanics");
+        }
+
+        payload.optics.geometry_handle = handles.geometry;
+        handles.optics = require(
+            create_optics_entity(CreateOpticsPayload{std::move(payload.optics),
+                                                     payload.visibility}),
+            "optics");
+
+        CreateProfilePayload profile_payload{};
+        profile_payload.profile.optics_handle = handles.optics;
+        profile_payload.profile.mechanics_handle = handles.mechanics;
+        handles.profile = require(create_profile_entity(std::move(profile_payload)), "profile");
+
+        CreateActorPayload actor_payload{};
+        actor_payload.actor = std::move(payload.actor);
+        actor_payload.streaming = payload.streaming;
+        actor_payload.model_path = std::move(payload.model_path);
+        actor_payload.follow_camera = payload.follow_camera;
+        actor_payload.profiles.handles.push_back(handles.profile);
+        handles.actor = require(create_actor_entity(std::move(actor_payload)), "actor");
+
+        // Follow-up work (e.g. scene membership) must see the actor entity and land in this
+        // tick boundary; the boundary applies structural commands before scene commands.
+        if (payload.after_create) {
+            payload.after_create(handles.actor);
+        }
+    } catch (...) {
+        rollback();
+        throw;
+    }
+    if (payload.handles) {
+        *payload.handles = handles;
+    }
+    return handles.actor;
+}
+
 [[nodiscard]] inline EntityId create_camera_entity(CreateCameraPayload payload) {
     auto& world = World::instance();
     const Entity entity = world.create<CameraDevice>();
@@ -433,7 +574,7 @@ struct StructuralCommandKey {
 
 [[nodiscard]] inline EntityId create_scene_entity(CreateScenePayload payload) {
     auto& world = World::instance();
-    const Entity entity = world.create<SceneDevice>();
+    const Entity entity = world.create<SceneDevice, SceneBounds>();
     world.get<SceneDevice>(entity) = std::move(payload.scene);
     return to_handle(entity);
 }
@@ -491,6 +632,9 @@ inline void destroy_entity_owner(DestroyEntityPayload payload) {
 [[nodiscard]] inline EntityId apply_structural_payload(CreateActorPayload& payload) {
     return create_actor_entity(std::move(payload));
 }
+[[nodiscard]] inline EntityId apply_structural_payload(CreateActorBundlePayload& payload) {
+    return create_actor_bundle_entity(std::move(payload));
+}
 [[nodiscard]] inline EntityId apply_structural_payload(CreateCameraPayload& payload) {
     return create_camera_entity(std::move(payload));
 }
@@ -543,6 +687,8 @@ using TickBoundaryStopTask = void (*)();
 /// 通道本身：队列 + 拥有者线程标识 + 生命周期状态 + 诊断计数。
 class StructuralCommandChannel {
    public:
+    /// 由 RuntimeContext 拥有时在装配阶段构造；单例路径仍是 instance()。
+    StructuralCommandChannel() = default;
     using Buffer = Kernel::CommandBuffer<StructuralCommand, StructuralCommandKey,
                                          Kernel::CoalescePolicy::Fifo>;
 
@@ -573,8 +719,9 @@ class StructuralCommandChannel {
         std::numeric_limits<std::uint64_t>::max();
 
     static StructuralCommandChannel& instance() {
-        static StructuralCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<StructuralCommandChannel>()) return *owned;
+        static StructuralCommandChannel legacy;
+        return legacy;
     }
 
     StructuralCommandChannel(const StructuralCommandChannel&) = delete;
@@ -809,10 +956,18 @@ class StructuralCommandChannel {
         publish_tick_boundary();
 
         bool applied_any = false;
-        auto commands = commands_.drain();
-        if (!commands.empty()) {
+        auto incoming = commands_.drain();
+        if (!incoming.empty()) {
+            carryover_.insert(carryover_.end(),
+                              std::make_move_iterator(incoming.begin()),
+                              std::make_move_iterator(incoming.end()));
+        }
+        const std::size_t budget = apply_budget_per_tick();
+        const std::size_t count = std::min(budget, carryover_.size());
+        if (count > 0) {
             applied_any = true;
-            for (auto& command : commands) {
+            for (std::size_t index = 0; index < count; ++index) {
+                auto& command = carryover_[index];
                 auto request = command.request;
                 if (!request) {
                     continue;
@@ -834,6 +989,8 @@ class StructuralCommandChannel {
                     CFW_LOG_ERROR("[Ecs/StructuralCommand] {} failed: unknown exception", command.what);
                 }
             }
+            carryover_.erase(carryover_.begin(),
+                             carryover_.begin() + static_cast<std::ptrdiff_t>(count));
         }
 
         // 延迟销毁：同一个边界内、在**创建之后**应用（绝不销毁刚创建的东西），
@@ -1044,8 +1201,7 @@ class StructuralCommandChannel {
 
             const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - last_progress);
-            if (idle >= budget) {
-                // 慢 vs 卡死：到这里就是"连续一个预算没有任何边界完成" = 卡死。
+            if (idle >= std::chrono::seconds(300)) {
                 if (!warned) {
                     record_slow_wait();  // 每条请求最多记一次，不重复计数
                 }
@@ -1112,12 +1268,24 @@ class StructuralCommandChannel {
     void record_applied_destroy() { note([](Stats& s) { ++s.applied_destroys; }); }
 
    private:
-    StructuralCommandChannel() = default;
 
     template <typename Mutate>
     void note(Mutate&& mutate) {
         std::lock_guard lock(stats_mutex_);
         mutate(stats_);
+    }
+
+    std::vector<StructuralCommand> carryover_;
+
+    [[nodiscard]] static std::size_t apply_budget_per_tick() noexcept {
+        static const std::size_t budget = [] {
+            if (const char* env = std::getenv("CORONA_ECS_STRUCTURAL_APPLY_PER_TICK")) {
+                const long parsed = std::strtol(env, nullptr, 10);
+                if (parsed > 0 && parsed <= 4096) return static_cast<std::size_t>(parsed);
+            }
+            return std::size_t{8};
+        }();
+        return budget;
     }
 
     Buffer commands_;
@@ -1152,6 +1320,7 @@ inline bool apply_pending_structural_commands() {
     channel.affinity().bind_to_current_thread();
     return channel.apply_pending();
 }
+
 
 /// 注册一条额外的 tick 边界任务（装配期调用；拥有者线程执行）。
 /// 重复注册同一函数指针返回 false。
@@ -1338,6 +1507,14 @@ inline void on_dag_thread_stopping() {
 [[nodiscard]] inline EntityId request_create_actor(CreateActorPayload payload) {
     return submit_structural_command(StructuralPayload{std::move(payload)}, "create_actor_component");
 }
+/// 一次等待创建整套 actor。返回的句柄集合在失败时全为 0（拥有者已回滚半成品）。
+[[nodiscard]] inline ActorBundleHandles request_create_actor_bundle(
+    CreateActorBundlePayload payload, std::string_view what = "create_actor_bundle") {
+    auto handles = std::make_shared<ActorBundleHandles>();
+    payload.handles = handles;
+    (void)submit_structural_command(StructuralPayload{std::move(payload)}, what);
+    return *handles;
+}
 [[nodiscard]] inline EntityId request_create_camera(CreateCameraPayload payload) {
     return submit_structural_command(StructuralPayload{std::move(payload)}, "create_camera");
 }
@@ -1427,3 +1604,4 @@ inline void on_dag_thread_stopping() {
 }
 
 }  // namespace Corona::Ecs
+

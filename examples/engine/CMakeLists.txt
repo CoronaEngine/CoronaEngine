@@ -14,6 +14,12 @@ if(MSVC)
     target_sources(corona_engine PRIVATE runtime.manifest)
 endif()
 
+if(CORONA_ENABLE_CEF AND DEFINED CEF_INCLUDE_DIR)
+    # main() loads the CEF library before the first CEF call on macOS; the wrapper
+    # header lives in the CEF package rather than in the engine's own include tree.
+    target_include_directories(corona_engine PRIVATE ${CEF_INCLUDE_DIR})
+endif()
+
 set(CORONA_ENGINE_RUNTIME_DIR "" CACHE PATH
     "Optional short output directory for CoronaEngine and its runtime files")
 if(CORONA_ENGINE_RUNTIME_DIR)
@@ -21,8 +27,10 @@ if(CORONA_ENGINE_RUNTIME_DIR)
         RUNTIME_OUTPUT_DIRECTORY "${CORONA_ENGINE_RUNTIME_DIR}")
 endif()
 
-# 链接 CoronaEngine 核心库（已包含所有系统）
+# 链接时间：宿主只走 SDK 入口（SDK 私有链接 CoronaEngine，进程级服务由它持有）。
 target_link_libraries(corona_engine PRIVATE
+    corona::sdk_full
+    corona::sdk_bridge
     corona::engine
     nlohmann_json::nlohmann_json
 )
@@ -80,11 +88,14 @@ add_custom_command(TARGET corona_engine POST_BUILD
     VERBATIM
 )
 
-# corona_add_example() runs before modules/corona_resource and the CEF runtime helper are
-# usable from it, so the payload those helpers own is copied here instead: without it the
-# example links and then dies at startup with STATUS_DLL_NOT_FOUND, which is what the
-# integration smokes hit first.
-corona_install_cef_runtime(corona_engine)
+# corona_add_example() already installs the CEF payload through
+# corona_install_runtime_deps(), so calling corona_install_cef_runtime() here as
+# well put the same copy in this target's post-build script twice.
+#
+# FFmpeg still needs the explicit call: its ABI-versioned DLLs are UNKNOWN
+# IMPORTED targets reached through a private link chain, which
+# corona_copy_runtime_files cannot resolve, so $<TARGET_RUNTIME_DLLS> is the only
+# way to find them.
 corona_copy_target_runtime_dlls(corona_engine)
 if(CORONA_RESOURCE_HAVE_FFMPEG AND COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_engine)

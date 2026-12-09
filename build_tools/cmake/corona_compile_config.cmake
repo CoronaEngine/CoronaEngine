@@ -23,33 +23,44 @@ set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # ------------------------------------------------------------------------------
-# Helper: convert path separators to backslashes
+# Helper: render a CMake path as a C string literal body
 #
-# `corona_to_backslash(INPUT out_var [ESCAPE_FOR_CSTRING])`
+# `corona_c_string_path(INPUT out_var)`
 #
-# Replaces forward slashes with backslashes. When `ESCAPE_FOR_CSTRING` is
-# provided, the result is escaped for use inside C string literals (each
-# backslash becomes `\\`).
+# CMake always stores paths with forward slashes, but a literal handed to Win32
+# through std::filesystem is expected in native form, so Windows also gets the
+# separator conversion. POSIX keeps its forward slashes and only needs escaping;
+# converting them would produce paths like "\usr\local" that no runtime accepts.
 # ------------------------------------------------------------------------------
-function(corona_to_backslash INPUT OUT_VAR)
+function(corona_c_string_path INPUT OUT_VAR)
     set(_val "${INPUT}")
 
-    string(REPLACE "/" "\\" _val "${_val}")
-
-    if(ARGC GREATER 2 AND ARGV2 STREQUAL "ESCAPE_FOR_CSTRING")
-        string(REPLACE "\\" "\\\\" _val "${_val}")
+    if(WIN32)
+        string(REPLACE "/" "\\" _val "${_val}")
     endif()
+
+    # Escape for a C string literal: backslashes first, then quotes.
+    string(REPLACE "\\" "\\\\" _val "${_val}")
+    string(REPLACE "\"" "\\\"" _val "${_val}")
 
     set(${OUT_VAR} "${_val}" PARENT_SCOPE)
 endfunction()
 
 # ------------------------------------------------------------------------------
 # Python path macro definitions
+#
+# CPython's on-disk layout is platform-specific; corona_python_layout owns the
+# definition (and corona_runtime_deps uses the same one for deployment, so the
+# two cannot drift). The version comes from the interpreter find_package(Python)
+# already resolved.
 # ------------------------------------------------------------------------------
-corona_to_backslash("${Python_EXECUTABLE}" _CORONA_PY_EXE_ESC ESCAPE_FOR_CSTRING)
-corona_to_backslash("${Python_RUNTIME_LIBRARY_DIRS}" _CORONA_PY_HOME_ESC ESCAPE_FOR_CSTRING)
-corona_to_backslash("${Python_RUNTIME_LIBRARY_DIRS}/DLLs" _CORONA_PY_DLLS_ESC ESCAPE_FOR_CSTRING)
-corona_to_backslash("${Python_RUNTIME_LIBRARY_DIRS}/Lib" _CORONA_PY_LIB_ESC ESCAPE_FOR_CSTRING)
+include("${CMAKE_CURRENT_LIST_DIR}/corona_python_layout.cmake")
+
+set(_CORONA_PY_VERSION "${Python_VERSION_MAJOR}.${Python_VERSION_MINOR}")
+corona_python_layout(_CORONA_PY_HOME _CORONA_PY_STDLIB_REL _CORONA_PY_EXT_MODULES_REL)
+
+corona_c_string_path("${_CORONA_PY_HOME}" _CORONA_PY_HOME_ESC)
+corona_c_string_path("${_CORONA_PY_VERSION}" _CORONA_PY_VERSION_ESC)
 
 # ------------------------------------------------------------------------------
 # Global compile definitions
@@ -63,10 +74,10 @@ add_compile_definitions(
 
     ENTT_USE_ATOMIC
 
-    CORONA_PYTHON_EXE=\"${_CORONA_PY_EXE_ESC}\"
     CORONA_PYTHON_HOME_DIR=\"${_CORONA_PY_HOME_ESC}\"
-    CORONA_PYTHON_MODULE_DLL_DIR=\"${_CORONA_PY_DLLS_ESC}\"
-    CORONA_PYTHON_MODULE_LIB_DIR=\"${_CORONA_PY_LIB_ESC}\"
+    $<$<PLATFORM_ID:Windows>:CORONA_PYTHON_STDLIB_REL=\"${_CORONA_PY_STDLIB_REL}\">
+    $<$<PLATFORM_ID:Windows>:CORONA_PYTHON_EXT_MODULES_REL=\"${_CORONA_PY_EXT_MODULES_REL}\">
+    CORONA_PYTHON_VERSION=\"${_CORONA_PY_VERSION_ESC}\"
 )
 
 if(CORONA_BUILD_HARDWARE)
@@ -78,17 +89,6 @@ if(BUILD_CORONA_EDITOR)
     add_compile_definitions(CORONA_ENABLE_PYTHON_API)
 endif()
 
-# Lock timeout diagnostics (see corona_options.cmake). Applied here — before the
-# project and the Horizon workspace are added — so every translation unit that
-# inlines horizon/core/storage.h agrees on the definition; mixing the two settings
-# across targets would be an ODR violation of the same inline functions.
-if(CORONA_ENABLE_LOCK_TIMEOUT_DIAGNOSTICS)
-    add_compile_definitions(
-        CFW_ENABLE_LOCK_TIMEOUT=1
-        CFW_LOCK_TIMEOUT_MS=${CORONA_LOCK_TIMEOUT_MS}
-    )
-    message(STATUS "[Compile] Lock timeout diagnostics enabled (CFW_LOCK_TIMEOUT_MS=${CORONA_LOCK_TIMEOUT_MS})")
-endif()
 
 # ------------------------------------------------------------------------------
 # MSVC runtime strategy

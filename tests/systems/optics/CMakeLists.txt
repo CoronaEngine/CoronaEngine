@@ -18,7 +18,7 @@ target_include_directories(corona_vision_render_mode_config_tests
     PRIVATE
         ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_vision_render_mode_config_tests
     PRIVATE
@@ -34,7 +34,7 @@ add_executable(corona_lightfield_geometry_tests
     test_lightfield_geometry.cpp
 )
 target_include_directories(corona_lightfield_geometry_tests
-    PRIVATE ${CMAKE_SOURCE_DIR}/vision/src
+    PRIVATE ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_lightfield_geometry_tests
     PRIVATE vision-all_libs
@@ -50,7 +50,7 @@ add_executable(corona_vision_material_adapter_tests
 target_include_directories(corona_vision_material_adapter_tests
     PRIVATE
         ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_vision_material_adapter_tests
     PRIVATE
@@ -113,7 +113,7 @@ set_tests_properties(VisionInteropLifetimeTests PROPERTIES
 
 add_executable(corona_vision_device_lifetime_tests test_vision_device_lifetime.cpp)
 target_include_directories(corona_vision_device_lifetime_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/vision/src)
+    ${PROJECT_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_device_lifetime_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionDeviceLifetimeTests COMMAND corona_vision_device_lifetime_tests)
@@ -128,7 +128,7 @@ target_include_directories(corona_vision_geometry_gpu_resource_tests
     PRIVATE
         ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${CMAKE_SOURCE_DIR}/vision/src
+        ${CMAKE_SOURCE_DIR}/src/vision
 )
 target_link_libraries(corona_vision_geometry_gpu_resource_tests
     PRIVATE
@@ -142,26 +142,10 @@ add_test(NAME VisionWorldBoundsGpuTests
 set_tests_properties(VisionGeometryGpuResourceTests VisionWorldBoundsGpuTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>")
 
-add_executable(corona_optics_native_frame_throttle_tests
-    test_native_frame_throttle.cpp
-)
-target_include_directories(corona_optics_native_frame_throttle_tests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/systems/optics
-)
-target_link_libraries(corona_optics_native_frame_throttle_tests PRIVATE Horizon)
-add_test(NAME OpticsNativeFrameThrottleTests
-         COMMAND corona_optics_native_frame_throttle_tests)
-
 add_executable(corona_optics_storage_snapshot_tests
     test_storage_snapshot.cpp
 )
-target_include_directories(corona_optics_storage_snapshot_tests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/systems/optics
-        ${PROJECT_SOURCE_DIR}/include
-)
-target_link_libraries(corona_optics_storage_snapshot_tests PRIVATE Horizon)
+target_link_libraries(corona_optics_storage_snapshot_tests PRIVATE corona::engine)
 add_test(NAME OpticsStorageSnapshotTests
          COMMAND corona_optics_storage_snapshot_tests)
 
@@ -175,27 +159,19 @@ target_include_directories(corona_optics_debug_label_tests
 add_test(NAME OpticsDebugLabelTests
          COMMAND corona_optics_debug_label_tests)
 
-add_executable(corona_native_diagnostics_tests
-    test_native_diagnostics.cpp
+add_executable(corona_diagnostic_env_tests
+    test_diagnostic_env.cpp
 )
-target_include_directories(corona_native_diagnostics_tests
+target_include_directories(corona_diagnostic_env_tests
     PRIVATE
         ${PROJECT_SOURCE_DIR}/src/systems/optics
         ${PROJECT_SOURCE_DIR}/src/systems/optics/..
 )
-add_test(NAME NativeDiagnosticsTests
-         COMMAND corona_native_diagnostics_tests)
+add_test(NAME DiagnosticEnvTests
+         COMMAND corona_diagnostic_env_tests)
 
-add_executable(corona_shadow_culling_tests
-    test_shadow_culling.cpp
-    ${CMAKE_SOURCE_DIR}/src/systems/geometry/frustum.cpp
+corona_use_vision_test_runtime(
+    corona_vision_material_adapter_tests
+    corona_vision_geometry_gpu_resource_tests
+    corona_vision_device_lifetime_tests
 )
-target_include_directories(corona_shadow_culling_tests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
-        ${PROJECT_SOURCE_DIR}/src/systems/optics
-)
-target_link_libraries(corona_shadow_culling_tests PRIVATE Horizon corona::resource::manager)
-add_test(NAME ShadowCullingTests
-         COMMAND corona_shadow_culling_tests)
-

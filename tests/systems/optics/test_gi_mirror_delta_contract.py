@@ -11,7 +11,7 @@ import tempfile
 from _restir_cpu import body
 from test_gi_ideal_glass import PROGRAM, ROOT
 
-SOURCE = ROOT / 'vision/src/render_core/material/principled_bsdf.cpp'
+SOURCE = ROOT / 'src/vision/render_core/material/principled_bsdf.cpp'
 TEMP = ROOT / '.workspace/tmp/bedroom-mirror-fix-20261117/mirror-contract'
 
 
@@ -86,7 +86,7 @@ int main(){
 
 def test_actual_material_dispatch_uses_gi_mirror_delta_and_keeps_ordinary_proposal():
     source = SOURCE.read_text(encoding='utf-8-sig')
-    material = (ROOT / 'vision/src/base/scattering/material.cpp').read_text(encoding='utf-8-sig')
+    material = (ROOT / 'src/vision/base/scattering/material.cpp').read_text(encoding='utf-8-sig')
     extracted = []
     for text, signature in ((source, 'BSDFSample gi_ideal_metallic_branch('),
                             (material, 'BSDFSample MaterialEvaluator::sample_delta('),
@@ -245,7 +245,7 @@ int main(){
 
 
 def test_actual_rough_mis_surrogate_clears_ideal_metal_without_changing_true_material():
-    source = (ROOT / 'vision/src/render_core/integrator/restir/gi/restir_gi_pt.h').read_text(encoding='utf-8-sig')
+    source = (ROOT / 'src/vision/render_core/integrator/restir/gi/restir_gi_pt.h').read_text(encoding='utf-8-sig')
     declaration, implementation = body(source, 'Float3 f_roughness_clamp(')
     shim = r'''
 #include <bit>

@@ -46,6 +46,11 @@ class CoronaEngineConan(ConanFile):
         "hwloc/*:shared": True,
     }
 
+    def config_options(self):
+        # cef-binary publishes a distribution for every host this project targets;
+        # the recipe pins the per-platform archives and their SHA-256 digests.
+        pass
+
     def layout(self):
         # The recipe lives in build_tools/, while CMake sources and build/ live at
         # the repository root. Keep existing presets and generated paths valid.
@@ -88,7 +93,14 @@ class CoronaEngineConan(ConanFile):
         self.requires("tinyexr/1.0.7", transitive_headers=True, transitive_libs=True)
         self.requires("meshoptimizer/0.25", transitive_headers=True, transitive_libs=True)
         self.requires("astc-encoder/5.3.0", transitive_headers=True, transitive_libs=True)
-        self.requires("ffmpeg/8.1.1", transitive_headers=True, transitive_libs=True)
+        # FFmpeg is packaged for Windows only (the pinned BtbN binary build). The
+        # other platforms omit it instead of failing: corona_third_party.cmake asks
+        # for it with QUIET and corona_ffmpeg.cmake turns the absence into
+        # CORONA_RESOURCE_HAVE_FFMPEG=0, which src/resource already handles with
+        # real no-op fallbacks in video.cpp and audio.cpp. Replace this with a
+        # source-built or system package when those platforms need video import.
+        if self.settings.os == "Windows":
+            self.requires("ffmpeg/8.1.1", transitive_headers=True, transitive_libs=True)
         # ECS 容器（Storage -> entt 迁移用）。header-only，只需要头文件。
         self.requires("entt/3.16.0", transitive_headers=True)
 
@@ -116,9 +128,10 @@ class CoronaEngineConan(ConanFile):
         variables["VISION_BUILD_TESTS"] = bool(self.options.with_vision_tests)
         variables["CORONA_ENABLE_CEF"] = bool(self.options.with_cef)
 
-        if bool(self.options.with_cef):
-            cef_dep = self.dependencies["cef-binary"]
-            variables["CORONA_CEF_ROOT"] = cef_dep.package_folder.replace("\\", "/")
+        # The CEF package root is deliberately not exported here. Conan writes
+        # toolchain variables as a non-FORCE cache entry, so a cached path outlives
+        # a rebuilt package and CMake would keep using the previous folder.
+        # corona_cef.cmake resolves the current root through find_package().
 
         toolchain.generate()
 

@@ -1,18 +1,20 @@
-"""The host loop's three pull entries must exist on either side of the boundary."""
+"""The host loop's stop entry must exist on both sides of the boundary.
+
+C++ resolves exactly two names on `main` (`run`, `loop`) and never probes for hooks; the loop
+asks the native module for exactly one thing (`should_stop`). Both halves are pinned here.
+"""
 from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[2]
 BINDINGS = [
     ROOT / "src/systems/script/python/host_support_bindings.cpp",
-    ROOT / "src/systems/script/python/service_queue_bindings.cpp",
 ]
 
 
-def test_the_loop_entries_are_bound():
+def test_the_loop_entry_is_bound():
     text = "\n".join(path.read_text(encoding="utf-8-sig") for path in BINDINGS if path.exists())
-    for name in ("should_stop", "poll_service_requests", "complete_service_request"):
-        assert re.search(rf'm\.def\(\s*"{name}"', text), f"{name} is not bound"
+    assert re.search(r'm\.def\(\s*"should_stop"', text), "should_stop is not bound"
 
 
 API = ROOT / "src/systems/script/python/python_api.cpp"
@@ -57,8 +59,8 @@ def test_python_api_never_probes_hooks_with_hasattr():
 
 
 def test_bootstrap_exports_both_entries():
-    source = (ROOT / "embedded_python/runtime/bootstrap.py").read_text(encoding="utf-8-sig")
+    source = (ROOT / "embedded_python/host/bootstrap.py").read_text(encoding="utf-8-sig")
     for name in ("def run(", "def loop("):
-        assert name in source, f"bootstrap.py no longer defines {name}"
+        assert name in source, f"host/bootstrap.py no longer defines {name}"
     module = (ROOT / "embedded_python/main.py").read_text(encoding="utf-8-sig")
     assert "loop" in module, "main.py does not re-export loop"

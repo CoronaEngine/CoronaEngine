@@ -1,4 +1,10 @@
-"""Rules about the Python face: what it must not expose, and what it must keep installing."""
+"""Rules about the Python face: what it may reach, and what the module must keep installing.
+
+There are two Python surfaces and no third: the host support entries the embedded runtime calls,
+and the process-wide dynamic registry, which the native module re-exports as namespaces
+(``CoronaEngine.scene.create``) and the MCP tools reach through ``bridge.call``. The archive layer
+is pure Python and never touches either.
+"""
 from pathlib import Path
 import re
 import sys
@@ -10,7 +16,9 @@ import python_surface
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 MODULE = ROOT / "src/systems/script/python/corona_engine_module.cpp"
-LOADER = "embedded_python/runtime/native_engine.py"
+LOADER = "embedded_python/host/native.py"
+MCP_DIR = ROOT / "embedded_python/mcp_server"
+SDK_BRIDGE = ROOT / "src/sdk_bridge/sdk_bridge.cpp"
 
 # A file binds into the module if it declares a module-level `m.def("name"`, a
 # `nb::class_<T>(<owner>, "Name")` or a submodule. `NB_MODULE(CoronaEngine, m)` is the only
@@ -21,15 +29,11 @@ SUBMODULE = re.compile(r'(\w+)\s*=\s*m\.def_submodule\(\s*"(\w+)"', re.S)
 CLASS = re.compile(r'class_<[^>]*>\(\s*(\w+)\s*,\s*"(\w+)"')
 MODULE_FN = re.compile(r'^\s*m\.def\(\s*"(\w+)"')
 MEMBER = re.compile(r'^\s*\.def(?:_static|_ro|_rw)?\(')
-GROUP_CALL = re.compile(r"EngineScripts::(\w+)\s*\(\s*m\s*\)")
+GROUP_CALL = re.compile(r"::(\w+)\s*\(\s*m\s*\)")
 
-# The only doors to editor scene semantics: the scene-operation entry points, their request
-# and method types, and the headers that declare them. A Python binding that names one of
-# these could read or mutate the editor's live scene, which is not the Python host's job -
-# it owns the project archive on disk, and C++ owns the scene. `native_editor_state` is not
-# on this list on purpose: `cef_py_bind.cpp` reads the project root and session identity from
-# it, which is host support rather than semantics.
-EDITOR_SEMANTICS = (
+# Doors that would bypass the dynamic registry: the old editor scene-operation layer and its
+# request/method types. A Python binding that names one of these is a second contract.
+BYPASS_SEMANTICS = (
     "cef_scene_operations.h",
     "editor_scene_access.h",
     "editor_operation_table.h",
@@ -61,8 +65,6 @@ def _surface() -> tuple[dict[str, int], list[str], dict[str, str]]:
     current: str | None = None
     for relative in _discover_binding_sources():
         text = (ROOT / relative).read_text(encoding="utf-8-sig")
-        # Submodules are matched against the whole file: the name may sit on the same line as
-        # `def_submodule(` or on the next one, and a reformat must not hide the declaration.
         for match in SUBMODULE.finditer(text):
             submodule_vars[match.group(1)] = match.group(2)
         for line in text.splitlines():
@@ -81,6 +83,19 @@ def _surface() -> tuple[dict[str, int], list[str], dict[str, str]]:
     return classes, functions, submodule_vars
 
 
+def _called_by_python() -> set[str]:
+    names = set()
+    for path in sorted(MCP_DIR.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        names.update(re.findall(r'call\(\s*"([\w.]+)"', text))
+    return names
+
+
+def _registered_by_sdk_bridge() -> set[str]:
+    text = SDK_BRIDGE.read_text(encoding="utf-8-sig")
+    return set(re.findall(r'add_typed\(\s*"([\w.]+)"', text))
+
+
 def test_the_binding_is_still_discoverable():
     # A moved or reformatted binding would make the rules below pass over nothing.
     _, functions, _ = _surface()
@@ -88,7 +103,6 @@ def test_the_binding_is_still_discoverable():
 
 
 def test_the_object_model_is_gone():
-    # There is no `.script` submodule and no script class on the module.
     _, _, submodules = _surface()
     assert not submodules, (
         f"a submodule came back: {sorted(submodules.values())}. The object model was deleted "
@@ -107,23 +121,38 @@ def test_removed_names_are_not_bound_anywhere():
         f"names the deletion removed are back in the module: {returned}")
 
 
-def test_the_python_face_cannot_reach_editor_semantics():
-    """Python owns the project archive on disk; C++ owns the live editor scene.
+def test_the_python_face_does_not_bypass_the_dynamic_registry():
+    """Python reaches the scene only through registered `scene.*`-style names.
 
-    Nothing on the Python side may name the scene-operation layer - not the executor, not its
-    request/method types, not the headers - because that is the only way to read or mutate the
-    editor's scene from Python. Host support may read project *identity* (`active_project_path`,
-    `active_project_session`), which is why `native_editor_state` is not on the deny list.
+    Naming the old scene-operation layer would be a second contract, and the dynamic registry
+    is the only one that has a C++ owner.
     """
     offenders = {}
-    for relative in _discover_binding_sources():
-        text = (ROOT / relative).read_text(encoding="utf-8-sig")
-        hit = sorted(name for name in EDITOR_SEMANTICS if name in text)
+    for path in sorted((ROOT / "embedded_python").rglob("*.py")):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        hit = sorted(name for name in BYPASS_SEMANTICS if name in text)
         if hit:
-            offenders[relative] = hit
+            offenders[path.relative_to(ROOT).as_posix()] = hit
     assert not offenders, (
-        f"the Python face reaches editor scene semantics: {offenders}. Editor semantics are "
-        "Web-only (typed V8); Python services own the archive, not the scene")
+        f"the Python face names the scene-operation layer: {offenders}. Editor semantics go "
+        "through the dynamic registry or they do not go")
+
+    for retired in ("cef_scene_operations.h", "editor_operation_table.h"):
+        assert not list(SRC.rglob(retired)), f"{retired} came back"
+
+
+def test_the_mcp_tools_only_call_registered_dynamic_functions():
+    called = _called_by_python()
+    registered = _registered_by_sdk_bridge()
+
+    assert called, "the MCP tools call no dynamic function - did the wrappers change shape?"
+    assert registered, "src/sdk_bridge registers no dynamic function - did the bridge change?"
+    assert called - registered == set(), (
+        f"the MCP tools call names the bridge does not register: "
+        f"{sorted(called - registered)}")
+    assert {name for name in called
+            if not name.startswith(python_surface.SDK_PREFIXES)} == set(), (
+        f"the MCP tools call outside their namespaces: {sorted(called)}")
 
 
 def test_the_groups_do_not_overlap():
@@ -142,16 +171,12 @@ def test_every_bound_name_is_a_snake_case_identifier():
 
 
 def test_the_loader_recognises_the_module_by_a_name_the_module_binds():
-    """The Python loader must not depend on a name a refactor can delete.
-
-    At least one declared marker must name something the module really binds; a deleted marker
-    silently disables every optional binding.
-    """
+    """The Python loader must not depend on a name a refactor can delete."""
     source = (ROOT / LOADER).read_text(encoding="utf-8")
-    markers = set(re.findall(r"hasattr\(mod, '(\w+)'\)", source))
     declared = re.search(r"LOADER_MARKERS\s*=\s*\(([^)]*)\)", source)
     assert declared, "the loader no longer declares its markers as LOADER_MARKERS"
-    markers |= set(re.findall(r"'(\w+)'", declared.group(1)))
+    markers = set(re.findall(r"'(\w+)'|\"(\w+)\"", declared.group(1)))
+    markers = {name for pair in markers for name in pair if name}
     _, functions, _ = _surface()
     bound = markers & set(functions)
     assert bound, (
@@ -163,4 +188,4 @@ def test_the_module_installs_the_two_groups_in_order():
     calls = GROUP_CALL.findall(MODULE.read_text(encoding="utf-8-sig"))
     assert calls == list(python_surface.BINDING_GROUPS), (
         f"the module installs {calls}; expected {list(python_surface.BINDING_GROUPS)} - host "
-        "support first, then the CEF transport")
+        "support first, then the dynamic registry")

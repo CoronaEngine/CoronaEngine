@@ -1,0 +1,140 @@
+// End-to-end: the native module's generated namespaces (`CoronaEngine.scene.create(...)`) drive
+// the real scene SDK through the same dynamic-function registry the CEF bridge installs.
+//
+// The static guard only compares names between `embedded_python/mcp_server` and `sdk_bridge.cpp`.
+// This test proves the two halves agree on the wire: arguments, JSON shapes, handles and the
+// resulting engine state. It embeds CPython, imports the `CoronaEngine` module exactly as the
+// engine's script host does, and runs the namespace calls against a live engine.
+
+#include <corona/sdk/bridge.h>
+#include <corona/sdk/corona_sdk.h>
+
+#include <Python.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <thread>
+
+// Defined by the nanobind module (`corona_engine_module.cpp`).
+extern "C" PyObject* PyInit_CoronaEngine();
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool condition, const char* what, int line) {
+    if (!condition) {
+        std::fprintf(stderr, "FAIL line %d: %s\n", line, what);
+        ++g_failures;
+    }
+}
+
+#define CHECK(expr) check((expr), #expr, __LINE__)
+
+bool run_python(const std::string& source) {
+    PyObject* main_module = PyImport_AddModule("__main__");
+    if (main_module == nullptr) return false;
+    PyObject* globals = PyModule_GetDict(main_module);
+    PyObject* result = PyRun_String(source.c_str(), Py_file_input, globals, globals);
+    if (result == nullptr) {
+        PyErr_Print();
+        return false;
+    }
+    Py_DECREF(result);
+    return true;
+}
+
+}  // namespace
+
+int main() {
+    using namespace Corona::Sdk;
+
+    // 1. Live engine with the scene stack, then the bridge that Python will call.
+    EngineDesc engine_desc{};
+    corona_engine_desc_default(&engine_desc);
+    engine_desc.systems = kSystemsScene;
+    const Status engine_status = Engine::instance().initialize(engine_desc);
+    CHECK(engine_status == Status::Ok);
+    if (engine_status != Status::Ok) return 1;
+    Corona::Sdk::Bridge::install();
+
+    // 2. Embedded CPython with the engine module registered under its real name.
+    PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine);
+
+    PyConfig config;
+    PyConfig_InitPythonConfig(&config);
+    config.parse_argv = 0;             // the test's own argv is not Python's
+    config.install_signal_handlers = 0;
+    PyStatus status = PyConfig_SetBytesString(&config, &config.home, CORONA_TEST_PYTHON_HOME);
+    if (!PyStatus_Exception(status)) {
+        status = PyConfig_SetBytesString(&config, &config.program_name, CORONA_TEST_PYTHON_EXE);
+    }
+    if (!PyStatus_Exception(status)) {
+        status = Py_InitializeFromConfig(&config);
+    }
+    PyConfig_Clear(&config);
+    if (PyStatus_Exception(status)) {
+        Py_ExitStatusException(status);
+    }
+
+    // 3. The wrapper package lives in the repository tree in a test build.
+    std::string bootstrap = "import sys\nsys.path.insert(0, r'" +
+                            std::string{CORONA_TEST_EMBEDDED_PYTHON} + "')\n";
+    CHECK(run_python(bootstrap));
+
+    // 4. The namespaces the dynamic binding generates, exercised directly (no sdk/ package).
+    const char* smoke = R"PY(
+import CoronaEngine as ce
+
+assert hasattr(ce, "scene") and hasattr(ce, "actor"), dir(ce)
+
+sid = ce.scene.create("py-smoke")
+assert isinstance(sid, int) and sid > 0, sid
+
+aid = ce.actor.create(sid, {"name": "py-box", "guid": "py-smoke-box"})
+assert isinstance(aid, int) and aid > 0, aid
+
+info = ce.actor.info(sid, aid)
+assert info.get("name") == "py-box", info
+assert info.get("guid") == "py-smoke-box", info
+
+listed = ce.actor.list(sid)
+assert any(row.get("id") == aid for row in listed), listed
+
+state = ce.actor.asset_state(sid, aid)
+assert state in ("queued", "loading", "ready"), state
+
+assert isinstance(ce.scene.environment(sid), dict)
+assert isinstance(ce.scene.info(sid), dict)
+)PY";
+    CHECK(run_python(smoke));
+
+    // 5. The engine really holds what Python asked for: one scene, one actor, by name and guid.
+    const auto scenes = Engine::instance().scenes();
+    CHECK(scenes.size() == 1);
+    if (scenes.size() == 1) {
+        Scene scene = scenes.front();
+        CHECK(scene.name() == "py-smoke");
+        CHECK(scene.actor_count() == 1);
+        Actor actor = scene.actor_by_guid("py-smoke-box");
+        CHECK(static_cast<bool>(actor));
+        if (actor) {
+            CHECK(actor.name() == "py-box");
+            const auto state = actor.asset_state();
+            CHECK(state == AssetState::Queued || state == AssetState::Loading ||
+                  state == AssetState::Ready);
+        }
+        CHECK(Engine::instance().destroy_scene(scene) == Status::Ok);
+    }
+
+    Corona::Sdk::Bridge::uninstall();
+
+    // The engine never finalizes the interpreter (the embedded host deliberately skips
+    // Py_Finalize too: nanobind statics outlive the interpreter), so this test does the same.
+    Engine::instance().shutdown();
+
+    if (g_failures == 0) std::printf("SdkPythonBridgeTests: all checks passed\n");
+    return g_failures == 0 ? 0 : 1;
+}

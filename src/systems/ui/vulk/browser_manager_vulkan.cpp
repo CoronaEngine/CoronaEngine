@@ -19,39 +19,10 @@ namespace Corona::Systems::UI {
 namespace {
 constexpr uint64_t kDeferredTextureDestroyFrames = 4;
 
-UiTextureId descriptor_to_texture_id(uint32_t descriptor) {
-    return static_cast<UiTextureId>(static_cast<std::uint64_t>(descriptor) + 1u);
-}
-
-// Horizon 移除了 HardwareImage::upload()。上传改为 staging buffer + copy_from()，
-// 每帧新建一块 staging —— 这一点是刻意的，原因都写在这里，改动前请先读：
-//
-// 1) 生命周期不需要 App 操心。copy_from() 会把源 buffer 按值存进
-//    CopyBufferToImageCommand（hardware_image.cpp 里的 `{ src, *this, ... }`），
-//    而 HardwareBuffer 是 ResourceHandle，内部持有 shared_ptr<IResourceRef>。
-//    因此提交之后命令自己就持有这块 buffer，这里的局部 shared_ptr 析构并不会让它
-//    提前消失。Horizon 已无 keep_alive 之类的 API，也不需要。
-//
-// 2) 反过来，复用同一块常驻 staging 是不安全的。HardwareExecutor::wait() 并不等待：
-//    它只把 receipt 的 token 登记为「下一次 commit 要在 GPU 侧等待」
-//    （execution.cpp: wait() 只往 pending_waits_ 里 push，随即返回），
-//    真正阻塞主机的只有 wait_idle()（queue->wait_idle()，会等整条队列空闲）。
-//    所以「wait 一下再重写同一块 buffer」并不能阻止 CPU 在 GPU 仍读它时写入
-//    （write_bytes() 就是裸 memcpy），结果是画面撕裂 —— 这正是一次实测回归的成因。
-//    要安全复用，必须做 K 深 ring + wait_idle（见 P1-2/P1-3 的设计）。
-Horizon::SubmitReceipt upload_image_async(Horizon::HardwareExecutor& executor,
-                                         Horizon::HardwareImage& image,
-                                         std::span<const std::byte> bytes) {
-    Horizon::HardwareBufferDesc staging_desc;
-    staging_desc.element_count = bytes.size_bytes();
-    staging_desc.element_size = 1;
-    staging_desc.usage = Horizon::BufferUsage_TransferSrc;
-    staging_desc.cpu_access = Horizon::CpuAccessMode::Write;
-    auto staging = std::make_shared<Horizon::HardwareBuffer>(staging_desc, bytes);
-
-    return executor.stream()
-        << image.copy_from(*staging)
-        << Horizon::commit();
+// Each command owns its upload staging until its GPU submission completes.
+Gpu::Submission upload_image_async(Gpu::Queue& executor, HardwareImage& image,
+                                   std::span<const std::byte> bytes) {
+    return executor.stream() << image.copyFrom(bytes.data()) << Gpu::commit();
 }
 }  // namespace
 
@@ -97,12 +68,7 @@ UiTextureId BrowserManager::create_browser_texture(int width, int height) {
     // B8G8R8A8_SRGB (resource_manager.cpp) instead of paying a per-pixel swap on the CPU.
     // Changing this format without changing cef_client.cpp / popup_overlay.cpp swaps colours:
     // tests/systems/ui/test_cef_texture_channel_order.py pins all three together.
-    owned.image = Horizon::HardwareImage(Horizon::HardwareImageDesc::texture_2d(
-        safe_width,
-        safe_height,
-        Horizon::Format::SBGRA8_UNORM,
-        Horizon::ImageUsage_Sampled | Horizon::ImageUsage_TransferDst | Horizon::ImageUsage_TransferSrc,
-        "cef.browser_texture"));
+    owned.image = HardwareImage(safe_width, safe_height, HardwareImage::Format::BGRA8_SRGB, HardwareImage::Usage::SampledImage);
     if (!owned.image) {
         return k_invalid_texture_id;
     }
@@ -119,8 +85,9 @@ UiTextureId BrowserManager::create_browser_texture(int width, int height) {
         std::as_bytes(std::span<const uint8_t>(transparent_pixels.data(),
                                                transparent_pixels.size())));
 
-    const uint32_t descriptor = owned.image.store_descriptor();
-    const UiTextureId texture_id = descriptor_to_texture_id(descriptor);
+    // Odd IDs are browser textures. The font atlas reserves ID 2.
+    static std::atomic<UiTextureId> next_id{1};
+    const UiTextureId texture_id = next_id.fetch_add(2);
 
     owned_images_[texture_id] = std::move(owned);
     return texture_id;
@@ -230,7 +197,7 @@ void BrowserManager::update_texture(int tab_id) {
     }
 }
 
-const Horizon::HardwareImage* BrowserManager::get_texture_image(UiTextureId texture_id) const {
+const HardwareImage* BrowserManager::get_texture_image(UiTextureId texture_id) const {
     auto image_it = owned_images_.find(texture_id);
     if (image_it == owned_images_.end()) {
         return nullptr;
@@ -238,7 +205,7 @@ const Horizon::HardwareImage* BrowserManager::get_texture_image(UiTextureId text
     return &image_it->second.image;
 }
 
-Horizon::SubmitReceipt BrowserManager::get_texture_upload_receipt(UiTextureId texture_id) const {
+Gpu::Submission BrowserManager::get_texture_upload_receipt(UiTextureId texture_id) const {
     auto image_it = owned_images_.find(texture_id);
     if (image_it == owned_images_.end()) {
         return {};

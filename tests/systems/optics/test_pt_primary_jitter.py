@@ -3,7 +3,7 @@ from _restir_cpu import ROOT, body, compile_run
 
 
 def test_pt_primary_jitter_environment_and_virtual_dispatch():
-    source = (ROOT / 'vision/src/render_core/integrator/pt.cpp').read_text(encoding='utf-8')
+    source = (ROOT / 'src/vision/render_core/integrator/pt.cpp').read_text(encoding='utf-8')
     token = '[[nodiscard]] bool jitter_primary_samples() const noexcept override'
     signature, implementation = body(source, token)
     assert 'std::getenv("VISION_PT_PRIMARY_JITTER")' in implementation

@@ -12,6 +12,8 @@
 
 # Unified local scratch space: experiments, caches, downloads, notes and archives.
 /.workspace/
+# Machine-local toolchain locations (copy corona_local.cmake.example).
+/build_tools/cmake/corona_local.cmake
 
 # CMake intermediate files
 CMakeUserPresets.json

@@ -16,8 +16,13 @@ std::mutex init_mutex;
 }
 
 KernelContext& KernelContext::instance() {
-    static KernelContext instance;
-    return instance;
+    if (auto* owned = Corona::RuntimeContext::find<KernelContext>()) return *owned;
+    static KernelContext legacy;
+    return legacy;
+}
+
+KernelContext::~KernelContext() {
+    shutdown();
 }
 
 bool KernelContext::initialize() {
