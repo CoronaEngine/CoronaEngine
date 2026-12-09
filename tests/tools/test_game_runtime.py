@@ -1,9 +1,8 @@
-"""The game runtime: open the project, load blueprints, feed input, tick every frame.
+"""The game runtime: open the project, load blueprints, feed engine input, tick every frame.
 
-It reuses the editor's Python host and the existing signal channel: the game page sends one
-input-state payload per frame, this module diffs it into key edges and drives the executor.
+Gameplay input arrives as engine events (one queue drain per frame); UI mode hands input
+back to the Web page and the queue stays empty. These tests drive the event list directly.
 """
-import os
 import sys
 from pathlib import Path
 
@@ -37,6 +36,21 @@ class FakeEngine:
         return None
 
 
+class FakeInput:
+    """Stands in for the engine queue and the input-mode setter."""
+
+    def __init__(self):
+        self.events = []
+        self.modes = []
+
+    def take(self):
+        events, self.events = self.events, []
+        return events
+
+    def set_mode(self, mode):
+        self.modes.append(mode)
+
+
 def node(node_type, node_id, fields=None):
     return {"id": node_id, "type": node_type, "position": {"x": 0, "y": 0},
             "fields": dict(fields or {})}
@@ -61,17 +75,20 @@ def make_runtime(project, nodes, edges=None, scene=3):
     write_blueprint(project, nodes, edges)
     context = FakeContext()
     engine = FakeEngine()
+    feed = FakeInput()
     runtime = game_runtime.GameRuntime(
         call=engine,
         open_project=lambda path: {"scene": scene, "project_path": str(path)},
         context_factory=lambda _scene: context,
+        take_input=feed.take,
+        set_input_mode=feed.set_mode,
     )
     info = runtime.start(project)
-    return runtime, context, engine, info
+    return runtime, context, engine, feed, info
 
 
 def test_start_opens_the_project_and_runs_start_handlers(tmp_path):
-    runtime, context, engine, info = make_runtime(
+    runtime, context, engine, feed, info = make_runtime(
         tmp_path,
         [node("on_start", "n1"), node("log", "n2", {"TEXT": "started"})],
         [edge("e1", "n1", "then", "n2", "exec")],
@@ -80,12 +97,13 @@ def test_start_opens_the_project_and_runs_start_handlers(tmp_path):
     assert info["scene"] == 3
     assert info["modules"] == 1
     assert info["error"] is None
+    assert info["ui"] is False
     assert context.logs == ["started"]
     assert engine.calls == []
 
 
-def test_input_state_becomes_key_edges(tmp_path):
-    runtime, context, engine, info = make_runtime(
+def test_key_events_from_the_queue_drive_blueprints(tmp_path):
+    runtime, context, engine, feed, info = make_runtime(
         tmp_path,
         [
             node("on_key_down", "n1", {"KEY": "KeyE"}), node("log", "n2", {"TEXT": "down"}),
@@ -97,17 +115,41 @@ def test_input_state_becomes_key_edges(tmp_path):
         ],
     )
 
-    runtime.apply_input({"keys": ["KeyE"]})
+    feed.events.append({"kind": "keyDown", "code": "KeyE"})
+    runtime.update()
     assert context.logs == ["down"]
-    # 按住不放不会重复触发：页面每帧发的是状态，不是事件。
-    runtime.apply_input({"keys": ["KeyE"]})
-    assert context.logs == ["down"]
-    runtime.apply_input({"keys": []})
+
+    feed.events.append({"kind": "keyUp", "code": "KeyE"})
+    runtime.update()
     assert context.logs == ["down", "up"]
 
 
+def test_escape_switches_to_ui_mode_and_menu_returns_to_gameplay(tmp_path):
+    runtime, context, engine, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
+
+    feed.events.append({"kind": "keyDown", "code": "Escape"})
+    runtime.update()
+
+    assert runtime.info()["ui"] is True
+    assert feed.modes == [game_runtime.UI]
+
+    runtime.menu({"open": False})
+    assert runtime.info()["ui"] is False
+    assert feed.modes == [game_runtime.UI, game_runtime.GAMEPLAY]
+
+
+def test_mouse_events_are_kept_for_game_code(tmp_path):
+    runtime, context, engine, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
+
+    feed.events.append({"kind": "mouse", "event": "move", "x": 10.0, "y": 20.0,
+                        "dx": 3.0, "dy": -1.5})
+    runtime.update()
+
+    assert runtime.mouse == {"x": 10.0, "y": 20.0, "dx": 3.0, "dy": -1.5, "button": ""}
+
+
 def test_frame_ticks_the_executor(tmp_path):
-    runtime, context, engine, info = make_runtime(
+    runtime, context, engine, feed, info = make_runtime(
         tmp_path,
         [node("on_tick", "n1"), node("log", "n2", {"TEXT": "tick"})],
         [edge("e1", "n1", "then", "n2", "exec")],
@@ -119,7 +161,7 @@ def test_frame_ticks_the_executor(tmp_path):
 
 
 def test_quit_requests_engine_exit(tmp_path):
-    runtime, context, engine, info = make_runtime(tmp_path, [node("on_start", "n1")])
+    runtime, context, engine, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
 
     runtime.quit()
     assert ("engine.exit", ()) in engine.calls
@@ -127,33 +169,20 @@ def test_quit_requests_engine_exit(tmp_path):
 
 def test_a_failed_start_is_reported_and_the_loop_stays_safe(tmp_path):
     engine = FakeEngine()
+    feed = FakeInput()
 
     def refuse(_path):
         raise BridgeError("PROJECT_OPEN_FAILED", "no project")
 
     runtime = game_runtime.GameRuntime(
-        call=engine, open_project=refuse, context_factory=lambda _scene: FakeContext())
+        call=engine, open_project=refuse, context_factory=lambda _scene: FakeContext(),
+        take_input=feed.take, set_input_mode=feed.set_mode)
     info = runtime.start(tmp_path)
 
     assert info["error"] and "no project" in info["error"]
     runtime.update()  # must not raise without a runtime
-    runtime.apply_input({"keys": ["KeyE"]})
+    runtime.menu({"open": True})
     runtime.stop()
-
-
-def test_game_info_reports_the_session(tmp_path):
-    runtime, context, engine, info = make_runtime(tmp_path, [node("on_start", "n1")])
-    payload = game_runtime.GameRuntime.info(runtime)
-    assert payload["project"] == str(tmp_path)
-    assert payload["modules"] == 1
-    assert payload["error"] is None
-
-
-def test_the_project_path_comes_from_the_environment(monkeypatch):
-    monkeypatch.delenv("CORONA_GAME_PROJECT", raising=False)
-    assert game_runtime.game_project_from_environment() is None
-    monkeypatch.setenv("CORONA_GAME_PROJECT", "  D:/games/demo  ")
-    assert game_runtime.game_project_from_environment() == "D:/games/demo"
 
 
 def test_prepare_defers_the_scene_until_the_first_frame(tmp_path):
@@ -161,6 +190,7 @@ def test_prepare_defers_the_scene_until_the_first_frame(tmp_path):
                     [edge("e1", "n1", "then", "n2", "exec")])
     calls = []
     context = FakeContext()
+    feed = FakeInput()
 
     def open_project(path):
         calls.append(path)
@@ -169,7 +199,8 @@ def test_prepare_defers_the_scene_until_the_first_frame(tmp_path):
         return {"scene": 5, "project_path": str(path)}
 
     runtime = game_runtime.GameRuntime(
-        call=FakeEngine(), open_project=open_project, context_factory=lambda _scene: context)
+        call=FakeEngine(), open_project=open_project, context_factory=lambda _scene: context,
+        take_input=feed.take, set_input_mode=feed.set_mode)
     runtime.prepare(tmp_path)
 
     assert runtime.info()["scene"] is None
@@ -185,13 +216,15 @@ def test_prepare_defers_the_scene_until_the_first_frame(tmp_path):
 
 def test_a_permanent_start_failure_is_not_retried(tmp_path):
     calls = []
+    feed = FakeInput()
 
     def refuse(path):
         calls.append(path)
         raise BridgeError("PROJECT_OPEN_FAILED", "no project")
 
     runtime = game_runtime.GameRuntime(
-        call=FakeEngine(), open_project=refuse, context_factory=lambda _scene: FakeContext())
+        call=FakeEngine(), open_project=refuse, context_factory=lambda _scene: FakeContext(),
+        take_input=feed.take, set_input_mode=feed.set_mode)
     runtime.prepare(tmp_path)
 
     for _ in range(5):
@@ -199,3 +232,19 @@ def test_a_permanent_start_failure_is_not_retried(tmp_path):
 
     assert len(calls) == 1
     assert "no project" in (runtime.info()["error"] or "")
+
+
+def test_game_info_reports_the_session(tmp_path):
+    runtime, context, engine, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
+    payload = game_runtime.GameRuntime.info(runtime)
+    assert payload["project"] == str(tmp_path)
+    assert payload["modules"] == 1
+    assert payload["error"] is None
+    assert payload["ui"] is False
+
+
+def test_the_project_path_comes_from_the_environment(monkeypatch):
+    monkeypatch.delenv("CORONA_GAME_PROJECT", raising=False)
+    assert game_runtime.game_project_from_environment() is None
+    monkeypatch.setenv("CORONA_GAME_PROJECT", "  D:/games/demo  ")
+    assert game_runtime.game_project_from_environment() == "D:/games/demo"

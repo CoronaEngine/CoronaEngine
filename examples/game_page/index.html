@@ -37,6 +37,41 @@
     font-size: 12px;
     color: rgba(242, 245, 248, 0.75);
   }
+  #menu {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(6, 9, 12, 0.55);
+  }
+  #menu.open { display: flex; }
+  #menu .panel {
+    min-width: 320px;
+    padding: 22px 26px;
+    border-radius: 12px;
+    background: rgba(14, 20, 26, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    text-align: center;
+  }
+  #menu .panel h2 { margin: 0 0 6px; font-size: 20px; }
+  #menu .panel p { margin: 0 0 18px; font-size: 12px; color: rgba(242, 245, 248, 0.7); }
+  #menu button {
+    padding: 9px 22px;
+    font-size: 14px;
+    color: #0b1116;
+    background: #7dd3fc;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  #menu button:hover { background: #a5e3ff; }
+  #menu button.secondary {
+    margin-left: 10px;
+    color: #f2f5f8;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  #menu button.secondary:hover { background: rgba(255, 255, 255, 0.24); }
 </style>
 </head>
 <body>
@@ -44,11 +79,18 @@
   <div>工程：<b id="project">加载中…</b></div>
   <div>蓝图：<b id="modules">-</b></div>
   <div>帧率：<b id="fps">-</b></div>
-  <div>按键：<b id="keys">-</b></div>
-  <div>最近：<b id="last-key">-</b></div>
+  <div>输入：<b id="mode">游戏</b></div>
   <div id="error" class="error"></div>
 </div>
-<div id="hint">按 E 触发蓝图事件 · 按住键每帧发送状态 · ESC 退出</div>
+<div id="hint">按键由引擎直接读取（Gameplay）· ESC 打开菜单</div>
+<div id="menu">
+  <div class="panel">
+    <h2>已暂停</h2>
+    <p>按键和鼠标已交给界面（UI 模式）</p>
+    <button id="resume">继续</button>
+    <button id="quit" class="secondary">退出游戏</button>
+  </div>
+</div>
 <script>
 (function () {
   "use strict";
@@ -66,14 +108,7 @@
   }
 
   waitForBridge(function (native) {
-    var keys = new Set();
-    var seq = 0;
-    var last = performance.now();
-    var frames = 0;
-    var fpsAt = last;
-    var quitting = false;
     var pending = new Map();
-    var buffer = [];
 
     function request(name, payload) {
       return new Promise(function (resolve, reject) {
@@ -83,44 +118,55 @@
       });
     }
 
-    function pumpResults() {
+    function pump() {
       var results = native["editor.results"]();
-      if (results && results.length) buffer = buffer.concat(results);
-      buffer = buffer.filter(function (hit) {
+      if (!results || !results.length) return;
+      for (var index = 0; index < results.length; index += 1) {
+        var hit = results[index];
         var waiter = pending.get(hit.id);
-        if (!waiter) return false;  // 游戏输入的确认不需要逐条处理
+        if (!waiter) continue;
         pending.delete(hit.id);
         if (hit.ok) waiter.resolve(hit.json ? JSON.parse(hit.json) : null);
         else waiter.reject(new Error(hit.json || "request failed"));
-        return false;
-      });
+      }
     }
+    setInterval(pump, 50);
+
+    var menu = document.getElementById("menu");
 
     function showInfo() {
       request("game.info").then(function (info) {
         document.getElementById("project").textContent = info.project || "-";
         document.getElementById("modules").textContent = String(info.modules == null ? "-" : info.modules);
+        document.getElementById("mode").textContent = info.ui ? "界面（UI）" : "游戏（Gameplay）";
+        menu.classList.toggle("open", info.ui === true);
         if (info.error) document.getElementById("error").textContent = info.error;
       }).catch(function (error) {
         document.getElementById("error").textContent = error.message;
       });
     }
+    setInterval(showInfo, 500);
+    showInfo();
 
-    function sendInput(dt) {
-      if (quitting) return;
-      native["editor.signal"]("game.input", JSON.stringify({
-        seq: seq++,
-        keys: Array.from(keys),
-        dt: dt,
-      }));
+    function closeMenu() {
+      request("game.menu", { open: false }).then(function () {
+        menu.classList.remove("open");
+      }).catch(function () {});
     }
+    document.getElementById("resume").addEventListener("click", closeMenu);
+    document.getElementById("quit").addEventListener("click", function () {
+      request("game.quit").catch(function () {});
+    });
+    window.addEventListener("keydown", function (event) {
+      if (event.code === "Escape" && menu.classList.contains("open")) {
+        closeMenu();
+        event.preventDefault();
+      }
+    });
 
+    var frames = 0;
+    var fpsAt = performance.now();
     function frame(now) {
-      if (quitting) return;
-      pumpResults();
-      var dt = Math.min((now - last) / 1000, 0.1);
-      last = now;
-      sendInput(dt);
       frames += 1;
       if (now - fpsAt >= 500) {
         document.getElementById("fps").textContent = String(Math.round((frames * 1000) / (now - fpsAt)));
@@ -129,46 +175,6 @@
       }
       requestAnimationFrame(frame);
     }
-
-    function keyName(event) {
-      if (event.code) return event.code;
-      if (event.key && event.key.length === 1) {
-        if (/[a-z]/i.test(event.key)) return "Key" + event.key.toUpperCase();
-        if (/[0-9]/.test(event.key)) return "Digit" + event.key;
-      }
-      var byKeyCode = {
-        13: "Enter", 27: "Escape", 32: "Space", 37: "ArrowLeft", 38: "ArrowUp",
-        39: "ArrowRight", 40: "ArrowDown", 16: "ShiftLeft", 17: "ControlLeft", 18: "AltLeft",
-      };
-      return byKeyCode[event.keyCode] || ("VK" + event.keyCode);
-    }
-
-    window.addEventListener("keydown", function (event) {
-      var code = keyName(event);
-      document.getElementById("last-key").textContent =
-        (event.code || "(no-code)") + " | key=" + (event.key || "(none)") +
-        " | keyCode=" + event.keyCode + " → " + code +
-        (event.isComposing ? " | composing" : "");
-      if (code === "Escape") {
-        quitting = true;
-        request("game.quit").catch(function () {});
-        return;
-      }
-      keys.add(code);
-      document.getElementById("keys").textContent = Array.from(keys).join(",");
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].indexOf(code) >= 0) {
-        event.preventDefault();
-      }
-    });
-
-    window.addEventListener("keyup", function (event) {
-      keys.delete(keyName(event));
-      document.getElementById("keys").textContent = Array.from(keys).join(",") || "-";
-    });
-
-    window.addEventListener("blur", function () { keys.clear(); });
-
-    showInfo();
     requestAnimationFrame(frame);
   });
 })();
