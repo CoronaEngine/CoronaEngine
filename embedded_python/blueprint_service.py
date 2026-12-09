@@ -129,5 +129,71 @@ def _now_millis():
     return int(time.time() * 1000)
 
 
+def _validate_save(payload):
+    if not isinstance(payload, dict):
+        raise BridgeError("INVALID_ARGUMENT", "save payload must be an object")
+    blueprint_id = _blueprint_id(payload.get("id"))
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip() or len(name) > 200:
+        raise BridgeError("INVALID_ARGUMENT", "name must be a non-empty string")
+    graph = payload.get("graph")
+    if (not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list)
+            or not isinstance(graph.get("edges"), list)):
+        raise BridgeError("INVALID_ARGUMENT", "graph must hold nodes and edges arrays")
+    if len(graph["nodes"]) > MAX_NODES or len(graph["edges"]) > MAX_EDGES:
+        raise BridgeError("INVALID_ARGUMENT", "graph is too large")
+    variables = payload.get("variables") or []
+    if not isinstance(variables, list):
+        raise BridgeError("INVALID_ARGUMENT", "variables must be an array")
+    source = payload.get("python")
+    if not isinstance(source, str) or not source:
+        raise BridgeError("INVALID_ARGUMENT", "python must be a non-empty string")
+    size = len(source.encode("utf-8")) + len(json.dumps(graph, ensure_ascii=False).encode("utf-8"))
+    if size > MAX_PAYLOAD_BYTES:
+        raise BridgeError("INVALID_ARGUMENT", f"payload is too large: {size} bytes")
+    return blueprint_id, name.strip(), graph, variables, source
+
+
+def save_document(scene, payload):
+    """Validate the generated module, then write it and the graph beside the project.
+
+    The module is written first: if the manifest write then fails, the sha256 in the old
+    manifest no longer matches the module and ``get_document`` reports ``source_stale``,
+    so the next save rewrites both instead of serving a graph that disagrees with code.
+    """
+    root = _open_root()
+    scene_key = _require_scene(scene)
+    blueprint_id, name, graph, variables, source = _validate_save(payload)
+    try:
+        compile(source, f"{blueprint_id}.py", "exec")
+    except SyntaxError as error:
+        line = error.lineno or 1
+        raise BridgeError("BLUEPRINT_SYNTAX_ERROR", f"第 {line} 行：{error.msg}",
+                          details={"line": line}) from error
+
+    module_bytes = source.encode("utf-8")
+    digest = hashlib.sha256(module_bytes).hexdigest()
+    updated_at = _now_millis()
+    document = {
+        "format": SCHEMA,
+        "id": blueprint_id,
+        "name": name,
+        "scene": scene_key,
+        "updated_at": updated_at,
+        "graph": graph,
+        "variables": variables,
+        "python": {"file": f"{blueprint_id}.py", "sha256": digest},
+    }
+    try:
+        _documents_dir(root).mkdir(parents=True, exist_ok=True)
+        atomic_replace(_module_path(root, blueprint_id), module_bytes)
+        atomic_replace(_document_path(root, blueprint_id),
+                       (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    except OSError as error:
+        raise BridgeError("SAVE_FAILED", f"Cannot write blueprint {blueprint_id}: {error}") from error
+    return {"id": blueprint_id, "updated_at": updated_at, "source_stale": False}
+
+
 signals.register("blueprint.list", lambda payload: list_documents(payload.get("scene")))
 signals.register("blueprint.get", lambda payload: get_document(payload.get("scene"), payload.get("id")))
+signals.register("blueprint.save", lambda payload: save_document(payload.get("scene"), payload))

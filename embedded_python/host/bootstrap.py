@@ -108,6 +108,7 @@ def _drain_signals():
         len(payload or ""))
     try:
         import project_service  # noqa: F401  (registers project.open/save/import/close)
+        import blueprint_service  # noqa: F401  (registers blueprint.list/get/save/delete)
         import signals as editor_signals
 
         result = editor_signals.dispatch(name, json.loads(payload) if payload else {})
@@ -118,10 +119,10 @@ def _drain_signals():
         logging.getLogger(__name__).error(
             "event=editor.signal.failed name=%s code=%s request=%s detail=%s",
             name, code, request_id, error, exc_info=True)
-        native.signal_settle(request_id, False, json.dumps({
-            "code": code,
-            "message": str(error),
-        }, ensure_ascii=False))
+        import signals as editor_signals
+
+        native.signal_settle(request_id, False, json.dumps(
+            editor_signals.failure_payload(error), ensure_ascii=False, default=str))
 
 
 def loop():
