@@ -1,0 +1,348 @@
+"""Run generated blueprint modules.
+
+The game runtime loads ``blueprints/*.py``, calls the four handler kinds and drives generator
+handlers one frame at a time. ``ctx`` is the only surface generated code sees, and it lives
+here beside the generator so the two cannot drift.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+
+logger = logging.getLogger("blueprint")
+
+HANDLER_KINDS = ("start", "tick", "key_down", "key_up")
+
+
+@dataclass
+class _Module:
+    blueprint_id: str
+    name: str
+    path: Path
+    namespace: dict
+    line_map: dict
+
+    def handlers(self, kind):
+        table = self.namespace.get("HANDLERS")
+        if not isinstance(table, dict):
+            return ()
+        handlers = table.get(kind)
+        return handlers if isinstance(handlers, (list, tuple)) else ()
+
+
+@dataclass
+class _Invocation:
+    module: _Module
+    kind: str
+    handler: object
+    generator: object
+    remaining: float = 0.0
+
+
+class BlueprintRuntime:
+    """Owns the loaded modules and the handler invocations waiting on a timer."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.modules = []
+        self._active = []
+
+    # ---- loading -------------------------------------------------------
+    def load(self, directory):
+        """Load every ``*.py`` module in `directory`; returns how many loaded."""
+        self.clear()
+        folder = Path(directory)
+        if not folder.is_dir():
+            return 0
+        for path in sorted(folder.glob("*.py")):
+            if path.name.startswith("."):
+                continue
+            module = self._load_one(path)
+            if module is not None:
+                self.modules.append(module)
+        logger.info("event=blueprint.loaded modules=%d", len(self.modules))
+        return len(self.modules)
+
+    def _load_one(self, path):
+        try:
+            source = path.read_text(encoding="utf-8")
+            namespace = {"__name__": f"blueprint_{path.stem}", "__file__": str(path)}
+            exec(compile(source, str(path), "exec"), namespace)
+        except Exception:
+            logger.exception("event=blueprint.load_failed path=%s", path.name)
+            return None
+        handlers = namespace.get("HANDLERS")
+        if not isinstance(handlers, dict):
+            logger.error("event=blueprint.load_failed path=%s detail=no HANDLERS", path.name)
+            return None
+        line_map = {}
+        raw_map = namespace.get("__line_map__")
+        if isinstance(raw_map, dict):
+            for line, node in raw_map.items():
+                try:
+                    line_map[int(line)] = str(node)
+                except (TypeError, ValueError):
+                    continue
+        return _Module(
+            blueprint_id=str(namespace.get("__blueprint_id__") or path.stem),
+            name=str(namespace.get("__blueprint_name__") or path.stem),
+            path=path,
+            namespace=namespace,
+            line_map=line_map,
+        )
+
+    def clear(self):
+        self.modules = []
+        self._active = []
+
+    def module_ids(self):
+        return [module.blueprint_id for module in self.modules]
+
+    # ---- dispatch ------------------------------------------------------
+    def start(self):
+        for module in self.modules:
+            for handler in module.handlers("start"):
+                self._invoke(module, "start", handler)
+
+    def tick(self, dt):
+        dt = max(0.0, float(dt))
+        self._advance(dt)
+        for module in self.modules:
+            for handler in module.handlers("tick"):
+                if self._is_active(module, handler):
+                    # 上一帧还在 wait：同一处理函数不重入，等它跑完。
+                    continue
+                self._invoke(module, "tick", handler, dt=dt)
+
+    def key_down(self, event):
+        self._dispatch("key_down", event)
+
+    def key_up(self, event):
+        self._dispatch("key_up", event)
+
+    def _dispatch(self, kind, event):
+        for module in self.modules:
+            for handler in module.handlers(kind):
+                self._invoke(module, kind, handler, event=event)
+
+    # ---- invocation ----------------------------------------------------
+    def _invoke(self, module, kind, handler, event=None, dt=0.0):
+        try:
+            if kind == "tick":
+                result = handler(self.ctx, dt)
+            elif kind in ("key_down", "key_up"):
+                result = handler(self.ctx, event)
+            else:
+                result = handler(self.ctx)
+        except Exception as error:
+            self._report(module, handler, error)
+            return
+        if not hasattr(result, "__next__"):
+            return
+        entry = _Invocation(module=module, kind=kind, handler=handler, generator=result)
+        if self._step(entry):
+            self._active.append(entry)
+
+    def _step(self, entry):
+        try:
+            value = next(entry.generator)
+        except StopIteration:
+            return False
+        except Exception as error:
+            self._report(entry.module, entry.handler, error)
+            return False
+        entry.remaining = float(value) if isinstance(value, (int, float)) else 0.0
+        return True
+
+    def _advance(self, dt):
+        still = []
+        for entry in self._active:
+            entry.remaining -= dt
+            if entry.remaining > 0:
+                still.append(entry)
+                continue
+            if self._step(entry):
+                still.append(entry)
+        self._active = still
+
+    def _is_active(self, module, handler):
+        return any(entry.module is module and entry.handler is handler for entry in self._active)
+
+    # ---- diagnostics ---------------------------------------------------
+    def _report(self, module, handler, error):
+        node = self._node_for(module, error)
+        name = getattr(handler, "__name__", "handler")
+        logger.error(
+            "event=blueprint.error id=%s handler=%s node=%s detail=%s",
+            module.blueprint_id, name, node or "-", error)
+
+    @staticmethod
+    def _node_for(module, error):
+        line_map = module.line_map or {}
+        if not line_map:
+            return None
+        traceback = getattr(error, "__traceback__", None)
+        node = None
+        while traceback is not None:
+            if traceback.tb_lineno in line_map:
+                node = line_map[traceback.tb_lineno]
+            traceback = traceback.tb_next
+        return node
+
+
+class BridgeContext:
+    """The ``ctx`` generated code sees: scene data through the existing bridge only."""
+
+    def __init__(self, scene, call=None):
+        self.scene = scene
+        self._call = call
+        self._actors = None
+
+    def _invoke(self, name, *args):
+        if self._call is None:
+            import bridge
+
+            return bridge.call(name, *args)
+        return self._call(name, *args)
+
+    # ---- logging and time ----------------------------------------------
+    def log(self, text):
+        logger.info("%s", text)
+
+    def wait(self, seconds):
+        yield max(0.0, float(seconds))
+
+    # ---- actor resolution ----------------------------------------------
+    def _actor_map(self, refresh=False):
+        if self._actors is None or refresh:
+            rows = self._invoke("actor.list", self.scene) or []
+            self._actors = {
+                str(row.get("guid")): row.get("id")
+                for row in rows
+                if isinstance(row, dict) and row.get("guid")
+            }
+        return self._actors
+
+    def _actor_id(self, guid):
+        if not guid:
+            return None
+        found = self._actor_map().get(str(guid))
+        if found is None:
+            found = self._actor_map(refresh=True).get(str(guid))
+        if found is None:
+            # 解析不到的 GUID（含旧版数字 id）不猜：记一条日志，这次调用什么也不做。
+            logger.warning("event=blueprint.actor_missing scene=%s guid=%s", self.scene, guid)
+        return found
+
+    def _transform(self, actor):
+        transform = self._invoke("actor.transform", self.scene, actor) or {}
+        if not isinstance(transform, dict):
+            transform = {}
+        return {
+            "position": list(transform.get("position") or [0.0, 0.0, 0.0]),
+            "rotation": dict(transform.get("rotation") or {}),
+            "scale": list(transform.get("scale") or [1.0, 1.0, 1.0]),
+        }
+
+    def _set_transform(self, guid, transform):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.set_transform", self.scene, actor, transform)
+
+    # ---- actions -------------------------------------------------------
+    def move_actor(self, guid, dx, dy, dz):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        transform = self._transform(actor)
+        position = transform["position"]
+        position = [position[0] + float(dx), position[1] + float(dy), position[2] + float(dz)]
+        transform["position"] = position
+        self._invoke("actor.set_transform", self.scene, actor, transform)
+
+    def set_position(self, guid, x, y, z):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        transform = self._transform(actor)
+        transform["position"] = [float(x), float(y), float(z)]
+        self._invoke("actor.set_transform", self.scene, actor, transform)
+
+    def set_rotation(self, guid, pitch, yaw, roll):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        transform = self._transform(actor)
+        transform["rotation"] = {"pitch": float(pitch), "yaw": float(yaw), "roll": float(roll)}
+        self._invoke("actor.set_transform", self.scene, actor, transform)
+
+    def set_scale(self, guid, sx, sy, sz):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        transform = self._transform(actor)
+        transform["scale"] = [float(sx), float(sy), float(sz)]
+        self._invoke("actor.set_transform", self.scene, actor, transform)
+
+    def set_visible(self, guid, visible):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.set_visible", self.scene, actor, bool(visible))
+
+    def create_actor(self, model, x, y, z):
+        created = self._invoke("actor.create", self.scene, {
+            "name": str(model or ""),
+            "transform": {"position": [float(x), float(y), float(z)]},
+            "geometry": {"model": str(model or "")},
+        })
+        if created is None:
+            return ""
+        try:
+            info = self._invoke("actor.info", self.scene, created) or {}
+        except Exception:
+            info = {}
+        guid = str(info.get("guid") or "")
+        self._actor_map(refresh=True)
+        return guid
+
+    def destroy_actor(self, guid):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.destroy", self.scene, actor)
+        self._actor_map(refresh=True)
+
+    def switch_camera(self, index):
+        cameras = self._invoke("camera.list", self.scene) or []
+        try:
+            chosen = cameras[int(index)]
+        except (IndexError, TypeError, ValueError):
+            logger.warning("event=blueprint.camera_missing scene=%s index=%s", self.scene, index)
+            return
+        self._invoke("camera.set_active", self.scene, chosen.get("id"))
+
+    def play_animation(self, guid, clip, blend_seconds):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.play_animation", self.scene, actor, str(clip or ""),
+                     float(blend_seconds))
+
+    def play_sound(self, path, source_guid, loop, volume):
+        sound = {"path": str(path or ""), "loop": bool(loop), "volume": float(volume)}
+        if source_guid:
+            actor = self._actor_id(source_guid)
+            if actor is None:
+                return None
+            sound["source"] = actor
+        return self._invoke("scene.play_sound", self.scene, sound)
+
+    def position(self, guid):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return (0.0, 0.0, 0.0)
+        position = self._transform(actor)["position"]
+        return (float(position[0]), float(position[1]), float(position[2]))

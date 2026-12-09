@@ -1,0 +1,219 @@
+"""The executor that runs generated blueprint modules.
+
+The runtime is the other half of the generator: it loads ``blueprints/*.py``, dispatches the
+four handler kinds, drives generators one frame at a time, isolates failures and maps them
+back to nodes through ``__line_map__``. ``BridgeContext`` is the only ``ctx`` surface and it
+speaks the existing bridge calls.
+"""
+import logging
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "embedded_python"))
+
+import blueprint_codegen  # noqa: E402
+import blueprint_runtime  # noqa: E402
+
+
+class FakeContext:
+    def __init__(self):
+        self.logs = []
+        self.fail_on = None
+
+    def log(self, text):
+        if self.fail_on and self.fail_on in text:
+            raise RuntimeError("boom")
+        self.logs.append(text)
+
+    def wait(self, seconds):
+        yield float(seconds)
+
+
+def node(node_type, node_id, fields=None):
+    return {"id": node_id, "type": node_type, "position": {"x": 0, "y": 0},
+            "fields": dict(fields or {})}
+
+
+def edge(edge_id, source, source_port, target, target_port):
+    return {"id": edge_id, "source": source, "sourcePort": source_port,
+            "target": target, "targetPort": target_port}
+
+
+def write_module(directory, nodes, edges=None, variables=(), blueprint_id="bp-test-000001"):
+    compiled = blueprint_codegen.compile_graph(
+        {"version": 1, "nodes": nodes, "edges": list(edges or [])}, list(variables),
+        blueprint_id=blueprint_id, blueprint_name="测试")
+    assert compiled["ok"] is True, compiled["diagnostics"]
+    path = Path(directory) / f"{blueprint_id}.py"
+    path.write_text(compiled["source"], encoding="utf-8")
+    return path
+
+
+def test_dispatches_start_tick_and_key_events(tmp_path):
+    write_module(
+        tmp_path,
+        [
+            node("on_start", "n1"), node("log", "n2", {"TEXT": "started"}),
+            node("on_tick", "n3"), node("log", "n4", {"TEXT": "tick"}),
+            node("on_key_down", "n5", {"KEY": "KeyE"}), node("log", "n6", {"TEXT": "pressed"}),
+        ],
+        [
+            edge("e1", "n1", "then", "n2", "exec"),
+            edge("e2", "n3", "then", "n4", "exec"),
+            edge("e3", "n5", "then", "n6", "exec"),
+        ],
+    )
+    ctx = FakeContext()
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    assert runtime.load(tmp_path) == 1
+
+    runtime.start()
+    runtime.tick(1.0 / 60.0)
+    runtime.key_down({"code": "KeyE"})
+    runtime.key_up({"code": "KeyE"})
+
+    assert ctx.logs == ["started", "tick", "pressed"]
+
+
+def test_wait_resumes_after_the_requested_time(tmp_path):
+    write_module(
+        tmp_path,
+        [
+            node("on_start", "n1"), node("log", "n2", {"TEXT": "a"}),
+            node("wait", "n3", {"SECONDS": 0.1}), node("log", "n4", {"TEXT": "b"}),
+        ],
+        [
+            edge("e1", "n1", "then", "n2", "exec"),
+            edge("e2", "n2", "then", "n3", "exec"),
+            edge("e3", "n3", "then", "n4", "exec"),
+        ],
+    )
+    ctx = FakeContext()
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    runtime.load(tmp_path)
+
+    runtime.start()
+    assert ctx.logs == ["a"]
+    runtime.tick(0.05)
+    assert ctx.logs == ["a"]
+    runtime.tick(0.06)
+    assert ctx.logs == ["a", "b"]
+
+
+def test_a_failing_handler_is_isolated_and_reports_its_node(tmp_path, caplog):
+    write_module(
+        tmp_path,
+        [
+            node("on_key_down", "n1", {"KEY": "KeyE"}), node("log", "n2", {"TEXT": "boom"}),
+            node("on_key_down", "n3", {"KEY": "KeyE"}), node("log", "n4", {"TEXT": "second"}),
+        ],
+        [
+            edge("e1", "n1", "then", "n2", "exec"),
+            edge("e2", "n3", "then", "n4", "exec"),
+        ],
+    )
+    ctx = FakeContext()
+    ctx.fail_on = "boom"
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    runtime.load(tmp_path)
+
+    with caplog.at_level(logging.ERROR, logger="blueprint"):
+        runtime.key_down({"code": "KeyE"})
+
+    assert ctx.logs == ["second"]
+    assert "event=blueprint.error" in caplog.text
+    assert "node=n2" in caplog.text
+
+
+def test_a_waiting_tick_handler_is_not_reentered(tmp_path):
+    write_module(
+        tmp_path,
+        [
+            node("on_tick", "n1"), node("log", "n2", {"TEXT": "t"}),
+            node("wait", "n3", {"SECONDS": 0.2}), node("log", "n4", {"TEXT": "done"}),
+        ],
+        [
+            edge("e1", "n1", "then", "n2", "exec"),
+            edge("e2", "n2", "then", "n3", "exec"),
+            edge("e3", "n3", "then", "n4", "exec"),
+        ],
+    )
+    ctx = FakeContext()
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    runtime.load(tmp_path)
+
+    runtime.tick(0.0)
+    assert ctx.logs == ["t"]
+    runtime.tick(0.1)
+    assert ctx.logs == ["t"]
+    runtime.tick(0.1)
+    assert ctx.logs == ["t", "done", "t"]
+
+
+def test_load_skips_a_module_without_handlers(tmp_path):
+    write_module(tmp_path, [node("on_start", "n1")], blueprint_id="bp-test-000001")
+    (tmp_path / "bp-test-000002.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "broken.py").write_text("def broken(:\n", encoding="utf-8")
+
+    runtime = blueprint_runtime.BlueprintRuntime(FakeContext())
+    assert runtime.load(tmp_path) == 1
+    assert runtime.module_ids() == ["bp-test-000001"]
+    assert blueprint_runtime.BlueprintRuntime(FakeContext()).load(tmp_path / "missing") == 0
+
+
+class FakeBridge:
+    def __init__(self):
+        self.calls = []
+        self.actors = [{"id": 3, "guid": "g-1"}]
+        self.transforms = {3: {"position": [1.0, 2.0, 3.0],
+                               "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0},
+                               "scale": [1.0, 1.0, 1.0]}}
+        self.cameras = [{"id": 7}, {"id": 8}]
+
+    def __call__(self, name, *args):
+        self.calls.append((name, args))
+        if name == "actor.list":
+            return list(self.actors)
+        if name == "actor.transform":
+            return dict(self.transforms[args[1]])
+        if name == "actor.set_transform":
+            self.transforms[args[1]] = args[2]
+            return None
+        if name == "actor.set_visible":
+            return None
+        if name == "camera.list":
+            return list(self.cameras)
+        if name == "camera.set_active":
+            return None
+        if name == "scene.play_sound":
+            return 42
+        raise AssertionError(f"unexpected call {name}")
+
+
+def test_bridge_context_resolves_guids_and_calls_the_bridge():
+    fake = FakeBridge()
+    ctx = blueprint_runtime.BridgeContext(5, call=fake)
+
+    assert ctx.position("g-1") == (1.0, 2.0, 3.0)
+    ctx.move_actor("g-1", 0.0, 1.0, 0.0)
+    assert fake.transforms[3]["position"] == [1.0, 3.0, 3.0]
+
+    ctx.set_visible("g-1", False)
+    ctx.play_sound("a.wav", "g-1", False, 1.0)
+    ctx.switch_camera(1)
+    sound = [args for name, args in fake.calls if name == "scene.play_sound"][0]
+    assert sound[1]["source"] == 3
+    assert ("camera.set_active", (5, 8)) in fake.calls
+
+
+def test_bridge_context_ignores_an_unknown_guid(caplog):
+    fake = FakeBridge()
+    ctx = blueprint_runtime.BridgeContext(5, call=fake)
+    with caplog.at_level(logging.WARNING, logger="blueprint"):
+        ctx.move_actor("g-missing", 1.0, 0.0, 0.0)
+        ctx.set_visible("g-missing", True)
+    assert not [name for name, _ in fake.calls if name == "actor.set_transform"]
+    assert "event=blueprint.actor_missing" in caplog.text
