@@ -4,6 +4,8 @@
 
 #include <cmath>
 
+#include "../input_mode.h"
+
 namespace Corona::Systems::UI {
 
 // ============================================================================
@@ -329,7 +331,8 @@ EventProcessResult SDLEventHandler::process_events(
 
             case SDL_EVENT_WINDOW_FOCUS_GAINED:
                 if (SDL_Window* focused_window = SDL_GetWindowFromID(event.window.windowID);
-                    focused_window && !SDL_TextInputActive(focused_window)) {
+                    focused_window && !game_mode_enabled() &&
+                    !SDL_TextInputActive(focused_window)) {
                     SDL_StartTextInput(focused_window);
                 }
                 break;

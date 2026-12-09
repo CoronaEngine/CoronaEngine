@@ -18,6 +18,7 @@
 #include "cef/browser_manager.h"
 #include "cef/cef_client.h"
 #include "imgui/imgui_platform.h"
+#include "input_mode.h"
 #include <imgui.h>
 #include <backends/imgui_impl_sdl3.h>
 
@@ -78,7 +79,10 @@ bool initialize_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& vulk
     }
 
     SDL_SetWindowPosition(window, initial_x, initial_y);
-    SDL_StartTextInput(window);
+    // 游戏模式不开启文本输入（否则中文输入法先吃掉按键，页面收不到 keydown）。
+    if (!game_mode_enabled()) {
+        SDL_StartTextInput(window);
+    }
     SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "1");
     BrowserManager::instance().set_main_window(window);
 
