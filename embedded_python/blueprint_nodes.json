@@ -1,0 +1,1353 @@
+[
+ {
+  "type": "on_start",
+  "label": "当游戏开始",
+  "category": "events",
+  "tooltip": "游戏开始后执行一次",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "开始",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "on_tick",
+  "label": "每帧执行",
+  "category": "events",
+  "tooltip": "每一帧执行一次",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "每帧",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "on_key_down",
+  "label": "当按下键",
+  "category": "events",
+  "tooltip": "按下指定键时执行；按住不放会重复触发",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "按下",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "KEY",
+    "kind": "key",
+    "label": "按键",
+    "options": [
+     {
+      "value": "Space",
+      "label": "空格"
+     },
+     {
+      "value": "Enter",
+      "label": "回车"
+     },
+     {
+      "value": "Escape",
+      "label": "Esc"
+     },
+     {
+      "value": "KeyW",
+      "label": "W"
+     },
+     {
+      "value": "KeyA",
+      "label": "A"
+     },
+     {
+      "value": "KeyS",
+      "label": "S"
+     },
+     {
+      "value": "KeyD",
+      "label": "D"
+     },
+     {
+      "value": "ArrowUp",
+      "label": "上"
+     },
+     {
+      "value": "ArrowDown",
+      "label": "下"
+     },
+     {
+      "value": "ArrowLeft",
+      "label": "左"
+     },
+     {
+      "value": "ArrowRight",
+      "label": "右"
+     },
+     {
+      "value": "KeyJ",
+      "label": "J"
+     },
+     {
+      "value": "KeyK",
+      "label": "K"
+     }
+    ],
+    "default": "Space"
+   }
+  ]
+ },
+ {
+  "type": "on_key_up",
+  "label": "当松开键",
+  "category": "events",
+  "tooltip": "松开指定键时执行一次",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "松开",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "KEY",
+    "kind": "key",
+    "label": "按键",
+    "options": [
+     {
+      "value": "Space",
+      "label": "空格"
+     },
+     {
+      "value": "Enter",
+      "label": "回车"
+     },
+     {
+      "value": "Escape",
+      "label": "Esc"
+     },
+     {
+      "value": "KeyW",
+      "label": "W"
+     },
+     {
+      "value": "KeyA",
+      "label": "A"
+     },
+     {
+      "value": "KeyS",
+      "label": "S"
+     },
+     {
+      "value": "KeyD",
+      "label": "D"
+     },
+     {
+      "value": "ArrowUp",
+      "label": "上"
+     },
+     {
+      "value": "ArrowDown",
+      "label": "下"
+     },
+     {
+      "value": "ArrowLeft",
+      "label": "左"
+     },
+     {
+      "value": "ArrowRight",
+      "label": "右"
+     },
+     {
+      "value": "KeyJ",
+      "label": "J"
+     },
+     {
+      "value": "KeyK",
+      "label": "K"
+     }
+    ],
+    "default": "Space"
+   }
+  ]
+ },
+ {
+  "type": "move_actor",
+  "label": "移动对象",
+  "category": "actions",
+  "tooltip": "按世界坐标位移移动对象（单位：米）",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "DX",
+    "label": "x",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "DY",
+    "label": "y",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "DZ",
+    "label": "z",
+    "type": "number",
+    "default": 0
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "set_position",
+  "label": "设置对象位置",
+  "category": "actions",
+  "tooltip": "把对象放到指定位置（单位：米）",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "X",
+    "label": "x",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "Y",
+    "label": "y",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "Z",
+    "label": "z",
+    "type": "number",
+    "default": 0
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "set_rotation",
+  "label": "设置对象旋转",
+  "category": "actions",
+  "tooltip": "设置对象的欧拉角（单位：度）",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "PITCH",
+    "label": "俯仰",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "YAW",
+    "label": "偏航",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "ROLL",
+    "label": "翻滚",
+    "type": "number",
+    "default": 0
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "set_scale",
+  "label": "设置对象缩放",
+  "category": "actions",
+  "tooltip": "设置对象的缩放倍数，1 表示原始大小",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "SX",
+    "label": "x",
+    "type": "number",
+    "default": 1
+   },
+   {
+    "id": "SY",
+    "label": "y",
+    "type": "number",
+    "default": 1
+   },
+   {
+    "id": "SZ",
+    "label": "z",
+    "type": "number",
+    "default": 1
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "set_visible",
+  "label": "显示/隐藏对象",
+  "category": "actions",
+  "tooltip": "显示或隐藏对象",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   },
+   {
+    "id": "VISIBLE",
+    "kind": "select",
+    "label": "状态",
+    "options": [
+     {
+      "value": "true",
+      "label": "显示"
+     },
+     {
+      "value": "false",
+      "label": "隐藏"
+     }
+    ],
+    "default": "true"
+   }
+  ]
+ },
+ {
+  "type": "create_actor",
+  "label": "创建对象",
+  "category": "actions",
+  "tooltip": "按模型路径创建对象；模型需先在资产面板导入",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "X",
+    "label": "x",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "Y",
+    "label": "y",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "Z",
+    "label": "z",
+    "type": "number",
+    "default": 0
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "MODEL",
+    "kind": "text",
+    "label": "模型",
+    "default": "assets/wolf/fbx/Wolf.fbx"
+   }
+  ]
+ },
+ {
+  "type": "destroy_actor",
+  "label": "删除对象",
+  "category": "actions",
+  "tooltip": "从场景里删除该对象",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "switch_camera",
+  "label": "切换相机",
+  "category": "actions",
+  "tooltip": "把当前渲染相机切换成场景里的第几个相机（从 0 数）",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "CAMERA_INDEX",
+    "kind": "number",
+    "label": "相机序号",
+    "default": 0
+   }
+  ]
+ },
+ {
+  "type": "log",
+  "label": "打印日志",
+  "category": "actions",
+  "tooltip": "把内容输出到运行日志",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "TEXT",
+    "label": "内容",
+    "type": "any",
+    "default": "你好"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "wait",
+  "label": "延时",
+  "category": "actions",
+  "tooltip": "暂停该蓝图一段时间（单位：秒）",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "SECONDS",
+    "label": "秒",
+    "type": "number",
+    "default": 1
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "play_animation",
+  "label": "播放动画",
+  "category": "actions",
+  "tooltip": "让对象播放模型自带的动画片段",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "BLEND",
+    "label": "过渡秒数",
+    "type": "number",
+    "default": 0.2
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   },
+   {
+    "id": "CLIP",
+    "kind": "text",
+    "label": "动画名",
+    "default": ""
+   }
+  ]
+ },
+ {
+  "type": "play_sound",
+  "label": "播放音效",
+  "category": "actions",
+  "tooltip": "播放一个音频文件；来源对象留空表示场景音",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "VOLUME",
+    "label": "音量",
+    "type": "number",
+    "default": 1
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "PATH",
+    "kind": "text",
+    "label": "音频",
+    "default": ""
+   },
+   {
+    "id": "LOOP",
+    "kind": "select",
+    "label": "循环",
+    "options": [
+     {
+      "value": "true",
+      "label": "循环"
+     },
+     {
+      "value": "false",
+      "label": "一次"
+     }
+    ],
+    "default": "false"
+   },
+   {
+    "id": "SOURCE",
+    "kind": "actor",
+    "label": "来源对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "get_position",
+  "label": "对象位置",
+  "category": "actions",
+  "tooltip": "读取对象当前的世界坐标（米）",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "X",
+    "label": "x",
+    "type": "number"
+   },
+   {
+    "id": "Y",
+    "label": "y",
+    "type": "number"
+   },
+   {
+    "id": "Z",
+    "label": "z",
+    "type": "number"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "set_var",
+  "label": "设置变量",
+  "category": "variables",
+  "tooltip": "把变量设成指定内容；没有变量时先在右栏新建",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "VALUE",
+    "label": "值",
+    "type": "any",
+    "default": ""
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "VAR",
+    "kind": "variable",
+    "label": "变量",
+    "default": ""
+   }
+  ]
+ },
+ {
+  "type": "change_var",
+  "label": "修改变量",
+  "category": "variables",
+  "tooltip": "在变量原来的数值上加减乘",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "VALUE",
+    "label": "值",
+    "type": "number",
+    "default": 1
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "VAR",
+    "kind": "variable",
+    "label": "变量",
+    "default": ""
+   },
+   {
+    "id": "OP",
+    "kind": "select",
+    "label": "运算",
+    "options": [
+     {
+      "value": "ADD",
+      "label": "+"
+     },
+     {
+      "value": "SUB",
+      "label": "-"
+     },
+     {
+      "value": "MUL",
+      "label": "×"
+     }
+    ],
+    "default": "ADD"
+   }
+  ]
+ },
+ {
+  "type": "get_var",
+  "label": "变量值",
+  "category": "variables",
+  "tooltip": "读取变量的当前值",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "值",
+    "type": "any"
+   }
+  ],
+  "fields": [
+   {
+    "id": "VAR",
+    "kind": "variable",
+    "label": "变量",
+    "default": ""
+   }
+  ]
+ },
+ {
+  "type": "branch",
+  "label": "分支",
+  "category": "control",
+  "tooltip": "条件为真走「真」出口，否则走「假」出口",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "COND",
+    "label": "条件",
+    "type": "boolean",
+    "default": "true"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "真",
+    "type": "exec"
+   },
+   {
+    "id": "else",
+    "label": "假",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "repeat",
+  "label": "重复",
+  "category": "control",
+  "tooltip": "把「循环体」重复执行指定次数，结束后走「结束」",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "TIMES",
+    "label": "次数",
+    "type": "number",
+    "default": 3
+   }
+  ],
+  "outputs": [
+   {
+    "id": "body",
+    "label": "循环体",
+    "type": "exec"
+   },
+   {
+    "id": "done",
+    "label": "结束",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "while",
+  "label": "当条件成立重复",
+  "category": "control",
+  "tooltip": "条件为真时反复执行「循环体」，为假后走「结束」",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "COND",
+    "label": "条件",
+    "type": "boolean",
+    "default": "true"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "body",
+    "label": "循环体",
+    "type": "exec"
+   },
+   {
+    "id": "done",
+    "label": "结束",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "break",
+  "label": "跳出循环",
+  "category": "control",
+  "tooltip": "立即离开当前循环",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": []
+ },
+ {
+  "type": "number",
+  "label": "数字",
+  "category": "math",
+  "tooltip": "一个固定的数字",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "number"
+   }
+  ],
+  "fields": [
+   {
+    "id": "NUM",
+    "kind": "number",
+    "label": "值",
+    "default": 0
+   }
+  ]
+ },
+ {
+  "type": "arithmetic",
+  "label": "四则运算",
+  "category": "math",
+  "tooltip": "两个数字做加减乘除、取余或乘方",
+  "inputs": [
+   {
+    "id": "A",
+    "label": "A",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "B",
+    "label": "B",
+    "type": "number",
+    "default": 0
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "number"
+   }
+  ],
+  "fields": [
+   {
+    "id": "OP",
+    "kind": "select",
+    "label": "运算",
+    "options": [
+     {
+      "value": "ADD",
+      "label": "+"
+     },
+     {
+      "value": "SUB",
+      "label": "-"
+     },
+     {
+      "value": "MUL",
+      "label": "×"
+     },
+     {
+      "value": "DIV",
+      "label": "÷"
+     },
+     {
+      "value": "MOD",
+      "label": "%"
+     },
+     {
+      "value": "POW",
+      "label": "^"
+     }
+    ],
+    "default": "ADD"
+   }
+  ]
+ },
+ {
+  "type": "math_round",
+  "label": "取整/绝对值",
+  "category": "math",
+  "tooltip": "对数字做取整、绝对值或开方",
+  "inputs": [
+   {
+    "id": "NUM",
+    "label": "数字",
+    "type": "number",
+    "default": 0
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "number"
+   }
+  ],
+  "fields": [
+   {
+    "id": "OP",
+    "kind": "select",
+    "label": "运算",
+    "options": [
+     {
+      "value": "FLOOR",
+      "label": "取整"
+     },
+     {
+      "value": "ROUND",
+      "label": "四舍五入"
+     },
+     {
+      "value": "CEIL",
+      "label": "向上取整"
+     },
+     {
+      "value": "ABS",
+      "label": "绝对值"
+     },
+     {
+      "value": "SQRT",
+      "label": "平方根"
+     }
+    ],
+    "default": "FLOOR"
+   }
+  ]
+ },
+ {
+  "type": "random_int",
+  "label": "随机整数",
+  "category": "math",
+  "tooltip": "包含两端的随机整数",
+  "inputs": [
+   {
+    "id": "MIN",
+    "label": "最小",
+    "type": "number",
+    "default": 1
+   },
+   {
+    "id": "MAX",
+    "label": "最大",
+    "type": "number",
+    "default": 10
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "number"
+   }
+  ]
+ },
+ {
+  "type": "random_float",
+  "label": "随机小数",
+  "category": "math",
+  "tooltip": "在区间内取随机小数",
+  "inputs": [
+   {
+    "id": "MIN",
+    "label": "最小",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "MAX",
+    "label": "最大",
+    "type": "number",
+    "default": 1
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "number"
+   }
+  ]
+ },
+ {
+  "type": "compare",
+  "label": "比较",
+  "category": "logic",
+  "tooltip": "比较两个数字，得到真或假",
+  "inputs": [
+   {
+    "id": "A",
+    "label": "A",
+    "type": "number",
+    "default": 0
+   },
+   {
+    "id": "B",
+    "label": "B",
+    "type": "number",
+    "default": 0
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "boolean"
+   }
+  ],
+  "fields": [
+   {
+    "id": "OP",
+    "kind": "select",
+    "label": "比较",
+    "options": [
+     {
+      "value": "EQ",
+      "label": "="
+     },
+     {
+      "value": "NEQ",
+      "label": "≠"
+     },
+     {
+      "value": "LT",
+      "label": "<"
+     },
+     {
+      "value": "LTE",
+      "label": "≤"
+     },
+     {
+      "value": "GT",
+      "label": ">"
+     },
+     {
+      "value": "GTE",
+      "label": "≥"
+     }
+    ],
+    "default": "EQ"
+   }
+  ]
+ },
+ {
+  "type": "logic_op",
+  "label": "与/或",
+  "category": "logic",
+  "tooltip": "两个条件同时成立（且）或任一成立（或）",
+  "inputs": [
+   {
+    "id": "A",
+    "label": "A",
+    "type": "boolean",
+    "default": "true"
+   },
+   {
+    "id": "B",
+    "label": "B",
+    "type": "boolean",
+    "default": "false"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "boolean"
+   }
+  ],
+  "fields": [
+   {
+    "id": "OP",
+    "kind": "select",
+    "label": "运算",
+    "options": [
+     {
+      "value": "AND",
+      "label": "且"
+     },
+     {
+      "value": "OR",
+      "label": "或"
+     }
+    ],
+    "default": "AND"
+   }
+  ]
+ },
+ {
+  "type": "not",
+  "label": "非",
+  "category": "logic",
+  "tooltip": "把真变成假、假变成真",
+  "inputs": [
+   {
+    "id": "A",
+    "label": "条件",
+    "type": "boolean",
+    "default": "true"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "boolean"
+   }
+  ]
+ },
+ {
+  "type": "bool",
+  "label": "真值",
+  "category": "logic",
+  "tooltip": "固定的真或假",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "boolean"
+   }
+  ],
+  "fields": [
+   {
+    "id": "BOOL",
+    "kind": "select",
+    "label": "值",
+    "options": [
+     {
+      "value": "true",
+      "label": "真"
+     },
+     {
+      "value": "false",
+      "label": "假"
+     }
+    ],
+    "default": "true"
+   }
+  ]
+ },
+ {
+  "type": "text",
+  "label": "文本",
+  "category": "text",
+  "tooltip": "一段固定文本",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "text"
+   }
+  ],
+  "fields": [
+   {
+    "id": "TEXT",
+    "kind": "text",
+    "label": "值",
+    "default": "你好"
+   }
+  ]
+ },
+ {
+  "type": "join",
+  "label": "拼接文本",
+  "category": "text",
+  "tooltip": "把两个文本接成一个",
+  "inputs": [
+   {
+    "id": "A",
+    "label": "A",
+    "type": "text",
+    "default": "你好"
+   },
+   {
+    "id": "B",
+    "label": "B",
+    "type": "text",
+    "default": "世界"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "text"
+   }
+  ]
+ },
+ {
+  "type": "length",
+  "label": "文本长度",
+  "category": "text",
+  "tooltip": "文本包含多少个字符",
+  "inputs": [
+   {
+    "id": "TEXT",
+    "label": "文本",
+    "type": "text",
+    "default": "你好"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "number"
+   }
+  ]
+ },
+ {
+  "type": "contains",
+  "label": "文本包含",
+  "category": "text",
+  "tooltip": "前一段文本里是否出现后一段",
+  "inputs": [
+   {
+    "id": "TEXT",
+    "label": "文本",
+    "type": "text",
+    "default": "你好世界"
+   },
+   {
+    "id": "PART",
+    "label": "部分",
+    "type": "text",
+    "default": "世界"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "value",
+    "label": "结果",
+    "type": "boolean"
+   }
+  ]
+ }
+]

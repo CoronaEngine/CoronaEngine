@@ -60,6 +60,7 @@ SCENE = {
     "NO_SCENE_KEY",           # the live scene is not one of the open project's scenes
     "BLUEPRINT_NOT_FOUND",    # no blueprint document with that id in this project scene
     "BLUEPRINT_SYNTAX_ERROR", # the generated module does not parse; details carry the line
+    "BLUEPRINT_COMPILE_ERROR",# the graph has node-level errors; details carry the diagnostics
     "CAPTURE_FAILED",         # the screenshot could not be taken
     "COMPONENT_NOT_FOUND",    # the imported model has no such component
     "INVALID_BOUNDS",         # the requested rectangle is degenerate

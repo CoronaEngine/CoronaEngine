@@ -69,14 +69,16 @@ C++ 只按名字解析两个入口（[python_api.cpp](../src/systems/script/pyth
 `import` / `close`，以及蓝图类 `blueprint.list` / `get` / `save` / `delete`。C++ 侧只有一张 64 条
 的信箱和三个函数，新增编辑器功能不需要再动 C++。
 
-蓝图方向没有新增动态函数：页面编译出 Python，把图和源码装进**同一条** payload，Python 侧校验后写
+蓝图方向没有新增动态函数：页面只发**节点图**，Python 侧 `blueprint_codegen` 生成源码，校验后写
 `<project>/blueprints/<id>.json` 与 `<id>.py`（`.py` 自带 `__line_map__`，运行时按它回溯节点）。
+生成器与运行时同仓库，蓝图侧不需要知道 `ctx` 接口。
 
 | 名字 | 请求 payload | 结果 |
 |---|---|---|
 | `blueprint.list` | `{scene}` | `{scene_id, documents:[{id,name,updated_at}]}` |
 | `blueprint.get` | `{scene, id}` | `{id,name,updated_at,graph,variables,source,source_stale}` |
-| `blueprint.save` | `{scene, id, name, graph, variables, python}` | `{id,updated_at,source_stale}` |
+| `blueprint.render` | `{scene, id?, name, graph, variables}` | `{source, line_map, diagnostics, ok, handler_count}`（不写盘） |
+| `blueprint.save` | `{scene, id, name, graph, variables}` | `{id,updated_at,source_stale}` |
 | `blueprint.delete` | `{scene, id}` | `{deleted}` |
 
 ## 值形状

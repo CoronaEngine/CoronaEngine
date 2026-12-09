@@ -13,6 +13,7 @@ import re
 import time
 from pathlib import Path
 
+import blueprint_codegen
 import project_service
 import signals
 from archive.portable import atomic_replace
@@ -150,20 +151,32 @@ def _validate_save(payload):
     variables = payload.get("variables") or []
     if not isinstance(variables, list):
         raise BridgeError("INVALID_ARGUMENT", "variables must be an array")
-    source = payload.get("python")
-    if not isinstance(source, str) or not source:
-        raise BridgeError("INVALID_ARGUMENT", "python must be a non-empty string")
-    size = (len(source.encode("utf-8"))
-            + len(json.dumps(graph, ensure_ascii=False).encode("utf-8"))
+    size = (len(json.dumps(graph, ensure_ascii=False).encode("utf-8"))
             + len(json.dumps(variables, ensure_ascii=False).encode("utf-8"))
             + len(name.encode("utf-8")))
     if size > MAX_PAYLOAD_BYTES:
         raise BridgeError("INVALID_ARGUMENT", f"payload is too large: {size} bytes")
-    return blueprint_id, name.strip(), graph, variables, source
+    return blueprint_id, name.strip(), graph, variables
+
+
+def _generate(blueprint_id, name, graph, variables):
+    """Graph → module. Errors are the caller's to act on; a generator bug is ours."""
+    result = blueprint_codegen.compile_graph(
+        graph, variables, blueprint_id=blueprint_id, blueprint_name=name)
+    if not result["ok"]:
+        raise BridgeError("BLUEPRINT_COMPILE_ERROR", "蓝图有错误，未保存",
+                          details={"diagnostics": result["diagnostics"]})
+    try:
+        compile(result["source"], f"{blueprint_id}.py", "exec")
+    except SyntaxError as error:
+        line = error.lineno or 1
+        raise BridgeError("BLUEPRINT_SYNTAX_ERROR", f"第 {line} 行：{error.msg}",
+                          details={"line": line}) from error
+    return result["source"]
 
 
 def save_document(scene, payload):
-    """Validate the generated module, then write it and the graph beside the project.
+    """Compile the graph, then write the module and the graph beside the project.
 
     The module is written first: if the manifest write then fails, the sha256 in the old
     manifest no longer matches the module and ``get_document`` reports ``source_stale``,
@@ -171,13 +184,8 @@ def save_document(scene, payload):
     """
     root = _open_root()
     scene_key = _require_scene(scene)
-    blueprint_id, name, graph, variables, source = _validate_save(payload)
-    try:
-        compile(source, f"{blueprint_id}.py", "exec")
-    except SyntaxError as error:
-        line = error.lineno or 1
-        raise BridgeError("BLUEPRINT_SYNTAX_ERROR", f"第 {line} 行：{error.msg}",
-                          details={"line": line}) from error
+    blueprint_id, name, graph, variables = _validate_save(payload)
+    source = _generate(blueprint_id, name, graph, variables)
 
     module_bytes = source.encode("utf-8")
     digest = hashlib.sha256(module_bytes).hexdigest()
@@ -229,7 +237,38 @@ def delete_document(scene, blueprint_id):
     return {"deleted": removed}
 
 
+def render_document(scene, payload):
+    """Compile without writing: the editor's preview round trip."""
+    _open_root()
+    _require_scene(scene)
+    if not isinstance(payload, dict):
+        raise BridgeError("INVALID_ARGUMENT", "render payload must be an object")
+    raw_id = payload.get("id")
+    blueprint_id = _blueprint_id(raw_id) if raw_id else "bp-preview-000000"
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise BridgeError("INVALID_ARGUMENT", "name must be a non-empty string")
+    graph = payload.get("graph")
+    if (not isinstance(graph, dict) or not isinstance(graph.get("nodes"), list)
+            or not isinstance(graph.get("edges"), list)):
+        raise BridgeError("INVALID_ARGUMENT", "graph must hold nodes and edges arrays")
+    variables = payload.get("variables") or []
+    if not isinstance(variables, list):
+        raise BridgeError("INVALID_ARGUMENT", "variables must be an array")
+    result = blueprint_codegen.compile_graph(
+        graph, variables, blueprint_id=blueprint_id, blueprint_name=name.strip())
+    return {
+        "source": result["source"],
+        "line_map": [{"line": line, "node_id": node_id}
+                     for line, node_id in result["line_map"].items()],
+        "diagnostics": result["diagnostics"],
+        "ok": result["ok"],
+        "handler_count": result["handler_count"],
+    }
+
+
 signals.register("blueprint.list", lambda payload: list_documents(payload.get("scene")))
 signals.register("blueprint.get", lambda payload: get_document(payload.get("scene"), payload.get("id")))
+signals.register("blueprint.render", lambda payload: render_document(payload.get("scene"), payload))
 signals.register("blueprint.save", lambda payload: save_document(payload.get("scene"), payload))
 signals.register("blueprint.delete", lambda payload: delete_document(payload.get("scene"), payload.get("id")))
