@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Corona Game</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    color: #f2f5f8;
+    user-select: none;
+  }
+  #hud {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(10, 14, 18, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 13px;
+    line-height: 1.7;
+    min-width: 220px;
+  }
+  #hud b { color: #7dd3fc; font-weight: 600; }
+  #hud .error { color: #fca5a5; white-space: pre-wrap; }
+  #hint {
+    position: absolute;
+    left: 16px;
+    bottom: 14px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(10, 14, 18, 0.6);
+    font-size: 12px;
+    color: rgba(242, 245, 248, 0.75);
+  }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div>工程：<b id="project">加载中…</b></div>
+  <div>蓝图：<b id="modules">-</b></div>
+  <div>帧率：<b id="fps">-</b></div>
+  <div>按键：<b id="keys">-</b></div>
+  <div>最近：<b id="last-key">-</b></div>
+  <div id="error" class="error"></div>
+</div>
+<div id="hint">按 E 触发蓝图事件 · 按住键每帧发送状态 · ESC 退出</div>
+<script>
+(function () {
+  "use strict";
+
+  function bridge() {
+    return window.coronaNative && typeof window.coronaNative["editor.signal"] === "function"
+      ? window.coronaNative
+      : null;
+  }
+
+  function waitForBridge(callback) {
+    var native = bridge();
+    if (native) return callback(native);
+    setTimeout(function () { waitForBridge(callback); }, 100);
+  }
+
+  waitForBridge(function (native) {
+    var keys = new Set();
+    var seq = 0;
+    var last = performance.now();
+    var frames = 0;
+    var fpsAt = last;
+    var quitting = false;
+    var pending = new Map();
+    var buffer = [];
+
+    function request(name, payload) {
+      return new Promise(function (resolve, reject) {
+        var id = native["editor.signal"](name, JSON.stringify(payload || {}));
+        if (!id) return reject(new Error("信号队列已满"));
+        pending.set(id, { resolve: resolve, reject: reject });
+      });
+    }
+
+    function pumpResults() {
+      var results = native["editor.results"]();
+      if (results && results.length) buffer = buffer.concat(results);
+      buffer = buffer.filter(function (hit) {
+        var waiter = pending.get(hit.id);
+        if (!waiter) return false;  // 游戏输入的确认不需要逐条处理
+        pending.delete(hit.id);
+        if (hit.ok) waiter.resolve(hit.json ? JSON.parse(hit.json) : null);
+        else waiter.reject(new Error(hit.json || "request failed"));
+        return false;
+      });
+    }
+
+    function showInfo() {
+      request("game.info").then(function (info) {
+        document.getElementById("project").textContent = info.project || "-";
+        document.getElementById("modules").textContent = String(info.modules == null ? "-" : info.modules);
+        if (info.error) document.getElementById("error").textContent = info.error;
+      }).catch(function (error) {
+        document.getElementById("error").textContent = error.message;
+      });
+    }
+
+    function sendInput(dt) {
+      if (quitting) return;
+      native["editor.signal"]("game.input", JSON.stringify({
+        seq: seq++,
+        keys: Array.from(keys),
+        dt: dt,
+      }));
+    }
+
+    function frame(now) {
+      if (quitting) return;
+      pumpResults();
+      var dt = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      sendInput(dt);
+      frames += 1;
+      if (now - fpsAt >= 500) {
+        document.getElementById("fps").textContent = String(Math.round((frames * 1000) / (now - fpsAt)));
+        frames = 0;
+        fpsAt = now;
+      }
+      requestAnimationFrame(frame);
+    }
+
+    function keyName(event) {
+      if (event.code) return event.code;
+      if (event.key && event.key.length === 1) {
+        if (/[a-z]/i.test(event.key)) return "Key" + event.key.toUpperCase();
+        if (/[0-9]/.test(event.key)) return "Digit" + event.key;
+      }
+      var byKeyCode = {
+        13: "Enter", 27: "Escape", 32: "Space", 37: "ArrowLeft", 38: "ArrowUp",
+        39: "ArrowRight", 40: "ArrowDown", 16: "ShiftLeft", 17: "ControlLeft", 18: "AltLeft",
+      };
+      return byKeyCode[event.keyCode] || ("VK" + event.keyCode);
+    }
+
+    window.addEventListener("keydown", function (event) {
+      var code = keyName(event);
+      document.getElementById("last-key").textContent =
+        (event.code || "(no-code)") + " | key=" + (event.key || "(none)") +
+        " | keyCode=" + event.keyCode + " → " + code +
+        (event.isComposing ? " | composing" : "");
+      if (code === "Escape") {
+        quitting = true;
+        request("game.quit").catch(function () {});
+        return;
+      }
+      keys.add(code);
+      document.getElementById("keys").textContent = Array.from(keys).join(",");
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].indexOf(code) >= 0) {
+        event.preventDefault();
+      }
+    });
+
+    window.addEventListener("keyup", function (event) {
+      keys.delete(keyName(event));
+      document.getElementById("keys").textContent = Array.from(keys).join(",") || "-";
+    });
+
+    window.addEventListener("blur", function () { keys.clear(); });
+
+    showInfo();
+    requestAnimationFrame(frame);
+  });
+})();
+</script>
+</body>
+</html>

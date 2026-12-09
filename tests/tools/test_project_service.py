@@ -282,7 +282,14 @@ def test_the_registered_signal_names_are_stable():
     # expected set does not depend on which test file pytest collected first.
     import blueprint_service  # noqa: F401
 
-    assert signals.names() == ["blueprint.delete", "blueprint.get", "blueprint.list",
-                               "blueprint.render", "blueprint.save", "project.close",
-                               "project.create", "project.current", "project.import",
-                               "project.open", "project.recent", "project.save"]
+    editor_names = {
+        "project.close", "project.create", "project.current", "project.import",
+        "project.open", "project.recent", "project.save",
+        "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
+        "blueprint.save",
+    }
+    names = set(signals.names())
+    # 游戏模式的三个名字只在 GameRuntime.start() 里注册，测试顺序不同会改变全集；
+    # 这里钉住编辑器自己的名字，并拒绝任何未登记的新名字。
+    assert editor_names <= names
+    assert names - editor_names <= {"game.input", "game.quit", "game.info"}
