@@ -1,4 +1,4 @@
-﻿# 接口契约（C++ / Python）
+# 接口契约（C++ / Python）
 
 这份文档是跨层接口的**手工快照**。名字的权威来源永远是绑定源码；本文只记录当前有哪些面、
 谁拥有形状、失败怎么表达。
@@ -65,8 +65,19 @@ C++ 只按名字解析两个入口（[python_api.cpp](../src/systems/script/pyth
 | C++ → Python | `signal_take` / `signal_settle` | 见上表 |
 
 名字对 C++ 是不透明字符串；分发只在 `embedded_python/signals.py`，未注册的名字由运行时回
-`INVALID_ARGUMENT`。当前注册了 `project.open` / `project.save` / `project.import` /
-`project.close`。C++ 侧只有一张 64 条的信箱和三个函数，新增编辑器功能不需要再动 C++。
+`INVALID_ARGUMENT`。当前注册了工程类 `project.create` / `open` / `current` / `recent` / `save` /
+`import` / `close`，以及蓝图类 `blueprint.list` / `get` / `save` / `delete`。C++ 侧只有一张 64 条
+的信箱和三个函数，新增编辑器功能不需要再动 C++。
+
+蓝图方向没有新增动态函数：页面编译出 Python，把图和源码装进**同一条** payload，Python 侧校验后写
+`<project>/blueprints/<id>.json` 与 `<id>.py`（`.py` 自带 `__line_map__`，运行时按它回溯节点）。
+
+| 名字 | 请求 payload | 结果 |
+|---|---|---|
+| `blueprint.list` | `{scene}` | `{scene_id, documents:[{id,name,updated_at}]}` |
+| `blueprint.get` | `{scene, id}` | `{id,name,updated_at,graph,variables,source,source_stale}` |
+| `blueprint.save` | `{scene, id, name, graph, variables, python}` | `{id,updated_at,source_stale}` |
+| `blueprint.delete` | `{scene, id}` | `{deleted}` |
 
 ## 值形状
 
