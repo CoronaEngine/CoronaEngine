@@ -144,6 +144,7 @@ std::shared_ptr<::vision::Material> create_vision_material(
 void attach_vision_emission(::vision::Scene& scene, ::vision::ShapeInstance& instance,
     const OpticsDevice& optics, const MeshDevice& mesh, unsigned instance_index) {
     AppearanceJson color=AppearanceJson::array({0.,0.,0.});
+    auto emission_texture=Resource::InvalidTextureId;
     bool two_sided=false;
     if (optics.principled) {
         color=optics.principled->expressions->value("emission",color);
@@ -153,9 +154,14 @@ void attach_vision_emission(::vision::Scene& scene, ::vision::ShapeInstance& ins
         if (optics.material_overrides) for (const auto& row:*optics.material_overrides)
             if (row.matches(mesh.materialIndex,mesh.material->source.name)) row.apply(value);
         color=value.emissive;
+        emission_texture=mesh.material->source.emissive_texture;
     }
     if (color.is_number() && color.get<float>()<=0.f) return;
     if (color.is_array() && std::none_of(color.begin(),color.end(),[](const auto& v){return v.template get<float>()>0.f;})) return;
+    if (emission_texture!=Resource::InvalidTextureId) {
+        const AppearanceJson image={{"kind","image"},{"resource_id",emission_texture}};
+        color={{"kind","multiply"},{"a",image},{"b",color}};
+    }
     ::vision::LightDesc desc;
     desc.init(::vision::ParameterSet{::vision::DataWrap{{"type","area"},{"param",::vision::DataWrap::object()}}});
     desc.set_value("inst_id",instance_index);

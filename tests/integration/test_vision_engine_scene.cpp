@@ -1543,6 +1543,18 @@ struct VisionEngineSceneTest {
         Resource::ModelImportOptions options; options.scene_geometry = true;
         auto id = Resource::ResourceManager::get_instance().import_sync(base / "receiver.obj", options);
         expect(id != 0, "Corona must import the mesh fixture");
+        if (material_test == "--model-emission-texture") {
+            auto image = std::make_shared<Resource::Image>("embedded-emission-test");
+            unsigned char pixel[] = {128, 255, 0, 255};
+            image->set_data(pixel, 1, 1, 4);
+            auto& resources = Resource::ResourceManager::get_instance();
+            expect(resources.add_resource(image->get_uid(), image), "register the model emission texture");
+            auto source = resources.acquire_write<Resource::Scene>(id);
+            source->data.meshes.front().material_index = static_cast<uint32_t>(source->data.materials.size());
+            auto& material = source->data.materials.emplace_back();
+            material.emissive_texture = image->get_uid();
+            material.emissive = {4.f, 4.f, 4.f};
+        }
         const auto model = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
         const auto transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
         const auto geometry = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
@@ -1560,6 +1572,11 @@ struct VisionEngineSceneTest {
         { auto w = Corona::find_scene(scene); w->actor_handles = {actor}; w->environment = environment; }
         // Fixture note: no scene-command boundary runs in this test, so the derived membership
         // cache is seeded directly instead of going through SceneMember/rebuild.
+        if (material_test == "--model-emission-texture") {
+            auto overrides = std::make_shared<Materials::Overrides>(1);
+            overrides->front().emissive = std::array{2.f, 0.25f, 1.f};
+            Corona::find_optics(optics)->material_overrides = overrides;
+        }
         if (material_test == "--imported-emission") {
             // Both external importers publish emission through Principled,
             // then materialization queues visibility for the same optics.
@@ -1605,6 +1622,13 @@ struct VisionEngineSceneTest {
                 check_hotfix_renderers(*pt);
             } else if (material_test == "--model-base-color") {
                 check_model_base_color_texture();
+            } else if (material_test == "--model-emission-texture") {
+                const auto& instance = pt->scene().instances().front();
+                expect(instance->has_emission(), "textured model emission must create an area light");
+                const auto emission = instance->emission()->input_slot("color")->average();
+                expect(emission.size() == 3 && std::abs(emission[0] - 0.43172f) < 2e-5f &&
+                           emission[1] == 0.25f && emission[2] == 0.f,
+                       "model emission must multiply the decoded texture by the resolved emissive factor");
             } else if (material_test == "--imported-emission") {
                 unsigned area_lights = 0;
                 for (const auto& light : pt->scene().light_manager().lights()) {
@@ -1693,7 +1717,8 @@ int main(int argc, char** argv) {
         // Keep the imported-material regression independent of the camera API
         // contract suite; its fixture supplies the camera directly.
         if (argc == 2 && (std::string_view(argv[1]) == "--imported-emission" ||
-                          std::string_view(argv[1]) == "--model-base-color")) {
+                          std::string_view(argv[1]) == "--model-base-color" ||
+                          std::string_view(argv[1]) == "--model-emission-texture")) {
             Corona::Systems::VisionEngineSceneTest::run(false, false, argv[1]);
             return 0;
         }
