@@ -283,6 +283,6 @@ def test_the_registered_signal_names_are_stable():
     import blueprint_service  # noqa: F401
 
     assert signals.names() == ["blueprint.delete", "blueprint.get", "blueprint.list",
-                               "blueprint.save", "project.close", "project.create",
-                               "project.current", "project.import", "project.open",
-                               "project.recent", "project.save"]
+                               "blueprint.render", "blueprint.save", "project.close",
+                               "project.create", "project.current", "project.import",
+                               "project.open", "project.recent", "project.save"]
