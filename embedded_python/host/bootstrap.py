@@ -11,6 +11,7 @@ There are exactly two entrypoints, because C++ resolves exactly two names: ``run
 import atexit
 import logging
 import sys
+import threading
 from pathlib import Path
 
 
@@ -46,10 +47,16 @@ except Exception:
 
 editor = CoronaEditor
 
+# Set by `run()` when the host was launched for a game (CORONA_GAME_PROJECT). The editor
+# class stays untouched; the loop picks the session by this flag.
+_game_runtime = None
+
 
 def _shutdown_on_exit():
     # Importing this module must not shut anything down: only a runtime that was actually
     # started has state worth settling.
+    if _game_runtime is not None:
+        _game_runtime.stop()
     if editor._runtime_initialized:
         editor.shutdown_runtime()
 
@@ -60,7 +67,23 @@ atexit.register(_shutdown_on_exit)
 
 
 def run():
-    """Initialize and start the editor runtime; returns immediately."""
+    """Initialize the runtime this launch asks for; returns immediately.
+
+    A launch with ``CORONA_GAME_PROJECT`` becomes a game session: open that project, load its
+    blueprints and register the three game signals. Otherwise the editor runtime starts.
+    """
+    global _game_runtime
+
+    import game_runtime
+
+    project = game_runtime.game_project_from_environment()
+    if project is not None:
+        # 场景不能在 run() 里建：引擎系统还在启动，第一次 scene.create 会报 ShuttingDown。
+        # prepare() 只登记工程与信号，第一帧再真正开工程。
+        _game_runtime = game_runtime.GameRuntime()
+        _game_runtime.prepare(project)
+        logging.getLogger(__name__).info("event=game.run project=%s state=prepared", project)
+        return
 
     editor.initialize_runtime()
     editor.start_runtime()
@@ -87,6 +110,30 @@ class _Host:
     @staticmethod
     def should_stop():
         return native.should_stop()
+
+
+class _GameSession:
+    """The loop's view of a game session: one update per frame, one shutdown path."""
+
+    @staticmethod
+    def update_runtime():
+        _game_runtime.update()
+
+    @staticmethod
+    def shutdown_runtime():
+        _game_runtime.stop()
+        return {
+            "runtime_state": "stopped",
+            "python_threads": [
+                {
+                    "name": thread.name,
+                    "ident": thread.ident,
+                    "daemon": thread.daemon,
+                    "alive": thread.is_alive(),
+                }
+                for thread in threading.enumerate()
+            ],
+        }
 
 
 def _drain_signals():
@@ -127,6 +174,12 @@ def _drain_signals():
 
 def loop():
     """Own the loop until the host asks it to stop; returns the shutdown snapshot."""
+
+    if _game_runtime is not None:
+        return host_loop.run_loop(
+            _Host, _GameSession,
+            phase=lambda name: None,
+            drain=_drain_signals)
 
     return host_loop.run_loop(
         _Host, editor,
