@@ -197,3 +197,37 @@ def test_malformed_save_payloads_are_refused(project):
         with pytest.raises(BridgeError) as error:
             blueprint_service.save_document(1, payload)
         assert error.value.code == "INVALID_ARGUMENT", payload
+
+
+def test_list_survives_a_hand_edited_updated_at(project):
+    _save(project)
+    path = project / "blueprints" / "bp-abc-123456.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["updated_at"] = "yesterday"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    listed = blueprint_service.list_documents(1)
+    assert [item["id"] for item in listed["documents"]] == ["bp-abc-123456"]
+    assert listed["documents"][0]["updated_at"] == 0
+
+
+def test_variables_count_towards_the_payload_limit(project):
+    payload = {
+        "id": "bp-abc-123456", "name": "A",
+        "graph": {"version": 1, "nodes": [], "edges": []},
+        "variables": [{"name": "big", "value": "x" * (2 * 1024 * 1024), "type": "text"}],
+        "python": "x = 1\n",
+    }
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.save_document(1, payload)
+    assert error.value.code == "INVALID_ARGUMENT"
+
+
+def test_delete_failures_use_a_file_operation_code(project):
+    _save(project)
+    path = project / "blueprints" / "bp-abc-123456.json"
+    path.unlink()
+    path.mkdir()
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.delete_document(1, "bp-abc-123456")
+    assert error.value.code == "FILE_OPERATION_FAILED"

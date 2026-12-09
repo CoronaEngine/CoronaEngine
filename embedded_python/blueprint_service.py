@@ -84,10 +84,15 @@ def list_documents(scene):
                 continue
             if document.get("format") != SCHEMA or document.get("scene") != scene_key:
                 continue
+            try:
+                updated_at = int(document.get("updated_at") or 0)
+            except (TypeError, ValueError):
+                # 手改坏的时间戳不该让整个列表失败：按 0 处理，文档仍然列出。
+                updated_at = 0
             documents.append({
                 "id": str(document.get("id") or path.stem),
                 "name": str(document.get("name") or path.stem),
-                "updated_at": int(document.get("updated_at") or 0),
+                "updated_at": updated_at,
             })
     documents.sort(key=lambda item: item["updated_at"], reverse=True)
     return {"scene_id": scene_key, "documents": documents}
@@ -148,7 +153,10 @@ def _validate_save(payload):
     source = payload.get("python")
     if not isinstance(source, str) or not source:
         raise BridgeError("INVALID_ARGUMENT", "python must be a non-empty string")
-    size = len(source.encode("utf-8")) + len(json.dumps(graph, ensure_ascii=False).encode("utf-8"))
+    size = (len(source.encode("utf-8"))
+            + len(json.dumps(graph, ensure_ascii=False).encode("utf-8"))
+            + len(json.dumps(variables, ensure_ascii=False).encode("utf-8"))
+            + len(name.encode("utf-8")))
     if size > MAX_PAYLOAD_BYTES:
         raise BridgeError("INVALID_ARGUMENT", f"payload is too large: {size} bytes")
     return blueprint_id, name.strip(), graph, variables, source
@@ -216,7 +224,8 @@ def delete_document(scene, blueprint_id):
         except FileNotFoundError:
             continue
         except OSError as error:
-            raise BridgeError("SAVE_FAILED", f"Cannot delete blueprint {blueprint_id}: {error}") from error
+            raise BridgeError("FILE_OPERATION_FAILED",
+                              f"Cannot delete blueprint {blueprint_id}: {error}") from error
     return {"deleted": removed}
 
 
