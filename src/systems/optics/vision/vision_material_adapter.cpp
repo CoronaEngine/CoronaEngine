@@ -24,6 +24,33 @@ float clamp01(float value) {
     return ::vision::DataWrap::array({v, v, v});
 }
 
+template<typename F>
+void visit_material_overrides(const OpticsDevice& optics, const MeshDevice& mesh, F&& apply) {
+    if (!optics.material_overrides) return;
+    const std::string name = mesh.material ? mesh.material->source.name : std::string{};
+    for (bool specific : {false, true}) {
+        for (const auto& row : *optics.material_overrides) {
+            if ((row.index.has_value() || row.material != "*") == specific &&
+                row.matches(mesh.materialIndex, name)) apply(row);
+        }
+    }
+}
+
+void set_surface_inputs(::vision::MaterialDesc& desc, const Resource::MaterialParameters& value) {
+    desc.set_value("roughness", value.roughness);
+    desc.set_value("metallic", value.metallic);
+    desc.set_value("transmission_weight", clamp01(value.transmission));
+    desc.set_value("anisotropic", std::clamp(value.anisotropic, -1.f, 1.f));
+    desc.set_value("ior", std::max(1.0001f, value.ior));
+    desc.set_value("spec_tint", ::vision::DataWrap::array({
+        value.specular_factor * value.specular_color[0],
+        value.specular_factor * value.specular_color[1],
+        value.specular_factor * value.specular_color[2]}));
+    desc.set_value("two_sided", value.double_sided);
+    desc.set_value("coat_weight", value.clearcoat);
+    desc.set_value("coat_roughness", value.clearcoat_roughness);
+}
+
 }  // namespace
 
 std::shared_ptr<::vision::Material> create_vision_material(
@@ -43,17 +70,8 @@ std::shared_ptr<::vision::Material> create_vision_material(
     // Imported surfaces do not request Vision's default subsurface component.
     desc.set_value("subsurface_weight",0.f);
 
-    const auto apply_material_overrides = [&](Resource::MaterialParameters& value,
-                                              const std::string& material_name) {
-        if (!optics.material_overrides) return;
-        for (bool specific : {false, true}) {
-            for (const auto& row : *optics.material_overrides) {
-                if ((row.index.has_value() || row.material != "*") == specific &&
-                    row.matches(mesh_dev.materialIndex, material_name)) {
-                    row.apply(value);
-                }
-            }
-        }
+    const auto apply_material_overrides = [&](Resource::MaterialParameters& value) {
+        visit_material_overrides(optics, mesh_dev, [&](const auto& row) { row.apply(value); });
     };
 
     {
@@ -68,7 +86,29 @@ std::shared_ptr<::vision::Material> create_vision_material(
     }
 
     if (optics.principled && optics.principled->expressions) {
-        const auto& p=*optics.principled->expressions;
+        auto p=*optics.principled->expressions;
+        std::optional<float> specular_factor;
+        visit_material_overrides(optics, mesh_dev, [&](const auto& row) {
+            if (row.base_color) p["base_color"] = AppearanceJson::array(
+                {(*row.base_color)[0], (*row.base_color)[1], (*row.base_color)[2]});
+            if (row.metallic) p["metallic"] = *row.metallic;
+            if (row.roughness) p["roughness"] = *row.roughness;
+            if (row.transmission) p["transmission"] = clamp01(*row.transmission);
+            if (row.anisotropic) p["anisotropic"] = std::clamp(*row.anisotropic, -1.f, 1.f);
+            if (row.ior) p["ior"] = std::max(1.0001f, *row.ior);
+            if (row.specular_color) p["specular"] = *row.specular_color;
+            if (row.specular_factor) specular_factor = row.specular_factor;
+            if (row.double_sided) p["two_sided"] = *row.double_sided;
+            if (row.clearcoat) p["coat"] = *row.clearcoat;
+            if (row.clearcoat_roughness) p["coat_roughness"] = *row.clearcoat_roughness;
+        });
+        if (specular_factor) {
+            auto specular = p.value("specular", AppearanceJson::array({1.f, 1.f, 1.f}));
+            if (specular.is_number()) specular = specular.get<float>() * *specular_factor;
+            else if (specular.is_array()) for (auto& channel : specular) channel = channel.get<float>() * *specular_factor;
+            else specular = {{"kind", "multiply"}, {"a", specular}, {"b", *specular_factor}};
+            p["specular"] = std::move(specular);
+        }
         for (const char* key : {"alpha_mode", "alpha_cutoff", "has_base_texture", "workflow", "glossiness_factor"}) {
             if (p.contains(key)) desc.set_value(key, vision_json(p.at(key)));
         }
@@ -96,19 +136,14 @@ std::shared_ptr<::vision::Material> create_vision_material(
 
     if (mesh_dev.material) {
         const auto& source=mesh_dev.material->source;        auto value=static_cast<Resource::MaterialParameters>(source);
-        apply_material_overrides(value, source.name);
+        apply_material_overrides(value);
         AppearanceJson color={value.base_color[0],value.base_color[1],value.base_color[2]};
         if (source.albedo_texture!=Resource::InvalidTextureId) {
             const AppearanceJson image={{"kind","image"},{"resource_id",source.albedo_texture}};
             color=appearance_slot({{"kind","multiply"},{"a",image},{"b",color}});
         }
         desc.set_value("color",vision_json(color));
-        desc.set_value("roughness",value.roughness);
-        desc.set_value("metallic",value.metallic);
-        desc.set_value("ior",std::max(1.0001f,value.ior));
-        desc.set_value("spec_tint",::vision::DataWrap::array({value.specular_factor,value.specular_factor,value.specular_factor}));
-        desc.set_value("coat_weight",value.clearcoat);
-        desc.set_value("coat_roughness",value.clearcoat_roughness);
+        set_surface_inputs(desc, value);
         return ::vision::Material::create_root(desc);
     }
 
@@ -117,9 +152,13 @@ std::shared_ptr<::vision::Material> create_vision_material(
                         mesh_dev.materialColor[2], mesh_dev.materialColor[3]};
     value.roughness = optics.roughness;
     value.metallic = optics.metallic;
+    value.anisotropic = std::clamp(optics.anisotropic, -1.0f, 1.0f);
     value.clearcoat = clamp01(optics.clearcoat);
     value.clearcoat_roughness = std::clamp(1.0f - optics.clearcoatGloss, 0.0001f, 1.0f);
-    apply_material_overrides(value, {});
+    apply_material_overrides(value);
+
+    value.clearcoat = clamp01(value.clearcoat);
+    value.clearcoat_roughness = std::clamp(value.clearcoat_roughness, 0.0001f, 1.f);
 
     desc.set_value("color",
                    ::vision::DataWrap::array({value.base_color[0], value.base_color[1],
@@ -129,14 +168,10 @@ std::shared_ptr<::vision::Material> create_vision_material(
     // Map only fields that have a clear Vision principled_bsdf slot; unsupported
     // fields intentionally fall back to Vision defaults instead of pretending to
     // be visually equivalent.
-    desc.set_value("roughness", value.roughness);
-    desc.set_value("metallic", value.metallic);
+    set_surface_inputs(desc, value);
     desc.set_value("subsurface_weight", clamp01(optics.subsurface));
-    desc.set_value("anisotropic", std::clamp(optics.anisotropic, -1.0f, 1.0f));
     desc.set_value("sheen_weight", clamp01(optics.sheen));
     desc.set_value("sheen_tint", grayscale(optics.sheenTint));
-    desc.set_value("coat_weight", clamp01(value.clearcoat));
-    desc.set_value("coat_roughness", std::clamp(value.clearcoat_roughness, 0.0001f, 1.0f));
 
     return ::vision::Material::create_root(desc);
 }
@@ -149,10 +184,12 @@ void attach_vision_emission(::vision::Scene& scene, ::vision::ShapeInstance& ins
     if (optics.principled) {
         color=optics.principled->expressions->value("emission",color);
         two_sided=optics.principled->emission_two_sided;
+        visit_material_overrides(optics, mesh, [&](const auto& row) {
+            if (row.emissive) color = *row.emissive;
+        });
     } else if (mesh.material) {
         auto value=static_cast<Resource::MaterialParameters>(mesh.material->source);
-        if (optics.material_overrides) for (const auto& row:*optics.material_overrides)
-            if (row.matches(mesh.materialIndex,mesh.material->source.name)) row.apply(value);
+        visit_material_overrides(optics, mesh, [&](const auto& row) { row.apply(value); });
         color=value.emissive;
         emission_texture=mesh.material->source.emissive_texture;
     }

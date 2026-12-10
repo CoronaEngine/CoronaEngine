@@ -172,6 +172,8 @@ struct MaterialParameters {
     std::array<float, 4> base_color{1.0f, 1.0f, 1.0f, 1.0f};
     float metallic = 0.0f;
     float roughness = 0.5f;
+    float transmission = 0.0f;
+    float anisotropic = 0.0f;
     float ior = 1.5f;
     float specular_factor = 1.0f;
     std::array<float, 3> specular_color{1.0f, 1.0f, 1.0f};

@@ -125,7 +125,9 @@ struct MaterialOverride {
     std::optional<bool> double_sided;
 };
 
-/// The merged result: model value plus override, with no optionals left.
+/// One stored override with omitted fields filled by SDK defaults. This is not
+/// the resolved per-mesh shader state (model factors, textures and other edits
+/// are applied by the renderer). Use MaterialOverride to inspect inheritance.
 struct MaterialState {
     std::string name;
     Color4 base_color;
