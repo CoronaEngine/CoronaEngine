@@ -576,6 +576,12 @@ class _Generator:
                 self.push(f"{INDENT}if event.get(\"button\") != {py_string(button)}:")
                 self.push(f"{INDENT}{INDENT}return")
                 prefix = 2
+            elif kind in ("animation_end", "asset_ready"):
+                actor = fields.get("ACTOR")
+                if actor not in (None, "", "0"):
+                    self.push(f"{INDENT}if event.get(\"target\") != {py_string(str(actor))}:")
+                    self.push(f"{INDENT}{INDENT}return")
+                    prefix = 2
 
             body_lines = self.emit_chain(start_id, 1, False, set()) if start_id else 0
             if body_lines == 0 and prefix == 0:

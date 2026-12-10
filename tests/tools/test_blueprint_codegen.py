@@ -355,3 +355,17 @@ def test_animation_events_emit_event_handlers():
     assert "def animation_end_1(ctx, event):" in source
     assert '"asset_ready": [asset_ready_1],' in source
     assert '"animation_end": [animation_end_1],' in source
+
+
+def test_animation_events_filter_by_actor():
+    compiled = compile_graph([
+        node("on_asset_ready", "n1", {"ACTOR": "g-1"}),
+        node("log", "n2", {"TEXT": "ready"}),
+        node("on_animation_end", "n3", {"ACTOR": "g-1"}),
+        node("log", "n4", {"TEXT": "ended"}),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+        edge("e2", "n3", "then", "n4", "exec"),
+    ])
+    source = compiled["source"]
+    assert source.count('if event.get("target") != "g-1":') == 2

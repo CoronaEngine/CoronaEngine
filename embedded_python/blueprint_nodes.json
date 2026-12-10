@@ -1718,6 +1718,14 @@
     "label": "执行",
     "type": "exec"
    }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
   ]
  },
  {
@@ -1731,6 +1739,14 @@
     "id": "then",
     "label": "执行",
     "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
    }
   ]
  }
