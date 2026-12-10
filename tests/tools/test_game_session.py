@@ -1,0 +1,213 @@
+"""Additional tests for the game runtime: controller, pause and restart.
+
+Appended to the existing suite; kept in a separate file so the input/event tests stay
+focused.
+"""
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "embedded_python"))
+
+import blueprint_codegen  # noqa: E402
+import game_runtime  # noqa: E402
+
+
+class FakeContext:
+    def __init__(self):
+        self.logs = []
+        self.position_value = [0.0, 0.0, 0.0]
+        self.moved = []
+        self.cameras_value = [{"id": 7, "active": True}]
+        self.poses = []
+
+    def log(self, text):
+        self.logs.append(text)
+
+    def wait(self, seconds):
+        yield float(seconds)
+
+    def position(self, guid):
+        return tuple(self.position_value)
+
+    def set_position(self, guid, x, y, z):
+        self.position_value = [x, y, z]
+        self.moved.append((x, y, z))
+
+    def cameras(self):
+        return self.cameras_value
+
+    def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
+        self.poses.append({"camera": camera, "position": list(position),
+                           "forward": list(forward), "fov": fov})
+
+
+class FakeEngine:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, name, *args):
+        self.calls.append((name, args))
+        return None
+
+
+class FakeInput:
+    def __init__(self):
+        self.events = []
+        self.modes = []
+
+    def take(self):
+        events, self.events = self.events, []
+        return events
+
+    def set_mode(self, mode):
+        self.modes.append(mode)
+
+
+def node(node_type, node_id, fields=None):
+    return {"id": node_id, "type": node_type, "position": {"x": 0, "y": 0},
+            "fields": dict(fields or {})}
+
+
+def edge(edge_id, source, source_port, target, target_port):
+    return {"id": edge_id, "source": source, "sourcePort": source_port,
+            "target": target, "targetPort": target_port}
+
+
+def write_blueprint(project, nodes, edges=None, blueprint_id="bp-game-000001"):
+    compiled = blueprint_codegen.compile_graph(
+        {"version": 1, "nodes": nodes, "edges": list(edges or [])}, [],
+        blueprint_id=blueprint_id, blueprint_name="游戏")
+    assert compiled["ok"], compiled["diagnostics"]
+    folder = Path(project) / "blueprints"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / f"{blueprint_id}.py").write_text(compiled["source"], encoding="utf-8")
+
+
+def write_config(project, **overrides):
+    config = {
+        "player": "g-1",
+        "camera": 0,
+        "move_speed": 2.0,
+        "camera_distance": 4.0,
+        "camera_height": 1.5,
+        "look_sensitivity": 0.01,
+    }
+    config.update(overrides)
+    (Path(project) / "game.json").write_text(json.dumps(config), encoding="utf-8")
+
+
+def make_runtime(project, nodes=None, edges=None, *, with_config=True, scene=3):
+    write_blueprint(project, nodes or [node("on_tick", "n1")], edges)
+    if with_config:
+        write_config(project)
+    context = FakeContext()
+    engine = FakeEngine()
+    feed = FakeInput()
+    opened = []
+    closed = []
+
+    def open_project(path):
+        opened.append(path)
+        return {"scene": scene, "project_path": str(path)}
+
+    runtime = game_runtime.GameRuntime(
+        call=engine,
+        open_project=open_project,
+        close_project=lambda: closed.append(True),
+        context_factory=lambda _scene: context,
+        take_input=feed.take,
+        set_input_mode=feed.set_mode,
+    )
+    info = runtime.start(project)
+    return runtime, context, feed, info, opened, closed
+
+
+def test_holding_w_moves_the_player_every_frame(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(tmp_path)
+
+    feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
+    first = context.position_value[:]
+    runtime.update()
+
+    assert first[2] > 0.0
+    assert context.position_value[2] > first[2]
+    assert runtime.info()["player"]["z"] > 0.0
+
+
+def test_key_up_stops_movement(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(tmp_path)
+
+    feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
+    feed.events.append({"kind": "keyUp", "code": "KeyW"})
+    runtime.update()
+    stopped = context.position_value[:]
+    runtime.update()
+
+    assert context.position_value == stopped
+
+
+def test_mouse_look_updates_the_view_and_camera(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(tmp_path)
+
+    feed.events.append({"kind": "mouse", "event": "move", "dx": 100.0, "dy": 0.0})
+    runtime.update()
+
+    assert runtime.info()["view"]["yaw"] == pytest.approx(1.0)
+    assert context.poses[-1]["camera"] == 7
+
+
+def test_escape_pauses_and_resume_unpauses(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [node("on_tick", "n1"), node("log", "n2", {"TEXT": "tick"})],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+
+    feed.events.append({"kind": "keyDown", "code": "Escape"})
+    runtime.update()
+    assert runtime.info()["paused"] is True
+    assert runtime.info()["ui"] is True
+    ticks = len(context.logs)
+
+    runtime.update()
+    feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
+    assert len(context.logs) == ticks  # 暂停时不再 tick
+    assert context.position_value == [0.0, 0.0, 0.0]
+
+    runtime.menu({"open": False})
+    runtime.update()
+    assert runtime.info()["paused"] is False
+    assert context.logs[-1] == "tick"
+
+
+def test_restart_reopens_the_project_and_resumes_gameplay(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(tmp_path)
+    feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
+    feed.events.append({"kind": "keyDown", "code": "Escape"})
+    runtime.update()
+
+    runtime.restart()
+
+    assert len(opened) == 2
+    assert closed == [True]
+    assert runtime.info()["ui"] is False
+    assert runtime.info()["paused"] is False
+    assert runtime.info()["scene"] == 3
+
+
+def test_missing_config_leaves_the_game_without_a_controller(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(tmp_path, with_config=False)
+
+    feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
+
+    assert context.position_value == [0.0, 0.0, 0.0]
+    assert runtime.controller is None
