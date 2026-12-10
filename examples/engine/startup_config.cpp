@@ -26,7 +26,22 @@ StartupConfig read_startup_config(const std::filesystem::path& path,
             const auto data = nlohmann::json::parse(input);
             if (!data.is_object()) throw std::runtime_error("Root must be an object");
             for (const auto& [key, value] : data.items()) {
-                if (key != "profiling") throw std::runtime_error("Unknown startup section: " + key);
+                if (key != "profiling" && key != "display") {
+                    throw std::runtime_error("Unknown startup section: " + key);
+                }
+            }
+            if (data.contains("display")) {
+                const auto& display = data.at("display");
+                if (!display.is_object()) throw std::runtime_error("display must be an object");
+                for (const auto& [key, value] : display.items()) {
+                    if (key != "width" && key != "height") {
+                        throw std::runtime_error("Unknown display option: " + key);
+                    }
+                    if (!value.is_number_integer() || value.get<long long>() < 320 ||
+                        value.get<long long>() > 16384) {
+                        throw std::runtime_error("display." + key + " must be an integer in [320, 16384]");
+                    }
+                }
             }
             if (data.contains("profiling")) {
                 const auto& profiling = data.at("profiling");

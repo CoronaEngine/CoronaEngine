@@ -5,6 +5,7 @@
 #include <corona/shared_data_hub.h>
 #include <corona/systems/script/script_system.h>
 #include <corona/systems/ui/camera_viewport_manager.h>
+#include <corona/systems/ui/display_config.h>
 #include <corona/systems/ui/sdl_window_manager.h>
 #include <corona/systems/ui/ui_system.h>
 #include <corona/utils/runtime_paths.h>
@@ -30,7 +31,7 @@ std::filesystem::path find_frontend_index_path() {
     return Utils::editor_directory() / "Frontend" / "dist" / "index.html";
 }
 
-void create_initial_frontend_tab() {
+void create_initial_frontend_tab(SDL_Window* window) {
     const auto frontend_index = find_frontend_index_path();
     if (frontend_index.empty()) {
         CFW_LOG_WARNING("UiSystem: Initial frontend tab skipped; frontend path is empty");
@@ -42,9 +43,25 @@ void create_initial_frontend_tab() {
                         Utils::path_to_utf8(frontend_index));
     }
 
+    // The tab must start at the live window size, otherwise CEF paints once at its
+    // default size and the texture is rebuilt on the first resize (a second or more
+    // of main-thread upload work during startup).
+    int width = 0;
+    int height = 0;
+    if (window != nullptr) {
+        SDL_GetWindowSize(window, &width, &height);
+    }
+    if (width <= 0 || height <= 0) {
+        const auto fallback = UI::read_display_settings(0, 0);
+        width = fallback.width;
+        height = fallback.height;
+    }
+
     const int tab_id = UI::BrowserManager::instance().create_tab(
-        Utils::path_to_utf8(frontend_index), "/MainPage", UI::TabKind::MainWorkspace, 1920, 1080);
-    CFW_LOG_INFO("UiSystem: Initial Vue/CEF tab created: ID={}", tab_id);
+        Utils::path_to_utf8(frontend_index), "/MainPage", UI::TabKind::MainWorkspace,
+        width, height);
+    CFW_LOG_INFO("UiSystem: Initial Vue/CEF tab created: ID={} size={}x{}", tab_id, width,
+                 height);
 }
 
 }  // namespace
@@ -71,7 +88,7 @@ bool UiSystem::initialize(Kernel::ISystemContext* ctx) {
     active_tab_id_ = -1;
 
     SDL_ShowWindow(window_);
-    create_initial_frontend_tab();
+    create_initial_frontend_tab(window_);
 
     CFW_LOG_NOTICE("UiSystem: Initialized successfully (main thread mode)");
     state_ = Kernel::SystemState::running;

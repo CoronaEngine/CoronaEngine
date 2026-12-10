@@ -26,6 +26,8 @@
 #include <windows.h>
 #endif
 
+#include <corona/systems/ui/display_config.h>
+
 namespace Corona::Systems::UI {
 
 // ============================================================================
@@ -40,8 +42,6 @@ bool initialize_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& vulk
 
     SDL_SetHint(SDL_HINT_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR, "0");
 
-    int initial_width = 1920;
-    int initial_height = 1080;
     int initial_x = SDL_WINDOWPOS_CENTERED;
     int initial_y = SDL_WINDOWPOS_CENTERED;
     SDL_DisplayID primary_display = SDL_GetPrimaryDisplay();
@@ -50,25 +50,28 @@ bool initialize_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& vulk
         desktop_mode = SDL_GetDesktopDisplayMode(primary_display);
     }
 
-    if (desktop_mode) {
-        SDL_Rect usable_bounds{};
-        if (SDL_GetDisplayUsableBounds(primary_display, &usable_bounds) &&
-            usable_bounds.w > 0 && usable_bounds.h > 0) {
-            initial_width = static_cast<int>(static_cast<float>(usable_bounds.w) * 0.8f);
-            initial_height = static_cast<int>(static_cast<float>(usable_bounds.h) * 0.8f);
-            initial_x = usable_bounds.x + static_cast<int>(
-                                              (static_cast<float>(usable_bounds.w) -
-                                               static_cast<float>(initial_width)) *
-                                              0.5f);
-            initial_y = usable_bounds.y + static_cast<int>(
-                                              (static_cast<float>(usable_bounds.h) -
-                                               static_cast<float>(initial_height)) *
-                                              0.5f);
-        } else {
-            initial_width = static_cast<int>(static_cast<float>(desktop_mode->w) * 0.8f);
-            initial_height = static_cast<int>(static_cast<float>(desktop_mode->h) * 0.8f);
-        }
+    int desktop_width = 0;
+    int desktop_height = 0;
+    SDL_Rect usable_bounds{};
+    if (SDL_GetDisplayUsableBounds(primary_display, &usable_bounds) &&
+        usable_bounds.w > 0 && usable_bounds.h > 0) {
+        desktop_width = usable_bounds.w;
+        desktop_height = usable_bounds.h;
+    } else if (desktop_mode != nullptr) {
+        desktop_width = desktop_mode->w;
+        desktop_height = desktop_mode->h;
     }
+
+    // One source of truth: CoronaEngine.json display / env / 80% of the desktop.
+    // The CEF tab is created from the live window size, so nothing resizes on frame one.
+    const auto display = read_display_settings(desktop_width, desktop_height);
+    const int initial_width = display.width;
+    const int initial_height = display.height;
+    if (usable_bounds.w > 0 && usable_bounds.h > 0) {
+        initial_x = usable_bounds.x + (usable_bounds.w - initial_width) / 2;
+        initial_y = usable_bounds.y + (usable_bounds.h - initial_height) / 2;
+    }
+    CFW_LOG_NOTICE("[UI] display {}x{} (source={})", initial_width, initial_height, display.source);
 
     window = SDL_CreateWindow("Corona Engine (Horizon)", initial_width, initial_height,
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
