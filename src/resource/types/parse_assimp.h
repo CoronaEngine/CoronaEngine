@@ -285,7 +285,8 @@ inline void process_assimp_materials(const aiScene* ai_scene, Scene& scene,
                                      std::vector<std::uint32_t>& material_map,
                                      const std::filesystem::path& scene_dir,
                                      const std::filesystem::path& scene_path,
-                                     const ImageImportOptions& options = {}) {
+                                     const ImageImportOptions& options = {},
+                                     bool bare_obj = false) {
     TextureCache texture_cache;
     material_map.resize(ai_scene->mNumMaterials);
     for (unsigned int i = 0; i < ai_scene->mNumMaterials; ++i) {
@@ -354,12 +355,18 @@ inline void process_assimp_materials(const aiScene* ai_scene, Scene& scene,
                 roughness = 1.0f - std::sqrt(std::clamp(shininess, 0.0f, 1000.0f) / 1000.0f);
         }
         mat_data.roughness = std::isfinite(roughness) ? std::clamp(roughness, 0.0f, 1.0f) : 0.5f;
+        mat_data.transmission = scalar(AI_MATKEY_TRANSMISSION_FACTOR, 0.0f, 0.0f, 1.0f);
+        mat_data.anisotropic = scalar(AI_MATKEY_ANISOTROPY_FACTOR, 0.0f, -1.0f, 1.0f);
         mat_data.ior = scalar(AI_MATKEY_REFRACTI, 1.5f, 0.0f, 10000.0f);
         mat_data.specular_factor = scalar(AI_MATKEY_SPECULAR_FACTOR, 1.0f, 0.0f, 1.0f);
         mat_data.clearcoat = scalar(AI_MATKEY_CLEARCOAT_FACTOR, 0.0f, 0.0f, 1.0f);
         mat_data.clearcoat_roughness = scalar(AI_MATKEY_CLEARCOAT_ROUGHNESS_FACTOR, 0.0f, 0.0f, 1.0f);
         aiColor3D specular{1.0f, 1.0f, 1.0f}, emissive{0.0f, 0.0f, 0.0f};
-        ai_mat->Get(AI_MATKEY_COLOR_SPECULAR, specular);
+        // Only a known bare OBJ may use Assimp's synthesized black Ks as a
+        // neutral default. Material names alone are not provenance: an authored
+        // MTL can also be named DefaultMaterial, and must retain its exact Ks.
+        if (!bare_obj || !is_assimp_default_material)
+            ai_mat->Get(AI_MATKEY_COLOR_SPECULAR, specular);
         ai_mat->Get(AI_MATKEY_COLOR_EMISSIVE, emissive);
         const float emission_strength = scalar(AI_MATKEY_EMISSIVE_INTENSITY, 1.0f, 0.0f, 65504.0f);
         for (int c = 0; c < 3; ++c) {
