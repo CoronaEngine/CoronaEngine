@@ -49,6 +49,7 @@ class FakeContext:
         ]
         self.asset_states = {}
         self.animation_states = {}
+        self.bounds_values = {}
 
     def log(self, text):
         self.logs.append(text)
@@ -74,6 +75,9 @@ class FakeContext:
 
     def animation_state(self, guid):
         return self.animation_states.get(guid, {})
+
+    def bounds(self, guid):
+        return self.bounds_values.get(guid)
 
     def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
         self.poses.append({"camera": camera, "position": list(position),
@@ -130,15 +134,16 @@ def write_config(project, **overrides):
         "camera_distance": 4.0,
         "camera_height": 1.5,
         "look_sensitivity": 0.01,
+        "triggers": [],
     }
     config.update(overrides)
     (Path(project) / "game.json").write_text(json.dumps(config), encoding="utf-8")
 
 
-def make_runtime(project, nodes=None, edges=None, *, with_config=True, scene=3):
+def make_runtime(project, nodes=None, edges=None, *, with_config=True, scene=3, triggers=None):
     write_blueprint(project, nodes or [node("on_tick", "n1")], edges)
     if with_config:
-        write_config(project)
+        write_config(project, triggers=triggers or [])
     context = FakeContext()
     engine = FakeEngine()
     feed = FakeInput()
@@ -388,3 +393,30 @@ def test_animation_end_fires_on_the_finish_edge(tmp_path):
     context.animation_states["g-2"] = {"finished": True, "current_clip": "Dance"}
     _poll_updates(runtime)
     assert context.logs.count("ended") == 2
+
+
+def test_trigger_enter_and_exit_fire_on_edges(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [
+            node("on_trigger_enter", "n1", {"ACTOR": "g-2"}),
+            node("log", "n2", {"TEXT": "entered"}),
+            node("on_trigger_exit", "n3", {"ACTOR": "g-2"}),
+            node("log", "n4", {"TEXT": "exited"}),
+        ],
+        [
+            edge("e1", "n1", "then", "n2", "exec"),
+            edge("e2", "n3", "then", "n4", "exec"),
+        ],
+        triggers=[{"actor": "g-2", "radius": 0.5, "name": "Zone"}],
+    )
+    context.bounds_values["g-2"] = {"min": [-1, -1, -1], "max": [1, 1, 1]}
+    runtime.update()
+    assert context.logs == ["entered"]
+
+    runtime.update()
+    assert context.logs == ["entered"]
+
+    context.bounds_values["g-2"] = {"min": [10, 10, 10], "max": [11, 11, 11]}
+    runtime.update()
+    assert context.logs == ["entered", "exited"]

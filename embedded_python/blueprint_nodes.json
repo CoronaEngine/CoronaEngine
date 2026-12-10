@@ -1749,5 +1749,49 @@
     "default": "0"
    }
   ]
+ },
+ {
+  "type": "on_trigger_enter",
+  "label": "当进入区域",
+  "category": "events",
+  "tooltip": "对象进入 game.json 配置的触发区域时执行一次",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "on_trigger_exit",
+  "label": "当离开区域",
+  "category": "events",
+  "tooltip": "对象离开触发区域时执行一次",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
  }
 ]

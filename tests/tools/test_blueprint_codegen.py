@@ -88,6 +88,8 @@ def test_compiles_an_event_chain_into_a_readable_handler():
         '    "mouse_up": [],',
         '    "animation_end": [],',
         '    "asset_ready": [],',
+        '    "trigger_enter": [],',
+        '    "trigger_exit": [],',
         "}",
         "",
     ])
@@ -369,3 +371,17 @@ def test_animation_events_filter_by_actor():
     ])
     source = compiled["source"]
     assert source.count('if event.get("target") != "g-1":') == 2
+
+
+def test_trigger_events_filter_by_actor():
+    compiled = compile_graph([
+        node("on_trigger_enter", "n1", {"ACTOR": "g-2"}),
+        node("log", "n2", {"TEXT": "entered"}),
+        node("on_trigger_exit", "n3", {"ACTOR": "g-2"}),
+        node("log", "n4", {"TEXT": "exited"}),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+        edge("e2", "n3", "then", "n4", "exec"),
+    ])
+    source = compiled["source"]
+    assert source.count('if event.get("target") != "g-2":') == 2

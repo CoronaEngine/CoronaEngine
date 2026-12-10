@@ -18,6 +18,7 @@ from pathlib import Path
 
 import blueprint_runtime
 import bridge
+import collision
 import game_controller
 import project_service
 import signals
@@ -95,6 +96,8 @@ class GameRuntime:
         self._poll_counter = 0
         self._ready_actors = set()
         self._finished_actors = set()
+        self.triggers = []
+        self._inside_triggers = set()
         self.started_at = None
         self.ui_mode = False
         self.paused = False
@@ -151,6 +154,7 @@ class GameRuntime:
             return
         try:
             self.controller = self._make_controller(self.ctx, config)
+            self.triggers = list(config.get("triggers") or [])
             logger.info("event=game.controller player=%s camera=%s",
                         config["player"], self.controller.camera_id)
         except Exception:
@@ -228,6 +232,7 @@ class GameRuntime:
             self.controller.update(dt, self.held_keys, self._look_dx, self._look_dy)
             self._update_interaction()
         self._poll_animation_events()
+        self._poll_trigger_events()
         self._look_dx = self._look_dy = 0.0
         self.runtime.tick(dt)
 
@@ -348,6 +353,36 @@ class GameRuntime:
                     })
                 elif not finished:
                     self._finished_actors.discard(guid)
+
+    # ---- triggers ------------------------------------------------------
+    def _poll_trigger_events(self):
+        """Enter/exit events for the trigger volumes configured in game.json."""
+        if self.runtime is None or self.controller is None or not self.triggers:
+            return
+        if not (self.runtime.has_handlers("trigger_enter") or
+                self.runtime.has_handlers("trigger_exit")):
+            return
+        player = self.controller.state()
+        point = (player["x"], player["y"], player["z"])
+        for trigger in self.triggers:
+            guid = trigger["actor"]
+            radius = float(trigger.get("radius") or 0.0)
+            box = collision.aabb(self.ctx.bounds(guid))
+            if box is not None:
+                low, high = box
+                expanded = ((low[0] - radius, low[1] - radius, low[2] - radius),
+                            (high[0] + radius, high[1] + radius, high[2] + radius))
+                inside = collision.point_in_aabb(point, expanded)
+            else:
+                target = self.ctx.position(guid)
+                inside = sum((point[i] - target[i]) ** 2 for i in range(3)) <= radius * radius
+            was_inside = guid in self._inside_triggers
+            if inside and not was_inside:
+                self._inside_triggers.add(guid)
+                self.runtime.trigger_enter({"target": guid, "name": trigger.get("name")})
+            elif not inside and was_inside:
+                self._inside_triggers.discard(guid)
+                self.runtime.trigger_exit({"target": guid, "name": trigger.get("name")})
 
     # ---- game state ----------------------------------------------------
     def _set_hud(self, slot, text):
@@ -487,6 +522,8 @@ class GameRuntime:
         self._poll_counter = 0
         self._ready_actors.clear()
         self._finished_actors.clear()
+        self.triggers = []
+        self._inside_triggers.clear()
         self.held_keys.clear()
         self._look_dx = self._look_dy = 0.0
         self._set_input_mode(GAMEPLAY)

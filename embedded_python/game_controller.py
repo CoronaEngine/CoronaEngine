@@ -94,6 +94,23 @@ def load_game_config(project_path):
     config["yaw"] = _number(data.get("yaw"), config["yaw"])
     config["pitch"] = _number(data.get("pitch"), config["pitch"])
 
+    triggers = data.get("triggers")
+    config["triggers"] = []
+    if triggers is not None:
+        if not isinstance(triggers, list):
+            raise ValueError("game.json 'triggers' must be an array")
+        for item in triggers:
+            if not isinstance(item, dict):
+                raise ValueError("each trigger must be an object")
+            actor = str(item.get("actor") or "").strip()
+            if not actor:
+                raise ValueError("each trigger needs a non-empty 'actor' guid")
+            config["triggers"].append({
+                "actor": actor,
+                "radius": _number(item.get("radius"), 0.0, minimum=0.0),
+                "name": str(item.get("name") or actor),
+            })
+
     limit = data.get("pitch_limit")
     if isinstance(limit, (list, tuple)) and len(limit) == 2:
         low = _number(limit[0], -1.2, minimum=-1.5, maximum=1.5)
