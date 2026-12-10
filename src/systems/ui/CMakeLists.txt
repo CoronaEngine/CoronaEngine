@@ -4,6 +4,7 @@
 set(UI_SYSTEM_SOURCES
     ui_system.cpp
     ui_frame_runner.cpp
+    display_config.cpp
     ui_surface_lifecycle.cpp
     camera_viewport_manager.cpp
     panel_resize_policy.cpp
