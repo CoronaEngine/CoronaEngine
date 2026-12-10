@@ -103,6 +103,7 @@ public:
     void clear_view_contexts() noexcept;
     void invalidate_view_context(uint64_t view_id) noexcept;
     void invalidate_all_view_contexts() noexcept;
+    void invalidate_dynamic_geometry() noexcept;
     void rebuild_view_context_renderers() noexcept;
     [[nodiscard]] bool has_view_context(uint64_t view_id) const noexcept {
         return view_contexts_.contains(view_id);

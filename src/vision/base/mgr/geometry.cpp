@@ -270,6 +270,7 @@ void Geometry::update_accel(Stream &stream) {
     auto &accel_mesh_ids = resource.accel_mesh_ids();
     vector<uint> current_mesh_ids = collect_instance_mesh_ids(geometry_data);
     if (geometry_data.instances().empty()) {
+        if (!accel_mesh_ids.empty()) resource.record_build();
         accel.clear();
         accel_mesh_ids.clear();
         resource.blas_meshes().clear();
@@ -277,6 +278,7 @@ void Geometry::update_accel(Stream &stream) {
     }
     if (!can_update_tlas(geometry_data, accel_mesh_ids, accel)) {
         rebuild_accel(resource, stream);
+        resource.record_build();
         accel_mesh_ids = ocarina::move(current_mesh_ids);
         return;
     }

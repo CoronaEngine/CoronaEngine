@@ -36,7 +36,7 @@ FrameBuffer::FrameBuffer(const vision::FrameBufferDesc &desc)
       screen_window_(make_float2(-1.f), make_float2(1.f)),
       exposure_(desc["exposure"].as_float(1.f)),
       accumulation_(desc["accumulation"].as_bool(true)) {
-    stable_planes_.set_name("FrameBuffer::stable_planes [motion-half-coverage-history-v3]");
+    stable_planes_.set_name("FrameBuffer::stable_planes [surface-motion-history-v4]");
     visualizer_->init();
     update_screen_window();
     resize(resolution_);
@@ -56,6 +56,7 @@ void FrameBuffer::prepare(bool allocate_pixel_buffers) noexcept {
     auto_manage_accumulation_buffer(accumulation_.hv());
     prepare_rt_buffer();
     prepare_rays();
+    prepare_motion_depth();
 }
 
 void FrameBuffer::init_hit_buffer() noexcept {
@@ -247,16 +248,34 @@ void FrameBuffer::compile_compute_geom() noexcept {
         vbuffer.write(dispatch_id(), hit);
 
         Float2 motion_vec = make_float2(0.f);
+        Float depth_motion = 0.f;
 
         $if(hit->is_hit()) {
             Interaction it = pipeline()->geometry().compute_surface_interaction(hit, rs.ray, true);
             for (auto &cb : gbuffer_callbacks_) {
                 cb.lock()->compute_GBuffer(rs, it);
             }
-            motion_vec = compute_motion_vec(camera, ss.p_film, it.pos, true);
+            $if(param.motion_history_valid != 0u) {
+                auto &geometry = pipeline()->geometry();
+                auto instance = param.previous_instances.read(hit.inst_id);
+                auto mesh = geometry.data()->mesh_handles().read(instance.mesh_id);
+                auto tri = geometry.get_triangle(mesh.triangle_buffer, hit.prim_id);
+                auto [v0, v1, v2] = geometry.get_vertices(mesh.vertex_buffer, tri);
+                Uint offset = param.previous_vertex_offsets.read(instance.mesh_id);
+                $if(offset != InvalidUI32) {
+                    v0 = param.previous_vertices.read(offset + tri.i);
+                    v1 = param.previous_vertices.read(offset + tri.j);
+                    v2 = param.previous_vertices.read(offset + tri.k);
+                };
+                Float3 previous_position = transform_point(instance->o2w(),
+                    hit->triangle_lerp(v0->position(), v1->position(), v2->position()));
+                motion_vec = compute_motion_vec(camera, ss.p_film, previous_position, true);
+                depth_motion = camera->prev_linear_depth(previous_position) - camera->linear_depth(it.pos);
+            };
         };
 
         motion_vectors.write(dispatch_id(), motion_vec);
+        param.motion_depth.write(dispatch_id(), depth_motion);
     };
     compute_geom_ = device().compile(kernel, "rt_geom");
 }
@@ -312,6 +331,11 @@ CommandBatch FrameBuffer::compute_GBuffer(uint frame_index) const noexcept {
     param.visibility_buffer = vbuffer;
     param.motion_vectors = motion_vectors().descriptor();
     param.rays = rays().descriptor();
+    param.previous_instances = previous_instances_.descriptor();
+    param.previous_vertex_offsets = previous_vertex_offsets_.device_buffer().descriptor();
+    param.previous_vertices = previous_vertices_.descriptor();
+    param.motion_depth = motion_depth().descriptor();
+    param.motion_history_valid = motion_history_valid_;
 
     return compute_GBuffer(param);
 }
@@ -485,6 +509,8 @@ void FrameBuffer::update_resolution(ocarina::uint2 res) noexcept {
         manage_stable_plane_buffers(stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_);
     }
     reset_motion_vectors();
+    reset_motion_depth();
+    motion_history_valid_ = false;
     reset_hit_bsdfs();
     reset_rt_buffer();
     reset_direct_lighting();
@@ -526,8 +552,43 @@ BindlessArray &FrameBuffer::bindless_array() noexcept {
     return pipeline()->bindless_array();
 }
 
+void FrameBuffer::prepare_motion_history() noexcept {
+    prepare_motion_depth();
+    auto resource = pipeline()->geometry().gpu_resource();
+    if (motion_geometry_ == resource.get() && motion_build_ == resource->build_count()) return;
+    // Rebuilt/replaced geometry may reuse instance/primitive indices for different
+    // surfaces. Discard the denoiser history as well as the geometric snapshot.
+    if (motion_geometry_) pipeline()->invalidate();
+    motion_history_valid_ = false;
+    motion_geometry_ = resource.get();
+    motion_build_ = resource->build_count();
+    auto &data = resource->data();
+    vector<uint> offsets;
+    uint count = 0u;
+    data.for_each_mesh([&](const Mesh *mesh, uint) {
+        offsets.push_back(mesh->deformable() ? count : InvalidUI32);
+        if (mesh->deformable()) count += static_cast<uint>(mesh->vertices().size());
+    });
+    previous_vertex_offsets_.set_host(std::move(offsets));
+    previous_vertex_offsets_.reset_device_buffer_immediately(device(), "Motion mesh offsets");
+    if (!previous_vertex_offsets_.empty()) previous_vertex_offsets_.upload_immediately();
+    previous_vertices_ = device().create_buffer<Vertex>(std::max(1u, count), "Previous deformed vertices");
+    previous_instances_ = device().create_buffer<InstanceData>(
+        std::max(size_t{1}, data.instances().host_buffer().size()), "Previous instance transforms");
+}
+
 void FrameBuffer::after_render() noexcept {
-    //    fill_window_buffer(view_texture_);
+    auto &data = *pipeline()->geometry().data();
+    auto &stream = pipeline()->stream();
+    if (!data.instances().empty())
+        stream << previous_instances_.view().copy_from(data.instances().device_buffer().view());
+    data.for_each_mesh([&](const Mesh *mesh, uint i) {
+        if (mesh->deformable())
+            stream << previous_vertices_.view().copy_from(mesh->vertex_buffer().view(),
+                previous_vertex_offsets_.host_buffer().at(i));
+    });
+    stream << synchronize() << commit();
+    motion_history_valid_ = true;
 }
 
 const Buffer<float4> &FrameBuffer::cur_screen_buffer() const noexcept {

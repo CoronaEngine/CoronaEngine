@@ -634,7 +634,10 @@ CommandBatch SVGF::resolve(RealTimeDenoiseInput &input) {
     bool history_valid = state.history > 0u && input.frame_index > 0u &&
                       state.frame != InvalidUI32 && state.frame + 1u == input.frame_index &&
                       camera->fov_y() == state.fov;
-    bool stationary = history_valid;
+    const auto geometry_revision = pipeline()->geometry().gpu_resource()->visibility_revision();
+    // Fixed-pixel coverage averaging requires both the camera and geometry to
+    // remain still. Animated surfaces use the moving/reprojected resolve path.
+    bool stationary = history_valid && state.geometry_revision == geometry_revision;
     for (uint i = 0u; i < 4u; ++i) {
         stationary = stationary && all(transform[i] == state.camera[i]);
     }
@@ -644,6 +647,7 @@ CommandBatch SVGF::resolve(RealTimeDenoiseInput &input) {
     state.camera = transform;
     state.fov = camera->fov_y();
     state.frame = input.frame_index;
+    state.geometry_revision = geometry_revision;
 
     ResolveParam param;
     param.prev_guide_position = coverage_position_.descriptor();

@@ -227,9 +227,7 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
         }
     }
     pipeline.refresh_world_bounds_dependents();
-    pipeline.activate_view_context(0u);
-    pipeline.invalidate();
-    pipeline.invalidate_all_view_contexts();
+    pipeline.invalidate_dynamic_geometry();
     for (const auto& update : updates) update.binding->last_revision = update.pose.revision;
     for (auto* binding : restore_bind_pose) binding->last_revision.reset();
     return true;

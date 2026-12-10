@@ -23,6 +23,8 @@ struct GuideParam {
     BufferDesc<SurfaceData> surfaces;
     BufferDesc<SurfaceExtend> extensions;
     BufferDesc<float2> motion;
+    BufferDesc<float> motion_depth;
+    uint has_motion_depth{};
     BufferDesc<> output;
     BufferDesc<float4> diffuse, specular;
     BufferDesc<Guide> prepared_guides;
@@ -44,7 +46,7 @@ struct GuidePackParam {
 };
 #endif
 }
-OC_PARAM_STRUCT(vision::reblur, GuideParam, visibility, planes, surfaces, extensions, motion, output, diffuse, specular, prepared_guides, prepared_prefix, prepared_headers, prepared_motion_y, prepared_plane, size, layered, stable, frame, prepared) {};
+OC_PARAM_STRUCT(vision::reblur, GuideParam, visibility, planes, surfaces, extensions, motion, motion_depth, has_motion_depth, output, diffuse, specular, prepared_guides, prepared_prefix, prepared_headers, prepared_motion_y, prepared_plane, size, layered, stable, frame, prepared) {};
 OC_PARAM_STRUCT(vision::reblur, PublishParam, diffuse, specular, bypass, direct, indirect) {};
 #ifdef VISION_REBLUR_EDSL
 OC_PARAM_STRUCT(vision::reblur, GuidePackParam, guide, pack) {};

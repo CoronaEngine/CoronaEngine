@@ -12,6 +12,7 @@
 #include "visualizer.h"
 #include "rhi/resources/byte_buffer.h"
 #include "base/using.h"
+#include "base/shape.h"
 
 namespace vision {
 }// namespace vision
@@ -112,10 +113,16 @@ struct GBufferParam {
     BufferDesc<TriangleHit> visibility_buffer;
     BufferDesc<float2> motion_vectors;
     BufferDesc<RayData> rays;
+    BufferDesc<InstanceData> previous_instances;
+    BufferDesc<uint> previous_vertex_offsets;
+    BufferDesc<Vertex> previous_vertices;
+    BufferDesc<float> motion_depth;
+    uint motion_history_valid{};
 };
 }// namespace vision
 
-OC_PARAM_STRUCT(vision, GBufferParam, frame_index, camera_jitter, visibility_buffer, motion_vectors, rays){};
+OC_PARAM_STRUCT(vision, GBufferParam, frame_index, camera_jitter, visibility_buffer, motion_vectors, rays,
+                previous_instances, previous_vertex_offsets, previous_vertices, motion_depth, motion_history_valid){};
 
 namespace vision {
 
@@ -290,6 +297,7 @@ public:                                                                     \
         return decltype(view)(view.handle() + view.offset_in_byte(), view.size());
     }
     VS_MAKE_BUFFER(RegistrableBuffer<float2>, motion_vectors, 1)
+    VS_MAKE_BUFFER(RegistrableBuffer<float>, motion_depth, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<HitBSDF>, hit_bsdfs, 1)
     VS_MAKE_BUFFER(RegistrableManaged<float4>, rt_buffer, 1)
     VS_MAKE_BUFFER(RegistrableManaged<RadType4>, direct_lighting, 1)
@@ -326,6 +334,14 @@ public:                                                                     \
 #undef VS_MAKE_BUFFER
 
 private:
+    // Each view retains the geometry it actually rendered, independent of mechanics ticks.
+    Buffer<InstanceData> previous_instances_;
+    Managed<uint> previous_vertex_offsets_;
+    Buffer<Vertex> previous_vertices_;
+    const void *motion_geometry_{};
+    uint64_t motion_build_{};
+    bool motion_history_valid_{};
+
     struct ScreenStorage {
         uint2 block_extent{};
         size_t bytes_per_block{};
@@ -341,15 +357,15 @@ public:
 
 public:
     FrameBuffer() {
-        stable_planes_.set_name("FrameBuffer::stable_planes [motion-half-coverage-history-v3]");
+        stable_planes_.set_name("FrameBuffer::stable_planes [surface-motion-history-v4]");
     }
     explicit FrameBuffer(const FrameBufferDesc &desc);
     ~FrameBuffer() override;
     // Buffer<T> stores handles/counts/descriptors, not inline T records; this
     // guard reads the unchanged host name before moving typed GPU allocations.
     void require_stable_plane_storage_abi() const noexcept {
-        OC_ERROR_IF(!stable_planes_.name().ends_with(" [motion-half-coverage-history-v3]"),
-                    "SP coverage history storage ABI changed; restart the engine before loading the new shaders.");
+        OC_ERROR_IF(!stable_planes_.name().ends_with(" [surface-motion-history-v4]"),
+                    "Framebuffer motion history ABI changed; restart the engine before loading the new shaders.");
     }
     void restore(RuntimeObject *old_obj) noexcept override {
         const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
@@ -359,7 +375,8 @@ public:
         VS_HOTFIX_MOVE_ATTRS(cur_view_, resolution_, screen_window_, accumulation_, exposure_, datas_,
                            gbuffer_callbacks_, hit_bsdfs_,
                            stable_planes_, stable_plane_history_, stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_, coverage_history_, stable_direct_, stable_indirect_, stable_radiance_, stable_dominant_,
-                           motion_vectors_, hit_buffer_, screen_buffers_,
+                           motion_vectors_, motion_depth_, previous_instances_, previous_vertex_offsets_, previous_vertices_,
+                           motion_geometry_, motion_build_, motion_history_valid_, hit_buffer_, screen_buffers_,
                            denoiser_diffuse_, denoiser_specular_, denoiser_bypass_, denoiser_di_specular_, denoiser_gi_specular_, denoiser_di_bypass_,
                            view_texture_, visualizer_, window_buffer_, rt_buffer_, direct_lighting_, indirect_lighting_,
                            accumulation_buffer_, rays_, visibility_buffer_,
@@ -422,6 +439,7 @@ public:
 
     [[nodiscard]] BindlessArray &bindless_array() noexcept;
     void after_render() noexcept;
+    void prepare_motion_history() noexcept;
     [[nodiscard]] static Float2 compute_motion_vec(const TSensor &camera, const Float2 &p_film, const Float3 &cur_pos,
                                                    const Bool &is_hit) noexcept;
 
