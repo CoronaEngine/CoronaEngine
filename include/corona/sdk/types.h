@@ -333,7 +333,10 @@ struct AnimationState {
     std::string target_clip;    ///< non-empty while a blended switch is in flight
     double time_seconds{0.0};
     float transition_weight{0.0f};
+    double speed_scale{1.0};
     bool paused{false};
+    bool loop{true};
+    bool finished{false};
     std::string load_status;    ///< "none" | "loading" | "ready" | "error"
     std::string load_error;
 };

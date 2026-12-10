@@ -350,3 +350,25 @@ def test_hud_and_broadcast_callbacks_reach_the_game():
     ctx.set_hud("分数", "1")
     ctx.broadcast("ping")
     assert calls == [("hud", "分数", "1"), ("message", "ping")]
+
+
+def test_animation_and_asset_events_dispatch_to_handlers(tmp_path):
+    write_module(
+        tmp_path,
+        [
+            node("on_asset_ready", "n1"), node("log", "n2", {"TEXT": "ready"}),
+            node("on_animation_end", "n3"), node("log", "n4", {"TEXT": "ended"}),
+        ],
+        [
+            edge("e1", "n1", "then", "n2", "exec"),
+            edge("e2", "n3", "then", "n4", "exec"),
+        ],
+    )
+    ctx = FakeContext()
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    runtime.load(tmp_path)
+
+    assert runtime.has_handlers("asset_ready")
+    runtime.asset_ready({"target": "g-1"})
+    runtime.animation_end({"target": "g-1"})
+    assert ctx.logs == ["ready", "ended"]

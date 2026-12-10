@@ -1555,5 +1555,183 @@
     "type": "exec"
    }
   ]
+ },
+ {
+  "type": "pause_animation",
+  "label": "暂停/继续动画",
+  "category": "actions",
+  "tooltip": "冻结或恢复对象的动画播放",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   },
+   {
+    "id": "PAUSED",
+    "kind": "select",
+    "label": "暂停",
+    "options": [
+     {
+      "value": "true",
+      "label": "真"
+     },
+     {
+      "value": "false",
+      "label": "假"
+     }
+    ],
+    "default": "true"
+   }
+  ]
+ },
+ {
+  "type": "stop_animation",
+  "label": "停止动画",
+  "category": "actions",
+  "tooltip": "停止播放并回到绑定姿态",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "set_animation_speed",
+  "label": "设置动画速度",
+  "category": "actions",
+  "tooltip": "0 冻结，1 正常，2 两倍速",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "SPEED",
+    "label": "速度",
+    "type": "number",
+    "default": 1
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   }
+  ]
+ },
+ {
+  "type": "set_animation_loop",
+  "label": "设置动画循环",
+  "category": "actions",
+  "tooltip": "关闭循环后播完会触发「当动画结束」",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "ACTOR",
+    "kind": "actor",
+    "label": "对象",
+    "default": "0"
+   },
+   {
+    "id": "LOOP",
+    "kind": "select",
+    "label": "循环",
+    "options": [
+     {
+      "value": "true",
+      "label": "真"
+     },
+     {
+      "value": "false",
+      "label": "假"
+     }
+    ],
+    "default": "true"
+   }
+  ]
+ },
+ {
+  "type": "on_animation_end",
+  "label": "当动画结束",
+  "category": "events",
+  "tooltip": "非循环动画播放到结尾时执行一次",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "on_asset_ready",
+  "label": "当对象就绪",
+  "category": "events",
+  "tooltip": "对象的模型和动画加载完成时执行一次",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
  }
 ]

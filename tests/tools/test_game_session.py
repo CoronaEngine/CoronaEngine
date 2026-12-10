@@ -47,6 +47,8 @@ class FakeContext:
             {"guid": "g-1", "name": "Player", "transform": {"position": [0.0, 0.0, 0.0]}},
             {"guid": "g-2", "name": "Wolf", "transform": {"position": [0.0, 0.0, 2.0]}},
         ]
+        self.asset_states = {}
+        self.animation_states = {}
 
     def log(self, text):
         self.logs.append(text)
@@ -66,6 +68,12 @@ class FakeContext:
 
     def actors(self):
         return self.actors_value
+
+    def asset_state(self, guid):
+        return self.asset_states.get(guid, 0)
+
+    def animation_state(self, guid):
+        return self.animation_states.get(guid, {})
 
     def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
         self.poses.append({"camera": camera, "position": list(position),
@@ -345,3 +353,38 @@ def test_broadcast_reaches_another_blueprint(tmp_path):
     )
 
     assert "got ping" in context.logs
+
+
+def _poll_updates(runtime, times=6):
+    for _ in range(times):
+        runtime.update()
+
+
+def test_asset_ready_fires_once(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [node("on_asset_ready", "n1"), node("log", "n2", {"TEXT": "ready"})],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+    context.asset_states["g-2"] = 2
+    _poll_updates(runtime)
+    _poll_updates(runtime)
+
+    assert context.logs.count("ready") == 1
+
+
+def test_animation_end_fires_on_the_finish_edge(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [node("on_animation_end", "n1"), node("log", "n2", {"TEXT": "ended"})],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+    context.animation_states["g-2"] = {"finished": True, "current_clip": "Dance"}
+    _poll_updates(runtime)
+    assert context.logs.count("ended") == 1
+
+    context.animation_states["g-2"] = {"finished": False, "current_clip": "Dance"}
+    _poll_updates(runtime)
+    context.animation_states["g-2"] = {"finished": True, "current_clip": "Dance"}
+    _poll_updates(runtime)
+    assert context.logs.count("ended") == 2

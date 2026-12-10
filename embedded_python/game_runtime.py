@@ -92,6 +92,9 @@ class GameRuntime:
         self.state = "playing"
         self.hud = {}
         self._broadcast_depth = 0
+        self._poll_counter = 0
+        self._ready_actors = set()
+        self._finished_actors = set()
         self.started_at = None
         self.ui_mode = False
         self.paused = False
@@ -224,6 +227,7 @@ class GameRuntime:
         if self.controller is not None:
             self.controller.update(dt, self.held_keys, self._look_dx, self._look_dy)
             self._update_interaction()
+        self._poll_animation_events()
         self._look_dx = self._look_dy = 0.0
         self.runtime.tick(dt)
 
@@ -306,6 +310,44 @@ class GameRuntime:
                     self.target["guid"], self.target["name"])
         self.runtime.interact({"target": self.target["guid"],
                                "name": self.target["name"]})
+
+    # ---- animation/asset polling --------------------------------------
+    def _poll_animation_events(self):
+        """Dispatch engine-side animation end / asset ready as blueprint events."""
+        if self.runtime is None or self.ctx is None:
+            return
+        wants_ready = self.runtime.has_handlers("asset_ready")
+        wants_end = self.runtime.has_handlers("animation_end")
+        if not wants_ready and not wants_end:
+            return
+        self._poll_counter += 1
+        if self._poll_counter % 6 != 0:
+            return
+        for actor in self.ctx.actors():
+            if not isinstance(actor, dict):
+                continue
+            guid = str(actor.get("guid") or "")
+            if not guid:
+                continue
+            state = self.ctx.animation_state(guid) or {}
+            if wants_ready and guid not in self._ready_actors:
+                asset = self.ctx.asset_state(guid)
+                asset_ready = asset == 2 or str(asset).lower() == "ready" or \
+                    str(state.get("load_status") or "") == "ready"
+                if asset_ready:
+                    self._ready_actors.add(guid)
+                    self.runtime.asset_ready({"target": guid, "name": actor.get("name")})
+            if wants_end:
+                finished = bool(state.get("finished"))
+                if finished and guid not in self._finished_actors:
+                    self._finished_actors.add(guid)
+                    self.runtime.animation_end({
+                        "target": guid,
+                        "name": actor.get("name"),
+                        "clip": state.get("current_clip"),
+                    })
+                elif not finished:
+                    self._finished_actors.discard(guid)
 
     # ---- game state ----------------------------------------------------
     def _set_hud(self, slot, text):
@@ -442,6 +484,9 @@ class GameRuntime:
         self.target = None
         self.hud.clear()
         self._broadcast_depth = 0
+        self._poll_counter = 0
+        self._ready_actors.clear()
+        self._finished_actors.clear()
         self.held_keys.clear()
         self._look_dx = self._look_dy = 0.0
         self._set_input_mode(GAMEPLAY)

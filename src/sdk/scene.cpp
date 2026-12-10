@@ -1123,7 +1123,10 @@ AnimationState Actor::animation_state() const {
     state.target_clip = snapshot.target;
     state.time_seconds = snapshot.time_seconds;
     state.transition_weight = snapshot.transition_weight;
+    state.speed_scale = snapshot.speed_scale;
     state.paused = snapshot.paused;
+    state.loop = snapshot.loop;
+    state.finished = snapshot.finished;
     state.load_status = snapshot.load_status.empty() ? "loading" : snapshot.load_status;
     state.load_error = snapshot.load_error;
     return state;
@@ -1149,6 +1152,43 @@ Status Actor::play_animation(std::string_view clip, float blend_seconds) {
     } catch (const std::exception&) {
         return Status::Internal;
     }
+    return Status::Ok;
+}
+
+Status Actor::stop_animation() {
+    if (!scene_) return Status::ShuttingDown;
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+    }
+    player->stop();
+    return Status::Ok;
+}
+
+Status Actor::set_animation_speed(float speed) {
+    if (!std::isfinite(speed) || speed < 0.0f) return Status::InvalidArgument;
+    if (!scene_) return Status::ShuttingDown;
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+    }
+    player->set_speed(speed);
+    return Status::Ok;
+}
+
+Status Actor::set_animation_loop(bool loop) {
+    if (!scene_) return Status::ShuttingDown;
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+    }
+    player->set_loop(loop);
     return Status::Ok;
 }
 
