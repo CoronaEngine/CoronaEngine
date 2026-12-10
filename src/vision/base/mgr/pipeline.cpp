@@ -202,6 +202,20 @@ void Pipeline::invalidate_all_view_contexts() noexcept {
     activate_view_context(0u);
 }
 
+void Pipeline::invalidate_dynamic_geometry() noexcept {
+    auto invalidate_if_needed = [&] {
+        // PT reprojects the same surface point across rigid and skinned motion.
+        // Progressive sampling still requires an unchanged scene.
+        if (frame_buffer()->enable_accumulation() || integrator()->impl_type() != "pt") invalidate();
+    };
+    activate_view_context(0u);
+    invalidate_if_needed();
+    for (const auto &[view_id, context] : view_contexts_) {
+        if (activate_view_context(view_id)) invalidate_if_needed();
+    }
+    activate_view_context(0u);
+}
+
 void Pipeline::rebuild_view_context_renderers() noexcept {
     for (const auto &[view_id, context] : view_contexts_) {
         (void)context;
@@ -445,6 +459,7 @@ void Pipeline::before_render() noexcept {
         refresh_hotfix();
     }
     sync_output_denoise();
+    renderer().frame_buffer()->prepare_motion_history();
     stream_ << Env::debugger().upload();
 }
 

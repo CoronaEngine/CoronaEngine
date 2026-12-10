@@ -101,6 +101,7 @@ private:
         uint frame{InvalidUI32};
         uint history{};
         uint temporal_frame{InvalidUI32};
+        uint64_t geometry_revision{};
     };
     std::array<LayerState, StablePlaneCount> layer_state_{};
     Shader<void(ResolveParam)> resolve_shader_;

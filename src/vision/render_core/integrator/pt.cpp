@@ -412,6 +412,7 @@ public:
             dn_input.visibility = frame_buffer().cur_visibility_buffer_view(frame_index_);
             dn_input.prev_visibility = frame_buffer().prev_visibility_buffer_view(frame_index_);
             dn_input.motion_vec = frame_buffer().motion_vectors();
+            dn_input.motion_depth = frame_buffer().motion_depth();
             dn_input.indirect = frame_buffer().indirect_lighting();
             dn_input.direct = frame_buffer().direct_lighting();
             dn_input.camera_pos = {cam_pos.x, cam_pos.y, cam_pos.z};

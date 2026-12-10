@@ -257,6 +257,10 @@ void ReBLUR::compile() noexcept {
             auto it = pipeline()->geometry().compute_surface_interaction(hit, eye);
             g.position = make_float4(it.pos, camera->linear_depth(it.pos));
             g.identity = make_uint4(instance_hash, it.material_id(), branch, g.identity.w | 1u);
+            $if(p.has_motion_depth != 0u && p.layered == 0u && p.stable == 0u) {
+                // Reuse the guide's explicit depth-motion encoding consumed by NRD.
+                g.identity.w |= 2u | (ocarina::f32tof16(Float{p.motion_depth.read(i)}) << 16u);
+            };
             $if(it.has_material()) {
                 SampledWavelengths swl{spectrum()->dimension()};
                 scene().materials().dispatch(it.material_id(), [&](const Material *material) {
@@ -369,6 +373,8 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     }
     GuideParam gp;
     gp.visibility = input.visibility.descriptor(); gp.motion = input.motion_vec.descriptor();
+    gp.motion_depth = input.motion_depth.descriptor();
+    gp.has_motion_depth = input.motion_depth.size() != 0u;
     gp.planes = input.stable_planes.descriptor(); gp.surfaces = input.stable_surfaces.descriptor();
     gp.extensions = input.surface_extensions.descriptor();
     gp.size = input.resolution;

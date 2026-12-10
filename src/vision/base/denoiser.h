@@ -68,6 +68,8 @@ struct RealTimeDenoiseInput {
     BufferView<RadType4> indirect;
 
     BufferView<float2> motion_vec;
+    // Optional primary-surface viewZ(previous point) - viewZ(current point).
+    BufferView<float> motion_depth;
 
     /// Primary geometry source - other geometry data computed from this
     BufferView<TriangleHit> visibility;
