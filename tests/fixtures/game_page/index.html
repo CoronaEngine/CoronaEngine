@@ -31,6 +31,21 @@
   #hud .won { color: #34d399; }
   #hud .lost { color: #f87171; }
   #hud .prompt { color: #fbbf24; }
+  #hud-extra {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    min-width: 180px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(10, 14, 18, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 14px;
+    line-height: 1.8;
+    text-align: right;
+  }
+  #hud-extra:empty { display: none; }
+  #hud-extra .slot { color: #7dd3fc; }
   #hint {
     position: absolute;
     left: 16px;
@@ -91,6 +106,7 @@
   <div id="prompt" class="prompt"></div>
   <div id="error" class="error"></div>
 </div>
+<div id="hud-extra"></div>
 <div id="hint">WASD 移动 · 鼠标看 · Shift 跑 · E 交互 · Esc 菜单</div>
 
 <div id="menu" class="overlay">
@@ -199,6 +215,17 @@
           document.getElementById("result-text").textContent =
             state === "won" ? "本关结束：你赢了" : "本关结束：你输了";
         }
+        var extra = document.getElementById("hud-extra");
+        extra.innerHTML = "";
+        (info.hud || []).forEach(function (item) {
+          var line = document.createElement("div");
+          var slot = document.createElement("span");
+          slot.className = "slot";
+          slot.textContent = item.slot + "：";
+          line.appendChild(slot);
+          line.appendChild(document.createTextNode(item.text));
+          extra.appendChild(line);
+        });
         if (info.error) document.getElementById("error").textContent = info.error;
       }).catch(function (error) {
         document.getElementById("error").textContent = error.message;

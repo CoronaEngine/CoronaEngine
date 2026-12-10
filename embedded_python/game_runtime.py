@@ -72,7 +72,8 @@ class GameRuntime:
         self._close_project = close_project or project_service.close_project
         self._make_context = context_factory or (
             lambda scene: blueprint_runtime.BridgeContext(
-                scene, call=self._call, on_game_state=self._set_game_state))
+                scene, call=self._call, on_game_state=self._set_game_state,
+                on_hud=self._set_hud, on_broadcast=self._broadcast))
         self._make_runtime = runtime_factory or (
             lambda ctx: blueprint_runtime.BlueprintRuntime(ctx))
         self._clock = clock or time.perf_counter
@@ -89,6 +90,8 @@ class GameRuntime:
         self.controller = None
         self.target = None
         self.state = "playing"
+        self.hud = {}
+        self._broadcast_depth = 0
         self.started_at = None
         self.ui_mode = False
         self.paused = False
@@ -170,6 +173,7 @@ class GameRuntime:
             "paused": self.paused,
             "state": self.state,
             "prompt": self._prompt_text(),
+            "hud": [{"slot": slot, "text": text} for slot, text in self.hud.items()],
             "player": None if state is None else {"x": state["x"], "y": state["y"],
                                                   "z": state["z"]},
             "view": None if state is None else {"yaw": state["yaw"], "pitch": state["pitch"]},
@@ -253,6 +257,12 @@ class GameRuntime:
             if event.get("event") == "move":
                 self._look_dx += self.mouse["dx"]
                 self._look_dy += self.mouse["dy"]
+            elif event.get("event") == "down":
+                self.runtime.mouse_down({"button": self.mouse["button"],
+                                         "x": self.mouse["x"], "y": self.mouse["y"]})
+            elif event.get("event") == "up":
+                self.runtime.mouse_up({"button": self.mouse["button"],
+                                       "x": self.mouse["x"], "y": self.mouse["y"]})
 
     # ---- interaction ---------------------------------------------------
     def _update_interaction(self):
@@ -298,6 +308,18 @@ class GameRuntime:
                                "name": self.target["name"]})
 
     # ---- game state ----------------------------------------------------
+    def _set_hud(self, slot, text):
+        self.hud[slot] = text
+
+    def _broadcast(self, message):
+        if self.runtime is None or self._broadcast_depth >= 8:
+            return
+        self._broadcast_depth += 1
+        try:
+            self.runtime.message({"message": message})
+        finally:
+            self._broadcast_depth -= 1
+
     def _set_game_state(self, state):
         if state not in ("won", "lost") or self.state != "playing":
             return {}
@@ -418,6 +440,8 @@ class GameRuntime:
         self.paused = False
         self.state = "playing"
         self.target = None
+        self.hud.clear()
+        self._broadcast_depth = 0
         self.held_keys.clear()
         self._look_dx = self._look_dy = 0.0
         self._set_input_mode(GAMEPLAY)

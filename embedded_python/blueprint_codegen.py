@@ -12,13 +12,17 @@ import math
 from pathlib import Path
 
 INDENT = "    "
-EVENT_KINDS = ("start", "tick", "key_down", "key_up", "interact")
+EVENT_KINDS = ("start", "tick", "key_down", "key_up", "interact",
+               "message", "mouse_down", "mouse_up")
 EVENT_NODE_KIND = {
     "on_start": "start",
     "on_tick": "tick",
     "on_key_down": "key_down",
     "on_key_up": "key_up",
     "on_interact": "interact",
+    "on_message": "message",
+    "on_mouse_down": "mouse_down",
+    "on_mouse_up": "mouse_up",
 }
 
 _ARITHMETIC = {"ADD": "+", "SUB": "-", "MUL": "*", "DIV": "/", "MOD": "%", "POW": "**"}
@@ -377,6 +381,10 @@ class _Generator:
             self.push(f"{pad}ctx.win()", node_id)
         elif node_type == "lose":
             self.push(f"{pad}ctx.lose()", node_id)
+        elif node_type == "set_hud":
+            self.push(f'{pad}ctx.set_hud({read("SLOT")}, {read("TEXT")})', node_id)
+        elif node_type == "broadcast":
+            self.push(f'{pad}ctx.broadcast({py_string(fields.get("MESSAGE", "ping"))})', node_id)
         elif node_type == "wait":
             self.push(f'{pad}yield from ctx.wait({read("SECONDS")})', node_id)
         elif node_type == "set_var":
@@ -527,7 +535,8 @@ class _Generator:
 
             if kind == "tick":
                 signature = "(ctx, dt)"
-            elif kind in ("key_down", "key_up", "interact"):
+            elif kind in ("key_down", "key_up", "interact", "message",
+                          "mouse_down", "mouse_up"):
                 signature = "(ctx, event)"
             else:
                 signature = "(ctx)"
@@ -541,9 +550,20 @@ class _Generator:
                 self.push(f"{INDENT}global {', '.join(sorted(written))}")
 
             prefix = 0
+            fields = node.get("fields") or {}
             if kind in ("key_down", "key_up"):
-                key = (node.get("fields") or {}).get("KEY", "")
+                key = fields.get("KEY", "")
                 self.push(f"{INDENT}if event.get(\"code\") != {py_string(key)}:")
+                self.push(f"{INDENT}{INDENT}return")
+                prefix = 2
+            elif kind == "message":
+                message = fields.get("MESSAGE", "")
+                self.push(f"{INDENT}if event.get(\"message\") != {py_string(message)}:")
+                self.push(f"{INDENT}{INDENT}return")
+                prefix = 2
+            elif kind in ("mouse_down", "mouse_up"):
+                button = fields.get("BUTTON", "left")
+                self.push(f"{INDENT}if event.get(\"button\") != {py_string(button)}:")
                 self.push(f"{INDENT}{INDENT}return")
                 prefix = 2
 

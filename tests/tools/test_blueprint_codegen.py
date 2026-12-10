@@ -83,6 +83,9 @@ def test_compiles_an_event_chain_into_a_readable_handler():
         '    "key_down": [key_down_1],',
         '    "key_up": [],',
         '    "interact": [],',
+        '    "message": [],',
+        '    "mouse_down": [],',
+        '    "mouse_up": [],',
         "}",
         "",
     ])
@@ -279,3 +282,35 @@ def test_win_and_lose_emit_ctx_calls():
     ])
     assert "    ctx.win()" in compiled["source"]
     assert "    ctx.lose()" in compiled["source"]
+
+
+def test_set_hud_and_broadcast_emit_ctx_calls():
+    compiled = compile_graph([
+        node("on_start", "n1"),
+        node("set_hud", "n2", {"SLOT": "分数", "TEXT": "1"}),
+        node("broadcast", "n3", {"MESSAGE": "ping"}),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+        edge("e2", "n2", "then", "n3", "exec"),
+    ])
+    assert '    ctx.set_hud("分数", "1")' in compiled["source"]
+    assert '    ctx.broadcast("ping")' in compiled["source"]
+
+
+def test_message_and_mouse_events_filter_the_event():
+    compiled = compile_graph([
+        node("on_message", "n1", {"MESSAGE": "ping"}),
+        node("log", "n2", {"TEXT": "message"}),
+        node("on_mouse_down", "n3", {"BUTTON": "left"}),
+        node("log", "n4", {"TEXT": "click"}),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+        edge("e2", "n3", "then", "n4", "exec"),
+    ])
+    source = compiled["source"]
+    assert "def message_1(ctx, event):" in source
+    assert '    if event.get("message") != "ping":' in source
+    assert "def mouse_down_1(ctx, event):" in source
+    assert '    if event.get("button") != "left":' in source
+    assert '"message": [message_1],' in source
+    assert '"mouse_down": [mouse_down_1],' in source

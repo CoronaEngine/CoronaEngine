@@ -1403,5 +1403,157 @@
     "type": "exec"
    }
   ]
+ },
+ {
+  "type": "on_message",
+  "label": "当收到消息",
+  "category": "events",
+  "tooltip": "收到广播消息时执行",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "收到",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "MESSAGE",
+    "kind": "text",
+    "label": "消息",
+    "default": "ping"
+   }
+  ]
+ },
+ {
+  "type": "on_mouse_down",
+  "label": "当鼠标按下",
+  "category": "events",
+  "tooltip": "按下鼠标键时执行",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "按下",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "BUTTON",
+    "kind": "select",
+    "label": "鼠标键",
+    "options": [
+     {
+      "value": "left",
+      "label": "左键"
+     },
+     {
+      "value": "right",
+      "label": "右键"
+     },
+     {
+      "value": "middle",
+      "label": "中键"
+     }
+    ],
+    "default": "left"
+   }
+  ]
+ },
+ {
+  "type": "on_mouse_up",
+  "label": "当鼠标松开",
+  "category": "events",
+  "tooltip": "松开鼠标键时执行",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "松开",
+    "type": "exec"
+   }
+  ],
+  "fields": [
+   {
+    "id": "BUTTON",
+    "kind": "select",
+    "label": "鼠标键",
+    "options": [
+     {
+      "value": "left",
+      "label": "左键"
+     },
+     {
+      "value": "right",
+      "label": "右键"
+     },
+     {
+      "value": "middle",
+      "label": "中键"
+     }
+    ],
+    "default": "left"
+   }
+  ]
+ },
+ {
+  "type": "set_hud",
+  "label": "设置界面文字",
+  "category": "actions",
+  "tooltip": "把文字写进界面槽位；分数/血量用变量拼",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "SLOT",
+    "label": "槽位",
+    "type": "text",
+    "default": "分数"
+   },
+   {
+    "id": "TEXT",
+    "label": "内容",
+    "type": "any",
+    "default": ""
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "broadcast",
+  "label": "广播消息",
+  "category": "actions",
+  "tooltip": "向所有蓝图广播一条消息",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   },
+   {
+    "id": "MESSAGE",
+    "label": "消息",
+    "type": "text",
+    "default": "ping"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
  }
 ]
