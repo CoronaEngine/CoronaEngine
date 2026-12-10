@@ -1,6 +1,7 @@
 #include <corona/shared_data_hub.h>
 
 #include <cstdlib>
+#include <cmath>
 #include <filesystem>
 #include <iostream>
 #include <nlohmann/json.hpp>
@@ -32,6 +33,87 @@ std::uint64_t material_hash(const Corona::OpticsDevice& optics) {
 
 int main() {
     // CTest runs from the plugin directory, not the standalone hotfix layout.
+
+    // A resolved material must retain the same optical inputs with or without
+    // an imported material. Inspect shader slots, not only a changed hash.
+    for (int path : {0, 1, 2}) {
+        Corona::OpticsDevice optics;
+        Corona::MeshDevice mesh{};
+        mesh.materialIndex = 3;
+        if (path == 1) {
+            auto source = std::make_shared<Corona::MeshMaterialDevice>();
+            source->source.transmission = 0.25f;
+            source->source.anisotropic = 0.35f;
+            mesh.material = source;
+        } else if (path == 2) {
+            auto source = std::make_shared<Corona::Materials::Principled>();
+            source->expressions = std::make_shared<const nlohmann::json>(nlohmann::json{
+                {"transmission", 0.25f}, {"anisotropic", 0.35f}, {"roughness", 0.3f}});
+            optics.principled = source;
+        }
+        auto overrides = std::make_shared<Corona::Materials::Overrides>();
+        Corona::Materials::Override row;
+        row.ior = 1.7f;
+        row.specular_factor = 0.5f;
+        row.specular_color = std::array<float, 3>{0.2f, 0.4f, 0.8f};
+        row.transmission = 0.8f;
+        row.anisotropic = 0.4f;
+        row.double_sided = true;
+        overrides->push_back(row);
+        optics.material_overrides = overrides;
+        auto material = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        const auto ior = material->input_slot("ior")->average();
+        require(ior.size() == 1 && std::abs(ior[0] - 1.7f) < 1e-6f,
+                "material override IOR did not reach Vision");
+        const auto specular = material->input_slot("spec_tint")->average();
+        require(specular.size() == 3 && std::abs(specular[0] - 0.1f) < 1e-6f &&
+                    std::abs(specular[1] - 0.2f) < 1e-6f && std::abs(specular[2] - 0.4f) < 1e-6f,
+                "specular color and factor did not reach Vision");
+        const auto scalar = [](const auto& material, const char* slot) {
+            return material->input_slot(slot)->average()[0];
+        };
+        require(std::abs(scalar(material, "transmission_weight") - 0.8f) < 1e-6f &&
+                    std::abs(scalar(material, "anisotropic") - 0.4f) < 1e-6f,
+                "transmission or anisotropy did not reach Vision");
+        (*overrides)[0].double_sided = false;
+        auto one_sided = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        require(material->hash() != one_sided->hash(), "double_sided was dropped");
+
+        // Specific zero/false edits must win even when placed before the wildcard.
+        Corona::Materials::Override specific;
+        specific.index = 3;
+        specific.transmission = 0.f;
+        specific.anisotropic = 0.f;
+        specific.double_sided = false;
+        (*overrides)[0].double_sided = true;
+        overrides->insert(overrides->begin(), specific);
+        auto zero = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        require(scalar(zero, "transmission_weight") == 0.f && scalar(zero, "anisotropic") == 0.f,
+                "specific zero override did not beat wildcard");
+        (*overrides)[1].double_sided = false;
+        require(zero->hash() == Corona::Systems::Vision::create_vision_material(optics, mesh)->hash(),
+                "specific false override did not beat wildcard");
+        (*overrides)[0].index = 7;
+        auto unmatched = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        require(std::abs(scalar(unmatched, "transmission_weight") - 0.8f) < 1e-6f,
+                "unmatched material index affected mesh");
+        overrides->clear();
+        auto restored = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        require(std::abs(scalar(restored, "transmission_weight") - (path ? 0.25f : 0.f)) < 1e-6f &&
+                    std::abs(scalar(restored, "anisotropic") - (path ? 0.35f : 0.f)) < 1e-6f,
+                "clearing edits did not restore source material inputs");
+        row.transmission = 2.f;
+        row.anisotropic = 2.f;
+        overrides->push_back(row);
+        auto clamped = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        require(scalar(clamped, "transmission_weight") == 1.f && scalar(clamped, "anisotropic") == 1.f,
+                "out-of-range material weights must not reach the BSDF");
+        (*overrides)[0].transmission = -1.f;
+        (*overrides)[0].anisotropic = -2.f;
+        clamped = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        require(scalar(clamped, "transmission_weight") == 0.f && scalar(clamped, "anisotropic") == -1.f,
+                "negative material weights must be bounded before shading");
+    }
 
     Corona::OpticsDevice base;
     base.metallic = 0.2f;

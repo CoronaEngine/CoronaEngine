@@ -111,7 +111,8 @@ set_tests_properties(VisionShaderBindingTests PROPERTIES
 
 add_executable(corona_vision_skinned_geometry_tests test_vision_skinned_geometry.cpp)
 target_include_directories(corona_vision_skinned_geometry_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/src/systems/mechanics ${CMAKE_SOURCE_DIR}/src/vision)
+    ${PROJECT_SOURCE_DIR}/src/systems/mechanics ${CMAKE_SOURCE_DIR}/src/vision
+    ${PROJECT_SOURCE_DIR}/src/systems/optics)
 target_link_libraries(corona_vision_skinned_geometry_tests PRIVATE corona::engine corona_mechanics_system vision-all_libs)
 add_test(NAME VisionSkinnedGeometryTests COMMAND corona_vision_skinned_geometry_tests)
 set_tests_properties(VisionSkinnedGeometryTests PROPERTIES
@@ -137,8 +138,9 @@ set_tests_properties(VisionHotfixRendererTests PROPERTIES
     RUN_SERIAL TRUE TIMEOUT 300)
 add_test(NAME VisionImportedEmissionTests COMMAND corona_vision_engine_scene_tests --imported-emission)
 add_test(NAME VisionModelBaseColorTests COMMAND corona_vision_engine_scene_tests --model-base-color)
+add_test(NAME VisionMaterialParametersTests COMMAND corona_vision_engine_scene_tests --material-parameters)
 add_test(NAME VisionModelEmissionTextureTests COMMAND corona_vision_engine_scene_tests --model-emission-texture)
-set_tests_properties(VisionCameraSettingsTests VisionSharedDisplayTests VisionSunDirectionTests VisionImportedEmissionTests VisionModelBaseColorTests VisionModelEmissionTextureTests PROPERTIES
+set_tests_properties(VisionCameraSettingsTests VisionSharedDisplayTests VisionSunDirectionTests VisionImportedEmissionTests VisionModelBaseColorTests VisionModelEmissionTextureTests VisionMaterialParametersTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
     RUN_SERIAL TRUE TIMEOUT 300)
 set_tests_properties(VisionEngineSceneTests PROPERTIES

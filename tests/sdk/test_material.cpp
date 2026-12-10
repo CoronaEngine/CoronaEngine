@@ -1,4 +1,7 @@
 #include <corona/sdk/corona_sdk.h>
+#include <corona/systems/optics/optics_commands.h>
+#include <corona/kernel/core/kernel_context.h>
+#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <cstdio>
@@ -57,7 +60,7 @@ int main() {
     CHECK(near(first.metallic, 0.9f));
     CHECK(near(first.roughness, 0.2f));
     CHECK(near(first.base_color.r, 0.8f));
-    // Fields the override did not name keep the model's defaults.
+    // This query fills omitted fields with SDK defaults, not model inputs.
     CHECK(near(first.ior, 1.5f));
 
     // One sparse edit list replaces the previous list as a whole.
@@ -65,8 +68,16 @@ int main() {
     glass.index = 3u;
     glass.roughness = 0.05f;
     glass.transmission = 0.9f;
+    glass.anisotropic = 0.4f;
+    glass.double_sided = true;
     CHECK(actor.set_material_overrides(std::span<const MaterialOverride>(&glass, 1)) == Status::Ok);
+
     engine.tick(0.0);
+
+    const auto glass_state = actor.material(0);
+    CHECK(near(glass_state.transmission, 0.9f));
+    CHECK(near(glass_state.anisotropic, 0.4f));
+    CHECK(glass_state.double_sided);
 
     const auto stored = actor.material_overrides();
     CHECK(stored.size() == 1);
@@ -78,6 +89,48 @@ int main() {
     CHECK(actor.set_material_overrides({}) == Status::Ok);
     engine.tick(0.0);
     CHECK(actor.material_count() == 0);
+
+    ActorDesc explicit_desc{};
+    corona_actor_desc_default(&explicit_desc);
+    explicit_desc.appearance.emplace();
+    explicit_desc.appearance->transmission.constant = ktm::fvec3{0.25f, 0.25f, 0.25f};
+    MaterialOverride edit;
+    edit.transmission = 1.f;
+    explicit_desc.materials.push_back(edit);
+    auto explicit_result = scene.create_actor(explicit_desc);
+    CHECK(static_cast<bool>(explicit_result));
+    engine.tick(0.0);
+    // Stop the consumer before inspecting native state/commands; never race
+    // the systems thread by stealing its live queue.
+    Corona::Kernel::KernelContext::instance().system_manager()->stop_all();
+    // Source appearance must not bake in edits, or clearing them cannot restore it.
+    bool source_preserved = false;
+    const auto optics_view = Corona::Ecs::view<Corona::OpticsDevice>();
+    for (const auto entity : optics_view) {
+        const auto& optics = optics_view.get<Corona::OpticsDevice>(entity);
+        if (optics.principled && optics.principled->expressions) {
+            const auto& source = optics.principled->expressions->at("transmission");
+            source_preserved = source.is_array() && source.size() == 1 && near(source[0].get<float>(), 0.25f);
+        }
+    }
+    CHECK(source_preserved);
+
+    // Inspect the renderer-bound command, not just the SDK's stored edit list.
+    auto& commands = Corona::OpticsCommandChannel::instance().commands();
+    (void)commands.drain();
+    CHECK(actor.set_material_overrides(std::span<const MaterialOverride>(&glass, 1)) == Status::Ok);
+    auto pending = commands.drain();
+    CHECK(pending.size() == 1);
+    bool forwarded = false;
+    for (const auto& command : pending) {
+        if (command.material_overrides && command.material_overrides->size() == 1) {
+            Corona::Resource::MaterialParameters resolved;
+            command.material_overrides->front().apply(resolved);
+            forwarded = near(resolved.transmission, 0.9f) &&
+                        near(resolved.anisotropic, 0.4f) && resolved.double_sided;
+        }
+    }
+    CHECK(forwarded);
 
     if (g_failures == 0) std::printf("SdkMaterialTests: all checks passed\n");
     Engine::instance().shutdown();
