@@ -75,6 +75,9 @@ class Actor {
     [[nodiscard]] AnimationState animation_state() const;
     Status play_animation(std::string_view clip, float blend_seconds = 0.2f);
     Status pause_animation(bool paused);
+    Status stop_animation();
+    Status set_animation_speed(float speed);
+    Status set_animation_loop(bool loop);
 
    private:
     friend class Scene;

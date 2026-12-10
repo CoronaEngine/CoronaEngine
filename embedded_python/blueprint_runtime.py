@@ -13,7 +13,7 @@ from pathlib import Path
 logger = logging.getLogger("blueprint")
 
 HANDLER_KINDS = ("start", "tick", "key_down", "key_up", "interact",
-                  "message", "mouse_down", "mouse_up")
+                  "message", "mouse_down", "mouse_up", "animation_end", "asset_ready")
 
 
 @dataclass
@@ -134,6 +134,15 @@ class BlueprintRuntime:
     def mouse_up(self, event):
         self._dispatch("mouse_up", event)
 
+    def animation_end(self, event):
+        self._dispatch("animation_end", event)
+
+    def asset_ready(self, event):
+        self._dispatch("asset_ready", event)
+
+    def has_handlers(self, kind):
+        return any(module.handlers(kind) for module in self.modules)
+
     def _dispatch(self, kind, event):
         for module in self.modules:
             for handler in module.handlers(kind):
@@ -145,7 +154,7 @@ class BlueprintRuntime:
             if kind == "tick":
                 result = handler(self.ctx, dt)
             elif kind in ("key_down", "key_up", "interact", "message",
-                          "mouse_down", "mouse_up"):
+                          "mouse_down", "mouse_up", "animation_end", "asset_ready"):
                 result = handler(self.ctx, event)
             else:
                 result = handler(self.ctx)
@@ -348,6 +357,42 @@ class BridgeContext:
             return
         self._invoke("actor.play_animation", self.scene, actor, str(clip or ""),
                      float(blend_seconds))
+
+    def pause_animation(self, guid, paused):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.pause_animation", self.scene, actor, bool(paused))
+
+    def stop_animation(self, guid):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.stop_animation", self.scene, actor)
+
+    def set_animation_speed(self, guid, speed):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.set_animation_speed", self.scene, actor, float(speed))
+
+    def set_animation_loop(self, guid, loop):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.set_animation_loop", self.scene, actor, bool(loop))
+
+    def animation_state(self, guid):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return {}
+        return self._invoke("actor.animation_state", self.scene, actor) or {}
+
+    def asset_state(self, guid):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return {}
+        return self._invoke("actor.asset_state", self.scene, actor) or {}
 
     # ---- cameras -------------------------------------------------------
     def cameras(self):

@@ -145,6 +145,10 @@ void AnimationPlayer::request_switch(std::string_view animation, double seconds)
         std::find(requested_sources_.begin(), requested_sources_.end(), selected->info.source) == requested_sources_.end())
         throw std::invalid_argument("ANIMATION_SOURCE_REMOVAL_PENDING");
     command_ = Switch{selected->info.id, seconds};
+    // A finished clip still sits at its end time; restart it so the fade-out never
+    // reports another end before the switch lands.
+    if (finished_) time_ = 0;
+    finished_ = false;
 }
 
 void AnimationPlayer::set_paused(bool paused) {
@@ -153,6 +157,33 @@ void AnimationPlayer::set_paused(bool paused) {
         throw std::invalid_argument(status_ == "loading" ? "ANIMATION_NOT_READY" : "ACTOR_HAS_NO_ANIMATION");
     if (paused_ == paused) return;
     paused_ = paused;
+    ++revision_;
+}
+
+void AnimationPlayer::set_speed(double speed) {
+    if (!std::isfinite(speed) || speed < 0.0) throw std::invalid_argument("animation speed must be finite and non-negative");
+    std::lock_guard lock(mutex_);
+    speed_ = std::min(speed, 8.0);
+    ++revision_;
+}
+
+void AnimationPlayer::set_loop(bool loop) {
+    std::lock_guard lock(mutex_);
+    if (loop_ == loop) return;
+    loop_ = loop;
+    finished_ = false;
+    ++revision_;
+}
+
+void AnimationPlayer::stop() {
+    std::lock_guard lock(mutex_);
+    current_.clear();
+    target_.clear();
+    command_.reset();
+    time_ = target_time_ = elapsed_ = duration_ = 0;
+    paused_ = false;
+    finished_ = false;
+    last_pose_ = reference_;
     ++revision_;
 }
 
@@ -167,6 +198,9 @@ void AnimationPlayer::reset_model() {
     current_.clear(); target_.clear(); command_.reset(); sources_.clear(); paths_.clear();
     time_ = target_time_ = elapsed_ = duration_ = 0;
     paused_ = false;
+    speed_ = 1.0;
+    loop_ = true;
+    finished_ = false;
     status_ = "loading"; error_.clear(); ++revision_;
 }
 
@@ -228,6 +262,7 @@ bool AnimationPlayer::evaluate(std::uint64_t model, const SkeletonData& skeleton
     // Imports and explicit clip selection still work while paused. Only animation
     // time is frozen; physics, actor transforms and IK remain independent.
     if (paused_) dt = 0;
+    dt *= speed_;
     bool discontinuity = false;
     if (command_) {
         const auto command = std::move(*command_); command_.reset();
@@ -246,18 +281,26 @@ bool AnimationPlayer::evaluate(std::uint64_t model, const SkeletonData& skeleton
             dt = 0;
         }
     }
-    if (auto* clip = find(current_)) time_ = wrap_time(time_, dt, clip->info.duration_seconds);
+    if (auto* clip = find(current_)) {
+        if (loop_) {
+            time_ = wrap_time(time_, dt, clip->info.duration_seconds);
+        } else if (target_.empty() && !finished_) {
+            time_ = std::min(time_ + dt, clip->info.duration_seconds);
+            if (time_ >= clip->info.duration_seconds) { time_ = clip->info.duration_seconds; finished_ = true; ++revision_; }
+        }
+    }
     auto pose = frozen_from_.empty() ? sample(current_, time_) : frozen_from_;
     if (!target_.empty()) {
         const auto* clip = find(target_);
-        target_time_ = wrap_time(target_time_, dt, clip->info.duration_seconds);
+        if (loop_) target_time_ = wrap_time(target_time_, dt, clip->info.duration_seconds);
+        else target_time_ = std::min(target_time_ + dt, clip->info.duration_seconds);
         elapsed_ = std::min(duration_, elapsed_ + dt);
         const auto target_pose = sample(target_, target_time_);
         const float weight = static_cast<float>(elapsed_ / duration_);
         for (std::size_t i = 0; i < pose.size(); ++i) pose[i] = blend_local(pose[i], target_pose[i], weight);
         if (elapsed_ >= duration_) {
             current_ = std::move(target_); target_.clear(); time_ = target_time_;
-            frozen_from_.clear(); duration_ = elapsed_ = 0; ++revision_;
+            frozen_from_.clear(); duration_ = elapsed_ = 0; finished_ = false; ++revision_;
         }
     }
     last_pose_ = std::move(pose);
@@ -276,6 +319,7 @@ AnimationSnapshot AnimationPlayer::snapshot() const {
     for (const auto& clip : clips_) result.clips.push_back(clip.info);
     result.current = current_; result.target = target_; result.load_status = status_; result.load_error = error_;
     result.time_seconds = time_; result.transition_weight = duration_ > 0 ? elapsed_ / duration_ : 0;
+    result.speed_scale = speed_; result.loop = loop_; result.finished = finished_;
     result.paused = paused_;
     result.revision = revision_;
     return result;

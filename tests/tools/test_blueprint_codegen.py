@@ -86,6 +86,8 @@ def test_compiles_an_event_chain_into_a_readable_handler():
         '    "message": [],',
         '    "mouse_down": [],',
         '    "mouse_up": [],',
+        '    "animation_end": [],',
+        '    "asset_ready": [],',
         "}",
         "",
     ])
@@ -314,3 +316,42 @@ def test_message_and_mouse_events_filter_the_event():
     assert '    if event.get("button") != "left":' in source
     assert '"message": [message_1],' in source
     assert '"mouse_down": [mouse_down_1],' in source
+
+
+def test_animation_control_actions_emit_ctx_calls():
+    compiled = compile_graph([
+        node("on_start", "n1"),
+        node("pause_animation", "n2", {"ACTOR": "g-1", "PAUSED": "true"}),
+        node("stop_animation", "n3", {"ACTOR": "g-1"}),
+        node("set_animation_speed", "n4", {"ACTOR": "g-1"}),
+        node("set_animation_loop", "n5", {"ACTOR": "g-1", "LOOP": "false"}),
+        node("number", "n6", {"NUM": 2}),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+        edge("e2", "n2", "then", "n3", "exec"),
+        edge("e3", "n3", "then", "n4", "exec"),
+        edge("e4", "n6", "value", "n4", "SPEED"),
+        edge("e5", "n4", "then", "n5", "exec"),
+    ])
+    source = compiled["source"]
+    assert 'ctx.pause_animation("g-1", True)' in source
+    assert 'ctx.stop_animation("g-1")' in source
+    assert 'ctx.set_animation_speed("g-1", 2)' in source
+    assert 'ctx.set_animation_loop("g-1", False)' in source
+
+
+def test_animation_events_emit_event_handlers():
+    compiled = compile_graph([
+        node("on_asset_ready", "n1"),
+        node("log", "n2", {"TEXT": "ready"}),
+        node("on_animation_end", "n3"),
+        node("log", "n4", {"TEXT": "ended"}),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+        edge("e2", "n3", "then", "n4", "exec"),
+    ])
+    source = compiled["source"]
+    assert "def asset_ready_1(ctx, event):" in source
+    assert "def animation_end_1(ctx, event):" in source
+    assert '"asset_ready": [asset_ready_1],' in source
+    assert '"animation_end": [animation_end_1],' in source

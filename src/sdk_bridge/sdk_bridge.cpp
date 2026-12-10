@@ -679,6 +679,25 @@ DynamicValue do_actor_pause_animation(std::uint32_t scene, std::uint32_t actor, 
     return DynamicValue{};
 }
 
+DynamicValue do_actor_stop_animation(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    check(actor_or_throw(actor).stop_animation(), "stop_animation");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_set_animation_speed(std::uint32_t scene, std::uint32_t actor, double speed) {
+    (void)scene;
+    check(actor_or_throw(actor).set_animation_speed(static_cast<float>(speed)),
+          "set_animation_speed");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_set_animation_loop(std::uint32_t scene, std::uint32_t actor, bool loop) {
+    (void)scene;
+    check(actor_or_throw(actor).set_animation_loop(loop), "set_animation_loop");
+    return DynamicValue{};
+}
+
 DynamicValue do_camera_list(std::uint32_t scene_id) {
     Scene scene = scene_or_throw(scene_id);
     const Camera active = scene.active_camera();
@@ -922,6 +941,15 @@ void install() {
     add_typed("actor.pause_animation",
               {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("paused")},
               &do_actor_pause_animation);
+    add_typed("actor.stop_animation",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_stop_animation);
+    add_typed("actor.set_animation_speed",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<double>("speed")},
+              &do_actor_set_animation_speed);
+    add_typed("actor.set_animation_loop",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("loop")},
+              &do_actor_set_animation_loop);
 
     // ---- camera ---------------------------------------------------------------
     add_typed("camera.list", {param<std::int64_t>("scene")}, &do_camera_list);

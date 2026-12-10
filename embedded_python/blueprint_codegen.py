@@ -13,7 +13,7 @@ from pathlib import Path
 
 INDENT = "    "
 EVENT_KINDS = ("start", "tick", "key_down", "key_up", "interact",
-               "message", "mouse_down", "mouse_up")
+               "message", "mouse_down", "mouse_up", "animation_end", "asset_ready")
 EVENT_NODE_KIND = {
     "on_start": "start",
     "on_tick": "tick",
@@ -23,6 +23,8 @@ EVENT_NODE_KIND = {
     "on_message": "message",
     "on_mouse_down": "mouse_down",
     "on_mouse_up": "mouse_up",
+    "on_animation_end": "animation_end",
+    "on_asset_ready": "asset_ready",
 }
 
 _ARITHMETIC = {"ADD": "+", "SUB": "-", "MUL": "*", "DIV": "/", "MOD": "%", "POW": "**"}
@@ -370,6 +372,14 @@ class _Generator:
         elif node_type == "play_animation":
             self.push(f'{pad}ctx.play_animation({actor()}, {py_string(fields.get("CLIP", ""))}, '
                       f'{read("BLEND")})', node_id)
+        elif node_type == "pause_animation":
+            self.push(f'{pad}ctx.pause_animation({actor()}, {py_bool(fields.get("PAUSED"))})', node_id)
+        elif node_type == "stop_animation":
+            self.push(f"{pad}ctx.stop_animation({actor()})", node_id)
+        elif node_type == "set_animation_speed":
+            self.push(f'{pad}ctx.set_animation_speed({actor()}, {read("SPEED")})', node_id)
+        elif node_type == "set_animation_loop":
+            self.push(f'{pad}ctx.set_animation_loop({actor()}, {py_bool(fields.get("LOOP"))})', node_id)
         elif node_type == "play_sound":
             source = str(fields.get("SOURCE", ""))
             source_expr = py_string(source) if source and source != "0" else '""'
@@ -536,7 +546,7 @@ class _Generator:
             if kind == "tick":
                 signature = "(ctx, dt)"
             elif kind in ("key_down", "key_up", "interact", "message",
-                          "mouse_down", "mouse_up"):
+                          "mouse_down", "mouse_up", "animation_end", "asset_ready"):
                 signature = "(ctx, event)"
             else:
                 signature = "(ctx)"

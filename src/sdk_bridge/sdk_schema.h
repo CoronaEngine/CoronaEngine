@@ -526,7 +526,10 @@ struct schema<AnimationState> {
         field("target_clip", &AnimationState::target_clip),
         field("time_seconds", &AnimationState::time_seconds),
         field("transition_weight", &AnimationState::transition_weight),
+        field("speed_scale", &AnimationState::speed_scale),
         field("paused", &AnimationState::paused),
+        field("loop", &AnimationState::loop),
+        field("finished", &AnimationState::finished),
         field("load_status", &AnimationState::load_status),
         field("load_error", &AnimationState::load_error),
     };
