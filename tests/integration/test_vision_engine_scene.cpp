@@ -1530,6 +1530,170 @@ struct VisionEngineSceneTest {
         resources.remove_cache(image->get_uid());
     }
 
+    static void check_material_transmission(vision::Pipeline& pipeline) {
+        using namespace vision;
+        pipeline.activate_global_context();
+        const auto base = std::filesystem::current_path() / "engine-scene-test-assets";
+        const float positions[] = {-1.f, -1.f, 0.f, 0.f, 1.f, 0.f, 1.f, -1.f, 0.f};
+        std::ofstream(base / "material-inheritance.bin", std::ios::binary).write(
+            reinterpret_cast<const char*>(positions), sizeof(positions));
+        std::ofstream(base / "material-inheritance.gltf") << R"({
+            "asset":{"version":"2.0"},
+            "extensionsUsed":["KHR_materials_transmission","KHR_materials_anisotropy"],
+            "buffers":[{"uri":"material-inheritance.bin","byteLength":36}],
+            "bufferViews":[{"buffer":0,"byteLength":36}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,-1,0],"max":[1,1,0]}],
+            "materials":[{"name":"authored-glass","pbrMetallicRoughness":{"metallicFactor":0},
+                "extensions":{"KHR_materials_transmission":{"transmissionFactor":0.6},
+                    "KHR_materials_anisotropy":{"anisotropyStrength":0.4}}}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+            "nodes":[{"mesh":0}],"scenes":[{"nodes":[0]}],"scene":0
+        })";
+        Resource::ModelImportOptions import_options;
+        auto& resources = Resource::ResourceManager::get_instance();
+        expect(resources.register_parser<Resource::SceneParser>(), "register full model importer");
+        const auto imported_id = resources.import_sync(base / "material-inheritance.gltf", import_options);
+        auto imported = resources.acquire_read<Resource::Scene>(imported_id);
+        expect(static_cast<bool>(imported), "material inheritance fixture must import");
+        const auto found = std::find_if(imported->data.materials.begin(), imported->data.materials.end(),
+                                       [](const auto& m) { return m.name == "authored-glass"; });
+        if (found != imported->data.materials.end())
+            std::cout << "Imported glass: transmission=" << found->transmission
+                      << " anisotropic=" << found->anisotropic << '\n';
+        expect(found != imported->data.materials.end() && std::abs(found->transmission - 0.6f) < 1e-6f &&
+                   std::abs(found->anisotropic - 0.4f) < 1e-6f,
+               "authored glTF transmission and anisotropy must survive the model importer");
+        // A bare OBJ is geometry, not an authored black specular material. The
+        // importer must distinguish its synthesized default from an explicit Ks.
+        for (int fixture : {0, 1, 2}) {
+            const bool authored = fixture != 0;
+            const auto filename = fixture == 2 ? "authored-default-name.obj" :
+                                  authored ? "authored-black.obj" : "bare-mirror.obj";
+            std::ofstream obj(base / filename);
+            if (authored) {
+                const auto name = fixture == 2 ? "DefaultMaterial" : "black_specular";
+                const auto library = fixture == 2 ? "authored-default.material" : "authored-black.mtl";
+                std::ofstream(base / library) << "newmtl " << name << "\nKd 1 1 1\nKs 0 0 0\n";
+                obj << "mtllib " << library << "\nusemtl " << name << '\n';
+            }
+            obj << "v -1 -1 0\nv 0 1 0\nv 1 -1 0\nf 1 2 3\n";
+            obj.close();
+            const auto model_id = resources.import_sync(base / filename, import_options);
+            auto model = resources.acquire_read<Resource::Scene>(model_id);
+            expect(model && !model->data.meshes.empty(), "OBJ specular fixture must import");
+            const auto& source = model->data.materials.at(model->data.meshes.front().material_index);
+            const std::array<float, 3> expected = authored ? std::array{0.f, 0.f, 0.f} : std::array{1.f, 1.f, 1.f};
+            expect(source.specular_color == expected,
+                   "bare OBJ must inherit neutral specular while authored black Ks must survive");
+            if (authored) continue;
+            MeshDevice mesh{};
+            auto imported_material = std::make_shared<MeshMaterialDevice>();
+            imported_material->source = source;
+            mesh.material = imported_material;
+            OpticsDevice optics{};
+            auto edits = std::make_shared<Materials::Overrides>(1);
+            edits->front().base_color = std::array{1.f, 1.f, 1.f, 1.f};
+            edits->front().metallic = 1.f;
+            edits->front().roughness = 0.1f;
+            optics.material_overrides = edits;
+            auto material = Vision::create_vision_material(optics, mesh);
+            pipeline.scene().add_material(material);
+            pipeline.scene().instances()[0]->set_material(material);
+            pipeline.scene().prepare();
+            pipeline.upload_data();
+            pipeline.upload_scene_bindless_array();
+            Global::SceneGpuContextScope scope{pipeline.geometry().bindless_array(), pipeline.device()};
+            auto& sampler = pipeline.renderer().sampler();
+            ocarina::Kernel kernel = [&](BufferVar<float4> out) {
+                sampler->load_data();
+                sampler->set_seed(make_uint2(0u), dispatch_id(), Dimension::PathTracing);
+                // 82 degrees from the surface normal, where the bad default
+                // previously suppressed an otherwise white metal's reflection.
+                auto direction = normalize(make_float3(0.990268f, 0.f, -0.139173f));
+                auto ray = make_ray(Float3{-direction * 3.f}, Float3{direction});
+                auto hit = pipeline.geometry().trace_closest(ray);
+                auto it = pipeline.geometry().compute_surface_interaction(hit, ray);
+                auto swl = pipeline.renderer().integrator()->spectrum()->sample_wavelength(sampler);
+                MaterialEvaluator evaluator(it, swl);
+                pipeline.scene().materials().dispatch(it.material_id(), [&](const Material* current) {
+                    current->build_evaluator(evaluator, it, swl);
+                });
+                const auto sample = evaluator.sample(it.wo, sampler);
+                out.write(dispatch_id(), make_float4(sample.eval.safe_throughput().vec3(), cast<float>(sample.valid())));
+            };
+            auto shader = pipeline.device().compile(kernel, "bare_obj_mirror_grazing");
+            std::vector<float4> values(256);
+            auto out = pipeline.device().create_buffer<float4>(values.size(), "mirror_samples");
+            pipeline.stream() << shader(out).dispatch(static_cast<uint>(values.size()))
+                              << out.download(values.data()) << synchronize() << commit();
+            float energy = 0.f, valid = 0.f;
+            for (const auto& value : values) { energy += value.x * value.w; valid += value.w; }
+            std::cout << "Bare OBJ mirror grazing energy=" << energy / values.size() << " valid=" << valid << '\n';
+            expect(valid > 240.f && energy / values.size() > 0.9f,
+                   "white metal made from bare OBJ must retain grazing reflection on the GPU");
+        }
+        for (int path : {0, 1, 2}) for (float transmission : {0.f, 1.f}) {
+            OpticsDevice optics{};
+            MeshDevice mesh{};
+            if (path == 1) mesh.material = std::make_shared<MeshMaterialDevice>();
+            if (path == 2) {
+                auto source = std::make_shared<Materials::Principled>();
+                source->expressions = std::make_shared<const nlohmann::json>(nlohmann::json{
+                    {"transmission", 0.25f}, {"roughness", 0.3f}});
+                optics.principled = source;
+            }
+            auto edits = std::make_shared<Materials::Overrides>(1);
+            edits->front().transmission = transmission;
+            edits->front().roughness = 0.1f;
+            edits->front().ior = 1.5f;
+            optics.material_overrides = edits;
+            auto material = Vision::create_vision_material(optics, mesh);
+            pipeline.scene().add_material(material);
+            pipeline.scene().instances()[0]->set_material(material);
+            pipeline.scene().prepare();
+            pipeline.upload_data();
+            pipeline.upload_scene_bindless_array();
+            Global::SceneGpuContextScope scope{pipeline.geometry().bindless_array(), pipeline.device()};
+            auto& sampler = pipeline.renderer().sampler();
+            ocarina::Kernel kernel = [&](BufferVar<uint2> out) {
+                sampler->load_data();
+                sampler->set_seed(make_uint2(0u), dispatch_id(), Dimension::PathTracing);
+                auto ray = make_ray(Float3{make_float3(0.f, 0.f, 3.f)}, Float3{make_float3(0.f, 0.f, -1.f)});
+                auto hit = pipeline.geometry().trace_closest(ray);
+                auto it = pipeline.geometry().compute_surface_interaction(hit, ray);
+                auto swl = pipeline.renderer().integrator()->spectrum()->sample_wavelength(sampler);
+                MaterialEvaluator evaluator(it, swl);
+                pipeline.scene().materials().dispatch(it.material_id(), [&](const Material* current) {
+                    current->build_evaluator(evaluator, it, swl);
+                });
+                const auto sample = evaluator.sample(it.wo, sampler);
+                // Check both the BSDF classification and the actual outgoing hemisphere.
+                const Bool refracted = dot(sample.wi, it.ng) * dot(it.wo, it.ng) < 0.f;
+                out.write(dispatch_id(), make_uint2(sample.eval.flags,
+                    cast<uint>(sample.valid()) + cast<uint>(refracted) * 2u));
+            };
+            auto shader = pipeline.device().compile(kernel, "material_override_transmission");
+            std::vector<uint2> values(256);
+            auto out = pipeline.device().create_buffer<uint2>(values.size(), "transmission_samples");
+            pipeline.stream() << shader(out).dispatch(static_cast<uint>(values.size()))
+                              << out.download(values.data()) << synchronize() << commit();
+            unsigned transmitted = 0, valid = 0;
+            for (const auto& value : values) {
+                if (!(value.y & 1u)) continue;
+                ++valid;
+                const bool is_transmission = (value.x & BxDFFlag::Transmission) != 0u;
+                expect(is_transmission == ((value.y & 2u) != 0u),
+                       "BSDF transmission flags must agree with the outgoing hemisphere");
+                if (is_transmission) ++transmitted;
+            }
+            std::cout << "Material path=" << path << " transmission=" << transmission
+                      << " transmitted=" << transmitted << '/' << values.size() << '\n';
+            expect(transmission == 0.f ? transmitted == 0 : transmitted > 200,
+                   "GPU must use the resolved transmission override, not a stored SDK value or source default");
+            expect(valid > 200, "material must produce valid scattering samples");
+        }
+    }
+
     static void run(bool shared_display_only = false, bool hotfix_only = false,
                     std::string_view material_test = {}, bool sun_direction_only = false) {
         namespace fs = std::filesystem;
@@ -1622,6 +1786,8 @@ struct VisionEngineSceneTest {
                 check_hotfix_renderers(*pt);
             } else if (material_test == "--model-base-color") {
                 check_model_base_color_texture();
+            } else if (material_test == "--material-parameters") {
+                check_material_transmission(*pt);
             } else if (material_test == "--model-emission-texture") {
                 const auto& instance = pt->scene().instances().front();
                 expect(instance->has_emission(), "textured model emission must create an area light");
@@ -1718,6 +1884,7 @@ int main(int argc, char** argv) {
         // contract suite; its fixture supplies the camera directly.
         if (argc == 2 && (std::string_view(argv[1]) == "--imported-emission" ||
                           std::string_view(argv[1]) == "--model-base-color" ||
+                          std::string_view(argv[1]) == "--material-parameters" ||
                           std::string_view(argv[1]) == "--model-emission-texture")) {
             Corona::Systems::VisionEngineSceneTest::run(false, false, argv[1]);
             return 0;
