@@ -23,10 +23,11 @@
     border: 1px solid rgba(255, 255, 255, 0.12);
     font-size: 13px;
     line-height: 1.7;
-    min-width: 220px;
+    min-width: 230px;
   }
   #hud b { color: #7dd3fc; font-weight: 600; }
   #hud .error { color: #fca5a5; white-space: pre-wrap; }
+  #hud .paused { color: #fbbf24; }
   #hint {
     position: absolute;
     left: 16px;
@@ -58,6 +59,7 @@
   #menu .panel p { margin: 0 0 18px; font-size: 12px; color: rgba(242, 245, 248, 0.7); }
   #menu button {
     padding: 9px 22px;
+    margin: 0 5px;
     font-size: 14px;
     color: #0b1116;
     background: #7dd3fc;
@@ -67,7 +69,6 @@
   }
   #menu button:hover { background: #a5e3ff; }
   #menu button.secondary {
-    margin-left: 10px;
     color: #f2f5f8;
     background: rgba(255, 255, 255, 0.14);
   }
@@ -78,16 +79,19 @@
 <div id="hud">
   <div>工程：<b id="project">加载中…</b></div>
   <div>蓝图：<b id="modules">-</b></div>
+  <div>位置：<b id="position">-</b></div>
+  <div>视角：<b id="view">-</b></div>
+  <div>状态：<b id="state">-</b></div>
   <div>帧率：<b id="fps">-</b></div>
-  <div>输入：<b id="mode">游戏</b></div>
   <div id="error" class="error"></div>
 </div>
-<div id="hint">按键由引擎直接读取（Gameplay）· ESC 打开菜单</div>
+<div id="hint">WASD 移动 · 鼠标看 · Shift 跑 · Esc 菜单</div>
 <div id="menu">
   <div class="panel">
     <h2>已暂停</h2>
     <p>按键和鼠标已交给界面（UI 模式）</p>
     <button id="resume">继续</button>
+    <button id="restart" class="secondary">重开</button>
     <button id="quit" class="secondary">退出游戏</button>
   </div>
 </div>
@@ -133,12 +137,27 @@
     setInterval(pump, 50);
 
     var menu = document.getElementById("menu");
+    var stateLabel = document.getElementById("state");
 
     function showInfo() {
       request("game.info").then(function (info) {
         document.getElementById("project").textContent = info.project || "-";
         document.getElementById("modules").textContent = String(info.modules == null ? "-" : info.modules);
-        document.getElementById("mode").textContent = info.ui ? "界面（UI）" : "游戏（Gameplay）";
+        if (info.player) {
+          document.getElementById("position").textContent =
+            info.player.x.toFixed(2) + ", " + info.player.y.toFixed(2) + ", " + info.player.z.toFixed(2);
+        } else {
+          document.getElementById("position").textContent = "-";
+        }
+        if (info.view) {
+          document.getElementById("view").textContent =
+            (info.view.yaw * 180 / Math.PI).toFixed(0) + "° / " +
+            (info.view.pitch * 180 / Math.PI).toFixed(0) + "°";
+        } else {
+          document.getElementById("view").textContent = "-";
+        }
+        stateLabel.textContent = info.paused ? "已暂停" : "进行中";
+        stateLabel.className = info.paused ? "paused" : "";
         menu.classList.toggle("open", info.ui === true);
         if (info.error) document.getElementById("error").textContent = info.error;
       }).catch(function (error) {
@@ -154,6 +173,12 @@
       }).catch(function () {});
     }
     document.getElementById("resume").addEventListener("click", closeMenu);
+    document.getElementById("restart").addEventListener("click", function () {
+      request("game.restart").then(function () {
+        menu.classList.remove("open");
+        showInfo();
+      }).catch(function () {});
+    });
     document.getElementById("quit").addEventListener("click", function () {
       request("game.quit").catch(function () {});
     });

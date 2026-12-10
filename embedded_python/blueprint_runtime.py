@@ -331,6 +331,23 @@ class BridgeContext:
         self._invoke("actor.play_animation", self.scene, actor, str(clip or ""),
                      float(blend_seconds))
 
+    # ---- cameras -------------------------------------------------------
+    def cameras(self):
+        return self._invoke("camera.list", self.scene) or []
+
+    def camera_pose(self, camera):
+        info = self._invoke("camera.info", self.scene, camera) or {}
+        return info.get("pose") or {}
+
+    def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
+        pose = {
+            "position": [float(value) for value in position],
+            "forward": [float(value) for value in forward],
+            "world_up": [float(value) for value in world_up],
+            "fov": float(fov),
+        }
+        self._invoke("camera.set_pose", self.scene, camera, pose)
+
     def play_sound(self, path, source_guid, loop, volume):
         sound = {"path": str(path or ""), "loop": bool(loop), "volume": float(volume)}
         if source_guid:

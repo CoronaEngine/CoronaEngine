@@ -198,6 +198,11 @@ class FakeBridge:
             return None
         if name == "camera.list":
             return list(self.cameras)
+        if name == "camera.info":
+            return {"pose": {"position": [0.0, 1.5, -4.0], "forward": [0.0, 0.0, 1.0],
+                             "world_up": [0.0, 1.0, 0.0], "fov": 45.0}}
+        if name == "camera.set_pose":
+            return None
         if name == "camera.set_active":
             return None
         if name == "scene.play_sound":
@@ -256,3 +261,18 @@ def test_bridge_context_creates_and_destroys_an_actor():
 
     ctx.destroy_actor("g-9")
     assert ("actor.destroy", (5, 9)) in fake.calls
+
+def test_bridge_context_drives_the_camera():
+    fake = FakeBridge()
+    ctx = blueprint_runtime.BridgeContext(5, call=fake)
+
+    assert ctx.cameras() == [{"id": 7}, {"id": 8}]
+    assert ctx.camera_pose(7)["forward"] == [0.0, 0.0, 1.0]
+
+    ctx.set_camera_pose(7, (1.0, 2.0, 3.0), (0.0, 0.0, 1.0), fov=60.0)
+    assert ("camera.set_pose", (5, 7, {
+        "position": [1.0, 2.0, 3.0],
+        "forward": [0.0, 0.0, 1.0],
+        "world_up": [0.0, 1.0, 0.0],
+        "fov": 60.0,
+    })) in fake.calls
