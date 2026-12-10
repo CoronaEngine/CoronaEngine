@@ -28,6 +28,9 @@
   #hud b { color: #7dd3fc; font-weight: 600; }
   #hud .error { color: #fca5a5; white-space: pre-wrap; }
   #hud .paused { color: #fbbf24; }
+  #hud .won { color: #34d399; }
+  #hud .lost { color: #f87171; }
+  #hud .prompt { color: #fbbf24; }
   #hint {
     position: absolute;
     left: 16px;
@@ -38,7 +41,7 @@
     font-size: 12px;
     color: rgba(242, 245, 248, 0.75);
   }
-  #menu {
+  .overlay {
     position: absolute;
     inset: 0;
     display: none;
@@ -46,20 +49,20 @@
     justify-content: center;
     background: rgba(6, 9, 12, 0.55);
   }
-  #menu.open { display: flex; }
-  #menu .panel {
-    min-width: 320px;
+  .overlay.open { display: flex; }
+  .panel {
+    min-width: 340px;
     padding: 22px 26px;
     border-radius: 12px;
     background: rgba(14, 20, 26, 0.96);
     border: 1px solid rgba(255, 255, 255, 0.16);
     text-align: center;
   }
-  #menu .panel h2 { margin: 0 0 6px; font-size: 20px; }
-  #menu .panel p { margin: 0 0 18px; font-size: 12px; color: rgba(242, 245, 248, 0.7); }
-  #menu button {
-    padding: 9px 22px;
-    margin: 0 5px;
+  .panel h2 { margin: 0 0 6px; font-size: 20px; }
+  .panel p { margin: 0 0 18px; font-size: 12px; color: rgba(242, 245, 248, 0.7); }
+  .panel button {
+    padding: 9px 18px;
+    margin: 0 4px;
     font-size: 14px;
     color: #0b1116;
     background: #7dd3fc;
@@ -67,12 +70,14 @@
     border-radius: 7px;
     cursor: pointer;
   }
-  #menu button:hover { background: #a5e3ff; }
-  #menu button.secondary {
+  .panel button:hover { background: #a5e3ff; }
+  .panel button.secondary {
     color: #f2f5f8;
     background: rgba(255, 255, 255, 0.14);
   }
-  #menu button.secondary:hover { background: rgba(255, 255, 255, 0.24); }
+  .panel button.secondary:hover { background: rgba(255, 255, 255, 0.24); }
+  #result .panel h2.won { color: #34d399; }
+  #result .panel h2.lost { color: #f87171; }
 </style>
 </head>
 <body>
@@ -83,18 +88,32 @@
   <div>视角：<b id="view">-</b></div>
   <div>状态：<b id="state">-</b></div>
   <div>帧率：<b id="fps">-</b></div>
+  <div id="prompt" class="prompt"></div>
   <div id="error" class="error"></div>
 </div>
-<div id="hint">WASD 移动 · 鼠标看 · Shift 跑 · Esc 菜单</div>
-<div id="menu">
+<div id="hint">WASD 移动 · 鼠标看 · Shift 跑 · E 交互 · Esc 菜单</div>
+
+<div id="menu" class="overlay">
   <div class="panel">
     <h2>已暂停</h2>
     <p>按键和鼠标已交给界面（UI 模式）</p>
     <button id="resume">继续</button>
+    <button id="save" class="secondary">保存</button>
+    <button id="load" class="secondary">读取</button>
     <button id="restart" class="secondary">重开</button>
     <button id="quit" class="secondary">退出游戏</button>
   </div>
 </div>
+
+<div id="result" class="overlay">
+  <div class="panel">
+    <h2 id="result-title">胜利</h2>
+    <p id="result-text">本关结束</p>
+    <button id="result-restart">重开</button>
+    <button id="result-quit" class="secondary">退出游戏</button>
+  </div>
+</div>
+
 <script>
 (function () {
   "use strict";
@@ -113,6 +132,7 @@
 
   waitForBridge(function (native) {
     var pending = new Map();
+    var notice = "";
 
     function request(name, payload) {
       return new Promise(function (resolve, reject) {
@@ -137,7 +157,9 @@
     setInterval(pump, 50);
 
     var menu = document.getElementById("menu");
+    var result = document.getElementById("result");
     var stateLabel = document.getElementById("state");
+    var promptLabel = document.getElementById("prompt");
 
     function showInfo() {
       request("game.info").then(function (info) {
@@ -156,9 +178,27 @@
         } else {
           document.getElementById("view").textContent = "-";
         }
-        stateLabel.textContent = info.paused ? "已暂停" : "进行中";
-        stateLabel.className = info.paused ? "paused" : "";
-        menu.classList.toggle("open", info.ui === true);
+
+        var state = info.state || "playing";
+        var label = "进行中";
+        var css = "";
+        if (state === "won") { label = "胜利"; css = "won"; }
+        else if (state === "lost") { label = "失败"; css = "lost"; }
+        else if (info.paused) { label = "已暂停"; css = "paused"; }
+        stateLabel.textContent = label;
+        stateLabel.className = css;
+        promptLabel.textContent = notice || info.prompt || "";
+        notice = "";
+
+        var finished = state === "won" || state === "lost";
+        result.classList.toggle("open", finished);
+        menu.classList.toggle("open", info.ui === true && !finished);
+        if (finished) {
+          document.getElementById("result-title").textContent = state === "won" ? "胜利" : "失败";
+          document.getElementById("result-title").className = state;
+          document.getElementById("result-text").textContent =
+            state === "won" ? "本关结束：你赢了" : "本关结束：你输了";
+        }
         if (info.error) document.getElementById("error").textContent = info.error;
       }).catch(function (error) {
         document.getElementById("error").textContent = error.message;
@@ -172,16 +212,39 @@
         menu.classList.remove("open");
       }).catch(function () {});
     }
-    document.getElementById("resume").addEventListener("click", closeMenu);
-    document.getElementById("restart").addEventListener("click", function () {
+    function restart() {
       request("game.restart").then(function () {
         menu.classList.remove("open");
+        result.classList.remove("open");
         showInfo();
       }).catch(function () {});
-    });
-    document.getElementById("quit").addEventListener("click", function () {
+    }
+    function quit() {
       request("game.quit").catch(function () {});
-    });
+    }
+    function save() {
+      request("game.save").then(function (answer) {
+        notice = answer && answer.saved ? "已保存" : "保存失败";
+      }).catch(function () { notice = "保存失败"; });
+    }
+    function load() {
+      request("game.load").then(function (answer) {
+        notice = answer && answer.loaded ? "已读取存档" : "没有存档";
+        if (answer && answer.loaded) {
+          menu.classList.remove("open");
+          showInfo();
+        }
+      }).catch(function () { notice = "读取失败"; });
+    }
+
+    document.getElementById("resume").addEventListener("click", closeMenu);
+    document.getElementById("save").addEventListener("click", save);
+    document.getElementById("load").addEventListener("click", load);
+    document.getElementById("restart").addEventListener("click", restart);
+    document.getElementById("quit").addEventListener("click", quit);
+    document.getElementById("result-restart").addEventListener("click", restart);
+    document.getElementById("result-quit").addEventListener("click", quit);
+
     window.addEventListener("keydown", function (event) {
       if (event.code === "Escape" && menu.classList.contains("open")) {
         closeMenu();

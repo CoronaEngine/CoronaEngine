@@ -276,3 +276,32 @@ def test_bridge_context_drives_the_camera():
         "world_up": [0.0, 1.0, 0.0],
         "fov": 60.0,
     })) in fake.calls
+
+def test_interact_dispatches_to_the_interact_handler(tmp_path):
+    write_module(
+        tmp_path,
+        [
+            node("on_interact", "n1"), node("log", "n2", {"TEXT": "interacted"}),
+        ],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+    ctx = FakeContext()
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    runtime.load(tmp_path)
+
+    runtime.interact({"target": "g-1", "name": "Wolf"})
+    assert ctx.logs == ["interacted"]
+
+
+def test_win_and_lose_report_the_game_state():
+    states = []
+    ctx = blueprint_runtime.BridgeContext(5, call=FakeBridge(),
+                                          on_game_state=states.append)
+    ctx.win()
+    ctx.lose()
+    assert states == ["won", "lost"]
+
+
+def test_bridge_context_lists_scene_actors():
+    ctx = blueprint_runtime.BridgeContext(5, call=FakeBridge())
+    assert ctx.actors() == [{"id": 3, "guid": "g-1"}]

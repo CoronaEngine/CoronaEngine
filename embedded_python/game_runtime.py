@@ -4,11 +4,14 @@ Input comes from the engine's game input queue (SDL, gameplay mode) or from the 
 (UI mode). The page never sees gameplay keys; the queue never sees UI keys.
 
 Gameplay itself lives in ``game_controller``: held keys move the player, mouse motion
-turns the follow camera. Menus pause the session; restart reopens the project.
+turns the follow camera, E interacts with a nearby actor. Menus pause the session;
+restart reopens the project; save/load persists the player and blueprint variables.
 """
 from __future__ import annotations
 
+import json
 import logging
+import math
 import os
 import time
 from pathlib import Path
@@ -22,10 +25,16 @@ from host import native
 
 logger = logging.getLogger("game")
 
-GAME_SIGNAL_NAMES = ("game.info", "game.quit", "game.menu", "game.restart")
+GAME_SIGNAL_NAMES = ("game.info", "game.quit", "game.menu", "game.restart",
+                     "game.save", "game.load")
 
 GAMEPLAY = 0
 UI = 1
+
+SAVE_FORMAT = "corona.game-save/1"
+SAVE_FILE = "save.json"
+
+_RUNTIME_GLOBALS = {"HANDLERS", "ctx", "event", "dt", "math", "random"}
 
 
 def game_project_from_environment():
@@ -47,6 +56,12 @@ def _native_set_input_mode(mode):
         module.input_mode(mode)
 
 
+def _is_saveable(name, value):
+    if name.startswith("_") or name in _RUNTIME_GLOBALS:
+        return False
+    return isinstance(value, (bool, int, float, str))
+
+
 class GameRuntime:
     def __init__(self, *, call=None, open_project=None, close_project=None,
                  context_factory=None, runtime_factory=None, clock=None,
@@ -56,7 +71,8 @@ class GameRuntime:
         self._open_project = open_project or project_service.open_project
         self._close_project = close_project or project_service.close_project
         self._make_context = context_factory or (
-            lambda scene: blueprint_runtime.BridgeContext(scene, call=self._call))
+            lambda scene: blueprint_runtime.BridgeContext(
+                scene, call=self._call, on_game_state=self._set_game_state))
         self._make_runtime = runtime_factory or (
             lambda ctx: blueprint_runtime.BlueprintRuntime(ctx))
         self._clock = clock or time.perf_counter
@@ -71,6 +87,8 @@ class GameRuntime:
         self.ctx = None
         self.runtime = None
         self.controller = None
+        self.target = None
+        self.state = "playing"
         self.started_at = None
         self.ui_mode = False
         self.paused = False
@@ -138,6 +156,8 @@ class GameRuntime:
         signals.register("game.quit", self.quit)
         signals.register("game.menu", self.menu)
         signals.register("game.restart", self.restart)
+        signals.register("game.save", self.save)
+        signals.register("game.load", self.load)
 
     def info(self):
         state = self.controller.state() if self.controller is not None else None
@@ -148,16 +168,24 @@ class GameRuntime:
             "error": self.error,
             "ui": self.ui_mode,
             "paused": self.paused,
+            "state": self.state,
+            "prompt": self._prompt_text(),
             "player": None if state is None else {"x": state["x"], "y": state["y"],
                                                   "z": state["z"]},
             "view": None if state is None else {"yaw": state["yaw"], "pitch": state["pitch"]},
         }
+
+    def _prompt_text(self):
+        if self.state != "playing" or self.paused or self.target is None:
+            return None
+        return f"按 E 与 {self.target['name']} 交互"
 
     def stop(self):
         if self.runtime is not None:
             self.runtime.clear()
         self.runtime = None
         self.controller = None
+        self.target = None
         logger.info("event=game.stopped project=%s", self.project_path)
 
     # ---- frame ---------------------------------------------------------
@@ -191,6 +219,7 @@ class GameRuntime:
         dt = min(dt, 0.1)
         if self.controller is not None:
             self.controller.update(dt, self.held_keys, self._look_dx, self._look_dy)
+            self._update_interaction()
         self._look_dx = self._look_dy = 0.0
         self.runtime.tick(dt)
 
@@ -208,6 +237,8 @@ class GameRuntime:
                 self.runtime.key_down({"code": code})
                 if code == "Escape":
                     self.set_ui_mode(True)
+                elif code == "KeyE":
+                    self._interact()
             else:
                 self.held_keys.discard(code)
                 self.runtime.key_up({"code": code})
@@ -222,6 +253,58 @@ class GameRuntime:
             if event.get("event") == "move":
                 self._look_dx += self.mouse["dx"]
                 self._look_dy += self.mouse["dy"]
+
+    # ---- interaction ---------------------------------------------------
+    def _update_interaction(self):
+        self.target = None
+        if self.controller is None or self.ctx is None:
+            return
+        player = self.controller.state()
+        radius = float(self.controller.config.get("interact_radius", 3.0))
+        forward = self.controller.forward()
+        best = None
+        for actor in self.ctx.actors():
+            if not isinstance(actor, dict):
+                continue
+            guid = str(actor.get("guid") or "")
+            if not guid or guid == self.controller.player:
+                continue
+            transform = actor.get("transform") or {}
+            position = transform.get("position") or [0.0, 0.0, 0.0]
+            try:
+                x, y, z = float(position[0]), float(position[1]), float(position[2])
+            except (TypeError, ValueError, IndexError):
+                continue
+            dx, dz = x - player["x"], z - player["z"]
+            distance = math.hypot(dx, dz)
+            if distance > radius:
+                continue
+            if distance > 1e-6:
+                dot = (dx * forward[0] + dz * forward[2]) / distance
+                if dot < 0.2:
+                    continue
+            if best is None or distance < best[0]:
+                best = (distance, {"guid": guid,
+                                   "name": str(actor.get("name") or guid)})
+        if best is not None:
+            self.target = best[1]
+
+    def _interact(self):
+        if self.target is None or self.state != "playing" or self.paused:
+            return
+        logger.info("event=game.interact target=%s name=%s",
+                    self.target["guid"], self.target["name"])
+        self.runtime.interact({"target": self.target["guid"],
+                               "name": self.target["name"]})
+
+    # ---- game state ----------------------------------------------------
+    def _set_game_state(self, state):
+        if state not in ("won", "lost") or self.state != "playing":
+            return {}
+        self.state = state
+        logger.info("event=game.state state=%s", state)
+        self.set_ui_mode(True)
+        return {}
 
     # ---- input ownership ----------------------------------------------
     def set_ui_mode(self, ui):
@@ -242,6 +325,81 @@ class GameRuntime:
             return self.set_ui_mode(True)
         return self.set_ui_mode(bool(payload.get("open", True)))
 
+    # ---- save / load ---------------------------------------------------
+    def _save_path(self):
+        if not self.project_path:
+            return None
+        return Path(self.project_path) / SAVE_FILE
+
+    def _snapshot_variables(self):
+        result = {}
+        if self.runtime is None:
+            return result
+        for module in self.runtime.modules:
+            values = {}
+            for name, value in module.namespace.items():
+                if _is_saveable(name, value):
+                    values[name] = value
+            if values:
+                result[module.blueprint_id] = values
+        return result
+
+    def _restore_variables(self, data):
+        if self.runtime is None or not isinstance(data, dict):
+            return
+        modules = {module.blueprint_id: module for module in self.runtime.modules}
+        for blueprint_id, values in data.items():
+            module = modules.get(blueprint_id)
+            if module is None or not isinstance(values, dict):
+                continue
+            for name, value in values.items():
+                if _is_saveable(name, value):
+                    module.namespace[name] = value
+
+    def save(self, payload=None):
+        path = self._save_path()
+        if path is None or self.runtime is None:
+            return {"saved": False}
+        data = {
+            "format": SAVE_FORMAT,
+            "scene": self.scene,
+            "state": self.state,
+            "player": self.controller.state() if self.controller is not None else None,
+            "variables": self._snapshot_variables(),
+        }
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                            encoding="utf-8")
+        except OSError:
+            logger.exception("event=game.save_failed project=%s", self.project_path)
+            return {"saved": False}
+        logger.info("event=game.saved path=%s", path)
+        return {"saved": True, "path": str(path)}
+
+    def load(self, payload=None):
+        path = self._save_path()
+        if path is None or self.runtime is None or not path.is_file():
+            return {"loaded": False}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            logger.exception("event=game.load_failed project=%s", self.project_path)
+            return {"loaded": False}
+        if not isinstance(data, dict) or data.get("format") != SAVE_FORMAT:
+            return {"loaded": False}
+        self._restore_variables(data.get("variables") or {})
+        if self.controller is not None and data.get("player"):
+            self.controller.restore(data["player"])
+        saved_state = data.get("state")
+        if saved_state in ("won", "lost"):
+            self.state = saved_state
+            self.set_ui_mode(True)
+        else:
+            self.state = "playing"
+            self.set_ui_mode(False)
+        logger.info("event=game.loaded path=%s state=%s", path, self.state)
+        return {"loaded": True, "state": self.state}
+
     def restart(self, payload=None):
         """Reopen the project from disk: fresh scene, fresh blueprints, gameplay input."""
         logger.info("event=game.restart project=%s", self.project_path)
@@ -258,6 +416,8 @@ class GameRuntime:
         self._attempts = 0
         self.ui_mode = False
         self.paused = False
+        self.state = "playing"
+        self.target = None
         self.held_keys.clear()
         self._look_dx = self._look_dy = 0.0
         self._set_input_mode(GAMEPLAY)

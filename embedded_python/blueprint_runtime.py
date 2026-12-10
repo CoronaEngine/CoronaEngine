@@ -12,7 +12,7 @@ from pathlib import Path
 
 logger = logging.getLogger("blueprint")
 
-HANDLER_KINDS = ("start", "tick", "key_down", "key_up")
+HANDLER_KINDS = ("start", "tick", "key_down", "key_up", "interact")
 
 
 @dataclass
@@ -121,6 +121,9 @@ class BlueprintRuntime:
     def key_up(self, event):
         self._dispatch("key_up", event)
 
+    def interact(self, event):
+        self._dispatch("interact", event)
+
     def _dispatch(self, kind, event):
         for module in self.modules:
             for handler in module.handlers(kind):
@@ -131,7 +134,7 @@ class BlueprintRuntime:
         try:
             if kind == "tick":
                 result = handler(self.ctx, dt)
-            elif kind in ("key_down", "key_up"):
+            elif kind in ("key_down", "key_up", "interact"):
                 result = handler(self.ctx, event)
             else:
                 result = handler(self.ctx)
@@ -194,9 +197,10 @@ class BlueprintRuntime:
 class BridgeContext:
     """The ``ctx`` generated code sees: scene data through the existing bridge only."""
 
-    def __init__(self, scene, call=None):
+    def __init__(self, scene, call=None, on_game_state=None):
         self.scene = scene
         self._call = call
+        self._on_game_state = on_game_state
         self._actors = None
 
     def _invoke(self, name, *args):
@@ -334,6 +338,17 @@ class BridgeContext:
     # ---- cameras -------------------------------------------------------
     def cameras(self):
         return self._invoke("camera.list", self.scene) or []
+
+    def actors(self):
+        return self._invoke("actor.list", self.scene) or []
+
+    def win(self):
+        if self._on_game_state is not None:
+            self._on_game_state("won")
+
+    def lose(self):
+        if self._on_game_state is not None:
+            self._on_game_state("lost")
 
     def camera_pose(self, camera):
         info = self._invoke("camera.info", self.scene, camera) or {}

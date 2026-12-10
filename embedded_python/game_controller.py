@@ -34,6 +34,7 @@ DEFAULT_CONFIG = {
     "camera_distance": 4.0,
     "camera_height": 1.5,
     "camera_fov": 45.0,
+    "interact_radius": 3.0,
     "yaw": 0.0,
     "pitch": 0.0,
 }
@@ -88,6 +89,8 @@ def load_game_config(project_path):
                                       minimum=0.0)
     config["camera_fov"] = _number(data.get("camera_fov"), config["camera_fov"],
                                    minimum=1.0, maximum=179.0)
+    config["interact_radius"] = _number(data.get("interact_radius"),
+                                        config["interact_radius"], minimum=0.5)
     config["yaw"] = _number(data.get("yaw"), config["yaw"])
     config["pitch"] = _number(data.get("pitch"), config["pitch"])
 
@@ -183,6 +186,30 @@ class PlayerController:
     def state(self):
         x, y, z = self._position
         return {"x": x, "y": y, "z": z, "yaw": self.yaw, "pitch": self.pitch}
+
+    def restore(self, state):
+        """Put the player and camera back where a save left them."""
+        if not isinstance(state, dict):
+            return
+        try:
+            x = float(state["x"])
+            y = float(state["y"])
+            z = float(state["z"])
+            yaw = float(state["yaw"])
+            pitch = float(state["pitch"])
+        except (KeyError, TypeError, ValueError):
+            return
+        self._position = (x, y, z)
+        self.yaw = yaw
+        self.pitch = _clamp_pitch(pitch, self.config["pitch_limit"])
+        self._ctx.set_position(self.player, x, y, z)
+        self._place_camera()
+
+    def forward(self):
+        cos_pitch = math.cos(self.pitch)
+        return (math.sin(self.yaw) * cos_pitch,
+                math.sin(self.pitch),
+                math.cos(self.yaw) * cos_pitch)
 
 
 def _clamp_pitch(pitch, limits):

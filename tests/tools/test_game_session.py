@@ -17,12 +17,26 @@ import game_runtime  # noqa: E402
 
 
 class FakeContext:
+    game_state_callback = None
+
+    def win(self):
+        if self.game_state_callback is not None:
+            self.game_state_callback("won")
+
+    def lose(self):
+        if self.game_state_callback is not None:
+            self.game_state_callback("lost")
+
     def __init__(self):
         self.logs = []
         self.position_value = [0.0, 0.0, 0.0]
         self.moved = []
         self.cameras_value = [{"id": 7, "active": True}]
         self.poses = []
+        self.actors_value = [
+            {"guid": "g-1", "name": "Player", "transform": {"position": [0.0, 0.0, 0.0]}},
+            {"guid": "g-2", "name": "Wolf", "transform": {"position": [0.0, 0.0, 2.0]}},
+        ]
 
     def log(self, text):
         self.logs.append(text)
@@ -39,6 +53,9 @@ class FakeContext:
 
     def cameras(self):
         return self.cameras_value
+
+    def actors(self):
+        return self.actors_value
 
     def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
         self.poses.append({"camera": camera, "position": list(position),
@@ -122,6 +139,7 @@ def make_runtime(project, nodes=None, edges=None, *, with_config=True, scene=3):
         take_input=feed.take,
         set_input_mode=feed.set_mode,
     )
+    context.game_state_callback = runtime._set_game_state
     info = runtime.start(project)
     return runtime, context, feed, info, opened, closed
 
@@ -211,3 +229,69 @@ def test_missing_config_leaves_the_game_without_a_controller(tmp_path):
 
     assert context.position_value == [0.0, 0.0, 0.0]
     assert runtime.controller is None
+
+
+def test_e_interacts_with_the_nearest_actor_in_front(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [node("on_interact", "n1"), node("log", "n2", {"TEXT": "interacted"})],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+
+    runtime.update()
+    assert runtime.info()["prompt"] == "按 E 与 Wolf 交互"
+
+    feed.events.append({"kind": "keyDown", "code": "KeyE"})
+    runtime.update()
+    assert context.logs == ["interacted"]
+
+
+def test_win_node_ends_the_level(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [node("on_start", "n1"), node("win", "n2")],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+
+    assert runtime.info()["state"] == "won"
+    assert runtime.info()["paused"] is True
+    assert runtime.info()["ui"] is True
+
+
+def test_save_and_load_restore_player_and_variables(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(tmp_path)
+
+    feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
+    saved_z = runtime.controller.state()["z"]
+    assert saved_z > 0.0
+    runtime.runtime.modules[0].namespace["score"] = 5
+    assert runtime.save()["saved"] is True
+
+    feed.events.append({"kind": "keyUp", "code": "KeyW"})
+    runtime.update()
+    feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
+    assert runtime.controller.state()["z"] > saved_z
+
+    loaded = runtime.load()
+    assert loaded["loaded"] is True
+    assert runtime.runtime.modules[0].namespace["score"] == 5
+    assert runtime.controller.state()["z"] == pytest.approx(saved_z)
+    assert runtime.info()["paused"] is False
+    assert runtime.info()["ui"] is False
+
+
+def test_restart_resets_the_game_state(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [node("on_interact", "n1"), node("win", "n2")],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+    runtime._set_game_state("won")
+    assert runtime.info()["state"] == "won"
+
+    runtime.restart()
+
+    assert runtime.info()["state"] == "playing"
+    assert runtime.info()["paused"] is False
