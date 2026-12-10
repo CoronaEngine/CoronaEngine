@@ -305,3 +305,48 @@ def test_win_and_lose_report_the_game_state():
 def test_bridge_context_lists_scene_actors():
     ctx = blueprint_runtime.BridgeContext(5, call=FakeBridge())
     assert ctx.actors() == [{"id": 3, "guid": "g-1"}]
+
+
+def test_broadcast_dispatches_to_message_handlers(tmp_path):
+    write_module(
+        tmp_path,
+        [
+            node("on_message", "n1", {"MESSAGE": "ping"}),
+            node("log", "n2", {"TEXT": "got ping"}),
+        ],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+    ctx = FakeContext()
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    runtime.load(tmp_path)
+
+    runtime.message({"message": "ping"})
+    assert ctx.logs == ["got ping"]
+
+
+def test_mouse_events_dispatch_to_handlers(tmp_path):
+    write_module(
+        tmp_path,
+        [
+            node("on_mouse_down", "n1", {"BUTTON": "left"}),
+            node("log", "n2", {"TEXT": "click"}),
+        ],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+    ctx = FakeContext()
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    runtime.load(tmp_path)
+
+    runtime.mouse_down({"button": "left"})
+    assert ctx.logs == ["click"]
+
+
+def test_hud_and_broadcast_callbacks_reach_the_game():
+    calls = []
+    ctx = blueprint_runtime.BridgeContext(
+        5, call=FakeBridge(),
+        on_hud=lambda slot, text: calls.append(("hud", slot, text)),
+        on_broadcast=lambda message: calls.append(("message", message)))
+    ctx.set_hud("分数", "1")
+    ctx.broadcast("ping")
+    assert calls == [("hud", "分数", "1"), ("message", "ping")]

@@ -76,9 +76,9 @@ def module():
     return compiled, namespace
 
 
-def test_handlers_have_the_four_event_keys(module):
+def test_handlers_have_the_event_keys(module):
     _, namespace = module
-    assert set(namespace["HANDLERS"]) == {"start", "tick", "key_down", "key_up", "interact"}
+    assert set(namespace["HANDLERS"]) == {"start", "tick", "key_down", "key_up", "interact", "message", "mouse_down", "mouse_up"}
     handlers = [handler for handlers in namespace["HANDLERS"].values() for handler in handlers]
     assert handlers and all(callable(handler) for handler in handlers)
     assert namespace["__blueprint_id__"] == "bp-sample-000001"

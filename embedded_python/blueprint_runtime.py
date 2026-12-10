@@ -12,7 +12,8 @@ from pathlib import Path
 
 logger = logging.getLogger("blueprint")
 
-HANDLER_KINDS = ("start", "tick", "key_down", "key_up", "interact")
+HANDLER_KINDS = ("start", "tick", "key_down", "key_up", "interact",
+                  "message", "mouse_down", "mouse_up")
 
 
 @dataclass
@@ -124,6 +125,15 @@ class BlueprintRuntime:
     def interact(self, event):
         self._dispatch("interact", event)
 
+    def message(self, event):
+        self._dispatch("message", event)
+
+    def mouse_down(self, event):
+        self._dispatch("mouse_down", event)
+
+    def mouse_up(self, event):
+        self._dispatch("mouse_up", event)
+
     def _dispatch(self, kind, event):
         for module in self.modules:
             for handler in module.handlers(kind):
@@ -134,7 +144,8 @@ class BlueprintRuntime:
         try:
             if kind == "tick":
                 result = handler(self.ctx, dt)
-            elif kind in ("key_down", "key_up", "interact"):
+            elif kind in ("key_down", "key_up", "interact", "message",
+                          "mouse_down", "mouse_up"):
                 result = handler(self.ctx, event)
             else:
                 result = handler(self.ctx)
@@ -197,10 +208,13 @@ class BlueprintRuntime:
 class BridgeContext:
     """The ``ctx`` generated code sees: scene data through the existing bridge only."""
 
-    def __init__(self, scene, call=None, on_game_state=None):
+    def __init__(self, scene, call=None, on_game_state=None, on_hud=None,
+                 on_broadcast=None):
         self.scene = scene
         self._call = call
         self._on_game_state = on_game_state
+        self._on_hud = on_hud
+        self._on_broadcast = on_broadcast
         self._actors = None
 
     def _invoke(self, name, *args):
@@ -349,6 +363,14 @@ class BridgeContext:
     def lose(self):
         if self._on_game_state is not None:
             self._on_game_state("lost")
+
+    def set_hud(self, slot, text):
+        if self._on_hud is not None:
+            self._on_hud(str(slot), str(text))
+
+    def broadcast(self, message):
+        if self._on_broadcast is not None:
+            self._on_broadcast(str(message))
 
     def camera_pose(self, camera):
         info = self._invoke("camera.info", self.scene, camera) or {}

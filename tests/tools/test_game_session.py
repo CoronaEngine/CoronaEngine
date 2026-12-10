@@ -18,6 +18,8 @@ import game_runtime  # noqa: E402
 
 class FakeContext:
     game_state_callback = None
+    hud_callback = None
+    broadcast_callback = None
 
     def win(self):
         if self.game_state_callback is not None:
@@ -26,6 +28,14 @@ class FakeContext:
     def lose(self):
         if self.game_state_callback is not None:
             self.game_state_callback("lost")
+
+    def set_hud(self, slot, text):
+        if self.hud_callback is not None:
+            self.hud_callback(slot, text)
+
+    def broadcast(self, message):
+        if self.broadcast_callback is not None:
+            self.broadcast_callback(message)
 
     def __init__(self):
         self.logs = []
@@ -140,6 +150,8 @@ def make_runtime(project, nodes=None, edges=None, *, with_config=True, scene=3):
         set_input_mode=feed.set_mode,
     )
     context.game_state_callback = runtime._set_game_state
+    context.hud_callback = runtime._set_hud
+    context.broadcast_callback = runtime._broadcast
     info = runtime.start(project)
     return runtime, context, feed, info, opened, closed
 
@@ -295,3 +307,41 @@ def test_restart_resets_the_game_state(tmp_path):
 
     assert runtime.info()["state"] == "playing"
     assert runtime.info()["paused"] is False
+
+
+def test_mouse_down_dispatches_and_updates_the_hud(tmp_path):
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [
+            node("on_mouse_down", "n1", {"BUTTON": "left"}),
+            node("log", "n2", {"TEXT": "clicked"}),
+            node("set_hud", "n3", {"SLOT": "分数", "TEXT": "1"}),
+        ],
+        [
+            edge("e1", "n1", "then", "n2", "exec"),
+            edge("e2", "n2", "then", "n3", "exec"),
+        ],
+    )
+
+    feed.events.append({"kind": "mouse", "event": "down", "button": "left"})
+    runtime.update()
+
+    assert context.logs == ["clicked"]
+    assert runtime.info()["hud"] == [{"slot": "分数", "text": "1"}]
+
+
+def test_broadcast_reaches_another_blueprint(tmp_path):
+    write_blueprint(
+        tmp_path,
+        [node("on_message", "n1", {"MESSAGE": "ping"}),
+         node("log", "n2", {"TEXT": "got ping"})],
+        [edge("e1", "n1", "then", "n2", "exec")],
+        blueprint_id="bp-game-000002",
+    )
+    runtime, context, feed, info, opened, closed = make_runtime(
+        tmp_path,
+        [node("on_start", "n1"), node("broadcast", "n2", {"MESSAGE": "ping"})],
+        [edge("e1", "n1", "then", "n2", "exec")],
+    )
+
+    assert "got ping" in context.logs
