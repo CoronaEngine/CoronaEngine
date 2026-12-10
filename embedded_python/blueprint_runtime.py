@@ -10,10 +10,13 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+import collision
+
 logger = logging.getLogger("blueprint")
 
 HANDLER_KINDS = ("start", "tick", "key_down", "key_up", "interact",
-                  "message", "mouse_down", "mouse_up", "animation_end", "asset_ready")
+                  "message", "mouse_down", "mouse_up", "animation_end", "asset_ready",
+                  "trigger_enter", "trigger_exit")
 
 
 @dataclass
@@ -140,6 +143,12 @@ class BlueprintRuntime:
     def asset_ready(self, event):
         self._dispatch("asset_ready", event)
 
+    def trigger_enter(self, event):
+        self._dispatch("trigger_enter", event)
+
+    def trigger_exit(self, event):
+        self._dispatch("trigger_exit", event)
+
     def has_handlers(self, kind):
         return any(module.handlers(kind) for module in self.modules)
 
@@ -154,7 +163,8 @@ class BlueprintRuntime:
             if kind == "tick":
                 result = handler(self.ctx, dt)
             elif kind in ("key_down", "key_up", "interact", "message",
-                          "mouse_down", "mouse_up", "animation_end", "asset_ready"):
+                          "mouse_down", "mouse_up", "animation_end", "asset_ready",
+                          "trigger_enter", "trigger_exit"):
                 result = handler(self.ctx, event)
             else:
                 result = handler(self.ctx)
@@ -393,6 +403,40 @@ class BridgeContext:
         if actor is None:
             return {}
         return self._invoke("actor.asset_state", self.scene, actor) or {}
+
+    def bounds(self, guid):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return None
+        return self._invoke("actor.bounds", self.scene, actor)
+
+    def raycast(self, origin, direction, max_distance=100.0):
+        normalized = collision.normalize(direction)
+        if normalized is None:
+            return {"hit": False}
+        best = None
+        for actor in self.actors():
+            guid = str(actor.get("guid") or "")
+            if not guid:
+                continue
+            distance = collision.ray_aabb(origin, normalized, float(max_distance),
+                                          collision.aabb(self.bounds(guid)))
+            if distance is not None and (best is None or distance < best[0]):
+                best = (distance, guid)
+        if best is None:
+            return {"hit": False}
+        return {"hit": True, "distance": best[0], "target": best[1]}
+
+    def overlap_sphere(self, center, radius):
+        found = []
+        for actor in self.actors():
+            guid = str(actor.get("guid") or "")
+            if not guid:
+                continue
+            if collision.sphere_aabb(center, float(radius),
+                                     collision.aabb(self.bounds(guid))):
+                found.append({"guid": guid, "name": actor.get("name")})
+        return found
 
     # ---- cameras -------------------------------------------------------
     def cameras(self):

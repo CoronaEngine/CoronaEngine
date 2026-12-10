@@ -13,7 +13,8 @@ from pathlib import Path
 
 INDENT = "    "
 EVENT_KINDS = ("start", "tick", "key_down", "key_up", "interact",
-               "message", "mouse_down", "mouse_up", "animation_end", "asset_ready")
+               "message", "mouse_down", "mouse_up", "animation_end", "asset_ready",
+               "trigger_enter", "trigger_exit")
 EVENT_NODE_KIND = {
     "on_start": "start",
     "on_tick": "tick",
@@ -25,6 +26,8 @@ EVENT_NODE_KIND = {
     "on_mouse_up": "mouse_up",
     "on_animation_end": "animation_end",
     "on_asset_ready": "asset_ready",
+    "on_trigger_enter": "trigger_enter",
+    "on_trigger_exit": "trigger_exit",
 }
 
 _ARITHMETIC = {"ADD": "+", "SUB": "-", "MUL": "*", "DIV": "/", "MOD": "%", "POW": "**"}
@@ -546,7 +549,8 @@ class _Generator:
             if kind == "tick":
                 signature = "(ctx, dt)"
             elif kind in ("key_down", "key_up", "interact", "message",
-                          "mouse_down", "mouse_up", "animation_end", "asset_ready"):
+                          "mouse_down", "mouse_up", "animation_end", "asset_ready",
+                          "trigger_enter", "trigger_exit"):
                 signature = "(ctx, event)"
             else:
                 signature = "(ctx)"
@@ -576,7 +580,7 @@ class _Generator:
                 self.push(f"{INDENT}if event.get(\"button\") != {py_string(button)}:")
                 self.push(f"{INDENT}{INDENT}return")
                 prefix = 2
-            elif kind in ("animation_end", "asset_ready"):
+            elif kind in ("animation_end", "asset_ready", "trigger_enter", "trigger_exit"):
                 actor = fields.get("ACTOR")
                 if actor not in (None, "", "0"):
                     self.push(f"{INDENT}if event.get(\"target\") != {py_string(str(actor))}:")

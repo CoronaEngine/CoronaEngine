@@ -139,3 +139,15 @@ def test_config_defaults_are_filled(tmp_path):
     assert config["camera"] == 0
     assert config["move_speed"] > 0
     assert config["camera_distance"] > 0
+
+
+def test_triggers_are_validated(tmp_path):
+    (tmp_path / "game.json").write_text(
+        '{"player": "g-1", "triggers": [{"actor": "g-2", "radius": 1.5}]}',
+        encoding="utf-8")
+    config = game_controller.load_game_config(tmp_path)
+    assert config["triggers"] == [{"actor": "g-2", "radius": 1.5, "name": "g-2"}]
+
+    (tmp_path / "game.json").write_text('{"player": "g-1", "triggers": [{}]}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        game_controller.load_game_config(tmp_path)
