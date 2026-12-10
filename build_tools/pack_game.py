@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENGINE = ROOT / "build/conan/examples/relwithdebinfo/examples/engine/RelWithDebInfo"
-DEFAULT_PAGE = ROOT / "examples/game_page/index.html"
+DEFAULT_PAGE = ROOT / "tests/fixtures/game_page/index.html"
 DEFAULT_OUT = ROOT / "build/game"
 
 SKIP_DIRS = {
