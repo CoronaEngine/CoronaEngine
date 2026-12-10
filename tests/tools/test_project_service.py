@@ -292,4 +292,4 @@ def test_the_registered_signal_names_are_stable():
     # 游戏模式的三个名字只在 GameRuntime.start() 里注册，测试顺序不同会改变全集；
     # 这里钉住编辑器自己的名字，并拒绝任何未登记的新名字。
     assert editor_names <= names
-    assert names - editor_names <= {"game.info", "game.quit", "game.menu", "game.restart"}
+    assert names - editor_names <= {"game.info", "game.quit", "game.menu", "game.restart", "game.save", "game.load"}

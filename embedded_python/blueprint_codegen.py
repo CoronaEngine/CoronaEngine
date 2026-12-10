@@ -12,12 +12,13 @@ import math
 from pathlib import Path
 
 INDENT = "    "
-EVENT_KINDS = ("start", "tick", "key_down", "key_up")
+EVENT_KINDS = ("start", "tick", "key_down", "key_up", "interact")
 EVENT_NODE_KIND = {
     "on_start": "start",
     "on_tick": "tick",
     "on_key_down": "key_down",
     "on_key_up": "key_up",
+    "on_interact": "interact",
 }
 
 _ARITHMETIC = {"ADD": "+", "SUB": "-", "MUL": "*", "DIV": "/", "MOD": "%", "POW": "**"}
@@ -372,6 +373,10 @@ class _Generator:
                       f'{py_bool(fields.get("LOOP"))}, {read("VOLUME")})', node_id)
         elif node_type == "log":
             self.push(f'{pad}ctx.log({read("TEXT")})', node_id)
+        elif node_type == "win":
+            self.push(f"{pad}ctx.win()", node_id)
+        elif node_type == "lose":
+            self.push(f"{pad}ctx.lose()", node_id)
         elif node_type == "wait":
             self.push(f'{pad}yield from ctx.wait({read("SECONDS")})', node_id)
         elif node_type == "set_var":
@@ -522,7 +527,7 @@ class _Generator:
 
             if kind == "tick":
                 signature = "(ctx, dt)"
-            elif kind in ("key_down", "key_up"):
+            elif kind in ("key_down", "key_up", "interact"):
                 signature = "(ctx, event)"
             else:
                 signature = "(ctx)"

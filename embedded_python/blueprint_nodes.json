@@ -1349,5 +1349,59 @@
     "type": "boolean"
    }
   ]
+ },
+ {
+  "type": "on_interact",
+  "label": "当交互",
+  "category": "events",
+  "tooltip": "靠近可交互对象并按 E 时执行",
+  "inputs": [],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "交互",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "win",
+  "label": "胜利",
+  "category": "actions",
+  "tooltip": "宣布胜利并结束本关",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
+ },
+ {
+  "type": "lose",
+  "label": "失败",
+  "category": "actions",
+  "tooltip": "宣布失败并结束本关",
+  "inputs": [
+   {
+    "id": "exec",
+    "label": "执行",
+    "type": "exec"
+   }
+  ],
+  "outputs": [
+   {
+    "id": "then",
+    "label": "执行",
+    "type": "exec"
+   }
+  ]
  }
 ]

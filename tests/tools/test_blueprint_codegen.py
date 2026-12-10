@@ -82,6 +82,7 @@ def test_compiles_an_event_chain_into_a_readable_handler():
         '    "tick": [],',
         '    "key_down": [key_down_1],',
         '    "key_up": [],',
+        '    "interact": [],',
         "}",
         "",
     ])
@@ -253,3 +254,28 @@ def test_generated_source_always_parses():
          edge("e3", "n2", "else", "n4", "exec")],
     )
     compile(compiled["source"], "generated.py", "exec")  # raises on a generator bug
+
+
+def test_on_interact_emits_an_interact_handler():
+    compiled = compile_graph([
+        node("on_interact", "n1"),
+        node("log", "n2", {"TEXT": "interacted"}),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+    ])
+    assert "def interact_1(ctx, event):" in compiled["source"]
+    assert '    ctx.log("interacted")' in compiled["source"]
+    assert '"interact": [interact_1],' in compiled["source"]
+
+
+def test_win_and_lose_emit_ctx_calls():
+    compiled = compile_graph([
+        node("on_start", "n1"),
+        node("win", "n2"),
+        node("lose", "n3"),
+    ], [
+        edge("e1", "n1", "then", "n2", "exec"),
+        edge("e2", "n2", "then", "n3", "exec"),
+    ])
+    assert "    ctx.win()" in compiled["source"]
+    assert "    ctx.lose()" in compiled["source"]
