@@ -139,8 +139,13 @@ class UnicodeIOSystem : public Assimp::IOSystem {
             delete stream;
             return nullptr;
         }
+        if (m_first_file.empty()) m_first_file = resolved;
+        else if (!m_opened_auxiliary_file && !std::filesystem::equivalent(m_first_file, resolved))
+            m_opened_auxiliary_file = true;
         return stream;
     }
+
+    [[nodiscard]] bool opened_auxiliary_file() const noexcept { return m_opened_auxiliary_file; }
 
     void Close(Assimp::IOStream* pFile) override {
         delete pFile;
@@ -214,6 +219,8 @@ class UnicodeIOSystem : public Assimp::IOSystem {
     }
 
     std::filesystem::path m_base_dir;
+    std::filesystem::path m_first_file;
+    bool m_opened_auxiliary_file = false;
 };
 
 }  // namespace
@@ -325,7 +332,8 @@ std::shared_ptr<IResource> SceneParser::parse_assimp(const std::filesystem::path
 
     // 设置自定义 IOSystem 以支持 Unicode 路径并正确解析相对路径引用
     // 注意：Importer 会获取 IOSystem 的所有权，无需手动删除
-    importer.SetIOHandler(new UnicodeIOSystem(scene_dir));
+    auto* io = new UnicodeIOSystem(scene_dir);
+    importer.SetIOHandler(io);
 
     // 注意：不再移除原始法线 (aiComponent_NORMALS)
     // 保留模型原始法线以保持艺术家设计的硬边/软边效果
@@ -406,7 +414,8 @@ std::shared_ptr<IResource> SceneParser::parse_assimp(const std::filesystem::path
     if (assimp_options.geometry_only) validate_geometry(ai_scene, true);
 
     if (!assimp_options.geometry_only)
-        process_assimp_materials(ai_scene, *scene, material_map, scene_dir, path, assimp_options.image_options);
+        process_assimp_materials(ai_scene, *scene, material_map, scene_dir, path, assimp_options.image_options,
+                                 extension == ".obj" && !io->opened_auxiliary_file());
     if (assimp_options.flip_normals) {
         for (unsigned int m = 0; m < ai_scene->mNumMeshes; ++m) {
             auto* mesh = ai_scene->mMeshes[m];
