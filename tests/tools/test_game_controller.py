@@ -21,9 +21,12 @@ class FakeContext:
         self.cameras_value = cameras if cameras is not None else [{"id": 7, "active": True}]
         self.moved = []
         self.poses = []
+        self.actors_value = []
+        self.bounds_value = {}
+        self.actor_positions = {}
 
     def position(self, guid):
-        return tuple(self.position_value)
+        return tuple(self.actor_positions.get(guid, self.position_value))
 
     def set_position(self, guid, x, y, z):
         self.position_value = [x, y, z]
@@ -31,6 +34,12 @@ class FakeContext:
 
     def cameras(self):
         return self.cameras_value
+
+    def actors(self):
+        return self.actors_value
+
+    def bounds(self, guid):
+        return self.bounds_value.get(guid)
 
     def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
         self.poses.append({"camera": camera, "position": list(position),
@@ -151,3 +160,42 @@ def test_triggers_are_validated(tmp_path):
     (tmp_path / "game.json").write_text('{"player": "g-1", "triggers": [{}]}', encoding="utf-8")
     with pytest.raises(ValueError):
         game_controller.load_game_config(tmp_path)
+
+
+def test_gravity_lands_on_the_ground():
+    ctx = FakeContext(position=(0.0, 2.0, 0.0))
+    controller = game_controller.PlayerController(ctx, {**CONFIG, "gravity": 18.0})
+    for _ in range(120):
+        controller.update(1.0 / 60.0, set())
+    assert controller.state()["y"] == pytest.approx(0.0)
+    assert controller.state()["grounded"] is True
+
+
+def test_space_jumps_and_lands():
+    ctx, controller = make()
+    controller.update(1.0 / 60.0, {"Space"})
+    assert controller.state()["y"] > 0.0
+    for _ in range(180):
+        controller.update(1.0 / 60.0, set())
+    assert controller.state()["y"] == pytest.approx(0.0)
+    assert controller.state()["grounded"] is True
+
+
+def test_walls_block_horizontal_movement():
+    ctx, controller = make()
+    ctx.actors_value = [{"guid": "wall"}]
+    ctx.actor_positions["wall"] = (0.0, 0.0, 1.0)
+    for _ in range(90):
+        controller.update(1.0 / 60.0, {"KeyW"})
+    assert controller.state()["z"] <= 0.21
+    assert controller.state()["z"] > 0.1
+
+
+def test_ignored_actors_do_not_block():
+    ctx, controller = make()
+    ctx.actors_value = [{"guid": "wall"}]
+    ctx.actor_positions["wall"] = (0.0, 0.0, 1.0)
+    controller.ignore_actors = {"wall"}
+    for _ in range(90):
+        controller.update(1.0 / 60.0, {"KeyW"})
+    assert controller.state()["z"] > 2.0

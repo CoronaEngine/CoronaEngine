@@ -71,3 +71,38 @@ def normalize(direction):
     if length <= 1e-9:
         return None
     return tuple(v / length for v in direction)
+
+
+def push_out_circle(point, radius, box):
+    """Push a circle in the XZ plane out of an AABB.
+
+    Returns ``(x, z)`` when a push is needed, otherwise ``None``.
+    """
+    if box is None:
+        return None
+    low, high = box
+    cx, cz = point[0], point[2]
+    closest_x = min(max(cx, low[0]), high[0])
+    closest_z = min(max(cz, low[2]), high[2])
+    dx = cx - closest_x
+    dz = cz - closest_z
+    distance_sq = dx * dx + dz * dz
+    if distance_sq >= radius * radius:
+        return None
+    if distance_sq > 1e-12:
+        distance = math.sqrt(distance_sq)
+        return (cx + dx / distance * (radius - distance),
+                cz + dz / distance * (radius - distance))
+    # The center is inside the box: exit along the shallowest axis.
+    left = cx - low[0]
+    right = high[0] - cx
+    back = cz - low[2]
+    front = high[2] - cz
+    smallest = min(left, right, back, front)
+    if smallest == left:
+        return (low[0] - radius, cz)
+    if smallest == right:
+        return (high[0] + radius, cz)
+    if smallest == back:
+        return (cx, low[2] - radius)
+    return (cx, high[2] + radius)
