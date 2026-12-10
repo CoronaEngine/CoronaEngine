@@ -155,6 +155,7 @@ class GameRuntime:
         try:
             self.controller = self._make_controller(self.ctx, config)
             self.triggers = list(config.get("triggers") or [])
+            self.controller.ignore_actors = {trigger["actor"] for trigger in self.triggers}
             logger.info("event=game.controller player=%s camera=%s",
                         config["player"], self.controller.camera_id)
         except Exception:
@@ -182,7 +183,8 @@ class GameRuntime:
             "prompt": self._prompt_text(),
             "hud": [{"slot": slot, "text": text} for slot, text in self.hud.items()],
             "player": None if state is None else {"x": state["x"], "y": state["y"],
-                                                  "z": state["z"]},
+                                                  "z": state["z"],
+                                                  "grounded": state.get("grounded", True)},
             "view": None if state is None else {"yaw": state["yaw"], "pitch": state["pitch"]},
         }
 
