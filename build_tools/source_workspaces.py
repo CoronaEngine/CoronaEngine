@@ -47,7 +47,7 @@ HORIZON = SourceWorkspace(
     # 该分支在 main 之上加了 Linux 的 X11 呈现面（vkCreateXlibSurfaceKHR）与 FIFO
     # 呈现模式；合回 main 后再把 ref 切回 main。
     ref="fix/linux-x11-presentation",
-    commit="f4a22bc8263943fa8b84b5103b8d14041488efbc",
+    commit="4814d8f68b7be5cfdbfcb889ad80f4091eb1a61f",
 )
 
 EDITOR = SourceWorkspace(
