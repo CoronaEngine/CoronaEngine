@@ -174,12 +174,13 @@ Hardware::MaterialInfo pack_ui_material(const Corona::Systems::GeometrySystem::M
         ? optics.principled->surface : mesh.material->source;
     if (optics.principled) {
         result.textured = false;
-    } else if (optics.material_overrides) {
+    }
+    if (optics.material_overrides) {
         // Apply global overrides before material-specific overrides.
         for (bool specific : {false, true}) {
             for (const auto& row : *optics.material_overrides) {
                 if ((row.index.has_value() || row.material != "*") == specific &&
-                    row.matches(mesh.material_index, mesh.material->source.name)) {
+                    row.matches(mesh.material_index, mesh.material ? mesh.material->source.name : std::string{})) {
                     row.apply(value);
                 }
             }

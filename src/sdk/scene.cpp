@@ -164,6 +164,8 @@ Corona::Materials::Overrides to_engine_overrides(const std::vector<MaterialOverr
         set_vec3(target.specular_color, source.specular_color);
         target.metallic = source.metallic;
         target.roughness = source.roughness;
+        target.transmission = source.transmission;
+        target.anisotropic = source.anisotropic;
         target.ior = source.ior;
         target.specular_factor = source.specular_factor;
         target.normal_scale = source.normal_scale;
@@ -171,6 +173,7 @@ Corona::Materials::Overrides to_engine_overrides(const std::vector<MaterialOverr
         target.clearcoat = source.clearcoat;
         target.clearcoat_roughness = source.clearcoat_roughness;
         target.unlit = source.unlit;
+        target.double_sided = source.double_sided;
         result.push_back(std::move(target));
     }
     return result;
@@ -224,8 +227,7 @@ float slot_scalar(const Corona::Sdk::MaterialSlot& slot, float fallback) {
 }
 
 Corona::Materials::Principled to_engine_principled(
-        const Corona::Sdk::PrincipledDesc& appearance,
-        const std::vector<Corona::Sdk::MaterialOverride>& overrides) {
+        const Corona::Sdk::PrincipledDesc& appearance) {
     Corona::Materials::Principled result;
     auto& surface = result.surface;
 
@@ -235,6 +237,7 @@ Corona::Materials::Principled to_engine_principled(
     }
     surface.roughness = slot_scalar(appearance.roughness, surface.roughness);
     surface.metallic = slot_scalar(appearance.metallic, surface.metallic);
+    surface.transmission = slot_scalar(appearance.transmission, surface.transmission);
     surface.clearcoat = slot_scalar(appearance.coat, surface.clearcoat);
     surface.clearcoat_roughness = slot_scalar(appearance.coat_roughness, surface.clearcoat_roughness);
     if (appearance.emission && appearance.emission->constant) {
@@ -259,51 +262,21 @@ Corona::Materials::Principled to_engine_principled(
     if (appearance.normal) expressions["normal"] = texture_node(*appearance.normal);
     expressions["two_sided"] = appearance.two_sided;
 
-    for (const auto& row : overrides) {
-        if (!row.name.empty() && row.name != "*") continue;
-        if (row.base_color) {
-            surface.base_color = {row.base_color->r, row.base_color->g, row.base_color->b,
-                                  row.base_color->a};
-            expressions["base_color"] = SdkJson::array(
-                {row.base_color->r, row.base_color->g, row.base_color->b});
-        }
-        if (row.roughness) {
-            surface.roughness = *row.roughness;
-            expressions["roughness"] = *row.roughness;
-        }
-        if (row.metallic) {
-            surface.metallic = *row.metallic;
-            expressions["metallic"] = *row.metallic;
-        }
-        if (row.clearcoat) {
-            surface.clearcoat = *row.clearcoat;
-            expressions["coat"] = *row.clearcoat;
-        }
-        if (row.clearcoat_roughness) {
-            surface.clearcoat_roughness = *row.clearcoat_roughness;
-            expressions["coat_roughness"] = *row.clearcoat_roughness;
-        }
-        if (row.emissive) {
-            surface.emissive = {row.emissive->x, row.emissive->y, row.emissive->z};
-            expressions["emission"] =
-                SdkJson::array({row.emissive->x, row.emissive->y, row.emissive->z});
-        }
-    }
-
+    // Keep the authored source intact. Overrides are resolved per mesh at use
+    // time so indexed edits and clearing/replacing edits also work.
     result.expressions = std::make_shared<const nlohmann::json>(std::move(expressions));
     return result;
 }
 
 void push_principled(detail::ActorRecord& record,
-                     const Corona::Sdk::PrincipledDesc& appearance,
-                     const std::vector<Corona::Sdk::MaterialOverride>& overrides) {
+                     const Corona::Sdk::PrincipledDesc& appearance) {
     if (record.optics_handle == 0) return;
     Corona::OpticsUpdateCommand command{};
     command.optics_handle = record.optics_handle;
     command.geometry_handle = static_cast<Corona::EntityId>(record.geometry_handle);
     command.fields = Corona::OpticsField::Principled;
     command.principled = std::make_shared<const Corona::Materials::Principled>(
-        to_engine_principled(appearance, overrides));
+        to_engine_principled(appearance));
     Corona::OpticsCommandChannel::instance().commands().push(command);
 }
 
@@ -530,7 +503,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
         record->materials = desc.materials;
         if (!record->materials.empty()) push_materials(*record, record->materials);
-        if (desc.appearance) push_principled(*record, *desc.appearance, record->materials);
+        if (desc.appearance) push_principled(*record, *desc.appearance);
 
         record->name = desc.name;
         record->guid = desc.guid.empty() ? mint_guid() : desc.guid;
@@ -881,6 +854,9 @@ MaterialState Actor::material(std::uint32_t index) const {
     if (override_row.specular_color) state.specular_color = *override_row.specular_color;
     if (override_row.metallic) state.metallic = *override_row.metallic;
     if (override_row.roughness) state.roughness = *override_row.roughness;
+    if (override_row.transmission) state.transmission = *override_row.transmission;
+    if (override_row.anisotropic) state.anisotropic = *override_row.anisotropic;
+    if (override_row.double_sided) state.double_sided = *override_row.double_sided;
     if (override_row.ior) state.ior = *override_row.ior;
     if (override_row.specular_factor) state.specular_factor = *override_row.specular_factor;
     if (override_row.normal_scale) state.normal_scale = *override_row.normal_scale;

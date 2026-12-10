@@ -36,6 +36,8 @@ class Actor {
     // ---- materials -----------------------------------------------------------------
     // One sparse edit over the model's own materials: locate by index, otherwise by name.
     // Omitted fields inherit; the engine publishes the whole list in one command.
+    // Count/index refer to override rows, not mesh materials. material() expands
+    // one row with SDK defaults; it does not query the resolved GPU material.
     [[nodiscard]] std::uint32_t material_count() const;
     [[nodiscard]] MaterialState material(std::uint32_t index) const;
     [[nodiscard]] std::vector<MaterialOverride> material_overrides() const;
