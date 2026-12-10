@@ -2498,6 +2498,12 @@ bool OpticsSystem::sync_engine_vision_lighting(VisionPipelineRuntime& runtime, c
         } else {
             Vision::setup_vision_lights(pipeline, env);
             scene.prepare();
+            // Replacing sun/sky lights can reorder topology IDs used by hit
+            // emission. Publish the rebound handles before compiling consumers
+            // of the new light table; the geometry and BVHs are unchanged.
+            scene.update_geometry_instances();
+            pipeline.stream() << scene.geometry().data()->instances().upload()
+                              << ocarina::synchronize() << ocarina::commit();
             pipeline.refresh_world_bounds_dependents(true);
         }
         runtime.engine_lighting = lighting;
