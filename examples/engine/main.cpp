@@ -81,6 +81,18 @@ void signal_handler(int signal) {
 #endif
     CFW_LOG_FLUSH();
 
+    // A segfault/abort leaves the process in an undefined state: continue only for
+    // interactive signals. Fatal ones exit immediately after the log is flushed.
+    switch (signal) {
+        case SIGSEGV:
+        case SIGABRT:
+        case SIGFPE:
+        case SIGILL:
+            std::_Exit(EXIT_FAILURE);
+        default:
+            break;
+    }
+
     if (g_engine) {
         g_engine->request_exit();
     }

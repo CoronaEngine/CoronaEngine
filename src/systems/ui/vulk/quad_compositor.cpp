@@ -198,7 +198,13 @@ bool QuadCompositor::composite(
         const std::array packets{::RasterPipeline<>::IndirectPacket{
             .vertexCount=6, .instanceCount=1, .firstIndex=static_cast<uint32_t>(i*6),
             .baseVertex=static_cast<int32_t>(i*4)}};
-        ::HardwareBuffer indirect(packets, ::HardwareBuffer::Usage::RasterIndirect);
+        const auto packet_bytes = sizeof(::RasterPipeline<>::IndirectPacket);
+        if (res.quad_indirect.size() <= i) res.quad_indirect.emplace_back();
+        auto &indirect = res.quad_indirect[i];
+        if (!indirect || indirect.getElementCount() * indirect.getElementSize() < packet_bytes) {
+            indirect = ::HardwareBuffer(1, packet_bytes, ::HardwareBuffer::Usage::RasterIndirect);
+        }
+        if (!indirect.copyFromData(packets.data(), packet_bytes)) return false;
         stream << pipeline(res.vertex_buffer, res.index_buffer, indirect, 1, {}, {},
                            ::RasterPipeline<>::ScissorRect{scissor_x, scissor_y, uint32_t(scissor_w), uint32_t(scissor_h)},
                            ::RasterPipeline<>::Pass{.loadColor=recorded!=0});
