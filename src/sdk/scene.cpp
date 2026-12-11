@@ -858,6 +858,62 @@ AssetSummary Scene::assets() const {
     return summary;
 }
 
+Result<TriggerId> Scene::create_trigger(const Actor& target, float radius, std::string name) {
+    if (!impl_) return Status::ShuttingDown;
+    if (!std::isfinite(radius) || radius < 0.0f) return Status::InvalidArgument;
+    if (!target) return Status::StaleHandle;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return Status::ShuttingDown;
+    if (live_record(*impl_, target.id_) == nullptr) return Status::StaleHandle;
+    auto record = std::make_unique<detail::TriggerRecord>();
+    record->id = impl_->next_trigger_id++;
+    record->name = std::move(name);
+    record->target = target.id_;
+    record->radius = radius;
+    const TriggerId id = record->id;
+    impl_->triggers.push_back(std::move(record));
+    return id;
+}
+
+Status Scene::destroy_trigger(TriggerId id) {
+    if (!impl_) return Status::ShuttingDown;
+    SceneGuard lock(impl_->mutex);
+    const auto found = std::find_if(
+        impl_->triggers.begin(), impl_->triggers.end(),
+        [id](const auto& trigger) { return trigger && trigger->id == id; });
+    if (found == impl_->triggers.end()) return Status::NotFound;
+    impl_->triggers.erase(found);
+    return Status::Ok;
+}
+
+std::vector<TriggerEvent> Scene::poll_triggers(const Actor& observer) {
+    std::vector<TriggerEvent> events;
+    if (!impl_ || !observer) return events;
+    SceneGuard lock(impl_->mutex);
+    const auto* observer_record = live_record(*impl_, observer.id_);
+    if (observer_record == nullptr) return events;
+    const auto observer_view =
+        Corona::SharedDataHub::instance().transform_view(observer_record->transform_handle);
+    if (!observer_view) return events;
+    const ktm::fvec3 point = observer_view->position;
+    for (const auto& trigger : impl_->triggers) {
+        if (!trigger) continue;
+        const auto* target = live_record(*impl_, trigger->target);
+        if (target == nullptr) continue;
+        const auto target_view =
+            Corona::SharedDataHub::instance().transform_view(target->transform_handle);
+        if (!target_view) continue;
+        const auto offset = point - target_view->position;
+        const float distance = std::sqrt(offset.x * offset.x + offset.y * offset.y +
+                                         offset.z * offset.z);
+        const bool inside = distance <= trigger->radius;
+        if (inside == trigger->inside) continue;
+        trigger->inside = inside;
+        events.push_back(TriggerEvent{trigger->id, trigger->name, target->guid, inside});
+    }
+    return events;
+}
+
 Aabb Scene::bounds() const {
     Aabb result;
     if (!impl_) return result;

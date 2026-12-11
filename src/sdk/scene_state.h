@@ -63,6 +63,14 @@ struct SoundRecord {
     bool alive = false;
 };
 
+struct TriggerRecord {
+    Corona::Sdk::TriggerId id = 0;
+    std::string name;
+    Corona::Sdk::ActorId target{};
+    float radius = 0.0f;
+    bool inside = false;
+};
+
 struct ScreenshotRecord {
     std::string path;
     std::shared_future<bool> capture;
@@ -96,6 +104,8 @@ struct SceneState {
     std::vector<std::unique_ptr<ActorRecord>> actors;    ///< index 0 is ActorId index 1
     std::vector<std::unique_ptr<CameraRecord>> cameras;  ///< index 0 is CameraId index 1
     std::vector<std::unique_ptr<SoundRecord>> sounds;    ///< index 0 is SoundId index 1
+    std::vector<std::unique_ptr<TriggerRecord>> triggers;
+    Corona::Sdk::TriggerId next_trigger_id = 1;
     std::vector<std::unique_ptr<ScreenshotRecord>> screenshots;
     std::unordered_map<std::uint64_t, ModelRecord> models;
     std::unordered_map<std::string, std::uint64_t> by_guid;

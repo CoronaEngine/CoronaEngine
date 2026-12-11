@@ -47,6 +47,13 @@ class Scene {
     Status destroy_actor(Actor actor);
     [[nodiscard]] Actor actor(ActorId id) const;
     [[nodiscard]] Actor actor_by_guid(std::string_view guid) const;
+    // ---- trigger volumes -------------------------------------------------------------
+    /// A trigger is attached to a target actor and uses its transform position plus radius.
+    /// ``poll_triggers`` returns only enter/exit edges for the observer.
+    Result<TriggerId> create_trigger(const Actor& target, float radius, std::string name);
+    Status destroy_trigger(TriggerId id);
+    [[nodiscard]] std::vector<TriggerEvent> poll_triggers(const Actor& observer);
+
     [[nodiscard]] std::vector<Actor> actors() const;
     [[nodiscard]] std::size_t actor_count() const;
 
