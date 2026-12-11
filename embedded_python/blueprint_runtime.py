@@ -422,6 +422,25 @@ class BridgeContext:
             return {}
         return self._invoke("actor.move_state", self.scene, actor) or {}
 
+    def create_trigger(self, guid, radius, name):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return 0
+        return self._invoke("scene.create_trigger", self.scene, actor,
+                            float(radius), str(name))
+
+    def destroy_trigger(self, trigger_id):
+        self._invoke("scene.destroy_trigger", self.scene, int(trigger_id))
+
+    def poll_triggers(self, observer):
+        actor = self._actor_id(observer)
+        if actor is None:
+            return []
+        return self._invoke("scene.poll_triggers", self.scene, actor) or []
+
+    def poll_actor_events(self):
+        return self._invoke("scene.poll_actor_events", self.scene) or []
+
     def bounds(self, guid):
         actor = self._actor_id(guid)
         if actor is None:

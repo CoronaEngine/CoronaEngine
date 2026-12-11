@@ -55,6 +55,10 @@ class FakeContext:
             "valid": False, "in_flight": False, "grounded": False,
             "position": list(self.position_value),
         }
+        self._ready_seen = set()
+        self._finished_seen = set()
+        self._triggers = {}
+        self._next_trigger_id = 1
 
     def log(self, text):
         self.logs.append(text)
@@ -80,6 +84,62 @@ class FakeContext:
 
     def move_state(self, guid):
         return dict(self.move_state_value)
+
+    def create_trigger(self, guid, radius, name):
+        trigger_id = self._next_trigger_id
+        self._next_trigger_id += 1
+        self._triggers[trigger_id] = {
+            "target": guid, "radius": float(radius), "name": name, "inside": False,
+        }
+        return trigger_id
+
+    def destroy_trigger(self, trigger_id):
+        self._triggers.pop(trigger_id, None)
+
+    def poll_triggers(self, observer):
+        events = []
+        point = self.position(observer)
+        for trigger_id, trigger in self._triggers.items():
+            target = trigger["target"]
+            box = self.bounds_values.get(target)
+            if box is not None:
+                low, high = box["min"], box["max"]
+                radius = trigger["radius"]
+                inside = all(low[i] - radius <= point[i] <= high[i] + radius
+                             for i in range(3))
+            else:
+                target_position = self.position(target)
+                distance = sum((point[i] - target_position[i]) ** 2
+                               for i in range(3)) ** 0.5
+                inside = distance <= trigger["radius"]
+            if inside == trigger["inside"]:
+                continue
+            trigger["inside"] = inside
+            events.append({"id": trigger_id, "name": trigger["name"],
+                           "target": target, "entered": inside})
+        return events
+
+    def poll_actor_events(self):
+        events = []
+        for actor in self.actors_value:
+            guid = str(actor.get("guid") or "")
+            if not guid:
+                continue
+            state = self.animation_states.get(guid, {})
+            asset = self.asset_states.get(guid)
+            ready = asset == 2 or str(asset).lower() == "ready" or \
+                str(state.get("load_status") or "") == "ready"
+            if ready and guid not in self._ready_seen:
+                self._ready_seen.add(guid)
+                events.append({"target": guid, "kind": "asset_ready"})
+            finished = bool(state.get("finished"))
+            if finished and guid not in self._finished_seen:
+                self._finished_seen.add(guid)
+                events.append({"target": guid, "kind": "animation_end",
+                               "clip": state.get("current_clip")})
+            elif not finished:
+                self._finished_seen.discard(guid)
+        return events
 
     def cameras(self):
         return self.cameras_value

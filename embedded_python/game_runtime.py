@@ -18,7 +18,6 @@ from pathlib import Path
 
 import blueprint_runtime
 import bridge
-import collision
 import game_controller
 import project_service
 import signals
@@ -93,11 +92,8 @@ class GameRuntime:
         self.state = "playing"
         self.hud = {}
         self._broadcast_depth = 0
-        self._poll_counter = 0
-        self._ready_actors = set()
-        self._finished_actors = set()
         self.triggers = []
-        self._inside_triggers = set()
+        self.trigger_ids = []
         self.started_at = None
         self.ui_mode = False
         self.paused = False
@@ -155,7 +151,14 @@ class GameRuntime:
         try:
             self.controller = self._make_controller(self.ctx, config)
             self.triggers = list(config.get("triggers") or [])
-            self.controller.ignore_actors = {trigger["actor"] for trigger in self.triggers}
+            self.trigger_ids = []
+            for trigger in self.triggers:
+                try:
+                    self.trigger_ids.append(self.ctx.create_trigger(
+                        trigger["actor"], trigger["radius"], trigger["name"]))
+                except Exception:
+                    logger.exception("event=game.trigger_create_failed actor=%s",
+                                     trigger["actor"])
             logger.info("event=game.controller player=%s camera=%s",
                         config["player"], self.controller.camera_id)
         except Exception:
@@ -196,6 +199,7 @@ class GameRuntime:
     def stop(self):
         if self.runtime is not None:
             self.runtime.clear()
+        self._clear_triggers()
         self.runtime = None
         self.controller = None
         self.target = None
@@ -318,73 +322,52 @@ class GameRuntime:
         self.runtime.interact({"target": self.target["guid"],
                                "name": self.target["name"]})
 
-    # ---- animation/asset polling --------------------------------------
+    # ---- animation/asset events ---------------------------------------
     def _poll_animation_events(self):
-        """Dispatch engine-side animation end / asset ready as blueprint events."""
+        """Dispatch the engine's asset-ready/animation-end events to blueprints."""
         if self.runtime is None or self.ctx is None:
             return
         wants_ready = self.runtime.has_handlers("asset_ready")
         wants_end = self.runtime.has_handlers("animation_end")
         if not wants_ready and not wants_end:
             return
-        self._poll_counter += 1
-        if self._poll_counter % 6 != 0:
-            return
-        for actor in self.ctx.actors():
-            if not isinstance(actor, dict):
+        for event in self.ctx.poll_actor_events():
+            if not isinstance(event, dict):
                 continue
-            guid = str(actor.get("guid") or "")
-            if not guid:
-                continue
-            state = self.ctx.animation_state(guid) or {}
-            if wants_ready and guid not in self._ready_actors:
-                asset = self.ctx.asset_state(guid)
-                asset_ready = asset == 2 or str(asset).lower() == "ready" or \
-                    str(state.get("load_status") or "") == "ready"
-                if asset_ready:
-                    self._ready_actors.add(guid)
-                    self.runtime.asset_ready({"target": guid, "name": actor.get("name")})
-            if wants_end:
-                finished = bool(state.get("finished"))
-                if finished and guid not in self._finished_actors:
-                    self._finished_actors.add(guid)
-                    self.runtime.animation_end({
-                        "target": guid,
-                        "name": actor.get("name"),
-                        "clip": state.get("current_clip"),
-                    })
-                elif not finished:
-                    self._finished_actors.discard(guid)
+            kind = event.get("kind")
+            target = event.get("target")
+            if kind == "asset_ready" and wants_ready:
+                self.runtime.asset_ready({"target": target})
+            elif kind == "animation_end" and wants_end:
+                self.runtime.animation_end({
+                    "target": target,
+                    "clip": event.get("clip"),
+                })
 
     # ---- triggers ------------------------------------------------------
     def _poll_trigger_events(self):
-        """Enter/exit events for the trigger volumes configured in game.json."""
-        if self.runtime is None or self.controller is None or not self.triggers:
+        """Dispatch engine trigger volume edges to blueprints."""
+        if self.runtime is None or self.controller is None or not self.trigger_ids:
             return
         if not (self.runtime.has_handlers("trigger_enter") or
                 self.runtime.has_handlers("trigger_exit")):
             return
-        player = self.controller.state()
-        point = (player["x"], player["y"], player["z"])
-        for trigger in self.triggers:
-            guid = trigger["actor"]
-            radius = float(trigger.get("radius") or 0.0)
-            box = collision.aabb(self.ctx.bounds(guid))
-            if box is not None:
-                low, high = box
-                expanded = ((low[0] - radius, low[1] - radius, low[2] - radius),
-                            (high[0] + radius, high[1] + radius, high[2] + radius))
-                inside = collision.point_in_aabb(point, expanded)
+        for event in self.ctx.poll_triggers(self.controller.player):
+            if not isinstance(event, dict):
+                continue
+            payload = {"target": event.get("target"), "name": event.get("name")}
+            if event.get("entered"):
+                self.runtime.trigger_enter(payload)
             else:
-                target = self.ctx.position(guid)
-                inside = sum((point[i] - target[i]) ** 2 for i in range(3)) <= radius * radius
-            was_inside = guid in self._inside_triggers
-            if inside and not was_inside:
-                self._inside_triggers.add(guid)
-                self.runtime.trigger_enter({"target": guid, "name": trigger.get("name")})
-            elif not inside and was_inside:
-                self._inside_triggers.discard(guid)
-                self.runtime.trigger_exit({"target": guid, "name": trigger.get("name")})
+                self.runtime.trigger_exit(payload)
+
+    def _clear_triggers(self):
+        for trigger_id in getattr(self, "trigger_ids", []):
+            try:
+                self.ctx.destroy_trigger(trigger_id)
+            except Exception:
+                logger.exception("event=game.trigger_destroy_failed id=%s", trigger_id)
+        self.trigger_ids = []
 
     # ---- game state ----------------------------------------------------
     def _set_hud(self, slot, text):
@@ -521,11 +504,8 @@ class GameRuntime:
         self.target = None
         self.hud.clear()
         self._broadcast_depth = 0
-        self._poll_counter = 0
-        self._ready_actors.clear()
-        self._finished_actors.clear()
+        self._clear_triggers()
         self.triggers = []
-        self._inside_triggers.clear()
         self.held_keys.clear()
         self._look_dx = self._look_dy = 0.0
         self._set_input_mode(GAMEPLAY)
