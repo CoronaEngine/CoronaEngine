@@ -227,13 +227,16 @@ class GameRuntime:
         for event in events:
             self.apply_event(event)
         if self.paused:
+            # The engine rejects a move step longer than 50 ms. Do not accumulate
+            # paused time into the first frame after resuming.
+            self._last = None
             self._look_dx = self._look_dy = 0.0
             return
 
         now = self._clock()
         dt = 0.0 if self._last is None else now - self._last
         self._last = now
-        dt = min(dt, 0.1)
+        dt = min(dt, 0.05)
         if self.controller is not None:
             self.controller.update(dt, self.held_keys, self._look_dx, self._look_dy)
             self._update_interaction()
@@ -474,6 +477,8 @@ class GameRuntime:
         self._restore_variables(data.get("variables") or {})
         if self.controller is not None and data.get("player"):
             self.controller.restore(data["player"])
+        self._last = None
+        self.held_keys.clear()
         saved_state = data.get("state")
         if saved_state in ("won", "lost"):
             self.state = saved_state
