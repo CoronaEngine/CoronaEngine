@@ -182,6 +182,9 @@ struct MoveInput {
 /// Result of the most recently completed move step for an actor.
 struct MoveState {
     bool valid{false};
+    // A move request is queued or running; position/status describe the last
+    // completed step. Rejected duplicate requests do not overwrite either.
+    bool in_flight{false};
     Status status{Status::NotReady};
     ktm::fvec3 position;
     ktm::fvec3 normal;

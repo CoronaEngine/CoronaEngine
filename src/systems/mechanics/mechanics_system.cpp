@@ -207,7 +207,19 @@ void MechanicsSystem::update_physics(float fixed_dt) {
                             }
 
                             // Phantom 完全不参与碰撞检测和物理模拟，直接跳过
-                            if (params.body_type == BodyType::Phantom) continue;
+                            if (params.body_type == BodyType::Phantom) {
+                                if (auto* streaming = Corona::find_streaming(params.actor)) {
+                                    streaming->pinned = false;
+                                }
+                                continue;
+                            }
+
+                            // Physics bodies need their geometry/collision resources
+                            // resident even when they leave the camera frustum; the
+                            // streaming eviction pass must not unload them.
+                            if (auto* streaming = Corona::find_streaming(params.actor)) {
+                                streaming->pinned = true;
+                            }
 
                             mechanics_handles.push_back(h);
                             if (broadphase_loaded) scene_bodies.push_back(h);

@@ -1330,12 +1330,26 @@ Status Actor::move(const MoveInput& input) {
     command.turn = input.turn;
     command.facing = input.facing;
 
-    mechanics->submit_mesh_move(
+    {
+        std::lock_guard lock(cell->mutex);
+        cell->state.in_flight = true;
+    }
+    const bool accepted = mechanics->submit_mesh_move(
         command, [cell](Corona::Systems::MechanicsSystem::MeshMoveEvent event) {
             std::lock_guard lock(cell->mutex);
             auto& state = cell->state;
+            state.in_flight = false;
+            if (event.status.empty()) {
+                // Rejected duplicate: keep the last completed pose/status.
+                return;
+            }
             state.valid = event.status == "success";
             state.status = move_status_from(event.status);
+            if (!state.valid) {
+                // Expired/superseded/unavailable must not teleport the actor back
+                // to the origin; keep the last completed pose as the display state.
+                return;
+            }
             state.position = ktm::fvec3{event.position[0], event.position[1], event.position[2]};
             state.normal = ktm::fvec3{event.normal[0], event.normal[1], event.normal[2]};
             state.rotation = ktm::fvec3{event.rotation[0], event.rotation[1], event.rotation[2]};
@@ -1343,6 +1357,11 @@ Status Actor::move(const MoveInput& input) {
             state.ceiling = event.ceiling;
             state.collided = event.collided;
         });
+    if (!accepted) {
+        std::lock_guard lock(cell->mutex);
+        cell->state.in_flight = false;
+        return Status::NotReady;
+    }
     return Status::Ok;
 }
 

@@ -3,7 +3,7 @@
 #include "mechanics_internal.h"
 
 namespace Corona::Systems {
-void MechanicsSystem::submit_mesh_move(MeshMoveCommand command, std::function<void(MeshMoveEvent)> completion) {
+bool MechanicsSystem::submit_mesh_move(MeshMoveCommand command, std::function<void(MeshMoveEvent)> completion) {
     bool accepted=false;
     {
         std::lock_guard lock(mesh_move_mutex_);
@@ -14,6 +14,7 @@ void MechanicsSystem::submit_mesh_move(MeshMoveCommand command, std::function<vo
         }
     }
     if(!accepted && completion) completion({});
+    return accepted;
 }
 
 void MechanicsSystem::process_mesh_moves() {
