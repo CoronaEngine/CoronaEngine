@@ -6,7 +6,9 @@ format, then asks the SDK for the live objects through the dynamic registry. A r
 """
 from __future__ import annotations
 
+import hashlib
 import logging
+import shutil
 import threading
 from pathlib import Path
 
@@ -266,12 +268,48 @@ def _reads(scene):
     }
 
 
+def persist_asset_routes(project_root, actors):
+    """Copy external model files into the project and return project-relative routes.
+
+    Imported models enter the engine by absolute path. Saving the scene must not depend on
+    that path still existing, so every external model is copied under
+    ``assets/imported/<stem>-<hash>/`` and the route stored in the project is relative.
+    """
+    root = Path(project_root)
+    for actor in actors:
+        route = str(actor.get("route") or "")
+        if not route:
+            continue
+        source = Path(route)
+        if not source.is_absolute():
+            source = (root / source).resolve()
+        if not source.is_file():
+            continue
+        try:
+            source.relative_to(root)
+        except ValueError:
+            digest = hashlib.sha1(str(source).encode("utf-8")).hexdigest()[:8]
+            destination = root / "assets" / "imported" / f"{source.stem}-{digest}"
+            try:
+                shutil.copytree(
+                    source.parent, destination, dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"),
+                )
+            except OSError as error:
+                raise BridgeError("SAVE_FAILED", f"cannot copy asset {source}: {error}") from error
+            actor["route"] = (destination / source.name).relative_to(root).as_posix()
+            continue
+        actor["route"] = source.relative_to(root).as_posix()
+    return actors
+
+
 def save_project(*, metadata=None):
     """Write the live scene back into the project that is open."""
     with _lock:
         project = _require_project()
         _call("engine.flush")
         state = live.save_state(project["parsed"], _reads(project["scene"]), project["cameras"])
+        state["actors"] = persist_asset_routes(project["root"], state.get("actors") or [])
         try:
             written = save_scene({"project_path": project["root"], "scene": state,
                                   "metadata": metadata})
