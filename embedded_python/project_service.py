@@ -6,13 +6,12 @@ format, then asks the SDK for the live objects through the dynamic registry. A r
 """
 from __future__ import annotations
 
-import hashlib
 import logging
-import shutil
 import threading
 from pathlib import Path
 
 import signals
+from archive import assets as asset_store
 from archive import live
 from archive.errors import ArchiveParseError
 from archive.parser import parse_archive
@@ -269,13 +268,17 @@ def _reads(scene):
 
 
 def persist_asset_routes(project_root, actors):
-    """Copy external model files into the project and return project-relative routes.
+    """Copy every referenced model into the project's content-addressed asset store.
 
-    Imported models enter the engine by absolute path. Saving the scene must not depend on
-    that path still existing, so every external model is copied under
-    ``assets/imported/<stem>-<hash>/`` and the route stored in the project is relative.
+    The portable format only accepts routes under ``assets/objects`` that are listed in
+    ``assets/index.json``. Imported models arrive as absolute paths, and legacy projects
+    reference files outside the store; both are staged as a model bundle here so a save
+    produces a self-contained, portable scene.
     """
-    root = Path(project_root)
+    root = Path(project_root).resolve()
+    manifest = asset_store._read_manifest(root, allow_missing=True)
+    listed = {entry["path"] for bundle in manifest["bundles"]
+              for entry in bundle.get("files", [])}
     for actor in actors:
         route = str(actor.get("route") or "")
         if not route:
@@ -285,21 +288,26 @@ def persist_asset_routes(project_root, actors):
             source = (root / source).resolve()
         if not source.is_file():
             continue
-        try:
-            source.relative_to(root)
-        except ValueError:
-            digest = hashlib.sha1(str(source).encode("utf-8")).hexdigest()[:8]
-            destination = root / "assets" / "imported" / f"{source.stem}-{digest}"
-            try:
-                shutil.copytree(
-                    source.parent, destination, dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns(".git", "__pycache__", "node_modules"),
-                )
-            except OSError as error:
-                raise BridgeError("SAVE_FAILED", f"cannot copy asset {source}: {error}") from error
-            actor["route"] = (destination / source.name).relative_to(root).as_posix()
+        relative = source.relative_to(root).as_posix() if source.is_relative_to(root) else ""
+        if relative.startswith("assets/objects/") and relative in listed:
+            actor["route"] = relative
             continue
-        actor["route"] = source.relative_to(root).as_posix()
+        try:
+            files = sorted(
+                (item for item in source.parent.rglob("*") if item.is_file()),
+                key=lambda item: (item != source, item.as_posix()),
+            )
+            sources = [{
+                "relative": item.relative_to(source.parent).as_posix(),
+                "source": str(item),
+            } for item in files]
+            bundle = asset_store._stage_bundle(root, manifest, "Models", sources, [])
+        except (OSError, ValueError) as error:
+            raise BridgeError("SAVE_FAILED", f"cannot publish asset {source}: {error}") from error
+        actor["route"] = bundle["main"]
+        listed.update(entry["path"] for entry in bundle.get("files", []))
+    if manifest["bundles"]:
+        asset_store._publish(root, manifest)
     return actors
 
 
