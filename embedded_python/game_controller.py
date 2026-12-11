@@ -1,4 +1,4 @@
-"""Built-in player controller: movement, mouse look, gravity/jump and a follow camera.
+"""Built-in player controller: movement through the engine's swept move, mouse look and a follow camera.
 
 Opt-in through ``<project>/game.json``:
 
@@ -13,27 +13,20 @@ Opt-in through ``<project>/game.json``:
       "camera_height": 1.5,
       "camera_fov": 45.0,
       "interact_radius": 3.0,
-      "gravity": 18.0,
-      "jump_speed": 5.0,
-      "ground_y": 0.0,
-      "player_radius": 0.3,
-      "player_height": 1.2,
-      "triggers": [{"actor": "<guid>", "radius": 0.6, "name": "Zone"}],
       "yaw": 0.0,
       "pitch": 0.0
     }
 
-Horizontal collision uses the CPU AABB snapshots from ``ctx.bounds``; the character is a
-vertical capsule approximated by a circle in XZ, and pushes out of solid actor boxes.
-Trigger actors are excluded by GameRuntime so a trigger volume does not block movement.
+Horizontal movement, gravity, jumping and collision are resolved by the engine
+(``Actor::move`` / Mechanics swept mesh against scene geometry and the scene floor).
+The controller only supplies a per-frame velocity and jump edge, and reads the resulting
+``MoveState``. It never writes the actor transform itself, so the engine owns physics.
 """
 from __future__ import annotations
 
 import json
 import math
 from pathlib import Path
-
-import collision
 
 DEFAULT_CONFIG = {
     "camera": 0,
@@ -45,6 +38,8 @@ DEFAULT_CONFIG = {
     "camera_height": 1.5,
     "camera_fov": 45.0,
     "interact_radius": 3.0,
+    # Legacy physics keys stay accepted so old game.json files keep opening; the
+    # engine now owns gravity, jumping and collision.
     "gravity": 18.0,
     "jump_speed": 5.0,
     "ground_y": 0.0,
@@ -108,15 +103,10 @@ def load_game_config(project_path):
                                    minimum=1.0, maximum=179.0)
     config["interact_radius"] = _number(data.get("interact_radius"),
                                         config["interact_radius"], minimum=0.5)
-    config["gravity"] = _number(data.get("gravity"), config["gravity"], minimum=0.0)
-    config["jump_speed"] = _number(data.get("jump_speed"), config["jump_speed"], minimum=0.0)
-    config["ground_y"] = _number(data.get("ground_y"), config["ground_y"])
-    config["player_radius"] = _number(data.get("player_radius"),
-                                      config["player_radius"], minimum=0.05)
-    config["player_height"] = _number(data.get("player_height"),
-                                      config["player_height"], minimum=0.1)
-    config["actor_radius"] = _number(data.get("actor_radius"),
-                                     config["actor_radius"], minimum=0.05)
+    for key in ("gravity", "jump_speed", "ground_y", "player_radius", "player_height",
+                "actor_radius"):
+        if key in data:
+            config[key] = _number(data.get(key), config[key])
     config["yaw"] = _number(data.get("yaw"), config["yaw"])
     config["pitch"] = _number(data.get("pitch"), config["pitch"])
 
@@ -148,7 +138,7 @@ def load_game_config(project_path):
 
 
 class PlayerController:
-    """One frame of gameplay: look, move with collision, vertical motion, then the camera."""
+    """One frame of gameplay: look, submit velocity to the engine, then follow the result."""
 
     def __init__(self, ctx, config):
         self._ctx = ctx
@@ -157,10 +147,9 @@ class PlayerController:
         self.yaw = float(config["yaw"])
         self.pitch = float(config["pitch"])
         self._position = tuple(float(v) for v in ctx.position(self.player))
-        self._velocity_y = 0.0
-        self._grounded = self._position[1] <= float(config.get("ground_y", 0.0)) + 1e-4
+        self._grounded = True
         self._jump_was_down = False
-        self.ignore_actors = set()
+        self._skip_state_position = False
         self.camera_id = self._resolve_camera()
 
     def _resolve_camera(self):
@@ -179,80 +168,29 @@ class PlayerController:
         self.pitch = _clamp_pitch(self.pitch - float(look_dy) * sensitivity,
                                   self.config["pitch_limit"])
 
-        move = self._move_direction(keys)
-        if move is not None and dt > 0.0:
+        state = self._ctx.move_state(self.player) or {}
+        if isinstance(state, dict) and state.get("valid"):
+            position = state.get("position")
+            if (not self._skip_state_position and isinstance(position, (list, tuple))
+                    and len(position) == 3):
+                self._position = tuple(float(v) for v in position)
+            self._grounded = bool(state.get("grounded", self._grounded))
+            self._skip_state_position = False
+        in_flight = bool(state.get("in_flight")) if isinstance(state, dict) else False
+
+        if dt > 0.0 and not in_flight:
+            direction = self._move_direction(keys)
             speed = float(self.config["move_speed"])
             if keys & RUN_KEYS:
                 speed *= float(self.config["run_multiplier"])
-            x, y, z = self._position
-            target_x = x + move[0] * speed * dt
-            target_z = z + move[2] * speed * dt
-            target_x, target_z = self._resolve_horizontal(target_x, target_z)
-            self._position = (target_x, y, target_z)
+            vx = direction[0] * speed if direction is not None else 0.0
+            vz = direction[2] * speed if direction is not None else 0.0
+            jump_down = JUMP_KEY in keys
+            jump = jump_down and not self._jump_was_down and self._grounded
+            self._ctx.move(self.player, (vx, 0.0, vz), dt, jump)
+            self._jump_was_down = jump_down
 
-        self._step_vertical(dt, keys)
-        self._ctx.set_position(self.player, *self._position)
         self._place_camera()
-
-    def _resolve_horizontal(self, x, z):
-        """Push the XZ circle out of solid actors; triggers are ignored.
-
-        Skinned actors publish a zero/flat AABB until the geometry is ready, so the
-        controller treats every solid actor as a vertical circle around its transform.
-        AABB-based blocking can be layered on later once the published bounds are reliable.
-        """
-        radius = float(self.config.get("player_radius", 0.3))
-        actor_radius = float(self.config.get("actor_radius", 0.5))
-        height = float(self.config.get("player_height", 1.2))
-        minimum = radius + actor_radius
-        for _ in range(2):
-            changed = False
-            for actor in self._ctx.actors():
-                if not isinstance(actor, dict):
-                    continue
-                guid = str(actor.get("guid") or "")
-                if not guid or guid == self.player or guid in self.ignore_actors:
-                    continue
-                target = self._ctx.position(guid)
-                feet = self._position[1]
-                if not (target[1] - 0.5 <= feet <= target[1] + 2.0):
-                    continue
-                dx = x - target[0]
-                dz = z - target[2]
-                distance = math.hypot(dx, dz)
-                if distance >= minimum:
-                    continue
-                if distance <= 1e-6:
-                    x = target[0] + minimum
-                    z = target[2]
-                else:
-                    x = target[0] + dx / distance * minimum
-                    z = target[2] + dz / distance * minimum
-                changed = True
-            if not changed:
-                break
-        return x, z
-
-    def _step_vertical(self, dt, keys):
-        gravity = float(self.config.get("gravity", 18.0))
-        ground = float(self.config.get("ground_y", 0.0))
-        jump_down = JUMP_KEY in keys
-        if jump_down and not self._jump_was_down and self._grounded:
-            self._velocity_y = float(self.config.get("jump_speed", 5.0))
-            self._grounded = False
-        self._jump_was_down = jump_down
-
-        x, y, z = self._position
-        if not self._grounded:
-            self._velocity_y -= gravity * dt
-        y += self._velocity_y * dt
-        if y <= ground:
-            y = ground
-            self._velocity_y = 0.0
-            self._grounded = True
-        else:
-            self._grounded = False
-        self._position = (x, y, z)
 
     def _move_direction(self, keys):
         forward = 0.0
@@ -310,8 +248,8 @@ class PlayerController:
         except (KeyError, TypeError, ValueError):
             return
         self._position = (x, y, z)
-        self._velocity_y = 0.0
-        self._grounded = y <= float(self.config.get("ground_y", 0.0)) + 1e-4
+        self._grounded = False
+        self._skip_state_position = True
         self.yaw = yaw
         self.pitch = _clamp_pitch(pitch, self.config["pitch_limit"])
         self._ctx.set_position(self.player, x, y, z)
