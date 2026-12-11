@@ -1,0 +1,14 @@
+{
+  "schema": "corona.project/1",
+  "id": "91377efa09c14ee6a64f8a06b003faa5",
+  "name": "WolfDemo",
+  "startup_scene": "260fb8790ff5462ca183ec2a7fd60dc1",
+  "scenes": [
+    {
+      "id": "260fb8790ff5462ca183ec2a7fd60dc1",
+      "name": "Main",
+      "path": "scenes/main.scene.json"
+    }
+  ],
+  "asset_manifest": "assets/index.json"
+}

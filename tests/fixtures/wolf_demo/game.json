@@ -1,0 +1,22 @@
+{
+  "player": "g-wolf-player-0001",
+  "camera": 0,
+  "move_speed": 2.6,
+  "run_multiplier": 1.7,
+  "look_sensitivity": 0.0025,
+  "pitch_limit": [
+    -1.0,
+    0.9
+  ],
+  "camera_distance": 4.5,
+  "camera_height": 1.3,
+  "camera_fov": 45.0,
+  "interact_radius": 3.4,
+  "triggers": [
+    {
+      "actor": "g-wolf-elder-0001",
+      "radius": 3.2,
+      "name": "Elder"
+    }
+  ]
+}

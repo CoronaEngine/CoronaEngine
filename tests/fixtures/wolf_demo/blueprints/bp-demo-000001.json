@@ -1,0 +1,355 @@
+{
+  "format": "corona.blueprint/1",
+  "id": "bp-demo-000001",
+  "name": "Wolf Demo",
+  "scene": "260fb8790ff5462ca183ec2a7fd60dc1",
+  "updated_at": 1796974776084,
+  "graph": {
+    "version": 1,
+    "nodes": [
+      {
+        "id": "n1",
+        "type": "on_start",
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "n2",
+        "type": "set_hud",
+        "position": {
+          "x": 260,
+          "y": 40
+        },
+        "fields": {
+          "SLOT": "目标",
+          "TEXT": "寻找长老狼（Elder）"
+        }
+      },
+      {
+        "id": "n3",
+        "type": "set_hud",
+        "position": {
+          "x": 520,
+          "y": 40
+        },
+        "fields": {
+          "SLOT": "提示",
+          "TEXT": "WASD 移动 · Space 跳跃 · 鼠标视角"
+        }
+      },
+      {
+        "id": "n19",
+        "type": "log",
+        "position": {
+          "x": 760,
+          "y": 40
+        },
+        "fields": {
+          "TEXT": "demo started"
+        }
+      },
+      {
+        "id": "n4",
+        "type": "on_asset_ready",
+        "position": {
+          "x": 40,
+          "y": 200
+        },
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001"
+        }
+      },
+      {
+        "id": "n5",
+        "type": "play_animation",
+        "position": {
+          "x": 280,
+          "y": 200
+        },
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001",
+          "CLIP": "model:2:Wolf_Skeleton|Wolf_Idle_"
+        }
+      },
+      {
+        "id": "n6",
+        "type": "set_animation_loop",
+        "position": {
+          "x": 540,
+          "y": 200
+        },
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001",
+          "LOOP": "true"
+        }
+      },
+      {
+        "id": "n7",
+        "type": "log",
+        "position": {
+          "x": 780,
+          "y": 200
+        },
+        "fields": {
+          "TEXT": "Elder is waiting"
+        }
+      },
+      {
+        "id": "n8",
+        "type": "on_asset_ready",
+        "position": {
+          "x": 40,
+          "y": 360
+        },
+        "fields": {
+          "ACTOR": "g-wolf-player-0001"
+        }
+      },
+      {
+        "id": "n9",
+        "type": "play_animation",
+        "position": {
+          "x": 280,
+          "y": 360
+        },
+        "fields": {
+          "ACTOR": "g-wolf-player-0001",
+          "CLIP": "model:2:Wolf_Skeleton|Wolf_Idle_"
+        }
+      },
+      {
+        "id": "n10",
+        "type": "set_animation_loop",
+        "position": {
+          "x": 540,
+          "y": 360
+        },
+        "fields": {
+          "ACTOR": "g-wolf-player-0001",
+          "LOOP": "true"
+        }
+      },
+      {
+        "id": "n11",
+        "type": "on_trigger_enter",
+        "position": {
+          "x": 40,
+          "y": 520
+        },
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001"
+        }
+      },
+      {
+        "id": "n12",
+        "type": "set_hud",
+        "position": {
+          "x": 280,
+          "y": 520
+        },
+        "fields": {
+          "SLOT": "提示",
+          "TEXT": "按 E 向长老致意"
+        }
+      },
+      {
+        "id": "n13",
+        "type": "broadcast",
+        "position": {
+          "x": 540,
+          "y": 520
+        },
+        "fields": {
+          "MESSAGE": "The elder is nearby"
+        }
+      },
+      {
+        "id": "n20",
+        "type": "log",
+        "position": {
+          "x": 780,
+          "y": 520
+        },
+        "fields": {
+          "TEXT": "elder nearby"
+        }
+      },
+      {
+        "id": "n14",
+        "type": "on_trigger_exit",
+        "position": {
+          "x": 40,
+          "y": 680
+        },
+        "fields": {
+          "ACTOR": "g-wolf-elder-0001"
+        }
+      },
+      {
+        "id": "n15",
+        "type": "set_hud",
+        "position": {
+          "x": 280,
+          "y": 680
+        },
+        "fields": {
+          "SLOT": "提示",
+          "TEXT": "回到长老身边"
+        }
+      },
+      {
+        "id": "n16",
+        "type": "on_interact",
+        "position": {
+          "x": 40,
+          "y": 840
+        }
+      },
+      {
+        "id": "n17",
+        "type": "set_hud",
+        "position": {
+          "x": 280,
+          "y": 840
+        },
+        "fields": {
+          "SLOT": "提示",
+          "TEXT": "长老接受了你的问候"
+        }
+      },
+      {
+        "id": "n21",
+        "type": "log",
+        "position": {
+          "x": 540,
+          "y": 840
+        },
+        "fields": {
+          "TEXT": "greeting accepted"
+        }
+      },
+      {
+        "id": "n18",
+        "type": "win",
+        "position": {
+          "x": 780,
+          "y": 840
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "n1",
+        "sourcePort": "then",
+        "target": "n2",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e2",
+        "source": "n2",
+        "sourcePort": "then",
+        "target": "n3",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e13",
+        "source": "n3",
+        "sourcePort": "then",
+        "target": "n19",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e3",
+        "source": "n4",
+        "sourcePort": "then",
+        "target": "n5",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e4",
+        "source": "n5",
+        "sourcePort": "then",
+        "target": "n6",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e5",
+        "source": "n6",
+        "sourcePort": "then",
+        "target": "n7",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e6",
+        "source": "n8",
+        "sourcePort": "then",
+        "target": "n9",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e7",
+        "source": "n9",
+        "sourcePort": "then",
+        "target": "n10",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e8",
+        "source": "n11",
+        "sourcePort": "then",
+        "target": "n12",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e9",
+        "source": "n12",
+        "sourcePort": "then",
+        "target": "n13",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e14",
+        "source": "n13",
+        "sourcePort": "then",
+        "target": "n20",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e10",
+        "source": "n14",
+        "sourcePort": "then",
+        "target": "n15",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e11",
+        "source": "n16",
+        "sourcePort": "then",
+        "target": "n17",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e15",
+        "source": "n17",
+        "sourcePort": "then",
+        "target": "n21",
+        "targetPort": "exec"
+      },
+      {
+        "id": "e12",
+        "source": "n21",
+        "sourcePort": "then",
+        "target": "n18",
+        "targetPort": "exec"
+      }
+    ]
+  },
+  "variables": [],
+  "python": {
+    "file": "bp-demo-000001.py",
+    "sha256": "45c6bf06b2993aaa38235e53a58aea039b41fcb501132265e4cbf48e1e6943f1"
+  }
+}
