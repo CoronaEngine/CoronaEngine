@@ -1,5 +1,6 @@
 #include <corona/dynamic_binding.h>
 
+#include <cmath>
 #include <utility>
 
 namespace Corona::DynamicBinding {
@@ -32,7 +33,13 @@ bool matches_type(const DynamicValue& value, ValType type) {
         case 2:  // int64
             return type == ValType::Int || type == ValType::Double;
         case 3:  // double
-            return type == ValType::Double;
+            if (type == ValType::Double) return true;
+            if (type == ValType::Int) {
+                // V8 has no int64: integers outside INT32 range arrive as doubles.
+                const double number = std::get<double>(value);
+                return std::isfinite(number) && std::trunc(number) == number;
+            }
+            return false;
         case 4:  // string
             return type == ValType::String;
         case 5:  // JsonText

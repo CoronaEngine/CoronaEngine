@@ -2226,6 +2226,9 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
         if (read_ok && std::chrono::steady_clock::now() < req.expires_at) {
             try {
                 auto path = std::filesystem::u8path(req.file_path);
+                if (!path.parent_path().empty()) {
+                    std::filesystem::create_directories(path.parent_path());
+                }
                 Resource::Image screenshot(path);
                 screenshot.set_data(reinterpret_cast<unsigned char*>(pixels.data()), w, h, 4);
                 Resource::ImageParser parser;
