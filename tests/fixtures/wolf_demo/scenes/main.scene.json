@@ -1,0 +1,111 @@
+{
+  "schema": "corona.scene/1",
+  "id": "260fb8790ff5462ca183ec2a7fd60dc1",
+  "name": "Main",
+  "enabled": true,
+  "simulation": true,
+  "environment": {
+    "sun_direction": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "sun_intensity": 240.0,
+    "sky_intensity": 320.0,
+    "gravity": [
+      0.0,
+      -9.8,
+      0.0
+    ],
+    "floor_y": 0.0,
+    "floor_restitution": 0.6,
+    "fixed_dt": 0.016666666666666666
+  },
+  "actors": [
+    {
+      "actor_guid": "g-wolf-player-0001",
+      "name": "Scout",
+      "route": "assets/wolf/fbx/Wolf.fbx",
+      "geometry": {
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rotation": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "material": {
+        "overrides": []
+      },
+      "mechanics": {
+        "body_type": "kinematic"
+      }
+    },
+    {
+      "actor_guid": "g-wolf-elder-0001",
+      "name": "Elder",
+      "route": "assets/wolf/fbx/Wolf.fbx",
+      "geometry": {
+        "position": [
+          0.0,
+          0.0,
+          4.0
+        ],
+        "rotation": [
+          0.0,
+          3.14159,
+          0.0
+        ],
+        "scale": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "visible": true,
+      "material": {
+        "overrides": []
+      },
+      "mechanics": {
+        "body_type": "static"
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "camera-main",
+      "position": [
+        0.0,
+        1.4,
+        -4.5
+      ],
+      "forward": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "world_up": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "fov": 45.0,
+      "vision": {
+        "render_mode": "restir",
+        "denoiser": "scene",
+        "denoise": false
+      }
+    }
+  ],
+  "active_camera_id": "camera-main"
+}
