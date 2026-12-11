@@ -43,6 +43,16 @@ struct ScreenshotId {
     std::uint64_t bits{0};
 };
 
+using TriggerId = std::uint64_t;
+
+/// One edge of an engine trigger volume. ``target`` is the trigger actor's guid.
+struct TriggerEvent {
+    TriggerId id{0};
+    std::string name;
+    std::string target;
+    bool entered{false};
+};
+
 [[nodiscard]] constexpr std::uint64_t make_handle(std::uint32_t index,
                                                   std::uint32_t generation) noexcept {
     return (static_cast<std::uint64_t>(generation) << 32) | index;

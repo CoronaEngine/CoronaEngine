@@ -32,6 +32,13 @@ using Systems::UI::ParamSpec;
 using Systems::UI::register_dynamic_function;
 using Systems::UI::unregister_dynamic_function;
 
+struct ActorEventState {
+    bool asset_ready{false};
+    bool animation_finished{false};
+};
+
+std::unordered_map<std::uint32_t, ActorEventState> actor_event_states;
+
 struct ActorEntry {
     std::uint32_t scene = 0;
     Actor actor;
@@ -371,6 +378,34 @@ DynamicValue do_scene_destroy(std::uint32_t id) {
     return DynamicValue{};
 }
 
+DynamicValue do_scene_create_trigger(std::uint32_t scene_id, std::uint32_t actor,
+                                        double radius, const std::string& name) {
+    Scene scene = scene_or_throw(scene_id);
+    Actor target = actor_or_throw(actor);
+    const auto id = unwrap(scene.create_trigger(target, static_cast<float>(radius), name),
+                           "create_trigger");
+    return DynamicValue{static_cast<std::int64_t>(id)};
+}
+
+DynamicValue do_scene_destroy_trigger(std::uint32_t scene_id, std::int64_t id) {
+    check(scene_or_throw(scene_id).destroy_trigger(static_cast<TriggerId>(id)),
+          "destroy_trigger");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_poll_triggers(std::uint32_t scene_id, std::uint32_t observer) {
+    Scene scene = scene_or_throw(scene_id);
+    Actor actor = actor_or_throw(observer);
+    Json list = Json::array();
+    for (const auto& event : scene.poll_triggers(actor)) {
+        list.push_back(Json{{"id", event.id},
+                            {"name", event.name},
+                            {"target", event.target},
+                            {"entered", event.entered}});
+    }
+    return json_result(list);
+}
+
 DynamicValue do_scene_info(std::uint32_t id) {
     Scene scene = scene_or_throw(id);
     const Camera active = scene.active_camera();
@@ -498,6 +533,32 @@ DynamicValue do_scene_screenshot_state(std::uint32_t scene_id, std::int64_t scre
         {"status", Corona::Sdk::to_string(state.status)},
         {"path", state.path},
     });
+}
+
+DynamicValue do_scene_poll_actor_events(std::uint32_t scene) {
+    Json list = Json::array();
+    std::lock_guard<std::mutex> lock(tables().mutex);
+    for (auto& [id, entry] : tables().actors) {
+        if (entry.scene != scene || !entry.actor) continue;
+        const std::string guid = entry.actor.guid();
+        if (guid.empty()) continue;
+        const auto asset = entry.actor.asset_state();
+        const auto animation = entry.actor.animation_state();
+        auto& state = actor_event_states[id];
+        const bool asset_ready = asset == Corona::Sdk::AssetState::Ready;
+        if (asset_ready && !state.asset_ready) {
+            list.push_back(Json{{"target", guid}, {"kind", "asset_ready"}});
+        }
+        state.asset_ready = asset_ready;
+        if (!animation.current_clip.empty() && animation.finished &&
+            !state.animation_finished) {
+            list.push_back(Json{{"target", guid},
+                                {"kind", "animation_end"},
+                                {"clip", animation.current_clip}});
+        }
+        state.animation_finished = animation.finished;
+    }
+    return json_result(list);
 }
 
 DynamicValue do_actor_list(std::uint32_t scene_id) {
@@ -854,6 +915,16 @@ void install() {
     add_typed("scene.create", {param<std::string>("name", "")}, &do_scene_create);
     add_typed("scene.destroy", {param<std::int64_t>("scene")}, &do_scene_destroy);
     add_typed("scene.info", {param<std::int64_t>("scene")}, &do_scene_info);
+    add_typed("scene.create_trigger",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<double>("radius"), param<std::string>("name")},
+              &do_scene_create_trigger);
+    add_typed("scene.destroy_trigger",
+              {param<std::int64_t>("scene"), param<std::int64_t>("id")},
+              &do_scene_destroy_trigger);
+    add_typed("scene.poll_triggers",
+              {param<std::int64_t>("scene"), param<std::int64_t>("observer")},
+              &do_scene_poll_triggers);
     add_typed("scene.set_name", {param<std::int64_t>("scene"), param<std::string>("name")},
               &do_scene_set_name);
     add_typed("scene.set_enabled", {param<std::int64_t>("scene"), param<bool>("enabled")},
@@ -881,6 +952,8 @@ void install() {
               &do_scene_screenshot_state);
 
     // ---- actor ----------------------------------------------------------------
+    add_typed("scene.poll_actor_events", {param<std::int64_t>("scene")},
+              &do_scene_poll_actor_events);
     add_typed("actor.list", {param<std::int64_t>("scene")}, &do_actor_list);
     add_typed("actor.create", {param<std::int64_t>("scene"), param<JsonText>("desc")},
               &do_actor_create);
