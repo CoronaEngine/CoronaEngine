@@ -636,6 +636,7 @@ DynamicValue do_actor_move_state(std::uint32_t scene, std::uint32_t actor) {
     const MoveState state = actor_or_throw(actor).move_state();
     return json_result(Json{
         {"valid", state.valid},
+        {"in_flight", state.in_flight},
         {"status", Corona::Sdk::to_string(state.status)},
         {"grounded", state.grounded},
         {"ceiling", state.ceiling},

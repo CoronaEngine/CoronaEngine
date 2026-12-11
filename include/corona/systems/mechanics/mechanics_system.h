@@ -90,7 +90,10 @@ class MechanicsSystem : public Kernel::SystemBase {
     };
     // Nonblocking input. Completion runs after releasing scene/storage locks;
     // callers marshal it onto their UI/event thread. No synchronous query API.
-    void submit_mesh_move(MeshMoveCommand command, std::function<void(MeshMoveEvent)> completion);
+    // Returns false when another move for the same actor is already queued or
+    // in flight; the completion is then invoked with an empty event.
+    bool submit_mesh_move(MeshMoveCommand command,
+                          std::function<void(MeshMoveEvent)> completion);
 
     // ========================================
     // IK 链管理
