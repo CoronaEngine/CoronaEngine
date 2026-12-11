@@ -142,16 +142,29 @@ void MechanicsSystem::process_mesh_moves() {
                     obstacle_actors=std::move(obstacle_actors),completion]() {
                     if(future->wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;
                     auto apply=[&]() -> MeshMoveEvent {
-                        const auto result=future->get();auto& hub=SharedDataHub::instance();
-                        auto scene=Corona::find_scene(scene_handle);
+                        auto result=future->get();auto& hub=SharedDataHub::instance();                        auto scene=Corona::find_scene(scene_handle);
                         if(!scene || !scene->enabled || std::find(scene->actor_handles.begin(),scene->actor_handles.end(),q.actor)==scene->actor_handles.end())return {"stale_scene"};
                         auto target=Corona::find_transform(transform_handle);if(!target)return {"stale_scene"};
                         const auto current=target->compute_matrix(),before=original.compute_matrix();
                         for(int c=0;c<4;++c)for(int r=0;r<4;++r)if(current[c][r]!=before[c][r])return {"superseded"};
                         target->position.x+=result.displacement[0];target->position.y+=result.displacement[1];target->position.z+=result.displacement[2];
                         target->euler_rotation.y=std::remainder(target->euler_rotation.y+result.turn,6.28318530718f);
+                        float vertical_velocity = next_velocity;
+                        if (auto scene = Corona::find_scene(scene_handle); scene && scene->environment != 0) {
+                            if (const auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(scene->environment)) {
+                                // The scene floor is an authored plane, not a collision
+                                // mesh, so the swept move cannot detect it. Clamp the
+                                // integrator here to keep characters grounded.
+                                if (target->position.y <= env->floor_y + 1e-4f) {
+                                    target->position.y = env->floor_y;
+                                    result.grounded = true;
+                                    result.normal = {0.0f, 1.0f, 0.0f};
+                                    vertical_velocity = 0.0f;
+                                }
+                            }
+                        }
                         auto& state=mesh_movers_[q.actor];state.last_position={target->position.x,target->position.y,target->position.z};state.grounded=result.grounded;
-                        state.vertical_velocity=(result.grounded && next_velocity<0) || (result.ceiling && next_velocity>0)?0:next_velocity;
+                        state.vertical_velocity=(result.grounded && vertical_velocity<0) || (result.ceiling && vertical_velocity>0)?0:vertical_velocity;
                         MeshMoveEvent event{"success",state.last_position,result.normal,result.grounded,result.ceiling,result.collided};
                         if(result.obstacle>=0 && static_cast<size_t>(result.obstacle)<obstacle_actors.size())event.other_actor=obstacle_actors[result.obstacle];
                         event.triangle=result.triangle;event.other_triangle=result.obstacle_triangle;
