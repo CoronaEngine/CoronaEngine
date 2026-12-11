@@ -29,6 +29,7 @@ struct MoveStateCell {
 struct ActorRecord {
     std::uintptr_t model_resource_handle = 0;
     std::uint64_t model_uid = 0;   ///< 复用的模型句柄（0 = 走路径导入）
+    std::string model_path;        ///< 创建时的模型路径（供编辑器保存工程）
     std::uintptr_t transform_handle = 0;
     std::uintptr_t geometry_handle = 0;
     /// 0 unless the actor asked for a body (`ActorDesc::mechanics`). Linked into the actor's
@@ -53,6 +54,7 @@ struct ActorRecord {
 struct ModelRecord {
     std::uint64_t uid = 0;
     std::uint32_t references = 0;   ///< 句柄 + 使用它的 actor
+    std::string path;               ///< 导入时的规范化路径
 };
 
 struct SoundRecord {
