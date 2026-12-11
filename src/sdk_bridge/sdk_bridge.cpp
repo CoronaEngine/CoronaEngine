@@ -259,6 +259,7 @@ void add_typed(std::string name, std::vector<ParamSpec> params,
 Json actor_json(std::uint32_t scene_id, const Actor& actor) {
     const Json info{{"id", actor_id_for(scene_id, actor)},
                     {"guid", actor.guid()},
+                    {"route", actor.model_path()},
                     {"name", actor.name()},
                     {"visible", actor.visible()},
                     {"has_body", actor.has_body()},

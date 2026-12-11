@@ -22,6 +22,8 @@ class Actor {
     /// 重命名（纯 SDK 侧元数据，不经过引擎命令）。
     Status set_name(std::string_view name);
     [[nodiscard]] std::string guid() const;
+    /// Model path captured when the actor was created (empty for model-less actors).
+    [[nodiscard]] std::string model_path() const;
 
     // ---- transform -----------------------------------------------------------------
     [[nodiscard]] Transform transform() const;

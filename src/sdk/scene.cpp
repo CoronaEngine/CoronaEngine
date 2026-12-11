@@ -490,6 +490,7 @@ Result<ModelId> Scene::import_model(std::string_view path, const GeometryDesc& d
         if (!impl_->alive) return Status::ShuttingDown;
         auto& record = impl_->models[uid];
         record.uid = uid;
+        record.path = normalized.string();
         ++record.references;
         // Pinned while anyone holds the handle: an evicted resource would make later LOD
         // rebuilds fail silently. The pin is a flag write, cheap enough to keep inside the
@@ -653,6 +654,11 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
             return Status::ShuttingDown;
         }
 
+        record->model_path = model_path;
+        if (reuse_uid != 0) {
+            const auto model = impl_->models.find(reuse_uid);
+            if (model != impl_->models.end()) record->model_path = model->second.path;
+        }
         record->materials = desc.materials;
         if (!record->materials.empty()) push_materials(*record, record->materials);
         if (desc.appearance) push_principled(*record, *desc.appearance, record->materials);
@@ -961,6 +967,13 @@ std::string Actor::name() const {
     SceneGuard lock(scene_->mutex);
     const auto* record = live_record(*scene_, id_);
     return record ? record->name : std::string{};
+}
+
+std::string Actor::model_path() const {
+    if (!scene_) return std::string{};
+    SceneGuard lock(scene_->mutex);
+    const auto* record = live_record(*scene_, id_);
+    return record ? record->model_path : std::string{};
 }
 
 std::string Actor::guid() const {
