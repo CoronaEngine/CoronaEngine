@@ -5,9 +5,9 @@
 "按白名单收集 + 生成清单 + 压缩"，不编译、不改构建规则，也不碰 SDK 的安装规则。
 
 用法：
-    python tools/package_editor.py                     # 自动找最新的 Release 输出
-    python tools/package_editor.py --zip --sfx         # 同时出 zip 和 exe 安装器
-    python tools/package_editor.py --dry-run           # 只看会收哪些文件
+    python build_tools/package_editor.py                 # 自动找最新的 Release 输出
+    python build_tools/package_editor.py --zip --sfx     # 同时出 zip 和 exe 安装器
+    python build_tools/package_editor.py --dry-run       # 只看会收哪些文件
 
 设计要点：
   1. **白名单**：先按 include 规则收集，再按 exclude 剔除。构建新增的 POST_BUILD
@@ -51,6 +51,11 @@ INCLUDE_GLOBS = (
     "*.bin",      # CEF v8_context_snapshot.bin
 )
 
+# Python 桥接 DLL 与编辑器不是同一个 target，落在输出根下的另一个子目录里，
+# 所以上面的白名单收不到，需要单独定位后放到包根（与 exe 同级才能被找到）。
+BRIDGE_REL = Path("examples/python_bridge/Release/corona_python_bridge.dll")
+BRIDGE_NAME = "corona_python_bridge.dll"
+
 # 一定要剔除的：调试符号、导入库、用户态缓存、日志。
 EXCLUDE_DIRS = (".cache", "logs", "cef_root", "cache", "models", "media")
 EXCLUDE_SUFFIXES = (".pdb", ".ilk", ".exp", ".lib", ".log", ".ipdb")
@@ -83,7 +88,21 @@ Corona Engine 编辑器 — 运行说明
     浏览器缓存。
   - 需要支持 Vulkan 的显卡驱动（渲染器走 Vulkan）。
 
-四、排查
+四、用 Python 直接调用引擎
+  包根目录的 corona_python_bridge.dll 导出的是 C 接口（ce_* 前缀），任何能加载
+  DLL 的语言都能直接调，不需要编辑器、不需要 MCP、不需要编译：
+
+    import ctypes, os
+    os.add_dll_directory(包目录)
+    lib = ctypes.CDLL(os.path.join(包目录, "corona_python_bridge.dll"))
+    lib.ce_initialize.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    lib.ce_initialize(0, 60)              # 0 = 只装 Geometry+Mechanics，无需窗口/GPU
+    scene = lib.ce_scene_create(b"my-scene")
+    actor = lib.ce_actor_create(scene, b"cube", None, None, None)
+
+  返回 0 表示失败，用 ce_last_error() 取原因；字符串在下一次调用前有效。
+
+五、排查
   - 启动失败先看 logs/ 下最新的 *_corona.log；
   - 缺少 DLL 时通常是拷贝不完整，重新解压整个目录。
 """
@@ -156,6 +175,20 @@ def find_build_dir(explicit: str | None) -> Path:
         "  cmake --build --preset examples-release --parallel 12 --target corona_engine")
 
 
+def find_python_bridge(build_dir: Path) -> Path | None:
+    """定位 Python 桥接 DLL；找不到返回 None（它是可选能力，不该让出包失败）。"""
+    parents = build_dir.parents
+    if len(parents) > 2:
+        candidate = parents[2] / BRIDGE_REL
+        if candidate.is_file():
+            return candidate
+    found = sorted(
+        (p for p in (REPO / "build/conan/examples").glob(f"*/{BRIDGE_REL.as_posix()}")
+         if p.is_file()),
+        key=lambda p: p.stat().st_mtime, reverse=True)
+    return found[0] if found else None
+
+
 def should_skip(rel: Path) -> bool:
     if rel.name in EXCLUDE_FILES:
         return True
@@ -164,7 +197,8 @@ def should_skip(rel: Path) -> bool:
     return any(part in EXCLUDE_DIRS for part in rel.parts[:-1])
 
 
-def collect(build_dir: Path, trim_locales: bool) -> list[tuple[Path, Path]]:
+def collect(build_dir: Path, trim_locales: bool,
+            bridge: Path | None = None) -> list[tuple[Path, Path]]:
     """返回 [(源绝对路径, 包内相对路径)]，已排序。"""
     picked: list[tuple[Path, Path]] = []
 
@@ -175,6 +209,9 @@ def collect(build_dir: Path, trim_locales: bool) -> list[tuple[Path, Path]]:
             if rel.name not in {f"{name}.pak" for name in KEEP_LOCALES}:
                 return
         picked.append((src, rel))
+
+    if bridge is not None:
+        add(bridge, Path(BRIDGE_NAME))
 
     for name in INCLUDE_FILES:
         src = build_dir / name
@@ -215,12 +252,12 @@ def sha256_of(path: Path) -> str:
 
 
 def stage(build_dir: Path, staging: Path, version: str, revision: str,
-          trim_locales: bool) -> tuple[list[dict], int]:
+          trim_locales: bool, bridge: Path | None = None) -> tuple[list[dict], int]:
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True)
 
-    picked = collect(build_dir, trim_locales)
+    picked = collect(build_dir, trim_locales, bridge)
     if not picked:
         raise SystemExit("[package] 没有收集到任何文件，构建目录可能不对")
 
@@ -331,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sfx", action="store_true", help="生成 exe 自解压安装器")
     parser.add_argument("--keep-all-locales", action="store_true",
                         help="保留 CEF 全部 220 个语言包（默认只留 zh-CN/zh-TW/en-US/en-GB）")
+    parser.add_argument("--no-python-bridge", action="store_true",
+                        help="不打包 corona_python_bridge.dll（默认找到就带上）")
     parser.add_argument("--dry-run", action="store_true", help="只列清单，不落盘")
     args = parser.parse_args(argv)
 
@@ -343,7 +382,17 @@ def main(argv: list[str] | None = None) -> int:
     print(f"[package] 构建目录 {build_dir}")
     print(f"[package] 版本 {version} · 修订 {revision}")
 
-    picked = collect(build_dir, trim_locales=not args.keep_all_locales)
+    bridge = None if args.no_python_bridge else find_python_bridge(build_dir)
+    if args.no_python_bridge:
+        print("[package] 已跳过 Python 桥接 DLL（--no-python-bridge）")
+    elif bridge is not None:
+        print(f"[package] Python 桥接 DLL {bridge}（{human(bridge.stat().st_size)}）")
+    else:
+        print("[package] 警告：没找到 corona_python_bridge.dll，包里将不含 Python 直调能力；"
+              "先构建它：cmake --build --preset examples-release --parallel 12 "
+              "--target corona_python_bridge", file=sys.stderr)
+
+    picked = collect(build_dir, trim_locales=not args.keep_all_locales, bridge=bridge)
     if not picked:
         raise SystemExit("[package] 没有收集到任何文件")
     total = sum(src.stat().st_size for src, _ in picked)
@@ -368,7 +417,7 @@ def main(argv: list[str] | None = None) -> int:
 
     started = time.time()
     entries, payload = stage(build_dir, staging, version, revision,
-                             not args.keep_all_locales)
+                             not args.keep_all_locales, bridge)
     print(f"[package] 暂存完成：{len(entries)} 个文件 / {human(payload)}"
           f"（{time.time() - started:.1f}s）")
 
