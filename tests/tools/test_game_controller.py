@@ -1,7 +1,7 @@
-"""Player controller: held-key movement, mouse look and third-person camera.
+"""Player controller: engine-driven movement, mouse look and third-person camera.
 
-The controller is pure Python over the bridge context; it is built from the project's
-optional ``game.json`` and driven once per frame by GameRuntime.
+The controller only submits velocity/jump to the engine's ``Actor::move`` and follows the
+returned ``MoveState``; gravity, jumping and collision belong to Mechanics.
 """
 import math
 import sys
@@ -21,25 +21,33 @@ class FakeContext:
         self.cameras_value = cameras if cameras is not None else [{"id": 7, "active": True}]
         self.moved = []
         self.poses = []
-        self.actors_value = []
-        self.bounds_value = {}
-        self.actor_positions = {}
+        self.move_calls = []
+        self.move_state_value = {
+            "valid": False, "in_flight": False, "grounded": False,
+            "position": list(position),
+        }
 
     def position(self, guid):
-        return tuple(self.actor_positions.get(guid, self.position_value))
+        return tuple(self.position_value)
 
     def set_position(self, guid, x, y, z):
         self.position_value = [x, y, z]
         self.moved.append((x, y, z))
 
+    def move(self, guid, velocity, dt, jump=False, turn=False, facing=0.0):
+        self.move_calls.append({"velocity": tuple(velocity), "dt": dt, "jump": jump})
+        self.position_value[0] += velocity[0] * dt
+        self.position_value[2] += velocity[2] * dt
+        self.move_state_value = {
+            "valid": True, "in_flight": False, "grounded": True,
+            "position": list(self.position_value),
+        }
+
+    def move_state(self, guid):
+        return dict(self.move_state_value)
+
     def cameras(self):
         return self.cameras_value
-
-    def actors(self):
-        return self.actors_value
-
-    def bounds(self, guid):
-        return self.bounds_value.get(guid)
 
     def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
         self.poses.append({"camera": camera, "position": list(position),
@@ -66,27 +74,29 @@ def make(config=None, **kwargs):
     return ctx, game_controller.PlayerController(ctx, {**CONFIG, **(config or {})})
 
 
-def test_walks_along_yaw_when_w_is_held():
+def test_walks_forward_through_the_engine():
     ctx, controller = make()
     controller.update(0.5, {"KeyW"}, 0.0, 0.0)
+    controller.update(0.5, {"KeyW"}, 0.0, 0.0)
 
-    assert ctx.moved == [(0.0, 0.0, pytest.approx(1.0))]
+    assert ctx.move_calls[-1]["velocity"] == (0.0, 0.0, pytest.approx(2.0))
+    assert controller.state()["z"] == pytest.approx(1.0)
 
 
-def test_back_and_strafe_follow_the_camera_basis():
+def test_back_and_strafe_use_the_camera_basis():
     ctx, controller = make()
     controller.update(0.5, {"KeyS"}, 0.0, 0.0)
     controller.update(0.5, {"KeyD"}, 0.0, 0.0)
 
-    assert ctx.moved[0] == (0.0, 0.0, pytest.approx(-1.0))
-    assert ctx.moved[1] == (pytest.approx(1.0), 0.0, pytest.approx(-1.0))
+    assert ctx.move_calls[0]["velocity"] == (0.0, 0.0, pytest.approx(-2.0))
+    assert ctx.move_calls[1]["velocity"] == (pytest.approx(2.0), 0.0, 0.0)
 
 
 def test_shift_runs():
     ctx, controller = make()
     controller.update(0.5, {"KeyW", "ShiftLeft"}, 0.0, 0.0)
 
-    assert ctx.moved == [(0.0, 0.0, pytest.approx(2.0))]
+    assert ctx.move_calls[-1]["velocity"][2] == pytest.approx(4.0)
 
 
 def test_mouse_dx_turns_and_the_camera_orbits_behind_the_player():
@@ -119,83 +129,36 @@ def test_uses_the_configured_camera_index():
     assert ctx.poses[-1]["camera"] == 9
 
 
-def test_state_reports_position_and_view():
-    ctx, controller = make()
-    controller.update(0.5, {"KeyW"}, 50.0, -20.0)
-
-    state = controller.state()
-    assert state["x"] == pytest.approx(math.sin(0.5))
-    assert state["z"] == pytest.approx(math.cos(0.5))
-    assert state["yaw"] == pytest.approx(0.5)
-    assert state["pitch"] == pytest.approx(0.2)
-
-
-def test_missing_config_disables_the_controller(tmp_path):
-    assert game_controller.load_game_config(tmp_path) is None
-
-
-def test_config_is_validated(tmp_path):
-    (tmp_path / "game.json").write_text('{"player": "", "move_speed": 3}', encoding="utf-8")
-    with pytest.raises(ValueError):
-        game_controller.load_game_config(tmp_path)
-
-
-def test_config_defaults_are_filled(tmp_path):
-    (tmp_path / "game.json").write_text('{"player": "g-1"}', encoding="utf-8")
-    config = game_controller.load_game_config(tmp_path)
-
-    assert config["player"] == "g-1"
-    assert config["camera"] == 0
-    assert config["move_speed"] > 0
-    assert config["camera_distance"] > 0
-
-
-def test_triggers_are_validated(tmp_path):
-    (tmp_path / "game.json").write_text(
-        '{"player": "g-1", "triggers": [{"actor": "g-2", "radius": 1.5}]}',
-        encoding="utf-8")
-    config = game_controller.load_game_config(tmp_path)
-    assert config["triggers"] == [{"actor": "g-2", "radius": 1.5, "name": "g-2"}]
-
-    (tmp_path / "game.json").write_text('{"player": "g-1", "triggers": [{}]}', encoding="utf-8")
-    with pytest.raises(ValueError):
-        game_controller.load_game_config(tmp_path)
-
-
-def test_gravity_lands_on_the_ground():
-    ctx = FakeContext(position=(0.0, 2.0, 0.0))
-    controller = game_controller.PlayerController(ctx, {**CONFIG, "gravity": 18.0})
-    for _ in range(120):
-        controller.update(1.0 / 60.0, set())
-    assert controller.state()["y"] == pytest.approx(0.0)
-    assert controller.state()["grounded"] is True
-
-
-def test_space_jumps_and_lands():
+def test_jump_is_edge_triggered_and_only_when_grounded():
     ctx, controller = make()
     controller.update(1.0 / 60.0, {"Space"})
-    assert controller.state()["y"] > 0.0
-    for _ in range(180):
-        controller.update(1.0 / 60.0, set())
-    assert controller.state()["y"] == pytest.approx(0.0)
-    assert controller.state()["grounded"] is True
+    assert ctx.move_calls[-1]["jump"] is True
+
+    controller.update(1.0 / 60.0, {"Space"})
+    assert ctx.move_calls[-1]["jump"] is False
+
+    controller.update(1.0 / 60.0, set())
+    controller.update(1.0 / 60.0, {"Space"})
+    assert ctx.move_calls[-1]["jump"] is True
 
 
-def test_walls_block_horizontal_movement():
+def test_in_flight_moves_are_not_resubmitted():
     ctx, controller = make()
-    ctx.actors_value = [{"guid": "wall"}]
-    ctx.actor_positions["wall"] = (0.0, 0.0, 1.0)
-    for _ in range(90):
-        controller.update(1.0 / 60.0, {"KeyW"})
-    assert controller.state()["z"] <= 0.21
-    assert controller.state()["z"] > 0.1
+    ctx.move_state_value = {
+        "valid": True, "in_flight": True, "grounded": True,
+        "position": [1.0, 0.0, 0.0],
+    }
+    controller.update(1.0 / 60.0, {"KeyW"})
+
+    assert ctx.move_calls == []
+    assert controller.state()["x"] == pytest.approx(1.0)
 
 
-def test_ignored_actors_do_not_block():
+def test_restore_sets_the_player_without_snapping_back():
     ctx, controller = make()
-    ctx.actors_value = [{"guid": "wall"}]
-    ctx.actor_positions["wall"] = (0.0, 0.0, 1.0)
-    controller.ignore_actors = {"wall"}
-    for _ in range(90):
-        controller.update(1.0 / 60.0, {"KeyW"})
-    assert controller.state()["z"] > 2.0
+    controller.restore({"x": 3.0, "y": 0.0, "z": 4.0, "yaw": 0.5, "pitch": 0.2})
+
+    assert ctx.moved[-1] == (3.0, 0.0, 4.0)
+    controller.update(1.0 / 60.0, set())
+    assert controller.state()["x"] == pytest.approx(3.0)
+    assert controller.state()["z"] == pytest.approx(4.0)

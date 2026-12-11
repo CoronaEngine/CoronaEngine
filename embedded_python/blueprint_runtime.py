@@ -404,6 +404,24 @@ class BridgeContext:
             return {}
         return self._invoke("actor.asset_state", self.scene, actor) or {}
 
+    def move(self, guid, velocity, dt, jump=False, turn=False, facing=0.0):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return
+        self._invoke("actor.move", self.scene, actor, {
+            "velocity": [float(velocity[0]), float(velocity[1]), float(velocity[2])],
+            "dt": float(dt),
+            "jump": bool(jump),
+            "turn": bool(turn),
+            "facing": float(facing),
+        })
+
+    def move_state(self, guid):
+        actor = self._actor_id(guid)
+        if actor is None:
+            return {}
+        return self._invoke("actor.move_state", self.scene, actor) or {}
+
     def bounds(self, guid):
         actor = self._actor_id(guid)
         if actor is None:

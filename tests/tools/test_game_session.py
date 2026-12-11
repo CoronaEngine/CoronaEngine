@@ -50,6 +50,11 @@ class FakeContext:
         self.asset_states = {}
         self.animation_states = {}
         self.bounds_values = {}
+        self.move_calls = []
+        self.move_state_value = {
+            "valid": False, "in_flight": False, "grounded": False,
+            "position": list(self.position_value),
+        }
 
     def log(self, text):
         self.logs.append(text)
@@ -63,6 +68,18 @@ class FakeContext:
     def set_position(self, guid, x, y, z):
         self.position_value = [x, y, z]
         self.moved.append((x, y, z))
+
+    def move(self, guid, velocity, dt, jump=False, turn=False, facing=0.0):
+        self.move_calls.append({"velocity": tuple(velocity), "dt": dt, "jump": jump})
+        self.position_value[0] += velocity[0] * dt
+        self.position_value[2] += velocity[2] * dt
+        self.move_state_value = {
+            "valid": True, "in_flight": False, "grounded": True,
+            "position": list(self.position_value),
+        }
+
+    def move_state(self, guid):
+        return dict(self.move_state_value)
 
     def cameras(self):
         return self.cameras_value
@@ -287,6 +304,7 @@ def test_save_and_load_restore_player_and_variables(tmp_path):
     runtime, context, feed, info, opened, closed = make_runtime(tmp_path)
 
     feed.events.append({"kind": "keyDown", "code": "KeyW"})
+    runtime.update()
     runtime.update()
     saved_z = runtime.controller.state()["z"]
     assert saved_z > 0.0
