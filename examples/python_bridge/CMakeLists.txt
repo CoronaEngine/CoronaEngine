@@ -1,0 +1,30 @@
+# C ABI bridge over the scene SDK.
+#
+# This is deliberately a shared library rather than an example executable:
+# `corona_add_example()` builds executables, and the point here is a flat
+# `extern "C"` surface that a non-C++ host (Python ctypes, C#, Rust, …) can bind
+# to without a compiler.
+#
+# It lives under examples/ only because that directory discovers its
+# subdirectories automatically, so adding the target needs no edit to a shared
+# file. It should move to src/ once the SDK's own packaging settles.
+
+add_library(corona_python_bridge SHARED python_bridge.cpp)
+
+target_compile_features(corona_python_bridge PRIVATE cxx_std_20)
+
+# The bridge links the scene SDK only; the engine stays a private dependency, so
+# a host links nothing but this DLL.
+target_link_libraries(corona_python_bridge PRIVATE corona::sdk)
+
+# Symbols are exported one by one with CE_API rather than through
+# WINDOWS_EXPORT_ALL_SYMBOLS: the engine's static libraries drag in thousands of
+# C++ template instantiations, and exporting those would both bloat the export
+# table and expose internals that are not a contract.
+set_target_properties(corona_python_bridge PROPERTIES
+    OUTPUT_NAME "corona_python_bridge"
+    WINDOWS_EXPORT_ALL_SYMBOLS OFF
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON)
+
+message(STATUS "[Corona:PythonBridge] C ABI bridge over the scene SDK configured")
