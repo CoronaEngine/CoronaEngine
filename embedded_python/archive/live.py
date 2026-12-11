@@ -291,7 +291,7 @@ def save_state(parsed, reads, cameras=None):
         actors.append({
             "actor_guid": guid,
             "name": live_actor.get("name") or source.get("name", ""),
-            "route": source.get("route", ""),
+            "route": live_actor.get("route") or source.get("route", ""),
             "import_flags": int(source.get("import_flags", 0) or 0),
             "import_scale": float(source.get("import_scale", 1.0)),
             "geometry": _geometry(live_actor.get("transform")),
