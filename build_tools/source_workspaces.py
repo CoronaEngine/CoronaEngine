@@ -44,10 +44,9 @@ HORIZON = SourceWorkspace(
     name="Horizon",
     directory=Path("Horizon"),
     url="https://github.com/CoronaEngine/Horizon.git",
-    # 该分支在 main 之上加了 Linux 的 X11 呈现面（vkCreateXlibSurfaceKHR）与 FIFO
-    # 呈现模式；合回 main 后再把 ref 切回 main。
+    # gi_dev includes Linux presentation, Present timing and TinyBVH tracing fallback.
     ref="main",
-    commit="cd974b50a1f7c8e6d0c5e8cfd58b9a0c6c126e72",
+    commit="e747818fca554e301c840ff6f219d903fdf0c950",
 )
 
 EDITOR = SourceWorkspace(
