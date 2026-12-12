@@ -25,7 +25,7 @@ if sys.platform == "win32":
 
 LOCAL_RECIPES = tuple(
     f"build_tools/conan/recipes/{name}" for name in _LOCAL_RECIPE_NAMES
-)
+) + ("Horizon/build_tools/conan/recipes/tinybvh",)
 
 
 def build_tools_dir(repo_root: Path) -> Path:
