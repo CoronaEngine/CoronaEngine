@@ -84,6 +84,37 @@ int main() {
 
     // A destroyed camera invalidates its proxies.
     const auto id = camera.id();
+    // Vision settings: reads are snapshot-backed, writes go through the camera command queue.
+    const auto initial_vision = camera.vision();
+    CHECK(initial_vision.render_mode == "path_tracing");
+    VisionSettings vision{};
+    vision.render_mode = "restir";
+    vision.denoiser = "reblur";
+    vision.denoise = true;
+    CHECK(camera.set_vision(vision) == Status::Ok);
+    engine.tick(0.0);
+    engine.tick(0.0);
+    const auto read_vision = camera.vision();
+    CHECK(read_vision.render_mode == "restir");
+    CHECK(read_vision.denoiser == "reblur");
+    CHECK(read_vision.denoise);
+
+    // Screenshot requests are asynchronous: argument/camera errors are synchronous, the actual
+    // capture completes through a promise and is polled via screenshot_state().
+    ScreenshotDesc shot{};
+    CHECK(!static_cast<bool>(scene.request_screenshot(shot)));  // empty path
+    shot.path = "sdk-screenshot-test.png";
+    shot.camera = CameraId{0xDEADBEEFu};
+    CHECK(!static_cast<bool>(scene.request_screenshot(shot)));  // unknown camera
+    shot.camera = camera.id();
+    auto request = scene.request_screenshot(shot);
+    CHECK(static_cast<bool>(request));
+    if (request) {
+        const auto state = scene.screenshot_state(request.value());
+        CHECK(state.status == Status::NotReady || state.status == Status::Internal);
+    }
+    CHECK(scene.screenshot_state(ScreenshotId{0}).status == Status::StaleHandle);
+
     CHECK(scene.destroy_camera(camera) == Status::Ok);
     engine.tick(0.0);
     CHECK(!static_cast<bool>(camera));

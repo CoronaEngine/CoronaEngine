@@ -32,6 +32,13 @@ using Systems::UI::ParamSpec;
 using Systems::UI::register_dynamic_function;
 using Systems::UI::unregister_dynamic_function;
 
+struct ActorEventState {
+    bool asset_ready{false};
+    bool animation_finished{false};
+};
+
+std::unordered_map<std::uint32_t, ActorEventState> actor_event_states;
+
 struct ActorEntry {
     std::uint32_t scene = 0;
     Actor actor;
@@ -224,6 +231,13 @@ struct arg_decoder<double> {
 };
 
 template <>
+struct arg_decoder<std::int64_t> {
+    static std::int64_t get(const DynamicArgs& args, std::size_t index) {
+        return as_int(args[index]);
+    }
+};
+
+template <>
 struct arg_decoder<Json> {
     static Json get(const DynamicArgs& args, std::size_t index) { return as_json(args[index]); }
 };
@@ -245,8 +259,10 @@ void add_typed(std::string name, std::vector<ParamSpec> params,
 Json actor_json(std::uint32_t scene_id, const Actor& actor) {
     const Json info{{"id", actor_id_for(scene_id, actor)},
                     {"guid", actor.guid()},
+                    {"route", actor.model_path()},
                     {"name", actor.name()},
                     {"visible", actor.visible()},
+                    {"has_body", actor.has_body()},
                     {"asset", to_json(actor.asset_state())},
                     {"transform", to_json(actor.transform())}};
     return info;
@@ -363,6 +379,34 @@ DynamicValue do_scene_destroy(std::uint32_t id) {
     return DynamicValue{};
 }
 
+DynamicValue do_scene_create_trigger(std::uint32_t scene_id, std::uint32_t actor,
+                                        double radius, const std::string& name) {
+    Scene scene = scene_or_throw(scene_id);
+    Actor target = actor_or_throw(actor);
+    const auto id = unwrap(scene.create_trigger(target, static_cast<float>(radius), name),
+                           "create_trigger");
+    return DynamicValue{static_cast<std::int64_t>(id)};
+}
+
+DynamicValue do_scene_destroy_trigger(std::uint32_t scene_id, std::int64_t id) {
+    check(scene_or_throw(scene_id).destroy_trigger(static_cast<TriggerId>(id)),
+          "destroy_trigger");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_poll_triggers(std::uint32_t scene_id, std::uint32_t observer) {
+    Scene scene = scene_or_throw(scene_id);
+    Actor actor = actor_or_throw(observer);
+    Json list = Json::array();
+    for (const auto& event : scene.poll_triggers(actor)) {
+        list.push_back(Json{{"id", event.id},
+                            {"name", event.name},
+                            {"target", event.target},
+                            {"entered", event.entered}});
+    }
+    return json_result(list);
+}
+
 DynamicValue do_scene_info(std::uint32_t id) {
     Scene scene = scene_or_throw(id);
     const Camera active = scene.active_camera();
@@ -405,6 +449,117 @@ DynamicValue do_scene_set_environment(std::uint32_t scene, const EnvironmentDesc
 
 DynamicValue do_scene_environment(std::uint32_t scene) {
     return json_result(to_json(scene_or_throw(scene).environment()));
+}
+
+// Audio: the JSON desc mirrors SoundDesc, but `source` is a bridge actor id that must be
+// translated to the SDK's ActorId before playback.
+DynamicValue do_scene_play_sound(std::uint32_t scene_id, const Json& desc) {
+    Scene scene = scene_or_throw(scene_id);
+    if (!desc.is_object()) fail("sound desc must be an object");
+
+    SoundDesc sound{};
+    corona_sound_desc_default(&sound);
+    if (const auto it = desc.find("path"); it != desc.end()) {
+        sound.path = it->get<std::string>();
+    }
+    if (sound.path.empty()) fail("sound.path is required");
+    if (const auto it = desc.find("volume"); it != desc.end()) {
+        sound.volume = it->get<float>();
+    }
+    if (const auto it = desc.find("loop"); it != desc.end()) {
+        sound.loop = it->get<bool>();
+    }
+    if (const auto it = desc.find("source"); it != desc.end() && !it->is_null()) {
+        const std::int64_t source = it->get<std::int64_t>();
+        if (source < 0 || static_cast<std::uint64_t>(source) > 0xFFFFFFFFull) {
+            fail("sound.source is out of range");
+        }
+        if (source != 0) {
+            sound.source = actor_or_throw(static_cast<std::uint32_t>(source)).id();
+        }
+    }
+
+    const SoundId id = unwrap(scene.play_sound(sound), "play_sound");
+    return DynamicValue{static_cast<std::int64_t>(id.bits)};
+}
+
+DynamicValue do_scene_stop_sound(std::uint32_t scene_id, std::int64_t sound_bits) {
+    Scene scene = scene_or_throw(scene_id);
+    check(scene.stop_sound(SoundId{static_cast<std::uint64_t>(sound_bits)}), "stop_sound");
+    return DynamicValue{};
+}
+
+DynamicValue do_scene_sound_count(std::uint32_t scene_id) {
+    return DynamicValue{static_cast<std::int64_t>(scene_or_throw(scene_id).sound_count())};
+}
+
+DynamicValue do_scene_request_screenshot(std::uint32_t scene_id, const Json& desc) {
+    Scene scene = scene_or_throw(scene_id);
+    if (!desc.is_object()) fail("screenshot desc must be an object");
+
+    ScreenshotDesc shot{};
+    corona_screenshot_desc_default(&shot);
+    if (const auto it = desc.find("path"); it != desc.end()) shot.path = it->get<std::string>();
+    if (const auto it = desc.find("camera"); it != desc.end() && !it->is_null()) {
+        const std::int64_t camera = it->get<std::int64_t>();
+        if (camera < 0 || static_cast<std::uint64_t>(camera) > 0xFFFFFFFFull) {
+            fail("screenshot.camera is out of range");
+        }
+        if (camera != 0) {
+            shot.camera = camera_or_throw(static_cast<std::uint32_t>(camera)).id();
+        }
+    }
+    if (const auto it = desc.find("render_frames"); it != desc.end()) {
+        shot.render_frames = it->get<unsigned>();
+    }
+    if (const auto it = desc.find("warmup_frames"); it != desc.end()) {
+        shot.warmup_frames = it->get<unsigned>();
+    }
+    if (const auto it = desc.find("timings_path"); it != desc.end()) {
+        shot.timings_path = it->get<std::string>();
+    }
+
+    const ScreenshotId id = unwrap(scene.request_screenshot(shot), "request_screenshot");
+    return DynamicValue{static_cast<std::int64_t>(id.bits)};
+}
+
+DynamicValue do_scene_screenshot_state(std::uint32_t scene_id, std::int64_t screenshot_bits) {
+    Scene scene = scene_or_throw(scene_id);
+    const ScreenshotState state =
+        scene.screenshot_state(ScreenshotId{static_cast<std::uint64_t>(screenshot_bits)});
+    if (state.status == Status::StaleHandle) fail("screenshot id is stale");
+    return json_result(Json{
+        {"done", state.done},
+        {"ok", state.ok},
+        {"status", Corona::Sdk::to_string(state.status)},
+        {"path", state.path},
+    });
+}
+
+DynamicValue do_scene_poll_actor_events(std::uint32_t scene) {
+    Json list = Json::array();
+    std::lock_guard<std::mutex> lock(tables().mutex);
+    for (auto& [id, entry] : tables().actors) {
+        if (entry.scene != scene || !entry.actor) continue;
+        const std::string guid = entry.actor.guid();
+        if (guid.empty()) continue;
+        const auto asset = entry.actor.asset_state();
+        const auto animation = entry.actor.animation_state();
+        auto& state = actor_event_states[id];
+        const bool asset_ready = asset == Corona::Sdk::AssetState::Ready;
+        if (asset_ready && !state.asset_ready) {
+            list.push_back(Json{{"target", guid}, {"kind", "asset_ready"}});
+        }
+        state.asset_ready = asset_ready;
+        if (!animation.current_clip.empty() && animation.finished &&
+            !state.animation_finished) {
+            list.push_back(Json{{"target", guid},
+                                {"kind", "animation_end"},
+                                {"clip", animation.current_clip}});
+        }
+        state.animation_finished = animation.finished;
+    }
+    return json_result(list);
 }
 
 DynamicValue do_actor_list(std::uint32_t scene_id) {
@@ -509,6 +664,70 @@ DynamicValue do_actor_animation_state(std::uint32_t scene, std::uint32_t actor) 
     return json_result(to_json(actor_or_throw(actor).animation_state()));
 }
 
+DynamicValue do_actor_mechanics(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    return json_result(to_json(actor_or_throw(actor).mechanics()));
+}
+
+DynamicValue do_actor_set_mechanics(std::uint32_t scene, std::uint32_t actor,
+                                    const MechanicsState& state) {
+    (void)scene;
+    check(actor_or_throw(actor).set_mechanics(state), "set_mechanics");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_move(std::uint32_t scene, std::uint32_t actor, const Json& input) {
+    (void)scene;
+    if (!input.is_object()) fail("move input must be an object");
+    MoveInput move{};
+    if (const auto it = input.find("velocity"); it != input.end()) {
+        if (!it->is_array() || it->size() != 3) fail("move.velocity must be [x,y,z]");
+        move.velocity = ktm::fvec3{(*it)[0].get<float>(), (*it)[1].get<float>(),
+                                   (*it)[2].get<float>()};
+    }
+    if (const auto it = input.find("dt"); it != input.end()) move.dt = it->get<float>();
+    if (const auto it = input.find("jump"); it != input.end()) move.jump = it->get<bool>();
+    if (const auto it = input.find("turn"); it != input.end()) move.turn = it->get<bool>();
+    if (const auto it = input.find("facing"); it != input.end()) move.facing = it->get<float>();
+    check(actor_or_throw(actor).move(move), "move");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_move_state(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    const MoveState state = actor_or_throw(actor).move_state();
+    return json_result(Json{
+        {"valid", state.valid},
+        {"in_flight", state.in_flight},
+        {"status", Corona::Sdk::to_string(state.status)},
+        {"grounded", state.grounded},
+        {"ceiling", state.ceiling},
+        {"collided", state.collided},
+        {"position", {state.position.x, state.position.y, state.position.z}},
+        {"normal", {state.normal.x, state.normal.y, state.normal.z}},
+        {"rotation", {state.rotation.x, state.rotation.y, state.rotation.z}},
+    });
+}
+
+DynamicValue do_actor_set_foot_plant(std::uint32_t scene, std::uint32_t actor,
+                                     const std::string& bone, std::int64_t chain_length,
+                                     double damping, double weight_decay) {
+    (void)scene;
+    if (chain_length < 0 || chain_length > 64) fail("chain_length is out of range");
+    check(actor_or_throw(actor).set_foot_plant(bone, static_cast<int>(chain_length),
+                                               static_cast<float>(damping),
+                                               static_cast<float>(weight_decay)),
+          "set_foot_plant");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_clear_foot_plant(std::uint32_t scene, std::uint32_t actor,
+                                       const std::string& bone) {
+    (void)scene;
+    check(actor_or_throw(actor).clear_foot_plant(bone), "clear_foot_plant");
+    return DynamicValue{};
+}
+
 DynamicValue do_actor_play_animation(std::uint32_t scene, std::uint32_t actor,
                                      const std::string& clip, double blend_seconds) {
     (void)scene;
@@ -520,6 +739,25 @@ DynamicValue do_actor_play_animation(std::uint32_t scene, std::uint32_t actor,
 DynamicValue do_actor_pause_animation(std::uint32_t scene, std::uint32_t actor, bool paused) {
     (void)scene;
     check(actor_or_throw(actor).pause_animation(paused), "pause_animation");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_stop_animation(std::uint32_t scene, std::uint32_t actor) {
+    (void)scene;
+    check(actor_or_throw(actor).stop_animation(), "stop_animation");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_set_animation_speed(std::uint32_t scene, std::uint32_t actor, double speed) {
+    (void)scene;
+    check(actor_or_throw(actor).set_animation_speed(static_cast<float>(speed)),
+          "set_animation_speed");
+    return DynamicValue{};
+}
+
+DynamicValue do_actor_set_animation_loop(std::uint32_t scene, std::uint32_t actor, bool loop) {
+    (void)scene;
+    check(actor_or_throw(actor).set_animation_loop(loop), "set_animation_loop");
     return DynamicValue{};
 }
 
@@ -591,6 +829,34 @@ DynamicValue do_camera_set_projection(std::uint32_t scene, std::uint32_t camera,
     return DynamicValue{};
 }
 
+DynamicValue do_camera_vision(std::uint32_t scene, std::uint32_t camera) {
+    (void)scene;
+    const VisionSettings settings = camera_or_throw(camera).vision();
+    return json_result(Json{
+        {"render_mode", settings.render_mode},
+        {"denoiser", settings.denoiser},
+        {"denoise", settings.denoise},
+    });
+}
+
+DynamicValue do_camera_set_vision(std::uint32_t scene, std::uint32_t camera, const Json& desc) {
+    (void)scene;
+    if (!desc.is_object()) fail("vision settings must be an object");
+    Camera camera_value = camera_or_throw(camera);
+    VisionSettings settings = camera_value.vision();
+    if (const auto it = desc.find("render_mode"); it != desc.end()) {
+        settings.render_mode = it->get<std::string>();
+    }
+    if (const auto it = desc.find("denoiser"); it != desc.end()) {
+        settings.denoiser = it->get<std::string>();
+    }
+    if (const auto it = desc.find("denoise"); it != desc.end()) {
+        settings.denoise = it->get<bool>();
+    }
+    check(camera_value.set_vision(settings), "set_vision");
+    return DynamicValue{};
+}
+
 DynamicValue do_camera_set_active(std::uint32_t scene, std::uint32_t camera) {
     Scene scene_value = scene_or_throw(scene);
     check(scene_value.set_active_camera(camera_or_throw(camera)), "set_active_camera");
@@ -650,6 +916,16 @@ void install() {
     add_typed("scene.create", {param<std::string>("name", "")}, &do_scene_create);
     add_typed("scene.destroy", {param<std::int64_t>("scene")}, &do_scene_destroy);
     add_typed("scene.info", {param<std::int64_t>("scene")}, &do_scene_info);
+    add_typed("scene.create_trigger",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<double>("radius"), param<std::string>("name")},
+              &do_scene_create_trigger);
+    add_typed("scene.destroy_trigger",
+              {param<std::int64_t>("scene"), param<std::int64_t>("id")},
+              &do_scene_destroy_trigger);
+    add_typed("scene.poll_triggers",
+              {param<std::int64_t>("scene"), param<std::int64_t>("observer")},
+              &do_scene_poll_triggers);
     add_typed("scene.set_name", {param<std::int64_t>("scene"), param<std::string>("name")},
               &do_scene_set_name);
     add_typed("scene.set_enabled", {param<std::int64_t>("scene"), param<bool>("enabled")},
@@ -662,8 +938,23 @@ void install() {
               {param<std::int64_t>("scene"), param<JsonText>("environment")},
               &do_scene_set_environment);
     add_typed("scene.environment", {param<std::int64_t>("scene")}, &do_scene_environment);
+    add_typed("scene.play_sound",
+              {param<std::int64_t>("scene"), param<JsonText>("desc")},
+              &do_scene_play_sound);
+    add_typed("scene.stop_sound",
+              {param<std::int64_t>("scene"), param<std::int64_t>("sound")},
+              &do_scene_stop_sound);
+    add_typed("scene.sound_count", {param<std::int64_t>("scene")}, &do_scene_sound_count);
+    add_typed("scene.request_screenshot",
+              {param<std::int64_t>("scene"), param<JsonText>("desc")},
+              &do_scene_request_screenshot);
+    add_typed("scene.screenshot_state",
+              {param<std::int64_t>("scene"), param<std::int64_t>("screenshot")},
+              &do_scene_screenshot_state);
 
     // ---- actor ----------------------------------------------------------------
+    add_typed("scene.poll_actor_events", {param<std::int64_t>("scene")},
+              &do_scene_poll_actor_events);
     add_typed("actor.list", {param<std::int64_t>("scene")}, &do_actor_list);
     add_typed("actor.create", {param<std::int64_t>("scene"), param<JsonText>("desc")},
               &do_actor_create);
@@ -695,6 +986,29 @@ void install() {
     add_typed("actor.animation_state",
               {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
               &do_actor_animation_state);
+    add_typed("actor.mechanics",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_mechanics);
+    add_typed("actor.set_mechanics",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<JsonText>("state")},
+              &do_actor_set_mechanics);
+    add_typed("actor.move",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<JsonText>("input")},
+              &do_actor_move);
+    add_typed("actor.move_state",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_move_state);
+    add_typed("actor.set_foot_plant",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<std::string>("bone"), param<std::int64_t>("chain_length", 3),
+               param<double>("damping", 0.88), param<double>("weight_decay", 0.8)},
+              &do_actor_set_foot_plant);
+    add_typed("actor.clear_foot_plant",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<std::string>("bone")},
+              &do_actor_clear_foot_plant);
     add_typed("actor.play_animation",
               {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
                param<std::string>("clip"), param<double>("blend_seconds", 0.2)},
@@ -702,6 +1016,15 @@ void install() {
     add_typed("actor.pause_animation",
               {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("paused")},
               &do_actor_pause_animation);
+    add_typed("actor.stop_animation",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
+              &do_actor_stop_animation);
+    add_typed("actor.set_animation_speed",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<double>("speed")},
+              &do_actor_set_animation_speed);
+    add_typed("actor.set_animation_loop",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"), param<bool>("loop")},
+              &do_actor_set_animation_loop);
 
     // ---- camera ---------------------------------------------------------------
     add_typed("camera.list", {param<std::int64_t>("scene")}, &do_camera_list);
@@ -724,6 +1047,13 @@ void install() {
               {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
                param<JsonText>("projection")},
               &do_camera_set_projection);
+    add_typed("camera.vision",
+              {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
+              &do_camera_vision);
+    add_typed("camera.set_vision",
+              {param<std::int64_t>("scene"), param<std::int64_t>("camera"),
+               param<JsonText>("settings")},
+              &do_camera_set_vision);
     add_typed("camera.set_active", {param<std::int64_t>("scene"), param<std::int64_t>("camera")},
               &do_camera_set_active);
 

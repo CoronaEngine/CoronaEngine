@@ -293,9 +293,11 @@ scene.set_simulation_enabled(true);    // 只跑物理
 |---|---|
 | `Aabb bounds()` | 所有 actor 包围盒的并集 |
 | `AssetSummary assets()` | 场景内 actor 的资产汇总：`ready` / `loading` / `failed` |
-| `Result<SoundId> play_sound(const SoundDesc&)` | 播放一段非空间音频 |
-| `Status stop_sound(SoundId)` | 停止 |
+| `Result<SoundId> play_sound(const SoundDesc&)` | 播放音频；`SoundDesc::source` 非 0 时绑定到该 actor 做 3D 空间化 |
+| `Status stop_sound(SoundId)` | 停止这一次播放（同资源多实例互不影响） |
 | `std::uint32_t sound_count()` | 存活音频数量 |
+| `Result<ScreenshotId> request_screenshot(const ScreenshotDesc&)` | 请求一次离屏截图；0 = 场景活动相机，异步完成 |
+| `ScreenshotState screenshot_state(ScreenshotId)` | 轮询截图结果（`done/ok/status/path`） |
 
 ```cpp
 const Aabb box = scene.bounds();
@@ -308,11 +310,17 @@ SoundDesc sd{};
 corona_sound_desc_default(&sd);
 sd.path = "assets/bgm.ogg";
 sd.loop = true;
-auto sr = scene.play_sound(sd);
-if (sr) {
-    SoundId id = sr.value();
-    scene.stop_sound(id);
-}
+auto bgm = scene.play_sound(sd);          // 非空间，全局播放
+
+SoundDesc step{};
+corona_sound_desc_default(&step);
+step.path = "assets/footstep.wav";
+step.source = actor.id();                 // 空间音频：跟随 actor 的位置
+step.volume = 0.8f;
+auto one = scene.play_sound(step);
+// stop 按单次播放精确匹配
+if (one) scene.stop_sound(one.value());
+if (bgm) scene.stop_sound(bgm.value());
 ```
 
 ---
@@ -323,6 +331,7 @@ if (sr) {
 |---|---|
 | `explicit operator bool()` | 代理是否仍指向存活实体 |
 | `ActorId id()` | 句柄 |
+| `bool has_body()` | 是否拥有 MechanicsDevice；存档用它区分“无刚体”和默认刚体 |
 | `std::string name()` | 名字（可用 `set_name` 修改） |
 | `Status set_name(std::string_view)` | 重命名；纯 SDK 侧元数据 |
 | `std::string guid()` | 稳定身份（未指定时 SDK 自动生成 `sdk-xxxx`） |
@@ -337,6 +346,12 @@ if (sr) {
 | `Status set_material_overrides(std::span<const MaterialOverride>)` | 写覆盖 |
 | `Aabb bounds()` | 模型包围盒（异步导入就绪前为空） |
 | `AssetState asset_state()` | `Queued / Loading / Ready / Failed` |
+| `MechanicsState mechanics()` | 运行期刚体参数；没有刚体时返回默认值 |
+| `Status set_mechanics(const MechanicsState&)` | 运行期改质量/恢复/阻尼/体类型/轴锁；没有刚体返回 `NotFound` |
+| `Status move(const MoveInput&)` | 提交一步世界空间移动（需要活动相机、刚体与已加载网格；异步完成） |
+| `MoveState move_state()` | 最近一步移动的完成结果（`valid`/`status`/`grounded`/`ceiling`/`collided`/位姿） |
+| `Status set_foot_plant(bone, chain_length, damping, weight_decay)` | 为蒙皮模型注册脚踩地 IK 链（需唯一非根叶子骨骼） |
+| `Status clear_foot_plant(bone)` | 移除该骨骼的 FootPlant 链 |
 
 ```cpp
 Actor a = /* ... */;
@@ -404,6 +419,8 @@ const double t = paused.time_seconds;          // 不再增长
 | `Status set_view(const View&)` | 写视口 |
 | `Projection projection()` | 近/远裁剪面、是否镜像 |
 | `Status set_projection(const Projection&)` | 写投影 |
+| `VisionSettings vision()` | 当前渲染模式/降噪器/降噪开关（快照） |
+| `Status set_vision(const VisionSettings&)` | 写渲染模式/降噪器/降噪开关（命令队列，下一 optics tick 生效） |
 
 ```cpp
 Pose p = cam.pose();
@@ -448,6 +465,7 @@ Aabb         { min, max }
 Pose         { position, forward, world_up, fov }
 View         { open, width, height }
 Projection   { near_plane, far_plane, mirrored }
+VisionSettings { render_mode, denoiser, denoise }
 ```
 
 ### 描述结构（每个都以 `CoronaHeader{size, version}` 开头）
@@ -457,11 +475,16 @@ EngineDesc      { header, systems, tick_rate }
 SceneDesc       { header, name }
 ActorDesc       { header, name, guid, transform, visible, geometry?, materials, mechanics? }
 GeometryDesc    { header, model, import_flags, scale }
-MechanicsDesc   { header, body_type, mass, friction, restitution }
+MechanicsDesc   { header, body, mass, restitution, damping, lock_linear, lock_angular }
+MechanicsState  { body, mass, restitution, damping, lock_linear, lock_angular }
+MoveInput       { velocity, dt, jump, turn, facing }
+MoveState       { valid, status, position, normal, rotation, grounded, ceiling, collided }
 CameraDesc      { header, pose, view, projection }
 EnvironmentDesc { header, sun_direction, sun_intensity, sky_intensity,
                   gravity, floor_y, floor_restitution, fixed_dt }
-SoundDesc       { header, path, loop, volume }
+SoundDesc       { header, path, loop, volume, source }
+ScreenshotDesc  { header, path, camera, render_frames, warmup_frames, timings_path }
+ScreenshotState { done, ok, status, path }
 MaterialOverride{ name, index, base_color?, emissive?, metallic?, roughness?, ... }
 MaterialState   { 同名字段 + 默认值 }
 AssetSummary    { ready, loading, failed }        // Scene::assets()

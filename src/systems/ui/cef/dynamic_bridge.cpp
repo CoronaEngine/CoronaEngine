@@ -1,4 +1,4 @@
-﻿#include "dynamic_bridge.h"
+#include "dynamic_bridge.h"
 
 #include <include/cef_browser.h>
 #include <include/cef_dialog_handler.h>
@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <mutex>
 #include <set>
 #include <string>
@@ -18,6 +19,7 @@
 #include "cef_client.h"
 #include "browser_manager.h"
 #include <corona/systems/ui/dynamic_bridge.h>
+#include <corona/utils/runtime_paths.h>
 
 #include <horizon/core/logging.h>
 
@@ -360,20 +362,23 @@ class PickPathCallback final : public CefRunFileDialogCallback {
     IMPLEMENT_REFCOUNTING(PickPathCallback);
 };
 
-void run_pick_path_on_ui_thread(const std::string& title, const std::string& filter_list) {
+void run_pick_path_on_ui_thread(const std::string& title, const std::string& filter_list,
+                                bool folder) {
     std::vector<CefString> filters;
-    std::size_t start = 0;
-    while (start <= filter_list.size()) {
-        const auto comma = filter_list.find(',', start);
-        const auto chunk = filter_list.substr(
-            start, comma == std::string::npos ? std::string::npos : comma - start);
-        if (!chunk.empty()) {
-            filters.push_back(chunk);
+    if (!folder) {
+        std::size_t start = 0;
+        while (start <= filter_list.size()) {
+            const auto comma = filter_list.find(',', start);
+            const auto chunk = filter_list.substr(
+                start, comma == std::string::npos ? std::string::npos : comma - start);
+            if (!chunk.empty()) {
+                filters.push_back(chunk);
+            }
+            if (comma == std::string::npos) {
+                break;
+            }
+            start = comma + 1;
         }
-        if (comma == std::string::npos) {
-            break;
-        }
-        start = comma + 1;
     }
     for (const auto& entry : BrowserManager::instance().tabs_snapshot()) {
         auto* tab = entry.tab;
@@ -388,8 +393,8 @@ void run_pick_path_on_ui_thread(const std::string& title, const std::string& fil
         if (!host) {
             continue;
         }
-        host->RunFileDialog(FILE_DIALOG_OPEN, title, CefString(),
-                            filters, new PickPathCallback());
+        host->RunFileDialog(folder ? FILE_DIALOG_OPEN_FOLDER : FILE_DIALOG_OPEN, title,
+                            CefString(), filters, new PickPathCallback());
         return;  // one dialog at a time; the first live browser is the editor
     }
     CFW_LOG_WARNING("[Bridge] editor.pick_path found no live browser");
@@ -397,31 +402,98 @@ void run_pick_path_on_ui_thread(const std::string& title, const std::string& fil
 
 class PickPathTask final : public CefTask {
    public:
-    PickPathTask(std::string title, std::string filters)
-        : title_(std::move(title)), filters_(std::move(filters)) {}
+    PickPathTask(std::string title, std::string filters, bool folder)
+        : title_(std::move(title)), filters_(std::move(filters)), folder_(folder) {}
 
-    void Execute() override { run_pick_path_on_ui_thread(title_, filters_); }
+    void Execute() override { run_pick_path_on_ui_thread(title_, filters_, folder_); }
 
    private:
     std::string title_;
     std::string filters_;
+    bool folder_{false};
     IMPLEMENT_REFCOUNTING(PickPathTask);
 };
 
 void install_file_dialog_function() {
     DynamicFuncDesc desc;
     desc.name = "editor.pick_path";
-    desc.params = {param<std::string>("title", ""), param<std::string>("filters", "")};
+    desc.params = {param<std::string>("title", ""), param<std::string>("filters", ""),
+                   param<bool>("folder", false)};
     desc.callback = [](const DynamicArgs& args) -> DynamicValue {
         const std::string title = args.size() > 0 ? std::get<std::string>(args[0])
                                                   : std::string("打开");
         const std::string filters = args.size() > 1
                                         ? std::get<std::string>(args[1])
                                         : std::string("scene.ini,*.xml,*.pbrt,*.json");
+        const bool folder = args.size() > 2 && std::holds_alternative<bool>(args[2])
+                                ? std::get<bool>(args[2])
+                                : false;
         if (CefCurrentlyOn(TID_UI)) {
-            run_pick_path_on_ui_thread(title, filters);
+            run_pick_path_on_ui_thread(title, filters, folder);
         } else {
-            CefPostTask(TID_UI, new PickPathTask(title, filters));
+            CefPostTask(TID_UI, new PickPathTask(title, filters, folder));
+        }
+        return DynamicValue{};
+    };
+    register_dynamic_function(std::move(desc));
+}
+
+std::string editor_panel_title(std::string_view kind) {
+    if (kind == "outliner") return "场景树";
+    if (kind == "camera") return "相机";
+    if (kind == "audio") return "音频";
+    if (kind == "assets") return "资产";
+    if (kind == "actor") return "Actor";
+    if (kind == "material") return "材质";
+    return std::string{kind};
+}
+
+void create_editor_panel_on_ui_thread(std::string kind) {
+    if (kind.empty()) return;
+    auto& manager = BrowserManager::instance();
+    const std::string panel_id = "corona." + kind;
+    if (auto* existing = manager.find_tab_by_panel_id(panel_id)) {
+        existing->native_focus_requested = true;
+        return;
+    }
+
+    const auto index =
+        Utils::editor_directory() / "Frontend" / "dist" / "index.html";
+    if (!std::filesystem::exists(index)) {
+        CFW_LOG_WARNING("[Bridge] editor.create_panel: frontend missing at {}",
+                        Utils::path_to_utf8(index));
+        return;
+    }
+
+    const int tab_id = manager.create_tab(Utils::path_to_utf8(index), "/Panel/" + kind,
+                                          TabKind::Panel, 420, 520, 180, 120);
+    if (auto* tab = manager.get_tab(tab_id)) {
+        tab->panel_id = panel_id;
+        tab->panel_title = editor_panel_title(kind);
+    }
+}
+
+class CreatePanelTask final : public CefTask {
+   public:
+    explicit CreatePanelTask(std::string kind) : kind_(std::move(kind)) {}
+    void Execute() override { create_editor_panel_on_ui_thread(kind_); }
+
+   private:
+    std::string kind_;
+    IMPLEMENT_REFCOUNTING(CreatePanelTask);
+};
+
+void install_editor_panel_function() {
+    DynamicFuncDesc desc;
+    desc.name = "editor.create_panel";
+    desc.params = {param<std::string>("kind", "")};
+    desc.callback = [](const DynamicArgs& args) -> DynamicValue {
+        const std::string kind = args.size() > 0 ? std::get<std::string>(args[0])
+                                                 : std::string{};
+        if (CefCurrentlyOn(TID_UI)) {
+            create_editor_panel_on_ui_thread(kind);
+        } else {
+            CefPostTask(TID_UI, new CreatePanelTask(kind));
         }
         return DynamicValue{};
     };
@@ -438,7 +510,10 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
         // CEF is up by the time a context exists, so this is the earliest safe place to hand the
         // page a native file dialog.
         static std::once_flag file_dialog_registered;
-        std::call_once(file_dialog_registered, [] { install_file_dialog_function(); });
+        std::call_once(file_dialog_registered, [] {
+            install_file_dialog_function();
+            install_editor_panel_function();
+        });
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
             g_contexts.push_back(context);

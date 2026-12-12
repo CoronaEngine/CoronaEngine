@@ -155,14 +155,25 @@ await coronaNative["actor.create"](scene, {
 | | `scene.assets` | `(scene)` → `{ready,loading,failed}` |
 | | `scene.set_environment` | `(scene, env)` |
 | | `scene.environment` | `(scene)` → `env` |
+| | `scene.play_sound` | `(scene, {path, volume?, loop?, source?})` → sound id；`source` 是 actor id（空间音频） |
+| | `scene.stop_sound` | `(scene, sound)` |
+| | `scene.sound_count` | `(scene)` → `n` |
+| | `scene.request_screenshot` | `(scene, {path, camera?, render_frames?, warmup_frames?, timings_path?})` → screenshot id |
+| | `scene.screenshot_state` | `(scene, screenshot)` → `{done, ok, status, path}` |
 | actor | `actor.list` | `(scene)` → `[{id,guid,name,visible,asset,transform}]` |
 | | `actor.create` | `(scene, desc)` → `id` |
 | | `actor.destroy` | `(scene, actor)` |
-| | `actor.info` | `(scene, actor)` → `{…,bounds,materials}` |
+| | `actor.info` | `(scene, actor)` → `{…,bounds,materials,has_body}` |
 | | `actor.set_transform` / `actor.transform` | `(scene, actor[, transform])` |
 | | `actor.set_visible` / `actor.set_name` | `(scene, actor, value)` |
 | | `actor.set_materials` | `(scene, actor, [material…])` |
 | | `actor.bounds` / `actor.asset_state` | `(scene, actor)` |
+| | `actor.mechanics` | `(scene, actor)` → `{body,mass,restitution,damping,lock_linear,lock_angular}` |
+| | `actor.set_mechanics` | `(scene, actor, state)` |
+| | `actor.move` | `(scene, actor, {velocity:[x,y,z], dt?, jump?, turn?, facing?})` |
+| | `actor.move_state` | `(scene, actor)` → `{valid,status,grounded,ceiling,collided,position,normal,rotation}` |
+| | `actor.set_foot_plant` | `(scene, actor, bone, chain_length?, damping?, weight_decay?)` |
+| | `actor.clear_foot_plant` | `(scene, actor, bone)` |
 | | `actor.animation_state` | `(scene, actor)` → `{clips,current_clip,target_clip,time_seconds,transition_weight,paused,load_status,load_error}` |
 | | `actor.play_animation` | `(scene, actor, clip[, blend_seconds=0.2])` |
 | | `actor.pause_animation` | `(scene, actor, paused)` |
@@ -170,6 +181,8 @@ await coronaNative["actor.create"](scene, {
 | | `camera.create` | `(scene, desc?)` → `id` |
 | | `camera.destroy` / `camera.info` | `(scene, camera)` |
 | | `camera.set_pose` / `set_view` / `set_projection` | `(scene, camera, value)` |
+| | `camera.vision` | `(scene, camera)` → `{render_mode,denoiser,denoise}` |
+| | `camera.set_vision` | `(scene, camera, {render_mode?,denoiser?,denoise?})` |
 | | `camera.set_active` | `(scene, camera)` |
 | model | `model.import` | `(scene, path, desc?)` → `id` |
 | | `model.state` | `(scene, model)` → `"queued"｜"loading"｜"ready"｜"failed"` |

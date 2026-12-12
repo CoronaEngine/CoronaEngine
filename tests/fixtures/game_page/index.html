@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Corona Game</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: transparent;
+    overflow: hidden;
+    font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+    color: #f2f5f8;
+    user-select: none;
+  }
+  #hud {
+    position: absolute;
+    top: 16px;
+    left: 16px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(10, 14, 18, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 13px;
+    line-height: 1.7;
+    min-width: 230px;
+  }
+  #hud b { color: #7dd3fc; font-weight: 600; }
+  #hud .error { color: #fca5a5; white-space: pre-wrap; }
+  #hud .paused { color: #fbbf24; }
+  #hud .won { color: #34d399; }
+  #hud .lost { color: #f87171; }
+  #hud .prompt { color: #fbbf24; }
+  #hud-extra {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    min-width: 180px;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(10, 14, 18, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 14px;
+    line-height: 1.8;
+    text-align: right;
+  }
+  #hud-extra:empty { display: none; }
+  #hud-extra .slot { color: #7dd3fc; }
+  #hint {
+    position: absolute;
+    left: 16px;
+    bottom: 14px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(10, 14, 18, 0.6);
+    font-size: 12px;
+    color: rgba(242, 245, 248, 0.75);
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(6, 9, 12, 0.55);
+  }
+  .overlay.open { display: flex; }
+  .panel {
+    min-width: 340px;
+    padding: 22px 26px;
+    border-radius: 12px;
+    background: rgba(14, 20, 26, 0.96);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    text-align: center;
+  }
+  .panel h2 { margin: 0 0 6px; font-size: 20px; }
+  .panel p { margin: 0 0 18px; font-size: 12px; color: rgba(242, 245, 248, 0.7); }
+  .panel button {
+    padding: 9px 18px;
+    margin: 0 4px;
+    font-size: 14px;
+    color: #0b1116;
+    background: #7dd3fc;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .panel button:hover { background: #a5e3ff; }
+  .panel button.secondary {
+    color: #f2f5f8;
+    background: rgba(255, 255, 255, 0.14);
+  }
+  .panel button.secondary:hover { background: rgba(255, 255, 255, 0.24); }
+  #result .panel h2.won { color: #34d399; }
+  #result .panel h2.lost { color: #f87171; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div>工程：<b id="project">加载中…</b></div>
+  <div>蓝图：<b id="modules">-</b></div>
+  <div>位置：<b id="position">-</b></div>
+  <div>视角：<b id="view">-</b></div>
+  <div>状态：<b id="state">-</b></div>
+  <div>帧率：<b id="fps">-</b></div>
+  <div id="prompt" class="prompt"></div>
+  <div id="error" class="error"></div>
+</div>
+<div id="hud-extra"></div>
+<div id="hint">WASD 移动 · 鼠标看 · Shift 跑 · E 交互 · Esc 菜单</div>
+
+<div id="menu" class="overlay">
+  <div class="panel">
+    <h2>已暂停</h2>
+    <p>按键和鼠标已交给界面（UI 模式）</p>
+    <button id="resume">继续</button>
+    <button id="save" class="secondary">保存</button>
+    <button id="load" class="secondary">读取</button>
+    <button id="restart" class="secondary">重开</button>
+    <button id="quit" class="secondary">退出游戏</button>
+  </div>
+</div>
+
+<div id="result" class="overlay">
+  <div class="panel">
+    <h2 id="result-title">胜利</h2>
+    <p id="result-text">本关结束</p>
+    <button id="result-restart">重开</button>
+    <button id="result-quit" class="secondary">退出游戏</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  function bridge() {
+    return window.coronaNative && typeof window.coronaNative["editor.signal"] === "function"
+      ? window.coronaNative
+      : null;
+  }
+
+  function waitForBridge(callback) {
+    var native = bridge();
+    if (native) return callback(native);
+    setTimeout(function () { waitForBridge(callback); }, 100);
+  }
+
+  waitForBridge(function (native) {
+    var pending = new Map();
+    var notice = "";
+
+    function request(name, payload) {
+      return new Promise(function (resolve, reject) {
+        var id = native["editor.signal"](name, JSON.stringify(payload || {}));
+        if (!id) return reject(new Error("信号队列已满"));
+        pending.set(id, { resolve: resolve, reject: reject });
+      });
+    }
+
+    function pump() {
+      var results = native["editor.results"]();
+      if (!results || !results.length) return;
+      for (var index = 0; index < results.length; index += 1) {
+        var hit = results[index];
+        var waiter = pending.get(hit.id);
+        if (!waiter) continue;
+        pending.delete(hit.id);
+        if (hit.ok) waiter.resolve(hit.json ? JSON.parse(hit.json) : null);
+        else waiter.reject(new Error(hit.json || "request failed"));
+      }
+    }
+    setInterval(pump, 50);
+
+    var menu = document.getElementById("menu");
+    var result = document.getElementById("result");
+    var stateLabel = document.getElementById("state");
+    var promptLabel = document.getElementById("prompt");
+
+    function showInfo() {
+      request("game.info").then(function (info) {
+        document.getElementById("project").textContent = info.project || "-";
+        document.getElementById("modules").textContent = String(info.modules == null ? "-" : info.modules);
+        if (info.player) {
+          document.getElementById("position").textContent =
+            info.player.x.toFixed(2) + ", " + info.player.y.toFixed(2) + ", " + info.player.z.toFixed(2);
+        } else {
+          document.getElementById("position").textContent = "-";
+        }
+        if (info.view) {
+          document.getElementById("view").textContent =
+            (info.view.yaw * 180 / Math.PI).toFixed(0) + "° / " +
+            (info.view.pitch * 180 / Math.PI).toFixed(0) + "°";
+        } else {
+          document.getElementById("view").textContent = "-";
+        }
+
+        var state = info.state || "playing";
+        var label = "进行中";
+        var css = "";
+        if (state === "won") { label = "胜利"; css = "won"; }
+        else if (state === "lost") { label = "失败"; css = "lost"; }
+        else if (info.paused) { label = "已暂停"; css = "paused"; }
+        stateLabel.textContent = label;
+        stateLabel.className = css;
+        promptLabel.textContent = notice || info.prompt || "";
+        notice = "";
+
+        var finished = state === "won" || state === "lost";
+        result.classList.toggle("open", finished);
+        menu.classList.toggle("open", info.ui === true && !finished);
+        if (finished) {
+          document.getElementById("result-title").textContent = state === "won" ? "胜利" : "失败";
+          document.getElementById("result-title").className = state;
+          document.getElementById("result-text").textContent =
+            state === "won" ? "本关结束：你赢了" : "本关结束：你输了";
+        }
+        var extra = document.getElementById("hud-extra");
+        extra.innerHTML = "";
+        (info.hud || []).forEach(function (item) {
+          var line = document.createElement("div");
+          var slot = document.createElement("span");
+          slot.className = "slot";
+          slot.textContent = item.slot + "：";
+          line.appendChild(slot);
+          line.appendChild(document.createTextNode(item.text));
+          extra.appendChild(line);
+        });
+        if (info.error) document.getElementById("error").textContent = info.error;
+      }).catch(function (error) {
+        document.getElementById("error").textContent = error.message;
+      });
+    }
+    setInterval(showInfo, 500);
+    showInfo();
+
+    function closeMenu() {
+      request("game.menu", { open: false }).then(function () {
+        menu.classList.remove("open");
+      }).catch(function () {});
+    }
+    function restart() {
+      request("game.restart").then(function () {
+        menu.classList.remove("open");
+        result.classList.remove("open");
+        showInfo();
+      }).catch(function () {});
+    }
+    function quit() {
+      request("game.quit").catch(function () {});
+    }
+    function save() {
+      request("game.save").then(function (answer) {
+        notice = answer && answer.saved ? "已保存" : "保存失败";
+      }).catch(function () { notice = "保存失败"; });
+    }
+    function load() {
+      request("game.load").then(function (answer) {
+        notice = answer && answer.loaded ? "已读取存档" : "没有存档";
+        if (answer && answer.loaded) {
+          menu.classList.remove("open");
+          showInfo();
+        }
+      }).catch(function () { notice = "读取失败"; });
+    }
+
+    document.getElementById("resume").addEventListener("click", closeMenu);
+    document.getElementById("save").addEventListener("click", save);
+    document.getElementById("load").addEventListener("click", load);
+    document.getElementById("restart").addEventListener("click", restart);
+    document.getElementById("quit").addEventListener("click", quit);
+    document.getElementById("result-restart").addEventListener("click", restart);
+    document.getElementById("result-quit").addEventListener("click", quit);
+
+    window.addEventListener("keydown", function (event) {
+      if (event.code === "Escape" && menu.classList.contains("open")) {
+        closeMenu();
+        event.preventDefault();
+      }
+    });
+
+    var frames = 0;
+    var fpsAt = performance.now();
+    function frame(now) {
+      frames += 1;
+      if (now - fpsAt >= 500) {
+        document.getElementById("fps").textContent = String(Math.round((frames * 1000) / (now - fpsAt)));
+        frames = 0;
+        fpsAt = now;
+      }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  });
+})();
+</script>
+</body>
+</html>

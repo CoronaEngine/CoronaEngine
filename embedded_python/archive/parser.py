@@ -43,46 +43,6 @@ def _actor_fields(section: configparser.SectionProxy) -> dict[str, dict[str, str
     return fields
 
 
-def _read_ini(path: Path) -> configparser.ConfigParser:
-    if not path.is_file():
-        raise ArchiveParseError(
-            "ARCHIVE_FILE_NOT_FOUND", f"Archive file does not exist: {path}", path=str(path)
-        )
-    config = configparser.ConfigParser()
-    try:
-        with path.open("r", encoding="utf-8-sig") as stream:
-            config.read_file(stream)
-    except (OSError, configparser.Error) as exc:
-        raise ArchiveParseError(
-            "ARCHIVE_PARSE_FAILED", f"Unable to parse archive file: {exc}", path=str(path)
-        ) from exc
-    return config
-
-
-def _resolve_source(source: Path) -> tuple[Path, configparser.ConfigParser]:
-    selected = source / "scene.ini" if source.is_dir() else source
-    if selected.name != "scene.ini":
-        raise ArchiveParseError(
-            "UNSUPPORTED_ARCHIVE_TYPE", "Expected a scene directory or scene.ini", path=str(selected)
-        )
-    config = _read_ini(selected)
-    if (config.get("format", "type", fallback="") != "corona_scene_folder"
-            or config.getint("format", "version", fallback=0) != 1):
-        raise ArchiveParseError(
-            "UNSUPPORTED_ARCHIVE_VERSION", "Expected corona_scene_folder version 1", path=str(selected)
-        )
-    # Old external Vision documents are not Corona scenes. Reject the marker
-    # before reading actors so proxy geometry is never mistaken for the scene.
-    if any(config.has_section(section) for section in (
-        "vision", "vision_document", "vision_bindings", "vision_unsupported_shapes"
-    )):
-        raise ArchiveParseError(
-            "UNSUPPORTED_VISION_ARCHIVE", "External Vision archives are no longer supported",
-            path=str(selected),
-        )
-    return selected, config
-
-
 def _legacy_material(section: configparser.SectionProxy, key: str) -> dict[str, Any] | None:
     """Collapse the retired per-actor optics keys into one whole-material override."""
     override: dict[str, Any] = {"name": "*"}
@@ -97,6 +57,32 @@ def _legacy_material(section: configparser.SectionProxy, key: str) -> dict[str, 
         if value:
             override[field] = _finite_number(value, f"{key}.optics.{field}")
     return override if len(override) > 1 else None
+
+
+def _bool3(value: str, field: str) -> list[bool]:
+    """Parse a three-axis lock mask stored as a JSON list or comma booleans."""
+    text = value.strip()
+    try:
+        items = json.loads(text) if text.startswith("[") else [
+            item.strip() for item in text.split(",")
+        ]
+    except (TypeError, ValueError) as exc:
+        raise ArchiveParseError("INVALID_LOCK_MASK", f"Invalid {field}: {value}") from exc
+    if not isinstance(items, list) or len(items) != 3 or any(
+            not isinstance(item, (bool, int, str)) for item in items):
+        raise ArchiveParseError("INVALID_LOCK_MASK", f"Invalid {field}: {value}")
+    result = []
+    for item in items:
+        if isinstance(item, bool):
+            result.append(item)
+        elif isinstance(item, int):
+            result.append(bool(item))
+        else:
+            lowered = item.strip().lower()
+            if lowered not in {"true", "false", "1", "0", "yes", "no", "on", "off"}:
+                raise ArchiveParseError("INVALID_LOCK_MASK", f"Invalid {field}: {value}")
+            result.append(lowered in {"true", "1", "yes", "on"})
+    return result
 
 
 def _parse_actor(
@@ -177,11 +163,69 @@ def _parse_actor(
     if visible is None:
         # `optics.visible` is the retired spelling of the same render switch.
         visible = section.getboolean(f"{key}.optics.visible", fallback=True)
+
+    mechanics: dict[str, Any] = {}
+    if body_type is not None:
+        mechanics["body_type"] = body_type
+    for field in ("mass", "restitution", "damping"):
+        raw = section.get(f"{key}.mechanics.{field}", fallback="").strip()
+        if not raw:
+            continue
+        value = _finite_number(raw, f"{key}.mechanics.{field}")
+        if field == "mass" and value <= 0:
+            raise ArchiveParseError(
+                "INVALID_MECHANICS", f"Mass must be positive for {key}",
+                details={"actor_name": section.get(f"{key}.name", key)},
+            )
+        if field == "restitution" and not 0 <= value <= 1:
+            raise ArchiveParseError(
+                "INVALID_MECHANICS", f"Restitution must be in [0, 1] for {key}",
+                details={"actor_name": section.get(f"{key}.name", key)},
+            )
+        if field == "damping" and value < 0:
+            raise ArchiveParseError(
+                "INVALID_MECHANICS", f"Damping must be non-negative for {key}",
+                details={"actor_name": section.get(f"{key}.name", key)},
+            )
+        mechanics[field] = value
+    for field in ("lock_linear", "lock_angular"):
+        raw = section.get(f"{key}.mechanics.{field}", fallback="").strip()
+        if raw:
+            mechanics[field] = _bool3(raw, f"{key}.mechanics.{field}")
+    if mechanics and "body_type" not in mechanics:
+        # Any authored mechanics field implies the actor has a body.
+        mechanics["body_type"] = "dynamic"
+
+    import_flags = 0
+    raw_flags = section.get(f"{key}.geometry.import_flags", fallback="").strip()
+    if raw_flags:
+        try:
+            import_flags = int(raw_flags)
+        except ValueError as exc:
+            raise ArchiveParseError(
+                "INVALID_IMPORT_FLAGS", f"Invalid import flags for {key}: {raw_flags}",
+                details={"actor_name": section.get(f"{key}.name", key)},
+            ) from exc
+        if import_flags < 0 or import_flags > 0xFFFF:
+            raise ArchiveParseError("INVALID_IMPORT_FLAGS", f"Import flags out of range for {key}")
+
+    import_scale = _finite_number(
+        section.get(f"{key}.geometry.import_scale", fallback="1"),
+        f"{key}.geometry.import_scale",
+    )
+    if import_scale <= 0:
+        raise ArchiveParseError(
+            "INVALID_IMPORT_SCALE", f"Import scale must be positive for {key}",
+            details={"actor_name": section.get(f"{key}.name", key)},
+        )
+
     return {
         "name": section.get(f"{key}.name", key),
         "actor_guid": section.get(f"{key}.actor_guid", ""),
         "route": route,
         "asset_path": str(asset_path),
+        "import_flags": import_flags,
+        "import_scale": import_scale,
         "transform": {
             "position": _float3(
                 section.get(f"{key}.geometry.position", "0, 0, 0"), (0.0, 0.0, 0.0)
@@ -194,7 +238,7 @@ def _parse_actor(
             ),
         },
         "visible": visible,
-        "mechanics": ({"body_type": body_type} if body_type is not None else {}),
+        "mechanics": mechanics,
         "material": material,
     }
 
@@ -206,12 +250,44 @@ def _parse_camera(
     get = (lambda name, fallback="": section.get(prefix + name, fallback)) if section else (
         lambda name, fallback="": fallback
     )
+    has = (lambda name: section is not None and prefix + name in section)
+
+    view: dict[str, Any] = {}
+    if has("view_open"):
+        view["open"] = section.getboolean(prefix + "view_open")
+    for field in ("view_width", "view_height"):
+        if has(field):
+            value = section.getint(prefix + field)
+            if value <= 0:
+                raise ArchiveParseError("INVALID_CAMERA", f"{prefix}{field} must be positive")
+            view[field.removeprefix("view_")] = value
+
+    projection: dict[str, Any] = {}
+    for field in ("near_plane", "far_plane"):
+        if has(field):
+            projection[field] = _finite_number(get(field), prefix + field)
+    if "near_plane" in projection and "far_plane" in projection and not (
+            0 < projection["near_plane"] < projection["far_plane"]):
+        raise ArchiveParseError("INVALID_CAMERA", "Camera projection requires 0 < near < far")
+    if has("projection_mirrored"):
+        projection["mirrored"] = section.getboolean(prefix + "projection_mirrored")
+
+    vision: dict[str, Any] = {}
+    for field in ("vision_render_mode", "vision_denoiser"):
+        if has(field):
+            vision[field.removeprefix("vision_")] = get(field).strip()
+    if has("vision_denoise"):
+        vision["denoise"] = section.getboolean(prefix + "vision_denoise")
+
     return {
         "id": get("id", f"{scene_route}#camera{index}"),
         "position": _float3(get("position", "0, 0, -5"), (0.0, 0.0, -5.0)),
         "forward": _float3(get("forward", "0, 0, 1"), (0.0, 0.0, 1.0)),
         "world_up": _float3(get("world_up", "0, 1, 0"), (0.0, 1.0, 0.0)),
         "fov": _finite_number(get("fov", "45"), prefix + "fov"),
+        "view": view,
+        "projection": projection,
+        "vision": vision,
     }
 
 
@@ -224,11 +300,8 @@ def _finite_number(value: str, field: str) -> float:
     return number
 
 
-def _parse_archive_impl(input_path: str) -> dict[str, Any]:
-    source = Path(input_path).expanduser().resolve()
-    scene_file, config = _resolve_source(source)
-    root = scene_file.parent
-    scene_route = "scene.ini"
+def _parse_config(config: configparser.ConfigParser, root: Path, scene_file: Path,
+                  scene_route: str) -> dict[str, Any]:
     scene_section = config["scene"] if config.has_section("scene") else {}
     actors_section = config["actors"] if config.has_section("actors") else None
     actor_fields = _actor_fields(actors_section) if actors_section else {}
@@ -301,17 +374,25 @@ def _parse_archive_impl(input_path: str) -> dict[str, Any]:
                 }
             )
     project_name = scene_section.get("name", root.name)
-    physics = {}
-    if config.has_section("physics"):
-        section = config["physics"]
+    environment: dict[str, Any] = {}
+    if config.has_section("environment"):
+        section = config["environment"]
+        environment["sun_direction"] = _float3(
+            section.get("sun_direction", "1, 1, 1"), (1.0, 1.0, 1.0)
+        )
         if "gravity" in section:
-            physics["gravity"] = _float3(section["gravity"], (0.0, -9.8, 0.0))
-        for field in ("floor_y", "floor_restitution", "fixed_dt"):
+            environment["gravity"] = _float3(section["gravity"], (0.0, -9.8, 0.0))
+        for field in ("sun_intensity", "sky_intensity", "floor_y",
+                      "floor_restitution", "fixed_dt"):
             if field in section:
-                physics[field] = _finite_number(section[field], f"physics.{field}")
-        if ("fixed_dt" in physics and physics["fixed_dt"] <= 0
-                or "floor_restitution" in physics and not 0 <= physics["floor_restitution"] <= 1):
-            raise ArchiveParseError("INVALID_PHYSICS", "Physics requires fixed_dt > 0 and restitution in [0, 1]")
+                environment[field] = _finite_number(section[field], f"environment.{field}")
+        if ("fixed_dt" in environment and environment["fixed_dt"] <= 0
+                or "floor_restitution" in environment
+                and not 0 <= environment["floor_restitution"] <= 1):
+            raise ArchiveParseError(
+                "INVALID_ENVIRONMENT",
+                "environment requires fixed_dt > 0 and restitution in [0, 1]",
+            )
     return {
         "schema_version": 1,
         "archive_type": "portable_scene",
@@ -320,13 +401,9 @@ def _parse_archive_impl(input_path: str) -> dict[str, Any]:
         "scene": {
             "route": scene_route,
             "name": scene_section.get("name", scene_file.stem),
-            "environment": {
-                "sun_direction": _float3(
-                    config.get("sun", "sun_direction", fallback="1, 1, 1"),
-                    (1.0, 1.0, 1.0),
-                ),
-                "physics": physics,
-            },
+            "enabled": config.getboolean("scene", "enabled", fallback=True),
+            "simulation": config.getboolean("scene", "simulation", fallback=False),
+            "environment": environment,
             "actors": actors,
             "cameras": cameras,
             "active_camera_id": active_camera_id,
@@ -376,7 +453,16 @@ def parse_archive(input_path: str) -> dict[str, Any]:
             parsed_external = parse_external_scene(input_path)
             logging.getLogger(__name__).info("event=archive.external.done path=%s", input_path)
             return parsed_external
-        return _parse_archive_impl(input_path)
+        from .project_v2 import parse_project
+
+        parsed_project = parse_project(Path(input_path))
+        if parsed_project is not None:
+            return parsed_project
+        raise ArchiveParseError(
+            "UNSUPPORTED_PROJECT_FORMAT",
+            "Expected a v2 project.json project",
+            path=str(input_path),
+        )
     except ArchiveParseError:
         raise
     except (configparser.Error, OSError, TypeError, ValueError) as exc:

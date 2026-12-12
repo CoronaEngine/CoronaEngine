@@ -27,3 +27,16 @@ def dispatch(name, payload=None):
     if handler is None:
         raise BridgeError("INVALID_ARGUMENT", f"Unknown signal: {name}")
     return handler(payload or {})
+
+
+def failure_payload(error):
+    """The settled JSON for a refused signal: code, message, and optional details.
+
+    ``details`` carries what a caller can act on without parsing prose (the line of a
+    syntax error, the field that failed); it stays out of the payload when empty.
+    """
+    payload = {"code": getattr(error, "code", "SERVICE_FAILED"), "message": str(error)}
+    details = getattr(error, "details", None)
+    if details:
+        payload["details"] = details
+    return payload

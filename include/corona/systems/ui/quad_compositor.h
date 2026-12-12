@@ -18,6 +18,8 @@ namespace Corona::Systems {
 struct UiGeometryFrame {
     HardwareBuffer vertices;
     HardwareBuffer indices;
+    // One persistent indirect buffer per draw command, reused across frames.
+    std::vector<HardwareBuffer> indirect;
     Gpu::Submission receipt;
 };
 
@@ -40,6 +42,8 @@ struct ViewportRenderResources {
     Gpu::Submission last_receipt;
     std::array<UiGeometryFrame, 3> imgui_frames;
     std::size_t imgui_frame_index = 0;
+    // One persistent indirect buffer per quad; reused instead of allocated per frame.
+    std::vector<HardwareBuffer> quad_indirect;
 };
 
 // One textured (or solid) quad to draw into the UI render target.

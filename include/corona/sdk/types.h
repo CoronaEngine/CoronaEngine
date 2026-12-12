@@ -39,6 +39,19 @@ struct CameraId {
 struct SoundId {
     std::uint64_t bits{0};
 };
+struct ScreenshotId {
+    std::uint64_t bits{0};
+};
+
+using TriggerId = std::uint64_t;
+
+/// One edge of an engine trigger volume. ``target`` is the trigger actor's guid.
+struct TriggerEvent {
+    TriggerId id{0};
+    std::string name;
+    std::string target;
+    bool entered{false};
+};
 
 [[nodiscard]] constexpr std::uint64_t make_handle(std::uint32_t index,
                                                   std::uint32_t generation) noexcept {
@@ -92,7 +105,7 @@ struct AssetSummary {
 };
 
 enum class AssetState : std::uint32_t { Queued, Loading, Ready, Failed };
-enum class BodyType : std::uint32_t { Static, Dynamic, Phantom };
+enum class BodyType : std::uint32_t { Static, Dynamic, Phantom, Kinematic };
 
 struct GeometryDesc {
     CoronaHeader header;
@@ -155,6 +168,50 @@ struct MechanicsDesc {
     float damping{0.99f};
     bool lock_linear[3]{};
     bool lock_angular[3]{};
+};
+
+/// Runtime mechanics parameters. Unlike the create-time `MechanicsDesc` this has no header: it
+/// is a value snapshot, not a versioned wire struct.
+struct MechanicsState {
+    BodyType body{BodyType::Dynamic};
+    float mass{1.0f};
+    float restitution{0.8f};
+    float damping{0.99f};
+    bool lock_linear[3]{};
+    bool lock_angular[3]{};
+};
+
+/// One character-movement step. `velocity` is world-space (the engine walks the mesh directly);
+/// `dt` must be in (0, 0.05]. The step is queued and completes asynchronously.
+struct MoveInput {
+    ktm::fvec3 velocity;
+    float dt{1.0f / 60.0f};
+    bool jump{false};
+    bool turn{false};
+    float facing{0.0f};
+};
+
+/// Result of the most recently completed move step for an actor.
+struct MoveState {
+    bool valid{false};
+    // A move request is queued or running; position/status describe the last
+    // completed step. Rejected duplicate requests do not overwrite either.
+    bool in_flight{false};
+    Status status{Status::NotReady};
+    ktm::fvec3 position;
+    ktm::fvec3 normal;
+    ktm::fvec3 rotation;
+    bool grounded{false};
+    bool ceiling{false};
+    bool collided{false};
+};
+
+/// Rendering choices for one camera. `render_mode`: path_tracing / restir / ssat /
+/// progressive_path_tracing / svgf; `denoiser`: scene / svgf / reblur / relax.
+struct VisionSettings {
+    std::string render_mode{"path_tracing"};
+    std::string denoiser{"scene"};
+    bool denoise{false};
 };
 
 struct Pose {
@@ -241,12 +298,34 @@ struct EnvironmentDesc {
 
 using EnvironmentState = EnvironmentDesc;
 
-/// Scene-level audio: no position, so no spatialisation.
+/// Scene-level audio by default; set `source` to an actor for 3D positional playback.
 struct SoundDesc {
     CoronaHeader header;
     std::string path;
     float volume{1.0f};
     bool loop{false};
+    /// 0 = non-spatial scene sound; a live actor id binds the sound to that actor's transform.
+    ActorId source{};
+};
+
+/// One offscreen capture. `camera` 0 = the scene's active camera. `render_frames` > 0 asks the
+/// vision path for fixed-frame capture; 0 keeps the normal next-frame screenshot.
+struct ScreenshotDesc {
+    CoronaHeader header;
+    std::string path;
+    CameraId camera{};
+    unsigned render_frames{0};
+    unsigned warmup_frames{0};
+    std::string timings_path;
+};
+
+/// Poll result for an asynchronous capture. `done == false` means the optics thread has not
+/// answered yet; `ok` is only meaningful once done is true.
+struct ScreenshotState {
+    bool done{false};
+    bool ok{false};
+    Status status{Status::NotReady};
+    std::string path;
 };
 
 // ============================================================================
@@ -269,7 +348,10 @@ struct AnimationState {
     std::string target_clip;    ///< non-empty while a blended switch is in flight
     double time_seconds{0.0};
     float transition_weight{0.0f};
+    double speed_scale{1.0};
     bool paused{false};
+    bool loop{true};
+    bool finished{false};
     std::string load_status;    ///< "none" | "loading" | "ready" | "error"
     std::string load_error;
 };
@@ -316,5 +398,6 @@ void corona_mechanics_desc_default(MechanicsDesc* desc) noexcept;
 void corona_camera_desc_default(CameraDesc* desc) noexcept;
 void corona_environment_desc_default(EnvironmentDesc* desc) noexcept;
 void corona_sound_desc_default(SoundDesc* desc) noexcept;
+void corona_screenshot_desc_default(ScreenshotDesc* desc) noexcept;
 
 }  // namespace Corona::Sdk

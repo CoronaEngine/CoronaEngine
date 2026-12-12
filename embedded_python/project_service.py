@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 
 import signals
+from archive import assets as asset_store
 from archive import live
 from archive.errors import ArchiveParseError
 from archive.parser import parse_archive
@@ -130,9 +131,13 @@ def _build(parsed):
                     "ACTOR_CREATE_FAILED",
                     f"{actor.get('name', '?')!r} [{model}]: {error}",
                 ) from error
-        cameras = [{"id": camera["id"], "camera": _call("camera.create", scene,
-                                                        live.camera_desc(camera))}
-                   for camera in scene_data["cameras"]]
+        cameras = []
+        for camera in scene_data["cameras"]:
+            handle = _call("camera.create", scene, live.camera_desc(camera))
+            vision = live.camera_vision(camera)
+            if vision:
+                _call("camera.set_vision", scene, handle, vision)
+            cameras.append({"id": camera["id"], "camera": handle})
         # External scenes carry no active camera id; an imported scene still needs one.
         active_id = scene_data.get("active_camera_id")
         active = next((entry["camera"] for entry in cameras if entry["id"] == active_id), None)
@@ -141,10 +146,57 @@ def _build(parsed):
             active = cameras[0]["camera"]
         if active is not None:
             _call("camera.set_active", scene, active)
+        if not bool(scene_data.get("enabled", True)):
+            _call("scene.set_enabled", scene, False)
+        if bool(scene_data.get("simulation", False)):
+            _call("scene.set_simulation_enabled", scene, True)
     except Exception:
         _call("scene.destroy", scene)
         raise
     return {"scene": scene, "actors": actors, "cameras": cameras, "active": active_id}
+
+
+def create_project(payload):
+    """Create a fresh project archive and immediately open it.
+
+    The editor's start page sends either ``base_dir`` + ``dir_stem`` (allocate a new directory)
+    or an explicit ``path`` + ``name``; creation and opening are one signal so the page never
+    sees a half-open project.
+    """
+    from archive import project as archive_project
+
+    if payload.get("base_dir"):
+        created = archive_project.create_project_in(payload)
+    else:
+        created = archive_project.create_project(payload)
+    return open_project(created["path"])
+
+
+def recent_projects(payload):
+    """Return projects under the default (or supplied) project base, newest first.
+
+    The start page renders this as a list; it no longer auto-opens the newest one.
+    """
+    base = Path((payload or {}).get("base_dir") or "CoronaProjects").expanduser()
+    if not base.is_absolute():
+        base = (Path.cwd() / base).resolve()
+    if not base.is_dir():
+        return []
+    projects = []
+    for entry in base.iterdir():
+        if not entry.is_dir():
+            continue
+        project = entry / "project.json"
+        if not project.is_file():
+            continue
+        try:
+            modified = project.stat().st_mtime
+        except OSError:
+            continue
+        projects.append((modified, entry))
+    projects.sort(key=lambda item: item[0], reverse=True)
+    return [{"path": str(entry), "name": entry.name, "modified": modified}
+            for modified, entry in projects[:20]]
 
 
 def open_project(path):
@@ -158,7 +210,7 @@ def open_project(path):
         _project = {"root": parsed["project_root"], "parsed": parsed, **built}
         return {
             "project_path": parsed["project_root"],
-            "name": parsed["scene"]["name"],
+            "name": parsed.get("project", {}).get("name") or parsed["scene"]["name"],
             "scene": built["scene"],
             "actors": built["actors"],
             "cameras": built["cameras"],
@@ -195,12 +247,68 @@ def import_scene(path):
 
 
 def _reads(scene):
+    actors = []
+    for actor in _call("actor.list", scene):
+        info = _call("actor.info", scene, actor["id"])
+        if info.get("has_body"):
+            info["mechanics"] = _call("actor.mechanics", scene, actor["id"])
+        actors.append(info)
+    cameras = []
+    for camera in _call("camera.list", scene):
+        entry = dict(camera)
+        entry["vision"] = _call("camera.vision", scene, camera["id"])
+        cameras.append(entry)
     return {
         "environment": _call("scene.environment", scene),
         "active_camera": _call("scene.info", scene).get("active_camera"),
-        "actors": [_call("actor.info", scene, actor["id"]) for actor in _call("actor.list", scene)],
-        "cameras": _call("camera.list", scene),
+        "scene": _call("scene.info", scene),
+        "actors": actors,
+        "cameras": cameras,
     }
+
+
+def persist_asset_routes(project_root, actors):
+    """Copy every referenced model into the project's content-addressed asset store.
+
+    The portable format only accepts routes under ``assets/objects`` that are listed in
+    ``assets/index.json``. Imported models arrive as absolute paths, and legacy projects
+    reference files outside the store; both are staged as a model bundle here so a save
+    produces a self-contained, portable scene.
+    """
+    root = Path(project_root).resolve()
+    manifest = asset_store._read_manifest(root, allow_missing=True)
+    listed = {entry["path"] for bundle in manifest["bundles"]
+              for entry in bundle.get("files", [])}
+    for actor in actors:
+        route = str(actor.get("route") or "")
+        if not route:
+            continue
+        source = Path(route)
+        if not source.is_absolute():
+            source = (root / source).resolve()
+        if not source.is_file():
+            continue
+        relative = source.relative_to(root).as_posix() if source.is_relative_to(root) else ""
+        if relative.startswith("assets/objects/") and relative in listed:
+            actor["route"] = relative
+            continue
+        try:
+            files = sorted(
+                (item for item in source.parent.rglob("*") if item.is_file()),
+                key=lambda item: (item != source, item.as_posix()),
+            )
+            sources = [{
+                "relative": item.relative_to(source.parent).as_posix(),
+                "source": str(item),
+            } for item in files]
+            bundle = asset_store._stage_bundle(root, manifest, "Models", sources, [])
+        except (OSError, ValueError) as error:
+            raise BridgeError("SAVE_FAILED", f"cannot publish asset {source}: {error}") from error
+        actor["route"] = bundle["main"]
+        listed.update(entry["path"] for entry in bundle.get("files", []))
+    if manifest["bundles"]:
+        asset_store._publish(root, manifest)
+    return actors
 
 
 def save_project(*, metadata=None):
@@ -209,6 +317,7 @@ def save_project(*, metadata=None):
         project = _require_project()
         _call("engine.flush")
         state = live.save_state(project["parsed"], _reads(project["scene"]), project["cameras"])
+        state["actors"] = persist_asset_routes(project["root"], state.get("actors") or [])
         try:
             written = save_scene({"project_path": project["root"], "scene": state,
                                   "metadata": metadata})
@@ -233,11 +342,34 @@ def current():
     with _lock:
         if _project is None:
             return None
-        return {"project_path": _project["root"], "name": _project["parsed"]["scene"]["name"],
+        return {"project_path": _project["root"],
+                "name": _project["parsed"].get("project", {}).get("name")
+                or _project["parsed"]["scene"]["name"],
                 "scene": _project["scene"], "active_camera": _project["active"]}
 
 
+def project_root():
+    """The open project's root directory, or ``None`` when nothing is open."""
+    with _lock:
+        return None if _project is None else _project["root"]
+
+
+def scene_key(bridge_scene):
+    """The project scene id a live bridge scene handle belongs to, or ``None``.
+
+    Blueprint documents are keyed by the project's stable scene id, never by the
+    bridge's per-process handle: the handle is an index that moves between sessions.
+    """
+    with _lock:
+        if _project is None or _project["scene"] != bridge_scene:
+            return None
+        return _project["parsed"]["scene"]["id"]
+
+
 signals.register("project.open", lambda payload: open_project(payload["path"]))
+signals.register("project.create", lambda payload: create_project(payload))
+signals.register("project.current", lambda payload: current())
+signals.register("project.recent", lambda payload: recent_projects(payload))
 signals.register("project.save", lambda payload: save_project(metadata=payload.get("metadata")))
 signals.register("project.import", lambda payload: import_scene(payload["path"]))
 signals.register("project.close", lambda payload: (close_project(), {"closed": True})[1])

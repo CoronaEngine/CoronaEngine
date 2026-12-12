@@ -44,6 +44,10 @@ int BrowserManager::create_tab(const std::string& url, const std::string& path, 
     if (width > 0 && height > 0) {
         tab->width = width;
         tab->height = height;
+    } else if (main_window_ != nullptr &&
+               SDL_GetWindowSize(main_window_, &tab->width, &tab->height) &&
+               tab->width > 0 && tab->height > 0) {
+        // No explicit size: follow the live window instead of a preset.
     } else {
         tab->width = 1600;
         tab->height = 900;

@@ -16,7 +16,10 @@ struct AnimationSnapshot {
     std::vector<AnimationClipInfo> clips;
     std::string current, target, load_status{"loading"}, load_error;
     double time_seconds{}, transition_weight{};
+    double speed_scale{1.0};
     bool paused{};
+    bool loop{true};
+    bool finished{};
     std::uint64_t revision{};
 };
 
@@ -29,6 +32,9 @@ public:
     void request_switch(std::string_view animation, double blend_seconds = 0.2);
     // Freeze both clip clocks and an in-flight blend; changing clips keeps this flag.
     void set_paused(bool paused);
+    void set_speed(double speed);
+    void set_loop(bool loop);
+    void stop();
     AnimationSnapshot snapshot() const;
     std::uint64_t revision() const;
     void reset_model();
@@ -65,5 +71,8 @@ private:
     std::string current_, target_, status_{"loading"}, error_;
     double time_{}, target_time_{}, elapsed_{}, duration_{};
     bool paused_{};
+    double speed_{1.0};
+    bool loop_{true};
+    bool finished_{};
 };
 } // namespace Corona::Resource

@@ -1,7 +1,7 @@
 """Write live editor values into a portable scene without touching unrelated files.
 
 The archive mirrors the scene SDK: an actor row is `ActorDesc`, a camera row is
-`CameraDesc::pose`, and `[sun]` / `[physics]` are `EnvironmentDesc`. Nothing else is written,
+`CameraDesc::pose`, and `[environment]` is `EnvironmentDesc`. Nothing else is written,
 so there is no field table to keep in sync and no unknown key to reject -- if the SDK cannot
 express it, it does not belong in the file.
 """
@@ -9,8 +9,7 @@ express it, it does not belong in the file.
 import json
 from pathlib import Path
 
-from .parser import _actor_fields, _resolve_source
-from .portable import recover_scene, validate_assets, write_ini_sections
+from .parser import _actor_fields
 
 
 def _value(value):
@@ -57,10 +56,20 @@ def _actor_section(actors, original):
         section[f"{key}.route"] = _value(actor["route"])
         for axis in ("position", "rotation", "scale"):
             section[f"{key}.geometry.{axis}"] = _vector(actor["geometry"][axis])
+        if actor.get("import_flags"):
+            section[f"{key}.geometry.import_flags"] = _value(actor["import_flags"])
+        if abs(float(actor.get("import_scale", 1.0)) - 1.0) > 1e-9:
+            section[f"{key}.geometry.import_scale"] = format(
+                float(actor["import_scale"]), ".9g")
         section[f"{key}.visible"] = _value(actor["visible"])
         section[f"{key}.material.overrides"] = _value(actor["material"]["overrides"])
-        if actor.get("body_type"):
-            section[f"{key}.mechanics.body_type"] = _value(actor["body_type"])
+        mechanics = actor.get("mechanics") or {}
+        if not mechanics and actor.get("body_type"):
+            mechanics = {"body_type": actor["body_type"]}
+        for field in ("body_type", "mass", "restitution", "damping",
+                      "lock_linear", "lock_angular"):
+            if field in mechanics:
+                section[f"{key}.mechanics.{field}"] = _value(mechanics[field])
     return section
 
 
@@ -71,63 +80,42 @@ def _camera_section(state):
         for axis in ("position", "forward", "world_up"):
             section[f"camera{index}.{axis}"] = _vector(camera[axis])
         section[f"camera{index}.fov"] = _value(camera["fov"])
+        view = camera.get("view") or {}
+        for field in ("open", "width", "height"):
+            if field in view:
+                section[f"camera{index}.view_{field}"] = _value(view[field])
+        projection = camera.get("projection") or {}
+        for field in ("near_plane", "far_plane"):
+            if field in projection:
+                section[f"camera{index}.{field}"] = _value(projection[field])
+        if "mirrored" in projection:
+            section[f"camera{index}.projection_mirrored"] = _value(projection["mirrored"])
+        vision = camera.get("vision") or {}
+        for field in ("render_mode", "denoiser", "denoise"):
+            if field in vision:
+                section[f"camera{index}.vision_{field}"] = _value(vision[field])
     return section
 
 
-def _physics_section(physics):
-    section = {}
-    for key in ("gravity", "floor_y", "floor_restitution", "fixed_dt"):
-        if key in physics:
-            value = physics[key]
-            section[key] = _vector(value) if key == "gravity" else format(float(value), ".6f")
+def _environment_section(environment):
+    section = {"sun_direction": _vector(environment.get("sun_direction") or [1.0, 1.0, 1.0])}
+    section["gravity"] = _vector(environment.get("gravity") or [0.0, -9.8, 0.0])
+    for field, default in (("sun_intensity", 200.0), ("sky_intensity", 300.0),
+                           ("floor_y", 0.0), ("floor_restitution", 0.6),
+                           ("fixed_dt", 1.0 / 60.0)):
+        section[field] = format(float(environment.get(field, default)), ".9g")
     return section
+
+
+def _scene_section(name, enabled, simulation):
+    return {"name": name, "enabled": _value(enabled), "simulation": _value(simulation)}
 
 
 def save_scene(request):
     root = Path(request["project_path"]).resolve(strict=True)
-    path = root / "scene.ini"
     state = request["scene"]
-    if state["id"] != path.name or path.is_symlink():
-        raise ValueError("Only the active portable scene.ini can be saved")
-    recover_scene(root)
-    _, original = _resolve_source(root)
-    updates = {"actors": _actor_section(state["actors"],
-                                        original["actors"] if "actors" in original else {})}
-    if not request.get("actors_only"):
-        updates["sun"] = {"sun_direction": _vector(state["sun"]["direction"])}
-        # An archive without physics stays without physics: no empty section is invented.
-        physics = _physics_section(state.get("physics", {}))
-        if physics:
-            updates["physics"] = physics
-        updates["camera"] = _camera_section(state)
-        name = (request.get("metadata") or {}).get("name")
-        if name:
-            updates["scene"] = {"name": name}
-        elif original.has_section("scene"):
-            # Rewrite the section so keys the format no longer has do not survive a save.
-            updates["scene"] = {"name": original.get("scene", "name", fallback="")}
-        # Sections the scene SDK cannot express: a full save drops them instead of carrying
-        # dead text. An actors-only save leaves the rest of the file alone.
-        for section in ("terrain", "scripts", "world", "multiplayer", "grid", "media"):
-            if original.has_section(section):
-                updates[section] = None
-    replace_sections(path, original, updates)
-    return {"ok": True, "status": "success", "filepath": str(path)}
+    from .project_v2 import is_project, save_scene as save_project_v2
 
-
-def replace_sections(path, original, updates):
-    for name, fields in updates.items():
-        if fields is None:
-            original.remove_section(name)
-            continue
-        # These sections are ours end to end: a save replaces them, it does not merge into
-        # them. That is what keeps a key the format no longer has out of the next save.
-        if name in {"actors", "camera", "sun", "physics", "scene", "media"}:
-            original.remove_section(name)
-        if not original.has_section(name):
-            original.add_section(name)
-        for key, value in fields.items():
-            original.set(name, key, _value(value).replace("%", "%%"))
-    validate_assets(path.parent, {s: dict(original[s]) for s in original.sections()}, verify_hashes=False)
-
-    write_ini_sections(path, original, updates)
+    if not is_project(root):
+        raise ValueError("Only a v2 project.json project can be saved")
+    return save_project_v2(root, state, request)

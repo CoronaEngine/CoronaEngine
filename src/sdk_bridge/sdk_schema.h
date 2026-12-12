@@ -49,7 +49,10 @@ inline BodyType body_from(const std::string& name) {
     if (name == "phantom") {
         return BodyType::Phantom;
     }
-    throw std::runtime_error("body must be static, dynamic or phantom");
+    if (name == "kinematic") {
+        return BodyType::Kinematic;
+    }
+    throw std::runtime_error("body must be static, dynamic, kinematic or phantom");
 }
 
 inline const char* body_to_string(BodyType body) {
@@ -60,6 +63,8 @@ inline const char* body_to_string(BodyType body) {
             return "dynamic";
         case BodyType::Phantom:
             return "phantom";
+        case BodyType::Kinematic:
+            return "kinematic";
     }
     return "dynamic";
 }
@@ -410,6 +415,18 @@ struct schema<MechanicsDesc> {
 };
 
 template <>
+struct schema<MechanicsState> {
+    static constexpr auto fields = std::tuple{
+        field("body", &MechanicsState::body),
+        field("mass", &MechanicsState::mass),
+        field("restitution", &MechanicsState::restitution),
+        field("damping", &MechanicsState::damping),
+        field("lock_linear", &MechanicsState::lock_linear),
+        field("lock_angular", &MechanicsState::lock_angular),
+    };
+};
+
+template <>
 struct schema<MaterialOverride> {
     static constexpr auto fields = std::tuple{
         field("name", &MaterialOverride::name),
@@ -509,7 +526,10 @@ struct schema<AnimationState> {
         field("target_clip", &AnimationState::target_clip),
         field("time_seconds", &AnimationState::time_seconds),
         field("transition_weight", &AnimationState::transition_weight),
+        field("speed_scale", &AnimationState::speed_scale),
         field("paused", &AnimationState::paused),
+        field("loop", &AnimationState::loop),
+        field("finished", &AnimationState::finished),
         field("load_status", &AnimationState::load_status),
         field("load_error", &AnimationState::load_error),
     };

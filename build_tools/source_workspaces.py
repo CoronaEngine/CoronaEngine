@@ -54,9 +54,9 @@ EDITOR = SourceWorkspace(
     name="CoronaEditor",
     directory=Path("CoronaEditor"),
     url="https://github.com/CoronaEngine/CoronaEditor.git",
-    # 前端随 main 交付：蓝图节点图与 Python 编译器都在这个分支上。
+    # 编辑器前端随 main 交付。
     ref="main",
-    commit="15359c8b0b46d4fd60b3738afd148918b858a312",
+    commit="58dcd522403b9ed9e090b425837cb392b2589c9e",
 )
 
 WORKSPACES = (HORIZON, EDITOR)

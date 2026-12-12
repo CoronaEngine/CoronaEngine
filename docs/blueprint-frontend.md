@@ -1,7 +1,13 @@
 # 编辑器蓝图前端（节点图）
 
-前端已经落地「蓝图」模式：自由节点图（Vue Flow）、31 个中文节点、场景下多份蓝图文档的
-增删改存。引擎侧接口尚未实现，前端用 `localStorage` 回退，页面在普通浏览器里也能开发。
+> **已被取代（2026-12-09）。** 落盘与接口部分以
+> [docs/superpowers/specs/2026-12-09-blueprint-python-channel-design.md](superpowers/specs/2026-12-09-blueprint-python-channel-design.md)
+> 为准：蓝图不再经 `sdk_bridge.cpp` 的 `blueprint.*` 动态函数，而是走 `editor.signal` /
+> `editor.results` 邮箱，存进 `<project>/blueprints/`；节点数、生成模块契约（`HANDLERS`、
+> `__line_map__`、变量、GUID 引用）也已更新。本文只保留界面与交互部分的描述。
+
+前端已经落地「蓝图」模式：自由节点图（Vue Flow）、中文节点、场景下多份蓝图文档的
+增删改存。没有宿主能力时仍用 `localStorage` 回退，页面在普通浏览器里也能开发。
 
 > 早期实现用过 Blockly（积木堆叠），已整体替换为节点图；相关代码不再存在。
 

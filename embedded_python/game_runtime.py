@@ -1,0 +1,526 @@
+"""The game session: open the project, load blueprints, feed input, tick every frame.
+
+Input comes from the engine's game input queue (SDL, gameplay mode) or from the Web page
+(UI mode). The page never sees gameplay keys; the queue never sees UI keys.
+
+Gameplay itself lives in ``game_controller``: held keys move the player, mouse motion
+turns the follow camera, E interacts with a nearby actor. Menus pause the session;
+restart reopens the project; save/load persists the player and blueprint variables.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import os
+import time
+from pathlib import Path
+
+import blueprint_runtime
+import bridge
+import game_controller
+import project_service
+import signals
+from host import native
+
+logger = logging.getLogger("game")
+
+GAME_SIGNAL_NAMES = ("game.info", "game.quit", "game.menu", "game.restart",
+                     "game.save", "game.load")
+
+GAMEPLAY = 0
+UI = 1
+
+SAVE_FORMAT = "corona.game-save/1"
+SAVE_FILE = "save.json"
+
+_RUNTIME_GLOBALS = {"HANDLERS", "ctx", "event", "dt", "math", "random"}
+
+
+def game_project_from_environment():
+    """The project a game launch should open, or ``None`` for an editor launch."""
+    value = os.environ.get("CORONA_GAME_PROJECT", "").strip()
+    return value or None
+
+
+def _native_take_input():
+    module = native.load()
+    if module is None or not hasattr(module, "input_take"):
+        return []
+    return module.input_take()
+
+
+def _native_set_input_mode(mode):
+    module = native.load()
+    if module is not None and hasattr(module, "input_mode"):
+        module.input_mode(mode)
+
+
+def _is_saveable(name, value):
+    if name.startswith("_") or name in _RUNTIME_GLOBALS:
+        return False
+    return isinstance(value, (bool, int, float, str))
+
+
+class GameRuntime:
+    def __init__(self, *, call=None, open_project=None, close_project=None,
+                 context_factory=None, runtime_factory=None, clock=None,
+                 take_input=None, set_input_mode=None, config_loader=None,
+                 controller_factory=None):
+        self._call = call or bridge.call
+        self._open_project = open_project or project_service.open_project
+        self._close_project = close_project or project_service.close_project
+        self._make_context = context_factory or (
+            lambda scene: blueprint_runtime.BridgeContext(
+                scene, call=self._call, on_game_state=self._set_game_state,
+                on_hud=self._set_hud, on_broadcast=self._broadcast))
+        self._make_runtime = runtime_factory or (
+            lambda ctx: blueprint_runtime.BlueprintRuntime(ctx))
+        self._clock = clock or time.perf_counter
+        self._take_input = take_input or _native_take_input
+        self._set_input_mode = set_input_mode or _native_set_input_mode
+        self._load_config = config_loader or game_controller.load_game_config
+        self._make_controller = controller_factory or game_controller.PlayerController
+        self.project_path = None
+        self.scene = None
+        self.modules = 0
+        self.error = None
+        self.ctx = None
+        self.runtime = None
+        self.controller = None
+        self.target = None
+        self.state = "playing"
+        self.hud = {}
+        self._broadcast_depth = 0
+        self.triggers = []
+        self.trigger_ids = []
+        self.started_at = None
+        self.ui_mode = False
+        self.paused = False
+        self.held_keys = set()
+        self.mouse = {"x": 0.0, "y": 0.0, "dx": 0.0, "dy": 0.0, "button": ""}
+        self._look_dx = 0.0
+        self._look_dy = 0.0
+        self._last = None
+        self._attempts = 0
+
+    # ---- lifecycle -----------------------------------------------------
+    def prepare(self, project_path):
+        """Record the project and register the game signals.
+
+        The scene cannot be created during ``main.run``: the engine's systems are still
+        starting and the first ``scene.create`` reports ``ShuttingDown``. The first frame
+        retries until the engine accepts commands.
+        """
+        self.project_path = str(project_path)
+        self._register_signals()
+        logger.info("event=game.prepared project=%s", self.project_path)
+
+    def start(self, project_path):
+        """Open the project and load its blueprints; failures are reported, not raised."""
+        self.project_path = str(project_path)
+        try:
+            opened = self._open_project(self.project_path)
+            self.scene = opened.get("scene")
+            self.ctx = self._make_context(self.scene)
+            self.runtime = self._make_runtime(self.ctx)
+            self.modules = self.runtime.load(Path(self.project_path) / "blueprints")
+            self.runtime.start()
+            self._load_controller()
+            self.started_at = self._clock()
+            self._last = self.started_at
+            self._register_signals()
+            logger.info("event=game.started project=%s scene=%s modules=%d",
+                        self.project_path, self.scene, self.modules)
+        except Exception as error:
+            self.error = str(error)
+            logger.exception("event=game.start_failed project=%s detail=%s",
+                             self.project_path, error)
+        return self.info()
+
+    def _load_controller(self):
+        try:
+            config = self._load_config(self.project_path)
+        except Exception as error:
+            config = None
+            logger.warning("event=game.config_failed project=%s detail=%s",
+                           self.project_path, error)
+        if not config or self.ctx is None:
+            self.controller = None
+            return
+        try:
+            self.controller = self._make_controller(self.ctx, config)
+            self.triggers = list(config.get("triggers") or [])
+            self.trigger_ids = []
+            for trigger in self.triggers:
+                try:
+                    self.trigger_ids.append(self.ctx.create_trigger(
+                        trigger["actor"], trigger["radius"], trigger["name"]))
+                except Exception:
+                    logger.exception("event=game.trigger_create_failed actor=%s",
+                                     trigger["actor"])
+            logger.info("event=game.controller player=%s camera=%s",
+                        config["player"], self.controller.camera_id)
+        except Exception:
+            self.controller = None
+            logger.exception("event=game.controller_failed project=%s", self.project_path)
+
+    def _register_signals(self):
+        signals.register("game.info", lambda payload: self.info())
+        signals.register("game.quit", self.quit)
+        signals.register("game.menu", self.menu)
+        signals.register("game.restart", self.restart)
+        signals.register("game.save", self.save)
+        signals.register("game.load", self.load)
+
+    def info(self):
+        state = self.controller.state() if self.controller is not None else None
+        return {
+            "project": self.project_path,
+            "scene": self.scene,
+            "modules": self.modules,
+            "error": self.error,
+            "ui": self.ui_mode,
+            "paused": self.paused,
+            "state": self.state,
+            "prompt": self._prompt_text(),
+            "hud": [{"slot": slot, "text": text} for slot, text in self.hud.items()],
+            "player": None if state is None else {"x": state["x"], "y": state["y"],
+                                                  "z": state["z"],
+                                                  "grounded": state.get("grounded", True)},
+            "view": None if state is None else {"yaw": state["yaw"], "pitch": state["pitch"]},
+        }
+
+    def _prompt_text(self):
+        if self.state != "playing" or self.paused or self.target is None:
+            return None
+        return f"按 E 与 {self.target['name']} 交互"
+
+    def stop(self):
+        if self.runtime is not None:
+            self.runtime.clear()
+        self._clear_triggers()
+        self.runtime = None
+        self.controller = None
+        self.target = None
+        logger.info("event=game.stopped project=%s", self.project_path)
+
+    # ---- frame ---------------------------------------------------------
+    def update(self):
+        """Start on the first frame if needed, drain input, then advance one frame."""
+        if self.runtime is None and self.project_path is not None and self._attempts < 60:
+            self._attempts += 1
+            previous_error = self.error
+            self.start(self.project_path)
+            if self.runtime is None:
+                transient = "ShuttingDown" in (self.error or "")
+                if transient:
+                    # 引擎还没起来：保留上一条消息，下一帧再试。
+                    self.error = previous_error
+                else:
+                    self._attempts = 60  # 确定性失败：报出去，别每帧重试
+                return
+        if self.runtime is None:
+            return
+
+        events = list(self._take_input() or ())
+        for event in events:
+            self.apply_event(event)
+        if self.paused:
+            # The engine rejects a move step longer than 50 ms. Do not accumulate
+            # paused time into the first frame after resuming.
+            self._last = None
+            self._look_dx = self._look_dy = 0.0
+            return
+
+        now = self._clock()
+        dt = 0.0 if self._last is None else now - self._last
+        self._last = now
+        dt = min(dt, 0.05)
+        if self.controller is not None:
+            self.controller.update(dt, self.held_keys, self._look_dx, self._look_dy)
+            self._update_interaction()
+        self._poll_animation_events()
+        self._poll_trigger_events()
+        self._look_dx = self._look_dy = 0.0
+        self.runtime.tick(dt)
+
+    def apply_event(self, event):
+        """One engine input event: keys drive blueprints and the controller, mouse looks."""
+        if not isinstance(event, dict) or self.runtime is None:
+            return
+        kind = event.get("kind")
+        if kind in ("keyDown", "keyUp"):
+            code = str(event.get("code") or "")
+            if not code:
+                return
+            if kind == "keyDown":
+                self.held_keys.add(code)
+                self.runtime.key_down({"code": code})
+                if code == "Escape":
+                    self.set_ui_mode(True)
+                elif code == "KeyE":
+                    self._interact()
+            else:
+                self.held_keys.discard(code)
+                self.runtime.key_up({"code": code})
+        elif kind == "mouse":
+            self.mouse = {
+                "x": float(event.get("x") or 0.0),
+                "y": float(event.get("y") or 0.0),
+                "dx": float(event.get("dx") or 0.0),
+                "dy": float(event.get("dy") or 0.0),
+                "button": str(event.get("button") or ""),
+            }
+            if event.get("event") == "move":
+                self._look_dx += self.mouse["dx"]
+                self._look_dy += self.mouse["dy"]
+            elif event.get("event") == "down":
+                self.runtime.mouse_down({"button": self.mouse["button"],
+                                         "x": self.mouse["x"], "y": self.mouse["y"]})
+            elif event.get("event") == "up":
+                self.runtime.mouse_up({"button": self.mouse["button"],
+                                       "x": self.mouse["x"], "y": self.mouse["y"]})
+
+    # ---- interaction ---------------------------------------------------
+    def _update_interaction(self):
+        self.target = None
+        if self.controller is None or self.ctx is None:
+            return
+        player = self.controller.state()
+        radius = float(self.controller.config.get("interact_radius", 3.0))
+        forward = self.controller.forward()
+        best = None
+        for actor in self.ctx.actors():
+            if not isinstance(actor, dict):
+                continue
+            guid = str(actor.get("guid") or "")
+            if not guid or guid == self.controller.player:
+                continue
+            transform = actor.get("transform") or {}
+            position = transform.get("position") or [0.0, 0.0, 0.0]
+            try:
+                x, y, z = float(position[0]), float(position[1]), float(position[2])
+            except (TypeError, ValueError, IndexError):
+                continue
+            dx, dz = x - player["x"], z - player["z"]
+            distance = math.hypot(dx, dz)
+            if distance > radius:
+                continue
+            if distance > 1e-6:
+                dot = (dx * forward[0] + dz * forward[2]) / distance
+                if dot < 0.2:
+                    continue
+            if best is None or distance < best[0]:
+                best = (distance, {"guid": guid,
+                                   "name": str(actor.get("name") or guid)})
+        if best is not None:
+            self.target = best[1]
+
+    def _interact(self):
+        if self.target is None or self.state != "playing" or self.paused:
+            return
+        logger.info("event=game.interact target=%s name=%s",
+                    self.target["guid"], self.target["name"])
+        self.runtime.interact({"target": self.target["guid"],
+                               "name": self.target["name"]})
+
+    # ---- animation/asset events ---------------------------------------
+    def _poll_animation_events(self):
+        """Dispatch the engine's asset-ready/animation-end events to blueprints."""
+        if self.runtime is None or self.ctx is None:
+            return
+        wants_ready = self.runtime.has_handlers("asset_ready")
+        wants_end = self.runtime.has_handlers("animation_end")
+        if not wants_ready and not wants_end:
+            return
+        for event in self.ctx.poll_actor_events():
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("kind")
+            target = event.get("target")
+            if kind == "asset_ready" and wants_ready:
+                self.runtime.asset_ready({"target": target})
+            elif kind == "animation_end" and wants_end:
+                self.runtime.animation_end({
+                    "target": target,
+                    "clip": event.get("clip"),
+                })
+
+    # ---- triggers ------------------------------------------------------
+    def _poll_trigger_events(self):
+        """Dispatch engine trigger volume edges to blueprints."""
+        if self.runtime is None or self.controller is None or not self.trigger_ids:
+            return
+        if not (self.runtime.has_handlers("trigger_enter") or
+                self.runtime.has_handlers("trigger_exit")):
+            return
+        for event in self.ctx.poll_triggers(self.controller.player):
+            if not isinstance(event, dict):
+                continue
+            payload = {"target": event.get("target"), "name": event.get("name")}
+            if event.get("entered"):
+                self.runtime.trigger_enter(payload)
+            else:
+                self.runtime.trigger_exit(payload)
+
+    def _clear_triggers(self):
+        for trigger_id in getattr(self, "trigger_ids", []):
+            try:
+                self.ctx.destroy_trigger(trigger_id)
+            except Exception:
+                logger.exception("event=game.trigger_destroy_failed id=%s", trigger_id)
+        self.trigger_ids = []
+
+    # ---- game state ----------------------------------------------------
+    def _set_hud(self, slot, text):
+        self.hud[slot] = text
+
+    def _broadcast(self, message):
+        if self.runtime is None or self._broadcast_depth >= 8:
+            return
+        self._broadcast_depth += 1
+        try:
+            self.runtime.message({"message": message})
+        finally:
+            self._broadcast_depth -= 1
+
+    def _set_game_state(self, state):
+        if state not in ("won", "lost") or self.state != "playing":
+            return {}
+        self.state = state
+        logger.info("event=game.state state=%s", state)
+        self.set_ui_mode(True)
+        return {}
+
+    # ---- input ownership ----------------------------------------------
+    def set_ui_mode(self, ui):
+        """Hand input ownership to the Web page (menus, text fields) and pause the game."""
+        self.ui_mode = bool(ui)
+        self.paused = self.ui_mode
+        self.held_keys.clear()
+        self._look_dx = self._look_dy = 0.0
+        try:
+            self._set_input_mode(UI if self.ui_mode else GAMEPLAY)
+        except Exception:
+            logger.exception("event=game.input_mode_failed ui=%s", self.ui_mode)
+        logger.info("event=game.ui_mode ui=%s", self.ui_mode)
+        return {}
+
+    def menu(self, payload):
+        if not isinstance(payload, dict):
+            return self.set_ui_mode(True)
+        return self.set_ui_mode(bool(payload.get("open", True)))
+
+    # ---- save / load ---------------------------------------------------
+    def _save_path(self):
+        if not self.project_path:
+            return None
+        return Path(self.project_path) / SAVE_FILE
+
+    def _snapshot_variables(self):
+        result = {}
+        if self.runtime is None:
+            return result
+        for module in self.runtime.modules:
+            values = {}
+            for name, value in module.namespace.items():
+                if _is_saveable(name, value):
+                    values[name] = value
+            if values:
+                result[module.blueprint_id] = values
+        return result
+
+    def _restore_variables(self, data):
+        if self.runtime is None or not isinstance(data, dict):
+            return
+        modules = {module.blueprint_id: module for module in self.runtime.modules}
+        for blueprint_id, values in data.items():
+            module = modules.get(blueprint_id)
+            if module is None or not isinstance(values, dict):
+                continue
+            for name, value in values.items():
+                if _is_saveable(name, value):
+                    module.namespace[name] = value
+
+    def save(self, payload=None):
+        path = self._save_path()
+        if path is None or self.runtime is None:
+            return {"saved": False}
+        data = {
+            "format": SAVE_FORMAT,
+            "scene": self.scene,
+            "state": self.state,
+            "player": self.controller.state() if self.controller is not None else None,
+            "variables": self._snapshot_variables(),
+        }
+        try:
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                            encoding="utf-8")
+        except OSError:
+            logger.exception("event=game.save_failed project=%s", self.project_path)
+            return {"saved": False}
+        logger.info("event=game.saved path=%s", path)
+        return {"saved": True, "path": str(path)}
+
+    def load(self, payload=None):
+        path = self._save_path()
+        if path is None or self.runtime is None or not path.is_file():
+            return {"loaded": False}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            logger.exception("event=game.load_failed project=%s", self.project_path)
+            return {"loaded": False}
+        if not isinstance(data, dict) or data.get("format") != SAVE_FORMAT:
+            return {"loaded": False}
+        self._restore_variables(data.get("variables") or {})
+        if self.controller is not None and data.get("player"):
+            self.controller.restore(data["player"])
+        self._last = None
+        self.held_keys.clear()
+        saved_state = data.get("state")
+        if saved_state in ("won", "lost"):
+            self.state = saved_state
+            self.set_ui_mode(True)
+        else:
+            self.state = "playing"
+            self.set_ui_mode(False)
+        logger.info("event=game.loaded path=%s state=%s", path, self.state)
+        return {"loaded": True, "state": self.state}
+
+    def restart(self, payload=None):
+        """Reopen the project from disk: fresh scene, fresh blueprints, gameplay input."""
+        logger.info("event=game.restart project=%s", self.project_path)
+        self.stop()
+        try:
+            self._close_project()
+        except Exception:
+            logger.exception("event=game.restart_close_failed")
+        self.scene = None
+        self.modules = 0
+        self.error = None
+        self.started_at = None
+        self._last = None
+        self._attempts = 0
+        self.ui_mode = False
+        self.paused = False
+        self.state = "playing"
+        self.target = None
+        self.hud.clear()
+        self._broadcast_depth = 0
+        self._clear_triggers()
+        self.triggers = []
+        self.held_keys.clear()
+        self._look_dx = self._look_dy = 0.0
+        self._set_input_mode(GAMEPLAY)
+        self.start(self.project_path)
+        return self.info()
+
+    def quit(self, payload=None):
+        logger.info("event=game.quit project=%s", self.project_path)
+        try:
+            self._call("engine.exit")
+        except Exception:
+            logger.exception("event=game.quit_failed")
+        return {}

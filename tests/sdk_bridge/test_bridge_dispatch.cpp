@@ -1,4 +1,4 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 36 个方法里的场景/actor 主链路。
+// SDK 接口经桥接层：install() 之后直接按名字派发，验证 49 个方法里的场景/actor 主链路。
 
 #include <corona/dynamic_binding.h>
 #include "sdk_json.h"
@@ -139,6 +139,22 @@ int main(int argc, char** argv) {
         check(assets["ready"].get<std::uint32_t>() >= 1, "scene.assets counts the actor");
     }
     {
+        // Audio surface: count works without an audio device; a missing file is a hard error.
+        const auto count = std::get<std::int64_t>(
+            call("scene.sound_count", {std::int64_t{scene}}));
+        check(count == 0, "scene.sound_count starts at zero");
+        check(throws([&] {
+                  (void)call("scene.play_sound",
+                             {std::int64_t{scene},
+                              JsonText{R"({"path":"definitely-not-audio.wav"})"}});
+              }),
+              "scene.play_sound fails for a missing file");
+        check(throws([&] {
+                  (void)call("scene.stop_sound", {std::int64_t{scene}, std::int64_t{0}});
+              }),
+              "scene.stop_sound rejects an unknown id");
+    }
+    {
         // 动画命令：无动画的 actor 仍返回完整 JSON；控制命令在片段就绪前报告错误。
         const Json state =
             json_of(call("actor.animation_state", {std::int64_t{scene}, std::int64_t{actor}}));
@@ -156,6 +172,60 @@ int main(int argc, char** argv) {
                              {std::int64_t{scene}, std::int64_t{actor}, true});
               }),
               "actor.pause_animation reports NotReady before clips load");
+    }
+    {
+        // 力学参数：无刚体的 actor 返回默认值，set 报 NotFound；有刚体的 actor 可运行期修改。
+        const Json defaults = json_of(
+            call("actor.mechanics", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(defaults["body"] == "dynamic", "actor.mechanics defaults to dynamic");
+        check(defaults["mass"] == 1.0, "actor.mechanics default mass");
+        check(throws([&] {
+                  (void)call("actor.set_mechanics",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              JsonText{R"({"body":"dynamic","mass":2})"}});
+              }),
+              "actor.set_mechanics rejects an actor without a body");
+
+        const std::uint32_t body_actor = id_of(call(
+            "actor.create",
+            {std::int64_t{scene},
+             JsonText{R"({"name":"body","mechanics":{"body":"dynamic","mass":2}})"}}));
+        settle();
+        call("actor.set_mechanics",
+             {std::int64_t{scene}, std::int64_t{body_actor},
+              JsonText{R"({"body":"kinematic","mass":3,"restitution":0.2,"damping":0.5,"lock_linear":[false,true,false],"lock_angular":[true,false,false]})"}});
+        settle();
+        const Json updated = json_of(
+            call("actor.mechanics", {std::int64_t{scene}, std::int64_t{body_actor}}));
+        check(updated["body"] == "kinematic", "actor.set_mechanics updates body type");
+        check(updated["mass"] == 3.0, "actor.set_mechanics updates mass");
+        check(updated["lock_linear"][1] == true, "actor.set_mechanics updates linear lock");
+        call("actor.destroy", {std::int64_t{scene}, std::int64_t{body_actor}});
+        settle();
+    }
+    {
+        // 角色控制/IK：没有活动相机与蒙皮模型时必须给出明确错误，而不是静默排队。
+        const Json movement = json_of(
+            call("actor.move_state", {std::int64_t{scene}, std::int64_t{actor}}));
+        check(movement["valid"] == false, "actor.move_state starts invalid");
+        check(throws([&] {
+                  (void)call("actor.move",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              JsonText{R"({"velocity":[1,0,0]})"}});
+              }),
+              "actor.move requires an active camera");
+        check(throws([&] {
+                  (void)call("actor.set_foot_plant",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              std::string{""}});
+              }),
+              "actor.set_foot_plant rejects an empty bone");
+        check(throws([&] {
+                  (void)call("actor.clear_foot_plant",
+                             {std::int64_t{scene}, std::int64_t{actor},
+                              std::string{"foot"}});
+              }),
+              "actor.clear_foot_plant rejects an actor without a skinned model");
     }
 
     // 模型复用：import_model 得到的桥接 id 必须回译成引擎 ModelId，否则 actor.create 会
@@ -186,6 +256,27 @@ int main(int argc, char** argv) {
               }),
               "unknown bridge model id raises instead of crashing");
     }
+    {
+        // 相机渲染设置：默认 PT，写入经 camera 命令队列，读取走快照。
+        const std::uint32_t vision_camera =
+            id_of(call("camera.create", {std::int64_t{scene}}));
+        settle();
+        const Json defaults =
+            json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
+        check(defaults["render_mode"] == "path_tracing", "camera.vision defaults to PT");
+        call("camera.set_vision",
+             {std::int64_t{scene}, std::int64_t{vision_camera},
+              JsonText{R"({"render_mode":"restir","denoiser":"reblur","denoise":true})"}});
+        settle();
+        const Json updated =
+            json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
+        check(updated["render_mode"] == "restir", "camera.set_vision updates mode");
+        check(updated["denoiser"] == "reblur", "camera.set_vision updates denoiser");
+        check(updated["denoise"] == true, "camera.set_vision updates denoise");
+        call("camera.destroy", {std::int64_t{scene}, std::int64_t{vision_camera}});
+        settle();
+    }
+
     // 错误路径
     check(throws([] { (void)call("scene.info", {std::int64_t{9999}}); }), "unknown scene throws");
     check(throws([&] {
@@ -196,6 +287,20 @@ int main(int argc, char** argv) {
               (void)call("model.state", {std::int64_t{1}, std::int64_t{2}});
           }),
           "unknown model throws");
+
+    {
+        // 截图：参数/未知句柄同步报错；真实捕获需要渲染管线，测试只覆盖入口形状。
+        check(throws([&] {
+                  (void)call("scene.request_screenshot",
+                             {std::int64_t{scene}, JsonText{R"({"path":""})"}});
+              }),
+              "scene.request_screenshot rejects an empty path");
+        check(throws([&] {
+                  (void)call("scene.screenshot_state",
+                             {std::int64_t{scene}, std::int64_t{0}});
+              }),
+              "scene.screenshot_state rejects an unknown id");
+    }
 
     // 销毁
     call("actor.destroy", {std::int64_t{scene}, std::int64_t{actor}});

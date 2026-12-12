@@ -12,19 +12,34 @@ import signals  # noqa: E402
 from archive.project import create_project  # noqa: E402
 from errors import BridgeError  # noqa: E402
 
-HEADER = "[format]\ntype=corona_scene_folder\nversion=1\n"
-SCENE = (
-    "[scene]\nname = World\n"
-    "[sun]\nsun_direction=0, 1, 0\n"
-    "[camera]\ncount=2\nactive_id=second\n"
-    "camera0.id=main\ncamera0.position=0, 1, -5\n"
-    "camera1.id=second\ncamera1.position=3, 2, -8\ncamera1.fov=35\n"
-    "[actors]\n"
-    "box.name=Box\nbox.actor_guid=g1\nbox.route=\n"
-    "box.geometry.position=1, 2, 3\nbox.visible=false\n"
-    'box.material.overrides=[{"name":"*","metallic":0.5}]\n'
-    "box.mechanics.body_type=static\n"
-)
+def _write_v2_world(root):
+    create_project({"path": str(root), "name": "World"})
+    manifest = json.loads((root / "project.json").read_text(encoding="utf-8"))
+    scene_path = root / manifest["scenes"][0]["path"]
+    state = {
+        "schema": "corona.scene/1",
+        "id": manifest["scenes"][0]["id"],
+        "name": "World",
+        "enabled": True,
+        "simulation": False,
+        "environment": {"sun_direction": [0, 1, 0]},
+        "actors": [{
+            "actor_guid": "g1", "name": "Box", "route": "",
+            "import_flags": 0, "import_scale": 1.0,
+            "geometry": {"position": [1, 2, 3], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+            "visible": False, "material": {"overrides": [{"name": "*", "metallic": 0.5}]},
+            "mechanics": {"body_type": "static"},
+        }],
+        "cameras": [
+            {"id": "main", "position": [0, 1, -5], "forward": [0, 0, 1],
+             "world_up": [0, 1, 0], "fov": 45.0},
+            {"id": "second", "position": [3, 2, -8], "forward": [0, 0, 1],
+             "world_up": [0, 1, 0], "fov": 35.0},
+        ],
+        "active_camera_id": "second",
+    }
+    scene_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    return root
 
 
 class FakeEngine:
@@ -63,7 +78,14 @@ class FakeEngine:
         return self.environments.get(scene, {})
 
     def do_scene_info(self, scene):
-        return {"active_camera": self.active.get(scene)}
+        return {"active_camera": self.active.get(scene), "name": self.scenes[scene]["name"],
+                "enabled": True, "simulation": False}
+
+    def do_scene_set_enabled(self, scene, enabled):
+        self.scenes[scene]["enabled"] = enabled
+
+    def do_scene_set_simulation_enabled(self, scene, enabled):
+        self.scenes[scene]["simulation"] = enabled
 
     def do_actor_create(self, scene, desc):
         handle = self._allocate()
@@ -79,7 +101,15 @@ class FakeEngine:
         record = self.actors[actor]
         return {"id": actor, "guid": record["guid"], "name": record["name"],
                 "visible": record["visible"], "transform": record["transform"],
+                "has_body": bool(record.get("mechanics")),
+                "mechanics": record.get("mechanics"),
                 "materials": record["materials"]}
+
+    def do_actor_mechanics(self, scene, actor):
+        return self.actors[actor].get("mechanics") or {
+            "body": "dynamic", "mass": 1.0, "restitution": 0.8, "damping": 0.99,
+            "lock_linear": [False, False, False], "lock_angular": [False, False, False],
+        }
 
     def do_camera_create(self, scene, desc):
         handle = self._allocate()
@@ -89,8 +119,18 @@ class FakeEngine:
 
     def do_camera_list(self, scene):
         return [{"id": handle, "active": self.active.get(scene) == handle,
-                 "pose": self.cameras[handle]["pose"]}
+                 "pose": self.cameras[handle]["pose"],
+                 "view": self.cameras[handle].get("view", {}),
+                 "projection": self.cameras[handle].get("projection", {})}
                 for handle in self.scenes[scene]["cameras"]]
+
+    def do_camera_vision(self, scene, camera):
+        return self.cameras[camera].get("vision") or {
+            "render_mode": "path_tracing", "denoiser": "scene", "denoise": False,
+        }
+
+    def do_camera_set_vision(self, scene, camera, vision):
+        self.cameras[camera]["vision"] = vision
 
     def do_camera_set_active(self, scene, camera):
         self.active[scene] = camera
@@ -119,11 +159,7 @@ def engine():
 @pytest.fixture
 def project(tmp_path):
     root = tmp_path / "world"
-    (root / "Assets").mkdir(parents=True)
-    (root / "assets.manifest.json").write_text(
-        '{"format":"corona_scene_assets","version":1,"bundles":[]}', encoding="utf-8")
-    (root / "scene.ini").write_text(HEADER + SCENE, encoding="utf-8")
-    return root
+    return _write_v2_world(root)
 
 
 def test_open_builds_the_scene_and_returns_the_mapping(engine, project):
@@ -173,7 +209,7 @@ def test_save_flushes_before_it_reads(engine, project):
 
     assert engine.calls.index("engine.flush") < engine.calls.index("actor.list")
     assert Path(written["filepath"]).is_file()
-    assert "g1" in (project / "scene.ini").read_text(encoding="utf-8")
+    assert "g1" in Path(written["filepath"]).read_text(encoding="utf-8")
 
 
 def test_close_destroys_the_scene(engine, project):
@@ -242,4 +278,18 @@ def test_signals_route_to_the_service(engine, project):
 
 
 def test_the_registered_signal_names_are_stable():
-    assert signals.names() == ["project.close", "project.import", "project.open", "project.save"]
+    # The runtime imports both services at the composition root; import them here too so the
+    # expected set does not depend on which test file pytest collected first.
+    import blueprint_service  # noqa: F401
+
+    editor_names = {
+        "project.close", "project.create", "project.current", "project.import",
+        "project.open", "project.recent", "project.save",
+        "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
+        "blueprint.save",
+    }
+    names = set(signals.names())
+    # 游戏模式的三个名字只在 GameRuntime.start() 里注册，测试顺序不同会改变全集；
+    # 这里钉住编辑器自己的名字，并拒绝任何未登记的新名字。
+    assert editor_names <= names
+    assert names - editor_names <= {"game.info", "game.quit", "game.menu", "game.restart", "game.save", "game.load"}

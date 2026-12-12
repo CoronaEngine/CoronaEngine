@@ -1,22 +1,32 @@
 #include <corona/sdk/scene.h>
 
 #include <corona/ecs/structural_commands.h>
+#include <corona/events/optics_system_events.h>
+#include <corona/kernel/core/kernel_context.h>
+#include <corona/kernel/event/i_event_bus.h>
+#include <corona/kernel/system/i_system_manager.h>
 #include <corona/resource/model_import_options.h>
 #include <corona/resource/resource_manager.h>
+#include <corona/resource/types/animation_pose.h>
 #include <corona/resource/types/animation_player.h>
 #include <corona/resource/types/scene.h>
 #include <corona/sdk/engine.h>
 #include <corona/shared_data_hub.h>
+#include <corona/systems/geometry/geometry_commands.h>
 #include <corona/systems/geometry/scene_commands.h>
+#include <corona/systems/mechanics/mechanics_commands.h>
+#include <corona/systems/mechanics/mechanics_system.h>
 #include <corona/systems/optics/material_source.h>
 #include <corona/systems/optics/optics_commands.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -82,6 +92,103 @@ detail::ActorRecord* live_record(detail::SceneState& state, ActorId id) {
     return record.get();
 }
 
+/// FootPlant edits are list replacements: read the published IK chains, add/remove one entry and
+/// push the whole list through the geometry command channel. Reading the snapshot (not the live
+/// component) keeps the write on the Geometry owner and avoids a cross-thread vector race.
+Status edit_foot_plant(detail::SceneState& state, ActorId id, std::string_view bone,
+                       int chain_length, float damping, float weight_decay, bool remove) {
+    if (bone.empty()) return Status::InvalidArgument;
+    if (!remove &&
+        (chain_length < 2 || chain_length > 64 || !std::isfinite(damping) || damping < 0.0f ||
+         damping > 1.0f || !std::isfinite(weight_decay) || weight_decay < 0.0f ||
+         weight_decay > 100.0f)) {
+        return Status::InvalidArgument;
+    }
+
+    std::uintptr_t geometry_handle = 0;
+    {
+        SceneGuard lock(state.mutex);
+        const auto* record = live_record(state, id);
+        if (record == nullptr) return Status::StaleHandle;
+        // FootPlant is driven by the mechanics ground cache, which only walks actors with a body.
+        if (record->mechanics_handle == 0) return Status::NotFound;
+        geometry_handle = record->geometry_handle;
+    }
+    if (geometry_handle == 0) return Status::NotReady;
+
+    const auto row = Corona::SharedDataHub::instance().geometry_scene_row(geometry_handle);
+    if (!row || row->model_id == 0) return Status::NotReady;
+
+    auto scene_read =
+        Corona::Resource::ResourceManager::get_instance().acquire_read<Corona::Resource::Scene>(
+            row->model_id);
+    if (!scene_read.valid() || !scene_read->data.skeleton.has_value()) return Status::NotReady;
+    const auto& skeleton = *scene_read->data.skeleton;
+
+    int node_index = -1;
+    for (std::size_t i = 0; i < skeleton.nodes.size(); ++i) {
+        if (skeleton.nodes[i].name != bone) continue;
+        if (node_index >= 0) return Status::InvalidArgument;  // ambiguous name
+        node_index = static_cast<int>(i);
+    }
+    if (node_index < 0 || !Corona::Resource::is_valid_foot_ik_end_node(skeleton, node_index)) {
+        return Status::InvalidArgument;
+    }
+
+    std::vector<Corona::Resource::IkChain> chains;
+    if (row->ik_chains) chains = *row->ik_chains;
+
+    chains.erase(std::remove_if(chains.begin(), chains.end(),
+                                [&](const Corona::Resource::IkChain& chain) {
+                                    if (chain.mode != Corona::Resource::IkChain::Mode::FootPlant) {
+                                        return false;
+                                    }
+                                    return chain.end_bone_name == bone ||
+                                           (chain.end_bone_name.empty() &&
+                                            chain.end_node == node_index);
+                                }),
+                 chains.end());
+
+    if (!remove) {
+        Corona::Resource::IkChain chain;
+        chain.id = "native-foot:" + std::string{bone};
+        chain.end_bone_name = std::string{bone};
+        chain.end_node = node_index;
+        chain.chain_length = chain_length;
+        chain.mode = Corona::Resource::IkChain::Mode::FootPlant;
+        chain.contact_driven = false;
+        chain.enabled = true;
+        chain.weight = 1.0f;
+        chain.damping = damping;
+        chain.max_iterations = 10;
+        chain.tolerance = 1e-3f;
+        chain.contact_normal_offset = 0.0f;
+        chain.contact_weight_rise = 8.0f;
+        chain.contact_weight_decay = weight_decay;
+        chains.push_back(std::move(chain));
+    }
+
+    Corona::GeometryCommand command{};
+    command.geometry_handle = geometry_handle;
+    command.fields = Corona::GeometryField::IkChains;
+    command.ik_chains = std::move(chains);
+    Corona::GeometryCommandChannel::instance().commands().push(std::move(command));
+    return Status::Ok;
+}
+
+Status move_status_from(std::string_view status) {
+    if (status == "success") return Status::Ok;
+    if (status == "invalid") return Status::InvalidArgument;
+    if (status == "stale_scene") return Status::StaleHandle;
+    if (status == "unsupported_compound") return Status::Unsupported;
+    if (status.empty() || status == "unavailable" || status == "pending" ||
+        status == "expired" || status == "stopped" || status == "superseded") {
+        return Status::NotReady;
+    }
+    return Status::Internal;
+}
+
+
 std::string mint_guid() {
     static std::atomic<std::uint64_t> counter{1};
     char buffer[32];
@@ -98,10 +205,26 @@ Corona::BodyType to_engine_body_type(BodyType body) {
             return Corona::BodyType::Static;
         case BodyType::Phantom:
             return Corona::BodyType::Phantom;
+        case BodyType::Kinematic:
+            return Corona::BodyType::Kinematic;
         case BodyType::Dynamic:
             break;
     }
     return Corona::BodyType::Dynamic;
+}
+
+BodyType to_sdk_body_type(Corona::BodyType body) {
+    switch (body) {
+        case Corona::BodyType::Static:
+            return BodyType::Static;
+        case Corona::BodyType::Phantom:
+            return BodyType::Phantom;
+        case Corona::BodyType::Kinematic:
+            return BodyType::Kinematic;
+        case Corona::BodyType::Dynamic:
+            break;
+    }
+    return BodyType::Dynamic;
 }
 
 /// `bool lock[3]` -> bit0..2, the engine's axis-lock mask.
@@ -340,6 +463,7 @@ Result<ModelId> Scene::import_model(std::string_view path, const GeometryDesc& d
         if (!impl_->alive) return Status::ShuttingDown;
         auto& record = impl_->models[uid];
         record.uid = uid;
+        record.path = normalized.string();
         ++record.references;
         // Pinned while anyone holds the handle: an evicted resource would make later LOD
         // rebuilds fail silently. The pin is a flag write, cheap enough to keep inside the
@@ -476,13 +600,15 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     record->geometry_handle = handles.geometry;
     record->mechanics_handle = handles.mechanics;
     record->optics_handle = handles.optics;
+    record->acoustics_handle = handles.acoustics;
     record->profile_handle = handles.profile;
     record->actor_handle = handles.actor;
+    record->move_state = std::make_shared<detail::MoveStateCell>();
 
     // The bundle landed but the scene may have been destroyed while the request was waiting.
     // Destroy everything it created (fire-and-forget) and give the reused-model reference back.
     const auto discard_created = [&handles, &release_reuse_reference]() {
-        for (const auto handle : {handles.actor, handles.profile, handles.optics,
+        for (const auto handle : {handles.actor, handles.profile, handles.optics, handles.acoustics,
                                   handles.mechanics, handles.geometry, handles.transform,
                                   handles.model_resource}) {
             if (handle != 0) {
@@ -501,6 +627,11 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
             return Status::ShuttingDown;
         }
 
+        record->model_path = model_path;
+        if (reuse_uid != 0) {
+            const auto model = impl_->models.find(reuse_uid);
+            if (model != impl_->models.end()) record->model_path = model->second.path;
+        }
         record->materials = desc.materials;
         if (!record->materials.empty()) push_materials(*record, record->materials);
         if (desc.appearance) push_principled(*record, *desc.appearance);
@@ -555,6 +686,9 @@ Status Scene::destroy_actor(Actor actor) {
     }
     if (record->optics_handle != 0) {
         Corona::Ecs::request_destroy_entity(record->optics_handle, "destroy_optics");
+    }
+    if (record->acoustics_handle != 0) {
+        Corona::Ecs::request_destroy_entity(record->acoustics_handle, "destroy_acoustics");
     }
     // The body references the geometry, so it goes before it.
     if (record->mechanics_handle != 0) {
@@ -703,6 +837,62 @@ AssetSummary Scene::assets() const {
     return summary;
 }
 
+Result<TriggerId> Scene::create_trigger(const Actor& target, float radius, std::string name) {
+    if (!impl_) return Status::ShuttingDown;
+    if (!std::isfinite(radius) || radius < 0.0f) return Status::InvalidArgument;
+    if (!target) return Status::StaleHandle;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return Status::ShuttingDown;
+    if (live_record(*impl_, target.id_) == nullptr) return Status::StaleHandle;
+    auto record = std::make_unique<detail::TriggerRecord>();
+    record->id = impl_->next_trigger_id++;
+    record->name = std::move(name);
+    record->target = target.id_;
+    record->radius = radius;
+    const TriggerId id = record->id;
+    impl_->triggers.push_back(std::move(record));
+    return id;
+}
+
+Status Scene::destroy_trigger(TriggerId id) {
+    if (!impl_) return Status::ShuttingDown;
+    SceneGuard lock(impl_->mutex);
+    const auto found = std::find_if(
+        impl_->triggers.begin(), impl_->triggers.end(),
+        [id](const auto& trigger) { return trigger && trigger->id == id; });
+    if (found == impl_->triggers.end()) return Status::NotFound;
+    impl_->triggers.erase(found);
+    return Status::Ok;
+}
+
+std::vector<TriggerEvent> Scene::poll_triggers(const Actor& observer) {
+    std::vector<TriggerEvent> events;
+    if (!impl_ || !observer) return events;
+    SceneGuard lock(impl_->mutex);
+    const auto* observer_record = live_record(*impl_, observer.id_);
+    if (observer_record == nullptr) return events;
+    const auto observer_view =
+        Corona::SharedDataHub::instance().transform_view(observer_record->transform_handle);
+    if (!observer_view) return events;
+    const ktm::fvec3 point = observer_view->position;
+    for (const auto& trigger : impl_->triggers) {
+        if (!trigger) continue;
+        const auto* target = live_record(*impl_, trigger->target);
+        if (target == nullptr) continue;
+        const auto target_view =
+            Corona::SharedDataHub::instance().transform_view(target->transform_handle);
+        if (!target_view) continue;
+        const auto offset = point - target_view->position;
+        const float distance = std::sqrt(offset.x * offset.x + offset.y * offset.y +
+                                         offset.z * offset.z);
+        const bool inside = distance <= trigger->radius;
+        if (inside == trigger->inside) continue;
+        trigger->inside = inside;
+        events.push_back(TriggerEvent{trigger->id, trigger->name, target->guid, inside});
+    }
+    return events;
+}
+
 Aabb Scene::bounds() const {
     Aabb result;
     if (!impl_) return result;
@@ -750,6 +940,13 @@ std::string Actor::name() const {
     SceneGuard lock(scene_->mutex);
     const auto* record = live_record(*scene_, id_);
     return record ? record->name : std::string{};
+}
+
+std::string Actor::model_path() const {
+    if (!scene_) return std::string{};
+    SceneGuard lock(scene_->mutex);
+    const auto* record = live_record(*scene_, id_);
+    return record ? record->model_path : std::string{};
 }
 
 std::string Actor::guid() const {
@@ -929,8 +1126,7 @@ std::shared_ptr<Corona::Resource::AnimationPlayer> live_animation_player(detail:
                                                                         ActorId id) {
     auto* record = live_record(state, id);
     if (record == nullptr || record->geometry_handle == 0) return nullptr;
-    auto* geometry = Corona::find_geometry(record->geometry_handle);
-    return geometry != nullptr ? geometry->animation_player : nullptr;
+    return Corona::find_animation_player(record->geometry_handle);
 }
 
 /// `AnimationPlayer` reports preconditions as `std::invalid_argument` with a fixed code string.
@@ -972,7 +1168,10 @@ AnimationState Actor::animation_state() const {
     state.target_clip = snapshot.target;
     state.time_seconds = snapshot.time_seconds;
     state.transition_weight = snapshot.transition_weight;
+    state.speed_scale = snapshot.speed_scale;
     state.paused = snapshot.paused;
+    state.loop = snapshot.loop;
+    state.finished = snapshot.finished;
     state.load_status = snapshot.load_status.empty() ? "loading" : snapshot.load_status;
     state.load_error = snapshot.load_error;
     return state;
@@ -1001,6 +1200,43 @@ Status Actor::play_animation(std::string_view clip, float blend_seconds) {
     return Status::Ok;
 }
 
+Status Actor::stop_animation() {
+    if (!scene_) return Status::ShuttingDown;
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+    }
+    player->stop();
+    return Status::Ok;
+}
+
+Status Actor::set_animation_speed(float speed) {
+    if (!std::isfinite(speed) || speed < 0.0f) return Status::InvalidArgument;
+    if (!scene_) return Status::ShuttingDown;
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+    }
+    player->set_speed(speed);
+    return Status::Ok;
+}
+
+Status Actor::set_animation_loop(bool loop) {
+    if (!scene_) return Status::ShuttingDown;
+    std::shared_ptr<Corona::Resource::AnimationPlayer> player;
+    {
+        SceneGuard lock(scene_->mutex);
+        player = live_animation_player(*scene_, id_);
+        if (!player) return live_record(*scene_, id_) == nullptr ? Status::StaleHandle : Status::NotFound;
+    }
+    player->set_loop(loop);
+    return Status::Ok;
+}
+
 Status Actor::pause_animation(bool paused) {
     if (!scene_) return Status::ShuttingDown;
     std::shared_ptr<Corona::Resource::AnimationPlayer> player;
@@ -1021,6 +1257,173 @@ Status Actor::pause_animation(bool paused) {
     return Status::Ok;
 }
 
+bool Actor::has_body() const {
+    if (!scene_) return false;
+    SceneGuard lock(scene_->mutex);
+    const auto* record = live_record(*scene_, id_);
+    return record != nullptr && record->mechanics_handle != 0;
+}
+
+MechanicsState Actor::mechanics() const {
+    MechanicsState state;
+    if (!scene_) return state;    Corona::EntityId handle = 0;
+    {
+        SceneGuard lock(scene_->mutex);
+        const auto* record = live_record(*scene_, id_);
+        if (record == nullptr || record->mechanics_handle == 0) return state;
+        handle = record->mechanics_handle;
+    }
+    const auto row = Corona::mechanics_view(handle);
+    if (!row) return state;
+    state.body = to_sdk_body_type(row->body_type);
+    state.mass = row->mass;
+    state.restitution = row->restitution;
+    state.damping = row->damping;
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        state.lock_linear[axis] = (row->linear_lock_mask & (1u << axis)) != 0;
+        state.lock_angular[axis] = (row->angular_lock_mask & (1u << axis)) != 0;
+    }
+    return state;
+}
+
+Status Actor::set_mechanics(const MechanicsState& state) {
+    if (!scene_) return Status::ShuttingDown;
+    Corona::EntityId handle = 0;
+    {
+        SceneGuard lock(scene_->mutex);
+        const auto* record = live_record(*scene_, id_);
+        if (record == nullptr) return Status::StaleHandle;
+        handle = record->mechanics_handle;
+    }
+    if (handle == 0) return Status::NotFound;
+    if (!std::isfinite(state.mass) || state.mass <= 0.0f || !std::isfinite(state.restitution) ||
+        !std::isfinite(state.damping) || state.restitution < 0.0f || state.damping < 0.0f) {
+        return Status::InvalidArgument;
+    }
+
+    Corona::MechanicsUpdateCommand command{};
+    command.mechanics_handle = handle;
+    command.fields = Corona::MechanicsField::All;
+    command.mass = state.mass;
+    command.restitution = state.restitution;
+    command.damping = state.damping;
+    command.body_type = to_engine_body_type(state.body);
+    command.linear_lock_mask = pack_axis_lock(state.lock_linear);
+    command.angular_lock_mask = pack_axis_lock(state.lock_angular);
+    Corona::MechanicsCommandChannel::instance().commands().push(command);
+    return Status::Ok;
+}
+
+Status Actor::set_foot_plant(std::string_view bone, int chain_length, float damping,
+                             float weight_decay) {
+    if (!scene_) return Status::ShuttingDown;
+    return edit_foot_plant(*scene_, id_, bone, chain_length, damping, weight_decay, false);
+}
+
+Status Actor::clear_foot_plant(std::string_view bone) {
+    if (!scene_) return Status::ShuttingDown;
+    return edit_foot_plant(*scene_, id_, bone, 0, 0.0f, 0.0f, true);
+}
+
+Status Actor::move(const MoveInput& input) {
+    if (!scene_) return Status::ShuttingDown;
+    if (!std::isfinite(input.dt) || input.dt <= 0.0f || input.dt > 0.05f) {
+        return Status::InvalidArgument;
+    }
+    if (!std::isfinite(input.velocity.x) || !std::isfinite(input.velocity.y) ||
+        !std::isfinite(input.velocity.z) || std::abs(input.velocity.x) > 24.0f ||
+        std::abs(input.velocity.y) > 24.0f || std::abs(input.velocity.z) > 24.0f) {
+        return Status::InvalidArgument;
+    }
+    if (input.turn && !std::isfinite(input.facing)) return Status::InvalidArgument;
+
+    std::uintptr_t actor_handle = 0;
+    std::uintptr_t camera_handle = 0;
+    std::shared_ptr<detail::MoveStateCell> cell;
+    {
+        SceneGuard lock(scene_->mutex);
+        const auto* record = live_record(*scene_, id_);
+        if (record == nullptr) return Status::StaleHandle;
+        actor_handle = record->actor_handle;
+        cell = record->move_state;
+        // `SceneState::active_camera` mirrors the engine handle, not the SDK CameraId bits.
+        const std::uintptr_t active = scene_->active_camera;
+        if (active != 0) {
+            for (const auto& candidate : scene_->cameras) {
+                if (candidate && candidate->alive && candidate->handle == active) {
+                    camera_handle = active;
+                    break;
+                }
+            }
+        }
+        if (camera_handle == 0) return Status::NotFound;
+    }
+    if (!cell) return Status::Internal;
+
+    auto* manager = Corona::Kernel::KernelContext::instance().system_manager();
+    if (manager == nullptr) return Status::Unsupported;
+    auto mechanics = std::dynamic_pointer_cast<Corona::Systems::MechanicsSystem>(
+        manager->get_system("Mechanics"));
+    if (!mechanics) return Status::Unsupported;
+
+    Corona::Systems::MechanicsSystem::MeshMoveCommand command{};
+    command.actor = actor_handle;
+    command.camera = camera_handle;
+    command.velocity = {input.velocity.x, input.velocity.y, input.velocity.z};
+    command.dt = input.dt;
+    command.jump = input.jump;
+    command.turn = input.turn;
+    command.facing = input.facing;
+
+    {
+        std::lock_guard lock(cell->mutex);
+        cell->state.in_flight = true;
+    }
+    const bool accepted = mechanics->submit_mesh_move(
+        command, [cell](Corona::Systems::MechanicsSystem::MeshMoveEvent event) {
+            std::lock_guard lock(cell->mutex);
+            auto& state = cell->state;
+            state.in_flight = false;
+            if (event.status.empty()) {
+                // Rejected duplicate: keep the last completed pose/status.
+                return;
+            }
+            state.valid = event.status == "success";
+            state.status = move_status_from(event.status);
+            if (!state.valid) {
+                // Expired/superseded/unavailable must not teleport the actor back
+                // to the origin; keep the last completed pose as the display state.
+                return;
+            }
+            state.position = ktm::fvec3{event.position[0], event.position[1], event.position[2]};
+            state.normal = ktm::fvec3{event.normal[0], event.normal[1], event.normal[2]};
+            state.rotation = ktm::fvec3{event.rotation[0], event.rotation[1], event.rotation[2]};
+            state.grounded = event.grounded;
+            state.ceiling = event.ceiling;
+            state.collided = event.collided;
+        });
+    if (!accepted) {
+        std::lock_guard lock(cell->mutex);
+        cell->state.in_flight = false;
+        return Status::NotReady;
+    }
+    return Status::Ok;
+}
+
+MoveState Actor::move_state() const {
+    if (!scene_) return MoveState{};
+    std::shared_ptr<detail::MoveStateCell> cell;
+    {
+        SceneGuard lock(scene_->mutex);
+        const auto* record = live_record(*scene_, id_);
+        if (record == nullptr) return MoveState{};
+        cell = record->move_state;
+    }
+    if (!cell) return MoveState{};
+    std::lock_guard lock(cell->mutex);
+    return cell->state;
+}
+
 Status Actor::set_name(std::string_view name) {
     if (!scene_) return Status::ShuttingDown;
     SceneGuard lock(scene_->mutex);
@@ -1029,6 +1432,100 @@ Status Actor::set_name(std::string_view name) {
     record->name = std::string{name};
     ++scene_->revision;
     return Status::Ok;
+}
+
+Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
+    if (!impl_) return Status::ShuttingDown;
+    if (desc.path.empty() || desc.path.find('\0') != std::string::npos) {
+        return Status::InvalidArgument;
+    }
+
+    std::uintptr_t camera_handle = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        if (desc.camera.bits != 0) {
+            const auto* camera = live_camera_record(*impl_, desc.camera);
+            if (camera == nullptr || camera->handle == 0) return Status::NotFound;
+            camera_handle = camera->handle;
+        } else {
+            const auto active = impl_->active_camera;
+            for (const auto& camera : impl_->cameras) {
+                if (camera && camera->alive && camera->handle == active) {
+                    camera_handle = active;
+                    break;
+                }
+            }
+            if (camera_handle == 0) return Status::NotFound;
+        }
+    }
+
+    auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus();
+    if (event_bus == nullptr) return Status::ShuttingDown;
+
+    auto promise = std::make_shared<std::promise<bool>>();
+    auto capture = promise->get_future().share();
+    Corona::Events::ScreenshotRequestEvent event{};
+    event.camera_handle = camera_handle;
+    event.file_path = desc.path;
+    event.completion_promise = promise;
+    event.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    event.render_frames = desc.render_frames;
+    event.warmup_frames = desc.warmup_frames;
+    event.timings_path = desc.timings_path;
+
+    std::uint64_t bits = 0;
+    {
+        SceneGuard lock(impl_->mutex);
+        if (!impl_->alive) return Status::ShuttingDown;
+        auto record = std::make_unique<detail::ScreenshotRecord>();
+        record->path = desc.path;
+        record->capture = capture;
+        const std::uint64_t index = impl_->screenshots.size() + 1;
+        bits = make_handle(static_cast<std::uint32_t>(index), 1);
+        impl_->screenshots.push_back(std::move(record));
+        ++impl_->revision;
+    }
+
+    // Publish after the record exists: an immediate rejection (bad camera/deadline) still has a
+    // state cell to answer through.
+    event_bus->publish<Corona::Events::ScreenshotRequestEvent>(event);
+    return ScreenshotId{bits};
+}
+
+ScreenshotState Scene::screenshot_state(ScreenshotId id) const {
+    ScreenshotState state;
+    if (!impl_ || id.bits == 0) {
+        state.status = Status::StaleHandle;
+        return state;
+    }
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) {
+        state.status = Status::ShuttingDown;
+        return state;
+    }
+    const auto index = static_cast<std::uint32_t>(id.bits & 0xffffffffu);
+    const auto generation = static_cast<std::uint32_t>(id.bits >> 32);
+    if (index == 0 || index > impl_->screenshots.size()) {
+        state.status = Status::StaleHandle;
+        return state;
+    }
+    auto& record = impl_->screenshots[index - 1];
+    if (!record || record->generation != generation) {
+        state.status = Status::StaleHandle;
+        return state;
+    }
+    if (!record->done && record->capture.valid() &&
+        record->capture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        record->ok = record->capture.get();
+        record->done = true;
+    }
+    state.done = record->done;
+    state.ok = record->ok;
+    state.path = record->path;
+    state.status = record->done ? (record->ok ? Status::Ok : Status::Internal)
+                                : Status::NotReady;
+    return state;
 }
 
 }  // namespace Corona::Sdk

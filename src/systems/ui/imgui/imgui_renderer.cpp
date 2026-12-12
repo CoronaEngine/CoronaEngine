@@ -105,7 +105,14 @@ bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& reso
         pipeline.draw.textureIndex = texture->storeSampledDescriptor();
         const std::array packets{::RasterPipeline<>::IndirectPacket{
             .vertexCount=command.count,.instanceCount=1,.firstIndex=command.first_index,.baseVertex=command.vertex_offset}};
-        ::HardwareBuffer indirect(packets, ::HardwareBuffer::Usage::RasterIndirect);
+        const auto packet_bytes = sizeof(::RasterPipeline<>::IndirectPacket);
+        auto &indirect_slots = frame.indirect;
+        if (indirect_slots.size() <= i) indirect_slots.emplace_back();
+        auto &indirect = indirect_slots[static_cast<std::size_t>(i)];
+        if (!indirect || indirect.getElementCount() * indirect.getElementSize() < packet_bytes) {
+            indirect = ::HardwareBuffer(1, packet_bytes, ::HardwareBuffer::Usage::RasterIndirect);
+        }
+        if (!indirect.copyFromData(packets.data(), packet_bytes)) return false;
         stream << pipeline(frame.vertices, frame.indices, indirect, 1, {}, {}, {},
                            ::RasterPipeline<>::Pass{.loadColor=load});
         load = true;

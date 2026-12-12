@@ -31,6 +31,8 @@ struct InputEvent {
     // Mouse payload; empty for keyboard events.
     std::string event, button;
     double x = 0, y = 0;
+    // Relative motion for game input; zero for Web events.
+    double dx = 0, dy = 0;
 
     double viewport_x = 0, viewport_y = 0, viewport_width = 0, viewport_height = 0;
 };
@@ -39,5 +41,11 @@ struct InputEvent {
 // SDL input has no Web context and uses the same queue without a guard.
 void enqueue_input_event(InputEvent event, std::function<bool()> current = {});
 std::vector<InputEvent> drain_input_events();
+
+// Game input ownership. 0 = gameplay: SDL events go into this queue and the Web page
+// receives none. 1 = ui: SDL events still go to the Web page (menus, text fields) and
+// the queue stays empty. The UI frame applies the side effects (cursor lock, text input).
+void set_game_input_mode(int mode);
+int game_input_mode();
 
 } // namespace Corona::Systems::UI

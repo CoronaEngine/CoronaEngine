@@ -47,6 +47,13 @@ class Scene {
     Status destroy_actor(Actor actor);
     [[nodiscard]] Actor actor(ActorId id) const;
     [[nodiscard]] Actor actor_by_guid(std::string_view guid) const;
+    // ---- trigger volumes -------------------------------------------------------------
+    /// A trigger is attached to a target actor and uses its transform position plus radius.
+    /// ``poll_triggers`` returns only enter/exit edges for the observer.
+    Result<TriggerId> create_trigger(const Actor& target, float radius, std::string name);
+    Status destroy_trigger(TriggerId id);
+    [[nodiscard]] std::vector<TriggerEvent> poll_triggers(const Actor& observer);
+
     [[nodiscard]] std::vector<Actor> actors() const;
     [[nodiscard]] std::size_t actor_count() const;
 
@@ -80,10 +87,16 @@ class Scene {
     [[nodiscard]] AssetSummary assets() const;
 
     // ---- scene audio ----------------------------------------------------------------
-    // Scene-level: no position, so no spatialisation. A handle lives until the playback stops.
+    // Without `SoundDesc::source` the sound is scene-level (no position). With it, the sound is
+    // spatial and follows that actor's transform. A handle lives until the playback stops.
     Result<SoundId> play_sound(const SoundDesc& sound);
     Status stop_sound(SoundId sound);
     [[nodiscard]] std::uint32_t sound_count() const;
+
+    // ---- screenshots ----------------------------------------------------------------
+    // The optics thread captures on a later frame; poll the returned id with screenshot_state.
+    Result<ScreenshotId> request_screenshot(const ScreenshotDesc& desc);
+    [[nodiscard]] ScreenshotState screenshot_state(ScreenshotId id) const;
 
    private:
     friend class Engine;
