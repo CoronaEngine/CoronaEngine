@@ -204,9 +204,10 @@ void Pipeline::invalidate_all_view_contexts() noexcept {
 
 void Pipeline::invalidate_dynamic_geometry() noexcept {
     auto invalidate_if_needed = [&] {
-        // PT reprojects the same surface point across rigid and skinned motion.
-        // Progressive sampling still requires an unchanged scene.
-        if (frame_buffer()->enable_accumulation() || integrator()->impl_type() != "pt") invalidate();
+        // PT and ReSTIR reproject rigid and skinned surfaces. Topology changes
+        // still invalidate the per-view history in prepare_motion_history().
+        const auto type = integrator()->impl_type();
+        if (frame_buffer()->enable_accumulation() || (type != "pt" && type != "rt")) invalidate();
     };
     activate_view_context(0u);
     invalidate_if_needed();
