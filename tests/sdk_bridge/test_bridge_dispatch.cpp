@@ -5,6 +5,7 @@
 #include <corona/sdk/bridge.h>
 
 #include <corona/sdk/corona_sdk.h>
+#include <corona/systems/optics/vision_settings.h>
 
 #include <cstdio>
 #include <stdexcept>
@@ -291,6 +292,9 @@ int main(int argc, char** argv) {
         check(defaults["render_mode"] == "path_tracing", "camera.vision defaults to PT");
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
+              JsonText{R"({"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})"}});
+        call("camera.set_vision",
+             {std::int64_t{scene}, std::int64_t{vision_camera},
               JsonText{R"({"render_mode":"restir","denoiser":"reblur","denoise":true})"}});
         settle();
         const Json updated =
@@ -298,6 +302,22 @@ int main(int argc, char** argv) {
         check(updated["render_mode"] == "restir", "camera.set_vision updates mode");
         check(updated["denoiser"] == "reblur", "camera.set_vision updates denoiser");
         check(updated["denoise"] == true, "camera.set_vision updates denoise");
+        const auto restir = Json::parse(Corona::API::get_requested_vision_restir_settings());
+        const auto reblur = Json::parse(Corona::API::get_requested_vision_reblur_settings());
+        check(restir == Json::parse(R"({"indirect":{"spatial":{"sample_num":4}}})"),
+              "camera.set_vision forwards GI sampling and preserves it across mode changes");
+        check(reblur == Json{{"max_history", 63}}, "camera.set_vision forwards REBLUR history");
+        check(throws([&] {
+                  call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
+                        JsonText{R"({"restir_settings":{"indirect":{"spatial":{"sample_num":0}}}})"}});
+              }), "camera.set_vision rejects invalid GI settings");
+        call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
+                                  JsonText{R"({"reblur_settings":{}})"}});
+        settle();
+        check(Json::parse(Corona::API::get_requested_vision_reblur_settings()) == Json::object(),
+              "an empty object restores the default REBLUR settings");
+        check(Json::parse(Corona::API::get_requested_vision_restir_settings()) == restir,
+              "resetting REBLUR keeps the GI settings");
         call("camera.destroy", {std::int64_t{scene}, std::int64_t{vision_camera}});
         settle();
     }
