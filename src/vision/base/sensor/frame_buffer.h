@@ -114,15 +114,17 @@ struct GBufferParam {
     BufferDesc<float2> motion_vectors;
     BufferDesc<RayData> rays;
     BufferDesc<InstanceData> previous_instances;
-    BufferDesc<uint> previous_vertex_offsets;
-    BufferDesc<Vertex> previous_vertices;
+    BufferDesc<SkinningVertex> skinning_vertices;
+    BufferDesc<uint4> previous_skinning_ranges;
+    BufferDesc<float4x4> previous_skinning_matrices;
     BufferDesc<float> motion_depth;
     uint motion_history_valid{};
 };
 }// namespace vision
 
 OC_PARAM_STRUCT(vision, GBufferParam, frame_index, camera_jitter, visibility_buffer, motion_vectors, rays,
-                previous_instances, previous_vertex_offsets, previous_vertices, motion_depth, motion_history_valid){};
+                previous_instances, skinning_vertices, previous_skinning_ranges, previous_skinning_matrices,
+                motion_depth, motion_history_valid){};
 
 namespace vision {
 
@@ -336,8 +338,10 @@ public:                                                                     \
 private:
     // Each view retains the geometry it actually rendered, independent of mechanics ticks.
     Buffer<InstanceData> previous_instances_;
-    Managed<uint> previous_vertex_offsets_;
-    Buffer<Vertex> previous_vertices_;
+    // Per mesh: bind vertex base, palette base, bone count, previously skinned.
+    Managed<uint4> previous_skinning_ranges_;
+    Managed<float4x4> previous_skinning_matrices_;
+    static constexpr auto motion_history_abi = " [surface-motion-history-v5]";
     const void *motion_geometry_{};
     uint64_t motion_build_{};
     bool motion_history_valid_{};
@@ -357,14 +361,14 @@ public:
 
 public:
     FrameBuffer() {
-        stable_planes_.set_name("FrameBuffer::stable_planes [surface-motion-history-v4]");
+        stable_planes_.set_name(string{"FrameBuffer::stable_planes"} + motion_history_abi);
     }
     explicit FrameBuffer(const FrameBufferDesc &desc);
     ~FrameBuffer() override;
     // Buffer<T> stores handles/counts/descriptors, not inline T records; this
     // guard reads the unchanged host name before moving typed GPU allocations.
     void require_stable_plane_storage_abi() const noexcept {
-        OC_ERROR_IF(!stable_planes_.name().ends_with(" [surface-motion-history-v4]"),
+        OC_ERROR_IF(!stable_planes_.name().ends_with(motion_history_abi),
                     "Framebuffer motion history ABI changed; restart the engine before loading the new shaders.");
     }
     void restore(RuntimeObject *old_obj) noexcept override {
@@ -375,7 +379,7 @@ public:
         VS_HOTFIX_MOVE_ATTRS(cur_view_, resolution_, screen_window_, accumulation_, exposure_, datas_,
                            gbuffer_callbacks_, hit_bsdfs_,
                            stable_planes_, stable_plane_history_, stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_, coverage_history_, stable_direct_, stable_indirect_, stable_radiance_, stable_dominant_,
-                           motion_vectors_, motion_depth_, previous_instances_, previous_vertex_offsets_, previous_vertices_,
+                           motion_vectors_, motion_depth_, previous_instances_, previous_skinning_ranges_, previous_skinning_matrices_,
                            motion_geometry_, motion_build_, motion_history_valid_, hit_buffer_, screen_buffers_,
                            denoiser_diffuse_, denoiser_specular_, denoiser_bypass_, denoiser_di_specular_, denoiser_gi_specular_, denoiser_di_bypass_,
                            view_texture_, visualizer_, window_buffer_, rt_buffer_, direct_lighting_, indirect_lighting_,
@@ -491,7 +495,7 @@ public:
         pixels = pixels ? pixels : frame_buffer_size();
         uint element_num = count * pixels;
         string storage_desc = desc;
-        if constexpr (std::is_same_v<T, StablePlaneData>) storage_desc += " [motion-half-coverage-history-v3]";
+        if constexpr (std::is_same_v<T, StablePlaneData>) storage_desc += motion_history_abi;
         buffer.super() = device().create_buffer<T>(element_num, storage_desc);
         vector<T> vec{};
         vec.assign(element_num, T{});

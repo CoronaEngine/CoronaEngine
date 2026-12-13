@@ -5,6 +5,7 @@
 #include "frame_buffer.h"
 #include "base/mgr/pipeline.h"
 #include "core/util/switch_profile.h"
+#include <unordered_map>
 
 namespace vision {
 using namespace ocarina;
@@ -36,7 +37,7 @@ FrameBuffer::FrameBuffer(const vision::FrameBufferDesc &desc)
       screen_window_(make_float2(-1.f), make_float2(1.f)),
       exposure_(desc["exposure"].as_float(1.f)),
       accumulation_(desc["accumulation"].as_bool(true)) {
-    stable_planes_.set_name("FrameBuffer::stable_planes [surface-motion-history-v4]");
+    stable_planes_.set_name(string{"FrameBuffer::stable_planes"} + motion_history_abi);
     visualizer_->init();
     update_screen_window();
     resize(resolution_);
@@ -215,6 +216,34 @@ void FrameBuffer::compile_gamma() noexcept {
     gamma_correct_ = device().compile(kernel_tex, "FrameBuffer-gamma_correction-tex");
 }
 
+namespace {
+Float3 previous_skinning_position(const Var<GBufferParam> &param, const Uint4 &range, const Uint &vertex) {
+    auto input = param.skinning_vertices.read(range.x + vertex);
+    Float3 position = input.bind_position.xyz();
+    $if(range.w != 0u) {
+        // Blend the affine columns in the same order as the current-pose SkinKernel.
+        Float3 x = make_float3(0.f), y = make_float3(0.f), z = make_float3(0.f), t = make_float3(0.f);
+        Float total = 0.f;
+        for (uint i = 0; i < 4; ++i) {
+            Uint id = input.bone_ids[i];
+            Float weight = input.bone_weights[i];
+            $if((id < range.z) && (weight > 0.f)) {
+                auto m = param.previous_skinning_matrices.read(range.y + id);
+                x += weight * m[0].xyz();
+                y += weight * m[1].xyz();
+                z += weight * m[2].xyz();
+                t += weight * m[3].xyz();
+                total += weight;
+            };
+        }
+        $if(total > 0.f) {
+            position = (x * position.x + y * position.y + z * position.z + t) / total;
+        };
+    };
+    return position;
+}
+}// namespace
+
 void FrameBuffer::compile_compute_geom() noexcept {
     TSensor &camera = scene().sensor();
     TSampler &sampler = renderer().sampler();
@@ -260,15 +289,18 @@ void FrameBuffer::compile_compute_geom() noexcept {
                 auto instance = param.previous_instances.read(hit.inst_id);
                 auto mesh = geometry.data()->mesh_handles().read(instance.mesh_id);
                 auto tri = geometry.get_triangle(mesh.triangle_buffer, hit.prim_id);
-                auto [v0, v1, v2] = geometry.get_vertices(mesh.vertex_buffer, tri);
-                Uint offset = param.previous_vertex_offsets.read(instance.mesh_id);
-                $if(offset != InvalidUI32) {
-                    v0 = param.previous_vertices.read(offset + tri.i);
-                    v1 = param.previous_vertices.read(offset + tri.j);
-                    v2 = param.previous_vertices.read(offset + tri.k);
+                Uint4 range = param.previous_skinning_ranges.read(instance.mesh_id);
+                Float3 local;
+                $if(range.x != InvalidUI32) {
+                    auto a = previous_skinning_position(param, range, tri.i);
+                    auto b = previous_skinning_position(param, range, tri.j);
+                    auto c = previous_skinning_position(param, range, tri.k);
+                    local = hit->triangle_lerp(a, b, c);
+                } $else {
+                    auto [v0, v1, v2] = geometry.get_vertices(mesh.vertex_buffer, tri);
+                    local = hit->triangle_lerp(v0->position(), v1->position(), v2->position());
                 };
-                Float3 previous_position = transform_point(instance->o2w(),
-                    hit->triangle_lerp(v0->position(), v1->position(), v2->position()));
+                Float3 previous_position = transform_point(instance->o2w(), local);
                 motion_vec = compute_motion_vec(camera, ss.p_film, previous_position, true);
                 depth_motion = camera->prev_linear_depth(previous_position) - camera->linear_depth(it.pos);
             };
@@ -332,8 +364,9 @@ CommandBatch FrameBuffer::compute_GBuffer(uint frame_index) const noexcept {
     param.motion_vectors = motion_vectors().descriptor();
     param.rays = rays().descriptor();
     param.previous_instances = previous_instances_.descriptor();
-    param.previous_vertex_offsets = previous_vertex_offsets_.device_buffer().descriptor();
-    param.previous_vertices = previous_vertices_.descriptor();
+    param.skinning_vertices = pipeline()->geometry().data()->skinning_vertices().descriptor();
+    param.previous_skinning_ranges = previous_skinning_ranges_.device_buffer().descriptor();
+    param.previous_skinning_matrices = previous_skinning_matrices_.device_buffer().descriptor();
     param.motion_depth = motion_depth().descriptor();
     param.motion_history_valid = motion_history_valid_;
 
@@ -563,16 +596,28 @@ void FrameBuffer::prepare_motion_history() noexcept {
     motion_geometry_ = resource.get();
     motion_build_ = resource->build_count();
     auto &data = resource->data();
-    vector<uint> offsets;
+    std::unordered_map<const SkinningPalette *, uint> bases;
+    vector<uint4> ranges;
     uint count = 0u;
-    data.for_each_mesh([&](const Mesh *mesh, uint) {
-        offsets.push_back(mesh->deformable() ? count : InvalidUI32);
-        if (mesh->deformable()) count += static_cast<uint>(mesh->vertices().size());
+    data.for_each_mesh([&](const Mesh *mesh, uint i) {
+        const auto *palette = mesh->skinning_palette().get();
+        if (!palette) {
+            ranges.push_back(make_uint4(InvalidUI32, 0u, 0u, 0u));
+            return;
+        }
+        const auto [base, inserted] = bases.try_emplace(palette, count);
+        const auto bones = palette->matrices.size();
+        if (inserted) {
+            OC_ERROR_IF(bones == 0 || bones > InvalidUI32 - count, "Invalid skinning matrix range");
+            count += static_cast<uint>(bones);
+        }
+        ranges.push_back(make_uint4(data.skinning_vertex_offsets().at(i), base->second, static_cast<uint>(bones), 0u));
     });
-    previous_vertex_offsets_.set_host(std::move(offsets));
-    previous_vertex_offsets_.reset_device_buffer_immediately(device(), "Motion mesh offsets");
-    if (!previous_vertex_offsets_.empty()) previous_vertex_offsets_.upload_immediately();
-    previous_vertices_ = device().create_buffer<Vertex>(std::max(1u, count), "Previous deformed vertices");
+    if (ranges.empty()) ranges.push_back(make_uint4(InvalidUI32, 0u, 0u, 0u));
+    previous_skinning_ranges_.set_host(std::move(ranges));
+    previous_skinning_ranges_.reset_device_buffer_immediately(device(), "Motion skinning ranges");
+    previous_skinning_ranges_.upload_immediately();
+    previous_skinning_matrices_.reset_all(device(), std::max(1u, count), "Previous skinning matrices");
     previous_instances_ = device().create_buffer<InstanceData>(
         std::max(size_t{1}, data.instances().host_buffer().size()), "Previous instance transforms");
 }
@@ -582,11 +627,24 @@ void FrameBuffer::after_render() noexcept {
     auto &stream = pipeline()->stream();
     if (!data.instances().empty())
         stream << previous_instances_.view().copy_from(data.instances().device_buffer().view());
+    bool ranges_changed = false;
+    uint next = 0;
     data.for_each_mesh([&](const Mesh *mesh, uint i) {
-        if (mesh->deformable())
-            stream << previous_vertices_.view().copy_from(mesh->vertex_buffer().view(),
-                previous_vertex_offsets_.host_buffer().at(i));
+        const auto *palette = mesh->skinning_palette().get();
+        if (!palette) return;
+        auto &range = previous_skinning_ranges_[i];
+        const uint active = mesh->deformed_bounds().has_value();
+        ranges_changed |= range.w != active;
+        range.w = active;
+        // Ranges are assigned in first-use order. Other meshes may share this pose.
+        if (range.y == next) {
+            std::copy(palette->matrices.begin(), palette->matrices.end(),
+                      previous_skinning_matrices_.host_buffer().begin() + next);
+            next += range.z;
+        }
     });
+    if (ranges_changed) stream << previous_skinning_ranges_.upload();
+    if (next) stream << previous_skinning_matrices_.upload();
     stream << synchronize() << commit();
     motion_history_valid_ = true;
 }
