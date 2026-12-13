@@ -1008,6 +1008,7 @@ Status Actor::set_matrix(const ktm::fmat4x4& matrix) {
     command.transform_handle = record->transform_handle;
     command.fields = Corona::TransformField::Matrix;
     command.matrix = values;
+    command.position = ktm::fvec3{values[12], values[13], values[14]};
     Corona::SharedDataHub::instance().enqueue_transform_update(command);
     return Status::Ok;
 }

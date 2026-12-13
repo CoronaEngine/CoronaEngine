@@ -8,9 +8,11 @@
 #include <corona/systems/editor_signal.h>
 #include <corona/systems/ui/dynamic_bridge.h>
 
+#include <cmath>
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -149,11 +151,12 @@ std::uint32_t camera_id_for(std::uint32_t scene_id, const Camera& camera) {
     return id;
 }
 
-Actor actor_or_throw(std::uint32_t id) {
+Actor actor_or_throw(std::uint32_t id, std::optional<std::uint32_t> scene = std::nullopt) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     const auto found = state.actors.find(id);
-    if (found == state.actors.end() || !found->second.actor) {
+    if (found == state.actors.end() || !found->second.actor ||
+        (scene && found->second.scene != *scene)) {
         fail("unknown actor " + std::to_string(id));
     }
     return found->second.actor;
@@ -616,6 +619,24 @@ DynamicValue do_actor_set_transform(std::uint32_t scene, std::uint32_t actor,
     return DynamicValue{};
 }
 
+DynamicValue do_actor_set_matrix(std::uint32_t scene, std::uint32_t actor, const Json& values) {
+    if (!values.is_array() || values.size() != 16) {
+        fail("expected a 16-element column-major matrix");
+    }
+    ktm::fmat4x4 matrix;
+    for (int i = 0; i < 16; ++i) {
+        if (!values[i].is_number() || !std::isfinite(values[i].get<float>())) {
+            fail("matrix entries must be finite numbers");
+        }
+        matrix[i / 4][i % 4] = values[i].get<float>();
+    }
+    if (matrix[0][3] != 0.f || matrix[1][3] != 0.f || matrix[2][3] != 0.f || matrix[3][3] != 1.f) {
+        fail("expected an affine matrix");
+    }
+    check(actor_or_throw(actor, scene).set_matrix(matrix), "set_matrix");
+    return DynamicValue{};
+}
+
 DynamicValue do_actor_transform(std::uint32_t scene, std::uint32_t actor) {
     (void)scene;
     return json_result(to_json(actor_or_throw(actor).transform()));
@@ -966,6 +987,10 @@ void install() {
               {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
                param<JsonText>("transform")},
               &do_actor_set_transform);
+    add_typed("actor.set_matrix",
+              {param<std::int64_t>("scene"), param<std::int64_t>("actor"),
+               param<JsonText>("matrix")},
+              &do_actor_set_matrix);
     add_typed("actor.transform", {param<std::int64_t>("scene"), param<std::int64_t>("actor")},
               &do_actor_transform);
     add_typed("actor.set_visible",
