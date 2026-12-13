@@ -338,7 +338,7 @@ if (bgm) scene.stop_sound(bgm.value());
 | `Transform transform()` | 位置/欧拉角（弧度）/缩放 |
 | `Status set_transform(const Transform&)` | 写 TRS（一条命令整体提交） |
 | `ktm::fmat4x4 matrix()` | 世界矩阵（含作者给定的线性基） |
-| `Status set_matrix(const ktm::fmat4x4&)` | 直接写矩阵 |
+| `Status set_matrix(const ktm::fmat4x4&)` | 写入含平移的仿射矩阵。动态接口 `actor.set_matrix(scene, actor, matrix)` 接收列主序的 16 个数，平移位于下标 12 至 14 |
 | `bool visible()` / `Status set_visible(bool)` | 可见性 |
 | `std::uint32_t material_count()` | 材质覆盖条数 |
 | `MaterialState material(std::uint32_t index)` | 第 index 条的"覆盖优先、否则默认"值 |
@@ -421,6 +421,9 @@ const double t = paused.time_seconds;          // 不再增长
 | `Status set_projection(const Projection&)` | 写投影 |
 | `VisionSettings vision()` | 当前渲染模式/降噪器/降噪开关（快照） |
 | `Status set_vision(const VisionSettings&)` | 写渲染模式/降噪器/降噪开关（命令队列，下一 optics tick 生效） |
+| `Status set_vision(const VisionSettings&, const std::string& restir_settings, const std::string& reblur_settings)` | 为当前相机传入 ReSTIR 和 REBLUR 的 JSON 对象字符串。空字符串保留原参数，`"{}"` 恢复对应算法的默认参数 |
+
+动态接口 `camera.set_vision` 可在原有参数中选传 `restir_settings` 和 `reblur_settings` 两个对象。省略某一项会保留该项，传入空对象可恢复默认值。复现 CoronaTests 的 GI 配置时，分别传入配方中的 `GI_settings` 和 `reblur`。这两个参数只在运行时生效，`camera.vision` 仍返回渲染模式、降噪器和降噪开关。
 
 ```cpp
 Pose p = cam.pose();
