@@ -1,11 +1,11 @@
 #include <chrono>
-#include <corona/ecs/structural_commands.h>
+#include <ecs/structural_commands.h>
 #include <cstdlib>
 #include <future>
 #include <iostream>
 #include <stdexcept>
 
-#include "corona/systems/display/published_image.h"
+#include "systems/display/published_image.h"
 
 namespace {
 using Corona::Systems::Detail::ImageFrameMetadata;

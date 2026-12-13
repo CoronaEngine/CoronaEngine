@@ -1,12 +1,12 @@
-#include <corona/events/engine_events.h>
-#include <corona/diagnostics/thread_phase.h>
-#include <corona/events/mechanics_system_events.h>
+#include <events/engine_events.h>
+#include <diagnostics/thread_phase.h>
+#include <events/mechanics_system_events.h>
 #include <horizon/core/logging.h>
-#include <corona/kernel/event/i_event_bus.h>
-#include <corona/kernel/event/i_event_stream.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/systems/mechanics/mechanics_system.h>
-#include <corona/systems/geometry/geometry_system.h>
+#include <kernel/event/i_event_bus.h>
+#include <kernel/event/i_event_stream.h>
+#include <resource/resource_manager.h>
+#include <systems/mechanics/mechanics_system.h>
+#include <systems/geometry/geometry_system.h>
 
 #include <algorithm>      // min,max,clamp,sort,unique
 #include <array>          // std::array（八叉树子节点）
@@ -26,13 +26,13 @@
 #include <utility>        // pair, move
 #include <vector>         // mechanics_data, collision_pairs 等
 
-#include "corona/shared_data_hub.h"  // 场景/几何/transform 集中存储
+#include "shared_data_hub.h"  // 场景/几何/transform 集中存储
 #include "ktm/ktm.h"                 // 向量矩阵四元数
 
 // Resource layer — 用于加载 LOD 碰撞网格
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/scene.h>
-#include <corona/resource/types/animation_pose.h>  // 骨骼动画求值（compute_pose / advance_anim_time）
+#include <resource/resource_manager.h>
+#include <resource/types/scene.h>
+#include <resource/types/animation_pose.h>  // 骨骼动画求值（compute_pose / advance_anim_time）
 // Note: do not depend on nanobind in the mechanics system. Callbacks provided
 // from the scripting layer are expected to manage GIL acquisition themselves.
 

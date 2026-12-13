@@ -1,6 +1,6 @@
 // A consumer that has the SDK headers and ktm, and nothing else. Compiling this proves the
 // public surface does not need an engine header, a third-party type or a source-tree path.
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 int main() {
     using namespace Corona::Sdk;

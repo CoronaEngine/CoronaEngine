@@ -11,7 +11,7 @@
  * - 线程生命周期：start/pause/resume/stop 与 tick 计数
  */
 
-#include <corona/kernel/system/systems_thread.h>
+#include <kernel/system/systems_thread.h>
 
 #include <atomic>
 #include <chrono>

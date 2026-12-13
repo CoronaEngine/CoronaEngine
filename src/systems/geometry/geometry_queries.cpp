@@ -1,5 +1,5 @@
-#include <corona/shared_data_hub.h>
-#include <corona/systems/geometry/geometry_system.h>
+#include <shared_data_hub.h>
+#include <systems/geometry/geometry_system.h>
 
 #include <mutex>
 #include <shared_mutex>

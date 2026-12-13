@@ -4,7 +4,7 @@
 // 真实片段的求值/切换由 tests/resource/test_animation_player.cpp 覆盖；这里验证公开入口
 // 的状态映射，不依赖模型导入与 GPU。
 // ============================================================================
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <cstdio>
 

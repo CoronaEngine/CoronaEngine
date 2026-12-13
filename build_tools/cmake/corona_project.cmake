@@ -24,20 +24,17 @@ include(corona_compile_config)      # Compiler settings, standards, and shared d
 include(corona_third_party)         # Conan-provided external dependency targets
 include(corona_ffmpeg)              # corona::ffmpeg + resource runtime DLL copying
 include(corona_add_system)          # Helper for adding system modules
+include(corona_add_host_program)    # Shared setup for example and consumer executables
 include(corona_runtime_deps)        # Runtime dependency collection and copy helpers
 include(corona_cef)
 
 # ------------------------------------------------------------------------------
 # Subdirectories
 # ------------------------------------------------------------------------------
-add_subdirectory(src)               # Core engine libraries and Vision renderer
+add_subdirectory(src)               # Core engine libraries, Vision renderer and the host app
 
 if(BUILD_CORONA_TESTING OR BUILD_TESTING)
     add_subdirectory(tests)         # Core engine module and integration tests
-endif()
-
-if(BUILD_CORONA_EXAMPLES)
-    add_subdirectory(examples)      # Example applications
 endif()
 
 corona_finalize_hotfix()
@@ -61,7 +58,7 @@ if(Python_VERSION)
 endif()
 
 message(STATUS "  Build runtime         : ${BUILD_CORONA_RUNTIME}")
-message(STATUS "  Build examples        : ${BUILD_CORONA_EXAMPLES}")
+message(STATUS "  Build host app        : ${BUILD_CORONA_EXAMPLES}")
 message(STATUS "  Build editor          : ${BUILD_CORONA_EDITOR}")
 message(STATUS "  Auto install deps     : ${CORONA_AUTO_INSTALL_PY_DEPS}")
 message(STATUS "================================================================================")

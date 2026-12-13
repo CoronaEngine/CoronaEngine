@@ -10,13 +10,13 @@
  * - 变换：命令叠加、快照发布、按 transform_handle 合并、销毁时丢弃待处理命令
  */
 
-#include <corona/ecs/structural_commands.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/mechanics/mechanics_commands.h>
-#include <corona/systems/mechanics/mechanics_structural_commands.h>
-#include <corona/systems/optics/optics_commands.h>
-#include <corona/systems/acoustics/acoustics_commands.h>
-#include <corona/systems/acoustics/acoustics_system.h>
+#include <ecs/structural_commands.h>
+#include <shared_data_hub.h>
+#include <systems/mechanics/mechanics_commands.h>
+#include <systems/mechanics/mechanics_structural_commands.h>
+#include <systems/optics/optics_commands.h>
+#include <systems/acoustics/acoustics_commands.h>
+#include <systems/acoustics/acoustics_system.h>
 
 #include <cstdio>
 #include <cstdint>

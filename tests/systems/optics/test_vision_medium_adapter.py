@@ -218,7 +218,7 @@ int main() {
             cpp, executable = Path(directory) / "mesh.cpp", Path(directory) / "mesh.exe"
             cpp.write_text(program, encoding="utf-8")
             built = subprocess.run([compiler, "-std=c++20", "-O0", "-I", str(ROOT),
-                                    "-I", str(ROOT / "include"), str(cpp), "-o", str(executable)],
+                                    "-I", str(ROOT / "include"), "-I", str(ROOT / "src"), str(cpp), "-o", str(executable)],
                                    capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             run = subprocess.run([str(executable)], capture_output=True, text=True)
@@ -491,7 +491,7 @@ int main() {
         with tempfile.TemporaryDirectory(prefix="import-adapter-", dir=TEMP) as directory:
             cpp, executable = Path(directory) / "adapter.cpp", Path(directory) / "adapter.exe"
             cpp.write_text(program, encoding="utf-8")
-            result = subprocess.run([compiler, "-std=c++20", "-O1", "-I", str(json_include()), "-I", str(ROOT), "-I", str(ROOT / "include"),
+            result = subprocess.run([compiler, "-std=c++20", "-O1", "-I", str(json_include()), "-I", str(ROOT), "-I", str(ROOT / "include"), "-I", str(ROOT / "src"),
                                      str(cpp), "-o", str(executable)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(executable)], capture_output=True, text=True)

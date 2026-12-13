@@ -1,5 +1,5 @@
-#include "corona/kernel/system/i_system_manager.h"
-#include "corona/kernel/system/system_base.h"
+#include "kernel/system/i_system_manager.h"
+#include "kernel/system/system_base.h"
 
 #include <atomic>
 #include <chrono>

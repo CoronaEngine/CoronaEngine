@@ -1,7 +1,7 @@
 # ==============================================================================
 # CoronaResource - Scene Resource Manager
 #
-# 引擎内唯一的资源导入 / 缓存 / 导出库。公共头在 include/corona/resource/，
+# 引擎内唯一的资源导入 / 缓存 / 导出库。头文件与实现在 src/resource/，
 # 私有实现（parser、编解码胶水）留在本目录。
 # ==============================================================================
 
@@ -44,35 +44,35 @@ set(CORONA_RESOURCE_MANAGER_SOURCE_FILES
 
 set(CORONA_RESOURCE_MANAGER_HEADER_FILES
     ### top-level header files ###
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/resource.h
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/resource_manager.h
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/resource_cache.h
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/parser_registry.h
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/model_import_options.h
+    ${PROJECT_SOURCE_DIR}/src/resource/resource.h
+    ${PROJECT_SOURCE_DIR}/src/resource/resource_manager.h
+    ${PROJECT_SOURCE_DIR}/src/resource/resource_cache.h
+    ${PROJECT_SOURCE_DIR}/src/resource/parser_registry.h
+    ${PROJECT_SOURCE_DIR}/src/resource/model_import_options.h
     ### cache ###
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/cache/lru_cache.h
+    ${PROJECT_SOURCE_DIR}/src/resource/cache/lru_cache.h
     ### resource types ###
     # animation
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/animation.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/animation.h
     # skeletal animation runtime pose evaluation (P1)
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/animation_pose.h
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/animation_player.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/animation_pose.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/animation_player.h
     # audio
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/audio.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/audio.h
     # binary
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/binary.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/binary.h
     # image
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/image.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/image.h
     # json
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/json.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/json.h
     # scene
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/scene.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/scene.h
     # video
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/video.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/video.h
     # text
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/text.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/text.h
     # model
-    ${PROJECT_SOURCE_DIR}/include/corona/resource/types/model.h
+    ${PROJECT_SOURCE_DIR}/src/resource/types/model.h
 )
 
 # Dependencies are resolved by Conan in build_tools/cmake/corona_third_party.cmake.
@@ -107,6 +107,7 @@ target_compile_features(CoronaResourceManager PUBLIC cxx_std_20)
 target_include_directories(CoronaResourceManager
     PUBLIC
     ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src
 )
 
 # Link dependencies

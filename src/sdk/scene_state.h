@@ -5,9 +5,7 @@
 // The scene keeps handles, not objects: every entity lives in the engine's ECS, and writes go
 // through the single-writer command channels.
 
-#include <corona/sdk/actor.h>
-#include <corona/sdk/camera.h>
-#include <corona/sdk/scene.h>
+#include <CoronaEngine.h>
 
 #include <cstdint>
 #include <future>

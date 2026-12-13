@@ -5,12 +5,12 @@
 // MechanicsDevice，并通过 profile 挂到 actor 上；参数映射、实体生命周期和
 // 已发布的力学快照都走通。
 // ============================================================================
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
-#include <corona/ecs/access.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/mechanics/mechanics_commands.h>
+#include <ecs/access.h>
+#include <ecs/structural_commands.h>
+#include <shared_data_hub.h>
+#include <systems/mechanics/mechanics_commands.h>
 
 #include <cstdio>
 #include <string>

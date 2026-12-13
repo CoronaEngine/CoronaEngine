@@ -1,4 +1,4 @@
-#include <corona/systems/script/python_lifecycle.h>
+#include <systems/script/python/python_lifecycle.h>
 
 #include <iostream>
 

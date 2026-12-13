@@ -16,7 +16,7 @@ add_executable(corona_vision_render_mode_config_tests
 )
 target_include_directories(corona_vision_render_mode_config_tests
     PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
         ${PROJECT_SOURCE_DIR}/src/systems/optics
         ${CMAKE_SOURCE_DIR}/src/vision
 )
@@ -67,7 +67,7 @@ add_executable(corona_vision_pipeline_key_tests
 )
 target_include_directories(corona_vision_pipeline_key_tests
     PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 target_link_libraries(corona_vision_pipeline_key_tests
     PRIVATE
@@ -83,7 +83,7 @@ add_executable(corona_vision_scene_resource_tests
 )
 target_include_directories(corona_vision_scene_resource_tests
     PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 target_link_libraries(corona_vision_scene_resource_tests
     PRIVATE
@@ -99,7 +99,7 @@ add_executable(corona_vision_interop_lifetime_tests
 )
 target_include_directories(corona_vision_interop_lifetime_tests
     PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
         ${PROJECT_SOURCE_DIR}/src/systems/optics
 )
 target_link_libraries(corona_vision_interop_lifetime_tests
@@ -113,7 +113,7 @@ set_tests_properties(VisionInteropLifetimeTests PROPERTIES
 
 add_executable(corona_vision_device_lifetime_tests test_vision_device_lifetime.cpp)
 target_include_directories(corona_vision_device_lifetime_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/src/vision)
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_device_lifetime_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionDeviceLifetimeTests COMMAND corona_vision_device_lifetime_tests)
@@ -126,7 +126,7 @@ add_executable(corona_vision_geometry_gpu_resource_tests
 )
 target_include_directories(corona_vision_geometry_gpu_resource_tests
     PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
         ${PROJECT_SOURCE_DIR}/src/systems/optics
         ${CMAKE_SOURCE_DIR}/src/vision
 )

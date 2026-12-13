@@ -1,4 +1,4 @@
-#include "corona/kernel/system/frame_graph.h"
+#include "kernel/system/frame_graph.h"
 
 #include <algorithm>
 #include <chrono>

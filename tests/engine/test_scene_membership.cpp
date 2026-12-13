@@ -10,11 +10,11 @@
 //   3. 重复加入幂等，不产生重复项
 //   4. 跨场景移动时旧场景缓存同样被重建
 // ============================================================================
-#include <corona/ecs/access.h>
-#include <corona/ecs/actor_world.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/geometry/scene_commands.h>
+#include <ecs/access.h>
+#include <ecs/actor_world.h>
+#include <ecs/structural_commands.h>
+#include <shared_data_hub.h>
+#include <systems/geometry/scene_commands.h>
 
 #include <cstdio>
 #include <vector>

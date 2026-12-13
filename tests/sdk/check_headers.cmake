@@ -1,7 +1,6 @@
-# Fails when a public SDK header pulls in something a consumer cannot have.
+# Fails when the public SDK header pulls in something a consumer cannot have.
 #
 # Rules:
-#   - `#include <corona/sdk/...>` is fine (the SDK's own headers).
 #   - `#include <ktm/ktm.h>` is fine (the only public third-party dependency).
 #   - Anything else containing a '/' is a leak: an engine-internal header or another dependency.
 #   - Any quoted include is a leak: it would resolve relative to the source tree.
@@ -28,7 +27,7 @@ foreach(_header IN LISTS _headers)
         elseif(_line MATCHES "^[ \t]*#[ \t]*include[ \t]*<([^>]+)>")
             set(_target "${CMAKE_MATCH_1}")
             if(_target MATCHES "/")
-                if(NOT _target MATCHES "^corona/sdk/" AND NOT _target STREQUAL "ktm/ktm.h")
+                if(NOT _target STREQUAL "ktm/ktm.h")
                     list(APPEND _violations "${_name}: external include: ${_target}")
                 endif()
             endif()
@@ -44,4 +43,4 @@ if(NOT _bad EQUAL 0)
     message(FATAL_ERROR "[sdk-headers] ${_bad} leaking include(s) in ${HEADER_DIR}")
 endif()
 
-message(STATUS "[sdk-headers] ${_count} public headers, no leaking includes")
+message(STATUS "[sdk-headers] ${_count} public header(s), no leaking includes")

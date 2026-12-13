@@ -1,12 +1,12 @@
 #pragma once
 
-#include <corona/concurrency/thread_pool.h>
-#include <corona/events/scene_system_events.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/systems/geometry/geometry_system.h>
-#include <corona/systems/mechanics/mechanics_system.h>
-#include <corona/resource/types/scene.h>
-#include <corona/shared_data_hub.h>
+#include <concurrency/thread_pool.h>
+#include <events/scene_system_events.h>
+#include <resource/resource_manager.h>
+#include <systems/geometry/geometry_system.h>
+#include <systems/mechanics/mechanics_system.h>
+#include <resource/types/scene.h>
+#include <shared_data_hub.h>
 
 #include <algorithm>
 #include <atomic>
@@ -314,7 +314,7 @@ struct DeferredIkTargetUpdate {
     std::uint64_t configuration_revision = 0;
 };
 
-// 注意：八叉树实现已迁移到 include/corona/spatial/octree.h，由 GeometrySystem 持有并维护。
+// 注意：八叉树实现已迁移到 src/systems/geometry/octree.h，由 GeometrySystem 持有并维护。
 // MechanicsSystem 仅作为消费者使用（宽相候选对生成仍可复用该通用实现）。
 
 inline bool same_transform(const ModelTransform& a, const ModelTransform& b) {

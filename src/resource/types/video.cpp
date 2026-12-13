@@ -1,4 +1,4 @@
-#include "corona/resource/types/video.h"
+#include "resource/types/video.h"
 
 #include "horizon/core/logging.h"
 

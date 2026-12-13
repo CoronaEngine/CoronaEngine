@@ -1,4 +1,4 @@
-#include "corona/resource/types/json.h"
+#include "resource/types/json.h"
 
 namespace Corona::Resource {
 

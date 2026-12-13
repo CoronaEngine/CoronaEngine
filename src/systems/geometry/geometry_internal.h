@@ -1,13 +1,13 @@
 #pragma once
 
-#include <corona/kernel/entity_id.h>
-#include <corona/spatial/octree.h>
-#include <corona/systems/geometry/actor_cache.h>
-#include <corona/systems/geometry/geometry_mesh_builder.h>
-#include <corona/systems/geometry/geometry_system.h>
-#include <corona/resource/types/scene.h>
+#include <kernel/entity_id.h>
+#include <systems/geometry/octree.h>
+#include <systems/geometry/actor_cache.h>
+#include <systems/geometry/geometry_mesh_builder.h>
+#include <systems/geometry/geometry_system.h>
+#include <resource/types/scene.h>
 
-#include <corona/concurrency/thread_pool.h>
+#include <concurrency/thread_pool.h>
 
 #include <algorithm>
 #include <atomic>

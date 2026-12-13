@@ -4,7 +4,7 @@ add_executable(corona_actor_editor_sync_tests
 
 target_include_directories(corona_actor_editor_sync_tests
     PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 
 target_link_libraries(corona_actor_editor_sync_tests
@@ -20,7 +20,7 @@ add_executable(corona_peer_liveness_tests
 
 target_include_directories(corona_peer_liveness_tests
     PRIVATE
-        ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 
 add_test(NAME PeerLivenessTests COMMAND corona_peer_liveness_tests)
@@ -80,7 +80,7 @@ add_executable(corona_collaboration_state_tests
     test_collaboration_state.cpp
     ${PROJECT_SOURCE_DIR}/src/systems/network/collaboration_state.cpp
 )
-target_include_directories(corona_collaboration_state_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_include_directories(corona_collaboration_state_tests PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 add_test(NAME CollaborationStateTests COMMAND corona_collaboration_state_tests)
 
 # 夹具写在 TEMP 时会被本机策略拒绝，统一指到构建目录。

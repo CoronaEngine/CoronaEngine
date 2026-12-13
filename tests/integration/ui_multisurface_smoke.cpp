@@ -1,15 +1,15 @@
 #include <SDL3/SDL.h>
-#include <corona/ecs/structural_commands.h>
+#include <ecs/structural_commands.h>
 #include <process.h>
 
-#include <corona/systems/display/display_system.h>
-#include <corona/systems/display/display_frame_commands.h>
-#include <corona/systems/display/display_surface_commands.h>
-#include <corona/kernel/core/kernel_context.h>
-#include <corona/systems/ui/quad_compositor.h>
-#include <corona/systems/ui/vulkan_backend.h>
-#include <corona/events/display_system_events.h>
-#include <corona/shared_data_hub.h>
+#include <systems/display/display_system.h>
+#include <systems/display/display_frame_commands.h>
+#include <systems/display/display_surface_commands.h>
+#include <kernel/core/kernel_context.h>
+#include <systems/ui/vulk/quad_compositor.h>
+#include <systems/ui/vulk/vulkan_backend.h>
+#include <events/display_system_events.h>
+#include <shared_data_hub.h>
 #include "../../src/systems/common/render_resource_bindings.h"
 #include "../../src/systems/display/presentation_surface.h"
 

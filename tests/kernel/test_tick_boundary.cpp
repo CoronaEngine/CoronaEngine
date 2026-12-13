@@ -12,7 +12,7 @@
  * - 未设置钩子时行为完全不变
  */
 
-#include <corona/kernel/system/systems_thread.h>
+#include <kernel/system/systems_thread.h>
 
 #include <atomic>
 #include <chrono>

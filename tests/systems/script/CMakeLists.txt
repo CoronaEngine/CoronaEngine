@@ -2,7 +2,7 @@ add_executable(corona_python_dynamic_binding_tests
     test_python_dynamic_binding.cpp
 )
 target_include_directories(corona_python_dynamic_binding_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
     ${PROJECT_SOURCE_DIR}/src/systems/script/python
 )
 target_link_libraries(corona_python_dynamic_binding_tests PRIVATE
@@ -15,7 +15,7 @@ add_executable(corona_python_lifecycle_tests
     test_python_lifecycle.cpp
 )
 target_include_directories(corona_python_lifecycle_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME PythonLifecycleTests COMMAND corona_python_lifecycle_tests)
 
@@ -23,7 +23,7 @@ add_executable(corona_python_runtime_coordinator_tests
     test_python_runtime_coordinator.cpp
 )
 target_include_directories(corona_python_runtime_coordinator_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 target_link_libraries(corona_python_runtime_coordinator_tests PRIVATE
     corona::python::runtime
@@ -42,7 +42,7 @@ add_executable(corona_python_path_config_tests
     ${PROJECT_SOURCE_DIR}/src/systems/script/python/python_path_config.cpp
 )
 target_include_directories(corona_python_path_config_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME PythonPathConfigTests COMMAND corona_python_path_config_tests)
 

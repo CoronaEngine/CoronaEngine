@@ -8,7 +8,7 @@
 // The engine is a process singleton, so `tick()` stays on the thread that initialized it (main);
 // every other thread only calls the SDK.
 
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <atomic>
 #include <cstdio>

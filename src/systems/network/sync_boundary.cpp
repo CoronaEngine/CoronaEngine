@@ -1,10 +1,10 @@
-#include <corona/systems/network/sync_boundary.h>
+#include <systems/network/sync_boundary.h>
 
-#include <corona/ecs/access.h>
-#include <corona/ecs/components.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/optics/optics_commands.h>
+#include <ecs/access.h>
+#include <ecs/components.h>
+#include <ecs/structural_commands.h>
+#include <shared_data_hub.h>
+#include <systems/optics/optics_commands.h>
 
 #include <horizon/core/logging.h>
 

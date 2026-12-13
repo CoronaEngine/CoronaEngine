@@ -1,4 +1,4 @@
-#include "corona/resource/types/scene.h"
+#include "resource/types/scene.h"
 
 #include <algorithm>
 #include <array>
@@ -13,9 +13,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include "corona/resource/types/image.h"
-#include "corona/resource/types/animation_pose.h"
-#include "corona/resource/types/animation.h"
+#include "resource/types/image.h"
+#include "resource/types/animation_pose.h"
+#include "resource/types/animation.h"
 #include <stdexcept>
 #include "parse_assimp.h"
 

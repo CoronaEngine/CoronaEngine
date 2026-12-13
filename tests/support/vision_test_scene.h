@@ -2,8 +2,8 @@
 
 // Test fixtures construct renderer objects in memory. Production Vision has no
 // scene-file importer; mesh fixtures use Corona's ordinary resource importer.
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/scene.h>
+#include <resource/resource_manager.h>
+#include <resource/types/scene.h>
 #include "vision_test_config.h"
 #include "base/mgr/global.h"
 #include "base/mgr/pipeline.h"

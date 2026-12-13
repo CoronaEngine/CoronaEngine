@@ -1,5 +1,5 @@
-#include <corona/ecs/structural_commands.h>
-#include <corona/systems/optics/optics_commands.h>
+#include <ecs/structural_commands.h>
+#include <systems/optics/optics_commands.h>
 
 int main() {
     auto& hub = Corona::SharedDataHub::instance();

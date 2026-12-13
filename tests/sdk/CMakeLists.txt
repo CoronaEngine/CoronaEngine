@@ -78,7 +78,7 @@ if(NOT Python_BASE_PREFIX)
         "the embedded interpreter at its standard library")
 endif()
 add_executable(corona_sdk_editor_signal_tests test_editor_signal_e2e.cpp)
-target_include_directories(corona_sdk_editor_signal_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_include_directories(corona_sdk_editor_signal_tests PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_sdk_editor_signal_tests PRIVATE
     corona::sdk_bridge
     corona::sdk_full
@@ -184,7 +184,7 @@ set_tests_properties(SdkAnimationTests PROPERTIES TIMEOUT 180)
 
 # The public headers must compile for a consumer that has ktm and nothing else.
 add_executable(corona_sdk_header_consumer consumer.cpp)
-target_include_directories(corona_sdk_header_consumer PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_include_directories(corona_sdk_header_consumer PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_sdk_header_consumer PRIVATE ktm::ktm)
 target_compile_features(corona_sdk_header_consumer PRIVATE cxx_std_20)
 add_test(NAME SdkHeaderConsumer COMMAND corona_sdk_header_consumer)
@@ -192,5 +192,5 @@ add_test(NAME SdkHeaderConsumer COMMAND corona_sdk_header_consumer)
 # No public header may include an engine header, a quoted path, or a dependency other than ktm.
 add_test(NAME SdkHeaderGuard
          COMMAND ${CMAKE_COMMAND}
-                 -DHEADER_DIR=${PROJECT_SOURCE_DIR}/include/corona/sdk
+                 -DHEADER_DIR=${PROJECT_SOURCE_DIR}/include
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_headers.cmake)

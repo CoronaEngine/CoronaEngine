@@ -1,8 +1,8 @@
-#include "corona/resource/types/model.h"
+#include "resource/types/model.h"
 
 #include <assimp/scene.h>
 
-#include "corona/resource/resource_manager.h"
+#include "resource/resource_manager.h"
 
 namespace Corona::Resource {
 

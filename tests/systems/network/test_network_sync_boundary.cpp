@@ -11,14 +11,14 @@
 //     index snapshot on the network thread + O(1) per entity on the boundary"; the
 //     benchmark prints the before/after numbers.
 
-#include <corona/ecs/access.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/network/network_identity.h>
-#include <corona/systems/network/protocol.h>
-#include <corona/systems/network/sync_boundary.h>
-#include <corona/systems/network/sync_codec.h>
-#include <corona/systems/network/sync_engine.h>
+#include <ecs/access.h>
+#include <ecs/structural_commands.h>
+#include <shared_data_hub.h>
+#include <systems/network/network_identity.h>
+#include <systems/network/protocol.h>
+#include <systems/network/sync_boundary.h>
+#include <systems/network/sync_codec.h>
+#include <systems/network/sync_engine.h>
 
 #include <algorithm>
 #include <atomic>

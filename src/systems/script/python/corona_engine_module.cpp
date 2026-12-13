@@ -1,4 +1,4 @@
-#include <corona/systems/script/engine_scripts.h>
+#include "systems/script/python/engine_scripts.h"
 #include <nanobind/nanobind.h>
 #include "dynamic_bindings.h"
 

@@ -1,6 +1,6 @@
 #include <horizon/core/logging.h>
-#include <corona/systems/script/python_api.h>
-#include <corona/systems/script/script_system.h>
+#include "systems/script/python/python_api.h"
+#include <systems/script/script_system.h>
 #if defined(_WIN32)
 #include <windows.h>
 #endif

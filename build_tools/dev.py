@@ -110,6 +110,12 @@ VISION_TEST_TARGETS = {
     "corona_vision_device_lifetime_tests",
     "corona_vision_geometry_gpu_resource_tests",
 }
+# Consumer programs that live under tests/examples/: they build with the test
+# family even though their names do not end in `_tests`.
+TEST_CONSUMER_TARGETS = {
+    "corona_sdk_scene",
+    "corona_python_bridge",
+}
 
 
 def target_family_for_target(target: str) -> str:
@@ -120,7 +126,8 @@ def target_family_for_target(target: str) -> str:
         return "vision-tests"
     if target.startswith("vision-"):
         return "vision"
-    if lowered.endswith("_tests") or target == "corona_ui_multisurface_smoke":
+    if (lowered.endswith("_tests") or lowered.endswith("_smoke")
+            or lowered in TEST_CONSUMER_TARGETS):
         return "tests"
     return "core"
 

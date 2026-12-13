@@ -1,5 +1,5 @@
 #include "mechanics_internal.h"
-#include <corona/kernel/entity_id.h>
+#include <kernel/entity_id.h>
 #include "gpu_performance.h"
 #include "ik_runtime.h"
 

@@ -1,9 +1,9 @@
-#include <corona/systems/network/peer_manager.h>
+#include <systems/network/peer_manager.h>
 
 #include <enet/enet.h>
 #include <horizon/core/logging.h>
-#include <corona/systems/network/peer_liveness.h>
-#include <corona/systems/network/peer_list_utils.h>
+#include <systems/network/peer_liveness.h>
+#include <systems/network/peer_list_utils.h>
 
 #include <algorithm>
 #include <chrono>

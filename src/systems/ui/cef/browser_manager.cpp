@@ -12,7 +12,7 @@
 #include "cef_process.h"
 #include "cef_osr_mode.h"
 #include "horizon/core/logging.h"
-#include "corona/systems/ui/camera_viewport_manager.h"
+#include "systems/ui/camera_viewport_manager.h"
 
 namespace Corona::Systems::UI {
 

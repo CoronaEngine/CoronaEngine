@@ -1,5 +1,5 @@
-#include <corona/systems/ui/imgui_renderer.h>
-#include <corona/systems/ui/vulkan_backend.h>
+#include <systems/ui/imgui/imgui_renderer.h>
+#include <systems/ui/vulk/vulkan_backend.h>
 
 #include "imgui_draw_packet.h"
 #include "cef/browser_manager.h"

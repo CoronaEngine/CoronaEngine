@@ -2,7 +2,7 @@
 # FFmpeg integration
 #
 # Included by corona_project.cmake before any subdirectory is added, so both the
-# resource library (src/resource) and corona_add_example() can use it.
+# resource library (src/resource) and corona_add_host_program() can use it.
 #
 # FFmpeg is resolved by Conan. This module gathers the libav* component targets
 # behind the corona::ffmpeg aggregate and exposes corona_resource_copy_runtime_dlls()

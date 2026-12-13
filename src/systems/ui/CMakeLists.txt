@@ -42,9 +42,9 @@ cef/dynamic_bridge.cpp
     sdl/sdl_utils.cpp
     sdl/sdl_window_manager.cpp
 
-    ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/vulkan_backend.h
-    ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/cef_runtime.h
-    ${PROJECT_SOURCE_DIR}/include/corona/systems/ui/quad_compositor.h
+    ${PROJECT_SOURCE_DIR}/src/systems/ui/vulk/vulkan_backend.h
+    ${PROJECT_SOURCE_DIR}/src/systems/ui/cef/cef_runtime.h
+    ${PROJECT_SOURCE_DIR}/src/systems/ui/vulk/quad_compositor.h
 )
 
 
@@ -109,12 +109,6 @@ endif()
 
 target_compile_definitions(corona_ui_system PUBLIC VK_NO_PROTOTYPES)
 target_link_libraries(corona_ui_system PRIVATE corona::imgui)
-
-# UI consumes Script's headers directly (script_system.h, script_input.h, ...),
-# so the Script include directory stays private to UI.
-target_include_directories(corona_ui_system PRIVATE
-    ${PROJECT_SOURCE_DIR}/src/systems/script/include
-)
 
 helicon_compile_shaders(corona_ui_system
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../common/raster_geometry.slang"

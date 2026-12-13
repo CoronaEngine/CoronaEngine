@@ -15,7 +15,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_ENGINE = ROOT / "build/conan/examples/relwithdebinfo/examples/engine/RelWithDebInfo"
+DEFAULT_ENGINE = ROOT / "build/conan/examples/relwithdebinfo/src/RelWithDebInfo"
 DEFAULT_PAGE = ROOT / "tests/fixtures/game_page/index.html"
 SKIP_DIRS = {"tests", "__pycache__"}
 

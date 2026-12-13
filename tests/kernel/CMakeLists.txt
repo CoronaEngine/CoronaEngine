@@ -4,7 +4,7 @@ add_executable(corona_entity_world_tests
     test_entity_world.cpp
 )
 target_include_directories(corona_entity_world_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 target_link_libraries(corona_entity_world_tests PRIVATE EnTT::EnTT)
 add_test(NAME EntityWorldTests
@@ -15,7 +15,7 @@ add_executable(corona_actor_world_tests
     test_actor_world.cpp
 )
 target_include_directories(corona_actor_world_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 target_link_libraries(corona_actor_world_tests PRIVATE EnTT::EnTT ktm::ktm)
 add_test(NAME ActorWorldTests

@@ -7,13 +7,13 @@
 #include <vector>
 
 #include "horizon/core/logging.h"
-#include "corona/kernel/core/kernel_context.h"
-#include "corona/kernel/event/i_event_bus.h"
-#include "corona/kernel/event/i_event_stream.h"
-#include "corona/kernel/system/i_system_context.h"
-#include "corona/kernel/system/i_system_manager.h"
-#include "corona/kernel/system/system_base.h"
-#include "corona/kernel/system/systems_thread.h"
+#include "kernel/core/kernel_context.h"
+#include "kernel/event/i_event_bus.h"
+#include "kernel/event/i_event_stream.h"
+#include "kernel/system/i_system_context.h"
+#include "kernel/system/i_system_manager.h"
+#include "kernel/system/system_base.h"
+#include "kernel/system/systems_thread.h"
 
 namespace Corona::Kernel {
 

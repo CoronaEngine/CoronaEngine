@@ -1,15 +1,15 @@
-#include <corona/events/acoustics_system_events.h>
-#include <corona/kernel/core/kernel_context.h>
-#include <corona/kernel/event/i_event_bus.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/audio.h>
-#include <corona/sdk/scene.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/acoustics/acoustics_commands.h>
-#include <corona/systems/geometry/scene_commands.h>
-#include <corona/systems/optics/environment_commands.h>
-#include <corona/utils/path_utils.h>
+#include <events/acoustics_system_events.h>
+#include <kernel/core/kernel_context.h>
+#include <kernel/event/i_event_bus.h>
+#include <ecs/structural_commands.h>
+#include <resource/resource_manager.h>
+#include <resource/types/audio.h>
+#include <CoronaEngine.h>
+#include <shared_data_hub.h>
+#include <systems/acoustics/acoustics_commands.h>
+#include <systems/geometry/scene_commands.h>
+#include <systems/optics/environment_commands.h>
+#include <utils/path_utils.h>
 
 #include <algorithm>
 #include <utility>

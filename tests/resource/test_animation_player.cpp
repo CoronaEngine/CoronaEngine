@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "corona/resource/types/animation_player.h"
+#include "resource/types/animation_player.h"
 
 using namespace Corona::Resource;
 

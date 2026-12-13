@@ -1,12 +1,11 @@
-#include <corona/sdk/bridge.h>
+#include <CoronaEngine.h>
 
-#include <corona/sdk/corona_sdk.h>
-#include <corona/resource/resource_manager.h>
+#include <resource/resource_manager.h>
 
 #include <horizon/core/logging.h>
 
-#include <corona/systems/editor_signal.h>
-#include <corona/systems/ui/dynamic_bridge.h>
+#include <systems/common/editor_signal.h>
+#include <systems/ui/cef/dynamic_bridge.h>
 
 #include <cmath>
 #include <filesystem>

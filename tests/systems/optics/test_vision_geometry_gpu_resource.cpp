@@ -1,4 +1,4 @@
-#include <corona/systems/optics/vision_scene_resource.h>
+#include <systems/optics/vision_scene_resource.h>
 
 #include "base/import/parameter_set.h"
 #include "base/import/project_desc.h"

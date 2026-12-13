@@ -1,6 +1,6 @@
 #include "dynamic_bindings.h"
 
-#include <corona/dynamic_binding.h>
+#include <dynamic_binding/dynamic_binding.h>
 
 #include <nanobind/stl/string.h>
 

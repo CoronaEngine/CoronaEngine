@@ -1,6 +1,6 @@
 #include "cef_client.h"
 #include "cef_paths.h"
-#include <corona/utils/runtime_paths.h>
+#include <utils/runtime_paths.h>
 
 #if defined(_WIN32)
 #include <windows.h>

@@ -1,6 +1,6 @@
-#include <corona/sdk/corona_sdk.h>
-#include <corona/systems/optics/optics_commands.h>
-#include <corona/kernel/core/kernel_context.h>
+#include <CoronaEngine.h>
+#include <systems/optics/optics_commands.h>
+#include <kernel/core/kernel_context.h>
 #include <nlohmann/json.hpp>
 
 #include <cmath>

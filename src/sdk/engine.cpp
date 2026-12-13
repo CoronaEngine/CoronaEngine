@@ -1,12 +1,12 @@
-#include <corona/sdk/engine.h>
+#include <CoronaEngine.h>
 
-#include <corona/ecs/structural_commands.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/systems/geometry/scene_commands.h>
-#include <corona/systems/mechanics/mechanics_structural_commands.h>
-#include <corona/systems/optics/environment_commands.h>
-#include <corona/engine.h>
-#include <corona/scene_runtime.h>
+#include <ecs/structural_commands.h>
+#include <resource/resource_manager.h>
+#include <systems/geometry/scene_commands.h>
+#include <systems/mechanics/mechanics_structural_commands.h>
+#include <systems/optics/environment_commands.h>
+#include <engine.h>
+#include <scene_runtime.h>
 #include "scene_state.h"
 
 #include <algorithm>

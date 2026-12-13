@@ -1,7 +1,7 @@
 // Runtime argument validation and the dynamic registry, without CEF: these are the pieces the
 // V8 handler relies on, so they are worth testing on their own.
 
-#include <corona/dynamic_binding.h>
+#include <dynamic_binding/dynamic_binding.h>
 
 #include <cstdio>
 #include <string>

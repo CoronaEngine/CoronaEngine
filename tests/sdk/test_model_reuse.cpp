@@ -2,7 +2,7 @@
 // finishes, actors created from it skip the import entirely (their geometry is built from the
 // shared resource), and the resource stays pinned until the last reference goes away.
 
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <cstdio>
 

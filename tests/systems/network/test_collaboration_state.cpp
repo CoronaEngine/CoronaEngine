@@ -1,4 +1,4 @@
-#include <corona/systems/network/collaboration_state.h>
+#include <systems/network/collaboration_state.h>
 #include <stdexcept>
 
 void check(bool condition) {

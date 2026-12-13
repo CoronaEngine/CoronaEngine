@@ -1,10 +1,10 @@
-#include <corona/systems/optics/optics_system.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/animation_pose.h>
-#include <corona/kernel/system/i_system_context.h>
-#include <corona/systems/geometry/geometry_system.h>
-#include <corona/systems/mechanics/mechanics_system.h>
+#include <systems/optics/optics_system.h>
+#include <ecs/structural_commands.h>
+#include <resource/resource_manager.h>
+#include <resource/types/animation_pose.h>
+#include <kernel/system/i_system_context.h>
+#include <systems/geometry/geometry_system.h>
+#include <systems/mechanics/mechanics_system.h>
 #include "gpu_skinning.h"
 #include "vision/vision_camera_adapter.h"
 #include "vision/vision_geometry_adapter.h"

@@ -2,10 +2,10 @@
 // boundary, so `tick()` must not sit out the 200ms boundary budget waiting for a frame that no
 // single thread produces. It still has to pace the host.
 
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
-#include <corona/ecs/structural_commands.h>
-#include <corona/engine.h>
+#include <ecs/structural_commands.h>
+#include <engine.h>
 
 #include <chrono>
 #include <cstdio>

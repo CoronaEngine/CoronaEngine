@@ -1,4 +1,4 @@
-#include <corona/kernel/runtime_context.h>
+#include <kernel/core/runtime_context.h>
 
 namespace Corona {
 

@@ -30,7 +30,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-TARGET_DIR_REL = Path("build/conan/examples/release/examples/engine/Release")
+TARGET_DIR_REL = Path("build/conan/examples/release/src/Release")
 
 # 包根目录下允许出现的东西。目录整体收，文件按扩展名胜出。
 INCLUDE_DIRS = (
@@ -53,7 +53,9 @@ INCLUDE_GLOBS = (
 
 # Python 桥接 DLL 与编辑器不是同一个 target，落在输出根下的另一个子目录里，
 # 所以上面的白名单收不到，需要单独定位后放到包根（与 exe 同级才能被找到）。
-BRIDGE_REL = Path("examples/python_bridge/Release/corona_python_bridge.dll")
+# The bridge is a consumer program: it lives under tests/examples/ and is built
+# with the test family, while the editor host is an examples-family target.
+BRIDGE_REL = Path("tests/examples/python_bridge/Release/corona_python_bridge.dll")
 BRIDGE_NAME = "corona_python_bridge.dll"
 
 # 一定要剔除的：调试符号、导入库、用户态缓存、日志。
@@ -162,9 +164,9 @@ def find_build_dir(explicit: str | None) -> Path:
     candidate = REPO / TARGET_DIR_REL
     if candidate.is_dir():
         return candidate
-    # 退一步：任何 examples/*/examples/engine/* 里放 exe 的最新目录
+    # 退一步：任何 examples/*/src/* 里放 exe 的最新目录（宿主程序现在在 src/ 下构建）
     found = sorted(
-        (p for p in (REPO / "build/conan/examples").glob("*/examples/engine/*") if p.is_dir()),
+        (p for p in (REPO / "build/conan/examples").glob("*/src/*") if p.is_dir()),
         key=lambda p: p.stat().st_mtime, reverse=True)
     for path in found:
         if (path / "corona_engine.exe").is_file():
@@ -182,8 +184,11 @@ def find_python_bridge(build_dir: Path) -> Path | None:
         candidate = parents[2] / BRIDGE_REL
         if candidate.is_file():
             return candidate
+    # The engine host is built with the examples family and the bridge with the
+    # test family, so search both build roots.
     found = sorted(
-        (p for p in (REPO / "build/conan/examples").glob(f"*/{BRIDGE_REL.as_posix()}")
+        (p for family in ("examples", "tests")
+         for p in (REPO / "build/conan" / family).glob(f"*/{BRIDGE_REL.as_posix()}")
          if p.is_file()),
         key=lambda p: p.stat().st_mtime, reverse=True)
     return found[0] if found else None
@@ -389,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[package] Python 桥接 DLL {bridge}（{human(bridge.stat().st_size)}）")
     else:
         print("[package] 警告：没找到 corona_python_bridge.dll，包里将不含 Python 直调能力；"
-              "先构建它：cmake --build --preset examples-release --parallel 12 "
+              "先构建它：cmake --build --preset tests-release --parallel 12 "
               "--target corona_python_bridge", file=sys.stderr)
 
     picked = collect(build_dir, trim_locales=not args.keep_all_locales, bridge=bridge)

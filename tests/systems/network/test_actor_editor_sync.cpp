@@ -1,7 +1,7 @@
-#include <corona/systems/network/actor_editor_sync.h>
-#include <corona/systems/network/actor_editor_payload.h>
-#include <corona/systems/network/scoped_bool_override.h>
-#include <corona/systems/network/scene_snapshot_policy.h>
+#include <systems/network/actor_editor_sync.h>
+#include <systems/network/actor_editor_payload.h>
+#include <systems/network/scoped_bool_override.h>
+#include <systems/network/scene_snapshot_policy.h>
 
 #include <iostream>
 

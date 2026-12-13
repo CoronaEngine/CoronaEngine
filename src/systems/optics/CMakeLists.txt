@@ -18,8 +18,8 @@ corona_add_system(optics
         vision/vision_light_adapter.h
         vision/vision_render_mode_config.cpp
         vision/vision_render_mode_config.h
-        ${PROJECT_SOURCE_DIR}/include/corona/systems/optics/vision_pipeline_key.h
-        ${PROJECT_SOURCE_DIR}/include/corona/systems/optics/vision_scene_resource.h
+        ${PROJECT_SOURCE_DIR}/src/systems/optics/vision_pipeline_key.h
+        ${PROJECT_SOURCE_DIR}/src/systems/optics/vision_scene_resource.h
         vision/vision_interop_lifetime.h
         vision/vision_auto_exposure.h
         vision/vision_display_sampling.h

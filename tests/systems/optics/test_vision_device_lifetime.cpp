@@ -1,6 +1,6 @@
 // Exercise the real Optics shutdown path with a CPU-only Device handle/deleter.
 // No backend plugin or GPU device is created by this test.
-#include <corona/systems/optics/optics_system.h>
+#include <systems/optics/optics_system.h>
 #include "base/mgr/global.h"
 #include "rhi/device.h"
 

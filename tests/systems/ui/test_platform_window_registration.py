@@ -26,8 +26,8 @@ inline SDL_WindowID SDL_GetWindowID(SDL_Window* window) { return window->id; }
 ''', encoding='utf-8')
     harness = tmp_path / 'registration.cpp'
     harness.write_text('''
-#include <corona/systems/ui/sdl_window_manager.h>
-#include <corona/systems/display/display_surface_commands.h>
+#include <systems/ui/sdl/sdl_window_manager.h>
+#include <systems/display/display_surface_commands.h>
 #include <iostream>
 namespace Corona::Kernel {
 struct KernelContext {
@@ -76,7 +76,7 @@ int main() {
         output.write('\nnamespace Corona::Systems::UI {\n' + source[lookup_start:lookup_end] + '\n}\n')
     executable = tmp_path / 'registration.exe'
     built = subprocess.run([compiler, '-std=c++20', '-I' + str(tmp_path),
-                            '-I' + str(ROOT / 'include'), str(harness),
+                            '-I' + str(ROOT / 'include'), '-I' + str(ROOT / 'src'), str(harness),
                             str(ROOT / 'src/systems/ui/ui_surface_lifecycle.cpp'),
                             '-o', str(executable)], capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr

@@ -1,7 +1,7 @@
 #pragma once
 
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/image.h>
+#include <resource/resource_manager.h>
+#include <resource/types/image.h>
 #include <nlohmann/json.hpp>
 #include "base/mgr/global.h"
 #include "base/mgr/pipeline.h"

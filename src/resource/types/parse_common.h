@@ -18,7 +18,7 @@
 #include <vector>
 
 #include "horizon/core/logging.h"
-#include "corona/resource/types/scene.h"
+#include "resource/types/scene.h"
 
 namespace Corona::Resource {
 

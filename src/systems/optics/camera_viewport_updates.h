@@ -1,6 +1,6 @@
 #pragma once
 
-#include <corona/shared_data_hub.h>
+#include <shared_data_hub.h>
 
 #include <algorithm>
 #include <utility>

@@ -1,9 +1,9 @@
 #include <horizon/core/logging.h>
-#include <corona/diagnostics/thread_phase.h>
-#include <corona/systems/geometry/geometry_system.h>
-#include <corona/systems/mechanics/mechanics_commands.h>
-#include <corona/systems/mechanics/mechanics_structural_commands.h>
-#include <corona/systems/mechanics/mechanics_system.h>
+#include <diagnostics/thread_phase.h>
+#include <systems/geometry/geometry_system.h>
+#include <systems/mechanics/mechanics_commands.h>
+#include <systems/mechanics/mechanics_structural_commands.h>
+#include <systems/mechanics/mechanics_system.h>
 
 #include <algorithm>
 #include <chrono>

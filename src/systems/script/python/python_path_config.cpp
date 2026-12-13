@@ -1,8 +1,8 @@
 //
 // Created by 25473 on 2025/11/19.
 //
-#include <corona/systems/script/python/python_path_config.h>
-#include <corona/utils/runtime_paths.h>
+#include <systems/script/python/python_path_config.h>
+#include <utils/runtime_paths.h>
 
 #include <algorithm>
 #include <cstdlib>

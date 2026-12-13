@@ -1,9 +1,9 @@
-#include <corona/sdk/camera.h>
+#include <CoronaEngine.h>
 
-#include <corona/ecs/structural_commands.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/geometry/scene_commands.h>
-#include <corona/systems/optics/vision_settings.h>
+#include <ecs/structural_commands.h>
+#include <shared_data_hub.h>
+#include <systems/geometry/scene_commands.h>
+#include <systems/optics/vision_settings.h>
 
 #include "scene_state.h"
 #include "../systems/common/vision_restir_settings.h"

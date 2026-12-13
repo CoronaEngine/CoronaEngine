@@ -1,8 +1,8 @@
 #include <horizon/core/logging.h>
-#include <corona/systems/editor_signal.h>
-#include <corona/systems/script/engine_scripts.h>
-#include <corona/systems/script/python_runtime_coordinator.h>
-#include <corona/systems/script/script_input.h>
+#include <systems/common/editor_signal.h>
+#include "systems/script/python/engine_scripts.h"
+#include <systems/script/python/python_runtime_coordinator.h>
+#include <systems/script/script_input.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>

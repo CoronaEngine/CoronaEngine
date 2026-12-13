@@ -1,7 +1,7 @@
-#include <corona/systems/optics/vision_settings.h>
+#include <systems/optics/vision_settings.h>
 
-#include <corona/systems/optics/optics_commands.h>
-#include <corona/shared_data_hub.h>
+#include <systems/optics/optics_commands.h>
+#include <shared_data_hub.h>
 #include <horizon/core/logging.h>
 #include <nlohmann/json.hpp>
 

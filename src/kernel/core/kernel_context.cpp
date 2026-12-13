@@ -1,4 +1,4 @@
-#include "corona/kernel/core/kernel_context.h"
+#include "kernel/core/kernel_context.h"
 
 #include <memory>
 #include <mutex>

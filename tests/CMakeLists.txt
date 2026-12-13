@@ -42,3 +42,6 @@ endif()
 add_subdirectory(sdk)
 add_subdirectory(sdk_bridge)
 add_subdirectory(integration)
+# Consumer programs that used to live under examples/ (bridge_smoke,
+# python_bridge, sdk_scene, shared_sdk_smoke).
+add_subdirectory(examples)

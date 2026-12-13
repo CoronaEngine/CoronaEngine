@@ -1,4 +1,4 @@
-#include "corona/resource/resource_cache.h"
+#include "resource/resource_cache.h"
 
 #include "horizon/core/logging.h"
 

@@ -1,11 +1,11 @@
 #include "vision_geometry_adapter.h"
 
 #include <horizon/core/logging.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/scene.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/geometry/model_node_geometry.h>
-#include <corona/systems/geometry/model_node_import.h>
+#include <resource/resource_manager.h>
+#include <resource/types/scene.h>
+#include <shared_data_hub.h>
+#include <systems/geometry/model_node_geometry.h>
+#include <systems/geometry/model_node_import.h>
 
 #include <cmath>
 #include <cstddef>

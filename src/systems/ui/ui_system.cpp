@@ -1,14 +1,14 @@
-#include <corona/diagnostics/thread_phase.h>
-#include <corona/kernel/core/kernel_context.h>
-#include <corona/kernel/system/i_system_manager.h>
+#include <diagnostics/thread_phase.h>
+#include <kernel/core/kernel_context.h>
+#include <kernel/system/i_system_manager.h>
 #include <horizon/core/logging.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/script/script_system.h>
-#include <corona/systems/ui/camera_viewport_manager.h>
-#include <corona/systems/ui/display_config.h>
-#include <corona/systems/ui/sdl_window_manager.h>
-#include <corona/systems/ui/ui_system.h>
-#include <corona/utils/runtime_paths.h>
+#include <shared_data_hub.h>
+#include <systems/script/script_system.h>
+#include <systems/ui/camera_viewport_manager.h>
+#include <systems/ui/display_config.h>
+#include <systems/ui/sdl/sdl_window_manager.h>
+#include <systems/ui/ui_system.h>
+#include <utils/runtime_paths.h>
 
 #include <algorithm>
 #include <atomic>
@@ -18,7 +18,7 @@
 #include <thread>
 #include <vector>
 
-#include <corona/systems/ui/ui_frame_runner.h>
+#include <systems/ui/ui_frame_runner.h>
 
 #include "cef/browser_manager.h"
 #include "cef/cef_client.h"

@@ -1,5 +1,5 @@
-#include "corona/resource/types/animation.h"
-#include "corona/resource/resource_manager.h"
+#include "resource/types/animation.h"
+#include "resource/resource_manager.h"
 #include <mutex>
 #include <map>
 

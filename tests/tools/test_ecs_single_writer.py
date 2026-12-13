@@ -1,12 +1,12 @@
 """Keep ECS registry access on the systems DAG thread (ratchet).
 
-`include/corona/ecs/world.h` has no synchronization at all: `entt::registry` must be
+`src/ecs/world.h` has no synchronization at all: `entt::registry` must be
 touched by a single thread. Every create/destroy/iterate/fetch from another thread
 (CEF editor UI, scripts, network) is a data race with the DAG.
 
 **Status of the migration (be precise, do not overclaim):**
 - structural creates and destroys: every production call site goes through
-  `corona/ecs/structural_commands.h` (`request_create_*` / `request_destroy_*` ->
+  `src/ecs/structural_commands.h` (`request_create_*` / `request_destroy_*` ->
   settle at the tick boundary, Tasks 1a + 1b). `SharedDataHub::create_*` / `destroy_*`
   are owner-side primitives for the tick-boundary appliers, the DAG systems and
   single-threaded test fixtures only;
@@ -76,7 +76,7 @@ OWNER_FILES = {
         "and the destroy primitives (`Ecs::destroy`, `Ecs::destroy_image_entity`). Its "
         "`create_*` / `destroy_*` wrappers are default-valued shims for single-threaded "
         "test fixtures and engine assembly only; the authoritative creation primitives "
-        "are `Ecs::create_*_entity()` in corona/ecs/structural_commands.h, called by the "
+        "are `Ecs::create_*_entity()` in src/ecs/structural_commands.h, called by the "
         "tick-boundary applier, and every production call site uses the structural "
         "command channel instead of these wrappers",
     "src/systems/geometry/geometry_system.cpp":
@@ -122,7 +122,7 @@ ACCESSOR_FAMILY = re.compile(
 # follow-up, not an allowance: the test asserts the file still exists so this note
 # cannot go stale silently.
 KNOWN_HEADER_VIOLATIONS = {
-    "include/corona/systems/network/network_identity.h":
+    "src/systems/network/network_identity.h":
         "NetworkIdentityRegistry::register_actor() reads ActorDevice / Profiles / "
         "GeometryDevice / OpticsDevice / MechanicsDevice / AcousticsDevice through "
         "find_*/try_*, and its production caller (the RegisterActorIdentity command in "
@@ -250,7 +250,7 @@ def test_the_create_wait_is_liveness_based_not_wall_clock():
     engine = read(ROOT / "src" / "engine.cpp")
     assert "set_tick_period(" in engine, (
         "engine.cpp must tell the structural command channel the real frame period")
-    channel = read(ROOT / "include" / "corona" / "ecs" / "structural_commands.h")
+    channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
     assert "two_frame_diagnostic_ms" in channel, (
         "the old two-frame value must be demoted to a diagnostic threshold")
     assert "two_frame_timeout_ms" not in channel, (
@@ -280,7 +280,7 @@ def test_a_stuck_dag_does_not_multiply_the_wait_per_entity():
     # Task 1c review: once a no-progress timeout proves the DAG is not advancing, later
     # requests must fail immediately (the latch), and destroys must never wait - otherwise
     # a failed load's rollback costs N entities x budget on the CEF/main thread.
-    channel = read(ROOT / "include" / "corona" / "ecs" / "structural_commands.h")
+    channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
     assert "unresponsive_beat_" in channel, (
         "the latch must be stamped with the heartbeat, not a plain bool: a completed "
         "boundary has to invalidate it without a clear that can race")
@@ -297,7 +297,7 @@ def test_the_deferred_destroy_queue_is_not_the_capacity_capped_fifo():
     # Task 1c review item 1: a fire-and-forget teardown of a large scene (~8 destroys per
     # actor) must not hit CommandBuffer's 4096 cap - rejected destroys would orphan live
     # entities (and their GPU resources) on a perfectly healthy DAG.
-    channel = read(ROOT / "include" / "corona" / "ecs" / "structural_commands.h")
+    channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
     assert "std::deque<DeferredDestroy>" in channel
     assert "destroy_queue_.push_back(" in channel
     assert "enqueue_deferred_destroy" in channel
@@ -332,7 +332,7 @@ def test_network_serialisation_runs_on_the_owner_side_of_the_tick_boundary():
     # The serialiser is a task on the SAME boundary as structural commands, so both the DAG
     # hook and the CORONA_SYSTEMS_DAG=0 fallback (GeometrySystem -> apply_pending) execute
     # it on the registry owner thread.
-    channel = read(ROOT / "include" / "corona" / "ecs" / "structural_commands.h")
+    channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
     assert "using TickBoundaryTask = void (*)();" in channel
     assert "add_tick_boundary_task" in channel
     assert "run_boundary_tasks();" in channel, (
@@ -363,14 +363,14 @@ def test_network_serialisation_runs_on_the_owner_side_of_the_tick_boundary():
     assert "std::erase(pending_full_syncs, peer_id)" in network
 
     # The wire codec is shared by both threads and must stay pure values: no registry.
-    codec = read(ROOT / "include" / "corona" / "systems" / "network" / "sync_codec.h")
+    codec = read(ROOT / "src" / "systems" / "network" / "sync_codec.h")
     assert "Ecs::" not in codec, "sync_codec.h must be pure values (no registry access)"
     assert "static_assert(sizeof(OpticsPacked) == 84" in codec, (
         "the optics wire layout is the protocol; pin it")
 
     # The network-facing header must stay declaration-only (the registry touches are all in
     # the owner-side .cpp, listed in OWNER_FILES).
-    boundary = read(ROOT / "include" / "corona" / "systems" / "network" / "sync_boundary.h")
+    boundary = read(ROOT / "src" / "systems" / "network" / "sync_boundary.h")
     assert "Ecs::view<" not in boundary and "Ecs::get<" not in boundary
 
 

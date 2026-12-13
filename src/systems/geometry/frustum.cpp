@@ -1,5 +1,5 @@
-#include <corona/math/frustum.h>
-#include <corona/shared_data_hub.h>
+#include <systems/geometry/frustum.h>
+#include <shared_data_hub.h>
 
 #include <cmath>
 

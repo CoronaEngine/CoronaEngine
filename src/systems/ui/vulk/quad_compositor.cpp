@@ -1,6 +1,6 @@
-﻿#include <corona/systems/ui/quad_compositor.h>
+#include <systems/ui/vulk/quad_compositor.h>
 
-#include <corona/systems/ui/vulkan_backend.h>  // VulkanBackend::ensure_render_target
+#include <systems/ui/vulk/vulkan_backend.h>  // VulkanBackend::ensure_render_target
 #include <horizon/core/logging.h>
 
 #include <algorithm>

@@ -2,8 +2,8 @@
 
 // SDK 结构体 ↔ JSON。纯数据转换，不依赖 CEF，也不调用引擎；单独成模块以便脱离 UI 测试。
 
-#include <corona/sdk/types.h>
-#include <corona/systems/ui/dynamic_bridge.h>
+#include <CoronaEngine.h>
+#include <systems/ui/cef/dynamic_bridge.h>
 
 #include <nlohmann/json.hpp>
 

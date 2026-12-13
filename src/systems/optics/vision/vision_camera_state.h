@@ -1,7 +1,7 @@
 #pragma once
 
 #include <algorithm>
-#include <corona/shared_data_hub.h>
+#include <shared_data_hub.h>
 #include "math/transform.h"
 
 namespace Corona::Systems::Vision {

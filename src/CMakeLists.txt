@@ -10,7 +10,7 @@
 add_subdirectory(kernel)
 add_subdirectory(dynamic_binding) # runtime dynamic binding core
 
-# 资源导入 / 缓存库（公共头在 include/corona/resource/）。各 system 都链接它，
+# 资源导入 / 缓存库（头文件与实现在 src/resource/）。各 system 都链接它，
 # 所以必须在系统模块之前定义。
 add_subdirectory(resource)
 
@@ -49,23 +49,24 @@ add_library(CoronaEngine STATIC
     runtime_support.cpp
         engine.cpp
         shared_data_hub.cpp
-        ${PROJECT_SOURCE_DIR}/include/corona/engine.h
-        ${PROJECT_SOURCE_DIR}/include/corona/shared_data_hub.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/acoustics_system_events.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/display_system_events.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/engine_events.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/geometry_system_events.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/mechanics_system_events.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/network_system_events.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/optics_system_events.h
-        ${PROJECT_SOURCE_DIR}/include/corona/events/script_system_events.h
+        ${PROJECT_SOURCE_DIR}/src/engine.h
+        ${PROJECT_SOURCE_DIR}/src/shared_data_hub.h
+        ${PROJECT_SOURCE_DIR}/src/events/acoustics_system_events.h
+        ${PROJECT_SOURCE_DIR}/src/events/display_system_events.h
+        ${PROJECT_SOURCE_DIR}/src/events/engine_events.h
+        ${PROJECT_SOURCE_DIR}/src/events/geometry_system_events.h
+        ${PROJECT_SOURCE_DIR}/src/events/mechanics_system_events.h
+        ${PROJECT_SOURCE_DIR}/src/events/network_system_events.h
+        ${PROJECT_SOURCE_DIR}/src/events/optics_system_events.h
+        ${PROJECT_SOURCE_DIR}/src/events/script_system_events.h
 )
 
 add_library(corona::engine ALIAS CoronaEngine)
 
-# 设置包含目录
+# 设置包含目录：include/ 只有公共 SDK 头 CoronaEngine.h，引擎内部头按模块放在 src/ 下。
 target_include_directories(CoronaEngine PUBLIC
         ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/src
 )
 
 # CoronaEngine's public system headers include Helicon-generated shader headers.
@@ -163,8 +164,23 @@ if (BUILD_CORONA_EDITOR)
     corona_configure_corona_editor(CoronaEngine)
 endif ()
 
-add_subdirectory(sdk)               # Scene SDK (include/corona/sdk)
+add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngine.h)
 add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
 add_subdirectory(vision)            # Local Vision renderer module
+
+# ==============================================================================
+# CoronaEngine 主程序（原 examples/engine）：入口在 src/main.cpp，启动配置在
+# src/startup_config.*，Windows 清单在 build_tools/manifests/。
+#
+# 目标定义（链接、运行时部署、Vision 插件、启动配置种子）集中在
+# build_tools/cmake/corona_engine_app.cmake，保持 src/CMakeLists 只做模块装配。
+#
+# 构建开关沿用 BUILD_CORONA_EXAMPLES（dev.py 的 examples 家族 / conan
+# with_examples），避免破坏既有 preset 与 CI；只有该开关打开时才构建宿主程序。
+# ==============================================================================
+if(BUILD_CORONA_EXAMPLES)
+    include(corona_engine_app)
+    corona_add_engine_app(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 
 message(STATUS "[CoronaEngine] Core engine library configured")

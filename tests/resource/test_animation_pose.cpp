@@ -15,7 +15,7 @@
 #include <limits>
 #include <vector>
 
-#include "corona/resource/types/animation_pose.h"
+#include "resource/types/animation_pose.h"
 
 using namespace Corona::Resource;
 
