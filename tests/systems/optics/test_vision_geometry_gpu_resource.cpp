@@ -13,6 +13,7 @@
 #include "base/illumination/lightsampler.h"
 #include "render_core/denoiser/SVGF/utils.h"
 
+#include <concepts>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
@@ -101,9 +102,10 @@ void spectrum_accepts_scene_material_state() {
     static_assert(std::is_same_v<
                   decltype(&vision::Spectrum::set_scene_has_dispersive_materials),
                   void (vision::Spectrum::*)(bool) noexcept>);
-    static_assert(std::is_same_v<
-                  decltype(&vision::Spectrum::scene_has_dispersive_materials),
-                  bool (vision::Spectrum::*)() const noexcept>);
+    static_assert(requires(vision::Spectrum& spectrum, const vision::Spectrum& const_spectrum) {
+        { spectrum.scene_has_dispersive_materials() } noexcept -> std::same_as<bool>;
+        { const_spectrum.scene_has_dispersive_materials() } noexcept -> std::same_as<bool>;
+    });
 }
 
 void svgf_helpers_accept_explicit_scene_resources() {
