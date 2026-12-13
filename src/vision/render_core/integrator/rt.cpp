@@ -234,6 +234,9 @@ public:
         restir_di_needs_compile_ = true;
         reference_gi_needs_compile_ = true;
         di_radiance_->update_resolution(res);
+        // Resizing native REBLUR can recompile GI transport with scene material LUTs.
+        Global::SceneGpuContextScope scene_gpu_context{
+            scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
         indirect_->update_resolution(res);
         if (!denoiser_runtime_disabled() && denoiser_ &&
             (denoiser_->enabled() || denoiser_->has_prepared_resources())) {
