@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <limits>
+#include <map>
 #include <span>
 #include <vector>
 #include <unordered_map>
@@ -121,7 +123,7 @@ struct CpuMeshData {
 // Geometry is staged independently of raster residency. Holding copied CPU data
 // also lets an asynchronous import fail without clearing the last complete scene.
 struct PreparedMesh {
-    bool deformable{};
+    std::vector<Resource::BoneWeights> weights;
     CpuMeshData data;
     std::array<float, 4> color{1.f, 1.f, 1.f, 1.f};
     std::shared_ptr<const MeshMaterialDevice> material;
@@ -138,6 +140,7 @@ struct PreparedInstance {
 struct PreparedGeometry {
     EntityId geometry_handle{}, transform_handle{};
     std::uint64_t model_id{};
+    unsigned bone_count{};
     OpticsDevice optics;
     std::unordered_map<std::size_t, PreparedMesh> meshes;
     std::vector<PreparedInstance> instances;
@@ -217,9 +220,13 @@ void stage_actor_geometry(EntityId actor_handle,
                 source = Resource::ResourceManager::get_instance().acquire_read<Resource::Scene>(resource->model_id);
             }
         }
-        if (!source && geometry->mesh_handles.empty()) {
-            ++result.skipped_no_data;
-            continue;
+        if (!source) {
+            // Mechanics may be updating the native buffers on a separate thread.
+            std::lock_guard lock(hub.skinned_output_mutex);
+            if (geometry->is_skinned || geometry->mesh_handles.empty()) {
+                ++result.skipped_no_data;
+                continue;
+            }
         }
 
         PreparedGeometry prepared;
@@ -312,14 +319,37 @@ void stage_actor_geometry(EntityId actor_handle,
                 const MeshDevice* native_mesh = mesh_index < geometry->mesh_handles.size()
                     ? &geometry->mesh_handles[mesh_index] : nullptr;
                 const bool source_mesh = source && mesh_index < source->data.meshes.size();
-                mesh.deformable = source_mesh && !source->data.meshes[mesh_index].bone_weights.empty();
+                if (!source_mesh && source && source->is_skinned()) {
+                    ++result.skipped_no_data;
+                    unavailable_meshes.insert(mesh_index);
+                    continue;
+                }
+                if (source_mesh && !source->data.meshes[mesh_index].bone_weights.empty()) {
+                    const auto& bind = source->data.meshes[mesh_index];
+                    const auto& skeleton = source->data.skeleton;
+                    if (bind.vertices.empty() || bind.indices.empty()) {
+                        ++result.skipped_no_data;
+                        unavailable_meshes.insert(mesh_index);
+                        continue;
+                    }
+                    // SkinKernel addresses a packed palette in 32-bit float indices.
+                    constexpr auto max_bones = std::numeric_limits<uint32_t>::max() / 16u;
+                    if (!skeleton || skeleton->bone_count <= 0 || static_cast<uint32_t>(skeleton->bone_count) > max_bones ||
+                        bind.bone_weights.size() != bind.vertices.size()) {
+                        ++result.invalid_data;
+                        unavailable_meshes.insert(mesh_index);
+                        continue;
+                    }
+                    mesh.weights = bind.bone_weights;
+                    prepared.bone_count = skeleton->bone_count;
+                }
                 if (!source_mesh && !native_mesh) {
                     ++result.invalid_data;
                     unavailable_meshes.insert(mesh_index);
                     continue;
                 }
                 const bool loaded = (source_mesh && load_cpu_mesh_from_resource(*source, mesh_index, mesh.data)) ||
-                    (native_mesh && load_cpu_mesh_from_buffers(*native_mesh, mesh.data));
+                    (mesh.weights.empty() && native_mesh && load_cpu_mesh_from_buffers(*native_mesh, mesh.data));
                 if (!loaded || !valid_mesh(mesh.data)) {
                     // Existing CPU assets with malformed triangles are permanent
                     // failures; missing mapped raster data can become ready later.
@@ -369,7 +399,10 @@ std::vector<PreparedGroup> stage_scene_geometry(VisionBuildResult& result) {
     return groups;
 }
 
-void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group, VisionBuildResult& result) {
+using Palettes = std::map<std::pair<EntityId, std::uint64_t>, std::shared_ptr<::vision::SkinningPalette>>;
+
+void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group, VisionBuildResult& result,
+                           Palettes& palettes) {
     auto group = std::make_shared<::vision::ShapeGroup>();
     unsigned instance_index=static_cast<unsigned>(scene.instances().size());
     for (auto& prepared : prepared_group) {
@@ -391,10 +424,30 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
             for (std::size_t i = 0; i < source.data.indices.size(); i += 3) {
                 triangles.emplace_back(source.data.indices[i], source.data.indices[i + 2], source.data.indices[i + 1]);
             }
-            auto mesh = std::make_shared<::vision::Mesh>(std::move(vertices), std::move(triangles), source.deformable);
+            auto mesh = std::make_shared<::vision::Mesh>(std::move(vertices), std::move(triangles), !source.weights.empty());
+            if (mesh->deformable()) {
+                auto& palette = palettes[{prepared.geometry_handle, prepared.model_id}];
+                if (!palette) {
+                    palette = std::make_shared<::vision::SkinningPalette>();
+                    palette->matrices.resize(prepared.bone_count);
+                }
+                std::vector<::vision::SkinningVertex> inputs(source.weights.size());
+                for (size_t i = 0; i < inputs.size(); ++i) {
+                    const auto& influence = source.weights[i];
+                    const auto scaled = influence.scaled_weights();
+                    const auto& p = mesh->vertices()[i].pos;
+                    auto& input = inputs[i];
+                    input.bind_position = {p[0], p[1], p[2], 1.f};
+                    for (int j = 0; j < Resource::MAX_BONE_INFLUENCE; ++j) {
+                        input.bone_ids[j] = static_cast<uint32_t>(influence.ids[j]);
+                        input.bone_weights[j] = scaled[j];
+                    }
+                }
+                mesh->set_skinning_data(std::move(inputs), palette);
+            }
             mesh = scene.geometry().data()->register_mesh(mesh);
             meshes.emplace(mesh_index, mesh);
-            if (source.deformable) {
+            if (mesh->deformable()) {
                 result.skinned_meshes.push_back({prepared.geometry_handle, prepared.model_id, mesh_index, mesh});
             }
             MeshDevice material_source;
@@ -430,6 +483,10 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
 }
 
 }  // namespace
+
+ocarina::float4x4 skinning_matrix_to_vision(const std::array<float, 16>& matrix) {
+    return matrix_to_vision(ModelNodes::ktm_matrix(matrix));
+}
 
 bool apply_vision_instance_transforms(::vision::Scene& scene, const std::vector<VisionInstanceTransform>& bindings) {
     bool changed = false;
@@ -467,7 +524,8 @@ VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::
 
     scene.clear_shapes();
     scene.geometry().data()->clear_meshes();
-    for (auto& group : groups) append_prepared_group(scene, group, result);
+    Palettes palettes;
+    for (auto& group : groups) append_prepared_group(scene, group, result, palettes);
     append_vision_medium_shapes(scene, media);
     scene.material_registry().remove_unused_elements();
     scene.fill_instances();

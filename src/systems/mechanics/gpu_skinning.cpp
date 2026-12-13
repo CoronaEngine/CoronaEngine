@@ -277,16 +277,10 @@ struct MeshCache {
         std::vector<std::uint32_t> packed_ids(request.vertices.size() * 4u);
         std::vector<float> packed_weights(packed_ids.size());
         for (std::size_t v = 0; v < request.weights.size(); ++v) {
-            float largest = 0.0f;
-            for (float weight : request.weights[v].weights)
-                if (std::isfinite(weight)) largest = std::max(largest, weight);
+            const auto scaled = request.weights[v].scaled_weights();
             for (std::size_t influence = 0; influence < 4; ++influence) {
                 packed_ids[v * 4u + influence] = static_cast<std::uint32_t>(request.weights[v].ids[influence]);
-                const auto weight = request.weights[v].weights[influence];
-                // Scale before summation to avoid overflow, then normalize the
-                // valid influences in the kernel (out-of-range IDs are ignored).
-                packed_weights[v * 4u + influence] = std::isfinite(weight) && weight > 0.0f
-                    ? weight / largest : 0.0f;
+                packed_weights[v * 4u + influence] = scaled[influence];
             }
         }
         write_buffer(upload_bind, std::as_bytes(request.vertices));

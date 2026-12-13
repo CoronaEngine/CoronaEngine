@@ -2,10 +2,12 @@
 #include "vision_shared_buffer.h"
 #include <corona/shared_data_hub.h>
 #include "base/mgr/pipeline.h"
+#include <algorithm>
 #include <exception>
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace Corona::Systems::Vision {
 
@@ -36,6 +38,7 @@ struct Binding {
     VisionSkinnedMesh target;
     std::shared_ptr<SkinnedMeshWriteTarget> shared;
     std::optional<std::uint64_t> last_revision;
+    std::shared_ptr<const SkinningMatrices> last_matrices;
 };
 
 struct PoseUpdate {
@@ -122,6 +125,11 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
     auto& state = *state_;
     std::vector<PoseUpdate> updates;
     std::vector<Binding*> restore_bind_pose;
+    struct GroupPose {
+        std::shared_ptr<const SkinningMatrices> matrices;
+        bool changed{};
+    };
+    std::unordered_map<::vision::SkinningPalette*, GroupPose> groups;
     std::unique_lock lock(SharedDataHub::instance().skinned_output_mutex, std::defer_lock);
     if (!state.bindings.empty()) lock.lock();
     for (auto& binding : state.bindings) {
@@ -137,15 +145,23 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
             continue;
         }
         const auto& pose = outputs[binding.target.mesh_index];
-        if (pose.model_id != binding.target.model) continue;
-        if (pose.vertices != shared.vertices) {
-            const auto active = geometry->skinning_write_buffer(binding.target.mesh_index, pose.model_id,
-                                                                 shared.vertices.getElementCount() * shared.vertices.getElementSize());
-            if (active == shared.vertices)
-                throw std::runtime_error("Waiting for the first pose in the current Vision skinning target");
-            continue; // A topology rebuild is replacing this binding.
+        if (pose.model_id != binding.target.model)
+            throw std::runtime_error("Vision skinning model changed before geometry rebuild");
+        if (pose.vertices != shared.vertices)
+            throw std::runtime_error("Vision skinning target changed before geometry rebuild");
+        auto* palette = binding.target.mesh->skinning_palette().get();
+        if (!pose.final_matrices || pose.final_matrices->size() != palette->matrices.size())
+            throw std::runtime_error("Missing or incompatible Vision skinning matrices");
+        auto& group = groups[palette];
+        if (group.matrices && group.matrices != pose.final_matrices)
+            throw std::runtime_error("Conflicting skinning snapshots for one geometry");
+        group.matrices = pose.final_matrices;
+        if (binding.last_revision != pose.revision) {
+            group.changed = true;
+            updates.push_back({&binding, pose});
+        } else if (binding.last_matrices != pose.final_matrices && *binding.last_matrices != *pose.final_matrices) {
+            throw std::runtime_error("Skinning matrices changed without a vertex revision");
         }
-        if (binding.last_revision != pose.revision) updates.push_back({&binding, pose});
     }
     if (updates.empty() && lock.owns_lock()) lock.unlock();
     if (updates.empty() && restore_bind_pose.empty() && !transforms_changed) return false;
@@ -228,8 +244,19 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
     }
     pipeline.refresh_world_bounds_dependents();
     pipeline.invalidate_dynamic_geometry();
-    for (const auto& update : updates) update.binding->last_revision = update.pose.revision;
-    for (auto* binding : restore_bind_pose) binding->last_revision.reset();
+    for (auto& [palette, group] : groups) {
+        if (!group.changed) continue;
+        std::transform(group.matrices->begin(), group.matrices->end(), palette->matrices.begin(),
+                       skinning_matrix_to_vision);
+    }
+    for (const auto& update : updates) {
+        update.binding->last_revision = update.pose.revision;
+        update.binding->last_matrices = update.pose.final_matrices;
+    }
+    for (auto* binding : restore_bind_pose) {
+        binding->last_revision.reset();
+        binding->last_matrices.reset();
+    }
     return true;
 }
 }  // namespace Corona::Systems::Vision

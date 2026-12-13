@@ -5,6 +5,7 @@
 // and adds them to the Vision scene.
 
 #include "math/basic_types.h"
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -17,6 +18,8 @@ class Mesh;
 }  // namespace vision
 
 namespace Corona::Systems::Vision {
+
+ocarina::float4x4 skinning_matrix_to_vision(const std::array<float, 16>& matrix);
 
 struct VisionInstanceTransform {
     std::uintptr_t transform{};

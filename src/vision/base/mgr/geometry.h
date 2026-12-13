@@ -51,6 +51,9 @@ private:
     BindlessArray *bindless_array_{};
     RegistrableManaged<InstanceData> instances_;
     RegistrableManaged<MeshHandle> mesh_handles_;
+    Buffer<SkinningVertex> skinning_vertices_;
+    vector<uint> skinning_vertex_offsets_;
+    bool upload_skinning_vertices_{};
 
     // mesh registry (merged from MeshRegistry)
     std::map<uint64_t, SP<Mesh>> mesh_map_;
@@ -70,6 +73,8 @@ public:
     [[nodiscard]] const BindlessArray &bindless_array() const noexcept { return *bindless_array_; }
     OC_MAKE_MEMBER_GETTER(instances, &)
     OC_MAKE_MEMBER_GETTER(mesh_handles, &)
+    [[nodiscard]] const auto &skinning_vertices() const noexcept { return skinning_vertices_; }
+    [[nodiscard]] const auto &skinning_vertex_offsets() const noexcept { return skinning_vertex_offsets_; }
 
     // mesh registry methods
     [[nodiscard]] SP<Mesh> register_mesh(Mesh mesh) noexcept;

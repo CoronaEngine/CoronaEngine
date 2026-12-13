@@ -46,6 +46,17 @@ OC_STRUCT(vision, InstanceData, light_id, mat_id,
 
 namespace vision {
 
+struct SkinningVertex {
+    float4 bind_position;
+    uint4 bone_ids;
+    float4 bone_weights;
+};
+static_assert(sizeof(SkinningVertex) == 48);
+
+struct SkinningPalette {
+    vector<float4x4> matrices;
+};
+
 struct MeshHandle {
     uint vertex_buffer;
     uint triangle_buffer;
@@ -80,6 +91,8 @@ protected:
     vector<Vertex> vertices_;
     vector<Triangle> triangles_;
     bool deformable_{};
+    vector<SkinningVertex> skinning_vertices_;
+    SP<SkinningPalette> skinning_palette_;
     optional<Box3f> deformed_bounds_;
     uint index_{};
 
@@ -90,6 +103,12 @@ public:
     Mesh(vector<Vertex> vert, vector<Triangle> tri, bool deformable = false)
         : vertices_(std::move(vert)), triangles_(std::move(tri)), deformable_(deformable) {}
     [[nodiscard]] bool deformable() const noexcept { return deformable_; }
+    void set_skinning_data(vector<SkinningVertex> vertices, SP<SkinningPalette> palette) noexcept {
+        skinning_vertices_ = std::move(vertices);
+        skinning_palette_ = std::move(palette);
+    }
+    [[nodiscard]] const auto &skinning_vertices() const noexcept { return skinning_vertices_; }
+    [[nodiscard]] const auto &skinning_palette() const noexcept { return skinning_palette_; }
     [[nodiscard]] const auto &deformed_bounds() const noexcept { return deformed_bounds_; }
     void set_deformed_bounds(optional<Box3f> bounds) noexcept { deformed_bounds_ = bounds; }
     Mesh() = default;
@@ -104,6 +123,7 @@ public:
 }// namespace vision
 
 OC_STRUCT(vision, MeshHandle, vertex_buffer, triangle_buffer){};
+OC_STRUCT(vision, SkinningVertex, bind_position, bone_ids, bone_weights){};
 
 #define VS_MAKE_ATTR_SETTER_GETTER(attr)                     \
     void set_##attr(decltype(attr##_.impl()) val) noexcept { \

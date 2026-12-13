@@ -1,5 +1,7 @@
 #pragma once
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <optional>
@@ -45,6 +47,18 @@ constexpr int MAX_BONE_INFLUENCE = 4;
 struct BoneWeights {
     std::array<std::int32_t, MAX_BONE_INFLUENCE> ids{-1, -1, -1, -1};
     std::array<float, MAX_BONE_INFLUENCE> weights{0.0f, 0.0f, 0.0f, 0.0f};
+
+    // Scale before accumulation to avoid overflow. Both GPU paths then
+    // normalize only the slots whose bone indices are valid for the pose.
+    [[nodiscard]] std::array<float, MAX_BONE_INFLUENCE> scaled_weights() const noexcept {
+        float largest = 0.f;
+        for (float weight : weights)
+            if (std::isfinite(weight)) largest = std::max(largest, weight);
+        auto scaled = weights;
+        for (float& weight : scaled)
+            weight = std::isfinite(weight) && weight > 0.f ? weight / largest : 0.f;
+        return scaled;
+    }
 
     /// 填入首个空槽（ids[i] < 0）。返回 false 表示 4 个槽已满（权重被丢弃）。
     bool add_influence(std::int32_t bone_id, float weight) {

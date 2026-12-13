@@ -99,6 +99,17 @@ void GeometryData::reset_gpu_buffers() noexcept {
     mesh_handles_.reset_device_buffer_immediately(device(), "Geometry::mesh_handles_");
     instances_.register_self();
     mesh_handles_.register_self();
+    size_t count = 0;
+    skinning_vertex_offsets_.assign(meshes_.size(), InvalidUI32);
+    for_each_mesh([&](const Mesh *mesh, uint i) {
+        if (!mesh->skinning_palette()) return;
+        const auto size = mesh->skinning_vertices().size();
+        OC_ERROR_IF(size != mesh->vertices().size() || size > InvalidUI32 - count, "Invalid skinning vertex range");
+        skinning_vertex_offsets_[i] = static_cast<uint>(count);
+        count += size;
+    });
+    skinning_vertices_ = device().create_buffer<SkinningVertex>(std::max(size_t{1}, count), "Skinning bind vertices");
+    upload_skinning_vertices_ = count != 0;
 }
 
 void GeometryData::clear_host() noexcept {
@@ -109,6 +120,9 @@ void GeometryData::clear_host() noexcept {
 void GeometryData::clear_all() noexcept {
     instances_.clear_all();
     mesh_handles_.clear_all();
+    skinning_vertices_ = {};
+    skinning_vertex_offsets_.clear();
+    upload_skinning_vertices_ = false;
 }
 
 // mesh registry methods
@@ -180,7 +194,12 @@ CommandBatch GeometryData::upload_meshes() noexcept {
     CommandBatch ret;
     for_each_mesh([&](Mesh *mesh, uint i) {
         ret << mesh->upload();
+        if (upload_skinning_vertices_ && mesh->skinning_palette()) {
+            const auto &vertices = mesh->skinning_vertices();
+            ret << skinning_vertices_.view(skinning_vertex_offsets_.at(i), vertices.size()).upload(vertices.data());
+        }
     });
+    upload_skinning_vertices_ = false;
     return ret;
 }
 
@@ -203,6 +222,9 @@ void GeometryData::tidy_up_meshes() noexcept {
 }
 
 void GeometryData::clear_meshes() noexcept {
+    skinning_vertices_ = {};
+    skinning_vertex_offsets_.clear();
+    upload_skinning_vertices_ = false;
     mesh_map_.clear();
     deformable_meshes_.clear();
     meshes_.clear();
