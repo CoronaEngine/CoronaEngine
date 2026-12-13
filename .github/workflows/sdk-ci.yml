@@ -1,4 +1,4 @@
-﻿name: SDK build
+name: SDK build
 
 # Builds the SDK library and its consumers on every supported host, then runs the
 # headless shared-SDK smoke test. The SDK is the engine target other projects link
@@ -54,15 +54,15 @@ jobs:
           - name: linux-gcc
             runner: ubuntu-24.04
             python: .venv/bin/python
-            smoke: build/conan/examples/release/examples/shared_sdk_smoke/Release/shared_sdk_smoke
+            smoke: build/conan/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke
           - name: macos-arm64
             runner: macos-latest
             python: .venv/bin/python
-            smoke: build/conan/examples/release/examples/shared_sdk_smoke/Release/shared_sdk_smoke
+            smoke: build/conan/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke
           - name: windows-msvc
             runner: windows-2022
             python: .venv/Scripts/python.exe
-            smoke: build/conan/examples/release/examples/shared_sdk_smoke/Release/shared_sdk_smoke.exe
+            smoke: build/conan/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke.exe
 
     steps:
       - uses: actions/checkout@v4
@@ -115,11 +115,13 @@ jobs:
       - name: Build SDK (core family)
         run: cmake --build --preset core-release --target corona_sdk corona_sdk_full
 
-      # Consumers live in the examples family: corona_engine is the windowed host,
-      # shared_sdk_smoke is the headless one this job runs. dev.py names the family
-      # explicitly because the two targets infer different families on their own.
-      - name: Build SDK consumers
-        run: ${{ matrix.python }} build_tools/dev.py build corona_engine shared_sdk_smoke --configuration Release --target-family examples
+      # corona_engine is the windowed host (examples family). The headless
+      # consumers now live under tests/examples/ and build with the test family.
+      - name: Build windowed example
+        run: ${{ matrix.python }} build_tools/dev.py build corona_engine --configuration Release --target-family examples
+
+      - name: Build headless SDK smoke
+        run: ${{ matrix.python }} build_tools/dev.py build shared_sdk_smoke --configuration Release --target-family tests
 
       - name: Run shared SDK smoke test
         shell: bash

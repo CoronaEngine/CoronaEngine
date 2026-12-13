@@ -1,14 +1,14 @@
-#include <corona/systems/ui/vulkan_backend.h>
-#include <corona/systems/display/display_frame_commands.h>
-#include <corona/systems/display/display_surface_commands.h>
+#include <systems/ui/vulk/vulkan_backend.h>
+#include <systems/display/display_frame_commands.h>
+#include <systems/display/display_surface_commands.h>
 
-#include <corona/events/display_system_events.h>
+#include <events/display_system_events.h>
 #include <horizon/core/logging.h>
-#include <corona/kernel/core/kernel_context.h>
-#include <corona/kernel/event/i_event_bus.h>
-#include <corona/shared_data_hub.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/systems/display/default_surface.h>
+#include <kernel/core/kernel_context.h>
+#include <kernel/event/i_event_bus.h>
+#include <shared_data_hub.h>
+#include <ecs/structural_commands.h>
+#include <systems/display/default_surface.h>
 
 #include <algorithm>
 #include <cstdint>

@@ -9,7 +9,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include <corona/resource/types/scene.h>
+#include <resource/types/scene.h>
 #include <Horizon.h>
 
 namespace Corona::Systems {

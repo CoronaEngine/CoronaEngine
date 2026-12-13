@@ -4,7 +4,7 @@
 #include "vision_shared_buffer.h"
 
 #include <stdexcept>
-#include <corona/shared_data_hub.h>
+#include <shared_data_hub.h>
 #include <horizon/core/logging.h>
 #ifdef _WIN32
 #include <windows.h>

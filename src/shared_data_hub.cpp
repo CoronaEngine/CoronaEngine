@@ -1,7 +1,7 @@
-#include <corona/shared_data_hub.h>
-#include <corona/ecs/access.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/utils/scene_path_key.h>
+#include <shared_data_hub.h>
+#include <ecs/access.h>
+#include <ecs/structural_commands.h>
+#include <utils/scene_path_key.h>
 
 #include <algorithm>
 #include <utility>
@@ -45,7 +45,7 @@ SharedDataHub& SharedDataHub::instance() {
 // Storage accessors definitions
 //
 // **拥有者线程专用原语**，且只是默认初始值的便捷入口：权威实现在
-// `Ecs::create_*_entity()`（`include/corona/ecs/structural_commands.h`），由 tick
+// `Ecs::create_*_entity()`（`src/ecs/structural_commands.h`），由 tick
 // 边界的应用器调用。这些包装保留给单线程测试夹具与引擎装配期（还没有 DAG 线程）。
 // 生产调用点一律走 `Ecs::request_create_*()` / `Ecs::request_destroy_entity()`。
 ModelResource* find_model_resource(EntityId handle) {

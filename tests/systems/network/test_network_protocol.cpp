@@ -1,12 +1,12 @@
-#include <corona/systems/network/file_transfer.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/systems/network/lww_state.h>
-#include <corona/systems/network/network_identity.h>
-#include <corona/systems/network/network_system.h>
-#include <corona/systems/network/protocol.h>
-#include <corona/systems/network/sync_engine.h>
-#include <corona/shared_data_hub.h>
-#include <corona/utils/scene_path_key.h>
+#include <systems/network/file_transfer.h>
+#include <ecs/structural_commands.h>
+#include <systems/network/lww_state.h>
+#include <systems/network/network_identity.h>
+#include <systems/network/network_system.h>
+#include <systems/network/protocol.h>
+#include <systems/network/sync_engine.h>
+#include <shared_data_hub.h>
+#include <utils/scene_path_key.h>
 
 #include <cstring>
 #include <chrono>

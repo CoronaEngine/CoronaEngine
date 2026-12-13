@@ -1,4 +1,4 @@
-#include "corona/resource/types/audio.h"
+#include "resource/types/audio.h"
 
 #include <algorithm>
 

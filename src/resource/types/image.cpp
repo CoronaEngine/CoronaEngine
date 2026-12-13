@@ -1,4 +1,4 @@
-#include "corona/resource/types/image.h"
+#include "resource/types/image.h"
 
 #include <iomanip>
 #include <bit>
@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstring>
 
-#include "corona/resource/resource_manager.h"
+#include "resource/resource_manager.h"
 
 #define TINYEXR_USE_MINIZ 0
 #define TINYEXR_USE_STB_ZLIB 1

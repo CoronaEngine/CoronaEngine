@@ -6,8 +6,7 @@
 // resulting engine state. It embeds CPython, imports the `CoronaEngine` module exactly as the
 // engine's script host does, and runs the namespace calls against a live engine.
 
-#include <corona/sdk/bridge.h>
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <Python.h>
 

@@ -4,7 +4,7 @@ add_executable(corona_engine_startup_config_tests
     test_engine_startup_config.cpp
     ${PROJECT_SOURCE_DIR}/examples/engine/startup_config.cpp)
 target_include_directories(corona_engine_startup_config_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/examples/engine ${PROJECT_SOURCE_DIR}/include)
+    ${PROJECT_SOURCE_DIR}/examples/engine ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_engine_startup_config_tests PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME EngineStartupConfigTests
     COMMAND corona_engine_startup_config_tests ${CMAKE_CURRENT_BINARY_DIR}/startup-config-fixture)
@@ -122,7 +122,7 @@ add_executable(corona_vision_engine_scene_tests
     test_vision_svgf_reprojection.cpp
     test_vision_svgf_total_albedo.cpp)
 target_include_directories(corona_vision_engine_scene_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
     ${PROJECT_SOURCE_DIR}/src/systems/optics
     ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_engine_scene_tests PRIVATE
@@ -187,7 +187,7 @@ add_executable(corona_ui_multisurface_smoke
     ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
 )
 target_include_directories(corona_ui_multisurface_smoke
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
             ${PROJECT_SOURCE_DIR}/src/systems/ui
 )
 target_link_libraries(corona_ui_multisurface_smoke

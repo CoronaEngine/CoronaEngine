@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <vector>
 
-#include <corona/shared_data_hub.h>
+#include <shared_data_hub.h>
 
 #include "base/illumination/directional_light.h"
 #include "base/import/node_desc.h"

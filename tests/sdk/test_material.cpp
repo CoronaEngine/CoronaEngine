@@ -1,4 +1,4 @@
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <cmath>
 #include <cstdio>

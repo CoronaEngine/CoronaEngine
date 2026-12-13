@@ -1,4 +1,4 @@
-#include "corona/resource/types/text.h"
+#include "resource/types/text.h"
 
 #include <fstream>
 

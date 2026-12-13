@@ -1,4 +1,4 @@
-#include <corona/systems/optics/vision_scene_resource.h>
+#include <systems/optics/vision_scene_resource.h>
 
 #include <algorithm>
 #include <cstdlib>

@@ -3,7 +3,7 @@
 // 这里不 import 模块：模块入口编译在 UI 目标里、运行需要 CEF 运行时。派发逻辑与模块的
 // dynamic_call 是同一个函数，所以覆盖到的是真实路径。
 
-#include <corona/dynamic_binding.h>
+#include <dynamic_binding/dynamic_binding.h>
 #include "dynamic_bindings.h"
 
 #include <nanobind/nanobind.h>

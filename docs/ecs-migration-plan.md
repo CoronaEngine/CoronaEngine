@@ -24,7 +24,7 @@
 ## 2. 目标形态
 
 - **实体 = actor**；profile 是挂在 actor 下的**子实体**（`ProfileOf`），场景归属是
-  `SceneMember` 组件。组件清单见 `include/corona/ecs/components.h`。
+  `SceneMember` 组件。组件清单见 `src/ecs/components.h`。
 - **系统 = 视图**：热路径 `entt::group<...>`，冷路径 `view<...>`。
 - **调度 = 数据**：系统声明 `ComponentAccess`（读写哪些组件、是否结构变更），
   `FrameGraph::compile()` 推导额外边并与手写 `after` 合并。
@@ -100,4 +100,4 @@ actors.destroy_actor(actor);     // 级联销毁 profile
 
 **下一步（数据形状）**：组件目前仍是一个子系统一个 `*Device` 聚合体。真正的细粒度
 ECS（`Transform`、`Bounds`、`MeshSet`、`RigidBody` … 分开挂）是下一阶段，
-`include/corona/ecs/components.h` 已定义了首批细粒度组件与实体模型。
+`src/ecs/components.h` 已定义了首批细粒度组件与实体模型。

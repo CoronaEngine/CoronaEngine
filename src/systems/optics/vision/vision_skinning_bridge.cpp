@@ -1,6 +1,6 @@
 #include "vision_skinning_bridge.h"
 #include "vision_shared_buffer.h"
-#include <corona/shared_data_hub.h>
+#include <shared_data_hub.h>
 #include "base/mgr/pipeline.h"
 #include <exception>
 #include <limits>

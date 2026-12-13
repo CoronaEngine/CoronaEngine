@@ -2,9 +2,9 @@
 // One engine per process: a context becomes the current one while it lives, and scenes (not more
 // engines) are how a process holds several worlds.
 
-#include <corona/kernel/runtime_context.h>
-#include <corona/systems/acoustics/acoustics_commands.h>
-#include <corona/systems/geometry/geometry_commands.h>
+#include <kernel/core/runtime_context.h>
+#include <systems/acoustics/acoustics_commands.h>
+#include <systems/geometry/geometry_commands.h>
 
 #include <cstdio>
 

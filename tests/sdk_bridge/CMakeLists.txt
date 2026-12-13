@@ -2,7 +2,7 @@ add_executable(corona_sdk_bridge_dispatch_tests
     test_bridge_dispatch.cpp
 )
 target_include_directories(corona_sdk_bridge_dispatch_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
             ${PROJECT_SOURCE_DIR}/src/sdk_bridge
 )
 target_link_libraries(corona_sdk_bridge_dispatch_tests
@@ -25,7 +25,7 @@ add_executable(corona_sdk_bridge_json_tests
     ${PROJECT_SOURCE_DIR}/src/sdk_bridge/sdk_json.cpp
 )
 target_include_directories(corona_sdk_bridge_json_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
             ${PROJECT_SOURCE_DIR}/src/sdk_bridge
 )
 target_link_libraries(corona_sdk_bridge_json_tests

@@ -1,6 +1,6 @@
 #include "vision_medium_adapter.h"
 
-#include <corona/shared_data_hub.h>
+#include <shared_data_hub.h>
 #include <nlohmann/json.hpp>
 #include <memory>
 #include <stdexcept>

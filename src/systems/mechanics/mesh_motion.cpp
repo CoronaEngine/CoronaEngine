@@ -1,5 +1,5 @@
-#include <corona/systems/mechanics/mechanics_system.h>
-#include <corona/shared_data_hub.h>
+#include <systems/mechanics/mechanics_system.h>
+#include <shared_data_hub.h>
 #include "mechanics_internal.h"
 
 namespace Corona::Systems {

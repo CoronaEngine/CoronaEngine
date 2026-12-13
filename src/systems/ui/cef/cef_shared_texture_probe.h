@@ -1,6 +1,6 @@
 #pragma once
 
-#include <corona/kernel/entity_id.h>
+#include <kernel/entity_id.h>
 #include <cstdint>
 
 namespace Corona::Systems::UI {

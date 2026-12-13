@@ -1,4 +1,4 @@
-#include "corona/resource/resource.h"
+#include "resource/resource.h"
 
 #include <algorithm>
 #include <cctype>

@@ -4,7 +4,7 @@ add_executable(corona_cef_dynamic_binding_tests
     ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
 )
 target_include_directories(corona_cef_dynamic_binding_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
             ${PROJECT_SOURCE_DIR}/src/systems/ui
 )
 target_link_libraries(corona_cef_dynamic_binding_tests
@@ -33,7 +33,7 @@ add_executable(corona_dynamic_value_tests
     ${PROJECT_SOURCE_DIR}/src/dynamic_binding/dynamic_binding.cpp
 )
 target_include_directories(corona_dynamic_value_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME DynamicValueTests COMMAND corona_dynamic_value_tests)
 
@@ -43,7 +43,7 @@ add_executable(corona_cef_app_tests
     ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
 )
 target_include_directories(corona_cef_app_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
             ${PROJECT_SOURCE_DIR}/src/systems/ui
 )
 target_link_libraries(corona_cef_app_tests
@@ -95,7 +95,7 @@ add_executable(corona_camera_viewport_manager_tests
     test_camera_viewport_manager.cpp
 )
 target_include_directories(corona_camera_viewport_manager_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME CameraViewportManagerTests
          COMMAND corona_camera_viewport_manager_tests)
@@ -106,14 +106,14 @@ add_executable(corona_panel_resize_policy_tests
     ${PROJECT_SOURCE_DIR}/src/systems/ui/panel_resize_policy.cpp
 )
 target_include_directories(corona_panel_resize_policy_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME PanelResizePolicyTests
          COMMAND corona_panel_resize_policy_tests)
 
 add_executable(corona_mouse_move_dispatch_tests test_mouse_move_dispatch.cpp)
 target_include_directories(corona_mouse_move_dispatch_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME MouseMoveDispatchTests COMMAND corona_mouse_move_dispatch_tests)
 
@@ -123,7 +123,7 @@ add_executable(corona_cef_paint_upload_tests
     ${PROJECT_SOURCE_DIR}/src/systems/ui/cef/cef_paint_upload.cpp
 )
 target_include_directories(corona_cef_paint_upload_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME CefPaintUploadTests
          COMMAND corona_cef_paint_upload_tests)
@@ -155,7 +155,7 @@ add_test(NAME ImGuiWorkspaceTests COMMAND corona_imgui_workspace_tests)
 # 真实调用方的那种写法，断言三个字段都落地。
 add_executable(corona_transform_command_merge_tests test_transform_command_merge.cpp)
 target_include_directories(corona_transform_command_merge_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include)
+    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_transform_command_merge_tests PRIVATE corona::engine)
 add_test(NAME TransformCommandMergeTests COMMAND corona_transform_command_merge_tests)
 

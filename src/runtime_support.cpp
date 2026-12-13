@@ -1,11 +1,11 @@
 #include "runtime_support.h"
 
-#include <corona/engine.h>
+#include <engine.h>
 
-#include <corona/ecs/structural_commands.h>
-#include <corona/systems/geometry/scene_commands.h>
-#include <corona/systems/mechanics/mechanics_structural_commands.h>
-#include <corona/systems/optics/environment_commands.h>
+#include <ecs/structural_commands.h>
+#include <systems/geometry/scene_commands.h>
+#include <systems/mechanics/mechanics_structural_commands.h>
+#include <systems/optics/environment_commands.h>
 
 #include <atomic>
 

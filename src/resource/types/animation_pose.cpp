@@ -1,4 +1,4 @@
-#include "corona/resource/types/animation_pose.h"
+#include "resource/types/animation_pose.h"
 
 #include <algorithm>
 #include <cmath>

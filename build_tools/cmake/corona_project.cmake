@@ -24,6 +24,7 @@ include(corona_compile_config)      # Compiler settings, standards, and shared d
 include(corona_third_party)         # Conan-provided external dependency targets
 include(corona_ffmpeg)              # corona::ffmpeg + resource runtime DLL copying
 include(corona_add_system)          # Helper for adding system modules
+include(corona_add_host_program)    # Shared setup for example and consumer executables
 include(corona_runtime_deps)        # Runtime dependency collection and copy helpers
 include(corona_cef)
 

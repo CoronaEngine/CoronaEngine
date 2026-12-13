@@ -1,6 +1,6 @@
 #include "imgui_platform.h"
-#include <corona/systems/ui/vulkan_backend.h>
-#include <corona/systems/ui/sdl_window_manager.h>
+#include <systems/ui/vulk/vulkan_backend.h>
+#include <systems/ui/sdl/sdl_window_manager.h>
 #include <horizon/core/logging.h>
 #include <imgui.h>
 #include <memory>

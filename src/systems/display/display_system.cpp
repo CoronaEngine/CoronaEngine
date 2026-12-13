@@ -1,14 +1,14 @@
 #include "../common/render_resource_bindings.h"
 #include "presentation_surface.h"
-#include <corona/systems/display/display_frame_commands.h>
-#include <corona/events/display_system_events.h>
-#include <corona/events/engine_events.h>
+#include <systems/display/display_frame_commands.h>
+#include <events/display_system_events.h>
+#include <events/engine_events.h>
 #include <horizon/core/logging.h>
-#include <corona/kernel/event/i_event_bus.h>
-#include <corona/kernel/event/i_event_stream.h>
-#include <corona/shared_data_hub.h>
-#include <corona/systems/display/display_system.h>
-#include <corona/systems/display/display_surface_commands.h>
+#include <kernel/event/i_event_bus.h>
+#include <kernel/event/i_event_stream.h>
+#include <shared_data_hub.h>
+#include <systems/display/display_system.h>
+#include <systems/display/display_surface_commands.h>
 
 #include <algorithm>
 #include <array>

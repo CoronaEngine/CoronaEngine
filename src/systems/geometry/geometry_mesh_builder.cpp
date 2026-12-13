@@ -1,18 +1,18 @@
 #include "geometry_draw_buffers.h"
 #include "geometry_upload_batch.h"
-#include <corona/systems/geometry/model_node_import.h>
+#include <systems/geometry/model_node_import.h>
 /// @file geometry_mesh_builder.cpp
 /// @brief 从 Resource::Scene 构建 GPU MeshDevice 数组的单一实现。
 ///
 /// 详见 geometry_mesh_builder.h。本文件是初始加载 / 距离重载 / LRU 恢复
 /// 三条路径共用的 GPU 构建逻辑（此前在 Python API 层与 GeometrySystem 各有一份）。
 
-#include <corona/systems/geometry/geometry_mesh_builder.h>
+#include <systems/geometry/geometry_mesh_builder.h>
 
 #include <horizon/core/logging.h>
-#include <corona/resource/resource.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/scene.h>
+#include <resource/resource.h>
+#include <resource/resource_manager.h>
+#include <resource/types/scene.h>
 
 #include <algorithm>
 #include <cstdint>

@@ -1,5 +1,5 @@
-#include <corona/resource/resource.h>
-#include <corona/resource/resource_cache.h>
+#include <resource/resource.h>
+#include <resource/resource_cache.h>
 
 #include <chrono>
 #include <cstdio>

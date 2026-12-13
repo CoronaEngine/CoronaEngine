@@ -1,5 +1,5 @@
-# The scene SDK: public headers under include/corona/sdk, implementation here. The only public
-# third-party dependency is ktm.
+# The scene SDK: the public header is include/CoronaEngine.h, implementation here. The only
+# public third-party dependency is ktm.
 #
 # Packaging status (interim, "ship the engine's runtime alongside"):
 #   corona_sdk is a STATIC library that links the engine privately. A static archive cannot carry
@@ -14,6 +14,7 @@ option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime lin
 
 if(CORONA_SDK_SHARED)
     add_library(corona_sdk SHARED
+        ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
         types.cpp
         engine.cpp
         scene.cpp
@@ -26,6 +27,7 @@ if(CORONA_SDK_SHARED)
     target_compile_definitions(corona_sdk PRIVATE CORONA_SDK_SCENE_RUNTIME=1)
 else()
     add_library(corona_sdk STATIC
+        ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
         types.cpp
         engine.cpp
         scene.cpp
@@ -40,6 +42,7 @@ add_library(corona::sdk ALIAS corona_sdk)
 # 完整宿主的静态 SDK：app（带 UI/Script/Network）与桥接层用它。与 CORONA_SDK_SHARED 无关，
 # 始终以静态 + 完整运行时装配，避免把场景专用 DLL 塞给需要 UI 的宿主。
 add_library(corona_sdk_full STATIC
+    ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
     types.cpp
     engine.cpp
     scene.cpp
@@ -116,8 +119,8 @@ if(CORONA_SDK_SHARED)
             DESTINATION ${CMAKE_INSTALL_BINDIR}
             COMPONENT corona-sdk-symbols OPTIONAL)
 endif()
-install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/corona/sdk
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/corona
+install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         COMPONENT corona-sdk)
 configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/corona-sdk-config.cmake.in
@@ -130,7 +133,7 @@ write_basic_package_version_file(
 install(FILES
         ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config-version.cmake
-        ${PROJECT_SOURCE_DIR}/include/corona/sdk/README.md
+        ${PROJECT_SOURCE_DIR}/docs/sdk-quickstart.md
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/corona-sdk
         COMPONENT corona-sdk)
 

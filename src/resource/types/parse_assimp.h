@@ -8,8 +8,8 @@
 #include <assimp/scene.h>
 #include <cmath>
 
-#include "corona/resource/resource_manager.h"
-#include "corona/resource/types/image.h"
+#include "resource/resource_manager.h"
+#include "resource/types/image.h"
 #include "parse_common.h"
 
 namespace Corona::Resource {

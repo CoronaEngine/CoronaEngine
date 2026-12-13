@@ -3,12 +3,17 @@
 #
 # Responsibilities:
 # - Provide per-example build toggles (`BUILD_CORONA_EXAMPLE_<NAME>`).
-# - Define `corona_add_example()` for consistent example setup.
+# - Wrap `corona_add_host_program()` with example-specific bookkeeping.
 # - Discover and add example subdirectories automatically.
 # - Assign the first enabled example as the Visual Studio startup project.
+#
+# The consumer smoke programs (bridge_smoke / python_bridge / sdk_scene /
+# shared_sdk_smoke) moved to tests/examples/ and build with the test family.
 # ==============================================================================
 
 include(CMakeParseArguments)
+# corona_add_host_program() is provided by the project scope
+# (build_tools/cmake/corona_add_host_program.cmake).
 
 # ------------------------------------------------------------------------------
 # Global properties used to track example targets
@@ -46,11 +51,12 @@ endfunction()
 # NAME <name>           - example target name (required)
 # SOURCES <files...>    - source file list (required)
 # COPY_ASSETS           - optional flag to copy the shared assets directory
+# NO_EDITOR             - skip the editor frontend payload
 #
 # Behavior:
-# - Create an executable target linked against CoronaEngine and dependencies.
-# - Install runtime dependencies (Helicon/Python/editor) when available.
+# - Create a host executable through corona_add_host_program().
 # - Optionally copy shared assets next to the built executable.
+# - Record the target for the examples summary and the VS startup project.
 # ------------------------------------------------------------------------------
 function(corona_add_example)
     set(options COPY_ASSETS NO_EDITOR)
@@ -66,37 +72,11 @@ function(corona_add_example)
         message(FATAL_ERROR "corona_add_example requires SOURCES for ${CORONA_EX_NAME}")
     endif()
 
-    add_executable(${CORONA_EX_NAME} ${CORONA_EX_SOURCES})
-
-    target_compile_features(${CORONA_EX_NAME} PRIVATE cxx_std_20)
-    
-    # Analyze the generator to set the working directory correctly
-    # VS Generator sometimes fails to expand $<TARGET_FILE_DIR> in this property, so we use the MSBuild macro.
-    set_target_properties(${CORONA_EX_NAME} PROPERTIES VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:${CORONA_EX_NAME}>)
-
-
-    # target_link_libraries(${CORONA_EX_NAME} PRIVATE CoronaEngine cabbage::concurrent)
-    if(COMMAND helicon_install_runtime_deps)
-        helicon_install_runtime_deps(${CORONA_EX_NAME})
-    else()
-        message(STATUS "[Corona:Example:${CORONA_EX_NAME}] helicon_install_runtime_deps not available; skipping Helicon runtime dependencies")
+    set(_corona_host_args NAME ${CORONA_EX_NAME} SOURCES ${CORONA_EX_SOURCES})
+    if(CORONA_EX_NO_EDITOR)
+        list(APPEND _corona_host_args NO_EDITOR)
     endif()
-
-    corona_install_runtime_deps(${CORONA_EX_NAME})
-    corona_copy_runtime_files(assimp::assimp ${CORONA_EX_NAME})
-
-    # Copy FFmpeg runtime DLLs (video/audio support in corona_resource).
-    # These are IMPORTED SHARED targets reached through a PRIVATE link chain,
-    # which corona_copy_runtime_files cannot resolve; $<TARGET_RUNTIME_DLLS>
-    # (used by corona_resource_copy_runtime_dlls) handles them.
-    if(CORONA_RESOURCE_HAVE_FFMPEG AND COMMAND corona_resource_copy_runtime_dlls)
-        corona_resource_copy_runtime_dlls(${CORONA_EX_NAME})
-    endif()
-
-    # 编辑器前端资源只属于带前端的宿主；纯 SDK 示例不需要，也不该拖进 Vite 构建。
-    if(BUILD_CORONA_EDITOR AND NOT CORONA_EX_NO_EDITOR)
-        corona_install_corona_editor(${CORONA_EX_NAME} CoronaEngine)
-    endif()
+    corona_add_host_program(${_corona_host_args})
 
     if(CORONA_EX_COPY_ASSETS)
         corona_examples_copy_assets(${CORONA_EX_NAME})

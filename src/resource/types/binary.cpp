@@ -1,4 +1,4 @@
-#include "corona/resource/types/binary.h"
+#include "resource/types/binary.h"
 
 namespace Corona::Resource {
 

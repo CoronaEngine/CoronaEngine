@@ -215,7 +215,7 @@ int main() {
             print(run.stdout.strip())
 
     def test_storage_and_both_snapshot_paths_keep_authored_media(self):
-        shared = (ROOT / 'include/corona/shared_data_hub.h').read_text(encoding='utf-8-sig')
+        shared = (ROOT / 'src/shared_data_hub.h').read_text(encoding='utf-8-sig')
         for declaration in ('std::shared_ptr<const nlohmann::json> authored_media;',
                             'std::size_t authored_media_revision{};',
                             'std::shared_ptr<const nlohmann::json> medium_interface;'):

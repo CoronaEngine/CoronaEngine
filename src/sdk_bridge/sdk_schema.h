@@ -11,7 +11,7 @@
 
 #include "sdk_json.h"
 
-#include <corona/sdk/types.h>
+#include <CoronaEngine.h>
 
 #include <cstddef>
 #include <optional>

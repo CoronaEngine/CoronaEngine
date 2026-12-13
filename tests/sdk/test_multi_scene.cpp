@@ -4,7 +4,7 @@
 // This is the assumption that makes a process-wide runtime context correct: one engine owns one
 // set of systems, and scenes divide the data rather than duplicating the engine.
 
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <cmath>
 #include <cstdio>

@@ -6,7 +6,7 @@
 //   2. EnvironmentDesc.floor_y 在物理步里生效（不再是死参数）
 //   3. 落地后停住，没有穿地
 // ============================================================================
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <algorithm>
 #include <cmath>

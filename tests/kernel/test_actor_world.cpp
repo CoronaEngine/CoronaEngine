@@ -8,7 +8,7 @@
 //  5. destroy_actor 级联销毁 profile、清场景成员、解绑句柄
 //  6. 句柄 ↔ 实体 双向映射
 
-#include "corona/ecs/actor_world.h"
+#include "ecs/actor_world.h"
 
 #include <cstdlib>
 #include <iostream>

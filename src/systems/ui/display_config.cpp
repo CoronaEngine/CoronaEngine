@@ -1,4 +1,4 @@
-#include <corona/systems/ui/display_config.h>
+#include <systems/ui/display_config.h>
 
 #include <algorithm>
 #include <cstdint>

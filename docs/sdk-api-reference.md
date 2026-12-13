@@ -1,7 +1,7 @@
 # 场景 SDK 接口参考
 
 面向使用者的完整清单：每个公开接口的作用 + 用法示例。
-对应头文件：`include/corona/sdk/{engine,scene,actor,camera,types,status}.h`。
+对应头文件：`include/CoronaEngine.h`（唯一的公共头）。
 
 ## 目录
 
@@ -25,7 +25,7 @@
 ## 0. 使用前提
 
 ```cpp
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 using namespace Corona::Sdk;
 
 Engine& engine = Engine::instance();
@@ -525,7 +525,7 @@ Actor a = std::move(r).value();
 
 ## 6. 完整示例
 
-`examples/sdk_scene/main.cpp` 是端到端用法：建引擎 → 场景 → actor（含模型导入轮询）→ 相机 → tick → 读回 → 销毁。
+`tests/examples/sdk_scene/main.cpp` 是端到端用法：建引擎 → 场景 → actor（含模型导入轮询）→ 相机 → tick → 读回 → 销毁。
 
 ```
 frame=5 position=(4.0, 5.0, 6.0) asset=ready actors=1 cameras=1

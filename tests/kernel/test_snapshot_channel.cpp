@@ -10,8 +10,8 @@
  * - ThreadAffinity：本线程=拥有者、异线程被识别、未绑定时不误报
  */
 
-#include <corona/kernel/command/snapshot_channel.h>
-#include <corona/kernel/command/thread_affinity.h>
+#include <kernel/command/snapshot_channel.h>
+#include <kernel/command/thread_affinity.h>
 
 #include <atomic>
 #include <cstdio>

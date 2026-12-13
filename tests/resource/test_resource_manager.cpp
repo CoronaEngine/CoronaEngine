@@ -1,4 +1,4 @@
-﻿#include <atomic>
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <filesystem>
@@ -8,8 +8,8 @@
 #include <thread>
 #include <vector>
 
-#include "corona/resource/resource_manager.h"
-#include "corona/resource/types/scene.h"
+#include "resource/resource_manager.h"
+#include "resource/types/scene.h"
 
 using namespace Corona::Resource;
 

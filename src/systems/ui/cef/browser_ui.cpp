@@ -1,5 +1,5 @@
 #include "browser_ui.h"
-#include <corona/systems/ui/camera_viewport_manager.h>
+#include <systems/ui/camera_viewport_manager.h>
 
 #include <SDL3/SDL.h>
 #include <nlohmann/json.hpp>

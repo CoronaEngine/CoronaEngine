@@ -11,7 +11,7 @@
 //  8. 边界钩子按执行序调用
 //  9. 统计累计与清零、dump 内容
 
-#include "corona/kernel/system/frame_graph.h"
+#include "kernel/system/frame_graph.h"
 
 #include <algorithm>
 #include <cstdlib>

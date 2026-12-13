@@ -1,4 +1,4 @@
-#include <corona/systems/script/script_input.h>
+#include <systems/script/script_input.h>
 
 #include <atomic>
 #include <mutex>

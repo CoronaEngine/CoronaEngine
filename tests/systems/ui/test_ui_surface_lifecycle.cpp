@@ -12,9 +12,9 @@
 #include <type_traits>
 #include <vector>
 
-#include "corona/events/display_system_events.h"
-#include "corona/systems/display/display_frame_commands.h"
-#include "corona/systems/ui/ui_surface_lifecycle.h"
+#include "events/display_system_events.h"
+#include "systems/display/display_frame_commands.h"
+#include "systems/ui/ui_surface_lifecycle.h"
 
 namespace {
 

@@ -1,6 +1,6 @@
-#include <corona/systems/network/sync_engine.h>
-#include <corona/systems/network/sync_boundary.h>
-#include <corona/systems/network/sync_codec.h>
+#include <systems/network/sync_engine.h>
+#include <systems/network/sync_boundary.h>
+#include <systems/network/sync_codec.h>
 
 #include <horizon/core/logging.h>
 

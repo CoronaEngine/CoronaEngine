@@ -1,14 +1,13 @@
-#include <corona/sdk/corona_sdk.h>
-#include <corona/systems/ui/dynamic_bridge.h>
-#include <corona/sdk/bridge.h>
+#include <CoronaEngine.h>
+#include <systems/ui/cef/dynamic_bridge.h>
 #include <horizon/core/logging.h>
 #if CORONA_ENABLE_CEF
-#include <corona/systems/ui/cef_runtime.h>
+#include <systems/ui/cef/cef_runtime.h>
 #if defined(__APPLE__)
 #include <wrapper/cef_library_loader.h>
 #endif
 #endif
-#include <corona/utils/path_utils.h>
+#include <utils/path_utils.h>
 #include "startup_config.h"
 
 #include <csignal>

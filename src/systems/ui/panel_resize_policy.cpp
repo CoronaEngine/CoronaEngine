@@ -1,4 +1,4 @@
-#include <corona/systems/ui/panel_resize_policy.h>
+#include <systems/ui/panel_resize_policy.h>
 
 #include <cstdlib>
 

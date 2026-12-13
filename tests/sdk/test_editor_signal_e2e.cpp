@@ -5,9 +5,8 @@
 // dispatch itself is the real `embedded_python` code - this is the only test that covers the
 // whole path: mailbox -> signals -> project_service -> dynamic registry -> SDK -> writer.
 
-#include <corona/sdk/bridge.h>
-#include <corona/sdk/corona_sdk.h>
-#include <corona/systems/editor_signal.h>
+#include <CoronaEngine.h>
+#include <systems/common/editor_signal.h>
 
 #include <Python.h>
 

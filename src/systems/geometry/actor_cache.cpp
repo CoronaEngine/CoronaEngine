@@ -1,8 +1,8 @@
-#include <corona/kernel/entity_id.h>
+#include <kernel/entity_id.h>
 /// @file actor_cache.cpp
 /// @brief ActorCache 实现 + ActorStreamingRecord JSON 序列化
 
-#include <corona/systems/geometry/actor_cache.h>
+#include <systems/geometry/actor_cache.h>
 
 #include <horizon/core/logging.h>
 

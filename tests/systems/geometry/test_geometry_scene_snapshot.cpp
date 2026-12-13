@@ -1,6 +1,6 @@
 // The scene-state snapshot outside readers consume: node metadata, build state and
 // counts. GPU handles never enter it; this test builds one from a hand-made device.
-#include <corona/shared_data_hub.h>
+#include <shared_data_hub.h>
 
 #include <cassert>
 #include <iostream>

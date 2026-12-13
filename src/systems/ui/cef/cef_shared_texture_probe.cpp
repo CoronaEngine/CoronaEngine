@@ -1,5 +1,5 @@
 #include "cef_shared_texture_probe.h"
-#include <corona/kernel/entity_id.h>
+#include <kernel/entity_id.h>
 
 #if !defined(_WIN32)
 

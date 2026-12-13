@@ -1,4 +1,4 @@
-#include <corona/systems/ui/cef_paint_upload.h>
+#include <systems/ui/cef/cef_paint_upload.h>
 
 namespace Corona::Systems::UI {
 

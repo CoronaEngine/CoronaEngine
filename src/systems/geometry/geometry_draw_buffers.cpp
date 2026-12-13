@@ -1,6 +1,6 @@
 #include "geometry_draw_buffers.h"
 #include "geometry_upload_batch.h"
-#include <corona/resource/types/scene.h>
+#include <resource/types/scene.h>
 #include <stdexcept>
 
 namespace Corona::Systems::GeometryDetail {

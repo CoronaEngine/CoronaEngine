@@ -11,11 +11,11 @@ endif()
 
 add_library(CoronaPythonRuntimeCoordinator STATIC
     python/python_runtime_coordinator.cpp
-    ${PROJECT_SOURCE_DIR}/include/corona/systems/script/python_runtime_coordinator.h
+    python/python_runtime_coordinator.h
 )
 add_library(corona::python::runtime ALIAS CoronaPythonRuntimeCoordinator)
 target_include_directories(CoronaPythonRuntimeCoordinator PUBLIC
-    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src
 )
 target_compile_features(CoronaPythonRuntimeCoordinator PUBLIC cxx_std_20)
 target_link_libraries(CoronaPythonRuntimeCoordinator PUBLIC nlohmann_json::nlohmann_json)
@@ -23,8 +23,10 @@ target_link_libraries(CoronaPythonRuntimeCoordinator PUBLIC nlohmann_json::nlohm
 # Create system library
 corona_add_system(script
     SOURCES
-        ${PROJECT_SOURCE_DIR}/include/corona/systems/script/python_lifecycle.h
-        ${PROJECT_SOURCE_DIR}/include/corona/systems/script/python_runtime_coordinator.h
+        python/python_lifecycle.h
+        python/python_runtime_coordinator.h
+        python/python_api.h
+        python/engine_scripts.h
         script_system.cpp
 
         ${PROJECT_SOURCE_DIR}/src/systems/optics/vision_settings.cpp
@@ -59,10 +61,6 @@ endif()
 # Add Python-specific include directories
 target_include_directories(corona_script_system PUBLIC
     ${Python_INCLUDE_DIRS}
-)
-
-target_include_directories(corona_script_system PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
 # Add Python library directories

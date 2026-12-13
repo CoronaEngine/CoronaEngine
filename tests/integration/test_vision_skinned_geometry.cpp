@@ -1,7 +1,7 @@
-#include <corona/systems/optics/optics_system.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/animation_pose.h>
+#include <systems/optics/optics_system.h>
+#include <ecs/structural_commands.h>
+#include <resource/resource_manager.h>
+#include <resource/types/animation_pose.h>
 #include "gpu_skinning.h"
 #include "rhi/context.h"
 #include <cmath>

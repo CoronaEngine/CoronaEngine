@@ -1,4 +1,4 @@
-#include "corona/resource/parser_registry.h"
+#include "resource/parser_registry.h"
 
 #include <algorithm>
 #include <cctype>

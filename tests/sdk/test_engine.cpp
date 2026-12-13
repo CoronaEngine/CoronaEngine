@@ -1,7 +1,7 @@
 // One engine per process: Engine::instance() hands out the only one, and several worlds at once
 // are several scenes rather than several engines.
 
-#include <corona/sdk/corona_sdk.h>
+#include <CoronaEngine.h>
 
 #include <chrono>
 #include <cstdio>

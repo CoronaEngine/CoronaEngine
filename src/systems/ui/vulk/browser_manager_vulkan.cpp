@@ -1,5 +1,5 @@
-#include <corona/systems/ui/cef_paint_upload.h>
-#include <corona/systems/ui/vulkan_backend.h>
+#include <systems/ui/cef/cef_paint_upload.h>
+#include <systems/ui/vulk/vulkan_backend.h>
 #include <horizon/core/logging.h>
 
 #include <algorithm>
@@ -252,7 +252,7 @@ void BrowserManager::resize_tab(int tab_id, int width, int height) {
     // view size and will answer with a paint of that size; creating a fresh (empty) texture now
     // would show a blank panel for however many frames that takes. Keep the current texture and
     // let update_texture() rebuild it when the matching paint actually arrives - see
-    // corona/systems/ui/cef_paint_upload.h. The quad keeps drawing the old texture over the new
+    // systems/ui/cef/cef_paint_upload.h. The quad keeps drawing the old texture over the new
     // destination rect in the meantime, which stretches it by at most one coalescing step.
     if (tab->client) {
         tab->client->Resize(tab->width, tab->height);

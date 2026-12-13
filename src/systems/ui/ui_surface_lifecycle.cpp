@@ -1,4 +1,4 @@
-#include "corona/systems/ui/ui_surface_lifecycle.h"
+#include "systems/ui/ui_surface_lifecycle.h"
 
 #include <atomic>
 #include <utility>

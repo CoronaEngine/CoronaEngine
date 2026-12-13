@@ -29,7 +29,7 @@
  * 16. 批量创建成本：N=200 个 actor 通过公开 API 创建/销毁的实测墙钟时间。
  */
 
-#include <corona/ecs/structural_commands.h>
+#include <ecs/structural_commands.h>
 
 #include <atomic>
 #include <chrono>

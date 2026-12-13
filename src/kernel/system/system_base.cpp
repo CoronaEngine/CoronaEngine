@@ -1,13 +1,13 @@
-#include "corona/kernel/system/system_base.h"
+#include "kernel/system/system_base.h"
 
 #include <chrono>
 #include <algorithm>
 #include <exception>
 #include <thread>
 
-#include "corona/events/engine_events.h"
+#include "events/engine_events.h"
 #include "horizon/core/logging.h"
-#include "corona/kernel/event/i_event_stream.h"
+#include "kernel/event/i_event_stream.h"
 
 namespace Corona::Kernel {
 

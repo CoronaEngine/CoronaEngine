@@ -10,20 +10,22 @@ core/runtime_context.cpp
 )
 
 set(CORONA_ENGINE_KERNEL_HEADER_FILES
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/command/command_buffer.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/command/snapshot_channel.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/command/thread_affinity.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/core/kernel_context.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/event/event_concepts.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/event/i_event_bus.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/event/i_event_stream.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/system/component_access.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/system/frame_graph.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/system/i_system.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/system/i_system_context.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/system/i_system_manager.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/system/system_base.h
-    ${PROJECT_SOURCE_DIR}/include/corona/kernel/system/systems_thread.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/entity_id.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/command/command_buffer.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/command/snapshot_channel.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/command/thread_affinity.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/core/kernel_context.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/core/runtime_context.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/event/event_concepts.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/event/i_event_bus.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/event/i_event_stream.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/component_access.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/frame_graph.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/i_system.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/i_system_context.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/i_system_manager.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/system_base.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/systems_thread.h
 )
 
 add_library(CoronaEngineKernel STATIC
@@ -36,6 +38,7 @@ add_library(corona::engine::kernel ALIAS CoronaEngineKernel)
 target_include_directories(CoronaEngineKernel
     PUBLIC
     ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src
 )
 
 target_link_libraries(CoronaEngineKernel

@@ -1,5 +1,5 @@
-#include <corona/shared_data_hub.h>
-#include <corona/ecs/structural_commands.h>
+#include <shared_data_hub.h>
+#include <ecs/structural_commands.h>
 
 int main() {
     auto& hub = Corona::SharedDataHub::instance();

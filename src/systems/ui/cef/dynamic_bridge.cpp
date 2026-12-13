@@ -18,8 +18,7 @@
 #include "cef_process.h"
 #include "cef_client.h"
 #include "browser_manager.h"
-#include <corona/systems/ui/dynamic_bridge.h>
-#include <corona/utils/runtime_paths.h>
+#include <utils/runtime_paths.h>
 
 #include <horizon/core/logging.h>
 

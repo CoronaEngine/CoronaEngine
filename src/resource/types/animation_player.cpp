@@ -1,4 +1,4 @@
-#include "corona/resource/types/animation_player.h"
+#include "resource/types/animation_player.h"
 #include <algorithm>
 #include <cmath>
 #include <set>

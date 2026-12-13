@@ -1,12 +1,12 @@
-#include <corona/systems/ui/ui_frame_runner.h>
+#include <systems/ui/ui_frame_runner.h>
 
 #include <horizon/core/logging.h>
-#include <corona/memory/gpu_mem_ledger.h>
-#include <corona/systems/ui/camera_viewport_manager.h>
-#include <corona/systems/ui/panel_resize_policy.h>
-#include <corona/systems/ui/quad_compositor.h>
-#include <corona/systems/ui/sdl_window_manager.h>
-#include <corona/systems/ui/vulkan_backend.h>
+#include <memory/gpu_mem_ledger.h>
+#include <systems/ui/camera_viewport_manager.h>
+#include <systems/ui/panel_resize_policy.h>
+#include <systems/ui/vulk/quad_compositor.h>
+#include <systems/ui/sdl/sdl_window_manager.h>
+#include <systems/ui/vulk/vulkan_backend.h>
 
 #include <algorithm>
 #include <array>
@@ -26,7 +26,7 @@
 #include <windows.h>
 #endif
 
-#include <corona/systems/ui/display_config.h>
+#include <systems/ui/display_config.h>
 
 namespace Corona::Systems::UI {
 

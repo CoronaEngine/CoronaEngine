@@ -1,6 +1,6 @@
 #pragma once
 #include "archive_fixture.h"
-#include <corona/systems/script/python_runtime_coordinator.h>
+#include <systems/script/python/python_runtime_coordinator.h>
 #include <thread>
 
 namespace ArchiveFixture {

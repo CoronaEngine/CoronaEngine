@@ -57,8 +57,8 @@ function(corona_add_system SYSTEM_NAME)
     # 收集所有源文件和头文件（包括对应的头文件）
     set(ALL_FILES ${SYS_SOURCES})
 
-    # 查找对应的头文件
-    set(HEADER_DIR "${PROJECT_SOURCE_DIR}/include/corona/systems")
+    # 查找对应的头文件（系统头与实现同在 src/systems/<name>/ 下）
+    set(HEADER_DIR "${PROJECT_SOURCE_DIR}/src/systems")
     if(EXISTS "${HEADER_DIR}/${SYSTEM_NAME}/${SYSTEM_NAME}_system.h")
         list(APPEND ALL_FILES "${HEADER_DIR}/${SYSTEM_NAME}/${SYSTEM_NAME}_system.h")
     endif()
@@ -69,9 +69,10 @@ function(corona_add_system SYSTEM_NAME)
     # 创建带命名空间的别名: corona::<namespace>::<name>
     add_library(corona::${SYS_NAMESPACE}::${SYSTEM_NAME} ALIAS ${TARGET_NAME})
 
-    # 设置标准包含目录，所有系统都共享统一的公共头文件
+    # 公共 SDK 头在 include/，引擎内部头按模块放在 src/ 下。
     target_include_directories(${TARGET_NAME} PUBLIC
         ${PROJECT_SOURCE_DIR}/include
+        ${PROJECT_SOURCE_DIR}/src
     )
 
     # 添加额外的包含目录（如果有）

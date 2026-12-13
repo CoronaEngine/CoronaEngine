@@ -1,9 +1,9 @@
-#include <corona/systems/ui/ui_frame_runner.h>
-#include <corona/systems/ui/vulkan_backend.h>
-#include <corona/systems/ui/sdl_window_manager.h>
-#include <corona/systems/ui/camera_viewport_manager.h>
-#include <corona/systems/script/script_input.h>
-#include <corona/shared_data_hub.h>
+#include <systems/ui/ui_frame_runner.h>
+#include <systems/ui/vulk/vulkan_backend.h>
+#include <systems/ui/sdl/sdl_window_manager.h>
+#include <systems/ui/camera_viewport_manager.h>
+#include <systems/script/script_input.h>
+#include <shared_data_hub.h>
 #include "imgui_platform.h"
 #include "imgui_workspace.h"
 #include "input_mode.h"

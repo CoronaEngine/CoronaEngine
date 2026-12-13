@@ -1,5 +1,5 @@
 // EnTT 世界骨架的契约测试：创建/附加/查询/视图/销毁，以及句柄宽度假设。
-#include <corona/ecs/world.h>
+#include <ecs/world.h>
 
 #include <cstdint>
 #include <iostream>

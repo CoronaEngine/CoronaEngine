@@ -23,7 +23,7 @@ CEF 侧只有一个通用 handler（`src/systems/ui/cef/dynamic_bridge.cpp`）�
 ## 注册函数
 
 ```cpp
-#include <corona/systems/ui/dynamic_bridge.h>
+#include <systems/ui/cef/dynamic_bridge.h>
 
 using namespace Corona::Systems::UI;
 
@@ -196,7 +196,7 @@ await coronaNative["actor.create"](scene, {
 - `actor.create` 的 `desc` 字段见上一节的 JSON 约定表。
 ## Python（nanobind）
 
-同一份注册表（`include/corona/dynamic_binding.h`）也服务嵌入的 Python。`CoronaEngine` 是
+同一份注册表（`src/dynamic_binding/dynamic_binding.h`）也服务嵌入的 Python。`CoronaEngine` 是
 `PyImport_AppendInittab` 注册的内建模块，模块初始化时生成三种入口：
 
 | Python 面 | 作用 |
@@ -233,11 +233,11 @@ info = ce.dynamic_call("engine.info")         # 原始入口：按注册名调�
 
 ## 端到端冒烟
 
-`examples/bridge_smoke` 同时启动引擎与 CEF：页面脚本通过 `coronaNative` 建场景、建 actor、
+`tests/examples/bridge_smoke` 同时启动引擎与 CEF：页面脚本通过 `coronaNative` 建场景、建 actor、
 读回信息，结果从控制台回传。
 
 ```
-build/.../examples/bridge_smoke/RelWithDebInfo/bridge_smoke.exe
+build/.../tests/examples/bridge_smoke/RelWithDebInfo/bridge_smoke.exe
 ```
 
 输出：

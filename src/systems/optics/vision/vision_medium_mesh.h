@@ -1,6 +1,6 @@
 #pragma once
 
-#include <corona/resource/types/scene.h>
+#include <resource/types/scene.h>
 #include <algorithm>
 #include <cmath>
 #include <limits>

@@ -46,6 +46,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(target_family_for_target("CoronaEngine"), "core")
         self.assertEqual(target_family_for_target("corona_engine"), "examples")
         self.assertEqual(target_family_for_target("corona_resource_tests"), "tests")
+        self.assertEqual(target_family_for_target("corona_ui_multisurface_smoke"), "tests")
+        # Consumer programs moved to tests/examples/.
+        self.assertEqual(target_family_for_target("shared_sdk_smoke"), "tests")
+        self.assertEqual(target_family_for_target("bridge_smoke"), "tests")
+        self.assertEqual(target_family_for_target("corona_sdk_scene"), "tests")
+        self.assertEqual(target_family_for_target("corona_python_bridge"), "tests")
         self.assertEqual(target_family_for_target("vision-base"), "vision")
         self.assertEqual(target_family_for_target("test-shader-graph-lifecycle"), "vision-tests")
         self.assertEqual(target_family_for_target("vision-denoiser-SVGF"), "vision")

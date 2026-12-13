@@ -1,6 +1,6 @@
 #pragma once
 
-#include <corona/camera_command_authority.h>
+#include <systems/common/camera_command_authority.h>
 
 #include <memory>
 #include <atomic>

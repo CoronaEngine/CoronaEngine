@@ -8,7 +8,7 @@
 // 因此可以在这里把阈值/时间上限/方向/未变尺寸等边界全部钉住。
 // 设计文档：docs/development/panel-resize-coalescing-design.md
 
-#include <corona/systems/ui/panel_resize_policy.h>
+#include <systems/ui/panel_resize_policy.h>
 
 #include <chrono>
 #include <cstdlib>

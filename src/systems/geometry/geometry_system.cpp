@@ -1,21 +1,21 @@
 #include "geometry_draw_buffers.h"
-#include <corona/events/engine_events.h>
-#include <corona/diagnostics/thread_phase.h>
+#include <events/engine_events.h>
+#include <diagnostics/thread_phase.h>
 #include <horizon/core/logging.h>
-#include <corona/resource/resource.h>
-#include <corona/resource/resource_manager.h>
-#include <corona/resource/types/scene.h>
-#include <corona/resource/types/animation_pose.h>
-#include <corona/resource/types/image.h>
-#include <corona/shared_data_hub.h>
-#include <corona/ecs/access.h>
-#include <corona/ecs/structural_commands.h>
-#include <corona/systems/geometry/model_node_geometry.h>
-#include <corona/systems/geometry/geometry_commands.h>
-#include <corona/systems/geometry/scene_commands.h>
-#include <corona/spatial/octree.h>
-#include <corona/systems/geometry/geometry_system.h>
-#include <corona/utils/path_utils.h>
+#include <resource/resource.h>
+#include <resource/resource_manager.h>
+#include <resource/types/scene.h>
+#include <resource/types/animation_pose.h>
+#include <resource/types/image.h>
+#include <shared_data_hub.h>
+#include <ecs/access.h>
+#include <ecs/structural_commands.h>
+#include <systems/geometry/model_node_geometry.h>
+#include <systems/geometry/geometry_commands.h>
+#include <systems/geometry/scene_commands.h>
+#include <systems/geometry/octree.h>
+#include <systems/geometry/geometry_system.h>
+#include <utils/path_utils.h>
 #include <ktm/ktm.h>
 
 #include <algorithm>
@@ -38,7 +38,7 @@
 #include "geometry_internal.h"
 #include "../common/diagnostic_env.h"
 
-#include <corona/systems/geometry/geometry_mesh_builder.h>
+#include <systems/geometry/geometry_mesh_builder.h>
 
 namespace Corona::Systems {
 

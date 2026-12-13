@@ -1,7 +1,7 @@
-#include "corona/resource/resource_manager.h"
-#include "corona/resource/types/scene.h"
+#include "resource/resource_manager.h"
+#include "resource/types/scene.h"
 
-#include "corona/diagnostics/thread_phase.h"
+#include "diagnostics/thread_phase.h"
 #include "horizon/core/logging.h"
 
 #include <unordered_set>

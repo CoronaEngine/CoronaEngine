@@ -2,8 +2,8 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
-#include <corona/concurrency/thread_pool.h>
-#include <corona/gpu.h>
+#include <concurrency/thread_pool.h>
+#include <gpu.h>
 
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>

@@ -1,6 +1,6 @@
 #include <cassert>
 
-#include "corona/kernel/event/i_event_stream.h"
+#include "kernel/event/i_event_stream.h"
 
 namespace Corona::Kernel {
 

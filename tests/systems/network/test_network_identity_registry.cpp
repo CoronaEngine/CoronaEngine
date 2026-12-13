@@ -6,8 +6,8 @@
 // Before the registry was synchronized, an insert during that full-table scan
 // rehashed the map under a live iterator, and clear() during a scan was immediate
 // undefined behaviour ("add or delete an actor while a peer applies changes").
-#include <corona/systems/network/network_identity.h>
-#include <corona/ecs/structural_commands.h>
+#include <systems/network/network_identity.h>
+#include <ecs/structural_commands.h>
 
 #include <atomic>
 #include <chrono>

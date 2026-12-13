@@ -1,6 +1,6 @@
 #pragma once
 
-#include <corona/utils/path_utils.h>
+#include <utils/path_utils.h>
 #include "include/cef_base.h"
 
 namespace Corona::Systems::UI {

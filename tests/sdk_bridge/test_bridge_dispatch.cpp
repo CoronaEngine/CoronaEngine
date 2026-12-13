@@ -1,10 +1,9 @@
 // SDK 接口经桥接层：install() 之后直接按名字派发，验证 49 个方法里的场景/actor 主链路。
 
-#include <corona/dynamic_binding.h>
+#include <dynamic_binding/dynamic_binding.h>
 #include "sdk_json.h"
-#include <corona/sdk/bridge.h>
+#include <CoronaEngine.h>
 
-#include <corona/sdk/corona_sdk.h>
 
 #include <cstdio>
 #include <stdexcept>
