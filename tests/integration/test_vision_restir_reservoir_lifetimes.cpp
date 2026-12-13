@@ -66,14 +66,19 @@ inline void check_restore(Pipeline& pipeline) {
     RestoreProbe fresh, restored_empty;
     restored_empty.restore(&fresh);
     if(restored_empty.stable_planes().size()!=0u || !restored_empty.stable_raw_outputs_retained() ||
-       !restored_empty.stable_planes().name().ends_with(" [motion-half-coverage-history-v3]"))
-        throw std::runtime_error("Compatible empty v3 framebuffer restore failed");
+       !restored_empty.stable_planes().name().ends_with(" [surface-motion-history-v5]"))
+        throw std::runtime_error("Compatible empty v5 framebuffer restore failed");
     RestoreProbe previous, restored;
     const char* negative_value=std::getenv("VISION_H2_STORAGE_RESTORE_NEGATIVE");
     const string_view negative=negative_value ? negative_value : "";
-    if(negative=="empty" || negative=="v2empty") {
-        previous.stable_planes().set_name(negative=="v2empty"
-            ? "FrameBuffer::stable_planes [motion-half-coverage-history-v2]" : "");
+    auto legacy_name = [&]() -> const char* {
+        if(negative.starts_with("v4")) return "FrameBuffer::stable_planes [surface-motion-history-v4]";
+        if(negative.starts_with("v3")) return "FrameBuffer::stable_planes [motion-half-coverage-history-v3]";
+        if(negative.starts_with("v2")) return "FrameBuffer::stable_planes [motion-half-coverage-history-v2]";
+        return negative=="empty" ? "" : "FrameBuffer::stable_planes";
+    };
+    if(negative=="empty" || negative=="v2empty" || negative=="v4empty") {
+        previous.stable_planes().set_name(legacy_name());
         restored.restore(&previous);
         throw std::runtime_error("H2 restore wrongly accepted a legacy empty framebuffer");
     }
@@ -86,20 +91,19 @@ inline void check_restore(Pipeline& pipeline) {
     if(!negative.empty()) {
         // Root runs this as an expected-failing subprocess. No GPU work follows
         // this deliberate legacy tag; the real restore must reject before move.
-        previous.stable_planes().set_name(negative=="v2allocated"
-            ? "FrameBuffer::stable_planes [motion-half-coverage-history-v2]" : "FrameBuffer::stable_planes");
+        previous.stable_planes().set_name(legacy_name());
         restored.restore(&previous);
         throw std::runtime_error("H2 restore wrongly accepted a legacy SP allocation tag");
     }
     restored.restore(&previous);
     if(restored.stable_planes().handle()!=handle || restored.stable_planes().size()!=count ||
-       !restored.stable_planes().name().ends_with(" [motion-half-coverage-history-v3]"))
+       !restored.stable_planes().name().ends_with(" [surface-motion-history-v5]"))
         throw std::runtime_error("H2 compatible restore failed to move the existing SP allocation");
     if(restored.stable_raw_outputs_retained() || !restored.compact_coverage_history() || restored.stable_plane_history_retained() ||
        restored.stable_direct().handle()!=direct_handle || restored.stable_indirect().handle()!=indirect_handle ||
        restored.stable_direct().index().hv()!=direct_index || restored.stable_indirect().index().hv()!=indirect_index ||
        restored.stable_direct().size()!=StablePlaneCount || restored.stable_indirect().size()!=StablePlaneCount)
-        throw std::runtime_error("Compatible v3 restore must preserve suppressed raw mode and registered stubs");
+        throw std::runtime_error("Compatible v5 restore must preserve suppressed raw mode and registered stubs");
     ByteBufferView empty{handle_ty{0u},0u};
     const uint end=pipeline.bindless_array()->buffer_num();
     for(uint slot=first;slot<end;++slot) pipeline.bindless_array().set_buffer(slot,empty);
