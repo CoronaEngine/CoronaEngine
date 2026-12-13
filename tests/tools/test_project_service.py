@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "embedded_python"))
 
 import project_service  # noqa: E402
 import signals  # noqa: E402
+from archive import live  # noqa: E402
 from archive.project import create_project  # noqa: E402
 from errors import BridgeError  # noqa: E402
 
@@ -96,6 +97,9 @@ class FakeEngine:
     def do_actor_list(self, scene):
         return [{"id": handle, "guid": self.actors[handle]["guid"]}
                 for handle in self.scenes[scene]["actors"]]
+
+    def do_actor_set_matrix(self, scene, actor, matrix):
+        self.actors[actor]["matrix"] = matrix
 
     def do_actor_info(self, scene, actor):
         record = self.actors[actor]
@@ -262,6 +266,65 @@ def test_import_refuses_a_project_archive(engine, project):
         project_service.import_scene(str(project))
 
     assert raised.value.code == "INVALID_ARGUMENT"
+
+
+@pytest.fixture
+def imported_light(engine, tmp_path, monkeypatch):
+    from archive import geometry_cache
+
+    monkeypatch.setattr(geometry_cache, "cache_root", lambda: tmp_path / "geometry")
+    path = tmp_path / "light.xml"
+    path.write_text("""
+        <scene version="3.0.0">
+          <sensor type="perspective">
+            <float name="near_clip" value="0.02"/>
+            <float name="far_clip" value="8888"/>
+          </sensor>
+          <shape type="rectangle">
+            <transform name="to_world">
+              <matrix value="0 -3 0 7  2 0 0 8  0 0 1 9  0 0 0 1"/>
+            </transform>
+            <bsdf type="diffuse"/>
+            <emitter type="area"><rgb name="radiance" value="11,11,11"/></emitter>
+          </shape>
+        </scene>
+    """, encoding="utf-8")
+    return project_service.import_scene(str(path))
+
+
+def test_import_keeps_source_projection(engine, imported_light):
+    camera = engine.cameras[imported_light["cameras"][0]["camera"]]
+    assert camera.get("projection") == {"near_plane": 0.02, "far_plane": 8888.0, "mirrored": True}
+
+
+def test_import_applies_column_major_light_matrix(engine, imported_light):
+    actor = engine.actors[next(iter(imported_light["actors"].values()))]
+    assert actor.get("matrix") == [0, 2, 0, 0, -3, 0, 0, 0, 0, 0, 1, 0, 7, 8, 9, 1]
+
+
+def test_import_preserves_zero_specular(engine, imported_light):
+    actor = engine.actors[next(iter(imported_light["actors"].values()))]
+    assert actor["materials"][0].get("specular_factor") == 0.0
+
+
+def test_import_does_not_add_daylight_to_area_lights(engine, imported_light):
+    environment = engine.environments.get(imported_light["scene"], {})
+    assert environment.get("sun_intensity") == 0.0
+    assert environment.get("sky_intensity") == 0.0
+
+
+@pytest.mark.parametrize("kind", ["environments", "directionals"])
+def test_import_keeps_editor_defaults_for_unsupported_lighting(kind):
+    environment = {"sun_enabled": False, "authored_lighting": {kind: [{"color": [0.2, 0.4, 0.8]}]}}
+    assert live.environment_desc({"environment": environment}) == {}
+
+
+def test_project_projection_and_explicit_intensities_take_precedence():
+    projection = {"mirrored": False, "near_plane": 0.3, "far_plane": 500.0}
+    assert live.camera_desc({"projection": projection, "projection_x_sign": -1})["projection"] == projection
+    environment = {"sun_intensity": 5, "sky_intensity": 7, "authored_lighting": {},
+                   "sun_enabled": False}
+    assert live.environment_desc({"environment": environment}) == {"sun_intensity": 5, "sky_intensity": 7}
 
 
 def test_signals_route_to_the_service(engine, project):
