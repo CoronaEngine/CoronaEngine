@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <cmath>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <iomanip>
@@ -27,6 +28,7 @@
 #include <string_view>
 #include <chrono>
 #include <limits>
+#include <optional>
 #include <array>
 
 void check_camera_dolly_reprojection(vision::Pipeline& pipeline);
@@ -767,8 +769,9 @@ struct VisionEngineSceneTest {
                "an old acknowledgement must retain a newer ReSTIR request");
         hub.clear_camera_state_updates(first);
         auto prepare = [&](std::uintptr_t camera, const std::string& json) {
+            // DI reconstructs from pixel centers. Accumulation jitters primary samples.
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
-                       16, 16, false, true, true, CameraVisionDenoiser::Scene, vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::parse(json)),
+                       16, 16, false, false, true, CameraVisionDenoiser::Scene, vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::parse(json)),
                    "ReSTIR camera settings must prepare a usable view");
             // Each new view owns a sensor. Keep it facing the receiver so
             // zero-candidate assertions measure shading, not the visible sky.
@@ -778,8 +781,8 @@ struct VisionEngineSceneTest {
         render(pipeline, "ReSTIR-settings-second-camera");
         const auto other_history = pipeline.frame_index();
         const auto defaults = pipeline.renderer().integrator()->settings();
-        // Intentionally selected balanced defaults; explicit scene overrides still take priority.
-        expect(defaults["direct"]["M_light"] == 1 && defaults["direct"]["pairwise"] == true &&
+        // The engine scene supplies M_light in vision_render_mode_config.cpp.
+        expect(defaults["direct"]["M_light"] == 10 && defaults["direct"]["pairwise"] == true &&
                    defaults["indirect"]["spatial"]["radius"] == 12 &&
                    defaults["direct"]["spatial"]["sample_num"] == 1 &&
                    defaults["indirect"]["spatial"]["sample_num"] == 2 &&
@@ -885,7 +888,10 @@ struct VisionEngineSceneTest {
                    "disabling DI and GI must remove their actual GPU output");
         }
         prepare(first, "{}");
-        expect(vision::DataWrap::parse(Corona::API::get_effective_vision_restir_settings(first)) == defaults,
+        auto feedback_defaults = defaults;
+        feedback_defaults.update({{"imported_media_count", 0}, {"medium_boundary_count", 0}, {"media_enabled", false}});
+        expect(pipeline.renderer().integrator()->settings() == defaults &&
+                   vision::DataWrap::parse(Corona::API::get_effective_vision_restir_settings(first)) == feedback_defaults,
                "clearing ReSTIR overrides must restore source scene defaults");
         render(pipeline, "ReSTIR-settings-restored-defaults");
         pipeline.activate_view_context(0);
@@ -902,14 +908,25 @@ struct VisionEngineSceneTest {
         auto& hub = Corona::SharedDataHub::instance();
         const auto first_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
         const auto second_camera = Corona::Ecs::create_camera_entity(Corona::Ecs::CreateCameraPayload{});
-        auto prepare = [&](std::uintptr_t camera, CameraVisionDenoiser type, bool enabled = true) {
+        // This fixture renders on the selected integrator directly, without
+        // the viewport's PT fallback. Combined DI + GI only supports ReBLUR.
+        const auto direct_only = vision::DataWrap::parse(R"({"indirect":{"open":false}})");
+        auto prepare = [&](std::uintptr_t camera, CameraVisionDenoiser type, bool enabled = true,
+                           const vision::DataWrap& reblur = vision::DataWrap::object(),
+                           const vision::DataWrap& relax = vision::DataWrap::object()) {
+            const bool restir = std::string_view(algorithm) == "rt";
+            const bool use_di_only = restir && enabled &&
+                (type == CameraVisionDenoiser::SVGF || type == CameraVisionDenoiser::ReLAX);
+            const bool reblur_selected = type == CameraVisionDenoiser::ReBLUR ||
+                (type == CameraVisionDenoiser::Scene && restir);
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
-                       16, 16, enabled, false, true, type), "denoiser selection must prepare a usable view");
+                       16, 16, enabled, false, true, type, reblur, relax, vision::DataWrap::object(),
+                       use_di_only ? direct_only : vision::DataWrap::object()), "denoiser selection must prepare a usable view");
             auto* integrator = dynamic_cast<vision::IlluminationIntegrator*>(pipeline.renderer().integrator().get());
             expect(integrator && integrator->impl_type() == algorithm &&
                        integrator->denoiser()->enabled() == enabled &&
                        integrator->denoiser()->requires_lobe_signals() ==
-                           (type == CameraVisionDenoiser::ReBLUR || type == CameraVisionDenoiser::ReLAX),
+                           (reblur_selected || type == CameraVisionDenoiser::ReLAX),
                    "camera selection must control the actual plugin while preserving the integrator");
         };
         prepare(first_camera, CameraVisionDenoiser::SVGF);
@@ -973,14 +990,11 @@ struct VisionEngineSceneTest {
         const auto relax_framebuffer = pipeline.renderer().frame_buffer_sp();
         const auto default_relax_history = pipeline.frame_index();
         auto* default_relax = dynamic_cast<vision::IlluminationIntegrator*>(pipeline.renderer().integrator().get())->denoiser();
-        system.prepare_vision_camera_view(system.active_vision_runtime(), first_camera,
-            16, 16, true, false, true, CameraVisionDenoiser::ReLAX, vision::DataWrap::object(), default_relax->relax_settings());
+        prepare(first_camera, CameraVisionDenoiser::ReLAX, true, vision::DataWrap::object(), default_relax->relax_settings());
         expect(pipeline.frame_index() == default_relax_history,
                "applying unchanged effective RELAX defaults must preserve history even when JSON changes");
         const auto relax_parameters = vision::DataWrap::parse(R"({"diffuse_history":12,"specular_history":16,"diffuse_fast_history":4,"specular_fast_history":5,"history_fix_frames":2,"history_fix_stride":8,"history_fix_normal_power":4,"variance_history_threshold":2,"diffuse_prepass":0,"specular_prepass":25,"min_hit_weight":0.5,"atrous_iterations":3,"diffuse_phi":4,"specular_phi":2,"lobe_fraction":0.25,"roughness_fraction":0.5,"specular_variance_boost":1,"specular_lobe_slack":0.125,"color_box_sigma":3,"depth_threshold":0.03125,"luminance_relaxation":0.75,"normal_relaxation":0.5,"roughness_relaxation":0.25,"antilag_acceleration":0.5,"antilag_spatial_sigma":2,"antilag_temporal_sigma":1,"antilag_reset":0.75,"anti_firefly":true,"roughness_stopping":false,"reconstruction":1})");
-        expect(system.prepare_vision_camera_view(system.active_vision_runtime(), first_camera,
-                   16, 16, true, false, true, CameraVisionDenoiser::ReLAX, parameters, relax_parameters),
-               "RELAX parameters must update a live view");
+        prepare(first_camera, CameraVisionDenoiser::ReLAX, true, parameters, relax_parameters);
         expect(pipeline.frame_buffer() == relax_framebuffer.get() && pipeline.frame_index() == 0,
                "RELAX parameter edits must reset history without recreating the framebuffer");
         filter = dynamic_cast<vision::IlluminationIntegrator*>(pipeline.renderer().integrator().get())->denoiser();
@@ -1002,9 +1016,7 @@ struct VisionEngineSceneTest {
                "clearing RELAX overrides must restore source settings");
         render(pipeline, "RELAX-edited-parameters");
         const auto relax_history = pipeline.frame_index();
-        system.prepare_vision_camera_view(system.active_vision_runtime(), first_camera,
-            16, 16, true, false, true, CameraVisionDenoiser::ReLAX, parameters,
-            vision::DataWrap(relax_parameters));
+        prepare(first_camera, CameraVisionDenoiser::ReLAX, true, parameters, relax_parameters);
         expect(pipeline.frame_index() == relax_history,
                "unchanged RELAX parameters must preserve temporal history");
         prepare(second_camera, CameraVisionDenoiser::SVGF);
@@ -1064,10 +1076,33 @@ struct VisionEngineSceneTest {
         camera.width = 16; camera.height = 16;
         camera.position = {0.f, 0.f, -3.f}; camera.forward = {0.f, 0.f, 1.f};
         camera.world_up = {0.f, 1.f, 0.f}; camera.fov = 45.f;
+        // A single diffuse receiver needs DI. Keep its required pixel-center
+        // sampling across the toggle while the light samples continue to vary.
+        const bool restir = std::string_view(algorithm) == "rt";
+        struct CenteredSamples {
+            const char* key = "VISION_RESTIR_PRIMARY_JITTER";
+            std::string previous = std::getenv(key) ? std::getenv(key) : "";
+            void set(const char* value) const {
+#ifdef _WIN32
+                _putenv_s(key, value);
+#else
+                if (*value) setenv(key, value, 1); else unsetenv(key);
+#endif
+            }
+            CenteredSamples() { set("0"); }
+            ~CenteredSamples() { set(previous.c_str()); }
+        };
+        std::optional<CenteredSamples> centered;
+        if (restir) centered.emplace();
+        const auto direct_only = vision::DataWrap::parse(R"({"indirect":{"open":false}})");
         for (const bool denoise : {false, true}) {
             auto prepare = [&](std::uintptr_t handle, bool accumulation) {
                 expect(system.prepare_vision_camera_view(system.active_vision_runtime(), handle,
-                           16, 16, denoise, accumulation), "independent accumulation view must prepare");
+                           16, 16, denoise, accumulation, true, CameraVisionDenoiser::SVGF,
+                           vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::object(),
+                           restir ? direct_only : vision::DataWrap::object()),
+                       "independent accumulation view must prepare");
+                expect(!pipeline.renderer().integrator()->render_incompatibility(), "accumulation fixture must support rendering");
                 expect(pipeline.frame_buffer()->enable_accumulation() == accumulation &&
                            pipeline.output_desc().denoise == denoise &&
                            pipeline.renderer().integrator()->impl_type() == algorithm,
@@ -1207,6 +1242,9 @@ struct VisionEngineSceneTest {
                "an unused embedded base must not allocate per-pixel buffers or a display image");
         // The fixture registers no engine geometry or environment. Its empty
         // engine-built scene must remain finite and black through both modes.
+        // There is no light distribution for DI to sample in this scene.
+        const auto unlit = vision::DataWrap::parse(R"({"direct":{"open":false}})");
+        engine_restir->renderer().integrator()->set_settings(unlit);
         render(*engine_restir, "Engine-ReSTIR", false);
         expect(engine_restir->frame_buffer()->rays().size() == engine_restir->pixel_num() &&
                    engine_restir->frame_buffer()->rt_buffer().device_buffer().size() == engine_restir->pixel_num() &&
@@ -1231,6 +1269,7 @@ struct VisionEngineSceneTest {
         expect(engine_return != engine_pt && engine_return->renderer().integrator()->impl_type() == "rt" &&
                    !engine_return->frame_buffer()->enable_accumulation(),
                "engine-built return must recreate ReSTIR history");
+        engine_return->renderer().integrator()->set_settings(unlit);
         render(*engine_return, "Engine-ReSTIR-return", false);
         engine_restir.reset(); engine_pt.reset(); engine_return.reset();
     }
