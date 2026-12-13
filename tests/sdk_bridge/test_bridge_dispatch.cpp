@@ -126,6 +126,31 @@ int main(int argc, char** argv) {
         check(transform["position"][0] == 4.0, "actor.set_transform reflected");
     }
     {
+        // A source matrix includes translation and can contain shear, not just TRS.
+        const Actor box = Engine::instance().scenes().front().actors().front();
+        const bool accepted = !throws([&] {
+            call("actor.set_matrix",
+                 {std::int64_t{scene}, std::int64_t{actor},
+                  JsonText{"[0,2,0,0, -3,0,0,0, 0.5,0,1,0, 7,8,9,1]"}});
+        });
+        check(accepted, "actor.set_matrix accepts a column-major affine transform");
+        check(box.transform().position.x == 7.f, "pending matrix retains translation");
+        settle();
+        const auto matrix = box.matrix();
+        check(matrix[0][1] == 2.f && matrix[1][0] == -3.f && matrix[2][0] == 0.5f,
+              "matrix preserves rotation, scale and shear");
+        check(matrix[3][0] == 7.f && matrix[3][1] == 8.f && matrix[3][2] == 9.f,
+              "applied matrix retains translation");
+        check(throws([&] {
+                  call("actor.set_matrix", {std::int64_t{scene}, std::int64_t{actor},
+                                            JsonText{"[1,2,3]"}});
+              }), "actor.set_matrix rejects a truncated matrix");
+        check(throws([&] {
+                  call("actor.set_matrix", {std::int64_t{scene}, std::int64_t{actor},
+                        JsonText{"[1,0,0,1, 0,1,0,0, 0,0,1,0, 0,0,0,1]"}});
+              }), "actor.set_matrix rejects projective transforms");
+    }
+    {
         call("actor.set_visible", {std::int64_t{scene}, std::int64_t{actor}, false});
         const Json info = json_of(call("actor.info", {std::int64_t{scene}, std::int64_t{actor}}));
         check(info["visible"] == false, "actor.set_visible reflected");
