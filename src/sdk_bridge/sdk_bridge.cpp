@@ -874,7 +874,12 @@ DynamicValue do_camera_set_vision(std::uint32_t scene, std::uint32_t camera, con
     if (const auto it = desc.find("denoise"); it != desc.end()) {
         settings.denoise = it->get<bool>();
     }
-    check(camera_value.set_vision(settings), "set_vision");
+    const auto overrides = [&](const char* key) {
+        const auto it = desc.find(key);
+        return it == desc.end() ? std::string{} : it->dump();
+    };
+    check(camera_value.set_vision(settings, overrides("restir_settings"), overrides("reblur_settings")),
+          "set_vision");
     return DynamicValue{};
 }
 

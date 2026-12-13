@@ -27,6 +27,10 @@ class Camera {
     /// Vision/denoiser selection. Writes go through the camera state command queue and land on
     /// the optics tick; reads come from the published camera snapshot.
     Status set_vision(const VisionSettings& settings);
+    /// Optional per-camera JSON overrides. An empty string keeps the previous override,
+    /// and "{}" restores the renderer defaults for that family.
+    Status set_vision(const VisionSettings& settings, const std::string& restir_settings,
+                      const std::string& reblur_settings);
     [[nodiscard]] VisionSettings vision() const;
 
    private:

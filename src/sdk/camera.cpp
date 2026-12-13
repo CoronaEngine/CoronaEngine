@@ -6,6 +6,7 @@
 #include <corona/systems/optics/vision_settings.h>
 
 #include "scene_state.h"
+#include "../systems/common/vision_restir_settings.h"
 
 #include <algorithm>
 #include <cctype>
@@ -314,6 +315,11 @@ Status Camera::set_projection(const Projection& projection) {
 }
 
 Status Camera::set_vision(const VisionSettings& settings) {
+    return set_vision(settings, {}, {});
+}
+
+Status Camera::set_vision(const VisionSettings& settings, const std::string& restir_settings,
+                          const std::string& reblur_settings) {
     if (!scene_) return Status::ShuttingDown;
     if (!valid_render_mode(settings.render_mode) || !valid_denoiser(settings.denoiser)) {
         return Status::InvalidArgument;
@@ -321,6 +327,20 @@ Status Camera::set_vision(const VisionSettings& settings) {
     const auto handle = camera_handle_of(*scene_, id_);
     if (handle == 0) return Status::StaleHandle;
 
+    nlohmann::json restir, reblur;
+    if (!restir_settings.empty()) {
+        restir = nlohmann::json::parse(restir_settings, nullptr, false);
+        if (!Corona::Systems::Vision::validate_restir_settings(restir).empty()) {
+            return Status::InvalidArgument;
+        }
+    }
+    if (!reblur_settings.empty()) {
+        reblur = nlohmann::json::parse(reblur_settings, nullptr, false);
+        if (!reblur.is_object()) return Status::InvalidArgument;
+    }
+    using Corona::API::VisionSettingsFamily;
+    if (restir.is_object()) Corona::API::set_vision_settings(VisionSettingsFamily::Restir, restir, handle);
+    if (reblur.is_object()) Corona::API::set_vision_settings(VisionSettingsFamily::Reblur, reblur, handle);
     Corona::API::set_vision_render_mode(settings.render_mode, handle);
     Corona::API::set_vision_denoiser(settings.denoiser, handle);
     Corona::API::set_vision_denoise(settings.denoise, handle);
