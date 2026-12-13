@@ -102,7 +102,8 @@ void queue_pt_plane(const PrefixStorage &storage, const Uint &plane, const RayVa
 
 }// namespace
 
-void build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag) noexcept {
+Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
+                       const Var<GBufferParam> &gbuffer) noexcept {
     const auto &geometry = Toolkit::geometry();
     const auto &swl = env.sampled_wavelengths();
     auto &lights = Toolkit::renderer().light_sampler();
@@ -113,6 +114,7 @@ void build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &pr
     camera.org_min.w = 0.f;
     Uint4 header = make_uint4(PrefixQueued, PrefixInvalid, PrefixInvalid, 3u);
     Uint dominant_plane = 3u;
+    Float3 previous_receiver = make_float3(0.f);
     Float3 stable = make_float3(0.f);
     queue_pt_plane(storage, Uint{0u}, camera, Float3{make_float3(1.f)}, Uint{0u}, Float{0.f},
                    Uint{1u}, Bool{true}, Bool{true}, Float{1.f}, identity());
@@ -224,12 +226,20 @@ void build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &pr
             Float first = as<float>(header.w & 0xfffffffcu);
             Float3 pivot = camera->origin() + camera->direction() * first;
             Float3 virtual_point = virtual_position(matrix, point, pivot);
+            // The prefix transform is only available here. Reproject the same
+            // barycentric point through it, including receivers behind glass.
+            Float3 previous_virtual_point = virtual_point;
+            $if(hit->is_hit() && gbuffer.motion_history_valid != 0u) {
+                Float3 previous = Toolkit::frame_buffer().previous_surface_position(gbuffer, hit);
+                previous_virtual_point = virtual_position(matrix, previous, pivot);
+            };
             Float view_depth = near_depth + dot(camera->direction() * travelled, Toolkit::scene().sensor()->device_forward());
             node.virtual_position = make_float4(virtual_point, view_depth);
             pt_prefix_store_controls(node, depth, consumed, ideal_path);
             header[plane] = branch;
             $if(gi_prefix_receiver_eligible(hit->is_hit(), consumed, has_remainder) && (dominant_plane == 3u || dominant)) {
                 dominant_plane = plane;
+                previous_receiver = previous_virtual_point;
             };
             if (storage.denoiser.enabled()) {
                 // Plane0 still filters residual camera-path radiance when its
@@ -240,8 +250,8 @@ void build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &pr
                     auto &sensor = Toolkit::scene().sensor();
                     Float3 n = normalize(make_float3(dot(matrix[0].xyz(), shading_normal),
                         dot(matrix[1].xyz(), shading_normal), dot(matrix[2].xyz(), shading_normal)));
-                    Float current_z = sensor->linear_depth(virtual_point), previous_z = sensor->prev_linear_depth(virtual_point);
-                    Float2 motion = sensor->raster_coord(virtual_point).xy() - sensor->prev_raster_coord(virtual_point).xy();
+                    Float current_z = sensor->linear_depth(virtual_point), previous_z = sensor->prev_linear_depth(previous_virtual_point);
+                    Float2 motion = sensor->raster_coord(virtual_point).xy() - sensor->prev_raster_coord(previous_virtual_point).xy();
                     guide.position = make_float4(virtual_point, view_depth);
                     guide.identity = make_uint4(hit.inst_id, it.material_id(), branch, native_reblur_motion_flags(Float{previous_z - current_z}));
                     guide.normal_roughness = make_float4(n, roughness);
@@ -259,6 +269,7 @@ void build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &pr
     storage.headers.write(dispatch_id(), header);
     storage.stable_radiance.write(dispatch_id(), make_float4(zero_if_nan_inf(stable), 0.f));
     if (storage.denoiser.enabled()) storage.denoiser.bypass->write(dispatch_id(), make_float4(zero_if_nan_inf(stable), 0.f));
+    return previous_receiver;
 }
 
 }

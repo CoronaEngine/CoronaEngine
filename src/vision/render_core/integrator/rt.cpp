@@ -434,6 +434,7 @@ public:
         ret.visibility = frame_buffer().cur_visibility_buffer_view(frame_index_);
         ret.prev_visibility = frame_buffer().prev_visibility_buffer_view(frame_index_);
         ret.motion_vec = frame_buffer().motion_vectors();
+        ret.motion_depth = frame_buffer().motion_depth();
         if (!di_radiance_->compact_radiance()) ret.direct = di_radiance_->radiance()->view();
         if (!indirect_->compact_radiance()) ret.indirect = indirect_->radiance()->view();
         // Camera positions for depth calculation from visibility buffer

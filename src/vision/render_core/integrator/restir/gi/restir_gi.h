@@ -74,7 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v4]")};
+    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v5]")};
     RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
@@ -88,7 +88,7 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<uint4> restir_gi_prefix_headers_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
-    Shader<void(uint, Buffer<uint>)> restir_gi_prefix_build_;
+    Shader<void(GBufferParam, Buffer<uint>)> restir_gi_prefix_build_;
     Shader<void(uint, ReSTIRGICameraParam, Buffer<uint>)> restir_gi_initial_samples_;
     ocarina::Buffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};

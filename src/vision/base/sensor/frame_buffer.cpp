@@ -244,6 +244,25 @@ Float3 previous_skinning_position(const Var<GBufferParam> &param, const Uint4 &r
 }
 }// namespace
 
+Float3 FrameBuffer::previous_surface_position(const Var<GBufferParam> &param, const TriangleHitVar &hit) const noexcept {
+    auto &geometry = pipeline()->geometry();
+    auto instance = param.previous_instances.read(hit.inst_id);
+    auto mesh = geometry.data()->mesh_handles().read(instance.mesh_id);
+    auto tri = geometry.get_triangle(mesh.triangle_buffer, hit.prim_id);
+    Uint4 range = param.previous_skinning_ranges.read(instance.mesh_id);
+    Float3 local;
+    $if(range.x != InvalidUI32) {
+        auto a = previous_skinning_position(param, range, tri.i);
+        auto b = previous_skinning_position(param, range, tri.j);
+        auto c = previous_skinning_position(param, range, tri.k);
+        local = hit->triangle_lerp(a, b, c);
+    } $else {
+        auto [v0, v1, v2] = geometry.get_vertices(mesh.vertex_buffer, tri);
+        local = hit->triangle_lerp(v0->position(), v1->position(), v2->position());
+    };
+    return transform_point(instance->o2w(), local);
+}
+
 void FrameBuffer::compile_compute_geom() noexcept {
     TSensor &camera = scene().sensor();
     TSampler &sampler = renderer().sampler();
@@ -285,22 +304,7 @@ void FrameBuffer::compile_compute_geom() noexcept {
                 cb.lock()->compute_GBuffer(rs, it);
             }
             $if(param.motion_history_valid != 0u) {
-                auto &geometry = pipeline()->geometry();
-                auto instance = param.previous_instances.read(hit.inst_id);
-                auto mesh = geometry.data()->mesh_handles().read(instance.mesh_id);
-                auto tri = geometry.get_triangle(mesh.triangle_buffer, hit.prim_id);
-                Uint4 range = param.previous_skinning_ranges.read(instance.mesh_id);
-                Float3 local;
-                $if(range.x != InvalidUI32) {
-                    auto a = previous_skinning_position(param, range, tri.i);
-                    auto b = previous_skinning_position(param, range, tri.j);
-                    auto c = previous_skinning_position(param, range, tri.k);
-                    local = hit->triangle_lerp(a, b, c);
-                } $else {
-                    auto [v0, v1, v2] = geometry.get_vertices(mesh.vertex_buffer, tri);
-                    local = hit->triangle_lerp(v0->position(), v1->position(), v2->position());
-                };
-                Float3 previous_position = transform_point(instance->o2w(), local);
+                Float3 previous_position = previous_surface_position(param, hit);
                 motion_vec = compute_motion_vec(camera, ss.p_film, previous_position, true);
                 depth_motion = camera->prev_linear_depth(previous_position) - camera->linear_depth(it.pos);
             };
@@ -353,7 +357,7 @@ CommandBatch FrameBuffer::compute_GBuffer(const GBufferParam &param) const noexc
     return ret;
 }
 
-CommandBatch FrameBuffer::compute_GBuffer(uint frame_index) const noexcept {
+GBufferParam FrameBuffer::gbuffer_param(uint frame_index) const noexcept {
     GBufferParam param;
 
     auto vbuffer = cur_visibility_buffer_view(frame_index).descriptor();
@@ -370,7 +374,11 @@ CommandBatch FrameBuffer::compute_GBuffer(uint frame_index) const noexcept {
     param.motion_depth = motion_depth().descriptor();
     param.motion_history_valid = motion_history_valid_;
 
-    return compute_GBuffer(param);
+    return param;
+}
+
+CommandBatch FrameBuffer::compute_GBuffer(uint frame_index) const noexcept {
+    return compute_GBuffer(gbuffer_param(frame_index));
 }
 
 CommandBatch FrameBuffer::gamma_correct(const ocarina::Texture2D &input,

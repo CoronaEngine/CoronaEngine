@@ -986,13 +986,16 @@ void ReSTIRGI::compile_initial_samples() noexcept {
     OC_INFO("ReSTIR GI glass policy: complete pure RGB dielectric, roughness^2<0.0064 ideal delta, exact Fresnel, thick sqrt tint per interface, occupied-slot transmission continuation; ordinary PT/ReSTIR DI unchanged");
     OC_INFO("ReSTIR GI stable emission: continuous first reflection owned by DI; first transmission and uncovered delta reflection retained by PT/Build exactly once");
     // Both private passes consume the same primary flag from the active DI producer.
-    Kernel build = [&](Uint frame_index, BufferVar<uint> flags) {
+    Kernel build = [&](Var<GBufferParam> gbuffer, BufferVar<uint> flags) {
         gi_principled::CompilationScope parameters{false};
-        initial(sampler(), frame_index, spectrum());
+        initial(sampler(), gbuffer.frame_index, spectrum());
         scene().sensor()->load_data();
         sampler()->load_data();
         integrator()->load_data();
-        restir_gi::build_pt_prefix(prefix_storage(), *this, flags.read(dispatch_id()));
+        ReSTIRGIPrefixAuxVar aux;
+        auto previous = restir_gi::build_pt_prefix(prefix_storage(), *this, flags.read(dispatch_id()), gbuffer);
+        aux.previous_virtual_position = make_float4(previous, 0.f);
+        restir_gi_prefix_aux_.write(dispatch_id(), aux);
     };
     build.function()->set_block_dim(8u, 8u, 1u);
     restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build");
@@ -1186,7 +1189,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                             aux.prefix_throughput_depth = make_float4(spectrum()->linear_srgb(throughput, sampled_wavelengths()), receiver.depth);
                             if (!skip_aux) {
                             aux.current_virtual_position = make_float4(node.virtual_position.xyz(), node.origin_distance.w);
-                            aux.previous_virtual_position = make_float4(node.virtual_position.xyz(), 0.f);
+                            aux.previous_virtual_position = restir_gi_prefix_aux_.read(dispatch_id()).previous_virtual_position;
                             aux.metadata = make_uint4(receiver.plane_hash, plane, bounce + 1u, header[plane]);
                             Float4x4 world_to_camera = make_float4x4(camera.columns[0u], camera.columns[1u], camera.columns[2u], camera.columns[3u]);
                             Float4x4 camera_to_raster = make_float4x4(camera.columns[4u], camera.columns[5u], camera.columns[6u], camera.columns[7u]);
@@ -1434,7 +1437,7 @@ CommandBatch ReSTIRGI::dispatch(uint frame_index, bool precise_lobes, BufferView
     const char *stage_profile = std::getenv("VISION_STAGE_PROFILE");
     const bool synchronize_native_stages = stage_profile && string_view(stage_profile) == "1";
     if (synchronize_native_stages) ret << synchronize();
-    ret << restir_gi_prefix_build_(frame_index, primary_flags).dispatch(rp->resolution());
+    ret << restir_gi_prefix_build_(frame_buffer().gbuffer_param(frame_index), primary_flags).dispatch(rp->resolution());
     if (synchronize_native_stages) ret << synchronize();
     ReSTIRGICameraParam camera;
     const float4x4 world_to_camera = inverse(scene().sensor()->host_c2w());
@@ -1478,7 +1481,7 @@ void ReSTIRGI::update_resolution(ocarina::uint2 res) noexcept {
 void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
     const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
     if (!previous) return;
-    OC_ERROR_IF(!previous->radiance_->name().ends_with(" [restir-gi-runtime-v4]"),
+    OC_ERROR_IF(!previous->radiance_->name().ends_with(" [restir-gi-runtime-v5]"),
                 "ReSTIR GI runtime resource layout changed; restart the engine before loading the new shaders.");
     ReSTIR::restore(old_obj);
     VS_HOTFIX_MOVE_ATTRS(radiance_, samples_, raw_radiance_, compact_radiance_, radiance_prepared_,
@@ -1491,7 +1494,7 @@ void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
 
 void ReSTIRGI::set_compact_radiance(bool compact) noexcept {
     if (radiance_prepared_ && compact == compact_radiance_) return;
-    const string suffix = " [restir-gi-runtime-v4]";
+    const string suffix = " [restir-gi-runtime-v5]";
     if (!radiance_->name().ends_with(suffix)) radiance_->set_name(radiance_->name() + suffix);
     ByteBufferView empty{handle_ty{0u}, 0u};
     if (radiance_prepared_) {

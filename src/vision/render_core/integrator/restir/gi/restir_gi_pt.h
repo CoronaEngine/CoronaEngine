@@ -6,6 +6,7 @@
 #include "base/scattering/material.h"
 #include "base/scattering/gi_principled_parameters.h"
 #include "base/mgr/scene.h"
+#include "base/sensor/frame_buffer.h"
 
 namespace vision {
 // GI-only packed RGB Principled receiver. Numeric lobe parameters36B,
@@ -195,5 +196,6 @@ struct PTSurfaceView {
     return s;
 }
 
-void build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag) noexcept;
+[[nodiscard]] Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
+                                     const Var<GBufferParam> &gbuffer) noexcept;
 }

@@ -444,6 +444,8 @@ public:
     [[nodiscard]] BindlessArray &bindless_array() noexcept;
     void after_render() noexcept;
     void prepare_motion_history() noexcept;
+    [[nodiscard]] GBufferParam gbuffer_param(uint frame_index) const noexcept;
+    [[nodiscard]] Float3 previous_surface_position(const Var<GBufferParam> &param, const TriangleHitVar &hit) const noexcept;
     [[nodiscard]] static Float2 compute_motion_vec(const TSensor &camera, const Float2 &p_film, const Float3 &cur_pos,
                                                    const Bool &is_hit) noexcept;
 
