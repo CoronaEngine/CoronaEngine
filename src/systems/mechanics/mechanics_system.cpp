@@ -1497,10 +1497,10 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         auto geometry = Corona::find_geometry(key);
         if (!geometry) return;
         const bool had_skin = geometry->is_skinned || geometry->skeleton_cache_model_id != 0;
-        geometry->is_skinned = false;
         geometry->skinned_aabb_valid = false;
         {
             std::lock_guard lock(hub.skinned_output_mutex);
+            geometry->is_skinned = false;
             geometry->skinned_mesh_outputs.clear();
         }
         geometry->skeleton_cache_model_id = 0;
@@ -1526,7 +1526,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         bool pose_ready{};
         std::uint64_t pose_revision{};
         std::vector<Resource::IkChain> chains;
-        std::vector<std::array<float, 16>> locals, finals;
+        SkinningMatrices locals, finals;
+        std::shared_ptr<const SkinningMatrices> previous_matrices;
         std::vector<GpuSkinningPipeline::Request> requests;
         std::vector<HardwareBuffer> vertex_targets, storage_targets;
         std::unordered_map<std::uint64_t, std::size_t> lod0_meshes;
@@ -1627,7 +1628,10 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         {
             auto geom_write = Corona::find_geometry(geom_handle);
             if (!geom_write) continue;
-            geom_write->is_skinned = true;
+            if (!geom_write->is_skinned) {
+                std::lock_guard lock(hub.skinned_output_mutex);
+                geom_write->is_skinned = true;
+            }
             if (animation_discontinuity) {
                 for (auto& chain : geom_write->ik_chains) chain.runtime = {};
                 ++geom_write->ik_chains_revision;
@@ -1830,7 +1834,9 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
     skin_batches.reserve(frame_jobs.size());
     std::unique_lock output_lock(hub.skinned_output_mutex);
     for (auto& job : frame_jobs) {
-        if (const auto* geometry = Corona::find_geometry(job.geometry)) {
+        if (auto* geometry = Corona::find_geometry(job.geometry)) {
+            if (!job.lod0_meshes.empty())
+                job.previous_matrices = geometry->begin_skinning_write(job.model);
             for (auto& request : job.requests) {
                 const auto mesh = job.lod0_meshes.find(request.key);
                 if (mesh == job.lod0_meshes.end()) continue;
@@ -1943,6 +1949,11 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         {
             auto geometry = Corona::find_geometry(job.geometry);
             if (geometry && still_current(*geometry, job)) {
+                auto matrices = std::move(job.previous_matrices);
+                if (!matrices || *matrices != job.finals)
+                    matrices = std::make_shared<const SkinningMatrices>(std::move(job.finals));
+                for (auto& output : job.outputs)
+                    if (output.vertices) output.final_matrices = matrices;
                 geometry->skinned_mesh_outputs = std::move(job.outputs);
                 geometry->skinned_aabb_valid = job.bounds_valid;
                 geometry->skin_pose_revision = job.pose_revision;

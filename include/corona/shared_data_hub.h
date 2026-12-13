@@ -128,11 +128,14 @@ struct SkinnedMeshWriteTarget {
     bool corona_owned{};
 };
 
+using SkinningMatrices = std::vector<std::array<float, 16>>;
+
 // Completed LOD0 skinning output in Resource::Vertex layout, in model space.
 struct SkinnedMeshOutput {
     HardwareBuffer vertices;
     std::uint64_t model_id{}, revision{};
     std::array<float, 3> min_xyz{}, max_xyz{};
+    std::shared_ptr<const SkinningMatrices> final_matrices;
 };
 
 struct GeometryDevice {
@@ -180,6 +183,20 @@ struct GeometryDevice {
     std::shared_ptr<Resource::AnimationPlayer> animation_player{std::make_shared<Resource::AnimationPlayer>()};
     std::vector<SkinnedMeshOutput> skinned_mesh_outputs;
     std::vector<std::weak_ptr<SkinnedMeshWriteTarget>> skinned_write_targets;
+
+    // Under skinned_output_mutex. Both private and exported buffers can be
+    // overwritten in place. A rejected batch must leave no stale publication.
+    [[nodiscard]] std::shared_ptr<const SkinningMatrices> begin_skinning_write(std::uint64_t model) {
+        std::shared_ptr<const SkinningMatrices> previous;
+        for (const auto& output : skinned_mesh_outputs) {
+            if (output.model_id == model && output.final_matrices) {
+                previous = output.final_matrices;
+                break;
+            }
+        }
+        skinned_mesh_outputs.clear();
+        return previous;
+    }
 
     [[nodiscard]] HardwareBuffer skinning_write_buffer(std::size_t mesh, std::uint64_t model,
                                                                 std::size_t bytes) const {
