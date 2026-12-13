@@ -2,9 +2,13 @@
 #include <corona/ecs/structural_commands.h>
 #include <corona/resource/resource_manager.h>
 #include <corona/resource/types/animation_pose.h>
+#include <corona/kernel/system/i_system_context.h>
+#include <corona/systems/geometry/geometry_system.h>
+#include <corona/systems/mechanics/mechanics_system.h>
 #include "gpu_skinning.h"
 #include "vision/vision_camera_adapter.h"
 #include "vision/vision_geometry_adapter.h"
+#include "vision/vision_skinning_bridge.h"
 #include "rhi/context.h"
 #include <cmath>
 #include "base/mgr/pipeline.h"
@@ -13,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 
 namespace Corona::Systems {
@@ -24,6 +29,38 @@ void check(bool ok, const char* message) {
 GpuSkinningPipeline::Matrix translated(float x, float z) {
     return {1,0,0,0, 0,1,0,0, 0,0,1,0, x,0,z,1};
 }
+
+using Matrix = GpuSkinningPipeline::Matrix;
+
+// Independent Corona-space reference. Accumulate in double, reflect only the result.
+std::array<float, 3> skin_position_cpu(const Resource::Vertex& vertex, const Resource::BoneWeights& weights,
+                                       std::span<const Matrix> pose) {
+    std::array<double, 3> sum{};
+    double total = 0;
+    for (size_t i = 0; i < weights.ids.size(); ++i) {
+        const double weight = weights.weights[i];
+        if (size_t(weights.ids[i]) >= pose.size() || !std::isfinite(weight) || weight <= 0) continue;
+        const auto& m = pose[weights.ids[i]];
+        const auto& p = vertex.position;
+        for (size_t j = 0; j < 3; ++j)
+            sum[j] += weight * (m[j] * p[0] + m[j + 4] * p[1] + m[j + 8] * p[2] + m[j + 12]);
+        total += weight;
+    }
+    auto result = vertex.position;
+    if (total > 0)
+        for (size_t j = 0; j < 3; ++j) result[j] = float(sum[j] / total);
+    result[2] = -result[2];
+    return result;
+}
+
+struct TickContext : Kernel::ISystemContext {
+    GeometrySystem geometry;
+    Kernel::IEventBus* event_bus() override { return nullptr; }
+    Kernel::IEventBusStream* event_stream() override { return nullptr; }
+    Kernel::ISystem* get_system(std::string_view name) override { return name == "Geometry" ? &geometry : nullptr; }
+    float get_delta_time() const override { return 0.f; }
+    uint64_t get_frame_number() const override { return 0; }
+};
 
 GpuSkinningPipeline::Matrix solve_tip_pose() {
     Resource::SkeletonData skeleton;
@@ -81,6 +118,367 @@ struct ActorFixture {
 } // namespace
 
 struct VisionEngineSceneTest {
+    static void check_blended_motion(OpticsSystem& system, EntityId scene, const std::filesystem::path& file,
+                                     const Resource::ModelImportOptions& options) {
+        using namespace ocarina;
+        const auto path = file.parent_path() / "blended-triangles.obj";
+        std::filesystem::copy_file(file, path, std::filesystem::copy_options::overwrite_existing);
+        auto& manager = Resource::ResourceManager::get_instance();
+        const auto id = manager.import_sync(path, options);
+        auto model = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
+        Corona::Ecs::try_get<Corona::ModelResource>(model)->model_id = id;
+        ActorFixture actor(model, 0.f);
+        auto* native = Corona::Ecs::try_get<Corona::GeometryDevice>(actor.geometry);
+        Corona::Ecs::try_get<Corona::SceneDevice>(scene)->actor_handles = {actor.actor};
+
+        const float large = std::numeric_limits<float>::max();
+        const float inf = std::numeric_limits<float>::infinity();
+        const float nan = std::numeric_limits<float>::quiet_NaN();
+        using Weights = Resource::BoneWeights;
+        const Weights mixed{{0, 1}, {2, 2}}, extreme{{0, 1}, {large, large}}, finite{{0, 1}, {inf, 1}},
+            invalid{{-1, 4, 0, 1}, {1, 1, nan, -1}}, four{{0, 1, 2, 3}, {.1f, .3f, .4f, .2f}};
+        const Matrix example[] = {translated(0, 0), translated(2, 0)};
+        Resource::Vertex unit;
+        unit.position = {1, 0, 0};
+        check(skin_position_cpu(unit, mixed, example)[0] == 2 && skin_position_cpu(unit, extreme, example)[0] == 2 &&
+              skin_position_cpu(unit, finite, example)[0] == 3 && skin_position_cpu(unit, invalid, example)[0] == 1,
+              "reference must reject invalid influences and normalize finite weights");
+        std::vector<Resource::MeshData> meshes;
+        std::vector<std::vector<Matrix>> poses(4);
+        {
+            auto asset = manager.acquire_write<Resource::Scene>(id);
+            auto& data = asset->data;
+            auto& skel = data.skeleton.emplace();
+            skel.global_inverse = translated(-.1f, .13f);
+            skel.bone_count = 4;
+            skel.nodes.resize(5);
+            skel.nodes[0].name = "root";
+            for (int i = 0; i < 4; ++i) {
+                skel.nodes[0].children.push_back(i + 1);
+                auto& node = skel.nodes[i + 1];
+                node.parent = 0;
+                node.name = "joint" + std::to_string(i);
+                skel.bone_map[node.name].id = i;
+            }
+            for (int p = 0; p < 4; ++p) {
+                auto& clip = data.animations.emplace_back();
+                clip.name = "pose" + std::to_string(p);
+                clip.duration = 25;
+                for (int i = 0; i < 4; ++i) {
+                    auto& channel = clip.channels.emplace_back();
+                    channel.bone_name = skel.nodes[i + 1].name;
+                    const float a = (p + 1) * (i % 2 ? -.027f : .018f);
+                    channel.positions.push_back({0, {.02f * p, a, .08f * p + a}});
+                    channel.rotations.push_back({0, {0, std::sin(a), 0, std::cos(a)}});
+                    channel.scales.push_back({0, {1.f + a, 1.f - a, .9f}});
+                }
+                Resource::compute_pose(skel, clip, 0.f, poses[p]);
+            }
+            data.mesh_instances.clear();
+            data.meshes.resize(2, data.meshes.front());
+            for (int i = 0; i < 2; ++i) {
+                auto& mesh = data.meshes[i];
+                mesh.vertices.resize(6, mesh.vertices.front());
+                for (int v = 0; v < 6; ++v)
+                    mesh.vertices[v].position = {float(4 * i + 2 * (v / 3) - 3) + (v % 3 == 2 ? 0.f : v % 3 ? .86f : -.86f),
+                                                 v % 3 == 2 ? 1.3f : -1.3f, .15f * (v % 3 - 1)};
+                mesh.indices = {0, 1, 2, 3, 4, 5};
+                mesh.bone_weights = {Weights{{0}, {1}}, Weights{{1}, {1}}, mixed, extreme, finite, invalid};
+                if (i) mesh.bone_weights[2] = four;
+            }
+            meshes = data.meshes;
+        }
+        TickContext ctx;
+        MechanicsSystem mechanics;
+        check(mechanics.initialize(&ctx), "mechanics initialization");
+        native->mesh_handles.resize(2);
+        for (auto& mesh : native->mesh_handles)
+            mesh.vertexStorageBuffer = HardwareBuffer::deviceLocal(6, sizeof(Resource::Vertex), HardwareBuffer::Usage::StorageBuffer);
+        mechanics.update();
+        check(system.init_vision_lazy(), "blended scene initialization");
+        auto pipeline = vision::Global::instance().pipeline_shared();
+        auto sync = [&] { system.sync_vision_dynamic_scene(system.active_vision_runtime()); };
+        auto tick = [&](int p) {
+            native->animation_player->request_switch("pose" + std::to_string(p), 0);
+            mechanics.update();
+            check(native->skinned_aabb_valid && native->skinned_mesh_outputs.size() == 2,
+                  "production tick must complete skinning and collision before publication");
+        };
+        const auto& instances = pipeline->scene().instances();
+        check(instances.size() == 2, "two skinned meshes expected");
+        {
+            const auto& data = *pipeline->scene().geometry().data();
+            const auto& input = data.skinning_vertices();
+            check(input.size() == 12 && instances[0]->mesh()->skinning_palette() == instances[1]->mesh()->skinning_palette(),
+                  "two static mesh ranges must share one palette");
+            std::vector<vision::SkinningVertex> records(input.size());
+            pipeline->stream() << input.download(records.data()) << synchronize() << commit();
+            for (int m = 0; m < 2; ++m) {
+                const auto base = data.skinning_vertex_offsets().at(instances[m]->mesh()->index());
+                for (int v = 0; v < 6; ++v) {
+                    const auto& r = records.at(base + v);
+                    const auto& p = meshes[m].vertices[v].position;
+                    check(r.bind_position.x == p[0] && r.bind_position.y == p[1] && r.bind_position.z == -p[2] &&
+                          r.bind_position.w == 1, "static GPU bind positions must preserve mesh boundaries and reflect Z");
+                    for (int j = 0; j < 4; ++j)
+                        check(r.bone_ids[j] == uint(meshes[m].bone_weights[v].ids[j]) && std::isfinite(r.bone_weights[j]),
+                              "packed bone indices and finite weights");
+                }
+                check(records[base + 3].bone_weights.x == 1 && records[base + 3].bone_weights.y == 1 &&
+                      records[base + 4].bone_weights.x == 0, "scale extreme weights and filter infinity");
+            }
+        }
+        pipeline->set_output_denoise(true);
+        auto size = make_uint2(64u, 32u);
+        check(pipeline->create_view_context(901, size, "ReBLUR") && pipeline->create_view_context(902, size, "ReBLUR"),
+              "multi-bone views");
+        CameraDevice camera;
+        camera.position = {0.f, 0.f, -6.f};
+        camera.forward = {0.f, 0.f, 1.f};
+        camera.world_up = {0.f, 1.f, 0.f};
+        camera.fov = 60.f;
+        struct History {
+            std::array<std::array<float3, 6>, 2> world;
+            float4x4 w2c, s2r;
+            bool valid{};
+        } history[2];
+        auto render = [&](uint view, int pose0, int pose1, bool moving) {
+            check(pipeline->activate_view_context(901 + view), "activate blended view");
+            auto* fb = pipeline->frame_buffer();
+            fb->auto_manage_accumulation_buffer(false);
+            fb->set_enable_accumulation(false);
+            camera.width = size.x; camera.height = size.y;
+            Vision::sync_vision_camera(*pipeline, camera);
+            pipeline->upload_data();
+            auto& sensor = pipeline->scene().sensor();
+            History current{};
+            current.w2c = inverse(sensor->host_c2w());
+            current.s2r = inverse(sensor->host_raster_to_sensor());
+            current.valid = true;
+            pipeline->display(1. / 60.);
+            auto& stream = pipeline->stream();
+            std::vector<TriangleHit> hits(size.x * size.y);
+            std::vector<float2> xy(hits.size());
+            std::vector<float> depth(hits.size());
+            std::vector<float4> color(hits.size());
+            std::array<std::array<vision::Vertex, 6>, 2> gpu;
+            for (int i = 0; i < 2; ++i) stream << instances[i]->mesh()->vertex_buffer().view().download(gpu[i].data());
+            stream << fb->cur_visibility_buffer_view(pipeline->frame_index() - 1).download(hits.data())
+                   << fb->motion_vectors().download(xy.data()) << fb->motion_depth().download(depth.data())
+                   << fb->rt_buffer().device_buffer().download(color.data()) << synchronize() << commit();
+            float vertex_error = 0;
+            for (int i = 0; i < 2; ++i) {
+                const int p = i ? pose1 : pose0;
+                const auto palette = p < 0 ? std::span<const Matrix>{} : std::span<const Matrix>{poses.at(p)};
+                for (int v = 0; v < 6; ++v) {
+                    const auto local = skin_position_cpu(meshes[i].vertices[v], meshes[i].bone_weights[v], palette);
+                    for (int c = 0; c < 3; ++c) {
+                        const float error = std::abs(gpu[i][v].pos[c] - local[c]);
+                        check(std::isfinite(error) && error < 1e-4f, "published GPU position disagrees with FK reference");
+                        vertex_error = std::max(vertex_error, error);
+                    }
+                    current.world[i][v] = transform_point<H>(instances[i]->o2w(), make_float3(local[0], local[1], local[2]));
+                }
+            }
+            auto& previous = history[view];
+            float max_xy = 0, max_z = 0, magnitude = 0;
+            unsigned covered = 0;
+            bool interior = false;
+            for (size_t j = 0; j < hits.size(); ++j) {
+                const auto& hit = hits[j];
+                check(std::isfinite(xy[j].x) && std::isfinite(xy[j].y) && std::isfinite(depth[j]) &&
+                      std::isfinite(color[j].x) && std::isfinite(color[j].y) && std::isfinite(color[j].z),
+                      "blended motion and PT output must be finite");
+                if (!previous.valid || hit.is_miss())
+                    check(xy[j].x == 0 && xy[j].y == 0 && depth[j] == 0, "invalid history and misses must be zero");
+                if (hit.is_miss()) continue;
+                check(hit.inst_id < 2 && hit.prim_id < 2, "unexpected triangle");
+                covered |= 1u << (2 * hit.inst_id + hit.prim_id);
+                const float u = hit.bary.x, v = hit.bary.y, w = 1 - u - v;
+                if (!hit.prim_id && u > .1f && v > .1f && w > .1f && std::abs(v - w) > .1f) interior = true;
+                if (!previous.valid) continue;
+                auto project = [&](const History& h) {
+                    const auto* t = &h.world[hit.inst_id][3 * hit.prim_id];
+                    const auto p = transform_point<H>(h.w2c, u * t[0] + v * t[2] + w * t[1]);
+                    const auto pixel = transform_point<H>(h.s2r, p / p.z);
+                    return make_float3(pixel.x, pixel.y, -p.z);
+                };
+                const auto expected = project(current) - project(previous);
+                check(std::isfinite(expected.x) && std::isfinite(expected.y) && std::isfinite(expected.z), "finite reference");
+                magnitude = std::max({magnitude, std::abs(expected.x), std::abs(expected.y), std::abs(expected.z)});
+                max_xy = std::max({max_xy, std::abs(xy[j].x - expected.x), std::abs(xy[j].y - expected.y)});
+                max_z = std::max(max_z, std::abs(depth[j] - expected.z));
+            }
+            std::cout << "Blended view=" << view << " poses=" << pose0 << ',' << pose1 << " vertex=" << vertex_error
+                      << " xy=" << max_xy << " depth=" << max_z << " magnitude=" << magnitude << '\n';
+            check(covered == 15 && interior && (!moving || magnitude > .01f), "all triangles and moving interior required");
+            check(max_xy < .002f && max_z < .002f, "multi-bone motion must match last rendered frame");
+            previous = current;
+        };
+        tick(0); sync();
+        const auto first_pose = native->skinned_mesh_outputs[0].final_matrices;
+        check(first_pose && first_pose == native->skinned_mesh_outputs[1].final_matrices && first_pose->size() == 4,
+              "one immutable palette per geometry");
+        const auto original = *first_pose;
+        {
+            Vision::VisionSkinningBridge reader(pipeline->device(), {
+                {actor.geometry, id, 0, instances[0]->mesh()}, {actor.geometry, id, 1, instances[1]->mesh()}});
+            check(reader.update(*pipeline, false), "reader must accept a complete snapshot");
+            auto& outputs = native->skinned_mesh_outputs;
+            const auto saved = outputs;
+            const auto revision = pipeline->scene().geometry().gpu_resource()->visibility_revision();
+            auto reject = [&] {
+                bool rejected = false;
+                try { reader.update(*pipeline, false); }
+                catch (const std::runtime_error&) { rejected = true; }
+                check(rejected && revision == pipeline->scene().geometry().gpu_resource()->visibility_revision(),
+                      "inconsistent skinning must fail before updating any mesh");
+                outputs = saved;
+            };
+            outputs[0].final_matrices.reset(); reject();
+            outputs[0].final_matrices = std::make_shared<const SkinningMatrices>(1); reject();
+            ++outputs[0].revision;
+            outputs[1].final_matrices = std::make_shared<const SkinningMatrices>(original); reject();
+            outputs[0].vertices = outputs[1].vertices; reject();
+            outputs[0].final_matrices = outputs[1].final_matrices = std::make_shared<const SkinningMatrices>(poses[3]);
+            reject();
+            check(!reader.update(*pipeline, false), "rejected snapshots must not change accepted revisions");
+        }
+        tick(0);
+        check(native->skinned_mesh_outputs[0].final_matrices == first_pose, "unchanged palette should be reused");
+        render(0, 0, 0, false); render(1, 0, 0, false);
+        tick(1); tick(2); sync();
+        check(*first_pose == original && first_pose != native->skinned_mesh_outputs[0].final_matrices,
+              "new ticks must not mutate retained palettes");
+        render(0, 2, 2, true);
+        tick(3); sync();
+        render(1, 3, 3, true); render(0, 3, 3, true); render(0, 3, 3, false);
+        native->skinned_mesh_outputs[0] = {};
+        sync(); render(0, -1, 3, true);
+        native->skinned_mesh_outputs.clear();
+        sync(); render(0, -1, -1, true);
+        tick(0); sync(); render(0, 0, 0, true);
+        pipeline->invalidate_view_context(902); // Idle view retains its last geometric sample.
+        render(1, 0, 0, true);
+        pipeline->remove_view_context(902);
+        check(pipeline->create_view_context(902, size, "ReBLUR"), "recreate motion view");
+        history[1].valid = false;
+        render(1, 0, 0, false);
+        tick(1); sync(); render(1, 1, 1, true);
+        size = make_uint2(80u, 40u);
+        pipeline->change_resolution(size);
+        history[1].valid = false;
+        render(1, 1, 1, false);
+        tick(2); sync(); render(1, 2, 2, true);
+
+        // The native storage is already deformed. An incomplete CPU bind mesh
+        // must not be replaced by a readback of that storage.
+        {
+            auto asset = manager.acquire_write<Resource::Scene>(id);
+            asset->data.meshes[0].vertices.clear();
+        }
+        check(Vision::inspect_vision_geometry().skipped_no_data == 1, "missing bind vertices are transient");
+        {
+            auto asset = manager.acquire_write<Resource::Scene>(id);
+            asset->data.meshes[0].vertices = meshes[0].vertices;
+            asset->data.meshes[0].bone_weights.pop_back();
+        }
+        check(Vision::build_vision_geometry(pipeline->scene()).invalid_data == 1 && instances.size() == 2,
+              "malformed weights must preserve the complete scene");
+        {
+            auto asset = manager.acquire_write<Resource::Scene>(id);
+            asset->data.meshes[0].bone_weights = meshes[0].bone_weights;
+            asset->data.skeleton->bone_count = 0;
+        }
+        check(Vision::inspect_vision_geometry().invalid_data == 2, "reject invalid bone counts");
+        auto* resource = Corona::find_model_resource(model);
+        resource->model_id = 0;
+        check(Vision::inspect_vision_geometry().skipped_no_data == 1, "native pose must not substitute for missing source");
+
+        // Replace the model while retaining the view. Extra instances are off
+        // camera so the same independent two-mesh motion oracle remains valid.
+        const auto replacement = file.parent_path() / "replacement-skeleton.obj";
+        std::filesystem::copy_file(file, replacement, std::filesystem::copy_options::overwrite_existing);
+        const auto replacement_id = manager.import_sync(replacement, options);
+        {
+            auto asset = manager.acquire_write<Resource::Scene>(replacement_id);
+            auto original_asset = manager.acquire_read<Resource::Scene>(id);
+            auto& data = asset->data;
+            data.animations = original_asset->data.animations;
+            data.skeleton = original_asset->data.skeleton;
+            auto& skeleton = *data.skeleton;
+            skeleton.bone_count = 5;
+            skeleton.nodes[0].children.push_back(5);
+            auto& extra = skeleton.nodes.emplace_back();
+            extra.parent = 0;
+            extra.name = "extra";
+            skeleton.bone_map[extra.name].id = 4;
+            // Slot 4 used to be out of range. It now contributes the extra
+            // joint's pose, including the non-identity global inverse.
+            for (size_t p = 0; p < poses.size(); ++p)
+                Resource::compute_pose(skeleton, data.animations[p], 0.f, poses[p]);
+            data.meshes = meshes;
+            data.meshes.push_back(meshes.front());
+            data.meshes.back().bone_weights.clear();
+            data.mesh_instances = {{0}, {1}, {0}, {2}};
+            data.mesh_instances[2].transform = translated(15.f, 0.f);
+            data.mesh_instances[3].transform = translated(-15.f, 0.f);
+        }
+        const auto old_target = native->skinned_write_targets.at(0);
+        resource->model_id = replacement_id;
+        mechanics.update();
+        check(system.rebuild_vision_scene(system.active_vision_runtime()).complete(), "replacement geometry build");
+        check(old_target.expired() && instances.size() == 4 && instances[0]->mesh() == instances[2]->mesh() &&
+              instances[0]->mesh()->skinning_palette()->matrices.size() == 5 && !instances[3]->mesh()->skinning_palette() &&
+              pipeline->scene().geometry().data()->skinning_vertices().size() == 12,
+              "replacement must retire the old target and share static inputs across repeated instances");
+        {
+            Vision::VisionSkinningBridge reader(pipeline->device(), {
+                {actor.geometry, replacement_id, 0, instances[0]->mesh()},
+                {actor.geometry, replacement_id, 1, instances[1]->mesh()}});
+            history[1].valid = false;
+            tick(0); reader.update(*pipeline, false); render(1, 0, 0, false);
+            tick(1); reader.update(*pipeline, false); render(1, 1, 1, true);
+        }
+        pipeline->remove_view_context(901);
+        {
+            auto asset = manager.acquire_write<Resource::Scene>(replacement_id);
+            asset->data.mesh_instances.clear();
+            asset->data.meshes = meshes;
+            for (auto& mesh : asset->data.meshes) mesh.bone_weights.clear();
+        }
+        check(system.rebuild_vision_scene(system.active_vision_runtime()).complete(), "rigid-only scene");
+        history[1].valid = false;
+        render(1, -1, -1, false);
+        camera.position.z -= .2f;
+        render(1, -1, -1, true);
+        Corona::Ecs::try_get<Corona::SceneDevice>(scene)->actor_handles.clear();
+        check(system.rebuild_vision_scene(system.active_vision_runtime()).complete() && instances.empty(), "empty scene");
+        check(pipeline->activate_view_context(902), "empty view");
+        for (int frame = 0; frame < 2; ++frame) {
+            pipeline->upload_data();
+            pipeline->display(1. / 60.);
+            std::vector<float2> xy(size.x * size.y);
+            std::vector<float> depth(xy.size());
+            pipeline->stream() << pipeline->frame_buffer()->motion_vectors().download(xy.data())
+                               << pipeline->frame_buffer()->motion_depth().download(depth.data())
+                               << synchronize() << commit();
+            for (size_t j = 0; j < xy.size(); ++j)
+                check(xy[j].x == 0 && xy[j].y == 0 && depth[j] == 0, "empty scene motion");
+        }
+        pipeline->remove_view_context(902);
+        mechanics.shutdown();
+        Corona::Ecs::try_get<Corona::SceneDevice>(scene)->actor_handles = {actor.actor};
+        {
+            auto asset = manager.acquire_write<Resource::Scene>(replacement_id);
+            asset->data.meshes = meshes;
+            asset->data.skeleton->bone_count = std::numeric_limits<int>::max();
+        }
+        check(Vision::inspect_vision_geometry().invalid_data == 2, "reject palettes that exceed GPU indexing");
+        system.clear_vision_runtimes();
+        Corona::Ecs::destroy(model);
+    }
+
     static void run() {
         using namespace ocarina;
         auto& hub = SharedDataHub::instance();
@@ -96,6 +494,7 @@ struct VisionEngineSceneTest {
         std::vector<Resource::BoneWeights> weights;
         {
             auto asset = manager.acquire_write<Resource::Scene>(id);
+            asset->data.skeleton.emplace().bone_count = 1;
             auto& mesh = asset->data.meshes.at(0);
             mesh.bone_weights.resize(mesh.vertices.size());
             for (auto& weight : mesh.bone_weights) weight.add_influence(0, 1.f);
@@ -144,13 +543,16 @@ struct VisionEngineSceneTest {
             const auto paused_palette = translated(2.f, 0.75f);
             const auto paused = skin.update(std::span(&request, 1), std::span(&paused_palette, 1)).at(0);
             Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinned_mesh_outputs = {
-                {paused.output, id, paused.pose_revision, paused.min_xyz, paused.max_xyz}};
+                {paused.output, id, paused.pose_revision, paused.min_xyz, paused.max_xyz,
+                 std::make_shared<const SkinningMatrices>(1, paused_palette)}};
             check(system.init_vision_lazy(), "Vision scene failed");
             auto pipeline = vision::Global::instance().pipeline_shared();
             auto& geometry = pipeline->scene().geometry();
             const auto& actors = pipeline->scene().instances();
             check(actors.size() == 3 && actors[0]->mesh() != actors[1]->mesh(),
                   "independently skinned copies of one model must have separate vertex buffers");
+            check(actors[0]->mesh()->skinning_palette() != actors[1]->mesh()->skinning_palette() &&
+                  !actors[2]->mesh()->skinning_palette(), "palettes belong to the geometry, not the model");
             auto gpu = geometry.gpu_resource();
             auto result = gpu->device().create_buffer<float4>(1, "Vision skinned hit test");
             auto check_emitter = [&](const char* phase) {
@@ -237,7 +639,8 @@ struct VisionEngineSceneTest {
                       "the skin dispatch must publish the imported allocation itself");
                 check(output.vertices.empty(), "production poses must not require vertex readback");
                 Corona::Ecs::try_get<Corona::GeometryDevice>(actor.geometry)->skinned_mesh_outputs = {
-                    {output.output, id, output.pose_revision, output.min_xyz, output.max_xyz}};
+                    {output.output, id, output.pose_revision, output.min_xyz, output.max_xyz,
+                     std::make_shared<const SkinningMatrices>(1, matrix)}};
             };
             check(Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()) !=
                        Corona::Ecs::try_get<Corona::GeometryDevice>(stationary.geometry)->skinning_write_buffer(0, id, request.vertices.size_bytes()),
@@ -381,7 +784,10 @@ struct VisionEngineSceneTest {
                     }
                     ++hits;
                     ++instance_hits[size_t(points[i].w)];
-                    if (!previous.valid) continue;
+                    if (!previous.valid) {
+                        check(motion[i].x == 0.f && motion[i].y == 0.f && depth[i] == 0.f, "first hit motion must be zero");
+                        continue;
+                    }
                     const auto instance = size_t(points[i].w);
                     const auto current_point = points[i].xyz();
                     const auto old_point = transform_point<H>(previous.world[instance] * inverse(world[instance]), current_point);
@@ -473,6 +879,18 @@ struct VisionEngineSceneTest {
 
             const auto bytes = request.vertices.size_bytes();
             const auto shared_writer = Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinning_write_buffer(0, id, bytes);
+            {
+                // A writer can lose the identity check *after* the shared allocation has changed.
+                // Withhold publication, then let a new reader attach before the next successful job.
+                std::lock_guard lock(hub.skinned_output_mutex);
+                request.key = moving.geometry;
+                request.output_target = shared_writer;
+                const auto retained = Corona::find_geometry(moving.geometry)->begin_skinning_write(id);
+                check(retained && retained->at(0) == translated(2.f, .5f), "capture the accepted pose before dispatch");
+                const auto rejected = translated(3.f, 0.f);
+                check(skin.update(std::span(&request, 1), std::span(&rejected, 1)).at(0).pose_changed,
+                      "the rejected pose must actually overwrite storage");
+            }
             auto other_key = system.make_vision_pipeline_key(CameraVisionRenderMode::ProgressivePathTracing);
             auto& other_runtime = system.get_or_create_runtime(other_key);
             check(system.initialize_engine_built_vision_runtime(other_runtime, other_key), "second Vision runtime failed");
@@ -492,6 +910,9 @@ struct VisionEngineSceneTest {
                                          << synchronize() << commit();
                 return value.x == 1.f;
             };
+            check(second_hit(0.f) && !second_hit(3.f), "a new runtime consumed an unpublished pose");
+            pose(2.f, .5f);
+            system.sync_vision_dynamic_scene(other_runtime);
             check(second_hit(2.f) && !second_hit(0.f), "a new runtime must consume the current shared pose");
             skin.reset(); // The shared allocation and both readers outlive the producer cache.
             publish(moving, translated(4.f, 0.f));
@@ -512,6 +933,7 @@ struct VisionEngineSceneTest {
             const auto native_pose = skin.update(std::span(&request, 1), std::span(&native_palette, 1)).at(0);
             check(native_pose.output != shared_writer && native_pose.pose_changed,
                   "Mechanics must resume writing private storage after Vision closes");
+            check_blended_motion(system, scene, file, options);
         }
         Corona::Ecs::destroy(scene);
         Corona::Ecs::destroy(environment);
