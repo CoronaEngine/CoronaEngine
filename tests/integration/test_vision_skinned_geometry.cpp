@@ -13,6 +13,8 @@
 #include <cmath>
 #include "base/mgr/pipeline.h"
 #include "base/mgr/global.h"
+#include "base/mgr/evaluation_debug.h"
+#include "render_core/denoiser/ReBLUR/filter.h"
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
@@ -195,6 +197,7 @@ struct VisionEngineSceneTest {
         for (auto& mesh : native->mesh_handles)
             mesh.vertexStorageBuffer = HardwareBuffer::deviceLocal(6, sizeof(Resource::Vertex), HardwareBuffer::Usage::StorageBuffer);
         mechanics.update();
+        const bool restir = system.current_vision_render_mode_ == CameraVisionRenderMode::ReSTIR;
         check(system.init_vision_lazy(), "blended scene initialization");
         auto pipeline = vision::Global::instance().pipeline_shared();
         auto sync = [&] { system.sync_vision_dynamic_scene(system.active_vision_runtime()); };
@@ -288,7 +291,7 @@ struct VisionEngineSceneTest {
                 const auto& hit = hits[j];
                 check(std::isfinite(xy[j].x) && std::isfinite(xy[j].y) && std::isfinite(depth[j]) &&
                       std::isfinite(color[j].x) && std::isfinite(color[j].y) && std::isfinite(color[j].z),
-                      "blended motion and PT output must be finite");
+                      "blended motion and render output must be finite");
                 if (!previous.valid || hit.is_miss())
                     check(xy[j].x == 0 && xy[j].y == 0 && depth[j] == 0, "invalid history and misses must be zero");
                 if (hit.is_miss()) continue;
@@ -316,6 +319,56 @@ struct VisionEngineSceneTest {
             previous = current;
         };
         tick(0); sync();
+        if (restir) {
+            const auto diagnostics = vision::evaluation_debug::directory(1u);
+            check(!diagnostics.empty(), "ReSTIR test needs the frame 1 diagnostic directory");
+            const auto guide_file = diagnostics / "native_reblur_samples_raw.guides.bin";
+            std::filesystem::remove(guide_file);
+            render(0, 0, 0, false);
+            render(1, 0, 0, false);
+            check(pipeline->renderer().integrator()->impl_type() == "rt", "ReSTIR test cannot fall back to PT");
+            tick(2); sync();
+            for (auto view : {901u, 902u})
+                check(pipeline->activate_view_context(view) && pipeline->frame_index() == 1u,
+                      "skeletal motion must preserve ReSTIR history for each view");
+            render(0, 2, 2, true);
+            check(pipeline->frame_index() == 2u, "ReSTIR must advance across poses");
+            // At 64x32 the native diagnostic includes every pixel, plane zero first.
+            std::vector<vision::reblur::Guide> guides(size.x * size.y);
+            std::ifstream input(guide_file, std::ios::binary);
+            check(bool(input.read(reinterpret_cast<char*>(guides.data()), guides.size() * sizeof(guides[0]))),
+                  "ReSTIR must emit native GI guides for the moving frame");
+            auto* fb = pipeline->frame_buffer();
+            std::vector<float2> xy(guides.size());
+            std::vector<float> z(guides.size());
+            pipeline->stream() << fb->motion_vectors().download(xy.data()) << fb->motion_depth().download(z.data())
+                               << synchronize() << commit();
+            unsigned moving = 0;
+            for (size_t i = 0; i < guides.size(); ++i) {
+                if (std::abs(xy[i].x) + std::abs(xy[i].y) < .05f) continue;
+                const auto& g = guides[i];
+                check((g.identity.w & 3u) == 3u && std::abs(g.diffuse_factor.w - xy[i].x) < .002f &&
+                      std::abs(g.specular_factor.w - xy[i].y) < .002f &&
+                      std::abs(half_to_float(uint16_t(g.identity.w >> 16u)) - z[i]) < .002f,
+                      "GI guide must match the CPU-verified skeletal screen and depth motion");
+                ++moving;
+            }
+            check(moving > 10, "ReSTIR fixture must cover moving pixels");
+            pipeline->scene().geometry().build_accel(pipeline->stream());
+            history[0].valid = false;
+            render(0, 2, 2, false);
+            check(pipeline->frame_index() == 1u, "geometry rebuild must reset ReSTIR history");
+            fb->auto_manage_accumulation_buffer(true);
+            fb->set_enable_accumulation(true);
+            tick(3); sync();
+            check(pipeline->activate_view_context(901u) && pipeline->frame_index() == 0u,
+                  "skeletal motion must still reset accumulation");
+            std::cout << "PASS: ReSTIR multi-view history and GI guide motion, pixels=" << moving << '\n';
+            mechanics.shutdown();
+            system.clear_vision_runtimes();
+            Corona::Ecs::destroy(model);
+            return;
+        }
         const auto first_pose = native->skinned_mesh_outputs[0].final_matrices;
         check(first_pose && first_pose == native->skinned_mesh_outputs[1].final_matrices && first_pose->size() == 4,
               "one immutable palette per geometry");
@@ -479,7 +532,7 @@ struct VisionEngineSceneTest {
         Corona::Ecs::destroy(model);
     }
 
-    static void run() {
+    static void run(bool restir) {
         using namespace ocarina;
         auto& hub = SharedDataHub::instance();
         const auto file = std::filesystem::current_path() / "engine-scene-test-assets" / "skinned-triangle.obj";
@@ -487,6 +540,22 @@ struct VisionEngineSceneTest {
         std::ofstream(file) << "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n";
         Resource::ModelImportOptions options;
         options.scene_geometry = true;
+        if (restir) {
+            const auto scene = Corona::Ecs::create_scene_entity(Corona::Ecs::CreateScenePayload{});
+            const auto environment = Corona::Ecs::create_environment_entity(Corona::Ecs::CreateEnvironmentPayload{});
+            Corona::Ecs::try_get<Corona::SceneDevice>(scene)->environment = environment;
+            OpticsSystem system;
+            system.current_vision_render_mode_ = CameraVisionRenderMode::ReSTIR;
+            system.vision_device_ = std::make_unique<Device>(RHIContext::instance().create_device());
+            struct Cleanup {
+                OpticsSystem& system;
+                ~Cleanup() { system.shutdown_vision_backend(); }
+            } cleanup{system};
+            check_blended_motion(system, scene, file, options);
+            Corona::Ecs::destroy(scene);
+            Corona::Ecs::destroy(environment);
+            return;
+        }
         auto& manager = Resource::ResourceManager::get_instance();
         const auto id = manager.import_sync(file, options);
         check(id != 0, "mesh import failed");
@@ -943,9 +1012,9 @@ struct VisionEngineSceneTest {
 };
 } // namespace Corona::Systems
 
-int main() {
+int main(int argc, char** argv) {
     try {
-        Corona::Systems::VisionEngineSceneTest::run();
+        Corona::Systems::VisionEngineSceneTest::run(argc == 2 && std::string_view(argv[1]) == "--restir-motion");
         std::cout << "PASS: direct shared GPU skinning, BLAS/TLAS and ray queries\n";
         return 0;
     } catch (const std::exception& e) {

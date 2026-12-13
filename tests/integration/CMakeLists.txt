@@ -115,7 +115,10 @@ target_include_directories(corona_vision_skinned_geometry_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/systems/optics)
 target_link_libraries(corona_vision_skinned_geometry_tests PRIVATE corona::engine corona_mechanics_system vision-all_libs)
 add_test(NAME VisionSkinnedGeometryTests COMMAND corona_vision_skinned_geometry_tests)
-set_tests_properties(VisionSkinnedGeometryTests PROPERTIES
+add_test(NAME VisionReSTIRSkinnedMotionTests COMMAND corona_vision_skinned_geometry_tests --restir-motion)
+set_tests_properties(VisionReSTIRSkinnedMotionTests PROPERTIES
+    ENVIRONMENT "VISION_EVAL_DEBUG_DIR=${CMAKE_CURRENT_BINARY_DIR}/restir-motion;VISION_EVAL_DEBUG_FRAME=1")
+set_tests_properties(VisionSkinnedGeometryTests VisionReSTIRSkinnedMotionTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>" RUN_SERIAL TRUE TIMEOUT 300)
 
 add_executable(corona_vision_engine_scene_tests
