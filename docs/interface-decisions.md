@@ -1,5 +1,7 @@
 # Web 接口层的决定记录
 
+<!-- HISTORICAL-DOC: 本文记录的是 typed V8 / Web 接口层（8 命名空间 / 54 方法）的设计决定，该接口层已随 `959577cf refactor(ui)!` 删除。当前 CEF → C++ 的通道是 `window.coronaNative`，实现见 src/systems/ui/cef/dynamic_bridge.cpp；现行契约状态与已删除项见 docs/interface-contract.md。 -->
+
 契约本身是**手工维护的快照**，见 [interface-contract.md](interface-contract.md)：8 个命名空间、
 54 个方法，以及三条边界和失败码表。权威来源是 `editor_operation_table.h` 与 Python 绑定源码。
 这份文档只记**为什么**它长成这样——哪些看似能合并的东西合并了，哪些被明确否决并保留。
@@ -108,6 +110,8 @@ settlement；C++ 侧的所有者另走 `cancel_context` 取消工作。
 
 ## 6. 改动一个接口的固定流程
 
+> 这一节记录的是删除前（typed V8 时代）的流程，其中的脚本与操作表已不存在。
+
 1. 改 `src/systems/ui/cef/`：读者、注册、执行三处。
 2. 如果要改方法名，只改 `editor_operation_table.h`（`static_assert` 会盯行数）。
 3. 没有可重新生成的清单：`editor_operation_table.h` 与绑定源码就是权威。
@@ -116,7 +120,7 @@ settlement；C++ 侧的所有者另走 `cancel_context` 取消工作。
 5. 前端：改 facade → 推送 CoronaEditor → `python build_tools/dev.py pin editor <sha>` →
    `python build_tools/dev.py editor-sync`。
 6. `python -m pytest tests/tools` 与 `ctest`。
-7. 真机验证：按 [integration-smoke.md](integration-smoke.md) 构建 examples 运行时并跑 CEF 冒烟。
+7. 真机验证：构建 examples 运行时并跑 CEF 冒烟（见 [integration-smoke.md](integration-smoke.md)）。
 
 **已删除的两类机械校验**：接口行数 ratchet（测文件大小）与"代码 ↔ 手写名单逐名相等"
 （`test_editor_operation_table.py` 及另两个守卫里的逐名比对）。它们共有的毛病是"改接口必改
