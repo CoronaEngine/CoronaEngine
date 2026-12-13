@@ -40,6 +40,9 @@ def _override(source):
     emissive = source.get("emission")
     if isinstance(emissive, list) and len(emissive) == 3:
         override["emissive"] = list(emissive)
+    specular = source.get("specular")
+    if isinstance(specular, (int, float)) and not isinstance(specular, bool):
+        override["specular_factor"] = float(specular)
     for key in _PRINCIPLED_KEYS:
         value = source.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -222,6 +225,11 @@ def camera_desc(camera):
             "height": int(view.get("height", 720)),
         }
     projection = camera.get("projection") or {}
+    if not projection and "projection_x_sign" in camera:
+        # External cameras keep handedness and clipping planes alongside the pose.
+        projection = {"mirrored": float(camera["projection_x_sign"]) < 0,
+                      "near_plane": camera.get("near_plane", 0.01),
+                      "far_plane": camera.get("far_plane", 10000.0)}
     if projection:
         desc["projection"] = {
             "near_plane": float(projection.get("near_plane", 0.1)),
@@ -241,6 +249,13 @@ def environment_desc(scene):
     """`EnvironmentDesc` JSON for a parsed scene; empty when the archive authored nothing."""
     environment = scene.get("environment") or {}
     desc = {}
+    # Area lights arrive as geometry. Keep the editor fallback when the SDK
+    # cannot represent a source directional light or environment map.
+    lighting = environment.get("authored_lighting")
+    if isinstance(lighting, dict) and not lighting.get("directionals") and not lighting.get("environments"):
+        if environment.get("sun_enabled") is False:
+            desc["sun_intensity"] = 0.0
+        desc["sky_intensity"] = 0.0
     if environment.get("sun_direction"):
         desc["sun_direction"] = list(environment["sun_direction"])
     for key in ("sun_intensity", "sky_intensity", "floor_y", "floor_restitution", "fixed_dt"):

@@ -124,6 +124,9 @@ def _build(parsed):
             _attach_preloaded(desc, loaded)
             try:
                 handle = _call("actor.create", scene, desc)
+                matrix = (actor.get("transform") or {}).get("matrix")
+                if matrix is not None:
+                    _call("actor.set_matrix", scene, handle, matrix)
                 actors[actor["actor_guid"]] = handle
             except Exception as error:
                 model = (desc.get("geometry") or {}).get("model", "<no model>")
