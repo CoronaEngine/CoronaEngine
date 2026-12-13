@@ -30,7 +30,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-TARGET_DIR_REL = Path("build/conan/examples/release/examples/engine/Release")
+TARGET_DIR_REL = Path("build/conan/examples/release/src/Release")
 
 # 包根目录下允许出现的东西。目录整体收，文件按扩展名胜出。
 INCLUDE_DIRS = (
@@ -164,9 +164,9 @@ def find_build_dir(explicit: str | None) -> Path:
     candidate = REPO / TARGET_DIR_REL
     if candidate.is_dir():
         return candidate
-    # 退一步：任何 examples/*/examples/engine/* 里放 exe 的最新目录
+    # 退一步：任何 examples/*/src/* 里放 exe 的最新目录（宿主程序现在在 src/ 下构建）
     found = sorted(
-        (p for p in (REPO / "build/conan/examples").glob("*/examples/engine/*") if p.is_dir()),
+        (p for p in (REPO / "build/conan/examples").glob("*/src/*") if p.is_dir()),
         key=lambda p: p.stat().st_mtime, reverse=True)
     for path in found:
         if (path / "corona_engine.exe").is_file():

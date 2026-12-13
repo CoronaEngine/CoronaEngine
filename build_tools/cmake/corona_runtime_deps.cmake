@@ -229,8 +229,8 @@ function(corona_install_runtime_deps target_name)
     endif()
 
     # CEF payload: binaries plus the pruned locale set. One implementation, shared
-    # with directly configured targets such as examples/engine, which used to
-    # deploy a different file set than examples built through corona_add_example().
+    # with directly configured targets such as the CoronaEngine host, which used to
+    # deploy a different file set than hosts built through corona_add_host_program().
     corona_install_cef_runtime(${target_name})
 
     # CEF also ships vulkan-1.dll. Deploy our Conan loader last so the final

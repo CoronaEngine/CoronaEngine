@@ -168,4 +168,19 @@ add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEn
 add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
 add_subdirectory(vision)            # Local Vision renderer module
 
+# ==============================================================================
+# CoronaEngine 主程序（原 examples/engine）：入口在 src/main.cpp，启动配置在
+# src/startup_config.*，Windows 清单在 build_tools/manifests/。
+#
+# 目标定义（链接、运行时部署、Vision 插件、启动配置种子）集中在
+# build_tools/cmake/corona_engine_app.cmake，保持 src/CMakeLists 只做模块装配。
+#
+# 构建开关沿用 BUILD_CORONA_EXAMPLES（dev.py 的 examples 家族 / conan
+# with_examples），避免破坏既有 preset 与 CI；只有该开关打开时才构建宿主程序。
+# ==============================================================================
+if(BUILD_CORONA_EXAMPLES)
+    include(corona_engine_app)
+    corona_add_engine_app(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
+
 message(STATUS "[CoronaEngine] Core engine library configured")

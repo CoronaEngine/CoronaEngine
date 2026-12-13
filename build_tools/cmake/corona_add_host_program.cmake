@@ -8,10 +8,11 @@
 #   to it.
 #
 # Usage:
-#   corona_add_host_program(NAME <target> SOURCES <files...> [NO_EDITOR])
+#   corona_add_host_program(NAME <target> SOURCES <files...> [NO_EDITOR] [COPY_ASSETS])
 #
-#   NO_EDITOR  skip the editor frontend payload; pure SDK/consumer programs do
-#              not need it and should not drag the Vite build in.
+#   NO_EDITOR    skip the editor frontend payload; pure SDK/consumer programs do
+#                not need it and should not drag the Vite build in.
+#   COPY_ASSETS  copy the shared editor assets next to the executable.
 #
 # Behavior:
 #   - add_executable(<target> ...)
@@ -19,13 +20,26 @@
 #   - Visual Studio debugger working directory = the target's output directory
 #   - install Helicon / engine runtime dependencies and the assimp/FFmpeg DLLs
 #   - install the editor payload unless NO_EDITOR is given
+#   - optionally copy the shared assets directory
 # ==============================================================================
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
 
+# Copy the shared editor assets next to a host executable.
+function(corona_copy_assets_next_to target_name)
+    add_custom_command(
+        TARGET ${target_name}
+        POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E echo "[${target_name}] Copy assets to $<TARGET_FILE_DIR:${target_name}>/assets"
+        COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:${target_name}>/assets
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CORONA_EDITOR_SOURCE_DIR}/assets" $<TARGET_FILE_DIR:${target_name}>/assets
+        VERBATIM
+    )
+endfunction()
+
 function(corona_add_host_program)
-    set(options NO_EDITOR)
+    set(options NO_EDITOR COPY_ASSETS)
     set(oneValueArgs NAME)
     set(multiValueArgs SOURCES)
     cmake_parse_arguments(HOST "${options}" "${oneValueArgs}" "${multiValueArgs}" ${ARGN})
@@ -67,6 +81,10 @@ function(corona_add_host_program)
     # SDK/consumer programs opt out with NO_EDITOR.
     if(BUILD_CORONA_EDITOR AND NOT HOST_NO_EDITOR)
         corona_install_corona_editor(${HOST_NAME} CoronaEngine)
+    endif()
+
+    if(HOST_COPY_ASSETS)
+        corona_copy_assets_next_to(${HOST_NAME})
     endif()
 
     message(STATUS "[Corona:Host] ${HOST_NAME} configured")

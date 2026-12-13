@@ -10,7 +10,6 @@ on:
     paths:
       - "src/**"
       - "include/**"
-      - "examples/**"
       - "tests/**"
       - "CMakeLists.txt"
       - "CMakePresets.json"
@@ -25,7 +24,6 @@ on:
     paths:
       - "src/**"
       - "include/**"
-      - "examples/**"
       - "tests/**"
       - "CMakeLists.txt"
       - "CMakePresets.json"
@@ -130,7 +128,7 @@ jobs:
           # The smoke executable links the engine and therefore CEF, but it is not the
           # deployed host: point the platform loader at the runtime the engine target
           # deployed so the smoke can run straight from the build tree.
-          engine_dir="build/conan/examples/release/examples/engine/Release"
+          engine_dir="build/conan/examples/release/src/Release"
           case "${{ runner.os }}" in
             macOS) export DYLD_FRAMEWORK_PATH="$PWD/$engine_dir/corona_engine.app/Contents/Frameworks" ;;
             Windows) export PATH="$PWD/$engine_dir:$PATH" ;;

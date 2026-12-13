@@ -5,10 +5,10 @@
 # unpacked CEF root and builds libcef_dll_wrapper from that package.
 #
 # CEF deployment has exactly one implementation: corona_install_cef_runtime().
-# Targets reached through corona_add_example() and directly configured targets
-# such as examples/engine used to deploy CEF through two different code paths
-# with two different file sets, so the engine and the examples disagreed about
-# locales and about CEF's own vulkan-1.dll. The function is declared before the
+# Targets reached through corona_add_host_program() and directly configured targets
+# used to deploy CEF through two different code paths with two different file sets,
+# so the engine and its hosts disagreed about locales and about CEF's own
+# vulkan-1.dll. The function is declared before the
 # "CEF disabled" early return, so callers never have to test whether it exists.
 # ==============================================================================
 

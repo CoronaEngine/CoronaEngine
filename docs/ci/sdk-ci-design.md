@@ -34,7 +34,7 @@
 
 ## 触发条件
 
-- `pull_request`：仅当改动命中 `src/`、`include/`、`examples/`、`tests/`、`CMakeLists.txt`、`CMakePresets.json`、`build_tools/` 或本工作流时运行；
+- `pull_request`：仅当改动命中 `src/`、`include/`、`tests/`、`CMakeLists.txt`、`CMakePresets.json`、`build_tools/` 或本工作流时运行；
 - `push`：`main` 与 `fix/**`；
 - `workflow_dispatch`：手动触发；
 - 同一分支的新运行会取消旧运行（`concurrency.cancel-in-progress`）。

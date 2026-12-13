@@ -1,10 +1,9 @@
 
-
 add_executable(corona_engine_startup_config_tests
     test_engine_startup_config.cpp
-    ${PROJECT_SOURCE_DIR}/examples/engine/startup_config.cpp)
+    ${PROJECT_SOURCE_DIR}/src/startup_config.cpp)
 target_include_directories(corona_engine_startup_config_tests PRIVATE
-    ${PROJECT_SOURCE_DIR}/examples/engine ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_engine_startup_config_tests PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME EngineStartupConfigTests
     COMMAND corona_engine_startup_config_tests ${CMAKE_CURRENT_BINARY_DIR}/startup-config-fixture)

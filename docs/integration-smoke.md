@@ -15,7 +15,7 @@ python build_tools/dev.py build --target-family examples --configuration RelWith
 输出目录（下文简称 `<runtime>`）：
 
 ```
-build/conan/examples/relwithdebinfo/examples/engine/RelWithDebInfo
+build/conan/examples/relwithdebinfo/src/RelWithDebInfo
 ```
 
 这个目标的 POST_BUILD 负责部署运行所需的全部载荷，**不要手工复制 DLL**：
