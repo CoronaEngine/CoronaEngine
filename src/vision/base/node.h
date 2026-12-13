@@ -61,7 +61,7 @@ public:
     template<typename impl_t, typename Desc>
     [[nodiscard]] static SP<impl_t> create_shared(const Desc &desc);
 
-    [[nodiscard]] string name() const noexcept { return name_; }
+    OC_MAKE_MEMBER_GETTER(name, )
     void set_name(const string &name) noexcept { name_ = name; }
     ~Node() override = default;
 };

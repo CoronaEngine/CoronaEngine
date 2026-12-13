@@ -172,10 +172,6 @@ bool ShaderGraph::has_blueprint() const noexcept {
     return !blueprint_.empty();
 }
 
-bool ShaderGraph::graph_resolved() const noexcept {
-    return graph_resolved_;
-}
-
 ShaderNodeSlot ShaderGraph::construct_slot(const vision::ParameterSet &ps, vision::AttrTag tag) const noexcept {
     DataWrap data = ps.data();
     if (data.is_null() || (data.is_object() && data.empty())) {

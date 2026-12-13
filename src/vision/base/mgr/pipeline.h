@@ -162,8 +162,7 @@ public:
     virtual void final_picture(const OutputDesc &desc, float4 *data) noexcept;
     [[nodiscard]] virtual uint2 resolution() const noexcept { return active_renderer_->frame_buffer()->resolution(); }
     [[nodiscard]] uint pixel_num() const noexcept { return active_renderer_->frame_buffer()->pixel_num(); }
-    [[nodiscard]] OutputDesc &output_desc() noexcept { return output_desc_; }
-    [[nodiscard]] const OutputDesc &output_desc() const noexcept { return output_desc_; }
+    OC_MAKE_MEMBER_GETTER(output_desc, &)
     [[nodiscard]] uint output_spp() const noexcept { return output_desc_.spp; }
     void set_output_spp(uint spp) noexcept { output_desc_.spp = spp; }
     void set_output_save_exit(bool save_exit) noexcept { output_desc_.save_exit = save_exit; }
@@ -224,8 +223,7 @@ public:
     void deregister_texture3d(handle_ty index) noexcept;
     void deregister_texture2d(handle_ty index) noexcept;
     [[nodiscard]] ImagePool &image_pool() noexcept { return scene_view_.image_pool(); }
-    [[nodiscard]] BindlessArray &bindless_array() noexcept { return bindless_array_; }
-    [[nodiscard]] const BindlessArray &bindless_array() const noexcept { return bindless_array_; }
+    OC_MAKE_MEMBER_GETTER(bindless_array, &)
     void upload_bindless_array() noexcept;
     [[nodiscard]] Geometry &geometry() noexcept { return scene_view_.geometry(); }
     [[nodiscard]] const Geometry &geometry() const noexcept { return scene_view_.geometry(); }

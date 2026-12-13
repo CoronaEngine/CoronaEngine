@@ -151,8 +151,8 @@ public:
     [[nodiscard]] float factor() const noexcept { return open() ? factor_ : 0.f; }
     void prepare(bool compact_radiance = false) noexcept;
     void set_compact_radiance(bool compact) noexcept;
-    [[nodiscard]] bool compact_radiance() const noexcept { return compact_radiance_; }
-    [[nodiscard]] const RegistrableBuffer<uint2> &raw_radiance() const noexcept { return raw_radiance_; }
+    OC_MAKE_MEMBER_GETTER(compact_radiance, )
+    OC_MAKE_MEMBER_GETTER(raw_radiance, &)
     [[nodiscard]] Float4 read_radiance(const Uint &index) const noexcept {
         return compact_radiance_ ? unpack_restir_radiance(raw_radiance_.read(index)) : radiance_->read(index);
     }
@@ -171,7 +171,7 @@ public:
     // Caller drains the stream and activates this scene's GPU context before a
     // mode switch. An enabled switch recompiles only private Build/Fill/Final.
     bool set_native_reblur_enabled(bool enabled) noexcept;
-    [[nodiscard]] bool native_reblur_enabled() const noexcept { return native_reblur_enabled_; }
+    OC_MAKE_MEMBER_GETTER(native_reblur_enabled, )
     [[nodiscard]] BufferView<float4> native_reblur_diffuse(uint layer) const noexcept {
         return native_reblur_diffuse_.view(size_t(layer) * pipeline()->pixel_num(), pipeline()->pixel_num());
     }

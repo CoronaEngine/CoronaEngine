@@ -138,7 +138,7 @@ public:
                                   const Float &pdf_wi) const noexcept;
     [[nodiscard]] virtual LightSample sample_wi(const LightSampleContext &p_ref, Float2 u,
                                                 const SampledWavelengths &swl) const noexcept = 0;
-    [[nodiscard]] LightType type() const noexcept;
+    OC_MAKE_MEMBER_GETTER(type, )
     [[nodiscard]] bool match(LightType t) const noexcept;
     [[nodiscard]] bool is(LightType t) const noexcept;
     [[nodiscard]] virtual LightEval evaluate_wi(const LightSampleContext &p_ref,

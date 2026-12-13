@@ -233,7 +233,7 @@ protected:
 
 public:
     Material() = default;
-    [[nodiscard]] const Parameters &parameters() const noexcept { return parameters_; }
+    OC_MAKE_MEMBER_GETTER(parameters, &)
     explicit Material(const MaterialDesc &desc);
     [[nodiscard]] static SP<Material> create_root(const Desc &desc) noexcept;
     void add_material_reference(SP<ShapeInstance> shape_instance) noexcept;

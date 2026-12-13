@@ -155,7 +155,7 @@ public:
     void remove_sensor(const TSensor &s) noexcept {
         std::erase_if(sensors_, [&](const TSensor &elm) { return elm.get() == s.get(); });
     }
-    [[nodiscard]] uint cur_sensor_index() const noexcept { return cur_sensor_index_; }
+    OC_MAKE_MEMBER_GETTER(cur_sensor_index, )
     void set_cur_sensor_index(uint index) noexcept { cur_sensor_index_ = index; }
 
     // Geometry

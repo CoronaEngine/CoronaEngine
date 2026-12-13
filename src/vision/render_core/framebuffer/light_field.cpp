@@ -701,13 +701,7 @@ public:
 
     // ========== Public Interface ==========
 
-    [[nodiscard]] const RegistrableManaged<float4> &encoded_buffer() const noexcept {
-        return encoded_buffer_;
-    }
-
-    [[nodiscard]] RegistrableManaged<float4> &encoded_buffer() noexcept {
-        return encoded_buffer_;
-    }
+    OC_MAKE_MEMBER_GETTER(encoded_buffer, &)
 
     void set_transform(const float4x4 &l2w) noexcept {
         local_to_world_ = l2w;

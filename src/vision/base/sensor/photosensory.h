@@ -50,8 +50,7 @@ public:
     void upload_immediately() noexcept override {
         EncodedObject::upload_immediately();
     }
-    [[nodiscard]] auto &filter() noexcept { return filter_; }
-    [[nodiscard]] auto &filter() const noexcept { return filter_; }
+    OC_MAKE_MEMBER_GETTER(filter, &)
     [[nodiscard]] virtual RayState generate_ray(const SensorSample &ss) const noexcept = 0;
 };
 

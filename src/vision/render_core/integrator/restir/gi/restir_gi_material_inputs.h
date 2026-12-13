@@ -137,7 +137,7 @@ public:
         (void)swl;
         return as<float>(metadata_.read(material_id * MaterialStride, false).y);
     }
-    [[nodiscard]] bool has_alpha_tested() const noexcept { return has_alpha_tested_; }
+    OC_MAKE_MEMBER_GETTER(has_alpha_tested, )
     [[nodiscard]] Bool alpha_tested(const Uint &material_id) const noexcept {
         return (metadata_.read(material_id * MaterialStride, false).x & AlphaTested) != 0u;
     }

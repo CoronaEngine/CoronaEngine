@@ -287,9 +287,9 @@ public:                                                                     \
     // Current records remain complete; only consumers opt out of history.
     void manage_stable_plane_buffers(bool enabled, bool retain_history = true,
                                     bool compact_coverage_history = false, bool retain_raw_outputs = true) noexcept;
-    [[nodiscard]] bool stable_plane_history_retained() const noexcept { return stable_plane_history_retained_; }
-    [[nodiscard]] bool compact_coverage_history() const noexcept { return compact_coverage_history_; }
-    [[nodiscard]] bool stable_raw_outputs_retained() const noexcept { return stable_raw_outputs_retained_; }
+    OC_MAKE_MEMBER_GETTER(stable_plane_history_retained, )
+    OC_MAKE_MEMBER_GETTER(compact_coverage_history, )
+    OC_MAKE_MEMBER_GETTER(stable_raw_outputs_retained, )
     [[nodiscard]] auto stable_direct_view(uint layer) const noexcept {
         auto view = stable_direct_.view().subview(layer * frame_buffer_size(), frame_buffer_size());
         return decltype(view)(view.handle() + view.offset_in_byte(), view.size());
@@ -407,7 +407,7 @@ public:
     OC_MAKE_MEMBER_GETTER(screen_window, )
     OC_MAKE_MEMBER_GETTER(tone_mapper, &)
     void prepare_view_texture(uint external_handle = InvalidUI32);
-    [[nodiscard]] const Texture2D &view_texture() const noexcept { return view_texture_; }
+    OC_MAKE_MEMBER_GETTER(view_texture, &)
     void register_callback(const SP<GBufferCallback> &cb) noexcept;
     void deregister_callback(const SP<GBufferCallback> &cb) noexcept;
     void replace_callback(const GBufferCallback *previous, const SP<GBufferCallback> &replacement) noexcept;
@@ -423,7 +423,7 @@ public:
     void resize(uint2 res) noexcept;
     virtual void update_resolution(uint2 res) noexcept;
     [[nodiscard]] uint pixel_num() const noexcept;
-    [[nodiscard]] uint2 resolution() const noexcept;
+    OC_MAKE_MEMBER_GETTER(resolution, )
     [[nodiscard]] uint pixel_index(uint2 pos) const noexcept;
     [[nodiscard]] BindlessArray &bindless_array() const noexcept;
     [[nodiscard]] const Buffer<float4> &cur_screen_buffer() const noexcept;

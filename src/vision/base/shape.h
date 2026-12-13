@@ -102,14 +102,14 @@ protected:
 public:
     Mesh(vector<Vertex> vert, vector<Triangle> tri, bool deformable = false)
         : vertices_(std::move(vert)), triangles_(std::move(tri)), deformable_(deformable) {}
-    [[nodiscard]] bool deformable() const noexcept { return deformable_; }
+    OC_MAKE_MEMBER_GETTER(deformable, )
     void set_skinning_data(vector<SkinningVertex> vertices, SP<SkinningPalette> palette) noexcept {
         skinning_vertices_ = std::move(vertices);
         skinning_palette_ = std::move(palette);
     }
-    [[nodiscard]] const auto &skinning_vertices() const noexcept { return skinning_vertices_; }
-    [[nodiscard]] const auto &skinning_palette() const noexcept { return skinning_palette_; }
-    [[nodiscard]] const auto &deformed_bounds() const noexcept { return deformed_bounds_; }
+    OC_MAKE_MEMBER_GETTER(skinning_vertices, &)
+    OC_MAKE_MEMBER_GETTER(skinning_palette, &)
+    OC_MAKE_MEMBER_GETTER(deformed_bounds, &)
     void set_deformed_bounds(optional<Box3f> bounds) noexcept { deformed_bounds_ = bounds; }
     Mesh() = default;
     OC_MAKE_MEMBER_GETTER_SETTER(vertices, &)

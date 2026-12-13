@@ -21,9 +21,9 @@ private:
     }
 
 public:
-    [[nodiscard]] const SP<ScreenBuffer> &radiance() const noexcept { return radiance_; }
+    OC_MAKE_MEMBER_GETTER(radiance, &)
     [[nodiscard]] bool compact_radiance() const noexcept { return compact_; }
-    [[nodiscard]] const RegistrableBuffer<uint2> &raw_radiance() const noexcept { return raw_radiance_; }
+    OC_MAKE_MEMBER_GETTER(raw_radiance, &)
 
     void prepare(bool compact = false) noexcept { set_compact_radiance(compact); }
 

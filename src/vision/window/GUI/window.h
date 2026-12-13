@@ -56,7 +56,7 @@ public:
     virtual ~Window() noexcept = default;
     [[nodiscard]] Widgets *widgets() noexcept { return widgets_.get(); }
     [[nodiscard]] const Widgets *widgets() const noexcept { return widgets_.get(); }
-    [[nodiscard]] double dt() const noexcept { return dt_; }
+    OC_MAKE_MEMBER_GETTER(dt, )
     [[nodiscard]] virtual ocarina::uint2 size() const noexcept = 0;
     [[nodiscard]] virtual bool should_close() const noexcept = 0;
     [[nodiscard]] virtual ocarina::uint shared_texture_handle() const noexcept { OC_ASSERT(0); return 0; }
@@ -78,8 +78,8 @@ public:
         ui_enabled_ = enabled;
         return *this;
     }
-    [[nodiscard]] bool background_visible() const noexcept { return background_visible_; }
-    [[nodiscard]] bool ui_enabled() const noexcept { return ui_enabled_; }
+    OC_MAKE_MEMBER_GETTER(background_visible, )
+    OC_MAKE_MEMBER_GETTER(ui_enabled, )
     virtual void download_background(ocarina::float4 *data) const noexcept {
         OC_NOT_IMPLEMENT_ERROR(download_background);
     }

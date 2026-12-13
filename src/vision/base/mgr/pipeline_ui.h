@@ -33,7 +33,7 @@ public:
     void render_output(Widgets *widgets) noexcept;
     void filp_show_fps() noexcept { show_fps_ = !show_fps_; }
     void set_cur_node(GUIRenderable *node) const noexcept { cur_node_ = node; }
-    [[nodiscard]] GUIRenderable *cur_node() const noexcept { return cur_node_; }
+    OC_MAKE_MEMBER_GETTER(cur_node, )
 };
 
 }// namespace vision

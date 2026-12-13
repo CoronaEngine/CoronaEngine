@@ -363,7 +363,7 @@ public:
     [[nodiscard]] Uint material_id() const noexcept { return mat_id_; }
     [[nodiscard]] Uint light_inst_id() const noexcept;
     [[nodiscard]] Uint light_type_id() const noexcept;
-    [[nodiscard]] Uint light_id() const noexcept { return light_id_; }
+    OC_MAKE_MEMBER_GETTER(light_id, )
     [[nodiscard]] Bool valid() const noexcept { return prim_id != InvalidUI32; }
     [[nodiscard]] RayVar spawn_ray(const Float3 &dir) const noexcept;
     [[nodiscard]] RayVar spawn_ray(const Float3 &dir, const Float &t) const noexcept;

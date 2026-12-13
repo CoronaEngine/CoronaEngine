@@ -577,10 +577,6 @@ uint FrameBuffer::pixel_num() const noexcept {
     return resolution_.x * resolution_.y;
 }
 
-uint2 FrameBuffer::resolution() const noexcept {
-    return resolution_;
-}
-
 BindlessArray &FrameBuffer::bindless_array() noexcept {
     return pipeline()->bindless_array();
 }

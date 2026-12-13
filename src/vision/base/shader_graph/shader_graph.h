@@ -18,7 +18,7 @@ public:
     explicit GraphBlueprint(map<string, ShaderNodeDesc> node_map) noexcept;
     void clear() noexcept;
     [[nodiscard]] bool empty() const noexcept;
-    [[nodiscard]] const map<string, ShaderNodeDesc> &node_map() const noexcept { return node_map_; }
+    OC_MAKE_MEMBER_GETTER(node_map, &)
 };
 
 class GraphBuilder final {
@@ -73,7 +73,7 @@ public:
         return node_map_.at(name);
     }
     [[nodiscard]] bool has_blueprint() const noexcept;
-    [[nodiscard]] bool graph_resolved() const noexcept;
+    OC_MAKE_MEMBER_GETTER(graph_resolved, )
 };
 
 }// namespace vision

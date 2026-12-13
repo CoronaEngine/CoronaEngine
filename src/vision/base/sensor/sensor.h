@@ -67,8 +67,8 @@ public:
                                                    float4x4 camera_to_screen,
                                                    uint2 resolution, float fov_y,
                                                    float near_plane, float far_plane) noexcept;
-    [[nodiscard]] uint64_t external_camera_revision() const noexcept { return external_camera_revision_; }
-    [[nodiscard]] uint64_t external_projection_revision() const noexcept { return external_projection_revision_; }
+    OC_MAKE_MEMBER_GETTER(external_camera_revision, )
+    OC_MAKE_MEMBER_GETTER(external_projection_revision, )
     [[nodiscard]] float vertical_focal_length() const noexcept {
         return std::abs(inverse(raster_to_sensor_.hv())[1][1]);
     }
@@ -122,7 +122,7 @@ public:
         pitch_ = pitch;
     }
     void update_pitch(float val) noexcept { set_pitch(pitch() + val); }
-    [[nodiscard]] float fov_y() const noexcept { return fov_y_; }
+    OC_MAKE_MEMBER_GETTER(fov_y, )
     void set_fov_y(float new_fov_y) noexcept {
         if (new_fov_y > fov_max) {
             fov_y_ = fov_max;

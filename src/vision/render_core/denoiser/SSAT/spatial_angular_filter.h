@@ -77,8 +77,7 @@ public:
 
     VS_HOTFIX_MAKE_RESTORE(RuntimeObject, ssat_)
 
-    [[nodiscard]] Buffer<RadType4>& temp_buffer() noexcept { return temp_buffer_; }
-    [[nodiscard]] const Buffer<RadType4>& temp_buffer() const noexcept { return temp_buffer_; }
+    OC_MAKE_MEMBER_GETTER(temp_buffer, &)
 
     void ensure_buffers(uint total_subpixels) noexcept {
         if (temp_buffer_.size() != total_subpixels) {

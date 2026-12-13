@@ -29,8 +29,7 @@ protected:
     void restore_owner(const EncodedObject &previous) noexcept;
 
 public:
-    [[nodiscard]] RegistrableManaged<buffer_ty> &datas() noexcept { return datas_; }
-    [[nodiscard]] const RegistrableManaged<buffer_ty> &datas() const noexcept { return datas_; }
+    OC_MAKE_MEMBER_GETTER(datas, &)
 
     /**
      * Serialize the data to managed memory

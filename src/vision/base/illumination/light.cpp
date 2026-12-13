@@ -135,10 +135,6 @@ Float Light::PDF_point(const LightSampleContext &p_ref,
     return PDF_point(p_ref, compute_light_eval_context(p_ref, lsp), pdf_wi);
 }
 
-LightType Light::type() const noexcept {
-    return type_;
-}
-
 bool Light::match(LightType t) const noexcept {
     return static_cast<bool>(t & type_);
 }

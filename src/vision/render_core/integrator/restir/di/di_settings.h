@@ -21,13 +21,13 @@ public:
           max_recursion_(desc["max_recursion"].as_uint(5u)),
           stable_planes_enabled_(desc["stable_planes"].as_bool(true)) {}
 
-    [[nodiscard]] uint M_light() const noexcept { return M_light_; }
-    [[nodiscard]] uint M_bsdf() const noexcept { return M_bsdf_; }
-    [[nodiscard]] bool pairwise() const noexcept { return pairwise_; }
-    [[nodiscard]] uint max_recursion() const noexcept { return max_recursion_; }
+    OC_MAKE_MEMBER_GETTER(M_light, )
+    OC_MAKE_MEMBER_GETTER(M_bsdf, )
+    OC_MAKE_MEMBER_GETTER(pairwise, )
+    OC_MAKE_MEMBER_GETTER(max_recursion, )
     [[nodiscard]] bool temporal_enabled() const noexcept { return temporal_.open; }
     [[nodiscard]] bool spatial_enabled() const noexcept { return spatial_.open; }
-    [[nodiscard]] bool stable_planes_enabled() const noexcept { return stable_planes_enabled_; }
+    OC_MAKE_MEMBER_GETTER(stable_planes_enabled, )
     void set_stable_planes_enabled(bool enabled) noexcept { stable_planes_enabled_ = enabled; }
     [[nodiscard]] float factor() const noexcept { return open_ ? factor_ : 0.f; }
 

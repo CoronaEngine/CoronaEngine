@@ -41,7 +41,7 @@ public:
     [[nodiscard]] bool has_active_ui_backend() const noexcept {
         return ui_backend_enabled_ && ui_enabled();
     }
-    [[nodiscard]] auto handle() const noexcept { return handle_; }
+    OC_MAKE_MEMBER_GETTER(handle, )
     void full_screen() noexcept override;
     void swap_monitor() noexcept override;
     void download_background(ocarina::float4 *data) const noexcept override;

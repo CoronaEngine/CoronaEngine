@@ -59,10 +59,6 @@ void Global::set_scene_path(const fs::path &sp) noexcept {
     scene_path_ = sp;
 }
 
-fs::path Global::scene_path() const noexcept {
-    return scene_path_;
-}
-
 Pipeline *Toolkit::pipeline() noexcept {
     return Global::instance().pipeline();
 }

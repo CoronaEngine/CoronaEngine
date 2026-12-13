@@ -60,7 +60,7 @@ public:
                                                         Device &device) noexcept;
     void restore_scene_gpu_context(SceneGpuContext context) noexcept;
     void set_scene_path(const fs::path &sp) noexcept;
-    [[nodiscard]] fs::path scene_path() const noexcept;
+    OC_MAKE_MEMBER_GETTER(scene_path, )
     [[nodiscard]] static decltype(auto) context() {
         return RHIContext::instance();
     }

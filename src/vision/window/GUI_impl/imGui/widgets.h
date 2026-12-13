@@ -78,9 +78,9 @@ public:
         size_ = ocarina::make_uint2(0);
     }
 
-    [[nodiscard]] GLuint tex_handle() const noexcept { return tex_handle_; }
-    [[nodiscard]] auto size() const noexcept { return size_; }
-    [[nodiscard]] bool binding() const noexcept { return binding_; }
+    OC_MAKE_MEMBER_GETTER(tex_handle, )
+    OC_MAKE_MEMBER_GETTER(size, )
+    OC_MAKE_MEMBER_GETTER(binding, )
 
     void bind() const noexcept {
         VISION_CHECK_GL(glBindTexture(GL_TEXTURE_2D, tex_handle_));

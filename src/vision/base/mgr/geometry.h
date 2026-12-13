@@ -73,8 +73,8 @@ public:
     [[nodiscard]] const BindlessArray &bindless_array() const noexcept { return *bindless_array_; }
     OC_MAKE_MEMBER_GETTER(instances, &)
     OC_MAKE_MEMBER_GETTER(mesh_handles, &)
-    [[nodiscard]] const auto &skinning_vertices() const noexcept { return skinning_vertices_; }
-    [[nodiscard]] const auto &skinning_vertex_offsets() const noexcept { return skinning_vertex_offsets_; }
+    OC_MAKE_MEMBER_GETTER(skinning_vertices, &)
+    OC_MAKE_MEMBER_GETTER(skinning_vertex_offsets, &)
 
     // mesh registry methods
     [[nodiscard]] SP<Mesh> register_mesh(Mesh mesh) noexcept;
@@ -112,18 +112,14 @@ public:
 
     [[nodiscard]] Device &device() noexcept { return *device_; }
     [[nodiscard]] const Device &device() const noexcept { return *device_; }
-    [[nodiscard]] BindlessArray &bindless_array() noexcept { return bindless_array_; }
-    [[nodiscard]] const BindlessArray &bindless_array() const noexcept { return bindless_array_; }
-    [[nodiscard]] GeometryData &data() noexcept { return data_; }
-    [[nodiscard]] const GeometryData &data() const noexcept { return data_; }
-    [[nodiscard]] ocarina::Accel &accel() noexcept { return accel_; }
-    [[nodiscard]] const ocarina::Accel &accel() const noexcept { return accel_; }
-    [[nodiscard]] vector<uint> &accel_mesh_ids() noexcept { return accel_mesh_ids_; }
-    [[nodiscard]] const vector<uint> &accel_mesh_ids() const noexcept { return accel_mesh_ids_; }
-    [[nodiscard]] auto &blas_meshes() noexcept { return blas_meshes_; }
-    [[nodiscard]] uint64_t build_count() const noexcept { return build_count_; }
+    OC_MAKE_MEMBER_GETTER(bindless_array, &)
+    OC_MAKE_MEMBER_GETTER(data, &)
+    OC_MAKE_MEMBER_GETTER(accel, &)
+    OC_MAKE_MEMBER_GETTER(accel_mesh_ids, &)
+    OC_MAKE_MEMBER_GETTER(blas_meshes, &)
+    OC_MAKE_MEMBER_GETTER(build_count, )
     void record_build() noexcept { ++build_count_; }
-    [[nodiscard]] uint64_t visibility_revision() const noexcept { return visibility_revision_; }
+    OC_MAKE_MEMBER_GETTER(visibility_revision, )
     void record_visibility_change() noexcept { ++visibility_revision_; }
 };
 
@@ -139,7 +135,7 @@ public:
     void bind_gpu_resource(SP<GeometryGpuResource> resource) noexcept;
     [[nodiscard]] bool has_gpu_resource() const noexcept { return gpu_resource_ != nullptr; }
     void set_process_mediums(bool process_mediums) noexcept { process_mediums_ = process_mediums; }
-    [[nodiscard]] bool process_mediums() const noexcept { return process_mediums_; }
+    OC_MAKE_MEMBER_GETTER(process_mediums, )
     void set_medium_boundaries(const vector<MediumBoundary> &boundaries);
     [[nodiscard]] size_t boundary_count() const noexcept { return medium_boundaries_.host_buffer().size(); }
     [[nodiscard]] SP<GeometryGpuResource> gpu_resource() noexcept { return gpu_resource_; }

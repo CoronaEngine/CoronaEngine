@@ -101,8 +101,7 @@ public:
     [[nodiscard]] static SampledSpectrum one(const SampledWavelengths &swl) noexcept {
         return SampledSpectrum::one(swl.dimension());
     }
-    [[nodiscard]] DynamicArray<float> &values() noexcept { return values_; }
-    [[nodiscard]] const DynamicArray<float> &values() const noexcept { return values_; }
+    OC_MAKE_MEMBER_GETTER(values, &)
     [[nodiscard]] Float &operator[](const Uint &i) noexcept {
         return dimension() == 1u ? values_[0u] : values_[i];
     }
@@ -263,9 +262,7 @@ public:
     void set_scene_has_dispersive_materials(bool has_dispersive) noexcept {
         scene_has_dispersive_materials_ = has_dispersive;
     }
-    [[nodiscard]] bool scene_has_dispersive_materials() const noexcept {
-        return scene_has_dispersive_materials_;
-    }
+    OC_MAKE_MEMBER_GETTER(scene_has_dispersive_materials, )
     [[nodiscard]] SampledSpectrum zero() const noexcept { return SampledSpectrum::zero(dimension()); }
     [[nodiscard]] SampledSpectrum one() const noexcept { return SampledSpectrum::one(dimension()); }
     bool render_UI(Widgets *widgets) noexcept override;

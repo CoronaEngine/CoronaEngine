@@ -104,12 +104,12 @@ public:
         EncodedObject::upload_immediately();
     }
     virtual void update_resolution(uint2 res) noexcept {}
-    [[nodiscard]] uint frame_index() const noexcept { return frame_index_; }
-    [[nodiscard]] double render_time() const noexcept { return render_time_; }
+    OC_MAKE_MEMBER_GETTER(frame_index, )
+    OC_MAKE_MEMBER_GETTER(render_time, )
     // Stream-ordered host elapsed time, available after the frame's existing sync.
     [[nodiscard]] double cur_denoise_time() const noexcept;
     OC_MAKE_MEMBER_GETTER(cur_render_time, )
-    [[nodiscard]] const IntegratorStageProfile &cur_stage_profile() const noexcept { return cur_stage_profile_; }
+    OC_MAKE_MEMBER_GETTER(cur_stage_profile, &)
     void increase_frame_index() const noexcept { frame_index_++; }
     void reset_frame_index() const noexcept { frame_index_ = 0; }
     void accumulate_render_time(double ms) const noexcept {

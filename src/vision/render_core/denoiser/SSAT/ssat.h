@@ -377,8 +377,7 @@ public:
     // Accessors
     // ========================================================================
     
-    [[nodiscard]] const Params& params() const noexcept { return params_; }
-    [[nodiscard]] Params& params() noexcept { return params_; }
+    OC_MAKE_MEMBER_GETTER(params, &)
     
     [[nodiscard]] AdaptiveSampler* adaptive_sampler() noexcept { return adaptive_sampler_.get(); }
     [[nodiscard]] SpatialAngularFilter* spatial_angular_filter() noexcept { return spatial_angular_filter_.get(); }

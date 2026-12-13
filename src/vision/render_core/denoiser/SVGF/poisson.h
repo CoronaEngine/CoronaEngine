@@ -75,8 +75,8 @@ public:
                            guide_position_, guide_normal_, guide_shading_normal_, guide_albedo_, guide_identity_, guide_surface_,
                            temp_buffer_direct_, temp_buffer_indirect_)
     
-    [[nodiscard]] Buffer<RadType4>& temp_buffer_direct() noexcept { return temp_buffer_direct_; }
-    [[nodiscard]] Buffer<RadType4>& temp_buffer_indirect() noexcept { return temp_buffer_indirect_; }
+    OC_MAKE_MEMBER_GETTER(temp_buffer_direct, &)
+    OC_MAKE_MEMBER_GETTER(temp_buffer_indirect, &)
     
     // Spatial filtering finishes before coverage classification. Both may use
     // these full-precision scratch images, but never retain them across passes.
