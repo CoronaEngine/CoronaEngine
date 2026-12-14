@@ -1,3 +1,4 @@
+#include <horizon/core/logging.h>
 #include <systems/ui/ui_frame_runner.h>
 #include <systems/ui/vulk/vulkan_backend.h>
 #include <systems/ui/sdl/sdl_window_manager.h>
@@ -169,10 +170,17 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         if (!game || game_ui) ImGui_ImplSDL3_ProcessEvent(&event);
-        if (event.type == SDL_EVENT_QUIT) *context.running = false;
-        else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
-                 event.window.windowID == SDL_GetWindowID(context.window)) {
+        if (event.type == SDL_EVENT_QUIT) {
+            CFW_LOG_INFO("[UI] SDL quit event; stopping UI frames");
             *context.running = false;
+        } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            const SDL_WindowID main_id = SDL_GetWindowID(context.window);
+            CFW_LOG_INFO("[UI] close requested window={} main={}",
+                         static_cast<unsigned>(event.window.windowID),
+                         static_cast<unsigned>(main_id));
+            if (event.window.windowID == main_id) {
+                *context.running = false;
+            }
         }
         if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST) {
             if (auto* captured = manager.get_tab(captured_tab_); captured && captured->client)
