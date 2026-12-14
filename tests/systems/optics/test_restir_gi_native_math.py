@@ -266,15 +266,40 @@ void depth_guide_test(){
 }
 struct History {
     static constexpr uint InvalidUI32 = ~0u;
-    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32;
+    class ReservoirHistory __RESERVOIR_HISTORY__;
+    ReservoirHistory history_;
+    __GI_PARAM__
+    struct ReSTIRGICameraParam {uint interleave_age_limit{};};
+    static constexpr uint GIInterleavePeriod=__PERIOD__;
+    bool native=true;
+    bool inspecting=false;
+    bool native_reblur_enabled()const{return native;}
+    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32, limit=0;
     void reset() __RESET_HISTORY__
-    bool dispatch(uint frame, bool reuse, uint jitter) {
-        struct { bool temporal; uint camera_jitter; } param{reuse, jitter};
+    bool dispatch(uint frame_index, bool reuse, uint jitter, uint neighbors=4, uint age=30) {
+        GIParam param;
+        param.temporal=reuse; param.camera_jitter=jitter;
+        param.history_limit=10; param.N=neighbors; param.max_age=age; param.t_depth=.1f;
         __DISPATCH_HISTORY__
+        __INTERLEAVE_GATE__
+        limit=camera.interleave_age_limit;
+        require(bool(param.interleaved)==bool(limit),"spatial adaptation must follow the queue gate");
         return param.temporal;
     }
 };
+uint search_budget(uint requested, uint M, bool interleaved, bool spatial=true) {
+    History::GIParam param;
+    param.N=requested; param.spatial=spatial; param.interleaved=interleaved; param.history_limit=10;
+    struct { uint M; } input{M};
+    __SPATIAL_BUDGET__
+    return count;
+}
 void history_test(){
+    require(search_budget(4,9,true)==4,"young reservoirs need the full search");
+    require(search_budget(4,10,true)==2,"mature reservoirs use half the budget");
+    require(search_budget(3,11,true)==2,"round up odd budgets");
+    require(search_budget(4,10,false)==4,"other rendering modes retain the budget");
+    require(search_budget(4,10,true,false)==0,"spatial off must stay off");
     History history;
     require(!history.dispatch(0,true,0),"the first frame must start with cold history");
     require(history.dispatch(1,true,0),"the next frame may reuse a matching lattice");
@@ -284,6 +309,28 @@ void history_test(){
     require(history.dispatch(6,true,1),"consecutive matching frames must resume temporal reuse");
     history.reset();
     require(!history.dispatch(7,true,1),"explicit reset must clear previously accepted history");
+    History stagger;
+    for(uint frame=0;frame<History::GIInterleavePeriod;++frame){
+        stagger.dispatch(frame,true,0);
+        require(!stagger.limit,"initial frames must trace full-rate GI");
+    }
+    require(stagger.dispatch(History::GIInterleavePeriod,true,0)&&stagger.limit==30,"history should allow staggered GI");
+    stagger.inspecting=true;
+    stagger.dispatch(History::GIInterleavePeriod+1,true,0);
+    require(!stagger.limit,"debugger needs unpermuted pixels");
+    stagger.inspecting=false;
+    stagger.dispatch(100,true,0);require(!stagger.limit,"a gap requires a fresh path");
+    stagger.dispatch(101,false,0);require(!stagger.limit,"temporal off requires a fresh path");
+    stagger.dispatch(102,true,0,0);require(!stagger.limit,"no neighbors requires a fresh path");
+    stagger.dispatch(103,true,0,4,1);require(!stagger.limit,"short-lived history requires a fresh path");
+    stagger.native=false;
+    stagger.dispatch(104,true,0);require(!stagger.limit,"non-REBLUR rendering must stay full rate");
+    stagger.native=true;
+    stagger.dispatch(105,true,1);stagger.dispatch(106,true,1);
+    require(!stagger.limit,"jittered samples must stay full rate");
+    stagger.dispatch(107,true,0);require(!stagger.limit,"lattice change must trace a fresh path");
+    stagger.dispatch(108,true,0);require(stagger.limit==30,"compatible history must resume");
+    stagger.reset();stagger.dispatch(109,true,0);require(!stagger.limit,"reset must trace a fresh path");
     std::cout<<"PASS ReSTIR GI frame continuity, camera sampling lattice, temporal switch and reset\n";
 }
 int main(int argc,char**argv){
@@ -309,8 +356,16 @@ def _binary():
     header = HEADER.read_text(encoding='utf-8-sig')
     program = SHIM.replace('__PRODUCTION_HELPERS__', helpers)
     program = program.replace('__SIMILAR__', body(source, 'Bool ReSTIRGI::similar(')[1])
-    dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch_reuse(')[1]
-    program = program.replace('__DISPATCH_HISTORY__', dispatch[1:dispatch.index('uint2 padded')])
+    common = (HEADER.parent.parent / 'common.h').read_text(encoding='utf-8-sig')
+    program = program.replace('__RESERVOIR_HISTORY__', body(common, 'class ReservoirHistory')[1])
+    program = program.replace('__GI_PARAM__', _struct(header, 'GIParam'))
+    period = source.split('constexpr uint GIInterleavePeriod = ', 1)[1].split(';', 1)[0]
+    program = program.replace('__PERIOD__', period)
+    spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
+    program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('auto neighbor_pixel')].replace('$if', 'if'))
+    dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch(')[1]
+    program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):dispatch.index('const char *stage_profile')])
+    program = program.replace('__INTERLEAVE_GATE__', dispatch[dispatch.index('ReSTIRGICameraParam camera;'):dispatch.index('const float4x4 world_to_camera')])
     program = program.replace('__RESET_HISTORY__', body(source, 'void ReSTIRGI::reset_history(')[1])
     program = program.replace('__STORAGE__', _struct(header, 'ReSTIRGIStorage'))
     program = program.replace('__RESERVOIR__', _struct(header, 'ReSTIRGIReservoir'))

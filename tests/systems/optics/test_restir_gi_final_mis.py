@@ -127,6 +127,8 @@ void final_test(const std::string&which){
         surface.fresh_rough=make_float3(4);
     }else if(which=="missing"){
         fresh=reservoir({3,0,0},0,0);
+    }else if(which=="interleaved"){
+        fresh.M=0;fresh.weight=0;
     }else if(which=="tiny"){
         fresh=reservoir({3,0,0},6e-30f,1e30f);
     }else if(which=="delta"){
@@ -147,6 +149,10 @@ void final_test(const std::string&which){
     }else if(which=="missing"){
         near(r.diffuse.x+r.specular.x,1.75,"missing fresh must retain the native reused directional weight");
         near(r.distance,1.75,"missing fresh cannot contribute a bogus hit distance");
+    }else if(which=="interleaved"){
+        near(r.diffuse.x,1.4,"no draw must retain all reused diffuse");
+        near(r.specular.x,.6,"no draw must retain all reused specular");
+        near(r.distance,2.,"no draw must retain the full reused hit distance");
     }else if(which=="tiny"){
         near(r.diffuse.x+r.specular.x,2.5,"tiny positive proposal PDFs must cancel in the estimator");
     }else if(which=="delta"){
@@ -212,7 +218,7 @@ def _binary():
     return binary
 
 
-@pytest.mark.parametrize('fixture', ['lambert', 'directions', 'missing', 'tiny', 'delta', 'sharp', 'off', 'rough'])
+@pytest.mark.parametrize('fixture', ['lambert', 'directions', 'missing', 'interleaved', 'tiny', 'delta', 'sharp', 'off', 'rough'])
 def test_production_final_mis(fixture):
     result = subprocess.run([str(_binary()), fixture], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

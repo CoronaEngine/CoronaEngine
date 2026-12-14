@@ -11,7 +11,10 @@ def test_gi_reuses_only_the_physical_camera_segment():
     fill = (ROOT / 'src/vision/render_core/integrator/restir/gi/restir_gi.cpp').read_text(encoding='utf-8-sig')
     fill = fill[fill.index('PTPathCapture capture;'):]
     assert 'capture.reuse_camera_hit = true;' in fill[:fill.index('integrator()->Li(')]
-    assert 'frame_buffer().rays().read(dispatch_id())->to_ray_state()' in fill[:fill.index('integrator()->Li(')]
+    link = fill[:fill.index('integrator()->Li(')]
+    assert 'frame_buffer().rays().read(index)->to_ray_state()' in link
+    assert 'cur_visibility_buffer_var(frame_index).read(index)' in link
+    assert 'context.hit = &camera_hit' in link
     program = r'''
 #include <cassert>
 #include <iostream>
@@ -23,7 +26,7 @@ using Bool = bool;
 
 struct Capture { bool reuse_camera_hit; };
 struct Counters { struct { unsigned x{}; } trace; };
-struct Context { Capture* path_capture; Counters* work_counters; int medium_events{}; };
+struct Context { Capture* path_capture; Counters* work_counters; int medium_events{}; int *hit{}; };
 struct RayState { int ray; };
 struct Geometry {
     int closest{}, media{};
@@ -44,7 +47,11 @@ void check_path(Capture* capture, bool use_media, int stored_hit, bool terminal_
     RenderEnv render_env{frame};
     FrameBuffer fb{frame, 37, stored_hit};
     auto frame_buffer = [&]() -> FrameBuffer& { return fb; };
-    auto dispatch_id = [] { return 37; };
+    int camera_hit = 0;
+    if (capture && capture->reuse_camera_hit && !use_media) {
+        camera_hit = frame_buffer().cur_visibility_buffer_var(render_env.frame_index()).read(37);
+        hc.hit = &camera_hit;
+    }
     auto scene = [] { return 0; };
     RayState rs{};
     int hit{}, sampler{}, swl{}, it{}, throughput{};

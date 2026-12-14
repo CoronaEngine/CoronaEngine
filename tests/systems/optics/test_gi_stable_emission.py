@@ -252,7 +252,13 @@ struct HitWords{uint x=7,y=8,z=std::bit_cast<uint>(.25f),w=std::bit_cast<uint>(.
 struct Float4{Float3 direction=make_float3(0,0,-1);float w=3;Float3 xyz()const{return direction;}};
 struct Node{HitWords hit_words;Float4 direction_vertex;struct{uint w{};}interiors_branch;};
 using ReSTIRGIPrefixPlaneVar=Node;
-struct Storage{std::array<Node,3>nodes;Node read(uint i)const{return nodes[i];}};
+struct Storage{
+    std::array<Node,3>nodes;
+    Node read(uint i,uint pixel)const{
+        if(pixel!=37u)throw std::runtime_error("wrong compacted path pixel");
+        return nodes[i];
+    }
+};
 struct TriangleHitVar{
     uint inst_id=7,prim_id=8;Float2 bary{.25f,.5f};
     const TriangleHitVar*operator->()const{return this;}bool is_miss()const{return prim_id==InvalidUI32;}bool is_hit()const{return!is_miss();}
@@ -266,6 +272,7 @@ void require(bool v,const char*m){if(!v)throw std::runtime_error(m);}
     checks = r'''
 int main(){try{
     Capture capture;Storage storage;std::array<uint,3>header{1,21,6};
+    const uint index=37u;
     for(uint p=0u;p<3u;++p)
         restir_gi::pt_prefix_store_controls(storage.nodes[p],p==0u?1u:p==2u?2u:3u,false,true);
     bool ideal_prefix=true,sampled_stable_event=false;uint sampled_branch=21;
