@@ -17,20 +17,17 @@ struct ReSTIRGIPrefixPlane {
     float4 virtual_position{};
 };
 struct alignas(16) ReSTIRGIPrefixAux {
-    float4 prefix_throughput_depth{};
-    float4 current_virtual_position{};
-    float4 previous_virtual_position{};
-    uint4 metadata{}; // planeHash, dominant plane, vertex depth, stable branch
+    float4 prefix_throughput{};
     uint2 packed_motion{}; // binary16 XY pixel motion, Z depth motion, W zero
+    uint plane{};
 };
 static_assert(sizeof(ReSTIRGIPrefixPlane) == 96u);
-static_assert(sizeof(ReSTIRGIPrefixAux) == 80u);
+static_assert(sizeof(ReSTIRGIPrefixAux) == 32u);
 }
 OC_PARAM_STRUCT(vision, ReSTIRGICameraParam, columns, interleave_age_limit) {};
 OC_STRUCT(vision, ReSTIRGIPrefixPlane, hit_words, origin_distance, direction_vertex,
           throughput_flags, interiors_branch, virtual_position) {};
-OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput_depth, current_virtual_position,
-          previous_virtual_position, metadata, packed_motion) {};
+OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput, packed_motion, plane) {};
 
 namespace vision::restir_gi {
 constexpr uint PrefixInvalid = 0xffffffffu, PrefixQueued = 0xfffffffeu;

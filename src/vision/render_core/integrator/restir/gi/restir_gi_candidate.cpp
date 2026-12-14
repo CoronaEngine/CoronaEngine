@@ -99,10 +99,21 @@ ReSTIRGIPrefixPlaneVar make_pt_plane(const RayVar &ray, const Float3 &beta, cons
     return node;
 }
 
+Uint2 pack_motion(const Var<ReSTIRGICameraParam> &camera, const Float3 &position, const Float3 &previous) {
+    Float4x4 world_to_camera = make_float4x4(camera.columns[0u], camera.columns[1u], camera.columns[2u], camera.columns[3u]);
+    Float4x4 camera_to_raster = make_float4x4(camera.columns[4u], camera.columns[5u], camera.columns[6u], camera.columns[7u]);
+    Float3 current_view = transform_point(world_to_camera, position);
+    Float3 current_raster = transform_point(camera_to_raster, current_view / current_view.z);
+    auto &sensor = Toolkit::scene().sensor();
+    Float2 motion = current_raster.xy() - sensor->prev_raster_coord(previous).xy();
+    return make_uint2(f32tof16(motion.x) | (f32tof16(motion.y) << 16u), f32tof16(sensor->prev_linear_depth(previous) - current_view.z));
+}
+
 }// namespace
 
-Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
-                       const Var<GBufferParam> &gbuffer, const PrimaryReceiver &primary) noexcept {
+Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
+                       const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
+                       ReSTIRGIPrefixAuxVar &aux, const PrimaryReceiver &primary) noexcept {
     const auto &geometry = Toolkit::geometry();
     const auto &swl = env.sampled_wavelengths();
     auto &lights = Toolkit::renderer().light_sampler();
@@ -113,7 +124,9 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     camera.org_min.w = 0.f;
     Uint4 header = make_uint4(PrefixQueued, PrefixInvalid, PrefixInvalid, 3u);
     Uint dominant_plane = 3u;
-    Float3 previous_receiver = make_float3(0.f);
+    // Camera receivers have unit throughput. Fill supplies the sampled
+    // throughput only for receivers reached through a delta prefix.
+    aux.prefix_throughput = make_float4(1.f);
     Float3 stable = make_float3(0.f);
     // Plane zero is consumed immediately. Only a split needs the queue.
     auto first_plane = make_pt_plane(camera, Float3{make_float3(1.f)}, Uint{0u}, Float{0.f},
@@ -258,7 +271,10 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             header[plane] = branch;
             $if(gi_prefix_receiver_eligible(hit->is_hit(), consumed, has_remainder) && (dominant_plane == 3u || dominant)) {
                 dominant_plane = plane;
-                previous_receiver = previous_virtual_point;
+                if (motion_camera) {
+                    aux.packed_motion = pack_motion(*motion_camera, virtual_point, previous_virtual_point);
+                    aux.plane = plane;
+                }
                 if (primary) {
                     // Only the physical primary shares the complete receiver
                     // with Fill. Delta prefixes still require ordinary PT.
@@ -271,7 +287,7 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                         receiver.normal = shading_normal;
                         receiver.diffuse_guide = reuse_diffuse; receiver.specular_guide = reuse_specular;
                         receiver.roughness = reuse_roughness;
-                        primary(receiver, virtual_point, previous_virtual_point, travelled);
+                        primary(receiver);
                     };
                 }
             };
@@ -301,9 +317,7 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
     storage.headers.write(dispatch_id(), header);
-    storage.stable_radiance.write(dispatch_id(), make_float4(zero_if_nan_inf(stable), 0.f));
-    if (storage.denoiser.enabled()) storage.denoiser.bypass->write(dispatch_id(), make_float4(zero_if_nan_inf(stable), 0.f));
-    return previous_receiver;
+    return make_float4(zero_if_nan_inf(stable), 0.f);
 }
 
 }

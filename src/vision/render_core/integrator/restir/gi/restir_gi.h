@@ -74,13 +74,14 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v5]")};
+    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v7]")};
     RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
     bool radiance_prepared_{};
     std::string unsupported_backend_;
-    RegistrableBuffer<HitBSDF> restir_gi_proposals_{pipeline()->bindless_array()};
+    // Only direction and PDF cross the Fill / resampling boundary.
+    RegistrableBuffer<float4> restir_gi_proposals_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_bypass_{pipeline()->bindless_array()};
     SP<restir_gi::NativeLightSampler> restir_gi_lights_;
     SP<restir_gi::StandardMaterialInputs> restir_gi_materials_;
@@ -93,7 +94,7 @@ class ReSTIRGI final : public ReSTIR {
     ocarina::Buffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
-    mutable Buffer<float4> native_reblur_diffuse_, native_reblur_specular_, native_reblur_bypass_;
+    mutable Buffer<float4> native_reblur_diffuse_, native_reblur_specular_;
     mutable Buffer<float> native_reblur_motion_y_;
 
     RegistrableBuffer<ReSTIRGIStorage> reservoirs_{pipeline()->bindless_array()};
@@ -178,7 +179,7 @@ public:
     [[nodiscard]] BufferView<float4> native_reblur_specular(uint layer) const noexcept {
         return native_reblur_specular_.view(size_t(layer) * pipeline()->pixel_num(), pipeline()->pixel_num());
     }
-    [[nodiscard]] BufferView<float4> native_reblur_bypass() const noexcept { return native_reblur_bypass_.view(); }
+    [[nodiscard]] BufferView<float4> native_reblur_bypass() const noexcept { return restir_gi_prefix_stable_.view(); }
     [[nodiscard]] BufferView<std::byte> native_reblur_prefix() const noexcept {
         return restir_gi_prefix_planes_.view().view_as<std::byte>();
     }
@@ -190,7 +191,7 @@ public:
     }
     [[nodiscard]] restir_gi::NativeReblurStorage native_reblur_storage() const noexcept {
         return native_reblur_enabled_ ? restir_gi::NativeReblurStorage{&native_reblur_diffuse_, &native_reblur_specular_,
-            &native_reblur_bypass_, &native_reblur_motion_y_, pipeline()->pixel_num()} : restir_gi::NativeReblurStorage{};
+            &native_reblur_motion_y_, pipeline()->pixel_num()} : restir_gi::NativeReblurStorage{};
     }
     [[nodiscard]] const restir_gi::NativeLightSampler &restir_gi_lights() const noexcept { return *restir_gi_lights_; }
     [[nodiscard]] restir_gi::StandardMaterialInputs &restir_gi_materials() const noexcept { return *restir_gi_materials_; }

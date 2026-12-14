@@ -10,7 +10,8 @@ class ReSTIRGI;
 namespace vision::restir_gi {
 struct CandidateTraceResult {
     GISampleVar sample;
-    HitBSDFVar proposal;
+    // Direction in xyz. PDF -1 counts a rejected draw, 0 means no draw.
+    Float4 proposal{make_float4(0.f, 0.f, 0.f, -1.f)};
     Float3 bypass_radiance{make_float3(0.f)};
 
     CandidateTraceResult() noexcept {
@@ -19,9 +20,6 @@ struct CandidateTraceResult {
         sample.sp->set_normal(zero);
         sample.Lo.set(zero);
         sample.age = 0.f;
-        proposal.wi.set(zero);
-        proposal.bsdf.set(zero);
-        proposal.pdf = -1.f;
     }
 };
 
