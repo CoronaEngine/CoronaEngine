@@ -325,6 +325,7 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
     using namespace std::chrono_literals;
 
     auto last = Clock::now();
+    Clock::duration previous_period{}, previous_cost{};
     while (!stop_token.stop_requested()) {
         {
             std::unique_lock lock{state_mutex_};
@@ -334,6 +335,7 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
                            tick_rate_.load(std::memory_order_relaxed) == 0;
                 });
                 last = Clock::now();
+                previous_cost = {};
                 if (stop_token.stop_requested()) break;
                 if (tick_rate_.load(std::memory_order_relaxed) == 0) {
                     // 运行期被降级为手动模式：不空转，等一下再说
@@ -347,6 +349,7 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
         const auto period_ns = std::chrono::nanoseconds{
             static_cast<std::int64_t>(period_ms() * 1e6)};
         if (period_ns.count() <= 0) {
+            previous_cost = {};
             std::this_thread::sleep_for(1ms);
             continue;
         }
@@ -367,10 +370,17 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
             log_stats(tick_index);
         }
 
-        // 绝对 deadline 节拍：睡眠到下一个边界，避免"计算耗时 + 睡眠"的累积漂移
-        const auto deadline = Clock::now() + (period_ns - cost);
+        // Optics 隔一个 tick 执行。重帧已用掉的时间只抵扣紧随其后的
+        // 一个周期，避免轻帧重复等待。只看实际耗时，暂停或变频后不追赶。
+        const Clock::duration period = period_ns;
+        const auto credit = previous_period == period
+            ? std::clamp(previous_cost - period, Clock::duration::zero(), period)
+            : Clock::duration::zero();
+        previous_period = period;
+        previous_cost = cost;
+        const auto deadline = begin + period;
         std::unique_lock lock{state_mutex_};
-        wake_cv_.wait_until(lock, deadline, [&] {
+        wake_cv_.wait_until(lock, deadline - credit, [&] {
             return stop_token.stop_requested() || paused_ ||
                    tick_rate_.load(std::memory_order_relaxed) == 0;
         });
