@@ -213,7 +213,8 @@ struct Capture{
 };
 struct Context{Capture*path_capture=nullptr;};
 unsigned nee_samples=0;
-SampledSpectrum direct_light_mis(Interaction,const MaterialEvaluator&,LightSample,bool,int& sampler,int,BSDFSample&ss){
+SampledSpectrum direct_light_mis(Interaction,const MaterialEvaluator&,LightSample,bool,int& sampler,int,BSDFSample&ss,bool skip_blocked_eval){
+    if(skip_blocked_eval)throw std::runtime_error("signal path must retain material evaluation");
     ++nee_samples;++sampler;ss.wi=make_float3(1,0,0);return{7.f};
 }
 '''
@@ -223,7 +224,7 @@ void near(float v,float want,const char*m){require(std::isfinite(v)&&abs(v-want)
 int main(){try{
     Capture capture;Context hc{&capture};Interaction it;TriangleHitVar hit;MaterialEvaluator evaluator;
     SampledWavelengths wavelengths;BSDFSample bsdf_sample{wavelengths};LightSample light_sample;
-    unsigned bounces=0,samples_observed=0;int sampler=0,swl=0;bool occluded=false;
+    unsigned bounces=0,samples_observed=0;int sampler=0,swl=0;bool occluded=false,skip_blocked_eval=false;
     SampledSpectrum throughput{1.f};Float3 signal_direct_fraction=make_float3(0);
     capture.on_sample=[&](const auto&,const auto&,const auto&,const auto&sample,const auto&bounce,const auto&){
         require(nee_samples==samples_observed+1,"BSDF observer did not follow exactly one NEE sample");

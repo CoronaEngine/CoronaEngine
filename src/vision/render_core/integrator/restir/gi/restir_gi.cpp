@@ -1200,6 +1200,86 @@ void ReSTIRGI::compile_initial_samples() noexcept {
         }
         Uint4 header = storage.headers.read(index);
         Uint dominant = header.w & 3u;
+        const bool signals = storage.denoiser.enabled();
+        auto matches_plane = [&](const Interaction &it, const TriangleHitVar &hit, const Uint &bounce,
+                                 const Uint &branch, const ReSTIRGIPrefixPlaneVar &node) {
+            Float2 bary = as<float2>(Uint2{node.hit_words.zw()});
+            return gi_prefix_endpoint_matches(sampled_branch, bounce + 1u, -it.wo, branch,
+                       restir_gi::pt_prefix_depth(node), node.direction_vertex.xyz()) &&
+                   hit.inst_id == node.hit_words.x && hit.prim_id == node.hit_words.y &&
+                   length_squared(Float2{hit.bary} - bary) <= 1e-6f;
+        };
+        auto export_receiver = [&](const Interaction &it, const TriangleHitVar &hit,
+                                   const MaterialEvaluator &bsdf, const Uint &bounce,
+                                   const SampledSpectrum &throughput, const Uint &plane,
+                                   const Uint &branch, const Float &depth) {
+            restir_gi::PTSurfaceView receiver;
+            receiver.it = it; receiver.hit = hit;
+            receiver.depth = depth;
+            receiver.plane_hash = (plane << 24u) | branch;
+            receiver.valid = gi_principled::captured(it.material_id());
+            for (uint i = 0u; i < 6u; ++i) receiver.parameters[i] = gi_principled::row(i);
+            if (compact) {
+                receiver.interleaved = camera.interleave_age_limit != 0u && bounce == 0u &&
+                    capture.first_reflection_covered_by_di && interleaved_receiver(receiver);
+            }
+            if (cost_mode == "zero-material") {
+                // Cost diagnostic only: preserve receiver eligibility,
+                // configuration, geometry, guides and all96B stores.
+                for (uint i = 0u; i < 5u; ++i) receiver.parameters[i] = make_float4(0.f);
+                receiver.parameters[5].xyz() = make_float3(0.f);
+            }
+            if (!skip_guides) {
+                receiver.normal = bsdf.shading_frame().normal();
+                SampledSpectrum d{spectrum()->dimension()}, sp{spectrum()->dimension()}; Float2 roughness;
+                bsdf.reuse_material(d, sp, roughness);
+                receiver.diffuse_guide = spectrum()->linear_srgb(d, sampled_wavelengths());
+                receiver.specular_guide = spectrum()->linear_srgb(sp, sampled_wavelengths());
+                receiver.roughness = roughness;
+            }
+            if (cost_mode == "zero-surface") {
+                // Keep the same receiver stores; let unused
+                // interaction payload reconstruction disappear.
+                restir_gi::PTSurfaceView empty;
+                write_pt_surface(index, empty);
+            } else if (!skip_surface) write_pt_surface(index, receiver);
+            receiver_written = receiver.valid;
+            $if(bounce != 0u) {
+                auto aux = restir_gi_prefix_aux_.read(index);
+                aux.prefix_throughput = make_float4(spectrum()->linear_srgb(throughput, sampled_wavelengths()), 0.f);
+                fresh_scale = aux.prefix_throughput.xyz();
+                restir_gi_prefix_aux_.write(index, aux);
+            };
+            capture.receiver_bounce = bounce;
+        };
+        auto record_proposal = [&](const BSDFSample &sample, const SampledSpectrum &throughput) {
+            Bool delta = BxDFFlag::is_specular(sample.eval.flags) || ocarina::isinf(sample.eval.pdf());
+            Float3 physical = spectrum()->linear_srgb(throughput * sample.eval.throughput(), sampled_wavelengths());
+            capture.active = receiver_written && sample.valid() && !delta && any(physical != make_float3(0.f));
+            $if(capture.active) {
+                Float pdf = sample.eval.pdf();
+                fresh_scale *= ocarina::zero_if_nan_inf(sample.eval.f.vec3() / pdf);
+                restir_gi_proposals_.write(index, make_float4(sample.wi, pdf));
+                if (buffer_endpoint) samples_.write(index, GISampleVar{});
+            };
+        };
+        // Only REBLUR visits the other planes. For GI alone, Build already
+        // selected an unconsumed leaf (3 means none). Export it before BSDF
+        // evaluation so material parameters do not span the random draw.
+        Uint target_branch = signals ? Uint{0u} : select(dominant == 3u, Uint{0u}, Uint{header[dominant]});
+        if (!signals) {
+            capture.on_surface = [&](const Interaction &it, const TriangleHitVar &hit,
+                                     const MaterialEvaluator &bsdf, const Uint &bounce,
+                                     const SampledSpectrum &throughput) {
+                $if(!terminal_seen && sampled_branch != 0u && sampled_branch == target_branch) {
+                    auto node = storage.read(dominant, index);
+                    $if(matches_plane(it, hit, bounce, target_branch, node)) {
+                        terminal_seen = true;
+                        export_receiver(it, hit, bsdf, bounce, throughput, dominant, target_branch, node.virtual_position.w);
+                    };
+                };
+            };
+        }
         capture.on_sample = [&](const Interaction &it, const TriangleHitVar &hit,
                                 const MaterialEvaluator &bsdf, const BSDFSample &sample,
                                 const Uint &bounce, const SampledSpectrum &throughput) {
@@ -1211,14 +1291,10 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                 $for(plane, 3u) {
                     $if(header[plane] == restir_gi::PrefixInvalid || header[plane] == restir_gi::PrefixQueued) { $continue; };
                     auto node = storage.read(plane, index);
-                    $if(!gi_prefix_endpoint_matches(sampled_branch, bounce + 1u, -it.wo,
-                        header[plane], restir_gi::pt_prefix_depth(node), node.direction_vertex.xyz())) { $continue; };
-                    Float2 bary = as<float2>(Uint2{node.hit_words.zw()});
-                    $if(hit.inst_id != node.hit_words.x || hit.prim_id != node.hit_words.y ||
-                        length_squared(Float2{hit.bary} - bary) > 1e-6f) { $continue; };
+                    $if(!matches_plane(it, hit, bounce, header[plane], node)) { $continue; };
                     // Signals follow every visited plane, including a
                     // consumed primary and an ineligible GI receiver.
-                    if (storage.denoiser.enabled() && !skip_signal_commit) {
+                    if (!skip_signal_commit) {
                         for (uint p = 0u; p < 3u; ++p) {
                             $if(bounce != 0u && signal_plane == p) {
                                 if (buffer_signal_commit) {
@@ -1237,59 +1313,16 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                     $if(!terminal_seen && !restir_gi::pt_prefix_consumed(node)) {
                         terminal_seen = true;
                         $if(plane == dominant) {
-                            restir_gi::PTSurfaceView receiver;
-                            receiver.it = it; receiver.hit = hit;
-                            receiver.depth = node.virtual_position.w;
-                            receiver.plane_hash = (plane << 24u) | header[plane];
-                            receiver.valid = gi_principled::captured(it.material_id());
-                            for (uint i = 0u; i < 6u; ++i) receiver.parameters[i] = gi_principled::row(i);
-                            if (compact) {
-                                receiver.interleaved = camera.interleave_age_limit != 0u && bounce == 0u &&
-                                    capture.first_reflection_covered_by_di && interleaved_receiver(receiver);
-                            }
-                            if (cost_mode == "zero-material") {
-                                // Cost diagnostic only: preserve receiver eligibility,
-                                // configuration, geometry, guides and all96B stores.
-                                for (uint i = 0u; i < 5u; ++i) receiver.parameters[i] = make_float4(0.f);
-                                receiver.parameters[5].xyz() = make_float3(0.f);
-                            }
-                            if (!skip_guides) {
-                                receiver.normal = bsdf.shading_frame().normal();
-                                SampledSpectrum d{spectrum()->dimension()}, sp{spectrum()->dimension()}; Float2 roughness;
-                                bsdf.reuse_material(d, sp, roughness);
-                                receiver.diffuse_guide = spectrum()->linear_srgb(d, sampled_wavelengths());
-                                receiver.specular_guide = spectrum()->linear_srgb(sp, sampled_wavelengths());
-                                receiver.roughness = roughness;
-                            }
-                            if (cost_mode == "zero-surface") {
-                                // Keep the same receiver stores; let unused
-                                // interaction payload reconstruction disappear.
-                                restir_gi::PTSurfaceView empty;
-                                write_pt_surface(index, empty);
-                            } else if (!skip_surface) write_pt_surface(index, receiver);
-                            receiver_written = receiver.valid;
-                            $if(bounce != 0u) {
-                                auto aux = restir_gi_prefix_aux_.read(index);
-                                aux.prefix_throughput = make_float4(spectrum()->linear_srgb(throughput, sampled_wavelengths()), 0.f);
-                                fresh_scale = aux.prefix_throughput.xyz();
-                                restir_gi_prefix_aux_.write(index, aux);
-                            };
-                            Bool delta = BxDFFlag::is_specular(sample.eval.flags) || ocarina::isinf(sample.eval.pdf());
-                            Float3 physical = spectrum()->linear_srgb(throughput * sample.eval.throughput(), sampled_wavelengths());
-                            capture.active = receiver.valid && sample.valid() && !delta && any(physical != make_float3(0.f));
-                            capture.receiver_bounce = bounce;
-                            $if(capture.active) {
-                                Float pdf = sample.eval.pdf();
-                                fresh_scale *= ocarina::zero_if_nan_inf(sample.eval.f.vec3() / pdf);
-                                restir_gi_proposals_.write(index, make_float4(sample.wi, pdf));
-                                if (buffer_endpoint) samples_.write(index, GISampleVar{});
-                            };
+                            export_receiver(it, hit, bsdf, bounce, throughput, plane, header[plane], node.virtual_position.w);
+                            record_proposal(sample, throughput);
                         };
                     };
                     $break;
                 };
             };
-            if (stop_leaf_match) {
+            if (!signals) {
+                $if(capture.receiver_bounce == bounce) { record_proposal(sample, throughput); };
+            } else if (stop_leaf_match) {
                 // The prefix producer stores no descendant of an unconsumed
                 // endpoint. Consumed-parent visits still run before the leaf.
                 if (stop_zero_signal_branch) {
@@ -1310,8 +1343,9 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             Bool represented = false;
             $if(gi_prefix_stable_emission_allowed(ideal_prefix, bounce + 1u, sampled_branch,
                 capture.first_reflection_covered_by_di)) {
+                Uint4 emission_header = signals ? header : storage.headers.read(index);
                 $for(plane, 3u) {
-                    $if(header[plane] == restir_gi::PrefixInvalid || header[plane] == restir_gi::PrefixQueued) { $continue; };
+                    $if(emission_header[plane] == restir_gi::PrefixInvalid || emission_header[plane] == restir_gi::PrefixQueued) { $continue; };
                     auto node = storage.read(plane, index);
                     $if(!restir_gi::pt_prefix_ideal_path(node)) { $continue; };
                     Bool identity = hit->is_miss() && node.hit_words.x == InvalidUI32 && node.hit_words.y == InvalidUI32;
@@ -1321,7 +1355,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                             length_squared(Float2{hit.bary} - bary) <= 1e-6f;
                     };
                     represented |= gi_prefix_emission_represented(ideal_prefix, sampled_branch, bounce + 1u,
-                        direction, header[plane], restir_gi::pt_prefix_depth(node), node.direction_vertex.xyz(), identity,
+                        direction, emission_header[plane], restir_gi::pt_prefix_depth(node), node.direction_vertex.xyz(), identity,
                         capture.first_reflection_covered_by_di);
                     $if(represented) { $break; };
                 };
