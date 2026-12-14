@@ -53,7 +53,7 @@ class VulkanBackend {
     void shutdown_imgui_renderer();
     void render_imgui(void* surface, const ImDrawData& data, uint32_t pixel_width, uint32_t pixel_height);
 
-    // Publish `surface`'s render target to DisplaySystem (UIFrameReadyEvent).
+    // Queue `surface`'s render target for DisplaySystem (UIFrameCommand).
     void present_surface(void* surface);
 
     // Recreate `surface`'s render target at the given pixel size (on window resize).

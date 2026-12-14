@@ -2,8 +2,8 @@
 
 /// Acoustics 的跨线程交互边界（P3：写走命令，读走快照）。
 ///
-/// 只有三个可写标量：volume / audio_enabled / resource_id。
-/// `play()` / `stop()` 本来就是命令（事件总线），不在这一层。
+/// 可写标量：volume / audio_enabled / resource_id；play()/stop() 也走这里的 FIFO 命令队列，
+/// 不再使用事件总线。
 
 #include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
@@ -59,6 +59,30 @@ struct AcousticsUpdateKey {
     }
 };
 
+/// 请求播放一条音频（离散命令，按 playback_id 区分，不合并）。
+struct AcousticsPlayCommand {
+    std::uint64_t resource_id{0};
+    bool loop{false};
+    EntityId acoustics_handle{0};  ///< 非 0 为空间音频，0 为全局播放
+    float volume{1.0f};
+    std::uint64_t playback_id{0};  ///< 调用方分配的播放标识，停止时精确匹配
+
+    static std::uintptr_t get(const AcousticsPlayCommand& command) noexcept {
+        return static_cast<std::uintptr_t>(command.playback_id);
+    }
+};
+
+/// 请求停止一条音频（离散命令，按 playback_id 优先匹配）。
+struct AcousticsStopCommand {
+    std::uint64_t resource_id{0};
+    EntityId acoustics_handle{0};  ///< 非 0 时按声学组件停止空间播放
+    std::uint64_t playback_id{0};  ///< 非 0 时优先按播放标识停止
+
+    static std::uintptr_t get(const AcousticsStopCommand& command) noexcept {
+        return static_cast<std::uintptr_t>(command.playback_id);
+    }
+};
+
 struct AcousticsSnapshotRow {
     EntityId handle{0};
     float volume{1.0f};
@@ -75,6 +99,10 @@ class AcousticsCommandChannel {
    public:
     using Buffer = Kernel::CommandBuffer<AcousticsUpdateCommand, AcousticsUpdateKey,
                                          Kernel::CoalescePolicy::LatestWins>;
+    using PlayBuffer = Kernel::CommandBuffer<AcousticsPlayCommand, AcousticsPlayCommand,
+                                             Kernel::CoalescePolicy::Fifo>;
+    using StopBuffer = Kernel::CommandBuffer<AcousticsStopCommand, AcousticsStopCommand,
+                                             Kernel::CoalescePolicy::Fifo>;
 
     static AcousticsCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<AcousticsCommandChannel>()) return *owned;
@@ -83,10 +111,14 @@ class AcousticsCommandChannel {
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }
+    [[nodiscard]] PlayBuffer& plays() { return plays_; }
+    [[nodiscard]] StopBuffer& stops() { return stops_; }
     [[nodiscard]] Kernel::SnapshotChannel<AcousticsSnapshot>& snapshots() { return snapshots_; }
 
    private:
     Buffer commands_;
+    PlayBuffer plays_;
+    StopBuffer stops_;
     Kernel::SnapshotChannel<AcousticsSnapshot> snapshots_;
 };
 

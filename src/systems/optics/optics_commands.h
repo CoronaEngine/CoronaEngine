@@ -20,8 +20,12 @@
 #include <kernel/core/runtime_context.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <future>
+#include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -189,6 +193,39 @@ struct OpticsSnapshotRow {
 struct OpticsSnapshot {
     std::uint64_t tick{0};
     std::vector<OpticsSnapshotRow> rows;
+};
+
+/// 截图请求（FIFO；调用方持有 promise，Optics 在 DAG tick 消费）。
+struct OpticsScreenshotCommand {
+    EntityId camera_handle{0};
+    std::string file_path;
+    std::shared_ptr<std::promise<bool>> completion_promise;
+    std::chrono::steady_clock::time_point deadline{};
+    /// 0 = 下一帧普通截图；非 0 为固定帧数捕获。
+    unsigned render_frames{};
+    unsigned warmup_frames{};
+    std::string timings_path;
+
+    static std::uintptr_t get(const OpticsScreenshotCommand& command) noexcept {
+        return static_cast<std::uintptr_t>(command.camera_handle);
+    }
+};
+
+class OpticsScreenshotCommandChannel {
+   public:
+    using Buffer = Kernel::CommandBuffer<OpticsScreenshotCommand, OpticsScreenshotCommand,
+                                         Kernel::CoalescePolicy::Fifo>;
+
+    static OpticsScreenshotCommandChannel& instance() {
+        if (auto* owned = RuntimeContext::find<OpticsScreenshotCommandChannel>()) return *owned;
+        static OpticsScreenshotCommandChannel legacy;
+        return legacy;
+    }
+
+    [[nodiscard]] Buffer& commands() { return commands_; }
+
+   private:
+    Buffer commands_;
 };
 
 class OpticsCommandChannel {

@@ -5,16 +5,14 @@
 
 namespace Corona::Kernel {
 
-class IEventBus;
-class IEventBusStream;
+class IEventStreamRegistry;
 class ISystem;
 
 class ISystemContext {
    public:
     virtual ~ISystemContext() = default;
 
-    virtual IEventBus* event_bus() = 0;
-    virtual IEventBusStream* event_stream() = 0;
+    virtual IEventStreamRegistry* event_stream_registry() = 0;
     virtual ISystem* get_system(std::string_view name) = 0;
 
     virtual float get_delta_time() const = 0;

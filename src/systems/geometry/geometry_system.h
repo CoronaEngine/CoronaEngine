@@ -5,9 +5,6 @@ namespace Corona { struct MeshMaterialDevice; }
 
 #include <Horizon.h>
 
-#include <events/geometry_system_events.h>
-#include <events/scene_system_events.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 #include <systems/geometry/frustum.h>
@@ -254,12 +251,12 @@ class GeometrySystem : public Kernel::SystemBase {
     // LRU 协作（M3 生产化）
     // ========================================
     //
-    // ActorEvictRequestedEvent 发布后，GeometrySystem 自动：
+    // 内存压力淘汰（on_evict_requested）时，GeometrySystem 自动：
     //   1. 创建 ActorStreamingRecord（scene/actor + model_path + transform + handles + flags）
     //   2. 存入 ActorCache（两级 LRU：内存 64MB + 磁盘 256MB）
     //   3. 标记 actor 为 offline，状态置为 Unloaded
     //
-    // ActorRestoreRequestedEvent 发布后，GeometrySystem 自动：
+    // 可见 actor 需要恢复（on_restore_requested）时，GeometrySystem 自动：
     //   1. 从 ActorCache 获取 ActorStreamingRecord（或回退到磁盘 model_path）
     //   2. 调用 ResourceManager::import_async 重新导入
     //   3. 导入完成后重建 GPU 资源，标记为 online
@@ -548,12 +545,12 @@ class GeometrySystem : public Kernel::SystemBase {
     [[nodiscard]] SceneStats stats(std::uintptr_t scene) const;
 
    private:
-    void on_load_finished(const Events::ActorLoadFinishedEvent& event);
-    void on_unload_finished(const Events::ActorUnloadFinishedEvent& event);
-    void on_load_requested(const Events::ActorLoadRequestedEvent& event);
-    void on_unload_requested(const Events::ActorUnloadRequestedEvent& event);
-    void on_evict_requested(const Events::ActorEvictRequestedEvent& event);
-    void on_restore_requested(const Events::ActorRestoreRequestedEvent& event);
+    void on_load_finished(std::uintptr_t scene, std::uintptr_t actor);
+    void on_unload_finished(std::uintptr_t scene, std::uintptr_t actor);
+    void on_load_requested(std::uintptr_t scene, std::uintptr_t actor);
+    void on_unload_requested(std::uintptr_t scene, std::uintptr_t actor);
+    void on_evict_requested(std::uintptr_t scene, std::uintptr_t actor, bool gpu_only);
+    void on_restore_requested(std::uintptr_t scene, std::uintptr_t actor);
     void process_async_tasks();  // 处理完成的异步资源任务
 
     /// 扫描 PendingImport 的 GeometryDevice，发起异步 import；轮询已完成的 import
@@ -579,7 +576,7 @@ class GeometrySystem : public Kernel::SystemBase {
     /// 从已导入的 Scene 资源中重新创建 mesh_handles 并恢复 model_resource_handle。
     /// 同时清理 LOD 缓存以保证下一帧 update() 重新上传 LOD 数据。
     /// @returns true when the actor's GPU resources were queued for staged
-    /// upload.  In that case ActorLoadFinishedEvent is emitted on publication.
+    /// upload.  In that case on_load_finished runs when publication completes.
     bool rebuild_actor_gpu_resources(std::uintptr_t actor,
                                      std::uint64_t rid,
                                      EntityId scene_handle = 0);
@@ -660,7 +657,7 @@ class GeometrySystem : public Kernel::SystemBase {
                                std::size_t& out_cpu_bytes) const;
 
     /// 满载淘汰：当 VRAM/RAM 用量达到高水位（默认 90%）时，按"最冷"（不可见帧多、
-    /// 距相机远）顺序淘汰 Loaded actor，发 ActorEvictRequestedEvent（复用快照+释放+级联
+    /// 距相机远）顺序淘汰 Loaded actor，直接调用 on_evict_requested（复用快照+释放+级联
     /// 通路），按 need_free 定额停止，降到低水位（默认 80%）。每隔若干帧评估一次。
     void evict_under_memory_pressure();
 

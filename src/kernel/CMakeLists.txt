@@ -1,7 +1,6 @@
 set(CORONA_ENGINE_KERNEL_SOURCE_FILES
     core/kernel_context.cpp
 core/runtime_context.cpp
-    event/event_bus.cpp
     event/event_stream.cpp
     system/frame_graph.cpp
     system/system_base.cpp
@@ -11,13 +10,13 @@ core/runtime_context.cpp
 
 set(CORONA_ENGINE_KERNEL_HEADER_FILES
     ${PROJECT_SOURCE_DIR}/src/kernel/entity_id.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/engine_events.h
     ${PROJECT_SOURCE_DIR}/src/kernel/command/command_buffer.h
     ${PROJECT_SOURCE_DIR}/src/kernel/command/snapshot_channel.h
     ${PROJECT_SOURCE_DIR}/src/kernel/command/thread_affinity.h
     ${PROJECT_SOURCE_DIR}/src/kernel/core/kernel_context.h
     ${PROJECT_SOURCE_DIR}/src/kernel/core/runtime_context.h
     ${PROJECT_SOURCE_DIR}/src/kernel/event/event_concepts.h
-    ${PROJECT_SOURCE_DIR}/src/kernel/event/i_event_bus.h
     ${PROJECT_SOURCE_DIR}/src/kernel/event/i_event_stream.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/component_access.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/frame_graph.h

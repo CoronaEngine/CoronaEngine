@@ -5,7 +5,7 @@
 #include <exception>
 #include <thread>
 
-#include "events/engine_events.h"
+#include "kernel/engine_events.h"
 #include "horizon/core/logging.h"
 #include "kernel/event/i_event_stream.h"
 
@@ -277,7 +277,7 @@ void SystemBase::thread_loop() {
                 "System '{}' update threw an exception; requesting engine shutdown: {}",
                 get_name(),
                 error.what());
-            if (auto* stream = context_ ? context_->event_stream() : nullptr) {
+            if (auto* stream = context_ ? context_->event_stream_registry() : nullptr) {
                 stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
             }
             should_run_.store(false, std::memory_order_release);
@@ -287,7 +287,7 @@ void SystemBase::thread_loop() {
             CFW_LOG_CRITICAL(
                 "System '{}' update threw an unknown exception; requesting engine shutdown",
                 get_name());
-            if (auto* stream = context_ ? context_->event_stream() : nullptr) {
+            if (auto* stream = context_ ? context_->event_stream_registry() : nullptr) {
                 stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
             }
             should_run_.store(false, std::memory_order_release);

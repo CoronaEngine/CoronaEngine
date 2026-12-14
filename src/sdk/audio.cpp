@@ -1,6 +1,3 @@
-#include <events/acoustics_system_events.h>
-#include <kernel/core/kernel_context.h>
-#include <kernel/event/i_event_bus.h>
 #include <ecs/structural_commands.h>
 #include <resource/resource_manager.h>
 #include <resource/types/audio.h>
@@ -167,11 +164,7 @@ Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
     const auto resource_id = import_audio(sound.path);
     if (resource_id == 0) return Status::IoError;
 
-    auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus();
-    if (event_bus == nullptr) return Status::ShuttingDown;
-
     const float volume = std::max(0.0f, sound.volume);
-
     auto record = std::make_unique<detail::SoundRecord>();
     record->resource_id = resource_id;
     record->volume = volume;
@@ -189,7 +182,7 @@ Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
         ++impl_->revision;
     }
 
-    // Spatial: seed the actor's audio device before the event is processed. The acoustics update
+    // Spatial: seed the actor's audio device before the play command is processed. The acoustics update
     // runs before playback requests in the same tick, so the first frame already has the right
     // resource/volume.
     if (acoustics_handle != 0) {
@@ -203,11 +196,11 @@ Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
         Corona::AcousticsCommandChannel::instance().commands().push(command);
     }
 
-    // Publish after the record exists: a scene that died in between must not start a playback
+    // Queue after the record exists: a scene that died in between must not start a playback
     // nothing tracks. `sound_bits` is also the playback id used by stop.
     // acoustics_handle 0 is the non-spatial path: the sound has no position in the scene.
-    event_bus->publish<Corona::Events::PlayAudioEvent>(
-        {resource_id, sound.loop, acoustics_handle, volume, sound_bits});
+    Corona::AcousticsCommandChannel::instance().plays().push(
+        Corona::AcousticsPlayCommand{resource_id, sound.loop, acoustics_handle, volume, sound_bits});
 
     return SoundId{sound_bits};
 }
@@ -219,10 +212,8 @@ Status Scene::stop_sound(SoundId sound) {
     auto* record = live_sound(*impl_, sound);
     if (record == nullptr) return Status::NotFound;
 
-    if (auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus()) {
-        event_bus->publish<Corona::Events::StopAudioEvent>(
-            {record->resource_id, record->acoustics_handle, sound.bits});
-    }
+    Corona::AcousticsCommandChannel::instance().stops().push(
+        Corona::AcousticsStopCommand{record->resource_id, record->acoustics_handle, sound.bits});
     if (record->acoustics_handle != 0) {
         // Release the actor's audio device; a later play on the same actor re-seeds it.
         Corona::AcousticsUpdateCommand command{};

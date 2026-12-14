@@ -1,9 +1,6 @@
 #pragma once
 
 #include <kernel/entity_id.h>
-#include <events/mechanics_system_events.h>
-#include <events/scene_system_events.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 

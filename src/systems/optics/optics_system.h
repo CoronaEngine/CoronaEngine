@@ -1,8 +1,6 @@
 #pragma once
 
 #include <gpu.h>
-#include <events/optics_system_events.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 #include <shared_data_hub.h>
@@ -294,13 +292,13 @@ class OpticsSystem : public Kernel::SystemBase {
     std::vector<PendingScreenshot> incoming_screenshots_;
     std::vector<PendingScreenshot> pending_screenshots_;
     std::mutex screenshot_mutex_;
+    void drain_screenshot_commands();
     void begin_screenshot_frame();
     bool has_pending_screenshot(EntityId camera_handle);
     // A zero camera handle cancels every request during shutdown.
     void fail_pending_screenshots(EntityId camera_handle);
     void fail_expired_pending_screenshots();
     void fail_unrenderable_pending_screenshots();
-    Kernel::EventId screenshot_request_sub_id_ = 0;
 };
 
 }  // namespace Corona::Systems

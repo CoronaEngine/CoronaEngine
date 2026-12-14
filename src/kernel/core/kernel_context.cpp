@@ -7,8 +7,7 @@
 
 namespace Corona::Kernel {
 
-std::unique_ptr<IEventBus> create_event_bus();
-std::unique_ptr<IEventBusStream> create_event_bus_stream();
+std::unique_ptr<IEventStreamRegistry> create_event_stream_registry();
 std::unique_ptr<ISystemManager> create_system_manager();
 
 namespace {
@@ -34,13 +33,8 @@ bool KernelContext::initialize() {
 
     CoronaLogger::initialize();
 
-    event_bus_ = create_event_bus();
-    if (!event_bus_) {
-        return false;
-    }
-
-    event_stream_ = create_event_bus_stream();
-    if (!event_stream_) {
+    event_stream_registry_ = create_event_stream_registry();
+    if (!event_stream_registry_) {
         return false;
     }
 
@@ -65,8 +59,7 @@ void KernelContext::shutdown() {
     CFW_LOG_INFO("Shutting down kernel...");
 
     system_manager_.reset();
-    event_stream_.reset();
-    event_bus_.reset();
+    event_stream_registry_.reset();
 
     initialized_ = false;
 }

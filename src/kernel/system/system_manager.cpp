@@ -8,7 +8,6 @@
 
 #include "horizon/core/logging.h"
 #include "kernel/core/kernel_context.h"
-#include "kernel/event/i_event_bus.h"
 #include "kernel/event/i_event_stream.h"
 #include "kernel/system/i_system_context.h"
 #include "kernel/system/i_system_manager.h"
@@ -24,12 +23,8 @@ class SystemContext : public ISystemContext {
           main_thread_delta_time_(0.0f),
           main_thread_frame_number_(0) {}
 
-    IEventBus* event_bus() override {
-        return KernelContext::instance().event_bus();
-    }
-
-    IEventBusStream* event_stream() override {
-        return KernelContext::instance().event_stream();
+    IEventStreamRegistry* event_stream_registry() override {
+        return KernelContext::instance().event_stream_registry();
     }
 
     ISystem* get_system(std::string_view name) override {

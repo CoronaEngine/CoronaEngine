@@ -177,16 +177,10 @@ class EngineRuntime {
     Kernel::ISystemManager* system_manager();
 
     /**
-     * @brief 获取事件总线
-     * @return 事件总线指针，未初始化返回 nullptr
-     */
-    Kernel::IEventBus* event_bus();
-
-    /**
      * @brief 获取事件流
      * @return 事件流指针，未初始化返回 nullptr
      */
-    Kernel::IEventBusStream* event_stream();
+    Kernel::IEventStreamRegistry* event_stream_registry();
 
    private:
     // ========================================

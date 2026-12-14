@@ -1,7 +1,5 @@
-#include <events/network_system_events.h>
 #include <horizon/core/logging.h>
 #include <ecs/structural_commands.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <systems/network/file_transfer.h>
 #include <systems/network/network_identity.h>
@@ -56,9 +54,6 @@ struct NetworkSystem::Impl {
     // Timing for sync ticks
     using Clock = std::chrono::steady_clock;
     Clock::time_point last_sync_time;
-
-    // Event subscription IDs
-    std::vector<Kernel::EventId> event_subscriptions;
 
     // File transfer state
     struct IncomingTransfer {
@@ -627,14 +622,6 @@ void NetworkSystem::update() {
 void NetworkSystem::shutdown() {
     CFW_LOG_NOTICE("NetworkSystem: Shutting down...");
     stop_session();
-
-    // Unsubscribe events
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        for (auto id : impl_->event_subscriptions) {
-            impl_->ctx->event_bus()->unsubscribe(id);
-        }
-    }
-    impl_->event_subscriptions.clear();
 }
 
 // ============================================================================
@@ -708,12 +695,6 @@ bool NetworkSystem::start_session(const std::string& instance_name,
     impl_->session_state = SessionState::Active;
     impl_->last_sync_time = Impl::Clock::now();
 
-    // Publish event
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        Events::NetworkHostStartedEvent ev{impl_->port};
-        impl_->ctx->event_bus()->publish(ev);
-    }
-
     CFW_LOG_INFO("NetworkSystem: Session active — listening on port {} role={}",
                  impl_->port, session_role_label(impl_->session_role));
     return true;
@@ -753,12 +734,6 @@ void NetworkSystem::stop_session() {
     impl_->host_port = 0;
     impl_->discovered_peers.clear();
     impl_->discovery_only = false;
-
-    // Publish event
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        Events::NetworkHostStoppedEvent ev;
-        impl_->ctx->event_bus()->publish(ev);
-    }
 
     CFW_LOG_INFO("NetworkSystem: Session stopped");
 }
@@ -1325,11 +1300,6 @@ void NetworkSystem::on_peer_connected(const Network::PeerManager::PeerInfo& info
     auto request = impl_->sync_engine.make_snapshot_request();
     impl_->peer_manager.send_to_peer_id(info.id, Network::kChannelReliable,
                                         request.data(), request.size(), true);
-
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        Events::PeerConnectedEvent ev{info.id, info.name};
-        impl_->ctx->event_bus()->publish(ev);
-    }
 }
 
 void NetworkSystem::on_peer_disconnected(const Network::PeerManager::PeerInfo& info) {
@@ -1339,11 +1309,6 @@ void NetworkSystem::on_peer_disconnected(const Network::PeerManager::PeerInfo& i
         is_connected_host_peer(info)) {
         impl_->collaboration.clear();
         impl_->stop_session_after_peer_disconnect = true;
-    }
-
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        Events::PeerDisconnectedEvent ev{info.id};
-        impl_->ctx->event_bus()->publish(ev);
     }
 }
 
@@ -1357,11 +1322,6 @@ void NetworkSystem::on_data_received(const std::string& peer_id,
         if (authenticated_sender.empty()) return;
     }
     impl_->sync_engine.handle_incoming(authenticated_sender, data, len);
-
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        Events::RemoteSyncReceivedEvent ev{peer_id};
-        impl_->ctx->event_bus()->publish(ev);
-    }
 }
 
 void NetworkSystem::on_custom_message(const std::string& sender_peer_id,

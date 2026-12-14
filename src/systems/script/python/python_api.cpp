@@ -1,8 +1,7 @@
 #define PY_SSIZE_T_CLEAN
-#include <events/script_system_events.h>
 #include <horizon/core/logging.h>
 #include <kernel/core/kernel_context.h>
-#include <kernel/event/i_event_bus.h>
+#include <systems/ui/ui_commands.h>
 #include "systems/script/python/python_api.h"
 #include "systems/script/python/engine_scripts.h"
 #include <systems/script/python/python_error_handler.h>
@@ -500,13 +499,9 @@ void PythonAPI::enter_runtime() {
         CFW_LOG_CRITICAL("event=python.runtime.non_owner_thread");
     } else {
         runtime_coordinator_.set_execution_phase("waiting");
-        // Published here, not in initializeInterpreter(): UiSystem subscribes during
-        // initialize_all() and ScriptSystem initializes first (priority 60), so the
-        // synchronous bus would drop a publish made there. The first update is the
-        // earliest moment the subscriber can hear it.
-        if (auto* event_bus = Kernel::KernelContext::instance().event_bus()) {
-            event_bus->publish<Events::ScriptFinishStartEvent>({});
-        }
+        // UiSystem drains its command channel from the UI thread; queueing here
+        // (script thread) replaces the old synchronous publish path.
+        Corona::UiCommandChannel::instance().commands().push(Corona::UiShowWindowCommand{});
         nanobind::gil_scoped_acquire gil;
         try {
             nanobind::object snapshot = loopFunc();

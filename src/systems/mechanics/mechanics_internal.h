@@ -1,7 +1,6 @@
 #pragma once
 
 #include <concurrency/thread_pool.h>
-#include <events/scene_system_events.h>
 #include <resource/resource_manager.h>
 #include <systems/geometry/geometry_system.h>
 #include <systems/mechanics/mechanics_system.h>
@@ -1014,10 +1013,6 @@ struct MechanicsSystem::Impl {
     Kernel::ISystemContext* ctx = nullptr;
     GeometrySystem* geometry_sys = nullptr;
 
-    // ActorResidencyChangedEvent 驱动的驻留集合
-    Kernel::EventId residency_sub_id_ = 0;
-    mutable std::shared_mutex residency_mtx_;
-    std::unordered_set<std::uintptr_t> resident_actors_;
     double time_accumulator = 0.0;
     bool simulation_was_active = false;
     std::chrono::steady_clock::time_point last_update_time{};

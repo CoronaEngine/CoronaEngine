@@ -2,10 +2,8 @@
 #include <systems/display/display_frame_commands.h>
 #include <systems/display/display_surface_commands.h>
 
-#include <events/display_system_events.h>
 #include <horizon/core/logging.h>
 #include <kernel/core/kernel_context.h>
-#include <kernel/event/i_event_bus.h>
 #include <shared_data_hub.h>
 #include <ecs/structural_commands.h>
 #include <systems/display/default_surface.h>
@@ -83,12 +81,10 @@ bool VulkanBackend::initialize() {
 
     surface_ = native_handle;
     Corona::set_default_surface(surface_);
-    if (auto* event_bus = Kernel::KernelContext::instance().event_bus()) {
-        Corona::DisplaySurfaceCommand surface_command{};
-        surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
-        surface_command.surface = surface_;
-        Corona::DisplaySurfaceCommandChannel::instance().commands().push(std::move(surface_command));
-    }
+    Corona::DisplaySurfaceCommand surface_command{};
+    surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
+    surface_command.surface = surface_;
+    Corona::DisplaySurfaceCommandChannel::instance().commands().push(std::move(surface_command));
 
     // Register the main window's surface (allocates its image handle, creates initial RT).
     if (!register_surface(surface_, window_)) {
@@ -339,19 +335,17 @@ void VulkanBackend::present_surface(void* surface) {
         sync_default_surface_camera_size(surface, render->resources.width, render->resources.height);
     }
 
-    if (auto* event_bus = Kernel::KernelContext::instance().event_bus()) {
-        Events::UIFrameReadyEvent frame{surface,
-                                        render->image_handle,
-                                        render->frame_index,
-                                        render->resources.width,
-                                        render->resources.height};
-        if (!render->first_present_published) {
-            frame.first_present_ticket = render->first_present_ticket;
-            render->first_present_published = true;
-        }
-        frame.published_image = render->published_image;
-        Corona::push_ui_frame(frame);
+    Corona::UIFrameCommand frame{surface,
+                                 render->image_handle,
+                                 render->frame_index,
+                                 render->resources.width,
+                                 render->resources.height};
+    if (!render->first_present_published) {
+        frame.first_present_ticket = render->first_present_ticket;
+        render->first_present_published = true;
     }
+    frame.published_image = render->published_image;
+    Corona::push_ui_frame(frame);
 
     render->resources.frame_ready = false;
 }

@@ -7,6 +7,7 @@
 #include <systems/ui/camera_viewport_manager.h>
 #include <systems/ui/display_config.h>
 #include <systems/ui/sdl/sdl_window_manager.h>
+#include <systems/ui/ui_commands.h>
 #include <systems/ui/ui_system.h>
 #include <utils/runtime_paths.h>
 
@@ -92,19 +93,6 @@ bool UiSystem::initialize(Kernel::ISystemContext* ctx) {
 
     CFW_LOG_NOTICE("UiSystem: Initialized successfully (main thread mode)");
     state_ = Kernel::SystemState::running;
-
-    // 【订阅系统内部事件】使用 EventBus
-    auto* event_bus = ctx->event_bus();
-    if (event_bus) {
-        sdl_start_id_ = event_bus->subscribe<Events::ScriptFinishStartEvent>(
-            [this](const Events::ScriptFinishStartEvent& event) {
-                // SDL_MaximizeWindow(window_);
-                SDL_ShowWindow(window_);
-            });
-    } else {
-        CFW_LOG_WARNING("UiSystem: No event bus available");
-    }
-
     return true;
 }
 
@@ -187,6 +175,11 @@ void UiSystem::stop() {
 void UiSystem::update() {
     if (!running_ || !sdl_initialized_) {
         return;
+    }
+
+    // 脚本线程只 push；主窗口在这里（UI 线程）显示。
+    if (!Corona::UiCommandChannel::instance().commands().drain().empty()) {
+        SDL_ShowWindow(window_);
     }
 
     const auto frame_start = std::chrono::steady_clock::now();

@@ -7,7 +7,7 @@
 #include <ecs/world.h>
 #include <shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
-#include <events/engine_events.h>
+#include <kernel/engine_events.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/optics/environment_commands.h>
@@ -494,12 +494,8 @@ Kernel::ISystemManager* EngineRuntime::system_manager() {
     return kernel_->system_manager();
 }
 
-Kernel::IEventBus* EngineRuntime::event_bus() {
-    return kernel_->event_bus();
-}
-
-Kernel::IEventBusStream* EngineRuntime::event_stream() {
-    return kernel_->event_stream();
+Kernel::IEventStreamRegistry* EngineRuntime::event_stream_registry() {
+    return kernel_->event_stream_registry();
 }
 
 // ============================================================================
@@ -601,7 +597,7 @@ void EngineRuntime::poll_exit_signals() {
     }
 
     if (exit_requests_ == nullptr) {
-        auto* stream = kernel_ != nullptr ? kernel_->event_stream() : nullptr;
+        auto* stream = kernel_ != nullptr ? kernel_->event_stream_registry() : nullptr;
         if (stream != nullptr) {
             exit_requests_ = std::make_unique<ExitRequests>();
             exit_requests_->shutdown =

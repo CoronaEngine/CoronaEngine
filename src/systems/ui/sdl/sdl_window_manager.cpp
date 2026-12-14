@@ -1,10 +1,8 @@
 #include <systems/ui/sdl/sdl_window_manager.h>
 #include <systems/display/display_surface_commands.h>
 
-#include <events/display_system_events.h>
 #include <horizon/core/logging.h>
 #include <kernel/core/kernel_context.h>
-#include <kernel/event/i_event_bus.h>
 
 #include <chrono>
 #include <cstdint>
@@ -98,17 +96,14 @@ bool SdlWindowManager::adopt_platform_window(SDL_Window* window) {
     managed.window_id = id;
     managed.surface = surface;
     windows_[id] = managed;
-    if (auto* bus = Kernel::KernelContext::instance().event_bus()) {
-        // Platform creation runs on the UI thread. Display may be busy compiling
-        // a scene, and native surface creation may need this thread to dispatch
-        // OS messages. Enqueue registration without blocking it: Display drains
-        // surface commands before UI frames.
-        Corona::DisplaySurfaceCommand surface_command{};
-        surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
-        surface_command.surface = surface;
-        return Corona::DisplaySurfaceCommandChannel::instance().commands().push(std::move(surface_command));
-    }
-    return false;
+    // Platform creation runs on the UI thread. Display may be busy compiling
+    // a scene, and native surface creation may need this thread to dispatch
+    // OS messages. Enqueue registration without blocking it: Display drains
+    // surface commands before UI frames.
+    Corona::DisplaySurfaceCommand surface_command{};
+    surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
+    surface_command.surface = surface;
+    return Corona::DisplaySurfaceCommandChannel::instance().commands().push(std::move(surface_command));
 }
 
 void SdlWindowManager::forget_platform_window(SDL_WindowID id) {
@@ -158,11 +153,11 @@ bool SdlWindowManager::request_remove_surface(void* surface, std::chrono::millis
 
     // DisplaySystem owns the swapchain + VkSurfaceKHR for this surface. It must tear that down
     // (GPU idle + destroy) BEFORE we destroy the OS window, or the Display thread could present
-    // to a dead window. EventBus dispatch is synchronous on THIS (UI) thread, so the handler
-    // only buffers the request; the actual teardown + promise fulfillment happens on the
-    // Display thread's update(). Block on the promise so destruction is ordered. Bounded wait
-    // avoids a hang if the Display thread has already stopped (e.g. during shutdown).
-    if (auto* event_bus = Kernel::KernelContext::instance().event_bus()) {
+    // to a dead window. The command channel only buffers the request; the actual teardown +
+    // promise fulfillment happens on the Display thread's update(). Block on the promise so
+    // destruction is ordered. Bounded wait avoids a hang if the Display thread has already
+    // stopped (e.g. during shutdown).
+    {
         auto done = std::make_shared<std::promise<void>>();
         auto fut = done->get_future();
         Corona::DisplaySurfaceCommand surface_command{};

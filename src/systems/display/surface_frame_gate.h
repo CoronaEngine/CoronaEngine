@@ -15,7 +15,7 @@ namespace Corona::Systems::Detail {
  * Coordinates frame snapshots with asynchronous surface retirement.
  *
  * retire() only invalidates the current generation. It never waits, so it is
- * safe to call from the synchronous EventBus handler. Display later waits on
+ * safe to call from the Display command drain path. Display later waits on
  * the returned Retirement before destroying resources and acknowledging the
  * removal. A Lease keeps that acknowledgement pending while a frame is using
  * a snapshot that won the race immediately before retirement.

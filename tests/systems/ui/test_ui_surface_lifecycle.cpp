@@ -12,8 +12,8 @@
 #include <type_traits>
 #include <vector>
 
-#include "events/display_system_events.h"
 #include "systems/display/display_frame_commands.h"
+#include "systems/display/display_surface_commands.h"
 #include "systems/ui/ui_surface_lifecycle.h"
 
 namespace {
@@ -397,22 +397,32 @@ void drain_rejects_a_cancelled_removal_participant() {
            "cancelled removal participant should remain visibly unsafe");
 }
 
-void legacy_event_aggregate_publishers_remain_compatible() {
+void surface_and_frame_command_defaults_remain_compatible() {
     void* surface = reinterpret_cast<void*>(0x1234);
     auto done = std::make_shared<std::promise<void>>();
 
-    Corona::Events::DisplaySurfaceChangedEvent changed{surface};
-    Corona::Events::UIFrameReadyEvent frame{surface, 7, 11, 1920, 1080};
-    Corona::Events::DisplaySurfaceRemovedEvent removed{surface, done};
+    Corona::DisplaySurfaceCommand changed{};
+    changed.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
+    changed.surface = surface;
+    Corona::UIFrameCommand frame{};
+    frame.surface = surface;
+    frame.image_handle = 7;
+    frame.frame_index = 11;
+    frame.width = 1920;
+    frame.height = 1080;
+    Corona::DisplaySurfaceCommand removed{};
+    removed.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
+    removed.surface = surface;
+    removed.done = done;
 
     expect(!changed.registration_ticket.has_value(),
-           "legacy surface-changed publisher should leave registration optional");
+           "surface-changed command should leave registration optional");
     expect(!frame.first_present_ticket.has_value(),
-           "legacy frame publisher should leave first-present optional");
+           "frame command should leave first-present optional");
     expect(!removed.removal_ticket.has_value(),
-           "legacy removal publisher should leave removal optional");
+           "removal command should leave removal optional");
     expect(removed.done == done,
-           "legacy removal promise should remain source-compatible");
+           "removal promise should remain part of the command");
 }
 
 void secondary_window_protocol_keeps_native_handle_hidden_until_first_present() {
@@ -449,7 +459,7 @@ void coalesced_ui_frames_retain_the_first_present_acknowledgement() {
     UiSurfaceLifecycle surface;
     surface.registration_ticket().succeed();
     Corona::UIFrameCommandChannel::Buffer buffer;
-    Corona::Events::UIFrameReadyEvent frame;
+    Corona::UIFrameCommand frame{};
     frame.surface = reinterpret_cast<void*>(std::uintptr_t{1});
     frame.image_handle = 7;
     frame.frame_index = 1;
@@ -465,13 +475,13 @@ void coalesced_ui_frames_retain_the_first_present_acknowledgement() {
     frame.height = 776;
     buffer.push({frame});
     const auto commands = buffer.drain();
-    expect(commands.size() == 1 && commands[0].event.frame_index == 3,
+    expect(commands.size() == 1 && commands[0].frame_index == 3,
            "coalescing must retain only the newest UI frame");
-    expect(commands[0].event.width == 900 && commands[0].event.height == 776,
+    expect(commands[0].width == 900 && commands[0].height == 776,
            "coalescing must retain the latest frame dimensions");
-    expect(commands[0].event.first_present_ticket.has_value(),
+    expect(commands[0].first_present_ticket.has_value(),
            "newer UI frames must not discard the pending first-present ticket");
-    commands[0].event.first_present_ticket->succeed();
+    commands[0].first_present_ticket->succeed();
     expect(surface.state() == UiSurfaceState::Active,
            "presenting the coalesced frame must allow the native window to become visible");
 
@@ -481,7 +491,7 @@ void coalesced_ui_frames_retain_the_first_present_acknowledgement() {
     frame.first_present_ticket.reset();
     buffer.push({frame});
     const auto replacement = buffer.drain();
-    expect(!replacement[0].event.first_present_ticket,
+    expect(!replacement[0].first_present_ticket,
            "another image allocation must not inherit an obsolete producer's ticket");
 }
 
@@ -518,7 +528,7 @@ int main() {
     main_and_three_secondary_surfaces_drain_by_one_deadline();
     drain_rejects_a_failed_removal_participant();
     drain_rejects_a_cancelled_removal_participant();
-    legacy_event_aggregate_publishers_remain_compatible();
+    surface_and_frame_command_defaults_remain_compatible();
     secondary_window_protocol_keeps_native_handle_hidden_until_first_present();
     timed_out_removal_does_not_destroy_native_handle();
     coalesced_ui_frames_retain_the_first_present_acknowledgement();

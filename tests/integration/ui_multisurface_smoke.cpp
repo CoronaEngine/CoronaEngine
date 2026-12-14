@@ -8,7 +8,6 @@
 #include <kernel/core/kernel_context.h>
 #include <systems/ui/vulk/quad_compositor.h>
 #include <systems/ui/vulk/vulkan_backend.h>
-#include <events/display_system_events.h>
 #include <shared_data_hub.h>
 #include "../../src/systems/common/render_resource_bindings.h"
 #include "../../src/systems/display/presentation_surface.h"
@@ -138,7 +137,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         std::cerr << "UI pixel regression: cannot publish scene image\n";
         return false;
     }
-    Corona::Events::OpticsFrameReadyEvent scene_frame{surface, scene_handle, 1, width, height,
+    Corona::OpticsFrameCommand scene_frame{surface, scene_handle, 1, width, height,
                                                      0, 0, width, height};
     scene_frame.published_image = scene_publication;
     if (!ui_only && !direct_shader) {
@@ -438,7 +437,7 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
     }
 
     // Exercise the real DisplaySystem lifecycle as part of the smoke target. The
-    // main surface uses the production KernelContext/EventBus path; secondary
+    // main surface uses the production KernelContext/command path; secondary
     // registration and removal acknowledgements remain a follow-up integration
     // step, while this test stays CEF-free.
     display.update();

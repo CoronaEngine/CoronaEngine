@@ -51,14 +51,6 @@ add_library(CoronaEngine STATIC
         shared_data_hub.cpp
         ${PROJECT_SOURCE_DIR}/src/engine.h
         ${PROJECT_SOURCE_DIR}/src/shared_data_hub.h
-        ${PROJECT_SOURCE_DIR}/src/events/acoustics_system_events.h
-        ${PROJECT_SOURCE_DIR}/src/events/display_system_events.h
-        ${PROJECT_SOURCE_DIR}/src/events/engine_events.h
-        ${PROJECT_SOURCE_DIR}/src/events/geometry_system_events.h
-        ${PROJECT_SOURCE_DIR}/src/events/mechanics_system_events.h
-        ${PROJECT_SOURCE_DIR}/src/events/network_system_events.h
-        ${PROJECT_SOURCE_DIR}/src/events/optics_system_events.h
-        ${PROJECT_SOURCE_DIR}/src/events/script_system_events.h
 )
 
 add_library(corona::engine ALIAS CoronaEngine)

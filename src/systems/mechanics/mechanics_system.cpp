@@ -1,8 +1,5 @@
-#include <events/engine_events.h>
 #include <diagnostics/thread_phase.h>
-#include <events/mechanics_system_events.h>
 #include <horizon/core/logging.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <resource/resource_manager.h>
 #include <systems/mechanics/mechanics_system.h>
@@ -145,14 +142,12 @@ void MechanicsSystem::update_physics(float fixed_dt) {
             // 跳过未加载的 actor — 无 GPU 资源 / 无全量物理数据
             // TODO: 后续实现 offline physics proxy —— Unloaded + body_type=Dynamic
             //       的 actor 用简化 AABB 碰撞体继续参与物理
-            {
-                std::shared_lock lock(impl_->residency_mtx_);
-                if (!impl_->resident_actors_.count(actor_handle)) continue;
-            }
-            // Residency is scene-specific. A shared actor loaded elsewhere
-            // must not enter collision pairs for an unloaded scene.
+            // Residency is scene-specific: an actor loaded in another scene must
+            // not enter this scene's physics. Query Geometry directly instead of
+            // mirroring its state through an event.
             const bool broadphase_loaded = impl_->geometry_sys &&
                 impl_->geometry_sys->get_actor_load_state(actor_handle, scene_handle) == ActorLoadState::Loaded;
+            if (!broadphase_loaded) continue;
             if (auto actor = Corona::find_actor(actor_handle)) {
                 const auto* actor_profiles = Corona::find_profiles(actor_handle);
                 const auto& profiles = actor_profiles != nullptr

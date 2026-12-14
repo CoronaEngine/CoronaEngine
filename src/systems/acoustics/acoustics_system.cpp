@@ -1,7 +1,4 @@
-#include <events/acoustics_system_events.h>
 #include <horizon/core/logging.h>
-#include <kernel/event/i_event_bus.h>
-#include <kernel/event/i_event_stream.h>
 #include <resource/resource_manager.h>
 #include <resource/types/audio.h>
 #include <shared_data_hub.h>
@@ -35,22 +32,8 @@ bool AcousticsSystem::initialize(Kernel::ISystemContext* ctx) {
         CFW_LOG_NOTICE("AcousticsSystem: miniaudio engine initialized successfully");
     }
 
-    // --- 订阅播放事件 ---
-    if (auto* event_bus = ctx->event_bus()) {
-        event_bus->subscribe<Events::PlayAudioEvent>(
-            [this](const Events::PlayAudioEvent& ev) {
-                std::lock_guard lock(cmd_mutex_);
-                pending_plays_.push_back(ev);
-            });
-        event_bus->subscribe<Events::StopAudioEvent>(
-            [this](const Events::StopAudioEvent& ev) {
-                std::lock_guard lock(cmd_mutex_);
-                pending_stops_.push_back(ev);
-            });
-        CFW_LOG_NOTICE("AcousticsSystem: subscribed to PlayAudioEvent / StopAudioEvent");
-    } else {
-        CFW_LOG_WARNING("AcousticsSystem: event_bus not available, audio playback commands disabled");
-    }
+    // 播放/停止由 SDK 写入 AcousticsCommandChannel 的 FIFO 队列，update() 在 DAG 线程消费。
+    CFW_LOG_NOTICE("AcousticsSystem: playback commands use AcousticsCommandChannel");
 
     return true;
 }
@@ -224,25 +207,22 @@ void AcousticsSystem::update() {
     // 即使没有音频设备也要落地参数并发布快照；播放/停止请求直接丢弃，避免队列无界增长。
     apply_pending_acoustics_updates();
     Corona::publish_acoustics_snapshot();
+
+    auto& channel = Corona::AcousticsCommandChannel::instance();
+    auto plays = channel.plays().drain();
+    auto stops = channel.stops().drain();
+
     if (!engine_ready_) {
-        std::lock_guard lock(cmd_mutex_);
-        pending_plays_.clear();
-        pending_stops_.clear();
         return;
     }
 
-    // --- 消费命令队列 ---
-    {
-        std::lock_guard lock(cmd_mutex_);
-        for (const auto& cmd : pending_plays_) {
-            process_play_request(cmd.resource_id, cmd.loop, cmd.volume, cmd.acoustics_handle,
-                                 cmd.playback_id);
-        }
-        pending_plays_.clear();
-        for (const auto& cmd : pending_stops_) {
-            process_stop_request(cmd.resource_id, cmd.acoustics_handle, cmd.playback_id);
-        }
-        pending_stops_.clear();
+    // --- 消费播放/停止命令（FIFO，按入队顺序） ---
+    for (const auto& cmd : plays) {
+        process_play_request(cmd.resource_id, cmd.loop, cmd.volume, cmd.acoustics_handle,
+                             cmd.playback_id);
+    }
+    for (const auto& cmd : stops) {
+        process_stop_request(cmd.resource_id, cmd.acoustics_handle, cmd.playback_id);
     }
 
     // --- 空间音频：更新 listener（活动相机）与各空间声音位置 ---

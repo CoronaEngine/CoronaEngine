@@ -2,14 +2,9 @@
 
 /// DisplaySurface 的入站命令通道（P5：退役跨线程同步回调）。
 ///
-/// 背景：`DisplaySurfaceChangedEvent` / `DisplaySurfaceRemovedEvent` 由主线程 /
-/// CEF / Vulkan 后端发布，而 EventBus 是**同步**的 —— 处理器会跑在发布线程上，
-/// 于是 DisplaySystem 必须用 `DisplayCallbackGate` 防重入、用延迟队列兜住。
-///
-/// 改成入站命令后：
-/// - 发布方只 push（一个 mutex，无回调）；
-/// - Display 在**自己的** update() 开头 drain 并处理；
-/// - 调用方仍然等自己带的票据/promise（语义不变，兑现点晚 ≤1 tick）。
+/// 背景：surface 注册/移除由主线程 / CEF / Vulkan 后端发起；改成入站命令后
+/// 发布方只 push（一个 mutex，无回调），Display 在**自己的** update() 开头
+/// drain 并处理；调用方仍然等自己带的票据/promise（语义不变，兑现点晚 ≤1 tick）。
 ///
 /// Fifo：注册与移除的顺序有意义，不可合并。
 

@@ -4,14 +4,14 @@
 
 namespace Corona::Kernel {
 
-// EventBusStream implementation
-class EventBusStream : public IEventBusStream {
+// EventStreamRegistry implementation
+class EventStreamRegistry : public IEventStreamRegistry {
    public:
-    EventBusStream() = default;
-    ~EventBusStream() override = default;
+    EventStreamRegistry() = default;
+    ~EventStreamRegistry() override = default;
 
-    EventBusStream(const EventBusStream&) = delete;
-    EventBusStream& operator=(const EventBusStream&) = delete;
+    EventStreamRegistry(const EventStreamRegistry&) = delete;
+    EventStreamRegistry& operator=(const EventStreamRegistry&) = delete;
 
    protected:
     std::shared_ptr<void> get_stream_impl(std::type_index type) override {
@@ -41,8 +41,8 @@ class EventBusStream : public IEventBusStream {
 };
 
 // Factory function
-std::unique_ptr<IEventBusStream> create_event_bus_stream() {
-    return std::make_unique<EventBusStream>();
+std::unique_ptr<IEventStreamRegistry> create_event_stream_registry() {
+    return std::make_unique<EventStreamRegistry>();
 }
 
 }  // namespace Corona::Kernel

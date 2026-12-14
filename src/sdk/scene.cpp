@@ -1,9 +1,7 @@
 #include <CoronaEngine.h>
 
 #include <ecs/structural_commands.h>
-#include <events/optics_system_events.h>
 #include <kernel/core/kernel_context.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/system/i_system_manager.h>
 #include <resource/model_import_options.h>
 #include <resource/resource_manager.h>
@@ -1460,19 +1458,16 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
         }
     }
 
-    auto* event_bus = Corona::Kernel::KernelContext::instance().event_bus();
-    if (event_bus == nullptr) return Status::ShuttingDown;
-
     auto promise = std::make_shared<std::promise<bool>>();
     auto capture = promise->get_future().share();
-    Corona::Events::ScreenshotRequestEvent event{};
-    event.camera_handle = camera_handle;
-    event.file_path = desc.path;
-    event.completion_promise = promise;
-    event.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    event.render_frames = desc.render_frames;
-    event.warmup_frames = desc.warmup_frames;
-    event.timings_path = desc.timings_path;
+    Corona::OpticsScreenshotCommand command{};
+    command.camera_handle = camera_handle;
+    command.file_path = desc.path;
+    command.completion_promise = promise;
+    command.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    command.render_frames = desc.render_frames;
+    command.warmup_frames = desc.warmup_frames;
+    command.timings_path = desc.timings_path;
 
     std::uint64_t bits = 0;
     {
@@ -1487,9 +1482,9 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
         ++impl_->revision;
     }
 
-    // Publish after the record exists: an immediate rejection (bad camera/deadline) still has a
+    // Queue after the record exists: an immediate rejection (bad camera/deadline) still has a
     // state cell to answer through.
-    event_bus->publish<Corona::Events::ScreenshotRequestEvent>(event);
+    Corona::OpticsScreenshotCommandChannel::instance().commands().push(std::move(command));
     return ScreenshotId{bits};
 }
 

@@ -1,5 +1,4 @@
 #include "geometry_draw_buffers.h"
-#include <events/engine_events.h>
 #include <diagnostics/thread_phase.h>
 #include <horizon/core/logging.h>
 #include <resource/resource.h>
@@ -249,36 +248,6 @@ bool GeometrySystem::initialize(Kernel::ISystemContext* ctx) {
     impl_->ctx = ctx;
     CFW_LOG_NOTICE("GeometrySystem: Initializing (octree host)");
 
-    if (ctx && ctx->event_bus()) {
-        auto id1 = ctx->event_bus()->subscribe<Events::ActorLoadFinishedEvent>(
-            [this](const Events::ActorLoadFinishedEvent& e) {
-                this->on_load_finished(e);
-            });
-        auto id2 = ctx->event_bus()->subscribe<Events::ActorUnloadFinishedEvent>(
-           [this](const Events::ActorUnloadFinishedEvent& e) {
-               this->on_unload_finished(e);
-           });
-        auto id3 = ctx->event_bus()->subscribe<Events::ActorLoadRequestedEvent>(
-            [this](const Events::ActorLoadRequestedEvent& e) {
-                this->on_load_requested(e);
-            });
-        auto id4 = ctx->event_bus()->subscribe<Events::ActorUnloadRequestedEvent>(
-            [this](const Events::ActorUnloadRequestedEvent& e) {
-                this->on_unload_requested(e);
-            });
-        // ---- M3 LRU：订阅 evict / restore 事件 ----
-        auto id5 = ctx->event_bus()->subscribe<Events::ActorEvictRequestedEvent>(
-            [this](const Events::ActorEvictRequestedEvent& e) {
-                this->on_evict_requested(e);
-            });
-        auto id6 = ctx->event_bus()->subscribe<Events::ActorRestoreRequestedEvent>(
-            [this](const Events::ActorRestoreRequestedEvent& e) {
-                this->on_restore_requested(e);
-            });
-
-        impl_->event_subscriptions = {id1, id2, id3, id4, id5, id6};
-    }
-
     // 同步默认资源预算到 ResourceManager
     if (impl_->resource_memory_budget_mb > 0) {
         Resource::ResourceManager::get_instance().set_memory_budget(
@@ -445,9 +414,6 @@ void GeometrySystem::update() {
         }
         // 批量初始化 Actor 加载状态（单次加锁替代逐 Actor 加锁）
         // 当距离剔除关闭时，actor 视为始终已加载；否则从 Unloaded 开始由距离剔除系统管理
-        // 对于初始即为 Loaded 的 actor，需要手动发布 ActorResidencyChangedEvent
-        // 因为不经过 load 流程，on_load_finished 不会触发
-        std::vector<Events::ActorResidencyChangedEvent> initial_resident;
         {
             std::unique_lock lock(impl_->mtx);
             auto& scene_state = impl_->get_or_create(scene_handle);
@@ -457,7 +423,7 @@ void GeometrySystem::update() {
             for (auto actor_handle : added_actors) {
                 // A pinned source scene must not depend on the 50-unit preload
                 // sphere to become resident. Async import/build still owns GPU
-                // readiness; do not publish residency while meshes are absent.
+                // readiness; do not mark residency while meshes are absent.
                 const bool pinned = pinned_actors.contains(actor_handle);
                 const bool pinned_ready = pinned && !pinned_not_ready.contains(actor_handle);
                 const auto actor_initial_state = pinned
@@ -470,14 +436,8 @@ void GeometrySystem::update() {
                 if ((inserted && actor_initial_state == ActorLoadState::Loaded) || became_ready) {
                     it->second = ActorLoadState::Loaded;
                     if (pinned_ready) impl_->offline_actors[actor_handle] = false;
-                    initial_resident.push_back(
-                        {scene_handle, actor_handle, /*loaded=*/true});
                 }
             }
-        }
-        for (const auto& evt : initial_resident) {
-            if (impl_->ctx && impl_->ctx->event_bus())
-                impl_->ctx->event_bus()->publish(evt);
         }
 
         Spatial::AABB root_aabb;
@@ -564,7 +524,7 @@ void GeometrySystem::update() {
 
         // ---- M3 LRU 唤醒触发器 ----
         // 遍历可见 actor，检查是否有被 evict 后 offline 的。
-        std::vector<Events::ActorRestoreRequestedEvent> pending_restores;
+        std::vector<std::pair<std::uintptr_t, std::uintptr_t>> pending_restores;
         {
             std::shared_lock lock(impl_->mtx);
             auto scene_it = impl_->scenes.find(scene_handle);
@@ -596,14 +556,13 @@ void GeometrySystem::update() {
                 }
             }
         }
-        for (const auto& evt : pending_restores) {
-            if (impl_->ctx && impl_->ctx->event_bus())
-                impl_->ctx->event_bus()->publish(evt);
+        for (const auto& [restore_scene, restore_actor] : pending_restores) {
+            on_restore_requested(restore_scene, restore_actor);
         }
 
-        struct PendingLoad   { Events::ActorLoadRequestedEvent evt;   float distance; };
+        struct PendingLoad   { std::uintptr_t scene; std::uintptr_t actor; float distance; };
         std::vector<PendingLoad>   pending_loads;
-        struct PendingUnload { Events::ActorUnloadRequestedEvent evt; float distance; };
+        struct PendingUnload { std::uintptr_t scene; std::uintptr_t actor; float distance; };
         std::vector<PendingUnload> pending_unloads;
         {
             // Phase 1: shared_lock — 收集候选、计算距离、决定转换（只读不写）
@@ -647,7 +606,7 @@ void GeometrySystem::update() {
                     for (auto actor : node.actors) {
                         in_range_actors.insert(actor);
                         pending_loads.push_back(
-                            {{scene_handle, actor}, node.min_cam_distance});
+                            {scene_handle, actor, node.min_cam_distance});
                     }
                 }
                 // 补充：已在场景中非 Unloaded 的 actor 也纳入（防止被"未候选"误判）
@@ -713,7 +672,7 @@ void GeometrySystem::update() {
                         }
 
                         if (min_dist > effective_unload_radius) {
-                            pending_unloads.push_back({{scene_handle, actor}, min_dist});
+                            pending_unloads.push_back({scene_handle, actor, min_dist});
                         } else if (scene_state.cfg.enable_lod_spatial_eviction
                                    && min_dist > lod_evict_dist * 1.15f) {
                             // 15% 滞回外扩：淘汰阈值略大于回读阈值，防止边界 ping-pong
@@ -752,7 +711,7 @@ void GeometrySystem::update() {
             auto& scene_state = impl_->get_or_create(scene_handle);
 
             for (auto it = pending_loads.begin(); it != pending_loads.end(); ) {
-                auto state_it = scene_state.actor_load_states.find(it->evt.actor);
+                auto state_it = scene_state.actor_load_states.find(it->actor);
                 if (state_it != scene_state.actor_load_states.end() &&
                     state_it->second == ActorLoadState::Unloaded) {
                     state_it->second = ActorLoadState::Loading;
@@ -763,8 +722,7 @@ void GeometrySystem::update() {
             }
         }
         for (const auto& p : pending_loads) {
-            if (impl_->ctx && impl_->ctx->event_bus())
-                impl_->ctx->event_bus()->publish(p.evt);
+            on_load_requested(p.scene, p.actor);
         }
 
         // ---- 卸载排序（远者优先）与 Phase 2 ----
@@ -782,7 +740,7 @@ void GeometrySystem::update() {
             auto& scene_state = impl_->get_or_create(scene_handle);
 
             for (auto it = pending_unloads.begin(); it != pending_unloads.end(); ) {
-                auto state_it = scene_state.actor_load_states.find(it->evt.actor);
+                auto state_it = scene_state.actor_load_states.find(it->actor);
                 if (state_it != scene_state.actor_load_states.end() &&
                     state_it->second == ActorLoadState::Loaded) {
                     // TOCTOU：Phase 1 和 Phase 2 之间状态可能已被其他路径改变，
@@ -795,8 +753,7 @@ void GeometrySystem::update() {
             }
         }
         for (const auto& p : pending_unloads) {
-            if (impl_->ctx && impl_->ctx->event_bus())
-                impl_->ctx->event_bus()->publish(p.evt);
+            on_unload_requested(p.scene, p.actor);
         }
 
         // 统计信息：使用读锁遍历，独立 stats_mutex 写入，减少主锁竞争
@@ -1081,14 +1038,6 @@ void GeometrySystem::evict_lods_for_actor(std::uintptr_t actor) {
 void GeometrySystem::shutdown() {
     CFW_LOG_NOTICE("GeometrySystem: Shutting down...");
 
-    // 取消所有事件订阅
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        for (Kernel::EventId subscription_id : impl_->event_subscriptions) {
-            impl_->ctx->event_bus()->unsubscribe(subscription_id);
-        }
-    }
-    impl_->event_subscriptions.clear();
-
     std::unique_lock lock(impl_->mtx);
     std::vector<std::future<std::uint64_t>> load_futures;
     std::vector<std::future<bool>> unload_futures;
@@ -1261,28 +1210,28 @@ void GeometrySystem::set_vram_budget_mb(std::size_t mb) {
 // 私有事件处理
 // ============================================================================
 
-void GeometrySystem::on_load_finished(const Events::ActorLoadFinishedEvent& event) {
+void GeometrySystem::on_load_finished(std::uintptr_t scene, std::uintptr_t actor) {
     {
         std::unique_lock lock(impl_->mtx);
-        auto scene_it = impl_->scenes.find(event.scene);
+        auto scene_it = impl_->scenes.find(scene);
         if (scene_it != impl_->scenes.end()) {
             auto& state_map = scene_it->second.actor_load_states;
-            auto actor_it = state_map.find(event.actor);
+            auto actor_it = state_map.find(actor);
             if (actor_it != state_map.end() && actor_it->second == ActorLoadState::Loading) {
                 actor_it->second = ActorLoadState::Loaded;
-                impl_->offline_actors[event.actor] = false;
-                impl_->last_load_finished_time[event.actor] = std::chrono::steady_clock::now();
+                impl_->offline_actors[actor] = false;
+                impl_->last_load_finished_time[actor] = std::chrono::steady_clock::now();
                 CFW_LOG_NOTICE("GeometrySystem: Actor {} (scene: {}) load finished",
-                               event.actor, event.scene);
+                               actor, scene);
             }
         }
     }
 
     // 加载完成，解除 pin（后续由 Optics/Mechanics 的 touch 续期维持热度）
     {
-        auto actor_read = Corona::find_actor(event.actor);
-        const auto* actor_read_profiles = Corona::find_profiles(event.actor);
-        const auto* actor_path = Corona::find_model_path(event.actor);
+        auto actor_read = Corona::find_actor(actor);
+        const auto* actor_read_profiles = Corona::find_profiles(actor);
+        const auto* actor_path = Corona::find_model_path(actor);
         if (actor_read && !actor_path->value.empty()) {
             auto normalized = actor_path->value.is_relative()
                 ? std::filesystem::absolute(actor_path->value)
@@ -1295,34 +1244,22 @@ void GeometrySystem::on_load_finished(const Events::ActorLoadFinishedEvent& even
         }
     }
 
-    // 不再重新发布 ActorLoadFinishedEvent（由 process_async_tasks 发布）。
-    // 对外发布统一的驻留变更事件，外部系统只需订阅 ActorResidencyChangedEvent。
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        impl_->ctx->event_bus()->publish(Events::ActorResidencyChangedEvent{
-            event.scene, event.actor, /*loaded=*/true});
-    }
 }
 
-void GeometrySystem::on_unload_finished(const Events::ActorUnloadFinishedEvent& event) {
+void GeometrySystem::on_unload_finished(std::uintptr_t scene, std::uintptr_t actor) {
     {
         std::unique_lock lock(impl_->mtx);
-        auto scene_it = impl_->scenes.find(event.scene);
+        auto scene_it = impl_->scenes.find(scene);
         if (scene_it == impl_->scenes.end()) return;
 
         auto& state_map = scene_it->second.actor_load_states;
-        auto actor_it = state_map.find(event.actor);
+        auto actor_it = state_map.find(actor);
         if (actor_it != state_map.end() && actor_it->second == ActorLoadState::Unloading) {
             actor_it->second = ActorLoadState::Unloaded;
-            impl_->offline_actors[event.actor] = true;
+            impl_->offline_actors[actor] = true;
             CFW_LOG_NOTICE("GeometrySystem: Actor {} (scene: {}) unload finished",
-                           event.actor, event.scene);
+                           actor, scene);
         }
-    }
-    // 不再重新发布 ActorUnloadFinishedEvent（由 process_async_tasks 发布）。
-    // 对外发布统一的驻留变更事件，外部系统只需订阅 ActorResidencyChangedEvent。
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        impl_->ctx->event_bus()->publish(Events::ActorResidencyChangedEvent{
-            event.scene, event.actor, /*loaded=*/false});
     }
 }
 
@@ -1333,7 +1270,7 @@ void GeometrySystem::on_unload_finished(const Events::ActorUnloadFinishedEvent& 
 // ============================================================================
 // release_actor_gpu_resources
 // 功能：释放指定 actor 占用的全部 GPU 资源（显存中的顶点/索引缓冲和纹理）
-// 调用时机：process_async_tasks() 中处理 ActorUnloadFinishedEvent 时
+// 调用时机：process_async_tasks() 处理完异步卸载后直接调用
 // 注意：只清理 GPU 端资源，不删除 SharedDataHub 中的存储槽位
 // ============================================================================
 void GeometrySystem::release_actor_gpu_resources(std::uintptr_t actor) {
@@ -1666,11 +1603,10 @@ void GeometrySystem::process_async_tasks() {
         }
 
         if (task.rid != Resource::IResource::INVALID_UID) {
-            // 分批重建时，ActorLoadFinishedEvent 延后到最后一个 GPU 批次发布。
+            // 分批重建时，加载完成回调延后到最后一个 GPU 批次触发。
             // 否则场景管理会在 mesh_handles 仍为空时建立树，造成 UI 空白。
             if (!rebuild_actor_gpu_resources(task.actor, task.rid, task.scene_handle)) {
-                impl_->ctx->event_bus()->publish(
-                    Events::ActorLoadFinishedEvent{task.scene_handle, task.actor});
+                on_load_finished(task.scene_handle, task.actor);
             }
         }else {
             CFW_LOG_ERROR("[SceneSystem] Failed to load actor {}", task.actor);
@@ -1682,7 +1618,7 @@ void GeometrySystem::process_async_tasks() {
                     scene_it->second.actor_load_states[task.actor] = ActorLoadState::Unloaded;
                 }
             }
-            impl_->ctx->event_bus()->publish(Events::ActorUnloadFinishedEvent{task.scene_handle, task.actor});
+            on_unload_finished(task.scene_handle, task.actor);
         }
     }
 
@@ -1699,7 +1635,7 @@ void GeometrySystem::process_async_tasks() {
                     scene_it->second.unload_retry_counts.erase(task.actor);
                 }
             }
-            impl_->ctx->event_bus()->publish(Events::ActorUnloadFinishedEvent{task.scene_handle, task.actor});
+            on_unload_finished(task.scene_handle, task.actor);
         } else {
             // 卸载失败，保存到列表中后续处理重试
             failed_unloads.push_back(task);
@@ -1708,8 +1644,7 @@ void GeometrySystem::process_async_tasks() {
 
     //卸载失败重试
     if (!failed_unloads.empty()) {
-        std::vector<Events::ActorUnloadFinishedEvent> deferred_events;
-        std::vector<Events::ActorResidencyChangedEvent> deferred_residency;
+        std::vector<std::pair<std::uintptr_t, std::uintptr_t>> deferred_events;
         {
             std::unique_lock lock(impl_->mtx);
             for (const auto& task : failed_unloads) {
@@ -1734,8 +1669,6 @@ void GeometrySystem::process_async_tasks() {
                     scene_state.unload_retry_counts.erase(task.actor);
                     scene_state.actor_load_states[task.actor] = ActorLoadState::Unloaded;
                     impl_->pending_gpu_releases.insert(task.actor);  // 下一帧强制释放
-                    deferred_residency.push_back(
-                        {task.scene_handle, task.actor, /*loaded=*/false});
                 } else {
                     auto actor_read = Corona::find_actor(task.actor);
                     const auto* actor_read_profiles = Corona::find_profiles(task.actor);
@@ -1757,10 +1690,6 @@ void GeometrySystem::process_async_tasks() {
                             scene_state.unload_retry_counts.erase(task.actor);
                             scene_state.actor_load_states[task.actor] = ActorLoadState::Unloaded;
                             deferred_events.push_back({task.scene_handle, task.actor});
-                            // on_unload_finished 检查 Unloading 状态，此处已是 Unloaded 不会通过
-                            // 所以直接在此 push residency 事件
-                            deferred_residency.push_back(
-                                {task.scene_handle, task.actor, /*loaded=*/false});
                         }
                     } else {
                         CFW_LOG_WARNING("[SceneSystem] Actor {} handle invalid, clean up all states",
@@ -1768,17 +1697,12 @@ void GeometrySystem::process_async_tasks() {
                         scene_state.unload_retry_counts.erase(task.actor);
                         scene_state.actor_load_states.erase(task.actor);
                         impl_->offline_actors.erase(task.actor);
-                        deferred_residency.push_back(
-                            {task.scene_handle, task.actor, /*loaded=*/false});
                     }
                 }
             }
         }
         for (const auto& evt : deferred_events) {
-            impl_->ctx->event_bus()->publish(evt);
-        }
-        for (const auto& evt : deferred_residency) {
-            impl_->ctx->event_bus()->publish(evt);
+            on_unload_finished(evt.first, evt.second);
         }
     }
 }
@@ -1790,31 +1714,31 @@ void GeometrySystem::process_async_tasks() {
 // 锁顺序: impl_->mtx → Storage 槽位锁 (try_acquire_read)。
 // 不要在持有 Storage ReadHandle/WriteHandle 的作用域内获取 impl_->mtx，
 // 否则会与 update() 中的 Storage→释放→impl_->mtx 路径形成死锁环。
-void GeometrySystem::on_load_requested(const Events::ActorLoadRequestedEvent& e) {
+void GeometrySystem::on_load_requested(std::uintptr_t scene, std::uintptr_t actor) {
     std::unique_lock lock(impl_->mtx);
-    auto scene_it = impl_->scenes.find(e.scene);
+    auto scene_it = impl_->scenes.find(scene);
     if (scene_it == impl_->scenes.end()) {
         return;
     }
 
     auto& scene_state = scene_it->second;
-    if (scene_state.loading_tasks.count(e.actor) || scene_state.unloading_tasks.count(e.actor)) {
+    if (scene_state.loading_tasks.count(actor) || scene_state.unloading_tasks.count(actor)) {
         return;
     }
 
-    auto actor_read = Corona::find_actor(e.actor);
-    const auto* actor_read_profiles = Corona::find_profiles(e.actor);
-    const auto* actor_path = Corona::find_model_path(e.actor);
+    auto actor_read = Corona::find_actor(actor);
+    const auto* actor_read_profiles = Corona::find_profiles(actor);
+    const auto* actor_path = Corona::find_model_path(actor);
     if (actor_read == nullptr || actor_path->value.empty()) {
-        CFW_LOG_ERROR("[GeometrySystem] Invalid actor or empty model path: {}", e.actor);
-        scene_state.actor_load_states[e.actor] = ActorLoadState::Unloaded;
+        CFW_LOG_ERROR("[GeometrySystem] Invalid actor or empty model path: {}", actor);
+        scene_state.actor_load_states[actor] = ActorLoadState::Unloaded;
         lock.unlock();
-        impl_->ctx->event_bus()->publish(Events::ActorUnloadFinishedEvent{e.scene,e.actor});
+        on_unload_finished(scene, actor);
         return;
     }
 
     CFW_LOG_NOTICE("[GeometrySystem] Start loading actor {} (path: {})",
-                  e.actor, Utils::path_to_utf8(actor_path->value));
+                  actor, Utils::path_to_utf8(actor_path->value));
 
     // pin 住资源防止加载过程中被预算淘汰踢掉
     // 加载完成后由 on_load_finished 解除 pin，后续由 touch 续期维持热度
@@ -1828,49 +1752,43 @@ void GeometrySystem::on_load_requested(const Events::ActorLoadRequestedEvent& e)
         Resource::ResourceManager::get_instance().pin(rid);
     }
 
-    scene_state.loading_tasks[e.actor] = Resource::ResourceManager::get_instance().import_async(actor_path->value, actor_read->model_import_options);
+    scene_state.loading_tasks[actor] = Resource::ResourceManager::get_instance().import_async(actor_path->value, actor_read->model_import_options);
 }
 
 // 锁顺序同 on_load_requested: impl_->mtx → Storage。
-void GeometrySystem::on_unload_requested(const Events::ActorUnloadRequestedEvent& e) {
+void GeometrySystem::on_unload_requested(std::uintptr_t scene, std::uintptr_t actor) {
     std::unique_lock lock(impl_->mtx);
-    auto scene_it = impl_->scenes.find(e.scene);
+    auto scene_it = impl_->scenes.find(scene);
     if (scene_it == impl_->scenes.end()) return;
 
     auto& scene_state = scene_it->second;
 
     // 已经在卸载中 → 取消卸载，恢复 Loaded
-    if (scene_state.unloading_tasks.count(e.actor)) {
-        scene_state.unloading_tasks.erase(e.actor);
-        scene_state.unload_retry_counts.erase(e.actor);
-        scene_state.actor_load_states[e.actor] = ActorLoadState::Loaded;
+    if (scene_state.unloading_tasks.count(actor)) {
+        scene_state.unloading_tasks.erase(actor);
+        scene_state.unload_retry_counts.erase(actor);
+        scene_state.actor_load_states[actor] = ActorLoadState::Loaded;
         lock.unlock();
-        impl_->ctx->event_bus()->publish(
-            Events::ActorResidencyChangedEvent{e.scene, e.actor, /*loaded=*/true});
-        CFW_LOG_NOTICE("[GeometrySystem] Cancelled pending unload for actor {}", e.actor);
+        CFW_LOG_NOTICE("[GeometrySystem] Cancelled pending unload for actor {}", actor);
         return;
     }
 
     // 正在加载中 → 取消加载，必须清除 loading_tasks 避免 future 阻塞后续加载
-    if (scene_state.loading_tasks.count(e.actor)) {
-        scene_state.loading_tasks.erase(e.actor);
-        scene_state.actor_load_states[e.actor] = ActorLoadState::Unloaded;
+    if (scene_state.loading_tasks.count(actor)) {
+        scene_state.loading_tasks.erase(actor);
+        scene_state.actor_load_states[actor] = ActorLoadState::Unloaded;
         lock.unlock();
-        impl_->ctx->event_bus()->publish(
-            Events::ActorResidencyChangedEvent{e.scene, e.actor, /*loaded=*/false});
-        CFW_LOG_NOTICE("[GeometrySystem] Unload requested during load for actor {} — cancelling load", e.actor);
+        CFW_LOG_NOTICE("[GeometrySystem] Unload requested during load for actor {} — cancelling load", actor);
         return;
     }
 
-    auto actor_read = Corona::find_actor(e.actor);
-    const auto* actor_read_profiles = Corona::find_profiles(e.actor);
-    const auto* actor_path = Corona::find_model_path(e.actor);
+    auto actor_read = Corona::find_actor(actor);
+    const auto* actor_read_profiles = Corona::find_profiles(actor);
+    const auto* actor_path = Corona::find_model_path(actor);
     if (actor_read == nullptr || actor_path->value.empty()) {
-        scene_state.actor_load_states[e.actor] = ActorLoadState::Unloaded;
+        scene_state.actor_load_states[actor] = ActorLoadState::Unloaded;
         lock.unlock();
-        impl_->ctx->event_bus()->publish(Events::ActorUnloadFinishedEvent{e.scene, e.actor});
-        impl_->ctx->event_bus()->publish(
-            Events::ActorResidencyChangedEvent{e.scene, e.actor, /*loaded=*/false});
+        on_unload_finished(scene, actor);
         return;
     }
 
@@ -1883,9 +1801,9 @@ void GeometrySystem::on_unload_requested(const Events::ActorUnloadRequestedEvent
     auto rid = Resource::ResourceManager::import_uid(normalized, actor_read->model_import_options);
 
     CFW_LOG_NOTICE("[GeometrySystem] Start unloading actor {} (path: {})",
-                  e.actor, Utils::path_to_utf8(actor_path->value));
-    scene_state.unload_retry_counts[e.actor] = 0;
-    scene_state.unloading_tasks[e.actor] = Resource::ResourceManager::get_instance().remove_cache_async(rid);
+                  actor, Utils::path_to_utf8(actor_path->value));
+    scene_state.unload_retry_counts[actor] = 0;
+    scene_state.unloading_tasks[actor] = Resource::ResourceManager::get_instance().remove_cache_async(rid);
 }
 
 // ============================================================================
@@ -2059,7 +1977,7 @@ bool GeometrySystem::Impl::write_one_lod_record(const LodDiskWriteTask& task) {
     return true;
 }
 
-void GeometrySystem::on_evict_requested(const Events::ActorEvictRequestedEvent& event) {
+void GeometrySystem::on_evict_requested(std::uintptr_t scene, std::uintptr_t actor, bool gpu_only) {
     impl_->ensure_actor_cache();
 
     auto& hub = SharedDataHub::instance();
@@ -2071,7 +1989,7 @@ void GeometrySystem::on_evict_requested(const Events::ActorEvictRequestedEvent& 
 
     // ---- 第 1 步：防抖检查（5 秒内不重复快照） ----
     {
-        auto it = impl_->last_snapshot_time.find(event.actor);
+        auto it = impl_->last_snapshot_time.find(actor);
         if (it != impl_->last_snapshot_time.end()) {
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - it->second);
             if (elapsed.count() < 5) return;
@@ -2079,22 +1997,22 @@ void GeometrySystem::on_evict_requested(const Events::ActorEvictRequestedEvent& 
     }
 
     // ---- 第 2 步：读取 actor 完整状态，构建 ActorStreamingRecord ----
-    auto actor_read = Corona::find_actor(event.actor);
-    const auto* actor_read_profiles = Corona::find_profiles(event.actor);
-    const auto* actor_path = Corona::find_model_path(event.actor);
+    auto actor_read = Corona::find_actor(actor);
+    const auto* actor_read_profiles = Corona::find_profiles(actor);
+    const auto* actor_path = Corona::find_model_path(actor);
     if (!actor_read) return;
 
     // pinned 的 actor 不淘汰（pinned 在 StreamingPolicy 组件上）
-    const auto* streaming = Corona::find_streaming(event.actor);
+    const auto* streaming = Corona::find_streaming(actor);
     const bool pinned = streaming != nullptr && streaming->pinned;
     if (pinned) return;
 
     Corona::Cache::ActorStreamingRecord rec;
     rec.pinned    = pinned;
-    rec.scene     = event.scene;
-    rec.actor     = event.actor;
+    rec.scene     = scene;
+    rec.actor     = actor;
     rec.model_path    = actor_path->value;
-    const auto* follow_camera = Corona::find_follow_camera(event.actor);
+    const auto* follow_camera = Corona::find_follow_camera(actor);
     rec.follow_camera = follow_camera != nullptr && follow_camera->enabled;
     rec.profile_handles = actor_read_profiles->handles;
 
@@ -2160,30 +2078,30 @@ void GeometrySystem::on_evict_requested(const Events::ActorEvictRequestedEvent& 
     }
 
     // ---- 第 3 步：存入 ActorCache ----
-    if (!impl_->actor_cache->put(event.actor, rec)) {
-        CFW_LOG_ERROR("[GeometrySystem] Failed to cache actor {} stream record", event.actor);
+    if (!impl_->actor_cache->put(actor, rec)) {
+        CFW_LOG_ERROR("[GeometrySystem] Failed to cache actor {} stream record", actor);
     }
 
     // ---- 第 4 步：标记 offline + 延迟 GPU 释放 ----
-    impl_->offline_actors[event.actor] = true;
-    impl_->pending_gpu_releases.insert(event.actor);
-    auto scene_it = impl_->scenes.find(event.scene);
+    impl_->offline_actors[actor] = true;
+    impl_->pending_gpu_releases.insert(actor);
+    auto scene_it = impl_->scenes.find(scene);
     if (scene_it != impl_->scenes.end()) {
-        scene_it->second.actor_load_states[event.actor] = ActorLoadState::Unloaded;
+        scene_it->second.actor_load_states[actor] = ActorLoadState::Unloaded;
     }
-    impl_->last_snapshot_time[event.actor] = now;
+    impl_->last_snapshot_time[actor] = now;
 
     // ---- 第 5 步：cascade 淘汰底层资源（仅非 gpu_only）----
     // gpu_only=true（VRAM 压力路径）：跳过 cascade，保留 Scene/Image 的 CPU 内存。
     //   GPU 压力绝不清 CPU；且保留 CPU 使后续可快速从 CPU 重建 GPU（无需磁盘重导）。
     // gpu_only=false（不可见帧 / RAM 压力路径）：级联 try_evict 释放底层 CPU。
-    if (!event.gpu_only && !rec.resource_ids.empty()) {
+    if (!gpu_only && !rec.resource_ids.empty()) {
         auto& rm = Resource::ResourceManager::get_instance();
         for (auto rid : rec.resource_ids) {
             auto result = rm.try_evict(rid);
             if (result.success) {
                 CFW_LOG_NOTICE("[GeometrySystem] Cascade evicted resource {} ({} bytes) "
-                               "for evicted actor {}", rid, result.bytes_freed, event.actor);
+                               "for evicted actor {}", rid, result.bytes_freed, actor);
             }
         }
     }
@@ -2191,24 +2109,20 @@ void GeometrySystem::on_evict_requested(const Events::ActorEvictRequestedEvent& 
     CFW_LOG_NOTICE("[GeometrySystem] Actor {} evicted: cached stream record "
                    "({} profiles, {} geometries, {} resource_ids, path={}, "
                    "body_type={}, optics_visible={}, follow_camera={})",
-                   event.actor,
+                   actor,
                    rec.profile_handles.size(), rec.geometry_handles.size(),
                    rec.resource_ids.size(), rec.model_path.string(),
                    body_type_to_string(rec.body_type), rec.optics_visible, rec.follow_camera);
 
     lock.unlock();
-    if (impl_->ctx && impl_->ctx->event_bus()) {
-        impl_->ctx->event_bus()->publish(Events::ActorResidencyChangedEvent{
-            event.scene, event.actor, /*loaded=*/false});
-    }
 }
 
-void GeometrySystem::on_restore_requested(const Events::ActorRestoreRequestedEvent& event) {
+void GeometrySystem::on_restore_requested(std::uintptr_t scene, std::uintptr_t actor) {
     impl_->ensure_actor_cache();
 
     // 防抖：2 秒内刚被 evict 的不 restore，避免 preload/unload 边界反复横跳
     {
-        auto it = impl_->last_snapshot_time.find(event.actor);
+        auto it = impl_->last_snapshot_time.find(actor);
         if (it != impl_->last_snapshot_time.end()) {
             auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::steady_clock::now() - it->second);
@@ -2219,7 +2133,7 @@ void GeometrySystem::on_restore_requested(const Events::ActorRestoreRequestedEve
     auto& hub = SharedDataHub::instance();
 
     // ---- 第 1 步：从 ActorCache 获取流式记录 ----
-    auto rec = impl_->actor_cache->get(event.actor);
+    auto rec = impl_->actor_cache->get(actor);
     std::filesystem::path model_path;
 
     if (rec) {
@@ -2227,37 +2141,37 @@ void GeometrySystem::on_restore_requested(const Events::ActorRestoreRequestedEve
         CFW_LOG_NOTICE("[GeometrySystem] Restoring actor {} from cache: "
                        "path={}, profiles={}, geometries={}, resource_ids={}, "
                        "follow_camera={}, body_type={}, optics_visible={}, priority={}",
-                       event.actor, model_path.string(),
+                       actor, model_path.string(),
                        rec->profile_handles.size(), rec->geometry_handles.size(),
                        rec->resource_ids.size(), rec->follow_camera,
                        body_type_to_string(rec->body_type), rec->optics_visible, rec->priority);
     } else {
         // 缓存未命中：回退到从 ActorDevice 读取 model_path
-        auto actor_read = Corona::find_actor(event.actor);
-        const auto* actor_read_profiles = Corona::find_profiles(event.actor);
-        const auto* actor_path = Corona::find_model_path(event.actor);
+        auto actor_read = Corona::find_actor(actor);
+        const auto* actor_read_profiles = Corona::find_profiles(actor);
+        const auto* actor_path = Corona::find_model_path(actor);
         if (!actor_read) {
-            CFW_LOG_ERROR("[GeometrySystem] Restore failed: actor {} not in storage", event.actor);
+            CFW_LOG_ERROR("[GeometrySystem] Restore failed: actor {} not in storage", actor);
             return;
         }
         model_path = actor_path->value;
         CFW_LOG_NOTICE("[GeometrySystem] Restoring actor {} from disk (cache miss, path={})",
-                       event.actor, model_path.string());
+                       actor, model_path.string());
     }
 
     if (model_path.empty()) {
-        CFW_LOG_ERROR("[GeometrySystem] Restore failed: actor {} has empty model path", event.actor);
+        CFW_LOG_ERROR("[GeometrySystem] Restore failed: actor {} has empty model path", actor);
         return;
     }
 
     Resource::ModelImportOptions import_options;
     {
-        auto actor = Corona::find_actor(event.actor);
-        const auto* actor_profiles = Corona::find_profiles(event.actor);
+        auto actor_read = Corona::find_actor(actor);
+        const auto* actor_profiles = Corona::find_profiles(actor);
         // A contended actor is retried by the visible/offline restore scan. Do
         // not silently substitute default import options and normalize geometry.
-        if (!actor) return;
-        import_options = actor->model_import_options;
+        if (!actor_read) return;
+        import_options = actor_read->model_import_options;
     }
 
     // ---- 第 1.5 步：恢复运行时状态到 SharedDataHub ----
@@ -2265,9 +2179,9 @@ void GeometrySystem::on_restore_requested(const Events::ActorRestoreRequestedEve
     // optics_visible 在 restore 时写回对应的存储槽位，保证 actor 恢复后
     // 渲染/物理看到的是 evict 前的状态而非默认值。
     if (rec) {
-        auto actor_read = Corona::find_actor(event.actor);
-        const auto* actor_read_profiles = Corona::find_profiles(event.actor);
-        const auto* actor_path = Corona::find_model_path(event.actor);
+        auto actor_read = Corona::find_actor(actor);
+        const auto* actor_read_profiles = Corona::find_profiles(actor);
+        const auto* actor_path = Corona::find_model_path(actor);
         if (actor_read) {
             for (auto ph : actor_read_profiles->handles) {
                 auto profile = Corona::find_profile(ph);
@@ -2306,7 +2220,7 @@ void GeometrySystem::on_restore_requested(const Events::ActorRestoreRequestedEve
         }
         // CFW_LOG_NOTICE("[GeometrySystem] Restored actor {} state: pos=({:.1f},{:.1f},{:.1f}) "
         //                "body_type={} optics_visible={}",
-        //                event.actor,
+        //                actor,
         //                rec->transform.position.x, rec->transform.position.y,
         //                rec->transform.position.z,
         //                body_type_to_string(rec->body_type), rec->optics_visible);
@@ -2315,21 +2229,21 @@ void GeometrySystem::on_restore_requested(const Events::ActorRestoreRequestedEve
     // ---- 第 2 步：检查是否已在加载/卸载中，然后启动异步导入 ----
     {
         std::unique_lock lock(impl_->mtx);
-        auto scene_it = impl_->scenes.find(event.scene);
+        auto scene_it = impl_->scenes.find(scene);
         if (scene_it == impl_->scenes.end()) return;
         auto& scene_state = scene_it->second;
 
-        if (scene_state.loading_tasks.count(event.actor) ||
-            scene_state.unloading_tasks.count(event.actor)) {
+        if (scene_state.loading_tasks.count(actor) ||
+            scene_state.unloading_tasks.count(actor)) {
             CFW_LOG_NOTICE("[GeometrySystem] Restore: actor {} already in transition, skip",
-                           event.actor);
+                           actor);
             return;
         }
 
         // 如果该 actor 还在待释放 GPU 队列中，移除（不需要释放了）
-        impl_->pending_gpu_releases.erase(event.actor);
+        impl_->pending_gpu_releases.erase(actor);
 
-        scene_state.actor_load_states[event.actor] = ActorLoadState::Loading;
+        scene_state.actor_load_states[actor] = ActorLoadState::Loading;
         // pin 住资源防止加载中被预算淘汰踢掉，on_load_finished 会 unpin
         {
             auto norm = model_path.is_relative()
@@ -2341,11 +2255,11 @@ void GeometrySystem::on_restore_requested(const Events::ActorRestoreRequestedEve
                 Resource::ResourceManager::get_instance().pin(rid);
             }
         }
-        scene_state.loading_tasks[event.actor] =
+        scene_state.loading_tasks[actor] =
             Resource::ResourceManager::get_instance().import_async(model_path, import_options);
     }
 
-    CFW_LOG_NOTICE("[GeometrySystem] Restore started for actor {} ({})", event.actor,
+    CFW_LOG_NOTICE("[GeometrySystem] Restore started for actor {} ({})", actor,
                    model_path.string());
 }
 
@@ -3090,8 +3004,7 @@ void GeometrySystem::process_pending_geometry_builds() {
             }
         }
         if (load_finished_event) {
-            impl_->ctx->event_bus()->publish(Events::ActorLoadFinishedEvent{
-                load_finished_event->first, load_finished_event->second});
+            on_load_finished(load_finished_event->first, load_finished_event->second);
         }
     }
 
@@ -5169,7 +5082,8 @@ void GeometrySystem::evict_under_memory_pressure() {
     const bool gpu_only = !rep.ram.pressured;
 
     constexpr std::size_t kMaxEvictionsPerPass = 64;
-    std::vector<Events::ActorEvictRequestedEvent> to_evict;
+    struct EvictRequest { std::uintptr_t scene; std::uintptr_t actor; bool gpu_only; };
+    std::vector<EvictRequest> to_evict;
     for (const auto& c : cands) {
         if (to_evict.size() >= kMaxEvictionsPerPass) break;
         if (vram_need == 0 && ram_need == 0) break;
@@ -5189,8 +5103,7 @@ void GeometrySystem::evict_under_memory_pressure() {
                    rep.vram.used_bytes / (1024 * 1024), rep.vram.budget_bytes / (1024 * 1024),
                    rep.ram.used_bytes / (1024 * 1024), rep.ram.budget_bytes / (1024 * 1024));
     for (const auto& evt : to_evict) {
-        if (impl_->ctx && impl_->ctx->event_bus())
-            impl_->ctx->event_bus()->publish(evt);
+        on_evict_requested(evt.scene, evt.actor, evt.gpu_only);
     }
 }
 

@@ -84,7 +84,7 @@ class ISystem {
      * @return 优先级值，数值越大越优先初始化
      *
      * 用于控制系统初始化顺序。
-     * 例如：Logger(1000) -> EventBus(900) -> GameLogic(100)
+     * 例如：Logger(1000) -> EventStream(900) -> GameLogic(100)
      */
     virtual int get_priority() const = 0;
 

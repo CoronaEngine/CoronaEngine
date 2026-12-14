@@ -1,10 +1,8 @@
 #include "../common/render_resource_bindings.h"
 #include "presentation_surface.h"
 #include <systems/display/display_frame_commands.h>
-#include <events/display_system_events.h>
-#include <events/engine_events.h>
+#include <kernel/engine_events.h>
 #include <horizon/core/logging.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <shared_data_hub.h>
 #include <systems/display/display_system.h>
@@ -69,16 +67,16 @@ DisplaySystem::~DisplaySystem() {
 }
 
 void DisplaySystem::handle_surface_changed(
-    const Events::DisplaySurfaceChangedEvent& event) {
-    if (event.surface == nullptr) {
-        if (event.registration_ticket) {
-            event.registration_ticket->fail(
+    const Corona::DisplaySurfaceCommand& command) {
+    if (command.surface == nullptr) {
+        if (command.registration_ticket) {
+            command.registration_ticket->fail(
                 "Display surface registration failed: surface is null");
         }
         return;
     }
 
-    const auto surface_id = reinterpret_cast<uint64_t>(event.surface);
+    const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
     std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
     std::string rejection;
     bool cancelled = false;
@@ -100,33 +98,33 @@ void DisplaySystem::handle_surface_changed(
                     forward_completion_fence_);
             }
             acknowledgements = stored;
-            surfaces_[surface_id] = event.surface;
-            pending_surfaces_.push_back(event.surface);
+            surfaces_[surface_id] = command.surface;
+            pending_surfaces_.push_back(command.surface);
         }
     }
 
     if (acknowledgements) {
-        acknowledgements->add_registration(event.registration_ticket);
-    } else if (event.registration_ticket) {
+        acknowledgements->add_registration(command.registration_ticket);
+    } else if (command.registration_ticket) {
         if (cancelled) {
-            event.registration_ticket->cancel(std::move(rejection));
+            command.registration_ticket->cancel(std::move(rejection));
         } else {
-            event.registration_ticket->fail(std::move(rejection));
+            command.registration_ticket->fail(std::move(rejection));
         }
     }
 }
 
 void DisplaySystem::handle_surface_removed(
-    const Events::DisplaySurfaceRemovedEvent& event) {
-    if (event.surface == nullptr) {
+    const Corona::DisplaySurfaceCommand& command) {
+    if (command.surface == nullptr) {
         Detail::SurfaceLifecycleAcks acknowledgements{
             forward_completion_fence_};
-        acknowledgements.removal_requested(event.removal_ticket, event.done);
+        acknowledgements.removal_requested(command.removal_ticket, command.done);
         acknowledgements.removal_succeeded();
         return;
     }
 
-    const auto surface_id = reinterpret_cast<uint64_t>(event.surface);
+    const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
     auto retirement = surface_frame_coordinator_.retire(surface_id);
     std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
     {
@@ -149,48 +147,48 @@ void DisplaySystem::handle_surface_removed(
                            }),
             pending_surfaces_.end());
         pending_removals_.push_back(
-            {event.surface, std::move(retirement), acknowledgements});
+            {command.surface, std::move(retirement), acknowledgements});
     }
-    acknowledgements->removal_requested(event.removal_ticket, event.done);
+    acknowledgements->removal_requested(command.removal_ticket, command.done);
 }
 
 void DisplaySystem::handle_optics_frame(
-    const Events::OpticsFrameReadyEvent& event) {
-    if (event.surface == nullptr || event.image_handle == 0) {
+    const Corona::OpticsFrameCommand& command) {
+    if (command.surface == nullptr || command.image_handle == 0) {
         return;
     }
 
-    const auto surface_id = reinterpret_cast<uint64_t>(event.surface);
+    const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
         if (removed_surfaces_.contains(surface_id)) return;
         auto& layer = surface_states_[surface_id].optics;
-        if (event.frame_index < layer.frame_index) return;
-        layer.image_handle = event.image_handle;
-        layer.published_image = event.published_image;
-        layer.frame_index = event.frame_index;
-        layer.width = event.width;
-        layer.height = event.height;
-        layer.viewport_x = event.viewport_x;
-        layer.viewport_y = event.viewport_y;
-        layer.viewport_width = event.viewport_width;
-        layer.viewport_height = event.viewport_height;
+        if (command.frame_index < layer.frame_index) return;
+        layer.image_handle = command.image_handle;
+        layer.published_image = command.published_image;
+        layer.frame_index = command.frame_index;
+        layer.width = command.width;
+        layer.height = command.height;
+        layer.viewport_x = command.viewport_x;
+        layer.viewport_y = command.viewport_y;
+        layer.viewport_width = command.viewport_width;
+        layer.viewport_height = command.viewport_height;
     }
     // Scene production owns the cadence. Polling at an unrelated 120 Hz added
     // an alternating 8 ms delay when a 60 Hz frame just missed the snapshot.
     request_update();
 }
 
-void DisplaySystem::handle_ui_frame(const Events::UIFrameReadyEvent& event) {
-    if (event.surface == nullptr) {
-        if (event.first_present_ticket) {
-            event.first_present_ticket->fail(
+void DisplaySystem::handle_ui_frame(const Corona::UIFrameCommand& command) {
+    if (command.surface == nullptr) {
+        if (command.first_present_ticket) {
+            command.first_present_ticket->fail(
                 "Display first present failed: surface is null");
         }
         return;
     }
 
-    const auto surface_id = reinterpret_cast<uint64_t>(event.surface);
+    const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
     std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
     bool removed = false;
     bool device_lost = false;
@@ -206,16 +204,16 @@ void DisplaySystem::handle_ui_frame(const Events::UIFrameReadyEvent& event) {
             acknowledgements = stored;
             const auto first_present_boundary =
                 acknowledgements->add_first_present(
-                    event.first_present_ticket);
+                    command.first_present_ticket);
             device_lost = device_lost_.load(std::memory_order_acquire);
-            if (!device_lost && event.image_handle != 0) {
+            if (!device_lost && command.image_handle != 0) {
                 auto& layer = surface_states_[surface_id].ui;
-                if (event.frame_index >= layer.frame_index) {
-                    layer.image_handle = event.image_handle;
-                    layer.published_image = event.published_image;
-                    layer.frame_index = event.frame_index;
-                    layer.width = event.width;
-                    layer.height = event.height;
+                if (command.frame_index >= layer.frame_index) {
+                    layer.image_handle = command.image_handle;
+                    layer.published_image = command.published_image;
+                    layer.frame_index = command.frame_index;
+                    layer.width = command.width;
+                    layer.height = command.height;
                     layer.first_present_boundary = first_present_boundary;
                 }
             }
@@ -223,8 +221,8 @@ void DisplaySystem::handle_ui_frame(const Events::UIFrameReadyEvent& event) {
     }
 
     if (removed) {
-        if (event.first_present_ticket) {
-            event.first_present_ticket->cancel(
+        if (command.first_present_ticket) {
+            command.first_present_ticket->cancel(
                 "Display first present cancelled: surface is removed");
         }
         return;
@@ -389,16 +387,9 @@ void DisplaySystem::apply_pending_surface_commands() {
     auto commands = DisplaySurfaceCommandChannel::instance().commands().drain();
     for (auto& command : commands) {
         if (command.kind == DisplaySurfaceCommand::Kind::Changed) {
-            Events::DisplaySurfaceChangedEvent event{};
-            event.surface = command.surface;
-            event.registration_ticket = std::move(command.registration_ticket);
-            handle_surface_changed(event);
+            handle_surface_changed(command);
         } else {
-            Events::DisplaySurfaceRemovedEvent event{};
-            event.surface = command.surface;
-            event.done = std::move(command.done);
-            event.removal_ticket = std::move(command.removal_ticket);
-            handle_surface_removed(event);
+            handle_surface_removed(command);
         }
     }
 }
@@ -406,11 +397,11 @@ void DisplaySystem::apply_pending_surface_commands() {
 void DisplaySystem::apply_pending_frame_commands() {
     auto optics_commands = OpticsFrameCommandChannel::instance().commands().drain();
     for (auto& command : optics_commands) {
-        handle_optics_frame(command.event);
+        handle_optics_frame(command);
     }
     auto ui_commands = UIFrameCommandChannel::instance().commands().drain();
     for (auto& command : ui_commands) {
-        handle_ui_frame(command.event);
+        handle_ui_frame(command);
     }
 }
 
@@ -793,7 +784,7 @@ void DisplaySystem::update() {
                         composite_resources.width,
                         composite_resources.height,
                         error.what());
-                    if (auto* stream = context()->event_stream()) {
+                    if (auto* stream = context()->event_stream_registry()) {
                         stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
                     }
                 }
@@ -1120,10 +1111,9 @@ void DisplaySystem::shutdown() {
         forward_completion_fence->close();
     }
 
-    // Unsubscribe does not stop a handler already copied by EventBus. The
-    // owner-independent gate rejects callbacks that have not started and this
-    // wait lets callbacks already holding owner access finish. Never wait while
-    // holding frame_mutex_: active callbacks may need that mutex to exit.
+    // The owner-independent gate rejects lifecycle completions that have not
+    // started; completions already holding owner access are allowed to finish.
+    // Never wait while holding frame_mutex_: active callbacks may need it.
 
     std::unordered_set<std::uint64_t> surface_ids;
     std::vector<std::shared_ptr<Detail::SurfaceLifecycleAcks>> acknowledgements;

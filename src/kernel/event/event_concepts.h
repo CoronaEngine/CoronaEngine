@@ -10,7 +10,7 @@ namespace Corona::Kernel {
  * - 可拷贝构造：事件在发布时可能需要复制到多个订阅者
  * - 可移动构造：支持高效的事件传递
  *
- * 符合此概念的类型可以用于 IEventBus 和 EventStream
+ * 符合此概念的类型可以用于 EventStream
  *
  * 示例：
  * @code
@@ -19,7 +19,8 @@ namespace Corona::Kernel {
  *     std::string message;
  * };  // 自动满足 Event 概念
  *
- * EventBus::subscribe<MyEvent>([](const MyEvent& e) { ... });
+ * auto stream = event_stream->get_stream<MyEvent>();
+ * auto subscription = stream->subscribe();
  * @endcode
  */
 template <typename T>

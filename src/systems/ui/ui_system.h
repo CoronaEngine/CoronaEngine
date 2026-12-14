@@ -1,8 +1,6 @@
 #pragma once
 
 #include <SDL3/SDL.h>
-#include <events/script_system_events.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/i_system.h>
 #include <systems/ui/vulk/vulkan_backend.h>
@@ -85,7 +83,6 @@ class UiSystem : public Kernel::ISystem {
 
     int active_tab_id_ = -1;
 
-    Kernel::EventId sdl_start_id_ = 0;
 
     // 帧统计（由 update() 在 UI 主线程写入，可能被其它线程读取，故用原子量）。
     std::atomic<std::uint64_t> frame_count_{0};

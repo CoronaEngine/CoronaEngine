@@ -21,11 +21,6 @@ ScriptSystem::~ScriptSystem() = default;
 bool ScriptSystem::initialize(Kernel::ISystemContext* ctx) {
     CFW_LOG_NOTICE("event=script.system.initializing");
 
-    // JS/Python 业务能力走 C++ Editor API；ScriptSystem 不再订阅 UI 事件。
-    if (ctx->event_bus() == nullptr) {
-        CFW_LOG_WARNING("event=script.system.event_bus_missing");
-    }
-
 #ifdef CORONA_ENABLE_PYTHON_API
     if (!python_api_->initializeInterpreter()) {
         CFW_LOG_ERROR("event=script.system.python_init_failed");

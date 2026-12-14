@@ -1,9 +1,6 @@
 #pragma once
 
 #include <kernel/entity_id.h>
-#include <events/acoustics_system_events.h>
-#include <kernel/event/i_event_bus.h>
-#include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 #include <resource/resource_cache.h>
 #include <resource/types/audio.h>
@@ -21,7 +18,7 @@ namespace Corona::Systems {
  * @brief 声学系统 (Acoustics System)
  *
  * 负责管理声音播放、混音和音频处理。
- * 运行在独立线程，以 60 FPS 处理声学逻辑。
+ * 运行在 DAG 线程，按引擎 tick 处理声学逻辑与播放命令。
  *
  * 当前实现：基于 miniaudio 的全局播放器（非空间音效）。
  * 使用单个 ma_engine 自动混音，支持同时播放多个音频。
@@ -81,11 +78,6 @@ class AcousticsSystem : public Kernel::SystemBase {
     // 播放状态（unique_ptr 保证 ma_sound/ma_audio_buffer 地址稳定）
     std::mutex playback_mutex_;
     std::vector<std::unique_ptr<ActivePlayback>> active_playbacks_;
-
-    // 命令队列（由 API/主线程写入，update 线程消费）
-    std::mutex cmd_mutex_;
-    std::vector<Events::PlayAudioEvent> pending_plays_;
-    std::vector<Events::StopAudioEvent> pending_stops_;
 };
 
 }  // namespace Corona::Systems

@@ -5,8 +5,8 @@
 #include "systems/display/surface_frame_coordinator.h"
 #include "systems/display/surface_lifecycle_acks.h"
 #include "systems/display/scene_present_cadence.h"
-#include <events/display_system_events.h>
-#include <kernel/event/i_event_bus.h>
+#include "systems/display/display_frame_commands.h"
+#include "systems/display/display_surface_commands.h"
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 #include "Codegen/ControlFlows.h"  // Horizon: GLSL()/HLSL() include macros
@@ -112,17 +112,18 @@ class DisplaySystem : public Kernel::SystemBase {
     void apply_pending_surface_commands();
     /// tick 开头应用入站帧命令（Optics / UI 帧就绪）
     void apply_pending_frame_commands();
-    void handle_surface_changed(const Events::DisplaySurfaceChangedEvent& event);
-    void handle_surface_removed(const Events::DisplaySurfaceRemovedEvent& event);
-    void handle_optics_frame(const Events::OpticsFrameReadyEvent& event);
-    void handle_ui_frame(const Events::UIFrameReadyEvent& event);
+    void handle_surface_changed(const Corona::DisplaySurfaceCommand& command);
+    void handle_surface_removed(const Corona::DisplaySurfaceCommand& command);
+    void handle_optics_frame(const Corona::OpticsFrameCommand& command);
+    void handle_ui_frame(const Corona::UIFrameCommand& command);
     void on_thread_stopped() override;
 
     std::shared_ptr<Detail::ForwardCompletionFence>
         forward_completion_fence_;
 
     // Protects displayers_ and surface_states_ against concurrent access
-    // from EventBus handlers (Optics thread, main thread) and update() (Display thread)
+    // from surface/frame command producers (Optics thread, main thread) and
+    // update() (Display thread)
     std::mutex frame_mutex_;
 
     std::unordered_map<uint64_t, HardwareDisplayer> displayers_;

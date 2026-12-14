@@ -171,7 +171,6 @@ struct GeometrySystem::Impl {
     mutable std::shared_mutex                               mtx;
     std::unordered_map<std::uintptr_t /*scene*/, SceneState> scenes;
     std::unordered_map<Payload, bool>                       offline_actors;
-    std::vector<Kernel::EventId>                            event_subscriptions;
     Kernel::ISystemContext*                                 ctx = nullptr;
 
     // ========================================

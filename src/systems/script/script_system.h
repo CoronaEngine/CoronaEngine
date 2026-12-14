@@ -1,7 +1,5 @@
 #pragma once
 
-#include <events/display_system_events.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 

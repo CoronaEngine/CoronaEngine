@@ -7,11 +7,8 @@
 #include <utils/runtime_paths.h>
 #include <utils/scene_path_key.h>
 #include <diagnostics/thread_phase.h>
-#include <events/display_system_events.h>
-#include <events/optics_system_events.h>
 #include <horizon/core/logging.h>
 #include <kernel/core/kernel_context.h>
-#include <kernel/event/i_event_bus.h>
 #include <kernel/event/i_event_stream.h>
 #include <resource/resource_manager.h>
 #include <resource/types/image.h>
@@ -1757,37 +1754,6 @@ bool OpticsSystem::initialize(Kernel::ISystemContext* ctx) {
         return false;
     }
 
-    if (auto* event_bus = ctx->event_bus()) {
-        screenshot_request_sub_id_ = event_bus->subscribe<Events::ScreenshotRequestEvent>(
-            [this](const Events::ScreenshotRequestEvent& event) {
-                if (event.camera_handle == 0 || event.file_path.empty() ||
-                    !Corona::find_camera(event.camera_handle)) {
-                    if (event.completion_promise) {
-                        event.completion_promise->set_value(false);
-                    }
-                    return;
-                }
-                const auto expires_at =
-                    event.deadline == std::chrono::steady_clock::time_point{}
-                        ? std::chrono::steady_clock::now() + kScreenshotRequestTimeout : event.deadline;
-                std::lock_guard<std::mutex> lock(screenshot_mutex_);
-                const auto conflicting_capture = [&](const PendingScreenshot& request) {
-                    return event.render_frames != 0 && request.render_frames != 0 &&
-                           request.camera_handle == event.camera_handle;
-                };
-                if (std::any_of(incoming_screenshots_.begin(), incoming_screenshots_.end(), conflicting_capture) ||
-                    std::any_of(pending_screenshots_.begin(), pending_screenshots_.end(), conflicting_capture)) {
-                    if (event.completion_promise) event.completion_promise->set_value(false);
-                    return;
-                }
-                incoming_screenshots_.push_back(
-                    {event.camera_handle,
-                     event.file_path,
-                     event.completion_promise,
-                     expires_at, event.render_frames, event.warmup_frames, event.timings_path});
-            });
-    }
-
     return true;
 }
 
@@ -2061,11 +2027,44 @@ HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     return &background;
 }
 
+void OpticsSystem::drain_screenshot_commands() {
+    auto commands = Corona::OpticsScreenshotCommandChannel::instance().commands().drain();
+    for (auto& command : commands) {
+        if (command.camera_handle == 0 || command.file_path.empty() ||
+            !Corona::find_camera(command.camera_handle)) {
+            if (command.completion_promise) {
+                command.completion_promise->set_value(false);
+            }
+            continue;
+        }
+        const auto expires_at =
+            command.deadline == std::chrono::steady_clock::time_point{}
+                ? std::chrono::steady_clock::now() + kScreenshotRequestTimeout : command.deadline;
+        std::lock_guard<std::mutex> lock(screenshot_mutex_);
+        const auto conflicting_capture = [&](const PendingScreenshot& request) {
+            return command.render_frames != 0 && request.render_frames != 0 &&
+                   request.camera_handle == command.camera_handle;
+        };
+        if (std::any_of(incoming_screenshots_.begin(), incoming_screenshots_.end(), conflicting_capture) ||
+            std::any_of(pending_screenshots_.begin(), pending_screenshots_.end(), conflicting_capture)) {
+            if (command.completion_promise) command.completion_promise->set_value(false);
+            continue;
+        }
+        incoming_screenshots_.push_back(
+            {command.camera_handle,
+             command.file_path,
+             command.completion_promise,
+             expires_at, command.render_frames, command.warmup_frames, command.timings_path});
+    }
+}
+
 void OpticsSystem::begin_screenshot_frame() {
+    // 截图请求走命令通道：在提升本帧请求之前 drain，保证它们最多等一个 tick。
+    drain_screenshot_commands();
     std::lock_guard<std::mutex> lock(screenshot_mutex_);
     pending_screenshots_.insert(pending_screenshots_.end(),
-                               std::make_move_iterator(incoming_screenshots_.begin()),
-                               std::make_move_iterator(incoming_screenshots_.end()));
+                                std::make_move_iterator(incoming_screenshots_.begin()),
+                                std::make_move_iterator(incoming_screenshots_.end()));
     incoming_screenshots_.clear();
 }
 
@@ -2243,13 +2242,6 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
 }
 
 void OpticsSystem::shutdown() {
-    if (auto* event_bus = context()->event_bus()) {
-        if (screenshot_request_sub_id_ != 0) {
-            event_bus->unsubscribe(screenshot_request_sub_id_);
-        }
-
-    }
-
     fail_pending_screenshots(0);
 
     // Retire per-surface publications before releasing their storage and GPU images.
@@ -3017,19 +3009,17 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                                               viewport.height};
                 }
 
-                if (auto* event_bus = context()->event_bus()) {
-                    Corona::push_optics_frame(
-                        {surface,
-                         target.image_handle,
-                         frame_index,
-                         presented_extent.width,
-                         presented_extent.height,
-                         viewport.x,
-                         viewport.y,
-                         viewport.width,
-                         viewport.height,
-                         target.published_image});
-                }
+                Corona::push_optics_frame(
+                    {surface,
+                     target.image_handle,
+                     frame_index,
+                     presented_extent.width,
+                     presented_extent.height,
+                     viewport.x,
+                     viewport.y,
+                     viewport.width,
+                     viewport.height,
+                     target.published_image});
                 if (profile_frame) {
                     const auto end = profile_now();
                     // Wall times at existing boundaries only: do not add GPU waits

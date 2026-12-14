@@ -140,17 +140,13 @@ class EventSubscription {
  * @brief 事件流类
  *
  * EventStream 提供基于队列的异步消息传递机制。
- * 与 IEventBus 不同，事件流将事件存储在队列中，订阅者按需拉取。
+ * 事件存储在队列中，订阅者按需拉取。
  *
  * 特性：
  * - 异步解耦：发布者和订阅者时间解耦
  * - 独立队列：每个订阅者有独立的队列
  * - 背压控制：支持多种队列满时的处理策略
  * - 线程安全：支持多生产者多消费者模式
- *
- * 与 IEventBus 的对比：
- * - EventBus：即时同步调用，无缓冲
- * - EventStream：异步队列消息，订阅者控制消费速度
  *
  * 使用场景：
  * - 生产者和消费者速度不匹配
@@ -239,30 +235,30 @@ class EventStream {
 };
 
 // ========================================
-// 事件总线流接口
+// 事件流注册表接口
 // ========================================
 
 /**
- * @brief 事件总线流接口
+ * @brief 事件流注册表接口
  *
- * IEventBusStream 是所有 EventStream 的中央注册表。
+ * IEventStreamRegistry 是所有 EventStream 的中央注册表。
  * 通过此接口可以获取或创建特定类型的事件流。
  *
  * 使用示例：
  * @code
- * auto bus_stream = KernelContext::instance().event_stream();
+ * auto registry = KernelContext::instance().event_stream_registry();
  *
  * // 获取或创建事件流（线程安全）
- * auto stream = bus_stream->get_stream<NetworkEvent>();
+ * auto stream = registry->get_stream<NetworkEvent>();
  *
  * // 订阅和发布
  * auto sub = stream->subscribe();
  * stream->publish(NetworkEvent{...});
  * @endcode
  */
-class IEventBusStream {
+class IEventStreamRegistry {
    public:
-    virtual ~IEventBusStream() = default;
+    virtual ~IEventStreamRegistry() = default;
 
     /**
      * @brief 获取或创建指定类型的事件流
@@ -428,7 +424,7 @@ void EventStream<T>::publish(T&& event) {
 
 template <Event T>
 void EventStream<T>::publish_impl(const T& event) {
-    // 快照订阅者列表，避免在发布时持有锁（遵循 event_bus.cpp 的模式）
+    // 快照订阅者列表，避免在发布时持有锁
     std::vector<std::shared_ptr<SubscriberState>> snapshot;
     {
         std::lock_guard<std::mutex> lock(subscribers_mutex_);
@@ -512,11 +508,11 @@ std::size_t EventStream<T>::subscriber_count() const {
 }
 
 // ========================================
-// IEventBusStream 实现
+// IEventStreamRegistry 实现
 // ========================================
 
 template <Event T>
-std::shared_ptr<EventStream<T>> IEventBusStream::get_stream() {
+std::shared_ptr<EventStream<T>> IEventStreamRegistry::get_stream() {
     auto type = std::type_index(typeid(T));
 
     // 快速路径：检查流是否已存在（大多数实现中是无锁读取）
@@ -552,11 +548,11 @@ std::shared_ptr<EventStream<T>> create_event_stream(std::size_t max_queue_size =
 }
 
 /**
- * @brief 创建事件总线流实例
- * @return 事件总线流的唯一指针
+ * @brief 创建事件流注册表实例
+ * @return 事件流注册表的唯一指针
  *
- * 事件总线流是所有 EventStream 的中央注册表
+ * 事件流注册表是所有 EventStream 的中央注册表
  */
-std::unique_ptr<IEventBusStream> create_event_bus_stream();
+std::unique_ptr<IEventStreamRegistry> create_event_stream_registry();
 
 }  // namespace Corona::Kernel
