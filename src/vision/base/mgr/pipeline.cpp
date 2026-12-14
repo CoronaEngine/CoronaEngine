@@ -505,12 +505,22 @@ void Pipeline::display(double dt) noexcept {
     Clock clk;
     before_render();
     render(dt);
+#if VISION_INTERACTIVE_AUX_WORK
+    // The last word is the printer's atomic allocation counter. Read it at
+    // the existing frame fence instead of downloading 16 MiB on empty frames.
+    auto &printer = Env::printer();
+    uint log_words = 0u;
+    if (printer.enabled() && !Env::valid_check()) {
+        const auto &buffer = printer.buffer().device_buffer();
+        stream_ << buffer.view(buffer.size() - 1u, 1u).download(&log_words);
+    }
+#endif
     commit_command();
     after_render();
     double ms = clk.elapse_ms();
     integrator()->accumulate_render_time(ms);
 #if VISION_INTERACTIVE_AUX_WORK
-    Env::printer().retrieve_immediately();
+    if (Env::valid_check() || log_words) printer.retrieve_immediately();
 #endif
 }
 
