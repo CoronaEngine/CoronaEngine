@@ -57,8 +57,7 @@ std::array<float, 3> skin_position_cpu(const Resource::Vertex& vertex, const Res
 
 struct TickContext : Kernel::ISystemContext {
     GeometrySystem geometry;
-    Kernel::IEventBus* event_bus() override { return nullptr; }
-    Kernel::IEventBusStream* event_stream() override { return nullptr; }
+    Kernel::IEventStreamRegistry* event_stream_registry() override { return nullptr; }
     Kernel::ISystem* get_system(std::string_view name) override { return name == "Geometry" ? &geometry : nullptr; }
     float get_delta_time() const override { return 0.f; }
     uint64_t get_frame_number() const override { return 0; }
