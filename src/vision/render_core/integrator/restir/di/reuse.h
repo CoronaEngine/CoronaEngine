@@ -53,13 +53,15 @@ struct ReceiverTargets {
     return target;
 }
 
-[[nodiscard]] inline Float history_target(const Context &ctx, const Float3 &emission, const LightEvalContext &point,
+[[nodiscard]] inline Float history_target(const Context &ctx, const ResolvedLight &light,
                                           const Uint &light_index, const HistoryInput &history,
                                           const SampledWavelengths &swl, const Bool &trace) {
     return outline("ReSTIR DI history target", [&] {
-        const TriangleSample sample = evaluate_light_point(ctx, light_index, emission, point, history.surface);
+        const TriangleSample sample = evaluate_light_point(ctx, light_index, light.emission, light.point, history.surface);
         Float target = 0.f;
-        $if(sample.pdf > 0.f) {
+        Bool supported = sample.pdf > 0.f;
+        $if(supported && trace) { supported = visible(history.surface, sample); };
+        $if(supported) {
             const auto hit = Toolkit::frame_buffer().prev_visibility_buffer_var(ctx.frame).read(history.pixel_index);
             $if(hit->is_hit()) {
                 auto &camera = Toolkit::scene().sensor();
@@ -72,7 +74,6 @@ struct ReceiverTargets {
                 });
             };
         };
-        $if(trace && target > 0.f) { target = select(visible(history.surface, sample), target, 0.f); };
         return target;
     });
 }
@@ -107,18 +108,16 @@ struct ReceiverTargets {
 
     $if(valid_reservoir(output)) {
         // Re-evaluate the winner on each admitted history receiver to normalize against its support.
-        const LightTriangleGeometryVar triangle = ctx.light_geometry.read(output.light_index, false);
-        LightEvalContext point = load_light_point(ctx, output.light_index, triangle, output->uv());
-        const Float3 emission = light_emission(ctx, output.light_index, triangle, point);
+        const auto light = resolve_light(ctx, output.light_index, output->uv());
         Float numerator = output.target;
         Float denominator = current.count * output.target;
         $if(temporal.reservoir.count > 0.f) {
-            const Float target = history_target(ctx, emission, point, output.light_index, temporal, swl, Bool{trace});
+            const Float target = history_target(ctx, light, output.light_index, temporal, swl, Bool{trace});
             numerator = select(selected_source == 1u, target, numerator);
             denominator += temporal.reservoir.count * target;
         };
         $if(spatial.reservoir.count > 0.f) {
-            const Float target = history_target(ctx, emission, point, output.light_index, spatial, swl, Bool{trace});
+            const Float target = history_target(ctx, light, output.light_index, spatial, swl, Bool{trace});
             numerator = select(selected_source == 2u, target, numerator);
             denominator += spatial.reservoir.count * target;
         };
@@ -133,19 +132,16 @@ struct ReceiverTargets {
 }
 
 inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonical_mis, const ReservoirVar &canonical,
-                        const Surface &receiver, const Float2 &canonical_uv, const HistoryInput &history,
+                        const Surface &receiver, const ResolvedLight &light, const HistoryInput &history,
                         const Float &target_neighbor_at_current,
                         const Float &pair_count, const Float &u, const SampledWavelengths &swl) {
     const ReservoirVar &neighbor = history.reservoir;
     $if(!(neighbor.count <= 0.f)) {
         Float target_current_at_neighbor = 0.f;
         $if(valid_reservoir(canonical)) {
-            const LightTriangleGeometryVar triangle = ctx.light_geometry.read(canonical.light_index, false);
-            auto point = load_light_point(ctx, canonical.light_index, triangle, canonical_uv);
-            // The canonical sample was checked against this frame's acceleration structure.
+            // The visibility pass already resolved this exact UV16 sample.
             target_current_at_neighbor = history_target(
-                ctx, light_emission(ctx, canonical.light_index, triangle, point), point, canonical.light_index,
-                history, swl, !same_shadow_receiver(receiver, history.surface));
+                ctx, light, canonical.light_index, history, swl, !same_shadow_receiver(receiver, history.surface));
         };
         const Float neighbor_confidence = pair_count * neighbor.count;
         const Float neighbor_mis = pair_balance(neighbor_confidence * neighbor.target,
@@ -160,6 +156,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
 }
 
 [[nodiscard]] inline ReservoirVar reuse_pairwise(const Context &ctx, const ReservoirVar &current,
+                                              const ResolvedLight &light,
                                               const Surface &receiver, const HistoryInput &temporal, const HistoryInput &spatial,
                                               const ReceiverTargets &targets, const SampledWavelengths &swl,
                                               TSampler &sampler) {
@@ -169,11 +166,10 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         output = current;
     } $else {
         Float canonical_mis = 0.f;
-        const Float2 canonical_uv = current->uv();
         const Float temporal_random = sampler->next_1d();
-        stream_pair(ctx, output, canonical_mis, current, receiver, canonical_uv, temporal, targets.temporal, pair_count, temporal_random, swl);
+        stream_pair(ctx, output, canonical_mis, current, receiver, light, temporal, targets.temporal, pair_count, temporal_random, swl);
         const Float spatial_random = sampler->next_1d();
-        stream_pair(ctx, output, canonical_mis, current, receiver, canonical_uv, spatial, targets.spatial, pair_count, spatial_random, swl);
+        stream_pair(ctx, output, canonical_mis, current, receiver, light, spatial, targets.spatial, pair_count, spatial_random, swl);
         const Float current_random = sampler->next_1d();
         const Float weight = select(valid_reservoir(current), current.target * current.weight * canonical_mis, 0.f);
         stream_reservoir(output, current.light_index, current.packed_uv, current.target, weight, current.count, current_random);
@@ -184,7 +180,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
 }
 
 [[nodiscard]] inline ReservoirVar reuse_direct(const Context &ctx, const Uint2 &pixel, const Surface &receiver,
-                                            const ReservoirVar &current, const Uint &history_slice,
+                                            const ReservoirVar &current, const ResolvedLight &canonical, const Uint &history_slice,
                                             const SampledWavelengths &swl, uint bias_mode, TSampler &sampler,
                                             bool use_temporal, bool use_spatial, const Bool &same_geometry) {
     ReservoirVar output = current;
@@ -262,7 +258,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
             };
             test_visibility(temporal, temporal_sample, targets.temporal);
             test_visibility(spatial, spatial_sample, targets.spatial);
-            output = reuse_pairwise(ctx, current, receiver, temporal, spatial, targets, swl, sampler);
+            output = reuse_pairwise(ctx, current, canonical, receiver, temporal, spatial, targets, swl, sampler);
         } else {
             output = reuse_talbot(ctx, current, temporal, spatial, targets, swl, bias_mode == 3u, sampler);
         }

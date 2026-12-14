@@ -24,8 +24,8 @@ struct Reservoir {
 static_assert(sizeof(Reservoir) == 20u);
 
 struct LightTriangleGeometry {
-    array_float3 p0, p1, p2, ng, emission;
-    float pdf_pos;
+    // Four aligned loads per RIS draw. Preserve all 16 FP32 components.
+    float4 p0_nx, p1_ny, p2_nz, emission_pdf;
 };
 
 static_assert(sizeof(LightTriangleGeometry) == 64u);
@@ -43,7 +43,7 @@ OC_STRUCT(vision::restir_di, Reservoir, light_index, packed_uv, count, target, w
     }
 };
 
-OC_STRUCT(vision::restir_di, LightTriangleGeometry, p0, p1, p2, ng, emission, pdf_pos) {};
+OC_STRUCT(vision::restir_di, LightTriangleGeometry, p0_nx, p1_ny, p2_nz, emission_pdf) {};
 
 namespace vision::restir_di {
 
@@ -195,15 +195,15 @@ struct TriangleSample {
     const Float2 bary = make_float2(1.f - uv.x - uv.y, uv.x);
     LightEvalContext point;
     const auto area_point = [&] {
-        $if(triangle.pdf_pos < 0.f) {
+        $if(triangle.emission_pdf.w < 0.f) {
             // Directional entries retain an exact world direction, not UV16.
-            point.pos = triangle.p0.as_vec3();
+            point.pos = triangle.p0_nx.xyz();
             point.PDF_pos = -1.f;
         } $else {
-            $if(triangle.pdf_pos > 0.f) {
-                point.pos = triangle_lerp(bary, triangle.p0.as_vec3(), triangle.p1.as_vec3(), triangle.p2.as_vec3());
-                point.ng = triangle.ng.as_vec3();
-                point.PDF_pos = triangle.pdf_pos;
+            $if(triangle.emission_pdf.w > 0.f) {
+                point.pos = triangle_lerp<Float3>(bary, triangle.p0_nx.xyz(), triangle.p1_ny.xyz(), triangle.p2_nz.xyz());
+                point.ng = make_float3(triangle.p0_nx.w, triangle.p1_ny.w, triangle.p2_nz.w);
+                point.PDF_pos = triangle.emission_pdf.w;
             } $else {
                 const Uint4 primitive = ctx.light_primitives.read(index, false);
                 point = Toolkit::geometry().compute_light_eval_context(primitive.x, primitive.y, bary);
@@ -224,9 +224,9 @@ struct TriangleSample {
 
 [[nodiscard]] inline Float3 light_emission(const Context &ctx, const Uint &index,
                                           const LightTriangleGeometryVar &triangle, LightEvalContext &point) {
-    Float3 emission = triangle.emission.as_vec3();
+    Float3 emission = triangle.emission_pdf.xyz();
     const auto evaluate_area = [&] {
-        $if(triangle.pdf_pos == 0.f) {
+        $if(triangle.emission_pdf.w == 0.f) {
             const auto swl = Toolkit::spectrum()->sample_wavelength(Toolkit::renderer().sampler());
             const Uint4 primitive = ctx.light_primitives.read(index, false);
             Toolkit::renderer().light_sampler()->dispatch_light(primitive.z, [&](const Light *light) {
@@ -300,12 +300,24 @@ struct TriangleSample {
     return sample;
 }
 
-[[nodiscard]] inline TriangleSample sample_light(const Context &ctx, const Uint &index, const Surface &surface,
-                                                const Float2 &uv) {
+// Point, emission and conditional density depend on the stored sample, not
+// the receiver. Area-light solid angle and visibility are receiver-specific.
+struct ResolvedLight {
+    LightEvalContext point;
+    Float3 emission;
+};
+
+[[nodiscard]] inline ResolvedLight resolve_light(const Context &ctx, const Uint &index, const Float2 &uv) {
     const LightTriangleGeometryVar triangle = ctx.light_geometry.read(index, false);
     auto point = load_light_point(ctx, index, triangle, uv);
     const auto emission = light_emission(ctx, index, triangle, point);
-    return evaluate_light_point(ctx, index, emission, point, surface);
+    return {point, emission};
+}
+
+[[nodiscard]] inline TriangleSample sample_light(const Context &ctx, const Uint &index, const Surface &surface,
+                                                const Float2 &uv) {
+    const auto light = resolve_light(ctx, index, uv);
+    return evaluate_light_point(ctx, index, light.emission, light.point, surface);
 }
 
 [[nodiscard]] inline RayVar make_light_ray(const Float3 &origin, const Float3 &direction,

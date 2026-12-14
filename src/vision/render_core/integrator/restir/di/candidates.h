@@ -106,21 +106,18 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
                     bsdf_probability = select(bsdf_supported, eval.pdf(), 0.f);
                 }
             }
-            $if(target > 0.f && finite(target)) {
-                const Float mixture_pdf = initial_mixture_pdf(light_probability, bsdf_probability, light.pdf, light.delta,
-                                                              float(light_count), float(bsdf_count));
-                $if(mixture_pdf > 0.f && finite(mixture_pdf)) {
-                    const Float candidate_weight = target / mixture_pdf;
-                    $if(finite(candidate_weight)) {
-                        stream_candidate(reservoir, light_index, target, candidate_weight, 1.f, u, [&] {
-                            winner_uv = uv;
-                            if (use_proxy) {
-                                winner_light.direction = light.direction;
-                                winner_light.radiance = light.radiance;
-                            }
-                        });
-                    };
-                };
+            const Float mixture_pdf = initial_mixture_pdf(light_probability, bsdf_probability, light.pdf, light.delta,
+                                                          float(light_count), float(bsdf_count));
+            $if(mixture_pdf > 0.f && finite(mixture_pdf)) {
+                // stream_candidate already rejects nonpositive or nonfinite targets
+                // and weights. Initial RIS sets its count once after normalization.
+                stream_candidate(reservoir, light_index, target, target / mixture_pdf, 1.f, u, [&] {
+                    winner_uv = uv;
+                    if (use_proxy) {
+                        winner_light.direction = light.direction;
+                        winner_light.radiance = light.radiance;
+                    }
+                });
             };
         };
     };

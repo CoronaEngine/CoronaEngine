@@ -49,7 +49,7 @@ class ReSTIRDI final : private Toolkit {
     vector<float> lit_environment_probabilities_;
     bool environment_lit_{};
     Shader<void()> prepare_light_geometry_;
-    Shader<void(uint)> prepare_surface_, presample_;
+    Shader<void(uint)> presample_;
     Shader<void(uint, uint)> candidates_, shade_;
     Shader<void(uint, uint3, uint)> reuse_;
 
@@ -209,9 +209,8 @@ class ReSTIRDI final : private Toolkit {
                     LightSampleContext ref;
                     ref.pos = make_float3(0.f);
                     const auto sample = light->sample_wi(ref, make_float2(0.f), swl);
-                    directional.p0.set(normalize(sample.p_light - ref.pos));
-                    directional.emission.set(sample.eval.L.vec3());
-                    directional.pdf_pos = -1.f;
+                    directional.p0_nx = make_float4(normalize(sample.p_light - ref.pos), 0.f);
+                    directional.emission_pdf = make_float4(sample.eval.L.vec3(), -1.f);
                 });
                 light_geometry_.write(index, directional, false);
                 $return();
@@ -220,15 +219,13 @@ class ReSTIRDI final : private Toolkit {
             const auto p1 = geo.compute_light_eval_context(primitive.x, primitive.y, make_float2(0.f, 1.f));
             const auto p2 = geo.compute_light_eval_context(primitive.x, primitive.y, make_float2(0.f));
             restir_di::LightTriangleGeometryVar triangle;
-            triangle.p0.set(p0.pos);
-            triangle.p1.set(p1.pos);
-            triangle.p2.set(p2.pos);
-            triangle.ng.set(p0.ng);
+            triangle.p0_nx = make_float4(p0.pos, p0.ng.x);
+            triangle.p1_ny = make_float4(p1.pos, p0.ng.y);
+            triangle.p2_nz = make_float4(p2.pos, p0.ng.z);
             // The authored normal is interpolated by the framework. When the
             // corner hemispheres disagree, let it resolve the sampled point.
             const Bool cacheable = primitive.w != 0u && p0.PDF_pos > 0.f && restir_di::finite(p0.PDF_pos) &&
                                    all(p0.ng == p1.ng) && all(p0.ng == p2.ng);
-            triangle.pdf_pos = select(cacheable, p0.PDF_pos, 0.f);
             // Uniform emitters retain the cached fast path. Textured emitters
             // resolve the sampled barycentric point/UV in load_light_point.
             const auto swl = spec->sample_wavelength(sampler);
@@ -239,37 +236,11 @@ class ReSTIRDI final : private Toolkit {
                     emission = light->color_.eval_illumination_spectrum(p0.uv, swl).sample.vec3() * light->scale();
                 };
             });
-            triangle.emission.set(emission);
+            triangle.emission_pdf = make_float4(emission, select(cacheable, p0.PDF_pos, 0.f));
             light_geometry_.write(index, triangle, false);
         };
         prepare_light_geometry.function()->set_block_dim(32u);
         prepare_light_geometry_ = device().compile(prepare_light_geometry, "ReSTIR DI light geometry preparation");
-
-        Kernel prepare = [&](Uint frame) {
-            const Uint index = dispatch_id();
-            const Uint offset = (frame & 1u) * pixels + index;
-            auto hit = fb.cur_visibility_buffer_var(frame).read(index);
-            Float4 position_depth = make_float4(0.f, 0.f, 0.f, -1.f);
-            Uint2 normals = make_uint2(0u);
-            camera->load_data();
-            const auto swl = spec->sample_wavelength(sampler);
-            Uint primary_flag = BxDFFlag::Unset;
-            $if(hit->is_hit()) {
-                auto ray = fb.rays().read(index)->to_ray_state().ray;
-                auto it = geo.compute_surface_interaction(hit, ray);
-                materials.dispatch(it.material_id(), [&](const Material *material) {
-                    auto bsdf = material->create_evaluator(it, swl);
-                    position_depth = make_float4(it.pos, length(it.pos - camera->device_position()));
-                    normals = make_uint2(encode_normal(bsdf.shading_frame().normal()), encode_normal(it.ng));
-                    if (export_primary_flags_) primary_flag = bsdf.flag();
-                });
-            };
-            if (export_primary_flags_) primary_flags_.write(index, primary_flag);
-            surfaces0_.write(offset, as<uint4>(position_depth));
-            surface_normals_.write(offset, normals);
-        };
-        prepare.function()->set_block_dim(16u, 16u);
-        prepare_surface_ = device().compile(prepare, "ReSTIR DI surface preparation");
 
         const auto context = [&](const Uint &frame, const Bool &has_history) {
             return restir_di::Context{extent_, frame, has_history, light_count_, environment_index_, surfaces0_, surface_normals_,
@@ -288,29 +259,44 @@ class ReSTIRDI final : private Toolkit {
             Function::current()->require_ray_query_compute_workgroups();
             const auto ctx = context(frame, Bool{false});
             const Uint2 pixel = dispatch_idx().xy();
-            const auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+            const Uint index = dispatch_id();
+            const Uint offset = (frame & 1u) * pixels + index;
+            const auto hit = fb.cur_visibility_buffer_var(frame).read(index);
+            camera->load_data();
             sampler->load_data();
             sampler->set_seed(pixel, frame, Dimension::ReSTIR_RIS);
             const auto swl = spec->sample_wavelength(sampler);
+            Float4 position_depth = make_float4(0.f, 0.f, 0.f, -1.f);
+            Uint2 normals = make_uint2(0u);
+            Uint primary_flag = BxDFFlag::Unset;
             restir_di::ReservoirVar reservoir;
             HitBSDFVar gi_proposal;
-            $if(restir_di::valid_surface(surface)) {
-                const Uint index = dispatch_id();
-                const auto hit = fb.cur_visibility_buffer_var(frame).read(index);
+            $if(hit->is_hit()) {
                 auto ray = fb.rays().read(index)->to_ray_state().ray;
                 auto it = geo.compute_surface_interaction(hit, ray);
                 materials.dispatch(it.material_id(), [&](const Material *material) {
                     const auto bsdf = material->create_evaluator(it, swl);
-                    reservoir = restir_di::sample_initial(ctx, pixel, surface, bsdf, it.wo, sampler,
-                                                          publish_gi_proposal_ ? addressof(gi_proposal) : nullptr,
-                                                          light_samples, bsdf_samples);
+                    position_depth = make_float4(it.pos, length(it.pos - camera->device_position()));
+                    normals = make_uint2(encode_normal(bsdf.shading_frame().normal()), encode_normal(it.ng));
+                    if (export_primary_flags_) primary_flag = bsdf.flag();
+                    // RIS and later passes must use the same SNORM16 normals,
+                    // including the geometric normal used to offset the ray.
+                    const restir_di::Surface surface{position_depth.xyz(), restir_di::unpack_normal(normals.x),
+                                                     restir_di::unpack_normal(normals.y), position_depth.w};
+                    $if(restir_di::valid_surface(surface)) {
+                        reservoir = restir_di::sample_initial(ctx, pixel, surface, bsdf, it.wo, sampler,
+                                                              publish_gi_proposal_ ? addressof(gi_proposal) : nullptr,
+                                                              light_samples, bsdf_samples);
+                    };
                 });
             };
+            if (export_primary_flags_) primary_flags_.write(index, primary_flag);
+            surfaces0_.write(offset, as<uint4>(position_depth));
+            surface_normals_.write(offset, normals);
             restir_di::store_reservoir(ctx, pixel, slice, reservoir);
-            if (publish_gi_proposal_) fb.hit_bsdfs().write(dispatch_id(), gi_proposal);
+            if (publish_gi_proposal_) fb.hit_bsdfs().write(index, gi_proposal);
         };
-        const uint candidate_block_size = !export_primary_flags_ && environment_index_ != InvalidUI32 ? 8u : 16u;
-        candidates.function()->set_block_dim(candidate_block_size, candidate_block_size);
+        candidates.function()->set_block_dim(32u, 1u);
         candidates_ = device().compile(candidates, "ReSTIR DI initial candidates");
 
         const bool use_temporal = settings.temporal_enabled();
@@ -325,8 +311,11 @@ class ReSTIRDI final : private Toolkit {
             restir_di::ReservoirVar reservoir;
             $if(restir_di::valid_surface(surface)) {
                 auto candidate = restir_di::load_reservoir(ctx, pixel, slices.x);
+                restir_di::ResolvedLight canonical;
                 $if(restir_di::valid_reservoir(candidate)) {
-                    const auto sample = restir_di::sample_light(ctx, candidate.light_index, surface, candidate->uv());
+                    canonical = restir_di::resolve_light(ctx, candidate.light_index, candidate->uv());
+                    const auto sample = restir_di::evaluate_light_point(ctx, candidate.light_index, canonical.emission,
+                                                                        canonical.point, surface);
                     $if(!restir_di::visible(surface, sample)) {
                         // Keep the candidate count even when the selected light is blocked.
                         restir_di::ReservoirVar rejected;
@@ -335,12 +324,12 @@ class ReSTIRDI final : private Toolkit {
                     };
                 };
                 const auto swl = spec->sample_wavelength(sampler);
-                reservoir = restir_di::reuse_direct(ctx, pixel, surface, candidate, slices.y, swl, bias_mode, sampler,
+                reservoir = restir_di::reuse_direct(ctx, pixel, surface, candidate, canonical, slices.y, swl, bias_mode, sampler,
                                                      use_temporal, use_spatial, (history & same_geometry_bit) != 0u);
             };
             restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
         };
-        reuse.function()->set_block_dim(16u, 16u);
+        reuse.function()->set_block_dim(32u, 1u);
         reuse_ = device().compile(reuse, "ReSTIR DI visibility and spatiotemporal reuse");
 
         Kernel shade = [&](Uint frame, Uint slice) {
@@ -482,7 +471,6 @@ public:
         previous_frame_ = frame;
         CommandBatch batch;
         batch << prepare_light_geometry_().dispatch(light_count_);
-        batch << prepare_surface_(frame).dispatch(extent_);
         batch << presample_(frame).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
         batch << candidates_(frame, slices.x).dispatch(extent_);
         batch << reuse_(frame, slices, history).dispatch(extent_);
