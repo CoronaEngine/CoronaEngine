@@ -40,6 +40,7 @@ SHIM = r'''
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 using uint=std::uint32_t;using Uint=uint;using Int=int;using Float=float;using Bool=bool;
 #define $if if
 struct Float3 {float x{},y{},z{};};
@@ -295,6 +296,47 @@ void depth_guide_test(){
     require(!accepts(2.f,true),"invalid history cannot supply a temporal sample");
     std::cout<<"PASS ReSTIR GI projected depth, receiver normals, materials and private branch gates\n";
 }
+namespace reuse_pixel_test {
+struct Uint2 {
+    uint x,y;
+    Uint2 xy()const{return *this;}
+    bool operator==(const Uint2&)const=default;
+};
+Uint2 make_uint2(uint x,uint y){return{x,y};}
+Uint2 make_uint2(uint v){return{v,v};}
+Uint2 operator+(Uint2 a,Uint2 b){return{a.x+b.x,a.y+b.y};}
+Uint2 operator&(Uint2 a,Uint2 b){return{a.x&b.x,a.y&b.y};}
+Uint2 operator*(Uint2 a,uint b){return{a.x*b,a.y*b};}
+Uint2 lane;
+Uint2 dispatch_idx(){return lane;}
+__REUSE_PIXEL__
+void check(){
+    // Exercise both sides of the 8-pixel workgroup and 64/128-row stripe boundaries.
+    for(Uint2 size: {Uint2{1,1},{7,129},{8,8},{9,63},{16,64},{19,65},{31,127},
+                     {24,128},{9,129},{25,129},{137,257},{1536,825},{1919,1079},{1920,1080}}){
+        std::vector<unsigned char> visits(size.x*size.y);
+        for(uint y=0;y<size.y;y+=8)for(uint x=0;x<size.x;x+=8){
+            lane={x,y};
+            const auto base=reuse_pixel(size);
+            require((base.x%8==0 && base.y%8==0),"reuse must keep workgroups aligned");
+            if(x+8>size.x || y+8>size.y)
+                require(base==lane,"partial workgroups must stay at their original edges");
+            if(x==8 && y==0 && size.x>=16 && size.y>=128)
+                require(base==Uint2{0,8},"complete stripes must traverse neighboring groups vertically");
+            for(uint dy=0;dy<8;dy++)for(uint dx=0;dx<8;dx++){
+                lane={x+dx,y+dy};
+                const auto pixel=reuse_pixel(size);
+                require(pixel==base+Uint2{dx,dy},"all 64 lanes must stay together in local order");
+                const bool inside=lane.x<size.x && lane.y<size.y;
+                require(inside==(pixel.x<size.x && pixel.y<size.y),"padding must never exchange with valid pixels");
+                if(inside)require(++visits[pixel.y*size.x+pixel.x]==1,"duplicate reuse pixel");
+            }
+        }
+        require(std::all_of(visits.begin(),visits.end(),[](auto n){return n==1;}),"missing reuse pixel");
+    }
+    std::cout<<"PASS ReSTIR GI spatial pixel permutation, padded edges and 8x8 lane order\n";
+}
+}
 struct History {
     static constexpr uint InvalidUI32 = ~0u;
     class ReservoirHistory __RESERVOIR_HISTORY__;
@@ -414,6 +456,7 @@ int main(int argc,char**argv){
         else if(which=="codec")codec_test();else if(which=="jacobian")jacobian_test();
         else if(which=="gain")gain_test();else if(which=="mis")mis_test();
         else if(which=="depth")depth_guide_test();else if(which=="history")history_test();
+        else if(which=="reuse_pixel")reuse_pixel_test::check();
         else require(false,"unknown fixture");return 0;
     }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
 }
@@ -437,6 +480,7 @@ def _binary():
     load = candidate[:candidate.index('Uint2 encoded =')] + candidate[candidate.index('r.weight = 1.f /'):]
     program = program.replace('__CANDIDATE_LOAD__', load)
     program = program.replace('__SIMILAR__', body(source, 'Bool ReSTIRGI::similar(')[1])
+    program = program.replace('__REUSE_PIXEL__', ''.join(body(source, 'Uint2 reuse_pixel(')))
     common = (HEADER.parent.parent / 'common.h').read_text(encoding='utf-8-sig')
     program = program.replace('__RESERVOIR_HISTORY__', body(common, 'class ReservoirHistory')[1])
     program = program.replace('__GI_PARAM__', _struct(header, 'GIParam'))
@@ -506,9 +550,13 @@ def test_restir_gi_temporal_lattice_and_reset():
     _run('history')
 
 
+def test_restir_gi_spatial_pixel_permutation_and_padded_workgroups():
+    _run('reuse_pixel')
+
+
 if __name__ == '__main__':
     try:
-        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history'):
+        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'reuse_pixel'):
             _run(fixture)
     except SkipTest as reason:
         print(reason)

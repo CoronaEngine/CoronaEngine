@@ -185,6 +185,19 @@ float3 unpack_gi_normal_host(uint packed) noexcept {
     return ocarina::octahedral_decode(make_float2(float(x) / 32767.f, float(y) / 32767.f));
 }
 
+// Group neighboring receivers into short columns of 8x8 workgroups to
+// reuse surface and reservoir cache lines. Leave both partial edges alone.
+Uint2 reuse_pixel(const Uint2 &resolution) {
+    Uint2 pixel = dispatch_idx().xy();
+    Uint base_y = pixel.y & ~127u;
+    Uint columns = resolution.x >> 3u;
+    Uint linear = (pixel.x >> 3u) + ((pixel.y >> 3u) & 15u) * columns;
+    Uint2 tile = make_uint2(linear >> 4u, linear & 15u) * 8u;
+    tile.y += base_y;
+    Bool complete = (pixel.x >> 3u) < columns && base_y + 128u <= resolution.y;
+    return select(complete, tile + (pixel & make_uint2(7u)), pixel);
+}
+
 Uint native_jenkins(Uint a) {
     a = (a + 0x7ed55d16u) + (a << 12u);
     a = (a ^ 0xc761c23cu) ^ (a >> 19u);
@@ -418,7 +431,7 @@ void ReSTIRGI::compile_spatial() noexcept {
     OC_INFO_FORMAT("ReSTIR GI compiled bias correction: spatial mode={}", bias_correction);
     Kernel kernel = [&](Var<GIParam> param, Uint frame, Uint2 resolution) {
         Function::current()->require_ray_query_compute_workgroups();
-        Uint2 pixel = dispatch_idx().xy();
+        Uint2 pixel = reuse_pixel(resolution);
         $if(any(pixel >= resolution)) { $return(); };
         Uint index = pixel.x + pixel.y * resolution.x;
         initialize(frame, pixel);
@@ -462,8 +475,11 @@ void ReSTIRGI::compile_spatial() noexcept {
                 };
                 if (bias_correction >= 1u) {
                     Float pi = selected_target, sum = selected_target * cast<float>(input.M);
-                    $for(i, count) {
-                        $if((mask & (1u << i)) == 0u) { $continue; };
+                    // Visit the accepted neighbors in the original ascending order.
+                    $loop {
+                        $if(mask == 0u) { $break; };
+                        Uint i = ocarina::call<uint>("firstbitlow", mask);
+                        mask &= mask - 1u;
                         Int2 p = neighbor_pixel(i);
                         Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
                         auto neighbor_surface = read_pt_surface(n, frame);
@@ -612,7 +628,7 @@ void ReSTIRGI::compile_final() noexcept {
             frame_buffer().denoiser_gi_specular().write(index, make_float4(specular, hit_distance));
         }
     };
-    kernel.function()->set_block_dim(8u, 8u, 1u);
+    kernel.function()->set_block_dim(32u, 1u, 1u);
     final_shader_ = device().compile(kernel, "ReSTIR GI final shading");
 }
 
@@ -1114,7 +1130,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             };
         }
     };
-    build.function()->set_block_dim(8u, 8u, 1u);
+    build.function()->set_block_dim(32u, 1u, 1u);
     restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build");
     Kernel kernel = [&](Uint frame_index, Var<ReSTIRGICameraParam> camera, BufferVar<uint> flags, BufferVar<uint> active) {
         gi_principled::CompilationScope parameters{false, !no_parameter_bridge};
