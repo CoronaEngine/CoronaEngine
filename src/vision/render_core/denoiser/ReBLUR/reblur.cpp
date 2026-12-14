@@ -148,7 +148,7 @@ void ReBLUR::compile() noexcept {
     edsl_ = make_shared<EdslReblur>(device(), compact_guides_);
 #endif
     auto &camera = scene().sensor(); auto &sampler = renderer().sampler();
-    auto compile_guides = [&]<typename Param, bool compact = false>() {
+    auto compile_guides = [&]<typename Param, bool compact = false>(bool prefix_only = false) {
     Kernel guides = [&](Var<Param> parameters) {
         auto &p = [&]() -> auto & {
             if constexpr (std::is_same_v<Param, GuideParam>) return parameters;
@@ -162,13 +162,14 @@ void ReBLUR::compile() noexcept {
             if constexpr (compact) {
                 $if(parameters.pack.defer_unpack == 0u) {
                     auto output = p.output.template soa_view_var<CompactGuide>();
-                    Var<CompactGuide> cache;
                     Float z = guide.position.w;
                     Bool valid = (guide.identity.w & 1u) != 0u && !ocarina::isnan(z) && !ocarina::isinf(z) &&
                         z > 0.f && z < parameters.pack.constants.gDenoisingRange;
-                    cache.diffuse_depth = make_float4(guide.diffuse_factor.xyz(), select(valid, z, 0.f));
-                    cache.specular_roughness = make_float4(guide.specular_factor.xyz(), guide.normal_roughness.w);
-                    output.write(i, cache);
+                    // Both Unpack variants test diffuse_depth.w before reading specular_roughness.
+                    output.diffuse_depth.write(i, make_float4(guide.diffuse_factor.xyz(), select(valid, z, 0.f)));
+                    $if(valid) {
+                        output.specular_roughness.write(i, make_float4(guide.specular_factor.xyz(), guide.normal_roughness.w));
+                    };
                 };
             } else {
                 guide_view(p.output).write(i, guide);
@@ -177,14 +178,24 @@ void ReBLUR::compile() noexcept {
             if constexpr (!std::is_same_v<Param, GuideParam>) edsl::emit_pack_pixel(parameters.pack, guide, repaired_hits);
 #endif
         };
-        $if(p.prepared == 2u) {
+        auto publish_prefix = [&] {
             auto guide = restir_gi::load_pt_reblur_guide(p.prepared_prefix, p.prepared_headers, p.prepared_motion_y,
-                Uint2{dispatch_idx().xy()}, Uint2{p.size}, Uint{p.prepared_plane}, [&](const Uint &instance) {
-                    return pipeline()->geometry().data()->instances().read(instance).mat_id;
+                Uint2{dispatch_idx().xy()}, Uint2{p.size}, Uint{p.prepared_plane}, [&](const Uint &instance) -> Uint {
+                    // Only the full diagnostic guide stores material identity.
+                    if constexpr (compact) return Uint{0u};
+                    else return pipeline()->geometry().data()->instances().read(instance).mat_id;
                 });
             publish_guide(guide);
-            $return();
         };
+        // Select the fused GI kernel on the host so it contains no material
+        // evaluator or guide ray queries. Standalone preparation handles all inputs.
+        if (prefix_only) {
+            publish_prefix();
+            return;
+        }
+        if constexpr (std::is_same_v<Param, GuideParam>) {
+            $if(p.prepared == 2u) { publish_prefix(); $return(); };
+        }
         $if(p.prepared != 0u) {
             publish_guide(p.prepared_guides.read(i));
             $return();
@@ -286,7 +297,7 @@ void ReBLUR::compile() noexcept {
                                 auto h = pipeline()->geometry().trace_closest(ray);
                                 Float distance = scene().world_diameter();
                                 $if(h->is_hit()) {
-                                    auto next = pipeline()->geometry().compute_surface_interaction(h, ray);
+                                    auto next = pipeline()->geometry().compute_surface_interaction(h, false);
                                     distance = length(next.pos - it.pos);
                                 };
                                 signal.w = max(distance, 1e-5f);
@@ -321,8 +332,14 @@ void ReBLUR::compile() noexcept {
     };
     prepare_guides_ = compile_guides.operator()<GuideParam>();
 #ifdef VISION_REBLUR_EDSL
-    if (edsl_ && fuse_guides_) prepare_and_pack_ = compact_guides_
-        ? compile_guides.operator()<GuidePackParam, true>() : compile_guides.operator()<GuidePackParam, false>();
+    if (edsl_ && fuse_guides_) {
+        auto compile_pack = [&](bool prefix_only) {
+            return compact_guides_ ? compile_guides.operator()<GuidePackParam, true>(prefix_only)
+                                   : compile_guides.operator()<GuidePackParam, false>(prefix_only);
+        };
+        prepare_and_pack_ = compile_pack(false);
+        pack_prefix_ = compile_pack(true);
+    }
 #endif
     Kernel publish = [](Var<PublishParam> p) {
         Uint i = dispatch_id();
@@ -427,7 +444,8 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         EdslReblur::PackCommand prepare_and_pack;
         if (fuse_guides_) prepare_and_pack = [this, gp](const edsl::Dispatch &parameters) {
             GuidePackParam fused; fused.guide = gp; fused.pack = parameters;
-            return prepare_and_pack_(fused).dispatch(gp.size);
+            auto &pack = gp.prepared == 2u ? pack_prefix_ : prepare_and_pack_;
+            return pack(fused).dispatch(gp.size);
         };
         edsl::ComposeParam composition;
         const edsl::ComposeParam *compose = nullptr;
