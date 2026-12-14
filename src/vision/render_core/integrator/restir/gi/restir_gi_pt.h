@@ -196,6 +196,7 @@ struct PTSurfaceView {
     return s;
 }
 
+using PrimaryReceiver = std::function<void(const PTSurfaceView &, const Float3 &, const Float3 &, const Float &)>;
 [[nodiscard]] Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
-                                     const Var<GBufferParam> &gbuffer) noexcept;
+                                     const Var<GBufferParam> &gbuffer, const PrimaryReceiver &primary) noexcept;
 }

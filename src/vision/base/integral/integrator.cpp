@@ -411,7 +411,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         if (camera_hit_pending && inner) {
             // A material-free boundary restarts the same bounce with a different ray.
             $if(*camera_hit_pending) {
-                hit = frame_buffer().cur_visibility_buffer_var(render_env.frame_index()).read(dispatch_id());
+                hit = *hc.hit;
                 *camera_hit_pending = false;
             } $else { hit = trace_segment(); };
         } else {
@@ -606,7 +606,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         } else {
             light_sample = light_sampler->sample_wi(it, sampler, swl);
         }
-        if (!cost_skip_nee) {
+        auto trace_shadow = [&] {
             RayState shadow_ray;
             if (hc.work_counters) { hc.work_counters->trace.y += 1u; hc.work_counters->path.x += 1u; }
             if (hc.restir_shadow_connections) {
@@ -617,6 +617,16 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                 occluded = geometry.occluded(it, light_sample.p_light, &shadow_ray);
             }
             if (use_media) tr = geometry.Tr(scene(), renderer().sampler(), swl, shadow_ray);
+        };
+        if (!cost_skip_nee) {
+            if (reflection_only_direct && hc.restir_direct_split && hc.Ld && !use_media) {
+                // GI subtracts the primary NEE term in full. Preserve the
+                // light draw and BSDF sequence but avoid its shadow query.
+                $if(bounces == 0u) { occluded = true; }
+                $else { trace_shadow(); };
+            } else {
+                trace_shadow();
+            }
         }
         comment("sample bsdf");
         BSDFSample bsdf_sample{swl};
