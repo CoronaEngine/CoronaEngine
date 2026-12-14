@@ -92,6 +92,12 @@ struct Point{
 struct Spectrum{Float3 v{};Float3 as_vec3()const{return v;}};
 struct Sample{Point sp;Spectrum Lo;};
 struct Reservoir{Sample sample;float weight{};uint M{1};};
+// This fixture supplies the decoded sample. test_restir_gi_native_math
+// covers the production SDK32 pack/unpack round trip.
+struct PackedReservoir{Reservoir decoded;};
+namespace vision::restir_gi{
+Reservoir unpack(const PackedReservoir &p){return p.decoded;}
+}
 struct Interaction{Float3 pos{};};
 struct Evaluation{Float3 diffuse{},specular{};};
 struct Surface{
@@ -115,10 +121,7 @@ struct FinalShading{
         float hit_distance=0;
         const Uint index=17u;
         Uint fresh_reads=0;
-        auto read=[&](Uint i,Uint slice){
-            require(i==index&&slice==1u,"expected this receiver's selected reservoir");
-            return reused;
-        };
+        const PackedReservoir packed_result{reused};
         auto candidate=[&](Uint i,const Interaction&receiver){
             require(i==index && &receiver==&surface.it,"fresh sample belongs to the current receiver");
             ++fresh_reads;
@@ -225,7 +228,7 @@ def _binary():
     pt = (BASE / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
     material = (ROOT / 'src/vision/base/scattering/gi_principled_parameters.h').read_text(encoding='utf-8-sig')
     flags = '\n'.join(line for line in material.splitlines() if line.startswith('inline constexpr uint '))
-    start = source.index('$if(surface.valid)', source.index('void ReSTIRGI::compile_final()'))
+    start = source.index('$if(surface.valid)', source.index('history.write(index, packed_result);'))
     end = source.index('Float3 prefix =', start)
     helpers = '\n'.join(_function(source, name) for name in ('Float luminance_legacy(', 'Float mis_initial_weight('))
     rough = _function(pt, '[[nodiscard]] Float3 f_roughness_clamp(')

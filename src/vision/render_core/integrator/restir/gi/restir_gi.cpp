@@ -286,10 +286,11 @@ ReSTIRGIReservoirVar ReSTIRGI::candidate(const Uint &index, const Interaction &r
     };
     return r;
 }
-Float ReSTIRGI::target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIReservoirVar &r) const noexcept {
+Float ReSTIRGI::target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIReservoirVar &r,
+                       const MaterialEvaluator *evaluator) const noexcept {
     Float value = 0.f;
     $if(r.M != 0u && any(r.sample.Lo.as_vec3() != make_float3(0.f)) && length_squared(r.sample.sp->position() - receiver.it.pos) > 0.f) {
-        auto f = receiver.f(normalize(r.sample.sp->position() - receiver.it.pos), sampled_wavelengths());
+        auto f = receiver.f(normalize(r.sample.sp->position() - receiver.it.pos), sampled_wavelengths(), evaluator);
         value = max(0.f, zero_if_nan_inf(restir_gi::luminance_709(f * r.sample.Lo.as_vec3())));
     };
     return value;
@@ -325,8 +326,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                 Interaction it = surface.it;
                 auto input = candidate(index, it);
                 auto resample = [&]() {
-                    Float selected_target = target(surface, input);
-                    $if(input.M != 0u) { (void)restir_gi::combine(result, input, .5f, selected_target); };
+                    Float selected_target = 0.f;
                     ReSTIRGIReservoirVar history;
                     restir_gi::PTSurfaceView history_surface;
                     Interaction old_it{geometry().process_mediums()};
@@ -382,12 +382,17 @@ void ReSTIRGI::compile_temporal() noexcept {
                         history.M = min(history.M, history_limit(param, surface));
                         history.age += 1u;
                         found &= history.age <= max_age;
+                    };
+                    // All forward targets share the receiver. Bias correction uses each source material.
+                    surface.with_evaluator(sampled_wavelengths(), [&](const MaterialEvaluator &bsdf) {
+                        selected_target = target(surface, input, &bsdf);
+                        $if(input.M != 0u) { (void)restir_gi::combine(result, input, .5f, selected_target); };
                         $if(found) {
-                            Float p = target(surface, history);
+                            Float p = target(surface, history, &bsdf);
                             selected_history = restir_gi::combine(result, history, sampler->next_1d(), p);
                             selected_target = select(selected_history, p, selected_target);
                         };
-                    };
+                    });
                     if (bias_correction >= 1u) {
                         Float pi = selected_target, sum = selected_target * cast<float>(input.M);
                         $if(found && result.M != 0u) {
@@ -429,6 +434,17 @@ void ReSTIRGI::compile_spatial() noexcept {
     // This policy is host-owned; generate only the selected mode.
     const uint bias_correction = construct_param().restir_gi_bias_correction;
     OC_INFO_FORMAT("ReSTIR GI compiled bias correction: spatial mode={}", bias_correction);
+    const char *signal_override = std::getenv("VISION_GI_SIGNAL_DIAGNOSTIC");
+    const string_view signal_mode = signal_override && *signal_override ? string_view{signal_override} : string_view{"full"};
+    OC_ERROR_IF(signal_mode != "full" && signal_mode != "half-mis" && signal_mode != "world-miss" &&
+                signal_mode != "half-mis-world-miss" && signal_mode != "mis-distance-only", "Unknown GI signal diagnostic.");
+    const bool half_mis = signal_mode == "half-mis" || signal_mode == "half-mis-world-miss";
+    const bool mis_distance_only = signal_mode == "mis-distance-only";
+    OC_INFO_FORMAT("GI signal final diagnostic: mode={}, MIS={}, fresh_guard={}, distance={}", signal_mode,
+                   half_mis ? "legacy half" : "native directional cubic", half_mis ? "M nonzero" : "positive weight",
+                   half_mis || mis_distance_only ? "legacy half with M guard" : "native directional cubic");
+    const bool native_reblur = native_reblur_enabled();
+    const bool lobes = !native_reblur && integrator()->denoiser() && integrator()->denoiser()->requires_lobe_signals();
     Kernel kernel = [&](Var<GIParam> param, Uint frame, Uint2 resolution) {
         Function::current()->require_ray_query_compute_workgroups();
         Uint2 pixel = reuse_pixel(resolution);
@@ -440,12 +456,10 @@ void ReSTIRGI::compile_spatial() noexcept {
         auto surface = read_pt_surface(index, frame);
         auto input = read(index, 0u);
         ReSTIRGIReservoirVar result;
-        ReSTIRGIStorageVar packed_result;
         $if(surface.valid) {
             Interaction it = surface.it;
             auto resample = [&]() {
-                Float selected_target = target(surface, input);
-                $if(input.M != 0u) { (void)restir_gi::combine(result, input, .5f, selected_target); };
+                Float selected_target = 0.f;
                 Uint mask = 0u;
                 Int selected = -1;
                 Uint start = cast<uint>(sampler->next_1d() * 8191.f);
@@ -458,21 +472,26 @@ void ReSTIRGI::compile_spatial() noexcept {
                     Float2 offset = neighbors_.read((start + i) & 8191u) * param.s_radius;
                     return clamp(make_int2(pixel) + make_int2(offset), make_int2(0), make_int2(resolution) - 1);
                 };
-                $for(i, count) {
-                    Int2 p = neighbor_pixel(i);
-                    Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
-                    auto neighbor_surface = read_pt_surface(n, frame);
-                    $if(!similar(surface, neighbor_surface, param.s_dot, param.s_depth, surface.depth)) { $continue; };
-                    auto neighbor = read(n, 0u);
-                    $if(neighbor.M == 0u) { $continue; };
-                    Float J = restir_gi::jacobian(restir_gi::native_offset_origin(it.pos, it.ng), restir_gi::native_offset_origin(neighbor_surface.it.pos, neighbor_surface.it.ng), neighbor.sample.sp->position(), neighbor.sample.sp->normal());
-                    $if(!restir_gi::validate_jacobian(J)) { $continue; };
-                    Float p_hat = target(surface, neighbor);
-                    mask |= 1u << i;
-                    Bool picked = restir_gi::combine(result, neighbor, sampler->next_1d(), p_hat * J);
-                    selected = select(picked, cast<int>(i), selected);
-                    selected_target = select(picked, p_hat, selected_target);
-                };
+                // All forward targets share the receiver. Bias correction uses each source material.
+                surface.with_evaluator(sampled_wavelengths(), [&](const MaterialEvaluator &bsdf) {
+                    selected_target = target(surface, input, &bsdf);
+                    $if(input.M != 0u) { (void)restir_gi::combine(result, input, .5f, selected_target); };
+                    $for(i, count) {
+                        Int2 p = neighbor_pixel(i);
+                        Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
+                        auto neighbor_surface = read_pt_surface(n, frame);
+                        $if(!similar(surface, neighbor_surface, param.s_dot, param.s_depth, surface.depth)) { $continue; };
+                        auto neighbor = read(n, 0u);
+                        $if(neighbor.M == 0u) { $continue; };
+                        Float J = restir_gi::jacobian(restir_gi::native_offset_origin(it.pos, it.ng), restir_gi::native_offset_origin(neighbor_surface.it.pos, neighbor_surface.it.ng), neighbor.sample.sp->position(), neighbor.sample.sp->normal());
+                        $if(!restir_gi::validate_jacobian(J)) { $continue; };
+                        Float p_hat = target(surface, neighbor, &bsdf);
+                        mask |= 1u << i;
+                        Bool picked = restir_gi::combine(result, neighbor, sampler->next_1d(), p_hat * J);
+                        selected = select(picked, cast<int>(i), selected);
+                        selected_target = select(picked, p_hat, selected_target);
+                    };
+                });
                 if (bias_correction >= 1u) {
                     Float pi = selected_target, sum = selected_target * cast<float>(input.M);
                     // Visit the accepted neighbors in the original ascending order.
@@ -500,38 +519,19 @@ void ReSTIRGI::compile_spatial() noexcept {
                 }
             };
             resample();
+            // Principled can reorient a two-sided shading frame during evaluation.
+            // Final shading must start from the original decoded receiver.
+            surface.it.shading = it.shading;
         };
         auto history = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoirs_.index_var() + 1u);
-        history.write(index, restir_gi::pack(result));
-    };
-    kernel.function()->set_block_dim(8u, 8u, 1u);
-    spatial_shader_ = device().compile(kernel, "ReSTIR GI spatial resampling");
-}
-
-void ReSTIRGI::compile_final() noexcept {
-    const char *signal_override = std::getenv("VISION_GI_SIGNAL_DIAGNOSTIC");
-    const string_view signal_mode = signal_override && *signal_override ? string_view{signal_override} : string_view{"full"};
-    OC_ERROR_IF(signal_mode != "full" && signal_mode != "half-mis" && signal_mode != "world-miss" &&
-                signal_mode != "half-mis-world-miss" && signal_mode != "mis-distance-only", "Unknown GI signal diagnostic.");
-    const bool half_mis = signal_mode == "half-mis" || signal_mode == "half-mis-world-miss";
-    const bool mis_distance_only = signal_mode == "mis-distance-only";
-    OC_INFO_FORMAT("GI signal final diagnostic: mode={}, MIS={}, fresh_guard={}, distance={}", signal_mode,
-                   half_mis ? "legacy half" : "native directional cubic", half_mis ? "M nonzero" : "positive weight",
-                   half_mis || mis_distance_only ? "legacy half with M guard" : "native directional cubic");
-    const bool native_reblur = native_reblur_enabled();
-    const bool lobes = !native_reblur && integrator()->denoiser() && integrator()->denoiser()->requires_lobe_signals();
-    Kernel kernel = [&](Var<GIParam> param, Uint frame, Uint2 resolution) {
-        Function::current()->require_ray_query_compute_workgroups();
-        Uint2 pixel = dispatch_idx().xy();
-        $if(any(pixel >= resolution)) { $return(); };
-        Uint index = pixel.x + pixel.y * resolution.x;
-        initialize(frame, pixel);
-        auto surface = read_pt_surface(index, frame);
+        // Keep SDK32 quantization for both current shading and next-frame temporal reuse.
+        auto packed_result = restir_gi::pack(result);
+        history.write(index, packed_result);
         Float3 radiance = restir_gi_bypass_.read(index).xyz(), specular = radiance;
         Float hit_distance = 0.f;
         $if(surface.valid) {
             const auto &it = surface.it;
-            auto selected = read(index, 1u);
+            auto selected = restir_gi::unpack(packed_result);
             $if(selected.M != 0u && length_squared(selected.sample.sp->position() - it.pos) > 0.f) {
                 Float3 direction = normalize(selected.sample.sp->position() - it.pos);
                 hit_distance = length(selected.sample.sp->position() - it.pos);
@@ -629,8 +629,8 @@ void ReSTIRGI::compile_final() noexcept {
             frame_buffer().denoiser_gi_specular().write(index, make_float4(specular, hit_distance));
         }
     };
-    kernel.function()->set_block_dim(32u, 1u, 1u);
-    final_shader_ = device().compile(kernel, "ReSTIR GI final shading");
+    kernel.function()->set_block_dim(8u, 8u, 1u);
+    spatial_shader_ = device().compile(kernel, "ReSTIR GI spatial resampling and final shading");
 }
 
 void ReSTIRGI::reset_history() noexcept {
@@ -804,8 +804,6 @@ CommandBatch ReSTIRGI::dispatch_reuse(uint frame, GIParam param) const noexcept 
     batch << temporal_shader_(param, frame, extent_).dispatch(padded);
     if (stage_sync) batch << synchronize();
     batch << spatial_shader_(param, frame, extent_).dispatch(padded);
-    if (stage_sync) batch << synchronize();
-    batch << final_shader_(param, frame, extent_).dispatch(padded);
     if (pt_validation_pending_ && frame >= 2u) {
         pt_validation_pending_ = false;
         auto host = std::make_shared<vector<float4>>(2048u);
@@ -925,7 +923,6 @@ void ReSTIRGI::compile(bool refresh_lighting) noexcept {
     OC_INFO("GI receiver evaluation: full Principled six-lobe MaterialEvaluator, packed96B receiver,36B sampled numeric parameters");
     compile_temporal();
     compile_spatial();
-    compile_final();
     compile_pt_validation();
     OC_INFO("ReSTIR GI active: shared ordinary PT, complete BSDF, private proposals, packed32 reservoirs, temporal/spatial reuse");
 }
@@ -1635,7 +1632,7 @@ void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
                        unsupported_backend_, backend_error_, path_work_counters_, restir_gi_proposals_, restir_gi_bypass_, restir_gi_lights_, restir_gi_materials_,
                        restir_gi_prefix_planes_, restir_gi_prefix_headers_, restir_gi_prefix_stable_, restir_gi_prefix_aux_, restir_gi_prefix_build_, restir_gi_initial_samples_,
                        native_reblur_enabled_, native_reblur_diffuse_, native_reblur_specular_, native_reblur_motion_y_,
-                       reservoirs_, neighbors_, surfaces_, references_, extent_, temporal_shader_, spatial_shader_, final_shader_,
+                       reservoirs_, neighbors_, surfaces_, references_, extent_, temporal_shader_, spatial_shader_,
                        pt_validation_, pt_validation_output_, pt_validation_pending_, previous_frame_, previous_jitter_)
 }
 
@@ -1733,7 +1730,7 @@ void ReSTIRGI::prepare_native_reblur_buffers() noexcept {
 
 void ReSTIRGI::compile_denoiser_passes() noexcept {
     compile_initial_samples();
-    compile_final();
+    compile_spatial();
     reset_history();
 }
 

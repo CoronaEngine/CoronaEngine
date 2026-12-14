@@ -67,14 +67,24 @@ struct PTSurfaceView {
     void load_parameters() const noexcept {
         for (uint i = 0u; i < 6u; ++i) gi_principled::row(i) = parameters[i];
     }
-    [[nodiscard]] Float3 f(const Float3 &wi, const SampledWavelengths &swl) const noexcept {
+    template<typename F>
+    void with_evaluator(const SampledWavelengths &swl, F &&evaluate) const noexcept {
         gi_principled::CompilationScope decode{true};
         load_parameters();
-        Float3 result = make_float3(0.f);
         Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
             auto bsdf = material->create_evaluator(it, swl);
-            result = Toolkit::spectrum()->linear_srgb(bsdf.evaluate(it.wo, wi, MaterialEvalMode::F).f, swl);
+            evaluate(bsdf);
         });
+    }
+
+    [[nodiscard]] Float3 f(const Float3 &wi, const SampledWavelengths &swl,
+                           const MaterialEvaluator *evaluator = nullptr) const noexcept {
+        auto response = [&](const MaterialEvaluator &bsdf) {
+            return Toolkit::spectrum()->linear_srgb(bsdf.evaluate(it.wo, wi, MaterialEvalMode::F).f, swl);
+        };
+        if (evaluator) return response(*evaluator);
+        Float3 result = make_float3(0.f);
+        with_evaluator(swl, [&](const MaterialEvaluator &bsdf) { result = response(bsdf); });
         return result;
     }
     // Final MIS evaluates a roughened copy of the complete receiver. The
@@ -88,12 +98,9 @@ struct PTSurfaceView {
         return rough.f(wi, swl);
     }
     [[nodiscard]] PTEval evaluate(const Float3 &wi, const SampledWavelengths &swl) const noexcept {
-        gi_principled::CompilationScope decode{true};
-        load_parameters();
         PTEval result;
-        Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
-            auto bsdf = material->create_evaluator(it, swl);
-            Float3 total = Toolkit::spectrum()->linear_srgb(bsdf.evaluate(it.wo, wi, MaterialEvalMode::F).f, swl);
+        with_evaluator(swl, [&](const MaterialEvaluator &bsdf) {
+            Float3 total = f(wi, swl, &bsdf);
             Float3 fraction = bsdf.specular_fraction_rgb(it.wo, wi);
             result.specular = total * fraction;
             result.diffuse = total - result.specular;

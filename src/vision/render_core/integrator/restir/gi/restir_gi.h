@@ -102,7 +102,7 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<ReSTIRGIPTSurface> surfaces_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPTReference> references_{pipeline()->bindless_array()};
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
-    Shader<void(GIParam, uint, uint2)> spatial_shader_, final_shader_;
+    Shader<void(GIParam, uint, uint2)> spatial_shader_;
     Shader<void(uint)> pt_validation_;
     Buffer<float4> pt_validation_output_;
     mutable bool pt_validation_pending_{};
@@ -133,7 +133,8 @@ class ReSTIRGI final : public ReSTIR {
     void write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept;
     [[nodiscard]] ReSTIRGIReservoirVar candidate(const Uint &index,
                                                const Interaction &receiver) const noexcept;
-    [[nodiscard]] Float target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIReservoirVar &r) const noexcept;
+    [[nodiscard]] Float target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIReservoirVar &r,
+                               const MaterialEvaluator *evaluator = nullptr) const noexcept;
     [[nodiscard]] Bool similar(const restir_gi::PTSurfaceView &a, const restir_gi::PTSurfaceView &b,
                                const Float &normal_threshold, const Float &depth_threshold,
                                const Float &expected_depth, const Bool &fallback = false) const noexcept;
@@ -141,7 +142,6 @@ class ReSTIRGI final : public ReSTIR {
     void initialize(const Uint &frame, const Uint2 &pixel) const noexcept;
     void compile_temporal() noexcept;
     void compile_spatial() noexcept;
-    void compile_final() noexcept;
     void compile_pt_validation() noexcept;
 
 public:
