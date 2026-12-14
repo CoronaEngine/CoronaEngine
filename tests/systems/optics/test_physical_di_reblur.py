@@ -83,7 +83,7 @@ using vision::physical_di_reblur_settings;
 struct Filter {
     std::string value;
     int resets=0;
-    std::string reblur_settings_json()const{return value;}
+    DataWrap reblur_settings()const{return DataWrap::parse(value);}
     void set(const std::string &target){if(value!=target){value=target;++resets;}}
 };
 enum Command{Sync,Commit}; Command synchronize(){return Sync;} Command commit(){return Commit;}
@@ -97,9 +97,9 @@ struct Fixture {
     Stream stream; Pipeline p; bool active=true;
     Pipeline *pipeline(){return &p;}
     bool native_reblur_requested()const{return active;}
-    void prepare_native_di_denoiser(const std::string &settings){
+    void prepare_native_di_denoiser(const DataWrap &settings){
         if(!native_di_denoiser_) native_di_denoiser_=std::make_unique<Filter>();
-        native_denoiser_size_=p.size; native_di_denoiser_->set(settings);
+        native_denoiser_size_=p.size; native_di_denoiser_->set(settings.dump());
     }
     void frame(){__ROUTE__}
     __GETTER__

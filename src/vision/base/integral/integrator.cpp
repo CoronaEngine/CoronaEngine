@@ -30,6 +30,14 @@ Float3 pt_signal_specular_fraction(const Float3 &direct_fraction, const Bool &ba
     return emission ? suffix_fraction : ocarina::select(bounce == base_bounce, direct_fraction, suffix_fraction);
 }
 
+// Keep the outgoing direction in the shared shading frame before branching.
+// Moving this transform into the visibility branch changes rounding in the
+// continuation sample and can move the next hit.
+Bool gi_evaluate_direct_light(const MaterialEvaluator &sf, const Float3 &wo, const Bool &occluded) {
+    Float3 local_wo = sf.shading_frame().to_local(wo);
+    return !any(ocarina::isnan(local_wo)) && !occluded;
+}
+
 }// namespace
 
 double Integrator::cur_denoise_time() const noexcept { return denoise_timing_->elapsed_ms; }
@@ -62,10 +70,23 @@ void Integrator::invalidation() const noexcept {
 template<typename SF, typename SS>
 SampledSpectrum IlluminationIntegrator::direct_lighting(const Interaction &it, const SF &sf, LightSample ls,
                                                         Bool occluded, TSampler &sampler,
-                                                        const SampledWavelengths &swl, SS &ss, bool mis) {
-    Float3 wi = normalize(ls.p_light - it.pos);
-    ScatterEval scatter_eval = sf.evaluate(it.wo, wi, MaterialEvalMode::All,
-                                           BxDFFlag::All, TransportMode::Radiance);
+                                                        const SampledWavelengths &swl, SS &ss, bool mis,
+                                                        bool skip_blocked_eval) {
+    auto evaluate_light = [&] {
+        Float3 wi = normalize(ls.p_light - it.pos);
+        return sf.evaluate(it.wo, wi, MaterialEvalMode::All, BxDFFlag::All, TransportMode::Radiance);
+    };
+    auto scatter_eval = [&] {
+        if constexpr (std::is_same_v<SF, MaterialEvaluator>) {
+            if (skip_blocked_eval) {
+                // Skip the blocked light only. Always sample the continuation.
+                ScatterEval eval{swl};
+                $if(gi_evaluate_direct_light(sf, it.wo, occluded)) { eval = evaluate_light(); };
+                return eval;
+            }
+        }
+        return evaluate_light();
+    }();
     ss = sf.sample(it.wo, sampler);
     Bool is_delta_light = ls.eval.pdf < 0;
     Float weight = mis ? select(is_delta_light, 1.f, vision::MIS_weight<D>(ls.eval.pdf, scatter_eval.pdf())) : 1.f;
@@ -81,7 +102,7 @@ SampledSpectrum IlluminationIntegrator::direct_lighting(const Interaction &it, c
 #define VS_MAKE_DIRECT_LIGHTING_INSTANCE(T, U)                                                                                 \
     template SampledSpectrum IlluminationIntegrator::direct_lighting<T, U>(const Interaction &it, const T &sf, LightSample ls, \
                                                                            Bool occluded, TSampler &sampler,                   \
-                                                                           const SampledWavelengths &swl, U &ss, bool mis);
+                                                                           const SampledWavelengths &swl, U &ss, bool mis, bool skip_blocked_eval);
 VS_MAKE_DIRECT_LIGHTING_INSTANCE(PhaseFunction, PhaseSample)
 VS_MAKE_DIRECT_LIGHTING_INSTANCE(MaterialEvaluator, BSDFSample)
 
@@ -339,6 +360,9 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
     optional<Bool> gi_previous_delta;
     if (gi_principled::reading() || gi_principled::writing()) gi_previous_delta.emplace(false);
     const bool reflection_only_direct = hc.path_capture && hc.path_capture->reflection_only_direct;
+    // REBLUR also uses the light direction for its per-plane signal split.
+    // Keep its original material evaluation order and rounding.
+    const bool skip_blocked_eval = reflection_only_direct && !hc.path_capture->on_signal && !use_media;
 
     TriangleHitVar hit;
     Interaction it{use_media};
@@ -411,7 +435,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         if (camera_hit_pending && inner) {
             // A material-free boundary restarts the same bounce with a different ray.
             $if(*camera_hit_pending) {
-                hit = frame_buffer().cur_visibility_buffer_var(render_env.frame_index()).read(dispatch_id());
+                hit = *hc.hit;
                 *camera_hit_pending = false;
             } $else { hit = trace_segment(); };
         } else {
@@ -600,13 +624,15 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         if (hc.restir_shadow_connections) light_sample_infinite.emplace(false);
         Bool occluded = false;
         SampledSpectrum tr = spectrum()->one();
-        if (hc.work_counters) hc.work_counters->bsdf.w += 1u;
-        if (hc.restir_shadow_connections) {
-            light_sample = restir_shadow::sample_light(*light_sampler, it, sampler, swl, *light_sample_infinite);
-        } else {
-            light_sample = light_sampler->sample_wi(it, sampler, swl);
-        }
-        if (!cost_skip_nee) {
+        auto sample_light = [&] {
+            if (hc.work_counters) hc.work_counters->bsdf.w += 1u;
+            if (hc.restir_shadow_connections) {
+                light_sample = restir_shadow::sample_light(*light_sampler, it, sampler, swl, *light_sample_infinite);
+            } else {
+                light_sample = light_sampler->sample_wi(it, sampler, swl);
+            }
+        };
+        auto trace_shadow = [&] {
             RayState shadow_ray;
             if (hc.work_counters) { hc.work_counters->trace.y += 1u; hc.work_counters->path.x += 1u; }
             if (hc.restir_shadow_connections) {
@@ -617,6 +643,24 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                 occluded = geometry.occluded(it, light_sample.p_light, &shadow_ray);
             }
             if (use_media) tr = geometry.Tr(scene(), renderer().sampler(), swl, shadow_ray);
+        };
+        if (!cost_skip_nee && reflection_only_direct && hc.restir_direct_split && hc.Ld &&
+            hc.restir_shadow_connections && !use_media) {
+            // DI owns the primary NEE term. Match restir_shadow::sample_light's
+            // selector and UV draws to keep the BSDF and suffix RNG unchanged.
+            $if(bounces == 0u) {
+                static_cast<void>(sampler->next_1d());
+                static_cast<void>(sampler->next_2d());
+                // The signal path still normalizes this direction.
+                if (!skip_blocked_eval) light_sample.p_light = it.pos + it.ng;
+                occluded = true;
+            } $else {
+                sample_light();
+                trace_shadow();
+            };
+        } else {
+            sample_light();
+            if (!cost_skip_nee) trace_shadow();
         }
         comment("sample bsdf");
         BSDFSample bsdf_sample{swl};
@@ -625,9 +669,20 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
 
         Float3 albedo = make_float3(0.f);
 
+        auto count_material_work = [&](const MaterialEvaluator &evaluator) {
+            if (!hc.work_counters) return;
+            Uint evals = skip_blocked_eval
+                ? cast<uint>(gi_evaluate_direct_light(evaluator, it.wo, occluded)) : Uint{1u};
+            hc.work_counters->bsdf.x += 1u;
+            hc.work_counters->bsdf.y += evals;
+            hc.work_counters->bsdf.z += evals;
+        };
         auto sample_lighting = [&](const MaterialEvaluator &evaluator) {
             if (hc.captured_secondary_normal) {
                 $if(bounces == 0u) { *hc.captured_secondary_normal = evaluator.shading_frame().normal(); };
+            }
+            if (hc.path_capture && hc.path_capture->on_surface) {
+                hc.path_capture->on_surface(it, hit, evaluator, bounces, throughput);
             }
             if (cost_skip_nee) {
                 if (hc.work_counters) hc.work_counters->bsdf.x += 1u;
@@ -635,9 +690,10 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                 if (hc.path_capture) hc.path_capture->on_sample(it, hit, evaluator, bsdf_sample, bounces, throughput);
                 return spectrum()->zero();
             }
-            if (hc.work_counters) { hc.work_counters->bsdf.x += 1u; hc.work_counters->bsdf.y += 1u; hc.work_counters->bsdf.z += 1u; }
+            count_material_work(evaluator);
             if (hc.path_capture) {
-                auto direct = direct_light_mis(it, evaluator, light_sample, occluded, sampler, swl, bsdf_sample);
+                auto direct = direct_light_mis(it, evaluator, light_sample, occluded, sampler, swl,
+                                               bsdf_sample, skip_blocked_eval);
                 hc.path_capture->on_sample(it, hit, evaluator, bsdf_sample, bounces, throughput);
                 if (hc.path_capture->on_signal && hc.path_capture->evaluate_signal_direct_fraction) {
                     // GI records direct-light signals only at secondary plane bases.
@@ -673,7 +729,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                     bsdf_sample = evaluator.sample(it.wo, sampler);
                     Ld = spectrum()->zero();
                 } else {
-                    if (hc.work_counters) { hc.work_counters->bsdf.x += 1u; hc.work_counters->bsdf.y += 1u; hc.work_counters->bsdf.z += 1u; }
+                    count_material_work(evaluator);
                     Ld = direct_light_mis(it, evaluator, light_sample, occluded,
                                           sampler, swl, bsdf_sample);
                 }

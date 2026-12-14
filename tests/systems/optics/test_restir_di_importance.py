@@ -136,6 +136,79 @@ def test_production_environment_sample_consumes_conditional_pdf():
     run()
 
 
+def test_resolved_light_preserves_environment_density_and_reprojects_area_pdf():
+    from _restir_cpu import compile_run
+    source = COMMON.read_text(encoding='utf-8-sig')
+    start = source.index('inline constexpr float environment_ray_distance')
+    constant = source[start:source.index(';', start)+1]
+    geometry = r'''
+struct float4 {float x,y,z,w;Float3 xyz()const{return{x,y,z};}};
+__GEOMETRY__
+static_assert(sizeof(LightTriangleGeometry)==64);
+using LightTriangleGeometryVar=LightTriangleGeometry;
+struct Uint4 {uint x,y,z,w;};
+struct Context {
+    uint environment_index{5u};
+    struct {LightTriangleGeometry value{};LightTriangleGeometry read(uint,bool)const{return value;}} light_geometry;
+    struct {Uint4 read(uint,bool)const{return {};}} light_primitives;
+};
+'''
+    geometry = geometry.replace('__GEOMETRY__', definition(source, 'struct LightTriangleGeometry {')+';')
+    program = SHIM.replace('struct Context{uint environment_index{5u};};', geometry)
+    mocks = r'''
+Float2 select(bool flag,Float2 a,Float2 b){return flag?a:b;}
+Float2 make_float2(float x,float y){return{x,y};}
+Float2 operator-(float x,Float2 v){return{x-v.x,x-v.y};}
+Float3 environment_direction(Float2 uv){return{uv.x,uv.y,0};}
+template<class T>T triangle_lerp(Float2 b,T p,T q,T r){
+    auto f=[&](float x,float y,float z){return b.x*x+b.y*y+(1-b.x-b.y)*z;};
+    return{f(p.x,q.x,r.x),f(p.y,q.y,r.y),f(p.z,q.z,r.z)};
+}
+struct Toolkit {
+    static Toolkit geometry(){return {};}
+    LightEvalContext compute_light_eval_context(uint,uint,Float2)const{
+        throw std::runtime_error("unexpected geometry fallback");
+    }
+};
+Float3 light_emission(const Context&,uint index,const LightTriangleGeometryVar& tri,LightEvalContext& point){
+    if(index==5u)point.PDF_pos=.5f;
+    return tri.emission_pdf.xyz();
+}
+'''
+    fixture = r'''
+void resolved_test(){
+    Context ctx;
+    auto& tri=ctx.light_geometry.value;
+    tri={{0,0,2,0},{4,0,2,0},{0,8,2,-1},{1,2,3,.25f}};
+    const auto sky=resolve_light(ctx,5u,{.6f,.8f});
+    auto a=evaluate_light_point(ctx,5u,sky.emission,sky.point,Surface{});
+    require(a.direction.x==.6f && a.pdf==.5f && a.radiance.z==6.f,"keep resolved sky PDF");
+    const auto area=resolve_light(ctx,2u,{});
+    auto b=evaluate_light_point(ctx,2u,area.emission,area.point,Surface{});
+    auto c=evaluate_light_point(ctx,2u,area.emission,area.point,Surface{{0,0,1}});
+    require(b.pdf==1.f && b.radiance.z==3.f && c.pdf==.25f && c.radiance.z==12.f,
+            "each receiver needs its own solid-angle density");
+    tri.p0_nx.w=.25f;
+    tri.p1_ny.w=-.5f;
+    auto p=resolve_light(ctx,2u,{.25f,.5f}).point;
+    require(p.pos.x==1.f && p.pos.y==4.f && p.pos.z==2.f &&
+            p.ng.x==.25f && p.ng.y==-.5f && p.ng.z==-1.f,"packed vertices and normal components");
+    tri.p0_nx={.6f,.8f,0,0};
+    tri.emission_pdf.w=-1.f;
+    auto sun=resolve_light(ctx,2u,{.5f,.5f}).point;
+    require(sun.PDF_pos==-1.f && sun.pos.x==.6f && sun.pos.y==.8f,"preserve delta direction and marker");
+    std::cout<<"PASS shared DI light resolution and per-receiver target inputs\n";
+}
+'''
+    helpers = [definition(source,'struct ResolvedLight {')+';',
+               definition(source,'[[nodiscard]] inline LightEvalContext load_light_point('),
+               definition(source,'[[nodiscard]] inline ResolvedLight resolve_light('),
+               definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point(')]
+    program = program.replace('__CANONICAL__',mocks).replace('__EVALUATE__',constant+'\n'+'\n'.join(helpers))
+    compile_run(program.replace('__CANONICAL_TEST__',fixture).replace('__MAIN__','resolved_test();'),
+                'restir-di-resolved-light')
+
+
 def test_production_directional_sample_uses_discrete_mass_and_infinite_shadow():
     source=COMMON.read_text(encoding='utf-8-sig')
     start=source.index('inline constexpr float environment_ray_distance')

@@ -10,7 +10,7 @@ static_assert(offsetof(reblur::Guide, normal_roughness) == 32u && offsetof(reblu
 // Host pointers are only dereferenced while building an enabled kernel AST.
 // Disabled storage captures no resource and creates no extra GPU expressions.
 struct NativeReblurStorage {
-    Buffer<float4> *diffuse{}, *specular{}, *bypass{};
+    Buffer<float4> *diffuse{}, *specular{};
     Buffer<float> *motion_y{};
     uint pixels{};
     [[nodiscard]] bool enabled() const noexcept { return diffuse != nullptr; }

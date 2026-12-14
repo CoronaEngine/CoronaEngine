@@ -101,3 +101,98 @@ int main() {
 }
 """
     compile_run(program.replace('__SAMPLE__', sample).replace('__SHADOW__', shadow), 'gi-shadow-routes')
+
+
+def test_gi_primary_nee_preserves_draws_without_light_lookup():
+    source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
+    gate = source.index('const bool skip_blocked_eval =')
+    start = source.index('if (!cost_skip_nee && reflection_only_direct')
+    end = source.index('comment("sample bsdf")', start)
+    program = r"""
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#define $if if
+#define $else else
+struct Sampler {
+    std::string calls;
+    void next_1d() { calls += '1'; }
+    void next_2d() { calls += '2'; }
+};
+void run(bool gi, unsigned bounces, bool use_media, bool cost_skip_nee, bool signals) {
+    struct Capture { bool on_signal; } capture{signals};
+    struct { bool restir_direct_split, Ld, restir_shadow_connections; Capture *path_capture; }
+        hc{gi,true,gi,gi ? &capture : nullptr};
+    bool reflection_only_direct=gi, occluded=false;
+    struct { float pos=0, ng=1; } it;
+    struct { float p_light=0; } light_sample;
+    __GATE__
+    if (skip_blocked_eval!=(gi && !use_media && !signals))
+        throw std::runtime_error("wrong visibility optimization mode");
+    Sampler draws;
+    auto sampler=&draws;
+    unsigned samples=0, shadows=0;
+    auto sample_light=[&] { ++samples; sampler->next_1d(); sampler->next_2d(); };
+    auto trace_shadow=[&] { ++shadows; };
+    __ROUTE__
+    bool skip=gi && bounces==0 && !use_media && !cost_skip_nee;
+    if (skip && signals && light_sample.p_light==it.pos)
+        throw std::runtime_error("zero light direction at the origin");
+    if (draws.calls!="12" || samples!=!skip || shadows!=(!skip && !cost_skip_nee) || occluded!=skip)
+        throw std::runtime_error("unexpected light draw, lookup or visibility query");
+}
+int main(){
+    for (bool gi:{true,false}) for (bool media:{true,false})
+        for (bool diagnostic:{true,false}) for (unsigned bounce:{0u,1u,2u})
+            for (bool signals:{true,false}) run(gi,bounce,media,diagnostic,signals);
+    std::cout<<"PASS primary GI light sampling dimensions and secondary visibility\n";
+}
+"""
+    compile_run(program.replace('__GATE__', source[gate:source.index(';',gate)+1])
+                .replace('__ROUTE__', source[start:end]), 'gi-primary-nee')
+
+
+def test_blocked_gi_light_still_samples_continuation():
+    source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
+    guard = source.index('Bool gi_evaluate_direct_light(')
+    start = source.index('auto scatter_eval = [&]')
+    end = source.index('Bool is_delta_light', start)
+    program = r"""
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <type_traits>
+#define $if if
+using Float3 = float;
+using Bool = bool;
+using ScatterEval = int;
+namespace ocarina { using std::isnan; }
+bool any(bool v) { return v; }
+struct MaterialEvaluator {
+    const auto &shading_frame() const { return *this; }
+    float to_local(float v) const { return v; }
+    int sample(float, int &draws) const { return ++draws; }
+};
+struct Phase : MaterialEvaluator {};
+__GUARD__
+template<class SF> void run(bool skip_blocked_eval, bool occluded, float wo, int expected) {
+    SF sf;
+    struct { float wo; } it{wo};
+    int calls=0, sampler=0, ss=0, swl=0;
+    auto evaluate_light=[&]{ return ++calls; };
+    __EVALUATE__
+    if (calls!=expected || scatter_eval!=expected || ss!=1 || sampler!=1)
+        throw std::runtime_error("direct evaluation changed continuation sampling");
+}
+int main() {
+    for (bool blocked : {false,true}) {
+        run<MaterialEvaluator>(true,blocked,1.f,!blocked);
+        run<MaterialEvaluator>(false,blocked,1.f,1);
+        run<Phase>(true,blocked,1.f,1);
+    }
+    run<MaterialEvaluator>(true,false,NAN,0);
+    std::cout<<"PASS only visible GI lights evaluate the material\n";
+}
+"""
+    compile_run(program.replace('__GUARD__', source[guard:balanced(source, guard)])
+                .replace('__EVALUATE__', source[start:end]), 'gi-direct-evaluation')

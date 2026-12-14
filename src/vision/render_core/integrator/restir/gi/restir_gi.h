@@ -24,7 +24,7 @@ struct GIParam {
 
     /// temporal
     uint temporal{1};
-    uint history_limit{};
+    uint history_limit{}, interleaved{};
     float t_dot{};
     float t_depth{};
 
@@ -46,7 +46,7 @@ struct ReSTIRGIReservoir {
 }// namespace vision
 
 OC_PARAM_STRUCT(vision, GIParam, camera_jitter, precise_lobes, denoiser_di_active, denoiser_di_factor, denoiser_gi_factor, max_age, spatial, N,
-                s_dot, s_depth, s_radius, temporal, history_limit,
+                s_dot, s_depth, s_radius, temporal, history_limit, interleaved,
                 t_dot, t_depth, restir_gi_bias_correction, restir_gi_final_visibility, restir_gi_final_mis,
                 restir_gi_permutation, restir_gi_fallback, restir_gi_vary_age, restir_gi_boiling, restir_gi_boiling_strength){};
 
@@ -74,13 +74,14 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v5]")};
+    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v7]")};
     RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
     bool radiance_prepared_{};
     std::string unsupported_backend_;
-    RegistrableBuffer<HitBSDF> restir_gi_proposals_{pipeline()->bindless_array()};
+    // Only direction and PDF cross the Fill / resampling boundary.
+    RegistrableBuffer<float4> restir_gi_proposals_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_bypass_{pipeline()->bindless_array()};
     SP<restir_gi::NativeLightSampler> restir_gi_lights_;
     SP<restir_gi::StandardMaterialInputs> restir_gi_materials_;
@@ -88,12 +89,12 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<uint4> restir_gi_prefix_headers_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
-    Shader<void(GBufferParam, Buffer<uint>)> restir_gi_prefix_build_;
-    Shader<void(uint, ReSTIRGICameraParam, Buffer<uint>)> restir_gi_initial_samples_;
+    Shader<void(GBufferParam, Buffer<uint>, ReSTIRGICameraParam, Buffer<uint>)> restir_gi_prefix_build_;
+    Shader<void(uint, ReSTIRGICameraParam, Buffer<uint>, Buffer<uint>)> restir_gi_initial_samples_;
     ocarina::Buffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
-    mutable Buffer<float4> native_reblur_diffuse_, native_reblur_specular_, native_reblur_bypass_;
+    mutable Buffer<float4> native_reblur_diffuse_, native_reblur_specular_;
     mutable Buffer<float> native_reblur_motion_y_;
 
     RegistrableBuffer<ReSTIRGIStorage> reservoirs_{pipeline()->bindless_array()};
@@ -101,7 +102,7 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<ReSTIRGIPTSurface> surfaces_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPTReference> references_{pipeline()->bindless_array()};
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
-    Shader<void(GIParam, uint, uint2)> spatial_shader_, final_shader_;
+    Shader<void(GIParam, uint, uint2)> spatial_shader_;
     Shader<void(uint)> pt_validation_;
     Buffer<float4> pt_validation_output_;
     mutable bool pt_validation_pending_{};
@@ -132,7 +133,8 @@ class ReSTIRGI final : public ReSTIR {
     void write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept;
     [[nodiscard]] ReSTIRGIReservoirVar candidate(const Uint &index,
                                                const Interaction &receiver) const noexcept;
-    [[nodiscard]] Float target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIReservoirVar &r) const noexcept;
+    [[nodiscard]] Float target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIReservoirVar &r,
+                               const MaterialEvaluator *evaluator = nullptr) const noexcept;
     [[nodiscard]] Bool similar(const restir_gi::PTSurfaceView &a, const restir_gi::PTSurfaceView &b,
                                const Float &normal_threshold, const Float &depth_threshold,
                                const Float &expected_depth, const Bool &fallback = false) const noexcept;
@@ -140,7 +142,6 @@ class ReSTIRGI final : public ReSTIR {
     void initialize(const Uint &frame, const Uint2 &pixel) const noexcept;
     void compile_temporal() noexcept;
     void compile_spatial() noexcept;
-    void compile_final() noexcept;
     void compile_pt_validation() noexcept;
 
 public:
@@ -178,7 +179,7 @@ public:
     [[nodiscard]] BufferView<float4> native_reblur_specular(uint layer) const noexcept {
         return native_reblur_specular_.view(size_t(layer) * pipeline()->pixel_num(), pipeline()->pixel_num());
     }
-    [[nodiscard]] BufferView<float4> native_reblur_bypass() const noexcept { return native_reblur_bypass_.view(); }
+    [[nodiscard]] BufferView<float4> native_reblur_bypass() const noexcept { return restir_gi_prefix_stable_.view(); }
     [[nodiscard]] BufferView<std::byte> native_reblur_prefix() const noexcept {
         return restir_gi_prefix_planes_.view().view_as<std::byte>();
     }
@@ -190,7 +191,7 @@ public:
     }
     [[nodiscard]] restir_gi::NativeReblurStorage native_reblur_storage() const noexcept {
         return native_reblur_enabled_ ? restir_gi::NativeReblurStorage{&native_reblur_diffuse_, &native_reblur_specular_,
-            &native_reblur_bypass_, &native_reblur_motion_y_, pipeline()->pixel_num()} : restir_gi::NativeReblurStorage{};
+            &native_reblur_motion_y_, pipeline()->pixel_num()} : restir_gi::NativeReblurStorage{};
     }
     [[nodiscard]] const restir_gi::NativeLightSampler &restir_gi_lights() const noexcept { return *restir_gi_lights_; }
     [[nodiscard]] restir_gi::StandardMaterialInputs &restir_gi_materials() const noexcept { return *restir_gi_materials_; }

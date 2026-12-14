@@ -40,6 +40,7 @@ SHIM = r'''
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <vector>
 using uint=std::uint32_t;using Uint=uint;using Int=int;using Float=float;using Bool=bool;
 #define $if if
 struct Float3 {float x{},y{},z{};};
@@ -47,6 +48,7 @@ Float3 make_float3(float x,float y,float z){return{x,y,z};}
 Float3 make_float3(float x){return{x,x,x};}
 Float3 operator+(Float3 a,Float3 b){return{a.x+b.x,a.y+b.y,a.z+b.z};}
 Float3 operator-(Float3 a,Float3 b){return{a.x-b.x,a.y-b.y,a.z-b.z};}
+Float3 operator-(Float3 a){return{-a.x,-a.y,-a.z};}
 Float3 operator*(Float3 a,float b){return{a.x*b,a.y*b,a.z*b};}
 Float3 operator*(float b,Float3 a){return a*b;}
 Float3 operator/(Float3 a,float b){return{a.x/b,a.y/b,a.z/b};}
@@ -63,6 +65,7 @@ template<class A,class B> A select(bool p,A a,B b){return p?a:A(b);}
 template<class T,class V>T cast(V v){return static_cast<T>(v);}
 float zero_if_nan_inf(float v){return std::isfinite(v)?v:0.f;}
 namespace ocarina {
+using std::isinf;using std::isnan;
 using ::make_float3;using ::dot;using ::length;using ::normalize;using ::luminance;
 using ::min;using ::max;using ::clamp;using ::abs;using ::round;using ::log2;using ::exp2;
 using ::saturate;using ::select;using ::cast;using ::zero_if_nan_inf;
@@ -80,6 +83,7 @@ struct SurfacePoint {
     Values3 pos,ng;
     SurfacePoint*operator->(){return this;}const SurfacePoint*operator->()const{return this;}
     Float3 normal()const{return ng.as_vec3();}void set_normal(Float3 n){ng.set(n);}
+    bool valid()const{return dot(normal(),normal())!=0;}void set_position(Float3 p){pos.set(p);}
 };
 struct GISample {SurfacePoint sp;Values3 Lo;float age{};};
 __STORAGE__
@@ -155,6 +159,32 @@ void jacobian_test(){
         if(accepted)near(value,fixture[2],1e-7,"accepted Jacobian must clamp to [1/3,3]");
     }
     std::cout<<"PASS jacobian: planar/off-axis geometry, reciprocity, scale, degeneracy and acceptance\n";
+}
+namespace proposal_test {
+struct Float4 {Float3 wi;float w;Float3 xyz()const{return wi;}};
+Float4 make_float4(float x,float y,float z,float w){return{{x,y,z},w};}
+using GISampleVar=GISample;
+__CANDIDATE_RESULT__
+template<class T>struct Buffer {T value;int reads{};T read(uint){++reads;return value;}};
+void check(){
+    CandidateTraceResult empty;
+    Buffer<Float4> restir_gi_proposals_{empty.proposal};
+    Buffer<GISample> samples_{empty.sample};
+    struct {Float3 pos;} receiver{{1,2,3}};
+    auto candidate=[&](uint index) __CANDIDATE_LOAD__;
+    require(candidate(0).M==1 && !samples_.reads,"a rejected draw still counts");
+    restir_gi_proposals_.value.w=0;
+    require(candidate(0).M==0 && !samples_.reads,"a skipped pixel must not read stale samples");
+    restir_gi_proposals_.value={{0,1,0},.25f};
+    auto miss=candidate(0);
+    require(miss.weight==4 && miss.sample.sp.pos[1]==50002 && miss.sample.sp.normal().y==-1,
+            "a miss must reconstruct the endpoint from direction and retain inverse PDF");
+    samples_.value.sp.set_normal({1,0,0});
+    samples_.value.sp.set_position({4,5,6});
+    auto hit=candidate(0);
+    require(hit.sample.sp.pos[1]==5 && hit.sample.sp.normal().x==1,"keep a real endpoint");
+    std::cout<<"PASS ReSTIR GI proposal mass, inverse PDF and endpoint selection\n";
+}
 }
 void gain_test(){
     // For cosine proposals, F=rho*p. ReSTIR GI embeds 1/p only in Lbar;
@@ -234,6 +264,8 @@ void mis_test(){
     std::cout<<"PASS mis: Lambert partition, gain, black/clamps, distinct target/legacy luminance and four colored native MIS fixtures\n";
 }
 struct Receiver {
+    struct { float z{}, w{}; } parameters[6]{};
+    bool interleaved{};
     Float3 normal{0,0,1}, diffuse_guide{.2f,.2f,.2f}, specular_guide{};
     struct { float x{}, y{.4f}; } roughness;
     float depth{8.f};
@@ -264,17 +296,126 @@ void depth_guide_test(){
     require(!accepts(2.f,true),"invalid history cannot supply a temporal sample");
     std::cout<<"PASS ReSTIR GI projected depth, receiver normals, materials and private branch gates\n";
 }
+namespace reuse_pixel_test {
+struct Uint2 {
+    uint x,y;
+    Uint2 xy()const{return *this;}
+    bool operator==(const Uint2&)const=default;
+};
+Uint2 make_uint2(uint x,uint y){return{x,y};}
+Uint2 make_uint2(uint v){return{v,v};}
+Uint2 operator+(Uint2 a,Uint2 b){return{a.x+b.x,a.y+b.y};}
+Uint2 operator&(Uint2 a,Uint2 b){return{a.x&b.x,a.y&b.y};}
+Uint2 operator*(Uint2 a,uint b){return{a.x*b,a.y*b};}
+Uint2 lane;
+Uint2 dispatch_idx(){return lane;}
+__REUSE_PIXEL__
+void check(){
+    // Exercise both sides of the 8-pixel workgroup and 64/128-row stripe boundaries.
+    for(Uint2 size: {Uint2{1,1},{7,129},{8,8},{9,63},{16,64},{19,65},{31,127},
+                     {24,128},{9,129},{25,129},{137,257},{1536,825},{1919,1079},{1920,1080}}){
+        std::vector<unsigned char> visits(size.x*size.y);
+        for(uint y=0;y<size.y;y+=8)for(uint x=0;x<size.x;x+=8){
+            lane={x,y};
+            const auto base=reuse_pixel(size);
+            require((base.x%8==0 && base.y%8==0),"reuse must keep workgroups aligned");
+            if(x+8>size.x || y+8>size.y)
+                require(base==lane,"partial workgroups must stay at their original edges");
+            if(x==8 && y==0 && size.x>=16 && size.y>=128)
+                require(base==Uint2{0,8},"complete stripes must traverse neighboring groups vertically");
+            for(uint dy=0;dy<8;dy++)for(uint dx=0;dx<8;dx++){
+                lane={x+dx,y+dy};
+                const auto pixel=reuse_pixel(size);
+                require(pixel==base+Uint2{dx,dy},"all 64 lanes must stay together in local order");
+                const bool inside=lane.x<size.x && lane.y<size.y;
+                require(inside==(pixel.x<size.x && pixel.y<size.y),"padding must never exchange with valid pixels");
+                if(inside)require(++visits[pixel.y*size.x+pixel.x]==1,"duplicate reuse pixel");
+            }
+        }
+        require(std::all_of(visits.begin(),visits.end(),[](auto n){return n==1;}),"missing reuse pixel");
+    }
+    std::cout<<"PASS ReSTIR GI spatial pixel permutation, padded edges and 8x8 lane order\n";
+}
+}
 struct History {
     static constexpr uint InvalidUI32 = ~0u;
-    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32;
+    class ReservoirHistory __RESERVOIR_HISTORY__;
+    ReservoirHistory history_;
+    __GI_PARAM__
+    struct ReSTIRGICameraParam {uint interleave_age_limit{};};
+    static constexpr uint GIInterleavePeriod=__PERIOD__;
+    bool native=true;
+    bool inspecting=false;
+    bool native_reblur_enabled()const{return native;}
+    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32, limit=0;
     void reset() __RESET_HISTORY__
-    bool dispatch(uint frame, bool reuse, uint jitter) {
-        struct { bool temporal; uint camera_jitter; } param{reuse, jitter};
+    bool dispatch(uint frame_index, bool reuse, uint jitter, uint neighbors=4, uint age=30) {
+        GIParam param;
+        param.temporal=reuse; param.camera_jitter=jitter;
+        param.history_limit=10; param.N=neighbors; param.max_age=age; param.t_depth=.1f;
         __DISPATCH_HISTORY__
+        __INTERLEAVE_GATE__
+        limit=camera.interleave_age_limit;
+        require(bool(param.interleaved)==bool(limit),"spatial adaptation must follow the queue gate");
         return param.temporal;
     }
 };
+using GIParam=History::GIParam;
+template<class T>using Var=T;
+namespace vision::restir_gi {using PTSurfaceView=Receiver;}
+__INTERLEAVE_HELPERS__
+Receiver stored_receiver(Receiver s) {
+    constexpr uint PtInterleavedBit=__INTERLEAVED_BIT__;
+    s.interleaved=interleaved_receiver(s);
+    __PACK_IDENTITY__
+    struct {struct {uint z;} encoded_view;} p{{identity}};
+    s.interleaved=false;
+    __UNPACK_IDENTITY__
+    return s;
+}
+uint history_mass(const Receiver &surface, uint limit, bool interleaved=true, uint mass=50) {
+    GIParam param;
+    param.history_limit=limit; param.interleaved=interleaved;
+    struct {uint M;} history{mass};
+    __HISTORY_CLAMP__
+    return history.M;
+}
+uint search_budget(uint requested, uint M, bool interleaved, bool spatial=true, Receiver surface={}) {
+    History::GIParam param;
+    param.N=requested; param.spatial=spatial; param.interleaved=interleaved; param.history_limit=10;
+    struct { uint M; } input{M};
+    __SPATIAL_BUDGET__
+    return count;
+}
 void history_test(){
+    Receiver primary;
+    primary.plane_hash=1;
+    primary.parameters[0].w=.4f;
+    primary=stored_receiver(primary);
+    require(primary.plane_hash==1,"sampling mode must not change the plane identity");
+    require(history_mass(primary,10)==2,"sparse history mass must follow the new path rate");
+    require(history_mass(primary,6)==1&&history_mass(primary,18)==3,"scale with the history setting");
+    require(history_mass(primary,10,true,1)==1,"never create missing history");
+    require(history_mass(primary,10,false)==10,"full-rate history must be unchanged");
+    require(search_budget(4,1,true,true,primary)==4&&search_budget(4,2,true,true,primary)==2,
+            "spatial maturity must match the temporal cap for sparse draws");
+    auto edge=primary;edge.parameters[0].w=.2f;
+    edge=stored_receiver(edge);
+    edge.parameters[0].w=.199951171875f; // 0.2 stored as binary16
+    require(history_mass(edge,10)==2,"material packing must not reclassify an interleaved receiver");
+    auto full=primary;full.parameters[4].z=.1f;
+    require(history_mass(stored_receiver(full),10)==10,"transmissive receivers trace every frame");
+    full=primary;full.parameters[1].w=.8f;
+    require(history_mass(stored_receiver(full),10)==10,"metals trace every frame");
+    full=primary;full.parameters[0].w=.1f;
+    require(history_mass(stored_receiver(full),10)==10,"smooth receivers trace every frame");
+    full=primary;full.plane_hash=5;
+    require(history_mass(stored_receiver(full),10)==10,"delta prefixes trace every frame");
+    require(search_budget(4,9,true)==4,"young reservoirs need the full search");
+    require(search_budget(4,10,true)==2,"mature reservoirs use half the budget");
+    require(search_budget(3,11,true)==2,"round up odd budgets");
+    require(search_budget(4,10,false)==4,"other rendering modes retain the budget");
+    require(search_budget(4,10,true,false)==0,"spatial off must stay off");
     History history;
     require(!history.dispatch(0,true,0),"the first frame must start with cold history");
     require(history.dispatch(1,true,0),"the next frame may reuse a matching lattice");
@@ -284,14 +425,38 @@ void history_test(){
     require(history.dispatch(6,true,1),"consecutive matching frames must resume temporal reuse");
     history.reset();
     require(!history.dispatch(7,true,1),"explicit reset must clear previously accepted history");
+    History stagger;
+    for(uint frame=0;frame<History::GIInterleavePeriod;++frame){
+        stagger.dispatch(frame,true,0);
+        require(!stagger.limit,"initial frames must trace full-rate GI");
+    }
+    require(stagger.dispatch(History::GIInterleavePeriod,true,0)&&stagger.limit==30,"history should allow staggered GI");
+    stagger.inspecting=true;
+    stagger.dispatch(History::GIInterleavePeriod+1,true,0);
+    require(!stagger.limit,"debugger needs unpermuted pixels");
+    stagger.inspecting=false;
+    stagger.dispatch(100,true,0);require(!stagger.limit,"a gap requires a fresh path");
+    stagger.dispatch(101,false,0);require(!stagger.limit,"temporal off requires a fresh path");
+    stagger.dispatch(102,true,0,0);require(!stagger.limit,"no neighbors requires a fresh path");
+    stagger.dispatch(103,true,0,4,1);require(!stagger.limit,"short-lived history requires a fresh path");
+    stagger.native=false;
+    stagger.dispatch(104,true,0);require(!stagger.limit,"non-REBLUR rendering must stay full rate");
+    stagger.native=true;
+    stagger.dispatch(105,true,1);stagger.dispatch(106,true,1);
+    require(!stagger.limit,"jittered samples must stay full rate");
+    stagger.dispatch(107,true,0);require(!stagger.limit,"lattice change must trace a fresh path");
+    stagger.dispatch(108,true,0);require(stagger.limit==30,"compatible history must resume");
+    stagger.reset();stagger.dispatch(109,true,0);require(!stagger.limit,"reset must trace a fresh path");
     std::cout<<"PASS ReSTIR GI frame continuity, camera sampling lattice, temporal switch and reset\n";
 }
 int main(int argc,char**argv){
     try{
         require(argc==2,"choose analytical fixture");std::string which=argv[1];
-        if(which=="codec")codec_test();else if(which=="jacobian")jacobian_test();
+        if(which=="proposal")proposal_test::check();
+        else if(which=="codec")codec_test();else if(which=="jacobian")jacobian_test();
         else if(which=="gain")gain_test();else if(which=="mis")mis_test();
         else if(which=="depth")depth_guide_test();else if(which=="history")history_test();
+        else if(which=="reuse_pixel")reuse_pixel_test::check();
         else require(false,"unknown fixture");return 0;
     }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
 }
@@ -308,9 +473,31 @@ def _binary():
     helpers = source[start:end]
     header = HEADER.read_text(encoding='utf-8-sig')
     program = SHIM.replace('__PRODUCTION_HELPERS__', helpers)
+    result = HEADER.with_name('restir_gi_candidate.h').read_text(encoding='utf-8-sig')
+    program = program.replace('__CANDIDATE_RESULT__', _struct(result, 'CandidateTraceResult'))
+    candidate = body(source, 'ReSTIRGIReservoirVar ReSTIRGI::candidate(')[1]
+    # Exercise the actual proposal and endpoint logic before normal / radiance quantization.
+    load = candidate[:candidate.index('Uint2 encoded =')] + candidate[candidate.index('r.weight = 1.f /'):]
+    program = program.replace('__CANDIDATE_LOAD__', load)
     program = program.replace('__SIMILAR__', body(source, 'Bool ReSTIRGI::similar(')[1])
-    dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch_reuse(')[1]
-    program = program.replace('__DISPATCH_HISTORY__', dispatch[1:dispatch.index('uint2 padded')])
+    program = program.replace('__REUSE_PIXEL__', ''.join(body(source, 'Uint2 reuse_pixel(')))
+    common = (HEADER.parent.parent / 'common.h').read_text(encoding='utf-8-sig')
+    program = program.replace('__RESERVOIR_HISTORY__', body(common, 'class ReservoirHistory')[1])
+    program = program.replace('__GI_PARAM__', _struct(header, 'GIParam'))
+    period = source.split('constexpr uint GIInterleavePeriod = ', 1)[1].split(';', 1)[0]
+    program = program.replace('__PERIOD__', period)
+    program = program.replace('__INTERLEAVE_HELPERS__', source[source.index('constexpr uint GIInterleavePeriod = '):source.index('float3 unpack_gi_normal_host')])
+    pt = (HEADER.parent / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
+    program = program.replace('__INTERLEAVED_BIT__', pt.split('constexpr uint PtInterleavedBit = ', 1)[1].split(';', 1)[0])
+    program = program.replace('__PACK_IDENTITY__', pt[pt.index('Uint identity ='):pt.index('p.encoded_view =')])
+    program = program.replace('__UNPACK_IDENTITY__', pt[pt.index('s.plane_hash = p.encoded_view'):pt.index('s.valid = (p.encoded_view')])
+    temporal = body(source, 'void ReSTIRGI::compile_temporal(')[1]
+    program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
+    spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
+    program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('auto neighbor_pixel')].replace('$if', 'if'))
+    dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch(')[1]
+    program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):dispatch.index('const char *stage_profile')])
+    program = program.replace('__INTERLEAVE_GATE__', dispatch[dispatch.index('ReSTIRGICameraParam camera;'):dispatch.index('const float4x4 world_to_camera')])
     program = program.replace('__RESET_HISTORY__', body(source, 'void ReSTIRGI::reset_history(')[1])
     program = program.replace('__STORAGE__', _struct(header, 'ReSTIRGIStorage'))
     program = program.replace('__RESERVOIR__', _struct(header, 'ReSTIRGIReservoir'))
@@ -348,6 +535,10 @@ def test_restir_gi_transport_gain_and_black_stream_mass():
     _run('gain')
 
 
+def test_restir_gi_proposal_mass_pdf_and_endpoint():
+    _run('proposal')
+
+
 def test_restir_gi_final_mis_partition_and_clamp_boundaries():
     _run('mis')
 
@@ -359,9 +550,13 @@ def test_restir_gi_temporal_lattice_and_reset():
     _run('history')
 
 
+def test_restir_gi_spatial_pixel_permutation_and_padded_workgroups():
+    _run('reuse_pixel')
+
+
 if __name__ == '__main__':
     try:
-        for fixture in ('codec', 'jacobian', 'gain', 'mis', 'depth', 'history'):
+        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'reuse_pixel'):
             _run(fixture)
     except SkipTest as reason:
         print(reason)

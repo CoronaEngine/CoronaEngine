@@ -590,7 +590,9 @@ BindlessArray &FrameBuffer::bindless_array() noexcept {
 }
 
 void FrameBuffer::prepare_motion_history() noexcept {
-    prepare_motion_depth();
+    // GBuffer overwrites every pixel. Reuse the allocation made by prepare()
+    // or update_resolution(), including when invalidating geometry history.
+    auto_manage_motion_depth(true);
     auto resource = pipeline()->geometry().gpu_resource();
     if (motion_geometry_ == resource.get() && motion_build_ == resource->build_count()) return;
     // Rebuilt/replaced geometry may reuse instance/primitive indices for different

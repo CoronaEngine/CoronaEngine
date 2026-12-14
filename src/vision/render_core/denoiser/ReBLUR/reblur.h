@@ -59,7 +59,7 @@ class ReBLUR : public Denoiser {
 #ifdef VISION_REBLUR_EDSL
     SP<EdslReblur> edsl_;
     NativeCameraParams native_camera_;
-    Shader<void(GuidePackParam)> prepare_and_pack_;
+    Shader<void(GuidePackParam)> prepare_and_pack_, pack_prefix_;
     bool fuse_guides_{true};
     bool compact_guides_{true};
 #endif
@@ -96,7 +96,7 @@ public:
     [[nodiscard]] CommandBatch dispatch(RealTimeDenoiseInput &input) noexcept override;
     void render_sub_UI(Widgets *widgets) noexcept override;
 #ifdef VISION_REBLUR_EDSL
-    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, edsl_, native_camera_, prepare_and_pack_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, coverage_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
+    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, edsl_, native_camera_, prepare_and_pack_, pack_prefix_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, coverage_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
 #else
     VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, scene_settings_, settings_override_, coverage_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
 #endif

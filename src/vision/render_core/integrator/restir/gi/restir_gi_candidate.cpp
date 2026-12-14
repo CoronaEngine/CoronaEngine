@@ -85,10 +85,9 @@ using namespace ocarina;
     return result;
 }
 
-void queue_pt_plane(const PrefixStorage &storage, const Uint &plane, const RayVar &ray,
-                    const Float3 &beta, const Uint &depth, const Float &distance,
-                    const Uint &branch, const Bool &dominant, const Bool &ideal_path, const Float &eta_scale,
-                    const Float4x4 &matrix) {
+ReSTIRGIPrefixPlaneVar make_pt_plane(const RayVar &ray, const Float3 &beta, const Uint &depth,
+                                     const Float &distance, const Uint &branch, const Bool &dominant,
+                                     const Bool &ideal_path, const Float &eta_scale, const Float4x4 &matrix) {
     ReSTIRGIPrefixPlaneVar node;
     node.hit_words = as<uint4>(make_float4(matrix[0].xyz(), matrix[1].x));
     node.virtual_position = make_float4(matrix[1].yz(), matrix[2].xy());
@@ -97,13 +96,24 @@ void queue_pt_plane(const PrefixStorage &storage, const Uint &plane, const RayVa
     node.throughput_flags = make_float4(beta, matrix[2].z);
     node.interiors_branch = make_uint4(as<uint>(eta_scale), cast<uint>(ideal_path), branch,
                                       select(dominant, PrefixDominantBit, 0u));
-    storage.write(plane, node);
+    return node;
+}
+
+Uint2 pack_motion(const Var<ReSTIRGICameraParam> &camera, const Float3 &position, const Float3 &previous) {
+    Float4x4 world_to_camera = make_float4x4(camera.columns[0u], camera.columns[1u], camera.columns[2u], camera.columns[3u]);
+    Float4x4 camera_to_raster = make_float4x4(camera.columns[4u], camera.columns[5u], camera.columns[6u], camera.columns[7u]);
+    Float3 current_view = transform_point(world_to_camera, position);
+    Float3 current_raster = transform_point(camera_to_raster, current_view / current_view.z);
+    auto &sensor = Toolkit::scene().sensor();
+    Float2 motion = current_raster.xy() - sensor->prev_raster_coord(previous).xy();
+    return make_uint2(f32tof16(motion.x) | (f32tof16(motion.y) << 16u), f32tof16(sensor->prev_linear_depth(previous) - current_view.z));
 }
 
 }// namespace
 
-Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
-                       const Var<GBufferParam> &gbuffer) noexcept {
+Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
+                       const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
+                       ReSTIRGIPrefixAuxVar &aux, const PrimaryReceiver &primary) noexcept {
     const auto &geometry = Toolkit::geometry();
     const auto &swl = env.sampled_wavelengths();
     auto &lights = Toolkit::renderer().light_sampler();
@@ -114,14 +124,16 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     camera.org_min.w = 0.f;
     Uint4 header = make_uint4(PrefixQueued, PrefixInvalid, PrefixInvalid, 3u);
     Uint dominant_plane = 3u;
-    Float3 previous_receiver = make_float3(0.f);
+    // Camera receivers have unit throughput. Fill supplies the sampled
+    // throughput only for receivers reached through a delta prefix.
+    aux.prefix_throughput = make_float4(1.f);
     Float3 stable = make_float3(0.f);
-    queue_pt_plane(storage, Uint{0u}, camera, Float3{make_float3(1.f)}, Uint{0u}, Float{0.f},
-                   Uint{1u}, Bool{true}, Bool{true}, Float{1.f}, identity());
+    // Plane zero is consumed immediately. Only a split needs the queue.
+    auto first_plane = make_pt_plane(camera, Float3{make_float3(1.f)}, Uint{0u}, Float{0.f},
+                                     Uint{1u}, Bool{true}, Bool{true}, Float{1.f}, identity());
     Uint limit = min(env.integrator()->runtime_suffix_depth() + 1u, 5u);
-    $for(plane, 3u) {
-        $if(header[plane] != PrefixQueued) { $continue; };
-        auto queued = storage.read(plane);
+    auto trace_plane = [&](const Uint &plane, bool camera_plane) {
+        auto queued = camera_plane ? first_plane : storage.read(plane);
         Float4x4 matrix = unpack_transform(queued);
         Float3 beta = queued.throughput_flags.xyz();
         Float eta_scale = as<float>(queued.interiors_branch.x);
@@ -131,9 +143,21 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
         Bool ideal_path = queued.interiors_branch.y != 0u;
         Float3 origin = queued.origin_distance.xyz(), direction = queued.direction_vertex.xyz();
         RayVar ray = make_ray(origin, direction, NativeMaxRayTravel);
-        $if(plane == 0u) { ray = camera; };
+        if (camera_plane) ray = camera;
+        // Fill consumes the original camera hit once, including a miss.
+        // A null boundary can restart at depth zero with a new ray.
+        Bool camera_pending = camera_plane;
         $loop {
-            auto hit = geometry.trace_closest(ray);
+            TriangleHitVar hit;
+            Bool camera_segment = camera_pending;
+            if (primary) {
+                $if(camera_segment) {
+                    hit = gbuffer.visibility_buffer.read(dispatch_id());
+                    camera_pending = false;
+                } $else { hit = geometry.trace_closest(ray); };
+            } else {
+                hit = geometry.trace_closest(ray);
+            }
             depth += 1u;
             Float3 point = ray->origin() + ray->direction() * Toolkit::scene().world_diameter();
             Interaction it{false};
@@ -141,6 +165,8 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             Float3 shading_normal = make_float3(0.f, 0.f, 1.f);
             Float3 guide_diffuse = make_float3(0.f), guide_specular = make_float3(0.f);
             Float roughness = 1.f;
+            Float2 reuse_roughness;
+            Float3 reuse_diffuse, reuse_specular;
             $if(hit->is_miss()) {
                 $if(gi_prefix_stable_emission_allowed(ideal_path, depth, branch, first_reflection_covered_by_di)) {
                     LightSampleContext ref; ref.pos = ray->origin(); ref.ng = ray->direction();
@@ -171,8 +197,12 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                         bsdf.denoiser_factors(it.wo, d, s);
                         guide_diffuse = max(Toolkit::spectrum()->linear_srgb(d, swl), make_float3(.04f));
                         guide_specular = max(Toolkit::spectrum()->linear_srgb(s, swl), make_float3(.04f));
-                        Float2 r;
-                        bsdf.reuse_material(d, s, r); roughness = r.y;
+                        bsdf.reuse_material(d, s, reuse_roughness);
+                        roughness = reuse_roughness.y;
+                        if (primary) {
+                            reuse_diffuse = Toolkit::spectrum()->linear_srgb(d, swl);
+                            reuse_specular = Toolkit::spectrum()->linear_srgb(s, swl);
+                        }
                     }
                     Bool t = lobes.lobes[0].valid, r = lobes.lobes[1].valid;
                     Bool next_ideal_path = ideal_path && BxDFFlag::is_specular(bsdf.flag());
@@ -185,9 +215,9 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                                 auto next_matrix = transform_frame(matrix, bsdf.shading_frame().x,
                                     bsdf.shading_frame().y, bsdf.shading_frame().z,
                                     lobe.wi, ray->direction(), lobe.transmission);
-                                queue_pt_plane(storage, Uint{k + 1u}, it.spawn_ray(lobe.wi),
+                                storage.write(Uint{k + 1u}, make_pt_plane(it.spawn_ray(lobe.wi),
                                     beta * lobe.weight.vec3(), depth, travelled, (branch << 2u) | (k + 1u),
-                                    Bool{k == 0u}, next_ideal_path, eta_scale * sqr(lobe.eta), next_matrix);
+                                    Bool{k == 0u}, next_ideal_path, eta_scale * sqr(lobe.eta), next_matrix));
                                 header[k + 1u] = PrefixQueued;
                             }
                             consumed = true;
@@ -239,7 +269,25 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             header[plane] = branch;
             $if(gi_prefix_receiver_eligible(hit->is_hit(), consumed, has_remainder) && (dominant_plane == 3u || dominant)) {
                 dominant_plane = plane;
-                previous_receiver = previous_virtual_point;
+                if (motion_camera) {
+                    aux.packed_motion = pack_motion(*motion_camera, virtual_point, previous_virtual_point);
+                    aux.plane = plane;
+                }
+                if (primary) {
+                    // Only the physical primary shares the complete receiver
+                    // with Fill. Delta prefixes still require ordinary PT.
+                    $if(camera_segment && first_reflection_covered_by_di) {
+                        PTSurfaceView receiver;
+                        receiver.it = it; receiver.hit = hit;
+                        receiver.depth = view_depth; receiver.plane_hash = branch;
+                        receiver.valid = gi_principled::captured(it.material_id());
+                        for (uint i = 0; i < 6; ++i) receiver.parameters[i] = gi_principled::row(i);
+                        receiver.normal = shading_normal;
+                        receiver.diffuse_guide = reuse_diffuse; receiver.specular_guide = reuse_specular;
+                        receiver.roughness = reuse_roughness;
+                        primary(receiver);
+                    };
+                }
             };
             if (storage.denoiser.enabled()) {
                 // Plane0 still filters residual camera-path radiance when its
@@ -265,11 +313,14 @@ Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             $break;
         };
     };
+    // The camera plane is always present. Only a split enqueues two children.
+    trace_plane(Uint{0u}, true);
+    $if(header.y == PrefixQueued) {
+        $for(child, 2u) { trace_plane(child + 1u, false); };
+    };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
     storage.headers.write(dispatch_id(), header);
-    storage.stable_radiance.write(dispatch_id(), make_float4(zero_if_nan_inf(stable), 0.f));
-    if (storage.denoiser.enabled()) storage.denoiser.bypass->write(dispatch_id(), make_float4(zero_if_nan_inf(stable), 0.f));
-    return previous_receiver;
+    return make_float4(zero_if_nan_inf(stable), 0.f);
 }
 
 }

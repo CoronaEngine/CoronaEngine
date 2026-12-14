@@ -14,8 +14,7 @@ namespace vision {
 struct ReSTIRGIPTSurface {
     float4 position_depth{};
     uint4 frame{}, encoded_view{};
-    array<uint, 9> material{};
-    array<uint, 3> guides{};
+    uint4 colors{}, material{}, guides{};
 };
 static_assert(sizeof(ReSTIRGIPTSurface) == 96u);
 // Explicit validation only, never allocated by normal rendering.
@@ -25,7 +24,7 @@ struct ReSTIRGIPTReference {
 };
 static_assert(sizeof(ReSTIRGIPTReference) == 256u);
 }
-OC_STRUCT(vision, ReSTIRGIPTSurface, position_depth, frame, encoded_view, material, guides) {};
+OC_STRUCT(vision, ReSTIRGIPTSurface, position_depth, frame, encoded_view, colors, material, guides) {};
 OC_STRUCT(vision, ReSTIRGIPTReference, fields, identity, metadata, hit_words) {};
 
 namespace vision::restir_gi {
@@ -43,8 +42,7 @@ namespace vision::restir_gi {
     return normalize(n);
 }
 [[nodiscard]] inline Uint standard_r11(const Float3 &rgb) noexcept {
-    Uint2 half = pack_storage_half4(make_float4(rgb, 0.f));
-    Uint r = half.x & 0xffffu, g = half.x >> 16u, b = half.y & 0xffffu;
+    Uint r = f32tof16(rgb.x), g = f32tof16(rgb.y), b = f32tof16(rgb.z);
     return ((r << 17u) & 0xffe00000u) | ((g << 6u) & 0x001ffc00u) | ((b >> 5u) & 0x000003ffu);
 }
 [[nodiscard]] inline Float3 standard_unr11(const Uint &rgb) noexcept {
@@ -62,21 +60,31 @@ struct PTSurfaceView {
     Float2 roughness{make_float2(1.f)};
     Float depth{0.f};
     Uint plane_hash{0u};
-    Bool valid{false};
+    Bool valid{false}, interleaved{false};
     std::array<Float4, 6> parameters{make_float4(0.f), make_float4(0.f), make_float4(0.f),
                                    make_float4(0.f), make_float4(0.f), make_float4(0.f)};
 
     void load_parameters() const noexcept {
         for (uint i = 0u; i < 6u; ++i) gi_principled::row(i) = parameters[i];
     }
-    [[nodiscard]] Float3 f(const Float3 &wi, const SampledWavelengths &swl) const noexcept {
+    template<typename F>
+    void with_evaluator(const SampledWavelengths &swl, F &&evaluate) const noexcept {
         gi_principled::CompilationScope decode{true};
         load_parameters();
-        Float3 result = make_float3(0.f);
         Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
             auto bsdf = material->create_evaluator(it, swl);
-            result = Toolkit::spectrum()->linear_srgb(bsdf.evaluate(it.wo, wi, MaterialEvalMode::F).f, swl);
+            evaluate(bsdf);
         });
+    }
+
+    [[nodiscard]] Float3 f(const Float3 &wi, const SampledWavelengths &swl,
+                           const MaterialEvaluator *evaluator = nullptr) const noexcept {
+        auto response = [&](const MaterialEvaluator &bsdf) {
+            return Toolkit::spectrum()->linear_srgb(bsdf.evaluate(it.wo, wi, MaterialEvalMode::F).f, swl);
+        };
+        if (evaluator) return response(*evaluator);
+        Float3 result = make_float3(0.f);
+        with_evaluator(swl, [&](const MaterialEvaluator &bsdf) { result = response(bsdf); });
         return result;
     }
     // Final MIS evaluates a roughened copy of the complete receiver. The
@@ -90,12 +98,9 @@ struct PTSurfaceView {
         return rough.f(wi, swl);
     }
     [[nodiscard]] PTEval evaluate(const Float3 &wi, const SampledWavelengths &swl) const noexcept {
-        gi_principled::CompilationScope decode{true};
-        load_parameters();
         PTEval result;
-        Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
-            auto bsdf = material->create_evaluator(it, swl);
-            Float3 total = Toolkit::spectrum()->linear_srgb(bsdf.evaluate(it.wo, wi, MaterialEvalMode::F).f, swl);
+        with_evaluator(swl, [&](const MaterialEvaluator &bsdf) {
+            Float3 total = f(wi, swl, &bsdf);
             Float3 fraction = bsdf.specular_fraction_rgb(it.wo, wi);
             result.specular = total * fraction;
             result.diffuse = total - result.specular;
@@ -104,25 +109,31 @@ struct PTSurfaceView {
     }
 };
 
+// Plane identity uses the low 24 branch bits and a plane index (0..2).
+// Preserve the sampling decision made before FP16 material quantization.
+constexpr uint PtInterleavedBit = 1u << 31u;
+
 [[nodiscard]] inline ReSTIRGIPTSurfaceVar pack_pt_surface(const PTSurfaceView &s) noexcept {
+    auto pack_pair = [](const Float2 &v) { return f32tof16(v.x) | (f32tof16(v.y) << 16u); };
     ReSTIRGIPTSurfaceVar p;
     $if(s.valid) {
         p.position_depth = make_float4(s.it.pos, s.depth);
-        p.frame = make_uint4(pack_storage_half2(standard_oct(normalize(s.it.ng))),
-            pack_storage_half2(standard_oct(s.it.shading.z)),
-            pack_storage_half2(standard_oct(s.it.shading.x)), s.it.material_id());
+        p.frame = make_uint4(pack_pair(standard_oct(normalize(s.it.ng))),
+            pack_pair(standard_oct(s.it.shading.z)),
+            pack_pair(standard_oct(s.it.shading.x)), s.it.material_id());
         Float handedness = sign(dot(cross(s.it.shading.z, s.it.shading.x), s.it.shading.y));
-        Uint2 view = pack_storage_half4(make_float4(s.it.wo, handedness));
-        p.encoded_view = make_uint4(view, s.plane_hash, as<uint>(s.parameters[5].w) | gi_principled::ValidBit);
-        for (uint i = 0u; i < 4u; ++i) p.material[i] = standard_r11(s.parameters[i].xyz());
-        p.material[4u] = pack_storage_half2(make_float2(s.parameters[0].w, s.parameters[1].w));
-        p.material[5u] = pack_storage_half2(s.parameters[4].xy());
-        p.material[6u] = pack_storage_half2(s.parameters[4].zw());
-        p.material[7u] = pack_storage_half2(make_float2(s.parameters[2].w, s.parameters[5].x));
-        p.material[8u] = pack_storage_half2(make_float2(s.parameters[3].w, s.parameters[5].y));
-        p.guides[0u] = standard_r11(s.diffuse_guide);
-        p.guides[1u] = standard_r11(s.specular_guide);
-        p.guides[2u] = pack_storage_half2(s.roughness);
+        Uint2 view = make_uint2(pack_pair(s.it.wo.xy()), pack_pair(make_float2(s.it.wo.z, handedness)));
+        Uint identity = s.plane_hash | select(s.interleaved, PtInterleavedBit, 0u);
+        p.encoded_view = make_uint4(view, identity, as<uint>(s.parameters[5].w) | gi_principled::ValidBit);
+        for (uint i = 0u; i < 4u; ++i) p.colors[i] = standard_r11(s.parameters[i].xyz());
+        p.material.x = pack_pair(make_float2(s.parameters[0].w, s.parameters[1].w));
+        p.material.y = pack_pair(s.parameters[4].xy());
+        p.material.z = pack_pair(s.parameters[4].zw());
+        p.material.w = pack_pair(make_float2(s.parameters[2].w, s.parameters[5].x));
+        p.guides.x = pack_pair(make_float2(s.parameters[3].w, s.parameters[5].y));
+        p.guides.y = standard_r11(s.diffuse_guide);
+        p.guides.z = standard_r11(s.specular_guide);
+        p.guides.w = pack_pair(s.roughness);
     };
     return p;
 }
@@ -137,19 +148,20 @@ struct PTSurfaceView {
     s.it.shading.y = normalize(cross(s.it.shading.z, s.it.shading.x)) * view.w;
     s.it.set_material(p.frame.w);
     s.normal = s.it.shading.z;
-    s.plane_hash = p.encoded_view.z;
+    s.plane_hash = p.encoded_view.z & ~PtInterleavedBit;
+    s.interleaved = (p.encoded_view.z & PtInterleavedBit) != 0u;
     s.valid = (p.encoded_view.w & gi_principled::ValidBit) != 0u;
-    Float2 rm = unpack_storage_half2(p.material[4u]);
-    Float2 sw = unpack_storage_half2(p.material[7u]), cw = unpack_storage_half2(p.material[8u]);
-    s.parameters[0] = make_float4(standard_unr11(p.material[0u]), rm.x);
-    s.parameters[1] = make_float4(standard_unr11(p.material[1u]), rm.y);
-    s.parameters[2] = make_float4(standard_unr11(p.material[2u]), sw.x);
-    s.parameters[3] = make_float4(standard_unr11(p.material[3u]), cw.x);
-    s.parameters[4] = make_float4(unpack_storage_half2(p.material[5u]), unpack_storage_half2(p.material[6u]));
+    Float2 rm = unpack_storage_half2(p.material.x);
+    Float2 sw = unpack_storage_half2(p.material.w), cw = unpack_storage_half2(p.guides.x);
+    s.parameters[0] = make_float4(standard_unr11(p.colors.x), rm.x);
+    s.parameters[1] = make_float4(standard_unr11(p.colors.y), rm.y);
+    s.parameters[2] = make_float4(standard_unr11(p.colors.z), sw.x);
+    s.parameters[3] = make_float4(standard_unr11(p.colors.w), cw.x);
+    s.parameters[4] = make_float4(unpack_storage_half2(p.material.y), unpack_storage_half2(p.material.z));
     s.parameters[5] = make_float4(sw.y, cw.y, 0.f, as<float>(p.encoded_view.w));
-    s.diffuse_guide = standard_unr11(p.guides[0u]);
-    s.specular_guide = standard_unr11(p.guides[1u]);
-    s.roughness = unpack_storage_half2(p.guides[2u]);
+    s.diffuse_guide = standard_unr11(p.guides.y);
+    s.specular_guide = standard_unr11(p.guides.z);
+    s.roughness = unpack_storage_half2(p.guides.w);
     return s;
 }
 
@@ -196,6 +208,8 @@ struct PTSurfaceView {
     return s;
 }
 
-[[nodiscard]] Float3 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
-                                     const Var<GBufferParam> &gbuffer) noexcept;
+using PrimaryReceiver = std::function<void(PTSurfaceView &)>;
+[[nodiscard]] Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
+                                     const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
+                                     ReSTIRGIPrefixAuxVar &aux, const PrimaryReceiver &primary) noexcept;
 }

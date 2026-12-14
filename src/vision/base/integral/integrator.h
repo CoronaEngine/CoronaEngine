@@ -242,19 +242,16 @@ public:
 
     void compile_path_tracing(bool lobe_signals = true) noexcept;
     [[nodiscard]] CommandBatch path_tracing(const PTParam &param, uint2 res) const noexcept;
-    template<typename... Args>
-    [[nodiscard]] SampledSpectrum direct_light_mis(Args &&...args) const noexcept {
-        switch (mis_mode_) {
-            case MISMode::EBSDF: {
-                return direct_lighting(OC_FORWARD(args)...) * 0.f;
-            }
-            case MISMode::ELight: {
-                return direct_lighting(OC_FORWARD(args)..., false);
-            }
-            default: break;
-        }
-        return direct_lighting(OC_FORWARD(args)...);
-    };
+    template<typename SF, typename SS>
+    [[nodiscard]] SampledSpectrum direct_light_mis(const Interaction &it, const SF &sf, const LightSample &ls,
+                                                   const Bool &occluded, TSampler &sampler,
+                                                   const SampledWavelengths &swl, SS &ss,
+                                                   bool skip_blocked_eval = false) const noexcept {
+        auto direct = direct_lighting(it, sf, ls, occluded, sampler, swl, ss,
+                                      mis_mode_ != MISMode::ELight, skip_blocked_eval);
+        if (mis_mode_ == MISMode::EBSDF) return direct * 0.f;
+        return direct;
+    }
 
     [[nodiscard]] SampledSpectrum evaluate_miss(RayState &rs, const Float3 &normal,
                                                 const Float &scatter_pdf, const Uint &bounces,
@@ -275,7 +272,8 @@ public:
     template<typename SF, typename SS>
     static SampledSpectrum direct_lighting(const Interaction &it, const SF &sf, LightSample ls,
                                            Bool occluded, TSampler &sampler,
-                                           const SampledWavelengths &swl, SS &ss, bool mis = true);
+                                           const SampledWavelengths &swl, SS &ss, bool mis = true,
+                                           bool skip_blocked_eval = false);
 };
 
 }// namespace vision

@@ -252,7 +252,21 @@ struct HitWords{uint x=7,y=8,z=std::bit_cast<uint>(.25f),w=std::bit_cast<uint>(.
 struct Float4{Float3 direction=make_float3(0,0,-1);float w=3;Float3 xyz()const{return direction;}};
 struct Node{HitWords hit_words;Float4 direction_vertex;struct{uint w{};}interiors_branch;};
 using ReSTIRGIPrefixPlaneVar=Node;
-struct Storage{std::array<Node,3>nodes;Node read(uint i)const{return nodes[i];}};
+using Uint4=std::array<uint,4>;
+struct Storage{
+    struct Headers {
+        Uint4 value{1,21,6,0};
+        Uint4 read(uint pixel) const {
+            if(pixel!=37u) throw std::runtime_error("wrong emission header pixel");
+            return value;
+        }
+    } headers;
+    std::array<Node,3>nodes;
+    Node read(uint i,uint pixel)const{
+        if(pixel!=37u)throw std::runtime_error("wrong compacted path pixel");
+        return nodes[i];
+    }
+};
 struct TriangleHitVar{
     uint inst_id=7,prim_id=8;Float2 bary{.25f,.5f};
     const TriangleHitVar*operator->()const{return this;}bool is_miss()const{return prim_id==InvalidUI32;}bool is_hit()const{return!is_miss();}
@@ -265,7 +279,9 @@ void require(bool v,const char*m){if(!v)throw std::runtime_error(m);}
 '''
     checks = r'''
 int main(){try{
-    Capture capture;Storage storage;std::array<uint,3>header{1,21,6};
+    for(bool signals:{false,true}){
+    Capture capture;Storage storage;auto &header=storage.headers.value;
+    const uint index=37u;
     for(uint p=0u;p<3u;++p)
         restir_gi::pt_prefix_store_controls(storage.nodes[p],p==0u?1u:p==2u?2u:3u,false,true);
     bool ideal_prefix=true,sampled_stable_event=false;uint sampled_branch=21;
@@ -289,6 +305,7 @@ int main(){try{
     reset();header={1,21,6};restir_gi::pt_prefix_store_controls(storage.nodes[1],3u,false,true);
     hit.inst_id=hit.prim_id=storage.nodes[1].hit_words.x=storage.nodes[1].hit_words.y=InvalidUI32;
     emit();require(sampled_stable.x==7,"represented environment miss missing");
+    }
     std::cout<<"PASS actual callback hit/miss, direct exclusion, pruning, identity, suffix isolation and shared-ancestor exact-once capture\n";
     return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

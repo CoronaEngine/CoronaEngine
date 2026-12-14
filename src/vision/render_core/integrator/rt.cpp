@@ -29,6 +29,7 @@ namespace vision {
 struct NativeReblurComposeParam {
     BufferDesc<float4> di_diffuse, di_specular, di_bypass, gi_bypass, output;
     BufferDesc<float4> gi_diffuse0, gi_specular0, gi_diffuse1, gi_specular1, gi_diffuse2, gi_specular2;
+    BufferDesc<uint4> gi_headers;
     float direct_factor{1.f}, indirect_factor{1.f};
 };
 struct ReSTIRDILobeStageParam {
@@ -38,7 +39,7 @@ struct ReSTIRDILobeStageParam {
 }
 OC_PARAM_STRUCT(vision, NativeReblurComposeParam, di_diffuse, di_specular, di_bypass,
                 gi_bypass, output, gi_diffuse0, gi_specular0, gi_diffuse1, gi_specular1,
-                gi_diffuse2, gi_specular2, direct_factor, indirect_factor) {};
+                gi_diffuse2, gi_specular2, gi_headers, direct_factor, indirect_factor) {};
 OC_PARAM_STRUCT(vision, ReSTIRDILobeStageParam, diffuse, specular, bypass, factor) {};
 
 namespace vision {
@@ -414,8 +415,15 @@ public:
                 Float3 direct = p.di_diffuse.read(i).xyz() + p.di_specular.read(i).xyz() + p.di_bypass.read(i).xyz();
                 Float3 indirect = p.gi_bypass.read(i).xyz();
                 indirect += p.gi_diffuse0.read(i).xyz(); indirect += p.gi_specular0.read(i).xyz();
-                indirect += p.gi_diffuse1.read(i).xyz(); indirect += p.gi_specular1.read(i).xyz();
-                indirect += p.gi_diffuse2.read(i).xyz(); indirect += p.gi_specular2.read(i).xyz();
+                // Only absent branches are guaranteed zero. A miss can have
+                // an invalid denoising guide but still carry raw radiance.
+                Uint4 headers = p.gi_headers.read(i);
+                $if(headers.y != restir_gi::PrefixInvalid && headers.y != restir_gi::PrefixQueued) {
+                    indirect += p.gi_diffuse1.read(i).xyz(); indirect += p.gi_specular1.read(i).xyz();
+                };
+                $if(headers.z != restir_gi::PrefixInvalid && headers.z != restir_gi::PrefixQueued) {
+                    indirect += p.gi_diffuse2.read(i).xyz(); indirect += p.gi_specular2.read(i).xyz();
+                };
                 p.output.write(i, make_float4(direct * p.direct_factor + indirect * p.indirect_factor, 1.f));
             };
             native_reblur_compose_ = device().compile(compose_native, "REBLUR-ComposePhysicalDI-PrivateGI");
@@ -759,6 +767,9 @@ public:
                 stream << synchronize() << commit();
             prepare_native_di_denoiser(physical_di_settings);
             begin_denoise_timing(stream);
+            // Start tracing while the host builds the four REBLUR dispatch
+            // lists. The timing callback and all consumers stay on this stream.
+            if (!cur_stage_profile_.enabled) stream << commit();
             auto physical = denoise_input();
             physical.use_stable_planes = false;
             physical.layer_count = 1u; physical.layer_index = 0u;
@@ -783,6 +794,7 @@ public:
             p.di_diffuse = dd.descriptor(); p.di_specular = ds.descriptor();
             p.di_bypass = restir_di_->denoiser_bypass().descriptor();
             p.gi_bypass = indirect_->native_reblur_bypass().descriptor();
+            p.gi_headers = indirect_->native_reblur_headers().descriptor();
             p.output = frame_buffer().rt_buffer().view().descriptor();
             p.direct_factor = di_settings_->factor(); p.indirect_factor = indirect_->factor();
             p.gi_diffuse0 = indirect_->native_reblur_diffuse(0u).descriptor();

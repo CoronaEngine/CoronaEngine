@@ -448,6 +448,8 @@ struct PTPathCapture {
     std::function<void(const Float3 &, const Float3 &, const Float &, const Float &,
                        const Uint &, bool)> on_signal;
     std::function<void(const Interaction &, const TriangleHitVar &, const MaterialEvaluator &,
+                       const Uint &, const SampledSpectrum &)> on_surface;
+    std::function<void(const Interaction &, const TriangleHitVar &, const MaterialEvaluator &,
                        const BSDFSample &, const Uint &, const SampledSpectrum &)> on_sample;
     std::function<void(const Interaction &)> on_endpoint;
     // Already weighted camera-path emitter/miss contributions. Empty observers
