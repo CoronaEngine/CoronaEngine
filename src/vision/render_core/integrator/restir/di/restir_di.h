@@ -377,7 +377,10 @@ class ReSTIRDI final : private Toolkit {
                         const auto sample = restir_di::sample_light(ctx, reservoir.light_index, surface, reservoir->uv());
                         const Float3 weighted_radiance = sample.radiance * reservoir.weight;
                         $if(sample.distance > 0.f && any(weighted_radiance > make_float3(0.f))) {
-                            $if(restir_di::visible(surface, sample)) {
+                            // Pairwise has already checked every contributing light at this receiver.
+                            Bool visible = true;
+                            if (bias_mode != 2u) visible = restir_di::visible(surface, sample);
+                            $if(visible) {
                                 materials.dispatch(it.material_id(), [&](const Material *material) {
                                     auto bsdf = material->create_evaluator(it, swl);
                                     $if(restir_di::reflection_supported(bsdf, it.wo, sample.direction)) {
