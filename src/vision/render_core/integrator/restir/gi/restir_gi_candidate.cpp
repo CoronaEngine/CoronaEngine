@@ -132,10 +132,8 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     auto first_plane = make_pt_plane(camera, Float3{make_float3(1.f)}, Uint{0u}, Float{0.f},
                                      Uint{1u}, Bool{true}, Bool{true}, Float{1.f}, identity());
     Uint limit = min(env.integrator()->runtime_suffix_depth() + 1u, 5u);
-    $for(plane, 3u) {
-        $if(header[plane] != PrefixQueued) { $continue; };
-        auto queued = first_plane;
-        $if(plane != 0u) { queued = storage.read(plane); };
+    auto trace_plane = [&](const Uint &plane, bool camera_plane) {
+        auto queued = camera_plane ? first_plane : storage.read(plane);
         Float4x4 matrix = unpack_transform(queued);
         Float3 beta = queued.throughput_flags.xyz();
         Float eta_scale = as<float>(queued.interiors_branch.x);
@@ -145,10 +143,10 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
         Bool ideal_path = queued.interiors_branch.y != 0u;
         Float3 origin = queued.origin_distance.xyz(), direction = queued.direction_vertex.xyz();
         RayVar ray = make_ray(origin, direction, NativeMaxRayTravel);
-        $if(plane == 0u) { ray = camera; };
+        if (camera_plane) ray = camera;
         // Fill consumes the original camera hit once, including a miss.
         // A null boundary can restart at depth zero with a new ray.
-        Bool camera_pending = plane == 0u;
+        Bool camera_pending = camera_plane;
         $loop {
             TriangleHitVar hit;
             Bool camera_segment = camera_pending;
@@ -314,6 +312,11 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             storage.write(plane, node);
             $break;
         };
+    };
+    // The camera plane is always present. Only a split enqueues two children.
+    trace_plane(Uint{0u}, true);
+    $if(header.y == PrefixQueued) {
+        $for(child, 2u) { trace_plane(child + 1u, false); };
     };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
     storage.headers.write(dispatch_id(), header);

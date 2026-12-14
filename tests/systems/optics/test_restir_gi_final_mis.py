@@ -95,6 +95,8 @@ struct Reservoir{Sample sample;float weight{};uint M{1};};
 struct Interaction{Float3 pos{};};
 struct Evaluation{Float3 diffuse{},specular{};};
 struct Surface{
+    Interaction it;
+    bool valid{true};
     Evaluation selected{make_float3(.7f),make_float3(.3f)};
     Evaluation fresh{make_float3(.25f),make_float3(.75f)};
     Float3 selected_rough{make_float3(1)},fresh_rough{make_float3(1)};
@@ -105,15 +107,29 @@ struct Surface{
     }
 };
 struct Params{uint restir_gi_final_visibility{},restir_gi_final_mis{1};};
-struct Result{Float3 diffuse,specular;float distance;};
+struct Result{Float3 diffuse,specular;float distance;uint fresh_reads;};
 struct FinalShading{
     SampledWavelengths sampled_wavelengths()const{return{};}
     int restir_gi_materials()const{return 0;}
-    Result combine_production(Surface surface,Reservoir selected,Reservoir fresh,Params param={})const{
-        Interaction it;float hit_distance=0;
+    Result combine_production(Surface surface,Reservoir reused,Reservoir proposed,Params param={})const{
+        float hit_distance=0;
+        const Uint index=17u;
+        Uint fresh_reads=0;
+        auto read=[&](Uint i,Uint slice){
+            require(i==index&&slice==1u,"expected this receiver's selected reservoir");
+            return reused;
+        };
+        auto candidate=[&](Uint i,const Interaction&receiver){
+            require(i==index && &receiver==&surface.it,"fresh sample belongs to the current receiver");
+            ++fresh_reads;
+            return proposed;
+        };
 __FINAL_COMBINATION__
-        hit_distance=hit_distance*selected_weight+initial_distance*initial_weight;
-        return{diffuse_result,specular_result,hit_distance};
+                hit_distance=hit_distance*selected_weight+initial_distance*initial_weight;
+                return{diffuse_result,specular_result,hit_distance,fresh_reads};
+            };
+        };
+        return{{},{},0.f,fresh_reads};
     }
 };
 Reservoir reservoir(Float3 position,float radiance,float weight){
@@ -122,7 +138,10 @@ Reservoir reservoir(Float3 position,float radiance,float weight){
 void final_test(const std::string&which){
     Surface surface;auto selected=reservoir({0,0,2},4,.5f),fresh=reservoir({3,0,0},6,.5f);
     Params param;
-    if(which=="directions"){
+    if(which=="invalid_surface")surface.valid=false;
+    else if(which=="empty")selected.M=0u;
+    else if(which=="coincident")selected.sample.sp.p={};
+    else if(which=="directions"){
         surface.selected={make_float3(2),make_float3(2)};
         surface.fresh_rough=make_float3(4);
     }else if(which=="missing"){
@@ -138,6 +157,13 @@ void final_test(const std::string&which){
         surface.selected_rough=surface.fresh_rough=make_float3(0);
     }else if(which=="off")param.restir_gi_final_mis=0;
     auto r=FinalShading{}.combine_production(surface,selected,fresh,param);
+    if(which=="invalid_surface"||which=="empty"||which=="coincident"){
+        require(r.fresh_reads==0u,"unusable selected reservoirs must not read the fresh sample");
+        near(r.diffuse.x+r.specular.x,0.,"no selected direction gives no MIS transport");
+        near(r.distance,0.,"no selected direction gives no hit distance");
+        return;
+    }
+    if(param.restir_gi_final_mis)require(r.fresh_reads==1u,"final MIS must read the fresh sample exactly once");
     if(which=="lambert"){
         near(r.diffuse.x,1.31875,"equal true/rough final diffuse must use 7/8 reused plus 1/8 fresh");
         near(r.specular.x,.80625,"equal true/rough final specular split");
@@ -199,7 +225,7 @@ def _binary():
     pt = (BASE / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
     material = (ROOT / 'src/vision/base/scattering/gi_principled_parameters.h').read_text(encoding='utf-8-sig')
     flags = '\n'.join(line for line in material.splitlines() if line.startswith('inline constexpr uint '))
-    start = source.index('Float3 direction = normalize(', source.index('void ReSTIRGI::compile_final()'))
+    start = source.index('$if(surface.valid)', source.index('void ReSTIRGI::compile_final()'))
     end = source.index('Float3 prefix =', start)
     helpers = '\n'.join(_function(source, name) for name in ('Float luminance_legacy(', 'Float mis_initial_weight('))
     rough = _function(pt, '[[nodiscard]] Float3 f_roughness_clamp(')
@@ -218,7 +244,10 @@ def _binary():
     return binary
 
 
-@pytest.mark.parametrize('fixture', ['lambert', 'directions', 'missing', 'interleaved', 'tiny', 'delta', 'sharp', 'off', 'rough'])
+@pytest.mark.parametrize('fixture', [
+    'lambert', 'directions', 'missing', 'interleaved', 'tiny', 'delta', 'sharp', 'off', 'rough',
+    'invalid_surface', 'empty', 'coincident',
+])
 def test_production_final_mis(fixture):
     result = subprocess.run([str(_binary()), fixture], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr

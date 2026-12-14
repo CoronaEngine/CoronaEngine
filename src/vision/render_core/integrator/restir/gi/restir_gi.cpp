@@ -532,7 +532,6 @@ void ReSTIRGI::compile_final() noexcept {
         $if(surface.valid) {
             const auto &it = surface.it;
             auto selected = read(index, 1u);
-            auto fresh = candidate(index, it);
             $if(selected.M != 0u && length_squared(selected.sample.sp->position() - it.pos) > 0.f) {
                 Float3 direction = normalize(selected.sample.sp->position() - it.pos);
                 hit_distance = length(selected.sample.sp->position() - it.pos);
@@ -542,6 +541,8 @@ void ReSTIRGI::compile_final() noexcept {
                 $if(param.restir_gi_final_visibility != 0u) {
                     li *= cast<float>(!restir_gi::native_occluded(it, selected.sample.sp->position(), restir_gi_materials(), sampled_wavelengths()));
                 };
+                // Only a usable reservoir needs the fresh sample for final MIS.
+                auto fresh = candidate(index, it);
                 Float selected_weight = 1.f, initial_weight = 0.f;
                 Float3 fresh_diffuse = make_float3(0.f), fresh_specular = make_float3(0.f);
                 Float initial_distance = 0.f;
@@ -1070,6 +1071,14 @@ void ReSTIRGI::compile_initial_samples() noexcept {
         ? string_view{endpoint_normal_override} : string_view{"shading-facing"};
     OC_ERROR_IF(endpoint_normal_mode != "geometric" && endpoint_normal_mode != "geometric-facing" &&
                 endpoint_normal_mode != "shading-facing", "Unknown GI endpoint normal diagnostic.");
+    // Without a normal input, gi_unoriented_shading_normal returns the
+    // interpolated normal for every material. Skip the extra dispatch at
+    // GI endpoints only when this holds for the entire compiled scene.
+    bool mapped_normals = false;
+    scene().materials().for_each_instance([&](const SP<Material> &material) {
+        const auto *slot = material->input_slot("normal");
+        mapped_normals |= slot && slot->valid();
+    });
     OC_INFO_FORMAT("GI endpoint normal diagnostic: mode={}, material_normal={}, native_grazing_adjust={}",
                    endpoint_normal_mode, endpoint_normal_mode == "shading-facing", endpoint_normal_mode == "shading-facing");
     OC_INFO_FORMAT("GI Fill transport: camera PT with history-guided suffix sampling, counters={}", count_work);
@@ -1418,9 +1427,13 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                     // The endpoint callback precedes ordinary material
                     // evaluation. Read the deterministic unoriented normal;
                     // no BSDF sample, throughput, PDF or RNG is changed.
-                    scene().materials().dispatch(it.material_id(), [&](const Material *material) {
-                        normal = material->gi_unoriented_shading_normal(it, sampled_wavelengths()) * side;
-                    });
+                    if (!mapped_normals) {
+                        normal = it.shading.normal() * side;
+                    } else {
+                        scene().materials().dispatch(it.material_id(), [&](const Material *material) {
+                            normal = material->gi_unoriented_shading_normal(it, sampled_wavelengths()) * side;
+                        });
+                    }
                     // Native Bridge::loadSurface first orients Ns by the
                     // geometric front-face test, then adjustShadingNormal
                     // blends it towards the oriented Ng below NdotV=.1.
@@ -1517,7 +1530,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             }
         }
     };
-    kernel.function()->set_block_dim(64u, 1u, 1u);
+    kernel.function()->set_block_dim(32u, 1u, 1u);
     restir_gi_initial_samples_ = device().compile(kernel, "ReSTIR GI shared PT initial candidates");
 }
 
