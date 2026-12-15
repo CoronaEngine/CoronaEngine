@@ -6,6 +6,7 @@ here beside the generator so the two cannot drift.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,22 +52,72 @@ class BlueprintRuntime:
         self.ctx = ctx
         self.modules = []
         self._active = []
+        self._directory = None
+        self._signatures = {}
 
     # ---- loading -------------------------------------------------------
     def load(self, directory):
         """Load every ``*.py`` module in `directory`; returns how many loaded."""
         self.clear()
         folder = Path(directory)
+        self._directory = folder
         if not folder.is_dir():
             return 0
-        for path in sorted(folder.glob("*.py")):
-            if path.name.startswith("."):
-                continue
+        for path in self._module_paths(folder):
+            self._signatures[path] = self._digest(path)
             module = self._load_one(path)
             if module is not None:
                 self.modules.append(module)
+        self.modules.sort(key=lambda module: module.path)
         logger.info("event=blueprint.loaded modules=%d", len(self.modules))
         return len(self.modules)
+
+    @staticmethod
+    def _module_paths(folder):
+        return [path for path in sorted(folder.glob("*.py"))
+                if not path.name.startswith(".")]
+
+    @staticmethod
+    def _digest(path):
+        try:
+            return hashlib.sha256(path.read_bytes()).digest()
+        except OSError:
+            return None
+
+    def reload_changed(self):
+        """Reload modules whose file changed; returns how many files were applied.
+
+        The game stays alive: no ``start`` replay, unchanged modules keep their state, and
+        waiting generators of a replaced/removed module are cancelled. A module that fails to
+        compile keeps its previous version loaded.
+        """
+        if self._directory is None or not self._directory.is_dir():
+            return 0
+        current = {path: self._digest(path) for path in self._module_paths(self._directory)}
+        removed = {path for path in self._signatures if path not in current}
+        if removed:
+            self._signatures = {path: value for path, value in self._signatures.items()
+                                if path not in removed}
+            self._drop_modules(removed)
+        changed = len(removed)
+        for path, digest in current.items():
+            if self._signatures.get(path) == digest:
+                continue
+            self._signatures[path] = digest
+            module = self._load_one(path)
+            if module is None:
+                continue
+            self._drop_modules({path})
+            self.modules.append(module)
+            self.modules.sort(key=lambda item: item.path)
+            changed += 1
+        if changed:
+            logger.info("event=blueprint.reloaded changed=%d", changed)
+        return changed
+
+    def _drop_modules(self, paths):
+        self.modules = [module for module in self.modules if module.path not in paths]
+        self._active = [entry for entry in self._active if entry.module.path not in paths]
 
     def _load_one(self, path):
         try:
@@ -99,6 +150,8 @@ class BlueprintRuntime:
     def clear(self):
         self.modules = []
         self._active = []
+        self._directory = None
+        self._signatures = {}
 
     def module_ids(self):
         return [module.blueprint_id for module in self.modules]

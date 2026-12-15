@@ -44,7 +44,8 @@ std::vector<InputEvent> drain_input_events();
 
 // Game input ownership. 0 = gameplay: SDL events go into this queue and the Web page
 // receives none. 1 = ui: SDL events still go to the Web page (menus, text fields) and
-// the queue stays empty. The UI frame applies the side effects (cursor lock, text input).
+// the queue stays empty. 2 = editor Play: SDL events go to both the queue and the Web
+// page, so the editor can still receive Stop / Shift+F5 while the game runs.
 void set_game_input_mode(int mode);
 int game_input_mode();
 

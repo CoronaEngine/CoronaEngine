@@ -243,6 +243,14 @@ def test_game_info_reports_the_session(tmp_path):
     assert payload["ui"] is False
 
 
+def test_editor_play_uses_the_shared_input_mode(tmp_path):
+    runtime, context, engine, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
+    runtime._gameplay_mode = game_runtime.EDITOR_PLAY
+
+    runtime.menu({"open": False})
+    assert feed.modes == [game_runtime.EDITOR_PLAY]
+
+
 def test_the_project_path_comes_from_the_environment(monkeypatch):
     monkeypatch.delenv("CORONA_GAME_PROJECT", raising=False)
     assert game_runtime.game_project_from_environment() is None
