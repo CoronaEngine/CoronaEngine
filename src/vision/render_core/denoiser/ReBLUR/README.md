@@ -23,11 +23,8 @@ The EDSL same-input replay target is `corona_vision_reblur_replay`, built from
 `tests/integration/test_vision_reblur_replay.cpp`. Use
 `REBLUR_REPLAY_WIDTH/HEIGHT` (defaults 1280/720). It uploads immutable inputs once,
 runs three independent histories with 64 warmup and 32 measured frames, and
-downloads outputs after measurement. `REBLUR_REPLAY_OUTPUT_DIR` optionally saves
-the final RGBA32F buffers. `tools/reblur_compare_replay.py` validates the input,
-settings and camera fingerprints before comparing per-pass GPU timings;
-`tools/reblur_compare_outputs.py` compares the saved outputs. A sum of pass queries
-is reported separately from a continuous GPU interval.
+downloads outputs after measurement. Set `REBLUR_REPLAY_OUTPUT_DIR` to save
+the final diffuse and specular RGBA32F buffers for each layer.
 
 `corona_vision_reblur_edsl_tests` checks typed image storage, integer gathers,
 matrix and parameter contracts, and queued resizing. The scheduler tests compare
