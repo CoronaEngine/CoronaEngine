@@ -84,6 +84,14 @@ def _import_flags(actor):
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
+def _texture(value):
+    texture = {"path": str(value.get("path", "")), "encoding": str(value.get("encoding", "srgb"))}
+    for key in ("uv", "wrap", "filter"):
+        if key in value:
+            texture[key] = value[key]
+    return texture
+
+
 def _slot(value):
     """Lower one appearance expression into a `MaterialSlot`, or None when unexpressible."""
     if isinstance(value, bool) or value is None:
@@ -100,8 +108,7 @@ def _slot(value):
         return None
     kind = value.get("kind")
     if kind == "image":
-        return {"texture": {"path": str(value.get("path", "")),
-                            "encoding": str(value.get("encoding", "srgb"))}}
+        return {"texture": _texture(value)}
     if kind == "sqrt":
         inner = value.get("a")
         slot = _slot(inner)
@@ -158,8 +165,7 @@ def appearance_desc(actor):
         desc[key] = slot
     normal = principled.get("normal")
     if isinstance(normal, dict) and normal.get("kind") == "image":
-        desc["normal"] = {"path": str(normal.get("path", "")),
-                          "encoding": str(normal.get("encoding", "srgb"))}
+        desc["normal"] = _texture(normal)
     return desc if len(desc) > 2 else None
 
 

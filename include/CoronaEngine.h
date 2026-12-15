@@ -8,6 +8,7 @@
 // header and no third-party dependency other than ktm is exposed.
 // ============================================================================
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -311,6 +312,9 @@ struct MaterialTexture {
     std::string path;
     std::string encoding{"srgb"};  ///< "srgb" or "linear"
     std::optional<std::uint64_t> resource_id;
+    std::array<float, 9> uv{1, 0, 0, 0, 1, 0, 0, 0, 1};  ///< Row-major affine UV transform
+    std::string wrap{"repeat"};      ///< repeat, clamp, mirror or black
+    std::string filter{"bilinear"};  ///< bilinear or nearest
 };
 
 struct MaterialSlot {

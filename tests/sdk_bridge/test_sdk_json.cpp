@@ -89,6 +89,36 @@ void test_actor_desc_nested() {
     CHECK(!actor.materials[0].metallic.has_value());  // 缺省 = 继承模型
 }
 
+void test_material_texture_mapping() {
+    Json input = Json::parse(R"({"appearance": {
+        "base_color": {"texture": {"resource_id": 17, "uv": [20,0,0.25,0,80,-1,0,0,1],
+                                   "wrap": "mirror", "filter": "nearest"}},
+        "normal": {"path": "normal.png"}
+    }})");
+    const Json encoded = to_json(actor_desc_from(input))["appearance"];
+    const auto& texture = encoded.at("base_color").at("texture");
+    CHECK(texture.at("resource_id") == 17);
+    CHECK(texture.at("uv") == input["appearance"]["base_color"]["texture"]["uv"]);
+    CHECK(texture.at("wrap") == "mirror");
+    CHECK(texture.at("filter") == "nearest");
+    const auto& normal = encoded.at("normal");
+    CHECK(normal.at("uv") == Json::array({1,0,0,0,1,0,0,0,1}));
+    CHECK(normal.at("wrap") == "repeat");
+    CHECK(normal.at("filter") == "bilinear");
+
+    for (const auto& invalid : {Json::array({1,2}), Json::array({1,0,0,0,true,0,0,0,1}),
+                                Json::array({1,0,0,0,1e80,0,0,0,1})}) {
+        input["appearance"]["normal"]["uv"] = invalid;
+        bool threw = false;
+        try {
+            (void)actor_desc_from(input);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+}
+
 void test_invalid_body() {
     bool threw = false;
     try {
@@ -171,6 +201,7 @@ int main() {
     test_transform_defaults();
     test_actor_desc_defaults();
     test_actor_desc_nested();
+    test_material_texture_mapping();
     test_invalid_body();
     test_material_partial();
     test_argument_extraction();

@@ -13,6 +13,8 @@
 
 #include <CoronaEngine.h>
 
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <stdexcept>
@@ -80,6 +82,7 @@ inline bool encode_into(Json& out, bool value);
 inline bool encode_into(Json& out, const std::string& value);
 inline bool encode_into(Json& out, ktm::fvec3 value);
 inline bool encode_into(Json& out, Color4 value);
+inline bool encode_into(Json& out, const std::array<float, 9>& value);
 inline bool encode_into(Json& out, BodyType value);
 template <std::size_t N>
 bool encode_into(Json& out, const bool (&value)[N]);
@@ -99,6 +102,7 @@ inline bool decode_into(const Json& in, bool& out);
 inline bool decode_into(const Json& in, std::string& out);
 inline bool decode_into(const Json& in, ktm::fvec3& out);
 inline bool decode_into(const Json& in, Color4& out);
+inline bool decode_into(const Json& in, std::array<float, 9>& out);
 inline bool decode_into(const Json& in, BodyType& out);
 template <std::size_t N>
 bool decode_into(const Json& in, bool (&out)[N]);
@@ -147,6 +151,10 @@ inline bool encode_into(Json& out, ktm::fvec3 value) {
 }
 inline bool encode_into(Json& out, Color4 value) {
     out = Json::array({value.r, value.g, value.b, value.a});
+    return true;
+}
+inline bool encode_into(Json& out, const std::array<float, 9>& value) {
+    out = value;
     return true;
 }
 inline bool encode_into(Json& out, BodyType value) {
@@ -241,6 +249,18 @@ inline bool decode_into(const Json& in, Color4& out) {
         throw std::runtime_error("color must be a 4-element array");
     }
     out = Color4{in[0].get<float>(), in[1].get<float>(), in[2].get<float>(), in[3].get<float>()};
+    return true;
+}
+inline bool decode_into(const Json& in, std::array<float, 9>& out) {
+    if (!in.is_array() || in.size() != out.size()) {
+        throw std::runtime_error("texture uv must be a 9-element array");
+    }
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        if (!in[i].is_number() || !std::isfinite(in[i].get<float>())) {
+            throw std::runtime_error("texture uv must contain finite numbers");
+        }
+        out[i] = in[i].get<float>();
+    }
     return true;
 }
 inline bool decode_into(const Json& in, BodyType& out) {
@@ -465,6 +485,9 @@ struct schema<MaterialTexture> {
         field("path", &MaterialTexture::path),
         field("encoding", &MaterialTexture::encoding),
         field("resource_id", &MaterialTexture::resource_id),
+        field("uv", &MaterialTexture::uv),
+        field("wrap", &MaterialTexture::wrap),
+        field("filter", &MaterialTexture::filter),
     };
 };
 

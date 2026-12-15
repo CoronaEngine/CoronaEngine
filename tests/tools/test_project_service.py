@@ -307,6 +307,44 @@ def test_import_preserves_zero_specular(engine, imported_light):
     assert actor["materials"][0].get("specular_factor") == 0.0
 
 
+def test_import_keeps_preloaded_checker_mapping(engine, tmp_path, monkeypatch):
+    from archive import geometry_cache
+
+    monkeypatch.setattr(geometry_cache, "cache_root", lambda: tmp_path / "geometry")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(engine, "do_texture_import", lambda path: 73, raising=False)
+    source = tmp_path / "checker.xml"
+    source.write_text("""
+        <scene version="3.0.0">
+          <shape type="rectangle">
+            <bsdf type="diffuse">
+              <texture name="reflectance" type="checkerboard">
+                <transform name="to_uv"><scale x="20" y="80"/></transform>
+              </texture>
+            </bsdf>
+          </shape>
+        </scene>
+    """, encoding="utf-8")
+    imported = project_service.import_scene(str(source))
+    actor = engine.actors[next(iter(imported["actors"].values()))]
+    texture = actor["appearance"]["base_color"]["texture"]
+    assert texture["resource_id"] == 73
+    assert texture["uv"] == [20, 0, 0, 0, 80, 0, 0, 0, 1]
+    assert texture["wrap"] == "repeat"
+    assert texture["filter"] == "nearest"
+
+
+def test_material_mapping_is_per_slot_even_with_a_shared_image():
+    image = dict(kind="image", path="shared.pfm", encoding="linear",
+                 uv=[1, 0, .25, 0, -1, 1, 0, 0, 1], wrap="mirror", filter="nearest")
+    material = dict(base_color=dict(kind="multiply", a=image, b=[.1, .2, .3]),
+                    normal=dict(image, wrap="clamp", filter="bilinear"))
+    desc = live.appearance_desc({"material": {"principled": material}})
+    texture = desc["base_color"]["texture"]
+    assert texture == {key: value for key, value in image.items() if key != "kind"}
+    assert desc["normal"] == dict(texture, wrap="clamp", filter="bilinear")
+
+
 def test_import_does_not_add_daylight_to_area_lights(engine, imported_light):
     environment = engine.environments.get(imported_light["scene"], {})
     assert environment.get("sun_intensity") == 0.0

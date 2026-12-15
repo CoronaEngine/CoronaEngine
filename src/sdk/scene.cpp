@@ -314,7 +314,8 @@ using SdkJson = nlohmann::json;
 
 SdkJson texture_node(const Corona::Sdk::MaterialTexture& texture) {
     SdkJson node{{"kind", "image"},
-                 {"encoding", texture.encoding.empty() ? "srgb" : texture.encoding}};
+                 {"encoding", texture.encoding.empty() ? "srgb" : texture.encoding},
+                 {"uv", texture.uv}, {"wrap", texture.wrap}, {"filter", texture.filter}};
     if (texture.resource_id) {
         node["resource_id"] = *texture.resource_id;
     } else {
