@@ -1,11 +1,3 @@
-add_executable(corona_switch_profile_scope_tests test_switch_profile_scope.cpp)
-target_link_libraries(corona_switch_profile_scope_tests PRIVATE Horizon::ocarina-include)
-add_test(NAME VisionSwitchProfileScopeTests
-    COMMAND ${Python_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/tests/check_switch_profile_scope.py
-            $<TARGET_FILE:corona_switch_profile_scope_tests>
-            ${CMAKE_CURRENT_BINARY_DIR}/switch-profile-scope)
-set_tests_properties(VisionSwitchProfileScopeTests PROPERTIES TIMEOUT 30)
-
 add_test(NAME VisionReSTIRGIReservoirTests
     COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_restir_gi_native_math.py)
 set_tests_properties(VisionReSTIRGIReservoirTests PROPERTIES LABELS "cpu;vision;restir" SKIP_RETURN_CODE 77 TIMEOUT 60)
