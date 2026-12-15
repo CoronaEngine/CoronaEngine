@@ -165,7 +165,10 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
     auto& manager = BrowserManager::instance();
     auto& io = ImGui::GetIO();
     const bool game = game_mode_enabled();
-    const bool game_ui = game && game_input_mode() != 0;
+    const int input_mode = game_input_mode();
+    const bool game_ui = game && input_mode != 0;
+    const bool editor_play = !game && input_mode == 2;
+    const bool route_game = (game && !game_ui) || editor_play;
     apply_game_input_mode(context.window, game, game_ui);
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -189,8 +192,9 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
             captured_tab_ = -1;
             *context.active_tab_id = -1;
         }
-        if (game && !game_ui) {
-            // Gameplay: the engine owns the keyboard and mouse; the Web page sees nothing.
+        if (route_game) {
+            // Gameplay: the game owns input. Standalone games hide the Web page; editor
+            // Play (mode 2) lets the page keep receiving input so Stop stays reachable.
             if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
                 enqueue_game_key(event);
             } else if (event.type == SDL_EVENT_MOUSE_MOTION ||
@@ -199,7 +203,7 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
                        event.type == SDL_EVENT_MOUSE_WHEEL) {
                 enqueue_game_mouse(event);
             }
-            continue;
+            if (!editor_play) continue;
         }
         auto* active = manager.get_tab(*context.active_tab_id);
         if (!active || !active->cef_visible || !active->client) continue;

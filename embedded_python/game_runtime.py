@@ -9,6 +9,7 @@ restart reopens the project; save/load persists the player and blueprint variabl
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -30,6 +31,9 @@ GAME_SIGNAL_NAMES = ("game.info", "game.quit", "game.menu", "game.restart",
 
 GAMEPLAY = 0
 UI = 1
+# In-process editor Play: SDL input is queued for the game *and* the editor page keeps
+# receiving it, so the user can click Stop / press Shift+F5 while the game is running.
+EDITOR_PLAY = 2
 
 SAVE_FORMAT = "corona.game-save/1"
 SAVE_FILE = "save.json"
@@ -66,7 +70,8 @@ class GameRuntime:
     def __init__(self, *, call=None, open_project=None, close_project=None,
                  context_factory=None, runtime_factory=None, clock=None,
                  take_input=None, set_input_mode=None, config_loader=None,
-                 controller_factory=None):
+                 controller_factory=None, scan_interval=0.5, reload_debounce=0.3,
+                 watch_blueprints=True, gameplay_mode=GAMEPLAY):
         self._call = call or bridge.call
         self._open_project = open_project or project_service.open_project
         self._close_project = close_project or project_service.close_project
@@ -103,6 +108,13 @@ class GameRuntime:
         self._look_dy = 0.0
         self._last = None
         self._attempts = 0
+        self._watch_blueprints = bool(watch_blueprints)
+        self._gameplay_mode = int(gameplay_mode)
+        self._scan_interval = float(scan_interval)
+        self._reload_debounce = float(reload_debounce)
+        self._blueprint_snapshot = {}
+        self._blueprint_pending = None
+        self._next_scan = 0.0
 
     # ---- lifecycle -----------------------------------------------------
     def prepare(self, project_path):
@@ -126,6 +138,7 @@ class GameRuntime:
             self.runtime = self._make_runtime(self.ctx)
             self.modules = self.runtime.load(Path(self.project_path) / "blueprints")
             self.runtime.start()
+            self._reset_blueprint_watch()
             self._load_controller()
             self.started_at = self._clock()
             self._last = self.started_at
@@ -203,6 +216,8 @@ class GameRuntime:
         self.runtime = None
         self.controller = None
         self.target = None
+        self._blueprint_snapshot = {}
+        self._blueprint_pending = None
         logger.info("event=game.stopped project=%s", self.project_path)
 
     # ---- frame ---------------------------------------------------------
@@ -223,6 +238,7 @@ class GameRuntime:
         if self.runtime is None:
             return
 
+        self._poll_blueprints()
         events = list(self._take_input() or ())
         for event in events:
             self.apply_event(event)
@@ -244,6 +260,52 @@ class GameRuntime:
         self._poll_trigger_events()
         self._look_dx = self._look_dy = 0.0
         self.runtime.tick(dt)
+
+    def _reset_blueprint_watch(self):
+        folder = Path(self.project_path) / "blueprints" if self.project_path else None
+        self._blueprint_snapshot = self._snapshot_blueprints(folder)
+        self._blueprint_pending = None
+        self._next_scan = self._clock() + self._scan_interval
+
+    @staticmethod
+    def _snapshot_blueprints(folder):
+        if folder is None:
+            return {}
+        folder = Path(folder)
+        if not folder.is_dir():
+            return {}
+        snapshot = {}
+        for path in sorted(folder.glob("*.py")):
+            if path.name.startswith("."):
+                continue
+            try:
+                snapshot[path.name] = hashlib.sha256(path.read_bytes()).digest()
+            except OSError:
+                continue
+        return snapshot
+
+    def _poll_blueprints(self):
+        """Reload changed blueprint modules after a short write-settle debounce."""
+        if not self._watch_blueprints or self.runtime is None or not self.project_path:
+            return
+        now = self._clock()
+        if now < self._next_scan - 1e-9:
+            return
+        self._next_scan = now + self._scan_interval
+        snapshot = self._snapshot_blueprints(Path(self.project_path) / "blueprints")
+        if snapshot != self._blueprint_snapshot:
+            self._blueprint_snapshot = snapshot
+            self._blueprint_pending = now
+        if self._blueprint_pending is None:
+            return
+        if now - self._blueprint_pending < self._reload_debounce:
+            return
+        self._blueprint_pending = None
+        reload = getattr(self.runtime, "reload_changed", None)
+        if callable(reload):
+            changed = reload()
+            if changed:
+                logger.info("event=game.blueprints_reloaded changed=%d", changed)
 
     def apply_event(self, event):
         """One engine input event: keys drive blueprints and the controller, mouse looks."""
@@ -401,7 +463,7 @@ class GameRuntime:
         self.held_keys.clear()
         self._look_dx = self._look_dy = 0.0
         try:
-            self._set_input_mode(UI if self.ui_mode else GAMEPLAY)
+            self._set_input_mode(UI if self.ui_mode else self._gameplay_mode)
         except Exception:
             logger.exception("event=game.input_mode_failed ui=%s", self.ui_mode)
         logger.info("event=game.ui_mode ui=%s", self.ui_mode)
@@ -513,7 +575,7 @@ class GameRuntime:
         self.triggers = []
         self.held_keys.clear()
         self._look_dx = self._look_dy = 0.0
-        self._set_input_mode(GAMEPLAY)
+        self._set_input_mode(self._gameplay_mode)
         self.start(self.project_path)
         return self.info()
 

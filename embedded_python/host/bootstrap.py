@@ -50,6 +50,8 @@ editor = CoronaEditor
 # Set by `run()` when the host was launched for a game (CORONA_GAME_PROJECT). The editor
 # class stays untouched; the loop picks the session by this flag.
 _game_runtime = None
+# In-process Play inside an editor launch. `None` when the host was launched as a game.
+_play = None
 
 
 def _shutdown_on_exit():
@@ -57,6 +59,8 @@ def _shutdown_on_exit():
     # started has state worth settling.
     if _game_runtime is not None:
         _game_runtime.stop()
+    if _play is not None:
+        _play.shutdown()
     if editor._runtime_initialized:
         editor.shutdown_runtime()
 
@@ -72,7 +76,7 @@ def run():
     A launch with ``CORONA_GAME_PROJECT`` becomes a game session: open that project, load its
     blueprints and register the three game signals. Otherwise the editor runtime starts.
     """
-    global _game_runtime
+    global _game_runtime, _play
 
     import game_runtime
 
@@ -87,6 +91,11 @@ def run():
 
     editor.initialize_runtime()
     editor.start_runtime()
+
+    from play_session import PlaySession
+
+    _play = PlaySession()
+    _play.register()
 
     # The MCP face is opt-in and optional; a broken server or a missing fastmcp must not stop the
     # editor from starting.
@@ -136,6 +145,23 @@ class _GameSession:
         }
 
 
+class _EditorSession:
+    """The loop's view of an editor launch: editor normally, game while Play is active."""
+
+    @staticmethod
+    def update_runtime():
+        if _play is not None and _play.active:
+            _play.update()
+        else:
+            editor.update_runtime()
+
+    @staticmethod
+    def shutdown_runtime():
+        if _play is not None:
+            _play.shutdown()
+        return editor.shutdown_runtime()
+
+
 def _drain_signals():
     """Take one editor signal, run its handler and settle the result.
 
@@ -182,6 +208,6 @@ def loop():
             drain=_drain_signals)
 
     return host_loop.run_loop(
-        _Host, editor,
+        _Host, _EditorSession,
         phase=editor._set_native_runtime_phase,
         drain=_drain_signals)

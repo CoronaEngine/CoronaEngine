@@ -109,7 +109,7 @@ void BindHostSupport(nanobind::module_& m) {
 
     m.def("input_mode", [](int mode) {
         Corona::Systems::UI::set_game_input_mode(mode);
-    }, nb::arg("mode"), "0 = gameplay (engine owns input), 1 = ui (the Web page owns it)");
+    }, nb::arg("mode"), "0 = gameplay, 1 = ui, 2 = editor Play (game and Web both receive input)");
 }
 
 }  // namespace EngineScripts
