@@ -311,7 +311,7 @@ def save_state(parsed, reads, cameras=None):
                 value = live_mechanics.get(key, source_mechanics.get(key))
                 if isinstance(value, list) and len(value) == 3:
                     mechanics[key] = [bool(item) for item in value]
-        actors.append({
+        actor_row = {
             "actor_guid": guid,
             "name": live_actor.get("name") or source.get("name", ""),
             "route": live_actor.get("route") or source.get("route", ""),
@@ -321,7 +321,11 @@ def save_state(parsed, reads, cameras=None):
             "visible": bool(live_actor.get("visible", source.get("visible", True))),
             "material": {"overrides": live_actor.get("materials") or _materials(source)},
             "mechanics": mechanics,
-        })
+        }
+        animation = dict(source.get("animation") or {})
+        if animation:
+            actor_row["animation"] = animation
+        actors.append(actor_row)
 
     archive_ids = {entry["camera"]: entry["id"] for entry in (cameras or [])}
     source_cameras = {camera["id"]: camera for camera in scene["cameras"]}

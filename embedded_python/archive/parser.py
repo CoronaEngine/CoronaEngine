@@ -219,7 +219,26 @@ def _parse_actor(
             details={"actor_name": section.get(f"{key}.name", key)},
         )
 
-    return {
+    animation: dict[str, Any] = {}
+    animation_clip = section.get(f"{key}.animation.clip", fallback="").strip()
+    if animation_clip:
+        animation_speed_raw = section.get(f"{key}.animation.speed", fallback="").strip()
+        animation_speed = (
+            _finite_number(animation_speed_raw, f"{key}.animation.speed")
+            if animation_speed_raw else 1.0
+        )
+        if animation_speed < 0:
+            raise ArchiveParseError(
+                "INVALID_ANIMATION", f"Animation speed must be non-negative for {key}",
+                details={"actor_name": section.get(f"{key}.name", key)},
+            )
+        animation = {
+            "clip": animation_clip,
+            "loop": section.getboolean(f"{key}.animation.loop", fallback=True),
+            "speed": animation_speed,
+        }
+
+    actor = {
         "name": section.get(f"{key}.name", key),
         "actor_guid": section.get(f"{key}.actor_guid", ""),
         "route": route,
@@ -241,6 +260,9 @@ def _parse_actor(
         "mechanics": mechanics,
         "material": material,
     }
+    if animation:
+        actor["animation"] = animation
+    return actor
 
 
 def _parse_camera(

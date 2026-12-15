@@ -70,6 +70,11 @@ def _actor_section(actors, original):
                       "lock_linear", "lock_angular"):
             if field in mechanics:
                 section[f"{key}.mechanics.{field}"] = _value(mechanics[field])
+        animation = actor.get("animation") or {}
+        if animation.get("clip"):
+            section[f"{key}.animation.clip"] = _value(animation["clip"])
+            section[f"{key}.animation.loop"] = _value(bool(animation.get("loop", True)))
+            section[f"{key}.animation.speed"] = format(float(animation.get("speed", 1.0)), ".9g")
     return section
 
 

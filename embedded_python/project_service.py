@@ -7,6 +7,7 @@ format, then asks the SDK for the live objects through the dynamic registry. A r
 from __future__ import annotations
 
 import logging
+import math
 import threading
 from pathlib import Path
 
@@ -114,6 +115,7 @@ def _build(parsed):
             _log.info("event=project.build.environment keys=%s", ",".join(sorted(environment)))
             _call("scene.set_environment", scene, environment)
         actors = {}
+        pending_animations = []
         _log.info("event=project.build.textures.begin")
         loaded = _preload_textures(scene_data["actors"])
         _log.info("event=project.build.actors.begin count=%d", len(scene_data["actors"]))
@@ -128,6 +130,16 @@ def _build(parsed):
                 if matrix is not None:
                     _call("actor.set_matrix", scene, handle, matrix)
                 actors[actor["actor_guid"]] = handle
+                animation = actor.get("animation") or {}
+                if actor.get("route") and isinstance(animation, dict) and animation.get("clip"):
+                    pending_animations.append({
+                        "scene": scene,
+                        "actor": handle,
+                        "guid": actor["actor_guid"],
+                        "clip": str(animation["clip"]),
+                        "loop": bool(animation.get("loop", True)),
+                        "speed": float(animation.get("speed", 1.0)),
+                    })
             except Exception as error:
                 model = (desc.get("geometry") or {}).get("model", "<no model>")
                 raise BridgeError(
@@ -156,7 +168,8 @@ def _build(parsed):
     except Exception:
         _call("scene.destroy", scene)
         raise
-    return {"scene": scene, "actors": actors, "cameras": cameras, "active": active_id}
+    return {"scene": scene, "actors": actors, "cameras": cameras, "active": active_id,
+            "pending_animations": pending_animations}
 
 
 def create_project(payload):
@@ -340,6 +353,92 @@ def close_project():
         _project = None
 
 
+def _animation_default(actor):
+    animation = actor.get("animation") or {}
+    return {
+        "clip": str(animation.get("clip") or ""),
+        "loop": bool(animation.get("loop", True)),
+        "speed": float(animation.get("speed", 1.0)),
+    }
+
+
+def _animation_actor(payload):
+    project = _require_project()
+    scene = payload.get("scene")
+    if scene is not None and scene_key(scene) is None:
+        raise BridgeError("PROJECT_CONTEXT_CHANGED", "Scene does not belong to the open project")
+    guid = str(payload.get("actor_guid") or "")
+    actor = next((item for item in project["parsed"]["scene"].get("actors") or []
+                  if item.get("actor_guid") == guid), None)
+    if actor is None:
+        raise BridgeError("ACTOR_NOT_FOUND", f"Unknown actor: {guid}")
+    return actor
+
+
+def actor_animation_get(payload):
+    with _lock:
+        return _animation_default(_animation_actor(payload))
+
+
+def actor_animation_set(payload):
+    with _lock:
+        actor = _animation_actor(payload)
+        clip = str(payload.get("clip") or "").strip()
+        loop = bool(payload.get("loop", True))
+        try:
+            speed = float(payload.get("speed", 1.0))
+        except (TypeError, ValueError) as error:
+            raise BridgeError("INVALID_ARGUMENT", "Animation speed must be a number") from error
+        if not math.isfinite(speed) or speed < 0:
+            raise BridgeError("INVALID_ARGUMENT", "Animation speed must be non-negative")
+        if clip:
+            actor["animation"] = {"clip": clip, "loop": loop, "speed": speed}
+        else:
+            actor.pop("animation", None)
+        return _animation_default(actor)
+
+
+def poll_animations():
+    """Apply authored default animations once each actor's clip player is ready."""
+    with _lock:
+        project = _project
+        if project is None:
+            return
+        pending = project.get("pending_animations") or []
+        if not pending:
+            return
+        remaining = []
+        for item in pending:
+            scene, actor = item["scene"], item["actor"]
+            try:
+                state = _call("actor.animation_state", scene, actor) or {}
+            except Exception:
+                # The actor or scene was removed while the asset was still loading.
+                continue
+            status = str(state.get("load_status") or "")
+            if status in ("", "none", "loading"):
+                remaining.append(item)
+                continue
+            if status != "ready":
+                _log.warning("event=project.animation_not_ready actor=%s status=%s",
+                             item.get("guid", ""), status)
+                continue
+            try:
+                _call("actor.play_animation", scene, actor, item["clip"], 0.2)
+                _call("actor.set_animation_loop", scene, actor, bool(item["loop"]))
+                _call("actor.set_animation_speed", scene, actor, float(item["speed"]))
+            except Exception as error:
+                _log.warning("event=project.animation_apply_failed actor=%s clip=%s detail=%s",
+                             item.get("guid", ""), item["clip"], error)
+                continue
+            _log.info("event=project.animation_applied actor=%s clip=%s",
+                      item.get("guid", ""), item["clip"])
+        if remaining:
+            project["pending_animations"] = remaining
+        else:
+            project.pop("pending_animations", None)
+
+
 def current():
     """What is open right now, or ``None``."""
     with _lock:
@@ -376,3 +475,5 @@ signals.register("project.recent", lambda payload: recent_projects(payload))
 signals.register("project.save", lambda payload: save_project(metadata=payload.get("metadata")))
 signals.register("project.import", lambda payload: import_scene(payload["path"]))
 signals.register("project.close", lambda payload: (close_project(), {"closed": True})[1])
+signals.register("project.actor_animation_get", actor_animation_get)
+signals.register("project.actor_animation_set", actor_animation_set)

@@ -121,12 +121,22 @@ class _Host:
         return native.should_stop()
 
 
+def _poll_project_animations():
+    try:
+        import project_service
+
+        project_service.poll_animations()
+    except Exception:
+        logging.getLogger(__name__).exception("event=project.animation_poll_failed")
+
+
 class _GameSession:
     """The loop's view of a game session: one update per frame, one shutdown path."""
 
     @staticmethod
     def update_runtime():
         _game_runtime.update()
+        _poll_project_animations()
 
     @staticmethod
     def shutdown_runtime():
@@ -154,6 +164,7 @@ class _EditorSession:
             _play.update()
         else:
             editor.update_runtime()
+        _poll_project_animations()
 
     @staticmethod
     def shutdown_runtime():

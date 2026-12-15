@@ -54,6 +54,8 @@ class FakeEngine:
         self.cameras = {}
         self.environments = {}
         self.active = {}
+        self.animations = {}
+        self.animations_applied = []
 
     def __call__(self, name, *args):
         self.calls.append(name)
@@ -141,6 +143,18 @@ class FakeEngine:
 
     def do_engine_flush(self):
         return None
+
+    def do_actor_animation_state(self, scene, actor):
+        return {"load_status": self.animations.get(actor, "ready")}
+
+    def do_actor_play_animation(self, scene, actor, clip, blend_seconds):
+        self.animations_applied.append(("play", scene, actor, clip, blend_seconds))
+
+    def do_actor_set_animation_loop(self, scene, actor, loop):
+        self.animations_applied.append(("loop", scene, actor, loop))
+
+    def do_actor_set_animation_speed(self, scene, actor, speed):
+        self.animations_applied.append(("speed", scene, actor, speed))
 
 
 @pytest.fixture(autouse=True)
@@ -409,6 +423,62 @@ def test_project_projection_and_explicit_intensities_take_precedence():
     assert live.environment_desc({"environment": environment}) == {"sun_intensity": 5, "sky_intensity": 7}
 
 
+def test_actor_animation_default_roundtrips_through_save(engine, project):
+    from archive.parser import parse_archive
+
+    opened = project_service.open_project(str(project))
+    scene = opened["scene"]
+    saved = signals.dispatch("project.actor_animation_set", {
+        "scene": scene, "actor_guid": "g1", "clip": "Idle", "loop": False, "speed": 1.5,
+    })
+    assert saved == {"clip": "Idle", "loop": False, "speed": 1.5}
+    assert signals.dispatch("project.actor_animation_get", {
+        "scene": scene, "actor_guid": "g1",
+    }) == saved
+
+    project_service.save_project()
+    actor = parse_archive(str(project))["scene"]["actors"][0]
+    assert actor["animation"] == {"clip": "Idle", "loop": False, "speed": 1.5}
+
+
+def test_poll_animations_applies_ready_defaults_once(engine):
+    engine.animations[7] = "loading"
+    project_service._project = {
+        "pending_animations": [{
+            "scene": 3, "actor": 7, "guid": "g1",
+            "clip": "Idle", "loop": False, "speed": 1.25,
+        }]
+    }
+    project_service.poll_animations()
+    assert engine.animations_applied == []
+    assert project_service._project["pending_animations"]
+
+    engine.animations[7] = "ready"
+    project_service.poll_animations()
+    assert engine.animations_applied == [
+        ("play", 3, 7, "Idle", 0.2),
+        ("loop", 3, 7, False),
+        ("speed", 3, 7, 1.25),
+    ]
+    assert "pending_animations" not in project_service._project
+
+
+def test_open_schedules_the_authored_default_animation(engine, project):
+    manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    scene_path = project / manifest["scenes"][0]["path"]
+    scene = json.loads(scene_path.read_text(encoding="utf-8"))
+    scene["actors"][0]["route"] = "assets/objects/Models/x/wolf.fbx"
+    scene["actors"][0]["animation"] = {"clip": "Idle", "loop": False, "speed": 1.5}
+    scene_path.write_text(json.dumps(scene), encoding="utf-8")
+
+    opened = project_service.open_project(str(project))
+    pending = project_service._project["pending_animations"]
+    assert pending == [{
+        "scene": opened["scene"], "actor": opened["actors"]["g1"], "guid": "g1",
+        "clip": "Idle", "loop": False, "speed": 1.5,
+    }]
+
+
 def test_signals_route_to_the_service(engine, project):
     with pytest.raises(BridgeError) as raised:
         signals.dispatch("project.save")
@@ -430,6 +500,7 @@ def test_the_registered_signal_names_are_stable():
     editor_names = {
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
+        "project.actor_animation_get", "project.actor_animation_set",
         "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
         "blueprint.save",
     }
