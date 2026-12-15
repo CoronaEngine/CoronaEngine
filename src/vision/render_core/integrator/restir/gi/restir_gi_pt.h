@@ -60,7 +60,7 @@ struct PTSurfaceView {
     Float2 roughness{make_float2(1.f)};
     Float depth{0.f};
     Uint plane_hash{0u};
-    Bool valid{false}, interleaved{false};
+    Bool valid{false};
     std::array<Float4, 6> parameters{make_float4(0.f), make_float4(0.f), make_float4(0.f),
                                    make_float4(0.f), make_float4(0.f), make_float4(0.f)};
 
@@ -109,10 +109,6 @@ struct PTSurfaceView {
     }
 };
 
-// Plane identity uses the low 24 branch bits and a plane index (0..2).
-// Preserve the sampling decision made before FP16 material quantization.
-constexpr uint PtInterleavedBit = 1u << 31u;
-
 [[nodiscard]] inline ReSTIRGIPTSurfaceVar pack_pt_surface(const PTSurfaceView &s) noexcept {
     auto pack_pair = [](const Float2 &v) { return f32tof16(v.x) | (f32tof16(v.y) << 16u); };
     ReSTIRGIPTSurfaceVar p;
@@ -123,8 +119,7 @@ constexpr uint PtInterleavedBit = 1u << 31u;
             pack_pair(standard_oct(s.it.shading.x)), s.it.material_id());
         Float handedness = sign(dot(cross(s.it.shading.z, s.it.shading.x), s.it.shading.y));
         Uint2 view = make_uint2(pack_pair(s.it.wo.xy()), pack_pair(make_float2(s.it.wo.z, handedness)));
-        Uint identity = s.plane_hash | select(s.interleaved, PtInterleavedBit, 0u);
-        p.encoded_view = make_uint4(view, identity, as<uint>(s.parameters[5].w) | gi_principled::ValidBit);
+        p.encoded_view = make_uint4(view, s.plane_hash, as<uint>(s.parameters[5].w) | gi_principled::ValidBit);
         for (uint i = 0u; i < 4u; ++i) p.colors[i] = standard_r11(s.parameters[i].xyz());
         p.material.x = pack_pair(make_float2(s.parameters[0].w, s.parameters[1].w));
         p.material.y = pack_pair(s.parameters[4].xy());
@@ -148,8 +143,7 @@ constexpr uint PtInterleavedBit = 1u << 31u;
     s.it.shading.y = normalize(cross(s.it.shading.z, s.it.shading.x)) * view.w;
     s.it.set_material(p.frame.w);
     s.normal = s.it.shading.z;
-    s.plane_hash = p.encoded_view.z & ~PtInterleavedBit;
-    s.interleaved = (p.encoded_view.z & PtInterleavedBit) != 0u;
+    s.plane_hash = p.encoded_view.z;
     s.valid = (p.encoded_view.w & gi_principled::ValidBit) != 0u;
     Float2 rm = unpack_storage_half2(p.material.x);
     Float2 sw = unpack_storage_half2(p.material.w), cw = unpack_storage_half2(p.guides.x);
@@ -208,8 +202,7 @@ constexpr uint PtInterleavedBit = 1u << 31u;
     return s;
 }
 
-using PrimaryReceiver = std::function<void(PTSurfaceView &)>;
 [[nodiscard]] Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
                                      const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
-                                     ReSTIRGIPrefixAuxVar &aux, const PrimaryReceiver &primary) noexcept;
+                                     ReSTIRGIPrefixAuxVar &aux, bool reuse_camera_hit) noexcept;
 }

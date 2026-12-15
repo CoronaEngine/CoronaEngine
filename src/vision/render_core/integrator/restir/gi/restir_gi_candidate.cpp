@@ -113,7 +113,7 @@ Uint2 pack_motion(const Var<ReSTIRGICameraParam> &camera, const Float3 &position
 
 Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
                        const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
-                       ReSTIRGIPrefixAuxVar &aux, const PrimaryReceiver &primary) noexcept {
+                       ReSTIRGIPrefixAuxVar &aux, bool reuse_camera_hit) noexcept {
     const auto &geometry = Toolkit::geometry();
     const auto &swl = env.sampled_wavelengths();
     auto &lights = Toolkit::renderer().light_sampler();
@@ -144,14 +144,13 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
         Float3 origin = queued.origin_distance.xyz(), direction = queued.direction_vertex.xyz();
         RayVar ray = make_ray(origin, direction, NativeMaxRayTravel);
         if (camera_plane) ray = camera;
-        // Fill consumes the original camera hit once, including a miss.
+        // Consume the original camera hit once, including a miss.
         // A null boundary can restart at depth zero with a new ray.
         Bool camera_pending = camera_plane;
         $loop {
             TriangleHitVar hit;
-            Bool camera_segment = camera_pending;
-            if (primary) {
-                $if(camera_segment) {
+            if (reuse_camera_hit) {
+                $if(camera_pending) {
                     hit = gbuffer.visibility_buffer.read(dispatch_id());
                     camera_pending = false;
                 } $else { hit = geometry.trace_closest(ray); };
@@ -165,8 +164,6 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             Float3 shading_normal = make_float3(0.f, 0.f, 1.f);
             Float3 guide_diffuse = make_float3(0.f), guide_specular = make_float3(0.f);
             Float roughness = 1.f;
-            Float2 reuse_roughness;
-            Float3 reuse_diffuse, reuse_specular;
             $if(hit->is_miss()) {
                 $if(gi_prefix_stable_emission_allowed(ideal_path, depth, branch, first_reflection_covered_by_di)) {
                     LightSampleContext ref; ref.pos = ray->origin(); ref.ng = ray->direction();
@@ -197,12 +194,9 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                         bsdf.denoiser_factors(it.wo, d, s);
                         guide_diffuse = max(Toolkit::spectrum()->linear_srgb(d, swl), make_float3(.04f));
                         guide_specular = max(Toolkit::spectrum()->linear_srgb(s, swl), make_float3(.04f));
+                        Float2 reuse_roughness;
                         bsdf.reuse_material(d, s, reuse_roughness);
                         roughness = reuse_roughness.y;
-                        if (primary) {
-                            reuse_diffuse = Toolkit::spectrum()->linear_srgb(d, swl);
-                            reuse_specular = Toolkit::spectrum()->linear_srgb(s, swl);
-                        }
                     }
                     Bool t = lobes.lobes[0].valid, r = lobes.lobes[1].valid;
                     Bool next_ideal_path = ideal_path && BxDFFlag::is_specular(bsdf.flag());
@@ -272,21 +266,6 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                 if (motion_camera) {
                     aux.packed_motion = pack_motion(*motion_camera, virtual_point, previous_virtual_point);
                     aux.plane = plane;
-                }
-                if (primary) {
-                    // Only the physical primary shares the complete receiver
-                    // with Fill. Delta prefixes still require ordinary PT.
-                    $if(camera_segment && first_reflection_covered_by_di) {
-                        PTSurfaceView receiver;
-                        receiver.it = it; receiver.hit = hit;
-                        receiver.depth = view_depth; receiver.plane_hash = branch;
-                        receiver.valid = gi_principled::captured(it.material_id());
-                        for (uint i = 0; i < 6; ++i) receiver.parameters[i] = gi_principled::row(i);
-                        receiver.normal = shading_normal;
-                        receiver.diffuse_guide = reuse_diffuse; receiver.specular_guide = reuse_specular;
-                        receiver.roughness = reuse_roughness;
-                        primary(receiver);
-                    };
                 }
             };
             if (storage.denoiser.enabled()) {

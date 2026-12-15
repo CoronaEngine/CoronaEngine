@@ -162,21 +162,6 @@ namespace vision {
 using namespace ocarina;
 
 namespace {
-constexpr uint GIInterleavePeriod = 6u;
-
-Bool interleaved_receiver(const restir_gi::PTSurfaceView &surface) {
-    // Branch 1 is the unsplit camera hit. Delta prefixes trace every frame.
-    return surface.plane_hash == 1u && surface.parameters[4].z == 0.f &&
-           surface.parameters[1].w < .5f && surface.parameters[0].w >= .2f;
-}
-
-Uint history_limit(const Var<GIParam> &param, const restir_gi::PTSurfaceView &surface) {
-    // Spatial reuse feeds history back every frame, but these receivers get
-    // one new draw per period. Keep the same history budget in frame units.
-    Uint sparse = (param.history_limit + GIInterleavePeriod / 2u) / GIInterleavePeriod;
-    return select(param.interleaved != 0u && surface.interleaved, sparse, param.history_limit);
-}
-
 float3 unpack_gi_normal_host(uint packed) noexcept {
     if (packed == 0x80008000u) return make_float3(0.f);
     int x = int(packed & 0xffffu), y = int(packed >> 16u);
@@ -197,6 +182,33 @@ Uint2 reuse_pixel(const Uint2 &resolution) {
     Bool complete = (pixel.x >> 3u) < columns && base_y + 128u <= resolution.y;
     return select(complete, tile + (pixel & make_uint2(7u)), pixel);
 }
+
+// Native ReSTIR GI uses independent, pixel-addressed streams for the two
+// reservoir passes. Their IDs are part of the sampling sequence, unrelated
+// to the ordering of Camera and PathTracing in the global Dimension enum.
+struct ReuseSampler {
+    enum class Pass : uint { Temporal = 5u, Spatial = 6u };
+    Uint state;
+
+    static Uint hash(Uint x) noexcept {
+        x ^= x >> 16u;
+        x *= 0x7feb352du;
+        x ^= x >> 15u;
+        x *= 0x846ca68bu;
+        return x ^ (x >> 16u);
+    }
+    static Uint combine(const Uint &seed, const Uint &value) noexcept {
+        return seed ^ (hash(value) + 0x9e3779b9u + (seed << 6u) + (seed >> 2u));
+    }
+    ReuseSampler(const Uint2 &pixel, const Uint &frame, Pass pass) noexcept {
+        Uint base = combine(hash(static_cast<uint>(pass) + 0x035f9f29u), (pixel.x << 16u) | pixel.y);
+        state = combine(combine(base, Uint{0u}), frame);
+    }
+    [[nodiscard]] Float next_1d() noexcept {
+        state = hash(state);
+        return cast<float>(state >> 8u) * (1.f / 16777216.f);
+    }
+};
 
 Uint native_jenkins(Uint a) {
     a = (a + 0x7ed55d16u) + (a << 12u);
@@ -261,7 +273,7 @@ ReSTIRGIReservoirVar ReSTIRGI::candidate(const Uint &index, const Interaction &r
     r.weight = 0.f;
     Float4 proposal = restir_gi_proposals_.read(index);
     Float pdf = proposal.w;
-    // A rejected draw (-1) still counts. An interleaved pixel (0) had no draw.
+    // A rejected draw (-1) still counts. Zero is reserved for an absent proposal.
     r.M = select(pdf == 0.f, 0u, 1u);
     $if(pdf > 0.f && !ocarina::isinf(pdf) && !ocarina::isnan(pdf)) {
         r.sample = samples_.read(index);
@@ -317,8 +329,7 @@ void ReSTIRGI::compile_temporal() noexcept {
         Uint index = pixel.x + pixel.y * resolution.x;
         Bool inside = all(pixel < resolution);
         initialize(frame, pixel);
-        auto &sampler = renderer().sampler();
-        sampler->set_seed(pixel, frame, Dimension::ReSTIRGI_temporal);
+        ReuseSampler reuse(pixel, frame, ReuseSampler::Pass::Temporal);
         ReSTIRGIReservoirVar result;
         $if(inside) {
             auto surface = read_pt_surface(index, frame);
@@ -336,12 +347,12 @@ void ReSTIRGI::compile_temporal() noexcept {
                     // its configured limit. A new draw can retire it earlier.
                     Uint max_age = param.max_age;
                     $if(input.M != 0u && param.temporal != 0u && param.restir_gi_vary_age != 0u) {
-                        max_age = cast<uint>(cast<float>(max_age) * (.5f + .5f * sampler->next_1d()));
+                        max_age = cast<uint>(cast<float>(max_age) * (.5f + .5f * reuse.next_1d()));
                     };
                     $if(param.temporal != 0u) {
                         // Corona stores current-minus-previous pixel motion.
                         SensorSample ss;
-                        sampler->temporary([&](Sampler *s) {
+                        renderer().sampler()->temporary([&](Sampler *s) {
                             s->set_seed(pixel, frame, Dimension::Camera);
                             ss = s->sensor_sample(pixel, scene().sensor()->filter(), param.camera_jitter != 0u);
                         });
@@ -351,7 +362,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                         Int2 projected = make_int2(round(previous_reservoir_coord(ss.p_film, motion) - .5f));
                         Float depth_motion = f16tof32(packed_motion.y & 0xffffu);
                         Float expected = surface.depth + depth_motion;
-                        Int start = cast<int>(sampler->next_1d() * 8.f);
+                        Int start = cast<int>(reuse.next_1d() * 8.f);
                         Uint uniform = native_jenkins(frame);
                         // No discarded lane may leave before the group boiling barriers.
                         $for(i, 6u) {
@@ -379,7 +390,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                         Float J = restir_gi::jacobian(restir_gi::native_offset_origin(it.pos, it.ng), restir_gi::native_offset_origin(old_it.pos, old_it.ng), history.sample.sp->position(), history.sample.sp->normal());
                         found = restir_gi::validate_jacobian(J);
                         history.weight *= J;
-                        history.M = min(history.M, history_limit(param, surface));
+                        history.M = min(history.M, param.history_limit);
                         history.age += 1u;
                         found &= history.age <= max_age;
                     };
@@ -389,7 +400,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                         $if(input.M != 0u) { (void)restir_gi::combine(result, input, .5f, selected_target); };
                         $if(found) {
                             Float p = target(surface, history, &bsdf);
-                            selected_history = restir_gi::combine(result, history, sampler->next_1d(), p);
+                            selected_history = restir_gi::combine(result, history, reuse.next_1d(), p);
                             selected_target = select(selected_history, p, selected_target);
                         };
                     });
@@ -451,8 +462,7 @@ void ReSTIRGI::compile_spatial() noexcept {
         $if(any(pixel >= resolution)) { $return(); };
         Uint index = pixel.x + pixel.y * resolution.x;
         initialize(frame, pixel);
-        auto &sampler = renderer().sampler();
-        sampler->set_seed(pixel, frame, Dimension::ReSTIRGI_spatial);
+        ReuseSampler reuse(pixel, frame, ReuseSampler::Pass::Spatial);
         auto surface = read_pt_surface(index, frame);
         auto input = read(index, 0u);
         ReSTIRGIReservoirVar result;
@@ -462,12 +472,8 @@ void ReSTIRGI::compile_spatial() noexcept {
                 Float selected_target = 0.f;
                 Uint mask = 0u;
                 Int selected = -1;
-                Uint start = cast<uint>(sampler->next_1d() * 8191.f);
+                Uint start = cast<uint>(reuse.next_1d() * 8191.f);
                 Uint count = select(param.spatial != 0u, min(param.N, 32u), 0u);
-                // Keep the full search on disocclusion and young reservoirs.
-                $if(param.interleaved != 0u && input.M >= history_limit(param, surface)) {
-                    count = (count + 1u) / 2u;
-                };
                 auto neighbor_pixel = [&](const Uint &i) {
                     Float2 offset = neighbors_.read((start + i) & 8191u) * param.s_radius;
                     return clamp(make_int2(pixel) + make_int2(offset), make_int2(0), make_int2(resolution) - 1);
@@ -487,7 +493,7 @@ void ReSTIRGI::compile_spatial() noexcept {
                         $if(!restir_gi::validate_jacobian(J)) { $continue; };
                         Float p_hat = target(surface, neighbor, &bsdf);
                         mask |= 1u << i;
-                        Bool picked = restir_gi::combine(result, neighbor, sampler->next_1d(), p_hat * J);
+                        Bool picked = restir_gi::combine(result, neighbor, reuse.next_1d(), p_hat * J);
                         selected = select(picked, cast<int>(i), selected);
                         selected_target = select(picked, p_hat, selected_target);
                     };
@@ -1011,7 +1017,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
     OC_ERROR_IF(scene().process_mediums(), "Standard ReSTIR GI does not support participating media.");
     OC_ERROR_IF(spectrum()->dimension() != 3u, "Standard ReSTIR GI requires RGB rendering.");
     OC_INFO("GI NEE diagnostic: 1x1, candidates=1, full_samples=1, visibility=true");
-    OC_INFO("GI candidate transport: shared ordinary PT, full MaterialEvaluator, camera_path=true, single_path=true, adaptive_suffix=true, NEE=1/1");
+    OC_INFO("GI candidate transport: shared ordinary PT, full MaterialEvaluator, camera_path=true, single_path=true, full_rate=true, NEE=1/1");
     OC_INFO_FORMAT("ReSTIR GI candidate transport: backend=restir_gi, native_transport=false, max_candidates_per_pixel=1, NEE_candidates_per_shadow=1, NEE_shadow_samples=1, RR=ordinary immediate, max_surface_depth={}, suffix_depth={}, terminal_endpoint=ordinary PT, BSDF=complete Corona",
                    integrator()->suffix_depth() + 1u, integrator()->suffix_depth());
     OC_INFO("ReSTIR GI private stable planes: count=3, max_vertex_depth=5, primary_replacement=true, incident_Lo=unweighted, shared_ReSTIR_DI_primary=true");
@@ -1078,77 +1084,32 @@ void ReSTIRGI::compile_initial_samples() noexcept {
     });
     OC_INFO_FORMAT("GI endpoint normal diagnostic: mode={}, material_normal={}, native_grazing_adjust={}",
                    endpoint_normal_mode, endpoint_normal_mode == "shading-facing", endpoint_normal_mode == "shading-facing");
-    OC_INFO_FORMAT("GI Fill transport: camera PT with history-guided suffix sampling, counters={}", count_work);
-    const bool compact = native_reblur_enabled() && signal_cost_mode == "optimized-buffer" &&
-                         signal_mode == "full" && cost_mode == "full";
+    OC_INFO_FORMAT("GI Fill transport: one camera PT path per pixel, counters={}", count_work);
+    const bool reuse_camera_hit = native_reblur_enabled() && signal_cost_mode == "optimized-buffer" &&
+                                  signal_mode == "full" && cost_mode == "full";
     Kernel build = [&](Var<GBufferParam> gbuffer, BufferVar<uint> flags,
-                       Var<ReSTIRGICameraParam> camera, BufferVar<uint> active) {
+                       Var<ReSTIRGICameraParam> camera) {
         gi_principled::CompilationScope parameters{false};
+        // A missing Fill write must not inherit a previous frame's path count.
+        if (count_work) path_work_counters_.write(dispatch_id(), path_cost::PathWorkCountersVar{});
         initial(sampler(), gbuffer.frame_index, spectrum());
         scene().sensor()->load_data();
         sampler()->load_data();
         integrator()->load_data();
         auto storage = prefix_storage();
         ReSTIRGIPrefixAuxVar aux;
-        restir_gi::PrimaryReceiver primary;
-        Bool reused = false;
-        if (compact) {
-            primary = [&](restir_gi::PTSurfaceView &receiver) {
-                Uint2 pixel = dispatch_idx().xy();
-                Uint phase = (pixel.y + (pixel.x >> 5u) + gbuffer.frame_index) % GIInterleavePeriod;
-                receiver.interleaved = camera.interleave_age_limit != 0u && interleaved_receiver(receiver);
-                $if(receiver.interleaved && phase != 0u && receiver.valid) {
-                    Uint2 resolution = dispatch_dim().xy();
-                    Float2 motion = unpack_storage_half2(aux.packed_motion.x);
-                    Int2 pos = make_int2(round(make_float2(pixel) - motion));
-                    $if(all(pos >= 0) && all(pos < make_int2(resolution))) {
-                        Uint n = cast<uint>(pos.x) + cast<uint>(pos.y) * resolution.x;
-                        auto prev = read_pt_surface(n, gbuffer.frame_index, true);
-                        Float expected = receiver.depth + f16tof32(aux.packed_motion.y & 0xffffu);
-                        auto old = read(n, 1u);
-                        $if(similar(receiver, prev, .95f, .02f, expected) &&
-                            old.M != 0u && old.age < camera.interleave_age_limit) {
-                            write_pt_surface(dispatch_id(), receiver);
-                            reused = true;
-                        };
-                    };
-                };
-            };
-        }
         Float4 stable = restir_gi::build_pt_prefix(storage, *this, flags.read(dispatch_id()), gbuffer,
-                                                  skip_aux ? nullptr : &camera, aux, primary);
+                                                  skip_aux ? nullptr : &camera, aux, reuse_camera_hit);
         // Both Fill and REBLUR consume the same deterministic emission.
         storage.stable_radiance.write(dispatch_id(), cost_mode == "no-observer" ? make_float4(0.f) : stable);
         restir_gi_prefix_aux_.write(dispatch_id(), aux);
-        if (compact) {
-            $if(camera.interleave_age_limit != 0u) {
-                $if(reused) {
-                    // candidate() only reads samples with a positive proposal PDF.
-                    restir_gi_proposals_.write(dispatch_id(), make_float4(0.f));
-                    restir_gi_bypass_.write(dispatch_id(), stable);
-                    // An unsplit primary has no other valid plane headers.
-                    storage.denoiser.write(dispatch_id(), Uint{0u}, make_float4(0.f), make_float4(0.f));
-                    if (count_work) path_work_counters_.write(dispatch_id(), path_cost::PathWorkCountersVar{});
-                } $else {
-                    Uint slot = active.atomic(0u).fetch_add(1u);
-                    active.write(slot + 1u, dispatch_id());
-                };
-            };
-        }
     };
     build.function()->set_block_dim(32u, 1u, 1u);
     restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build");
-    Kernel kernel = [&](Uint frame_index, Var<ReSTIRGICameraParam> camera, BufferVar<uint> flags, BufferVar<uint> active) {
+    Kernel kernel = [&](Uint frame_index, BufferVar<uint> flags) {
         gi_principled::CompilationScope parameters{false, !no_parameter_bridge};
         Uint index = dispatch_id();
-        if (compact) {
-            $if(camera.interleave_age_limit != 0u) {
-                $if(index >= active.read(0u)) { $return(); };
-                index = active.read(index + 1u);
-            };
-        }
-        Uint2 pixel = dispatch_idx(index);
-        if (compact) ocarina::Env::instance().set(gi_principled::WindowPixelKey, pixel);
+        Uint2 pixel = dispatch_idx().xy();
         initialize(frame_index, pixel);
         integrator()->load_data();
         sampler()->set_seed(pixel, frame_index, PTParam{}.dimension_index);
@@ -1241,10 +1202,6 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             receiver.plane_hash = (plane << 24u) | branch;
             receiver.valid = gi_principled::captured(it.material_id());
             for (uint i = 0u; i < 6u; ++i) receiver.parameters[i] = gi_principled::row(i);
-            if (compact) {
-                receiver.interleaved = camera.interleave_age_limit != 0u && bounce == 0u &&
-                    capture.first_reflection_covered_by_di && interleaved_receiver(receiver);
-            }
             if (cost_mode == "zero-material") {
                 // Cost diagnostic only: preserve receiver eligibility,
                 // configuration, geometry, guides and all96B stores.
@@ -1568,29 +1525,16 @@ CommandBatch ReSTIRGI::dispatch(uint frame_index, bool precise_lobes, BufferView
     const char *stage_profile = std::getenv("VISION_STAGE_PROFILE");
     const bool synchronize_native_stages = stage_profile && string_view(stage_profile) == "1";
     if (synchronize_native_stages) ret << synchronize();
-    // The debugger selects physical dispatch coordinates, so keep them
-    // aligned with window coordinates while inspecting a pixel.
-    const bool inspecting = !ocarina::Env::debugger().host_data().range.empty();
     ReSTIRGICameraParam camera;
-    if (!inspecting && native_reblur_enabled() && !param.camera_jitter && param.temporal && param.spatial &&
-        param.N >= 2u && param.history_limit >= GIInterleavePeriod && param.max_age >= 2u * GIInterleavePeriod &&
-        frame_index >= GIInterleavePeriod && param.t_dot <= .95f && (param.t_depth <= 0.f || param.t_depth >= .02f)) {
-        camera.interleave_age_limit = param.max_age;
-        param.interleaved = 1u;
-    }
     const float4x4 world_to_camera = inverse(scene().sensor()->host_c2w());
     const float4x4 camera_to_raster = inverse(scene().sensor()->host_raster_to_sensor());
     for (uint column = 0u; column < 4u; ++column) {
         camera.columns[column] = world_to_camera[column];
         camera.columns[4u + column] = camera_to_raster[column];
     }
-    // Temporal overwrites slice 0 after Fill. Its first N+1 words are
-    // available for a count and at most N pixel indices until then.
-    auto active = reservoirs_.view_as<uint>(0u, rp->pixel_num());
-    if (camera.interleave_age_limit) ret << active.subview(0u, 1u).reset();
-    ret << restir_gi_prefix_build_(frame_buffer().gbuffer_param(frame_index), primary_flags, camera, active).dispatch(rp->resolution());
+    ret << restir_gi_prefix_build_(frame_buffer().gbuffer_param(frame_index), primary_flags, camera).dispatch(rp->resolution());
     if (synchronize_native_stages) ret << synchronize();
-    ret << restir_gi_initial_samples_(frame_index, camera, primary_flags, active).dispatch(rp->resolution());
+    ret << restir_gi_initial_samples_(frame_index, primary_flags).dispatch(rp->resolution());
     if (path_cost::enabled()) ret << path_cost::capture(path_work_counters_.view(), frame_index, rp->resolution(), "gi");
     if (synchronize_native_stages) ret << synchronize();
     ret << dispatch_reuse(frame_index, param);
@@ -1625,7 +1569,7 @@ void ReSTIRGI::update_resolution(ocarina::uint2 res) noexcept {
 void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
     const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
     if (!previous) return;
-    OC_ERROR_IF(!previous->radiance_->name().ends_with(" [restir-gi-runtime-v7]"),
+    OC_ERROR_IF(!previous->radiance_->name().ends_with(" [restir-gi-runtime-v8]"),
                 "ReSTIR GI runtime resource layout changed; restart the engine before loading the new shaders.");
     ReSTIR::restore(old_obj);
     VS_HOTFIX_MOVE_ATTRS(radiance_, samples_, raw_radiance_, compact_radiance_, radiance_prepared_,
@@ -1638,7 +1582,7 @@ void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
 
 void ReSTIRGI::set_compact_radiance(bool compact) noexcept {
     if (radiance_prepared_ && compact == compact_radiance_) return;
-    const string suffix = " [restir-gi-runtime-v7]";
+    const string suffix = " [restir-gi-runtime-v8]";
     if (!radiance_->name().ends_with(suffix)) radiance_->set_name(radiance_->name() + suffix);
     ByteBufferView empty{handle_ty{0u}, 0u};
     if (radiance_prepared_) {

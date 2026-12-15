@@ -203,6 +203,7 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
             sample_pixel = param.sampling_mask.read(dispatch_id()) != 0u;
         };
         $if(!sample_pixel) {
+            if (count_work) path_work_counters_.write(dispatch_id(), path_cost::PathWorkCountersVar{});
             param.colors.write(dispatch_id(), make_float4(0.f));
             param.indirect.write(dispatch_id(), make_RadType4(make_float4(0.f)));
             param.direct.write(dispatch_id(), make_RadType4(make_float4(0.f)));
@@ -343,6 +344,7 @@ SampledSpectrum IlluminationIntegrator::evaluate_miss(RayState &rs, const Float3
 
 Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &max_depth, SampledSpectrum throughput,
                                   bool only_direct, const HitContext &hc, const RenderEnv &render_env) const noexcept {
+    if (hc.work_counters) hc.work_counters->rr.w += 1u;
     const bool use_media = participating_media_enabled() && scene().process_mediums();
     const char *nee_cost_mode = std::getenv("VISION_PT_COST_NEE");
     const bool cost_skip_nee = nee_cost_mode && string_view(nee_cost_mode) == "off";

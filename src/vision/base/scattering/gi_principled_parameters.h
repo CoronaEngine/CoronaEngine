@@ -6,7 +6,6 @@ namespace vision::gi_principled {
 // Lexical shader-compilation bridge, enabled only by ReSTIR GI. Env is shared
 // across material/plugin DLLs; no process/thread-local state can leak between
 // their separate copies. Ordinary PT/DI never install these keys.
-inline constexpr const char *WindowPixelKey = "GI Fill window pixel";
 inline constexpr const char *ReadKey = "GI Principled parameter decode";
 inline constexpr const char *WriteKey = "GI Principled parameter capture";
 inline constexpr const char *SourceKey = "GI Principled parameter source";

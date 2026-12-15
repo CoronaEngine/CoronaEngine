@@ -40,7 +40,7 @@ namespace vision::path_cost {
             << "\"fields\":[\"closest_requests\",\"shadow_requests\",\"surface_reconstructions\",\"material_builds\","
                "\"scatter_samples\",\"explicit_F_calls\",\"explicit_PDF_calls\",\"NEE_candidates\","
                "\"full_NEE_visibility\",\"accepted_vertices\",\"max_surface_depth\",\"delta_scatters\","
-               "\"RR_decisions\",\"RR_scheduled_deaths\",\"rejected_interiors\",\"reserved\"],\n"
+               "\"RR_decisions\",\"RR_scheduled_deaths\",\"rejected_interiors\",\"camera_path_entries\"],\n"
             << "\"notes\":\"API-level calls; sample-internal F/PDF and hardware traversal are not counted. Counter runs are not performance evidence.\"\n}\n";
         metadata.close();
         if (!metadata) throw std::runtime_error("Path work metadata write failed");

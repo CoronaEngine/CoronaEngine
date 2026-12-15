@@ -264,8 +264,6 @@ void mis_test(){
     std::cout<<"PASS mis: Lambert partition, gain, black/clamps, distinct target/legacy luminance and four colored native MIS fixtures\n";
 }
 struct Receiver {
-    struct { float z{}, w{}; } parameters[6]{};
-    bool interleaved{};
     Float3 normal{0,0,1}, diffuse_guide{.2f,.2f,.2f}, specular_guide{};
     struct { float x{}, y{.4f}; } roughness;
     float depth{8.f};
@@ -310,6 +308,22 @@ Uint2 operator*(Uint2 a,uint b){return{a.x*b,a.y*b};}
 Uint2 lane;
 Uint2 dispatch_idx(){return lane;}
 __REUSE_PIXEL__
+__REUSE_SAMPLER__
+void check_streams(){
+    // Original native GI resampling sequence, before the sampler consolidation.
+    // Interleave the draws to catch accidental sharing of mutable state.
+    using Pass=ReuseSampler::Pass;
+    auto verify=[](Uint2 pixel,uint frame,std::array<uint,3> t,std::array<uint,3> s){
+        ReuseSampler temporal(pixel,frame,Pass::Temporal),spatial(pixel,frame,Pass::Spatial);
+        for(unsigned i=0;i<t.size();++i){
+            require(temporal.next_1d()*16777216.f==t[i],"temporal reservoir stream changed");
+            require(spatial.next_1d()*16777216.f==s[i],"spatial reservoir stream changed");
+        }
+    };
+    verify({0,0},0,{5450062,5364703,9245217},{10802076,1422487,251895});
+    verify({631,257},28,{10056759,8832736,3785888},{12454431,1136085,7545461});
+    std::cout<<"PASS ReSTIR GI deterministic temporal and spatial reservoir draws\n";
+}
 void check(){
     // Exercise both sides of the 8-pixel workgroup and 64/128-row stripe boundaries.
     for(Uint2 size: {Uint2{1,1},{7,129},{8,8},{9,63},{16,64},{19,65},{31,127},
@@ -342,80 +356,36 @@ struct History {
     class ReservoirHistory __RESERVOIR_HISTORY__;
     ReservoirHistory history_;
     __GI_PARAM__
-    struct ReSTIRGICameraParam {uint interleave_age_limit{};};
-    static constexpr uint GIInterleavePeriod=__PERIOD__;
-    bool native=true;
-    bool inspecting=false;
-    bool native_reblur_enabled()const{return native;}
-    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32, limit=0;
+    uint previous_frame_ = InvalidUI32, previous_jitter_ = InvalidUI32;
     void reset() __RESET_HISTORY__
-    bool dispatch(uint frame_index, bool reuse, uint jitter, uint neighbors=4, uint age=30) {
+    bool dispatch(uint frame_index, bool reuse, uint jitter) {
         GIParam param;
         param.temporal=reuse; param.camera_jitter=jitter;
-        param.history_limit=10; param.N=neighbors; param.max_age=age; param.t_depth=.1f;
         __DISPATCH_HISTORY__
-        __INTERLEAVE_GATE__
-        limit=camera.interleave_age_limit;
-        require(bool(param.interleaved)==bool(limit),"spatial adaptation must follow the queue gate");
         return param.temporal;
     }
 };
 using GIParam=History::GIParam;
-template<class T>using Var=T;
-namespace vision::restir_gi {using PTSurfaceView=Receiver;}
-__INTERLEAVE_HELPERS__
-Receiver stored_receiver(Receiver s) {
-    constexpr uint PtInterleavedBit=__INTERLEAVED_BIT__;
-    s.interleaved=interleaved_receiver(s);
-    __PACK_IDENTITY__
-    struct {struct {uint z;} encoded_view;} p{{identity}};
-    s.interleaved=false;
-    __UNPACK_IDENTITY__
-    return s;
-}
-uint history_mass(const Receiver &surface, uint limit, bool interleaved=true, uint mass=50) {
+uint history_mass(uint limit, uint mass) {
     GIParam param;
-    param.history_limit=limit; param.interleaved=interleaved;
+    param.history_limit=limit;
     struct {uint M;} history{mass};
     __HISTORY_CLAMP__
     return history.M;
 }
-uint search_budget(uint requested, uint M, bool interleaved, bool spatial=true, Receiver surface={}) {
-    History::GIParam param;
-    param.N=requested; param.spatial=spatial; param.interleaved=interleaved; param.history_limit=10;
-    struct { uint M; } input{M};
+uint search_budget(uint requested, bool spatial=true) {
+    GIParam param;
+    param.N=requested; param.spatial=spatial;
     __SPATIAL_BUDGET__
     return count;
 }
 void history_test(){
-    Receiver primary;
-    primary.plane_hash=1;
-    primary.parameters[0].w=.4f;
-    primary=stored_receiver(primary);
-    require(primary.plane_hash==1,"sampling mode must not change the plane identity");
-    require(history_mass(primary,10)==2,"sparse history mass must follow the new path rate");
-    require(history_mass(primary,6)==1&&history_mass(primary,18)==3,"scale with the history setting");
-    require(history_mass(primary,10,true,1)==1,"never create missing history");
-    require(history_mass(primary,10,false)==10,"full-rate history must be unchanged");
-    require(search_budget(4,1,true,true,primary)==4&&search_budget(4,2,true,true,primary)==2,
-            "spatial maturity must match the temporal cap for sparse draws");
-    auto edge=primary;edge.parameters[0].w=.2f;
-    edge=stored_receiver(edge);
-    edge.parameters[0].w=.199951171875f; // 0.2 stored as binary16
-    require(history_mass(edge,10)==2,"material packing must not reclassify an interleaved receiver");
-    auto full=primary;full.parameters[4].z=.1f;
-    require(history_mass(stored_receiver(full),10)==10,"transmissive receivers trace every frame");
-    full=primary;full.parameters[1].w=.8f;
-    require(history_mass(stored_receiver(full),10)==10,"metals trace every frame");
-    full=primary;full.parameters[0].w=.1f;
-    require(history_mass(stored_receiver(full),10)==10,"smooth receivers trace every frame");
-    full=primary;full.plane_hash=5;
-    require(history_mass(stored_receiver(full),10)==10,"delta prefixes trace every frame");
-    require(search_budget(4,9,true)==4,"young reservoirs need the full search");
-    require(search_budget(4,10,true)==2,"mature reservoirs use half the budget");
-    require(search_budget(3,11,true)==2,"round up odd budgets");
-    require(search_budget(4,10,false)==4,"other rendering modes retain the budget");
-    require(search_budget(4,10,true,false)==0,"spatial off must stay off");
+    require(history_mass(10,50)==10,"full-rate GI must retain the configured history limit");
+    require(history_mass(6,50)==6&&history_mass(18,50)==18,"honor short and long histories");
+    require(history_mass(10,1)==1&&history_mass(10,0)==0,"never create missing history");
+    require(search_budget(4)==4&&search_budget(3)==3,"use the complete spatial budget");
+    require(search_budget(40)==32,"spatial neighbor mask has 32 bits");
+    require(search_budget(4,false)==0,"spatial off must stay off");
     History history;
     require(!history.dispatch(0,true,0),"the first frame must start with cold history");
     require(history.dispatch(1,true,0),"the next frame may reuse a matching lattice");
@@ -425,28 +395,6 @@ void history_test(){
     require(history.dispatch(6,true,1),"consecutive matching frames must resume temporal reuse");
     history.reset();
     require(!history.dispatch(7,true,1),"explicit reset must clear previously accepted history");
-    History stagger;
-    for(uint frame=0;frame<History::GIInterleavePeriod;++frame){
-        stagger.dispatch(frame,true,0);
-        require(!stagger.limit,"initial frames must trace full-rate GI");
-    }
-    require(stagger.dispatch(History::GIInterleavePeriod,true,0)&&stagger.limit==30,"history should allow staggered GI");
-    stagger.inspecting=true;
-    stagger.dispatch(History::GIInterleavePeriod+1,true,0);
-    require(!stagger.limit,"debugger needs unpermuted pixels");
-    stagger.inspecting=false;
-    stagger.dispatch(100,true,0);require(!stagger.limit,"a gap requires a fresh path");
-    stagger.dispatch(101,false,0);require(!stagger.limit,"temporal off requires a fresh path");
-    stagger.dispatch(102,true,0,0);require(!stagger.limit,"no neighbors requires a fresh path");
-    stagger.dispatch(103,true,0,4,1);require(!stagger.limit,"short-lived history requires a fresh path");
-    stagger.native=false;
-    stagger.dispatch(104,true,0);require(!stagger.limit,"non-REBLUR rendering must stay full rate");
-    stagger.native=true;
-    stagger.dispatch(105,true,1);stagger.dispatch(106,true,1);
-    require(!stagger.limit,"jittered samples must stay full rate");
-    stagger.dispatch(107,true,0);require(!stagger.limit,"lattice change must trace a fresh path");
-    stagger.dispatch(108,true,0);require(stagger.limit==30,"compatible history must resume");
-    stagger.reset();stagger.dispatch(109,true,0);require(!stagger.limit,"reset must trace a fresh path");
     std::cout<<"PASS ReSTIR GI frame continuity, camera sampling lattice, temporal switch and reset\n";
 }
 int main(int argc,char**argv){
@@ -457,6 +405,7 @@ int main(int argc,char**argv){
         else if(which=="gain")gain_test();else if(which=="mis")mis_test();
         else if(which=="depth")depth_guide_test();else if(which=="history")history_test();
         else if(which=="reuse_pixel")reuse_pixel_test::check();
+        else if(which=="reuse_streams")reuse_pixel_test::check_streams();
         else require(false,"unknown fixture");return 0;
     }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
 }
@@ -481,23 +430,16 @@ def _binary():
     program = program.replace('__CANDIDATE_LOAD__', load)
     program = program.replace('__SIMILAR__', body(source, 'Bool ReSTIRGI::similar(')[1])
     program = program.replace('__REUSE_PIXEL__', ''.join(body(source, 'Uint2 reuse_pixel(')))
+    program = program.replace('__REUSE_SAMPLER__', _struct(source, 'ReuseSampler'))
     common = (HEADER.parent.parent / 'common.h').read_text(encoding='utf-8-sig')
     program = program.replace('__RESERVOIR_HISTORY__', body(common, 'class ReservoirHistory')[1])
     program = program.replace('__GI_PARAM__', _struct(header, 'GIParam'))
-    period = source.split('constexpr uint GIInterleavePeriod = ', 1)[1].split(';', 1)[0]
-    program = program.replace('__PERIOD__', period)
-    program = program.replace('__INTERLEAVE_HELPERS__', source[source.index('constexpr uint GIInterleavePeriod = '):source.index('float3 unpack_gi_normal_host')])
-    pt = (HEADER.parent / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
-    program = program.replace('__INTERLEAVED_BIT__', pt.split('constexpr uint PtInterleavedBit = ', 1)[1].split(';', 1)[0])
-    program = program.replace('__PACK_IDENTITY__', pt[pt.index('Uint identity ='):pt.index('p.encoded_view =')])
-    program = program.replace('__UNPACK_IDENTITY__', pt[pt.index('s.plane_hash = p.encoded_view'):pt.index('s.valid = (p.encoded_view')])
     temporal = body(source, 'void ReSTIRGI::compile_temporal(')[1]
     program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
     spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
     program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('auto neighbor_pixel')].replace('$if', 'if'))
     dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch(')[1]
     program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):dispatch.index('const char *stage_profile')])
-    program = program.replace('__INTERLEAVE_GATE__', dispatch[dispatch.index('ReSTIRGICameraParam camera;'):dispatch.index('const float4x4 world_to_camera')])
     program = program.replace('__RESET_HISTORY__', body(source, 'void ReSTIRGI::reset_history(')[1])
     program = program.replace('__STORAGE__', _struct(header, 'ReSTIRGIStorage'))
     program = program.replace('__RESERVOIR__', _struct(header, 'ReSTIRGIReservoir'))
@@ -552,6 +494,10 @@ def test_restir_gi_temporal_lattice_and_reset():
 
 def test_restir_gi_spatial_pixel_permutation_and_padded_workgroups():
     _run('reuse_pixel')
+
+
+def test_restir_gi_native_temporal_and_spatial_streams():
+    _run('reuse_streams')
 
 
 if __name__ == '__main__':

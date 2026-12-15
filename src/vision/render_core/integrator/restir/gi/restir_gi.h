@@ -24,7 +24,7 @@ struct GIParam {
 
     /// temporal
     uint temporal{1};
-    uint history_limit{}, interleaved{};
+    uint history_limit{};
     float t_dot{};
     float t_depth{};
 
@@ -46,7 +46,7 @@ struct ReSTIRGIReservoir {
 }// namespace vision
 
 OC_PARAM_STRUCT(vision, GIParam, camera_jitter, precise_lobes, denoiser_di_active, denoiser_di_factor, denoiser_gi_factor, max_age, spatial, N,
-                s_dot, s_depth, s_radius, temporal, history_limit, interleaved,
+                s_dot, s_depth, s_radius, temporal, history_limit,
                 t_dot, t_depth, restir_gi_bias_correction, restir_gi_final_visibility, restir_gi_final_mis,
                 restir_gi_permutation, restir_gi_fallback, restir_gi_vary_age, restir_gi_boiling, restir_gi_boiling_strength){};
 
@@ -74,7 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v7]")};
+    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v8]")};
     RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
@@ -89,8 +89,8 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<uint4> restir_gi_prefix_headers_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
-    Shader<void(GBufferParam, Buffer<uint>, ReSTIRGICameraParam, Buffer<uint>)> restir_gi_prefix_build_;
-    Shader<void(uint, ReSTIRGICameraParam, Buffer<uint>, Buffer<uint>)> restir_gi_initial_samples_;
+    Shader<void(GBufferParam, Buffer<uint>, ReSTIRGICameraParam)> restir_gi_prefix_build_;
+    Shader<void(uint, Buffer<uint>)> restir_gi_initial_samples_;
     ocarina::Buffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;

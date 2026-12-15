@@ -11,7 +11,7 @@ struct alignas(16) PathWorkCounters {
     ocarina::uint4 trace{}; // closest requests, shadow requests, surface reconstruction calls, material builds/native loads
     ocarina::uint4 bsdf{};  // scatter samples, explicit direction F calls, explicit direction PDF calls, NEE candidate proposals
     ocarina::uint4 path{};  // full NEE samples entering visibility, accepted vertices, max accepted surface depth, delta scatters
-    ocarina::uint4 rr{};    // RR decisions, scheduled RR deaths, rejected interior hits, reserved
+    ocarina::uint4 rr{};    // RR decisions, scheduled RR deaths, rejected interior hits, camera path entries (including misses)
 };
 static_assert(sizeof(PathWorkCounters) == 64u);
 static_assert(alignof(PathWorkCounters) == 16u);

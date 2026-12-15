@@ -4,7 +4,6 @@
 
 #include "base/shader_graph/shader_node.h"
 #include "base/mgr/scene.h"
-#include "base/scattering/gi_principled_parameters.h"
 
 namespace vision {
 
@@ -86,7 +85,6 @@ public:
             uvw = ctx.pos();
         } else if (key == "Window") {
             Uint2 pixel = dispatch_idx().xy();
-            ocarina::Env::instance().execute_if<Uint2>(gi_principled::WindowPixelKey, [&](const Uint2 &p) { pixel = p; });
             uvw = make_float3(make_float2(pixel) / dispatch_dim().xy(), 0.f);
         } else {
             OC_WARNING_FORMAT("{} is unknown, fallback to uv", key.c_str());
