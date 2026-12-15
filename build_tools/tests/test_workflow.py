@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 import stat
 import sys
 import tempfile
@@ -9,8 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from build_tools.source_workspaces import HORIZON
-from build_tools.dev import conan_options, target_family_for_target, target_family_for_targets
+from build_tools.dev import target_family_for_target, target_family_for_targets
 from build_tools.workflow import (
     DEFAULT_TARGET_FAMILY,
     TARGET_FAMILIES,
@@ -31,8 +29,8 @@ class WorkflowTests(unittest.TestCase):
         root = Path("C:/repo")
         self.assertEqual(configuration_slug("RelWithDebInfo"), "relwithdebinfo")
         self.assertEqual(DEFAULT_TARGET_FAMILY, "examples")
-        self.assertEqual(build_dir(root, "Debug", "core"), root / "build" / "conan" / "core" / "debug")
-        self.assertEqual(build_dir(root, "Debug"), root / "build" / "conan" / "examples" / "debug")
+        self.assertEqual(build_dir(root, "Debug", "core"), root / "build" / "core" / "debug")
+        self.assertEqual(build_dir(root, "Debug"), root / "build" / "examples" / "debug")
         self.assertEqual(preset_name("vision-tests", "RelWithDebInfo"), "vision-tests-relwithdebinfo")
 
     def test_unknown_configuration_is_rejected(self) -> None:
@@ -58,8 +56,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(target_family_for_targets(["corona_engine"]), "examples")
         with self.assertRaises(ValueError):
             target_family_for_targets(["corona_engine", "CoronaEngine"])
-        self.assertIn("&:with_vision_tests=True", conan_options("vision-tests"))
-
     def test_cmake_bracket_handles_embedded_delimiter(self) -> None:
         self.assertEqual(_cmake_bracket("a]]b"), "[=[a]]b]=]")
 
@@ -100,11 +96,11 @@ class WorkflowTests(unittest.TestCase):
             clean_repo(root)
             self.assertFalse((root / "build").exists())
             preserved = (
-                "build/.locks/horizon.lock", "build/.locks/editor.lock",
+                "build/.locks/submodules.lock",
                 "Horizon/local.cpp", "CoronaEditor/local.py",
             )
             removed = (
-                "build/conan/examples/debug/CMakeCache.txt", "build/output.txt",
+                "build/examples/debug/CMakeCache.txt", "build/output.txt",
                 "install/file.txt", "out/file.txt", "dist/file.txt",
             )
             for relative in (*preserved, *removed):
@@ -120,14 +116,6 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual({path.name for path in (root / "build").iterdir()}, {".locks"})
             for relative in ("install", "out", "dist"):
                 self.assertFalse((root / relative).exists())
-
-    def test_source_baseline_requires_full_commit(self) -> None:
-        self.assertEqual(replace(HORIZON, commit="a" * 40).commit, "a" * 40)
-        with self.assertRaises(ValueError):
-            replace(HORIZON, commit="short")
-        with self.assertRaises(ValueError):
-            replace(HORIZON, directory=Path("../outside"))
-
 
 if __name__ == "__main__":
     unittest.main()

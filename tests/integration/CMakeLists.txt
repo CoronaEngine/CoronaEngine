@@ -217,7 +217,7 @@ set_tests_properties(UiMultiSurfaceSmoke PROPERTIES
 )
 endif()
 
-# Keep the Conan loader next to every probe executable. Windows searches the
+# Keep the Vulkan loader next to every probe executable. Windows searches the
 # executable directory before system directories, regardless of CTest's PATH.
 get_property(_integration_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_target IN LISTS _integration_targets)

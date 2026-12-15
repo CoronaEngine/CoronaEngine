@@ -11,7 +11,7 @@
 | CMake | 4.0 或更高版本，与 Horizon 的最低要求一致 |
 | Ninja | 工程使用 Ninja Multi-Config。由 pip 安装进 `.venv`，也可复用 PATH 中可用的 Ninja |
 | Visual Studio 或 Build Tools | 安装“使用 C++ 的桌面开发”、MSVC x64/x86 工具集与 Windows SDK |
-| Vulkan 开发组件 | Vulkan-Headers、Vulkan Loader、Volk、VMA 与 Slang 由 Conan 管理；默认构建无需安装 Vulkan SDK |
+| Vulkan 开发组件 | Vulkan-Headers、Vulkan Loader、Volk、VMA 为 `third_party/` 下的 Git submodule，Slang 为固定版本二进制 SDK；默认构建无需安装 Vulkan SDK |
 
 ## 开发工具环境
 
@@ -28,16 +28,16 @@ CMake Configure 会在仓库根目录创建或复用 `.venv`（可用 `CORONA_VE
 分别发布多个次版本的产物时，可用 `-B` 为每个版本指定独立的构建目录。
 `.venv` 已加入 `.gitignore`。
 
-`dev.py` 启动时会把 `.venv` 的脚本目录放到 `PATH` 最前，因此其中的 `conan`、`ninja`
+`dev.py` 启动时会把 `.venv` 的脚本目录放到 `PATH` 最前，因此其中的 `ninja`
 对自身及子进程都可见，无需先激活环境：直接运行
 `python build_tools/dev.py ...`（用 `.venv` 的解释器）即可。
 版本与 `requirements-build.txt` 完全一致的配置不会调用 pip，因此离线也能重复 Configure；
 只有钉版变化或环境损坏时才联网安装。
 
-构建不写用户或系统的环境变量：`dev.py` 与 `conan_cache.py` 只调整自身进程的环境。
-`PATH` 会把 `.venv` 的脚本目录放在最前；对直连明显更快的下载源（目前是
-`cef-builds.spotifycdn.com`，CEF 的 318 MB 归档）会在子进程环境里补一条 `NO_PROXY`，
-GitHub 等其他地址继续沿用机器已有的代理设置，因此重新 Configure 不需要改任何全局配置。
+构建不写用户或系统的环境变量：`dev.py` 只调整自身进程的环境。
+`PATH` 会把 `.venv` 的脚本目录放在最前；CEF、Slang 与 Windows FFmpeg 的固定版本二进制
+SDK 会自动下载并解压到 `.workspace/cache/dependencies/`（校验 SHA-256），下载沿用机器
+已有的代理环境（`HTTP_PROXY`/`HTTPS_PROXY`），因此重新 Configure 不需要改任何全局配置。
 
 宿主机不允许仓库内的程序写仓库外的缓存时（安全软件按"程序所在目录"限制时会出现），
 把 venv 与 Node.js 放到仓库外，并在 git 忽略的 `build_tools/cmake/corona_local.cmake` 里
@@ -48,52 +48,44 @@ Git 不作为构建产物提供：首次调用 Git 前会检查 `git --version`�
 缺失或无法运行时给出安装指引并终止。该检查覆盖 CMake bootstrap 和直接运行 `dev.py`
 的构建、同步及状态命令；`clean` 不需要 Git。
 
-Ninja 在 Conan 编译依赖前检查：优先复用当前构建目录缓存、`PATH` 或 `.venv` 中能通过
+Ninja 在编译前检查：优先复用当前构建目录缓存、`PATH` 或 `.venv` 中能通过
 `ninja --version` 检查的程序，否则用 `python -m pip install ninja` 安装到 `.venv`。
 路径随构建环境传回外层 CMake，不修改系统 PATH。CMake 在 `project()` 前修复失效的 Ninja 缓存；
-`build-fast` 遇到失效缓存时先重新配置再构建。`status`、源码同步和 `clean` 不安装 Ninja，
-`conan_cache.py update` 也会在编译依赖前准备 Ninja。
+`build-fast` 遇到失效缓存时先重新配置再构建。`status`、源码同步和 `clean` 不安装 Ninja。
 
-Vulkan Headers 与 Loader 使用匹配的 `1.4.350.0` 版本。Ocarina 显式链接 Conan 的
-`Vulkan::Loader`；Windows 构建将该包的 `vulkan-1.dll` 部署到后端及可执行文件目录，
+Vulkan Headers 与 Loader 使用匹配的 `1.4.350` 版本，均来自 `third_party/` 下的 submodule。
+Ocarina 显式链接构建出的 `Vulkan::Loader`；Windows 构建将 `vulkan-1.dll` 部署到后端及可执行文件目录，
 并在复制 CEF 后重新部署，避免被 CEF 自带版本覆盖。运行渲染器仍需支持所需 Vulkan 功能的 GPU 驱动。
 Vulkan SDK 的验证层和调试工具可按需安装。ReBLUR 使用仓库内的 CPU 调度器和 Ocarina C++ EDSL 内核，无需外部降噪 SDK、DLL 或 NVRHI。
 
-Horizon 和 CoronaEditor 统一由 `build_tools/git_workspace.py` 管理，分别位于引擎根目录的
-`Horizon/` 和 `CoronaEditor/`。CMake bootstrap 及
-`build_tools/dev.py install/configure/build` 会准备这两个工作区。
+项目已移除 Conan。所有源码依赖均以 Git submodule 管理：`Horizon/` 和 `CoronaEditor/`
+位于引擎根目录；其余第三方依赖位于单独的 `third_party/` 目录下，不与 Horizon、CoronaEditor 混放。
+CEF、Slang 与 Windows FFmpeg 上游只提供预编译二进制发布包，由
+`build_tools/binary_dependencies.py` 按固定 URL 与 SHA-256 下载到 `.workspace/cache/dependencies/`。
+子模块的精确提交由主仓库的 gitlink 固定，仓库地址、路径与浅克隆设置记录在 `.gitmodules` 中。
 
-仓库地址、分支及完整 commit 统一固定在 `build_tools/source_workspaces.py` 中。
-每次更新锁定提交时，必须保证该提交已包含引擎所需的功能；功能实现随对应依赖仓库的提交交付。
-构建直接使用锁定源码，不再应用引擎维护的 Horizon 补丁，也不读取额外的补丁基线或 JSON lock 文件。
-首次准备直接非浅克隆到根目录的 `Horizon/` 或 `CoronaEditor/`，检出指定 commit、建立跟踪分支，
-并递归初始化该提交记录的子模块，不经过临时克隆目录。失败时清理本次新建的目录，以便重试。
-Python 中的 commit 是构建基准。已有副本的 HEAD 与它一致时直接复用；不一致时切换到该 commit 并更新子模块，目标提交本地缺失时才获取远端。
-切换由普通 Git checkout 保护：不冲突的修改及未跟踪文件会保留，不因工作区有修改就直接报错。
-同步和 `status` 还会指出"本地改动的路径在锁定提交里已不存在"的情况（通常是上游把文件移走了）：
-这类改动无法合回，应迁移到新位置而不是 stash；checkout 被拒时错误信息里也会列出这些路径。
-只有切换确实会覆盖本地内容、目标提交不可用或子模块同步失败等实际错误才终止；不会退回使用其他版本继续构建。
-HEAD 已一致时仍允许本地修改参与构建。
-同步保留含有额外提交的分支，必要时检出为 detached HEAD；已有浅克隆在需要目标提交时才补全历史。
+首次克隆可使用 `git clone --recurse-submodules --shallow-submodules <仓库地址>`；
+若已克隆主仓库，可运行 `git submodule update --init --recursive --depth 1`。
+CMake bootstrap 及 `build_tools/dev.py install/configure/build/build-fast/rebuild/update`
+也会以 `--depth 1` 初始化或更新全部子模块到 gitlink 记录的提交，并递归初始化它们自身的子模块。
+`.gitmodules` 中的 `shallow = true` 让直接执行 `git submodule update --init` 时同样浅克隆新子模块。
+更新子模块版本时，在子模块中检出目标提交，再在主仓库暂存并提交新的 gitlink：
+`git add Horizon CoronaEditor third_party`。
 
-源码准备、显式同步和 `status` 使用 `git ls-remote` 查询 Python 中仓库地址及分支的最新 commit，
-与 Python 固定值不一致时只输出警告，不修改锁定值、不跟随远端更新。该查询不更新本地引用，不依赖可能过期的 `origin/main`。
-查询超时（每个工作区 10 秒）或远端不可用时也仅警告；获取缺失的锁定提交仍必须成功。
-未触发重新配置的纯 Ninja 增量构建不执行 Python，也不重复查询远端；可运行 `dev.py status` 主动检查。
-
-每次 Ninja 构建检查 `source_workspaces.py` 和 Git 的 HEAD、当前分支引用及 packed-refs 是否变化，
-并检测这些元数据文件的出现和删除。变化时自动重新配置，在读取依赖项目的 CMake 规则前按 Python 固定值同步源码，
-再刷新依赖和继续本次构建；默认构建及指定 target 均适用。未变化时不重复运行 Python 检查或重新配置。
-不生成额外的版本标记文件；Git 路径由 Git 自身解析，兼容普通克隆及 linked worktree。
-
-仍可使用 `python build_tools/dev.py horizon-sync` 或 `editor-sync` 显式同步，包括 HEAD 已一致时修复子模块。
-同步不会强制覆盖修改；获取提交或更新子模块失败会终止当前构建，可处理后显式同步重试。
-`python build_tools/dev.py status` 只显示源码版本和本地状态；`update` 准备指定源码版本并额外更新 Conan 依赖。
+子模块更新由普通 Git checkout 保护：不冲突的修改及未跟踪文件会保留，不因工作区有修改就直接报错；
+切换会覆盖本地修改或更新失败时会终止构建，不会退回使用其他版本继续编译。
+`python build_tools/dev.py horizon-sync` 或 `editor-sync` 可单独更新对应子模块。
+构建不再维护额外的 Python 提交锁文件，也不查询远端分支是否领先；`.gitmodules` 与 gitlink 是唯一基准。
+每次 Ninja 构建检查 `.gitmodules`、`build_tools/git_submodules.py`、`build_tools/binary_dependencies.py`
+以及主仓库与全部子模块的 Git HEAD、当前分支引用及 packed-refs 是否变化，并检测这些元数据文件的出现和删除。变化时自动重新配置，
+在读取依赖项目的 CMake 规则前按 gitlink 更新子模块，再刷新依赖和继续本次构建；默认构建及指定 target
+均适用。未变化时不重复运行 Python 检查或重新配置。不生成额外的版本标记文件；Git 路径由 Git 自身解析，
+兼容普通克隆及 linked worktree。
 
 Python 依赖检查使用 `CoronaEditor/editor/requirements.txt`；构建时将资源部署为
 可执行目录下的 `assets/` 和 `CabbageEditor/`，并自动构建前端。关闭编辑器构建仍准备该仓库，
-因为它也提供共享资源。源码工作区通过进程锁保护，多个 preset 共用同一副本。
-锁文件位于 `build/.locks/horizon.lock` 和 `build/.locks/editor.lock`，进程退出即释放锁。
+因为它也提供共享资源。子模块更新通过进程锁保护，多个 preset 共用同一副本。
+锁文件位于 `build/.locks/submodules.lock`，进程退出即释放锁。
 `clean` 清理构建产物时保留 `build/.locks/`；`rebuild` 只清理当前目标族和配置的构建目录。
 Python 层使用固定的 PyTorch/torchvision CPU wheels，不需要 CUDA。缺包或版本不符时，pip 按完整
 `requirements.txt` 安装；安装或复检失败会终止配置。
@@ -133,16 +125,15 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 
 根目录的 `CMakeLists.txt` 保留工具链初始化和 `project()`，其余顶层规则位于
 `build_tools/cmake/corona_project.cmake`；根 `CMakePresets.json` 引用 `build_tools/CMakePresets.json`。
-公共 CMake 模块、Conan profiles/recipes、构建辅助脚本及测试统一放在 `build_tools/`。
+公共 CMake 模块、构建辅助脚本及测试统一放在 `build_tools/`；依赖源码 submodule 位于 `third_party/`。
 各模块自身的 `CMakeLists.txt` 继续与源码放在一起。
 
-主工程 Conan 配方位于 `build_tools/conanfile.py`。手动安装依赖时使用
-`conan install build_tools/conanfile.py`，并传入 `build_tools/conan/profiles/` 中对应的 profile
-及所需选项；通常由 `build_tools/dev.py` 自动完成。
-缓存管理命令为 `python build_tools/conan_cache.py`。
+`build_tools/cmake/corona_third_party.cmake` 把 `third_party/` 下的依赖接入引擎，
+`build_tools/cmake/horizon_compat/` 把 Horizon 原本从 Conan 获取的依赖目标映射到这些源码内目标。
+二进制 SDK 的版本、URL 与 SHA-256 记录在 `build_tools/binary_dependencies.py`。
 
-构建结果仍位于 `build/conan/<目标族>/<配置>/`，源码工作区仍位于根目录的
-`Horizon/` 和 `CoronaEditor/`。从旧目录布局更新后，先执行一次 Configure 或
+构建结果位于 `build/<目标族>/<配置>/`，源码子模块位于根目录的
+`Horizon/`、`CoronaEditor/` 和 `third_party/`。从旧目录布局更新后，先执行一次 Configure 或
 `build_tools/dev.py configure`，刷新生成文件中的脚本路径，再使用 `build-fast`。
 
 构建工具测试使用开发环境运行：
@@ -156,7 +147,7 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 ## 本地文件与临时目录
 
 根目录保留源码、项目配置和正式工具入口。构建产物放在 `build/`；CLion 使用
-`cmake-build-relwithdebinfo/`。`Horizon/`、`CoronaEditor/` 是构建管理的源码工作区。
+`cmake-build-relwithdebinfo/`。`Horizon/`、`CoronaEditor/` 和 `third_party/` 是 Git submodule 源码目录。
 
 临时文件统一放在已被 Git 忽略的 `.workspace/`，不要再在根目录新建缓存、日志或实验目录：
 
@@ -165,6 +156,7 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 | `.workspace/tmp/<任务>/` | 一次性脚本和验证输出 |
 | `.workspace/experiments/<任务>/` | 实验及性能对比资料 |
 | `.workspace/cache/` | 可再生缓存；pytest 缓存位于其下的 `pytest/` |
+| `.workspace/cache/dependencies/` | 自动下载并校验 SHA-256 的固定版本二进制 SDK（CEF、Slang、FFmpeg） |
 | `.workspace/cache/tools/` | 本地下载的工具 |
 | `.workspace/downloads/` | 下载资料 |
 | `.workspace/notes/` | 本地计划和交接笔记 |

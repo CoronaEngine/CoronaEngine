@@ -21,7 +21,7 @@ include(corona_python)              # Embedded Python discovery and dependency c
 include(corona_nodejs)              # Install/check editor Node.js in the same Conda environment
 include(corona_msvc_dependencies)   # Stable Ninja header tracking across console encodings
 include(corona_compile_config)      # Compiler settings, standards, and shared definitions
-include(corona_third_party)         # Conan-provided external dependency targets
+include(corona_third_party)         # third-party submodule dependency targets
 include(corona_ffmpeg)              # corona::ffmpeg + resource runtime DLL copying
 include(corona_add_system)          # Helper for adding system modules
 include(corona_add_host_program)    # Shared setup for example and consumer executables

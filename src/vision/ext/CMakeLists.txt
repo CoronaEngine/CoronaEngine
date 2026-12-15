@@ -4,7 +4,7 @@
 # Vision was originally a stand-alone project that pulled dependencies such as
 # glfw as git submodules under this directory. After integration into
 # CoronaEngine those dependencies are resolved once at the engine root via
-# Conan package targets (see build_tools/cmake/corona_third_party.cmake). This file now
+# third-party targets (see build_tools/cmake/corona_third_party.cmake). This file now
 # only:
 #   - asserts the expected upstream targets exist;
 #   - defines an INTERFACE wrapper (`vision-ext`) so the
@@ -32,10 +32,10 @@ function(vision_target_accepts_private_properties out_var target_name)
 endfunction()
 
 # ------------------------------------------------------------------------------
-# glfw (Conan package target at engine root)
+# glfw (in-tree third-party target at engine root)
 # ------------------------------------------------------------------------------
 if (NOT TARGET glfw)
-    message(FATAL_ERROR "[vision/ext] Expected target 'glfw' from CoronaEngine Conan dependencies.")
+    message(FATAL_ERROR "[vision/ext] Expected target 'glfw' from CoronaEngine third_party dependencies.")
 endif ()
 
 vision_target_accepts_private_properties(_vision_mutable_glfw glfw)
@@ -46,10 +46,10 @@ if (_vision_mutable_glfw AND WIN32)
 endif ()
 
 # ------------------------------------------------------------------------------
-# nlohmann_json (Conan package target at engine root)
+# nlohmann_json (in-tree third-party target at engine root)
 # ------------------------------------------------------------------------------
 if (NOT TARGET nlohmann_json::nlohmann_json)
-    message(FATAL_ERROR "[vision/ext] Expected target 'nlohmann_json::nlohmann_json' from CoronaEngine Conan dependencies.")
+    message(FATAL_ERROR "[vision/ext] Expected target 'nlohmann_json::nlohmann_json' from CoronaEngine third_party dependencies.")
 endif ()
 
 # ------------------------------------------------------------------------------

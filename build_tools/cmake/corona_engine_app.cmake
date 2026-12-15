@@ -16,8 +16,7 @@
 #   corona_add_engine_app(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 #
 #   The caller decides whether the app is built at all; the existing
-#   BUILD_CORONA_EXAMPLES switch gates it (dev.py examples family / conan
-#   with_examples).
+#   BUILD_CORONA_EXAMPLES switch gates it (dev.py examples family).
 # ==============================================================================
 
 include_guard(GLOBAL)

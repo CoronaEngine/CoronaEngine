@@ -74,13 +74,12 @@ def test_every_git_command_prepares_git_before_any_work(command):
     with mock.patch.object(dev, "ensure_git", side_effect=RuntimeError("Git preparation stopped")) as prepare, \
             mock.patch.object(dev, "ensure_tools_on_path"), \
             mock.patch.object(dev, "run_command") as run, \
-            mock.patch.object(dev, "ensure_workspaces") as workspaces, \
-            mock.patch.object(dev, "sync_workspace") as sync, \
+            mock.patch.object(dev, "ensure_submodules") as submodules, \
             mock.patch.object(dev, "safe_remove") as remove:
         with pytest.raises(RuntimeError, match="Git preparation stopped"):
             dev.execute(dev.create_parser().parse_args([command]))
     prepare.assert_called_once_with()
-    for operation in (run, workspaces, sync, remove):
+    for operation in (run, submodules, remove):
         operation.assert_not_called()
 
 

@@ -27,11 +27,10 @@ def function(source, signature):
 
 
 def json_include():
-    for data in (ROOT / "build/conan/examples/relwithdebinfo/generators").glob("nlohmann_json*-data.cmake"):
-        match = re.search(r'set\(nlohmann_json_PACKAGE_FOLDER_\w+ "([^"]+)"\)', data.read_text(encoding="utf-8"))
-        if match and (Path(match[1]) / "include/nlohmann/json.hpp").is_file():
-            return Path(match[1]) / "include"
-    raise AssertionError("Configured nlohmann headers are required")
+    include = ROOT / "third_party/nlohmann_json/single_include"
+    if not (include / "nlohmann/json.hpp").is_file():
+        raise AssertionError("third_party/nlohmann_json headers are required")
+    return include
 
 
 class VisionMediumAdapterTests(unittest.TestCase):

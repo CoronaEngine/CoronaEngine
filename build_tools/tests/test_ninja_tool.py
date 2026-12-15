@@ -118,12 +118,12 @@ def test_build_commands_prepare_ninja_before_work(command):
             mock.patch.object(dev, "ensure_ninja", side_effect=RuntimeError("Ninja preparation stopped")) as prepare, \
             mock.patch.object(dev, "install") as install, \
             mock.patch.object(dev, "cmake_build") as build, \
-            mock.patch.object(dev, "ensure_workspaces") as workspaces, \
+            mock.patch.object(dev, "ensure_submodules") as submodules, \
             mock.patch.object(dev, "safe_remove") as remove:
         with pytest.raises(RuntimeError, match="Ninja preparation stopped"):
             dev.execute(dev.create_parser().parse_args([command]))
     prepare.assert_called_once()
-    for operation in (install, build, workspaces, remove):
+    for operation in (install, build, submodules, remove):
         operation.assert_not_called()
 
 
@@ -132,9 +132,8 @@ def test_other_commands_do_not_prepare_ninja(command):
     with mock.patch.object(dev, "ensure_git"), \
             mock.patch.object(dev, "ensure_tools_on_path"), \
             mock.patch.object(dev, "ensure_ninja") as prepare, \
-            mock.patch.object(dev, "run_command"), mock.patch.object(dev, "inspect_workspace"), \
-            mock.patch.object(dev, "remote_version_advice", return_value=()), \
-            mock.patch.object(dev, "sync_workspace"), mock.patch.object(dev, "clean_repo"):
+            mock.patch.object(dev, "run_command"), mock.patch.object(dev, "ensure_submodules"), \
+            mock.patch.object(dev, "clean_repo"):
         dev.execute(dev.create_parser().parse_args([command]))
     prepare.assert_not_called()
 
@@ -148,9 +147,9 @@ def test_build_repairs_stale_cache_before_starting_ninja(tmp_path, working):
     )
     calls = mock.Mock()
     with mock.patch.object(workflow, "probe_ninja", return_value=working), \
-            mock.patch.object(workflow, "write_cmake_build_environment", calls.save), \
+            mock.patch.object(workflow, "write_build_environment", calls.save), \
             mock.patch.object(workflow, "cmake_configure", calls.configure), \
-            mock.patch.object(workflow, "load_conan_build_environment", return_value={}), \
+            mock.patch.object(workflow, "load_build_environment", return_value={}), \
             mock.patch.object(workflow, "run_command", calls.build):
         workflow.cmake_build(tmp_path, "RelWithDebInfo", "test-target")
     assert [call[0] for call in calls.mock_calls] == (["build"] if working else ["save", "configure", "build"])

@@ -6,7 +6,7 @@
 # environment created by corona_venv.cmake.
 #
 # Overview:
-# 1. Make sure .venv exists and its build requirements (Conan, Ninja) are installed.
+# 1. Make sure .venv exists and its build requirements (Ninja) are installed.
 # 2. Point CMake's FindPython at that environment. FindPython reports the venv
 #    interpreter but takes headers, the import library and the shared runtime from
 #    the base installation, which is what embedding needs.

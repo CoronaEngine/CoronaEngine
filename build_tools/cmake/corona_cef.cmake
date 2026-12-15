@@ -1,8 +1,8 @@
 # ==============================================================================
 # corona_cef.cmake
 #
-# CEF is provided by the Conan package cef-binary. CMake only consumes the
-# unpacked CEF root and builds libcef_dll_wrapper from that package.
+# CEF's pinned binary distribution is prepared in .workspace/cache/dependencies.
+# CMake only consumes the unpacked CEF root and builds libcef_dll_wrapper.
 #
 # CEF deployment has exactly one implementation: corona_install_cef_runtime().
 # Targets reached through corona_add_host_program() and directly configured targets
@@ -23,7 +23,7 @@ set(CEF_AVAILABLE OFF)
 #
 # An executable that calls CefInitialize needs the payload beside it: CefSettings
 # points resources_dir_path and locales_dir_path at the executable's directory,
-# and libcef.dll resolves from there. The Conan package keeps the binaries per
+# and libcef.dll resolves from there. The pinned SDK keeps the binaries per
 # configuration and the resources in Resources/, so both parts are copied here
 # instead of relying on whoever runs the build to do it by hand.
 #
@@ -40,14 +40,14 @@ function(corona_install_cef_runtime target_name)
     endif()
     if(NOT DEFINED CEF_ROOT OR CEF_ROOT STREQUAL "")
         message(FATAL_ERROR
-            "[Corona:CEF] CEF runtime copy requires CEF_ROOT from the Conan cef-binary package.")
+            "[Corona:CEF] CEF runtime copy requires CEF_ROOT from the pinned binary SDK.")
     endif()
     if(WIN32 AND NOT IS_DIRECTORY "${CEF_RES_DIR}")
         message(FATAL_ERROR "[Corona:CEF] CEF resources not found: ${CEF_RES_DIR}")
     endif()
 
     # Debug uses the CEF Debug binaries; Release, RelWithDebInfo and MinSizeRel use
-    # the Release runtime, matching how the Conan package ships them. The payload
+    # the Release runtime, matching how the pinned SDK ships them. The payload
     # differs per host -- DLLs on Windows, the framework bundle on macOS, the
     # shared library plus resource files on Linux -- so the copy lives in a script
     # that receives the configuration and the destination directory.
@@ -72,36 +72,24 @@ if(CORONA_ENABLE_CEF)
     add_compile_definitions(CORONA_ENABLE_CEF=1)
 else()
     add_compile_definitions(CORONA_ENABLE_CEF=0)
-    # The option is cached, and Conan writes its variables without FORCE, so a build
-    # directory configured while `with_cef=False` keeps the old value even after the
-    # dependency is installed. That would silently produce a UI-less engine, so make
-    # the mismatch loud instead.
-    if(DEFINED cef-binary_DIR AND NOT cef-binary_DIR STREQUAL "")
-        message(FATAL_ERROR
-            "[Corona:CEF] The cef-binary dependency is installed, but CORONA_ENABLE_CEF "
-            "is OFF in this build directory's cache (it was configured before the CEF "
-            "dependency was enabled). Run 'python build_tools/dev.py rebuild' to "
-            "regenerate the cache with CEF enabled.")
-    endif()
     message(STATUS "CEF: disabled")
     return()
 endif()
 
-# Resolve the package from the CMakeDeps config that `conan install` rewrites on
-# every configure. Do not add a CORONA_CEF_ROOT cache variable as a second source:
-# Conan writes toolchain variables with `set(... CACHE STRING ...)` and no FORCE, so
-# a cached path survives a rebuilt CEF package and the build silently keeps using
-# the previous package folder. Override with the standard `cef-binary_DIR` instead.
-find_package(cef-binary CONFIG REQUIRED)
-if(NOT DEFINED cef-binary_INCLUDE_DIR OR cef-binary_INCLUDE_DIR STREQUAL "")
-    message(FATAL_ERROR
-        "CEF is enabled but the cef-binary package did not expose cef-binary_INCLUDE_DIR. "
-        "Run 'python build_tools/dev.py configure' so the "
-        "Conan dependency is installed.")
+if(WIN32)
+    set(_corona_cef_asset windows64)
+elseif(APPLE)
+    set(_corona_cef_asset macosarm64)
+else()
+    set(_corona_cef_asset linux64)
 endif()
-
-get_filename_component(CEF_ROOT "${cef-binary_INCLUDE_DIR}" ABSOLUTE)
-get_filename_component(CEF_ROOT "${CEF_ROOT}" DIRECTORY)
+set(CEF_ROOT "${PROJECT_SOURCE_DIR}/.workspace/cache/dependencies/cef-binary/143.0.14.gdd46a37.chromium143.0.7499.193/${_corona_cef_asset}")
+unset(_corona_cef_asset)
+if(NOT EXISTS "${CEF_ROOT}/include/cef_base.h")
+    message(FATAL_ERROR
+        "[Corona:CEF] CEF headers not found under ${CEF_ROOT}. "
+        "Run 'python build_tools/dev.py install' to fetch pinned binary dependencies.")
+endif()
 set(CEF_INCLUDE_DIR "${CEF_ROOT}/include")
 set(CEF_RES_DIR "${CEF_ROOT}/Resources")
 
@@ -109,12 +97,8 @@ if(NOT EXISTS "${CEF_INCLUDE_DIR}/cef_base.h")
     message(FATAL_ERROR "CEF headers not found: expected ${CEF_INCLUDE_DIR}/cef_base.h")
 endif()
 
-if(NOT EXISTS "${CEF_ROOT}/CMakeLists.txt")
-    message(FATAL_ERROR "CEF CMakeLists.txt not found: expected ${CEF_ROOT}/CMakeLists.txt")
-endif()
-
 set(CEF_AVAILABLE ON)
-message(STATUS "CEF: using Conan package root ${CEF_ROOT}")
+message(STATUS "CEF: using pinned SDK root ${CEF_ROOT}")
 
 # CEF's cef_variables.cmake appends 'd' for Debug automatically:
 # /MD -> /MDd for Debug, /MD for non-Debug configs.

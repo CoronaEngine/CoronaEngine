@@ -4,9 +4,9 @@ import os
 
 import pytest
 
-from build_tools.tooling import PROXY_BYPASS_HOSTS, ensure_proxy_bypass
+from build_tools.tooling import ensure_proxy_bypass
 
-HOST = PROXY_BYPASS_HOSTS[0]
+HOST = "downloads.example.test"
 
 
 def reset_proxy_environment(monkeypatch):
@@ -19,7 +19,7 @@ def test_appends_the_bypass_host(monkeypatch):
     reset_proxy_environment(monkeypatch)
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1")
 
-    ensure_proxy_bypass()
+    ensure_proxy_bypass((HOST,))
 
     # The two names are one variable on Windows and two on POSIX; either way both
     # spellings must carry the host, because requests reads the lowercase one.
@@ -30,7 +30,7 @@ def test_appends_the_bypass_host(monkeypatch):
 def test_starts_from_an_empty_environment(monkeypatch):
     reset_proxy_environment(monkeypatch)
 
-    ensure_proxy_bypass()
+    ensure_proxy_bypass((HOST,))
 
     assert os.environ["NO_PROXY"] == HOST
 
@@ -39,9 +39,9 @@ def test_is_idempotent_and_case_insensitive(monkeypatch):
     reset_proxy_environment(monkeypatch)
     monkeypatch.setenv("NO_PROXY", HOST.upper())
 
-    ensure_proxy_bypass()
+    ensure_proxy_bypass((HOST,))
     first = os.environ["NO_PROXY"]
-    ensure_proxy_bypass()
+    ensure_proxy_bypass((HOST,))
 
     assert os.environ["NO_PROXY"] == first
     assert first.casefold().count(HOST) == 1
@@ -53,7 +53,7 @@ def test_unions_entries_that_only_one_spelling_had(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "example.test")
     monkeypatch.setenv("no_proxy", ".local")
 
-    ensure_proxy_bypass()
+    ensure_proxy_bypass((HOST,))
 
     for name in ("NO_PROXY", "no_proxy"):
         entries = os.environ[name].split(",")
@@ -68,7 +68,7 @@ def test_touches_no_other_variable(monkeypatch):
     monkeypatch.setenv("CORONA_UNRELATED", "keep-me")
     before = dict(os.environ)
 
-    ensure_proxy_bypass()
+    ensure_proxy_bypass((HOST,))
 
     after = dict(os.environ)
     changed = {

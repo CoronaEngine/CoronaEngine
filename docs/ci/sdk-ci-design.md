@@ -21,11 +21,11 @@
 
 每个 job 的步骤：
 
-1. checkout（不拉子模块；`Horizon`/`CoronaEditor` 由构建引导按 `build_tools/source_workspaces.py` 的 pin 自动克隆）；
+1. checkout（`fetch-depth: 1`、`submodules: recursive`；`Horizon`/`CoronaEditor` 按主仓库 gitlink 浅克隆，`.gitmodules` 启用 `shallow = true`）；
 2. 安装 CMake 4.x（presets 要求 ≥4.0，runner 自带 3.31）；
 3. 安装 Python 3.12（`.venv` 引导要求 ≥3.10 的 CPython，拒绝 free-threaded 构建）；
-4. 恢复 `~/.conan2` 缓存（key 含 OS 与 conanfile/recipes/requirements 的哈希）；
-5. `cmake --preset core-release`：创建 `.venv`、安装 requirements、执行 conan install、配置 core 目录；
+4. 恢复 `.workspace/cache/dependencies` 缓存（key 含 OS 与 `binary_dependencies.py`/`.gitmodules` 的哈希）；
+5. `cmake --preset core-release`：创建 `.venv`、安装 requirements、同步 submodule、获取固定版本二进制 SDK 并配置 core 目录；
 6. `cmake --build --preset core-release --target corona_sdk corona_sdk_full`：编译 SDK 库本体；
 7. `.venv 的 python build_tools/dev.py build corona_engine --configuration Release --target-family examples`：编译窗口宿主；
 8. `.venv 的 python build_tools/dev.py build shared_sdk_smoke --configuration Release --target-family tests`：编译无头消费方（两种消费方现在分属 examples / tests 家族）；
@@ -34,15 +34,15 @@
 
 ## 触发条件
 
-- `pull_request`：仅当改动命中 `src/`、`include/`、`tests/`、`CMakeLists.txt`、`CMakePresets.json`、`build_tools/` 或本工作流时运行；
+- `pull_request`：仅当改动命中 `src/`、`include/`、`tests/`、`CMakeLists.txt`、`CMakePresets.json`、`.gitmodules`、`build_tools/` 或本工作流时运行；
 - `push`：`main` 与 `fix/**`；
 - `workflow_dispatch`：手动触发；
 - 同一分支的新运行会取消旧运行（`concurrency.cancel-in-progress`）。
 
 ## 已知限制
 
-- **首次运行慢**：每平台要拉取约 1 GB 的 CEF 归档和全部 Conan 依赖，冷启动 40–60 分钟；缓存命中后主要耗时在编译。
-- **未启用编译缓存**：项目没有接 `CMAKE_CXX_COMPILER_LAUNCHER` 的通用 ccache 钩子，因此只缓存 Conan 包。若后续编译时间成为瓶颈，再在 CMake 侧加 ccache 支持而不是在 CI 里硬塞。
+- **首次运行慢**：每平台要拉取约 1 GB 的 CEF 归档和固定版本二进制 SDK，冷启动 40–60 分钟；缓存命中后主要耗时在编译。
+- **未启用编译缓存**：项目没有接 `CMAKE_CXX_COMPILER_LAUNCHER` 的通用 ccache 钩子，因此只缓存二进制依赖。若后续编译时间成为瓶颈，再在 CMake 侧加 ccache 支持而不是在 CI 里硬塞。
 - **没有产物发布**：CI 只验证构建，不产出可分发的 SDK 包。
 
 ## 验证方式
@@ -53,7 +53,7 @@
 
 工作流第一次真实运行暴露了三类问题，都已在本分支修复：
 
-1. **Linux runner 缺系统开发包**：conan 的 `egl/system`、`libudev/system`、`xorg/system` 只检查不安装（`tools.system.package_manager:mode` 默认 `check`），bootstrap 直接失败。逐个补包不可持续，最终改为在 `~/.conan2/global.conf` 里写 `mode=install` + `sudo=True`，让 conan 自己安装。
+1. **Linux runner 系统开发包**：旧 Conan 配方需要的 X11/XCB 等开发包现已不再依赖；相关子系统默认关闭。
 2. **macOS runner 标签不可用**：显式 `macos-14` 会被取消并报 `The configuration 'macos-14-arm64-us-default' is not supported`，改用 `macos-latest`。
 3. **examples 家族在 Windows 上无法配置**：`shared_sdk_smoke`（现在属于 tests 家族的 `tests/examples`）的 `$<TARGET_PDB_FILE:corona_sdk>` 在静态 SDK 构建下没有 PDB，CMake 生成阶段报表达式求值失败；改为只在 `CORONA_SDK_SHARED` 打开时复制 PDB。
 
@@ -67,7 +67,7 @@
 | macos-arm64 | 通过 | 通过 | `all checks passed` |
 | windows-msvc | 通过 | 通过 | `all checks passed` |
 
-冷启动整轮约 55 分钟（含三平台 CEF 归档与全部 Conan 依赖下载）。
+冷启动整轮约 55 分钟（含三平台 CEF 归档与固定版本二进制 SDK 下载）。
 
 ## 后续可做
 

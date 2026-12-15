@@ -59,25 +59,18 @@ CoronaEditor/editor/Frontend/
 
 ## 工作区固定（重要）
 
-`CoronaEditor` 是独立仓库，且被 `build_tools/source_workspaces.py` **固定到一个提交**：
+`CoronaEditor` 是独立仓库，并以 Git submodule 位于 `CoronaEditor/`；主仓库的 gitlink 把它
+**固定到一个提交**，仓库地址、路径和 `shallow = true` 记录在 `.gitmodules` 中。
+构建会复制并 Vite 构建它。
 
-```python
-EDITOR = SourceWorkspace(
-    key="editor",
-    ...
-    ref="chore/remove-frontend",
-    commit="6d49fce129149db766f547adf15a88e777bd830d",
-)
-```
+引擎的配置/构建会运行 `git submodule update --init --recursive --depth 1`，把子模块更新到
+gitlink 记录的提交。切换受普通 Git checkout 保护：不冲突的本地修改会保留，可能被覆盖的修改会被
+拒绝而不是强制覆盖，未提交到 gitlink 的本地分支不会被构建采用。因此新前端的开发流程是：
 
-当前钉的是新前端骨架所在的分支；构建会复制并 Vite 构建它（产物 75kB）。
+1. 在 `CoronaEditor/` 子模块的独立分支上开发；
+2. 在该子模块提交并推送分支到远端；
+3. 在 `CoronaEditor/` 检出新提交，然后在主仓库 `git add CoronaEditor` 并提交新的 gitlink；
+4. 运行 `git submodule update --init --recursive --depth 1`（或 `python build_tools/dev.py editor-sync`），
+   之后引擎构建使用新前端。
 
-引擎的配置/构建会把这个目录同步回该提交，**本地分支和未推送的工作区改动会被切换掉**
-（实测：本地分支被 detach，旧前端恢复）。因此新前端的开发流程是：
-
-1. 在 `CoronaEditor` 仓库的独立分支上开发（当前为 `chore/remove-frontend`）；
-2. 推送分支到远端并记录提交；
-3. 把 `EDITOR.commit` 改成新提交，然后运行 `python build_tools/dev.py editor-sync`；
-4. 之后引擎构建使用新前端。
-
-在第 3 步之前，构建使用固定提交里的旧前端；本地分支只存在于开发机上，不会被构建采用。
+在主仓库提交 gitlink 之前，构建仍使用 gitlink 指向的提交；本地分支只存在于开发机上，不会被构建采用。

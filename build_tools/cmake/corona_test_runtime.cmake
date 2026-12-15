@@ -1,5 +1,5 @@
 # Make CTest (including CLion's All CTest configuration) independent of the
-# launching shell's Conan/Python activation on Windows.
+# launching shell's toolchain activation on Windows.
 include_guard(GLOBAL)
 
 function(_corona_apply_test_runtime directory)

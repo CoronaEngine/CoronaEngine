@@ -21,7 +21,7 @@
 
 include_guard(GLOBAL)
 
-# Source acquisition is shared with Horizon in build_tools/git_workspace.py.
+# CoronaEditor is a Git submodule prepared by build_tools/git_submodules.py.
 set(CORONA_EDITOR_SOURCE_DIR "${PROJECT_SOURCE_DIR}/CoronaEditor")
 # The editor's Python runtime is owned by the engine repository; the editor
 # checkout now only provides the Frontend build and shared assets.

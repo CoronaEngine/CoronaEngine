@@ -14,47 +14,39 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from build_tools import dev  # noqa: E402
 from build_tools import workflow  # noqa: E402
-from build_tools.source_workspaces import EDITOR, HORIZON
 
 
-class SourceWorkspaceWorkflowTests(unittest.TestCase):
-    def test_install_prepares_both_sources_before_conan(self):
+class SubmoduleWorkflowTests(unittest.TestCase):
+    def test_install_prepares_submodules_and_binary_dependencies(self):
         calls = mock.Mock()
-        with mock.patch.object(dev, "ensure_workspace", calls.ensure), \
-                mock.patch.object(dev, "conan_install", calls.conan):
+        with mock.patch.object(dev, "ensure_submodules", calls.ensure), \
+                mock.patch.object(dev, "ensure_binary_dependencies", calls.binary), \
+                mock.patch.object(dev, "write_build_environment", calls.environment):
             dev.install("RelWithDebInfo", "examples")
-        self.assertEqual(calls.mock_calls[:2], [
-            mock.call.ensure(dev.REPO_ROOT, HORIZON),
-            mock.call.ensure(dev.REPO_ROOT, EDITOR),
+        self.assertEqual(calls.mock_calls, [
+            mock.call.ensure(dev.REPO_ROOT),
+            mock.call.binary(dev.REPO_ROOT),
+            mock.call.environment(dev.REPO_ROOT, "RelWithDebInfo", "examples"),
         ])
-        self.assertEqual([call[0] for call in calls.mock_calls], ["ensure", "ensure", "conan"])
 
-    def test_sync_commands_select_only_the_requested_source(self):
-        for command, workspace in (("editor-sync", EDITOR), ("horizon-sync", HORIZON)):
+    def test_sync_commands_select_only_the_requested_submodule(self):
+        for command, paths in (("editor-sync", ("CoronaEditor",)), ("horizon-sync", ("Horizon",))):
             with self.subTest(command=command), \
-                    mock.patch.object(dev, "sync_workspace") as sync, \
+                    mock.patch.object(dev, "ensure_submodules") as ensure, \
                     mock.patch.object(dev, "install") as install:
                 dev.execute(dev.create_parser().parse_args([command]))
-                sync.assert_called_once_with(dev.REPO_ROOT, workspace)
+                ensure.assert_called_once_with(dev.REPO_ROOT, paths)
                 install.assert_not_called()
 
-    def test_status_checks_both_live_remotes_without_synchronizing(self):
-        with mock.patch.object(dev, "ensure_git"), mock.patch.object(dev, "run_command"), \
-                mock.patch.object(dev, "inspect_workspace"), \
-                mock.patch.object(dev, "remote_version_advice", return_value=()) as remote, \
-                mock.patch.object(dev, "stale_workspace_paths", return_value=()) as stale, \
-                mock.patch.object(dev, "ensure_workspace") as ensure, \
-                mock.patch.object(dev, "sync_workspace") as sync:
+    def test_status_shows_submodule_state_without_synchronizing(self):
+        with mock.patch.object(dev, "ensure_git"), mock.patch.object(dev, "run_command") as run, \
+                mock.patch.object(dev, "ensure_submodules") as ensure:
             dev.execute(dev.create_parser().parse_args(["status"]))
-        self.assertEqual(remote.call_args_list, [
-            mock.call(dev.REPO_ROOT, HORIZON), mock.call(dev.REPO_ROOT, EDITOR),
-        ])
-        # Every workspace is also checked for edits the lock no longer contains.
-        self.assertEqual(stale.call_args_list, [
-            mock.call(dev.REPO_ROOT, HORIZON), mock.call(dev.REPO_ROOT, EDITOR),
-        ])
+        commands = [call.args[0] for call in run.call_args_list]
+        self.assertEqual(commands[0], ("git", "status", "--short", "--branch"))
+        self.assertEqual(commands[1], ("git", "submodule", "status", "--recursive"))
+        self.assertIn(("cmake", "--list-presets"), commands)
         ensure.assert_not_called()
-        sync.assert_not_called()
 
 
 class CmakeBuildForwardsEveryTargetTests(unittest.TestCase):
@@ -66,7 +58,7 @@ class CmakeBuildForwardsEveryTargetTests(unittest.TestCase):
 
         with mock.patch.object(workflow, "assert_cache_matches_repo"), \
                 mock.patch.object(workflow, "repair_ninja_cache"), \
-                mock.patch.object(workflow, "load_conan_build_environment", return_value={}), \
+                mock.patch.object(workflow, "load_build_environment", return_value={}), \
                 mock.patch.object(workflow, "run_command", side_effect=fake_run_command):
             workflow.cmake_build(*call_args)
         return recorded
@@ -120,7 +112,9 @@ class ExecuteForwardsEveryParsedTargetTests(unittest.TestCase):
 
     def test_execute_falls_back_to_the_default_target(self):
         args = dev.create_parser().parse_args(["build-fast"])
-        with mock.patch.object(dev, "ensure_workspaces"), \
+        with mock.patch.object(dev, "ensure_submodules"), \
+                mock.patch.object(dev, "ensure_binary_dependencies"), \
+                mock.patch.object(dev, "write_build_environment"), \
                 mock.patch.object(dev, "ensure_ninja"), \
                 mock.patch.object(dev, "cmake_build") as cmake_build:
             dev.execute(args)

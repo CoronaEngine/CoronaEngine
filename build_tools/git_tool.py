@@ -1,10 +1,10 @@
 """Reuse the Git found on PATH.
 
-Git is a system prerequisite: the build clones the source workspaces pinned in
-``source_workspaces.py`` and resolves the workspace state with real Git commands,
-and there is no PyPI distribution that provides a ``git`` executable worth
-depending on. The build therefore never installs it; it only fails with an
-actionable message when it is missing.
+Git is a system prerequisite: the build initializes and updates the Horizon and
+CoronaEditor submodules from the superproject gitlinks, and there is no PyPI
+distribution that provides a ``git`` executable worth depending on. The build
+therefore never installs it; it only fails with an actionable message when it
+is missing.
 """
 
 import os
@@ -45,7 +45,7 @@ def find_git(prefix: Path | None = None, *, environment_only: bool = False) -> P
 
 
 def _use_git(executable: Path) -> Path:
-    # Keep every Git subprocess, including Conan's clones, on the same executable.
+    # Keep every Git subprocess, including submodule clones, on the same executable.
     current = shutil.which("git")
     if current is None or Path(current).resolve() != executable:
         os.environ["PATH"] = str(executable.parent) + os.pathsep + os.environ.get("PATH", "")
@@ -56,7 +56,7 @@ def ensure_git() -> Path:
     executable = find_git()
     if executable is None:
         raise RuntimeError(
-            "Git was not found on PATH. The build clones Horizon/ and CoronaEditor/ with it; "
+            "Git was not found on PATH. The build initializes the Horizon/ and CoronaEditor/ submodules with it; "
             "install Git (https://git-scm.com/downloads) and re-run the configure step."
         )
     return _use_git(executable)

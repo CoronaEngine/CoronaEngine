@@ -5,7 +5,7 @@
 # machine's environment. Some hosts cannot host executables inside the checkout at
 # all: security software that confines a program to the directory it was started
 # from then denies the caches those tools keep outside it (pip's HTTP cache,
-# Conan's home, npm's cache). On such a host point the two paths below at a
+# download caches). On such a host point the two paths below at a
 # directory outside the checkout instead of exporting environment variables, so
 # the machine's environment stays clean and the override dies with the checkout.
 #

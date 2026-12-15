@@ -1,12 +1,9 @@
 # =============================================================================
 # FFmpeg integration
 #
-# Included by corona_project.cmake before any subdirectory is added, so both the
-# resource library (src/resource) and corona_add_host_program() can use it.
-#
-# FFmpeg is resolved by Conan. This module gathers the libav* component targets
-# behind the corona::ffmpeg aggregate and exposes corona_resource_copy_runtime_dlls()
-# for targets that must ship the versioned DLLs next to their executable.
+# FFmpeg is a pinned Windows binary SDK prepared by the dependency bootstrap
+# under .workspace/cache/dependencies/ffmpeg. This module turns its components
+# into imported targets and exposes corona::ffmpeg and runtime copy helpers.
 # =============================================================================
 
 include_guard(GLOBAL)
@@ -14,93 +11,59 @@ include_guard(GLOBAL)
 set(_CORONA_FFMPEG_COMPONENTS avutil avcodec avformat swscale swresample)
 set(_corona_ffmpeg_targets)
 set(_corona_ffmpeg_runtime_dlls)
-set(_corona_ffmpeg_missing_runtime_components)
-set(CORONA_RESOURCE_HAVE_FFMPEG TRUE CACHE INTERNAL "FFmpeg targets are available")
+set(_corona_ffmpeg_root
+    "${PROJECT_SOURCE_DIR}/.workspace/cache/dependencies/ffmpeg/8.1.1/windows-x86_64")
+set(CORONA_RESOURCE_HAVE_FFMPEG FALSE CACHE INTERNAL "FFmpeg targets are available" FORCE)
 
-foreach(_comp IN LISTS _CORONA_FFMPEG_COMPONENTS)
-    if(TARGET ffmpeg::${_comp})
+if(WIN32 AND EXISTS "${_corona_ffmpeg_root}/include/libavformat/avformat.h")
+    foreach(_comp IN LISTS _CORONA_FFMPEG_COMPONENTS)
+        file(GLOB _corona_dll
+            "${_corona_ffmpeg_root}/bin/${_comp}.dll"
+            "${_corona_ffmpeg_root}/bin/${_comp}-*.dll")
+        if(NOT _corona_dll)
+            list(APPEND _corona_ffmpeg_missing "${_comp}")
+            continue()
+        endif()
+        list(GET _corona_dll 0 _corona_dll)
+        add_library(ffmpeg::${_comp} SHARED IMPORTED GLOBAL)
+        set_target_properties(ffmpeg::${_comp} PROPERTIES
+            IMPORTED_LOCATION "${_corona_dll}"
+            IMPORTED_IMPLIB "${_corona_ffmpeg_root}/lib/${_comp}.lib"
+            INTERFACE_INCLUDE_DIRECTORIES "${_corona_ffmpeg_root}/include")
         list(APPEND _corona_ffmpeg_targets ffmpeg::${_comp})
-    else()
-        list(APPEND _corona_ffmpeg_missing_targets ffmpeg::${_comp})
-    endif()
-endforeach()
-
-# FFmpeg is optional: video/audio import degrades to unavailable instead of
-# failing the configure. One warning names every missing component, which is also
-# the signal a platform without an FFmpeg recipe gives.
-if(_corona_ffmpeg_missing_targets)
-    set(CORONA_RESOURCE_HAVE_FFMPEG FALSE CACHE INTERNAL "FFmpeg targets are available" FORCE)
-    message(WARNING
-        "[FFmpeg] Missing Conan targets: ${_corona_ffmpeg_missing_targets}; video/audio import disabled")
+        list(APPEND _corona_ffmpeg_runtime_dlls "${_corona_dll}")
+    endforeach()
+    list(REMOVE_DUPLICATES _corona_ffmpeg_runtime_dlls)
+    foreach(_config IN ITEMS DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+        set(ffmpeg_BIN_DIRS_${_config} "${_corona_ffmpeg_root}/bin")
+    endforeach()
 endif()
 
-if(CORONA_RESOURCE_HAVE_FFMPEG)
+if(NOT _corona_ffmpeg_targets OR _corona_ffmpeg_missing)
+    message(WARNING
+        "[FFmpeg] Missing pinned FFmpeg SDK components under ${_corona_ffmpeg_root}: "
+        "${_corona_ffmpeg_missing}; video/audio import disabled")
+else()
+    set(CORONA_RESOURCE_HAVE_FFMPEG TRUE CACHE INTERNAL "FFmpeg targets are available" FORCE)
     add_library(corona_ffmpeg INTERFACE)
-    target_link_libraries(corona_ffmpeg INTERFACE ${_corona_ffmpeg_targets})
     add_library(corona::ffmpeg ALIAS corona_ffmpeg)
-
-    # Conan's CMakeDeps generator looks for an unversioned DLL matching each
-    # import library (for example avcodec.dll for avcodec.lib). The BtbN
-    # package uses ABI-versioned names such as avcodec-62.dll, so those targets
-    # are represented as UNKNOWN IMPORTED libraries and are omitted from
-    # $<TARGET_RUNTIME_DLLS>. Collect the versioned runtime files explicitly.
-    if(WIN32)
-        get_cmake_property(_corona_ffmpeg_variables VARIABLES)
-        foreach(_corona_ffmpeg_variable IN LISTS _corona_ffmpeg_variables)
-            if(_corona_ffmpeg_variable MATCHES "^ffmpeg_BIN_DIRS(_[A-Za-z0-9_]+)?$")
-                foreach(_corona_ffmpeg_bin_dir IN LISTS ${_corona_ffmpeg_variable})
-                    foreach(_comp IN LISTS _CORONA_FFMPEG_COMPONENTS)
-                        file(GLOB _corona_component_runtime_dlls
-                            "${_corona_ffmpeg_bin_dir}/${_comp}.dll"
-                            "${_corona_ffmpeg_bin_dir}/${_comp}-*.dll")
-                        list(APPEND _corona_ffmpeg_runtime_dlls
-                            ${_corona_component_runtime_dlls})
-                    endforeach()
-                endforeach()
-            endif()
-        endforeach()
-
-        list(REMOVE_DUPLICATES _corona_ffmpeg_runtime_dlls)
-        foreach(_comp IN LISTS _CORONA_FFMPEG_COMPONENTS)
-            set(_corona_component_runtime_found FALSE)
-            foreach(_corona_runtime_dll IN LISTS _corona_ffmpeg_runtime_dlls)
-                get_filename_component(_corona_runtime_dll_name
-                    "${_corona_runtime_dll}" NAME)
-                if(_corona_runtime_dll_name MATCHES "^${_comp}(-.*)?\\.dll$")
-                    set(_corona_component_runtime_found TRUE)
-                    break()
-                endif()
-            endforeach()
-            if(NOT _corona_component_runtime_found)
-                list(APPEND _corona_ffmpeg_missing_runtime_components ${_comp})
-            endif()
-        endforeach()
-
-        if(_corona_ffmpeg_missing_runtime_components)
-            message(FATAL_ERROR
-                "[FFmpeg] Missing runtime DLLs in the Conan FFmpeg bin directories: "
-                "${_corona_ffmpeg_missing_runtime_components}")
-        endif()
-    endif()
+    target_link_libraries(corona_ffmpeg INTERFACE ${_corona_ffmpeg_targets})
 endif()
 
 set(CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS
     "${_corona_ffmpeg_runtime_dlls}"
-    CACHE INTERNAL "FFmpeg runtime DLLs provided by Conan" FORCE)
+    CACHE INTERNAL "FFmpeg runtime DLLs" FORCE)
 
 function(corona_resource_copy_runtime_dlls target_name)
-    if(NOT WIN32)
+    if(NOT WIN32 OR NOT CORONA_RESOURCE_HAVE_FFMPEG)
         return()
     endif()
     if(NOT TARGET ${target_name})
         message(FATAL_ERROR
             "corona_resource_copy_runtime_dlls: target '${target_name}' does not exist")
     endif()
-    if(NOT CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS)
-        message(FATAL_ERROR
-            "corona_resource_copy_runtime_dlls: no FFmpeg runtime DLLs were collected")
-    endif()
     add_custom_command(TARGET ${target_name} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:${target_name}>"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<TARGET_RUNTIME_DLLS:${target_name}>"
             ${CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS}
@@ -111,13 +74,9 @@ endfunction()
 
 unset(_CORONA_FFMPEG_COMPONENTS)
 unset(_corona_ffmpeg_targets)
-unset(_corona_ffmpeg_missing_targets)
 unset(_corona_ffmpeg_runtime_dlls)
-unset(_corona_ffmpeg_missing_runtime_components)
-unset(_corona_ffmpeg_variables)
-unset(_corona_ffmpeg_variable)
-unset(_corona_ffmpeg_bin_dir)
-unset(_corona_component_runtime_dlls)
-unset(_corona_component_runtime_found)
-unset(_corona_runtime_dll)
-unset(_corona_runtime_dll_name)
+unset(_corona_ffmpeg_missing)
+unset(_corona_ffmpeg_root)
+unset(_corona_dll)
+unset(_comp)
+unset(_config)

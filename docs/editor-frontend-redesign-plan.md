@@ -429,4 +429,4 @@ git commit -m "test(editor): verify the redesigned frontend end to end"
 
 ## 交付说明（不在本次范围）
 
-引擎构建通过 `build_tools/source_workspaces.py` 把 `CoronaEditor` 固定在 `feat/system-wiring` 的某个提交上。前端改完后要真正进引擎，还需要：推送分支 → 把 `EDITOR.commit` 更新为新提交 → `python build_tools/dev.py editor-sync`。这一步需要推送权限，等代码验收通过后再单独做。
+引擎构建通过 Git submodule 把 `CoronaEditor` 固定在主仓库 gitlink 记录的提交上。前端改完后要真正进引擎，还需要：推送分支 → 在 `CoronaEditor/` 检出新提交并在主仓库更新 gitlink（`git add CoronaEditor` 后提交）→ `git submodule update --init --recursive --depth 1`（或 `python build_tools/dev.py editor-sync`）。这一步需要推送权限，等代码验收通过后再单独做。

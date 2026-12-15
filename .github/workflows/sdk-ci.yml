@@ -13,6 +13,8 @@ on:
       - "tests/**"
       - "CMakeLists.txt"
       - "CMakePresets.json"
+      - ".gitmodules"
+      - "third_party/**"
       - "build_tools/**"
       - ".github/workflows/sdk-ci.yml"
   push:
@@ -27,6 +29,8 @@ on:
       - "tests/**"
       - "CMakeLists.txt"
       - "CMakePresets.json"
+      - ".gitmodules"
+      - "third_party/**"
       - "build_tools/**"
       - ".github/workflows/sdk-ci.yml"
   workflow_dispatch:
@@ -42,8 +46,8 @@ jobs:
   sdk:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    # Cold runs download a per-platform CEF archive and every Conan dependency;
-    # warm runs reuse the package cache and finish far sooner.
+    # Cold runs download the pinned binary SDKs; warm runs reuse the workspace
+    # cache and finish far sooner.
     timeout-minutes: 150
     strategy:
       fail-fast: false
@@ -52,20 +56,21 @@ jobs:
           - name: linux-gcc
             runner: ubuntu-24.04
             python: .venv/bin/python
-            smoke: build/conan/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke
+            smoke: build/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke
           - name: macos-arm64
             runner: macos-latest
             python: .venv/bin/python
-            smoke: build/conan/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke
+            smoke: build/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke
           - name: windows-msvc
             runner: windows-2022
             python: .venv/Scripts/python.exe
-            smoke: build/conan/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke.exe
+            smoke: build/tests/release/tests/examples/shared_sdk_smoke/Release/shared_sdk_smoke.exe
 
     steps:
       - uses: actions/checkout@v4
         with:
-          submodules: false
+          fetch-depth: 1
+          submodules: recursive
 
       # The presets require CMake 4; the runner images still ship 3.31.
       - name: Set up CMake
@@ -78,34 +83,15 @@ jobs:
         with:
           python-version: "3.12"
 
-      # Conan's system recipes (egl, opengl, libudev, xkeyboard-config, xorg) only
-      # check their packages by default and abort when one is missing. Letting them
-      # install keeps the workflow independent of the X11/XCB package list, which
-      # grows whenever a dependency adds one. The runner has passwordless sudo.
-      - name: Allow Conan to install system packages (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libegl-dev libgl-dev
-          mkdir -p "$HOME/.conan2"
-          cat > "$HOME/.conan2/global.conf" <<'EOF'
-          tools.system.package_manager:mode=install
-          tools.system.package_manager:sudo=True
-          EOF
-
       # The configure step bootstraps the project venv from
-      # build_tools/requirements-build.txt (Conan and Ninja) on first run.
-      - name: Cache Conan packages
+      # build_tools/requirements-build.txt (Ninja) and fetches pinned binary SDKs.
+      - name: Cache pinned binary dependencies
         uses: actions/cache@v4
         with:
-          path: ~/.conan2
-          key: conan-${{ runner.os }}-${{ hashFiles('build_tools/conanfile.py', 'build_tools/conan/recipes/**', 'build_tools/requirements-build.txt', 'build_tools/source_workspaces.py') }}
+          path: .workspace/cache/dependencies
+          key: deps-${{ runner.os }}-${{ hashFiles('build_tools/binary_dependencies.py', '.gitmodules') }}
           restore-keys: |
-            conan-${{ runner.os }}-
-
-      # A hand-edited pin can name a commit that only exists locally; ask the remotes first.
-      - name: Verify pinned workspace commits are reachable
-        run: python build_tools/check_pins.py
+            deps-${{ runner.os }}-
 
       - name: Configure SDK (core family)
         run: cmake --preset core-release
@@ -128,7 +114,7 @@ jobs:
           # The smoke executable links the engine and therefore CEF, but it is not the
           # deployed host: point the platform loader at the runtime the engine target
           # deployed so the smoke can run straight from the build tree.
-          engine_dir="build/conan/examples/release/src/Release"
+          engine_dir="build/examples/release/src/Release"
           case "${{ runner.os }}" in
             macOS) export DYLD_FRAMEWORK_PATH="$PWD/$engine_dir/corona_engine.app/Contents/Frameworks" ;;
             Windows) export PATH="$PWD/$engine_dir:$PATH" ;;

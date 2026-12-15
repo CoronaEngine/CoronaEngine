@@ -6,10 +6,6 @@
 /dist/
 /cmake-build-*/
 
-# Managed source workspaces (baselines live in build_tools/source_workspaces.py).
-/Horizon/
-/CoronaEditor/
-
 # Unified local scratch space: experiments, caches, downloads, notes and archives.
 /.workspace/
 # Machine-local toolchain locations (copy corona_local.cmake.example).
@@ -45,9 +41,6 @@ TaskSplitting.md
 # Tool caches
 **/.cache/
 __pycache__/
-
-# Local third-party files. Toolchains use Conda; C++ dependencies use Conan.
-/third_party/
 
 # Log files
 *.log

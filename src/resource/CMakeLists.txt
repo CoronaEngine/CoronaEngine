@@ -75,7 +75,7 @@ set(CORONA_RESOURCE_MANAGER_HEADER_FILES
     ${PROJECT_SOURCE_DIR}/src/resource/types/model.h
 )
 
-# Dependencies are resolved by Conan in build_tools/cmake/corona_third_party.cmake.
+# Dependencies come from third_party/ via build_tools/cmake/corona_third_party.cmake.
 # Assert them here so a missing package fails with the resource library's name.
 foreach(_corona_resource_dependency
         ktm::ktm

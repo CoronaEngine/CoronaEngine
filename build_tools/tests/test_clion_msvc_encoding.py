@@ -1,4 +1,4 @@
-"""Windows integration check for the saved Conan configure/build environment."""
+"""Windows integration check for the saved configure/build environment."""
 
 import os
 from pathlib import Path
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from build_tools.scripts.msvc_showincludes import dependency_prefixes, normalize_line
-from build_tools.workflow import build_dir, load_conan_build_environment
+from build_tools.workflow import build_dir, load_build_environment
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,13 +42,13 @@ class ShowIncludesTests(unittest.TestCase):
         )
 
 
-@unittest.skipUnless(os.name == "nt", "requires the saved Windows Conan toolchain")
+@unittest.skipUnless(os.name == "nt", "requires the saved Windows toolchain environment")
 class MsvcBuildEnvironmentTests(unittest.TestCase):
-    def test_header_edit_rebuilds_with_saved_conan_environment(self):
+    def test_header_edit_rebuilds_with_saved_build_environment(self):
         cache = build_dir(ROOT, "RelWithDebInfo", "examples") / "CMakeCache.txt"
         if not cache.exists():
             self.skipTest("requires the configured examples-relwithdebinfo preset")
-        environment = load_conan_build_environment(ROOT, "RelWithDebInfo", "examples")
+        environment = load_build_environment(ROOT, "RelWithDebInfo", "examples")
         values = {}
         for line in cache.read_text(encoding="utf-8").splitlines():
             if "=" in line and not line.startswith(("#", "//")):

@@ -30,7 +30,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-TARGET_DIR_REL = Path("build/conan/examples/release/src/Release")
+TARGET_DIR_REL = Path("build/examples/release/src/Release")
 
 # 包根目录下允许出现的东西。目录整体收，文件按扩展名胜出。
 INCLUDE_DIRS = (
@@ -166,7 +166,7 @@ def find_build_dir(explicit: str | None) -> Path:
         return candidate
     # 退一步：任何 examples/*/src/* 里放 exe 的最新目录（宿主程序现在在 src/ 下构建）
     found = sorted(
-        (p for p in (REPO / "build/conan/examples").glob("*/src/*") if p.is_dir()),
+        (p for p in (REPO / "build/examples").glob("*/src/*") if p.is_dir()),
         key=lambda p: p.stat().st_mtime, reverse=True)
     for path in found:
         if (path / "corona_engine.exe").is_file():
@@ -188,7 +188,7 @@ def find_python_bridge(build_dir: Path) -> Path | None:
     # test family, so search both build roots.
     found = sorted(
         (p for family in ("examples", "tests")
-         for p in (REPO / "build/conan" / family).glob(f"*/{BRIDGE_REL.as_posix()}")
+         for p in (REPO / "build" / family).glob(f"*/{BRIDGE_REL.as_posix()}")
          if p.is_file()),
         key=lambda p: p.stat().st_mtime, reverse=True)
     return found[0] if found else None

@@ -36,14 +36,19 @@ include("${CMAKE_CURRENT_LIST_DIR}/corona_venv.cmake")
 
 function(corona_dev_bootstrap)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-        "${CORONA_BUILD_TOOLS_DIR}/source_workspaces.py"
-        "${CORONA_BUILD_TOOLS_DIR}/git_workspace.py"
+        "${CORONA_BUILD_TOOLS_DIR}/git_submodules.py"
+        "${CORONA_BUILD_TOOLS_DIR}/binary_dependencies.py"
+        "${CORONA_BUILD_TOOLS_DIR}/build_environment.py"
+        "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_third_party.cmake"
+        "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_ffmpeg.cmake"
+        "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_cef.cmake"
         "${CORONA_BUILD_TOOLS_DIR}/dev.py"
         "${CORONA_BUILD_TOOLS_DIR}/git_tool.py"
         "${CORONA_BUILD_TOOLS_DIR}/ninja_tool.py"
         "${CORONA_BUILD_TOOLS_DIR}/tooling.py"
         "${CORONA_BUILD_TOOLS_DIR}/requirements-build.txt"
-        "${CORONA_BUILD_TOOLS_DIR}/file_lock.py")
+        "${CORONA_BUILD_TOOLS_DIR}/file_lock.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/.gitmodules")
     if(NOT DEFINED CORONA_DEV_CONFIGURATION OR CORONA_DEV_CONFIGURATION STREQUAL "")
         set(CORONA_DEV_CONFIGURATION "RelWithDebInfo" CACHE STRING "CoronaEngine developer configuration")
     endif()
@@ -71,16 +76,39 @@ function(corona_dev_bootstrap)
             "Expected one of: ${_corona_target_families}")
     endif()
 
+    # The old Conan bootstrap passed these switches as package options. Apply
+    # the same target-family policy directly now that dependencies are in-tree.
+    if(CORONA_DEV_TARGET_FAMILY STREQUAL "examples")
+        set(_corona_build_examples ON)
+        set(_corona_build_testing OFF)
+        set(_corona_build_vision_tests OFF)
+    elseif(CORONA_DEV_TARGET_FAMILY STREQUAL "tests")
+        set(_corona_build_examples OFF)
+        set(_corona_build_testing ON)
+        set(_corona_build_vision_tests OFF)
+    elseif(CORONA_DEV_TARGET_FAMILY STREQUAL "vision-tests")
+        set(_corona_build_examples OFF)
+        set(_corona_build_testing ON)
+        set(_corona_build_vision_tests ON)
+    else()
+        set(_corona_build_examples OFF)
+        set(_corona_build_testing OFF)
+        set(_corona_build_vision_tests OFF)
+    endif()
+    set(BUILD_CORONA_EXAMPLES ${_corona_build_examples} CACHE BOOL
+        "Build the CoronaEngine host application" FORCE)
+    set(BUILD_CORONA_TESTING ${_corona_build_testing} CACHE BOOL
+        "Build the Corona test suite" FORCE)
+    set(VISION_BUILD_TESTS ${_corona_build_vision_tests} CACHE BOOL
+        "Build Vision test executables" FORCE)
+
     string(TOLOWER "${CORONA_DEV_CONFIGURATION}" _corona_configuration_slug)
-    set(_corona_toolchain
-        "${CMAKE_CURRENT_SOURCE_DIR}/build/conan/${CORONA_DEV_TARGET_FAMILY}/${_corona_configuration_slug}/generators/conan_toolchain.cmake")
     set(_corona_build_environment
-        "${CMAKE_CURRENT_SOURCE_DIR}/build/conan/${CORONA_DEV_TARGET_FAMILY}/${_corona_configuration_slug}/generators/dev_build_environment.cmake")
+        "${CMAKE_CURRENT_SOURCE_DIR}/build/${CORONA_DEV_TARGET_FAMILY}/${_corona_configuration_slug}/generators/dev_build_environment.cmake")
     if(NOT DEFINED ENV{CORONA_DEV_BOOTSTRAP_ACTIVE})
         # Create the project virtual environment and keep
-        # build_tools/requirements-build.txt installed in it. This replaces the Conda
-        # environment the build used to create: the only Python-provided tools are
-        # Conan and Ninja, both available from PyPI.
+        # build_tools/requirements-build.txt installed in it, then align Git
+        # submodules and fetch the pinned binary SDKs.
         corona_ensure_dev_venv("${CMAKE_CURRENT_SOURCE_DIR}" _corona_dev_python)
 
         message(STATUS "Running CoronaEngine dependency bootstrap...")
@@ -97,45 +125,39 @@ function(corona_dev_bootstrap)
                 "CoronaEngine dependency bootstrap failed (exit code ${_corona_bootstrap_result}).")
         endif()
     endif()
-    if(NOT EXISTS "${_corona_toolchain}")
-        message(FATAL_ERROR "CoronaEngine Conan toolchain was not generated: ${_corona_toolchain}")
-    endif()
     if(NOT EXISTS "${_corona_build_environment}")
         message(FATAL_ERROR "CoronaEngine build environment was not generated: ${_corona_build_environment}")
     endif()
     include("${_corona_build_environment}")
-    # Bootstrap (or dev.py before invoking CMake) has aligned sources to the
-    # Python pins, preserving nonconflicting local changes.
-    # Register their final Git paths before any source subdirectories are read.
+    # Bootstrap (or dev.py before invoking CMake) has initialized and updated the
+    # submodules to their gitlinked commits, leaving local changes to Git's
+    # checkout protection. Register the superproject and submodule Git paths
+    # before any source subdirectories are read: a gitlink update changes the
+    # superproject refs, and a submodule checkout changes HEAD/refs/packed-refs.
+    corona_watch_source_workspace("${CMAKE_CURRENT_SOURCE_DIR}")
     foreach(_workspace IN ITEMS Horizon CoronaEditor)
         corona_watch_source_workspace("${CMAKE_CURRENT_SOURCE_DIR}/${_workspace}")
     endforeach()
+    file(GLOB _corona_third_party_workspaces LIST_DIRECTORIES true CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/third_party/*")
+    foreach(_workspace IN LISTS _corona_third_party_workspaces)
+        if(EXISTS "${_workspace}/.git")
+            corona_watch_source_workspace("${_workspace}")
+        endif()
+    endforeach()
     include(corona_ninja)
     corona_configure_ninja()
-    set(CMAKE_TOOLCHAIN_FILE "${_corona_toolchain}" CACHE FILEPATH "Conan toolchain" FORCE)
 
-    # Conan installs exactly one configuration per build directory, and CMakeDeps
-    # guards every usage requirement (include dirs, compile definitions, imported
-    # libraries) behind $<$<CONFIG:${CORONA_DEV_CONFIGURATION}>:...>. Any other
-    # configuration in this directory therefore compiles with zero third-party
-    # include directories and dies on the first external header.
-    #
-    # Ninja Multi-Config otherwise defaults CMAKE_CONFIGURATION_TYPES to
-    # "Debug;Release;RelWithDebInfo" and builds the first entry when no --config
-    # is given, which is how IDE-driven builds (VS Code CMake Tools synthesizes a
-    # build preset without --config) silently ended up compiling Debug against
-    # RelWithDebInfo-only dependencies.
-    #
     # Pin the directory to its provisioned configuration so a bare
     # `cmake --build <dir>` is correct and a mismatched --config fails loudly.
     if(CMAKE_GENERATOR MATCHES "Multi-Config|Visual Studio|Xcode")
         set(CMAKE_CONFIGURATION_TYPES "${CORONA_DEV_CONFIGURATION}" CACHE STRING
-            "CoronaEngine configurations provisioned by Conan in this build directory" FORCE)
+            "CoronaEngine configuration provisioned for this build directory" FORCE)
         set(CMAKE_DEFAULT_BUILD_TYPE "${CORONA_DEV_CONFIGURATION}" CACHE STRING
             "Configuration built when --config is omitted" FORCE)
     else()
         set(CMAKE_BUILD_TYPE "${CORONA_DEV_CONFIGURATION}" CACHE STRING
-            "CoronaEngine build type provisioned by Conan in this build directory" FORCE)
+            "CoronaEngine build type provisioned for this build directory" FORCE)
     endif()
     set(CMAKE_TRY_COMPILE_CONFIGURATION "${CORONA_DEV_CONFIGURATION}" CACHE STRING
         "Configuration used for try_compile checks" FORCE)

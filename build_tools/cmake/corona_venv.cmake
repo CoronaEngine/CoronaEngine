@@ -5,7 +5,7 @@
 #   Own the Python environment the build runs in.
 #
 # Why a plain virtual environment instead of Conda:
-#   The build installs its tools, including Conan and Ninja, from PyPI. Conda is a second, large
+#   The build installs its Python-provided tools (Ninja) from PyPI. Conda is a second, large
 #   package manager that had to be located and driven differently on every
 #   platform; locating it was the first thing that failed on a fresh Linux/macOS
 #   machine. A venv is created by the same interpreter the engine must link
@@ -15,8 +15,7 @@
 #   is documented as such in the README.
 #
 # Layout created by this module (all git-ignored):
-#   .venv/bin|Scripts/python   interpreter that runs dev.py and Conan
-#   .venv/bin|Scripts/conan    from build_tools/requirements-build.txt
+#   .venv/bin|Scripts/python   interpreter that runs dev.py
 #   .venv/bin|Scripts/ninja    from build_tools/requirements-build.txt
 #
 # The engine links the development library for the selected CPython interpreter.
@@ -50,7 +49,7 @@ function(corona_venv_python VENV_DIR OUT_VAR)
     endif()
 endfunction()
 
-# corona_venv_scripts_dir(<venv_dir> <out_var>) - where pip puts conan and ninja.
+# corona_venv_scripts_dir(<venv_dir> <out_var>) - where pip puts console scripts.
 function(corona_venv_scripts_dir VENV_DIR OUT_VAR)
     if(WIN32)
         set(${OUT_VAR} "${VENV_DIR}/Scripts" PARENT_SCOPE)

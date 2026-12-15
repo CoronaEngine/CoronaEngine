@@ -2,9 +2,7 @@
 # Script System (with Python binding)
 # ==============================================================================
 
-find_package(nanobind CONFIG REQUIRED)
-
-# Build nanobind static library (required for Python binding).
+# nanobind is provided by third_party/nanobind through corona_third_party.cmake.
 if(NOT TARGET nanobind-static)
     nanobind_build_library(nanobind-static)
 endif()

@@ -233,7 +233,7 @@ function(corona_install_runtime_deps target_name)
     # deploy a different file set than hosts built through corona_add_host_program().
     corona_install_cef_runtime(${target_name})
 
-    # CEF also ships vulkan-1.dll. Deploy our Conan loader last so the final
+    # CEF also ships vulkan-1.dll. Deploy our Vulkan loader last so the final
     # runtime matches the package linked by Ocarina and used by Horizon/Volk.
     horizon_install_vulkan_runtime(${target_name})
 
@@ -245,7 +245,7 @@ endfunction()
 # Copy the shared libraries this executable actually links, including imported SHARED
 # targets that arrive through a private link chain (FFmpeg, the Vulkan loader).
 # corona_install_runtime_deps copies the engine-owned dependency list, which does not
-# include every Conan-provided DLL; this closes that gap without hard-coded paths.
+# include every pinned-SDK-provided DLL; this closes that gap without hard-coded paths.
 function(corona_copy_target_runtime_dlls target_name)
     if(NOT WIN32)
         return()

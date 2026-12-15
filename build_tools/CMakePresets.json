@@ -10,7 +10,7 @@
       "name": "core-debug",
       "displayName": "Core - Debug",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/core/debug",
+      "binaryDir": "${sourceDir}/build/core/debug",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Debug",
         "CORONA_DEV_TARGET_FAMILY": "core"
@@ -20,7 +20,7 @@
       "name": "core-relwithdebinfo",
       "displayName": "Core - RelWithDebInfo",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/core/relwithdebinfo",
+      "binaryDir": "${sourceDir}/build/core/relwithdebinfo",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "RelWithDebInfo",
         "CORONA_DEV_TARGET_FAMILY": "core"
@@ -30,7 +30,7 @@
       "name": "core-release",
       "displayName": "Core - Release",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/core/release",
+      "binaryDir": "${sourceDir}/build/core/release",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Release",
         "CORONA_DEV_TARGET_FAMILY": "core"
@@ -40,7 +40,7 @@
       "name": "core-minsizerel",
       "displayName": "Core - MinSizeRel",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/core/minsizerel",
+      "binaryDir": "${sourceDir}/build/core/minsizerel",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "MinSizeRel",
         "CORONA_DEV_TARGET_FAMILY": "core"
@@ -50,7 +50,7 @@
       "name": "examples-debug",
       "displayName": "Examples - Debug",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/examples/debug",
+      "binaryDir": "${sourceDir}/build/examples/debug",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Debug",
         "CORONA_DEV_TARGET_FAMILY": "examples"
@@ -60,7 +60,7 @@
       "name": "examples-relwithdebinfo",
       "displayName": "Examples - RelWithDebInfo",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/examples/relwithdebinfo",
+      "binaryDir": "${sourceDir}/build/examples/relwithdebinfo",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "RelWithDebInfo",
         "CORONA_DEV_TARGET_FAMILY": "examples"
@@ -70,7 +70,7 @@
       "name": "examples-release",
       "displayName": "Examples - Release",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/examples/release",
+      "binaryDir": "${sourceDir}/build/examples/release",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Release",
         "CORONA_DEV_TARGET_FAMILY": "examples"
@@ -80,7 +80,7 @@
       "name": "examples-minsizerel",
       "displayName": "Examples - MinSizeRel",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/examples/minsizerel",
+      "binaryDir": "${sourceDir}/build/examples/minsizerel",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "MinSizeRel",
         "CORONA_DEV_TARGET_FAMILY": "examples"
@@ -90,7 +90,7 @@
       "name": "tests-debug",
       "displayName": "Tests - Debug",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/tests/debug",
+      "binaryDir": "${sourceDir}/build/tests/debug",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Debug",
         "CORONA_DEV_TARGET_FAMILY": "tests"
@@ -100,7 +100,7 @@
       "name": "tests-relwithdebinfo",
       "displayName": "Tests - RelWithDebInfo",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/tests/relwithdebinfo",
+      "binaryDir": "${sourceDir}/build/tests/relwithdebinfo",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "RelWithDebInfo",
         "CORONA_DEV_TARGET_FAMILY": "tests"
@@ -110,7 +110,7 @@
       "name": "tests-release",
       "displayName": "Tests - Release",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/tests/release",
+      "binaryDir": "${sourceDir}/build/tests/release",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Release",
         "CORONA_DEV_TARGET_FAMILY": "tests"
@@ -120,7 +120,7 @@
       "name": "tests-minsizerel",
       "displayName": "Tests - MinSizeRel",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/tests/minsizerel",
+      "binaryDir": "${sourceDir}/build/tests/minsizerel",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "MinSizeRel",
         "CORONA_DEV_TARGET_FAMILY": "tests"
@@ -130,7 +130,7 @@
       "name": "vision-debug",
       "displayName": "Vision - Debug",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision/debug",
+      "binaryDir": "${sourceDir}/build/vision/debug",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Debug",
         "CORONA_DEV_TARGET_FAMILY": "vision"
@@ -140,7 +140,7 @@
       "name": "vision-relwithdebinfo",
       "displayName": "Vision - RelWithDebInfo",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision/relwithdebinfo",
+      "binaryDir": "${sourceDir}/build/vision/relwithdebinfo",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "RelWithDebInfo",
         "CORONA_DEV_TARGET_FAMILY": "vision"
@@ -150,7 +150,7 @@
       "name": "vision-release",
       "displayName": "Vision - Release",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision/release",
+      "binaryDir": "${sourceDir}/build/vision/release",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Release",
         "CORONA_DEV_TARGET_FAMILY": "vision"
@@ -160,7 +160,7 @@
       "name": "vision-minsizerel",
       "displayName": "Vision - MinSizeRel",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision/minsizerel",
+      "binaryDir": "${sourceDir}/build/vision/minsizerel",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "MinSizeRel",
         "CORONA_DEV_TARGET_FAMILY": "vision"
@@ -170,7 +170,7 @@
       "name": "vision-tests-debug",
       "displayName": "Vision Tests - Debug",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision-tests/debug",
+      "binaryDir": "${sourceDir}/build/vision-tests/debug",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Debug",
         "CORONA_DEV_TARGET_FAMILY": "vision-tests"
@@ -180,7 +180,7 @@
       "name": "vision-tests-relwithdebinfo",
       "displayName": "Vision Tests - RelWithDebInfo",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision-tests/relwithdebinfo",
+      "binaryDir": "${sourceDir}/build/vision-tests/relwithdebinfo",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "RelWithDebInfo",
         "CORONA_DEV_TARGET_FAMILY": "vision-tests"
@@ -190,7 +190,7 @@
       "name": "vision-tests-release",
       "displayName": "Vision Tests - Release",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision-tests/release",
+      "binaryDir": "${sourceDir}/build/vision-tests/release",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "Release",
         "CORONA_DEV_TARGET_FAMILY": "vision-tests"
@@ -200,7 +200,7 @@
       "name": "vision-tests-minsizerel",
       "displayName": "Vision Tests - MinSizeRel",
       "generator": "Ninja Multi-Config",
-      "binaryDir": "${sourceDir}/build/conan/vision-tests/minsizerel",
+      "binaryDir": "${sourceDir}/build/vision-tests/minsizerel",
       "cacheVariables": {
         "CORONA_DEV_CONFIGURATION": "MinSizeRel",
         "CORONA_DEV_TARGET_FAMILY": "vision-tests"

@@ -19,12 +19,12 @@ also checks that the required Vision targets and Optics linkage are present.
 Configure and build with the existing `tests-<configuration>` or
 `vision-tests-<configuration>` presets, then run CTest directly. CMake adds the
 Slang, TBB, Python, CEF, and renderer runtime directories to each test's `PATH`
-on Windows. CLion's **All CTest** uses the same settings; no manual Conan runtime
+on Windows. CLion's **All CTest** uses the same settings; no manual runtime
 activation is needed. Reload CMake after changing this configuration.
 
 ```powershell
-ctest --test-dir build/conan/tests/relwithdebinfo -C RelWithDebInfo --output-on-failure
-ctest --test-dir build/conan/vision-tests/relwithdebinfo -C RelWithDebInfo --output-on-failure
+ctest --test-dir build/tests/relwithdebinfo -C RelWithDebInfo --output-on-failure
+ctest --test-dir build/vision-tests/relwithdebinfo -C RelWithDebInfo --output-on-failure
 ```
 
 Set `CORONA_RUN_GPU_SMOKE=1` to opt into the UI GPU smoke test on a machine with a

@@ -81,7 +81,7 @@ if(CORONA_SDK_SHARED)
     install(FILES $<TARGET_RUNTIME_DLLS:corona_sdk>
             DESTINATION ${CMAKE_INSTALL_BINDIR}
             COMPONENT corona-sdk OPTIONAL)
-    # FFmpeg 以间接方式进入，$<TARGET_RUNTIME_DLLS> 不会列出它；按 conan 的 bin 目录随包发布。
+    # FFmpeg 以间接方式进入，$<TARGET_RUNTIME_DLLS> 不会列出它；按 SDK 的 bin 目录随包发布。
     if(DEFINED ffmpeg_BIN_DIRS_RELWITHDEBINFO)
         file(GLOB _corona_ffmpeg_dlls
              "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/avcodec-*.dll"

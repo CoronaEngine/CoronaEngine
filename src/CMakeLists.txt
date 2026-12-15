@@ -167,8 +167,8 @@ add_subdirectory(vision)            # Local Vision renderer module
 # 目标定义（链接、运行时部署、Vision 插件、启动配置种子）集中在
 # build_tools/cmake/corona_engine_app.cmake，保持 src/CMakeLists 只做模块装配。
 #
-# 构建开关沿用 BUILD_CORONA_EXAMPLES（dev.py 的 examples 家族 / conan
-# with_examples），避免破坏既有 preset 与 CI；只有该开关打开时才构建宿主程序。
+# 构建开关沿用 BUILD_CORONA_EXAMPLES（dev.py 的 examples 家族），避免破坏既有 preset 与 CI；
+# 只有该开关打开时才构建宿主程序。
 # ==============================================================================
 if(BUILD_CORONA_EXAMPLES)
     include(corona_engine_app)
