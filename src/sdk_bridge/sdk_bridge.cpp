@@ -444,8 +444,11 @@ DynamicValue do_scene_assets(std::uint32_t scene) {
     return json_result(to_json(scene_or_throw(scene).assets()));
 }
 
-DynamicValue do_scene_set_environment(std::uint32_t scene, const EnvironmentDesc& environment) {
-    check(scene_or_throw(scene).set_environment(environment), "set_environment");
+DynamicValue do_scene_set_environment(std::uint32_t scene, const Json& desc) {
+    if (!desc.is_object()) fail("environment must be an object");
+    const auto lighting = desc.find("authored_lighting");
+    const auto text = lighting == desc.end() ? std::string{} : lighting->dump();
+    check(scene_or_throw(scene).set_environment(environment_from(desc), text), "set_environment");
     return DynamicValue{};
 }
 

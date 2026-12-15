@@ -104,6 +104,44 @@ int main(int argc, char** argv) {
     // 结构命令要等 DAG 结算，查询前推进几帧。
     auto settle = [] { for (int i = 0; i < 4; ++i) Engine::instance().tick(1.0 / 60.0); };
 
+    {
+        // Authored lighting and scalar settings travel in one environment update.
+        auto set_environment = [&](const Json& desc) {
+            call("scene.set_environment", {std::int64_t{scene}, JsonText{desc.dump()}});
+        };
+        Json desc = Json::parse(R"({
+            "sun_intensity":0, "sky_intensity":0,
+            "authored_lighting":{
+                "directionals":[{"direction":[0,-1,0],"color":[10,10,10]}],
+                "environments":[{"color":[0.3,0.3,0.3],"projection":"latlong",
+                    "matrix":[1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}]
+            }
+        })");
+        set_environment(desc);
+        settle();
+        const auto before = json_of(call("scene.environment", {std::int64_t{scene}}));
+        check(before["sun_intensity"] == 0 && before["sky_intensity"] == 0,
+              "scene.set_environment applies imported light settings");
+        desc["sun_intensity"] = 91;
+        auto& lighting = desc["authored_lighting"];
+        lighting["directionals"][0]["direction"] = {0, 0, 0};
+        check(throws([&] { set_environment(desc); }), "rejects a zero light direction");
+        lighting["directionals"] = Json::array();
+        auto& layer = lighting["environments"][0];
+        layer["color"] = Json{{"kind", "image"}, {"path", "relative.pfm"}};
+        check(throws([&] { set_environment(desc); }), "rejects relative environment paths");
+        layer["color"] = 0.3;
+        layer["matrix"] = {1, 0, 0};
+        check(throws([&] { set_environment(desc); }), "rejects incomplete environment transforms");
+        layer["matrix"] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+        check(throws([&] { set_environment(desc); }), "rejects singular environment transforms");
+        settle();
+        check(json_of(call("scene.environment", {std::int64_t{scene}})) == before,
+              "invalid lighting leaves the previous environment intact");
+        set_environment(Json::parse(R"({"authored_lighting":{"directionals":[],"environments":[]}})"));
+        settle();
+    }
+
     const std::uint32_t actor = id_of(call(
         "actor.create", {std::int64_t{scene},
                          JsonText{R"({"name":"box","transform":{"position":[1,2,3]},"visible":true})"}}));

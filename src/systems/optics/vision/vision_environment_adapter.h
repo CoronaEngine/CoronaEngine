@@ -31,7 +31,8 @@ inline AppearanceJson authored_environment_slot(const AppearanceJson& environmen
         if (e.value("kind","")=="image") {
             const auto path=e.at("path").get<std::string>();
             if (!images.contains(path)) {
-                auto image=appearance_image(path,e.value("encoding","linear"));
+                auto image=appearance_image(path,e.value("encoding","linear"),
+                                            e.value<Resource::TResourceID>("resource_id",Resource::IResource::INVALID_UID));
                 width=std::max(width,image.resolution().x);
                 height=std::max(height,image.resolution().y);
                 images.emplace(path,std::move(image));

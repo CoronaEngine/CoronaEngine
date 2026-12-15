@@ -249,10 +249,12 @@ def environment_desc(scene):
     """`EnvironmentDesc` JSON for a parsed scene; empty when the archive authored nothing."""
     environment = scene.get("environment") or {}
     desc = {}
-    # Area lights arrive as geometry. Keep the editor fallback when the SDK
-    # cannot represent a source directional light or environment map.
+    # Keep the parser's expression, absolute image path and row-major light
+    # transform intact. Vision performs the projection and axis conversion.
     lighting = environment.get("authored_lighting")
-    if isinstance(lighting, dict) and not lighting.get("directionals") and not lighting.get("environments"):
+    if isinstance(lighting, dict):
+        if lighting.get("directionals") or lighting.get("environments"):
+            desc["authored_lighting"] = lighting
         if environment.get("sun_enabled") is False:
             desc["sun_intensity"] = 0.0
         desc["sky_intensity"] = 0.0

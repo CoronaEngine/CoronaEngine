@@ -38,9 +38,11 @@ inline ocarina::Image appearance_image(const Resource::Image& source, const std:
     return result;
 }
 
-inline ocarina::Image appearance_image(const std::string& path, const std::string& encoding) {
+inline ocarina::Image appearance_image(const std::string& path, const std::string& encoding,
+                                      Resource::TResourceID id = Resource::IResource::INVALID_UID) {
     auto& manager=Resource::ResourceManager::get_instance();
-    auto source=manager.acquire_read<Resource::Image>(manager.import_sync(std::filesystem::u8path(path)));
+    if (id==Resource::IResource::INVALID_UID) id=manager.import_sync(std::filesystem::u8path(path));
+    auto source=manager.acquire_read<Resource::Image>(id);
     if (!source || source->get_width()<=0 || source->get_height()<=0)
         throw std::runtime_error("Unable to read appearance image: "+path);
     return appearance_image(*source,path,encoding);

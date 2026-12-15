@@ -529,6 +529,9 @@ class Scene {
 
     // ---- scene-wide ----------------------------------------------------------------
     Status set_environment(const EnvironmentDesc& environment);
+    /// Import the archive's directional lights and environment layers in the same update.
+    /// Empty text preserves the current lights. Empty arrays restore the editor lighting.
+    Status set_environment(const EnvironmentDesc& environment, const std::string& authored_lighting);
     [[nodiscard]] EnvironmentState environment() const;
 
     /// 暂停/恢复该场景（渲染与模拟一起）。写入在下一次 tick() 落地。

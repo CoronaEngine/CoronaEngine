@@ -313,10 +313,54 @@ def test_import_does_not_add_daylight_to_area_lights(engine, imported_light):
     assert environment.get("sky_intensity") == 0.0
 
 
-@pytest.mark.parametrize("kind", ["environments", "directionals"])
-def test_import_keeps_editor_defaults_for_unsupported_lighting(kind):
-    environment = {"sun_enabled": False, "authored_lighting": {kind: [{"color": [0.2, 0.4, 0.8]}]}}
-    assert live.environment_desc({"environment": environment}) == {}
+@pytest.mark.parametrize("filename", ["envmap.pfm", "envmap.exr"])
+def test_import_forwards_rotated_environment_map(engine, tmp_path, filename):
+    texture = tmp_path / "textures" / filename
+    texture.parent.mkdir()
+    texture.touch()  # The fake SDK receives the path, not decoded pixels.
+    source = tmp_path / "scene.xml"
+    source.write_text(f"""
+        <scene version="3.0.0">
+          <emitter type="envmap">
+            <transform name="to_world">
+              <matrix value="0 0 1 0  0 1 0 0  -1 0 0 0  0 0 0 1"/>
+            </transform>
+            <string name="filename" value="textures/{filename}"/>
+            <float name="scale" value="2.5"/>
+          </emitter>
+        </scene>
+    """, encoding="utf-8")
+    imported = project_service.import_scene(str(source))
+    environment = engine.environments[imported["scene"]]
+    lighting = environment["authored_lighting"]
+    assert lighting["directionals"] == []
+    layer, = lighting["environments"]
+    assert layer["matrix"] == [0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 1]
+    assert layer["projection"] == "latlong"
+    assert layer["convention"] == "mitsuba"
+    assert layer["color"]["kind"] == "multiply"
+    assert layer["color"]["b"] == 2.5
+    image = layer["color"]["a"]
+    assert image["kind"] == "image"
+    assert image["path"] == str(texture.resolve())
+    assert image["encoding"] == "linear"
+
+
+def test_import_forwards_constant_and_directional_lights(engine, tmp_path):
+    source = tmp_path / "scene.xml"
+    source.write_text("""
+        <scene version="3.0.0">
+          <emitter type="constant"><rgb name="radiance" value="0.3,0.3,0.3"/></emitter>
+          <emitter type="directional">
+            <vector name="direction" x="3" y="0" z="-4"/>
+            <rgb name="irradiance" value="10,10,10"/>
+          </emitter>
+        </scene>
+    """, encoding="utf-8")
+    imported = project_service.import_scene(str(source))
+    lighting = engine.environments[imported["scene"]]["authored_lighting"]
+    assert lighting["environments"][0]["color"] == [0.3, 0.3, 0.3]
+    assert lighting["directionals"] == [{"color": [10, 10, 10], "direction": [0.6, 0, -0.8]}]
 
 
 def test_project_projection_and_explicit_intensities_take_precedence():
