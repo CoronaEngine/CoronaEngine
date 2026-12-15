@@ -351,7 +351,7 @@ corona_require_target(stb::stb "stb")
 corona_require_target(miniaudio::miniaudio "miniaudio")
 
 # ------------------------------------------------------------------------------
-# Horizon workspace (consumes the targets above)
+# Horizon package (consumes the installed standalone CMake package)
 # ------------------------------------------------------------------------------
 set(VulkanHeaders_DIR "${CORONA_THIRD_PARTY_PACKAGE_DIR}/VulkanHeaders" CACHE PATH "" FORCE)
 set(tinybvh_DIR "${CORONA_THIRD_PARTY_PACKAGE_DIR}/tinybvh" CACHE PATH "" FORCE)
@@ -359,11 +359,6 @@ list(APPEND CMAKE_PREFIX_PATH "${CORONA_THIRD_PARTY_PACKAGE_DIR}/tinybvh")
 include(corona_horizon_workspace)
 corona_add_horizon_workspace()
 
-corona_require_target(Horizon "Horizon")
-if(MSVC)
-    foreach(_corona_charset_target Helicon Horizon)
-        corona_strip_msvc_charset_interface(${_corona_charset_target})
-    endforeach()
-endif()
+corona_require_target(Horizon::Horizon "Horizon package")
 
 message(STATUS "[3rdparty] third_party submodule targets loaded")

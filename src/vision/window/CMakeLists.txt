@@ -5,16 +5,16 @@ list(FILTER SOURCE_FILES EXCLUDE REGEX [[.*/GUI/window\.cpp$]])
 
 add_library(vision-window-base STATIC GUI/window.cpp)
 target_link_libraries(vision-window-base PUBLIC
-        ocarina-core
-        ocarina-include)
+        Horizon::ocarina-core
+        Horizon::ocarina-include)
 set_target_properties(vision-window-base PROPERTIES
         FOLDER "vision")
 
 add_library(vision-window SHARED ${HEADER_FILES} ${SOURCE_FILES})
 target_link_libraries(vision-window PUBLIC
-        ocarina
+        Horizon::ocarina
         vision-window-base
-        ocarina-include)
+        Horizon::ocarina-include)
 target_link_libraries(vision-window PUBLIC
         vision-window-ext)
 

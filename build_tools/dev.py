@@ -11,6 +11,7 @@ if __package__ in (None, ""):
 from build_tools.binary_dependencies import ensure_binary_dependencies
 from build_tools.git_submodules import ensure_submodules
 from build_tools.git_tool import ensure_git
+from build_tools.horizon_package import ensure_horizon_package
 from build_tools.ninja_tool import ensure_ninja
 from build_tools.tooling import ensure_proxy_bypass, ensure_tools_on_path
 from build_tools.paths import REPO_ROOT
@@ -87,6 +88,7 @@ def install(configuration: str, target_family: str, *, update: bool = False) -> 
     del update
     ensure_submodules(REPO_ROOT)
     ensure_binary_dependencies(REPO_ROOT)
+    ensure_horizon_package(REPO_ROOT, configuration)
     write_build_environment(REPO_ROOT, configuration, target_family)
 
 
@@ -119,6 +121,7 @@ def execute(args: argparse.Namespace) -> None:
     elif args.command == "build-fast":
         ensure_submodules(REPO_ROOT)
         ensure_binary_dependencies(REPO_ROOT)
+        ensure_horizon_package(REPO_ROOT, configuration)
         write_build_environment(REPO_ROOT, configuration, target_family)
         cmake_build(REPO_ROOT, configuration, targets, target_family)
     elif args.command == "rebuild":

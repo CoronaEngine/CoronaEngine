@@ -78,13 +78,20 @@ function(corona_add_engine_app)
     # Dynamically loaded MODULE libraries are absent from TARGET_RUNTIME_DLLS
     # of the executable. Deploy them and their dependencies explicitly.
     get_property(_vision_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
-    if(NOT TARGET ocarina-backend-vulkan-compute)
+    if(NOT TARGET Horizon::ocarina-backend-vulkan-compute)
         message(FATAL_ERROR "Vision requires the Ocarina Vulkan compute backend (Vulkan SDK and Slang).")
     endif()
-    list(APPEND _vision_plugins ocarina-backend-vulkan-compute)
+    list(APPEND _vision_plugins Horizon::ocarina-backend-vulkan-compute)
+    set(_vision_plugin_dependencies)
+    foreach(_plugin IN LISTS _vision_plugins)
+        get_target_property(_plugin_imported "${_plugin}" IMPORTED)
+        if(NOT _plugin_imported)
+            list(APPEND _vision_plugin_dependencies "${_plugin}")
+        endif()
+    endforeach()
     add_custom_target(corona_engine_vision_runtime
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:corona_engine>"
-        DEPENDS ${_vision_plugins} copy_slang_headers
+        DEPENDS ${_vision_plugin_dependencies}
     )
     # Old modules in either search directory can still be loaded by name after an incremental build.
     foreach(_sensor IN ITEMS pinhole realistic)
@@ -97,16 +104,22 @@ function(corona_add_engine_app)
         )
     endforeach()
     foreach(_plugin IN LISTS _vision_plugins)
+        get_target_property(_plugin_imported "${_plugin}" IMPORTED)
+        if(_plugin_imported)
+            set(_plugin_runtime_dlls)
+        else()
+            set(_plugin_runtime_dlls "$<TARGET_RUNTIME_DLLS:${_plugin}>")
+        endif()
         add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "$<TARGET_FILE:${_plugin}>" $<TARGET_RUNTIME_DLLS:${_plugin}>
+                "$<TARGET_FILE:${_plugin}>" ${_plugin_runtime_dlls}
                 "$<TARGET_FILE_DIR:corona_engine>"
             COMMAND_EXPAND_LISTS VERBATIM
         )
     endforeach()
     add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:ocarina-backend-vulkan-compute>/slang"
+            "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>/slang"
             "$<TARGET_FILE_DIR:corona_engine>/slang"
         VERBATIM
     )

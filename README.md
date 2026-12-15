@@ -129,7 +129,12 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 各模块自身的 `CMakeLists.txt` 继续与源码放在一起。
 
 `build_tools/cmake/corona_third_party.cmake` 把 `third_party/` 下的依赖接入引擎，
-`build_tools/cmake/horizon_compat/` 把 Horizon 原本从 Conan 获取的依赖目标映射到这些源码内目标。
+`build_tools/horizon_package.py` 会在依赖准备阶段把 `Horizon/` 构建并安装为独立的
+CMake 包（位于 `.workspace/horizon-package/<配置>/prefix`），随后
+`build_tools/cmake/corona_horizon_workspace.cmake` 只通过
+`find_package(Horizon CONFIG REQUIRED)` 消费其命名空间目标（如 `Horizon::Horizon`、
+`Horizon::ocarina-native`、`Horizon::logging`），不再把 Horizon 以
+`add_subdirectory()` 嵌入父工程。Horizon 包内部使用私有 `Horizon::vendor::*` 目标。
 二进制 SDK 的版本、URL 与 SHA-256 记录在 `build_tools/binary_dependencies.py`。
 
 构建结果位于 `build/<目标族>/<配置>/`，源码子模块位于根目录的

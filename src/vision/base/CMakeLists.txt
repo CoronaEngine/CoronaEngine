@@ -4,11 +4,11 @@ file(GLOB_RECURSE SOURCE_FILES *.c*)
 
 add_library(vision-base SHARED ${SOURCE_FILES})
 target_link_libraries(vision-base PUBLIC
-        ocarina
+        Horizon::ocarina
         vision-window
         vision-UI
         vision-ext
-        ocarina-include
+        Horizon::ocarina-include
         corona-hotfix-runtime)
 
 target_compile_definitions(vision-base PRIVATE

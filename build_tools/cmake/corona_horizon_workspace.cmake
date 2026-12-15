@@ -1,28 +1,44 @@
 include_guard(GLOBAL)
 
-function(corona_add_horizon_workspace)
-    set(_corona_horizon_source "${CMAKE_SOURCE_DIR}/Horizon")
-    if(NOT EXISTS "${_corona_horizon_source}/CMakeLists.txt")
+macro(corona_add_horizon_workspace)
+    string(TOLOWER "${CORONA_DEV_CONFIGURATION}" _corona_horizon_configuration)
+    if(DEFINED CORONA_HORIZON_PACKAGE_DIR AND NOT CORONA_HORIZON_PACKAGE_DIR STREQUAL "")
+        set(_corona_horizon_package "${CORONA_HORIZON_PACKAGE_DIR}")
+    else()
+        set(_corona_horizon_package
+            "${CMAKE_SOURCE_DIR}/.workspace/horizon-package/${_corona_horizon_configuration}/prefix")
+    endif()
+    if(NOT EXISTS "${_corona_horizon_package}/lib/cmake/Horizon/HorizonConfig.cmake")
         message(FATAL_ERROR
-            "Horizon workspace was not prepared at ${_corona_horizon_source}. "
-            "Run 'git submodule update --init --recursive --depth 1' or "
-            "'python build_tools/dev.py configure'.")
+            "Horizon CMake package was not prepared at ${_corona_horizon_package}. "
+            "Run 'python build_tools/dev.py install' or configure through the project "
+            "bootstrap so the pinned Horizon package is built and installed first.")
     endif()
 
-    set(HORIZON_BUILD_TOOLS ON CACHE BOOL "" FORCE)
-    set(HORIZON_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(HORIZON_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(HORIZON_BUILD_OCARINA_TESTS OFF CACHE BOOL "" FORCE)
-    set(HORIZON_BUILD_OCARINA ON CACHE BOOL "" FORCE)
+    # The parent consumes only the namespaced package targets. Horizon is
+    # built and installed as its own CMake project (see build_tools/horizon_package.py);
+    # it is no longer added to this project through add_subdirectory().
+    find_package(Horizon CONFIG REQUIRED
+        PATHS "${_corona_horizon_package}"
+        NO_DEFAULT_PATH)
 
-    # Horizon's CMake modules normally find dependencies through Conan's
-    # CMakeDeps packages. In CoronaEngine they are in-tree targets, so resolve
-    # Horizon's include() calls through the compatibility modules first.
-    list(PREPEND CMAKE_MODULE_PATH "${CORONA_BUILD_TOOLS_DIR}/cmake/horizon_compat")
-    add_subdirectory(
-        "${_corona_horizon_source}"
-        "${CMAKE_BINARY_DIR}/workspace/horizon")
+    foreach(_required_target IN ITEMS
+            Horizon::Horizon
+            Horizon::Helicon
+            Horizon::logging
+            Horizon::ocarina
+            Horizon::ocarina-core
+            Horizon::ocarina-native
+            Horizon::ocarina-include
+            Horizon::ocarina-backend-vulkan-compute
+            Horizon::hotfix-runtime-api)
+        if(NOT TARGET "${_required_target}")
+            message(FATAL_ERROR
+                "Horizon package at ${_corona_horizon_package} is missing required target "
+                "'${_required_target}'. Rebuild the package with Ocarina and tools enabled.")
+        endif()
+    endforeach()
+
     include(corona_hotfix)
-    corona_configure_hotfix_runtime("${_corona_horizon_source}")
-
-endfunction()
+    corona_configure_hotfix_runtime()
+endmacro()

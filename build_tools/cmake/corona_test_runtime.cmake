@@ -22,8 +22,8 @@ function(corona_configure_test_runtime directory)
     endif()
 
     set(_runtime_files)
-    if(TARGET Helicon)
-        get_target_property(_slang_files Helicon INTERFACE_HELICON_RUNTIME_DEPS)
+    if(TARGET Horizon::Helicon)
+        get_target_property(_slang_files Horizon::Helicon INTERFACE_HELICON_RUNTIME_DEPS)
         if(_slang_files)
             list(APPEND _runtime_files ${_slang_files})
         endif()
@@ -42,11 +42,15 @@ function(corona_configure_test_runtime directory)
     endforeach()
     # These libraries share the renderer runtime directory. Resolve it per
     # configuration rather than assuming a single-config bin directory.
-    foreach(_runtime_target IN ITEMS vision-base ocarina-core corona-hotfix-runtime)
+    foreach(_runtime_target IN ITEMS vision-base Horizon::ocarina-core Horizon::ocarina
+            corona-hotfix-runtime)
         if(TARGET ${_runtime_target})
             list(APPEND _runtime_directories "$<TARGET_FILE_DIR:${_runtime_target}>")
         endif()
     endforeach()
+    if(DEFINED Horizon_PACKAGE_RUNTIME_DIR AND EXISTS "${Horizon_PACKAGE_RUNTIME_DIR}")
+        list(APPEND _runtime_directories "${Horizon_PACKAGE_RUNTIME_DIR}")
+    endif()
     if(CEF_ROOT)
         list(APPEND _runtime_directories
             "${CEF_ROOT}/$<IF:$<CONFIG:Debug>,Debug,Release>")

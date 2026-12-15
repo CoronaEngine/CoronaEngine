@@ -3,9 +3,9 @@ file(GLOB_RECURSE SOURCE_FILES *.c*)
 
 add_library(vision-math SHARED ${SOURCE_FILES})
 target_link_libraries(vision-math PUBLIC
-        ocarina
+        Horizon::ocarina
         vision-ext
-        ocarina-include)
+        Horizon::ocarina-include)
 
 set_target_properties(vision-math PROPERTIES
         PUBLIC_HEADER "${HEADER_FILES}"

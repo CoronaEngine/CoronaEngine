@@ -41,7 +41,7 @@ corona_add_system(script
         Python::Python
         nanobind-static
         corona::resource::manager
-        Horizon
+        Horizon::Horizon
         SDL3::SDL3-static
         corona::python::runtime
         # geometry：复用 build_mesh_devices_from_scene（GPU MeshDevice 构建单一来源）。

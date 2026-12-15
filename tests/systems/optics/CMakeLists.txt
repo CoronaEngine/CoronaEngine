@@ -1,5 +1,5 @@
 add_executable(corona_switch_profile_scope_tests test_switch_profile_scope.cpp)
-target_link_libraries(corona_switch_profile_scope_tests PRIVATE ocarina-include)
+target_link_libraries(corona_switch_profile_scope_tests PRIVATE Horizon::ocarina-include)
 add_test(NAME VisionSwitchProfileScopeTests
     COMMAND ${Python_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/tests/check_switch_profile_scope.py
             $<TARGET_FILE:corona_switch_profile_scope_tests>

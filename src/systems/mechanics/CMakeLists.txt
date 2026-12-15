@@ -25,6 +25,6 @@ corona_add_system(mechanics
         mechanics_internal.h
         ik_runtime.h
     DEPENDENCIES
-        Horizon
+        Horizon::Horizon
         corona::resource::manager
 )

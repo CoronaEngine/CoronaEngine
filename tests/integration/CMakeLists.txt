@@ -97,15 +97,15 @@ add_test(NAME VisionRelaxHistory COMMAND corona_vision_relax_tests history)
 add_test(NAME VisionRelaxAtrous COMMAND corona_vision_relax_tests atrous)
 add_test(NAME VisionRelaxLayerHistory COMMAND corona_vision_relax_tests layers)
 set_tests_properties(VisionRelaxHelpers VisionRelaxPrepass VisionRelaxTemporal VisionRelaxHistory VisionRelaxAtrous VisionRelaxLayerHistory PROPERTIES
-    WORKING_DIRECTORY "$<TARGET_FILE_DIR:ocarina-backend-vulkan-compute>"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>"
     RUN_SERIAL TRUE TIMEOUT 120)
 
 add_executable(corona_vision_shader_binding_tests
     test_vision_shader_bindings.cpp test_vision_shader_comments.cpp)
-target_link_libraries(corona_vision_shader_binding_tests PRIVATE ocarina-native ocarina-include)
+target_link_libraries(corona_vision_shader_binding_tests PRIVATE Horizon::ocarina-native Horizon::ocarina-include)
 add_test(NAME VisionShaderBindingTests COMMAND corona_vision_shader_binding_tests)
 set_tests_properties(VisionShaderBindingTests PROPERTIES
-    WORKING_DIRECTORY "$<TARGET_FILE_DIR:ocarina-backend-vulkan-compute>"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>"
     RUN_SERIAL TRUE TIMEOUT 120)
 
 add_executable(corona_vision_skinned_geometry_tests test_vision_skinned_geometry.cpp)
