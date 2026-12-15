@@ -4,6 +4,7 @@
 #include <shared_data_hub.h>
 
 #include <algorithm>
+#include <cmath>
 
 #include "base/import/node_desc.h"
 #include "base/scattering/material.h"
@@ -17,6 +18,14 @@ namespace {
 
 float clamp01(float value) {
     return std::clamp(value, 0.0f, 1.0f);
+}
+
+float relative_ior(float value) {
+    // Air inside ice has eta < 1. Keep the existing guard at unity, where
+    // straight-through transmission has a zero microfacet half-vector.
+    constexpr float guarded_unity = 1.0001f;
+    if (!std::isfinite(value) || value <= 0.f) return guarded_unity;
+    return value < 1.f ? value : std::max(guarded_unity, value);
 }
 
 ::vision::DataWrap grayscale(float value) {
@@ -41,7 +50,7 @@ void set_surface_inputs(::vision::MaterialDesc& desc, const Resource::MaterialPa
     desc.set_value("metallic", value.metallic);
     desc.set_value("transmission_weight", clamp01(value.transmission));
     desc.set_value("anisotropic", std::clamp(value.anisotropic, -1.f, 1.f));
-    desc.set_value("ior", std::max(1.0001f, value.ior));
+    desc.set_value("ior", relative_ior(value.ior));
     desc.set_value("spec_tint", ::vision::DataWrap::array({
         value.specular_factor * value.specular_color[0],
         value.specular_factor * value.specular_color[1],
@@ -95,7 +104,7 @@ std::shared_ptr<::vision::Material> create_vision_material(
             if (row.roughness) p["roughness"] = *row.roughness;
             if (row.transmission) p["transmission"] = clamp01(*row.transmission);
             if (row.anisotropic) p["anisotropic"] = std::clamp(*row.anisotropic, -1.f, 1.f);
-            if (row.ior) p["ior"] = std::max(1.0001f, *row.ior);
+            if (row.ior) p["ior"] = relative_ior(*row.ior);
             if (row.specular_color) p["specular"] = *row.specular_color;
             if (row.specular_factor) specular_factor = row.specular_factor;
             if (row.double_sided) p["two_sided"] = *row.double_sided;

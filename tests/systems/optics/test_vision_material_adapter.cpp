@@ -4,6 +4,7 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <nlohmann/json.hpp>
 
 #include "base/mgr/registries.h"
@@ -102,10 +103,14 @@ int main() {
         require(std::abs(scalar(restored, "transmission_weight") - (path ? 0.25f : 0.f)) < 1e-6f &&
                     std::abs(scalar(restored, "anisotropic") - (path ? 0.35f : 0.f)) < 1e-6f,
                 "clearing edits did not restore source material inputs");
+        // The glass-of-water scene models air inside ice with a relative IOR below one.
+        row.ior = 0.763f;
         row.transmission = 2.f;
         row.anisotropic = 2.f;
         overrides->push_back(row);
         auto clamped = Corona::Systems::Vision::create_vision_material(optics, mesh);
+        require(std::abs(scalar(clamped, "ior") - 0.763f) < 1e-6f,
+                "air-in-ice relative IOR was clamped");
         require(scalar(clamped, "transmission_weight") == 1.f && scalar(clamped, "anisotropic") == 1.f,
                 "out-of-range material weights must not reach the BSDF");
         (*overrides)[0].transmission = -1.f;
@@ -113,6 +118,13 @@ int main() {
         clamped = Corona::Systems::Vision::create_vision_material(optics, mesh);
         require(scalar(clamped, "transmission_weight") == 0.f && scalar(clamped, "anisotropic") == -1.f,
                 "negative material weights must be bounded before shading");
+        for (float guarded : {0.f, -1.f, 1.f, std::numeric_limits<float>::infinity(),
+                              std::numeric_limits<float>::quiet_NaN()}) {
+            overrides->front().ior = guarded;
+            auto safe = Corona::Systems::Vision::create_vision_material(optics, mesh);
+            require(std::abs(scalar(safe, "ior") - 1.0001f) < 1e-6f,
+                    "invalid or unit IOR bypassed the transmission guard");
+        }
     }
 
     Corona::OpticsDevice base;
