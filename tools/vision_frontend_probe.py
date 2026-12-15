@@ -1,8 +1,7 @@
 """Inspect the local engine's CEF test endpoint (enable it only for the test run).
 
-This exercises the deployed frontend and named V8 bindings. Start the
-engine with the thermal watchdog, CORONA_CEF_REMOTE_DEBUG_PORT=9222, and a low
-CORONA_OPTICS_MAX_FPS for visual checks. It never launches an unguarded engine.
+Start the engine with CORONA_CEF_REMOTE_DEBUG_PORT=9222 for the test run.
+This probe connects to the running frontend to exercise its named V8 bindings.
 """
 import argparse
 import base64
