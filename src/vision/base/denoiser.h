@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by Zero on 2023/5/30.
 //
 
@@ -14,14 +14,6 @@
 
 namespace vision {
 
-// ReSTIR+REBLUR uses centred primary rays without an extra coverage
-// filter. The old coverage-AA path remains a diagnostic comparison.
-[[nodiscard]] inline bool denoiser_coverage_aa_enabled(string_view integrator, string_view denoiser) noexcept {
-    if (integrator != "rt" || denoiser != "ReBLUR") return true;
-    const char *value = std::getenv("VISION_RESTIR_EXTRA_AA");
-    return value && value[0] == '1';
-}
-
 struct DenoiseLobeInput {
     // Linear RGB with world-space hit distance in w; zero distance is unsampled.
     BufferView<float4> diffuse_radiance_hitdist, specular_radiance_hitdist;
@@ -30,8 +22,8 @@ struct DenoiseLobeInput {
 
 struct RealTimeDenoiseInput {
     /// Semantics of the two radiance channels (direct/indirect buffers). The denoiser
-    /// (e.g. SVGF modulator) demodulates differently per kind, so the producer MUST set
-    /// this. PathTracingIntegrator splits diffuse/specular; RealTimeIntegrator (ReSTIR)
+    /// demodulates differently per kind, so the producer MUST set this.
+    /// PathTracingIntegrator splits diffuse/specular; RealTimeIntegrator (ReSTIR)
     /// produces direct/indirect lighting. Mislabeling demodulates by the wrong albedo.
     enum class ChannelKind : uint {
         DiffuseSpecular = 0,///< direct = diffuse, indirect = specular
@@ -78,24 +70,12 @@ struct RealTimeDenoiseInput {
     // Optional single-plane reflection guides. Primary visibility remains intact.
     bool use_stable_planes{false};
     BufferView<SurfaceData> stable_surfaces;
-    BufferView<SurfaceData> prev_stable_surfaces;
     BufferView<SurfaceExtend> surface_extensions;
 
     // Bounded layer views already include their storage offset.
     uint layer_index{0u};
     uint layer_count{1u};
     BufferView<StablePlaneData> stable_planes;
-    BufferView<StablePlaneHistory> prev_stable_planes;
-
-    // Complete DirectIndirect pixel signal, after layer illumination filtering.
-    // Coverage includes deterministic emission/sky and all complementary paths.
-    bool composed_coverage{false};
-    // Lobe composition has placed the complete pixel signal in direct and
-    // zero in indirect. Coverage may omit the unused indirect history/channel.
-    bool total_radiance_coverage{false};
-    BufferView<StablePlaneData> coverage_planes;
-    BufferView<StablePlaneHistory> prev_coverage_planes;
-    BufferView<CoveragePlaneHistory> prev_coverage_history;
 
     /// Camera positions for depth calculation from visibility buffer
     array_float3 camera_pos{};
@@ -142,10 +122,6 @@ public:
     virtual void compile() noexcept {}
 
     [[nodiscard]] virtual bool requires_lobe_signals() const noexcept { return false; }
-
-    // Keep history storage available; callers may omit an unused frame's copy.
-    [[nodiscard]] virtual bool needs_stable_plane_history(uint frame) const noexcept { return true; }
-    [[nodiscard]] virtual bool uses_compact_coverage_history() const noexcept { return false; }
 
     /// Cached resources still need resize/scene recompilation while disabled.
     [[nodiscard]] virtual bool has_prepared_resources() const noexcept { return false; }

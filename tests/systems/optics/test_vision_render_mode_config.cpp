@@ -68,7 +68,7 @@ void path_tracing_preserves_source_lightfield_framebuffer() {
                "lightfield",
            "path_tracing should preserve the source lightfield framebuffer");
     expect(data["render"]["integrator"]["param"]["denoiser"]["type"].get<std::string>() ==
-               "svgf",
+               "ReBLUR",
            "path_tracing should not keep SSAT denoiser descriptor");
 }
 
@@ -127,33 +127,16 @@ void restir_selects_rt_and_preserves_scene_parameters() {
     auto& parameters = data["render"]["integrator"]["param"];
     parameters["direct"]["max_recursion"] = 5;
     parameters["indirect"]["backend"] = "unknown";
-    parameters["denoiser"]["type"] = "svgf";
+    parameters["denoiser"]["type"] = "ReLAX";
     Corona::Systems::Vision::configure_vision_scene_for_mode(data, CameraVisionRenderMode::ReSTIR);
     expect(parameters["direct"]["max_recursion"] == 5 && parameters["indirect"]["backend"] == "unknown" &&
-               parameters["denoiser"]["type"] == "svgf", "ReSTIR must preserve explicitly selected scene settings");
+               parameters["denoiser"]["type"] == "ReLAX",
+           "ReSTIR must preserve explicitly selected scene settings");
 }
 
-void svgf_preserves_source_lightfield_framebuffer() {
-    auto data = make_base_scene();
-    Corona::Systems::Vision::configure_vision_scene_for_mode(
-        data, CameraVisionRenderMode::SVGF);
-
-    expect(data["output"]["denoise"].get<bool>(),
-           "svgf should set output.denoise=true");
-    expect(data["pipeline"]["param"]["frame_buffer"]["type"].get<std::string>() ==
-               "lightfield",
-           "svgf should preserve the source lightfield framebuffer");
-    expect(data["render"]["integrator"]["param"]["denoiser"]["type"].get<std::string>() ==
-               "svgf",
-           "svgf should use svgf integrator denoiser");
-    expect(data["render"]["integrator"]["param"]["denoiser"]["param"]["ssat_radius"]
-               .get<int>() == 7,
-           "svgf compatibility path should preserve existing denoiser params");
-}
-
-void path_tracing_and_svgf_preserve_source_normal_framebuffer() {
+void path_tracing_preserves_source_normal_framebuffer() {
     for (const auto mode : {CameraVisionRenderMode::PathTracing,
-                            CameraVisionRenderMode::SVGF}) {
+                            CameraVisionRenderMode::ProgressivePathTracing}) {
         auto data = make_base_scene();
         data["pipeline"]["param"]["frame_buffer"]["type"] = "normal";
 
@@ -161,14 +144,14 @@ void path_tracing_and_svgf_preserve_source_normal_framebuffer() {
 
         expect(data["pipeline"]["param"]["frame_buffer"]["type"]
                        .get<std::string>() == "normal",
-               "path_tracing and svgf should preserve a source normal framebuffer");
+               "path tracing should preserve a source normal framebuffer");
     }
 }
 
-void ssat_rewrites_svgf_scene_to_lightfield_ssat() {
+void ssat_rewrites_scene_to_lightfield_ssat() {
     auto data = make_base_scene();
     data["pipeline"]["param"]["frame_buffer"]["type"] = "normal";
-    data["render"]["integrator"]["param"]["denoiser"]["type"] = "svgf";
+    data["render"]["integrator"]["param"]["denoiser"]["type"] = "ReLAX";
     data["output"]["denoise"] = false;
 
     Corona::Systems::Vision::configure_vision_scene_for_mode(
@@ -187,16 +170,16 @@ void ssat_rewrites_svgf_scene_to_lightfield_ssat() {
 void missing_blocks_are_created_for_requested_mode() {
     vision::DataWrap data = vision::DataWrap::object();
     Corona::Systems::Vision::configure_vision_scene_for_mode(
-        data, CameraVisionRenderMode::SVGF);
+        data, CameraVisionRenderMode::PathTracing);
 
-    expect(data["output"]["denoise"].get<bool>(),
-           "missing output block should be created with denoise=true");
+    expect(!data["output"]["denoise"].get<bool>(),
+           "missing output block should be created with denoise disabled");
     expect(data["pipeline"]["param"]["frame_buffer"]["type"].get<std::string>() ==
                "normal",
-           "missing pipeline block should be created for svgf framebuffer");
+           "missing pipeline block should be created for the normal framebuffer");
     expect(data["render"]["integrator"]["param"]["denoiser"]["type"].get<std::string>() ==
-               "svgf",
-           "missing render block should be created for svgf denoiser");
+               "ReBLUR",
+           "missing render block should use the default ReBLUR denoiser");
 }
 
 void ssat_defaults_from_cbox_lf_are_applied_to_minimal_scene() {
@@ -273,17 +256,11 @@ void mode_names_and_denoise_flags_are_stable() {
                CameraVisionRenderMode::PathTracing) == "path_tracing",
            "path_tracing mode name should be stable");
     expect(Corona::Systems::Vision::vision_render_mode_name(
-               CameraVisionRenderMode::SVGF) == "svgf",
-           "svgf mode name should be stable");
-    expect(Corona::Systems::Vision::vision_render_mode_name(
                CameraVisionRenderMode::SSAT) == "ssat",
            "ssat mode name should be stable");
     expect(!Corona::Systems::Vision::vision_render_mode_uses_denoise(
                CameraVisionRenderMode::PathTracing),
            "path_tracing must not implicitly enable denoise");
-    expect(Corona::Systems::Vision::vision_render_mode_uses_denoise(
-               CameraVisionRenderMode::SVGF),
-           "svgf should enable denoise");
     expect(Corona::Systems::Vision::vision_render_mode_uses_denoise(
                CameraVisionRenderMode::SSAT),
            "ssat should enable denoise");
@@ -302,7 +279,7 @@ void lightfield_settings_survive_mode_changes() {
            "PT algorithm configuration must not implicitly request denoise");
     expect(pt_desc.pipeline_desc.frame_buffer_desc.sub_type == "lightfield",
            "PT import from cbox-lf should preserve its lightfield framebuffer");
-    expect(pt_desc.renderer_desc.integrator_desc.denoiser_desc.sub_type == "svgf",
+    expect(pt_desc.renderer_desc.integrator_desc.denoiser_desc.sub_type == "ReBLUR",
            "PT import from cbox-lf should not keep the SSAT denoiser descriptor");
 
     auto ssat_data = fixture;
@@ -327,7 +304,7 @@ void lightfield_settings_survive_mode_changes() {
 
 int main() {
     for (const auto type : {"ReBLUR", "ReLAX"})
-    for (auto mode : {CameraVisionRenderMode::PathTracing, CameraVisionRenderMode::ReSTIR, CameraVisionRenderMode::SVGF}) {
+    for (auto mode : {CameraVisionRenderMode::PathTracing, CameraVisionRenderMode::ReSTIR}) {
         auto data = make_base_scene();
         data["render"]["integrator"]["param"]["denoiser"]["type"] = type;
         Corona::Systems::Vision::configure_vision_scene_for_mode(data, mode);
@@ -338,16 +315,15 @@ int main() {
                             CameraVisionRenderMode::ReSTIR,
                             CameraVisionRenderMode::ProgressivePathTracing}) {
         expect(!Corona::Systems::Vision::vision_render_mode_uses_denoise(mode),
-               "ray tracing algorithm selection must not implicitly enable SVGF");
+               "ray tracing algorithm selection must not implicitly enable denoise");
     }
     selecting_pt_overrides_a_restir_source_integrator();
     restir_selects_rt_and_preserves_scene_parameters();
     progressive_pt_enables_accumulation_without_denoise();
     mode_names_and_denoise_flags_are_stable();
     path_tracing_preserves_source_lightfield_framebuffer();
-    svgf_preserves_source_lightfield_framebuffer();
-    path_tracing_and_svgf_preserve_source_normal_framebuffer();
-    ssat_rewrites_svgf_scene_to_lightfield_ssat();
+    path_tracing_preserves_source_normal_framebuffer();
+    ssat_rewrites_scene_to_lightfield_ssat();
     missing_blocks_are_created_for_requested_mode();
     ssat_defaults_from_cbox_lf_are_applied_to_minimal_scene();
     ssat_defaults_do_not_override_existing_values();

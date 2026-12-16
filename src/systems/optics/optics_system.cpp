@@ -1262,13 +1262,12 @@ bool OpticsSystem::prepare_vision_camera_view(VisionPipelineRuntime& runtime,
         }
     }
     if (!pipeline->has_view_context(camera_handle)) {
-        // Renderer preparation must see the desired state so it allocates SVGF
+        // Renderer preparation must see the desired state so it allocates denoiser
         // buffers and registers the GBuffer callback before compiling kernels.
         pipeline->activate_view_context(0u);
         pipeline->set_output_denoise(denoise);
         const auto type = denoiser == CameraVisionDenoiser::ReBLUR ? "ReBLUR" :
-                          denoiser == CameraVisionDenoiser::ReLAX ? "ReLAX" :
-                          denoiser == CameraVisionDenoiser::SVGF ? "svgf" : "";
+                          denoiser == CameraVisionDenoiser::ReLAX ? "ReLAX" : "";
         const bool created = pipeline->create_view_context(camera_handle, resolution, type);
         pipeline->activate_view_context(0u);
         pipeline->set_output_denoise(Vision::vision_render_mode_uses_denoise(runtime.mode));
@@ -1337,7 +1336,7 @@ bool OpticsSystem::prepare_vision_camera_view(VisionPipelineRuntime& runtime,
         if (denoise) {
             // Allocate and compile only the denoiser on its first use. Retain
             // these resources when disabled so subsequent switches are cheap.
-            // SVGF's compute_GBuffer callback is empty; no geometry recompile
+            // A denoiser's compute_GBuffer callback may be empty; no geometry recompile
             // is required when registering it after the renderer was prepared.
             prepare_enabled_denoiser_for_runtime_switch(*pipeline);
         }
@@ -3206,8 +3205,7 @@ bool OpticsSystem::load_engine_built_vision_scene(CameraVisionRenderMode request
     activate_single_vision_runtime_key(key);
     runtime.pipeline->activate_global_context();
     current_vision_render_mode_ = requested_mode;
-    if (requested_mode == CameraVisionRenderMode::SVGF ||
-        requested_mode == CameraVisionRenderMode::SSAT) {
+    if (requested_mode == CameraVisionRenderMode::SSAT) {
         CFW_LOG_WARNING(
             "OpticsSystem: engine-built Vision scene can only toggle denoise in "
             "Phase 2; requested mode '{}' does not change framebuffer or denoiser type",
@@ -3278,7 +3276,7 @@ void OpticsSystem::apply_vision_render_mode(CameraVisionRenderMode mode) {
         runtime.mode = mode;
         current_vision_render_mode_ = mode;
         rekey_active_runtime();
-        if (mode == CameraVisionRenderMode::SVGF || mode == CameraVisionRenderMode::SSAT) {
+        if (mode == CameraVisionRenderMode::SSAT) {
             CFW_LOG_WARNING(
                 "OpticsSystem: requested Vision mode '{}' on engine-built scene; "
                 "Phase 2 only toggles denoise without changing framebuffer or denoiser type",

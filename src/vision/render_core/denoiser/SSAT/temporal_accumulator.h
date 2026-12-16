@@ -202,7 +202,7 @@ public:
                 cur_coord, motion_vec, res_w * 3.f, res_h);
 
             // ================================================================
-            // Bilinear Reprojection for SSAT Metadata (SVGF pattern)
+            // Bilinear Reprojection for SSAT Metadata
             // ================================================================
 
             Float2 prev_pos_float = make_float2(dispatch_idx_val) + 0.5f - motion_vec;
@@ -277,7 +277,7 @@ public:
             Float prev_lum = luminance(prev_radiance);
 
             // ================================================================
-            // Smooth Ghosting Rejection (SVGF pattern)
+            // Smooth Ghosting Rejection
             // ================================================================
 
             Float3 prev_color = prev_radiance;

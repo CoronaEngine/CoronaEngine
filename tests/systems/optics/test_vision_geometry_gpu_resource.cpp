@@ -11,7 +11,6 @@
 #include "base/mgr/scene.h"
 #include "base/scattering/material.h"
 #include "base/illumination/lightsampler.h"
-#include "render_core/denoiser/SVGF/utils.h"
 
 #include <concepts>
 #include <cstdlib>
@@ -106,23 +105,6 @@ void spectrum_accepts_scene_material_state() {
         { spectrum.scene_has_dispersive_materials() } noexcept -> std::same_as<bool>;
         { const_spectrum.scene_has_dispersive_materials() } noexcept -> std::same_as<bool>;
     });
-}
-
-void svgf_helpers_accept_explicit_scene_resources() {
-    static_assert(std::is_same_v<
-                  decltype(&vision::svgf::PixelStateUtils::is_emissive),
-                  vision::Bool (*)(const vision::Pipeline*,
-                                   const vision::TriangleHitVar&) noexcept>);
-    static_assert(std::is_same_v<
-                  decltype(&vision::svgf::PixelStateUtils::query_albedo),
-                  vision::Float3 (*)(vision::Pipeline*,
-                                     const vision::TriangleHitVar&,
-                                     const vision::Float3&) noexcept>);
-    static_assert(std::is_same_v<
-                  decltype(&vision::svgf::BoundaryUtils::compute_boundary_weight),
-                  vision::Float (*)(const vision::Pipeline*,
-                                    const vision::TriangleHitVar&,
-                                    const vision::TriangleHitVar&) noexcept>);
 }
 
 void image_pool_accepts_explicit_scene_gpu_bindless() {
@@ -270,12 +252,12 @@ void multiple_geometry_views_share_one_scene_gpu_resource() {
         fake_gpu_resource,
         [](vision::GeometryGpuResource*) {});
 
-    vision::Geometry svgf_geometry_view;
+    vision::Geometry second_geometry_view;
     vision::Geometry ssat_geometry_view;
-    svgf_geometry_view.bind_gpu_resource(shared_gpu_resource);
+    second_geometry_view.bind_gpu_resource(shared_gpu_resource);
     ssat_geometry_view.bind_gpu_resource(shared_gpu_resource);
 
-    expect(svgf_geometry_view.gpu_resource() == ssat_geometry_view.gpu_resource(),
+    expect(second_geometry_view.gpu_resource() == ssat_geometry_view.gpu_resource(),
            "different pipeline geometry views should reference the same scene GPU resource");
     expect(shared_gpu_resource.use_count() == 3,
            "shared scene GPU resource should be held once by each geometry view and once by the owner");
@@ -293,23 +275,23 @@ void shape_instance_mesh_constructor_is_cpu_only() {
 
 void scene_views_share_logical_scene_containers() {
     auto shared_scene = std::make_shared<vision::SceneData>();
-    vision::Scene svgf_scene_view{shared_scene};
+    vision::Scene second_scene_view{shared_scene};
     vision::Scene ssat_scene_view{shared_scene};
 
-    svgf_scene_view.groups().push_back({});
-    svgf_scene_view.instances().push_back({});
+    second_scene_view.groups().push_back({});
+    second_scene_view.instances().push_back({});
 
-    expect(svgf_scene_view.shared_data_identity() == ssat_scene_view.shared_data_identity(),
+    expect(second_scene_view.shared_data_identity() == ssat_scene_view.shared_data_identity(),
            "Scene views should share one logical SceneData identity");
     expect(ssat_scene_view.groups().size() == 1u,
            "groups should be shared logical scene state across Scene views");
     expect(ssat_scene_view.instances().size() == 1u,
            "instances should be shared logical scene state across Scene views");
-    expect(&svgf_scene_view.image_pool() == &ssat_scene_view.image_pool(),
+    expect(&second_scene_view.image_pool() == &ssat_scene_view.image_pool(),
            "image textures should be shared scene state across Scene views");
-    expect(&svgf_scene_view.material_registry() == &ssat_scene_view.material_registry(),
+    expect(&second_scene_view.material_registry() == &ssat_scene_view.material_registry(),
            "material registry should be shared scene state across Scene views");
-    expect(&svgf_scene_view.medium_registry() == &ssat_scene_view.medium_registry(),
+    expect(&second_scene_view.medium_registry() == &ssat_scene_view.medium_registry(),
            "medium registry should be shared scene state across Scene views");
 }
 
@@ -354,22 +336,22 @@ void two_scene_views_bind_one_real_scene_gpu_resource() {
 
         auto shared_gpu_resource =
             std::make_shared<vision::GeometryGpuResource>(device);
-        vision::Scene svgf_scene_view;
+        vision::Scene second_scene_view;
         vision::Scene ssat_scene_view;
 
-        svgf_scene_view.bind_geometry_gpu_resource(shared_gpu_resource);
+        second_scene_view.bind_geometry_gpu_resource(shared_gpu_resource);
         ssat_scene_view.bind_geometry_gpu_resource(shared_gpu_resource);
 
-        expect(svgf_scene_view.geometry().gpu_resource() == shared_gpu_resource,
+        expect(second_scene_view.geometry().gpu_resource() == shared_gpu_resource,
                "first Scene view should bind the shared scene GPU resource");
         expect(ssat_scene_view.geometry().gpu_resource() == shared_gpu_resource,
                "second Scene view should bind the same shared scene GPU resource");
-        expect(svgf_scene_view.geometry().data() == ssat_scene_view.geometry().data(),
+        expect(second_scene_view.geometry().data() == ssat_scene_view.geometry().data(),
                "Scene geometry views should expose one shared GeometryData");
-        expect(&svgf_scene_view.geometry().bindless_array() ==
+        expect(&second_scene_view.geometry().bindless_array() ==
                    &ssat_scene_view.geometry().bindless_array(),
                "Scene geometry views should expose one shared scene bindless array");
-        expect(&svgf_scene_view.geometry().accel() ==
+        expect(&second_scene_view.geometry().accel() ==
                    &ssat_scene_view.geometry().accel(),
                "Scene geometry views should expose one shared acceleration structure");
     } catch (const std::exception& e) {
@@ -436,7 +418,6 @@ int main(int argc, char** argv) {
     geometry_requires_explicit_command_stream_for_gpu_updates();
     scene_tables_accept_explicit_scene_gpu_bindless();
     spectrum_accepts_scene_material_state();
-    svgf_helpers_accept_explicit_scene_resources();
     image_pool_accepts_explicit_scene_gpu_bindless();
     material_lut_can_detect_the_active_bindless_owner();
     scene_gpu_context_routes_material_lut_to_scene_bindless();

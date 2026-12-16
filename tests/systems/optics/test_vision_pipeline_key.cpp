@@ -26,7 +26,7 @@ int main() {
         vision_media_enabled(mode, true, true, true) ||
         vision_media_enabled(mode, true, false, false) ||
         vision_media_enabled(CameraVisionRenderMode::ReSTIR, true, false, true) ||
-        vision_media_enabled(CameraVisionRenderMode::SVGF, true, false, true))
+        vision_media_enabled(CameraVisionRenderMode::SSAT, true, false, true))
         throw std::runtime_error("Only explicitly enabled accumulated pure PT may use media");
     return 0;
 }

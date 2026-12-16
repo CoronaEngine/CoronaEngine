@@ -341,13 +341,12 @@ struct ActorDevice {
 
 enum class CameraVisionRenderMode : uint8_t {
     PathTracing,
-    SVGF,
     SSAT,
     ProgressivePathTracing,
     ReSTIR,
 };
 
-enum class CameraVisionDenoiser : uint8_t { Scene, SVGF, ReBLUR, ReLAX };
+enum class CameraVisionDenoiser : uint8_t { Scene, ReBLUR, ReLAX };
 
 struct CameraDevice {
     void* surface{};

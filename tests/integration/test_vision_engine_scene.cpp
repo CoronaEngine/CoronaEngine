@@ -31,14 +31,8 @@
 #include <optional>
 #include <array>
 
-void check_camera_dolly_reprojection(vision::Pipeline& pipeline);
-void check_svgf_restir_motion_history(vision::Pipeline& pipeline);
 void check_motion_visibility_history(vision::Pipeline& pipeline);
 void check_principled_sample_classification(vision::Pipeline& pipeline);
-void check_svgf_shading_guide(vision::Pipeline& pipeline);
-void check_svgf_total_albedo(vision::Pipeline& pipeline);
-void check_svgf_spatial_bypass(vision::Pipeline& pipeline);
-void check_svgf_layered_history(vision::Pipeline& pipeline);
 
 namespace Corona::Systems {
 struct VisionEngineSceneTest {
@@ -65,7 +59,7 @@ struct VisionEngineSceneTest {
         const auto before = hub.camera_row(camera);
         Corona::API::set_vision_render_mode("restir", camera);
         Corona::API::set_vision_denoise(false, camera);
-        Corona::API::set_vision_denoiser("svgf", camera);
+        Corona::API::set_vision_denoiser("relax", camera);
         Corona::API::set_vision_accumulation(true, camera);
         Corona::API::set_vision_stable_planes(false, camera);
         CameraMoveCommand move;
@@ -84,13 +78,13 @@ struct VisionEngineSceneTest {
         system.apply_camera_and_transform_updates();
         const auto committed = hub.camera_row(camera);
         expect(committed && committed->vision_render_mode == CameraVisionRenderMode::ReSTIR &&
-                   !committed->vision_denoise && committed->vision_denoiser == CameraVisionDenoiser::SVGF &&
+                   !committed->vision_denoise && committed->vision_denoiser == CameraVisionDenoiser::ReLAX &&
                    committed->vision_accumulation && !committed->vision_stable_planes &&
                    committed->position.x == 1.f && committed->position.y == 2.f && committed->fov == 55.f,
                "Optics must publish applied settings and pose before rendering");
         expect(Corona::API::get_vision_render_mode(camera) == "restir" &&
                    !Corona::API::get_requested_vision_denoise(camera) &&
-                   Corona::API::get_requested_vision_denoiser(camera) == "svgf" &&
+                   Corona::API::get_requested_vision_denoiser(camera) == "relax" &&
                    Corona::API::get_requested_vision_accumulation(camera) &&
                    !Corona::API::get_requested_vision_stable_planes(camera),
                "acknowledged getters must retain applied settings after pending commands are drained");
@@ -218,21 +212,11 @@ struct VisionEngineSceneTest {
         expect(!Corona::API::get_vision_denoise(handle),
                "committed explicit false must remain false");
 
-        Corona::API::set_vision_render_mode("VISION-SVGF", handle);
-        updates = hub.drain_camera_state_updates();
-        expect(updates.size() == 1 && updates[0].vision_denoise &&
-                   updates[0].vision_render_mode == CameraVisionRenderMode::PathTracing &&
-                   updates[0].fields == (CameraStateUpdateField::VisionRenderMode |
-                                         CameraStateUpdateField::VisionDenoise),
-               "legacy SVGF must atomically enqueue path tracing with denoise enabled");
-        Corona::API::set_vision_render_mode("svgf", handle);
         Corona::API::set_vision_denoise(false, handle);
         updates = hub.drain_camera_state_updates();
         expect(updates.size() == 1 && !updates[0].vision_denoise &&
-                   updates[0].vision_render_mode == CameraVisionRenderMode::PathTracing &&
-                   updates[0].fields == (CameraStateUpdateField::VisionRenderMode |
-                                         CameraStateUpdateField::VisionDenoise),
-               "explicit persisted false must override the legacy SVGF default");
+                   updates[0].fields == CameraStateUpdateField::VisionDenoise,
+               "denoise request must remain queued for acknowledgement");
         expect(hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoise).has_value() &&
                    !Corona::API::get_requested_vision_denoise(handle),
                "an in-flight false request must remain a present false preference");
@@ -450,7 +434,7 @@ struct VisionEngineSceneTest {
                    Corona::API::get_requested_vision_denoiser(handle) == "reblur",
                "coalescing and draining must retain the denoiser request while it is in flight");
         const auto in_flight = updates[0];
-        Corona::API::set_vision_denoiser("svgf", handle);
+        Corona::API::set_vision_denoiser("relax", handle);
         {
             auto camera = Corona::find_camera(handle);
             camera->vision_denoiser = in_flight.vision_denoiser;
@@ -460,8 +444,8 @@ struct VisionEngineSceneTest {
         hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoiser, in_flight.sequence);
         hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoise, in_flight.sequence);
         expect(hub.camera_row(handle)->vision_denoiser == CameraVisionDenoiser::ReBLUR &&
-                   Corona::API::get_vision_denoiser(handle) == "svgf" &&
-                   Corona::API::get_requested_vision_denoiser(handle) == "svgf",
+                   Corona::API::get_vision_denoiser(handle) == "relax" &&
+                   Corona::API::get_requested_vision_denoiser(handle) == "relax",
                "an older acknowledgement must not discard a newer denoiser request");
         updates = hub.drain_camera_state_updates();
         expect(updates.size() == 1 && updates[0].fields == CameraStateUpdateField::VisionDenoiser,
@@ -473,7 +457,7 @@ struct VisionEngineSceneTest {
         hub.publish_camera_snapshot();
         hub.acknowledge_camera_vision(handle, Corona::CameraVisionSetting::Denoiser, updates[0].sequence);
         expect(!hub.requested_camera_vision(handle, Corona::CameraVisionSetting::Denoiser).has_value() &&
-                   Corona::API::get_requested_vision_denoiser(handle) == "svgf" &&
+                   Corona::API::get_requested_vision_denoiser(handle) == "relax" &&
                    Corona::API::get_vision_denoise(handle),
                "acknowledged denoiser preferences must fall back to committed state");
         Corona::API::set_vision_denoiser("invalid", handle);
@@ -595,48 +579,48 @@ struct VisionEngineSceneTest {
             auto* integrator = dynamic_cast<vision::IlluminationIntegrator*>(
                 pipeline.renderer().integrator().get());
             expect(pipeline.renderer().integrator()->impl_type() == algorithm,
-                   "SVGF toggle must preserve the selected ray tracing algorithm");
+                   "denoiser toggle must preserve the selected ray tracing algorithm");
             expect(pipeline.output_desc().denoise == enabled && integrator &&
                        integrator->denoiser()->enabled() == enabled,
-                   "active camera must control both output and actual SVGF state");
+                   "active camera must control both output and actual denoiser state");
             expect(pipeline.frame_buffer()->enable_accumulation() == accumulation,
-                   "SVGF must preserve the independent accumulation preference");
+                   "denoiser must preserve the independent accumulation preference");
         };
         prepare(101, false);
         render(pipeline, "camera-101-raw");
         const auto original_framebuffer = pipeline.renderer().frame_buffer_sp();
         prepare(101, true);
         expect(pipeline.frame_buffer() == original_framebuffer.get(),
-               "enabling SVGF must retain the camera renderer and its compiled kernels");
-        expect(pipeline.frame_index() == 0, "enabling SVGF must discard incompatible history");
-        render(pipeline, "camera-101-SVGF");
+               "enabling denoise must retain the camera renderer and its compiled kernels");
+        expect(pipeline.frame_index() == 0, "enabling denoise must discard incompatible history");
+        render(pipeline, "camera-101-denoised");
         const auto history = pipeline.frame_index();
         prepare(102, false);
         render(pipeline, "camera-102-raw");
         prepare(101, true);
         expect(pipeline.frame_index() == history, "another camera must not reset this camera's history");
-        render(pipeline, "camera-101-SVGF-return");
+        render(pipeline, "camera-101-denoised-return");
         prepare(101, false);
         expect(pipeline.frame_buffer() == original_framebuffer.get(),
-               "disabling SVGF must retain the camera renderer and its compiled kernels");
-        expect(pipeline.frame_index() == 0, "disabling SVGF must discard filtered history");
+               "disabling denoise must retain the camera renderer and its compiled kernels");
+        expect(pipeline.frame_index() == 0, "disabling denoise must discard filtered history");
         render(pipeline, "camera-101-raw-return");
         prepare(101, true);
         expect(pipeline.frame_buffer() == original_framebuffer.get() && pipeline.frame_index() == 0,
-               "re-enabling SVGF must reuse the renderer with fresh history");
-        render(pipeline, "camera-101-SVGF-reenabled");
+               "re-enabling denoise must reuse the renderer with fresh history");
+        render(pipeline, "camera-101-denoised-reenabled");
         expect(system.prepare_vision_camera_view(system.active_vision_runtime(), 101,
-                   24, 16, false, accumulation), "resizing a view with cached SVGF must prepare");
+                   24, 16, false, accumulation), "resizing a view with cached denoiser must prepare");
         render(pipeline, "camera-101-resized-raw");
         expect(system.prepare_vision_camera_view(system.active_vision_runtime(), 101,
-                   24, 16, true, accumulation), "SVGF must prepare at the resized extent");
-        render(pipeline, "camera-101-resized-SVGF");
+                   24, 16, true, accumulation), "denoiser must prepare at the resized extent");
+        render(pipeline, "camera-101-resized-denoised");
         expect(system.prepare_vision_camera_view(system.active_vision_runtime(), 101,
-                   24, 16, false, accumulation), "cached SVGF must disable before an in-place resize");
+                   24, 16, false, accumulation), "cached denoiser must disable before an in-place resize");
         pipeline.change_resolution(vision::make_uint2(32, 16));
         expect(system.prepare_vision_camera_view(system.active_vision_runtime(), 101,
-                   32, 16, true, accumulation), "disabled SVGF resources must follow an in-place resize");
-        render(pipeline, "camera-101-SVGF-after-disabled-resize");
+                   32, 16, true, accumulation), "disabled denoiser resources must follow an in-place resize");
+        render(pipeline, "camera-101-denoised-after-disabled-resize");
         pipeline.activate_view_context(0);
         pipeline.set_output_denoise(false);
     }
@@ -914,7 +898,7 @@ struct VisionEngineSceneTest {
                            const vision::DataWrap& relax = vision::DataWrap::object()) {
             const bool restir = std::string_view(algorithm) == "rt";
             const bool use_di_only = restir && enabled &&
-                (type == CameraVisionDenoiser::SVGF || type == CameraVisionDenoiser::ReLAX);
+                type == CameraVisionDenoiser::ReLAX;
             const bool reblur_selected = type == CameraVisionDenoiser::ReBLUR ||
                 (type == CameraVisionDenoiser::Scene && restir);
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
@@ -927,11 +911,11 @@ struct VisionEngineSceneTest {
                            (reblur_selected || type == CameraVisionDenoiser::ReLAX),
                    "camera selection must control the actual plugin while preserving the integrator");
         };
-        prepare(first_camera, CameraVisionDenoiser::SVGF);
-        render(pipeline, "denoiser-camera-401-SVGF");
+        prepare(first_camera, CameraVisionDenoiser::ReLAX);
+        render(pipeline, "denoiser-camera-401-RELAX-base");
         const auto first_framebuffer = pipeline.renderer().frame_buffer_sp();
-        prepare(second_camera, CameraVisionDenoiser::SVGF);
-        render(pipeline, "denoiser-camera-402-SVGF");
+        prepare(second_camera, CameraVisionDenoiser::ReLAX);
+        render(pipeline, "denoiser-camera-402-RELAX-base");
         const auto other_history = pipeline.frame_index();
         const auto other_framebuffer = pipeline.renderer().frame_buffer_sp();
         prepare(first_camera, CameraVisionDenoiser::ReBLUR);
@@ -970,12 +954,12 @@ struct VisionEngineSceneTest {
         system.prepare_vision_camera_view(system.active_vision_runtime(), first_camera,
             16, 16, true, false, true, CameraVisionDenoiser::ReBLUR, parameters);
         expect(pipeline.frame_index() == edited_history, "unchanged parameters must preserve temporal history");
-        prepare(second_camera, CameraVisionDenoiser::SVGF);
+        prepare(second_camera, CameraVisionDenoiser::ReLAX);
         expect(pipeline.frame_buffer() == other_framebuffer.get() && pipeline.frame_index() == other_history,
                "switching one camera's denoiser must preserve the other camera's history");
-        prepare(first_camera, CameraVisionDenoiser::SVGF, false);
-        expect(pipeline.frame_index() == 0, "switching back to SVGF must reset REBLUR history");
-        render(pipeline, "denoiser-camera-401-raw-SVGF");
+        prepare(first_camera, CameraVisionDenoiser::ReLAX, false);
+        expect(pipeline.frame_index() == 0, "switching back to RELAX must reset REBLUR history");
+        render(pipeline, "denoiser-camera-401-raw-RELAX");
         prepare(first_camera, CameraVisionDenoiser::ReBLUR, false);
         render(pipeline, "denoiser-camera-401-raw-REBLUR");
         const auto disabled_framebuffer = pipeline.renderer().frame_buffer_sp();
@@ -1017,7 +1001,7 @@ struct VisionEngineSceneTest {
         prepare(first_camera, CameraVisionDenoiser::ReLAX, true, parameters, relax_parameters);
         expect(pipeline.frame_index() == relax_history,
                "unchanged RELAX parameters must preserve temporal history");
-        prepare(second_camera, CameraVisionDenoiser::SVGF);
+        prepare(second_camera, CameraVisionDenoiser::ReLAX);
         expect(pipeline.frame_buffer() == other_framebuffer.get() && pipeline.frame_index() == other_history,
                "RELAX edits must preserve the other camera's history");
         prepare(first_camera, CameraVisionDenoiser::Scene);
@@ -1096,7 +1080,7 @@ struct VisionEngineSceneTest {
         for (const bool denoise : {false, true}) {
             auto prepare = [&](std::uintptr_t handle, bool accumulation) {
                 expect(system.prepare_vision_camera_view(system.active_vision_runtime(), handle,
-                           16, 16, denoise, accumulation, true, CameraVisionDenoiser::SVGF,
+                           16, 16, denoise, accumulation, true, CameraVisionDenoiser::ReBLUR,
                            vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::object(),
                            restir ? direct_only : vision::DataWrap::object()),
                        "independent accumulation view must prepare");
@@ -1104,7 +1088,7 @@ struct VisionEngineSceneTest {
                 expect(pipeline.frame_buffer()->enable_accumulation() == accumulation &&
                            pipeline.output_desc().denoise == denoise &&
                            pipeline.renderer().integrator()->impl_type() == algorithm,
-                       "accumulation must not change the algorithm or SVGF preference");
+                       "accumulation must not change the algorithm or denoiser preference");
             };
             prepare(201, false);
             Vision::sync_vision_camera(pipeline, camera);
@@ -1181,7 +1165,7 @@ struct VisionEngineSceneTest {
         camera.world_up = {0.f, 1.f, 0.f}; camera.fov = 45.f;
         Vision::sync_vision_camera(pipeline, camera);
         pipeline.upload_data();
-        render(pipeline, "SVGF-before-camera-motion");
+        render(pipeline, "denoiser-before-camera-motion");
         const auto initial_frame = pipeline.frame_index();
         std::vector<vision::float4> before(pipeline.pixel_num()), after(before.size());
         pipeline.final_picture(pipeline.output_desc(), before.data());
@@ -1190,7 +1174,7 @@ struct VisionEngineSceneTest {
             camera.forward.x += 0.005f;
             Vision::sync_vision_camera(pipeline, camera);
             expect(pipeline.frame_index() == initial_frame + i,
-                   "realtime camera movement must retain SVGF reprojection history and sample sequence");
+                   "realtime camera movement must retain denoiser reprojection history and sample sequence");
             pipeline.upload_data();
             pipeline.display(1.0 / 60.0);
         }
@@ -1212,7 +1196,7 @@ struct VisionEngineSceneTest {
         expect(pipeline.frame_index() == 0 && pipeline.resolution().x == 24,
                "resizing must discard old history and allocate the new output");
         pipeline.upload_data();
-        render(pipeline, "SVGF-after-camera-resize");
+        render(pipeline, "denoiser-after-camera-resize");
         camera.width = 16;
         Vision::sync_vision_camera(pipeline, camera);
         pipeline.upload_data();

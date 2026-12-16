@@ -253,7 +253,7 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
             // `indirect` framebuffer. The benchmark exports true indirect here.
             L = max(L - make_float3(Ld), make_float3(0.f));
         }
-        // Repurposed channels for the SVGF denoiser: param.direct = DIFFUSE, param.indirect = SPECULAR.
+        // Repurposed channels for real-time denoisers: param.direct = DIFFUSE, param.indirect = SPECULAR.
         // diffuse = total - specular keeps diffuse + specular == L exactly (energy conserved);
         // `colors` stays the untouched total (ground truth).
         Float3 L_diffuse = L - Ld_specular;
