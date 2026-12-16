@@ -650,7 +650,7 @@ const DATA = {"generatedFrom":"shared_data_hub.h · include/corona/events/*.h ·
       <ul>
         <li><b>锁粒度是结构体，不是字段。</b>表里的“字段读写线程”描述的是<b>谁访问这个 Device</b>；运行时任何字段访问都会锁住整个槽位，所以同槽的两个线程即使只碰不同字段也会互相阻塞。</li>
         <li><b>同名字段已合并统计。</b><code>geometry_handle</code> 这类字段出现在多个 Device 里；已对 4 个 <code>*_handle</code> 与 <code>CameraDevice</code> 的队列同名字段做了人工覆盖，其余同名字段按“最后一次核对为准”，行号仅供参考。</li>
-        <li><b>DAG 可以关掉。</b><code>CORONA_SYSTEMS_DAG=0</code> 会回退到“一个系统一条线程”的旧模式（此时共享槽位的读写双方都变成各自线程，通道本身不变）；<code>CORONA_SYSTEMS_DAG_TICK</code> 可在 30–480Hz 间调 tick，默认 120Hz。</li>
+        <li><b>DAG 始终开启。</b>场景系统不再支持回退到“一个系统一条线程”；<code>CORONA_SYSTEMS_DAG_TICK</code> 可在 30–480Hz 间调 tick，默认 120Hz。</li>
         <li><b>“同帧可见”不等于“有序”。</b>C1 没有版本号/序列号：主线程在 DAG tick 中间写入，DAG 可能这一 tick 读到、也可能下一 tick 读到，取决于锁获取时刻。</li>
       </ul>
     </div>

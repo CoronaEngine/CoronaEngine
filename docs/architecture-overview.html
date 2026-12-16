@@ -652,8 +652,8 @@ svg{display:block;max-width:100%;height:auto}
 <figure>
   <div class="cap"><span class="n">FIG 05</span><span class="t">初始化顺序</span><span class="d">箭头 = 调用 / 返回</span></div>
   <div class="body"><div id="fig5" class="dg"></div></div>
-  <div class="foot">DAG 装配失败<b>不阻断启动</b>：回退到"一个系统一条线程"的旧模式并打日志。
-  选择依据是"编辑器起不来比跑得慢更糟"（<code>src/engine.cpp:161-166</code>）。</div>
+  <div class="foot">DAG 装配是场景系统的必经步骤：装配失败会中止初始化，不再回退到
+  "一个系统一条线程"的旧模式（<code>src/engine.cpp</code>）。</div>
 </figure>
 
 <h3>初始化阶段的六步</h3>
@@ -663,8 +663,8 @@ svg{display:block;max-width:100%;height:auto}
   <li>注册 5 个资源解析器：Text / Image / Scene / Video / Audio。Scene 解析器显式打开
       网格简化与自适应 LOD（<code>engine.cpp:145-150</code>）。</li>
   <li><code>sys_mgr-&gt;initialize_all()</code> — 按 priority 降序调用 <code>initialize()</code>，任一失败即中止。</li>
-  <li><code>configure_systems_dag()</code> — 建图、编译、装 tick 边界钩子。
-      <code>CORONA_SYSTEMS_DAG=0</code> 可整体退回旧模式。</li>
+  <li><code>configure_systems_dag()</code> — 建图、编译、装 tick 边界钩子；场景系统只允许
+      运行在该 DAG 上，装配失败会中止初始化。</li>
   <li><code>run()</code> — 先订阅关机事件流（必须在 worker 启动前，否则首个 update 失败会丢），
       再 <code>start_all()</code>，进入 60 FPS 主循环。</li>
 </ol>
@@ -1710,8 +1710,7 @@ Scripts / ScriptInput / Viewport / Scene / Window</code>。
 <tr><td class="c">9</td><td class="f">Actor→组件解析要拿 5–6 把锁</td><td><span class="badge b-slot">中</span></td><td class="s"><code>resolve_actor_geometry_handles()</code> 是 actor → profile → {mechanics,optics,acoustics} → geometry 的链式锁。CEF 每个 actor 每次刷新都调一次。这不是并发效率问题，是<b>读路径形状错了</b>——应该是一次快照读。</td></tr>
 <tr><td class="c">10</td><td class="f">EventStream 基本闲置</td><td><span class="badge b-ev">低</span></td><td class="s">9 个事件头、47 个结构体里，只有 <code>EngineShutdownEvent</code> 真正走 EventStream；其中 19 个 <code>*DemoEvent</code> 无发布者无订阅者。要么删，要么在注释里标清"示例"。</td></tr>
 <tr><td class="c">11</td><td class="f">命令入口不统一</td><td><span class="badge b-slot">低</span></td><td class="s">13 条命令队列分散在 <code>shared_data_hub.h</code> 与 6 个领域头里。<code>git grep enqueue_</code> 仍有多个入口。P5 的目标是"只剩统一入口"，尚未达成。</td></tr>
-<tr><td class="c">12</td><td class="f">两种线程模型并存</td><td><span class="badge b-ev">低</span></td><td class="s"><code>CORONA_SYSTEMS_DAG=0</code> 会退回"一系统一线程"。两条路径的时序保证不同（DAG 模式下 <code>dt</code> 由调度器注入，传统模式下系统自测），<b>降级路径的行为需要单独验证</b>。</td></tr>
-<tr><td class="c">13</td><td class="f">120 Hz / 60 Hz 双层节拍</td><td><span class="badge b-ev">低</span></td><td class="s">四个重链路 <code>period_ticks=2</code>，Display 每 tick 都跑。奇数 tick 上 Display 拿到的仍是上一帧的 optics 内容，需要靠 <code>ScenePresentCadence</code> 判断"重复呈现旧帧"并跳过 present。这条逻辑一旦漏判就会白烧 GPU。</td></tr>
+<tr><td class="c">12</td><td class="f">120 Hz / 60 Hz 双层节拍</td><td><span class="badge b-ev">低</span></td><td class="s">四个重链路 <code>period_ticks=2</code>，Display 每 tick 都跑。奇数 tick 上 Display 拿到的仍是上一帧的 optics 内容，需要靠 <code>ScenePresentCadence</code> 判断"重复呈现旧帧"并跳过 present。这条逻辑一旦漏判就会白烧 GPU。</td></tr>
 </tbody>
 </table>
 </div>

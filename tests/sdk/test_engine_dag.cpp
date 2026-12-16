@@ -1,6 +1,5 @@
-// The legacy per-system-thread assembly (`CORONA_SYSTEMS_DAG=0`): there is no shared tick
-// boundary, so `tick()` must not sit out the 200ms boundary budget waiting for a frame that no
-// single thread produces. It still has to pace the host.
+// Scene systems are DAG-only. The removed CORONA_SYSTEMS_DAG=0 switch must not select a
+// per-system-thread assembly, and tick() must wait for the shared tick boundary.
 
 #include <CoronaEngine.h>
 
@@ -43,25 +42,16 @@ int main() {
     CHECK(engine.initialize(desc) == Status::Ok);
     if (!static_cast<bool>(engine)) return 1;
 
-    // Prove the fallback assembly is the one under test: no boundary hook was installed, and the
-    // boundary counter therefore cannot advance.
-    CHECK(!Corona::Ecs::StructuralCommandChannel::instance().tick_boundary_installed());
+    // The removed switch must have no effect: the scene systems are assembled on the DAG and
+    // install its shared tick boundary.
+    CHECK(Corona::Ecs::StructuralCommandChannel::instance().tick_boundary_installed());
 
-    auto scene_result = engine.create_scene();
-    CHECK(static_cast<bool>(scene_result));
-    if (!scene_result) return 1;
-
-    // No boundary hook: a zero-dt tick returns immediately instead of waiting out the budget.
+    // tick() waits for a boundary to advance rather than silently pacing an unowned frame.
     const auto boundaries_before = Corona::tick_boundary_count();
-    const auto idle_started = std::chrono::steady_clock::now();
     engine.tick(0.0);
-    const auto idle_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                             std::chrono::steady_clock::now() - idle_started)
-                             .count();
-    CHECK(idle_ms < 150);
-    CHECK(Corona::tick_boundary_count() == boundaries_before);
+    CHECK(Corona::tick_boundary_count() > boundaries_before);
 
-    // Pacing is still the host's: asking for one frame of wall time gives at least most of it.
+    // Pacing remains the host's decision after the boundary has advanced.
     const auto paced_started = std::chrono::steady_clock::now();
     engine.tick(0.03);
     const auto paced_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -69,12 +59,17 @@ int main() {
                               .count();
     CHECK(paced_ms >= 25);
 
-    // The scene is usable on this path too.
+    auto scene_result = engine.create_scene();
+    CHECK(static_cast<bool>(scene_result));
+    if (!scene_result) {
+        engine.shutdown();
+        return 1;
+    }
     CHECK(engine.destroy_scene(std::move(scene_result).value()) == Status::Ok);
 
     engine.shutdown();
     CHECK(!static_cast<bool>(engine));
 
-    if (g_failures == 0) std::printf("SdkEngineFallbackTests: all checks passed\n");
+    if (g_failures == 0) std::printf("SdkEngineDagTests: all checks passed\n");
     return g_failures == 0 ? 0 : 1;
 }

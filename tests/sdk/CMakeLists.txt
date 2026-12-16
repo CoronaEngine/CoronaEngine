@@ -105,12 +105,13 @@ endif()
 add_test(NAME SdkEditorSignalTests COMMAND corona_sdk_editor_signal_tests)
 set_tests_properties(SdkEditorSignalTests PROPERTIES TIMEOUT 120)
 
-# Legacy per-system-thread assembly: tick() must pace, not wait out the boundary budget.
-add_executable(corona_sdk_engine_fallback_tests test_engine_fallback.cpp)
-target_link_libraries(corona_sdk_engine_fallback_tests PRIVATE corona::sdk CoronaEngine)
-corona_resource_copy_runtime_dlls(corona_sdk_engine_fallback_tests)
-add_test(NAME SdkEngineFallbackTests COMMAND corona_sdk_engine_fallback_tests)
-set_tests_properties(SdkEngineFallbackTests PROPERTIES TIMEOUT 120)
+# Scene systems are DAG-only: the removed CORONA_SYSTEMS_DAG=0 switch must not select a
+# per-system-thread assembly, and tick() must wait for the shared boundary.
+add_executable(corona_sdk_engine_dag_tests test_engine_dag.cpp)
+target_link_libraries(corona_sdk_engine_dag_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_engine_dag_tests)
+add_test(NAME SdkEngineDagTests COMMAND corona_sdk_engine_dag_tests)
+set_tests_properties(SdkEngineDagTests PROPERTIES TIMEOUT 120)
 
 # 多场景独立性：同一引擎里两个场景的 actor/camera/environment 互不影响。
 add_executable(corona_sdk_multi_scene_tests

@@ -8,7 +8,7 @@
 ///   所以用 Fifo（**不可合并**）。
 ///
 /// 应用时机：tick 边界阶段（所有节点之前），这样 Mechanics 本 tick 一开始就
-/// 看到新的回调；DAG 降级路径下由 MechanicsSystem::update() 兜底调用（幂等）。
+/// 看到新的回调。
 
 #include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
@@ -62,7 +62,7 @@ class MechanicsStructuralChannel {
     Buffer commands_;
 };
 
-/// 应用入站结构命令（tick 边界阶段 / 降级兜底）。返回是否真的应用了命令。
+/// 应用入站结构命令（tick 边界阶段）。返回是否真的应用了命令。
 inline bool apply_pending_mechanics_structural_commands() {
     auto& channel = MechanicsStructuralChannel::instance();
     auto commands = channel.commands().drain();

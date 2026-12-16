@@ -275,9 +275,6 @@ void MechanicsSystem::update() {
     // Publish even on idle ticks so newly loaded and removed components are
     // reflected without requiring another property edit.
     Corona::publish_mechanics_snapshot();
-    // 结构命令（回调注册）在 DAG 模式下已由边界阶段应用；这里兜底降级路径，
-    // helper 幂等，没有命令时直接返回。
-    Corona::apply_pending_mechanics_structural_commands();
     // Stage marker: this loop holds Scene read handles for the whole skinning pass
     // (frame_scenes) and blocks on scene/geometry slot locks, so a stall here also
     // stalls every writer that wants the same Scene entry.

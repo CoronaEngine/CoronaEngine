@@ -92,10 +92,9 @@ OWNER_FILES = {
     "src/systems/network/sync_boundary.cpp":
         "network sync boundary applier: NOT the network thread. It is registered as a "
         "tick-boundary task on the structural command channel (Task 2), so it runs on the "
-        "registry owner thread - the DAG boundary hook in DAG mode, GeometrySystem's "
-        "legacy drain with CORONA_SYSTEMS_DAG=0, or the calling thread in single-threaded "
-        "fixtures before assembly. `sync_engine.cpp` (the network thread) has no registry "
-        "access and no allowance",
+        "registry owner thread - the DAG boundary hook, or the calling thread in "
+        "single-threaded fixtures before assembly. `sync_engine.cpp` (the network thread) has "
+        "no registry access and no allowance",
 }
 
 # Per-line exceptions for non-owner translation units. `lines` maps the stripped
@@ -229,17 +228,28 @@ def test_structural_commands_are_applied_before_scene_commands_in_the_tick_bound
         "apply_pending_scene_commands() in the tick boundary")
 
 
-def test_the_legacy_geometry_drain_is_gated_off_in_dag_mode():
-    # Entity set must not change inside a tick in DAG mode: the boundary drains, and
-    # GeometrySystem::update() must only drain when no boundary hook exists.
+def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
+    # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
+    # runs inside the DAG now, so it must not drain either command queue from its update.
     engine = read(ROOT / "src" / "engine.cpp")
     assert "notify_tick_boundary_installed()" in engine, (
-        "engine.cpp must mark the tick boundary as installed, otherwise the legacy "
-        "GeometrySystem drain stays active in DAG mode")
+        "engine.cpp must mark the tick boundary as installed for host tick() and the SDK")
     geometry = read(ROOT / "src" / "systems" / "geometry" / "geometry_system.cpp")
-    assert "apply_pending_structural_commands_legacy_fallback()" in geometry
-    assert "apply_pending_structural_commands();" not in geometry, (
-        "GeometrySystem must use the gated legacy fallback, not the unconditional drain")
+    assert "apply_pending_structural_commands(" not in geometry, (
+        "GeometrySystem must not drain structural commands; the tick boundary owns them")
+    assert "apply_pending_scene_commands(" not in geometry, (
+        "GeometrySystem must not drain scene membership commands; the tick boundary owns them")
+
+
+def test_the_legacy_per_system_thread_assembly_is_gone():
+    engine = read(ROOT / "src" / "engine.cpp")
+    assert 'getenv("CORONA_SYSTEMS_DAG")' not in engine, (
+        "the legacy DAG on/off switch must not be read; scene systems are DAG-only")
+    assert "falling back to per-system threads" not in engine, (
+        "a DAG assembly failure must fail initialization, not start per-system threads")
+    channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
+    assert "apply_pending_structural_commands_legacy_fallback" not in channel, (
+        "the legacy geometry fallback drain must be removed, not merely disabled")
 
 
 def test_the_create_wait_is_liveness_based_not_wall_clock():
@@ -261,11 +271,8 @@ def test_the_create_wait_is_liveness_based_not_wall_clock():
         "structural waits must be bounded by a no-progress budget, not a wall-clock timeout")
     assert "kDefaultNoProgressBudgetMs = 10'000" in channel, (
         "the default no-progress budget must be 10s")
-    # Every boundary applier goes through the beating applier; the legacy fallback must
-    # keep using it so a CORONA_SYSTEMS_DAG=0 run also advances the heartbeat.
-    assert "apply_pending_structural_commands_legacy_fallback()" in read(
-        ROOT / "src" / "systems" / "geometry" / "geometry_system.cpp"), (
-        "the legacy fallback boundary must still go through the beating applier")
+    # Every boundary applier goes through the beating applier, so a slow tick keeps the
+    # heartbeat alive and a stuck DAG eventually trips the no-progress budget.
     assert "publish_tick_boundary()" in channel.split("bool apply_pending()")[1].split("}")[0], (
         "apply_pending() must publish the heartbeat before draining")
 
@@ -329,9 +336,8 @@ def test_the_network_thread_has_no_registry_allowance_at_all():
 
 
 def test_network_serialisation_runs_on_the_owner_side_of_the_tick_boundary():
-    # The serialiser is a task on the SAME boundary as structural commands, so both the DAG
-    # hook and the CORONA_SYSTEMS_DAG=0 fallback (GeometrySystem -> apply_pending) execute
-    # it on the registry owner thread.
+    # The serialiser is a task on the SAME DAG boundary as structural commands, so the
+    # installed tick hook always executes it on the registry owner thread.
     channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
     assert "using TickBoundaryTask = void (*)();" in channel
     assert "add_tick_boundary_task" in channel

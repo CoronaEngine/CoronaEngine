@@ -8,8 +8,7 @@
 /// `OpticsDevice` 还是 DAG 私有状态（spec §4.4），不能发布成对外数组，所以"序列化"
 /// 本身必须发生在组件所在线程上。
 ///
-/// 这条边界只做两件事，都跑在**拥有者线程**（DAG tick 边界；降级模式下是
-/// Geometry 的更新线程）：
+/// 这条边界只做两件事，都跑在**拥有者线程**（DAG tick 边界）：
 ///
 ///   - **出站**：`request_sync_frame()` 把一条"取一帧同步状态"的请求挂到 tick 边界上。
 ///     拥有者线程遍历组件、编码出线上字节、解析 actor guid，然后把整帧交回等待方；
@@ -146,8 +145,7 @@ struct SyncBoundaryStats {
 /// 帧看到的是本 tick 已应用的远端值）。
 ///
 /// 由 `Corona::Ecs::StructuralCommandChannel::apply_pending()` 注册的边界任务调用，
-/// 因此在 DAG 模式（engine.cpp 的边界钩子）与 `CORONA_SYSTEMS_DAG=0` 降级模式
-/// （GeometrySystem 的兜底 drain）下都在同一个拥有者线程上执行。
+/// 因此始终在安装了边界钩子的 DAG 拥有者线程上执行（engine.cpp / SceneRuntime）。
 void apply_pending_sync_boundary();
 
 /// 会话停止 / 引擎关停：清空尚未应用的入站队列与未服务的帧请求。

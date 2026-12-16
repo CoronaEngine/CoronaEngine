@@ -1791,10 +1791,8 @@ void OpticsSystem::apply_camera_and_transform_updates() {
 }
 
 void OpticsSystem::update() {
-    // [P3/P5 合并保留] DAG 降级路径没有 tick 边界阶段：这里保证 Environment
-    // 与 Optics 标量命令、相机姿态命令仍会被应用（DAG 模式下边界阶段已 drain，
-    // 这些调用是幂等的空操作）。
-    Corona::apply_pending_environment_updates();
+    // The tick boundary already applied global environment updates. Optics scalar commands are
+    // consumed here, before this node starts any render work for the tick.
     apply_pending_optics_updates();
     // Visibility/material getters must retain consumed values even when the
     // render cap below skips GPU work for this tick.

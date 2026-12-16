@@ -150,7 +150,7 @@ inline void rebuild_scene_member_cache(Corona::SceneDevice& scene, Ecs::Entity s
     }
 }
 
-/// 应用入站场景命令（tick 边界阶段；DAG 降级路径由 GeometrySystem::update 兜底）。
+/// 应用入站场景命令（tick 边界阶段）。
 ///
 /// 成员类命令只改权威关系；处理完本批命令后，对涉及的场景各重建一次缓存。
 /// 幂等：没有命令时直接返回 false，不拿任何锁。

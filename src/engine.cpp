@@ -38,7 +38,6 @@
 #include <cstdlib>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <thread>
 
 namespace Corona {
@@ -86,22 +85,6 @@ static void configure_structural_command_frame_period(std::uint32_t tick_rate) {
 }
 
 /**
- * @brief DAG 降级路径（`CORONA_SYSTEMS_DAG=0` 或装配失败）下对齐结构命令的帧周期。
- *
- * 降级模式没有 tick 边界钩子，结构命令由 `GeometrySystem::update()` 的兜底 drain
- * 应用，因此帧周期取 Geometry 的目标帧率（它自己 `set_target_fps(60)`）。
- */
-static void configure_structural_command_frame_period(Kernel::ISystemManager* sys_mgr) {
-    int fps = 0;
-    if (sys_mgr != nullptr) {
-        auto geometry = sys_mgr->get_system("Geometry");
-        fps = geometry ? geometry->get_target_fps() : 0;
-    }
-    configure_structural_command_frame_period(
-        fps > 0 ? static_cast<std::uint32_t>(fps) : 60u);
-}
-
-/**
  * @brief 装配默认的五系统 DAG
  *
  * 拓扑来自实际数据流（不是 priority）：
@@ -114,17 +97,11 @@ static void configure_structural_command_frame_period(Kernel::ISystemManager* sy
  * 速率门控按 M-β：120Hz tick 上，重链路各 60Hz（period_ticks = 2），
  * Display 每 tick 都跑但内容一致时会自己跳过 present。
  */
-static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineOptions& options) {
+static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
+                                  const EngineOptions& options) {
     // 从此刻起"会有线程来 drain 结构命令队列"：装配期（系统线程还不存在）的
-    // 结构变更由调用线程直接应用，装配完成后一律排队结算。降级路径同样适用。
+    // 结构变更由调用线程直接应用，装配完成后一律排队结算。
     Corona::Ecs::StructuralCommandChannel::instance().notify_owner_expected();
-
-    const char* dag_env = std::getenv("CORONA_SYSTEMS_DAG");
-    if (dag_env != nullptr && std::string_view{dag_env} == "0") {
-        configure_structural_command_frame_period(sys_mgr);
-        CFW_LOG_NOTICE("Systems DAG disabled by CORONA_SYSTEMS_DAG=0 (legacy per-system threads)");
-        return;
-    }
 
     std::uint32_t tick_rate = options.tick_rate != 0 ? options.tick_rate : 120;
     if (const char* rate_env = std::getenv("CORONA_SYSTEMS_DAG_TICK")) {
@@ -167,17 +144,14 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineO
     }
 
     if (config.nodes.empty()) {
-        configure_structural_command_frame_period(sys_mgr);
-        CFW_LOG_NOTICE("No DAG nodes requested; the assembled systems run on their own threads");
-        return;
+        CFW_LOG_NOTICE("No systems-DAG nodes requested; only non-DAG systems are active");
+        return true;
     }
 
     std::string error;
     if (!sys_mgr->configure_dag(config, &error)) {
-        // 装配失败会退回"一系统一线程"：结构命令的帧周期同样取 Geometry 的更新周期。
-        configure_structural_command_frame_period(sys_mgr);
-        CFW_LOG_ERROR("Failed to configure systems DAG ({}); falling back to per-system threads", error);
-        return;
+        CFW_LOG_ERROR("Failed to configure systems DAG: {}", error);
+        return false;
     }
 
     configure_structural_command_frame_period(tick_rate);
@@ -199,8 +173,8 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineO
         Corona::apply_pending_environment_updates();
     });
 
-    // 标记 tick 边界已安装：GeometrySystem::update() 的降级兜底从此不再 drain，
-    // 保证"实体集合在一个 tick 内不变"。
+    // 标记共享 tick 边界已安装：host tick() 据此等待一帧真正推进，
+    // 结构命令只在该边界应用。
     Corona::Ecs::StructuralCommandChannel::instance().notify_tick_boundary_installed();
 
     // DAG 线程的启停钩子（P1）：结构命令通道必须知道"拥有者线程何时上线/下线"。
@@ -215,6 +189,7 @@ static void configure_systems_dag(Kernel::ISystemManager* sys_mgr, const EngineO
     }
     CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, {} node(s): {}", tick_rate,
                    config.nodes.size(), order);
+    return true;
 }
 
 // ============================================================================
@@ -307,12 +282,15 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
         return false;
     }
 
-    // 4. 装配系统 DAG：把五个重系统收进一条线程按依赖顺序执行
+    // 4. 装配系统 DAG：把场景重系统收进一条线程按依赖顺序执行
     //
     // 必须在 initialize_all() 之后：initialize() 是在 SystemManager 的锁内被调用的，
-    // 此时按名字 get_system() 会重入同一把非递归锁。装配失败不阻断启动，回退到
-    // "一个系统一条线程"的旧模式并打印原因 —— 编辑器起不来比跑得慢更糟。
-    configure_systems_dag(sys_mgr, options);
+    // 此时按名字 get_system() 会重入同一把非递归锁。装配失败是启动错误：场景系统
+    // 不再退回"一个系统一条线程"的旧装配。
+    if (!configure_systems_dag(sys_mgr, options)) {
+        CFW_LOG_CRITICAL("Failed to assemble the systems DAG");
+        return false;
+    }
 
     // 辅助任务线程池：显式在初始化末尾启动，线程数在日志里一眼可见。
     // 池承担几何/LOD 构建、LOD 落盘、拾取回读、网格运动完成、GPU 预热等任务，
@@ -429,10 +407,9 @@ void EngineRuntime::shutdown() {
         }
 #endif
 
-        // 结构命令通道：DAG 模式由 SystemsThread 的 stop 钩子结算；降级路径
-        // （CORONA_SYSTEMS_DAG=0）没有钩子，这里兜底一次（幂等：停机后再调用
-        // 只是把 stopped 再置一次，队列已空）。放在 stop_all() 之前 —— 入口一关，
-        // 之后到达的创建请求立刻失败，不会悬空。
+        // 结构命令通道：先关入口，并把未消费的请求以失败结算。DAG 的 stop 钩子会
+        // 再调用一次（幂等）。放在 stop_all() 之前 —— 入口一关，之后到达的创建请求
+        // 立刻失败，不会悬空。
         Corona::Ecs::on_dag_thread_stopping();
 
         sys_mgr->stop_all();

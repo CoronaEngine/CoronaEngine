@@ -758,10 +758,10 @@ class Engine {
 
     /// Advance one frame. `delta_seconds` is the host's pacing hint.
     ///
-    /// With the systems DAG assembled (the normal case), this waits for one engine frame boundary
-    /// to pass, so a write issued before the call has landed. The legacy per-system-thread path
-    /// (`CORONA_SYSTEMS_DAG=0` or a DAG assembly failure) has no shared boundary: this then only
-    /// paces the host and does not wait for a frame.
+    /// With a systems DAG assembled (the normal case for scene systems), this waits for one engine
+    /// frame boundary to pass, so a write issued before the call has landed. A runtime assembled
+    /// without any DAG systems has no shared boundary: this then only paces the host and does not
+    /// wait for a frame.
     void tick(double delta_seconds);
 
     /// Pump the UI frame (SDL/CEF) once. Only the thread that called `initialize()` may call

@@ -338,7 +338,7 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
                 previous_cost = {};
                 if (stop_token.stop_requested()) break;
                 if (tick_rate_.load(std::memory_order_relaxed) == 0) {
-                    // 运行期被降级为手动模式：不空转，等一下再说
+                    // 运行期切到手动模式（tick_rate=0）：不空转，等一下再说
                     wake_cv_.wait_for(lock, 50ms);
                     last = Clock::now();
                     continue;

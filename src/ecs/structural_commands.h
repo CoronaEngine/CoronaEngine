@@ -45,7 +45,7 @@
 /// 引擎装配阶段（系统线程还没启动）与单线程测试夹具里**不存在第二个写者**，
 /// 也没有任何线程会来 drain 队列。这段时间的请求由调用线程直接应用（并记
 /// `stats.pre_assembly`），否则 UI 初始化建 surface 图像这类装配期结构写会超时失败。
-/// 装配方一旦宣布"拥有者即将上线"（DAG 装配 / 降级路径装配完成 / DAG 线程启动），
+/// 装配方一旦宣布"拥有者即将上线"（DAG 装配完成 / DAG 线程启动），
 /// 之后所有请求一律经由队列结算 —— 见 `owner_expected()`。
 
 #include <ecs/access.h>
@@ -126,8 +126,8 @@ inline constexpr std::int64_t kDefaultFramePeriodUs = 8333;
 
 /// **诊断阈值** = 两帧（帧周期向上取整到毫秒），下限 `kMinSlowWaitDiagnosticMs`。
 ///
-/// 帧周期由装配方用 `set_tick_period()` 告知：DAG 模式取配置的 tick
-/// （`CORONA_SYSTEMS_DAG_TICK`，30..480Hz），降级模式取 Geometry 的更新周期。
+/// 帧周期由装配方用 `set_tick_period()` 告知：DAG 取配置的 tick
+/// （`CORONA_SYSTEMS_DAG_TICK`，30..480Hz）。
 /// 它只决定"多久算慢"（写 WARNING），**不再决定失败**。
 [[nodiscard]] inline std::int64_t two_frame_diagnostic_ms(std::int64_t frame_period_us) noexcept {
     const std::int64_t two_frames_ms = (frame_period_us * 2 + 999) / 1000;
@@ -682,8 +682,8 @@ inline void destroy_entity_owner(DestroyEntityPayload payload) {
 ///
 /// 注册发生在装配期（系统线程启动之前），任务按注册顺序执行。用函数指针而不是
 /// `std::function`：任务的生命期必须覆盖进程，注册方不该在运行时持有/释放闭包。
-/// 两个边界应用器都经由 `apply_pending()`，所以 DAG 模式（engine.cpp 的边界钩子）
-/// 与 `CORONA_SYSTEMS_DAG=0` 降级模式（GeometrySystem 的兜底 drain）自动都执行它。
+/// 边界应用器是安装在 DAG 上的 tick 钩子（engine.cpp / SceneRuntime），经由
+/// `apply_pending()` 自动执行这些任务。
 using TickBoundaryTask = void (*)();
 
 /// 与 `TickBoundaryTask` 配对的**停机任务**：DAG 停机时由 `on_dag_stopping()` 调用。
@@ -758,7 +758,7 @@ class StructuralCommandChannel {
             two_frame_diagnostic_ms(frame_period_us_.load(std::memory_order_relaxed))};
     }
 
-    /// 装配方告知真实帧周期（DAG tick / 降级模式下 Geometry 的更新周期），
+    /// 装配方告知真实帧周期（DAG tick），
     /// 两帧**诊断阈值**据此推导；无进展预算与 env 覆盖不受影响。
     void set_tick_period(std::chrono::microseconds period) noexcept {
         const auto count = std::clamp<std::int64_t>(period.count(), 1, 1'000'000);
@@ -785,9 +785,8 @@ class StructuralCommandChannel {
 
     /// **tick 边界心跳**：每完成一次边界 +1（单调，不回绕到 0 之前够用几百年）。
     ///
-    /// 两个边界应用器都必须调用它：`apply_pending()`（DAG 边界钩子与降级兜底都走
-    /// 这里）在 drain 之前发一次。**即使队列为空也要发** —— 等待方要的是
-    /// "边界还在推进"这个事实，而不是"队列被消费过"。
+    /// `apply_pending()`（DAG 边界钩子走这里）在 drain 之前调用它。**即使队列为空
+    /// 也要发** —— 等待方要的是"边界还在推进"这个事实，而不是"队列被消费过"。
     void publish_tick_boundary() {
         heartbeat_.fetch_add(1, std::memory_order_release);
         // 边界完成 = DAG 又开始推进：先让**以心跳序号为准**的闩锁失效（见 `unresponsive()`），
@@ -841,7 +840,7 @@ class StructuralCommandChannel {
         unresponsive_beat_.store(kNoUnresponsiveBeat, std::memory_order_release);
     }
 
-    /// 装配方宣布"拥有者即将上线"（DAG 装配完成 / 降级路径装配完成）。
+    /// 装配方宣布"拥有者即将上线"（DAG 装配完成）。
     /// 从此不再有"装配前直接应用"的例外，所有结构变更都排队结算。
     void notify_owner_expected() noexcept {
         owner_expected_.store(true, std::memory_order_release);
@@ -868,8 +867,8 @@ class StructuralCommandChannel {
 
     [[nodiscard]] bool stopped() const noexcept { return stopped_.load(std::memory_order_acquire); }
 
-    /// 装配方是否安装了 DAG tick 边界钩子。安装后 `GeometrySystem::update()` 的
-    /// 降级兜底不再 drain —— 保证"实体集合在一个 tick 内不变"。
+    /// 装配方是否安装了共享的 DAG tick 边界钩子。host tick() 等调用方据此判断
+    /// 是否有一个会推进的边界可等待。
     [[nodiscard]] bool tick_boundary_installed() const noexcept {
         return boundary_installed_.load(std::memory_order_acquire);
     }
@@ -956,11 +955,11 @@ class StructuralCommandChannel {
 
     // ------------------------------------------------------------ 应用
 
-    /// 应用入站结构命令（tick 边界阶段 / DAG 降级兜底）。返回是否真的应用了命令。
+    /// 应用入站结构命令（tick 边界阶段）。返回是否真的应用了命令。
     bool apply_pending() {
         // 心跳在 drain **之前**发布，而且**队列为空也发**：等待方要的是"边界在推进"
-        // 这个事实，不是"队列被消费过"。两个边界应用器（DAG 钩子 / 降级兜底）都
-        // 经由这里，因此它们都自动满足"必须 beat"的契约。
+        // 这个事实，不是"队列被消费过"。所有边界应用器都经由这里，因此自动满足
+        // "必须 beat"的契约。
         publish_tick_boundary();
 
         bool applied_any = false;
@@ -1339,16 +1338,6 @@ inline bool apply_pending_structural_commands() {
 /// 注册一条 tick 边界停机任务（DAG 停止时清理"等下一次边界"的外部状态）。
 [[nodiscard]] inline bool add_tick_boundary_stop_task(TickBoundaryStopTask task) {
     return StructuralCommandChannel::instance().add_boundary_stop_task(task);
-}
-
-/// DAG 降级路径（`CORONA_SYSTEMS_DAG=0`）的兜底 drain：只在装配方**没有**安装
-/// tick 边界钩子时生效。DAG 模式下返回 false 且不消费队列，因此实体集合在
-/// 一个 tick 内不会因为 GeometrySystem::update() 而改变。
-inline bool apply_pending_structural_commands_legacy_fallback() {
-    if (StructuralCommandChannel::instance().tick_boundary_installed()) {
-        return false;
-    }
-    return apply_pending_structural_commands();
 }
 
 /// DAG 线程启动（由 `SystemsThread` 的 start 钩子调用，接线在 engine.cpp）。

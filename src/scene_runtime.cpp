@@ -51,7 +51,7 @@ void register_resource_parsers() {
     manager.register_parser<Resource::AudioParser>();
 }
 
-void configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t systems,
+bool configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t systems,
                          const std::uint32_t tick_rate) {
     const auto has = [systems](const std::uint32_t flag) { return (systems & flag) != 0; };
     const bool with_mechanics = has(kEngineSystemMechanics);
@@ -79,14 +79,14 @@ void configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
     Corona::Ecs::StructuralCommandChannel::instance().notify_owner_expected();
 
     if (config.nodes.empty()) {
-        CFW_LOG_NOTICE("[SceneRuntime] No DAG nodes requested");
-        return;
+        CFW_LOG_ERROR("[SceneRuntime] no DAG nodes requested");
+        return false;
     }
 
     std::string error;
     if (!manager->configure_dag(config, &error)) {
         CFW_LOG_ERROR("[SceneRuntime] DAG assembly failed: {}", error);
-        return;
+        return false;
     }
 
     // 边界工作：计数 + 应用四条命令队列（结构/场景/力学结构/环境）。缺少它，SDK 的 tick()
@@ -102,6 +102,7 @@ void configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
         order += node.system;
     }
     CFW_LOG_NOTICE("[SceneRuntime] DAG enabled: {}Hz, {}", config.tick_rate, order);
+    return true;
 }
 
 }  // namespace
@@ -166,7 +167,10 @@ bool SceneRuntime::initialize(const EngineOptions& options) {
         return false;
     }
 
-    configure_scene_dag(manager, options.systems, options.tick_rate);
+    if (!configure_scene_dag(manager, options.systems, options.tick_rate)) {
+        CFW_LOG_CRITICAL("[SceneRuntime] systems DAG is required for scene systems");
+        return false;
+    }
 
     Corona::Concurrency::ThreadPool::instance().start();
 

@@ -158,10 +158,10 @@ void Engine::tick(double delta_seconds) {
     const auto before = Corona::tick_boundary_count();
     impl_->runtime->step();
 
-    // The boundary counter only advances when a boundary source is installed: the systems DAG
-    // hook or the scene runtime's hook. The legacy per-system-thread path (`CORONA_SYSTEMS_DAG=0`
-    // or a DAG assembly failure) has no shared boundary, so waiting would burn the full budget
-    // on every frame; that path gets pacing only.
+    // The boundary counter only advances when a shared tick boundary is installed by the systems
+    // DAG hook (the full runtime or the scene runtime). A runtime assembled without any DAG
+    // systems has no such boundary, so waiting would burn the full budget on every frame; that
+    // path gets pacing only.
     if (Corona::Ecs::StructuralCommandChannel::instance().tick_boundary_installed()) {
         // Advance: when tick() returns, at least one engine frame has run. Bounded so a paused
         // DAG cannot hang the host.
