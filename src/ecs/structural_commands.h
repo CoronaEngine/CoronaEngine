@@ -1209,7 +1209,7 @@ class StructuralCommandChannel {
 
             const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - last_progress);
-            if (idle >= std::chrono::seconds(300)) {
+            if (idle >= budget) {
                 if (!warned) {
                     record_slow_wait();  // 每条请求最多记一次，不重复计数
                 }
