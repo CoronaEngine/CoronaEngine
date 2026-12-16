@@ -102,7 +102,7 @@ void IntegratorDesc::init(const ParameterSet &ps) noexcept {
     set_parameter(ps.value("param"));
     ParameterSet denoiser_param = parameter_.value("denoiser");
     if (!denoiser_param.contains("type")) {
-        denoiser_param.set_value("type", "svgf");
+        denoiser_param.set_value("type", "ReBLUR");
     }
     denoiser_desc.init(denoiser_param);
 }
@@ -204,7 +204,7 @@ void PipelineDesc::init(const vision::ParameterSet &ps) noexcept {
 
 void DenoiserDesc::init(const vision::ParameterSet &ps) noexcept {
     NodeDesc::init(ps);
-    sub_type = ps["type"].as_string("svgf");  // 改用 SVGF denoiser
+    sub_type = ps["type"].as_string("ReBLUR");
     ParameterSet param = ps.value("param", DataWrap::object());
     auto string = param.data().dump();
     set_parameter(param);

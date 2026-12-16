@@ -43,9 +43,6 @@ Corona::CameraVisionRenderMode parse_vision_render_mode(const std::string& mode)
     if (value == "progressive_path_tracing") {
         return Corona::CameraVisionRenderMode::ProgressivePathTracing;
     }
-    if (value == "svgf" || value == "vision_svgf") {
-        return Corona::CameraVisionRenderMode::SVGF;
-    }
     if (value == "ssat" || value == "vision_ssat") {
         return Corona::CameraVisionRenderMode::SSAT;
     }
@@ -57,8 +54,6 @@ std::string vision_render_mode_to_string(Corona::CameraVisionRenderMode mode) {
         case Corona::CameraVisionRenderMode::ReSTIR:
             return "restir";
         case Corona::CameraVisionRenderMode::ProgressivePathTracing:
-            return "path_tracing";
-        case Corona::CameraVisionRenderMode::SVGF:
             return "path_tracing";
         case Corona::CameraVisionRenderMode::SSAT:
             return "ssat";
@@ -81,11 +76,6 @@ void set_vision_render_mode(const std::string& mode, EntityId camera_handle) {
     command.camera_handle = resolved_handle;
     command.fields = CameraStateUpdateField::VisionRenderMode;
     command.vision_render_mode = parse_vision_render_mode(mode);
-    if (command.vision_render_mode == CameraVisionRenderMode::SVGF) {
-        command.vision_render_mode = CameraVisionRenderMode::PathTracing;
-        command.fields = command.fields | CameraStateUpdateField::VisionDenoise;
-        command.vision_denoise = true;
-    }
     if (command.vision_render_mode == CameraVisionRenderMode::ProgressivePathTracing) {
         command.vision_render_mode = CameraVisionRenderMode::PathTracing;
         command.fields = command.fields | CameraStateUpdateField::VisionAccumulation;
@@ -120,7 +110,6 @@ void set_vision_denoise(bool enabled, EntityId camera_handle) {
 
 static std::string vision_denoiser_name(CameraVisionDenoiser type) {
     switch (type) {
-        case CameraVisionDenoiser::SVGF: return "svgf";
         case CameraVisionDenoiser::ReBLUR: return "reblur";
         case CameraVisionDenoiser::ReLAX: return "relax";
         default: return "scene";
@@ -133,8 +122,7 @@ void set_vision_denoiser(const std::string& type, EntityId camera_handle) {
     CameraStateUpdateCommand command{};
     command.camera_handle = resolved_handle;
     command.fields = CameraStateUpdateField::VisionDenoiser;
-    if (type == "svgf" || type == "SVGF") command.vision_denoiser = CameraVisionDenoiser::SVGF;
-    else if (type == "reblur" || type == "ReBLUR" || type == "REBLUR") command.vision_denoiser = CameraVisionDenoiser::ReBLUR;
+    if (type == "reblur" || type == "ReBLUR" || type == "REBLUR") command.vision_denoiser = CameraVisionDenoiser::ReBLUR;
     else if (type == "relax" || type == "ReLAX" || type == "RELAX") command.vision_denoiser = CameraVisionDenoiser::ReLAX;
     else if (type != "scene") return;
     SharedDataHub::instance().enqueue_camera_state_update(command);

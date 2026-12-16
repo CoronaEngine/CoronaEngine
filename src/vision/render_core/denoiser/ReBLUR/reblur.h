@@ -65,7 +65,6 @@ class ReBLUR : public Denoiser {
 #endif
     Settings scene_settings_;
     DataWrap settings_override_;
-    SP<Denoiser> coverage_;
     bool enabled_{};
     uint frame_{InvalidUI32};
     float fov_{};
@@ -73,11 +72,9 @@ class ReBLUR : public Denoiser {
     float4x4 current_raster_{make_float4x4(1.f)}, previous_raster_{make_float4x4(1.f)};
     Shader<void(struct GuideParam)> prepare_guides_;
     Shader<void(struct PublishParam)> publish_;
-    [[nodiscard]] bool coverage_enabled() const noexcept;
 public:
     ReBLUR() = default;
     explicit ReBLUR(const DenoiserDesc &desc);
-    void initialize_(const NodeDesc &desc) noexcept override;
     void prepare() noexcept override;
     void compile() noexcept override;
     void update_resolution(uint2 resolution) noexcept override;
@@ -86,19 +83,13 @@ public:
     bool set_reblur_settings(const DataWrap& data) noexcept override;
     [[nodiscard]] DataWrap reblur_settings() const override;
     [[nodiscard]] bool enabled() noexcept override { return enabled_; }
-    [[nodiscard]] bool needs_stable_plane_history(uint frame) const noexcept override {
-        return coverage_enabled() && (!coverage_ || coverage_->needs_stable_plane_history(frame));
-    }
-    [[nodiscard]] bool uses_compact_coverage_history() const noexcept override {
-        return coverage_enabled() && coverage_ && coverage_->uses_compact_coverage_history();
-    }
     [[nodiscard]] bool has_prepared_resources() const noexcept override { return filter_->resolution().x != 0u; }
     [[nodiscard]] CommandBatch dispatch(RealTimeDenoiseInput &input) noexcept override;
     void render_sub_UI(Widgets *widgets) noexcept override;
 #ifdef VISION_REBLUR_EDSL
-    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, edsl_, native_camera_, prepare_and_pack_, pack_prefix_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, coverage_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
+    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, edsl_, native_camera_, prepare_and_pack_, pack_prefix_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
 #else
-    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, scene_settings_, settings_override_, coverage_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
+    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
 #endif
     [[nodiscard]] string_view impl_type() const noexcept override { return "ReBLUR"; }
     [[nodiscard]] string_view category() const noexcept override { return "denoiser"; }

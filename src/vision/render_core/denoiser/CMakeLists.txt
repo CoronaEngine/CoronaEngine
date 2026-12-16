@@ -1,7 +1,5 @@
 add_library(vision-denoiser INTERFACE)
 
-add_subdirectory(SVGF)
-
 # ReBLUR wraps NRD's CPU scheduler, whose bundled build is x86-64 only (it is
 # compiled with SSE intrinsics; see scheduler/CMakeLists.txt). On other hosts the
 # renderer builds the remaining denoisers instead of failing outright — plugins are

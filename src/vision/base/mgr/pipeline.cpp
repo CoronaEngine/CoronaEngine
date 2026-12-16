@@ -142,7 +142,7 @@ bool Pipeline::create_view_context(uint64_t view_id, uint2 resolution, string_vi
         // Enable the denoiser BEFORE renderer().prepare(): PathTracingIntegrator::prepare()
         // only allocates the denoiser's buffers (and registers its GBuffer callback) when
         // the denoiser is enabled. Syncing after prepare() left a denoise-enabled view
-        // context with an unprepared denoiser -> unallocated SVGF buffers -> GPU crash on
+    // context with an unprepared denoiser -> unallocated denoiser buffers -> GPU crash on
         // the first dispatch. compile() still follows prepare() (canonical order).
         sync_output_denoise();
         OC_INFO_FORMAT("Pipeline::create_view_context synced output denoise: view={} denoise={}",

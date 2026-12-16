@@ -32,12 +32,12 @@ std::string lowercase(std::string_view text) {
 bool valid_render_mode(std::string_view mode) {
     const auto value = lowercase(mode);
     return value == "path_tracing" || value == "restir" || value == "ssat" ||
-           value == "svgf" || value == "progressive_path_tracing";
+           value == "progressive_path_tracing";
 }
 
 bool valid_denoiser(std::string_view denoiser) {
     const auto value = lowercase(denoiser);
-    return value == "scene" || value == "svgf" || value == "reblur" || value == "relax";
+    return value == "scene" || value == "reblur" || value == "relax";
 }
 
 detail::CameraRecord* live_camera(detail::SceneState& state, CameraId id);

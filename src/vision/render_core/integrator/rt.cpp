@@ -256,8 +256,7 @@ public:
     [[nodiscard]] bool jitter_primary_samples() const noexcept override {
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
-            return frame_buffer().enable_accumulation() ||
-                (denoiser_enabled && denoiser_coverage_aa_enabled(impl_type(), denoiser_->impl_type()));
+            return frame_buffer().enable_accumulation();
         }
         if (const char *value = std::getenv("VISION_RESTIR_PRIMARY_JITTER"); value && value[0] != '\0')
             return value[0] != '0';
@@ -471,7 +470,6 @@ public:
         Stream &stream = rp->stream();
         reset_denoise_timing();
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
-        const bool extra_aa = !denoiser_ || denoiser_coverage_aa_enabled(impl_type(), denoiser_->impl_type());
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
         const bool native_denoising = native_reblur_requested();
         if (indirect_->native_reblur_enabled() != native_denoising) {
@@ -838,14 +836,6 @@ public:
                 if (!dn_input.composed_lobe_output)
                     submit(compose_denoiser_().dispatch(pipeline()->resolution()), &cur_stage_profile_.combine_ms);
                 debug_readback("composite_pre");
-                if (extra_aa) {
-                    auto coverage = denoise_input();
-                    coverage.composed_coverage = true;
-                    coverage.total_radiance_coverage = true;
-                    coverage.direct = frame_buffer().rt_buffer().view();
-                    coverage.indirect = coverage.direct; // Total coverage omits this channel.
-                    submit(denoiser_->dispatch(coverage), &cur_stage_profile_.spatial_angular_ms);
-                }
                 debug_readback("composite_post");
             }
             end_denoise_timing(stream);

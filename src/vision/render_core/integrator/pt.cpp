@@ -9,7 +9,6 @@
 #include "base/sensor/light_field_types.h"
 #include "math/warp.h"
 #include "base/color/spectrum.h"
-#include "adaptive/inspector.h"
 #include "render_core/denoiser/SSAT/ssat.h"
 #include <cstdlib>
 #include <fstream>
@@ -29,7 +28,6 @@ namespace {
 }
 class PathTracingIntegrator : public IlluminationIntegrator, public Observer{
 private:
-    SP<ConvergenceInspector> inspector_;
     bool participating_media_{false};
     bool medium_diagnostics_{false};
     DataWrap scene_pt_settings_;
@@ -48,7 +46,6 @@ public:
     PathTracingIntegrator() = default;
     explicit PathTracingIntegrator(const IntegratorDesc &desc)
         : IlluminationIntegrator(desc),
-          inspector_(make_shared<ConvergenceInspector>(desc.value("adaptive"))),
           participating_media_(desc["participating_media"].as_bool(false)),
           medium_diagnostics_(desc["medium_diagnostics"].as_bool(false)),
           scene_pt_settings_(illumination_settings()),
@@ -75,13 +72,8 @@ public:
         }
     }
 
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        inspector_->render_UI(widgets);
-    }
-
     [[nodiscard]] DataWrap settings() const override {
         auto result = illumination_settings();
-        result["adaptive"] = inspector_->settings();
         result["participating_media"] = participating_media_;
         result["medium_diagnostics"] = medium_diagnostics_;
         result["medium_diagnostics_state"] = {
@@ -141,7 +133,6 @@ public:
     void prepare() noexcept override {
         ocarina::switch_profile::Scope profile{"integrator.prepare", "buffers"};
         IlluminationIntegrator::prepare();
-//        inspector_->prepare();
         if (!denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled()) {
             denoiser_->prepare();
         }
@@ -152,13 +143,8 @@ public:
         if (denoiser_ && denoiser_->requires_lobe_signals()) frame_buffer().prepare_denoiser_signals();
 //        frame_buffer().prepare_screen_buffer(taa_history_);
     }
-    VS_HOTFIX_MAKE_RESTORE(IlluminationIntegrator, inspector_, scene_pt_settings_, participating_media_, medium_diagnostics_)
-    OC_ENCODABLE_FUNC(IlluminationIntegrator, inspector_)
-    VS_MAKE_GUI_STATUS_FUNC(IlluminationIntegrator, inspector_)
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override {
-        std::tuple tp = {addressof(inspector_)};
-        HotfixSystem::replace_objects(constructor, tp);
-    }
+    VS_HOTFIX_MAKE_RESTORE(IlluminationIntegrator, scene_pt_settings_, participating_media_, medium_diagnostics_)
+    void update_runtime_object(const vision::IObjectConstructor *) noexcept override {}
 
     void compile() noexcept override {
         ocarina::switch_profile::Scope profile{"integrator.compile", "compile"};
@@ -306,9 +292,6 @@ public:
                 *stage_ms += clk.elapse_ms();
             }
         };
-        if (frame_index_ == 0) {
-//            stream << inspector_->reset();
-        }
         submit(frame_buffer().compute_GBuffer(frame_index_), &cur_stage_profile_.gbuffer_ms);
 
         PTParam param;

@@ -10,8 +10,6 @@ std::string_view vision_render_mode_name(CameraVisionRenderMode mode) noexcept {
             return "restir";
         case CameraVisionRenderMode::ProgressivePathTracing:
             return "progressive_path_tracing";
-        case CameraVisionRenderMode::SVGF:
-            return "svgf";
         case CameraVisionRenderMode::SSAT:
             return "ssat";
         case CameraVisionRenderMode::PathTracing:
@@ -22,7 +20,7 @@ std::string_view vision_render_mode_name(CameraVisionRenderMode mode) noexcept {
 
 bool vision_render_mode_uses_denoise(CameraVisionRenderMode mode) noexcept {
     // Legacy combined modes remain readable; algorithms have a separate camera toggle.
-    return mode == CameraVisionRenderMode::SVGF || mode == CameraVisionRenderMode::SSAT;
+    return mode == CameraVisionRenderMode::SSAT;
 }
 
 namespace {
@@ -117,7 +115,7 @@ void configure_vision_scene_for_mode(::vision::DataWrap& data,
     else if (selected_denoiser == "ReLAX" || selected_denoiser == "relax" || selected_denoiser == "RELAX")
         denoiser["type"] = "ReLAX";
     else if (mode == CameraVisionRenderMode::ReSTIR && selected_denoiser.empty()) denoiser["type"] = "ReBLUR";
-    else denoiser["type"] = "svgf";
+    else denoiser["type"] = "ReBLUR";
     auto& denoiser_param = ensure_vision_json_object(denoiser, "param");
     denoiser_param["enabled"] = vision_render_mode_uses_denoise(mode);
     if (mode == CameraVisionRenderMode::SSAT) {

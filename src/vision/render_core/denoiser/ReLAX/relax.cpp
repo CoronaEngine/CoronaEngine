@@ -113,28 +113,20 @@ DataWrap ReLAX::relax_settings() const {
         {"anti_firefly", bool(s.anti_firefly)},
         {"roughness_stopping", bool(s.roughness_stopping)}};
 }
-void ReLAX::initialize_(const NodeDesc &) noexcept {
-    DenoiserDesc desc{"svgf"}; desc.set_value("coverage_only", true);
-    coverage_ = Node::create_shared<Denoiser>(desc);
-}
 void ReLAX::prepare() noexcept {
     update_resolution(frame_buffer().raytracing_resolution());
-    coverage_->prepare();
 }
 void ReLAX::update_resolution(uint2 resolution) noexcept {
     filter_->prepare(device(), resolution, pipeline()->renderer().integrator()->stable_planes_enabled() ? 3u : 1u);
     filter_->reset(); frame_ = InvalidUI32;
-    if (coverage_ && coverage_->has_prepared_resources()) coverage_->update_resolution(resolution);
 }
 void ReLAX::set_enabled(bool enabled) noexcept {
     if (enabled_ != enabled) { filter_->reset(); frame_ = InvalidUI32; }
     enabled_ = enabled;
-    if (coverage_) coverage_->set_enabled(enabled);
 }
 void ReLAX::set_stable_planes_enabled(bool enabled) noexcept {
     if (has_prepared_resources()) filter_->prepare(device(), frame_buffer().raytracing_resolution(), enabled ? 3u : 1u);
     filter_->reset(); frame_ = InvalidUI32;
-    if (coverage_) coverage_->set_stable_planes_enabled(enabled);
 }
 void ReLAX::render_sub_UI(Widgets *widgets) noexcept {
     bool on = enabled_;
@@ -248,7 +240,7 @@ void ReLAX::compile() noexcept {
         p.indirect.write(i, make_RadType4(p.specular.read(i).xyz(), 1.f));
     };
     publish_ = device().compile(publish, "RELAX-PublishPT");
-    filter_->compile(device()); coverage_->compile();
+    filter_->compile(device());
     compiled_ = true;
     record_time("CompileCPU", 0u, 0u, compile_clock.elapse_ms());
     frame_ = InvalidUI32;
@@ -266,32 +258,6 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
         pipeline()->stream() << commands << synchronize() << commit();
         record_time(stage, input.frame_index, input.layer_index, clock.elapse_ms());
     };
-    auto coverage = [&](RealTimeDenoiseInput &value) {
-        auto commands = coverage_->dispatch(value);
-        if (submit) {
-            submit(commands, "Coverage");
-            auto &fb = frame_buffer();
-            size_t producer = fb.denoiser_diffuse().view().size_in_byte() + fb.denoiser_specular().view().size_in_byte() +
-                fb.denoiser_bypass().view().size_in_byte() + fb.denoiser_di_specular().view().size_in_byte() +
-                fb.denoiser_gi_specular().view().size_in_byte() + fb.denoiser_di_bypass().view().size_in_byte();
-            // Total-radiance coverage needs only the direct ping-pong pair.
-            // The dual-channel path owns four resolve images, plus four cached guides,
-            // one edge mask and four Poisson scratch guides when geometry is guided.
-            const size_t coverage_bytes = size_t(input.resolution.x) * input.resolution.y *
-                ((value.total_radiance_coverage && value.channel_kind == RealTimeDenoiseInput::ChannelKind::DirectIndirect ? 2u : 4u) * sizeof(float4) +
-                 ((value.use_stable_planes || value.composed_coverage) ? 8u * sizeof(float4) + sizeof(uint) : 0u));
-            std::ofstream out(profile_file(), std::ios::app);
-            out << "{\"resources\":true,\"frame\":" << input.frame_index << ",\"filter_bytes\":" << filter_->allocated_bytes()
-                << ",\"producer_bytes\":" << producer << ",\"coverage_logical_bytes\":" << coverage_bytes << "}\n";
-            commands.clear();
-        }
-        return commands;
-    };
-    if (input.composed_coverage) {
-        auto coverage_input = input;
-        coverage_input.composed_coverage = input.coverage_planes.size() != 0u;
-        return coverage(coverage_input);
-    }
     if (!input.has_lobe_signals) {
         OC_ERROR("RELAX requires explicit diffuse/specular radiance and world-space hit distances");
         return ret;
@@ -342,7 +308,6 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
         pp.direct = input.direct.descriptor(); pp.indirect = input.indirect.descriptor();
         ret << publish_(pp).dispatch(input.resolution);
         if (submit) { submit(ret, "PublishPT"); ret.clear(); }
-        if (input.layer_count == 1u) ret << coverage(input);
     }
     return ret;
 }

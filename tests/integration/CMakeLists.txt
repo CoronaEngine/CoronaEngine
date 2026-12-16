@@ -120,10 +120,7 @@ set_tests_properties(VisionReSTIRSkinnedMotionTests PROPERTIES
 set_tests_properties(VisionSkinnedGeometryTests VisionReSTIRSkinnedMotionTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>" RUN_SERIAL TRUE TIMEOUT 300)
 
-add_executable(corona_vision_engine_scene_tests
-    test_vision_engine_scene.cpp
-    test_vision_svgf_reprojection.cpp
-    test_vision_svgf_total_albedo.cpp)
+add_executable(corona_vision_engine_scene_tests test_vision_engine_scene.cpp)
 target_include_directories(corona_vision_engine_scene_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
     ${PROJECT_SOURCE_DIR}/src/systems/optics

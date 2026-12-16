@@ -875,34 +875,6 @@ struct VisionEngineSceneTest {
                 previous = {std::move(world), w2c, s2r, true};
             };
             render_motion(0); render_motion(1); render_motion(0); // stationary/jitter
-            {
-                // REBLUR's coverage-AA stage must not classify animated geometry
-                // as stationary merely because the camera did not move.
-                vision::DenoiserDesc desc{"svgf"};
-                desc.set_value("coverage_only", true);
-                auto coverage = vision::Node::create_shared<vision::Denoiser>(desc);
-                coverage->set_enabled(true); coverage->prepare(); coverage->compile();
-                auto* fb = pipeline->frame_buffer();
-                vision::RealTimeDenoiseInput input;
-                input.resolution = size;
-                input.direct = fb->direct_lighting(); input.indirect = fb->indirect_lighting();
-                input.visibility = fb->cur_visibility_buffer_view(pipeline->frame_index() - 1u);
-                input.prev_visibility = input.visibility;
-                input.motion_vec = fb->motion_vectors();
-                const auto eye = pipeline->scene().sensor()->position();
-                input.camera_pos = input.prev_camera_pos = {eye.x, eye.y, eye.z};
-                std::vector<vision::RadType4> radiance(size.x * size.y);
-                for (uint frame = 0u; frame < 5u; ++frame) {
-                    input.frame_index = frame;
-                    std::fill(radiance.begin(), radiance.end(), vision::make_RadType4(frame == 4u ? 0.f : 1.f));
-                    if (frame == 4u) gpu->record_visibility_change();
-                    pipeline->stream() << input.direct.upload(radiance.data()) << input.indirect.upload(radiance.data())
-                        << coverage->dispatch(input) << input.direct.download(radiance.data()) << synchronize() << commit();
-                }
-                for (auto value : radiance)
-                    check(std::abs(float(value.x)) < 1e-5f, "moving geometry must not retain stationary coverage averages");
-                std::cout << "PASS: geometry changes discard fixed-pixel coverage averages\n";
-            }
             skin_x = 2.4f; skin_z = 0.8f;
             pose(skin_x, skin_z);
             check(pipeline->activate_view_context(801u) && pipeline->frame_index() == 2u,

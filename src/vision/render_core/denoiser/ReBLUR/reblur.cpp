@@ -96,16 +96,8 @@ DataWrap ReBLUR::reblur_settings() const {
         {"antilag_sensitivity", s.antilag_sensitivity}, {"anti_firefly", bool(s.anti_firefly)},
         {"reconstruction", static_cast<uint>(s.reconstruction)}};
 }
-void ReBLUR::initialize_(const NodeDesc &) noexcept {
-    DenoiserDesc desc{"svgf"}; desc.set_value("coverage_only", true);
-    coverage_ = Node::create_shared<Denoiser>(desc);
-}
-bool ReBLUR::coverage_enabled() const noexcept {
-    return denoiser_coverage_aa_enabled(pipeline()->renderer().integrator()->impl_type(), impl_type());
-}
 void ReBLUR::prepare() noexcept {
     update_resolution(frame_buffer().raytracing_resolution());
-    if (coverage_enabled()) coverage_->prepare();
 }
 void ReBLUR::update_resolution(uint2 resolution) noexcept {
 #ifdef VISION_REBLUR_EDSL
@@ -122,19 +114,16 @@ void ReBLUR::update_resolution(uint2 resolution) noexcept {
     filter_->prepare(device(), resolution, pipeline()->renderer().integrator()->stable_planes_enabled() ? 3u : 1u);
 #endif
     filter_->reset(); frame_ = InvalidUI32;
-    if (coverage_enabled() && coverage_ && coverage_->has_prepared_resources()) coverage_->update_resolution(resolution);
 }
 void ReBLUR::set_enabled(bool enabled) noexcept {
     if (enabled_ != enabled) { filter_->reset(); frame_ = InvalidUI32; }
     enabled_ = enabled;
-    if (coverage_) coverage_->set_enabled(enabled);
 }
 void ReBLUR::set_stable_planes_enabled(bool enabled) noexcept {
 #ifndef VISION_REBLUR_EDSL
     if (has_prepared_resources()) filter_->prepare(device(), frame_buffer().raytracing_resolution(), enabled ? 3u : 1u);
 #endif
     filter_->reset(); frame_ = InvalidUI32;
-    if (coverage_enabled() && coverage_) coverage_->set_stable_planes_enabled(enabled);
 }
 void ReBLUR::render_sub_UI(Widgets *widgets) noexcept {
     bool on = enabled_;
@@ -351,7 +340,6 @@ void ReBLUR::compile() noexcept {
     if (!edsl_)
 #endif
         filter_->compile(device());
-    if (coverage_enabled()) coverage_->compile();
     frame_ = InvalidUI32;
 }
 
@@ -359,12 +347,6 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     CommandBatch ret;
     input.composed_lobe_output = false;
     if (!enabled_) return ret;
-    if (input.composed_coverage) {
-        if (!coverage_enabled()) return ret;
-        auto coverage_input = input;
-        coverage_input.composed_coverage = input.coverage_planes.size() != 0u;
-        return coverage_->dispatch(coverage_input);
-    }
     if (!input.has_lobe_signals) {
         OC_ERROR("REBLUR requires explicit diffuse/specular radiance and world-space hit distances");
         return ret;
@@ -488,7 +470,6 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         pp.bypass = frame_buffer().denoiser_layer_view(frame_buffer().denoiser_bypass(), input.layer_index).descriptor();
         pp.direct = input.direct.descriptor(); pp.indirect = input.indirect.descriptor();
         ret << publish_(pp).dispatch(input.resolution);
-        if (input.layer_count == 1u && coverage_enabled()) ret << coverage_->dispatch(input);
     }
     return ret;
 }
