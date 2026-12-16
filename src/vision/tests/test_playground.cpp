@@ -10,7 +10,6 @@
 #include "base/scattering/interaction.h"
 #include "math/geometry.h"
 #include "math/constants.h"
-#include "base/color/spd.h"
 #include "core/util/util.h"
 
 using namespace vision;
