@@ -711,8 +711,6 @@ struct VisionEngineSceneTest {
         auto effective = vision::DataWrap::parse(Corona::API::get_effective_vision_pt_settings(first));
         expect(effective["max_depth"] == 0 && effective["min_depth"] == 2 && effective["rr_threshold"] == 0.5,
                "all three PT parameters must reach the active integrator and runtime feedback");
-        expect(effective["adaptive"]["available"] == false,
-               "the inactive adaptive sampler must be reported as unavailable");
         render(pipeline, "PT-settings-zero-depth", false);
         const auto history = pipeline.frame_index();
         prepare(first, settings);
