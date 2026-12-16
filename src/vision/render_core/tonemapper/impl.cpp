@@ -45,8 +45,12 @@ public:
     }
 };
 
+VS_MAKE_BUILTIN_CONSTRUCTOR_FUNC(LinearToneMapper, linear_tone_mapper_constructor)
+VS_MAKE_BUILTIN_CONSTRUCTOR_FUNC(ACESToneMapper, aces_tone_mapper_constructor)
+VS_MAKE_BUILTIN_CONSTRUCTOR_FUNC(ReinhardToneMapper, reinhard_tone_mapper_constructor)
+
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, LinearToneMapper, linear)
-VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, ACESToneMapper, aces)
-VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, ReinhardToneMapper, reinhard)
+VS_REGISTER_HOTFIX(vision, LinearToneMapper)
+VS_REGISTER_HOTFIX(vision, ACESToneMapper)
+VS_REGISTER_HOTFIX(vision, ReinhardToneMapper)

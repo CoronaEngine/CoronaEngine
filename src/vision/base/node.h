@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <utility>
 #include "core/stl.h"
 #include "UI/GUI.h"
@@ -96,7 +97,7 @@ public:
 
 template<typename T>
 requires std::derived_from<T, Node>
-class NodeConstructor : INodeConstructor {
+class NodeConstructor : public INodeConstructor {
 public:
     [[nodiscard]] Node *construct_impl(const NodeDesc *desc) const override {
         return ocarina::new_with_allocator<T>(*dynamic_cast<const T::Desc *>(desc));
@@ -109,15 +110,40 @@ public:
     }
 };
 
+class BuiltinNodeRegistry {
+public:
+    using Factory = INodeConstructor *();
+    struct Entry {
+        string plugin_name;
+        string construct_name;
+    };
+
+    static void register_constructor(string_view plugin_name,
+                                     string_view construct_name,
+                                     Factory *factory) noexcept;
+    [[nodiscard]] static INodeConstructor *find_constructor(string_view plugin_name,
+                                                             string_view construct_name) noexcept;
+    [[nodiscard]] static vector<Entry> entries();
+    [[nodiscard]] static vector<string> plugin_names();
+    [[nodiscard]] static vector<string> construct_names(string_view plugin_name);
+};
+
 template<typename impl_t, typename Desc>
 SP<impl_t> Node::create_shared(const Desc &desc) {
+    auto finish = [&](INodeConstructor *constructor) {
+        SP<impl_t> ret = constructor->construct_shared<impl_t>(&desc);
+        ret->initialize_(desc);
+        OC_ERROR_IF(ret == nullptr, "error node load ", desc.name);
+        return ret;
+    };
+    if (auto *constructor = BuiltinNodeRegistry::find_constructor(
+            desc.plugin_name(), desc.construct_name)) {
+        return finish(constructor);
+    }
     const DynamicModule *module = RHIContext::instance().obtain_module(desc.plugin_name());
     using Constructor = INodeConstructor *();
     Constructor *constructor = module->function<Constructor *>(desc.construct_name);
-    SP<impl_t> ret = constructor()->construct_shared<impl_t>(&desc);
-    ret->initialize_(desc);
-    OC_ERROR_IF(ret == nullptr, "error node load ", desc.name);
-    return ret;
+    return finish(constructor());
 }
 
 #define VS_MAKE_PLUGIN_NAME_FUNC                                                                 \
@@ -191,15 +217,24 @@ protected:
     vector<const char *> extract_name_list() noexcept {
         static vector<string> name_list = [&]() {
             vector<string> ret;
-            string pattern = ocarina::format("vision-{}-.*\\.dll", Super::impl()->category().data());
+            string category = Super::impl()->category().data();
+            string pattern = ocarina::format("vision-{}-.*\\.dll", category);
             for (const auto &entry : fs::directory_iterator(".")) {
                 if (entry.is_regular_file()) {
                     std::string filename = entry.path().filename().string();
                     if (std::regex_search(filename, std::regex(pattern))) {
-                        ret.push_back(filename);
+                        ret.push_back(entry.path().filename().stem().string());
                     }
                 }
             }
+            string prefix = ocarina::format("vision-{}-", category);
+            for (const string &name : BuiltinNodeRegistry::plugin_names()) {
+                if (name.starts_with(prefix)) {
+                    ret.push_back(name);
+                }
+            }
+            std::sort(ret.begin(), ret.end());
+            ret.erase(std::unique(ret.begin(), ret.end()), ret.end());
             return ret;
         }();
         vector<const char *> ret;
@@ -217,7 +252,7 @@ public:
         return widgets->use_folding_header(Super::impl()->category().data(), [&] {
             auto names = extract_name_list();
             for (int i = 0; i < names.size(); ++i) {
-                if (Super::impl()->plugin_name() + ".dll" == names[i]) {
+                if (Super::impl()->plugin_name() == names[i]) {
                     current_item_ = i;
                     break;
                 }
@@ -246,6 +281,12 @@ public:
     VS_EXPORT_API vision::NodeConstructor<Class> *FuncName() { \
         static vision::NodeConstructor<Class> ret;             \
         return &ret;                                           \
+    }
+
+#define VS_MAKE_BUILTIN_CONSTRUCTOR_FUNC(Class, FuncName) \
+    vision::INodeConstructor *FuncName() noexcept {       \
+        static vision::NodeConstructor<Class> ret;        \
+        return &ret;                                      \
     }
 
 #define VS_MAKE_CLASS_CREATOR_HOTFIX(NS, Class) \

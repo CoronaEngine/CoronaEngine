@@ -103,6 +103,22 @@ function(corona_add_engine_app)
             VERBATIM
         )
     endforeach()
+    foreach(_filter IN ITEMS box triangle gaussian sinc mitchell)
+        set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-filter-${_filter}${CMAKE_SHARED_MODULE_SUFFIX}")
+        add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -f
+                "$<TARGET_FILE_DIR:vision-sensor-thin_lens>/${_retired_module}"
+                "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
+            VERBATIM
+        )
+    endforeach()
+    set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-tonemapper-impl${CMAKE_SHARED_MODULE_SUFFIX}")
+    add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -f
+            "$<TARGET_FILE_DIR:vision-sensor-thin_lens>/${_retired_module}"
+            "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
+        VERBATIM
+    )
     foreach(_plugin IN LISTS _vision_plugins)
         get_target_property(_plugin_imported "${_plugin}" IMPORTED)
         if(_plugin_imported)

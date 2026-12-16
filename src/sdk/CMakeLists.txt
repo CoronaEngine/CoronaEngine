@@ -107,7 +107,6 @@ if(CORONA_SDK_SHARED)
             PATTERN "slang-llvm.dll" EXCLUDE
             PATTERN "vision-integrator-*.dll" EXCLUDE
             PATTERN "vision-denoiser-*.dll" EXCLUDE
-            PATTERN "vision-filter-*.dll" EXCLUDE
             PATTERN "vision-framebuffer-*.dll" EXCLUDE
             PATTERN "vision-spectrum-*.dll" EXCLUDE
             PATTERN "vision-material-*.dll" EXCLUDE

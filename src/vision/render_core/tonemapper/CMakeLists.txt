@@ -1,2 +1,6 @@
-add_library(vision-tonemapper INTERFACE)
-vision_add_plugin(impl CATEGORY tonemapper SOURCES impl.cpp)
+vision_add_builtin_nodes(
+    TARGET vision-tonemapper-builtins
+    CATEGORY tonemapper
+    HOST vision-base
+    SOURCES impl.cpp
+    REGISTRY tonemapper_registry.cpp)

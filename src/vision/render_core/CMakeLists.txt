@@ -19,9 +19,7 @@ add_subdirectory(framebuffer)
 
 add_library(vision-plugins INTERFACE)
 target_link_libraries(vision-plugins INTERFACE
-        vision-filter
         vision-shape
-        vision-tonemapper
         vision-denoiser
         vision-lightsampler
         vision-sensor

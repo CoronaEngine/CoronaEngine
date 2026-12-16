@@ -94,6 +94,37 @@ function(vision_add_plugin name)
     endforeach()
 endfunction()
 
+function(vision_add_builtin_nodes)
+    cmake_parse_arguments(ARG "" "TARGET;CATEGORY;HOST;REGISTRY" "SOURCES;DEPENDENCE" ${ARGN})
+    if(ARG_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "Unknown arguments to vision_add_builtin_nodes: ${ARG_UNPARSED_ARGUMENTS}")
+    endif()
+    if(NOT ARG_TARGET OR NOT ARG_CATEGORY OR NOT ARG_HOST OR NOT ARG_SOURCES OR NOT ARG_REGISTRY)
+        message(FATAL_ERROR "vision_add_builtin_nodes requires TARGET, CATEGORY, HOST, SOURCES and REGISTRY")
+    endif()
+
+    add_library(${ARG_TARGET} OBJECT ${ARG_SOURCES} ${ARG_REGISTRY})
+    set_target_properties(${ARG_TARGET} PROPERTIES UNITY_BUILD OFF)
+    target_compile_definitions(${ARG_TARGET} PRIVATE VISION_CATEGORY="${ARG_CATEGORY}")
+    target_link_libraries(${ARG_TARGET} PRIVATE
+            Horizon::ocarina
+            Horizon::ocarina-include
+            vision-window
+            vision-UI
+            vision-ext
+            vision-math
+            ${ARG_DEPENDENCE})
+
+    target_link_libraries(${ARG_HOST} PRIVATE ${ARG_TARGET})
+
+    # The registry source must not be compiled into the patch module: the
+    # original process owns the builtin registry, while the patch only exposes
+    # its hotfix constructors.
+    corona_add_hotfix_patch(${ARG_TARGET}
+            SOURCES ${ARG_SOURCES}
+            LINK_LIBRARIES ${ARG_HOST} vision-math ${ARG_DEPENDENCE})
+endfunction()
+
 # Horizon (ocarina) is resolved at the CoronaEngine root level
 # (see build_tools/cmake/corona_third_party.cmake). Do not re-declare here.
 
