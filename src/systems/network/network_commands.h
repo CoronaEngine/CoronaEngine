@@ -58,8 +58,9 @@ struct NetworkStateSnapshot {
 class NetworkStateChannel {
    public:
     static NetworkStateChannel& instance() {
-        static NetworkStateChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<NetworkStateChannel>()) return *owned;
+        static NetworkStateChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Kernel::SnapshotChannel<NetworkStateSnapshot>& snapshots() { return snapshots_; }
@@ -167,8 +168,9 @@ inline constexpr std::chrono::milliseconds kNetworkReplyTimeout{150};
 class NetworkReplyQueue {
    public:
     static NetworkReplyQueue& instance() {
-        static NetworkReplyQueue queue;
-        return queue;
+        if (auto* owned = RuntimeContext::find<NetworkReplyQueue>()) return *owned;
+        static NetworkReplyQueue legacy;
+        return legacy;
     }
 
     void push(NetworkCommandResult result) {

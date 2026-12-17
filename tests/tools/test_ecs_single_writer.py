@@ -324,6 +324,26 @@ def test_static_command_channels_are_owned_by_the_runtimes():
             f"SceneRuntime has no consumer for {channel}")
 
 
+def test_network_state_and_reply_queue_are_owned_by_engine_runtime():
+    network = read(ROOT / "src" / "systems" / "network" / "network_commands.h")
+    assert "RuntimeContext::find<NetworkStateChannel>()" in network, (
+        "NetworkStateChannel must resolve the active RuntimeContext")
+    assert "RuntimeContext::find<NetworkReplyQueue>()" in network, (
+        "NetworkReplyQueue must resolve the active RuntimeContext")
+
+    engine = read(ROOT / "src" / "engine.cpp")
+    for channel in ("Corona::Network::NetworkStateChannel",
+                    "Corona::Network::NetworkReplyQueue"):
+        assert f"context_->add<{channel}>()" in engine, (
+            f"EngineRuntime must own {channel}")
+
+    scene = read(ROOT / "src" / "scene_runtime.cpp")
+    for channel in ("Corona::Network::NetworkStateChannel",
+                    "Corona::Network::NetworkReplyQueue"):
+        assert f"context_->add<{channel}>()" not in scene, (
+            f"SceneRuntime has no network consumer for {channel}")
+
+
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.
