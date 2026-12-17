@@ -52,6 +52,7 @@
 #include <kernel/core/runtime_context.h>
 #include <ecs/components.h>
 #include <kernel/command/command_buffer.h>
+#include <kernel/command/command_ticket.h>
 #include <kernel/command/thread_affinity.h>
 #include <shared_data_hub.h>
 
@@ -134,118 +135,11 @@ inline constexpr std::int64_t kDefaultFramePeriodUs = 8333;
     return std::max(two_frames_ms, kMinSlowWaitDiagnosticMs);
 }
 
-/// 一条结构请求的**结算槽**：等待方（任意线程）与拥有者（DAG 线程）共享。
+/// 一条结构请求的完成票据：等待方（任意线程）与拥有者（DAG 线程）共享。
 ///
-/// 关键点：拥有者在**持有槽锁**的状态下创建实体。等待方放弃也需要先拿到槽锁，
-/// 因此不会出现"等待方已放弃、拥有者却刚创建出一个无人签收的实体"的孤儿。
-///
-/// 等待策略不在这里：见 `StructuralCommandChannel::await()` —— 它需要通道的
+/// 具体等待策略不在这里：见 `StructuralCommandChannel::await()` —— 它需要通道的
 /// 心跳与停机状态，才能区分"慢 tick"与"卡死"。
-class StructuralRequest {
-   public:
-    struct Result {
-        EntityId handle{0};  ///< 0 表示失败
-        std::string error;   ///< 失败原因（成功时为空）
-        [[nodiscard]] bool ok() const noexcept { return handle != 0; }
-    };
-
-    explicit StructuralRequest(std::uint64_t id) noexcept : id_(id) {}
-
-    [[nodiscard]] std::uint64_t id() const noexcept { return id_; }
-
-    /// 等待方（任意线程）：等一个切片。返回 true = 已结算（成功或失败）。
-    ///
-    /// 切片只是"多久回头看一眼心跳"，不是截止时间：谁来唤醒、为什么超时由
-    /// `await()` 决定。
-    bool wait_slice(std::chrono::milliseconds slice) {
-        std::unique_lock lock(mutex_);
-        return cv_.wait_for(lock, slice, [this] { return settled_; });
-    }
-
-    /// 已结算的结果副本（未结算时是默认构造的失败值）。
-    [[nodiscard]] Result result() const {
-        std::lock_guard lock(mutex_);
-        return result_;
-    }
-
-    /// 等待方放弃（边界卡死 / DAG 停机）：标记已放弃，拥有者之后取到它也会跳过 ——
-    /// 不会创建无人签收的实体。已结算时原样返回已结算的结果。
-    [[nodiscard]] Result abandon(std::string reason) {
-        {
-            std::lock_guard lock(mutex_);
-            if (settled_) {
-                return result_;
-            }
-            settled_ = true;
-            abandoned_ = true;
-            result_.handle = 0;
-            result_.error = std::move(reason);
-        }
-        cv_.notify_all();
-        return result();
-    }
-
-    /// 拥有者线程：持锁应用并结算。请求已被放弃 / 已结算时返回 false（跳过应用）。
-    template <typename Apply>
-    bool apply(Apply&& apply) {
-        std::unique_lock lock(mutex_);
-        if (settled_) {
-            // 已被等待方放弃（超时）或被停机结算：跳过，绝不创建无人签收的实体。
-            return false;
-        }
-        try {
-            result_.handle = apply();
-            if (result_.handle == 0) {
-                result_.error = "structural command returned an invalid handle";
-            }
-        } catch (const std::exception& error) {
-            result_.handle = 0;
-            result_.error = std::string{"exception while applying the structural command: "} +
-                            error.what();
-        } catch (...) {
-            result_.handle = 0;
-            result_.error = "unknown exception while applying the structural command";
-        }
-        settled_ = true;
-        lock.unlock();
-        cv_.notify_all();
-        return true;
-    }
-
-    /// 停机结算（任意线程）。返回本次是否真的结算了一个在途请求。
-    bool settle_failure(std::string reason) {
-        {
-            std::lock_guard lock(mutex_);
-            if (settled_) {
-                return false;
-            }
-            settled_ = true;
-            result_.handle = 0;
-            result_.error = std::move(reason);
-        }
-        cv_.notify_all();
-        return true;
-    }
-
-    /// 停机式失败结算并取回结果（调用方线程自己用，不计入"等待方放弃"）。
-    [[nodiscard]] Result settle_failure_result(std::string reason) {
-        settle_failure(std::move(reason));
-        return result();
-    }
-
-    [[nodiscard]] bool abandoned() const {
-        std::lock_guard lock(mutex_);
-        return abandoned_;
-    }
-
-   private:
-    std::uint64_t id_{0};
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    bool settled_{false};
-    bool abandoned_{false};
-    Result result_{};
-};
+using StructuralRequest = ::Corona::Kernel::CommandTicket;
 
 // ============================================================================
 // 每类结构变更携带的初始组件值

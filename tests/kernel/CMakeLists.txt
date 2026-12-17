@@ -62,6 +62,14 @@ target_link_libraries(corona_command_buffer_tests PRIVATE CoronaEngineKernel)
 add_test(NAME CommandBufferTests
          COMMAND corona_command_buffer_tests)
 
+# 命令完成票据：等待、应用、放弃和停机结算的公共槽位。
+add_executable(corona_command_ticket_tests
+    test_command_ticket.cpp
+)
+target_link_libraries(corona_command_ticket_tests PRIVATE CoronaEngineKernel)
+add_test(NAME CommandTicketTests
+         COMMAND corona_command_ticket_tests)
+
 # 跨线程交互原语：只读快照通道 + 单写者断言（P0）
 add_executable(corona_snapshot_channel_tests
     test_snapshot_channel.cpp
