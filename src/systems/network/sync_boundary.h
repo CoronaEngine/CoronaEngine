@@ -46,6 +46,10 @@
 #include <string_view>
 #include <vector>
 
+namespace Corona {
+class RuntimeContext;
+}
+
 namespace Corona::Network {
 
 /// 拥有者线程解析 actor guid（网络身份注册表是独立加锁的，可跨线程调用）。
@@ -155,6 +159,9 @@ void apply_pending_sync_boundary();
 /// 只应由网络线程（`SyncEngine::shutdown()`）或拥有者线程已停止之后调用。清空是
 /// **必须**的：下一个会话的实体序号可能复用，旧会话的远端写入不能落到新会话上。
 void reset_sync_boundary_state();
+
+/// 装配期：把 sync boundary 状态安装到运行时上下文；装配后由当前上下文解析。
+void install_sync_boundary_channel(Corona::RuntimeContext& context);
 
 // ---- 诊断 ----
 

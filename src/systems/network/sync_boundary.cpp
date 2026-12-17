@@ -9,6 +9,8 @@
 
 #include <horizon/core/logging.h>
 
+#include <kernel/core/runtime_context.h>
+
 #include <cstdint>
 #include <deque>
 #include <list>
@@ -456,8 +458,9 @@ struct ResolvedIdentity {
 class SyncBoundaryChannel {
    public:
     static SyncBoundaryChannel& instance() {
-        static SyncBoundaryChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<SyncBoundaryChannel>()) return *owned;
+        static SyncBoundaryChannel legacy;
+        return legacy;
     }
 
     SyncBoundaryChannel(const SyncBoundaryChannel&) = delete;
@@ -738,9 +741,9 @@ class SyncBoundaryChannel {
         stats_ = SyncBoundaryStats{};
     }
 
-   private:
     SyncBoundaryChannel() = default;
 
+   private:
     [[nodiscard]] static std::string_view storage_label(StorageID storage) noexcept {
         switch (storage) {
         case StorageID::ST_MODEL_TRANSFORM:
@@ -802,6 +805,10 @@ SyncBoundaryStats sync_boundary_stats() {
 
 void reset_sync_boundary_stats() {
     SyncBoundaryChannel::instance().reset_stats();
+}
+
+void install_sync_boundary_channel(Corona::RuntimeContext& context) {
+    context.add<SyncBoundaryChannel>();
 }
 
 bool NetworkIdentityRegistry::register_actor(const std::string& actor_guid,

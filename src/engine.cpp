@@ -14,6 +14,7 @@
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/network/network_commands.h>
+#include <systems/network/sync_boundary.h>
 #include <systems/optics/environment_commands.h>
 #include <systems/optics/optics_commands.h>
 #include <systems/script/script_input.h>
@@ -244,6 +245,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<Corona::Editor::SignalMailbox>();
     Corona::Systems::UI::install_script_input_queue(*context_);
     context_->add<Corona::Concurrency::ThreadPool>();
+    Corona::Network::install_sync_boundary_channel(*context_);
     context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
 

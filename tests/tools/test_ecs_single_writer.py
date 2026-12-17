@@ -386,6 +386,23 @@ def test_thread_pool_is_owned_by_both_runtimes():
             f"{runtime} must own the utility thread pool")
 
 
+def test_sync_boundary_is_owned_by_engine_runtime():
+    header = read(ROOT / "src" / "systems" / "network" / "sync_boundary.h")
+    assert "install_sync_boundary_channel(" in header, (
+        "sync_boundary.h must expose the runtime installation hook")
+    implementation = read(ROOT / "src" / "systems" / "network" / "sync_boundary.cpp")
+    assert "RuntimeContext::find<SyncBoundaryChannel>()" in implementation, (
+        "SyncBoundaryChannel must resolve the active RuntimeContext")
+
+    engine = read(ROOT / "src" / "engine.cpp")
+    assert "install_sync_boundary_channel(*context_)" in engine, (
+        "EngineRuntime must install the sync boundary in its RuntimeContext")
+
+    scene = read(ROOT / "src" / "scene_runtime.cpp")
+    assert "install_sync_boundary_channel(" not in scene, (
+        "SceneRuntime has no network system")
+
+
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.

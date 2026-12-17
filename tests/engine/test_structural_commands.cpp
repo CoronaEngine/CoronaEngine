@@ -39,6 +39,7 @@
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/network/network_commands.h>
+#include <systems/network/sync_boundary.h>
 #include <systems/optics/environment_commands.h>
 #include <systems/optics/optics_commands.h>
 #include <systems/script/script_input.h>
@@ -1137,6 +1138,29 @@ void test_editor_signal_mailbox_resolves_the_runtime_context() {
     CHECK(&Corona::Editor::SignalMailbox::instance() == fallback);
 }
 
+void test_network_sync_boundary_resolves_the_runtime_context() {
+    Corona::Network::reset_sync_boundary_stats();
+
+    {
+        Corona::RuntimeContext context;
+        (void)context.add<Corona::Ecs::StructuralCommandChannel>();
+        (void)context.add<Corona::Kernel::CommandBoundary>();
+        Corona::Network::install_sync_boundary_channel(context);
+        Corona::Network::reset_sync_boundary_stats();
+
+        Corona::Network::RemoteStateWrite write{};
+        write.storage = Corona::Network::StorageID::ST_MODEL_TRANSFORM;
+        write.entity_seq = std::uint64_t{1} << 50;
+        (void)Corona::Network::submit_remote_state(write);
+
+        const auto context_stats = Corona::Network::sync_boundary_stats();
+        CHECK(context_stats.remote_writes_submitted == 1);
+    }
+
+    const auto fallback_stats = Corona::Network::sync_boundary_stats();
+    CHECK(fallback_stats.remote_writes_submitted == 0);
+}
+
 void test_thread_pool_resolves_the_runtime_context() {
     auto* fallback = &Corona::Concurrency::ThreadPool::instance();
 
@@ -1314,6 +1338,7 @@ int main() {
     test_static_command_channels_resolve_the_runtime_context();
     test_network_state_and_reply_queue_resolve_the_runtime_context();
     test_editor_signal_mailbox_resolves_the_runtime_context();
+    test_network_sync_boundary_resolves_the_runtime_context();
     test_thread_pool_resolves_the_runtime_context();
     test_script_input_queue_resolves_the_runtime_context();
     test_camera_creation_seeds_the_owner_snapshot();
