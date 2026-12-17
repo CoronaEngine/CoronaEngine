@@ -1074,8 +1074,28 @@ class SharedDataHub {
         Kernel::SnapshotChannel<CameraSnapshot> snapshot_;
     };
 
-    mutable std::mutex actor_metadata_mutex_;
-    std::unordered_map<EntityId, std::string> actor_guids_;
+    class SharedLeafState {
+       public:
+        void set_actor_guid(EntityId actor_handle, std::string actor_guid);
+        [[nodiscard]] std::string actor_guid(EntityId actor_handle) const;
+        void clear_actor_metadata(EntityId actor_handle);
+
+        void set_default_surface(void* surface, std::uint32_t width, std::uint32_t height);
+        [[nodiscard]] std::uint64_t default_surface_version() const;
+        [[nodiscard]] std::optional<DefaultSurfaceUpdate> default_surface() const;
+
+        [[nodiscard]] ViewportUiState viewport_ui_state(EntityId camera_handle) const;
+
+       private:
+        mutable std::mutex actor_metadata_mutex_;
+        std::unordered_map<EntityId, std::string> actor_guids_;
+        mutable std::mutex default_surface_mutex_;
+        DefaultSurfaceUpdate default_surface_{};
+        std::uint64_t default_surface_version_{0};
+        mutable std::mutex viewport_ui_mutex_;
+        std::unordered_map<EntityId, ViewportUiState> viewport_ui_states_;
+    };
+    SharedLeafState leaf_state_;
     CameraSnapshotStore camera_snapshots_;
     class TransformSnapshotStore {
        public:
@@ -1171,12 +1191,6 @@ class SharedDataHub {
         std::uint64_t state_update_sequence_{0};
     };
     CameraInbox camera_inbox_;
-    // 默认 surface：标量 + 版本号，不占命令队列（Optics 每 tick 比对版本）。
-    mutable std::mutex default_surface_mutex_;
-    DefaultSurfaceUpdate default_surface_{};
-    std::uint64_t default_surface_version_{0};
-    mutable std::mutex viewport_ui_mutex_;
-    std::unordered_map<EntityId, ViewportUiState> viewport_ui_states_;
 };
 
 }  // namespace Corona

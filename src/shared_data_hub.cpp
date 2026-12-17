@@ -132,7 +132,8 @@ std::vector<std::uintptr_t> SharedDataHub::resolve_actor_geometry_handles(
     return geometry_handles;
 }
 
-void SharedDataHub::set_actor_guid(EntityId actor_handle, std::string actor_guid) {
+void SharedDataHub::SharedLeafState::set_actor_guid(EntityId actor_handle,
+                                                    std::string actor_guid) {
     if (actor_handle == 0) {
         return;
     }
@@ -144,7 +145,7 @@ void SharedDataHub::set_actor_guid(EntityId actor_handle, std::string actor_guid
     }
 }
 
-std::string SharedDataHub::actor_guid(EntityId actor_handle) const {
+std::string SharedDataHub::SharedLeafState::actor_guid(EntityId actor_handle) const {
     std::lock_guard<std::mutex> lock(actor_metadata_mutex_);
     const auto it = actor_guids_.find(actor_handle);
     return it != actor_guids_.end() ? it->second : std::string{};
@@ -155,9 +156,21 @@ std::string SharedDataHub::actor_guid(EntityId actor_handle) const {
 
 
 
-void SharedDataHub::clear_actor_metadata(EntityId actor_handle) {
+void SharedDataHub::SharedLeafState::clear_actor_metadata(EntityId actor_handle) {
     std::lock_guard<std::mutex> lock(actor_metadata_mutex_);
     actor_guids_.erase(actor_handle);
+}
+
+void SharedDataHub::set_actor_guid(EntityId actor_handle, std::string actor_guid) {
+    leaf_state_.set_actor_guid(actor_handle, std::move(actor_guid));
+}
+
+std::string SharedDataHub::actor_guid(EntityId actor_handle) const {
+    return leaf_state_.actor_guid(actor_handle);
+}
+
+void SharedDataHub::clear_actor_metadata(EntityId actor_handle) {
+    leaf_state_.clear_actor_metadata(actor_handle);
 }
 CameraDevice* find_camera(EntityId handle) {
     return Ecs::try_get<CameraDevice>(handle);
@@ -609,22 +622,36 @@ std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
     return camera_inbox_.drain_moves();
 }
 
-void SharedDataHub::set_default_surface(void* surface, std::uint32_t width, std::uint32_t height) {
+void SharedDataHub::SharedLeafState::set_default_surface(void* surface, std::uint32_t width,
+                                                         std::uint32_t height) {
     if (surface == nullptr || width == 0 || height == 0) return;
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
     default_surface_ = DefaultSurfaceUpdate{surface, width, height};
     ++default_surface_version_;
 }
 
-std::uint64_t SharedDataHub::default_surface_version() const {
+std::uint64_t SharedDataHub::SharedLeafState::default_surface_version() const {
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
     return default_surface_version_;
 }
 
-std::optional<DefaultSurfaceUpdate> SharedDataHub::default_surface() const {
+std::optional<DefaultSurfaceUpdate> SharedDataHub::SharedLeafState::default_surface() const {
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
     if (default_surface_version_ == 0) return std::nullopt;
     return default_surface_;
+}
+
+void SharedDataHub::set_default_surface(void* surface, std::uint32_t width,
+                                        std::uint32_t height) {
+    leaf_state_.set_default_surface(surface, width, height);
+}
+
+std::uint64_t SharedDataHub::default_surface_version() const {
+    return leaf_state_.default_surface_version();
+}
+
+std::optional<DefaultSurfaceUpdate> SharedDataHub::default_surface() const {
+    return leaf_state_.default_surface();
 }
 
 void SharedDataHub::CameraInbox::enqueue_state_update(CameraStateUpdateCommand command) {
@@ -833,7 +860,7 @@ std::vector<CameraReleaseCommand> SharedDataHub::drain_camera_releases() {
 
 
 
-ViewportUiState SharedDataHub::viewport_ui_state(EntityId camera_handle) const {
+ViewportUiState SharedDataHub::SharedLeafState::viewport_ui_state(EntityId camera_handle) const {
     std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
     const auto it = viewport_ui_states_.find(camera_handle);
     if (it != viewport_ui_states_.end()) {
@@ -842,6 +869,10 @@ ViewportUiState SharedDataHub::viewport_ui_state(EntityId camera_handle) const {
     ViewportUiState state;
     state.camera_handle = camera_handle;
     return state;
+}
+
+ViewportUiState SharedDataHub::viewport_ui_state(EntityId camera_handle) const {
+    return leaf_state_.viewport_ui_state(camera_handle);
 }
 
 }  // namespace Corona
