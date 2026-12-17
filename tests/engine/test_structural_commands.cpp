@@ -700,6 +700,53 @@ void test_the_owner_thread_cannot_create_once_shutdown_begins() {
     CHECK(channel.stats().inline_applied == stats_before.inline_applied);
 }
 
+/// 非阻塞提交：调用方拿到 ticket 时 DAG 尚未应用；边界完成后 ticket 结算；停机立即失败。
+void test_non_blocking_submission_returns_a_ticket_before_the_dag_applies() {
+    auto& channel = StructuralCommandChannel::instance();
+    channel.clear_no_progress_budget_override();
+    channel.set_tick_period(8333us);
+    channel.set_no_progress_budget(600ms);
+    channel.on_dag_started();
+    channel.affinity().reset();
+
+    const auto before = entity_count();
+    std::atomic<bool> release{false};
+    std::thread owner([&]() {
+        while (!release.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        Corona::Ecs::apply_pending_structural_commands();
+    });
+
+    const auto started = Clock::now();
+    auto ticket = Corona::Ecs::submit_structural_command_async(
+        Corona::Ecs::StructuralPayload{make_payload(0xA5A5)}, "async_create_geometry");
+    const long long submit_ms = elapsed_ms(started);
+    CHECK(ticket != nullptr);
+    CHECK(submit_ms < 100);
+    CHECK(!ticket->ready());
+    CHECK(entity_count() == before);
+
+    release.store(true, std::memory_order_release);
+    owner.join();
+    CHECK(ticket->ready());
+    const auto result = ticket->result();
+    CHECK(result.ok());
+    CHECK(entity_count() == before + 1);
+
+    channel.on_dag_stopping("async stop test");
+    const auto rejected_started = Clock::now();
+    auto rejected = Corona::Ecs::submit_structural_command_async(
+        Corona::Ecs::StructuralPayload{make_payload(0xB6B6)}, "async_after_stop", false);
+    const long long rejected_ms = elapsed_ms(rejected_started);
+    CHECK(rejected != nullptr);
+    CHECK(rejected->ready());
+    CHECK(!rejected->result().ok());
+    CHECK(rejected_ms < 100);
+
+    channel.on_dag_started();
+}
+
 /// 批量创建成本：N=200 个 actor 通过**公开 API** 创建/销毁的实测墙钟。
 ///
 /// 同步应答契约意味着每个请求要等一次 tick 边界：这条用例量出"每个结构命令
@@ -805,6 +852,7 @@ int main() {
     test_a_profile_whose_create_did_not_settle_is_not_registered();
     test_the_owner_thread_applies_inline();
     test_the_owner_thread_cannot_create_once_shutdown_begins();
+    test_non_blocking_submission_returns_a_ticket_before_the_dag_applies();
     test_bulk_creation_cost_through_the_public_api();
 
     if (g_failures == 0) {

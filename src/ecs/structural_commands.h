@@ -1133,6 +1133,92 @@ inline void on_dag_thread_stopping() {
 // 请求入口（任意调用线程）
 // ============================================================================
 
+/// 提交准入的结果。queued 携带结算票据；inline/pre-assembly 仍由调用方应用 payload；
+/// rejected 已经完成记数和日志，`error` 是给异步票据的失败原因。
+struct StructuralSubmission {
+    enum class Kind {
+        queued,
+        inline_applied,
+        pre_assembly,
+        rejected,
+    };
+
+    Kind kind{Kind::rejected};
+    std::shared_ptr<StructuralRequest> request;
+    std::string error;
+};
+
+/// 同步与异步提交共享的准入逻辑：停机、重入、装配前、闩锁、队列容量。
+[[nodiscard]] inline StructuralSubmission admit_structural_submission(
+    StructuralPayload& payload, std::string_view what, bool loud) {
+    auto& channel = StructuralCommandChannel::instance();
+    StructuralSubmission submission{};
+
+    if (channel.stopped()) {
+        channel.record_rejected();
+        constexpr std::string_view reason =
+            "the systems DAG is not accepting structural commands (stopped)";
+        if (loud) {
+            CFW_LOG_ERROR("[Ecs/StructuralCommand] {} rejected: {}", what, reason);
+        } else {
+            CFW_LOG_WARNING("[Ecs/StructuralCommand] {} rejected: {}", what, reason);
+        }
+        submission.error = std::string{reason};
+        return submission;
+    }
+
+    // 重入：系统在 DAG 线程内部创建/销毁实体。入队后等自己 = 自死锁。
+    if (channel.affinity().is_owner_thread()) {
+        channel.record_inline_applied();
+        submission.kind = StructuralSubmission::Kind::inline_applied;
+        return submission;
+    }
+
+    // 装配前：装配方还没宣布拥有者存在（系统线程尚未装配、或单线程夹具）。
+    // 此时调用线程就是唯一的写者，直接应用。
+    if (!channel.owner_expected()) {
+        channel.record_pre_assembly();
+        submission.kind = StructuralSubmission::Kind::pre_assembly;
+        return submission;
+    }
+
+    // DAG_UNRESPONSIVE 闩锁：已经确认边界不推进，后面的请求立即失败。
+    if (channel.unresponsive()) {
+        channel.record_unresponsive_rejection();
+        if (loud) {
+            CFW_LOG_ERROR("[Ecs/StructuralCommand] {} rejected immediately: {}", what,
+                          StructuralCommandChannel::kUnresponsiveReason);
+        } else {
+            CFW_LOG_WARNING("[Ecs/StructuralCommand] {} rejected immediately: {}", what,
+                            StructuralCommandChannel::kUnresponsiveReason);
+        }
+        submission.error = std::string{StructuralCommandChannel::kUnresponsiveReason};
+        return submission;
+    }
+
+    auto request = std::make_shared<StructuralRequest>(channel.next_request_id());
+    StructuralCommand command{};
+    command.request = request;
+    command.payload = std::move(payload);
+    command.what = what;
+    if (!channel.commands().push(std::move(command))) {
+        channel.record_rejected();
+        submission.error = "structural command queue is full (" +
+                           std::to_string(channel.commands().size()) +
+                           " pending); the DAG is not draining it";
+        if (loud) {
+            CFW_LOG_ERROR("[Ecs/StructuralCommand] {} rejected: {}", what, submission.error);
+        } else {
+            CFW_LOG_WARNING("[Ecs/StructuralCommand] {} rejected: {}", what, submission.error);
+        }
+        return submission;
+    }
+    channel.record_requested();
+    submission.kind = StructuralSubmission::Kind::queued;
+    submission.request = std::move(request);
+    return submission;
+}
+
 /// 提交一条结构命令并按"同步应答"契约结算。
 ///
 /// - 停机后即使调用方是 DAG 线程也不允许再写 registry：引擎正在关停，新建实体会
@@ -1148,74 +1234,17 @@ inline void on_dag_thread_stopping() {
                                                        std::string_view what,
                                                        bool loud = true) {
     auto& channel = StructuralCommandChannel::instance();
-
-    if (channel.stopped()) {
-        channel.record_rejected();
-        if (loud) {
-            CFW_LOG_ERROR(
-                "[Ecs/StructuralCommand] {} rejected: the systems DAG is not accepting "
-                "structural commands (stopped)",
-                what);
-        } else {
-            CFW_LOG_WARNING(
-                "[Ecs/StructuralCommand] {} rejected: the systems DAG is not accepting "
-                "structural commands (stopped)",
-                what);
-        }
-        return 0;
+    auto submission = admit_structural_submission(payload, what, loud);
+    switch (submission.kind) {
+        case StructuralSubmission::Kind::inline_applied:
+        case StructuralSubmission::Kind::pre_assembly:
+            return apply_structural_payload(payload);
+        case StructuralSubmission::Kind::rejected:
+            return 0;
+        case StructuralSubmission::Kind::queued:
+            break;
     }
-
-    // 重入：系统在 DAG 线程内部创建/销毁实体。入队后等自己 = 自死锁。
-    if (channel.affinity().is_owner_thread()) {
-        channel.record_inline_applied();
-        return apply_structural_payload(payload);
-    }
-
-    // 装配前：装配方还没宣布拥有者存在（系统线程尚未装配、或单线程夹具）。
-    // 此时调用线程就是唯一的写者，直接应用；记 pre_assembly 以便诊断里一眼看出
-    // "这条结构变更没有经过 tick 边界"。
-    if (!channel.owner_expected()) {
-        channel.record_pre_assembly();
-        return apply_structural_payload(payload);
-    }
-
-    // DAG_UNRESPONSIVE 闩锁：已经确认边界不推进（一次无进展超时），后面的请求
-    // **立即**失败，不再各等一个预算 —— 否则装载失败后的回滚会按实体数 × 预算放大。
-    // 下一次 tick 边界完成会自动解锁。注意位置：停机 / 重入 / 装配前判定都在它前面，
-    // 因为拥有者线程自己还在跑就说明 DAG 活着。
-    if (channel.unresponsive()) {
-        channel.record_unresponsive_rejection();
-        if (loud) {
-            CFW_LOG_ERROR("[Ecs/StructuralCommand] {} rejected immediately: {}", what,
-                          StructuralCommandChannel::kUnresponsiveReason);
-        } else {
-            CFW_LOG_WARNING("[Ecs/StructuralCommand] {} rejected immediately: {}", what,
-                            StructuralCommandChannel::kUnresponsiveReason);
-        }
-        return 0;
-    }
-
-    auto request = std::make_shared<StructuralRequest>(channel.next_request_id());
-    StructuralCommand command{};
-    command.request = request;
-    command.payload = std::move(payload);
-    command.what = what;
-    if (!channel.commands().push(std::move(command))) {
-        channel.record_rejected();
-        if (loud) {
-            CFW_LOG_ERROR(
-                "[Ecs/StructuralCommand] {} rejected: structural command queue is full "
-                "({} pending); the DAG is not draining it",
-                what, channel.commands().size());
-        } else {
-            CFW_LOG_WARNING(
-                "[Ecs/StructuralCommand] {} rejected: structural command queue is full "
-                "({} pending); the DAG is not draining it",
-                what, channel.commands().size());
-        }
-        return 0;
-    }
-    channel.record_requested();
+    auto request = std::move(submission.request);
 
     const StructuralCommandChannel::WaitOutcome outcome = channel.await(*request, what);
     const StructuralRequest::Result& result = outcome.result;
@@ -1255,6 +1284,36 @@ inline void on_dag_thread_stopping() {
     }
     channel.record_applied();
     return result.handle;
+}
+
+/// 提交一条结构命令但**不等待** tick 边界。
+///
+/// 返回的票据由 DAG 边界结算；也可以被等待方用 `wait_slice()` 查询。停机、闩锁打开
+/// 或队列满时立即返回已失败的票据，重入/装配前则直接应用并返回已结算票据。
+/// `await()` 的存活等待策略只有同步入口使用。
+[[nodiscard]] inline std::shared_ptr<StructuralRequest>
+submit_structural_command_async(StructuralPayload payload, std::string_view what,
+                                bool loud = true) {
+    auto& channel = StructuralCommandChannel::instance();
+    auto submission = admit_structural_submission(payload, what, loud);
+    if (submission.kind == StructuralSubmission::Kind::queued) {
+        return std::move(submission.request);
+    }
+
+    auto request = std::make_shared<StructuralRequest>(channel.next_request_id());
+    switch (submission.kind) {
+        case StructuralSubmission::Kind::inline_applied:
+        case StructuralSubmission::Kind::pre_assembly:
+            (void)request->apply(
+                [&payload]() { return apply_structural_payload(payload); });
+            return request;
+        case StructuralSubmission::Kind::rejected:
+            request->settle_failure(std::move(submission.error));
+            return request;
+        case StructuralSubmission::Kind::queued:
+            break;
+    }
+    return request;
 }
 
 // ---- 创建（返回有效句柄；0 = 失败，调用方按失败处理）----
