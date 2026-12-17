@@ -326,8 +326,8 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
         view = *committed;
     }
 
-    // 叠加待处理的姿态命令（读己之写）：peek 内部自带锁，不再需要单独的互斥量
-    if (const auto pending = camera_moves_.peek(camera_handle)) {
+    // 叠加待处理的姿态命令（读己之写）
+    if (const auto pending = camera_inbox_.peek_move(camera_handle)) {
         view.position = pending->position;
         view.forward = pending->forward;
         view.world_up = pending->world_up;
@@ -335,56 +335,52 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
     }
 
     // 叠加待处理的状态命令（按 fields 位掩码部分更新）
-    {
-        std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-        if (auto it = pending_camera_state_updates_.find(camera_handle);
-            it != pending_camera_state_updates_.end()) {
-            const auto& update = it->second;
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::Projection)) {
-                view.projection_x_sign = update.projection_x_sign;
-                view.near_plane = update.near_plane;
-                view.far_plane = update.far_plane;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::Surface)) {
-                view.surface = update.surface;
-                view.follows_default_surface = false;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::Size)) {
-                view.width = update.width;
-                view.height = update.height;
-                view.aspect = static_cast<float>(update.width) /
-                              static_cast<float>(std::max(update.height, 1u));
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionRenderMode)) {
-                view.vision_render_mode = update.vision_render_mode;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionDenoise)) {
-                view.vision_denoise = update.vision_denoise;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionDenoiser)) {
-                view.vision_denoiser = update.vision_denoiser;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionAccumulation)) {
-                view.vision_accumulation = update.vision_accumulation;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionStablePlanes)) {
-                view.vision_stable_planes = update.vision_stable_planes;
-            }
-            if (has_camera_state_field(update.fields,
-                                       CameraStateUpdateField::FollowsDefaultSurface)) {
-                view.follows_default_surface = update.follows_default_surface;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::ViewState)) {
-                view.view_open = update.view_open;
-            }
-            if (has_camera_state_field(update.fields, CameraStateUpdateField::ViewState) ||
-                has_camera_state_field(update.fields, CameraStateUpdateField::ViewSettings)) {
-                view.view_x = update.view_x;
-                view.view_y = update.view_y;
-                view.view_width = update.view_width;
-                view.view_height = update.view_height;
-                view.move_speed = update.move_speed;
-            }
+    if (const auto pending = camera_inbox_.peek_state_update(camera_handle)) {
+        const auto& update = *pending;
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::Projection)) {
+            view.projection_x_sign = update.projection_x_sign;
+            view.near_plane = update.near_plane;
+            view.far_plane = update.far_plane;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::Surface)) {
+            view.surface = update.surface;
+            view.follows_default_surface = false;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::Size)) {
+            view.width = update.width;
+            view.height = update.height;
+            view.aspect = static_cast<float>(update.width) /
+                          static_cast<float>(std::max(update.height, 1u));
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionRenderMode)) {
+            view.vision_render_mode = update.vision_render_mode;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionDenoise)) {
+            view.vision_denoise = update.vision_denoise;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionDenoiser)) {
+            view.vision_denoiser = update.vision_denoiser;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionAccumulation)) {
+            view.vision_accumulation = update.vision_accumulation;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionStablePlanes)) {
+            view.vision_stable_planes = update.vision_stable_planes;
+        }
+        if (has_camera_state_field(update.fields,
+                                   CameraStateUpdateField::FollowsDefaultSurface)) {
+            view.follows_default_surface = update.follows_default_surface;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::ViewState)) {
+            view.view_open = update.view_open;
+        }
+        if (has_camera_state_field(update.fields, CameraStateUpdateField::ViewState) ||
+            has_camera_state_field(update.fields, CameraStateUpdateField::ViewSettings)) {
+            view.view_x = update.view_x;
+            view.view_y = update.view_y;
+            view.view_width = update.view_width;
+            view.view_height = update.view_height;
+            view.move_speed = update.move_speed;
         }
     }
 
@@ -587,17 +583,30 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
     return view;
 }
 
-void SharedDataHub::enqueue_camera_move(CameraMoveCommand command) {
+void SharedDataHub::CameraInbox::enqueue_move(CameraMoveCommand command) {
     if (command.camera_handle == 0) {
         return;
     }
     // LatestWins：同一台相机只保留最后一条；出队顺序由 CommandBuffer 内部
     // 单调序列决定，与生产者线程的调度顺序无关。
-    camera_moves_.push(std::move(command));
+    moves_.push(std::move(command));
+}
+
+std::vector<CameraMoveCommand> SharedDataHub::CameraInbox::drain_moves() {
+    return moves_.drain();
+}
+
+std::optional<CameraMoveCommand> SharedDataHub::CameraInbox::peek_move(
+    EntityId camera_handle) const {
+    return moves_.peek(camera_handle);
+}
+
+void SharedDataHub::enqueue_camera_move(CameraMoveCommand command) {
+    camera_inbox_.enqueue_move(std::move(command));
 }
 
 std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
-    return camera_moves_.drain();
+    return camera_inbox_.drain_moves();
 }
 
 void SharedDataHub::set_default_surface(void* surface, std::uint32_t width, std::uint32_t height) {
@@ -618,18 +627,18 @@ std::optional<DefaultSurfaceUpdate> SharedDataHub::default_surface() const {
     return default_surface_;
 }
 
-void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command) {
+void SharedDataHub::CameraInbox::enqueue_state_update(CameraStateUpdateCommand command) {
     if (command.camera_handle == 0 ||
         command.fields == CameraStateUpdateField::None) {
         return;
     }
 
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    auto& pending = pending_camera_state_updates_[command.camera_handle];
+    std::lock_guard<std::mutex> lock(state_update_mutex_);
+    auto& pending = pending_state_updates_[command.camera_handle];
     if (pending.camera_handle == 0) {
         pending.camera_handle = command.camera_handle;
     }
-    pending.sequence = ++camera_state_update_sequence_;
+    pending.sequence = ++state_update_sequence_;
     pending.fields = pending.fields | command.fields;
 
     if (has_camera_state_field(command.fields, CameraStateUpdateField::Projection)) {
@@ -664,7 +673,7 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
     }
     // 每台相机的请求值按 setting 存一份，drain 之后保留到渲染线程确认。
     auto remember = [&](CameraVisionSetting setting, auto&& fill) {
-        auto& slot = requested_camera_vision_[command.camera_handle]
+        auto& slot = requested_vision_[command.camera_handle]
                           [static_cast<std::size_t>(setting)];
         fill(slot);
         slot.sequence = pending.sequence;
@@ -722,15 +731,15 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
     }
 }
 
-std::vector<CameraStateUpdateCommand> SharedDataHub::drain_camera_state_updates() {
+std::vector<CameraStateUpdateCommand> SharedDataHub::CameraInbox::drain_state_updates() {
     std::vector<CameraStateUpdateCommand> updates;
     {
-        std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-        updates.reserve(pending_camera_state_updates_.size());
-        for (auto& [_, command] : pending_camera_state_updates_) {
+        std::lock_guard<std::mutex> lock(state_update_mutex_);
+        updates.reserve(pending_state_updates_.size());
+        for (auto& [_, command] : pending_state_updates_) {
             updates.push_back(command);
         }
-        pending_camera_state_updates_.clear();
+        pending_state_updates_.clear();
     }
 
     std::sort(updates.begin(), updates.end(), [](const auto& lhs, const auto& rhs) {
@@ -739,46 +748,87 @@ std::vector<CameraStateUpdateCommand> SharedDataHub::drain_camera_state_updates(
     return updates;
 }
 
-std::optional<CameraVisionRequest> SharedDataHub::requested_camera_vision(
+std::optional<CameraStateUpdateCommand> SharedDataHub::CameraInbox::peek_state_update(
+    EntityId camera_handle) const {
+    std::lock_guard<std::mutex> lock(state_update_mutex_);
+    auto it = pending_state_updates_.find(camera_handle);
+    if (it == pending_state_updates_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+std::optional<CameraVisionRequest> SharedDataHub::CameraInbox::requested_vision(
     EntityId camera_handle, CameraVisionSetting setting) const {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_.find(camera_handle);
-    if (it == requested_camera_vision_.end()) return std::nullopt;
+    std::lock_guard<std::mutex> lock(state_update_mutex_);
+    const auto it = requested_vision_.find(camera_handle);
+    if (it == requested_vision_.end()) return std::nullopt;
     const auto& slot = it->second[static_cast<std::size_t>(setting)];
     if (slot.sequence == 0) return std::nullopt;
     return slot;
 }
 
-void SharedDataHub::acknowledge_camera_vision(EntityId camera_handle,
-                                              CameraVisionSetting setting,
-                                              std::uint64_t applied_sequence) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    const auto it = requested_camera_vision_.find(camera_handle);
-    if (it == requested_camera_vision_.end()) return;
+void SharedDataHub::CameraInbox::acknowledge_vision(EntityId camera_handle,
+                                                    CameraVisionSetting setting,
+                                                    std::uint64_t applied_sequence) {
+    std::lock_guard<std::mutex> lock(state_update_mutex_);
+    const auto it = requested_vision_.find(camera_handle);
+    if (it == requested_vision_.end()) return;
     auto& slot = it->second[static_cast<std::size_t>(setting)];
     if (slot.sequence != 0 && slot.sequence <= applied_sequence) {
         slot = CameraVisionRequest{};
     }
 }
 
-void SharedDataHub::clear_camera_state_updates(EntityId camera_handle) {
-    std::lock_guard<std::mutex> lock(camera_state_update_mutex_);
-    pending_camera_state_updates_.erase(camera_handle);
-    requested_camera_vision_.erase(camera_handle);
+void SharedDataHub::CameraInbox::clear_state_updates(EntityId camera_handle) {
+    std::lock_guard<std::mutex> lock(state_update_mutex_);
+    pending_state_updates_.erase(camera_handle);
+    requested_vision_.erase(camera_handle);
 }
 
-void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
+void SharedDataHub::CameraInbox::enqueue_release(CameraReleaseCommand command) {
     if (command.camera_handle == 0) {
         return;
     }
 
-    clear_camera_state_updates(command.camera_handle);
+    clear_state_updates(command.camera_handle);
     // Fifo：同一相机多次释放不会被合并，顺序保持不变。
-    camera_releases_.push(command);
+    releases_.push(command);
+}
+
+std::vector<CameraReleaseCommand> SharedDataHub::CameraInbox::drain_releases() {
+    return releases_.drain();
+}
+
+void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command) {
+    camera_inbox_.enqueue_state_update(std::move(command));
+}
+
+std::vector<CameraStateUpdateCommand> SharedDataHub::drain_camera_state_updates() {
+    return camera_inbox_.drain_state_updates();
+}
+
+std::optional<CameraVisionRequest> SharedDataHub::requested_camera_vision(
+    EntityId camera_handle, CameraVisionSetting setting) const {
+    return camera_inbox_.requested_vision(camera_handle, setting);
+}
+
+void SharedDataHub::acknowledge_camera_vision(EntityId camera_handle,
+                                              CameraVisionSetting setting,
+                                              std::uint64_t applied_sequence) {
+    camera_inbox_.acknowledge_vision(camera_handle, setting, applied_sequence);
+}
+
+void SharedDataHub::clear_camera_state_updates(EntityId camera_handle) {
+    camera_inbox_.clear_state_updates(camera_handle);
+}
+
+void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
+    camera_inbox_.enqueue_release(command);
 }
 
 std::vector<CameraReleaseCommand> SharedDataHub::drain_camera_releases() {
-    return camera_releases_.drain();
+    return camera_inbox_.drain_releases();
 }
 
 

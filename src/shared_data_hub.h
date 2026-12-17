@@ -1134,25 +1134,47 @@ class SharedDataHub {
         mutable std::unordered_map<EntityId, std::shared_ptr<std::shared_mutex>> locks_;
     };
     ImageLeaseTable image_leases_;
-    // 相机姿态：LatestWins（拖拽在 120Hz 下只需最后一次），P5 起统一走 CommandBuffer
-    Kernel::CommandBuffer<CameraMoveCommand, CameraMoveKey,
-                          Kernel::CoalescePolicy::LatestWins>
-        camera_moves_;
+    class CameraInbox {
+       public:
+        void enqueue_move(CameraMoveCommand command);
+        std::vector<CameraMoveCommand> drain_moves();
+        [[nodiscard]] std::optional<CameraMoveCommand> peek_move(
+            EntityId camera_handle) const;
+
+        void enqueue_state_update(CameraStateUpdateCommand command);
+        std::vector<CameraStateUpdateCommand> drain_state_updates();
+        [[nodiscard]] std::optional<CameraStateUpdateCommand> peek_state_update(
+            EntityId camera_handle) const;
+        [[nodiscard]] std::optional<CameraVisionRequest> requested_vision(
+            EntityId camera_handle, CameraVisionSetting setting) const;
+        void acknowledge_vision(EntityId camera_handle, CameraVisionSetting setting,
+                                std::uint64_t applied_sequence);
+        void clear_state_updates(EntityId camera_handle);
+
+        void enqueue_release(CameraReleaseCommand command);
+        std::vector<CameraReleaseCommand> drain_releases();
+
+       private:
+        // 相机姿态：LatestWins（拖拽在 120Hz 下只需最后一次）。
+        Kernel::CommandBuffer<CameraMoveCommand, CameraMoveKey,
+                              Kernel::CoalescePolicy::LatestWins>
+            moves_;
+        // 相机释放：Fifo（不可合并 —— 创建/销毁顺序有意义）。
+        Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
+                              Kernel::CoalescePolicy::Fifo>
+            releases_;
+        mutable std::mutex state_update_mutex_;
+        std::unordered_map<EntityId, CameraStateUpdateCommand> pending_state_updates_;
+        // 每台相机每个 setting 一份请求值：drain 之后保留，直到渲染线程确认或丢弃。
+        std::unordered_map<EntityId, std::array<CameraVisionRequest, kCameraVisionSettingCount>>
+            requested_vision_;
+        std::uint64_t state_update_sequence_{0};
+    };
+    CameraInbox camera_inbox_;
     // 默认 surface：标量 + 版本号，不占命令队列（Optics 每 tick 比对版本）。
     mutable std::mutex default_surface_mutex_;
     DefaultSurfaceUpdate default_surface_{};
     std::uint64_t default_surface_version_{0};
-    mutable std::mutex camera_state_update_mutex_;
-    std::unordered_map<EntityId, CameraStateUpdateCommand>
-        pending_camera_state_updates_;
-    // 每台相机每个 setting 一份请求值：drain 之后保留，直到渲染线程确认或丢弃。
-    std::unordered_map<EntityId, std::array<CameraVisionRequest, kCameraVisionSettingCount>>
-        requested_camera_vision_;
-    std::uint64_t camera_state_update_sequence_{0};
-    // 相机释放：Fifo（不可合并 —— 创建/销毁顺序有意义），P5 起统一走 CommandBuffer
-    Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
-                          Kernel::CoalescePolicy::Fifo>
-        camera_releases_;
     mutable std::mutex viewport_ui_mutex_;
     std::unordered_map<EntityId, ViewportUiState> viewport_ui_states_;
 };
