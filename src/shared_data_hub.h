@@ -1063,9 +1063,20 @@ class SharedDataHub {
     /// 远端 CEF 重构引入：直接写/清 session store 里的指针状态
 
    private:
+    class CameraSnapshotStore {
+       public:
+        void publish();
+        void seed(EntityId camera_handle, const CameraDevice& device);
+        void remove(EntityId camera_handle);
+        [[nodiscard]] std::optional<CameraSnapshotRow> row(EntityId camera_handle) const;
+
+       private:
+        Kernel::SnapshotChannel<CameraSnapshot> snapshot_;
+    };
+
     mutable std::mutex actor_metadata_mutex_;
     std::unordered_map<EntityId, std::string> actor_guids_;
-    Kernel::SnapshotChannel<CameraSnapshot> camera_snapshot_;
+    CameraSnapshotStore camera_snapshots_;
     Kernel::CommandBuffer<TransformUpdateCommand, TransformUpdateKey,
                           Kernel::CoalescePolicy::LatestWins>
         transform_updates_;

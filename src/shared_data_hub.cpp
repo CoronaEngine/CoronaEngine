@@ -224,9 +224,9 @@ CameraSnapshotRow make_camera_row(EntityId handle, const CameraDevice& camera) {
 }  // namespace
 
 
-void SharedDataHub::publish_camera_snapshot() {
+void SharedDataHub::CameraSnapshotStore::publish() {
     CameraSnapshot snapshot;
-    snapshot.tick = camera_snapshot_.revision() + 1;
+    snapshot.tick = snapshot_.revision() + 1;
     auto cameras = Ecs::all_components<Corona::CameraDevice>();
     for (auto camera_it = cameras.begin(); camera_it != cameras.end(); ++camera_it) {
         const auto handle = camera_it.id();
@@ -235,11 +235,11 @@ void SharedDataHub::publish_camera_snapshot() {
         }
         snapshot.rows.push_back(make_camera_row(handle, *camera_it));
     }
-    camera_snapshot_.publish(std::move(snapshot));
+    snapshot_.publish(std::move(snapshot));
 }
 
-
-void SharedDataHub::seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device) {
+void SharedDataHub::CameraSnapshotStore::seed(EntityId camera_handle,
+                                              const CameraDevice& device) {
     if (camera_handle == 0) {
         return;
     }
@@ -250,7 +250,7 @@ void SharedDataHub::seed_camera_snapshot(EntityId camera_handle, const CameraDev
     const CameraSnapshotRow seeded = make_camera_row(camera_handle, device);
 
     CameraSnapshot next;
-    if (auto current = camera_snapshot_.read()) {
+    if (auto current = snapshot_.read()) {
         next = *current;
     }
     auto it = std::find_if(next.rows.begin(), next.rows.end(),
@@ -262,15 +262,15 @@ void SharedDataHub::seed_camera_snapshot(EntityId camera_handle, const CameraDev
     } else {
         *it = seeded;
     }
-    camera_snapshot_.publish(std::move(next));
+    snapshot_.publish(std::move(next));
 }
 
-void SharedDataHub::remove_camera_snapshot_row(EntityId camera_handle) {
+void SharedDataHub::CameraSnapshotStore::remove(EntityId camera_handle) {
     if (camera_handle == 0) {
         return;
     }
 
-    auto current = camera_snapshot_.read();
+    auto current = snapshot_.read();
     if (!current) {
         return;
     }
@@ -282,15 +282,16 @@ void SharedDataHub::remove_camera_snapshot_row(EntityId camera_handle) {
                                    }),
                     next.rows.end());
     if (next.rows.size() != before) {
-        camera_snapshot_.publish(std::move(next));
+        snapshot_.publish(std::move(next));
     }
 }
 
-std::optional<CameraSnapshotRow> SharedDataHub::camera_row(EntityId camera_handle) const {
+std::optional<CameraSnapshotRow> SharedDataHub::CameraSnapshotStore::row(
+    EntityId camera_handle) const {
     if (camera_handle == 0) {
         return std::nullopt;
     }
-    auto snapshot = camera_snapshot_.read();
+    auto snapshot = snapshot_.read();
     if (!snapshot) {
         return std::nullopt;
     }
@@ -300,6 +301,22 @@ std::optional<CameraSnapshotRow> SharedDataHub::camera_row(EntityId camera_handl
         }
     }
     return std::nullopt;
+}
+
+void SharedDataHub::publish_camera_snapshot() {
+    camera_snapshots_.publish();
+}
+
+void SharedDataHub::seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device) {
+    camera_snapshots_.seed(camera_handle, device);
+}
+
+void SharedDataHub::remove_camera_snapshot_row(EntityId camera_handle) {
+    camera_snapshots_.remove(camera_handle);
+}
+
+std::optional<CameraSnapshotRow> SharedDataHub::camera_row(EntityId camera_handle) const {
+    return camera_snapshots_.row(camera_handle);
 }
 
 CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
