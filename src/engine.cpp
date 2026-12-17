@@ -16,6 +16,7 @@
 #include <systems/network/network_commands.h>
 #include <systems/optics/environment_commands.h>
 #include <systems/optics/optics_commands.h>
+#include <systems/script/script_input.h>
 #include <systems/acoustics/acoustics_commands.h>
 #include <systems/ui/ui_commands.h>
 #include <systems/mechanics/mechanics_commands.h>
@@ -241,6 +242,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<Corona::DisplaySurfaceCommandChannel>();
     context_->add<Corona::UiCommandChannel>();
     context_->add<Corona::Editor::SignalMailbox>();
+    Corona::Systems::UI::install_script_input_queue(*context_);
     context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
 

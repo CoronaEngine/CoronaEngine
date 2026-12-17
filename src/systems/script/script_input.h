@@ -4,6 +4,10 @@
 #include <string>
 #include <vector>
 
+namespace Corona {
+class RuntimeContext;
+}
+
 namespace Corona::Systems::UI {
 
 // Owned SDL/Web input consumed by the Python runtime. No CEF or JSON types.
@@ -41,6 +45,10 @@ struct InputEvent {
 // SDL input has no Web context and uses the same queue without a guard.
 void enqueue_input_event(InputEvent event, std::function<bool()> current = {});
 std::vector<InputEvent> drain_input_events();
+
+/// Install the input queue into the active runtime's context. Called by EngineRuntime during
+/// assembly; callers outside a runtime fall back to the process queue.
+void install_script_input_queue(Corona::RuntimeContext& context);
 
 // Game input ownership. 0 = gameplay: SDL events go into this queue and the Web page
 // receives none. 1 = ui: SDL events still go to the Web page (menus, text fields) and
