@@ -391,21 +391,38 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
     return view;
 }
 
-void SharedDataHub::enqueue_transform_update(TransformUpdateCommand command) {
+void SharedDataHub::TransformInbox::enqueue(TransformUpdateCommand command) {
     if (command.transform_handle == 0 || command.fields == TransformField::None) {
         return;
     }
     // LatestWins：同一个 transform 只保留最后一条，出队时按 CommandBuffer 内部
     // 单调序列排序，因此应用顺序与生产者线程的调度顺序无关。
-    transform_updates_.push(command);
+    updates_.push(command);
+}
+
+std::vector<TransformUpdateCommand> SharedDataHub::TransformInbox::drain() {
+    return updates_.drain();
+}
+
+void SharedDataHub::TransformInbox::erase(EntityId transform_handle) {
+    updates_.erase(transform_handle);
+}
+
+std::optional<TransformUpdateCommand> SharedDataHub::TransformInbox::peek(
+    EntityId transform_handle) const {
+    return updates_.peek(transform_handle);
+}
+
+void SharedDataHub::enqueue_transform_update(TransformUpdateCommand command) {
+    transform_inbox_.enqueue(command);
 }
 
 std::vector<TransformUpdateCommand> SharedDataHub::drain_transform_updates() {
-    return transform_updates_.drain();
+    return transform_inbox_.drain();
 }
 
 void SharedDataHub::clear_transform_updates(EntityId transform_handle) {
-    transform_updates_.erase(transform_handle);
+    transform_inbox_.erase(transform_handle);
 }
 
 void SharedDataHub::TransformSnapshotStore::publish() {
@@ -540,7 +557,7 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
     }
 
     std::optional<TransformSnapshotRow> view = transform_row(transform_handle);
-    if (auto pending = transform_updates_.peek(transform_handle)) {
+    if (auto pending = transform_inbox_.peek(transform_handle)) {
         if (!view.has_value()) {
             view.emplace();
             view->handle = transform_handle;

@@ -1086,9 +1086,20 @@ class SharedDataHub {
         Kernel::SnapshotChannel<TransformSnapshot> snapshot_;
     };
 
-    Kernel::CommandBuffer<TransformUpdateCommand, TransformUpdateKey,
-                          Kernel::CoalescePolicy::LatestWins>
-        transform_updates_;
+    class TransformInbox {
+       public:
+        void enqueue(TransformUpdateCommand command);
+        std::vector<TransformUpdateCommand> drain();
+        void erase(EntityId transform_handle);
+        [[nodiscard]] std::optional<TransformUpdateCommand> peek(
+            EntityId transform_handle) const;
+
+       private:
+        Kernel::CommandBuffer<TransformUpdateCommand, TransformUpdateKey,
+                              Kernel::CoalescePolicy::LatestWins>
+            updates_;
+    };
+    TransformInbox transform_inbox_;
     TransformSnapshotStore transform_snapshots_;
 
     class GeometrySceneSnapshotStore {
