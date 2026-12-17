@@ -31,11 +31,15 @@
 
 #include <ecs/structural_commands.h>
 
+#include <kernel/command/command_boundary.h>
+#include <kernel/core/runtime_context.h>
+
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -747,6 +751,172 @@ void test_non_blocking_submission_returns_a_ticket_before_the_dag_applies() {
     channel.on_dag_started();
 }
 
+/// 单帧预算之外留在 carryover_ 的异步票据，停机时必须全部结算，且之后的边界不能再应用。
+void test_async_carryover_tickets_are_settled_on_stop() {
+    std::size_t budget = 8;
+    if (const char* raw = std::getenv("CORONA_ECS_STRUCTURAL_APPLY_PER_TICK")) {
+        const long parsed = std::strtol(raw, nullptr, 10);
+        if (parsed > 0 && parsed <= 4096) {
+            budget = static_cast<std::size_t>(parsed);
+        }
+    }
+    if (budget > 256) {
+        std::printf("  [carryover] skipped: apply budget %zu is too large for this fixture\n",
+                    budget);
+        return;
+    }
+    const std::size_t count = budget + 2;
+
+    Corona::RuntimeContext context;
+    auto& channel = context.add<StructuralCommandChannel>();
+    (void)context.add<Corona::Kernel::CommandBoundary>();
+    channel.clear_no_progress_budget_override();
+    channel.set_no_progress_budget(600ms);
+    channel.on_dag_started();
+    channel.affinity().reset();
+
+    const auto before = entity_count();
+    std::vector<std::shared_ptr<Corona::Ecs::StructuralRequest>> tickets;
+    tickets.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        tickets.push_back(Corona::Ecs::submit_structural_command_async(
+            Corona::Ecs::StructuralPayload{make_payload(0xCA00 + i)},
+            "carryover_async", false));
+    }
+
+    // 一次边界会把整批 drain 到 carryover_，但只应用每帧预算内的命令。
+    Corona::Ecs::apply_pending_structural_commands();
+
+    std::size_t ready_after_first = 0;
+    std::size_t failed_after_first = 0;
+    for (const auto& ticket : tickets) {
+        if (ticket && ticket->ready()) {
+            ++ready_after_first;
+            if (!ticket->result().ok()) {
+                ++failed_after_first;
+            }
+        }
+    }
+    CHECK(ready_after_first == budget);
+    CHECK(failed_after_first == 0);
+    CHECK(entity_count() == before + budget);
+
+    channel.on_dag_stopping("carryover test shutdown");
+
+    std::size_t ready_after_stop = 0;
+    std::size_t failed_after_stop = 0;
+    for (const auto& ticket : tickets) {
+        if (ticket && ticket->ready()) {
+            ++ready_after_stop;
+            if (!ticket->result().ok()) {
+                ++failed_after_stop;
+            }
+        }
+    }
+    CHECK(ready_after_stop == count);
+    CHECK(failed_after_stop == count - budget);
+    const auto after_stop_entities = entity_count();
+    CHECK(after_stop_entities == before + budget);
+
+    // 停机后的边界不能再把剩余 carryover 写进 world。
+    Corona::Ecs::apply_pending_structural_commands();
+    CHECK(entity_count() == after_stop_entities);
+}
+
+/// 异步票据在闩锁打开时立即失败；队列满时也立即失败，不阻塞调用方。
+void test_async_submission_edge_rejections() {
+    {
+        Corona::RuntimeContext context;
+        auto& channel = context.add<StructuralCommandChannel>();
+        (void)context.add<Corona::Kernel::CommandBoundary>();
+        channel.on_dag_started();
+        channel.affinity().reset();
+        channel.mark_unresponsive();
+
+        auto ticket = Corona::Ecs::submit_structural_command_async(
+            Corona::Ecs::StructuralPayload{make_payload(0xD001)}, "async_unresponsive", false);
+        CHECK(ticket != nullptr);
+        CHECK(ticket->ready());
+        CHECK(!ticket->result().ok());
+    }
+
+    {
+        Corona::RuntimeContext context;
+        auto& channel = context.add<StructuralCommandChannel>();
+        (void)context.add<Corona::Kernel::CommandBoundary>();
+        channel.on_dag_started();
+        channel.affinity().reset();
+
+        const std::size_t capacity = channel.commands().capacity();
+        for (std::size_t i = 0; i < capacity; ++i) {
+            CHECK(channel.commands().push(Corona::Ecs::StructuralCommand{}));
+        }
+        CHECK(!channel.commands().push(Corona::Ecs::StructuralCommand{}));
+
+        auto ticket = Corona::Ecs::submit_structural_command_async(
+            Corona::Ecs::StructuralPayload{make_payload(0xD002)}, "async_queue_full", false);
+        CHECK(ticket != nullptr);
+        CHECK(ticket->ready());
+        CHECK(!ticket->result().ok());
+        channel.commands().clear();
+    }
+}
+
+/// 异步票据被调用方放弃后，拥有者必须跳过应用；直接应用的两条路径返回已结算票据。
+void test_async_abandon_and_inline_tickets() {
+    {
+        Corona::RuntimeContext context;
+        auto& channel = context.add<StructuralCommandChannel>();
+        (void)context.add<Corona::Kernel::CommandBoundary>();
+        channel.on_dag_started();
+        channel.affinity().reset();
+
+        const auto before = entity_count();
+        auto ticket = Corona::Ecs::submit_structural_command_async(
+            Corona::Ecs::StructuralPayload{make_payload(0xD003)}, "async_abandon", false);
+        CHECK(ticket != nullptr);
+        CHECK(!ticket->ready());
+        const auto abandoned = ticket->abandon("abandoned by test");
+        CHECK(!abandoned.ok());
+        CHECK(ticket->ready());
+
+        Corona::Ecs::apply_pending_structural_commands();
+        CHECK(entity_count() == before);
+        CHECK(ticket->result().error == "abandoned by test");
+    }
+
+    {
+        Corona::RuntimeContext context;
+        auto& channel = context.add<StructuralCommandChannel>();
+        (void)context.add<Corona::Kernel::CommandBoundary>();
+        const auto before = entity_count();
+
+        // No owner has been announced: the calling thread applies directly.
+        auto ticket = Corona::Ecs::submit_structural_command_async(
+            Corona::Ecs::StructuralPayload{make_payload(0xD004)}, "async_pre_assembly", false);
+        CHECK(ticket != nullptr);
+        CHECK(ticket->ready());
+        CHECK(ticket->result().ok());
+        CHECK(entity_count() == before + 1);
+    }
+
+    {
+        Corona::RuntimeContext context;
+        auto& channel = context.add<StructuralCommandChannel>();
+        (void)context.add<Corona::Kernel::CommandBoundary>();
+        channel.on_dag_started();
+        channel.affinity().bind_to_current_thread();
+        const auto before = entity_count();
+
+        auto ticket = Corona::Ecs::submit_structural_command_async(
+            Corona::Ecs::StructuralPayload{make_payload(0xD005)}, "async_owner_inline", false);
+        CHECK(ticket != nullptr);
+        CHECK(ticket->ready());
+        CHECK(ticket->result().ok());
+        CHECK(entity_count() == before + 1);
+    }
+}
+
 /// 批量创建成本：N=200 个 actor 通过**公开 API** 创建/销毁的实测墙钟。
 ///
 /// 同步应答契约意味着每个请求要等一次 tick 边界：这条用例量出"每个结构命令
@@ -853,6 +1023,9 @@ int main() {
     test_the_owner_thread_applies_inline();
     test_the_owner_thread_cannot_create_once_shutdown_begins();
     test_non_blocking_submission_returns_a_ticket_before_the_dag_applies();
+    test_async_carryover_tickets_are_settled_on_stop();
+    test_async_submission_edge_rejections();
+    test_async_abandon_and_inline_tickets();
     test_bulk_creation_cost_through_the_public_api();
 
     if (g_failures == 0) {

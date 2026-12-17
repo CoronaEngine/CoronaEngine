@@ -754,47 +754,75 @@ class StructuralCommandChannel {
 
     /// 应用入站结构命令（tick 边界阶段）。返回是否真的应用了命令。
     bool apply_pending() {
+        // 停机后不再发布心跳，也不再应用 carryover / 新命令。停机结算负责把票据全部
+        // 结算并清空 carryover；这里的早退让停机后的边界成为无操作。
+        if (stopped()) {
+            return false;
+        }
+
         // 心跳在 drain **之前**发布，而且**队列为空也发**：等待方要的是"边界在推进"
         // 这个事实，不是"队列被消费过"。所有边界应用器都经由这里，因此自动满足
         // "必须 beat"的契约。
         publish_tick_boundary();
 
         bool applied_any = false;
-        auto incoming = commands_.drain();
-        if (!incoming.empty()) {
-            carryover_.insert(carryover_.end(),
-                              std::make_move_iterator(incoming.begin()),
-                              std::make_move_iterator(incoming.end()));
-        }
-        const std::size_t budget = apply_budget_per_tick();
-        const std::size_t count = std::min(budget, carryover_.size());
-        if (count > 0) {
-            applied_any = true;
-            for (std::size_t index = 0; index < count; ++index) {
-                auto& command = carryover_[index];
-                auto request = command.request;
-                if (!request) {
-                    continue;
-                }
-                try {
-                    const bool applied = request->apply(
-                        [&command]() { return apply_structural_payload(command.payload); });
-                    if (!applied && request->abandoned()) {
-                        // 等待方已放弃（卡死 / 停机）：命令被跳过，不创建无人签收的实体。
-                        // 成功与失败都由等待方结算时各记一次，这里不重复计数。
-                        record_abandoned();
-                    }
-                } catch (const std::exception& error) {
-                    // settle_failure 唤醒等待方，由它记一次 failed。
-                    request->settle_failure(std::string{"structural command failed: "} + error.what());
-                    CFW_LOG_ERROR("[Ecs/StructuralCommand] {} failed: {}", command.what, error.what());
-                } catch (...) {
-                    request->settle_failure("structural command failed: unknown exception");
-                    CFW_LOG_ERROR("[Ecs/StructuralCommand] {} failed: unknown exception", command.what);
-                }
+        {
+            // carryover 只应由拥有者线程推进，但 fail_pending() 由 DAG 停止钩子从其它
+            // 线程调用；两侧用同一把锁，确保停机不会与正在执行的批次竞争，也不会漏掉
+            // 已经 drain 进 carryover 的异步票据。
+            std::lock_guard carryover_lock(carryover_mutex_);
+            if (stopped()) {
+                return false;
             }
-            carryover_.erase(carryover_.begin(),
-                             carryover_.begin() + static_cast<std::ptrdiff_t>(count));
+
+            auto incoming = commands_.drain();
+            if (!incoming.empty()) {
+                carryover_.insert(carryover_.end(),
+                                  std::make_move_iterator(incoming.begin()),
+                                  std::make_move_iterator(incoming.end()));
+            }
+            const std::size_t budget = apply_budget_per_tick();
+            const std::size_t count = std::min(budget, carryover_.size());
+            std::size_t processed = 0;
+            if (count > 0) {
+                for (; processed < count; ++processed) {
+                    if (stopped()) {
+                        break;
+                    }
+                    auto& command = carryover_[processed];
+                    auto request = command.request;
+                    if (!request) {
+                        continue;
+                    }
+                    try {
+                        const bool applied = request->apply(
+                            [&command]() { return apply_structural_payload(command.payload); });
+                        if (!applied && request->abandoned()) {
+                            // 等待方已放弃（卡死 / 停机）：命令被跳过，不创建无人签收的实体。
+                            // 成功与失败都由等待方结算时各记一次，这里不重复计数。
+                            record_abandoned();
+                        }
+                    } catch (const std::exception& error) {
+                        // settle_failure 唤醒等待方，由它记一次 failed。
+                        request->settle_failure(std::string{"structural command failed: "} + error.what());
+                        CFW_LOG_ERROR("[Ecs/StructuralCommand] {} failed: {}", command.what, error.what());
+                    } catch (...) {
+                        request->settle_failure("structural command failed: unknown exception");
+                        CFW_LOG_ERROR("[Ecs/StructuralCommand] {} failed: unknown exception", command.what);
+                    }
+                }
+                if (processed > 0) {
+                    applied_any = true;
+                }
+                carryover_.erase(carryover_.begin(),
+                                 carryover_.begin() + static_cast<std::ptrdiff_t>(processed));
+            }
+        }
+
+        // 如果本批次期间停机入口已关闭，把剩余的延迟销毁和边界任务交给停机结算/下一次
+        // 运行处理，不再继续写 world。
+        if (stopped()) {
+            return applied_any;
         }
 
         // 延迟销毁：同一个边界内、在**创建之后**应用（绝不销毁刚创建的东西），
@@ -826,8 +854,17 @@ class StructuralCommandChannel {
     /// 延迟销毁没有等待方，不能计入这个数（否则 `settled_on_stop` 会虚高）；
     /// 它们随 world 一起消失，只记一条带数量的诊断。
     std::size_t fail_pending(std::string_view reason) {
-        auto commands = commands_.drain();
         std::size_t settled = 0;
+        {
+            std::lock_guard carryover_lock(carryover_mutex_);
+            for (auto& command : carryover_) {
+                if (command.request && command.request->settle_failure(std::string(reason))) {
+                    ++settled;
+                }
+            }
+            carryover_.clear();
+        }
+        auto commands = commands_.drain();
         for (auto& command : commands) {
             if (!command.request) {
                 continue;
@@ -1079,6 +1116,7 @@ class StructuralCommandChannel {
         mutate(stats_);
     }
 
+    mutable std::mutex carryover_mutex_;
     std::vector<StructuralCommand> carryover_;
 
     [[nodiscard]] static std::size_t apply_budget_per_tick() noexcept {

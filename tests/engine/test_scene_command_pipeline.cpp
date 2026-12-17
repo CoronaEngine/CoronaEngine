@@ -58,6 +58,7 @@ void test_pipeline_diagnostics_aggregate_the_four_channels() {
     auto& scene = context.add<Corona::SceneCommandChannel>();
     auto& mechanics = context.add<Corona::MechanicsStructuralChannel>();
     auto& environment = context.add<Corona::EnvironmentCommandChannel>();
+    (void)context.add<Corona::Kernel::CommandBoundary>();
     auto& pipeline = context.add<Corona::SceneCommandPipeline>();
     (void)structural;
     (void)mechanics;
@@ -135,10 +136,29 @@ int main() {
         channel.set_no_progress_budget(std::chrono::milliseconds{123});
         const auto expected_budget = std::chrono::milliseconds{123};
         CHECK(pipeline.no_progress_budget() == expected_budget);
+        pipeline.clear_no_progress_budget_override();
+        CHECK(!pipeline.no_progress_budget_is_override());
 
-        pipeline.on_dag_stopping("test");
+        pipeline.notify_tick_boundary_installed();
+        CHECK(pipeline.tick_boundary_installed());
+
+        pipeline.mark_unresponsive();
+        CHECK(pipeline.unresponsive());
+        pipeline.publish_tick_boundary();
+        CHECK(!pipeline.unresponsive());
+
+        auto pending = Corona::Ecs::submit_structural_command_async(
+            Corona::Ecs::StructuralPayload{Corona::Ecs::CreateTransformPayload{}},
+            "pipeline_stop", false);
+        CHECK(pending != nullptr);
+        CHECK(!pending->ready());
+
+        const auto settled = pipeline.on_dag_stopping("test");
+        CHECK(settled == 1);
         CHECK(pipeline.stopped());
         CHECK(channel.stopped());
+        CHECK(pending->ready());
+        CHECK(!pending->result().ok());
 
         channel.on_dag_started();
         CHECK(!pipeline.stopped());

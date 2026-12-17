@@ -236,6 +236,19 @@ def test_structural_commands_are_applied_before_scene_commands_in_the_tick_bound
         "engine.cpp must delegate its tick boundary hook to the shared pipeline")
 
 
+def test_both_runtimes_register_the_command_boundary_before_the_pipeline():
+    # The channel and pipeline resolve lifecycle state through CommandBoundary. If a runtime
+    # forgets to own it, a stale process-global boundary state leaks across runtimes.
+    for name in ("src/engine.cpp", "src/scene_runtime.cpp"):
+        text = read(ROOT / name)
+        boundary = text.find("context_->add<Kernel::CommandBoundary>()")
+        pipeline = text.find("context_->add<SceneCommandPipeline>()")
+        assert boundary != -1, f"{name} must register the shared command boundary"
+        assert pipeline != -1, f"{name} must register the scene command pipeline"
+        assert boundary < pipeline, (
+            f"{name} must register CommandBoundary before SceneCommandPipeline")
+
+
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.
@@ -280,10 +293,18 @@ def test_the_create_wait_is_liveness_based_not_wall_clock():
     policy = read(ROOT / "src" / "kernel" / "command" / "command_wait_policy.h")
     assert "kDefaultNoProgressBudgetMs = 10'000" in policy, (
         "the shared wait-policy header must keep the default no-progress budget at 10s")
-    # Every boundary applier goes through the beating applier, so a slow tick keeps the
-    # heartbeat alive and a stuck DAG eventually trips the no-progress budget.
-    assert "publish_tick_boundary()" in channel.split("bool apply_pending()")[1].split("}")[0], (
-        "apply_pending() must publish the heartbeat before draining")
+    # Running boundary appliers publish heartbeat before draining, so a slow tick keeps it
+    # alive and a stuck DAG eventually trips the no-progress budget. A stopped boundary now
+    # returns before publishing; only check ordering inside the apply path.
+    apply_start = channel.find("bool apply_pending()")
+    assert apply_start != -1
+    apply_body = channel[apply_start:]
+    published = apply_body.find("publish_tick_boundary()")
+    drained = apply_body.find("auto incoming = commands_.drain()")
+    assert published != -1, "apply_pending() must publish the heartbeat for running boundaries"
+    assert drained != -1
+    assert published < drained, (
+        "apply_pending() must publish the heartbeat before draining its incoming commands")
 
     # Assembly must tell the channel that an owner is coming; before that, structural
     # requests apply on the calling thread (no second writer exists yet).
