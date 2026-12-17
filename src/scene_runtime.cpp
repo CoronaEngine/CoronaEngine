@@ -5,7 +5,6 @@
 #include <ecs/structural_commands.h>
 #include <ecs/world.h>
 #include <kernel/core/kernel_context.h>
-#include <kernel/command/command_boundary.h>
 #include <kernel/system/i_system_manager.h>
 #include <resource/resource_manager.h>
 #include <resource/types/audio.h>
@@ -27,7 +26,6 @@
 #include <systems/optics/optics_commands.h>
 #include <systems/optics/optics_system.h>
 #include <horizon/core/logging.h>
-#include <scene_command_pipeline.h>
 
 #include <memory>
 #include <string>

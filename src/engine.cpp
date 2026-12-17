@@ -1,6 +1,5 @@
 #include "engine.h"
 #include "runtime_support.h"
-#include <scene_command_pipeline.h>
 
 #include <concurrency/thread_pool.h>
 #include <ecs/actor_world.h>
@@ -8,7 +7,6 @@
 #include <ecs/world.h>
 #include <shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
-#include <kernel/command/command_boundary.h>
 #include <kernel/engine_events.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>

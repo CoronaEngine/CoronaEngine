@@ -12,6 +12,7 @@
 
 #include <kernel/command/command_buffer.h>
 
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <thread>
@@ -271,6 +272,53 @@ void test_multithreaded_producers_latest_wins() {
     CHECK(stats.dropped == 0);
 }
 
+void test_command_ticket_contract() {
+    using namespace std::chrono_literals;
+    using Corona::Kernel::CommandTicket;
+
+    {
+        CommandTicket ticket{1};
+        CHECK(!ticket.ready());
+        CHECK(ticket.apply([] { return std::uintptr_t{42}; }));
+        CHECK(ticket.ready());
+        CHECK(ticket.wait_slice(0ms));
+        const auto result = ticket.result();
+        CHECK(result.ok());
+        CHECK(result.handle == 42);
+        CHECK(result.error.empty());
+    }
+
+    {
+        CommandTicket ticket{2};
+        const auto abandoned = ticket.abandon("cancelled by test");
+        CHECK(abandoned.handle == 0);
+        CHECK(abandoned.error == "cancelled by test");
+        CHECK(ticket.ready());
+        CHECK(ticket.abandoned());
+        CHECK(!ticket.apply([] { return std::uintptr_t{99}; }));
+        CHECK(ticket.result().handle == 0);
+    }
+
+    {
+        CommandTicket ticket{3};
+        CHECK(ticket.apply([] { return std::uintptr_t{0}; }));
+        CHECK(ticket.ready());
+        CHECK(!ticket.result().ok());
+        CHECK(!ticket.result().error.empty());
+    }
+
+    {
+        CommandTicket ticket{4};
+        CHECK(ticket.settle_failure("stopping"));
+        CHECK(ticket.ready());
+        CHECK(!ticket.result().ok());
+        CHECK(ticket.result().error == "stopping");
+        CHECK(!ticket.settle_failure("stopping again"));
+        const auto same = ticket.settle_failure_result("ignored");
+        CHECK(same.error == "stopping");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -285,6 +333,7 @@ int main() {
     test_erase_drops_pending_for_key();
     test_multithreaded_producers_fifo();
     test_multithreaded_producers_latest_wins();
+    test_command_ticket_contract();
 
     if (g_failures == 0) {
         std::printf("OK: %d checks passed\n", g_checks);

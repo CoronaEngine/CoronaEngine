@@ -24,11 +24,15 @@
 /// @endcode
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <exception>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -256,6 +260,114 @@ class CommandBuffer {
     std::unordered_map<std::uintptr_t, Entry> latest_;               ///< LatestWins 专用
     mutable std::vector<Entry> scratch_;                             ///< drain 复用，避免每 tick 分配
     Stats stats_{};
+};
+
+/// 跨线程命令的结算槽：等待方与拥有者共享，拥有者持锁应用并结算。
+class CommandTicket {
+   public:
+    struct Result {
+        std::uintptr_t handle{0};  ///< 0 表示失败
+        std::string error;         ///< 失败原因（成功时为空）
+        [[nodiscard]] bool ok() const noexcept { return handle != 0; }
+    };
+
+    explicit CommandTicket(std::uint64_t id) noexcept : id_(id) {}
+
+    [[nodiscard]] std::uint64_t id() const noexcept { return id_; }
+
+    /// 是否已经结算（成功或失败）。供非阻塞提交方查询。
+    [[nodiscard]] bool ready() const {
+        std::lock_guard lock(mutex_);
+        return settled_;
+    }
+
+    /// 等待一个切片；返回 true 表示已结算（成功或失败）。
+    bool wait_slice(std::chrono::milliseconds slice) {
+        std::unique_lock lock(mutex_);
+        return cv_.wait_for(lock, slice, [this] { return settled_; });
+    }
+
+    /// 已结算的结果副本（未结算时是默认构造的失败值）。
+    [[nodiscard]] Result result() const {
+        std::lock_guard lock(mutex_);
+        return result_;
+    }
+
+    /// 等待方放弃；拥有者之后取到它也会跳过，不会产生无人签收的结果。
+    [[nodiscard]] Result abandon(std::string reason) {
+        {
+            std::lock_guard lock(mutex_);
+            if (settled_) {
+                return result_;
+            }
+            settled_ = true;
+            abandoned_ = true;
+            result_.handle = 0;
+            result_.error = std::move(reason);
+        }
+        cv_.notify_all();
+        return result();
+    }
+
+    /// 拥有者线程：持锁应用并结算。已放弃 / 已结算时返回 false。
+    template <typename Apply>
+    bool apply(Apply&& apply) {
+        std::unique_lock lock(mutex_);
+        if (settled_) {
+            return false;
+        }
+        try {
+            result_.handle = apply();
+            if (result_.handle == 0) {
+                result_.error = "command returned an invalid handle";
+            }
+        } catch (const std::exception& error) {
+            result_.handle = 0;
+            result_.error = std::string{"exception while applying the command: "} +
+                            error.what();
+        } catch (...) {
+            result_.handle = 0;
+            result_.error = "unknown exception while applying the command";
+        }
+        settled_ = true;
+        lock.unlock();
+        cv_.notify_all();
+        return true;
+    }
+
+    /// 停机结算（任意线程）。返回本次是否真的结算了一个在途请求。
+    bool settle_failure(std::string reason) {
+        {
+            std::lock_guard lock(mutex_);
+            if (settled_) {
+                return false;
+            }
+            settled_ = true;
+            result_.handle = 0;
+            result_.error = std::move(reason);
+        }
+        cv_.notify_all();
+        return true;
+    }
+
+    /// 停机式失败结算并取回结果。
+    [[nodiscard]] Result settle_failure_result(std::string reason) {
+        settle_failure(std::move(reason));
+        return result();
+    }
+
+    [[nodiscard]] bool abandoned() const {
+        std::lock_guard lock(mutex_);
+        return abandoned_;
+    }
+
+   private:
+    std::uint64_t id_{0};
+    mutable std::mutex mutex_;
+    std::condition_variable cv_;
+    bool settled_{false};
+    bool abandoned_{false};
+    Result result_{};
 };
 
 }  // namespace Corona::Kernel

@@ -218,7 +218,7 @@ def test_the_owner_files_still_exist():
 
 def test_structural_commands_are_applied_before_scene_commands_in_the_tick_boundary():
     # Scene membership commands must see the entities created in the same tick.
-    pipeline = read(ROOT / "src" / "scene_command_pipeline.cpp")
+    pipeline = read(ROOT / "src" / "runtime_support.cpp")
     phases = [
         "apply_pending_structural_commands",
         "apply_pending_scene_commands",
@@ -290,9 +290,8 @@ def test_the_create_wait_is_liveness_based_not_wall_clock():
         "the tick boundary must publish a heartbeat for the liveness wait")
     assert "no_progress_budget" in channel, (
         "structural waits must be bounded by a no-progress budget, not a wall-clock timeout")
-    policy = read(ROOT / "src" / "kernel" / "command" / "command_wait_policy.h")
-    assert "kDefaultNoProgressBudgetMs = 10'000" in policy, (
-        "the shared wait-policy header must keep the default no-progress budget at 10s")
+    assert "kDefaultNoProgressBudgetMs = 10'000" in channel, (
+        "the shared wait-policy block must keep the default no-progress budget at 10s")
     # Running boundary appliers publish heartbeat before draining, so a slow tick keeps it
     # alive and a stuck DAG eventually trips the no-progress budget. A stopped boundary now
     # returns before publishing; only check ordering inside the apply path.
@@ -318,8 +317,7 @@ def test_a_stuck_dag_does_not_multiply_the_wait_per_entity():
     # requests must fail immediately (the latch), and destroys must never wait - otherwise
     # a failed load's rollback costs N entities x budget on the CEF/main thread.
     channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
-    boundary = read(ROOT / "src" / "kernel" / "command" / "command_boundary.h")
-    assert "unresponsive_beat_" in boundary, (
+    assert "unresponsive_beat_" in channel, (
         "the latch must be stamped with the heartbeat, not a plain bool: a completed "
         "boundary has to invalidate it without a clear that can race")
     assert "kUnresponsiveReason" in channel and "DAG_UNRESPONSIVE" in channel

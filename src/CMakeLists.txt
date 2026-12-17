@@ -46,7 +46,6 @@ unset(_system_name)
 # ==============================================================================
 add_library(CoronaEngine STATIC
     scene_runtime.cpp
-    scene_command_pipeline.cpp
     runtime_support.cpp
         engine.cpp
         shared_data_hub.cpp
