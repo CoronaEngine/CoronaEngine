@@ -15,9 +15,9 @@ touched by a single thread. Every create/destroy/iterate/fetch from another thre
   (`sync_boundary.h::request_sync_frame`) and hands incoming remote state to the same
   boundary (`submit_remote_state`); the component reads/writes live in
   `src/systems/network/sync_boundary.cpp`, which is an owner-thread file (registered on
-  the structural channel's tick boundary). NOT clean yet: the header-only
-  `NetworkIdentityRegistry::register_actor()` (see `KNOWN_HEADER_VIOLATIONS`) still reads
-  components and its production caller runs on the network thread;
+  the structural channel's tick boundary). Network identity registration also uses an
+  owner identity request in that boundary; the network thread only publishes or updates
+  the resulting registry entry;
 - no non-owner exception remains: `EXCEPTIONS` is empty, and the one entry it had
   (`engine_runtime_api.cpp`) went away with that file. The structural-primitive scan
   was removed too: after the scene SDK landed it could not tell `Scene::create_camera`
@@ -35,9 +35,10 @@ Registry access is matched per line with the whole accessor family:
     Ecs::all_components<  Ecs::try_get  Ecs::try_get_const  Ecs::alive
 
 Network translation units are also matched against the owner-side convenience accessors
-(`Corona::find_*` / `try_*`): the header-only escape is documented in
-`KNOWN_HEADER_VIOLATIONS`, and a *.cpp* in `src/systems/network/` must not reintroduce
-those reads. The accessor family is not enforced engine-wide yet: many pre-existing
+(`Corona::find_*` / `try_*`): a *.cpp* in `src/systems/network/` must not reintroduce
+those reads. The network identity builder is now in the owner file, and the specific
+header guard below prevents it from moving back into `network_identity.h`.
+The accessor family is not enforced engine-wide yet: many pre-existing
 non-owner call sites read components through it (Tasks 5/6 territory), and adding them to
 the global list here would only pile up new allowances.
 
@@ -119,15 +120,8 @@ ACCESSOR_FAMILY = re.compile(
 
 # Known header-only violations the .cpp scanner cannot see. Each entry is a named
 # follow-up, not an allowance: the test asserts the file still exists so this note
-# cannot go stale silently.
-KNOWN_HEADER_VIOLATIONS = {
-    "src/systems/network/network_identity.h":
-        "NetworkIdentityRegistry::register_actor() reads ActorDevice / Profiles / "
-        "GeometryDevice / OpticsDevice / MechanicsDevice / AcousticsDevice through "
-        "find_*/try_*, and its production caller (the RegisterActorIdentity command in "
-        "network_system.cpp) is drained on the network thread. Out of Task 2 scope; "
-        "named follow-up in task-2-report.md §9",
-}
+# cannot go stale silently. Empty since the identity builder moved to the owner file.
+KNOWN_HEADER_VIOLATIONS = {}
 
 
 def relative(path: Path) -> str:
@@ -256,6 +250,17 @@ def test_both_runtimes_register_the_command_boundary_before_the_pipeline():
         assert pipeline != -1, f"{name} must register the scene command pipeline"
         assert boundary < pipeline, (
             f"{name} must register CommandBoundary before SceneCommandPipeline")
+
+
+def test_network_identity_builder_runs_on_the_owner_side():
+    header = read(ROOT / "src" / "systems" / "network" / "network_identity.h")
+    owner = read(ROOT / "src" / "systems" / "network" / "sync_boundary.cpp")
+    assert not ACCESSOR_FAMILY.search(header), (
+        "network_identity.h must not read components; move builder reads to the owner file")
+    assert "Ecs::" not in header, (
+        "network_identity.h must not contain direct ECS registry access")
+    assert "build_actor_identity" in owner, (
+        "the owner-side sync boundary must implement the identity builder")
 
 
 def test_both_runtimes_register_all_runtime_owned_command_channels():

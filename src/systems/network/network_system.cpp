@@ -358,15 +358,14 @@ bool NetworkSystem::initialize(Kernel::ISystemContext* ctx) {
     //（`Ecs::World` 没有同步；`Material` / `OpticsDevice` 是 DAG 私有状态，不发布）。
     // 把收口函数挂到结构命令通道的 tick 边界上：边界钩子由 engine.cpp / SceneRuntime
     // 安装，始终是同一条边界、同一个拥有者线程。网络线程在**每帧路径**上只负责
-    // 收发字节与 dirty/LWW 记账；身份注册
-    //（`NetworkIdentityRegistry::register_actor`）仍会读组件，是独立跟踪的遗留项。
+    // 收发字节与 dirty/LWW 记账；身份注册通过身份请求在同一条边界构建。
     if (Corona::Ecs::add_tick_boundary_task(
             &Corona::Network::apply_pending_sync_boundary)) {
         CFW_LOG_NOTICE(
             "NetworkSystem: sync serialization is served on the ECS tick boundary "
             "(the per-frame path no longer reads components on the network thread)");
     }
-    // DAG 停机时清掉"等下一次边界"的远端写入/帧请求：否则 DAG 重启后的第一条边界会把
+    // DAG 停机时清掉"等下一次边界"的远端写入/帧请求/身份请求：否则 DAG 重启后的第一条边界会把
     // 旧会话的写入落到已经复用的实体序号上。
     (void)Corona::Ecs::add_tick_boundary_stop_task(
         &Corona::Network::reset_sync_boundary_state);

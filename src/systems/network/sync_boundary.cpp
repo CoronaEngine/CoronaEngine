@@ -4,6 +4,7 @@
 #include <ecs/components.h>
 #include <ecs/structural_commands.h>
 #include <shared_data_hub.h>
+#include <systems/network/network_identity.h>
 #include <systems/optics/optics_commands.h>
 
 #include <horizon/core/logging.h>
@@ -68,6 +69,22 @@ struct FrameRequestCommand {
     std::string what;
 };
 
+/// 一次 actor 身份构建请求的结算槽 + 结果槽。
+struct IdentityExchange {
+    explicit IdentityExchange(std::uint64_t id) : slot(id) {}
+
+    Corona::Ecs::StructuralRequest slot;
+    /// 拥有者线程在持槽锁期间写入；等待方只在槽结算之后读。
+    std::optional<ActorNetworkIdentity> identity;
+};
+
+struct ActorIdentityRequestCommand {
+    std::shared_ptr<IdentityExchange> exchange;
+    std::string actor_guid;
+    EntityId actor_handle{0};
+    std::string what;
+};
+
 /// 入站写入的合并键：`storage` 高 8 位 + 实体序号。
 ///
 /// 实体序号是 63 位（`Ecs::seq_of`），这里取低 56 位已经远超任何真实场景；高位放
@@ -81,6 +98,91 @@ struct FrameRequestCommand {
                                          std::uint64_t entity_seq) noexcept {
     return (static_cast<std::uint64_t>(storage) << 56) |
            (entity_seq & 0x00FFFFFFFFFFFFFFull);
+}
+
+// ---------------------------------------------------------------------------
+// 拥有者线程：actor 身份构建（网络线程只通过身份请求等待结果）
+// ---------------------------------------------------------------------------
+
+[[nodiscard]] EntityId geometry_from_component_handles(
+    const ActorNetworkIdentity& identity) {
+    if (identity.optics_handle != 0) {
+        auto optics = Corona::find_optics(identity.optics_handle);
+        if (optics != nullptr && optics->geometry_handle != 0) {
+            return optics->geometry_handle;
+        }
+    }
+    if (identity.mechanics_handle != 0) {
+        auto mechanics = Corona::find_mechanics(identity.mechanics_handle);
+        if (mechanics != nullptr && mechanics->geometry_handle != 0) {
+            return mechanics->geometry_handle;
+        }
+    }
+    if (identity.acoustics_handle != 0) {
+        const auto* acoustics =
+            Corona::Ecs::try_get<Corona::AcousticsDevice>(identity.acoustics_handle);
+        if (acoustics != nullptr && acoustics->geometry_handle != 0) {
+            return acoustics->geometry_handle;
+        }
+    }
+    return 0;
+}
+
+[[nodiscard]] std::optional<ActorNetworkIdentity> build_actor_identity(
+    const std::string& actor_guid,
+    EntityId actor_handle) {
+    auto actor = Corona::find_actor(actor_handle);
+    const auto* actor_profiles = Corona::find_profiles(actor_handle);
+    if (actor == nullptr || actor_profiles == nullptr || actor_profiles->handles.empty()) {
+        return std::nullopt;
+    }
+
+    ActorNetworkIdentity out;
+    out.actor_guid = actor_guid;
+    out.actor_handle = actor_handle;
+    out.actor_seq = Corona::Ecs::seq_of(actor_handle);
+
+    out.profile_handle = actor_profiles->handles.front();
+    out.profile_seq = Corona::Ecs::seq_of(out.profile_handle);
+
+    const auto* profile = Corona::Ecs::try_get<Corona::ProfileDevice>(out.profile_handle);
+    if (profile == nullptr) return std::nullopt;
+
+    out.geometry_handle = profile->geometry_handle;
+    out.optics_handle = profile->optics_handle;
+    out.mechanics_handle = profile->mechanics_handle;
+    out.acoustics_handle = profile->acoustics_handle;
+
+    if (out.geometry_handle == 0) {
+        out.geometry_handle = geometry_from_component_handles(out);
+    }
+
+    if (out.geometry_handle != 0) {
+        out.geometry_seq = Corona::Ecs::seq_of(out.geometry_handle);
+        const auto* geometry = Corona::find_geometry(out.geometry_handle);
+        if (geometry != nullptr) {
+            out.transform_handle = geometry->transform_handle;
+            out.model_resource_handle = geometry->model_resource_handle;
+        }
+    }
+
+    if (out.transform_handle != 0) {
+        out.transform_seq = Corona::Ecs::seq_of(out.transform_handle);
+    }
+    if (out.model_resource_handle != 0) {
+        out.model_resource_seq = Corona::Ecs::seq_of(out.model_resource_handle);
+    }
+    if (out.optics_handle != 0) {
+        out.optics_seq = Corona::Ecs::seq_of(out.optics_handle);
+    }
+    if (out.mechanics_handle != 0) {
+        out.mechanics_seq = Corona::Ecs::seq_of(out.mechanics_handle);
+    }
+    if (out.acoustics_handle != 0) {
+        out.acoustics_seq = Corona::Ecs::seq_of(out.acoustics_handle);
+    }
+
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -421,6 +523,58 @@ class SyncBoundaryChannel {
         return std::move(exchange->frame);
     }
 
+    /// 网络线程：请求拥有者线程构建一个 actor 的同步身份并返回。
+    ///
+    /// 与帧请求使用同一套结构命令存活判据：DAG 停机/闩锁时立即失败；装配前和
+    /// 拥有者线程重入时直接构建。身份读取组件只发生在拥有者侧。
+    [[nodiscard]] std::optional<ActorNetworkIdentity> request_actor_identity(
+        const std::string& actor_guid,
+        EntityId actor_handle,
+        std::string_view what) {
+        auto& owner = Corona::Ecs::StructuralCommandChannel::instance();
+
+        if (owner.stopped()) {
+            CFW_LOG_WARNING(
+                "[Network/SyncBoundary] {} rejected: the systems DAG is not accepting "
+                "owner-thread work (stopped); no identity is built",
+                what);
+            return std::nullopt;
+        }
+
+        if (!owner.owner_expected() || owner.affinity().is_owner_thread()) {
+            return build_actor_identity(actor_guid, actor_handle);
+        }
+
+        if (owner.unresponsive()) {
+            CFW_LOG_DEBUG("[Network/SyncBoundary] {} rejected immediately: {}", what,
+                          Corona::Ecs::StructuralCommandChannel::kUnresponsiveReason);
+            return std::nullopt;
+        }
+
+        auto exchange = std::make_shared<IdentityExchange>(owner.next_request_id());
+        {
+            std::lock_guard lock(queue_mutex_);
+            identity_requests_.push_back(
+                ActorIdentityRequestCommand{exchange, actor_guid, actor_handle,
+                                            std::string{what}});
+        }
+
+        const auto outcome = owner.await(exchange->slot, what);
+        if (!outcome.result.ok()) {
+            if (outcome.abandoned) {
+                CFW_LOG_WARNING(
+                    "[Network/SyncBoundary] {} abandoned: {}; the late identity request "
+                    "is skipped",
+                    what, outcome.result.error);
+            } else {
+                CFW_LOG_WARNING("[Network/SyncBoundary] {} failed: {}", what,
+                                outcome.result.error);
+            }
+            return std::nullopt;
+        }
+        return std::move(exchange->identity);
+    }
+
     /// 网络线程：提交一条入站远端状态（不阻塞；应用发生在下一个 tick 边界）。
     [[nodiscard]] bool submit_remote_state(RemoteStateWrite write) {
         auto& owner = Corona::Ecs::StructuralCommandChannel::instance();
@@ -500,10 +654,12 @@ class SyncBoundaryChannel {
             return;
         }
 
+        std::deque<ActorIdentityRequestCommand> identity_requests;
         std::deque<FrameRequestCommand> frames;
         std::list<RemoteStateWrite> writes;
         {
             std::lock_guard lock(queue_mutex_);
+            identity_requests.swap(identity_requests_);
             frames.swap(frames_);
             writes.swap(writes_);
             write_index_.clear();
@@ -522,6 +678,21 @@ class SyncBoundaryChannel {
                     storage_label(write.storage),
                     static_cast<unsigned long long>(write.entity_seq));
             }
+        }
+
+        for (auto& request : identity_requests) {
+            if (!request.exchange) {
+                continue;
+            }
+            (void)request.exchange->slot.apply([&request]() -> EntityId {
+                auto identity = build_actor_identity(request.actor_guid, request.actor_handle);
+                if (!identity) {
+                    return 0;
+                }
+                request.exchange->identity = std::move(identity);
+                // 身份构建没有实体句柄：非 0 是"身份已构建"的结算标记。
+                return 1;
+            });
         }
 
         for (auto& command : frames) {
@@ -549,6 +720,7 @@ class SyncBoundaryChannel {
         writes_.clear();
         write_index_.clear();
         frames_.clear();
+        identity_requests_.clear();
     }
 
     [[nodiscard]] SyncBoundaryStats stats() const {
@@ -589,6 +761,7 @@ class SyncBoundaryChannel {
     }
 
     mutable std::mutex queue_mutex_;
+    std::deque<ActorIdentityRequestCommand> identity_requests_;
     std::deque<FrameRequestCommand> frames_;
     /// 入站队列用 `std::list` + 迭代器索引：合并时把旧节点摘掉、把最新值压到队尾，
     /// 这样"丢弃最旧"淘汰的是最旧的**写入**。`std::list` 的删除只让被删节点的迭代器
@@ -629,6 +802,25 @@ SyncBoundaryStats sync_boundary_stats() {
 
 void reset_sync_boundary_stats() {
     SyncBoundaryChannel::instance().reset_stats();
+}
+
+bool NetworkIdentityRegistry::register_actor(const std::string& actor_guid,
+                                              EntityId actor_handle,
+                                              bool locally_owned) {
+    if (actor_guid.empty() || actor_handle == 0) return false;
+
+    // 身份构建读 ECS；该工作只能在拥有者线程完成，调用线程等待边界结算。
+    auto identity = SyncBoundaryChannel::instance().request_actor_identity(
+        actor_guid, actor_handle, "network_register_actor_identity");
+    if (!identity) return false;
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    auto override_it = ownership_overrides_.find(actor_guid);
+    identity->locally_owned = override_it != ownership_overrides_.end()
+        ? override_it->second
+        : locally_owned;
+    actors_[actor_guid] = *identity;
+    return true;
 }
 
 }  // namespace Corona::Network

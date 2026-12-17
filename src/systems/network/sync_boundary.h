@@ -2,8 +2,8 @@
 
 /// 网络同步的**拥有者线程边界**（P1 / Task 2）。
 ///
-/// 语义类别：复合边界。出站帧请求是 Request（等待结构命令边界），入站远端写入是
-/// Command（不等待，按 key 合并）；不要把整个类型当单一命令通道。
+/// 语义类别：复合边界。出站帧请求和身份构建请求是 Request（等待结构命令边界），
+/// 入站远端写入是 Command（不等待，按 key 合并）；不要把整个类型当单一命令通道。
 ///
 /// 背景：`Ecs::World`（entt::registry）没有任何同步，网络线程既不能读也不能写它。
 /// 迁移前 `sync_engine.cpp` 直接在网络线程上遍历 `OpticsDevice` /
@@ -11,7 +11,7 @@
 /// `OpticsDevice` 还是 DAG 私有状态（spec §4.4），不能发布成对外数组，所以"序列化"
 /// 本身必须发生在组件所在线程上。
 ///
-/// 这条边界只做两件事，都跑在**拥有者线程**（DAG tick 边界）：
+/// 这条边界做三类拥有者线程工作，都跑在 **DAG tick 边界**：
 ///
 ///   - **出站**：`request_sync_frame()` 把一条"取一帧同步状态"的请求挂到 tick 边界上。
 ///     拥有者线程遍历组件、编码出线上字节、解析 actor guid，然后把整帧交回等待方；
@@ -29,13 +29,12 @@
 ///     队列有固定上限并按 `(storage, entity_seq)` 合并（同一实体保留最新值），
 ///     溢出丢最旧并计数；会话停止/引擎关停时整体清空（`reset_sync_boundary_state()`）。
 ///
+///   - **身份构建**：`NetworkIdentityRegistry::register_actor()` 把 actor 身份的句柄/序号
+///     构建交给同一条边界（身份请求复用结构命令票据）；网络线程只接收构建好的身份并
+///     写入注册表，不读取组件。
+///
 /// 队列内部的锁只保护"入队/取走"，不保护组件：组件只在 `apply_pending_sync_boundary()`
 /// 里、拥有者线程上被读写。
-///
-/// **例外（独立跟踪，不在本边界内）**：`NetworkIdentityRegistry::register_actor()`
-/// 仍会在网络线程上读组件（身份注册命令的 drain），见
-/// `tests/tools/test_ecs_single_writer.py` 的 `KNOWN_HEADER_VIOLATIONS`。本边界收口的是
-/// **每帧同步路径**的读写，不是那条遗留注册路径。
 
 #include <systems/network/protocol.h>
 #include <systems/network/sync_codec.h>

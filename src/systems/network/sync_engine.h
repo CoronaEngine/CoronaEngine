@@ -26,9 +26,9 @@ struct SyncIdentityEntry;
  *    thread: component reads and wire encoding happen on the systems DAG's tick
  *    boundary (`sync_boundary.h::request_sync_frame`); incoming remote state is
  *    handed to the same boundary (`submit_remote_state`) and applied there.
- *    (Exception, tracked separately: `NetworkIdentityRegistry::register_actor()`
- *    still reads components when the identity registration command is drained —
- *    see `KNOWN_HEADER_VIOLATIONS` in tests/tools/test_ecs_single_writer.py.)
+ *    Identity registration (`NetworkIdentityRegistry::register_actor()`) uses the
+ *    same owner boundary to build the handle/sequence snapshot; the network thread
+ *    only stores the returned value in the mutex-protected registry.
  *  - This class keeps the network-thread-only work: per-entity hash snapshots
  *    (dirty detection), LWW versions and packet framing.
  */

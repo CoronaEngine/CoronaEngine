@@ -43,31 +43,25 @@ struct ActorNetworkIdentity {
  *     协作同步应用远端变更）；
  *   - 网络系统线程：每 tick 用 (storage_id, storage_seq) 反查 guid（sync engine），
  *     以及会话停止时的 clear()。
+ * 注册时的身份构建会通过 sync boundary 的 owner 请求完成，调用线程不读组件；
+ * 构建完成后仍需要在这里的 mutex_ 下更新表。
  * 因此 actors_ / ownership_overrides_ 的每一次访问都必须在 mutex_ 之下。此前没有任何
  * 同步：插入与全表扫描并发会在迭代中 rehash，clear() 与扫描并发更是直接的 UB。
  *
- * 锁序：mutex_ 之下**不得**再取 SharedDataHub 的槽位锁（build_identity() 在加锁前
- * 完成），所以本锁永远是最内层。
+ * 锁序：mutex_ 之下**不得**再取 SharedDataHub 的槽位锁（身份构建在加锁前由 owner
+ * 侧完成），所以本锁永远是最内层。
  */
 class NetworkIdentityRegistry {
 public:
     explicit NetworkIdentityRegistry(SharedDataHub& hub) : hub_(hub) {}
 
+    /// 注册 actor 身份。
+    ///
+    /// 身份句柄和序号在 owner 侧构建，再在这里写入受 mutex_ 保护的表；调用方可以像
+    /// 同步帧请求一样等待 tick 边界，但不会在调用线程读取 registry。
     bool register_actor(const std::string& actor_guid,
                         EntityId actor_handle,
-                        bool locally_owned = true) {
-        if (actor_guid.empty() || actor_handle == 0) return false;
-        // 句柄快照在锁外采集：build_identity 会取若干槽位锁。
-        auto identity = build_identity(actor_guid, actor_handle);
-        if (!identity) return false;
-        std::lock_guard<std::mutex> lock(mutex_);
-        auto override_it = ownership_overrides_.find(actor_guid);
-        identity->locally_owned = override_it != ownership_overrides_.end()
-            ? override_it->second
-            : locally_owned;
-        actors_[actor_guid] = *identity;
-        return true;
-    }
+                        bool locally_owned = true);
 
     std::optional<ActorNetworkIdentity> resolve_actor(
         const std::string& actor_guid) const {
@@ -158,86 +152,6 @@ public:
     }
 
 private:
-    std::optional<ActorNetworkIdentity> build_identity(
-        const std::string& actor_guid,
-        EntityId actor_handle) const {
-        auto actor = Corona::find_actor(actor_handle);
-        const auto* actor_profiles = Corona::find_profiles(actor_handle);
-        if (actor == nullptr || actor_profiles == nullptr || actor_profiles->handles.empty()) {
-            return std::nullopt;
-        }
-
-        ActorNetworkIdentity out;
-        out.actor_guid = actor_guid;
-        out.actor_handle = actor_handle;
-        out.actor_seq = Corona::Ecs::seq_of(actor_handle);
-
-        out.profile_handle = actor_profiles->handles.front();
-        out.profile_seq = Corona::Ecs::seq_of(out.profile_handle);
-
-        const auto* profile = Corona::Ecs::try_get<Corona::ProfileDevice>(out.profile_handle);
-        if (profile == nullptr) return std::nullopt;
-
-        out.geometry_handle = profile->geometry_handle;
-        out.optics_handle = profile->optics_handle;
-        out.mechanics_handle = profile->mechanics_handle;
-        out.acoustics_handle = profile->acoustics_handle;
-
-        if (out.geometry_handle == 0) {
-            out.geometry_handle = geometry_from_component_handles(out);
-        }
-
-        if (out.geometry_handle != 0) {
-            out.geometry_seq = Corona::Ecs::seq_of(out.geometry_handle);
-            const auto* geometry = Corona::find_geometry(out.geometry_handle);
-            if (geometry != nullptr) {
-                out.transform_handle = geometry->transform_handle;
-                out.model_resource_handle = geometry->model_resource_handle;
-            }
-        }
-
-        if (out.transform_handle != 0) {
-            out.transform_seq = Corona::Ecs::seq_of(out.transform_handle);
-        }
-        if (out.model_resource_handle != 0) {
-            out.model_resource_seq = Corona::Ecs::seq_of(out.model_resource_handle);
-        }
-        if (out.optics_handle != 0) {
-            out.optics_seq = Corona::Ecs::seq_of(out.optics_handle);
-        }
-        if (out.mechanics_handle != 0) {
-            out.mechanics_seq = Corona::Ecs::seq_of(out.mechanics_handle);
-        }
-        if (out.acoustics_handle != 0) {
-            out.acoustics_seq = Corona::Ecs::seq_of(out.acoustics_handle);
-        }
-
-        return out;
-    }
-
-    EntityId geometry_from_component_handles(
-        const ActorNetworkIdentity& identity) const {
-        if (identity.optics_handle != 0) {
-            auto optics = Corona::find_optics(identity.optics_handle);
-            if (optics != nullptr && optics->geometry_handle != 0) {
-                return optics->geometry_handle;
-            }
-        }
-        if (identity.mechanics_handle != 0) {
-            auto mechanics = Corona::find_mechanics(identity.mechanics_handle);
-            if (mechanics != nullptr && mechanics->geometry_handle != 0) {
-                return mechanics->geometry_handle;
-            }
-        }
-        if (identity.acoustics_handle != 0) {
-            const auto* acoustics = Corona::Ecs::try_get<Corona::AcousticsDevice>(identity.acoustics_handle);
-            if (acoustics != nullptr && acoustics->geometry_handle != 0) {
-                return acoustics->geometry_handle;
-            }
-        }
-        return 0;
-    }
-
     static std::int64_t identity_seq(const ActorNetworkIdentity& identity,
                                      StorageID storage_id) {
         switch (storage_id) {

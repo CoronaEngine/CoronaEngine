@@ -615,6 +615,58 @@ void test_remote_write_queue_policy() {
     destroy_fixture(hub, fixture);
 }
 
+void test_identity_registration_uses_the_owner_boundary() {
+    auto& hub = Corona::SharedDataHub::instance();
+    const auto fixture = make_actor_fixture(hub, "actor-identity-boundary");
+    (void)Corona::Ecs::add_tick_boundary_task(&Corona::Network::apply_pending_sync_boundary);
+    (void)Corona::Ecs::add_tick_boundary_stop_task(&Corona::Network::reset_sync_boundary_state);
+    Corona::Ecs::on_dag_thread_started();
+
+    std::mutex gate;
+    gate.lock();
+    std::atomic<bool> stop{false};
+    std::thread owner_thread([&] {
+        while (!stop.load(std::memory_order_acquire)) {
+            {
+                std::lock_guard lock(gate);
+                Corona::Ecs::apply_pending_structural_commands();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+    });
+
+    Corona::Network::NetworkIdentityRegistry registry(hub);
+    std::atomic<bool> entered{false};
+    std::atomic<bool> finished{false};
+    std::atomic<bool> registered{false};
+    std::thread network_thread([&] {
+        entered.store(true, std::memory_order_release);
+        const bool ok = registry.register_actor("actor-identity-boundary", fixture.actor);
+        registered.store(ok, std::memory_order_release);
+        finished.store(true, std::memory_order_release);
+    });
+
+    expect_true(wait_until([&] { return entered.load(std::memory_order_acquire); },
+                           std::chrono::seconds{2}),
+                "the network thread starts identity registration");
+    std::this_thread::sleep_for(std::chrono::milliseconds{150});
+    expect_true(!finished.load(std::memory_order_acquire),
+                "identity registration must wait for the owner boundary");
+    gate.unlock();
+    network_thread.join();
+    expect_true(finished.load(std::memory_order_acquire) &&
+                    registered.load(std::memory_order_acquire),
+                "owner-served identity registration returns after the boundary");
+    const auto resolved = registry.resolve_actor("actor-identity-boundary");
+    expect_true(resolved.has_value() && resolved->actor_handle == fixture.actor,
+                "the owner-built identity is registered");
+
+    stop.store(true, std::memory_order_release);
+    owner_thread.join();
+    Corona::Network::reset_sync_boundary_state();
+    destroy_fixture(hub, fixture);
+}
+
 }  // namespace
 
 int main() {
@@ -622,6 +674,7 @@ int main() {
     test_frame_build_cost_at_realistic_actor_count();
     test_remote_state_is_applied_by_the_owner_thread_and_never_echoed();
     test_remote_write_queue_policy();
+    test_identity_registration_uses_the_owner_boundary();
     if (g_failed != 0) {
         std::cerr << g_failed << " network sync boundary test(s) failed\n";
         return 1;
