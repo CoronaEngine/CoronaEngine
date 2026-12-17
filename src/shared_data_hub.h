@@ -1077,10 +1077,19 @@ class SharedDataHub {
     mutable std::mutex actor_metadata_mutex_;
     std::unordered_map<EntityId, std::string> actor_guids_;
     CameraSnapshotStore camera_snapshots_;
+    class TransformSnapshotStore {
+       public:
+        void publish();
+        [[nodiscard]] std::optional<TransformSnapshotRow> row(EntityId transform_handle) const;
+
+       private:
+        Kernel::SnapshotChannel<TransformSnapshot> snapshot_;
+    };
+
     Kernel::CommandBuffer<TransformUpdateCommand, TransformUpdateKey,
                           Kernel::CoalescePolicy::LatestWins>
         transform_updates_;
-    Kernel::SnapshotChannel<TransformSnapshot> transform_snapshot_;
+    TransformSnapshotStore transform_snapshots_;
 
     Kernel::SnapshotChannel<GeometrySceneSnapshot> geometry_scene_snapshot_;
     struct GeometrySceneCacheEntry {

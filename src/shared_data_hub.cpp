@@ -408,9 +408,9 @@ void SharedDataHub::clear_transform_updates(EntityId transform_handle) {
     transform_updates_.erase(transform_handle);
 }
 
-void SharedDataHub::publish_transform_snapshot() {
+void SharedDataHub::TransformSnapshotStore::publish() {
     TransformSnapshot snapshot;
-    snapshot.tick = transform_snapshot_.revision() + 1;
+    snapshot.tick = snapshot_.revision() + 1;
     for (const auto entity : Ecs::view<ModelTransform>()) {
         const auto handle = Ecs::to_handle(entity);
         const auto& transform = Ecs::get<ModelTransform>(handle);
@@ -425,7 +425,11 @@ void SharedDataHub::publish_transform_snapshot() {
         row.affine_basis = transform.affine_basis;
         snapshot.rows.push_back(row);
     }
-    transform_snapshot_.publish(std::move(snapshot));
+    snapshot_.publish(std::move(snapshot));
+}
+
+void SharedDataHub::publish_transform_snapshot() {
+    transform_snapshots_.publish();
 }
 
 void SharedDataHub::publish_geometry_scene_snapshot() {
@@ -499,12 +503,12 @@ std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geome
 }
 
 
-std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
+std::optional<TransformSnapshotRow> SharedDataHub::TransformSnapshotStore::row(
     EntityId transform_handle) const {
     if (transform_handle == 0) {
         return std::nullopt;
     }
-    auto snapshot = transform_snapshot_.read();
+    auto snapshot = snapshot_.read();
     if (!snapshot) {
         return std::nullopt;
     }
@@ -514,6 +518,11 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
         }
     }
     return std::nullopt;
+}
+
+std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
+    EntityId transform_handle) const {
+    return transform_snapshots_.row(transform_handle);
 }
 
 std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
