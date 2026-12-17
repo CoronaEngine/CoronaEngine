@@ -167,19 +167,23 @@ SceneDevice* find_scene(EntityId handle) {
 }
 
 void SharedDataHub::forget_image_lock(EntityId handle) {
-    std::lock_guard<std::mutex> guard(image_locks_mutex_);
-    image_locks_.erase(handle);
+    image_leases_.forget(handle);
 }
-std::shared_ptr<std::shared_mutex> SharedDataHub::image_lock_for(EntityId handle) const {
-    std::lock_guard<std::mutex> guard(image_locks_mutex_);
-    auto& entry = image_locks_[handle];
+std::shared_ptr<std::shared_mutex> SharedDataHub::ImageLeaseTable::lock_for(
+    EntityId handle) const {
+    std::lock_guard<std::mutex> guard(mutex_);
+    auto& entry = locks_[handle];
     if (!entry) {
         entry = std::make_shared<std::shared_mutex>();
     }
     return entry;
 }
+void SharedDataHub::ImageLeaseTable::forget(EntityId handle) {
+    std::lock_guard<std::mutex> guard(mutex_);
+    locks_.erase(handle);
+}
 ImageAccess SharedDataHub::image_write(EntityId handle) {
-    auto owner = image_lock_for(handle);
+    auto owner = image_leases_.lock_for(handle);
     std::unique_lock<std::shared_mutex> lock(*owner);
     return ImageAccess(std::move(lock), std::move(owner), handle, Ecs::try_get<ImageDevice>(handle));
 }

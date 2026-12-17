@@ -1085,9 +1085,16 @@ class SharedDataHub {
     std::unordered_map<EntityId, GeometrySceneCacheEntry> geometry_scene_cache_;
     // 图像按句柄分锁：同一张图互斥，不同图可并行。用全局单锁会让
     // 同时持有 optics / ui 两张图写租约的 Display 线程自死锁。
-    [[nodiscard]] std::shared_ptr<std::shared_mutex> image_lock_for(EntityId handle) const;
-    mutable std::mutex image_locks_mutex_;
-    mutable std::unordered_map<EntityId, std::shared_ptr<std::shared_mutex>> image_locks_;
+    class ImageLeaseTable {
+       public:
+        void forget(EntityId handle);
+        [[nodiscard]] std::shared_ptr<std::shared_mutex> lock_for(EntityId handle) const;
+
+       private:
+        mutable std::mutex mutex_;
+        mutable std::unordered_map<EntityId, std::shared_ptr<std::shared_mutex>> locks_;
+    };
+    ImageLeaseTable image_leases_;
     // 相机姿态：LatestWins（拖拽在 120Hz 下只需最后一次），P5 起统一走 CommandBuffer
     Kernel::CommandBuffer<CameraMoveCommand, CameraMoveKey,
                           Kernel::CoalescePolicy::LatestWins>
