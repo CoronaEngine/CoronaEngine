@@ -3,6 +3,7 @@
 //
 
 #include "base/illumination/light.h"
+#include "base/alias_table.h"
 #include "base/mgr/pipeline.h"
 #include "base/shader_graph/shader_node.h"
 
@@ -44,7 +45,7 @@ private:
         bool two_sided{};
     } instance_inputs_;
     EncodedData<uint> two_sided_{0u};
-    SP<Warper> warper_{nullptr};
+    SP<AliasTable> alias_table_{nullptr};
 
 public:
     AreaLight() = default;
@@ -56,8 +57,8 @@ public:
         }
     }
     VS_MAKE_PLUGIN_NAME_FUNC
-    OC_ENCODABLE_FUNC(IAreaLight, two_sided_, *warper_)
-    VS_HOTFIX_MAKE_RESTORE(IAreaLight, two_sided_, warper_, instance_inputs_, blueprint_)
+    OC_ENCODABLE_FUNC(IAreaLight, two_sided_, *alias_table_)
+    VS_HOTFIX_MAKE_RESTORE(IAreaLight, two_sided_, alias_table_, instance_inputs_, blueprint_)
     void initialize_slots(const LightDesc &desc) noexcept override {
         instance_inputs_ = {desc.name, desc["color"].data(), desc["strength"].data(),
                             desc["scale"].as_float(1.f), desc["two_sided"].as_bool(false)};
@@ -97,7 +98,7 @@ public:
     }
 
     [[nodiscard]] Float PMF(const Uint &prim_id) const noexcept override {
-        return warper_->PMF(prim_id);
+        return alias_table_->PMF(prim_id);
     }
 
     [[nodiscard]] bool two_sided() const noexcept override {
@@ -148,7 +149,7 @@ public:
 
     [[nodiscard]] LightEvalContext sample_surface(Float2 u) const noexcept {
         Float pmf;
-        Uint prim_id = warper_->sample_discrete(u.x, addressof(pmf), addressof(u.x));
+        Uint prim_id = alias_table_->sample_discrete(u.x, addressof(pmf), addressof(u.x));
         return sample_surface(u, prim_id, pmf);
     }
 
@@ -161,7 +162,7 @@ public:
     }
 
     [[nodiscard]] LightSurfacePoint sample_only(Float2 u) const noexcept override {
-        Uint prim_id = warper_->sample_discrete(u.x, nullptr, addressof(u.x));
+        Uint prim_id = alias_table_->sample_discrete(u.x, nullptr, addressof(u.x));
         LightSurfacePoint lsp;
         lsp.prim_id = prim_id;
         lsp.bary = square_to_triangle(u);
@@ -193,7 +194,7 @@ public:
         }
         ret.eval = _evaluate_point(p_ref, p_light, swl, mode);
         if (match_PDF(mode)) {
-            Float pmf = warper_->PMF(lsp.prim_id);
+        Float pmf = alias_table_->PMF(lsp.prim_id);
             ret.eval.pdf *= pmf;
         }
         ret.p_light = p_light.robust_pos(p_ref.pos - p_light.pos);
@@ -201,13 +202,13 @@ public:
     }
 
     void prepare() noexcept override {
-        if (!warper_) {
-            warper_ = renderer().load_warper();
+        if (!alias_table_) {
+            alias_table_ = renderer().create_alias_table();
         }
         vector<float> weights = instance()->surface_areas();
-        warper_->allocate(weights.size());
-        warper_->build(std::move(weights));
-        warper_->upload_immediately();
+        alias_table_->allocate(weights.size());
+        alias_table_->build(std::move(weights));
+        alias_table_->upload_immediately();
     }
 };
 

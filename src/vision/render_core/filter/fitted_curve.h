@@ -5,7 +5,7 @@
 #pragma once
 
 #include "math/warp.h"
-#include "base/warper.h"
+#include "base/alias_table.h"
 #include "base/mgr/global.h"
 #include "base/sensor/filter.h"
 #include "base/mgr/pipeline.h"
@@ -18,17 +18,17 @@ public:
     static constexpr int table_size = 20;
 
 private:
-    SP<Warper2D> warper_{};
+    SP<AliasTable2D> alias_table_{};
     RegistrableManaged<float> lut_{pipeline()->bindless_array()};
 
 public:
     FilterSampler()
-        : warper_(renderer().load_warper2d()) {}
-    OC_ENCODABLE_FUNC(Encodable, warper_, lut_)
+        : alias_table_(renderer().create_alias_table2d()) {}
+    OC_ENCODABLE_FUNC(Encodable, alias_table_, lut_)
     void allocate() noexcept {
         lut_.device_buffer() = pipeline()->device().create_buffer<float>(ocarina::sqr(table_size), "FilterSampler::lut_");
         lut_.register_self();
-        warper_->allocate(make_uint2(table_size));
+        alias_table_->allocate(make_uint2(table_size));
     }
 
     void build(const Filter *filter) {
@@ -52,13 +52,13 @@ public:
         std::transform(lut_.cbegin(), lut_.cend(), lut_.begin(), [&](float val) {
             return val / integral;
         });
-        warper_->build(ocarina::move(func), make_uint2(table_size));
+        alias_table_->build(ocarina::move(func), make_uint2(table_size));
     }
 
     void prepare(const Filter *filter) {
         build(filter);
         lut_.upload_immediately();
-        warper_->upload_immediately();
+        alias_table_->upload_immediately();
     }
 
     template<typename X, typename Y>
@@ -77,7 +77,7 @@ public:
         u = u * 2.f - make_float2(1.f);
         Float pdf = 0.f;
         Uint2 offset;
-        Float2 p = warper_->sample_continuous(abs(u), std::addressof(pdf), std::addressof(offset));
+        Float2 p = alias_table_->sample_continuous(abs(u), std::addressof(pdf), std::addressof(offset));
         p = p * sign(u);
         return FilterSample{p, lut_at(offset) / pdf};
     }

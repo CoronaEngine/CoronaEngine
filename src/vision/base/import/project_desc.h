@@ -38,7 +38,6 @@ public:
     SpectrumDesc spectrum_desc;
     LightSamplerDesc light_sampler_desc;
     IntegratorDesc integrator_desc;
-    WarperDesc warper_desc;
     RenderSettingDesc render_setting;
 };
 

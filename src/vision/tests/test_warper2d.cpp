@@ -1,7 +1,7 @@
 #include "base/import/node_desc.h"
 #include "base/mgr/global.h"
 #include "base/mgr/pipeline.h"
-#include "base/warper.h"
+#include "base/alias_table.h"
 
 #include <cmath>
 #include <iostream>
@@ -79,12 +79,10 @@ void expect_nearly_equal(float lhs, float rhs, float eps, const char *message) {
                        (static_cast<float>(coord.y) + 0.5f) / static_cast<float>(res.y));
 }
 
-[[nodiscard]] SP<Warper2D> create_alias_warper2d(Pipeline &pipeline,
-                                                  const std::vector<float> &weights,
-                                                  uint2 res) {
-    WarperDesc desc("Warper");
-    desc.sub_type = "alias2d";
-    auto warper = Node::create_shared<Warper2D>(desc);
+[[nodiscard]] SP<AliasTable2D> create_alias_warper2d(Pipeline &pipeline,
+                                                     const std::vector<float> &weights,
+                                                     uint2 res) {
+    auto warper = make_shared<AliasTable2D>();
     warper->allocate(res);
     warper->build(weights, res);
     warper->upload_immediately();
@@ -103,7 +101,7 @@ void expect_nearly_equal(float lhs, float rhs, float eps, const char *message) {
 }
 
 [[nodiscard]] std::vector<SampleRecord> sample_on_gpu(Device &device,
-                                                      const SP<Warper2D> &warper,
+    const SP<AliasTable2D> &warper,
                                                       const std::vector<float2> &inputs) {
     Stream stream = device.create_stream();
     Buffer<float2> input_buffer = device.create_buffer<float2>(static_cast<uint>(inputs.size()), "test_warper2d_inputs");
@@ -149,7 +147,7 @@ struct InspectRecord {
 };
 
 [[nodiscard]] std::vector<InspectRecord> inspect_on_gpu(Device &device,
-                                                        const SP<Warper2D> &warper,
+    const SP<AliasTable2D> &warper,
                                                         const std::vector<uint2> &coords,
                                                         const std::vector<float2> &points) {
     Stream stream = device.create_stream();
@@ -193,9 +191,9 @@ void test_factory_creation(Pipeline &pipeline) {
     std::vector<float> weights = {1.f, 2.f, 3.f, 4.f};
     auto warper = create_alias_warper2d(pipeline, weights, res);
 
-    expect(warper != nullptr, "factory should create a Warper2D instance");
-    expect(warper->category() == "warper", "created object should report warper category");
-    expect(warper->impl_type() == "alias2d", "created object should resolve to alias2d subclass");
+    expect(warper != nullptr, "factory should create an AliasTable2D instance");
+    expect(warper->category() == "alias_table", "created object should report alias_table category");
+    expect(warper->impl_type() == "alias2d", "created object should resolve to AliasTable2D");
 }
 
 void test_cpu_contract(Device &device, Pipeline &pipeline) {

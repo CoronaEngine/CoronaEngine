@@ -319,7 +319,6 @@ vision::ProjectDesc make_empty_project_desc() {
     project_desc.renderer_desc.spectrum_desc.init(empty_ps);
     project_desc.renderer_desc.light_sampler_desc.init(empty_ps);
     project_desc.renderer_desc.integrator_desc.init(empty_ps);
-    project_desc.renderer_desc.warper_desc.init(empty_ps);
     project_desc.renderer_desc.render_setting.init(empty_ps);
     project_desc.scene_desc.sensor_desc.init(empty_ps);
     project_desc.output_desc.init(empty_ps);

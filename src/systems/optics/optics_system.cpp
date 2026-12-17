@@ -615,7 +615,6 @@ void collect_ui_instances(const Corona::SceneDevice& scene, const ktm::fmat4x4& 
     project_desc.renderer_desc.light_sampler_desc.init(vision::ParameterSet{vision::DataWrap{
         {"type", "uniform"}, {"param", {{"env_separate", false}}}}});
     project_desc.renderer_desc.integrator_desc.init(empty_ps);
-    project_desc.renderer_desc.warper_desc.init(empty_ps);
     project_desc.renderer_desc.render_setting.init(empty_ps);
     project_desc.scene_desc.sensor_desc.init(empty_ps);
     project_desc.output_desc.init(empty_ps);

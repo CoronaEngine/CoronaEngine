@@ -10,7 +10,6 @@
 namespace vision {
 
 void Renderer::pre_init(const RendererDesc &renderer_desc) {
-    warper_desc_ = renderer_desc.warper_desc;
     render_setting_ = renderer_desc.render_setting;
     spectrum_.init(renderer_desc.spectrum_desc);
 }

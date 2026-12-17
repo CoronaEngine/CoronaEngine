@@ -3,6 +3,7 @@
 //
 
 #include "base/illumination/light.h"
+#include "base/alias_table.h"
 #include "base/mgr/pipeline.h"
 #include "base/shader_graph/shader_node.h"
 #include "math/warp.h"
@@ -69,7 +70,7 @@ class SphericalMap final : public Environment {
 private:
     float4x4 base_o2w_;
     EncodedData<float4x4> w2o_;
-    SP<Warper2D> warper_{};
+    SP<AliasTable2D> alias_table_{};
     float yaw_{0};
     bool flip_u_{false};
     uint importance_max_resolution_{0u};
@@ -102,8 +103,8 @@ public:
             update_transform(r * base_o2w_);
         }
     }
-    OC_ENCODABLE_FUNC(Environment, w2o_, *warper_, o2w_)
-    VS_HOTFIX_MAKE_RESTORE(Environment, base_o2w_, w2o_, warper_, yaw_, flip_u_, importance_max_resolution_, o2w_)
+    OC_ENCODABLE_FUNC(Environment, w2o_, *alias_table_, o2w_)
+    VS_HOTFIX_MAKE_RESTORE(Environment, base_o2w_, w2o_, alias_table_, yaw_, flip_u_, importance_max_resolution_, o2w_)
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] float3 power() const noexcept override {
         float world_radius = scene().world_diameter() / 2.f;
@@ -147,7 +148,7 @@ public:
             ret.L = L(uv, swl);
         }
         if (match_PDF(mode)) {
-            Float pdf = warper_->PDF(uv) / (_2Pi * Pi * sin_theta);
+        Float pdf = alias_table_->PDF(uv) / (_2Pi * Pi * sin_theta);
             ret.pdf = select(sin_theta == 0, 0.f, pdf);
         }
         return ret;
@@ -177,7 +178,7 @@ public:
 
     [[nodiscard]] LightSurfacePoint sample_only(ocarina::Float2 u) const noexcept override {
         LightSurfacePoint lsp;
-        Float2 uv = warper_->sample_continuous(u, nullptr, nullptr);
+        Float2 uv = alias_table_->sample_continuous(u, nullptr, nullptr);
         lsp.bary = uv;
         return lsp;
     }
@@ -187,7 +188,7 @@ public:
                                              LightEvalContext * = nullptr) const noexcept override {
         Float pdf_map = 0.f;
         if (match_PDF(mode)) {
-            pdf_map = warper_->PDF(lsp.bary);
+            pdf_map = alias_table_->PDF(lsp.bary);
         }
         return evaluate(p_ref, lsp.bary, pdf_map, swl, mode);
     }
@@ -199,7 +200,7 @@ public:
 
     [[nodiscard]] LightEvalContext compute_light_eval_context(const LightSampleContext &p_ref,
                                                               LightSurfacePoint lsp) const noexcept override {
-        Float pdf_map = warper_->PDF(lsp.bary);
+        Float pdf_map = alias_table_->PDF(lsp.bary);
         Float2 uv = lsp.bary;
         Float theta = uv[1] * Pi;
         Float phi = uv[0] * _2Pi;
@@ -214,7 +215,7 @@ public:
     [[nodiscard]] LightSample sample_wi(const LightSampleContext &p_ref, Float2 u,
                                         const SampledWavelengths &swl) const noexcept override {
         Float pdf_map;
-        Float2 uv = warper_->sample_continuous(u, std::addressof(pdf_map),
+        Float2 uv = alias_table_->sample_continuous(u, std::addressof(pdf_map),
                                                nullptr);
         return evaluate(p_ref, uv, pdf_map, swl, LightEvalMode::All);
     }
@@ -255,8 +256,8 @@ public:
     }
 
     void prepare() noexcept override {
-        if (!warper_) {
-            warper_ = renderer().load_warper2d();
+        if (!alias_table_) {
+            alias_table_ = renderer().create_alias_table2d();
         }
         uint2 res = color_->resolution();
         vector<float> weights;
@@ -273,9 +274,9 @@ public:
             weights = aggregate_environment_importance(weights, res, coarse);
             res = coarse;
         }
-        warper_->allocate(res);
-        warper_->build(weights, res);
-        warper_->upload_immediately();
+        alias_table_->allocate(res);
+        alias_table_->build(weights, res);
+        alias_table_->upload_immediately();
     }
 };
 

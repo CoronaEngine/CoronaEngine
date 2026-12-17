@@ -11,7 +11,6 @@
 #include "base/illumination/lightsampler.h"
 #include "base/scattering/material.h"
 #include "base/scattering/medium.h"
-#include "base/warper.h"
 #include "registries.h"
 #include "geometry.h"
 #include "UI/GUI.h"

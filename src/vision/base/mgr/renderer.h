@@ -1,4 +1,4 @@
-﻿//
+//
 // Created by Z on 2025/12/13.
 //
 
@@ -7,7 +7,7 @@
 #include "base/integral/integrator.h"
 #include "base/sampler.h"
 #include "base/illumination/lightsampler.h"
-#include "base/warper.h"
+#include "base/alias_table.h"
 #include "base/color/spectrum.h"
 #include "base/sensor/frame_buffer.h"
 #include "base/import/project_desc.h"
@@ -25,7 +25,6 @@ private:
     TSampler sampler_;
     TLightSampler light_sampler_;
     TSpectrum spectrum_;
-    WarperDesc warper_desc_;
     RenderSettingDesc render_setting_{};
     SP<FrameBuffer> frame_buffer_{nullptr};
 
@@ -61,12 +60,8 @@ public:
     [[nodiscard]] SP<FrameBuffer> &frame_buffer_sp() noexcept { return frame_buffer_; }
     void set_frame_buffer(SP<FrameBuffer> fb) noexcept { frame_buffer_ = ocarina::move(fb); }
 
-    [[nodiscard]] SP<Warper> load_warper() noexcept { return Node::create_shared<Warper>(warper_desc_); }
-    [[nodiscard]] SP<Warper2D> load_warper2d() noexcept {
-        WarperDesc warper_desc = warper_desc_;
-        warper_desc.sub_type += "2d";
-        return Node::create_shared<Warper2D>(warper_desc);
-    }
+    [[nodiscard]] SP<AliasTable> create_alias_table() noexcept { return make_shared<AliasTable>(); }
+    [[nodiscard]] SP<AliasTable2D> create_alias_table2d() noexcept { return make_shared<AliasTable2D>(); }
 
     void prepare_lights(Scene &scene) noexcept;
     void tidy_up() noexcept;

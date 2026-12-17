@@ -289,14 +289,6 @@ void LightSamplerDesc::init(const ParameterSet &ps) noexcept {
     set_parameter(param);
 }
 
-void WarperDesc::init(const ParameterSet &ps) noexcept {
-    NodeDesc::init(ps);
-    sub_type = ps["type"].as_string("alias_table");
-    if (sub_type == "alias_table") {
-        sub_type = "alias";
-    }
-}
-
 void SpectrumDesc::init(const ParameterSet &ps) noexcept {
     NodeDesc::init(ps);
     sub_type = ps["type"].as_string("srgb");

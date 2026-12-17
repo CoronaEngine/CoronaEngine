@@ -7,7 +7,7 @@
 #include "candidates.h"
 #include "reuse.h"
 #include "denoiser_signals.h"
-#include "render_core/warper/alias.h"
+#include "base/alias_table.h"
 #include <cmath>
 #include <stdexcept>
 #include <string>

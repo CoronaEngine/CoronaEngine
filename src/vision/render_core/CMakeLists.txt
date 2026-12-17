@@ -11,7 +11,6 @@ add_subdirectory(medium)
 add_subdirectory(sensor)
 add_subdirectory(shadernode)
 add_subdirectory(shape)
-add_subdirectory(warper)
 add_subdirectory(spectrum)
 add_subdirectory(tonemapper)
 add_subdirectory(denoiser)
@@ -27,7 +26,6 @@ target_link_libraries(vision-plugins INTERFACE
         vision-framebuffer
         vision-shadernode
         vision-integrator
-        vision-warper
         vision-spectrum
         vision-material
         vision-medium

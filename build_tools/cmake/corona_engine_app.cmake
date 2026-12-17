@@ -119,6 +119,15 @@ function(corona_add_engine_app)
             "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
         VERBATIM
     )
+    foreach(_warper IN ITEMS alias alias2d)
+        set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-warper-${_warper}${CMAKE_SHARED_MODULE_SUFFIX}")
+        add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -f
+                "$<TARGET_FILE_DIR:vision-sensor-thin_lens>/${_retired_module}"
+                "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
+            VERBATIM
+        )
+    endforeach()
     foreach(_plugin IN LISTS _vision_plugins)
         get_target_property(_plugin_imported "${_plugin}" IMPORTED)
         if(_plugin_imported)
