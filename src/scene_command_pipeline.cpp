@@ -48,6 +48,24 @@ bool SceneCommandPipeline::apply_tick_boundary() {
     return applied_any;
 }
 
+std::array<SceneCommandPipeline::ChannelDiagnostics, 4> SceneCommandPipeline::diagnostics()
+    const {
+    const auto make = [](std::string_view name, auto& buffer) {
+        const auto stats = buffer.stats();
+        return ChannelDiagnostics{name, buffer.size(), stats.pushed, stats.drained,
+                                  stats.coalesced, stats.dropped};
+    };
+
+    return {
+        make("Structural",
+             Ecs::StructuralCommandChannel::instance().commands()),
+        make("Scene", SceneCommandChannel::instance().commands()),
+        make("MechanicsStructural",
+             MechanicsStructuralChannel::instance().commands()),
+        make("Environment", EnvironmentCommandChannel::instance().commands()),
+    };
+}
+
 std::chrono::milliseconds SceneCommandPipeline::no_progress_budget() const noexcept {
     const auto override_ms = no_progress_override_ms_.load(std::memory_order_relaxed);
     return std::chrono::milliseconds{override_ms > 0 ? override_ms

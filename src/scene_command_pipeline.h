@@ -23,6 +23,15 @@ class SceneCommandPipeline {
     using PhaseFn = bool (*)();
     using PhaseList = std::array<PhaseFn, 4>;
 
+    struct ChannelDiagnostics {
+        std::string_view name;
+        std::size_t queued{0};
+        std::uint64_t pushed{0};
+        std::uint64_t drained{0};
+        std::uint64_t coalesced{0};
+        std::uint64_t dropped{0};
+    };
+
     SceneCommandPipeline();
     explicit SceneCommandPipeline(PhaseList phases);
 
@@ -30,6 +39,9 @@ class SceneCommandPipeline {
 
     /// 记录一次 tick 边界，然后按声明顺序执行四个阶段。
     bool apply_tick_boundary();
+
+    /// 四个场景写入通道的队列深度与累计入队/出队/合并/丢弃统计。
+    [[nodiscard]] std::array<ChannelDiagnostics, 4> diagnostics() const;
 
     // ------------------------------------------------------------ 等待策略
 

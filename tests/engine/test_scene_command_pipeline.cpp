@@ -7,6 +7,9 @@
 #include <kernel/core/runtime_context.h>
 #include <runtime_support.h>
 #include <scene_command_pipeline.h>
+#include <systems/geometry/scene_commands.h>
+#include <systems/mechanics/mechanics_structural_commands.h>
+#include <systems/optics/environment_commands.h>
 
 #include <chrono>
 #include <cstdio>
@@ -47,6 +50,47 @@ bool phase_three() {
 bool phase_four() {
     g_phase_calls.push_back(4);
     return false;
+}
+
+void test_pipeline_diagnostics_aggregate_the_four_channels() {
+    Corona::RuntimeContext context;
+    auto& structural = context.add<Corona::Ecs::StructuralCommandChannel>();
+    auto& scene = context.add<Corona::SceneCommandChannel>();
+    auto& mechanics = context.add<Corona::MechanicsStructuralChannel>();
+    auto& environment = context.add<Corona::EnvironmentCommandChannel>();
+    auto& pipeline = context.add<Corona::SceneCommandPipeline>();
+    (void)structural;
+    (void)mechanics;
+
+    Corona::SceneCommand scene_command{};
+    scene_command.scene_handle = 0x1234;
+    scene_command.kind = Corona::SceneCommandKind::SetEnabled;
+    scene_command.flag = false;
+    CHECK(scene.commands().push(scene_command));
+
+    Corona::EnvironmentUpdateCommand environment_command{};
+    environment_command.environment_handle = 0x5678;
+    environment_command.fields = Corona::EnvironmentField::Exposure;
+    environment_command.exposure = 2.0f;
+    CHECK(environment.commands().push(environment_command));
+
+    auto diagnostics = pipeline.diagnostics();
+    CHECK(diagnostics[0].name == "Structural");
+    CHECK(diagnostics[1].name == "Scene");
+    CHECK(diagnostics[2].name == "MechanicsStructural");
+    CHECK(diagnostics[3].name == "Environment");
+    CHECK(diagnostics[1].queued >= 1);
+    CHECK(diagnostics[1].pushed >= 1);
+    CHECK(diagnostics[3].queued >= 1);
+    CHECK(diagnostics[3].pushed >= 1);
+
+    (void)scene.commands().drain();
+    (void)environment.commands().drain();
+    diagnostics = pipeline.diagnostics();
+    CHECK(diagnostics[1].queued == 0);
+    CHECK(diagnostics[3].queued == 0);
+    CHECK(diagnostics[1].drained >= 1);
+    CHECK(diagnostics[3].drained >= 1);
 }
 
 }  // namespace
@@ -97,6 +141,8 @@ int main() {
         channel.on_dag_started();
         CHECK(!pipeline.stopped());
     }
+
+    test_pipeline_diagnostics_aggregate_the_four_channels();
 
     if (g_failures == 0) {
         std::printf("SceneCommandPipelineTests: all checks passed\n");
