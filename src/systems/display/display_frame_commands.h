@@ -12,6 +12,7 @@
 /// PublishedImage 令牌随命令析构自然释放。
 
 #include <kernel/command/command_buffer.h>
+#include <kernel/core/runtime_context.h>
 #include <kernel/entity_id.h>
 #include <systems/display/published_image.h>
 #include <systems/ui/ui_surface_lifecycle.h>
@@ -69,8 +70,9 @@ class OpticsFrameCommandChannel {
     using Buffer = Kernel::CommandBuffer<OpticsFrameCommand, OpticsFrameCommand,
                                          Kernel::CoalescePolicy::LatestWins>;
     static OpticsFrameCommandChannel& instance() {
-        static OpticsFrameCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<OpticsFrameCommandChannel>()) return *owned;
+        static OpticsFrameCommandChannel legacy;
+        return legacy;
     }
     [[nodiscard]] Buffer& commands() { return commands_; }
 
@@ -83,8 +85,9 @@ class UIFrameCommandChannel {
     using Buffer = Kernel::CommandBuffer<UIFrameCommand, UIFrameCommand,
                                          Kernel::CoalescePolicy::LatestWins>;
     static UIFrameCommandChannel& instance() {
-        static UIFrameCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<UIFrameCommandChannel>()) return *owned;
+        static UIFrameCommandChannel legacy;
+        return legacy;
     }
     [[nodiscard]] Buffer& commands() { return commands_; }
 

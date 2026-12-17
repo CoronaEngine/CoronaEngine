@@ -8,11 +8,15 @@
 #include <shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
 #include <kernel/engine_events.h>
+#include <systems/display/display_frame_commands.h>
+#include <systems/display/display_surface_commands.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
+#include <systems/network/network_commands.h>
 #include <systems/optics/environment_commands.h>
 #include <systems/optics/optics_commands.h>
 #include <systems/acoustics/acoustics_commands.h>
+#include <systems/ui/ui_commands.h>
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <kernel/event/i_event_stream.h>
@@ -227,6 +231,12 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<OpticsCommandChannel>();
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
+    context_->add<Corona::OpticsScreenshotCommandChannel>();
+    context_->add<Corona::Network::NetworkCommandChannel>();
+    context_->add<Corona::OpticsFrameCommandChannel>();
+    context_->add<Corona::UIFrameCommandChannel>();
+    context_->add<Corona::DisplaySurfaceCommandChannel>();
+    context_->add<Corona::UiCommandChannel>();
     context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
 

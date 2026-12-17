@@ -6,6 +6,7 @@
 /// update() 线程 drain 后执行，避免在发布线程直接碰 SDL。
 
 #include <kernel/command/command_buffer.h>
+#include <kernel/core/runtime_context.h>
 
 namespace Corona {
 
@@ -19,8 +20,9 @@ class UiCommandChannel {
                                          Kernel::CoalescePolicy::Fifo>;
 
     static UiCommandChannel& instance() {
-        static UiCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<UiCommandChannel>()) return *owned;
+        static UiCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }

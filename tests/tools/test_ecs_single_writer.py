@@ -281,6 +281,49 @@ def test_both_runtimes_register_all_runtime_owned_command_channels():
                 f"{name} must register the runtime-owned channel {channel}")
 
 
+def test_static_command_channels_are_owned_by_the_runtimes():
+    headers = {
+        "src/systems/display/display_frame_commands.h": (
+            "OpticsFrameCommandChannel",
+            "UIFrameCommandChannel",
+        ),
+        "src/systems/display/display_surface_commands.h": ("DisplaySurfaceCommandChannel",),
+        "src/systems/ui/ui_commands.h": ("UiCommandChannel",),
+        "src/systems/network/network_commands.h": ("NetworkCommandChannel",),
+        "src/systems/optics/optics_commands.h": ("OpticsScreenshotCommandChannel",),
+    }
+    for path, channels in headers.items():
+        text = read(ROOT / path)
+        for channel in channels:
+            assert f"RuntimeContext::find<{channel}>()" in text, (
+                f"{path} must resolve {channel} from the active RuntimeContext")
+
+    engine = read(ROOT / "src" / "engine.cpp")
+    for channel in (
+        "Corona::OpticsScreenshotCommandChannel",
+        "Corona::Network::NetworkCommandChannel",
+        "Corona::OpticsFrameCommandChannel",
+        "Corona::UIFrameCommandChannel",
+        "Corona::DisplaySurfaceCommandChannel",
+        "Corona::UiCommandChannel",
+    ):
+        assert f"context_->add<{channel}>()" in engine, (
+            f"EngineRuntime must own {channel}")
+
+    scene = read(ROOT / "src" / "scene_runtime.cpp")
+    assert "context_->add<Corona::OpticsScreenshotCommandChannel>()" in scene, (
+        "SceneRuntime must own the screenshot channel because it owns OpticsSystem")
+    for channel in (
+        "Corona::Network::NetworkCommandChannel",
+        "Corona::OpticsFrameCommandChannel",
+        "Corona::UIFrameCommandChannel",
+        "Corona::DisplaySurfaceCommandChannel",
+        "Corona::UiCommandChannel",
+    ):
+        assert f"context_->add<{channel}>()" not in scene, (
+            f"SceneRuntime has no consumer for {channel}")
+
+
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.

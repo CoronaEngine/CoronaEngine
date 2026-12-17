@@ -9,6 +9,7 @@
 /// Fifo：注册与移除的顺序有意义，不可合并。
 
 #include <kernel/command/command_buffer.h>
+#include <kernel/core/runtime_context.h>
 #include <systems/ui/ui_surface_lifecycle.h>
 
 #include <cstdint>
@@ -43,8 +44,9 @@ class DisplaySurfaceCommandChannel {
                                          Kernel::CoalescePolicy::Fifo>;
 
     static DisplaySurfaceCommandChannel& instance() {
-        static DisplaySurfaceCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<DisplaySurfaceCommandChannel>()) return *owned;
+        static DisplaySurfaceCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }

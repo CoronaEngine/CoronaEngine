@@ -32,9 +32,14 @@
 #include <ecs/structural_commands.h>
 #include <runtime_support.h>
 #include <shared_data_hub.h>
+#include <systems/display/display_frame_commands.h>
+#include <systems/display/display_surface_commands.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
+#include <systems/network/network_commands.h>
 #include <systems/optics/environment_commands.h>
+#include <systems/optics/optics_commands.h>
+#include <systems/ui/ui_commands.h>
 
 #include <kernel/core/runtime_context.h>
 
@@ -1055,6 +1060,47 @@ void test_pipeline_diagnostics_aggregate_the_four_channels() {
     CHECK(diagnostics[3].drained >= 1);
 }
 
+/// 这些命令通道在运行时装配后由 RuntimeContext 拥有；没有上下文时仍回退到进程实例。
+void test_static_command_channels_resolve_the_runtime_context() {
+    auto* ui_fallback = &Corona::UiCommandChannel::instance();
+    auto* surface_fallback = &Corona::DisplaySurfaceCommandChannel::instance();
+    auto* optics_frame_fallback = &Corona::OpticsFrameCommandChannel::instance();
+    auto* ui_frame_fallback = &Corona::UIFrameCommandChannel::instance();
+    auto* network_fallback = &Corona::Network::NetworkCommandChannel::instance();
+    auto* screenshot_fallback = &Corona::OpticsScreenshotCommandChannel::instance();
+
+    {
+        Corona::RuntimeContext context;
+        CHECK(&Corona::UiCommandChannel::instance() == ui_fallback);
+        CHECK(&Corona::DisplaySurfaceCommandChannel::instance() == surface_fallback);
+        CHECK(&Corona::OpticsFrameCommandChannel::instance() == optics_frame_fallback);
+        CHECK(&Corona::UIFrameCommandChannel::instance() == ui_frame_fallback);
+        CHECK(&Corona::Network::NetworkCommandChannel::instance() == network_fallback);
+        CHECK(&Corona::OpticsScreenshotCommandChannel::instance() == screenshot_fallback);
+
+        auto& ui = context.add<Corona::UiCommandChannel>();
+        auto& surface = context.add<Corona::DisplaySurfaceCommandChannel>();
+        auto& optics_frame = context.add<Corona::OpticsFrameCommandChannel>();
+        auto& ui_frame = context.add<Corona::UIFrameCommandChannel>();
+        auto& network = context.add<Corona::Network::NetworkCommandChannel>();
+        auto& screenshot = context.add<Corona::OpticsScreenshotCommandChannel>();
+
+        CHECK(&Corona::UiCommandChannel::instance() == &ui);
+        CHECK(&Corona::DisplaySurfaceCommandChannel::instance() == &surface);
+        CHECK(&Corona::OpticsFrameCommandChannel::instance() == &optics_frame);
+        CHECK(&Corona::UIFrameCommandChannel::instance() == &ui_frame);
+        CHECK(&Corona::Network::NetworkCommandChannel::instance() == &network);
+        CHECK(&Corona::OpticsScreenshotCommandChannel::instance() == &screenshot);
+    }
+
+    CHECK(&Corona::UiCommandChannel::instance() == ui_fallback);
+    CHECK(&Corona::DisplaySurfaceCommandChannel::instance() == surface_fallback);
+    CHECK(&Corona::OpticsFrameCommandChannel::instance() == optics_frame_fallback);
+    CHECK(&Corona::UIFrameCommandChannel::instance() == ui_frame_fallback);
+    CHECK(&Corona::Network::NetworkCommandChannel::instance() == network_fallback);
+    CHECK(&Corona::OpticsScreenshotCommandChannel::instance() == screenshot_fallback);
+}
+
 /// 相机最初的可读快照必须由结构命令的所有者路径写入，而不是由创建线程直接发布。
 void test_camera_creation_seeds_the_owner_snapshot() {
     Corona::RuntimeContext context;
@@ -1191,6 +1237,7 @@ int main() {
     test_async_abandon_and_inline_tickets();
     test_pipeline_phase_order_and_ownership();
     test_pipeline_diagnostics_aggregate_the_four_channels();
+    test_static_command_channels_resolve_the_runtime_context();
     test_camera_creation_seeds_the_owner_snapshot();
     test_bulk_creation_cost_through_the_public_api();
 

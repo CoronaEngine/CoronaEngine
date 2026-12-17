@@ -15,6 +15,7 @@
 
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/snapshot_channel.h>
+#include <kernel/core/runtime_context.h>
 
 #include <algorithm>
 #include <array>
@@ -132,8 +133,9 @@ class NetworkCommandChannel {
                                          Kernel::CoalescePolicy::Fifo>;
 
     static NetworkCommandChannel& instance() {
-        static NetworkCommandChannel channel;
-        return channel;
+        if (auto* owned = RuntimeContext::find<NetworkCommandChannel>()) return *owned;
+        static NetworkCommandChannel legacy;
+        return legacy;
     }
 
     [[nodiscard]] Buffer& commands() { return commands_; }
