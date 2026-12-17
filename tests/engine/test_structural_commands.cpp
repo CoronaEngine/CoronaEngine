@@ -29,6 +29,7 @@
  * 16. 批量创建成本：N=200 个 actor 通过公开 API 创建/销毁的实测墙钟时间。
  */
 
+#include <concurrency/thread_pool.h>
 #include <ecs/structural_commands.h>
 #include <runtime_support.h>
 #include <shared_data_hub.h>
@@ -1136,6 +1137,20 @@ void test_editor_signal_mailbox_resolves_the_runtime_context() {
     CHECK(&Corona::Editor::SignalMailbox::instance() == fallback);
 }
 
+void test_thread_pool_resolves_the_runtime_context() {
+    auto* fallback = &Corona::Concurrency::ThreadPool::instance();
+
+    {
+        Corona::RuntimeContext context;
+        CHECK(&Corona::Concurrency::ThreadPool::instance() == fallback);
+
+        auto& owned = context.add<Corona::Concurrency::ThreadPool>();
+        CHECK(&Corona::Concurrency::ThreadPool::instance() == &owned);
+    }
+
+    CHECK(&Corona::Concurrency::ThreadPool::instance() == fallback);
+}
+
 void test_script_input_queue_resolves_the_runtime_context() {
     {
         Corona::RuntimeContext context;
@@ -1299,6 +1314,7 @@ int main() {
     test_static_command_channels_resolve_the_runtime_context();
     test_network_state_and_reply_queue_resolve_the_runtime_context();
     test_editor_signal_mailbox_resolves_the_runtime_context();
+    test_thread_pool_resolves_the_runtime_context();
     test_script_input_queue_resolves_the_runtime_context();
     test_camera_creation_seeds_the_owner_snapshot();
     test_bulk_creation_cost_through_the_public_api();

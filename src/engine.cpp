@@ -243,6 +243,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<Corona::UiCommandChannel>();
     context_->add<Corona::Editor::SignalMailbox>();
     Corona::Systems::UI::install_script_input_queue(*context_);
+    context_->add<Corona::Concurrency::ThreadPool>();
     context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
 

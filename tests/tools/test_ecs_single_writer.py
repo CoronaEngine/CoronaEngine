@@ -375,6 +375,17 @@ def test_script_input_queue_is_owned_by_engine_runtime():
         "SceneRuntime has no script input consumer")
 
 
+def test_thread_pool_is_owned_by_both_runtimes():
+    pool = read(ROOT / "src" / "concurrency" / "thread_pool.h")
+    assert "RuntimeContext::find<ThreadPool>()" in pool, (
+        "ThreadPool must resolve the active RuntimeContext")
+
+    for runtime in ("src/engine.cpp", "src/scene_runtime.cpp"):
+        text = read(ROOT / runtime)
+        assert "context_->add<Corona::Concurrency::ThreadPool>()" in text, (
+            f"{runtime} must own the utility thread pool")
+
+
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.

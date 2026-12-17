@@ -136,6 +136,7 @@ bool SceneRuntime::initialize(const EngineOptions& options) {
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
     context_->add<Corona::OpticsScreenshotCommandChannel>();
+    context_->add<Corona::Concurrency::ThreadPool>();
     context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
     kernel_ = &context_->add<Kernel::KernelContext>();

@@ -27,6 +27,8 @@
  * 约束：**不要在池任务内部 `wait()` 它自己所属的 TaskGroup**（会自锁）。
  */
 
+#include <kernel/core/runtime_context.h>
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -320,6 +322,7 @@ inline PoolConfig ThreadPool::config_from_environment() {
 }
 
 inline ThreadPool& ThreadPool::instance() {
+    if (auto* owned = RuntimeContext::find<ThreadPool>()) return *owned;
     static ThreadPool pool;
     return pool;
 }
