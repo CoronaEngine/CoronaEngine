@@ -23,3 +23,8 @@ add_executable(corona_structural_command_tests test_structural_commands.cpp)
 target_link_libraries(corona_structural_command_tests PRIVATE CoronaEngine)
 add_test(NAME StructuralCommandTests COMMAND corona_structural_command_tests)
 set_tests_properties(StructuralCommandTests PROPERTIES TIMEOUT 120)
+
+# 场景写入阶段：固定顺序 + 运行时拥有的管线实例。
+add_executable(corona_scene_command_pipeline_tests test_scene_command_pipeline.cpp)
+target_link_libraries(corona_scene_command_pipeline_tests PRIVATE CoronaEngine)
+add_test(NAME SceneCommandPipelineTests COMMAND corona_scene_command_pipeline_tests)

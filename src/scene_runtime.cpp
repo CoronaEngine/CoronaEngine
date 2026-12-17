@@ -26,6 +26,7 @@
 #include <systems/optics/optics_commands.h>
 #include <systems/optics/optics_system.h>
 #include <horizon/core/logging.h>
+#include <scene_command_pipeline.h>
 
 #include <memory>
 #include <string>
@@ -135,6 +136,7 @@ bool SceneRuntime::initialize(const EngineOptions& options) {
     context_->add<OpticsCommandChannel>();
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
+    context_->add<SceneCommandPipeline>();
     kernel_ = &context_->add<Kernel::KernelContext>();
     if (!kernel_->initialize()) {
         return false;

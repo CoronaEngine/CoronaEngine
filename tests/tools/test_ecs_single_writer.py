@@ -218,14 +218,22 @@ def test_the_owner_files_still_exist():
 
 def test_structural_commands_are_applied_before_scene_commands_in_the_tick_boundary():
     # Scene membership commands must see the entities created in the same tick.
-    text = read(ROOT / "src" / "engine.cpp")
-    structural = text.find("apply_pending_structural_commands()")
-    scene = text.find("apply_pending_scene_commands()")
-    assert structural != -1, "the tick boundary no longer applies structural commands"
-    assert scene != -1, "the tick boundary no longer applies scene commands"
-    assert structural < scene, (
-        "apply_pending_structural_commands() must run before "
-        "apply_pending_scene_commands() in the tick boundary")
+    pipeline = read(ROOT / "src" / "scene_command_pipeline.cpp")
+    phases = [
+        "apply_pending_structural_commands",
+        "apply_pending_scene_commands",
+        "apply_pending_mechanics_structural_commands",
+        "apply_pending_environment_updates",
+    ]
+    positions = [pipeline.find(name) for name in phases]
+    missing = [name for name, position in zip(phases, positions) if position == -1]
+    assert not missing, f"the tick boundary no longer applies these phases: {missing}"
+    assert positions == sorted(positions), (
+        "the tick boundary must apply structural, scene, mechanics, then environment "
+        "phases in that order")
+    engine = read(ROOT / "src" / "engine.cpp")
+    assert "run_tick_boundary_work()" in engine, (
+        "engine.cpp must delegate its tick boundary hook to the shared pipeline")
 
 
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():

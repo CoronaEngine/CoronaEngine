@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "runtime_support.h"
+#include <scene_command_pipeline.h>
 
 #include <concurrency/thread_pool.h>
 #include <ecs/actor_world.h>
@@ -159,19 +160,7 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
     // tick 边界阶段（P4）：结构变更与全局环境参数必须在所有节点开始遍历之前落地。
     // Environment 跨 Optics（光照）与 Mechanics（重力/固定步长）两个消费者，
     // 且 Mechanics 在 DAG 里排在 Optics 之前 —— 只有在边界应用才能同 tick 生效。
-    sys_mgr->set_tick_boundary_hook([]() {
-        Corona::record_tick_boundary();
-        // 结构命令最先应用：它们决定"本 tick 存在哪些实体"（ECS 单写者边界，P1）。
-        // 必须在场景成员命令之前 —— 同 tick 的成员命令要能看到刚创建出来的实体。
-        Corona::Ecs::apply_pending_structural_commands();
-        // 场景成员其次：它决定"本 tick 存在哪些 actor / camera"，
-        // 结构命令与全局环境参数都建立在成员集合之上。
-        Corona::apply_pending_scene_commands();
-        // 结构命令先应用：它们决定"本 tick 存在什么、能调到什么"。
-        Corona::apply_pending_mechanics_structural_commands();
-        // 全局环境参数：Optics 与 Mechanics 必须在同一 tick 看到同一个值。
-        Corona::apply_pending_environment_updates();
-    });
+    sys_mgr->set_tick_boundary_hook([]() { Corona::run_tick_boundary_work(); });
 
     // 标记共享 tick 边界已安装：host tick() 据此等待一帧真正推进，
     // 结构命令只在该边界应用。
@@ -239,6 +228,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<OpticsCommandChannel>();
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
+    context_->add<SceneCommandPipeline>();
 
     // 1. 初始化 KernelContext（由本运行时拥有）
     kernel_ = &context_->add<Kernel::KernelContext>();

@@ -1,11 +1,8 @@
 #include "runtime_support.h"
 
-#include <engine.h>
+#include "scene_command_pipeline.h"
 
-#include <ecs/structural_commands.h>
-#include <systems/geometry/scene_commands.h>
-#include <systems/mechanics/mechanics_structural_commands.h>
-#include <systems/optics/environment_commands.h>
+#include <engine.h>
 
 #include <atomic>
 
@@ -25,16 +22,7 @@ void record_tick_boundary() noexcept {
 }
 
 void run_tick_boundary_work() {
-    record_tick_boundary();
-
-    // 结构命令最先应用：它们决定"本 tick 存在哪些实体"（ECS 单写者边界）。
-    Corona::Ecs::apply_pending_structural_commands();
-    // 场景成员其次：结构命令与全局环境参数都建立在成员集合之上。
-    Corona::apply_pending_scene_commands();
-    // 力学结构变更：决定本 tick 有哪些刚体。
-    Corona::apply_pending_mechanics_structural_commands();
-    // 全局环境参数：Optics 与 Mechanics 必须在同一 tick 看到同一个值。
-    Corona::apply_pending_environment_updates();
+    SceneCommandPipeline::instance().apply_tick_boundary();
 }
 
 bool engine_systems_valid(std::uint32_t systems) noexcept {
