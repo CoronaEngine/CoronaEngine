@@ -1091,18 +1091,26 @@ class SharedDataHub {
         transform_updates_;
     TransformSnapshotStore transform_snapshots_;
 
-    Kernel::SnapshotChannel<GeometrySceneSnapshot> geometry_scene_snapshot_;
-    struct GeometrySceneCacheEntry {
-        std::uint64_t model_node_revision{0};
-        GeometryDevice::GpuBuildState gpu_build_state{GeometryDevice::GpuBuildState::Ready};
-        std::size_t mesh_count{0};
-        std::size_t renderable_mesh_count{0};
-        std::uint64_t ik_chains_revision{0};
-        std::shared_ptr<const std::vector<API::ModelNodeState>> nodes;
-        std::shared_ptr<const std::vector<Resource::IkChain>> ik_chains;
+    class GeometrySceneSnapshotStore {
+       public:
+        void publish();
+        [[nodiscard]] std::optional<GeometrySceneRow> row(EntityId geometry_handle) const;
+
+       private:
+        struct CacheEntry {
+            std::uint64_t model_node_revision{0};
+            GeometryDevice::GpuBuildState gpu_build_state{GeometryDevice::GpuBuildState::Ready};
+            std::size_t mesh_count{0};
+            std::size_t renderable_mesh_count{0};
+            std::uint64_t ik_chains_revision{0};
+            std::shared_ptr<const std::vector<API::ModelNodeState>> nodes;
+            std::shared_ptr<const std::vector<Resource::IkChain>> ik_chains;
+        };
+        Kernel::SnapshotChannel<GeometrySceneSnapshot> snapshot_;
+        /// 仅发布方（Geometry，DAG 线程）访问，用来复用未变化的节点列表。
+        std::unordered_map<EntityId, CacheEntry> cache_;
     };
-    /// 仅发布方（Geometry，DAG 线程）访问，用来复用未变化的节点列表。
-    std::unordered_map<EntityId, GeometrySceneCacheEntry> geometry_scene_cache_;
+    GeometrySceneSnapshotStore geometry_scene_snapshots_;
     // 图像按句柄分锁：同一张图互斥，不同图可并行。用全局单锁会让
     // 同时持有 optics / ui 两张图写租约的 Display 线程自死锁。
     class ImageLeaseTable {

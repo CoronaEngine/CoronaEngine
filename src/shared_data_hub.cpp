@@ -432,10 +432,10 @@ void SharedDataHub::publish_transform_snapshot() {
     transform_snapshots_.publish();
 }
 
-void SharedDataHub::publish_geometry_scene_snapshot() {
+void SharedDataHub::GeometrySceneSnapshotStore::publish() {
     GeometrySceneSnapshot snapshot;
-    snapshot.tick = geometry_scene_snapshot_.revision() + 1;
-    std::unordered_map<EntityId, GeometrySceneCacheEntry> cache;
+    snapshot.tick = snapshot_.revision() + 1;
+    std::unordered_map<EntityId, CacheEntry> cache;
     auto geometry_components = Ecs::all_components<GeometryDevice>();
     for (auto geometry_it = geometry_components.cbegin(); geometry_it != geometry_components.cend();
          ++geometry_it) {
@@ -453,8 +453,8 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
                 row.model_id = resource->model_id;
             }
         }
-        const auto previous = geometry_scene_cache_.find(handle);
-        if (previous != geometry_scene_cache_.end()) {
+        const auto previous = cache_.find(handle);
+        if (previous != cache_.end()) {
             const auto& cached = previous->second;
             if (cached.nodes && cached.model_node_revision == row.model_node_revision &&
                 cached.gpu_build_state == row.gpu_build_state &&
@@ -466,7 +466,7 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
         if (!row.nodes) {
             row.nodes = geometry_scene_nodes(device);
         }
-        if (previous != geometry_scene_cache_.end()) {
+        if (previous != cache_.end()) {
             const auto& cached = previous->second;
             if (cached.ik_chains && cached.ik_chains_revision == row.ik_chains_revision) {
                 row.ik_chains = cached.ik_chains;
@@ -475,22 +475,25 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
         if (!row.ik_chains) {
             row.ik_chains = geometry_scene_ik_chains(device);
         }
-        cache[handle] = GeometrySceneCacheEntry{row.model_node_revision, row.gpu_build_state,
-                                                row.mesh_count, row.renderable_mesh_count,
-                                                row.ik_chains_revision, row.nodes,
-                                                row.ik_chains};
+        cache[handle] = CacheEntry{row.model_node_revision, row.gpu_build_state,
+                                   row.mesh_count, row.renderable_mesh_count,
+                                   row.ik_chains_revision, row.nodes, row.ik_chains};
         snapshot.rows.push_back(std::move(row));
     }
-    geometry_scene_cache_ = std::move(cache);
-    geometry_scene_snapshot_.publish(std::move(snapshot));
+    cache_ = std::move(cache);
+    snapshot_.publish(std::move(snapshot));
 }
 
+void SharedDataHub::publish_geometry_scene_snapshot() {
+    geometry_scene_snapshots_.publish();
+}
 
-std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geometry_handle) const {
+std::optional<GeometrySceneRow> SharedDataHub::GeometrySceneSnapshotStore::row(
+    EntityId geometry_handle) const {
     if (geometry_handle == 0) {
         return std::nullopt;
     }
-    auto snapshot = geometry_scene_snapshot_.read();
+    auto snapshot = snapshot_.read();
     if (!snapshot) {
         return std::nullopt;
     }
@@ -500,6 +503,11 @@ std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geome
         }
     }
     return std::nullopt;
+}
+
+std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(
+    EntityId geometry_handle) const {
+    return geometry_scene_snapshots_.row(geometry_handle);
 }
 
 
