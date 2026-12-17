@@ -7,6 +7,8 @@
 ///
 /// 通道放在领域自己的头里（理由见 mechanics_commands.h）：不进 shared_data_hub.h，
 /// 避免每加一个命令类型就让全仓 600 个 TU 重编。
+///
+/// 语义类别：Command / Inbox；`OpticsScreenshotCommandChannel` 是带 promise 的请求型命令。
 
 #include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>

@@ -53,6 +53,7 @@ struct NetworkStateSnapshot {
     std::vector<NetworkPeerRow> peers;
 };
 
+/// 语义类别：Snapshot（只读状态投影），不是命令通道。
 class NetworkStateChannel {
    public:
     static NetworkStateChannel& instance() {

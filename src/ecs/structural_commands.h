@@ -116,6 +116,7 @@ inline constexpr std::int64_t kDefaultFramePeriodUs = 8333;
 }
 
 /// 场景命令的共享 tick 边界状态：心跳、DAG 闩锁、owner/停止生命周期和等待策略。
+/// 语义类别：生命周期状态服务，不是命令通道。
 ///
 /// 这是 header-only 的公共实现，因为独立链接的系统目标（例如网络同步边界测试）仍要
 /// 使用结构命令通道的兼容 API；它们不应被迫链接整个 CoronaEngine。运行时通过

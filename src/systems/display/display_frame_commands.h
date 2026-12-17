@@ -2,6 +2,8 @@
 
 /// 帧就绪的入站命令通道（P5：彻底移除跨线程同步回调）。
 ///
+/// 语义类别：Handoff / Lease（帧所有权交给 Display），不是配置命令。
+///
 /// `OpticsFrameCommand` 由 Optics 在 DAG 线程 push；`UIFrameCommand` 由
 /// VulkanBackend 在**主线程** push。发布方只 push，Display 在自己的 update()
 /// 里 drain 并处理。

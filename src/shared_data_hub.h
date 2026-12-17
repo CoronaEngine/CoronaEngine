@@ -936,6 +936,8 @@ class ImageReadAccess {
     const ImageDevice* device_{nullptr};
 };
 
+// 语义类别：复合运行时服务。内含 SnapshotChannel、CommandBuffer，以及 mutex 保护的共享叶子状态；
+// 新增成员时必须明确它属于哪一类。
 class SharedDataHub {
    public:
     /// 活动上下文拥有时返回它持有的实例；否则回退到进程级实例。

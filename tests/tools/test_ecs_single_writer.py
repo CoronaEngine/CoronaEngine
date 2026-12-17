@@ -258,6 +258,24 @@ def test_both_runtimes_register_the_command_boundary_before_the_pipeline():
             f"{name} must register CommandBoundary before SceneCommandPipeline")
 
 
+def test_both_runtimes_register_all_runtime_owned_command_channels():
+    channels = (
+        "Corona::Ecs::StructuralCommandChannel",
+        "GeometryCommandChannel",
+        "SceneCommandChannel",
+        "MechanicsCommandChannel",
+        "MechanicsStructuralChannel",
+        "OpticsCommandChannel",
+        "EnvironmentCommandChannel",
+        "AcousticsCommandChannel",
+    )
+    for name in ("src/engine.cpp", "src/scene_runtime.cpp"):
+        text = read(ROOT / name)
+        for channel in channels:
+            assert f"context_->add<{channel}>()" in text, (
+                f"{name} must register the runtime-owned channel {channel}")
+
+
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.
