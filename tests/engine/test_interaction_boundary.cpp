@@ -59,7 +59,8 @@ void test_camera_seed_and_committed_read() {
         camera->height = 600;
     }
 
-    CHECK(!hub.camera_row(handle).has_value());
+    // Creating through the structural owner path seeds the initial read model immediately.
+    CHECK(hub.camera_row(handle).has_value());
 
     // The seeder takes the device value; these fixtures are single-threaded, so reading it back
     // through find_camera is fine here (production code passes the create payload instead).

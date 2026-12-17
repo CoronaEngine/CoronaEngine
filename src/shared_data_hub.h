@@ -1022,7 +1022,7 @@ class SharedDataHub {
     /// 从相机槽位重建整份快照（Optics，DAG 线程；tick 内应用完命令之后调用）
     void publish_camera_snapshot();
     /// 当前快照（任意线程，可为 nullptr）
-    /// 创建相机时从槽位播种一行（主线程，仅创建路径），避免首帧读到空快照
+    /// 创建相机时由结构命令的所有者路径播种一行，避免首帧读到空快照（仅拥有者线程调用）
     void seed_camera_snapshot(EntityId camera_handle, const CameraDevice& device);
     /// 销毁相机时移除该行（避免把已释放的槽位暴露给读者）
     void remove_camera_snapshot_row(EntityId camera_handle);

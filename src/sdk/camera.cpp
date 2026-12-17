@@ -114,15 +114,11 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
     // default surface (the editor's main window) unless a host binds it to a camera-view window.
     payload.camera.surface = nullptr;
     payload.camera.follows_default_surface = true;
-    // Seeding needs the device value the caller just built; reading it back from the registry
-    // after creation would be a non-owner-thread access.
-    const CameraDevice camera_device = payload.camera;
     record->handle = Corona::Ecs::request_create_camera(std::move(payload));
     if (record->handle == 0) return Status::Internal;
 
     auto& hub = Corona::SharedDataHub::instance();
-    // Seed the first frame so a read between creation and the next Optics tick is not defaults.
-    hub.seed_camera_snapshot(record->handle, camera_device);
+    // The structural owner path seeds the initial camera snapshot before this call returns.
     hub.enqueue_camera_state_update(view_command(record->handle, desc.view));
 
     record->projection = desc.projection;

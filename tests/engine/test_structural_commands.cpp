@@ -31,6 +31,7 @@
 
 #include <ecs/structural_commands.h>
 #include <runtime_support.h>
+#include <shared_data_hub.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/environment_commands.h>
@@ -1054,6 +1055,31 @@ void test_pipeline_diagnostics_aggregate_the_four_channels() {
     CHECK(diagnostics[3].drained >= 1);
 }
 
+/// 相机最初的可读快照必须由结构命令的所有者路径写入，而不是由创建线程直接发布。
+void test_camera_creation_seeds_the_owner_snapshot() {
+    Corona::RuntimeContext context;
+    (void)context.add<Corona::Ecs::StructuralCommandChannel>();
+    (void)context.add<Corona::Kernel::CommandBoundary>();
+    (void)context.add<Corona::SharedDataHub>();
+
+    Corona::Ecs::CreateCameraPayload payload{};
+    payload.camera.position = ktm::fvec3{1.0f, 2.0f, 3.0f};
+    payload.camera.forward = ktm::fvec3{0.0f, 0.0f, 1.0f};
+    payload.camera.world_up = ktm::fvec3{0.0f, 1.0f, 0.0f};
+    payload.camera.fov = 45.0f;
+
+    const auto handle = Corona::Ecs::request_create_camera(std::move(payload));
+    CHECK(handle != 0);
+    const auto row = Corona::SharedDataHub::instance().camera_row(handle);
+    CHECK(row.has_value());
+    if (row) {
+        CHECK(row->position.x == 1.0f);
+        CHECK(row->position.y == 2.0f);
+        CHECK(row->position.z == 3.0f);
+        CHECK(row->fov == 45.0f);
+    }
+}
+
 /// 批量创建成本：N=200 个 actor 通过**公开 API** 创建/销毁的实测墙钟。
 ///
 /// 同步应答契约意味着每个请求要等一次 tick 边界：这条用例量出"每个结构命令
@@ -1165,6 +1191,7 @@ int main() {
     test_async_abandon_and_inline_tickets();
     test_pipeline_phase_order_and_ownership();
     test_pipeline_diagnostics_aggregate_the_four_channels();
+    test_camera_creation_seeds_the_owner_snapshot();
     test_bulk_creation_cost_through_the_public_api();
 
     if (g_failures == 0) {

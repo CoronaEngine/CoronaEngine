@@ -236,6 +236,15 @@ def test_structural_commands_are_applied_before_scene_commands_in_the_tick_bound
         "engine.cpp must delegate its tick boundary hook to the shared pipeline")
 
 
+def test_camera_snapshot_is_seeded_by_the_owner_side_creation():
+    sdk = read(ROOT / "src" / "sdk" / "camera.cpp")
+    structural = read(ROOT / "src" / "ecs" / "structural_commands.h")
+    assert "seed_camera_snapshot" not in sdk, (
+        "SDK camera creation must not publish the camera snapshot from the caller thread")
+    assert "seed_camera_snapshot" in structural, (
+        "structural camera creation must seed the snapshot on the owner thread")
+
+
 def test_both_runtimes_register_the_command_boundary_before_the_pipeline():
     # The channel and pipeline resolve lifecycle state through CommandBoundary. If a runtime
     # forgets to own it, a stale process-global boundary state leaks across runtimes.

@@ -570,7 +570,11 @@ struct StructuralCommandKey {
     auto& world = World::instance();
     const Entity entity = world.create<CameraDevice>();
     world.get<CameraDevice>(entity) = std::move(payload.camera);
-    return to_handle(entity);
+    const EntityId handle = to_handle(entity);
+    // Creation applies on the owner thread. Seed the read model here so the creator never
+    // needs to publish a camera snapshot from its own thread.
+    SharedDataHub::instance().seed_camera_snapshot(handle, world.get<CameraDevice>(entity));
+    return handle;
 }
 
 [[nodiscard]] inline EntityId create_environment_entity(CreateEnvironmentPayload payload) {
