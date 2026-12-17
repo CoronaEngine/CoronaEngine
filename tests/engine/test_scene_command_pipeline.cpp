@@ -3,10 +3,12 @@
  * @brief SceneCommandPipeline phase order and runtime ownership.
  */
 
+#include <ecs/structural_commands.h>
 #include <kernel/core/runtime_context.h>
 #include <runtime_support.h>
 #include <scene_command_pipeline.h>
 
+#include <chrono>
 #include <cstdio>
 #include <vector>
 
@@ -67,6 +69,33 @@ int main() {
         RuntimeContext context;
         auto& pipeline = context.add<SceneCommandPipeline>();
         CHECK(&SceneCommandPipeline::instance() == &pipeline);
+    }
+
+    {
+        RuntimeContext context;
+        auto& channel = context.add<Corona::Ecs::StructuralCommandChannel>();
+        auto& pipeline = context.add<SceneCommandPipeline>();
+
+        channel.notify_owner_expected();
+        CHECK(pipeline.owner_expected());
+
+        channel.on_dag_started();
+        CHECK(!pipeline.stopped());
+
+        const auto before_heartbeat = pipeline.heartbeat();
+        channel.publish_tick_boundary();
+        CHECK(pipeline.heartbeat() == before_heartbeat + 1);
+
+        channel.set_no_progress_budget(std::chrono::milliseconds{123});
+        const auto expected_budget = std::chrono::milliseconds{123};
+        CHECK(pipeline.no_progress_budget() == expected_budget);
+
+        pipeline.on_dag_stopping("test");
+        CHECK(pipeline.stopped());
+        CHECK(channel.stopped());
+
+        channel.on_dag_started();
+        CHECK(!pipeline.stopped());
     }
 
     if (g_failures == 0) {

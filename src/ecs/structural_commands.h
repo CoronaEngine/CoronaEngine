@@ -53,7 +53,9 @@
 #include <ecs/components.h>
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/command_ticket.h>
+#include <kernel/command/command_wait_policy.h>
 #include <kernel/command/thread_affinity.h>
+#include <scene_command_pipeline.h>
 #include <shared_data_hub.h>
 
 #include <horizon/core/logging.h>
@@ -81,59 +83,14 @@
 
 namespace Corona::Ecs {
 
-/// 两帧诊断阈值的下限：两帧 @120Hz ≈ 17ms。
-///
-/// Task 1b 之前这是**超时**默认值。现在它只是"这条等待该报一次警告了"的界：
-/// 超过它写 WARNING，请求继续等（spec §5.1，Task 1c）。
-inline constexpr std::int64_t kMinSlowWaitDiagnosticMs = 17;
-
-/// 无进展预算默认值：**10s**（spec §5.1）。
-///
-/// 判据不是"等了多久"，而是"多久没有 tick 边界完成"。10s 远大于项目加载期实测的
-/// 最长单 tick（3989ms），所以慢 tick 一定能等到；同时又能让真正卡死的边界在
-/// 可接受的时间内把调用方结算掉。
-inline constexpr std::int64_t kDefaultNoProgressBudgetMs = 10'000;
-
-/// 显式覆盖的上限：再长也不该把一个 UI / 脚本线程挂死在一个卡住的 DAG 上。
-inline constexpr std::int64_t kMaxNoProgressBudgetMs = 120'000;
-
-/// 等待方检查存活的轮询粒度。
-///
-/// 心跳前进**不会**通知条件变量（心跳发布在 tick 边界上，而等待方各自有自己的
-/// condition_variable），所以等待按切片轮询：成功仍然由拥有者在结算时立即唤醒，
-/// 这个切片只决定"发现心跳没前进"的粒度。25ms 对检测 10s 预算的卡死完全够用，
-/// 对正常路径（结算唤醒）没有任何成本。
-inline constexpr std::int64_t kLivenessPollMs = 25;
-
-/// 装配方告知真实帧周期之前使用的保守假设（120Hz）。
-inline constexpr std::int64_t kDefaultFramePeriodUs = 8333;
-
-/// 环境覆盖（毫秒）；0 表示未覆盖。
-///
-/// `CORONA_ECS_STRUCTURAL_NO_PROGRESS_MS` 是新的名字（语义 = 无进展预算）；
-/// 兼容旧名 `CORONA_ECS_STRUCTURAL_TIMEOUT_MS`，新名优先。
-[[nodiscard]] inline std::int64_t structural_no_progress_override_ms() noexcept {
-    for (const char* name : {"CORONA_ECS_STRUCTURAL_NO_PROGRESS_MS",
-                             "CORONA_ECS_STRUCTURAL_TIMEOUT_MS"}) {
-        if (const char* env = std::getenv(name)) {
-            const long parsed = std::strtol(env, nullptr, 10);
-            if (parsed > 0 && parsed <= kMaxNoProgressBudgetMs) {
-                return parsed;
-            }
-        }
-    }
-    return 0;
-}
-
-/// **诊断阈值** = 两帧（帧周期向上取整到毫秒），下限 `kMinSlowWaitDiagnosticMs`。
-///
-/// 帧周期由装配方用 `set_tick_period()` 告知：DAG 取配置的 tick
-/// （`CORONA_SYSTEMS_DAG_TICK`，30..480Hz）。
-/// 它只决定"多久算慢"（写 WARNING），**不再决定失败**。
-[[nodiscard]] inline std::int64_t two_frame_diagnostic_ms(std::int64_t frame_period_us) noexcept {
-    const std::int64_t two_frames_ms = (frame_period_us * 2 + 999) / 1000;
-    return std::max(two_frames_ms, kMinSlowWaitDiagnosticMs);
-}
+// 等待策略的规范定义在共享头；这里保留旧的 Corona::Ecs 名字供现有调用方使用。
+using Kernel::kMinSlowWaitDiagnosticMs;
+using Kernel::kDefaultNoProgressBudgetMs;
+using Kernel::kMaxNoProgressBudgetMs;
+using Kernel::kLivenessPollMs;
+using Kernel::kDefaultFramePeriodUs;
+using Kernel::structural_no_progress_override_ms;
+using Kernel::two_frame_diagnostic_ms;
 
 /// 一条结构请求的完成票据：等待方（任意线程）与拥有者（DAG 线程）共享。
 ///
@@ -616,10 +573,6 @@ class StructuralCommandChannel {
         "DAG_UNRESPONSIVE: no tick boundary completed for the no-progress budget; the systems "
         "DAG is not advancing (waiting again is pointless until a boundary completes)";
 
-    /// "闩锁未打开"的哨兵值（心跳从 0 开始单调递增，用不到 max）。
-    static constexpr std::uint64_t kNoUnresponsiveBeat =
-        std::numeric_limits<std::uint64_t>::max();
-
     static StructuralCommandChannel& instance() {
         if (auto* owned = RuntimeContext::find<StructuralCommandChannel>()) return *owned;
         static StructuralCommandChannel legacy;
@@ -638,137 +591,78 @@ class StructuralCommandChannel {
         return request_ids_.fetch_add(1, std::memory_order_relaxed) + 1;
     }
 
-    /// 无进展预算：连续这么久**没有任何 tick 边界完成**，等待方就以失败结算。
-    /// 显式覆盖（env / `set_no_progress_budget()`）优先，否则用默认 10s。
+    // ------------------------------------------------------------ 等待策略（兼容入口）
+
+    /// 无进展预算、诊断阈值和心跳/生命周期状态现在由共享管线拥有；这些方法保留为
+    /// 现有调用方的兼容转发，行为与迁移前一致。
     [[nodiscard]] std::chrono::milliseconds no_progress_budget() const noexcept {
-        const auto override_ms = no_progress_override_ms_.load(std::memory_order_relaxed);
-        return std::chrono::milliseconds{override_ms > 0 ? override_ms
-                                                         : kDefaultNoProgressBudgetMs};
+        return SceneCommandPipeline::instance().no_progress_budget();
     }
 
-    /// 诊断阈值 = 两帧（真实帧周期，下限 17ms）：超过它只写 WARNING，不失败。
     [[nodiscard]] std::chrono::milliseconds slow_wait_diagnostic_threshold() const noexcept {
-        return std::chrono::milliseconds{
-            two_frame_diagnostic_ms(frame_period_us_.load(std::memory_order_relaxed))};
+        return SceneCommandPipeline::instance().slow_wait_diagnostic_threshold();
     }
 
-    /// 装配方告知真实帧周期（DAG tick），
-    /// 两帧**诊断阈值**据此推导；无进展预算与 env 覆盖不受影响。
     void set_tick_period(std::chrono::microseconds period) noexcept {
-        const auto count = std::clamp<std::int64_t>(period.count(), 1, 1'000'000);
-        frame_period_us_.store(count, std::memory_order_relaxed);
+        SceneCommandPipeline::instance().set_tick_period(period);
     }
 
-    /// 显式覆盖无进展预算（测试与需要固定预算的集成方）；env 覆盖在构造时已生效。
     void set_no_progress_budget(std::chrono::milliseconds value) noexcept {
-        const auto count = std::clamp<std::int64_t>(value.count(), 1, kMaxNoProgressBudgetMs);
-        no_progress_override_ms_.store(count, std::memory_order_relaxed);
+        SceneCommandPipeline::instance().set_no_progress_budget(value);
     }
 
-    /// 清除显式覆盖，回到默认 10s（测试与运行时重配用）。
     void clear_no_progress_budget_override() noexcept {
-        no_progress_override_ms_.store(0, std::memory_order_relaxed);
+        SceneCommandPipeline::instance().clear_no_progress_budget_override();
     }
 
-    /// 是否由 env / `set_no_progress_budget()` 显式指定（诊断用）。
     [[nodiscard]] bool no_progress_budget_is_override() const noexcept {
-        return no_progress_override_ms_.load(std::memory_order_relaxed) > 0;
+        return SceneCommandPipeline::instance().no_progress_budget_is_override();
     }
 
-    // ------------------------------------------------------------ 心跳
+    // ------------------------------------------------------------ 心跳与闩锁（兼容入口）
 
-    /// **tick 边界心跳**：每完成一次边界 +1（单调，不回绕到 0 之前够用几百年）。
-    ///
-    /// `apply_pending()`（DAG 边界钩子走这里）在 drain 之前调用它。**即使队列为空
-    /// 也要发** —— 等待方要的是"边界还在推进"这个事实，而不是"队列被消费过"。
+    /// `apply_pending()` 在 drain 之前转发到这里；共享管线负责发布边界心跳。
     void publish_tick_boundary() {
-        heartbeat_.fetch_add(1, std::memory_order_release);
-        // 边界完成 = DAG 又开始推进：先让**以心跳序号为准**的闩锁失效（见 `unresponsive()`），
-        // 再清掉记账值并记一条恢复日志。清除只是卫生：判断本身比较心跳序号，
-        // 所以这里不存在"清了又被旧闩锁挡住"的窗口。
-        const auto stamp = unresponsive_beat_.load(std::memory_order_acquire);
-        if (stamp != kNoUnresponsiveBeat) {
-            unresponsive_beat_.store(kNoUnresponsiveBeat, std::memory_order_release);
-            CFW_LOG_NOTICE(
-                "[Ecs/StructuralCommand] the systems DAG is advancing again (heartbeat #{}); "
-                "structural requests are accepted again",
-                static_cast<unsigned long long>(heartbeat_.load(std::memory_order_relaxed)));
-        }
+        SceneCommandPipeline::instance().publish_tick_boundary();
     }
 
-    /// 当前心跳序号。等待方用它判断"上次记录之后有没有边界完成"。
     [[nodiscard]] std::uint64_t heartbeat() const noexcept {
-        return heartbeat_.load(std::memory_order_acquire);
+        return SceneCommandPipeline::instance().heartbeat();
     }
 
-    // ------------------------------------------------------------ 闩锁
-
-    /// DAG 是否被判定为"不推进"（DAG_UNRESPONSIVE）。
-    ///
-    /// 一次无进展超时之后，后续结构请求**立即**失败而不是各等一个预算：否则
-    /// 一次卡死 × N 个实体（装载失败的回滚路径会销毁每个已装载 actor 的 ~8 个实体）
-    /// 会放大成 N × 预算 的阻塞，把 CEF/主线程冻住几分钟到几小时。
-    ///
-    /// 实现是**以心跳序号为戳**，不是布尔量：`unresponsive()` 只在"戳上记录的心跳
-    /// == 当前心跳"时成立，也就是"从判定无进展那一刻起，一次边界也没有完成"。
-    /// 只要边界前进一次，闩锁自动失效 —— 不需要谁去清它，也就不存在"边界刚好完成、
-    /// 清除还没执行"的卡死窗口（Task 1c review item 2）。
     [[nodiscard]] bool unresponsive() const noexcept {
-        const auto stamp = unresponsive_beat_.load(std::memory_order_acquire);
-        return stamp != kNoUnresponsiveBeat &&
-               stamp == heartbeat_.load(std::memory_order_acquire);
+        return SceneCommandPipeline::instance().unresponsive();
     }
 
-    /// 等待方发现无进展时打开闩锁（由 `await()` 调用）。
-    void mark_unresponsive() noexcept {
-        unresponsive_beat_.store(heartbeat(), std::memory_order_release);
-    }
+    void mark_unresponsive() noexcept { SceneCommandPipeline::instance().mark_unresponsive(); }
 
-    // ------------------------------------------------------------ 生命周期
+    // ------------------------------------------------------------ 生命周期（兼容入口）
 
-    /// DAG 线程即将开始 tick：重新接受请求，并确认"拥有者即将上线"。
-    void on_dag_started() noexcept {
-        owner_expected_.store(true, std::memory_order_release);
-        stopped_.store(false, std::memory_order_release);
-        // 新的一次 DAG 运行：旧的"不推进"结论作废（否则重启后的第一条请求就被拒）。
-        unresponsive_beat_.store(kNoUnresponsiveBeat, std::memory_order_release);
-    }
+    void on_dag_started() noexcept { SceneCommandPipeline::instance().on_dag_started(); }
 
-    /// 装配方宣布"拥有者即将上线"（DAG 装配完成）。
-    /// 从此不再有"装配前直接应用"的例外，所有结构变更都排队结算。
     void notify_owner_expected() noexcept {
-        owner_expected_.store(true, std::memory_order_release);
+        SceneCommandPipeline::instance().notify_owner_expected();
     }
 
-    /// 是否已有装配方承诺"会有线程来 drain 队列"。
-    /// false = 装配前（系统线程还不存在，调用方是唯一写者）或单线程夹具。
     [[nodiscard]] bool owner_expected() const noexcept {
-        return owner_expected_.load(std::memory_order_acquire);
+        return SceneCommandPipeline::instance().owner_expected();
     }
 
-    /// DAG 线程即将停止：先关入口，再把未消费的请求全部以失败结算。
-    /// 与 Python 桥 `transition_and_cancel` 同一原则：停机不能让任何请求悬空。
+    /// DAG 线程即将停止：共享管线负责先关入口，再结算未消费的请求。
     std::size_t on_dag_stopping(std::string_view reason) {
-        stopped_.store(true, std::memory_order_release);
-        // 先让外部收口方清掉"等下一次边界"的状态，再结算结构请求：两边互不依赖，
-        // 但清理先做，日志里"结算了多少"后面不会再被停机任务影响。
-        run_boundary_stop_tasks();
-        const std::size_t settled = fail_pending(reason);
-        CFW_LOG_INFO("[Ecs/StructuralCommand] DAG stopping: settled {} pending structural request(s) as failure",
-                     settled);
-        return settled;
+        return SceneCommandPipeline::instance().on_dag_stopping(reason);
     }
 
-    [[nodiscard]] bool stopped() const noexcept { return stopped_.load(std::memory_order_acquire); }
+    [[nodiscard]] bool stopped() const noexcept {
+        return SceneCommandPipeline::instance().stopped();
+    }
 
-    /// 装配方是否安装了共享的 DAG tick 边界钩子。host tick() 等调用方据此判断
-    /// 是否有一个会推进的边界可等待。
     [[nodiscard]] bool tick_boundary_installed() const noexcept {
-        return boundary_installed_.load(std::memory_order_acquire);
+        return SceneCommandPipeline::instance().tick_boundary_installed();
     }
 
     void notify_tick_boundary_installed() noexcept {
-        boundary_installed_.store(true, std::memory_order_release);
+        SceneCommandPipeline::instance().notify_tick_boundary_installed();
     }
 
     // ------------------------------------------------------------ 额外边界任务
@@ -1191,16 +1085,7 @@ class StructuralCommandChannel {
 
     Buffer commands_;
     Kernel::ThreadAffinity affinity_;
-    std::atomic<bool> stopped_{false};            ///< 停机后拒绝新请求
-    /// 闩锁的时间戳 = "判定无进展时的心跳序号"（不是布尔量，见 `unresponsive()`）
-    std::atomic<std::uint64_t> unresponsive_beat_{kNoUnresponsiveBeat};
-    std::atomic<bool> owner_expected_{false};     ///< 已有装配方承诺"会有人 drain"
-    std::atomic<bool> boundary_installed_{false}; ///< DAG tick 边界钩子已安装
     std::atomic<std::uint64_t> request_ids_{0};
-    std::atomic<std::uint64_t> heartbeat_{0};     ///< tick 边界心跳（单调递增）
-    std::atomic<std::int64_t> frame_period_us_{kDefaultFramePeriodUs};
-
-    std::atomic<std::int64_t> no_progress_override_ms_{structural_no_progress_override_ms()};
 
     /// 延迟销毁队列：自己的锁、**不设固定容量**（规模 = 被卸载场景的实体数）。
     mutable std::mutex destroy_mutex_;

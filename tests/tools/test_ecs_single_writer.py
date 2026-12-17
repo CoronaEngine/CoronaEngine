@@ -277,8 +277,9 @@ def test_the_create_wait_is_liveness_based_not_wall_clock():
         "the tick boundary must publish a heartbeat for the liveness wait")
     assert "no_progress_budget" in channel, (
         "structural waits must be bounded by a no-progress budget, not a wall-clock timeout")
-    assert "kDefaultNoProgressBudgetMs = 10'000" in channel, (
-        "the default no-progress budget must be 10s")
+    policy = read(ROOT / "src" / "kernel" / "command" / "command_wait_policy.h")
+    assert "kDefaultNoProgressBudgetMs = 10'000" in policy, (
+        "the shared wait-policy header must keep the default no-progress budget at 10s")
     # Every boundary applier goes through the beating applier, so a slow tick keeps the
     # heartbeat alive and a stuck DAG eventually trips the no-progress budget.
     assert "publish_tick_boundary()" in channel.split("bool apply_pending()")[1].split("}")[0], (
@@ -296,7 +297,8 @@ def test_a_stuck_dag_does_not_multiply_the_wait_per_entity():
     # requests must fail immediately (the latch), and destroys must never wait - otherwise
     # a failed load's rollback costs N entities x budget on the CEF/main thread.
     channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
-    assert "unresponsive_beat_" in channel, (
+    pipeline = read(ROOT / "src" / "scene_command_pipeline.h")
+    assert "unresponsive_beat_" in pipeline, (
         "the latch must be stamped with the heartbeat, not a plain bool: a completed "
         "boundary has to invalidate it without a clear that can race")
     assert "kUnresponsiveReason" in channel and "DAG_UNRESPONSIVE" in channel
