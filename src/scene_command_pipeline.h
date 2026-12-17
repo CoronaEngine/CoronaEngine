@@ -1,14 +1,11 @@
 #pragma once
 
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <string_view>
 
-#include <kernel/command/command_wait_policy.h>
 #include <kernel/core/runtime_context.h>
 
 namespace Corona {
@@ -17,7 +14,8 @@ namespace Corona {
 ///
 /// 四个阶段现在是各自的 `CommandBuffer`，本类只负责按顺序应用它们；物理队列不合并且
 /// 各通道的合并策略保持不变。实例由运行时的 `RuntimeContext` 拥有；测试/装配前没有
-/// 上下文时回退到进程级实例。
+/// 上下文时回退到进程级实例。心跳、闩锁和等待策略由 header-only 的共享
+/// `Kernel::CommandBoundary` 提供，独立链接的系统目标也能使用结构命令兼容入口。
 class SceneCommandPipeline {
    public:
     using PhaseFn = bool (*)();
@@ -70,18 +68,7 @@ class SceneCommandPipeline {
     void notify_tick_boundary_installed() noexcept;
 
    private:
-    static constexpr std::uint64_t kNoUnresponsiveBeat =
-        std::numeric_limits<std::uint64_t>::max();
-
     PhaseList phases_;
-    std::atomic<bool> stopped_{false};
-    std::atomic<bool> owner_expected_{false};
-    std::atomic<bool> boundary_installed_{false};
-    std::atomic<std::uint64_t> unresponsive_beat_{kNoUnresponsiveBeat};
-    std::atomic<std::uint64_t> heartbeat_{0};
-    std::atomic<std::int64_t> frame_period_us_{Kernel::kDefaultFramePeriodUs};
-    std::atomic<std::int64_t> no_progress_override_ms_{
-        Kernel::structural_no_progress_override_ms()};
 };
 
 }  // namespace Corona

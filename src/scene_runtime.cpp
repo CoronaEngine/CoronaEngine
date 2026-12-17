@@ -5,6 +5,7 @@
 #include <ecs/structural_commands.h>
 #include <ecs/world.h>
 #include <kernel/core/kernel_context.h>
+#include <kernel/command/command_boundary.h>
 #include <kernel/system/i_system_manager.h>
 #include <resource/resource_manager.h>
 #include <resource/types/audio.h>
@@ -136,6 +137,7 @@ bool SceneRuntime::initialize(const EngineOptions& options) {
     context_->add<OpticsCommandChannel>();
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
+    context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
     kernel_ = &context_->add<Kernel::KernelContext>();
     if (!kernel_->initialize()) {

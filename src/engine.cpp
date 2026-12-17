@@ -8,6 +8,7 @@
 #include <ecs/world.h>
 #include <shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
+#include <kernel/command/command_boundary.h>
 #include <kernel/engine_events.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
@@ -228,6 +229,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<OpticsCommandChannel>();
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
+    context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
 
     // 1. 初始化 KernelContext（由本运行时拥有）

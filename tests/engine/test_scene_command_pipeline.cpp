@@ -118,7 +118,9 @@ int main() {
     {
         RuntimeContext context;
         auto& channel = context.add<Corona::Ecs::StructuralCommandChannel>();
+        auto& boundary = context.add<Corona::Kernel::CommandBoundary>();
         auto& pipeline = context.add<SceneCommandPipeline>();
+        CHECK(&Corona::Kernel::CommandBoundary::instance() == &boundary);
 
         channel.notify_owner_expected();
         CHECK(pipeline.owner_expected());

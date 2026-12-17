@@ -51,11 +51,11 @@
 #include <ecs/access.h>
 #include <kernel/core/runtime_context.h>
 #include <ecs/components.h>
+#include <kernel/command/command_boundary.h>
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/command_ticket.h>
 #include <kernel/command/command_wait_policy.h>
 #include <kernel/command/thread_affinity.h>
-#include <scene_command_pipeline.h>
 #include <shared_data_hub.h>
 
 #include <horizon/core/logging.h>
@@ -596,73 +596,82 @@ class StructuralCommandChannel {
     /// 无进展预算、诊断阈值和心跳/生命周期状态现在由共享管线拥有；这些方法保留为
     /// 现有调用方的兼容转发，行为与迁移前一致。
     [[nodiscard]] std::chrono::milliseconds no_progress_budget() const noexcept {
-        return SceneCommandPipeline::instance().no_progress_budget();
+        return Kernel::CommandBoundary::instance().no_progress_budget();
     }
 
     [[nodiscard]] std::chrono::milliseconds slow_wait_diagnostic_threshold() const noexcept {
-        return SceneCommandPipeline::instance().slow_wait_diagnostic_threshold();
+        return Kernel::CommandBoundary::instance().slow_wait_diagnostic_threshold();
     }
 
     void set_tick_period(std::chrono::microseconds period) noexcept {
-        SceneCommandPipeline::instance().set_tick_period(period);
+        Kernel::CommandBoundary::instance().set_tick_period(period);
     }
 
     void set_no_progress_budget(std::chrono::milliseconds value) noexcept {
-        SceneCommandPipeline::instance().set_no_progress_budget(value);
+        Kernel::CommandBoundary::instance().set_no_progress_budget(value);
     }
 
     void clear_no_progress_budget_override() noexcept {
-        SceneCommandPipeline::instance().clear_no_progress_budget_override();
+        Kernel::CommandBoundary::instance().clear_no_progress_budget_override();
     }
 
     [[nodiscard]] bool no_progress_budget_is_override() const noexcept {
-        return SceneCommandPipeline::instance().no_progress_budget_is_override();
+        return Kernel::CommandBoundary::instance().no_progress_budget_is_override();
     }
 
     // ------------------------------------------------------------ 心跳与闩锁（兼容入口）
 
-    /// `apply_pending()` 在 drain 之前转发到这里；共享管线负责发布边界心跳。
-    void publish_tick_boundary() {
-        SceneCommandPipeline::instance().publish_tick_boundary();
-    }
+    /// `apply_pending()` 在 drain 之前转发到这里；共享边界负责发布心跳。
+    void publish_tick_boundary() { Kernel::CommandBoundary::instance().publish_tick_boundary(); }
 
     [[nodiscard]] std::uint64_t heartbeat() const noexcept {
-        return SceneCommandPipeline::instance().heartbeat();
+        return Kernel::CommandBoundary::instance().heartbeat();
     }
 
     [[nodiscard]] bool unresponsive() const noexcept {
-        return SceneCommandPipeline::instance().unresponsive();
+        return Kernel::CommandBoundary::instance().unresponsive();
     }
 
-    void mark_unresponsive() noexcept { SceneCommandPipeline::instance().mark_unresponsive(); }
+    void mark_unresponsive() noexcept {
+        Kernel::CommandBoundary::instance().mark_unresponsive();
+    }
 
     // ------------------------------------------------------------ 生命周期（兼容入口）
 
-    void on_dag_started() noexcept { SceneCommandPipeline::instance().on_dag_started(); }
+    void on_dag_started() noexcept { Kernel::CommandBoundary::instance().on_dag_started(); }
 
     void notify_owner_expected() noexcept {
-        SceneCommandPipeline::instance().notify_owner_expected();
+        Kernel::CommandBoundary::instance().notify_owner_expected();
     }
 
     [[nodiscard]] bool owner_expected() const noexcept {
-        return SceneCommandPipeline::instance().owner_expected();
+        return Kernel::CommandBoundary::instance().owner_expected();
     }
 
-    /// DAG 线程即将停止：共享管线负责先关入口，再结算未消费的请求。
+    /// DAG 线程即将停止：先关入口，再结算未消费的请求。
     std::size_t on_dag_stopping(std::string_view reason) {
-        return SceneCommandPipeline::instance().on_dag_stopping(reason);
+        Kernel::CommandBoundary::instance().mark_dag_stopping();
+        // 先让外部收口方清掉"等下一次边界"的状态，再结算结构请求：两边互不依赖，
+        // 但清理先做，日志里"结算了多少"后面不会再被停机任务影响。
+        run_boundary_stop_tasks();
+        const std::size_t settled = fail_pending(reason);
+        CFW_LOG_INFO(
+            "[Ecs/StructuralCommand] DAG stopping: settled {} pending structural request(s) as "
+            "failure",
+            settled);
+        return settled;
     }
 
     [[nodiscard]] bool stopped() const noexcept {
-        return SceneCommandPipeline::instance().stopped();
+        return Kernel::CommandBoundary::instance().stopped();
     }
 
     [[nodiscard]] bool tick_boundary_installed() const noexcept {
-        return SceneCommandPipeline::instance().tick_boundary_installed();
+        return Kernel::CommandBoundary::instance().tick_boundary_installed();
     }
 
     void notify_tick_boundary_installed() noexcept {
-        SceneCommandPipeline::instance().notify_tick_boundary_installed();
+        Kernel::CommandBoundary::instance().notify_tick_boundary_installed();
     }
 
     // ------------------------------------------------------------ 额外边界任务

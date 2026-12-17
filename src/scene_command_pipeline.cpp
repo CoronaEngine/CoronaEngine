@@ -3,13 +3,10 @@
 #include "runtime_support.h"
 
 #include <ecs/structural_commands.h>
+#include <kernel/command/command_boundary.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/environment_commands.h>
-
-#include <horizon/core/logging.h>
-
-#include <algorithm>
 
 namespace Corona {
 namespace {
@@ -67,100 +64,72 @@ std::array<SceneCommandPipeline::ChannelDiagnostics, 4> SceneCommandPipeline::di
 }
 
 std::chrono::milliseconds SceneCommandPipeline::no_progress_budget() const noexcept {
-    const auto override_ms = no_progress_override_ms_.load(std::memory_order_relaxed);
-    return std::chrono::milliseconds{override_ms > 0 ? override_ms
-                                                     : Kernel::kDefaultNoProgressBudgetMs};
+    return Kernel::CommandBoundary::instance().no_progress_budget();
 }
 
 std::chrono::milliseconds SceneCommandPipeline::slow_wait_diagnostic_threshold() const noexcept {
-    return std::chrono::milliseconds{Kernel::two_frame_diagnostic_ms(
-        frame_period_us_.load(std::memory_order_relaxed))};
+    return Kernel::CommandBoundary::instance().slow_wait_diagnostic_threshold();
 }
 
 void SceneCommandPipeline::set_tick_period(std::chrono::microseconds period) noexcept {
-    const auto count = std::clamp<std::int64_t>(period.count(), 1, 1'000'000);
-    frame_period_us_.store(count, std::memory_order_relaxed);
+    Kernel::CommandBoundary::instance().set_tick_period(period);
 }
 
 void SceneCommandPipeline::set_no_progress_budget(std::chrono::milliseconds value) noexcept {
-    const auto count =
-        std::clamp<std::int64_t>(value.count(), 1, Kernel::kMaxNoProgressBudgetMs);
-    no_progress_override_ms_.store(count, std::memory_order_relaxed);
+    Kernel::CommandBoundary::instance().set_no_progress_budget(value);
 }
 
 void SceneCommandPipeline::clear_no_progress_budget_override() noexcept {
-    no_progress_override_ms_.store(0, std::memory_order_relaxed);
+    Kernel::CommandBoundary::instance().clear_no_progress_budget_override();
 }
 
 bool SceneCommandPipeline::no_progress_budget_is_override() const noexcept {
-    return no_progress_override_ms_.load(std::memory_order_relaxed) > 0;
+    return Kernel::CommandBoundary::instance().no_progress_budget_is_override();
 }
 
 void SceneCommandPipeline::publish_tick_boundary() {
-    heartbeat_.fetch_add(1, std::memory_order_release);
-    // 边界完成 = DAG 又开始推进：先让以心跳序号为准的闩锁失效，再清掉记账值并记日志。
-    const auto stamp = unresponsive_beat_.load(std::memory_order_acquire);
-    if (stamp != kNoUnresponsiveBeat) {
-        unresponsive_beat_.store(kNoUnresponsiveBeat, std::memory_order_release);
-        CFW_LOG_NOTICE(
-            "[Ecs/StructuralCommand] the systems DAG is advancing again (heartbeat #{}); "
-            "structural requests are accepted again",
-            static_cast<unsigned long long>(heartbeat_.load(std::memory_order_relaxed)));
-    }
+    Kernel::CommandBoundary::instance().publish_tick_boundary();
 }
 
 std::uint64_t SceneCommandPipeline::heartbeat() const noexcept {
-    return heartbeat_.load(std::memory_order_acquire);
+    return Kernel::CommandBoundary::instance().heartbeat();
 }
 
 bool SceneCommandPipeline::unresponsive() const noexcept {
-    const auto stamp = unresponsive_beat_.load(std::memory_order_acquire);
-    return stamp != kNoUnresponsiveBeat &&
-           stamp == heartbeat_.load(std::memory_order_acquire);
+    return Kernel::CommandBoundary::instance().unresponsive();
 }
 
 void SceneCommandPipeline::mark_unresponsive() noexcept {
-    unresponsive_beat_.store(heartbeat(), std::memory_order_release);
+    Kernel::CommandBoundary::instance().mark_unresponsive();
 }
 
 void SceneCommandPipeline::on_dag_started() noexcept {
-    owner_expected_.store(true, std::memory_order_release);
-    stopped_.store(false, std::memory_order_release);
-    unresponsive_beat_.store(kNoUnresponsiveBeat, std::memory_order_release);
+    Kernel::CommandBoundary::instance().on_dag_started();
 }
 
 void SceneCommandPipeline::notify_owner_expected() noexcept {
-    owner_expected_.store(true, std::memory_order_release);
+    Kernel::CommandBoundary::instance().notify_owner_expected();
 }
 
 bool SceneCommandPipeline::owner_expected() const noexcept {
-    return owner_expected_.load(std::memory_order_acquire);
+    return Kernel::CommandBoundary::instance().owner_expected();
 }
 
 std::size_t SceneCommandPipeline::on_dag_stopping(std::string_view reason) {
-    stopped_.store(true, std::memory_order_release);
-    // 先让外部收口方清掉"等下一次边界"的状态，再结算结构请求：两边互不依赖，
-    // 但清理先做，日志里"结算了多少"后面不会再被停机任务影响。
-    auto& channel = Ecs::StructuralCommandChannel::instance();
-    channel.run_boundary_stop_tasks();
-    const std::size_t settled = channel.fail_pending(reason);
-    CFW_LOG_INFO(
-        "[Ecs/StructuralCommand] DAG stopping: settled {} pending structural request(s) as "
-        "failure",
-        settled);
-    return settled;
+    // 停机清理仍是结构通道拥有的队列操作；管线入口保持为运行时调用方的统一入口。
+    return Ecs::StructuralCommandChannel::instance().on_dag_stopping(reason);
 }
 
 bool SceneCommandPipeline::stopped() const noexcept {
-    return stopped_.load(std::memory_order_acquire);
+    return Kernel::CommandBoundary::instance().stopped();
 }
 
 bool SceneCommandPipeline::tick_boundary_installed() const noexcept {
-    return boundary_installed_.load(std::memory_order_acquire);
+    return Kernel::CommandBoundary::instance().tick_boundary_installed();
 }
 
 void SceneCommandPipeline::notify_tick_boundary_installed() noexcept {
-    boundary_installed_.store(true, std::memory_order_release);
+    Kernel::CommandBoundary::instance().notify_tick_boundary_installed();
 }
 
 }  // namespace Corona

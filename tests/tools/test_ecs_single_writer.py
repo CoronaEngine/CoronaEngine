@@ -297,8 +297,8 @@ def test_a_stuck_dag_does_not_multiply_the_wait_per_entity():
     # requests must fail immediately (the latch), and destroys must never wait - otherwise
     # a failed load's rollback costs N entities x budget on the CEF/main thread.
     channel = read(ROOT / "src" / "ecs" / "structural_commands.h")
-    pipeline = read(ROOT / "src" / "scene_command_pipeline.h")
-    assert "unresponsive_beat_" in pipeline, (
+    boundary = read(ROOT / "src" / "kernel" / "command" / "command_boundary.h")
+    assert "unresponsive_beat_" in boundary, (
         "the latch must be stamped with the heartbeat, not a plain bool: a completed "
         "boundary has to invalidate it without a clear that can race")
     assert "kUnresponsiveReason" in channel and "DAG_UNRESPONSIVE" in channel
