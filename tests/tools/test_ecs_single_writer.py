@@ -344,6 +344,20 @@ def test_network_state_and_reply_queue_are_owned_by_engine_runtime():
             f"SceneRuntime has no network consumer for {channel}")
 
 
+def test_editor_signal_mailbox_is_owned_by_engine_runtime():
+    mailbox = read(ROOT / "src" / "systems" / "common" / "editor_signal.h")
+    assert "RuntimeContext::find<SignalMailbox>()" in mailbox, (
+        "SignalMailbox must resolve the active RuntimeContext")
+
+    engine = read(ROOT / "src" / "engine.cpp")
+    assert "context_->add<Corona::Editor::SignalMailbox>()" in engine, (
+        "EngineRuntime must own the editor signal mailbox")
+
+    scene = read(ROOT / "src" / "scene_runtime.cpp")
+    assert "context_->add<Corona::Editor::SignalMailbox>()" not in scene, (
+        "SceneRuntime has no editor bridge and must not own the signal mailbox")
+
+
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.

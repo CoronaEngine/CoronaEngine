@@ -6,6 +6,8 @@
 /// settles a result; the page collects settled results. Nothing here knows a single signal
 /// name - that is the point. Adding editor functionality must not add a C++ function, so the
 /// names live in the runtime (`embedded_python/signals.py`), not in this table.
+#include <kernel/core/runtime_context.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -36,7 +38,10 @@ class SignalMailbox {
     static constexpr std::size_t kQueueCapacity = 64;
     static constexpr std::size_t kResultCapacity = 256;
 
+    SignalMailbox() = default;
+
     static SignalMailbox& instance() {
+        if (auto* owned = RuntimeContext::find<SignalMailbox>()) return *owned;
         static SignalMailbox mailbox;
         return mailbox;
     }
@@ -90,8 +95,6 @@ class SignalMailbox {
     }
 
    private:
-    SignalMailbox() = default;
-
     mutable std::mutex mutex_;
     std::uint64_t next_id_{0};
     std::deque<SignalRequest> pending_;

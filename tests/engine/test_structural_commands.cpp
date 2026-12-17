@@ -32,6 +32,7 @@
 #include <ecs/structural_commands.h>
 #include <runtime_support.h>
 #include <shared_data_hub.h>
+#include <systems/common/editor_signal.h>
 #include <systems/display/display_frame_commands.h>
 #include <systems/display/display_surface_commands.h>
 #include <systems/geometry/scene_commands.h>
@@ -1120,6 +1121,20 @@ void test_network_state_and_reply_queue_resolve_the_runtime_context() {
     CHECK(&Corona::Network::NetworkReplyQueue::instance() == reply_fallback);
 }
 
+void test_editor_signal_mailbox_resolves_the_runtime_context() {
+    auto* fallback = &Corona::Editor::SignalMailbox::instance();
+
+    {
+        Corona::RuntimeContext context;
+        CHECK(&Corona::Editor::SignalMailbox::instance() == fallback);
+
+        auto& owned = context.add<Corona::Editor::SignalMailbox>();
+        CHECK(&Corona::Editor::SignalMailbox::instance() == &owned);
+    }
+
+    CHECK(&Corona::Editor::SignalMailbox::instance() == fallback);
+}
+
 /// 相机最初的可读快照必须由结构命令的所有者路径写入，而不是由创建线程直接发布。
 void test_camera_creation_seeds_the_owner_snapshot() {
     Corona::RuntimeContext context;
@@ -1258,6 +1273,7 @@ int main() {
     test_pipeline_diagnostics_aggregate_the_four_channels();
     test_static_command_channels_resolve_the_runtime_context();
     test_network_state_and_reply_queue_resolve_the_runtime_context();
+    test_editor_signal_mailbox_resolves_the_runtime_context();
     test_camera_creation_seeds_the_owner_snapshot();
     test_bulk_creation_cost_through_the_public_api();
 

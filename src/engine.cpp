@@ -10,6 +10,7 @@
 #include <kernel/engine_events.h>
 #include <systems/display/display_frame_commands.h>
 #include <systems/display/display_surface_commands.h>
+#include <systems/common/editor_signal.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/network/network_commands.h>
@@ -239,6 +240,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<Corona::UIFrameCommandChannel>();
     context_->add<Corona::DisplaySurfaceCommandChannel>();
     context_->add<Corona::UiCommandChannel>();
+    context_->add<Corona::Editor::SignalMailbox>();
     context_->add<Kernel::CommandBoundary>();
     context_->add<SceneCommandPipeline>();
 
