@@ -263,6 +263,10 @@ class CommandBuffer {
 };
 
 /// 跨线程命令的结算槽：等待方与拥有者共享，拥有者持锁应用并结算。
+///
+/// 语义类别：进程内 owner-bound 请求的统一完成票据。票据本身不设置超时；等待策略由
+/// 调用方或边界选择（DAG liveness / 外部 deadline）。一个操作只能结算一次，owner 应用
+/// 前可以被 abandon。新代码优先复用本类型，不再新增同类 reply queue。
 class CommandTicket {
    public:
     struct Result {

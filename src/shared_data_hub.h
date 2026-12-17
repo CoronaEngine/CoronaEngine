@@ -938,6 +938,15 @@ class ImageReadAccess {
 
 // 语义类别：复合运行时服务。内含 SnapshotChannel、CommandBuffer，以及 mutex 保护的共享叶子状态；
 // 新增成员时必须明确它属于哪一类。
+//
+// 公共 API 分组（不改变调用方式）：
+//   - Snapshot 读模型：camera_row/camera_view、transform_row/transform_view、geometry_scene_row；
+//   - 写入收件箱 / Command Inbox：成对的 enqueue_*/drain_*/clear_*（相机状态更新是 mutex map，
+//     不是独立 CommandBuffer，但保持同样的单消费者收件箱语义）；
+//   - 直接共享叶子状态 / 租约：actor metadata、image_write/forget_image_lock、
+//     set_default_surface/default_surface、requested_camera_vision/acknowledge_camera_vision、
+//     viewport_ui_state、skinned_output_mutex。
+// 物理拆分为独立类型属于路线 2，不在当前低风险范围。
 class SharedDataHub {
    public:
     /// 活动上下文拥有时返回它持有的实例；否则回退到进程级实例。

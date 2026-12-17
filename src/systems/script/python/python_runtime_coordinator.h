@@ -92,6 +92,8 @@ namespace Detail {
 struct PythonRuntimeTicketState;
 }
 
+/// 语义类别：Python runtime mailbox 的完成适配器（外部调用；可带 timeout 或无 deadline）。
+/// 进程内 owner-bound 命令优先使用 CommandTicket，不把 Python 票据当作通用命令票据。
 class PythonRuntimeTicket {
    public:
     bool accepted = false;

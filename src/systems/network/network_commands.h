@@ -160,6 +160,8 @@ struct NetworkCommandResult {
 /// 60Hz 下典型延迟 < 20ms；150ms 足够覆盖一次卡顿又不会让编辑器明显顿住。
 inline constexpr std::chrono::milliseconds kNetworkReplyTimeout{150};
 
+/// 语义类别：网络/外部调用的固定 deadline 完成适配器。新代码的进程内 owner-bound
+/// 操作优先复用 CommandTicket；不要为同类请求再新增 reply queue。
 class NetworkReplyQueue {
    public:
     static NetworkReplyQueue& instance() {

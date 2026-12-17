@@ -33,6 +33,8 @@ struct DisplaySurfaceResult {
  *
  * Copies may cross threads in events. The first try_complete() call wins and
  * fixes the immutable result for every copy; later completions return false.
+ * Semantic category: surface lifecycle acknowledgement, not a general command
+ * ticket; use CommandTicket for new owner-bound command completions.
  */
 class SurfaceCompletionTicket {
    public:
