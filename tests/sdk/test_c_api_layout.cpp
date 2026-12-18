@@ -83,6 +83,16 @@ static_assert(offsetof(ce_material_state, anisotropic) == 76);
 static_assert(offsetof(ce_material_state, unlit) == 80);
 static_assert(offsetof(ce_material_state, double_sided) == 81);
 
+static_assert(sizeof(ce_animation_state) == 40);
+static_assert(offsetof(ce_animation_state, clip_count) == 0);
+static_assert(offsetof(ce_animation_state, time_seconds) == 8);
+static_assert(offsetof(ce_animation_state, transition_weight) == 16);
+static_assert(offsetof(ce_animation_state, speed_scale) == 24);
+static_assert(offsetof(ce_animation_state, paused) == 32);
+static_assert(offsetof(ce_animation_state, loop) == 33);
+static_assert(offsetof(ce_animation_state, finished) == 34);
+static_assert(sizeof(ce_animation_clip_info) == 8);
+
 static_assert(sizeof(ce_mat4) == 64);
 static_assert(offsetof(ce_mat4, m) == 0);
 static_assert(sizeof(ce_vision_settings) == 24);

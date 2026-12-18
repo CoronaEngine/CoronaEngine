@@ -802,6 +802,81 @@ int main(int argc, char** argv) {
     {
         ce_scene_desc sd;
         ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "animation";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_actor_desc actor_desc;
+        ce_actor_desc_default(&actor_desc, sizeof actor_desc);
+        actor_desc.name = "animated";
+        actor_desc.guid = "animated";
+        ce_actor actor = {0};
+        CHECK(ce_actor_create(scene, &actor_desc, &actor) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+
+        ce_animation_state state;
+        CHECK(ce_actor_animation_state(scene, actor, &state) == CE_OK);
+        CHECK(state.clip_count == 0);
+        CHECK(state.time_seconds == 0.0);
+        CHECK(state.transition_weight == 0.0f);
+        CHECK(state.speed_scale == 1.0);
+        CHECK(state.paused == 0);
+        CHECK(state.loop == 1);
+        CHECK(state.finished == 0);
+        CHECK(ce_actor_animation_state(scene, actor, NULL) == CE_INVALID_ARGUMENT);
+
+        uint32_t clip_count = 99;
+        CHECK(ce_actor_animation_clip_count(scene, actor, &clip_count) == CE_OK);
+        CHECK(clip_count == 0);
+        ce_animation_clip_info clip_info;
+        CHECK(ce_actor_animation_clip_info(scene, actor, 0, &clip_info) == CE_NOT_FOUND);
+        CHECK(ce_actor_animation_clip_count(scene, actor, NULL) == CE_INVALID_ARGUMENT);
+
+        char text[64];
+        size_t text_size = 0;
+        CHECK(ce_actor_animation_current_clip(scene, actor, NULL, &text_size) ==
+              CE_BUFFER_TOO_SMALL);
+        CHECK(text_size == 1);
+        text_size = sizeof text;
+        CHECK(ce_actor_animation_current_clip(scene, actor, text, &text_size) == CE_OK);
+        CHECK(strcmp(text, "") == 0);
+        CHECK(ce_actor_animation_current_clip(scene, actor, text, NULL) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_animation_target_clip(scene, actor, text, &text_size) == CE_OK);
+        CHECK(strcmp(text, "") == 0);
+        text_size = 0;
+        CHECK(ce_actor_animation_load_status(scene, actor, NULL, &text_size) ==
+              CE_BUFFER_TOO_SMALL);
+        CHECK(text_size > 1);
+        text_size = sizeof text;
+        CHECK(ce_actor_animation_load_status(scene, actor, text, &text_size) == CE_OK);
+        CHECK(text_size > 1 && text[0] != '\0');
+        CHECK(ce_actor_animation_load_error(scene, actor, text, &text_size) == CE_OK);
+        CHECK(strcmp(text, "") == 0);
+        CHECK(ce_actor_animation_clip_id(scene, actor, 0, text, &text_size) ==
+              CE_NOT_FOUND);
+        CHECK(ce_actor_animation_clip_name(scene, actor, 0, text, &text_size) ==
+              CE_NOT_FOUND);
+
+        CHECK(ce_actor_play_animation(scene, actor, NULL, 0.2f) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_play_animation(scene, actor, "", 0.2f) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_play_animation(scene, actor, "walk", -0.1f) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_play_animation(scene, actor, "walk", 0.2f) == CE_NOT_READY);
+        CHECK(ce_actor_pause_animation(scene, actor, 1) == CE_NOT_READY);
+        CHECK(ce_actor_set_animation_speed(scene, actor, -1.0f) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_animation_load_status(scene, actor, NULL, NULL) ==
+              CE_INVALID_ARGUMENT);
+
+        CHECK(ce_actor_destroy(scene, actor) == CE_OK);
+        CHECK(ce_actor_animation_state(scene, actor, &state) == CE_NOT_FOUND);
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
         sd.name = "materials";
         ce_scene scene = {0};
         CHECK(ce_scene_create(&sd, &scene) == CE_OK);

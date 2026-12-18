@@ -111,6 +111,16 @@ ce_aabb to_ce_aabb(const Aabb& value) {
     };
 }
 
+void to_ce_animation_state(const AnimationState& state, ce_animation_state* out) {
+    out->clip_count = static_cast<uint32_t>(state.clips.size());
+    out->time_seconds = state.time_seconds;
+    out->transition_weight = state.transition_weight;
+    out->speed_scale = state.speed_scale;
+    out->paused = state.paused ? 1 : 0;
+    out->loop = state.loop ? 1 : 0;
+    out->finished = state.finished ? 1 : 0;
+}
+
 ce_status find_actor(ce_scene scene_handle, ce_actor actor_handle, Scene& out_scene,
                      Actor& out_actor) {
     const ce_status status = CApi::lookup_scene(scene_handle, out_scene);
@@ -586,6 +596,194 @@ ce_status ce_actor_set_material_overrides(ce_scene scene_handle, ce_actor actor_
             actor.set_material_overrides(
                 std::span<const MaterialOverride>(converted.data(), converted.size())),
             "actor set_material_overrides");
+    });
+}
+
+ce_status ce_actor_animation_state(ce_scene scene_handle, ce_actor actor_handle,
+                                   ce_animation_state* out_state) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_state == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "animation state output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        to_ce_animation_state(actor.animation_state(), out_state);
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_animation_current_clip(ce_scene scene_handle, ce_actor actor_handle,
+                                          char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const AnimationState state = actor.animation_state();
+        return CApi::copy_text(state.current_clip, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_animation_target_clip(ce_scene scene_handle, ce_actor actor_handle,
+                                         char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const AnimationState state = actor.animation_state();
+        return CApi::copy_text(state.target_clip, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_animation_load_status(ce_scene scene_handle, ce_actor actor_handle,
+                                         char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const AnimationState state = actor.animation_state();
+        return CApi::copy_text(state.load_status, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_animation_load_error(ce_scene scene_handle, ce_actor actor_handle,
+                                        char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const AnimationState state = actor.animation_state();
+        return CApi::copy_text(state.load_error, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_animation_clip_count(ce_scene scene_handle, ce_actor actor_handle,
+                                        uint32_t* out_count) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_count == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "clip count output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_count = static_cast<uint32_t>(actor.animation_state().clips.size());
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_animation_clip_info(ce_scene scene_handle, ce_actor actor_handle,
+                                       uint32_t index, ce_animation_clip_info* out_info) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_info == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "clip info output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const AnimationState state = actor.animation_state();
+        if (index >= state.clips.size()) {
+            return CApi::fail(CE_NOT_FOUND, "animation clip index is out of range");
+        }
+        out_info->duration_seconds = state.clips[index].duration_seconds;
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_animation_clip_id(ce_scene scene_handle, ce_actor actor_handle,
+                                     uint32_t index, char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const AnimationState state = actor.animation_state();
+        if (index >= state.clips.size()) {
+            return CApi::fail(CE_NOT_FOUND, "animation clip index is out of range");
+        }
+        return CApi::copy_text(state.clips[index].id, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_animation_clip_name(ce_scene scene_handle, ce_actor actor_handle,
+                                       uint32_t index, char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const AnimationState state = actor.animation_state();
+        if (index >= state.clips.size()) {
+            return CApi::fail(CE_NOT_FOUND, "animation clip index is out of range");
+        }
+        return CApi::copy_text(state.clips[index].name, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_play_animation(ce_scene scene_handle, ce_actor actor_handle,
+                                  const char* clip, float blend_seconds) {
+    return CApi::guarded([&]() -> ce_status {
+        if (clip == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "animation clip is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.play_animation(clip, blend_seconds),
+                                 "actor play_animation");
+    });
+}
+
+ce_status ce_actor_pause_animation(ce_scene scene_handle, ce_actor actor_handle,
+                                   uint8_t paused) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.pause_animation(paused != 0),
+                                 "actor pause_animation");
+    });
+}
+
+ce_status ce_actor_stop_animation(ce_scene scene_handle, ce_actor actor_handle) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.stop_animation(), "actor stop_animation");
+    });
+}
+
+ce_status ce_actor_set_animation_speed(ce_scene scene_handle, ce_actor actor_handle,
+                                       float speed) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.set_animation_speed(speed),
+                                 "actor set_animation_speed");
+    });
+}
+
+ce_status ce_actor_set_animation_loop(ce_scene scene_handle, ce_actor actor_handle,
+                                      uint8_t loop) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.set_animation_loop(loop != 0),
+                                 "actor set_animation_loop");
     });
 }
 

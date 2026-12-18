@@ -326,6 +326,20 @@ typedef struct ce_material_state {
     uint8_t double_sided;
 } ce_material_state;
 
+typedef struct ce_animation_state {
+    uint32_t clip_count;
+    double time_seconds;
+    float transition_weight;
+    double speed_scale;
+    uint8_t paused;
+    uint8_t loop;
+    uint8_t finished;
+} ce_animation_state;
+
+typedef struct ce_animation_clip_info {
+    double duration_seconds;
+} ce_animation_clip_info;
+
 /*
  * Descriptors start with a ce_header. Use the matching ce_*_default function
  * first, passing sizeof(*desc) as size, then overwrite the fields you need.
@@ -519,6 +533,33 @@ CE_API ce_status ce_actor_material_override_name(ce_scene scene, ce_actor actor,
 CE_API ce_status ce_actor_set_material_overrides(ce_scene scene, ce_actor actor,
                                                  const ce_material_override* overrides,
                                                  uint32_t count);
+CE_API ce_status ce_actor_animation_state(ce_scene scene, ce_actor actor,
+                                          ce_animation_state* out_state);
+CE_API ce_status ce_actor_animation_current_clip(ce_scene scene, ce_actor actor,
+                                                 char* buffer, size_t* inout_size);
+CE_API ce_status ce_actor_animation_target_clip(ce_scene scene, ce_actor actor,
+                                                char* buffer, size_t* inout_size);
+CE_API ce_status ce_actor_animation_load_status(ce_scene scene, ce_actor actor,
+                                                char* buffer, size_t* inout_size);
+CE_API ce_status ce_actor_animation_load_error(ce_scene scene, ce_actor actor,
+                                               char* buffer, size_t* inout_size);
+CE_API ce_status ce_actor_animation_clip_count(ce_scene scene, ce_actor actor,
+                                               uint32_t* out_count);
+CE_API ce_status ce_actor_animation_clip_info(ce_scene scene, ce_actor actor,
+                                              uint32_t index,
+                                              ce_animation_clip_info* out_info);
+CE_API ce_status ce_actor_animation_clip_id(ce_scene scene, ce_actor actor,
+                                            uint32_t index, char* buffer,
+                                            size_t* inout_size);
+CE_API ce_status ce_actor_animation_clip_name(ce_scene scene, ce_actor actor,
+                                              uint32_t index, char* buffer,
+                                              size_t* inout_size);
+CE_API ce_status ce_actor_play_animation(ce_scene scene, ce_actor actor, const char* clip,
+                                         float blend_seconds);
+CE_API ce_status ce_actor_pause_animation(ce_scene scene, ce_actor actor, uint8_t paused);
+CE_API ce_status ce_actor_stop_animation(ce_scene scene, ce_actor actor);
+CE_API ce_status ce_actor_set_animation_speed(ce_scene scene, ce_actor actor, float speed);
+CE_API ce_status ce_actor_set_animation_loop(ce_scene scene, ce_actor actor, uint8_t loop);
 CE_API ce_status ce_actor_move(ce_scene scene, ce_actor actor, const ce_move_input* input);
 CE_API ce_status ce_actor_get_move_state(ce_scene scene, ce_actor actor,
                                          ce_move_state* out_state);
