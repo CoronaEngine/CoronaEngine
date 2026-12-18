@@ -119,7 +119,7 @@ void DisplaySystem::handle_surface_removed(
     if (command.surface == nullptr) {
         Detail::SurfaceLifecycleAcks acknowledgements{
             forward_completion_fence_};
-        acknowledgements.removal_requested(command.removal_ticket, command.done);
+        acknowledgements.removal_requested(command.removal_ticket);
         acknowledgements.removal_succeeded();
         return;
     }
@@ -149,7 +149,7 @@ void DisplaySystem::handle_surface_removed(
         pending_removals_.push_back(
             {command.surface, std::move(retirement), acknowledgements});
     }
-    acknowledgements->removal_requested(command.removal_ticket, command.done);
+    acknowledgements->removal_requested(command.removal_ticket);
 }
 
 void DisplaySystem::handle_optics_frame(

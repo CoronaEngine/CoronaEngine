@@ -6,7 +6,6 @@
 
 #include <chrono>
 #include <cstdint>
-#include <future>
 #include <memory>
 #include <mutex>
 
@@ -154,20 +153,28 @@ bool SdlWindowManager::request_remove_surface(void* surface, std::chrono::millis
     // DisplaySystem owns the swapchain + VkSurfaceKHR for this surface. It must tear that down
     // (GPU idle + destroy) BEFORE we destroy the OS window, or the Display thread could present
     // to a dead window. The command channel only buffers the request; the actual teardown +
-    // promise fulfillment happens on the Display thread's update(). Block on the promise so
+    // ticket completion happens on the Display thread's update(). Block on the ticket so
     // destruction is ordered. Bounded wait avoids a hang if the Display thread has already
     // stopped (e.g. during shutdown).
     {
-        auto done = std::make_shared<std::promise<void>>();
-        auto fut = done->get_future();
+        Corona::Systems::UI::SurfaceCompletionTicket removal;
         Corona::DisplaySurfaceCommand surface_command{};
         surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
         surface_command.surface = surface;
-        surface_command.done = done;
+        surface_command.removal_ticket = removal;
         Corona::DisplaySurfaceCommandChannel::instance().commands().push(std::move(surface_command));
-        if (fut.wait_for(timeout) != std::future_status::ready) {
+        if (!removal.wait_until(std::chrono::steady_clock::now() + timeout)) {
             CFW_LOG_WARNING(
                 "SdlWindowManager: surface {} teardown timed out; keeping window hidden",
+                surface);
+            SDL_HideWindow(window);
+            return false;
+        }
+        const auto result = removal.result();
+        if (!result || result->status !=
+                           Corona::Systems::UI::DisplaySurfaceResult::Status::Succeeded) {
+            CFW_LOG_WARNING(
+                "SdlWindowManager: surface {} teardown failed; keeping window hidden",
                 surface);
             SDL_HideWindow(window);
             return false;

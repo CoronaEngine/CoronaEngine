@@ -13,8 +13,6 @@
 #include <systems/ui/ui_surface_lifecycle.h>
 
 #include <cstdint>
-#include <future>
-#include <memory>
 #include <optional>
 
 namespace Corona {
@@ -28,8 +26,6 @@ struct DisplaySurfaceCommand {
     std::optional<Systems::UI::SurfaceCompletionTicket> registration_ticket;
     /// 拆除回执（仅 Removed 用）
     std::optional<Systems::UI::SurfaceCompletionTicket> removal_ticket;
-    /// 拆除完成信号（仅 Removed 用；Display 拆完 swapchain 后兑现）
-    std::shared_ptr<std::promise<void>> done;
 };
 
 struct DisplaySurfaceCommandKey {

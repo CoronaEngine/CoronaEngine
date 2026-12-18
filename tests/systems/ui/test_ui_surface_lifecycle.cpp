@@ -2,7 +2,6 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
-#include <future>
 #include <iostream>
 #include <memory>
 #include <ranges>
@@ -14,6 +13,7 @@
 
 #include "systems/display/display_frame_commands.h"
 #include "systems/display/display_surface_commands.h"
+#include "systems/display/surface_lifecycle_acks.h"
 #include "systems/ui/ui_surface_lifecycle.h"
 
 namespace {
@@ -399,7 +399,6 @@ void drain_rejects_a_cancelled_removal_participant() {
 
 void surface_and_frame_command_defaults_remain_compatible() {
     void* surface = reinterpret_cast<void*>(0x1234);
-    auto done = std::make_shared<std::promise<void>>();
 
     Corona::DisplaySurfaceCommand changed{};
     changed.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
@@ -413,16 +412,26 @@ void surface_and_frame_command_defaults_remain_compatible() {
     Corona::DisplaySurfaceCommand removed{};
     removed.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
     removed.surface = surface;
-    removed.done = done;
+    removed.removal_ticket = SurfaceCompletionTicket{};
 
     expect(!changed.registration_ticket.has_value(),
            "surface-changed command should leave registration optional");
     expect(!frame.first_present_ticket.has_value(),
            "frame command should leave first-present optional");
-    expect(!removed.removal_ticket.has_value(),
-           "removal command should leave removal optional");
-    expect(removed.done == done,
-           "removal promise should remain part of the command");
+    expect(removed.removal_ticket.has_value(),
+           "removal command should carry its completion ticket");
+}
+
+void removal_ticket_is_completed_by_surface_lifecycle() {
+    using Corona::Systems::Detail::SurfaceLifecycleAcks;
+    SurfaceLifecycleAcks acknowledgements;
+    const auto removal = SurfaceCompletionTicket{};
+    acknowledgements.removal_requested(removal);
+    expect(!removal.is_ready(), "removal should remain pending until teardown completes");
+    acknowledgements.removal_succeeded();
+    const auto result = removal.result();
+    expect(result && result->status == DisplaySurfaceResult::Status::Succeeded,
+           "removal ticket should report successful teardown");
 }
 
 void secondary_window_protocol_keeps_native_handle_hidden_until_first_present() {
@@ -529,6 +538,7 @@ int main() {
     drain_rejects_a_failed_removal_participant();
     drain_rejects_a_cancelled_removal_participant();
     surface_and_frame_command_defaults_remain_compatible();
+    removal_ticket_is_completed_by_surface_lifecycle();
     secondary_window_protocol_keeps_native_handle_hidden_until_first_present();
     timed_out_removal_does_not_destroy_native_handle();
     coalesced_ui_frames_retain_the_first_present_acknowledgement();

@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
-#include <future>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -156,11 +155,9 @@ class SurfaceLifecycleAcks {
      * impossible immediately, while removal remains pending until
      * removal_succeeded() is called after resource destruction.
      */
-    void removal_requested(
-        const std::optional<Ticket>& ticket,
-        std::shared_ptr<std::promise<void>> done) {
+    void removal_requested(const std::optional<Ticket>& ticket) {
         if (forward_fence_->run([&]() {
-                removal_requested_while_open(ticket, done);
+                removal_requested_while_open(ticket);
             })) {
             return;
         }
@@ -168,7 +165,7 @@ class SurfaceLifecycleAcks {
         // Shutdown won the fence. Record only the removal completion; forward
         // tickets remain pending until Display destroys every resource and
         // calls cancel_forward()/fail_forward().
-        record_removal(ticket, std::move(done));
+        record_removal(ticket);
     }
 
     void fail_forward(std::string message) {
@@ -182,7 +179,6 @@ class SurfaceLifecycleAcks {
     /** Called only after the displayer and composite resources are erased. */
     void removal_succeeded() {
         std::vector<Ticket> tickets;
-        std::vector<std::shared_ptr<std::promise<void>>> promises;
         const Outcome outcome{Result::Status::Succeeded, {}};
         {
             std::lock_guard lock(mutex_);
@@ -191,12 +187,8 @@ class SurfaceLifecycleAcks {
             }
             removal_outcome_ = outcome;
             tickets.swap(removal_tickets_);
-            promises.swap(removal_promises_);
         }
         complete_all(tickets, outcome);
-        for (const auto& promise : promises) {
-            fulfill(promise);
-        }
     }
 
    private:
@@ -210,9 +202,7 @@ class SurfaceLifecycleAcks {
         Ticket ticket;
     };
 
-    void removal_requested_while_open(
-        const std::optional<Ticket>& ticket,
-        const std::shared_ptr<std::promise<void>>& done) {
+    void removal_requested_while_open(const std::optional<Ticket>& ticket) {
         std::optional<Outcome> completed_removal;
         std::vector<Ticket> registration_tickets;
         std::vector<Ticket> first_present_tickets;
@@ -225,12 +215,6 @@ class SurfaceLifecycleAcks {
             } else {
                 if (ticket) {
                     removal_tickets_.push_back(*ticket);
-                }
-                if (done &&
-                    std::find(removal_promises_.begin(),
-                              removal_promises_.end(),
-                              done) == removal_promises_.end()) {
-                    removal_promises_.push_back(done);
                 }
             }
 
@@ -250,12 +234,10 @@ class SurfaceLifecycleAcks {
             if (ticket) {
                 complete(*ticket, *completed_removal);
             }
-            fulfill(done);
         }
     }
 
-    void record_removal(const std::optional<Ticket>& ticket,
-                        std::shared_ptr<std::promise<void>> done) {
+    void record_removal(const std::optional<Ticket>& ticket) {
         std::optional<Outcome> completed_removal;
         {
             std::lock_guard lock(mutex_);
@@ -265,19 +247,12 @@ class SurfaceLifecycleAcks {
                 if (ticket) {
                     removal_tickets_.push_back(*ticket);
                 }
-                if (done &&
-                    std::find(removal_promises_.begin(),
-                              removal_promises_.end(),
-                              done) == removal_promises_.end()) {
-                    removal_promises_.push_back(done);
-                }
             }
         }
         if (completed_removal) {
             if (ticket) {
                 complete(*ticket, *completed_removal);
             }
-            fulfill(done);
         }
     }
 
@@ -368,17 +343,6 @@ class SurfaceLifecycleAcks {
         }
     }
 
-    static void fulfill(const std::shared_ptr<std::promise<void>>& promise) {
-        if (!promise) {
-            return;
-        }
-        try {
-            promise->set_value();
-        } catch (const std::future_error&) {
-            // Duplicate legacy events may share an already-satisfied promise.
-        }
-    }
-
     std::mutex mutex_;
     std::shared_ptr<ForwardCompletionFence> forward_fence_;
     std::optional<Outcome> registration_outcome_;
@@ -388,7 +352,6 @@ class SurfaceLifecycleAcks {
     FirstPresentBoundary first_present_sequence_ = 0;
     std::vector<SequencedTicket> first_present_tickets_;
     std::vector<Ticket> removal_tickets_;
-    std::vector<std::shared_ptr<std::promise<void>>> removal_promises_;
 };
 
 }  // namespace Corona::Systems::Detail
