@@ -5,6 +5,7 @@
 #pragma once
 
 #include "gpu_runtime/runtime.h"
+#include "gpu_runtime/printer_counter.h"
 #include "scene.h"
 #include "renderer.h"
 #include "core/image/image.h"
@@ -55,6 +56,7 @@ protected:
     SensorDesc sensor_desc_{};
     FrameBufferDesc frame_buffer_desc_{};
     GpuBindlessArray bindless_array_{};
+    ocarina::gpu::PrinterCounter printer_counter_;
     mutable Stream stream_;
     bool need_save_{false};
     OutputDesc output_desc_{};

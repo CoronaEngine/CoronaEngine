@@ -202,17 +202,56 @@ inline void world_bounds_gpu_regressions() {
     };
     // The fixed XZ quad extends the triangle's bounds to z = +/-0.5.
     verify(1.5f, make_float3(0, 1, 0));
+    // Exercise the same per-view GBuffer snapshot as a display pass. A static
+    // frame must submit no copy, but the next in-place upload must leave the
+    // prior rendered transform intact until after_render().
+    auto* fb = pipeline->frame_buffer();
+    fb->resize(make_uint2(8u));
+    fb->prepare_visibility_buffer();
+    const auto& actors = pipeline->scene().instances();
+    size_t index = 0;
+    while (index < actors.size() && actors[index].get() != &group->instance(0)) ++index;
+    expect(index < actors.size(), "motion probe must identify the moving triangle");
+    auto capture = [&](bool expect_copy) {
+        fb->prepare_motion_history();
+        const auto serial = pipeline->stream().last_submission().serial;
+        fb->after_render();
+        expect((pipeline->stream().last_submission().serial != serial) == expect_copy,
+               "motion history must submit only the first or a changed rigid snapshot");
+    };
+    auto check_previous = [&](float scale_x) {
+        fb->prepare_motion_history();
+        const auto param = fb->gbuffer_param(0u);
+        expect(param.motion_history_valid != 0, "a rigid update must preserve the previous frame");
+        GpuBuffer<InstanceData> history{param.previous_instances};
+        InstanceData old{};
+        pipeline->stream() << history.view(index, 1).download(&old) << synchronize() << commit();
+        expect(old.o2w()[0].x == scale_x, "an in-place instance upload must not overwrite the previous pose");
+    };
+    capture(true);
+    capture(false);
     auto initial_slots = pipeline->bindless_array().buffer_num();
     group->instance(0).set_o2w(scale<H>(make_float3(20.f)));
     group->instance(0).init_aabb();
     group->aabb = group->instance(0).aabb;
     pipeline->update_geometry();
     verify(std::sqrt(800.25f), make_float3(0, 20, 0));
+    check_previous(1.f);
+    capture(true);
+    capture(false);
+    check_previous(20.f);
     group->instance(0).set_o2w(make_float4x4(1.f));
     group->instance(0).init_aabb();
     group->aabb = group->instance(0).aabb;
     pipeline->update_geometry();
     verify(1.5f, make_float3(0, 1, 0));
+    check_previous(20.f);
+    capture(true);
+    check_previous(1.f);
+    pipeline->geometry().data()->upload_instances(pipeline->stream());
+    pipeline->stream() << synchronize() << commit();
+    capture(true);
+    capture(false);
     expect(pipeline->bindless_array().buffer_num() == initial_slots,
            "bounds refresh must reuse light-sampling bindless slots");
     auto compiles = pipeline->compilations;

@@ -48,6 +48,7 @@ void FrameBuffer::prepare() noexcept {
 }
 
 void FrameBuffer::prepare(bool allocate_pixel_buffers) noexcept {
+    motion_history_valid_ = false;
     encode_data();
     datas().reset_device_buffer_immediately(device(), "FrameBuffer::encoded_data");
     datas().register_self();
@@ -590,14 +591,21 @@ void FrameBuffer::prepare_motion_history() noexcept {
     // or update_resolution(), including when invalidating geometry history.
     auto_manage_motion_depth(true);
     auto resource = pipeline()->geometry().gpu_resource();
-    if (motion_geometry_ == resource.get() && motion_build_ == resource->build_count()) return;
+    auto &data = resource->data();
+    auto &snapshot = motion_snapshot_;
+    // Allocators can reuse a retired scene's address and build count. A weak
+    // reference distinguishes the owners without keeping old GPU scenes alive.
+    if (snapshot.geometry.lock() == resource && snapshot.build == resource->build_count() &&
+        snapshot.layout_revision == data.instance_layout_revision() &&
+        snapshot.instance_count == data.instances().size()) return;
     // Rebuilt/replaced geometry may reuse instance/primitive indices for different
     // surfaces. Discard the denoiser history as well as the geometric snapshot.
-    if (motion_geometry_) pipeline()->invalidate();
+    if (previous_instances_.size() != 0) pipeline()->invalidate();
     motion_history_valid_ = false;
-    motion_geometry_ = resource.get();
-    motion_build_ = resource->build_count();
-    auto &data = resource->data();
+    snapshot.geometry = resource;
+    snapshot.build = resource->build_count();
+    snapshot.layout_revision = data.instance_layout_revision();
+    snapshot.instance_count = data.instances().size();
     std::unordered_map<const SkinningPalette *, uint> bases;
     vector<uint4> ranges;
     uint count = 0u;
@@ -615,17 +623,26 @@ void FrameBuffer::prepare_motion_history() noexcept {
         }
         ranges.push_back(make_uint4(data.skinning_vertex_offsets().at(i), base->second, static_cast<uint>(bones), 0u));
     });
+    snapshot.has_skinning = count != 0u;
     if (ranges.empty()) ranges.push_back(make_uint4(InvalidUI32, 0u, 0u, 0u));
     previous_skinning_ranges_.set_host(std::move(ranges));
     previous_skinning_ranges_.reset_device_buffer_immediately(device(), "Motion skinning ranges");
     previous_skinning_ranges_.upload_immediately();
     previous_skinning_matrices_.reset_all(device(), std::max(1u, count), "Previous skinning matrices");
     previous_instances_ = device().create_buffer<InstanceData>(
-        std::max(size_t{1}, data.instances().host_buffer().size()), "Previous instance transforms");
+        std::max(size_t{1}, snapshot.instance_count), "Previous instance transforms");
 }
 
 void FrameBuffer::after_render() noexcept {
-    auto &data = *pipeline()->geometry().data();
+    auto resource = pipeline()->geometry().gpu_resource();
+    auto &data = resource->data();
+    auto &snapshot = motion_snapshot_;
+    // Each view keeps its own completed copy. Reusing that copy (never aliasing
+    // the live instances) preserves the old transforms across an in-place upload.
+    // Palettes can change independently of instance uploads, even in bind pose.
+    if (motion_history_valid_ && !snapshot.has_skinning &&
+        snapshot.upload_revision == data.instance_upload_revision() &&
+        snapshot.visibility_revision == resource->visibility_revision()) return;
     auto &stream = pipeline()->stream();
     if (!data.instances().empty())
         stream << previous_instances_.view().copy_from(data.instances().device_buffer().view());
@@ -648,6 +665,8 @@ void FrameBuffer::after_render() noexcept {
     if (ranges_changed) stream << previous_skinning_ranges_.upload();
     if (next) stream << previous_skinning_matrices_.upload();
     stream << synchronize() << commit();
+    snapshot.upload_revision = data.instance_upload_revision();
+    snapshot.visibility_revision = resource->visibility_revision();
     motion_history_valid_ = true;
 }
 

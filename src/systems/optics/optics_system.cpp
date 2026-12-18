@@ -2491,8 +2491,8 @@ bool OpticsSystem::sync_engine_vision_lighting(VisionPipelineRuntime& runtime, c
             // emission. Publish the rebound handles before compiling consumers
             // of the new light table; the geometry and BVHs are unchanged.
             scene.update_geometry_instances();
-            pipeline.stream() << scene.geometry().data()->instances().upload()
-                              << ocarina::synchronize() << ocarina::commit();
+            scene.geometry().data()->upload_instances(pipeline.stream());
+            pipeline.stream() << ocarina::synchronize() << ocarina::commit();
             pipeline.refresh_world_bounds_dependents(true);
         }
         runtime.engine_lighting = lighting;

@@ -68,18 +68,18 @@ HardwareBuffer allocate(size_t count, size_t stride) {
 CommandBatch upload(const HardwareBuffer &dst, size_t offset, size_t bytes, const void *source) {
     if (!bytes) return {};
     if (!source) throw std::invalid_argument("Missing GPU upload source");
-    HardwareBuffer staging(narrow(bytes), storage, source);
+    auto staging = HardwareBuffer::upload(narrow(bytes), source);
     return staging.copyTo(dst, 0, offset, bytes);
 }
 CommandBatch download(const HardwareBuffer &src, size_t offset, size_t bytes, void *dest) {
     if (!bytes) return {};
-    HardwareBuffer staging(narrow(bytes), storage);
+    auto staging = HardwareBuffer::readback(narrow(bytes));
     return readback(src.copyTo(staging, offset, 0, bytes), staging, bytes, dest);
 }
 CommandBatch download(const HardwareImage &src, void *dest) {
     if (!src) return {};
     auto bytes = src.transferByteSize();
-    HardwareBuffer staging(bytes, storage);
+    auto staging = HardwareBuffer::readback(bytes);
     return readback(src.copyTo(staging), staging, bytes, dest);
 }
 HardwareImage image(uint3 extent, PixelStorage format, bool volume) {

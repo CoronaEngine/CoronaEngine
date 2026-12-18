@@ -1,4 +1,5 @@
 #include "dsl/dsl.h"
+#include "gpu_runtime/printer_counter.h"
 #include "gpu_runtime/scene_data.h"
 #ifdef _WIN32
 #include "math/ktm_bridge.h"
@@ -136,6 +137,36 @@ void check_shared_submission(Device &device) {
            "queued upload and structured buffer arguments must preserve slice offsets");
     expect(lifetime.expired(), "completion must release retained owners");
     std::cout << "PASS: Vision and engine exchange one GPU allocation across queues\n";
+}
+
+void check_printer_counter(Device &device) {
+    gpu::initialize_diagnostics();
+    auto stream = device.create_stream();
+    const GpuBuffer<uint> words{Env::printer().buffer()};
+    const auto last = words.view(words.size() - 1u, 1u);
+    gpu::PrinterCounter first, second;
+    auto submit = [&](gpu::PrinterCounter &counter, uint count) {
+        stream << last.upload(&count);
+        expect(counter.enqueue(stream), "enabled printer must queue its counter");
+        // A following write must not change the snapshot. Like the final
+        // display pass, it should run before the only host wait in this batch.
+        stream << last.clear() << synchronize() << commit();
+        return stream.last_submission().serial;
+    };
+    const auto serial = submit(first, 7u);
+    expect(submit(second, 13u) == serial + 1u, "printer polling must not split the submission");
+    expect(first.read_after_sync() == 7u && second.read_after_sync() == 13u,
+           "pipeline counters must retain independent snapshots of the last word");
+    submit(first, 0u);
+    expect(first.read_after_sync() == 0u, "an empty frame must clear the previous counter");
+
+    Env::set_printer_enabled(false);
+    expect(!first.enqueue(stream), "disabled printer must skip counter polling");
+    Env::set_printer_enabled(true);
+    Env::set_valid_check(true);
+    expect(!first.enqueue(stream), "full validation readback must skip counter polling");
+    Env::set_valid_check(false);
+    std::cout << "PASS: printer counter sampled at the frame fence\n";
 }
 
 void check_registered_views(Device &device, Stream &stream) {
@@ -350,6 +381,7 @@ int main(int argc, char **argv) {
         auto stream = device.create_stream();
         check_compute_early_return(device, stream);
         check_shared_submission(device);
+        check_printer_counter(device);
         check_uniform_capture(device, stream);
         check_registered_buffer_identity(device, stream);
         check_registered_views(device, stream);

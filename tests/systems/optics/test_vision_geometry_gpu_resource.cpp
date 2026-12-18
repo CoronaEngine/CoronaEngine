@@ -359,9 +359,26 @@ void trace_updates_rebind_the_compiled_scene() {
         instances.push_back(std::move(instance));
     }
     geometry.update_instances(instances);
+    auto& data = *geometry.data();
+    const auto initial_layout = data.instance_layout_revision();
     geometry.reset_device_buffer();
+    expect(data.instance_layout_revision() != initial_layout,
+           "replacing instance storage must invalidate the motion layout");
+    const auto layout = data.instance_layout_revision();
     geometry.upload(stream);
     geometry.build_accel(stream);
+    const auto uploaded = data.instance_upload_revision();
+    const auto visibility = geometry.gpu_resource()->visibility_revision();
+    geometry.update_dynamic_geometry(stream, {}, false);
+    expect(uploaded != 0 && data.instance_upload_revision() == uploaded &&
+               geometry.gpu_resource()->visibility_revision() == visibility,
+           "a static tick must leave both motion revisions unchanged");
+    // Lighting can republish instance handles without rebuilding the TLAS.
+    data.upload_instances(stream);
+    stream << synchronize() << commit();
+    expect(data.instance_upload_revision() != uploaded &&
+               geometry.gpu_resource()->visibility_revision() == visibility,
+           "a handle-only upload must be visible to motion history independently of the TLAS");
 
     Kernel kernel = [&](Float x, BufferVar<TriangleHit> output) {
         const auto ray = make_ray(make_float3(x, 0.f, 5.f), make_float3(0.f, 0.f, -1.f));
@@ -376,9 +393,12 @@ void trace_updates_rebind_the_compiled_scene() {
     };
     expect(trace(0.f) == 0u && trace(4.f) == 1u && trace(8.f) == InvalidUI32,
            "shared mesh traversal must return the instance table index");
+    const auto old_pose = data.instance_upload_revision();
     instances[0]->set_o2w(transform::translation<H>(8.f, 0.f, 0.f));
     geometry.update_instances(instances);
     geometry.update_dynamic_geometry(stream, {}, true);
+    expect(data.instance_layout_revision() == layout && data.instance_upload_revision() != old_pose,
+           "an in-place transform upload must refresh the snapshot without invalidating the prior pose");
     expect(trace(0.f) == InvalidUI32 && trace(8.f) == 0u,
            "the original kernel must see a refitted TLAS");
 
@@ -386,8 +406,13 @@ void trace_updates_rebind_the_compiled_scene() {
     // changed GPU stream that the skinning bridge would publish.
     auto moved = mesh->vertices();
     for (auto& v : moved) v.pos[0] += 1.25f;
+    const auto pose = data.instance_upload_revision();
+    const auto before_deform = geometry.gpu_resource()->visibility_revision();
     stream << mesh->upload_vertices(moved);
     geometry.update_dynamic_geometry(stream, {true}, false);
+    expect(data.instance_upload_revision() == pose &&
+               geometry.gpu_resource()->visibility_revision() != before_deform,
+           "mesh deformation must remain visible without an instance upload");
     expect(trace(8.f) == InvalidUI32 && trace(9.25f) == 0u && trace(5.25f) == 1u,
            "the original kernel must see deformed vertices in both instances");
 }
