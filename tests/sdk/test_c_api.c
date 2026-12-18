@@ -1,5 +1,6 @@
 #include <CoronaEngineC.h>
 
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,10 @@ static void check(int condition, const char* expr, int line) {
 }
 
 #define CHECK(expr) check(!!(expr), #expr, __LINE__)
+
+static int nearf(float a, float b) {
+    return fabsf(a - b) < 1e-5f;
+}
 
 _Static_assert(sizeof(ce_header) == 8, "ce_header must be two uint32_t fields");
 _Static_assert(sizeof(ce_scene) == 8, "ce_scene must be one uint64_t");
@@ -121,6 +126,22 @@ static void test_defaults(void) {
     CHECK(environment.floor_y == 0.0f);
     CHECK(environment.floor_restitution == 0.6f);
     CHECK(environment.fixed_dt == 1.0f / 60.0f);
+
+    ce_mat4 identity;
+    memset(&identity, 0xA5, sizeof identity);
+    ce_mat4_identity(&identity);
+    CHECK(identity.m[0] == 1.0f && identity.m[5] == 1.0f && identity.m[10] == 1.0f &&
+          identity.m[15] == 1.0f);
+    CHECK(identity.m[1] == 0.0f && identity.m[12] == 0.0f);
+
+    ce_vision_settings vision_defaults;
+    memset(&vision_defaults, 0xA5, sizeof vision_defaults);
+    ce_vision_settings_default(&vision_defaults);
+    CHECK(vision_defaults.render_mode != NULL);
+    CHECK(strcmp(vision_defaults.render_mode, "path_tracing") == 0);
+    CHECK(vision_defaults.denoiser != NULL);
+    CHECK(strcmp(vision_defaults.denoiser, "scene") == 0);
+    CHECK(vision_defaults.denoise == 0);
 
     /* A caller built against an older, smaller descriptor must not be
        overwritten past the size it passed. */
@@ -491,6 +512,23 @@ int main(int argc, char** argv) {
         changed.mass = 0.0f;
         CHECK(ce_actor_set_mechanics(scene, mechanical, &changed) == CE_INVALID_ARGUMENT);
 
+        ce_mat4 matrix;
+        CHECK(ce_actor_get_matrix(scene, mechanical, &matrix) == CE_OK);
+        CHECK(nearf(matrix.m[0], 1.0f) && nearf(matrix.m[5], 1.0f));
+        CHECK(nearf(matrix.m[10], 1.0f) && nearf(matrix.m[15], 1.0f));
+        ce_mat4_identity(&matrix);
+        matrix.m[12] = 4.0f;
+        matrix.m[13] = 5.0f;
+        matrix.m[14] = 6.0f;
+        CHECK(ce_actor_set_matrix(scene, mechanical, &matrix) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_actor_get_matrix(scene, mechanical, &matrix) == CE_OK);
+        CHECK(nearf(matrix.m[12], 4.0f) && nearf(matrix.m[13], 5.0f) &&
+              nearf(matrix.m[14], 6.0f));
+        CHECK(ce_actor_get_matrix(scene, mechanical, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_set_matrix(scene, mechanical, NULL) == CE_INVALID_ARGUMENT);
+
         ce_aabb bounds;
         CHECK(ce_actor_get_bounds(scene, mechanical, &bounds) == CE_OK);
         ce_move_state move_state;
@@ -706,6 +744,44 @@ int main(int argc, char** argv) {
         CHECK(ce_camera_get_projection(scene, camera, &projection) == CE_OK);
         CHECK(projection.mirrored == 1);
         CHECK(projection.near_plane == 0.2f);
+
+        char vision_buffer[64];
+        size_t vision_size = 0;
+        CHECK(ce_camera_vision_render_mode(scene, camera, NULL, &vision_size) ==
+              CE_BUFFER_TOO_SMALL);
+        CHECK(vision_size == 13);
+        vision_size = sizeof vision_buffer;
+        CHECK(ce_camera_vision_render_mode(scene, camera, vision_buffer, &vision_size) ==
+              CE_OK);
+        CHECK(strcmp(vision_buffer, "path_tracing") == 0);
+        vision_size = sizeof vision_buffer;
+        CHECK(ce_camera_vision_denoiser(scene, camera, vision_buffer, &vision_size) ==
+              CE_OK);
+        CHECK(vision_size > 1);
+        uint8_t denoise = 0xFF;
+        CHECK(ce_camera_vision_denoise(scene, camera, &denoise) == CE_OK);
+
+        ce_vision_settings vision;
+        ce_vision_settings_default(&vision);
+        vision.render_mode = "restir";
+        vision.denoiser = "reblur";
+        vision.denoise = 1;
+        CHECK(ce_camera_set_vision(scene, camera, &vision) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        vision_size = sizeof vision_buffer;
+        CHECK(ce_camera_vision_render_mode(scene, camera, vision_buffer, &vision_size) ==
+              CE_OK);
+        CHECK(strcmp(vision_buffer, "restir") == 0);
+        vision_size = sizeof vision_buffer;
+        CHECK(ce_camera_vision_denoiser(scene, camera, vision_buffer, &vision_size) ==
+              CE_OK);
+        CHECK(strcmp(vision_buffer, "reblur") == 0);
+        CHECK(ce_camera_vision_denoise(scene, camera, &denoise) == CE_OK);
+        CHECK(denoise == 1);
+        CHECK(ce_camera_set_vision_with_overrides(scene, camera, &vision, "", "") == CE_OK);
+        CHECK(ce_camera_set_vision(scene, camera, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_camera_vision_denoise(scene, camera, NULL) == CE_INVALID_ARGUMENT);
 
         CHECK(ce_scene_set_active_camera(scene, camera) == CE_OK);
         CHECK(ce_scene_set_active_camera(scene, (ce_camera){0}) == CE_INVALID_ARGUMENT);

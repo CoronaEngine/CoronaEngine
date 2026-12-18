@@ -24,6 +24,26 @@ Transform to_cpp_transform(const ce_transform& value) {
     return transform;
 }
 
+ktm::fmat4x4 to_cpp_matrix(const ce_mat4& value) {
+    ktm::fmat4x4 matrix = ktm::fmat4x4::from_eye();
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            matrix[column][row] = value.m[column * 4 + row];
+        }
+    }
+    return matrix;
+}
+
+ce_mat4 to_ce_matrix(const ktm::fmat4x4& matrix) {
+    ce_mat4 result{};
+    for (int column = 0; column < 4; ++column) {
+        for (int row = 0; row < 4; ++row) {
+            result.m[column * 4 + row] = matrix[column][row];
+        }
+    }
+    return result;
+}
+
 bool valid_body_type(ce_body_type body) {
     return body <= CE_BODY_KINEMATIC;
 }
@@ -396,6 +416,36 @@ ce_status ce_actor_get_bounds(ce_scene scene_handle, ce_actor actor_handle,
         if (status != CE_OK) return status;
         *out_bounds = to_ce_aabb(actor.bounds());
         return CE_OK;
+    });
+}
+
+ce_status ce_actor_get_matrix(ce_scene scene_handle, ce_actor actor_handle,
+                              ce_mat4* out_matrix) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_matrix == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "matrix output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_matrix = to_ce_matrix(actor.matrix());
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_set_matrix(ce_scene scene_handle, ce_actor actor_handle,
+                              const ce_mat4* matrix) {
+    return CApi::guarded([&]() -> ce_status {
+        if (matrix == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "matrix is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.set_matrix(to_cpp_matrix(*matrix)),
+                                 "actor set_matrix");
     });
 }
 

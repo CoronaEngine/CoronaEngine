@@ -137,6 +137,17 @@ typedef struct ce_projection {
     uint8_t mirrored;
 } ce_projection;
 
+/* Column-major 4x4 matrix: m[column * 4 + row], matching ktm::fmat4x4. */
+typedef struct ce_mat4 {
+    float m[16];
+} ce_mat4;
+
+typedef struct ce_vision_settings {
+    const char* render_mode; /* borrowed for the call */
+    const char* denoiser;
+    uint8_t denoise;
+} ce_vision_settings;
+
 #define CE_SYSTEM_GEOMETRY  (1u << 0)
 #define CE_SYSTEM_MECHANICS (1u << 1)
 #define CE_SYSTEM_OPTICS    (1u << 2)
@@ -288,6 +299,8 @@ CE_API void ce_mechanics_desc_default(ce_mechanics_desc* desc, size_t size);
 CE_API void ce_mechanics_state_default(ce_mechanics_state* state);
 CE_API void ce_move_input_default(ce_move_input* input);
 CE_API void ce_environment_desc_default(ce_environment_desc* desc, size_t size);
+CE_API void ce_mat4_identity(ce_mat4* matrix);
+CE_API void ce_vision_settings_default(ce_vision_settings* settings);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);
@@ -350,6 +363,8 @@ CE_API ce_status ce_actor_set_mechanics(ce_scene scene, ce_actor actor,
                                         const ce_mechanics_state* state);
 CE_API ce_status ce_actor_has_body(ce_scene scene, ce_actor actor, uint8_t* out_has_body);
 CE_API ce_status ce_actor_get_bounds(ce_scene scene, ce_actor actor, ce_aabb* out_bounds);
+CE_API ce_status ce_actor_get_matrix(ce_scene scene, ce_actor actor, ce_mat4* out_matrix);
+CE_API ce_status ce_actor_set_matrix(ce_scene scene, ce_actor actor, const ce_mat4* matrix);
 CE_API ce_status ce_actor_move(ce_scene scene, ce_actor actor, const ce_move_input* input);
 CE_API ce_status ce_actor_get_move_state(ce_scene scene, ce_actor actor,
                                          ce_move_state* out_state);
@@ -379,6 +394,18 @@ CE_API ce_status ce_camera_get_projection(ce_scene scene, ce_camera camera,
                                           ce_projection* out_projection);
 CE_API ce_status ce_camera_set_projection(ce_scene scene, ce_camera camera,
                                           const ce_projection* projection);
+CE_API ce_status ce_camera_set_vision(ce_scene scene, ce_camera camera,
+                                      const ce_vision_settings* settings);
+CE_API ce_status ce_camera_set_vision_with_overrides(ce_scene scene, ce_camera camera,
+                                                     const ce_vision_settings* settings,
+                                                     const char* restir_settings,
+                                                     const char* reblur_settings);
+CE_API ce_status ce_camera_vision_render_mode(ce_scene scene, ce_camera camera,
+                                              char* buffer, size_t* inout_size);
+CE_API ce_status ce_camera_vision_denoiser(ce_scene scene, ce_camera camera,
+                                           char* buffer, size_t* inout_size);
+CE_API ce_status ce_camera_vision_denoise(ce_scene scene, ce_camera camera,
+                                          uint8_t* out_denoise);
 
 #ifdef __cplusplus
 }

@@ -96,6 +96,22 @@ void ce_environment_desc_default(ce_environment_desc* desc, size_t size) {
     copy_initialized(desc, full, size);
 }
 
+void ce_mat4_identity(ce_mat4* matrix) {
+    if (matrix == nullptr) return;
+    *matrix = ce_mat4{};
+    matrix->m[0] = 1.0f;
+    matrix->m[5] = 1.0f;
+    matrix->m[10] = 1.0f;
+    matrix->m[15] = 1.0f;
+}
+
+void ce_vision_settings_default(ce_vision_settings* settings) {
+    if (settings == nullptr) return;
+    settings->render_mode = "path_tracing";
+    settings->denoiser = "scene";
+    settings->denoise = 0;
+}
+
 void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {
     if (desc == nullptr) return;
     ce_camera_desc full{};

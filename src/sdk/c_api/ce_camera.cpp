@@ -24,6 +24,14 @@ Pose to_cpp_pose(const ce_pose& value) {
     return pose;
 }
 
+VisionSettings to_cpp_vision(const ce_vision_settings& value) {
+    VisionSettings settings{};
+    settings.render_mode = value.render_mode;
+    settings.denoiser = value.denoiser;
+    settings.denoise = value.denoise != 0;
+    return settings;
+}
+
 ce_status find_camera(ce_scene scene_handle, ce_camera camera_handle, Scene& out_scene,
                       Camera& out_camera) {
     const ce_status status = CApi::lookup_scene(scene_handle, out_scene);
@@ -202,5 +210,80 @@ ce_status ce_camera_set_projection(ce_scene scene_handle, ce_camera camera_handl
         value.far_plane = projection->far_plane;
         value.mirrored = projection->mirrored != 0;
         return CApi::fail_status(camera.set_projection(value), "camera set_projection");
+    });
+}
+
+ce_status ce_camera_set_vision(ce_scene scene_handle, ce_camera camera_handle,
+                               const ce_vision_settings* settings) {
+    return CApi::guarded([&]() -> ce_status {
+        if (settings == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "vision settings are required");
+        }
+        if (settings->render_mode == nullptr || settings->denoiser == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "vision strings are required");
+        }
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(camera.set_vision(to_cpp_vision(*settings)),
+                                 "camera set_vision");
+    });
+}
+
+ce_status ce_camera_set_vision_with_overrides(ce_scene scene_handle, ce_camera camera_handle,
+                                              const ce_vision_settings* settings,
+                                              const char* restir_settings,
+                                              const char* reblur_settings) {
+    return CApi::guarded([&]() -> ce_status {
+        if (settings == nullptr || settings->render_mode == nullptr ||
+            settings->denoiser == nullptr || restir_settings == nullptr ||
+            reblur_settings == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "vision arguments are required");
+        }
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(camera.set_vision(to_cpp_vision(*settings), restir_settings,
+                                                  reblur_settings),
+                                 "camera set_vision");
+    });
+}
+
+ce_status ce_camera_vision_render_mode(ce_scene scene_handle, ce_camera camera_handle,
+                                       char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        return CApi::copy_text(camera.vision().render_mode, buffer, inout_size);
+    });
+}
+
+ce_status ce_camera_vision_denoiser(ce_scene scene_handle, ce_camera camera_handle,
+                                    char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        return CApi::copy_text(camera.vision().denoiser, buffer, inout_size);
+    });
+}
+
+ce_status ce_camera_vision_denoise(ce_scene scene_handle, ce_camera camera_handle,
+                                   uint8_t* out_denoise) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_denoise == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "denoise output is required");
+        }
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        *out_denoise = camera.vision().denoise ? 1 : 0;
+        return CE_OK;
     });
 }
