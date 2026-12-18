@@ -62,6 +62,9 @@ static void test_defaults(void) {
     CHECK(actor.has_geometry == 0);
     CHECK(actor.geometry.header.size == sizeof actor.geometry);
     CHECK(actor.geometry.model != NULL && strcmp(actor.geometry.model, "") == 0);
+    CHECK(actor.has_mechanics == 0);
+    CHECK(actor.mechanics.header.size == sizeof actor.mechanics);
+    CHECK(actor.mechanics.body == CE_BODY_DYNAMIC);
 
     ce_camera_desc camera;
     memset(&camera, 0xA5, sizeof camera);
@@ -76,6 +79,27 @@ static void test_defaults(void) {
     CHECK(camera.projection.near_plane == 0.1f);
     CHECK(camera.projection.far_plane == 1000.0f);
     CHECK(camera.projection.mirrored == 0);
+
+    ce_mechanics_desc mechanics_desc;
+    memset(&mechanics_desc, 0xA5, sizeof mechanics_desc);
+    ce_mechanics_desc_default(&mechanics_desc, sizeof mechanics_desc);
+    CHECK(mechanics_desc.header.size == sizeof mechanics_desc);
+    CHECK(mechanics_desc.header.version == CE_STRUCT_VERSION);
+    CHECK(mechanics_desc.body == CE_BODY_DYNAMIC);
+    CHECK(mechanics_desc.mass == 1.0f);
+    CHECK(mechanics_desc.restitution == 0.8f);
+    CHECK(mechanics_desc.damping == 0.99f);
+    CHECK(mechanics_desc.lock_linear[0] == 0 && mechanics_desc.lock_linear[2] == 0);
+    CHECK(mechanics_desc.lock_angular[0] == 0 && mechanics_desc.lock_angular[2] == 0);
+
+    ce_mechanics_state mechanics_state;
+    memset(&mechanics_state, 0xA5, sizeof mechanics_state);
+    ce_mechanics_state_default(&mechanics_state);
+    CHECK(mechanics_state.body == CE_BODY_DYNAMIC);
+    CHECK(mechanics_state.mass == 1.0f);
+    CHECK(mechanics_state.restitution == 0.8f);
+    CHECK(mechanics_state.damping == 0.99f);
+    CHECK(mechanics_state.lock_linear[0] == 0 && mechanics_state.lock_angular[2] == 0);
 
     /* A caller built against an older, smaller descriptor must not be
        overwritten past the size it passed. */
@@ -399,6 +423,77 @@ int main(int argc, char** argv) {
             CHECK(ce_actor_destroy(scene, model_handle) == CE_OK);
         }
 
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "mechanics";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_actor_desc mech_desc;
+        ce_actor_desc_default(&mech_desc, sizeof mech_desc);
+        mech_desc.name = "mechanical";
+        mech_desc.has_mechanics = 1;
+        ce_actor mechanical = {0};
+        CHECK(ce_actor_create(scene, &mech_desc, &mechanical) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        uint8_t has_body = 0;
+        CHECK(ce_actor_has_body(scene, mechanical, &has_body) == CE_OK);
+        CHECK(has_body == 1);
+
+        ce_mechanics_state state;
+        memset(&state, 0xA5, sizeof state);
+        CHECK(ce_actor_get_mechanics(scene, mechanical, &state) == CE_OK);
+        CHECK(state.body == CE_BODY_DYNAMIC);
+        CHECK(state.mass == 1.0f);
+        CHECK(state.restitution == 0.8f);
+        CHECK(state.damping == 0.99f);
+
+        ce_mechanics_state changed;
+        ce_mechanics_state_default(&changed);
+        changed.body = CE_BODY_STATIC;
+        changed.mass = 5.0f;
+        changed.restitution = 0.5f;
+        CHECK(ce_actor_set_mechanics(scene, mechanical, &changed) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_actor_get_mechanics(scene, mechanical, &state) == CE_OK);
+        CHECK(state.body == CE_BODY_STATIC);
+        CHECK(state.mass == 5.0f);
+        CHECK(state.restitution == 0.5f);
+        changed.mass = 0.0f;
+        CHECK(ce_actor_set_mechanics(scene, mechanical, &changed) == CE_INVALID_ARGUMENT);
+
+        ce_actor_desc plain_desc;
+        ce_actor_desc_default(&plain_desc, sizeof plain_desc);
+        plain_desc.name = "plain";
+        ce_actor plain = {0};
+        CHECK(ce_actor_create(scene, &plain_desc, &plain) == CE_OK);
+        CHECK(ce_actor_has_body(scene, plain, &has_body) == CE_OK);
+        CHECK(has_body == 0);
+        CHECK(ce_actor_set_mechanics(scene, plain, &changed) == CE_NOT_FOUND);
+
+        ce_actor_desc old_desc;
+        memset(&old_desc, 0xA5, sizeof old_desc);
+        const size_t old_size = offsetof(ce_actor_desc, has_mechanics);
+        ce_actor_desc_default(&old_desc, old_size);
+        old_desc.name = "old-actor";
+        old_desc.has_mechanics = 1; /* outside the declared old size: must be ignored */
+        CHECK(old_desc.header.size == old_size);
+        ce_actor old_actor = {0};
+        CHECK(ce_actor_create(scene, &old_desc, &old_actor) == CE_OK);
+        CHECK(ce_actor_has_body(scene, old_actor, &has_body) == CE_OK);
+        CHECK(has_body == 0);
+
+        CHECK(ce_actor_destroy(scene, mechanical) == CE_OK);
+        CHECK(ce_actor_destroy(scene, plain) == CE_OK);
+        CHECK(ce_actor_destroy(scene, old_actor) == CE_OK);
         CHECK(ce_scene_destroy(scene) == CE_OK);
     }
 

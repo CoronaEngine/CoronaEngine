@@ -162,6 +162,33 @@ typedef struct ce_asset_summary {
     uint32_t failed;
 } ce_asset_summary;
 
+typedef uint32_t ce_body_type;
+enum {
+    CE_BODY_STATIC = 0,
+    CE_BODY_DYNAMIC = 1,
+    CE_BODY_PHANTOM = 2,
+    CE_BODY_KINEMATIC = 3
+};
+
+typedef struct ce_mechanics_desc {
+    ce_header header;
+    uint32_t body;
+    float mass;
+    float restitution;
+    float damping;
+    uint8_t lock_linear[3];
+    uint8_t lock_angular[3];
+} ce_mechanics_desc;
+
+typedef struct ce_mechanics_state {
+    uint32_t body;
+    float mass;
+    float restitution;
+    float damping;
+    uint8_t lock_linear[3];
+    uint8_t lock_angular[3];
+} ce_mechanics_state;
+
 /*
  * Descriptors start with a ce_header. Use the matching ce_*_default function
  * first, passing sizeof(*desc) as size, then overwrite the fields you need.
@@ -205,6 +232,9 @@ typedef struct ce_actor_desc {
     uint8_t visible;      /* 0 or 1 */
     uint8_t has_geometry; /* 0 or 1 */
     ce_geometry_desc geometry;
+    /* Appended after the Phase 1 shape; older descriptors omit these fields. */
+    uint8_t has_mechanics; /* 0 or 1 */
+    ce_mechanics_desc mechanics;
 } ce_actor_desc;
 
 typedef struct ce_camera_desc {
@@ -223,6 +253,8 @@ CE_API void ce_scene_desc_default(ce_scene_desc* desc, size_t size);
 CE_API void ce_geometry_desc_default(ce_geometry_desc* desc, size_t size);
 CE_API void ce_actor_desc_default(ce_actor_desc* desc, size_t size);
 CE_API void ce_camera_desc_default(ce_camera_desc* desc, size_t size);
+CE_API void ce_mechanics_desc_default(ce_mechanics_desc* desc, size_t size);
+CE_API void ce_mechanics_state_default(ce_mechanics_state* state);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);
@@ -268,6 +300,11 @@ CE_API ce_status ce_actor_asset_state(ce_scene scene, ce_actor actor,
                                       ce_asset_state* out_state);
 CE_API ce_status ce_actor_visible(ce_scene scene, ce_actor actor, uint8_t* out_visible);
 CE_API ce_status ce_actor_set_visible(ce_scene scene, ce_actor actor, uint8_t visible);
+CE_API ce_status ce_actor_get_mechanics(ce_scene scene, ce_actor actor,
+                                        ce_mechanics_state* out_state);
+CE_API ce_status ce_actor_set_mechanics(ce_scene scene, ce_actor actor,
+                                        const ce_mechanics_state* state);
+CE_API ce_status ce_actor_has_body(ce_scene scene, ce_actor actor, uint8_t* out_has_body);
 
 CE_API ce_status ce_model_import(ce_scene scene, const char* path,
                                  const ce_geometry_desc* desc, ce_model* out_model);

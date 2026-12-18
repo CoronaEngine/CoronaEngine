@@ -1,5 +1,6 @@
 #include "ce_internal.h"
 
+#include <cstddef>
 #include <utility>
 
 using namespace Corona::Sdk;
@@ -21,6 +22,40 @@ Transform to_cpp_transform(const ce_transform& value) {
                                       value.rotation.roll};
     transform.scale = ktm::fvec3{value.scale.x, value.scale.y, value.scale.z};
     return transform;
+}
+
+bool valid_body_type(ce_body_type body) {
+    return body <= CE_BODY_KINEMATIC;
+}
+
+BodyType to_cpp_body_type(ce_body_type body) {
+    return static_cast<BodyType>(body);
+}
+
+MechanicsState to_cpp_mechanics_state(const ce_mechanics_state& state) {
+    MechanicsState result{};
+    result.body = to_cpp_body_type(state.body);
+    result.mass = state.mass;
+    result.restitution = state.restitution;
+    result.damping = state.damping;
+    for (int axis = 0; axis < 3; ++axis) {
+        result.lock_linear[axis] = state.lock_linear[axis] != 0;
+        result.lock_angular[axis] = state.lock_angular[axis] != 0;
+    }
+    return result;
+}
+
+ce_mechanics_state to_ce_mechanics_state(const MechanicsState& state) {
+    ce_mechanics_state result{};
+    result.body = static_cast<ce_body_type>(state.body);
+    result.mass = state.mass;
+    result.restitution = state.restitution;
+    result.damping = state.damping;
+    for (int axis = 0; axis < 3; ++axis) {
+        result.lock_linear[axis] = state.lock_linear[axis] ? 1 : 0;
+        result.lock_angular[axis] = state.lock_angular[axis] ? 1 : 0;
+    }
+    return result;
 }
 
 ce_status find_actor(ce_scene scene_handle, ce_actor actor_handle, Scene& out_scene,
@@ -54,7 +89,8 @@ ce_status ce_actor_create(ce_scene scene_handle, const ce_actor_desc* desc,
             return CApi::fail(CE_INVALID_ARGUMENT, "actor output is required");
         }
         *out_actor = ce_actor{0};
-        const ce_status header_status = CApi::check_header(&desc->header, sizeof(ce_actor_desc));
+        const ce_status header_status =
+            CApi::check_header(&desc->header, offsetof(ce_actor_desc, has_mechanics));
         if (header_status != CE_OK) return header_status;
         if (desc->name == nullptr) {
             return CApi::fail(CE_INVALID_ARGUMENT, "actor name is required");
@@ -96,6 +132,31 @@ ce_status ce_actor_create(ce_scene scene_handle, const ce_actor_desc* desc,
             geometry.import_flags = desc->geometry.import_flags;
             geometry.scale = desc->geometry.scale;
             actor_desc.geometry = geometry;
+        }
+        if (desc->header.size >= offsetof(ce_actor_desc, has_mechanics) +
+                                      sizeof(desc->has_mechanics) &&
+            desc->has_mechanics != 0) {
+            if (desc->header.size < offsetof(ce_actor_desc, mechanics) +
+                                         sizeof(ce_mechanics_desc)) {
+                return CApi::fail(CE_INVALID_ARGUMENT, "actor mechanics descriptor is missing");
+            }
+            const ce_status mechanics_status =
+                CApi::check_header(&desc->mechanics.header, sizeof(ce_mechanics_desc));
+            if (mechanics_status != CE_OK) return mechanics_status;
+            if (!valid_body_type(desc->mechanics.body)) {
+                return CApi::fail(CE_INVALID_ARGUMENT, "mechanics body type is invalid");
+            }
+            MechanicsDesc mechanics{};
+            corona_mechanics_desc_default(&mechanics);
+            mechanics.body = to_cpp_body_type(desc->mechanics.body);
+            mechanics.mass = desc->mechanics.mass;
+            mechanics.restitution = desc->mechanics.restitution;
+            mechanics.damping = desc->mechanics.damping;
+            for (int axis = 0; axis < 3; ++axis) {
+                mechanics.lock_linear[axis] = desc->mechanics.lock_linear[axis] != 0;
+                mechanics.lock_angular[axis] = desc->mechanics.lock_angular[axis] != 0;
+            }
+            actor_desc.mechanics = mechanics;
         }
 
         Result<Actor> created = scene.create_actor(actor_desc);
@@ -241,5 +302,53 @@ ce_status ce_actor_set_visible(ce_scene scene_handle, ce_actor actor_handle,
         const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
         if (status != CE_OK) return status;
         return CApi::fail_status(actor.set_visible(visible != 0), "actor set_visible");
+    });
+}
+
+ce_status ce_actor_get_mechanics(ce_scene scene_handle, ce_actor actor_handle,
+                                 ce_mechanics_state* out_state) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_state == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "mechanics state output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_state = to_ce_mechanics_state(actor.mechanics());
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_set_mechanics(ce_scene scene_handle, ce_actor actor_handle,
+                                 const ce_mechanics_state* state) {
+    return CApi::guarded([&]() -> ce_status {
+        if (state == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "mechanics state is required");
+        }
+        if (!valid_body_type(state->body)) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "mechanics body type is invalid");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.set_mechanics(to_cpp_mechanics_state(*state)),
+                                 "actor set_mechanics");
+    });
+}
+
+ce_status ce_actor_has_body(ce_scene scene_handle, ce_actor actor_handle,
+                            uint8_t* out_has_body) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_has_body == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "has-body output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_has_body = actor.has_body() ? 1 : 0;
+        return CE_OK;
     });
 }

@@ -51,7 +51,29 @@ void ce_actor_desc_default(ce_actor_desc* desc, size_t size) {
     full.visible = 1;
     full.has_geometry = 0;
     ce_geometry_desc_default(&full.geometry, sizeof full.geometry);
+    full.has_mechanics = 0;
+    ce_mechanics_desc_default(&full.mechanics, sizeof full.mechanics);
     copy_initialized(desc, full, size);
+}
+
+void ce_mechanics_desc_default(ce_mechanics_desc* desc, size_t size) {
+    if (desc == nullptr) return;
+    ce_mechanics_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.body = CE_BODY_DYNAMIC;
+    full.mass = 1.0f;
+    full.restitution = 0.8f;
+    full.damping = 0.99f;
+    copy_initialized(desc, full, size);
+}
+
+void ce_mechanics_state_default(ce_mechanics_state* state) {
+    if (state == nullptr) return;
+    *state = ce_mechanics_state{};
+    state->body = CE_BODY_DYNAMIC;
+    state->mass = 1.0f;
+    state->restitution = 0.8f;
+    state->damping = 0.99f;
 }
 
 void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {
