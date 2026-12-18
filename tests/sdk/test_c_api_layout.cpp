@@ -44,6 +44,14 @@ static_assert(offsetof(ce_move_state, rotation) == 32);
 static_assert(offsetof(ce_move_state, grounded) == 44);
 static_assert(offsetof(ce_move_state, ceiling) == 45);
 static_assert(offsetof(ce_move_state, collided) == 46);
+static_assert(sizeof(ce_environment_desc) == 52);
+static_assert(offsetof(ce_environment_desc, sun_direction) == 8);
+static_assert(offsetof(ce_environment_desc, sun_intensity) == 20);
+static_assert(offsetof(ce_environment_desc, sky_intensity) == 24);
+static_assert(offsetof(ce_environment_desc, gravity) == 28);
+static_assert(offsetof(ce_environment_desc, floor_y) == 40);
+static_assert(offsetof(ce_environment_desc, floor_restitution) == 44);
+static_assert(offsetof(ce_environment_desc, fixed_dt) == 48);
 
 static_assert(sizeof(ce_engine_desc) == 16);
 static_assert(offsetof(ce_engine_desc, systems) == 8);

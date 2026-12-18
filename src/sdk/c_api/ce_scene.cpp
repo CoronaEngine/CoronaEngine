@@ -1,5 +1,6 @@
 #include "ce_internal.h"
 
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -9,6 +10,37 @@ namespace {
 
 ce_vec3 to_ce_vec3(const ktm::fvec3& value) {
     return ce_vec3{value.x, value.y, value.z};
+}
+
+ktm::fvec3 to_cpp_vec3(const ce_vec3& value) {
+    return ktm::fvec3{value.x, value.y, value.z};
+}
+
+EnvironmentDesc to_cpp_environment(const ce_environment_desc& desc) {
+    EnvironmentDesc environment{};
+    corona_environment_desc_default(&environment);
+    environment.sun_direction = to_cpp_vec3(desc.sun_direction);
+    environment.sun_intensity = desc.sun_intensity;
+    environment.sky_intensity = desc.sky_intensity;
+    environment.gravity = to_cpp_vec3(desc.gravity);
+    environment.floor_y = desc.floor_y;
+    environment.floor_restitution = desc.floor_restitution;
+    environment.fixed_dt = desc.fixed_dt;
+    return environment;
+}
+
+ce_environment_desc to_ce_environment(const EnvironmentState& state) {
+    ce_environment_desc desc{};
+    desc.header.size = static_cast<uint32_t>(sizeof desc);
+    desc.header.version = CE_STRUCT_VERSION;
+    desc.sun_direction = to_ce_vec3(state.sun_direction);
+    desc.sun_intensity = state.sun_intensity;
+    desc.sky_intensity = state.sky_intensity;
+    desc.gravity = to_ce_vec3(state.gravity);
+    desc.floor_y = state.floor_y;
+    desc.floor_restitution = state.floor_restitution;
+    desc.fixed_dt = state.fixed_dt;
+    return desc;
 }
 
 }  // namespace
@@ -223,6 +255,140 @@ ce_status ce_scene_actor_at(ce_scene scene, size_t index, ce_actor* out_actor) {
         }
         out_actor->bits =
             CApi::object_registry().get_or_add_actor(scene.bits, actors[index].id().bits);
+        return CE_OK;
+    });
+}
+
+ce_status ce_scene_actor_by_guid(ce_scene scene, const char* guid, ce_actor* out_actor) {
+    return CApi::guarded([&]() -> ce_status {
+        if (guid == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor guid is required");
+        }
+        if (out_actor == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor output is required");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        const Actor actor = target.actor_by_guid(guid);
+        if (!actor) return CApi::fail(CE_NOT_FOUND, "actor guid was not found");
+        out_actor->bits =
+            CApi::object_registry().get_or_add_actor(scene.bits, actor.id().bits);
+        return CE_OK;
+    });
+}
+
+ce_status ce_scene_camera_count(ce_scene scene, size_t* out_count) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_count == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera count output is required");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        *out_count = target.camera_count();
+        return CE_OK;
+    });
+}
+
+ce_status ce_scene_camera_at(ce_scene scene, size_t index, ce_camera* out_camera) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_camera == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera output is required");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        const std::vector<Camera> cameras = target.cameras();
+        if (index >= cameras.size()) {
+            return CApi::fail(CE_NOT_FOUND, "camera index is out of range");
+        }
+        out_camera->bits =
+            CApi::object_registry().get_or_add_camera(scene.bits, cameras[index].id().bits);
+        return CE_OK;
+    });
+}
+
+ce_status ce_scene_active_camera(ce_scene scene, ce_camera* out_camera) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_camera == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera output is required");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        const Camera active = target.active_camera();
+        if (!active) return CApi::fail(CE_NOT_FOUND, "no active camera");
+        out_camera->bits =
+            CApi::object_registry().get_or_add_camera(scene.bits, active.id().bits);
+        return CE_OK;
+    });
+}
+
+ce_status ce_scene_set_environment(ce_scene scene, const ce_environment_desc* desc) {
+    return CApi::guarded([&]() -> ce_status {
+        if (desc == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "environment descriptor is required");
+        }
+        const ce_status header_status =
+            CApi::check_header(&desc->header, sizeof(ce_environment_desc));
+        if (header_status != CE_OK) return header_status;
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(target.set_environment(to_cpp_environment(*desc)),
+                                 "scene set_environment");
+    });
+}
+
+ce_status ce_scene_set_environment_with_lighting(ce_scene scene,
+                                                const ce_environment_desc* desc,
+                                                const char* authored_lighting) {
+    return CApi::guarded([&]() -> ce_status {
+        if (desc == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "environment descriptor is required");
+        }
+        if (authored_lighting == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "authored lighting text is required");
+        }
+        const ce_status header_status =
+            CApi::check_header(&desc->header, sizeof(ce_environment_desc));
+        if (header_status != CE_OK) return header_status;
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(
+            target.set_environment(to_cpp_environment(*desc), authored_lighting),
+            "scene set_environment");
+    });
+}
+
+ce_status ce_scene_get_environment(ce_scene scene, ce_environment_desc* out) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "environment output is required");
+        }
+        if (out->header.size < sizeof(ce_header)) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "environment output is too small");
+        }
+        if (out->header.version == 0) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "environment output version is invalid");
+        }
+        if (out->header.version > CE_STRUCT_VERSION) {
+            return CApi::fail(CE_UNSUPPORTED, "environment output version is unsupported");
+        }
+        if (out->header.size < sizeof(ce_environment_desc)) {
+            out->header.size = static_cast<uint32_t>(sizeof(ce_environment_desc));
+            out->header.version = CE_STRUCT_VERSION;
+            return CApi::fail(CE_BUFFER_TOO_SMALL, "environment output is too small");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        const ce_environment_desc full = to_ce_environment(target.environment());
+        std::memcpy(out, &full, sizeof full);
+        out->header.size = static_cast<uint32_t>(sizeof full);
+        out->header.version = CE_STRUCT_VERSION;
         return CE_OK;
     });
 }

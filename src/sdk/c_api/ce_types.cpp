@@ -82,6 +82,20 @@ void ce_move_input_default(ce_move_input* input) {
     input->dt = 1.0f / 60.0f;
 }
 
+void ce_environment_desc_default(ce_environment_desc* desc, size_t size) {
+    if (desc == nullptr) return;
+    ce_environment_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.sun_direction = ce_vec3{0.0f, 1.0f, 0.0f};
+    full.sun_intensity = 200.0f;
+    full.sky_intensity = 300.0f;
+    full.gravity = ce_vec3{0.0f, -9.8f, 0.0f};
+    full.floor_y = 0.0f;
+    full.floor_restitution = 0.6f;
+    full.fixed_dt = 1.0f / 60.0f;
+    copy_initialized(desc, full, size);
+}
+
 void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {
     if (desc == nullptr) return;
     ce_camera_desc full{};

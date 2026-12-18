@@ -109,6 +109,19 @@ static void test_defaults(void) {
     CHECK(move_input.facing == 0.0f);
     CHECK(move_input.velocity.x == 0.0f);
 
+    ce_environment_desc environment;
+    memset(&environment, 0xA5, sizeof environment);
+    ce_environment_desc_default(&environment, sizeof environment);
+    CHECK(environment.header.size == sizeof environment);
+    CHECK(environment.header.version == CE_STRUCT_VERSION);
+    CHECK(environment.sun_direction.y == 1.0f);
+    CHECK(environment.sun_intensity == 200.0f);
+    CHECK(environment.sky_intensity == 300.0f);
+    CHECK(environment.gravity.y == -9.8f);
+    CHECK(environment.floor_y == 0.0f);
+    CHECK(environment.floor_restitution == 0.6f);
+    CHECK(environment.fixed_dt == 1.0f / 60.0f);
+
     /* A caller built against an older, smaller descriptor must not be
        overwritten past the size it passed. */
     ce_actor_desc partial;
@@ -518,6 +531,97 @@ int main(int argc, char** argv) {
         CHECK(ce_actor_destroy(scene, mechanical) == CE_OK);
         CHECK(ce_actor_destroy(scene, plain) == CE_OK);
         CHECK(ce_actor_destroy(scene, old_actor) == CE_OK);
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "environment";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+
+        ce_environment_desc read_environment;
+        ce_environment_desc_default(&read_environment, sizeof read_environment);
+        CHECK(ce_scene_get_environment(scene, &read_environment) == CE_OK);
+        CHECK(read_environment.sun_direction.y == 1.0f);
+        CHECK(read_environment.sun_intensity == 200.0f);
+        CHECK(read_environment.sky_intensity == 300.0f);
+        CHECK(read_environment.gravity.y == -9.8f);
+        CHECK(read_environment.floor_restitution == 0.6f);
+
+        ce_environment_desc environment;
+        ce_environment_desc_default(&environment, sizeof environment);
+        environment.sun_direction.x = 0.5f;
+        environment.sun_intensity = 12.5f;
+        environment.sky_intensity = 34.5f;
+        environment.gravity.y = -3.25f;
+        environment.floor_y = 1.5f;
+        environment.floor_restitution = 0.25f;
+        environment.fixed_dt = 1.0f / 30.0f;
+        CHECK(ce_scene_set_environment(scene, &environment) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        ce_environment_desc read_back;
+        ce_environment_desc_default(&read_back, sizeof read_back);
+        CHECK(ce_scene_get_environment(scene, &read_back) == CE_OK);
+        CHECK(read_back.sun_direction.x == 0.5f);
+        CHECK(read_back.sun_intensity == 12.5f);
+        CHECK(read_back.sky_intensity == 34.5f);
+        CHECK(read_back.gravity.y == -3.25f);
+        CHECK(read_back.floor_y == 1.5f);
+        CHECK(read_back.floor_restitution == 0.25f);
+        CHECK(read_back.fixed_dt == 1.0f / 30.0f);
+
+        CHECK(ce_scene_set_environment_with_lighting(scene, &environment, "") == CE_OK);
+        CHECK(ce_scene_set_environment_with_lighting(scene, &environment, NULL) ==
+              CE_INVALID_ARGUMENT);
+        environment.header.version = CE_STRUCT_VERSION + 1;
+        CHECK(ce_scene_set_environment(scene, &environment) == CE_UNSUPPORTED);
+        CHECK(ce_scene_set_environment(scene, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_get_environment(scene, NULL) == CE_INVALID_ARGUMENT);
+
+        ce_actor_desc actor_desc;
+        ce_actor_desc_default(&actor_desc, sizeof actor_desc);
+        actor_desc.name = "guid-actor";
+        actor_desc.guid = "lookup-guid";
+        ce_actor actor = {0};
+        CHECK(ce_actor_create(scene, &actor_desc, &actor) == CE_OK);
+        ce_actor found = {0};
+        CHECK(ce_scene_actor_by_guid(scene, "lookup-guid", &found) == CE_OK);
+        CHECK(found.bits == actor.bits);
+        CHECK(ce_scene_actor_by_guid(scene, "missing-guid", &found) == CE_NOT_FOUND);
+        CHECK(ce_scene_actor_by_guid(scene, NULL, &found) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_actor_by_guid(scene, "lookup-guid", NULL) == CE_INVALID_ARGUMENT);
+
+        ce_camera_desc camera_desc;
+        ce_camera_desc_default(&camera_desc, sizeof camera_desc);
+        ce_camera camera1 = {0};
+        ce_camera camera2 = {0};
+        CHECK(ce_camera_create(scene, &camera_desc, &camera1) == CE_OK);
+        CHECK(ce_camera_create(scene, &camera_desc, &camera2) == CE_OK);
+        size_t camera_count = 0;
+        CHECK(ce_scene_camera_count(scene, &camera_count) == CE_OK);
+        CHECK(camera_count == 2);
+        ce_camera listed = {0};
+        CHECK(ce_scene_camera_at(scene, 0, &listed) == CE_OK);
+        CHECK(listed.bits == camera1.bits);
+        CHECK(ce_scene_camera_at(scene, 1, &listed) == CE_OK);
+        CHECK(listed.bits == camera2.bits);
+        CHECK(ce_scene_camera_at(scene, 2, &listed) == CE_NOT_FOUND);
+        ce_camera active = {0};
+        CHECK(ce_scene_active_camera(scene, &active) == CE_OK);
+        CHECK(active.bits == camera1.bits);
+        CHECK(ce_scene_set_active_camera(scene, camera2) == CE_OK);
+        CHECK(ce_scene_active_camera(scene, &active) == CE_OK);
+        CHECK(active.bits == camera2.bits);
+        CHECK(ce_scene_active_camera(scene, NULL) == CE_INVALID_ARGUMENT);
+
+        CHECK(ce_camera_destroy(scene, camera1) == CE_OK);
+        CHECK(ce_camera_destroy(scene, camera2) == CE_OK);
+        CHECK(ce_actor_destroy(scene, actor) == CE_OK);
         CHECK(ce_scene_destroy(scene) == CE_OK);
     }
 

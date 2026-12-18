@@ -209,6 +209,17 @@ typedef struct ce_move_state {
     uint8_t collided;
 } ce_move_state;
 
+typedef struct ce_environment_desc {
+    ce_header header;
+    ce_vec3 sun_direction;
+    float sun_intensity;
+    float sky_intensity;
+    ce_vec3 gravity;
+    float floor_y;
+    float floor_restitution;
+    float fixed_dt;
+} ce_environment_desc;
+
 /*
  * Descriptors start with a ce_header. Use the matching ce_*_default function
  * first, passing sizeof(*desc) as size, then overwrite the fields you need.
@@ -276,6 +287,7 @@ CE_API void ce_camera_desc_default(ce_camera_desc* desc, size_t size);
 CE_API void ce_mechanics_desc_default(ce_mechanics_desc* desc, size_t size);
 CE_API void ce_mechanics_state_default(ce_mechanics_state* state);
 CE_API void ce_move_input_default(ce_move_input* input);
+CE_API void ce_environment_desc_default(ce_environment_desc* desc, size_t size);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);
@@ -295,12 +307,23 @@ CE_API ce_status ce_scene_set_name(ce_scene scene, const char* name);
 CE_API ce_status ce_scene_revision(ce_scene scene, uint64_t* out_revision);
 CE_API ce_status ce_scene_actor_count(ce_scene scene, size_t* out_count);
 CE_API ce_status ce_scene_actor_at(ce_scene scene, size_t index, ce_actor* out_actor);
+CE_API ce_status ce_scene_actor_by_guid(ce_scene scene, const char* guid,
+                                        ce_actor* out_actor);
+CE_API ce_status ce_scene_camera_count(ce_scene scene, size_t* out_count);
+CE_API ce_status ce_scene_camera_at(ce_scene scene, size_t index, ce_camera* out_camera);
+CE_API ce_status ce_scene_active_camera(ce_scene scene, ce_camera* out_camera);
 CE_API ce_status ce_scene_set_enabled(ce_scene scene, uint8_t enabled);
 CE_API ce_status ce_scene_enabled(ce_scene scene, uint8_t* out_enabled);
 CE_API ce_status ce_scene_set_simulation_enabled(ce_scene scene, uint8_t enabled);
 CE_API ce_status ce_scene_simulation_enabled(ce_scene scene, uint8_t* out_enabled);
 CE_API ce_status ce_scene_bounds(ce_scene scene, ce_aabb* out_bounds);
 CE_API ce_status ce_scene_assets(ce_scene scene, ce_asset_summary* out_summary);
+CE_API ce_status ce_scene_set_environment(ce_scene scene,
+                                          const ce_environment_desc* desc);
+CE_API ce_status ce_scene_set_environment_with_lighting(ce_scene scene,
+                                                        const ce_environment_desc* desc,
+                                                        const char* authored_lighting);
+CE_API ce_status ce_scene_get_environment(ce_scene scene, ce_environment_desc* out);
 CE_API ce_status ce_scene_set_active_camera(ce_scene scene, ce_camera camera);
 
 CE_API ce_status ce_actor_create(ce_scene scene, const ce_actor_desc* desc,
