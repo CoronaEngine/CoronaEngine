@@ -82,29 +82,58 @@ fs::path make_project() {
         fs::remove_all(claim, probe);
     }
     const fs::path root = base / ("corona-editor-signal-" + std::to_string(stamp));
-    fs::create_directories(root / "Assets");
-    write_file(root / "assets.manifest.json",
+    fs::create_directories(root / "scenes");
+    fs::create_directories(root / "assets" / "objects");
+    write_file(root / "project.json", R"({
+  "schema": "corona.project/1",
+  "id": "signal-project",
+  "name": "Signal World",
+  "startup_scene": "signal-scene",
+  "scenes": [
+    {
+      "id": "signal-scene",
+      "name": "Signal World",
+      "path": "scenes/main.scene.json"
+    }
+  ],
+  "asset_manifest": "assets/index.json"
+})");
+    write_file(root / "scenes" / "main.scene.json", R"({
+  "schema": "corona.scene/1",
+  "id": "signal-scene",
+  "name": "Signal World",
+  "enabled": true,
+  "simulation": false,
+  "environment": {},
+  "actors": [
+    {
+      "actor_guid": "g1",
+      "name": "Box",
+      "route": "",
+      "geometry": {
+        "position": [1.0, 2.0, 3.0],
+        "rotation": [0.0, 0.0, 0.0],
+        "scale": [1.0, 1.0, 1.0]
+      },
+      "visible": true,
+      "material": {
+        "overrides": []
+      }
+    }
+  ],
+  "cameras": [
+    {
+      "id": "main",
+      "position": [0.0, 0.0, 0.0],
+      "forward": [0.0, 0.0, 1.0],
+      "world_up": [0.0, 1.0, 0.0],
+      "fov": 60.0
+    }
+  ],
+  "active_camera_id": "main"
+})");
+    write_file(root / "assets" / "index.json",
                R"({"format":"corona_scene_assets","version":1,"bundles":[]})");
-    write_file(root / "scene.ini",
-               "[format]\n"
-               "type = corona_scene_folder\n"
-               "version = 1\n"
-               "\n"
-               "[scene]\n"
-               "name = Signal World\n"
-               "\n"
-               "[camera]\n"
-               "count = 1\n"
-               "active_id = main\n"
-               "camera0.id = main\n"
-               "camera0.fov = 60\n"
-               "\n"
-               "[actors]\n"
-               "box.name = Box\n"
-               "box.actor_guid = g1\n"
-               "box.route =\n"
-               "box.geometry.position = 1, 2, 3\n"
-               "box.visible = true\n");
     return root;
 }
 
@@ -225,7 +254,12 @@ int main() {
     CHECK(dispatch(save_request->name, save_request->payload, saved));
     mailbox.settle(save_request->id, true, read_file(saved));
     CHECK(mailbox.drain_results().size() == 1);
-    CHECK(read_file(project / "scene.ini").find("9, 9, 9") != std::string::npos);
+    CHECK(run_python(
+        "import json\n"
+        "with open(r'" + (project / "scenes" / "main.scene.json").generic_string() +
+        "', encoding='utf-8') as stream:\n"
+        "    scene = json.load(stream)\n"
+        "assert scene['actors'][0]['geometry']['position'] == [9.0, 9.0, 9.0]\n"));
 
     // ---- close: the service owns the scene it built -------------------------------------
     const fs::path closed = project / "closed.json";
