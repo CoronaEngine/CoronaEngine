@@ -321,26 +321,15 @@ def test_static_command_channels_are_owned_by_the_runtimes():
             f"SceneRuntime has no consumer for {channel}")
 
 
-def test_network_state_is_owned_by_engine_runtime():
-    network = read(ROOT / "src" / "systems" / "network" / "network_commands.h")
-    assert "RuntimeContext::find<NetworkStateChannel>()" in network, (
-        "NetworkStateChannel must resolve the active RuntimeContext")
-    for removed in ("class NetworkCommandChannel", "class NetworkReplyQueue",
-                    "struct NetworkCommand", "push_network_command(",
-                    "submit_and_wait("):
-        assert removed not in network, (
-            f"the dead network control layer must not keep {removed}")
-
-    engine = read(ROOT / "src" / "engine.cpp")
-    assert "context_->add<Corona::Network::NetworkStateChannel>()" in engine, (
-        "EngineRuntime must own NetworkStateChannel")
-    for removed in ("Corona::Network::NetworkCommandChannel",
-                    "Corona::Network::NetworkReplyQueue"):
-        assert f"context_->add<{removed}>()" not in engine, (
-            f"EngineRuntime must not own the removed {removed}")
-
+def test_network_state_snapshot_is_removed():
+    assert not (ROOT / "src" / "systems" / "network" / "network_commands.h").exists(), (
+        "the dead network state snapshot header must not remain")
+    for path in ("src/engine.cpp", "src/systems/network/network_system.cpp",
+                 "tests/engine/test_structural_commands.cpp"):
+        assert "NetworkStateChannel" not in read(ROOT / path), (
+            f"{path} must not reference the removed NetworkStateChannel")
     scene = read(ROOT / "src" / "scene_runtime.cpp")
-    assert "Corona::Network::NetworkStateChannel" not in scene, (
+    assert "NetworkStateChannel" not in scene, (
         "SceneRuntime has no network consumer")
 
 

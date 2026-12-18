@@ -3,7 +3,6 @@
 #include <kernel/event/i_event_stream.h>
 #include <systems/network/file_transfer.h>
 #include <systems/network/network_identity.h>
-#include <systems/network/network_commands.h>
 #include <systems/network/network_system.h>
 #include <systems/network/actor_editor_sync.h>
 #include <systems/network/actor_editor_payload.h>
@@ -374,42 +373,7 @@ bool NetworkSystem::initialize(Kernel::ISystemContext* ctx) {
 }
 
 
-namespace {
-/// 发布网络状态投影（只读侧）。CEF 的网络面板只读这一份，不再直接调
-/// NetworkSystem 的 getter。
-void publish_network_state(NetworkSystem& sys) {
-    Corona::Network::NetworkStateSnapshot snapshot;
-    auto& channel = Corona::Network::NetworkStateChannel::instance();
-    snapshot.active = sys.session_state() == NetworkSystem::SessionState::Active;
-    snapshot.role = std::string(sys.session_role_name());
-    snapshot.peer_count = sys.peer_count();
-    snapshot.host_address = sys.host_address();
-    snapshot.local_peer_id = sys.local_peer_id();
-    snapshot.host_port = sys.host_port();
-    snapshot.listen_port = sys.session_port();
-
-    const auto peers = sys.discovered_peers();
-    snapshot.peers.reserve(peers.size());
-    for (const auto& peer : peers) {
-        Corona::Network::NetworkPeerRow row;
-        row.ip = peer.ip;
-        row.name = peer.name;
-        row.role = peer.role == NetworkSystem::SessionRole::Host ? "host"
-                 : peer.role == NetworkSystem::SessionRole::Client ? "client"
-                 : "none";
-        row.stable_id = peer.stable_id;
-        row.port = peer.port;
-        row.project_id = peer.project_id;
-        row.last_seen_ms = peer.last_seen_ms;
-        snapshot.peers.push_back(std::move(row));
-    }
-    channel.snapshots().publish(std::move(snapshot));
-}
-}  // namespace
-
 void NetworkSystem::update() {
-    publish_network_state(*this);
-
     bool sync_due = false;
     std::deque<std::string> full_sync_targets;
     {

@@ -38,7 +38,6 @@
 #include <systems/display/display_surface_commands.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
-#include <systems/network/network_commands.h>
 #include <systems/network/sync_boundary.h>
 #include <systems/optics/environment_commands.h>
 #include <systems/optics/optics_commands.h>
@@ -1100,20 +1099,6 @@ void test_static_command_channels_resolve_the_runtime_context() {
     CHECK(&Corona::OpticsScreenshotCommandChannel::instance() == screenshot_fallback);
 }
 
-void test_network_state_resolves_the_runtime_context() {
-    auto* state_fallback = &Corona::Network::NetworkStateChannel::instance();
-
-    {
-        Corona::RuntimeContext context;
-        CHECK(&Corona::Network::NetworkStateChannel::instance() == state_fallback);
-
-        auto& state = context.add<Corona::Network::NetworkStateChannel>();
-        CHECK(&Corona::Network::NetworkStateChannel::instance() == &state);
-    }
-
-    CHECK(&Corona::Network::NetworkStateChannel::instance() == state_fallback);
-}
-
 void test_editor_signal_mailbox_resolves_the_runtime_context() {
     auto* fallback = &Corona::Editor::SignalMailbox::instance();
 
@@ -1326,7 +1311,6 @@ int main() {
     test_pipeline_phase_order_and_ownership();
     test_pipeline_diagnostics_aggregate_the_four_channels();
     test_static_command_channels_resolve_the_runtime_context();
-    test_network_state_resolves_the_runtime_context();
     test_editor_signal_mailbox_resolves_the_runtime_context();
     test_network_sync_boundary_resolves_the_runtime_context();
     test_thread_pool_resolves_the_runtime_context();

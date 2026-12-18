@@ -13,7 +13,6 @@
 #include <systems/common/editor_signal.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
-#include <systems/network/network_commands.h>
 #include <systems/network/sync_boundary.h>
 #include <systems/optics/environment_commands.h>
 #include <systems/optics/optics_commands.h>
@@ -235,7 +234,6 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
     context_->add<Corona::OpticsScreenshotCommandChannel>();
-    context_->add<Corona::Network::NetworkStateChannel>();
     context_->add<Corona::OpticsFrameCommandChannel>();
     context_->add<Corona::UIFrameCommandChannel>();
     context_->add<Corona::DisplaySurfaceCommandChannel>();
