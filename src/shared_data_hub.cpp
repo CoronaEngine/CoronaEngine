@@ -78,11 +78,6 @@ ProfileDevice* find_profile(EntityId handle) {
 ActorDevice* find_actor(EntityId handle) {
     return Ecs::try_get<ActorDevice>(handle);
 }
-void SharedDataHub::set_pinned(EntityId handle, bool pinned) {
-    if (auto* streaming = Ecs::try_get<Ecs::StreamingPolicy>(handle)) {
-        streaming->pinned = pinned;
-    }
-}
 Ecs::StreamingPolicy* find_streaming(EntityId handle) {
     return Ecs::try_get<Ecs::StreamingPolicy>(handle);
 }

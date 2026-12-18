@@ -36,7 +36,7 @@ struct NetworkSystem::Impl {
     Network::PeerManager peer_manager;
     Network::Discovery discovery;
     Network::SyncEngine sync_engine;
-    Network::NetworkIdentityRegistry identity_registry{SharedDataHub::instance()};
+    Network::NetworkIdentityRegistry identity_registry;
     Network::CollaborationState collaboration;
     bool stop_session_after_peer_disconnect = false;
 

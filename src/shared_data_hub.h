@@ -987,7 +987,6 @@ class SharedDataHub {
     // actor 已删除 Storage：组件直接挂在实体上。
     /// Owner thread only: writes StreamingPolicy through the registry. Off-thread callers carry
     /// `pinned` in the actor create payload instead.
-    void set_pinned(EntityId handle, bool pinned);
     [[nodiscard]] std::vector<EntityId> resolve_actor_geometry_handles(
         EntityId actor_handle);
 

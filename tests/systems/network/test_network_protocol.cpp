@@ -1001,7 +1001,7 @@ void test_network_identity_registry_resolves_actor_components() {
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     expect_true(registry.register_actor("actor-guid", actor),
                 "actor guid registration succeeds");
 
@@ -1040,7 +1040,7 @@ void test_network_identity_registry_tracks_local_ownership() {
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     expect_true(registry.register_actor("actor-remote-owner", actor, false),
                 "remote-owned actor guid registration succeeds");
     const auto transform_seq = Corona::Ecs::seq_of(transform);
@@ -1073,7 +1073,7 @@ void test_network_identity_registry_applies_pending_ownership_override() {
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     registry.set_actor_ownership("actor-pending-owner", false);
     expect_true(registry.register_actor("actor-pending-owner", actor, true),
                 "actor registration succeeds with pending ownership override");
@@ -1110,7 +1110,7 @@ void test_sync_engine_marks_actor_dirty_entries_with_guid() {
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     expect_true(registry.register_actor("actor-guid-sync", actor),
                 "actor guid registration for sync succeeds");
 
@@ -1188,7 +1188,7 @@ void test_sync_engine_emits_optics_but_not_local_handles() {
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     expect_true(registry.register_actor("actor-transform-only", actor),
                 "actor guid registration for transform-only sync succeeds");
 
@@ -1250,7 +1250,7 @@ void test_sync_engine_does_not_emit_remote_owned_transform() {
     }
     Corona::find_profiles(actor)->handles.push_back(profile);
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     expect_true(registry.register_actor("actor-remote-transform", actor, false),
                 "remote-owned actor registration for sync succeeds");
 

@@ -45,7 +45,7 @@ void release_actor(Corona::SharedDataHub& hub, std::uintptr_t actor) {
 
 int main() {
     auto& hub = Corona::SharedDataHub::instance();
-    NetworkIdentityRegistry registry{hub};
+    NetworkIdentityRegistry registry;
 
     // --- single-threaded contract ------------------------------------------
     const auto actor_a = make_actor(hub);

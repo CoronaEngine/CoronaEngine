@@ -155,7 +155,7 @@ void destroy_fixture(Corona::SharedDataHub& hub, const ActorFixture& fixture) {
 void test_frame_build_cost_at_realistic_actor_count() {
     constexpr int kActors = 2000;
     auto& hub = Corona::SharedDataHub::instance();
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
 
     std::vector<ActorFixture> fixtures;
     fixtures.reserve(kActors);
@@ -283,7 +283,7 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
         e->exposure = 1.5f;
     }
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     expect_true(registry.register_actor("actor-boundary", fixture.actor),
                 "identity registration for the sync boundary fixture succeeds");
 
@@ -635,7 +635,7 @@ void test_identity_registration_uses_the_owner_boundary() {
         }
     });
 
-    Corona::Network::NetworkIdentityRegistry registry(hub);
+    Corona::Network::NetworkIdentityRegistry registry;
     std::atomic<bool> entered{false};
     std::atomic<bool> finished{false};
     std::atomic<bool> registered{false};

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <shared_data_hub.h>
 #include <ecs/access.h>
 #include <systems/network/protocol.h>
 #include <systems/network/sync_codec.h>
@@ -53,8 +52,6 @@ struct ActorNetworkIdentity {
  */
 class NetworkIdentityRegistry {
 public:
-    explicit NetworkIdentityRegistry(SharedDataHub& hub) : hub_(hub) {}
-
     /// 注册 actor 身份。
     ///
     /// 身份句柄和序号在 owner 侧构建，再在这里写入受 mutex_ 保护的表；调用方可以像
@@ -174,7 +171,6 @@ private:
         }
     }
 
-    SharedDataHub& hub_;
     /// 保护 actors_ 与 ownership_overrides_（见类注释的线程模型与锁序）。
     mutable std::mutex mutex_;
     std::unordered_map<std::string, ActorNetworkIdentity> actors_;
