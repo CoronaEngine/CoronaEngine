@@ -21,15 +21,33 @@ endif()
 
 option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime linked in)" OFF)
 
+# C ABI implementation objects. They are linked into the shared scene SDK and
+# into the tree-internal C bridge/tests; the static C++ SDK does not embed them.
+add_library(corona_c_api_objects OBJECT
+    c_api/ce_internal.cpp
+    c_api/ce_types.cpp
+    c_api/ce_engine.cpp
+)
+target_include_directories(corona_c_api_objects PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)
+target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm)
+target_compile_definitions(corona_c_api_objects PRIVATE CE_API_BUILD)
+set_target_properties(corona_c_api_objects PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+
 if(CORONA_SDK_SHARED)
     add_library(corona_sdk SHARED
         ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+        ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
         types.cpp
         engine.cpp
         scene.cpp
         camera.cpp
         audio.cpp
         scene_state.h
+        $<TARGET_OBJECTS:corona_c_api_objects>
     )
     set_target_properties(corona_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     # 场景专用装配：SDK 只启动场景系统，DLL 不依赖 CEF / Python。
@@ -145,6 +163,7 @@ if(CORONA_SDK_SHARED)
     endif()
 endif()
 install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+              ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         COMPONENT corona-sdk)
 configure_package_config_file(

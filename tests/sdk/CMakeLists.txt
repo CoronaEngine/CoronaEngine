@@ -1,3 +1,16 @@
+add_executable(corona_sdk_c_api_tests test_c_api.c)
+target_compile_features(corona_sdk_c_api_tests PRIVATE c_std_11)
+set_target_properties(corona_sdk_c_api_tests PROPERTIES LINKER_LANGUAGE CXX)
+target_link_libraries(corona_sdk_c_api_tests PRIVATE corona::sdk)
+if(NOT CORONA_SDK_SHARED)
+    target_link_libraries(corona_sdk_c_api_tests PRIVATE CoronaEngine corona_c_api_objects)
+endif()
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_c_api_tests)
+endif()
+add_test(NAME SdkCApiTests COMMAND corona_sdk_c_api_tests)
+set_tests_properties(SdkCApiTests PROPERTIES TIMEOUT 120)
+
 # SHARED SDK: 测试只能链接 DLL，不能再链静态 CoronaEngine（否则进程里有两份引擎状态）。
 if(CORONA_SDK_SHARED)
     get_property(_corona_sdk_test_targets DIRECTORY PROPERTY TESTS)
