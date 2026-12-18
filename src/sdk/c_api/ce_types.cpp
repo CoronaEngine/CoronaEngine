@@ -112,6 +112,17 @@ void ce_vision_settings_default(ce_vision_settings* settings) {
     settings->denoise = 0;
 }
 
+void ce_sound_desc_default(ce_sound_desc* desc, size_t size) {
+    if (desc == nullptr) return;
+    ce_sound_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.path = "";
+    full.volume = 1.0f;
+    full.loop = 0;
+    full.source = ce_actor{0};
+    copy_initialized(desc, full, size);
+}
+
 void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {
     if (desc == nullptr) return;
     ce_camera_desc full{};

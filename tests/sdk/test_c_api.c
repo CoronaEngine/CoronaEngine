@@ -27,6 +27,7 @@ _Static_assert(sizeof(ce_scene) == 8, "ce_scene must be one uint64_t");
 _Static_assert(sizeof(ce_actor) == 8, "ce_actor must be one uint64_t");
 _Static_assert(sizeof(ce_camera) == 8, "ce_camera must be one uint64_t");
 _Static_assert(sizeof(ce_model) == 8, "ce_model must be one uint64_t");
+_Static_assert(sizeof(ce_sound) == 8, "ce_sound must be one uint64_t");
 
 static void test_defaults(void) {
     ce_engine_desc engine;
@@ -142,6 +143,16 @@ static void test_defaults(void) {
     CHECK(vision_defaults.denoiser != NULL);
     CHECK(strcmp(vision_defaults.denoiser, "scene") == 0);
     CHECK(vision_defaults.denoise == 0);
+
+    ce_sound_desc sound_defaults;
+    memset(&sound_defaults, 0xA5, sizeof sound_defaults);
+    ce_sound_desc_default(&sound_defaults, sizeof sound_defaults);
+    CHECK(sound_defaults.header.size == sizeof sound_defaults);
+    CHECK(sound_defaults.header.version == CE_STRUCT_VERSION);
+    CHECK(sound_defaults.path != NULL && strcmp(sound_defaults.path, "") == 0);
+    CHECK(sound_defaults.volume == 1.0f);
+    CHECK(sound_defaults.loop == 0);
+    CHECK(sound_defaults.source.bits == 0);
 
     /* A caller built against an older, smaller descriptor must not be
        overwritten past the size it passed. */
@@ -660,6 +671,34 @@ int main(int argc, char** argv) {
         CHECK(ce_camera_destroy(scene, camera1) == CE_OK);
         CHECK(ce_camera_destroy(scene, camera2) == CE_OK);
         CHECK(ce_actor_destroy(scene, actor) == CE_OK);
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "audio";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_sound_desc desc;
+        ce_sound_desc_default(&desc, sizeof desc);
+        ce_sound sound = {0};
+        CHECK(ce_scene_play_sound(scene, NULL, &sound) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_play_sound(scene, &desc, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_play_sound(scene, &desc, &sound) == CE_INVALID_ARGUMENT);
+        desc.header.version = CE_STRUCT_VERSION + 1;
+        CHECK(ce_scene_play_sound(scene, &desc, &sound) == CE_UNSUPPORTED);
+        desc.header.version = CE_STRUCT_VERSION;
+        desc.path = "ghost.ogg";
+        desc.source = (ce_actor){0xDEADBEEF12345678ull};
+        CHECK(ce_scene_play_sound(scene, &desc, &sound) == CE_NOT_FOUND);
+        uint32_t count = 99;
+        CHECK(ce_scene_sound_count(scene, &count) == CE_OK);
+        CHECK(count == 0);
+        CHECK(ce_scene_stop_sound(scene, (ce_sound){0}) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_stop_sound(scene, (ce_sound){0xDEADBEEF12345678ull}) == CE_NOT_FOUND);
+        CHECK(ce_scene_sound_count(scene, NULL) == CE_INVALID_ARGUMENT);
         CHECK(ce_scene_destroy(scene) == CE_OK);
     }
 

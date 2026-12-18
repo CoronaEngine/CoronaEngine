@@ -9,6 +9,12 @@ static_assert(sizeof(ce_scene) == 8);
 static_assert(sizeof(ce_actor) == 8);
 static_assert(sizeof(ce_camera) == 8);
 static_assert(sizeof(ce_model) == 8);
+static_assert(sizeof(ce_sound) == 8);
+static_assert(sizeof(ce_sound_desc) == 32);
+static_assert(offsetof(ce_sound_desc, path) == 8);
+static_assert(offsetof(ce_sound_desc, volume) == 16);
+static_assert(offsetof(ce_sound_desc, loop) == 20);
+static_assert(offsetof(ce_sound_desc, source) == 24);
 
 static_assert(sizeof(ce_vec3) == 12);
 static_assert(sizeof(ce_euler_radians) == 12);

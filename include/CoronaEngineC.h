@@ -97,6 +97,7 @@ typedef struct ce_scene { uint64_t bits; } ce_scene;
 typedef struct ce_actor { uint64_t bits; } ce_actor;
 typedef struct ce_camera { uint64_t bits; } ce_camera;
 typedef struct ce_model { uint64_t bits; } ce_model;
+typedef struct ce_sound { uint64_t bits; } ce_sound;
 
 typedef struct ce_vec3 {
     float x, y, z;
@@ -286,6 +287,14 @@ typedef struct ce_camera_desc {
     ce_projection projection;
 } ce_camera_desc;
 
+typedef struct ce_sound_desc {
+    ce_header header;
+    const char* path; /* borrowed for the call; "" is rejected by the SDK */
+    float volume;
+    uint8_t loop;
+    ce_actor source; /* zero = scene sound; otherwise an actor in the same scene */
+} ce_sound_desc;
+
 CE_API uint32_t ce_abi_version(void);
 CE_API const char* ce_status_string(ce_status status);
 CE_API const char* ce_last_error(void);
@@ -301,6 +310,7 @@ CE_API void ce_move_input_default(ce_move_input* input);
 CE_API void ce_environment_desc_default(ce_environment_desc* desc, size_t size);
 CE_API void ce_mat4_identity(ce_mat4* matrix);
 CE_API void ce_vision_settings_default(ce_vision_settings* settings);
+CE_API void ce_sound_desc_default(ce_sound_desc* desc, size_t size);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);
@@ -337,6 +347,10 @@ CE_API ce_status ce_scene_set_environment_with_lighting(ce_scene scene,
                                                         const ce_environment_desc* desc,
                                                         const char* authored_lighting);
 CE_API ce_status ce_scene_get_environment(ce_scene scene, ce_environment_desc* out);
+CE_API ce_status ce_scene_play_sound(ce_scene scene, const ce_sound_desc* desc,
+                                     ce_sound* out_sound);
+CE_API ce_status ce_scene_stop_sound(ce_scene scene, ce_sound sound);
+CE_API ce_status ce_scene_sound_count(ce_scene scene, uint32_t* out_count);
 CE_API ce_status ce_scene_set_active_camera(ce_scene scene, ce_camera camera);
 
 CE_API ce_status ce_actor_create(ce_scene scene, const ce_actor_desc* desc,
