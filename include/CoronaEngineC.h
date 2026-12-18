@@ -233,6 +233,99 @@ typedef struct ce_environment_desc {
     float fixed_dt;
 } ce_environment_desc;
 
+typedef struct ce_color4 {
+    float r, g, b, a;
+} ce_color4;
+
+typedef struct ce_material_texture {
+    const char* path;
+    const char* encoding;
+    uint8_t has_resource_id;
+    uint64_t resource_id;
+    float uv[9]; /* row-major affine UV transform */
+    const char* wrap;
+    const char* filter;
+} ce_material_texture;
+
+typedef struct ce_material_slot {
+    uint8_t has_constant;
+    ce_vec3 constant;
+    uint8_t has_texture;
+    ce_material_texture texture;
+    uint8_t texture_sqrt;
+} ce_material_slot;
+
+typedef struct ce_principled_desc {
+    const char* material;
+    uint8_t has_index;
+    uint32_t index;
+    ce_material_slot base_color;
+    ce_material_slot roughness;
+    ce_material_slot metallic;
+    ce_material_slot transmission;
+    ce_material_slot coat;
+    ce_material_slot coat_roughness;
+    uint8_t has_normal;
+    ce_material_texture normal;
+    uint8_t has_emission;
+    ce_material_slot emission;
+    uint8_t two_sided;
+} ce_principled_desc;
+
+typedef struct ce_material_override {
+    const char* name;
+    uint8_t has_index;
+    uint32_t index;
+    uint8_t has_base_color;
+    ce_color4 base_color;
+    uint8_t has_emissive;
+    ce_vec3 emissive;
+    uint8_t has_specular_color;
+    ce_vec3 specular_color;
+    uint8_t has_metallic;
+    float metallic;
+    uint8_t has_roughness;
+    float roughness;
+    uint8_t has_ior;
+    float ior;
+    uint8_t has_specular_factor;
+    float specular_factor;
+    uint8_t has_normal_scale;
+    float normal_scale;
+    uint8_t has_occlusion_strength;
+    float occlusion_strength;
+    uint8_t has_clearcoat;
+    float clearcoat;
+    uint8_t has_clearcoat_roughness;
+    float clearcoat_roughness;
+    uint8_t has_transmission;
+    float transmission;
+    uint8_t has_anisotropic;
+    float anisotropic;
+    uint8_t has_unlit;
+    uint8_t unlit;
+    uint8_t has_double_sided;
+    uint8_t double_sided;
+} ce_material_override;
+
+typedef struct ce_material_state {
+    ce_color4 base_color;
+    ce_vec3 emissive;
+    ce_vec3 specular_color;
+    float metallic;
+    float roughness;
+    float ior;
+    float specular_factor;
+    float normal_scale;
+    float occlusion_strength;
+    float clearcoat;
+    float clearcoat_roughness;
+    float transmission;
+    float anisotropic;
+    uint8_t unlit;
+    uint8_t double_sided;
+} ce_material_state;
+
 /*
  * Descriptors start with a ce_header. Use the matching ce_*_default function
  * first, passing sizeof(*desc) as size, then overwrite the fields you need.
@@ -279,6 +372,11 @@ typedef struct ce_actor_desc {
     /* Appended after the Phase 1 shape; older descriptors omit these fields. */
     uint8_t has_mechanics; /* 0 or 1 */
     ce_mechanics_desc mechanics;
+    /* Appended after the Phase 2A shape; older descriptors omit these fields. */
+    const ce_material_override* materials; /* borrowed for the call */
+    size_t material_count;
+    uint8_t has_appearance; /* 0 or 1 */
+    ce_principled_desc appearance;
 } ce_actor_desc;
 
 typedef struct ce_camera_desc {
@@ -328,6 +426,10 @@ CE_API void ce_mat4_identity(ce_mat4* matrix);
 CE_API void ce_vision_settings_default(ce_vision_settings* settings);
 CE_API void ce_sound_desc_default(ce_sound_desc* desc, size_t size);
 CE_API void ce_screenshot_desc_default(ce_screenshot_desc* desc, size_t size);
+CE_API void ce_material_texture_default(ce_material_texture* texture);
+CE_API void ce_material_slot_default(ce_material_slot* slot);
+CE_API void ce_principled_desc_default(ce_principled_desc* desc);
+CE_API void ce_material_override_default(ce_material_override* desc);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);
@@ -402,6 +504,21 @@ CE_API ce_status ce_actor_has_body(ce_scene scene, ce_actor actor, uint8_t* out_
 CE_API ce_status ce_actor_get_bounds(ce_scene scene, ce_actor actor, ce_aabb* out_bounds);
 CE_API ce_status ce_actor_get_matrix(ce_scene scene, ce_actor actor, ce_mat4* out_matrix);
 CE_API ce_status ce_actor_set_matrix(ce_scene scene, ce_actor actor, const ce_mat4* matrix);
+CE_API ce_status ce_actor_material_count(ce_scene scene, ce_actor actor,
+                                         uint32_t* out_count);
+CE_API ce_status ce_actor_material_get(ce_scene scene, ce_actor actor, uint32_t index,
+                                       ce_material_state* out_state);
+CE_API ce_status ce_actor_material_name(ce_scene scene, ce_actor actor, uint32_t index,
+                                        char* buffer, size_t* inout_size);
+CE_API ce_status ce_actor_material_override_get(ce_scene scene, ce_actor actor,
+                                                uint32_t index,
+                                                ce_material_override* out_override);
+CE_API ce_status ce_actor_material_override_name(ce_scene scene, ce_actor actor,
+                                                 uint32_t index, char* buffer,
+                                                 size_t* inout_size);
+CE_API ce_status ce_actor_set_material_overrides(ce_scene scene, ce_actor actor,
+                                                 const ce_material_override* overrides,
+                                                 uint32_t count);
 CE_API ce_status ce_actor_move(ce_scene scene, ce_actor actor, const ce_move_input* input);
 CE_API ce_status ce_actor_get_move_state(ce_scene scene, ce_actor actor,
                                          ce_move_state* out_state);

@@ -72,6 +72,11 @@ static void test_defaults(void) {
     CHECK(actor.has_mechanics == 0);
     CHECK(actor.mechanics.header.size == sizeof actor.mechanics);
     CHECK(actor.mechanics.body == CE_BODY_DYNAMIC);
+    CHECK(actor.materials == NULL);
+    CHECK(actor.material_count == 0);
+    CHECK(actor.has_appearance == 0);
+    CHECK(actor.appearance.material != NULL &&
+          strcmp(actor.appearance.material, "*") == 0);
 
     ce_camera_desc camera;
     memset(&camera, 0xA5, sizeof camera);
@@ -167,6 +172,48 @@ static void test_defaults(void) {
     CHECK(screenshot_defaults.warmup_frames == 0);
     CHECK(screenshot_defaults.timings_path != NULL &&
           strcmp(screenshot_defaults.timings_path, "") == 0);
+
+    ce_material_texture texture_defaults;
+    memset(&texture_defaults, 0xA5, sizeof texture_defaults);
+    ce_material_texture_default(&texture_defaults);
+    CHECK(texture_defaults.path != NULL && strcmp(texture_defaults.path, "") == 0);
+    CHECK(texture_defaults.encoding != NULL &&
+          strcmp(texture_defaults.encoding, "srgb") == 0);
+    CHECK(texture_defaults.has_resource_id == 0);
+    CHECK(texture_defaults.uv[0] == 1.0f && texture_defaults.uv[4] == 1.0f &&
+          texture_defaults.uv[8] == 1.0f);
+    CHECK(texture_defaults.wrap != NULL && strcmp(texture_defaults.wrap, "repeat") == 0);
+    CHECK(texture_defaults.filter != NULL &&
+          strcmp(texture_defaults.filter, "bilinear") == 0);
+
+    ce_material_slot slot_defaults;
+    memset(&slot_defaults, 0xA5, sizeof slot_defaults);
+    ce_material_slot_default(&slot_defaults);
+    CHECK(slot_defaults.has_constant == 0);
+    CHECK(slot_defaults.has_texture == 0);
+    CHECK(slot_defaults.texture_sqrt == 0);
+
+    ce_principled_desc appearance_defaults;
+    memset(&appearance_defaults, 0xA5, sizeof appearance_defaults);
+    ce_principled_desc_default(&appearance_defaults);
+    CHECK(appearance_defaults.material != NULL &&
+          strcmp(appearance_defaults.material, "*") == 0);
+    CHECK(appearance_defaults.has_index == 0);
+    CHECK(appearance_defaults.base_color.has_constant == 0);
+    CHECK(appearance_defaults.base_color.has_texture == 0);
+    CHECK(appearance_defaults.has_normal == 0);
+    CHECK(appearance_defaults.has_emission == 0);
+    CHECK(appearance_defaults.two_sided == 0);
+
+    ce_material_override override_defaults;
+    memset(&override_defaults, 0xA5, sizeof override_defaults);
+    ce_material_override_default(&override_defaults);
+    CHECK(override_defaults.name != NULL &&
+          strcmp(override_defaults.name, "*") == 0);
+    CHECK(override_defaults.has_metallic == 0);
+    CHECK(override_defaults.has_roughness == 0);
+    CHECK(override_defaults.has_unlit == 0);
+    CHECK(override_defaults.has_double_sided == 0);
 
     /* A caller built against an older, smaller descriptor must not be
        overwritten past the size it passed. */
@@ -749,6 +796,148 @@ int main(int argc, char** argv) {
               CE_INVALID_ARGUMENT);
         CHECK(ce_scene_screenshot_path(scene, (ce_screenshot){0xDEADBEEF12345678ull},
                                        path, &path_size) == CE_NOT_FOUND);
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "materials";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_material_override override_row;
+        ce_material_override_default(&override_row);
+        override_row.name = "Body";
+        override_row.has_metallic = 1;
+        override_row.metallic = 0.75f;
+        override_row.has_roughness = 1;
+        override_row.roughness = 0.25f;
+
+        ce_actor_desc actor_desc;
+        ce_actor_desc_default(&actor_desc, sizeof actor_desc);
+        actor_desc.name = "material-actor";
+        actor_desc.has_appearance = 1;
+        actor_desc.appearance.base_color.has_constant = 1;
+        actor_desc.appearance.base_color.constant = (ce_vec3){0.1f, 0.2f, 0.3f};
+        actor_desc.materials = &override_row;
+        actor_desc.material_count = 1;
+        ce_actor actor = {0};
+        CHECK(ce_actor_create(scene, &actor_desc, &actor) == CE_OK);
+
+        uint32_t material_count = 0;
+        CHECK(ce_actor_material_count(scene, actor, &material_count) == CE_OK);
+        CHECK(material_count == 1);
+        CHECK(ce_actor_material_count(scene, actor, NULL) == CE_INVALID_ARGUMENT);
+
+        char material_name[32];
+        size_t material_name_size = 0;
+        CHECK(ce_actor_material_name(scene, actor, 0, NULL, &material_name_size) ==
+              CE_BUFFER_TOO_SMALL);
+        CHECK(material_name_size == 5);
+        material_name_size = sizeof material_name;
+        CHECK(ce_actor_material_name(scene, actor, 0, material_name,
+                                     &material_name_size) == CE_OK);
+        CHECK(strcmp(material_name, "Body") == 0);
+        CHECK(ce_actor_material_name(scene, actor, 1, material_name,
+                                     &material_name_size) == CE_NOT_FOUND);
+
+        ce_material_state material_state;
+        CHECK(ce_actor_material_get(scene, actor, 0, &material_state) == CE_OK);
+        CHECK(nearf(material_state.metallic, 0.75f));
+        CHECK(nearf(material_state.roughness, 0.25f));
+        CHECK(ce_actor_material_get(scene, actor, 1, &material_state) == CE_NOT_FOUND);
+        CHECK(ce_actor_material_get(scene, actor, 0, NULL) == CE_INVALID_ARGUMENT);
+
+        ce_material_override observed;
+        memset(&observed, 0xA5, sizeof observed);
+        CHECK(ce_actor_material_override_get(scene, actor, 0, &observed) == CE_OK);
+        CHECK(observed.name == NULL);
+        CHECK(observed.has_metallic == 1);
+        CHECK(nearf(observed.metallic, 0.75f));
+        CHECK(observed.has_roughness == 1);
+        CHECK(nearf(observed.roughness, 0.25f));
+        CHECK(ce_actor_material_override_get(scene, actor, 1, &observed) ==
+              CE_NOT_FOUND);
+        material_name_size = sizeof material_name;
+        CHECK(ce_actor_material_override_name(scene, actor, 0, material_name,
+                                              &material_name_size) == CE_OK);
+        CHECK(strcmp(material_name, "Body") == 0);
+        CHECK(ce_actor_material_override_name(scene, actor, 1, material_name,
+                                              &material_name_size) == CE_NOT_FOUND);
+
+        ce_material_override replacement;
+        ce_material_override_default(&replacement);
+        replacement.name = "New";
+        replacement.has_base_color = 1;
+        replacement.base_color = (ce_color4){1.0f, 0.0f, 0.0f, 1.0f};
+        replacement.has_unlit = 1;
+        replacement.unlit = 1;
+        CHECK(ce_actor_set_material_overrides(scene, actor, &replacement, 1) == CE_OK);
+        CHECK(ce_actor_material_count(scene, actor, &material_count) == CE_OK);
+        CHECK(material_count == 1);
+        CHECK(ce_actor_material_get(scene, actor, 0, &material_state) == CE_OK);
+        CHECK(nearf(material_state.base_color.r, 1.0f));
+        CHECK(nearf(material_state.base_color.g, 0.0f));
+        CHECK(material_state.unlit == 1);
+        material_name_size = sizeof material_name;
+        CHECK(ce_actor_material_override_name(scene, actor, 0, material_name,
+                                              &material_name_size) == CE_OK);
+        CHECK(strcmp(material_name, "New") == 0);
+
+        ce_material_override invalid_row;
+        ce_material_override_default(&invalid_row);
+        invalid_row.name = NULL;
+        CHECK(ce_actor_set_material_overrides(scene, actor, &invalid_row, 1) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_set_material_overrides(scene, actor, NULL, 1) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_set_material_overrides(scene, actor, NULL, 0) == CE_OK);
+        CHECK(ce_actor_material_count(scene, actor, &material_count) == CE_OK);
+        CHECK(material_count == 0);
+
+        ce_actor_desc invalid_material_desc;
+        ce_actor_desc_default(&invalid_material_desc, sizeof invalid_material_desc);
+        invalid_material_desc.name = "invalid-material";
+        invalid_material_desc.materials = &invalid_row;
+        invalid_material_desc.material_count = 1;
+        ce_actor invalid_actor = {0};
+        CHECK(ce_actor_create(scene, &invalid_material_desc, &invalid_actor) ==
+              CE_INVALID_ARGUMENT);
+
+        ce_actor_desc invalid_appearance_desc;
+        ce_actor_desc_default(&invalid_appearance_desc, sizeof invalid_appearance_desc);
+        invalid_appearance_desc.name = "invalid-appearance";
+        invalid_appearance_desc.has_appearance = 1;
+        invalid_appearance_desc.appearance.material = NULL;
+        CHECK(ce_actor_create(scene, &invalid_appearance_desc, &invalid_actor) ==
+              CE_INVALID_ARGUMENT);
+
+        ce_actor_desc invalid_texture_desc;
+        ce_actor_desc_default(&invalid_texture_desc, sizeof invalid_texture_desc);
+        invalid_texture_desc.name = "invalid-texture";
+        invalid_texture_desc.has_appearance = 1;
+        invalid_texture_desc.appearance.has_normal = 1;
+        invalid_texture_desc.appearance.normal.path = NULL;
+        CHECK(ce_actor_create(scene, &invalid_texture_desc, &invalid_actor) ==
+              CE_INVALID_ARGUMENT);
+
+        const size_t pre_material_size = offsetof(ce_actor_desc, materials);
+        ce_actor_desc legacy_desc;
+        memset(&legacy_desc, 0xA5, sizeof legacy_desc);
+        ce_actor_desc_default(&legacy_desc, pre_material_size);
+        legacy_desc.name = "legacy-material-actor";
+        legacy_desc.materials = (const ce_material_override*)1;
+        legacy_desc.material_count = 3;
+        legacy_desc.has_appearance = 1;
+        legacy_desc.appearance.material = NULL;
+        ce_actor legacy_actor = {0};
+        CHECK(ce_actor_create(scene, &legacy_desc, &legacy_actor) == CE_OK);
+        CHECK(ce_actor_material_count(scene, legacy_actor, &material_count) == CE_OK);
+        CHECK(material_count == 0);
+
+        CHECK(ce_actor_destroy(scene, actor) == CE_OK);
+        CHECK(ce_actor_destroy(scene, legacy_actor) == CE_OK);
         CHECK(ce_scene_destroy(scene) == CE_OK);
     }
 

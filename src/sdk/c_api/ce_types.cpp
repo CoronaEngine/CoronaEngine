@@ -53,6 +53,10 @@ void ce_actor_desc_default(ce_actor_desc* desc, size_t size) {
     ce_geometry_desc_default(&full.geometry, sizeof full.geometry);
     full.has_mechanics = 0;
     ce_mechanics_desc_default(&full.mechanics, sizeof full.mechanics);
+    full.materials = nullptr;
+    full.material_count = 0;
+    full.has_appearance = 0;
+    ce_principled_desc_default(&full.appearance);
     copy_initialized(desc, full, size);
 }
 
@@ -131,6 +135,52 @@ void ce_screenshot_desc_default(ce_screenshot_desc* desc, size_t size) {
     full.camera = ce_camera{0};
     full.timings_path = "";
     copy_initialized(desc, full, size);
+}
+
+void ce_material_texture_default(ce_material_texture* texture) {
+    if (texture == nullptr) return;
+    *texture = ce_material_texture{};
+    texture->path = "";
+    texture->encoding = "srgb";
+    texture->has_resource_id = 0;
+    texture->uv[0] = 1.0f;
+    texture->uv[4] = 1.0f;
+    texture->uv[8] = 1.0f;
+    texture->wrap = "repeat";
+    texture->filter = "bilinear";
+}
+
+void ce_material_slot_default(ce_material_slot* slot) {
+    if (slot == nullptr) return;
+    *slot = ce_material_slot{};
+    slot->has_constant = 0;
+    slot->has_texture = 0;
+    slot->texture_sqrt = 0;
+    ce_material_texture_default(&slot->texture);
+}
+
+void ce_principled_desc_default(ce_principled_desc* desc) {
+    if (desc == nullptr) return;
+    *desc = ce_principled_desc{};
+    desc->material = "*";
+    desc->has_index = 0;
+    ce_material_slot_default(&desc->base_color);
+    ce_material_slot_default(&desc->roughness);
+    ce_material_slot_default(&desc->metallic);
+    ce_material_slot_default(&desc->transmission);
+    ce_material_slot_default(&desc->coat);
+    ce_material_slot_default(&desc->coat_roughness);
+    desc->has_normal = 0;
+    ce_material_texture_default(&desc->normal);
+    desc->has_emission = 0;
+    ce_material_slot_default(&desc->emission);
+    desc->two_sided = 0;
+}
+
+void ce_material_override_default(ce_material_override* desc) {
+    if (desc == nullptr) return;
+    *desc = ce_material_override{};
+    desc->name = "*";
 }
 
 void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {

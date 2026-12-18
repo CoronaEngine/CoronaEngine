@@ -1,7 +1,9 @@
 #include "ce_internal.h"
 
 #include <cstddef>
+#include <span>
 #include <utility>
+#include <vector>
 
 using namespace Corona::Sdk;
 
@@ -208,6 +210,33 @@ ce_status ce_actor_create(ce_scene scene_handle, const ce_actor_desc* desc,
                 mechanics.lock_angular[axis] = desc->mechanics.lock_angular[axis] != 0;
             }
             actor_desc.mechanics = mechanics;
+        }
+        if (desc->header.size >= offsetof(ce_actor_desc, material_count) +
+                                      sizeof(desc->material_count) &&
+            desc->material_count != 0) {
+            if (desc->materials == nullptr) {
+                return CApi::fail(CE_INVALID_ARGUMENT, "actor materials are required");
+            }
+            actor_desc.materials.reserve(desc->material_count);
+            for (size_t index = 0; index < desc->material_count; ++index) {
+                if (!CApi::valid_material_override(desc->materials[index])) {
+                    return CApi::fail(CE_INVALID_ARGUMENT, "actor material override is invalid");
+                }
+                actor_desc.materials.push_back(
+                    CApi::to_cpp_material_override(desc->materials[index]));
+            }
+        }
+        if (desc->header.size >= offsetof(ce_actor_desc, has_appearance) +
+                                      sizeof(desc->has_appearance) &&
+            desc->has_appearance != 0) {
+            if (desc->header.size < offsetof(ce_actor_desc, appearance) +
+                                         sizeof(desc->appearance)) {
+                return CApi::fail(CE_INVALID_ARGUMENT, "actor appearance descriptor is missing");
+            }
+            if (!CApi::valid_principled_desc(desc->appearance)) {
+                return CApi::fail(CE_INVALID_ARGUMENT, "actor appearance is invalid");
+            }
+            actor_desc.appearance = CApi::to_cpp_principled_desc(desc->appearance);
         }
 
         Result<Actor> created = scene.create_actor(actor_desc);
@@ -446,6 +475,117 @@ ce_status ce_actor_set_matrix(ce_scene scene_handle, ce_actor actor_handle,
         if (status != CE_OK) return status;
         return CApi::fail_status(actor.set_matrix(to_cpp_matrix(*matrix)),
                                  "actor set_matrix");
+    });
+}
+
+ce_status ce_actor_material_count(ce_scene scene_handle, ce_actor actor_handle,
+                                  uint32_t* out_count) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_count == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "material count output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_count = actor.material_count();
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_material_get(ce_scene scene_handle, ce_actor actor_handle,
+                                uint32_t index, ce_material_state* out_state) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_state == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "material state output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        if (index >= actor.material_count()) {
+            return CApi::fail(CE_NOT_FOUND, "material index is out of range");
+        }
+        *out_state = CApi::to_ce_material_state(actor.material(index));
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_material_name(ce_scene scene_handle, ce_actor actor_handle,
+                                 uint32_t index, char* buffer, size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        if (index >= actor.material_count()) {
+            return CApi::fail(CE_NOT_FOUND, "material index is out of range");
+        }
+        return CApi::copy_text(actor.material(index).name, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_material_override_get(ce_scene scene_handle, ce_actor actor_handle,
+                                         uint32_t index,
+                                         ce_material_override* out_override) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_override == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "material override output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const std::vector<MaterialOverride> overrides = actor.material_overrides();
+        if (index >= overrides.size()) {
+            return CApi::fail(CE_NOT_FOUND, "material override index is out of range");
+        }
+        CApi::to_ce_material_override(overrides[index], out_override);
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_material_override_name(ce_scene scene_handle, ce_actor actor_handle,
+                                          uint32_t index, char* buffer,
+                                          size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        const std::vector<MaterialOverride> overrides = actor.material_overrides();
+        if (index >= overrides.size()) {
+            return CApi::fail(CE_NOT_FOUND, "material override index is out of range");
+        }
+        return CApi::copy_text(overrides[index].name, buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_set_material_overrides(ce_scene scene_handle, ce_actor actor_handle,
+                                          const ce_material_override* overrides,
+                                          uint32_t count) {
+    return CApi::guarded([&]() -> ce_status {
+        if (count != 0 && overrides == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "material overrides are required");
+        }
+        for (uint32_t index = 0; index < count; ++index) {
+            if (!CApi::valid_material_override(overrides[index])) {
+                return CApi::fail(CE_INVALID_ARGUMENT, "material override is invalid");
+            }
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        std::vector<MaterialOverride> converted;
+        converted.reserve(count);
+        for (uint32_t index = 0; index < count; ++index) {
+            converted.push_back(CApi::to_cpp_material_override(overrides[index]));
+        }
+        return CApi::fail_status(
+            actor.set_material_overrides(
+                std::span<const MaterialOverride>(converted.data(), converted.size())),
+            "actor set_material_overrides");
     });
 }
 

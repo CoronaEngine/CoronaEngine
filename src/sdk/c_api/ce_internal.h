@@ -20,6 +20,14 @@ ce_status fail_status(Corona::Sdk::Status status, const char* context) noexcept;
 ce_status check_header(const ce_header* header, std::size_t minimum_size) noexcept;
 ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept;
 
+bool valid_material_override(const ce_material_override& value) noexcept;
+Corona::Sdk::MaterialOverride to_cpp_material_override(const ce_material_override& value);
+bool valid_principled_desc(const ce_principled_desc& value) noexcept;
+Corona::Sdk::PrincipledDesc to_cpp_principled_desc(const ce_principled_desc& value);
+ce_material_state to_ce_material_state(const Corona::Sdk::MaterialState& value) noexcept;
+void to_ce_material_override(const Corona::Sdk::MaterialOverride& value,
+                             ce_material_override* out) noexcept;
+
 template <class Fn>
 ce_status guarded(Fn&& fn) noexcept {
     try {
