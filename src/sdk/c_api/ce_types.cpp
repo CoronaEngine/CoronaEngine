@@ -123,6 +123,16 @@ void ce_sound_desc_default(ce_sound_desc* desc, size_t size) {
     copy_initialized(desc, full, size);
 }
 
+void ce_screenshot_desc_default(ce_screenshot_desc* desc, size_t size) {
+    if (desc == nullptr) return;
+    ce_screenshot_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.path = "";
+    full.camera = ce_camera{0};
+    full.timings_path = "";
+    copy_initialized(desc, full, size);
+}
+
 void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {
     if (desc == nullptr) return;
     ce_camera_desc full{};

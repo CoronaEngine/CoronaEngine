@@ -72,6 +72,11 @@ class ObjectRegistry {
     bool find_sound(std::uint64_t handle, std::uint64_t scene, std::uint64_t& out_sdk) const;
     void remove_sound(std::uint64_t handle);
 
+    std::uint64_t add_screenshot(std::uint64_t scene, std::uint64_t sdk);
+    bool find_screenshot(std::uint64_t handle, std::uint64_t scene,
+                         std::uint64_t& out_sdk) const;
+    void remove_screenshot(std::uint64_t handle);
+
     void remove_scene(std::uint64_t scene);
     void clear();
 
@@ -84,6 +89,7 @@ class ObjectRegistry {
     std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> camera_index_;
     std::map<std::uint64_t, ObjectRef> models_;
     std::map<std::uint64_t, ObjectRef> sounds_;
+    std::map<std::uint64_t, ObjectRef> screenshots_;
 };
 
 SceneRegistry& scene_registry();

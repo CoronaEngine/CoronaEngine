@@ -15,6 +15,15 @@ static_assert(offsetof(ce_sound_desc, path) == 8);
 static_assert(offsetof(ce_sound_desc, volume) == 16);
 static_assert(offsetof(ce_sound_desc, loop) == 20);
 static_assert(offsetof(ce_sound_desc, source) == 24);
+static_assert(sizeof(ce_screenshot) == 8);
+static_assert(sizeof(ce_screenshot_desc) == 40);
+static_assert(offsetof(ce_screenshot_desc, path) == 8);
+static_assert(offsetof(ce_screenshot_desc, camera) == 16);
+static_assert(offsetof(ce_screenshot_desc, render_frames) == 24);
+static_assert(offsetof(ce_screenshot_desc, warmup_frames) == 28);
+static_assert(offsetof(ce_screenshot_desc, timings_path) == 32);
+static_assert(sizeof(ce_screenshot_state) == 8);
+static_assert(offsetof(ce_screenshot_state, status) == 4);
 
 static_assert(sizeof(ce_vec3) == 12);
 static_assert(sizeof(ce_euler_radians) == 12);

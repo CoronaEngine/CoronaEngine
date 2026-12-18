@@ -212,6 +212,27 @@ void ObjectRegistry::remove_sound(std::uint64_t handle) {
     sounds_.erase(handle);
 }
 
+std::uint64_t ObjectRegistry::add_screenshot(std::uint64_t scene, std::uint64_t sdk) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::uint64_t handle = next_handle_++;
+    screenshots_.emplace(handle, ObjectRef{scene, sdk});
+    return handle;
+}
+
+bool ObjectRegistry::find_screenshot(std::uint64_t handle, std::uint64_t scene,
+                                     std::uint64_t& out_sdk) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = screenshots_.find(handle);
+    if (found == screenshots_.end() || found->second.scene != scene) return false;
+    out_sdk = found->second.sdk;
+    return true;
+}
+
+void ObjectRegistry::remove_screenshot(std::uint64_t handle) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    screenshots_.erase(handle);
+}
+
 void ObjectRegistry::remove_scene(std::uint64_t scene) {
     std::lock_guard<std::mutex> lock(mutex_);
     for (auto it = actors_.begin(); it != actors_.end();) {
@@ -244,6 +265,13 @@ void ObjectRegistry::remove_scene(std::uint64_t scene) {
             ++it;
         }
     }
+    for (auto it = screenshots_.begin(); it != screenshots_.end();) {
+        if (it->second.scene == scene) {
+            it = screenshots_.erase(it);
+        } else {
+            ++it;
+        }
+    }
 }
 
 void ObjectRegistry::clear() {
@@ -254,6 +282,7 @@ void ObjectRegistry::clear() {
     camera_index_.clear();
     models_.clear();
     sounds_.clear();
+    screenshots_.clear();
 }
 
 SceneRegistry& scene_registry() {

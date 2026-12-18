@@ -98,6 +98,7 @@ typedef struct ce_actor { uint64_t bits; } ce_actor;
 typedef struct ce_camera { uint64_t bits; } ce_camera;
 typedef struct ce_model { uint64_t bits; } ce_model;
 typedef struct ce_sound { uint64_t bits; } ce_sound;
+typedef struct ce_screenshot { uint64_t bits; } ce_screenshot;
 
 typedef struct ce_vec3 {
     float x, y, z;
@@ -295,6 +296,21 @@ typedef struct ce_sound_desc {
     ce_actor source; /* zero = scene sound; otherwise an actor in the same scene */
 } ce_sound_desc;
 
+typedef struct ce_screenshot_desc {
+    ce_header header;
+    const char* path; /* borrowed for the call */
+    ce_camera camera; /* zero = active camera; otherwise a camera in the same scene */
+    uint32_t render_frames;
+    uint32_t warmup_frames;
+    const char* timings_path;
+} ce_screenshot_desc;
+
+typedef struct ce_screenshot_state {
+    uint8_t done;
+    uint8_t ok;
+    ce_status status;
+} ce_screenshot_state;
+
 CE_API uint32_t ce_abi_version(void);
 CE_API const char* ce_status_string(ce_status status);
 CE_API const char* ce_last_error(void);
@@ -311,6 +327,7 @@ CE_API void ce_environment_desc_default(ce_environment_desc* desc, size_t size);
 CE_API void ce_mat4_identity(ce_mat4* matrix);
 CE_API void ce_vision_settings_default(ce_vision_settings* settings);
 CE_API void ce_sound_desc_default(ce_sound_desc* desc, size_t size);
+CE_API void ce_screenshot_desc_default(ce_screenshot_desc* desc, size_t size);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);
@@ -351,6 +368,12 @@ CE_API ce_status ce_scene_play_sound(ce_scene scene, const ce_sound_desc* desc,
                                      ce_sound* out_sound);
 CE_API ce_status ce_scene_stop_sound(ce_scene scene, ce_sound sound);
 CE_API ce_status ce_scene_sound_count(ce_scene scene, uint32_t* out_count);
+CE_API ce_status ce_scene_request_screenshot(ce_scene scene, const ce_screenshot_desc* desc,
+                                             ce_screenshot* out_screenshot);
+CE_API ce_status ce_scene_screenshot_state(ce_scene scene, ce_screenshot screenshot,
+                                           ce_screenshot_state* out_state);
+CE_API ce_status ce_scene_screenshot_path(ce_scene scene, ce_screenshot screenshot,
+                                          char* buffer, size_t* inout_size);
 CE_API ce_status ce_scene_set_active_camera(ce_scene scene, ce_camera camera);
 
 CE_API ce_status ce_actor_create(ce_scene scene, const ce_actor_desc* desc,

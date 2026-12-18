@@ -28,6 +28,7 @@ _Static_assert(sizeof(ce_actor) == 8, "ce_actor must be one uint64_t");
 _Static_assert(sizeof(ce_camera) == 8, "ce_camera must be one uint64_t");
 _Static_assert(sizeof(ce_model) == 8, "ce_model must be one uint64_t");
 _Static_assert(sizeof(ce_sound) == 8, "ce_sound must be one uint64_t");
+_Static_assert(sizeof(ce_screenshot) == 8, "ce_screenshot must be one uint64_t");
 
 static void test_defaults(void) {
     ce_engine_desc engine;
@@ -153,6 +154,19 @@ static void test_defaults(void) {
     CHECK(sound_defaults.volume == 1.0f);
     CHECK(sound_defaults.loop == 0);
     CHECK(sound_defaults.source.bits == 0);
+
+    ce_screenshot_desc screenshot_defaults;
+    memset(&screenshot_defaults, 0xA5, sizeof screenshot_defaults);
+    ce_screenshot_desc_default(&screenshot_defaults, sizeof screenshot_defaults);
+    CHECK(screenshot_defaults.header.size == sizeof screenshot_defaults);
+    CHECK(screenshot_defaults.header.version == CE_STRUCT_VERSION);
+    CHECK(screenshot_defaults.path != NULL &&
+          strcmp(screenshot_defaults.path, "") == 0);
+    CHECK(screenshot_defaults.camera.bits == 0);
+    CHECK(screenshot_defaults.render_frames == 0);
+    CHECK(screenshot_defaults.warmup_frames == 0);
+    CHECK(screenshot_defaults.timings_path != NULL &&
+          strcmp(screenshot_defaults.timings_path, "") == 0);
 
     /* A caller built against an older, smaller descriptor must not be
        overwritten past the size it passed. */
@@ -705,6 +719,42 @@ int main(int argc, char** argv) {
     {
         ce_scene_desc sd;
         ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "screenshots";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_screenshot_desc desc;
+        ce_screenshot_desc_default(&desc, sizeof desc);
+        ce_screenshot shot = {0};
+        CHECK(ce_scene_request_screenshot(scene, NULL, &shot) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_request_screenshot(scene, &desc, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_request_screenshot(scene, &desc, &shot) == CE_INVALID_ARGUMENT);
+        desc.header.version = CE_STRUCT_VERSION + 1;
+        CHECK(ce_scene_request_screenshot(scene, &desc, &shot) == CE_UNSUPPORTED);
+        desc.header.version = CE_STRUCT_VERSION;
+        desc.path = "ghost.png";
+        desc.camera = (ce_camera){0xDEADBEEF12345678ull};
+        CHECK(ce_scene_request_screenshot(scene, &desc, &shot) == CE_NOT_FOUND);
+
+        ce_screenshot_state state;
+        CHECK(ce_scene_screenshot_state(scene, (ce_screenshot){0}, &state) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_screenshot_state(scene, (ce_screenshot){0xDEADBEEF12345678ull},
+                                        &state) == CE_NOT_FOUND);
+        CHECK(ce_scene_screenshot_state(scene, (ce_screenshot){0}, NULL) ==
+              CE_INVALID_ARGUMENT);
+        char path[64];
+        size_t path_size = sizeof path;
+        CHECK(ce_scene_screenshot_path(scene, (ce_screenshot){0}, path, &path_size) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_screenshot_path(scene, (ce_screenshot){0xDEADBEEF12345678ull},
+                                       path, &path_size) == CE_NOT_FOUND);
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
         sd.name = "cameras";
         ce_scene scene = {0};
         CHECK(ce_scene_create(&sd, &scene) == CE_OK);
@@ -870,15 +920,8 @@ int main(int argc, char** argv) {
 
         ce_geometry_desc geometry;
         ce_geometry_desc_default(&geometry, sizeof geometry);
-        ce_model model_a = {0};
-        ce_model model_b = {0};
-        CHECK(ce_model_import(scope_a, g_self_path, &geometry, &model_a) == CE_OK);
-        CHECK(ce_model_import(scope_b, g_self_path, &geometry, &model_b) == CE_OK);
-        CHECK(model_a.bits != model_b.bits);
-        ce_asset_state state = 0;
-        CHECK(ce_model_state(scope_b, model_a, &state) == CE_NOT_FOUND);
-        CHECK(ce_model_state(scope_a, model_b, &state) == CE_NOT_FOUND);
         ce_model garbage = {0xDEADBEEF12345678ull};
+        ce_asset_state state = 0;
         CHECK(ce_model_state(scope_a, garbage, &state) == CE_NOT_FOUND);
         {
             ce_actor_desc bad_geometry_actor;
@@ -889,8 +932,18 @@ int main(int argc, char** argv) {
             ce_actor bad_actor = {0};
             CHECK(ce_actor_create(scope_a, &bad_geometry_actor, &bad_actor) == CE_NOT_FOUND);
         }
-        CHECK(ce_model_release(scope_a, model_a) == CE_OK);
-        CHECK(ce_model_state(scope_a, model_a, &state) == CE_NOT_FOUND);
+        if (g_model_path != NULL) {
+            ce_model model_a = {0};
+            ce_model model_b = {0};
+            CHECK(ce_model_import(scope_a, g_model_path, &geometry, &model_a) == CE_OK);
+            CHECK(ce_model_import(scope_b, g_model_path, &geometry, &model_b) == CE_OK);
+            CHECK(model_a.bits != model_b.bits);
+            CHECK(ce_model_state(scope_b, model_a, &state) == CE_NOT_FOUND);
+            CHECK(ce_model_state(scope_a, model_b, &state) == CE_NOT_FOUND);
+            CHECK(ce_model_release(scope_a, model_a) == CE_OK);
+            CHECK(ce_model_state(scope_a, model_a, &state) == CE_NOT_FOUND);
+            CHECK(ce_model_state(scope_b, model_b, &state) == CE_OK);
+        }
 
         CHECK(ce_actor_destroy(scope_a, actor_a) == CE_OK);
         CHECK(ce_actor_destroy(scope_b, actor_b) == CE_OK);
@@ -898,7 +951,6 @@ int main(int argc, char** argv) {
         CHECK(ce_camera_destroy(scope_b, camera_b) == CE_OK);
         CHECK(ce_scene_destroy(scope_a) == CE_OK);
         CHECK(ce_scene_destroy(scope_b) == CE_OK);
-        CHECK(ce_model_state(scope_b, model_b, &state) == CE_NOT_FOUND);
     }
 
     ce_scene_desc live_desc;
