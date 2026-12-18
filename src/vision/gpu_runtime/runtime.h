@@ -8,6 +8,7 @@ namespace ocarina {
 namespace gpu {
 struct PipelineCache;
 CORONA_GPU_API std::shared_ptr<PipelineCache> make_cache();
+CORONA_GPU_API void prewarm_compute(PipelineCache &cache, const KernelVariant &variant);
 CORONA_GPU_API CommandBatch dispatch(PipelineCache &cache, const KernelVariant &variant,
                                      ShaderExecutionMode mode, const DispatchArguments &args);
 CORONA_GPU_API const HardwareBuffer &texture_locks();
@@ -46,6 +47,10 @@ public:
     Shader() = default;
     explicit Shader(Program code) : code_(std::move(code)), cache_(gpu::make_cache()) {
         code_.texture_locks = gpu::texture_locks();
+    }
+    void prewarm_compute() const {
+        if (!cache_ || code_.execution_mode() == ShaderExecutionMode::RayTracingPipeline) return;
+        if (const auto *variant = code_.static_variant()) gpu::prewarm_compute(*cache_, *variant);
     }
     [[nodiscard]] bool has_function() const { return bool(cache_); }
     [[nodiscard]] explicit operator bool() const { return has_function(); }

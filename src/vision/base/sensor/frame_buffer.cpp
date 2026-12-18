@@ -306,11 +306,11 @@ void FrameBuffer::compile_compute_geom() noexcept {
                 depth_motion = camera->prev_linear_depth(previous_position) - camera->linear_depth(it.pos);
             };
         };
-
         motion_vectors.write(dispatch_id(), motion_vec);
         param.motion_depth.write(dispatch_id(), depth_motion);
     };
     compute_geom_ = device().compile(kernel, "rt_geom");
+    compute_geom_.prewarm_compute();
 }
 
 void FrameBuffer::compile_compute_hit() noexcept {

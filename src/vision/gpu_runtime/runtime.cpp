@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include <future>
 #include <map>
 
 namespace ocarina::gpu {
@@ -6,9 +7,25 @@ struct PipelineCache {
     std::mutex mutex;
     std::map<string, ::ComputePipeline<>> compute;
     std::map<string, ::RayTracePipeline<>> trace;
+    // Destroy the async future before the maps. The worker borrows a stable
+    // map node, never the Shader, its scene captures or the hot-reload module.
+    std::future<void> preparation;
 };
 
 std::shared_ptr<PipelineCache> make_cache() { return std::make_shared<PipelineCache>(); }
+
+void prewarm_compute(PipelineCache &cache, const KernelVariant &variant) {
+    std::lock_guard lock(cache.mutex);
+    const auto [it, inserted] = cache.compute.try_emplace(variant.key, variant.compute);
+    if (!inserted) return;
+    // Only static programs opt in, so there is one job at most per cache.
+    // First use shares Horizon's once_flag and retries failed preparation.
+    try {
+        cache.preparation = std::async(std::launch::async, [pipeline = &it->second] { pipeline->prepare(); });
+    } catch (const std::system_error &) {
+        // Worker unavailable. The normal first submission initializes it.
+    }
+}
 
 CommandBatch dispatch(PipelineCache &cache, const KernelVariant &variant,
                       ShaderExecutionMode mode, const DispatchArguments &args) {

@@ -256,9 +256,8 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
             // `indirect` framebuffer. The benchmark exports true indirect here.
             L = max(L - make_float3(Ld), make_float3(0.f));
         }
-        // Repurposed channels for real-time denoisers: param.direct = DIFFUSE, param.indirect = SPECULAR.
-        // diffuse = total - specular keeps diffuse + specular == L exactly (energy conserved);
-        // `colors` stays the untouched total (ground truth).
+        // The denoiser uses direct for diffuse and indirect for specular.
+        // Subtract specular to preserve the total radiance stored in colors.
         Float3 L_diffuse = L - Ld_specular;
         param.colors.write(dispatch_id(), make_float4(L, 1.f));
         param.indirect.write(dispatch_id(), make_RadType4(Ld_specular, RadType(1.f)));
@@ -270,6 +269,7 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
         }
     };
     path_tracing_ = device().compile(kernel, "path_tracing");
+    path_tracing_.prewarm_compute();
 }
 
 CommandBatch IlluminationIntegrator::path_tracing(const PTParam &param, uint2 res) const noexcept {
