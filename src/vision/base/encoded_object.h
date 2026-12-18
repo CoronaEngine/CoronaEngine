@@ -5,7 +5,7 @@
 #pragma once
 
 #include "core/stl.h"
-#include "dsl/data/encodable.h"
+#include "gpu_runtime/scene_data.h"
 #include "node.h"
 #include "mgr/global.h"
 #include "base/using.h"
@@ -56,8 +56,8 @@ public:
      */
     virtual void load_data() noexcept;
     virtual void upload_immediately() noexcept;
-    [[nodiscard]] virtual BufferUploadCommand *upload_sync() noexcept;
-    [[nodiscard]] virtual BufferUploadCommand *upload() noexcept;
+    [[nodiscard]] virtual CommandBatch upload_sync() noexcept;
+    [[nodiscard]] virtual CommandBatch upload() noexcept;
     virtual ~EncodedObject();
 };
 

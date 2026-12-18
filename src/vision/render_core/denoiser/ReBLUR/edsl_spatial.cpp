@@ -38,22 +38,22 @@ inline Float4 scale_rotation(Float4 rotation, Float2 scale) {
 inline Float4 prepass_dominant_direction(Float3 n, Float3 v, Float roughness) {
     Float factor = GetSpecularDominantFactor(abs(dot(n, v)), roughness);
     // Match the Native PrePass reflect/mix graph and its FP32 boundaries.
-    Float partial = call<float>("oc_nrd_round_add",
-        call<float>("oc_nrd_round_mul", n.x, v.x), call<float>("oc_nrd_round_mul", n.z, v.z));
+    Float partial = nrd_round_add(
+        nrd_round_mul(n.x, v.x), nrd_round_mul(n.z, v.z));
     Float reflection_dot = ocarina::fma(n.y, -v.y, -partial);
-    Float twice_dot = call<float>("oc_nrd_round_add", reflection_dot, reflection_dot);
+    Float twice_dot = nrd_round_add(reflection_dot, reflection_dot);
     Float3 delta = make_float3(
-        call<float>("oc_nrd_round_add", ocarina::fma(n.x, twice_dot, n.x), v.x),
-        call<float>("oc_nrd_round_add", ocarina::fma(n.y, twice_dot, n.y), v.y),
-        call<float>("oc_nrd_round_add", ocarina::fma(n.z, twice_dot, n.z), v.z));
+        nrd_round_add(ocarina::fma(n.x, twice_dot, n.x), v.x),
+        nrd_round_add(ocarina::fma(n.y, twice_dot, n.y), v.y),
+        nrd_round_add(ocarina::fma(n.z, twice_dot, n.z), v.z));
     Float3 mixed = ocarina::fma(make_float3(-factor), delta, n);
     Float length_squared = ocarina::fma(mixed.z, mixed.z,
-        ocarina::fma(mixed.x, mixed.x, call<float>("oc_nrd_round_mul", mixed.y, mixed.y)));
+        ocarina::fma(mixed.x, mixed.x, nrd_round_mul(mixed.y, mixed.y)));
     Float scale = rsqrt(length_squared);
     return make_float4(make_float3(
-        call<float>("oc_nrd_round_mul", mixed.x, scale),
-        call<float>("oc_nrd_round_mul", mixed.y, scale),
-        call<float>("oc_nrd_round_mul", mixed.z, scale)), factor);
+        nrd_round_mul(mixed.x, scale),
+        nrd_round_mul(mixed.y, scale),
+        nrd_round_mul(mixed.z, scale)), factor);
 }
 
 inline Int2 spatial_pixel(const Var<SharedConstants> &c, bool reversed) {
@@ -371,7 +371,7 @@ PassShader compile_classify(Device &device) {
         synchronize_block();
         $if(local_index == 0u) {
             Uint total = 0u;
-            $for(lane, 32u) { total += sums.read(lane); };
+            $for(Uint lane = 0u; lane < 32u; ++lane) { total += sums.read(lane); };
             TileImage{p.outputs.t0}.write_in_bounds(make_int2(tile), (total == 256u).cast<float>());
         };
     };
@@ -401,7 +401,7 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
         // Each 8x16 CTA lies inside a single 16x16 classification tile.
         // Every lane participates, including lanes outside a partial rect.
         $if(is_sky == 0.f) {
-            $for(entry, local_index, shared_width * shared_height, 128u) {
+            $for(Uint entry = local_index; entry < shared_width * shared_height; entry += 128u) {
                 Int2 q = origin + make_int2(entry % shared_width, entry / shared_width) - radius;
                 q = clamp(q, make_int2(0), c.gRectSizeMinusOne);
                 Float sample_z = UnpackViewZ(c, view_z.read_in_bounds(q));

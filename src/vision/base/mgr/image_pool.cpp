@@ -6,7 +6,7 @@
 #include "pipeline.h"
 #include "base/illumination/atmospheric_sky.h"
 #include "global.h"
-#include "rhi/device.h"
+#include "gpu_runtime/runtime.h"
 #include "core/util/switch_profile.h"
 #include "dds_bc7.h"
 #include <cmath>
@@ -66,7 +66,7 @@ DataWrap ImagePool::atmospheric_sky_slot(Pipeline &pipeline, float3 toward_sun) 
 }
 
 RegistrableTexture3D ImagePool::load_texture(const ShaderNodeDesc &desc,
-                                             BindlessArray &bindless_array,
+                                             GpuBindlessArray &bindless_array,
                                              Device &device) noexcept {
     Image image_io;
     const auto hash = desc.hash();
@@ -160,7 +160,7 @@ RegistrableTexture3D ImagePool::load_texture(const ShaderNodeDesc &desc,
 }
 
 RegistrableTexture3D &ImagePool::obtain_texture(const ShaderNodeDesc &desc,
-                                                BindlessArray &bindless_array,
+                                                GpuBindlessArray &bindless_array,
                                                 Device &device) noexcept {
     uint64_t hash = desc.hash();
     if (!is_contain(hash)) {

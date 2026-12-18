@@ -33,7 +33,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
         selected = select(scaled - cast<float>(slot) < as<float>(entry.x), slot, entry.y);
         selected_probability = ctx.probabilities.read(selected, false);
     } else {
-        $for(light, ctx.light_count) {
+        $for(Uint light = 0u; light < ctx.light_count; ++light) {
             const Float probability = ctx.probabilities.read(light, false);
             $if(!(probability > 0.f)) { $continue; };
             // Preserve the original area-only CDF and random-number mapping.
@@ -128,7 +128,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
         light_sampler->set_seed(pixel / screen_tile_size, ctx.frame, Dimension::ReSTIRDI_tile);
         const Uint tile = cast<uint>(light_sampler->next_1d() * float(tile_count));
         light_sampler->set_seed(pixel, ctx.frame, Dimension::ReSTIRDI_candidates);
-        $for(i, light_count) {
+        $for(Uint i = 0u; i < light_count; ++i) {
             const Uint offset = cast<uint>(light_sampler->next_1d() * float(tile_size));
             const Uint ris_index = tile * tile_size + offset;
             const Uint2 entry = ctx.ris.read(ris_index, false);
@@ -198,7 +198,7 @@ inline void presample_light(const Context &ctx, const Uint2 &position, TSampler 
     if (bsdf_count != 0u) {
         offer_bsdf(bsdf_replacement);
         if (bsdf_count > 1u) {
-            $for(i, bsdf_count - 1u) { offer_bsdf(sampler->next_1d()); };
+            $for(Uint i = 0u; i < bsdf_count - 1u; ++i) { offer_bsdf(sampler->next_1d()); };
         }
     }
 

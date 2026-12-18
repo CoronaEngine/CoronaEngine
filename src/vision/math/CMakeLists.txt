@@ -3,7 +3,7 @@ file(GLOB_RECURSE SOURCE_FILES *.c*)
 
 add_library(vision-math SHARED ${SOURCE_FILES})
 target_link_libraries(vision-math PUBLIC
-        Horizon::ocarina
+        corona-gpu-runtime
         vision-ext
         Horizon::ocarina-include)
 

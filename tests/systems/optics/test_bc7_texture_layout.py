@@ -1,8 +1,7 @@
-"""CPU checks of production BC7 byte layouts and texture transfer accessors.
+"""CPU checks of production BC7 byte layouts and bindless descriptors.
 
-Extracts the real format enum/helpers and command accessors; no texture codec,
-engine build or GPU is used. Legacy enum IDs and per-slice transfer semantics
-are checked alongside BC7's 4x4, 16-byte block layout.
+Exercise Horizon's transfer validation, image format mappings and Slang slot
+decoder without a GPU. Keep the source fixtures in sync with the pinned package.
 """
 from functools import lru_cache
 from pathlib import Path
@@ -13,7 +12,7 @@ import tempfile
 from unittest import SkipTest
 
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'Horizon/src').is_dir())
+ROOT = Path(__file__).resolve().parents[3]
 TEMP = ROOT / '.workspace/tmp/optics-tests/bc7-texture-layout'
 
 
@@ -29,17 +28,20 @@ def _definition(source, signature, semicolon=False):
 
 def _production():
     image = (ROOT / 'Horizon/src/core/image/image_base.h').read_text(encoding='utf-8-sig')
-    command = (ROOT / 'Horizon/src/rhi/command.h').read_text(encoding='utf-8-sig')
+    hardware = ROOT / 'Horizon/src/HardwareWrapper/HardwareVulkan'
+    command = (hardware / 'ResourceCommand.cpp').read_text(encoding='utf-8-sig')
+    manager = (hardware / 'ResourceManager.h').read_text(encoding='utf-8-sig')
     enum = _definition(image, 'enum struct PixelStorage : uint', True)
     helpers = image[image.index('OC_NDSC_INLINE'):image.index('class OC_CORE_API ImageBase')]
     image_accessors = '\n'.join(_definition(image, signature) for signature in (
         '[[nodiscard]] size_t pitch_byte_size()', '[[nodiscard]] size_t size_in_bytes()'))
     return (enum + '\n' + helpers, image_accessors,
-            _definition(command, 'class BufferToTextureCommand :', True),
-            _definition(command, 'class OC_RHI_API TextureOpCommand :', True))
+            _definition(manager, 'VkExtent3D extent('),
+            _definition(command, 'void validateBufferImageRegion('))
 
 
 PROGRAM = r'''
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -48,17 +50,14 @@ PROGRAM = r'''
 #include <stdexcept>
 #include <string>
 #define OC_NDSC_INLINE [[nodiscard]] inline
-#define OC_RHI_API
 #define OC_ASSERT(condition) assert(condition)
 using uint = std::uint32_t;
 using uchar = std::uint8_t;
-using handle_ty = std::uintptr_t;
 template<class T> struct Vec2 { T x{}, y{}; };
 template<class T> struct Vec4 { T x{}, y{}, z{}, w{}; };
 using uchar2 = Vec2<uchar>; using uchar4 = Vec4<uchar>;
 using uint2 = Vec2<uint>; using uint4 = Vec4<uint>;
 using float2 = Vec2<float>; using float4 = Vec4<float>;
-struct uint3 { uint x{}, y{}, z{}; };
 namespace ocarina {
 __FORMATS__
 struct ImageProbe {
@@ -69,14 +68,20 @@ struct ImageProbe {
     uint height() const { return resolution_.y; }
     __IMAGE_ACCESSORS__
 };
-struct DataCopyCommand { DataCopyCommand(handle_ty, handle_ty, bool) {} };
-struct DataOpCommand { DataOpCommand(handle_ty, handle_ty, size_t, bool) {} };
-__BUFFER_COMMAND__
-__TEXTURE_COMMAND__
-struct TextureProbe : TextureOpCommand {
-    TextureProbe(uint3 resolution, PixelStorage storage)
-        : TextureOpCommand(0u, 0u, resolution, storage, true) {}
+using VkDeviceSize = uint64_t;
+struct VkExtent3D { uint width, height, depth; };
+struct ResourceManager {
+    struct BufferHardwareWrap { uint elementCount, elementSize; };
+    struct ImageHardwareWrap {
+        uint2 imageSize;
+        uint depth;
+        float pixelSize;
+        bool compressed;
+        uint mipLevels{1}, arrayLayers{1};
+        __EXTENT__
+    };
 };
+__VALIDATE__
 }
 using namespace ocarina;
 void require(bool condition, const char *message) {
@@ -90,14 +95,15 @@ size_t tiled_bytes(uint width, uint height) {
     return result;
 }
 void verify(PixelStorage storage, uint width, uint height, size_t row, size_t slice) {
-    TextureProbe texture{{width, height, 1u}, storage};
-    BufferToTextureCommand buffer{0u, 37u, 0u, storage, {width, height, 1u}, 3u, true};
+    const bool compressed = is_block_compressed(storage);
+    ResourceManager::ImageHardwareWrap texture{
+        {width, height}, 1u, compressed ? 1.f : float(pixel_size(storage)), compressed};
     ImageProbe image{{width, height}, storage};
-    require(texture.width_in_bytes() == row, "texture host transfer row pitch is incorrect");
-    require(texture.size_in_bytes() == slice, "texture host transfer slice size is incorrect");
-    require(buffer.width_in_bytes() == row, "buffer-to-texture row pitch disagrees");
-    require(buffer.size_in_bytes() == slice, "buffer-to-texture slice size disagrees");
-    require(buffer.buffer_offset() == 37u && buffer.level() == 3u, "transfer offset/mip metadata changed");
+    validateBufferImageRegion({uint(slice + 16), 1}, texture, 0, 0, 1, 16);
+    bool rejected = false;
+    try { validateBufferImageRegion({uint(slice + 15), 1}, texture, 0, 0, 1, 16); }
+    catch (const std::out_of_range &) { rejected = true; }
+    require(rejected, "transfer validation accepted a one-byte undersized buffer");
     require(texture_row_bytes(storage, width) == row && texture_size_bytes(storage, width, height) == slice,
             "shared texture byte helpers disagree with transfer layout");
     // CPU Image remains decoded; compressed bytes enter only the texture upload path.
@@ -148,8 +154,11 @@ void mips_test() {
             uint width = test.width, height = test.height, levels = 0u;
             size_t bytes = 0u;
             for (;;) {
-                TextureProbe level{{width, height, 1u}, storage};
-                bytes += level.size_in_bytes();
+                const auto size = texture_size_bytes(storage, width, height);
+                ResourceManager::ImageHardwareWrap texture{
+                    {test.width, test.height}, 1u, 1.f, true, test.levels};
+                validateBufferImageRegion({uint(size), 1}, texture, levels, 0, 1, 0);
+                bytes += size;
                 ++levels;
                 if (width == 1u && height == 1u) break;
                 width = width > 1u ? width / 2u : 1u;
@@ -174,16 +183,16 @@ void legacy_test() {
         for (uint width : {1u, 3u, 4u, 5u, 17u}) for (uint height : {1u, 3u, 7u, 19u})
             verify(format.storage, width, height, size_t(width) * format.bytes,
                    size_t(width) * height * format.bytes);
-        TextureProbe volume{{5u, 7u, 3u}, format.storage};
-        BufferToTextureCommand buffer{0u, 0u, 0u, format.storage, {5u, 7u, 3u}, 0u, true};
-        require(volume.depth() == 3u && buffer.depth() == 3u, "volume depth metadata changed");
-        // The Vulkan 3D upload visitor multiplies this slice byte count by depth.
-        require(volume.size_in_bytes() == 35u * format.bytes && buffer.size_in_bytes() == 35u * format.bytes,
-                "command slice size started including depth and would double-count 3D uploads");
+        ResourceManager::ImageHardwareWrap volume{{5u, 7u}, 3u, float(format.bytes), false};
+        validateBufferImageRegion({105u, format.bytes}, volume, 0, 0, 1, 0);
+        bool rejected = false;
+        try { validateBufferImageRegion({104u, format.bytes}, volume, 0, 0, 1, 0); }
+        catch (const std::out_of_range &) { rejected = true; }
+        require(rejected, "volume transfer omitted depth");
         require(texture_size_bytes(format.storage, 5u, 7u, 3u) == 105u * format.bytes,
                 "whole-resource helper must retain the separate volume depth factor");
     }
-    std::cout << "PASS all 16 uncompressed formats, 320 layouts and per-slice volume command ABI\n";
+    std::cout << "PASS all 16 uncompressed formats, 320 layouts and volume transfer validation\n";
 }
 int main(int argc, char **argv) {
     try {
@@ -203,25 +212,30 @@ int main(int argc, char **argv) {
 '''
 
 
-@lru_cache(maxsize=1)
-def _executable():
-    formats, image, buffer, texture = _production()
-    compiler = shutil.which('g++')
+def _compile(program, name):
+    compiler = shutil.which('g++') or shutil.which('clang++') or shutil.which('cl')
     if not compiler:
-        raise SkipTest('g++ is required for the standalone BC7 layout fixture')
+        raise SkipTest('A C++20 compiler is required for BC7 checks')
     TEMP.mkdir(parents=True, exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix='run-', dir=TEMP))
-    source = directory / 'bc7_texture_layout.cpp'
-    executable = directory / 'bc7_texture_layout.exe'
-    program = PROGRAM.replace('__FORMATS__', formats).replace('__IMAGE_ACCESSORS__', image)
-    program = program.replace('__BUFFER_COMMAND__', buffer).replace('__TEXTURE_COMMAND__', texture)
+    directory = Path(tempfile.mkdtemp(prefix=name + '-', dir=TEMP))
+    source = directory / (name + '.cpp')
+    executable = directory / (name + '.exe')
     source.write_text(program, encoding='utf-8')
-    result = subprocess.run(
-        [compiler, '-std=c++20', '-O2', str(source), '-o', str(executable)],
-        text=True, capture_output=True, check=False,
-    )
+    if Path(compiler).stem.lower() == 'cl':
+        args = ['/nologo', '/std:c++20', '/utf-8', '/EHsc', str(source), '/Fe:' + str(executable)]
+    else:
+        args = ['-std=c++20', '-O2', str(source), '-o', str(executable)]
+    result = subprocess.run([compiler, *args], cwd=directory, text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     return executable
+
+
+@lru_cache(maxsize=1)
+def _executable():
+    formats, image, extent, validate = _production()
+    program = PROGRAM.replace('__FORMATS__', formats).replace('__IMAGE_ACCESSORS__', image)
+    program = program.replace('__EXTENT__', extent).replace('__VALIDATE__', validate)
+    return _compile(program, 'bc7_texture_layout')
 
 
 def _run(fixture):
@@ -246,121 +260,122 @@ def test_uncompressed_layout_and_volume_command_semantics_are_unchanged():
     _run('legacy')
 
 
-def test_bindless_bc7_route_preserves_descriptor_index_and_legacy_handle_path():
-    rhi = (ROOT / 'Horizon/src/rhi/resources/bindless_array.cpp').read_text(encoding='utf-8-sig')
-    vulkan = (ROOT / 'Horizon/src/backends/vulkan_compute/vk_bindless_array.cpp').read_text(encoding='utf-8-sig')
-    texture = (ROOT / 'Horizon/src/backends/vulkan_compute/vk_texture.cpp').read_text(encoding='utf-8-sig')
-    slang = (ROOT / 'Horizon/src/backends/vulkan_compute/builtin/slang/slang_device_math.slang').read_text(encoding='utf-8-sig')
-    methods = '\n'.join((
-        _definition(vulkan, 'size_t VkBindlessArray::emplace_texture3d(TextureDesc desc)'),
-        _definition(vulkan, 'void VkBindlessArray::set_texture3d(handle_ty index, TextureDesc desc)'),
-        _definition(rhi, 'size_t BindlessArray::emplace(const Texture3D &texture)'),
-        _definition(rhi, 'void BindlessArray::set_texture3d(ocarina::handle_ty index,'),
-    ))
-    vk_format = _definition(texture, 'VkFormat pixel_storage_to_vk_format(')
-    format_names = list(dict.fromkeys(re.findall(r'VK_FORMAT_[A-Z0-9_]+', vk_format)))
-    vk_enum = 'enum VkFormat {' + ','.join(format_names) + '};'
-    shader_decode = _definition(slang, 'float[N] oc_bindless_array_tex3d_sample<uint N>')
-    # Preserve the actual shader descriptor-decoding body. Replace only its
-    # Slang generic signature/result with a C++ descriptor-returning sample spy.
-    shader_decode = ('template<unsigned N> OCTextureDesc decode_route(OCBindlessArrayDesc arr, '
-                     'uint slot, float u, float v, float w = 0.f) ' +
-                     shader_decode[shader_decode.index('{'):])
-    route_program = PROGRAM.split('namespace ocarina {')[0] + r'''
+def test_bindless_bc7_preserves_full_descriptor_index_and_color_space():
+    src = ROOT / 'Horizon/src'
+    public = (ROOT / 'Horizon/include/Horizon.h').read_text(encoding='utf-8-sig')
+    hardware = (src / 'HardwareWrapper/HardwareImage.cpp').read_text(encoding='utf-8-sig')
+    resources = (src / 'dsl/arguments/resources.cpp').read_text(encoding='utf-8-sig')
+    slang = (src / 'generator/slang/builtin/slang/slang_device_math.slang').read_text(encoding='utf-8-sig')
+    vk_format = _definition(hardware, 'ImageFormatInfo convertImageFormat(')
+    format_names = list(dict.fromkeys(re.findall(r'VK_FORMAT_[A-Za-z0-9_]+', vk_format)))
+    # Keep the real bindless image encoder and Slang decoder. Stand-ins for the
+    # argument allocator and descriptor patch record the packet without Vulkan.
+    encode = _definition(resources, 'void BindlessArray::Slots::encode(')
+    image_encoder = _definition(encode, 'const auto images =', True)
+    sample = _definition(slang, 'float[N] oc_tex3d_sample_float<uint N>')
+    route = re.search(r'if \(([^\n]+)\)\s+return oc_tex2d_sample_float<N>', sample)
+    assert route, 'Missing sampled-2D path for depth-one BC7 image arguments'
+    parts = {
+        '__FORMATS__': _production()[0],
+        '__LAYOUT__': _definition(public, 'struct RuntimeShaderLayout', True),
+        '__HARDWARE_FORMAT__': _definition(public, 'enum class Format : uint32_t', True),
+        '__VK_ENUM__': 'enum VkFormat {' + ','.join(format_names) + '};',
+        '__FORMAT_INFO__': _definition(hardware, 'struct ImageFormatInfo', True),
+        '__VK_FORMAT__': vk_format,
+        '__PIXEL_STORAGE__': _definition(resources, 'PixelStorage pixel_storage('),
+        '__EMPLACE__': _definition(resources, 'size_t BindlessArray::emplace(const Texture3D &'),
+        '__UPDATE__': _definition(resources, 'void BindlessArray::set_texture3d(size_t'),
+        '__CHECK__': _definition(resources, 'void BindlessArray::check_capacity('),
+        '__ENCODE__': image_encoder,
+        '__DECODE__': _definition(slang, 'OCTextureDesc oc_sampled_slot('),
+        '__SAMPLE_2D__': route.group(1),
+    }
+    program = PROGRAM.split('namespace ocarina {')[0] + r'''
+#include <cstring>
+#include <optional>
+#include <vector>
 namespace ocarina {
 __FORMATS__
-using ::handle_ty;
-struct TextureDesc { handle_ty texture{}, surface{}; PixelStorage pixel_storage{}; };
-struct TextureState {
-    TextureDesc desc;
-    mutable unsigned descriptor_reads{};
-    PixelStorage pixel_storage() const { return desc.pixel_storage; }
-    const TextureDesc &descriptor() const { ++descriptor_reads; return desc; }
-};
+__LAYOUT__
+struct HardwareImage { __HARDWARE_FORMAT__ };
+__VK_ENUM__
+__FORMAT_INFO__
+__VK_FORMAT__
+__PIXEL_STORAGE__
 struct Texture3D {
-    TextureState state;
-    mutable unsigned handle_reads{};
-    const TextureState *impl() const { return &state; }
-    handle_ty tex_handle() const { ++handle_reads; return state.desc.texture; }
-};
-struct VkBindlessArray {
-    uint32_t packet{};
-    handle_ty updated_slot{};
-    size_t emplace_texture3d(handle_ty handle) noexcept { packet = uint32_t(handle); return 7u; }
-    size_t emplace_texture3d(TextureDesc desc) noexcept;
-    void set_texture3d(handle_ty slot, handle_ty handle) noexcept { updated_slot = slot; packet = uint32_t(handle); }
-    void set_texture3d(handle_ty index, TextureDesc desc) noexcept;
+    struct Binding { std::optional<uint32_t> sampled; PixelStorage format; } binding_;
 };
 struct BindlessArray {
-    VkBindlessArray backend;
-    VkBindlessArray *impl() { return &backend; }
-    size_t emplace(const Texture3D &texture) noexcept;
-    void set_texture3d(handle_ty index, const Texture3D &texture) noexcept;
+    struct Slots { std::vector<Texture3D::Binding> images3d; } slots;
+    Slots *slots_ = &slots;
+    void check_capacity(size_t size);
+    size_t emplace(const Texture3D &texture);
+    void set_texture3d(size_t index, const Texture3D &texture);
 };
-__METHODS__
-__VK_ENUM__
-__VK_FORMAT__
+__CHECK__
+__EMPLACE__
+__UPDATE__
+enum class Target { Arguments };
+struct Params {
+    struct Pointer { Target target; uint32_t field, start; };
+    struct Binding {
+        uint32_t index; Target target; uint32_t start, unused; bool narrow; uint32_t tag;
+    };
+    std::vector<Pointer> pointers;
+    std::vector<Binding> bindings;
+    std::vector<uint8_t> arguments;
+    uint32_t allocate(size_t count, size_t stride) { arguments.resize(count * stride); return 0; }
+};
+uint32_t packet(const BindlessArray &array) {
+    Params params;
+    Target target = Target::Arguments;
+    uint32_t offset = 0;
+    __ENCODE__
+    images(array.slots.images3d, 0);
+    if (params.bindings.size() != 1 || !params.bindings[0].narrow || params.bindings[0].start != 0)
+        throw std::runtime_error("wrong descriptor patch");
+    const auto &entry = params.bindings[0];
+    return entry.index | entry.tag;
+}
+constexpr uint OC_DESCRIPTOR_BITS = RuntimeShaderLayout::indexBits;
+constexpr uint OC_DESCRIPTOR_MASK = RuntimeShaderLayout::indexMask;
 struct OCTextureDesc { uint64_t tex_index, surf_index; uint pixel_storage, padding; };
-struct OCBindlessArrayDesc { uintptr_t tex3d_slot; };
-template<unsigned N> OCTextureDesc oc_tex3d_sample_float(OCTextureDesc desc, float, float, float) { return desc; }
-__SHADER_DECODE__
+__DECODE__
+bool samples_2d(OCTextureDesc desc) { return __SAMPLE_2D__; }
 }
 using namespace ocarina;
-void require(bool condition, const char *message) { if (!condition) throw std::runtime_error(message); }
 int main() {
-    try {
-        for (auto format : {PixelStorage::BC7_UNORM, PixelStorage::BC7_SRGB,
-                            PixelStorage::BYTE4, PixelStorage::FLOAT4, PixelStorage::HALF4}) {
-            const bool compressed = format == PixelStorage::BC7_UNORM || format == PixelStorage::BC7_SRGB;
-            for (handle_ty index : {0u, 32768u, 49999u, 50000u}) {
-                Texture3D image{{{index, 123u, format}}};
-                BindlessArray array;
-                require(array.emplace(image) == 7u, "RHI changed the backend's returned slot");
-                require(image.state.descriptor_reads == unsigned(compressed) &&
-                        image.handle_reads == unsigned(!compressed), "RHI dropped BC7 metadata or changed the legacy raw-handle path");
-                const uint32_t expected = uint32_t(index) | (compressed ? 0x80000000u : 0u);
-                require(array.backend.packet == expected, "BC7 route bit/index was not preserved during emplace");
-                array.set_texture3d(37u, image);
-                require(array.backend.updated_slot == 37u && array.backend.packet == expected,
-                        "BC7 update changed the destination slot or lost its route tag");
-                require(image.state.descriptor_reads == 2u * unsigned(compressed) &&
-                        image.handle_reads == 2u * unsigned(!compressed), "update used a different metadata route from emplace");
-                uint32_t packets[]{0u, expected, 0u};
-                OCBindlessArrayDesc desc{reinterpret_cast<uintptr_t>(packets)};
-                const auto decoded = decode_route<4>(desc, 1u, .2f, .7f);
-                require(decoded.tex_index == index && decoded.surf_index == index,
-                        "actual shader route decoder truncated an index above 32767");
-                require(decoded.pixel_storage == (compressed ? 17u : 0u), "shader route decoder failed to select sampled-2D BC7 path");
-                // Replacing BC7 with ordinary data must clear its previous route bit.
-                Texture3D ordinary{{{index, 0u, PixelStorage::FLOAT4}}};
-                array.set_texture3d(37u, ordinary);
-                require(array.backend.packet == index, "updating to an ordinary texture retained a stale BC7 tag");
-            }
+    using F = HardwareImage::Format;
+    for (auto physical : {F::BC7_UNORM, F::BC7_SRGB, F::RGBA32_FLOAT}) {
+        const auto format = pixel_storage(physical, PixelStorage::UNKNOWN);
+        const auto info = convertImageFormat(physical);
+        const bool bc7 = physical != F::RGBA32_FLOAT;
+        assert(info.isCompressed == bc7);
+        if (bc7) {
+            const bool srgb = physical == F::BC7_SRGB;
+            assert(format == (srgb ? PixelStorage::BC7_SRGB : PixelStorage::BC7_UNORM));
+            assert(info.vkFormat == (srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK));
         }
-        require(pixel_storage_to_vk_format(PixelStorage::BC7_UNORM) == VK_FORMAT_BC7_UNORM_BLOCK,
-                "BC7 linear texture mapped to the wrong Vulkan image format");
-        require(pixel_storage_to_vk_format(PixelStorage::BC7_SRGB) == VK_FORMAT_BC7_SRGB_BLOCK,
-                "BC7 sRGB image format was lost before hardware decode");
-        require(VK_FORMAT_BC7_UNORM_BLOCK != VK_FORMAT_BC7_SRGB_BLOCK, "format-map fixture requires distinct color spaces");
-        std::cout << "PASS production RHI/Vulkan emplace/update, shader route decode up to index50000 and BC7 format maps\n";
-        return 0;
-    } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
+        for (uint index : {0u, 32768u, 50000u, 99999u, RuntimeShaderLayout::indexMask}) {
+            BindlessArray array;
+            const auto slot = array.emplace(Texture3D{{index, format}});
+            assert(slot == 0u);
+            auto desc = oc_sampled_slot(packet(array));
+            assert(desc.tex_index == index && desc.surf_index == UINT64_MAX);
+            assert(desc.pixel_storage == uint(format) && samples_2d(desc) == bc7);
+            array.set_texture3d(slot, Texture3D{{7u, PixelStorage::FLOAT4}});
+            desc = oc_sampled_slot(packet(array));
+            assert(desc.tex_index == 7u && !samples_2d(desc));
+            assert(desc.pixel_storage == uint(PixelStorage::FLOAT4));
+        }
+    }
+    assert(oc_sampled_slot(UINT32_MAX).tex_index == UINT64_MAX);
+    std::cout << "PASS BC7 Vulkan mapping, bindless updates and Slang slot decoding\n";
 }
 '''
-    route_program = route_program.replace('__FORMATS__', _production()[0]).replace('__METHODS__', methods)
-    route_program = route_program.replace('__VK_ENUM__', vk_enum).replace('__VK_FORMAT__', vk_format)
-    route_program = route_program.replace('__SHADER_DECODE__', shader_decode)
-    compiler = shutil.which('g++')
-    if not compiler:
-        raise SkipTest('g++ is required for the standalone BC7 route fixture')
-    TEMP.mkdir(parents=True, exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix='route-', dir=TEMP))
-    source = directory / 'bc7_bindless_route.cpp'
-    executable = directory / 'bc7_bindless_route.exe'
-    source.write_text(route_program, encoding='utf-8')
-    result = subprocess.run([compiler, '-std=c++20', '-O2', str(source), '-o', str(executable)],
-                            text=True, capture_output=True, check=False)
-    assert result.returncode == 0, result.stdout + result.stderr
+    for token, value in parts.items():
+        program = program.replace(token, value)
+    executable = _compile(program, 'bc7_bindless_route')
     result = subprocess.run([str(executable)], text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     print(result.stdout, end='')

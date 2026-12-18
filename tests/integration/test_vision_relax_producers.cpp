@@ -1,6 +1,6 @@
 #include "render_core/denoiser/ReLAX/relax.h"
 #include "render_core/denoiser/ReLAX/utils.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include "../support/vision_test_scene.h"
 #include "base/integral/integrator.h"
 #include "base/mgr/pipeline.h"
@@ -354,7 +354,10 @@ void check_scene_signals(bool restir, bool lifecycle = false) {
             for (auto resolution : {make_uint2(127u, 73u), make_uint2(1u), make_uint2(16u)}) {
                 illumination->set_denoise_enabled(false);
                 pipeline->output_desc().denoise = false;
-                pipeline->change_resolution(resolution); draw();
+                pipeline->change_resolution(resolution);
+                expect(all(fb.view_texture().resolution() == resolution),
+                       "RELAX lifecycle must resize the presentation image with the framebuffer");
+                draw();
                 illumination->set_denoise_enabled(true); pipeline->output_desc().denoise = true; draw(); draw();
             }
             auto &camera = pipeline->scene().sensor();
@@ -374,8 +377,7 @@ int main(int argc, char **argv) {
     try {
         using namespace vision;
         Env::set_valid_check(false);
-        static auto device = RHIContext::instance().create_device();
-        device.init_rtx();
+        static auto device = Device{};
         Global::instance().set_device(&device);
         const std::string_view group = argc > 1 ? argv[1] : "pt";
         check_scene_signals(group != "pt", group == "lifecycle");

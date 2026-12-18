@@ -19,7 +19,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
         Uint4 reference_identity = guides.identity.read(pixel_index(origin, p.size));
         Uint identity_mismatch = 0u;
         // All lanes prepare the clamped 24x16 footprint, including partial blocks.
-        $for(entry, local_index, 384u, 128u) {
+        $for(Uint entry = local_index; entry < 384u; entry += 128u) {
             Int2 q = origin + make_int2(entry % 24u, entry / 24u) - 4;
             Uint j = pixel_index(q, p.size);
             Uint4 identity = guides.identity.read(j);
@@ -37,7 +37,7 @@ void ReblurFilter::compile_history_fix(Device &device) {
         // separate so no reducer can overwrite another reducer's inputs.
         $if(local_index < 4u) {
             Uint group_mismatch = 0u;
-            $for(entry, 32u) {
+            $for(Uint entry = 0u; entry < 32u; ++entry) {
                 group_mismatch |= cached_identity_mismatch.read(local_index * 32u + entry).x;
             };
             cached_identity_mismatch_group.write(local_index, make_uint4(group_mismatch));
@@ -61,8 +61,8 @@ void ReblurFilter::compile_history_fix(Device &device) {
             // Both lobes use the same neighborhood, identity and history fetches.
             Float2 count_sum = fast_count.zw(), count_norm = make_float2(1.f);
             Float2 means = make_float2(0.f), moments = make_float2(0.f);
-            $for(y, -1, 2) {
-                $for(x, -1, 2) {
+            $for(Int y = -1; y < 2; ++y) {
+                $for(Int x = -1; x < 2; ++x) {
                     Uint j = (cache_center.cast<int>() + y * 24 + x).template cast<uint>();
                     Float4 nfast = cached_fast.read(j);
                     means += nfast.xy(); moments += nfast.xy() * nfast.xy();
@@ -76,8 +76,8 @@ void ReblurFilter::compile_history_fix(Device &device) {
             Float2 firefly_mean = make_float2(0.f), firefly_moment = make_float2(0.f);
             Float firefly_weight = 0.f;
             $if(p.anti_firefly != 0u && p.max_radius > 0.f) {
-                $for(y, -4, 5) {
-                    $for(x, -4, 5) {
+                $for(Int y = -4; y < 5; ++y) {
+                    $for(Int x = -4; x < 5; ++x) {
                         $if(abs(x) > 1 || abs(y) > 1) {
                             Uint j = (cache_center.cast<int>() + y * 24 + x).template cast<uint>();
                             Float2 fast = cached_fast.read(j).xy();
@@ -108,8 +108,8 @@ void ReblurFilter::compile_history_fix(Device &device) {
                             Float jxx = 0.f, jxy = 0.f, jyy = 0.f;
                             // Local directional coherence rejects isotropic noise and
                             // isolated outliers while retaining narrow reflected lines.
-                            $for(cy, -1, 1) {
-                                $for(cx, -1, 1) {
+                            $for(Int cy = -1; cy < 1; ++cy) {
+                                $for(Int cx = -1; cx < 1; ++cx) {
                                     Uint cell = (cache_center.cast<int>() + cy * 24 + cx).template cast<uint>();
                                     Bool accepts = true;
                                     $if(!uniform_identity) {
@@ -137,8 +137,8 @@ void ReblurFilter::compile_history_fix(Device &device) {
                     }
                     Float sum_w = 1.f + count;
                     Float4 sum = value * sum_w;
-                    $for(y, -2, 3) {
-                        $for(x, -2, 3) {
+                    $for(Int y = -2; y < 3; ++y) {
+                        $for(Int x = -2; x < 3; ++x) {
                             Int2 q = pixel + make_int2(x, y) * stride;
                             $if((x != 0 || y != 0) && abs(x) + abs(y) != 4 && in_screen(q, p.size)) {
                                 Uint j = pixel_index(q, p.size); auto ng = read_guide_geometry(guides, j);

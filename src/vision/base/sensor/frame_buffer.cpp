@@ -64,13 +64,9 @@ void FrameBuffer::init_hit_buffer() noexcept {
     hit_buffer_.reset_all(device(), 1, "FrameBuffer::hit_buffer");
 }
 
-void FrameBuffer::prepare_view_texture(uint external_handle) {
-    if (external_handle == InvalidUI32) {
-        view_texture_ = device().create_texture2d(resolution().xy(), PixelStorage::FLOAT4,
-                                                  "FrameBuffer::view_texture_");
-    } else {
-        view_texture_ = device().create_texture2d_from_external(external_handle, "texture from external");
-    }
+void FrameBuffer::prepare_view_texture() {
+    view_texture_ = device().create_texture2d(resolution().xy(), PixelStorage::FLOAT4,
+                                              "FrameBuffer::view_texture_");
 }
 
 void FrameBuffer::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
@@ -381,8 +377,8 @@ CommandBatch FrameBuffer::compute_GBuffer(uint frame_index) const noexcept {
     return compute_GBuffer(gbuffer_param(frame_index));
 }
 
-CommandBatch FrameBuffer::gamma_correct(const ocarina::Texture2D &input,
-                                       const ocarina::Texture2D &output) const noexcept {
+CommandBatch FrameBuffer::gamma_correct(const ocarina::GpuTexture2D &input,
+                                       const ocarina::GpuTexture2D &output) const noexcept {
     CommandBatch ret;
     ret << gamma_correct_(input,
                               output)
@@ -400,7 +396,7 @@ CommandBatch FrameBuffer::accumulate(BufferView<float4> input, BufferView<float4
     return ret;
 }
 
-CommandBatch FrameBuffer::tone_mapping(BufferView<ocarina::float4> input, const ocarina::Texture2D &output) const noexcept {
+CommandBatch FrameBuffer::tone_mapping(BufferView<ocarina::float4> input, const ocarina::GpuTexture2D &output) const noexcept {
     CommandBatch ret;
     ret << tone_mapping_(input,
                              output, exposure_.hv())
@@ -460,7 +456,7 @@ void FrameBuffer::unregister(const std::string &name) noexcept {
     screen_buffers_.erase(iter);
 }
 
-BindlessArray &FrameBuffer::bindless_array() const noexcept {
+GpuBindlessArray &FrameBuffer::bindless_array() const noexcept {
     return pipeline()->bindless_array();
 }
 
@@ -468,7 +464,7 @@ uint FrameBuffer::pixel_index(uint2 pos) const noexcept {
     return pos.y * resolution().x + pos.x;
 }
 
-void FrameBuffer::fill_window_buffer(const Texture2D &input) noexcept {
+void FrameBuffer::fill_window_buffer(const GpuTexture2D &input) noexcept {
     input.download_immediately(window_buffer_.data());
     visualizer_->draw(window_buffer_.data());
 }
@@ -562,7 +558,7 @@ void FrameBuffer::update_resolution(ocarina::uint2 res) noexcept {
     reset_rays();
     reset_visibility_buffer();
     for (auto &entry : screen_storage_) {
-        entry.second.buffer.destroy();
+        entry.second.buffer.reset();
     }
     for (auto &[name, storage] : screen_storage_) {
         storage.allocate(device(), res, name);
@@ -585,7 +581,7 @@ uint FrameBuffer::pixel_num() const noexcept {
     return resolution_.x * resolution_.y;
 }
 
-BindlessArray &FrameBuffer::bindless_array() noexcept {
+GpuBindlessArray &FrameBuffer::bindless_array() noexcept {
     return pipeline()->bindless_array();
 }
 
@@ -655,7 +651,7 @@ void FrameBuffer::after_render() noexcept {
     motion_history_valid_ = true;
 }
 
-const Buffer<float4> &FrameBuffer::cur_screen_buffer() const noexcept {
+const GpuBuffer<float4> &FrameBuffer::cur_screen_buffer() const noexcept {
     return screen_buffers_.at(cur_view_)->device_buffer();
 }
 

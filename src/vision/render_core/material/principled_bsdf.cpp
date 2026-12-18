@@ -379,11 +379,15 @@ public:
     VS_MAKE_LOBE_ASSIGNMENT(PrincipledLobeSet)
 
     [[nodiscard]] Uint flag() const noexcept override {
+        // A smooth coat and smooth base can both report NearSpec. Their union
+        // still needs stochastic sampling unless a stable branch was selected.
+        Uint fallback = LobeSet::flag();
+        fallback = select(fallback == SurfaceData::NearSpec, SurfaceData::Glossy, fallback);
         if (ideal_glass_) {
             return select(*ideal_glass_, Uint{BxDFFlag::SpecRefl | BxDFFlag::SpecTrans},
-                          select(stable_lobe_ != InvalidUI32, Uint{BxDFFlag::SpecRefl}, LobeSet::flag()));
+                          select(stable_lobe_ != InvalidUI32, Uint{BxDFFlag::SpecRefl}, fallback));
         }
-        return select(stable_lobe_ != InvalidUI32, SurfaceData::NearSpec, LobeSet::flag());
+        return select(stable_lobe_ != InvalidUI32, SurfaceData::NearSpec, fallback);
     }
 
     [[nodiscard]] Bool supports_stable_reflection(const Float3 &wo) const noexcept override {

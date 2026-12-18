@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/node.h"
 #include "base/using.h"
 
@@ -30,7 +30,7 @@ private:
 
 public:
     AliasTable();
-    explicit AliasTable(BindlessArray &bindless_array);
+    explicit AliasTable(GpuBindlessArray &bindless_array);
     [[nodiscard]] string_view impl_type() const noexcept override { return "alias"; }
     [[nodiscard]] string_view category() const noexcept override { return "alias_table"; }
     OC_ENCODABLE_FUNC(Encodable, integral_, table_, func_)

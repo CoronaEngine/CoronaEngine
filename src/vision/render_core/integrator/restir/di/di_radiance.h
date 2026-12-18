@@ -31,10 +31,10 @@ public:
         if (prepared_ && compact == compact_) return;
         if (prepared_) {
             // Keep descriptor indices stable for the kernels that captured them.
-            ByteBufferView empty{handle_ty{0u}, 0u};
+            ByteBufferView empty{};
             if (compact_) {
                 pipeline()->bindless_array().set_buffer(raw_radiance_.index().hv(), empty);
-                raw_radiance_.super().destroy();
+                raw_radiance_.super().reset();
             } else {
                 frame_buffer().unregister(radiance_);
                 pipeline()->bindless_array().set_buffer(radiance_->index().hv(), empty);

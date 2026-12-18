@@ -8,10 +8,10 @@ namespace vision::restir_gi {
 class NativeLightSampler final : private Toolkit {
     uint light_count_{}, triangle_count_{};
     bool feedback_enabled_{};
-    Buffer<uint4> lights_, environment_nodes_;
-    Buffer<uint> proxy_counts_, proxy_indices_, control_;
-    Buffer<uint2> environment_cube_;
-    Buffer<float4> environment_mips_;
+    GpuBuffer<uint4> lights_, environment_nodes_;
+    GpuBuffer<uint> proxy_counts_, proxy_indices_, control_;
+    GpuBuffer<uint2> environment_cube_;
+    GpuBuffer<float4> environment_mips_;
 
 public:
     void prepare();

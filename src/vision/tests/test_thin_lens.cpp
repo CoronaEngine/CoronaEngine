@@ -2,7 +2,7 @@
 #include "base/mgr/pipeline.h"
 #include "base/mgr/scene.h"
 #include "base/scattering/sample.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include <fstream>
 #include <iostream>
 
@@ -153,8 +153,8 @@ DataWrap make_test_scene() {
 
 void verify_device_ray_generation(Device &device, TSensor sensor) {
     Stream stream = device.create_stream();
-    Buffer<float3> ray_origins = device.create_buffer<float3>(2, "test_thin_lens_origins");
-    Buffer<float3> ray_directions = device.create_buffer<float3>(2, "test_thin_lens_directions");
+    GpuBuffer<float3> ray_origins = device.create_buffer<float3>(2, "test_thin_lens_origins");
+    GpuBuffer<float3> ray_directions = device.create_buffer<float3>(2, "test_thin_lens_directions");
 
     Kernel kernel = [&](BufferVar<float3> origins, BufferVar<float3> directions) {
         sensor->load_data();
@@ -196,8 +196,7 @@ void verify_device_ray_generation(Device &device, TSensor sensor) {
 
 int main(int argc, char *argv[]) {
     Env::set_valid_check(false);
-    static auto device = RHIContext::instance().create_device();
-    device.init_rtx();
+    static auto device = Device{};
     Global::instance().set_device(&device);
 
     auto pipeline = Corona::Tests::make_vision_test_pipeline(make_test_scene());

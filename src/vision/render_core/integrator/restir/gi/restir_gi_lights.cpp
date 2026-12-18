@@ -33,8 +33,10 @@ void NativeLightSampler::prepare() {
     for (const auto &shape : scene().instances()) {
         if (!shape->has_emission()) continue;
         const auto *light = shape->emission().get();
-        if (light->impl_type() != "area" || light->two_sided())
-            throw std::runtime_error("ReSTIR GI native light table requires one-sided triangle emitters");
+        if (light->impl_type() != "area")
+            throw std::runtime_error("ReSTIR GI native light table requires triangle emitters");
+        // Both sides share the same primitive ID. The scene light sampler
+        // evaluates sidedness and emitted radiance for each actual path.
         triangle_count += shape->mesh()->triangles().size();
     }
     for (const auto &light : scene().light_manager().lights())

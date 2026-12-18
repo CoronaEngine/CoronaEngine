@@ -58,16 +58,9 @@ void pack_valid_pixel(const Var<Dispatch> &p, const Var<Guide> &guide, const Uin
                       const Float2 &repaired_hits) {
     Var<Buffer<float4>> raw_diffuse{p.external.raw_diffuse.expression()};
     Var<Buffer<float4>> raw_specular{p.external.raw_specular.expression()};
-    Float4 diffuse, specular;
-    $if(p.defer_unpack != 0u) {
-        // Read and retire through the same typed descriptors. Pass the original
-        // values explicitly to conversion before replacing their storage.
-        diffuse = raw_diffuse.read(index);
-        specular = raw_specular.read(index);
-    } $else {
-        diffuse = call<float4>("oc_nrd_buffer_load_float4_aligned16", p.external.raw_diffuse, index.cast<ulong>());
-        specular = call<float4>("oc_nrd_buffer_load_float4_aligned16", p.external.raw_specular, index.cast<ulong>());
-    };
+    // Read through the same typed views that receive the compact guides.
+    Float4 diffuse = raw_diffuse.read(index);
+    Float4 specular = raw_specular.read(index);
     pack_valid_signals(p, guide, position, repaired_hits, diffuse, specular);
     $if(p.defer_unpack != 0u) {
         raw_diffuse.write(index, make_float4(guide.diffuse_factor.xyz(), guide.position.w));
@@ -108,16 +101,16 @@ PassShader compile_pack(Device &device) {
         Ulong field_bytes = p.external.size.x.cast<ulong>() * p.external.size.y.cast<ulong>() * ulong(16);
         Ulong element_offset = index.cast<ulong>() * ulong(16);
         Var<Guide> guide;
-        guide.position = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, element_offset);
-        guide.identity = call<uint4>("oc_nrd_byte_load_uint4_aligned16", p.external.guide, field_bytes + element_offset);
+        guide.position = std::as_const(p.external.guide).load_as<float4>(element_offset);
+        guide.identity = std::as_const(p.external.guide).load_as<uint4>(field_bytes + element_offset);
         $if(!conversion_valid(guide.identity, guide.position.w, p.constants.gDenoisingRange)) {
             pack_invalid_pixel(p, position);
             retire_invalid_pixel(p, index);
             $return();
         };
-        guide.normal_roughness = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * ulong(2) + element_offset);
-        guide.diffuse_factor = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * ulong(3) + element_offset);
-        guide.specular_factor = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * ulong(4) + element_offset);
+        guide.normal_roughness = std::as_const(p.external.guide).load_as<float4>(field_bytes * ulong(2) + element_offset);
+        guide.diffuse_factor = std::as_const(p.external.guide).load_as<float4>(field_bytes * ulong(3) + element_offset);
+        guide.specular_factor = std::as_const(p.external.guide).load_as<float4>(field_bytes * ulong(4) + element_offset);
         pack_valid_pixel(p, guide, index, position, Float2{make_float2(-1.f)});
     };
     return device.compile(kernel, "NRD-EDSL-REBLUR-Pack");
@@ -230,8 +223,8 @@ void emit_composing_unpack(Var<Dispatch> &p, Var<ComposeParam> &composition) {
             // These values previously crossed an FP32 buffer store before
             // composition. Keep each product rounded before the later sums.
             for (uint component = 0u; component != 3u; ++component) {
-                diffuse_rgb[component] = call<float>("oc_nrd_round_mul", diffuse_rgb[component], diffuse_factor[component]);
-                specular_rgb[component] = call<float>("oc_nrd_round_mul", specular_rgb[component], specular_factor[component]);
+                diffuse_rgb[component] = nrd_round_mul(diffuse_rgb[component], diffuse_factor[component]);
+                specular_rgb[component] = nrd_round_mul(specular_rgb[component], specular_factor[component]);
             }
             current_diffuse = diffuse_rgb; current_specular = specular_rgb;
             Float diffuse_hit = diffuse.w * HitDistanceNormalization(view_z, c.gHitDistParams, 1.f);
@@ -257,7 +250,7 @@ void emit_composing_unpack(Var<Dispatch> &p, Var<ComposeParam> &composition) {
             total = composition.stable_radiance.read(index).xyz() * composition.direct_factor;
         };
         Uint pixels = p.external.size.x * p.external.size.y;
-        $for(layer, composition.layer_count) {
+        $for(Uint layer = 0u; layer < composition.layer_count; ++layer) {
             Uint address = layer * pixels + index;
             Float3 diffuse_rgb, specular_rgb;
             $if(layer == composition.layer_index) {
@@ -300,7 +293,7 @@ BatchedUnpackShader compile_unpack_batch(Device &device) {
         $if(composition.layered != 0u) {
             Float3 stable = composition.stable_radiance.read(index).xyz();
             for (uint component = 0u; component != 3u; ++component)
-                total[component] = call<float>("oc_nrd_round_mul", stable[component], composition.direct_factor);
+                total[component] = nrd_round_mul(stable[component], composition.direct_factor);
         };
         for (uint layer = 0u; layer != 3u; ++layer) {
             $if(layer < composition.layer_count) {
@@ -324,8 +317,8 @@ BatchedUnpackShader compile_unpack_batch(Device &device) {
                     Float3 diffuse_factor = max(diffuse_cache.xyz(), make_float3(1e-3f));
                     Float3 specular_factor = max(specular_cache.xyz(), make_float3(1e-3f));
                     for (uint component = 0u; component != 3u; ++component) {
-                        diffuse_rgb[component] = call<float>("oc_nrd_round_mul", diffuse_rgb[component], diffuse_factor[component]);
-                        specular_rgb[component] = call<float>("oc_nrd_round_mul", specular_rgb[component], specular_factor[component]);
+                        diffuse_rgb[component] = nrd_round_mul(diffuse_rgb[component], diffuse_factor[component]);
+                        specular_rgb[component] = nrd_round_mul(specular_rgb[component], specular_factor[component]);
                     }
                 };
                 total += diffuse_rgb + specular_rgb + composition.bypass.read(address).xyz();

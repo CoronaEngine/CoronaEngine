@@ -10,7 +10,7 @@
 #include "UI/GUI.h"
 #include "window/GUI/widgets.h"
 #include "base/import/node_desc.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include "using.h"
 #include "hotfix/hotfix.h"
 #include "hotfix/module_interface.h"
@@ -140,7 +140,7 @@ SP<impl_t> Node::create_shared(const Desc &desc) {
             desc.plugin_name(), desc.construct_name)) {
         return finish(constructor);
     }
-    const DynamicModule *module = RHIContext::instance().obtain_module(desc.plugin_name());
+    const DynamicModule *module = ocarina::gpu::plugin(desc.plugin_name());
     using Constructor = INodeConstructor *();
     Constructor *constructor = module->function<Constructor *>(desc.construct_name);
     return finish(constructor());

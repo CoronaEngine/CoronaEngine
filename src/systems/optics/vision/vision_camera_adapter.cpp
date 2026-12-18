@@ -14,11 +14,6 @@ void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera
     bool invalidate = false;
     if (ocarina::any(pipeline.resolution() != state.resolution)) {
         pipeline.change_resolution(state.resolution);
-        // Resize an existing output; an embedded base may only hold scene data
-        // and must not acquire a display texture before its first real render.
-        if (pipeline.frame_buffer()->view_texture().handle() != 0u) {
-            pipeline.frame_buffer()->prepare_view_texture();
-        }
         invalidate = true;
     }
 

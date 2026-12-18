@@ -13,11 +13,18 @@ struct Completion {
     ::HardwareExecutor executor;
     std::mutex mutex;
     bool completed{};
+    std::vector<std::shared_ptr<const void>> retained;
+    ~Completion() { finish(); }
+    void retain(std::shared_ptr<const void> owner) {
+        std::lock_guard lock(mutex);
+        if (!completed) retained.emplace_back(std::move(owner));
+    }
     void finish() {
         std::lock_guard lock(mutex);
         if (!completed) {
             executor.wait();
             completed = true;
+            retained.clear();
         }
     }
 };

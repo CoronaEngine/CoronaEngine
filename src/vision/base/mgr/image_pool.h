@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/import/node_desc.h"
 #include "core/image/image.h"
 #include "base/using.h"
@@ -39,10 +39,10 @@ public:
     static ImagePool &instance();
     static void destroy_instance();
     [[nodiscard]] RegistrableTexture3D load_texture(const ShaderNodeDesc &desc,
-                                                    BindlessArray &bindless_array,
+                                                    GpuBindlessArray &bindless_array,
                                                     Device &device) noexcept;
     [[nodiscard]] RegistrableTexture3D &obtain_texture(const ShaderNodeDesc &desc,
-                                                       BindlessArray &bindless_array,
+                                                       GpuBindlessArray &bindless_array,
                                                        Device &device) noexcept;
     void prepare(Stream &stream) noexcept;
     [[nodiscard]] bool is_contain(uint64_t hash) const noexcept { return textures_.contains(hash); }

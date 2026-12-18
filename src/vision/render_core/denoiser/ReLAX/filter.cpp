@@ -64,7 +64,7 @@ CommandBatch Filter::dispatch(FilterParam p, uint layer, PassSubmit submit, bool
         p.dst_diffuse = diffuse_[dst].descriptor(); p.dst_specular = specular_[dst].descriptor();
     };
     CommandBatch commands;
-    auto emit = [&](Command *command, string_view name) {
+    auto emit = [&](CommandBatch command, string_view name) {
         if (submit) { CommandBatch batch; batch << command; submit(batch, name); }
         else commands << command;
     };

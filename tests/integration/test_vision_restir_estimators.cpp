@@ -5,8 +5,7 @@
 #include "base/integral/integrator.h"
 #include "base/mgr/global.h"
 #include "base/mgr/pipeline.h"
-#include "rhi/context.h"
-#include "rhi/stats.h"
+#include "gpu_runtime/runtime.h"
 #include "base/scattering/material.h"
 #include "base/sampler.h"
 
@@ -338,7 +337,7 @@ ChannelStats render_channel(vision::Pipeline& pipeline, size_t expected_instance
         pipeline.stream()
             << pipeline.frame_buffer()->rt_buffer().device_buffer().download(pixels.data())
             << pipeline.frame_buffer()->cur_visibility_buffer_view(rendered_frame)
-                   .subview(0, hits.size()).download(hits.data());
+                   .view(0, hits.size()).download(hits.data());
         pipeline.stream() << vision::synchronize() << vision::commit();
         if (frame == 0u) {
             first_hits = hits;
@@ -377,7 +376,7 @@ void check_primary_sampling_modes(vision::Pipeline& pipeline) {
         pipeline.upload_data();
         pipeline.display(1.0 / 60.0);
         pipeline.stream() << pipeline.frame_buffer()->cur_visibility_buffer_view(pipeline.frame_index() - 1u)
-                                 .subview(0, hits.size()).download(hits.data())
+                                 .view(0, hits.size()).download(hits.data())
                           << vision::synchronize() << vision::commit();
     };
     for (bool accumulate : {true, false}) {
@@ -417,8 +416,7 @@ int main(int argc, char **argv) {
                    "v -4 -4 -1\nv 4 -4 -1\nv 0 4 -1\nvn 0 0 1\nf 1//1 2//1 3//1\n");
         // As in the other Vision integration tests, the device outlives the
         // global kernel tools and all pipelines through process shutdown.
-        static auto device = ocarina::RHIContext::instance().create_device();
-        device.init_rtx();
+        static auto device = ocarina::Device{};
         vision::Global::instance().set_device(&device);
         vision::Global::instance().set_scene_path(fixture);
         const auto direct_pipeline = Corona::Tests::make_vision_test_pipeline(scene_description(true), fixture);

@@ -28,13 +28,13 @@ class SSAT;  // Forward declaration
 // ============================================================================
 
 struct TemporalAccumParam {
-    BufferDesc<RadType4> spatial_result;      // Input: spatially filtered radiance
-    BufferDesc<RadType4> history;             // Read-only: previous frame's history (ping-pong)
-    BufferDesc<RadType4> output;              // Output: temporally accumulated result
-    BufferDesc<SSATData> ssat_data;           // Per-subpixel SSAT data (moments, history count)
-    BufferDesc<TriangleHit> visibility;       // Current visibility
-    BufferDesc<TriangleHit> prev_visibility;  // Previous visibility
-    BufferDesc<float2> motion_vectors;        // Motion vectors in subpixel space (dx, dy)
+    Buffer<RadType4> spatial_result;      // Input: spatially filtered radiance
+    Buffer<RadType4> history;             // Read-only: previous frame's history (ping-pong)
+    Buffer<RadType4> output;              // Output: temporally accumulated result
+    Buffer<SSATData> ssat_data;           // Per-subpixel SSAT data (moments, history count)
+    Buffer<TriangleHit> visibility;       // Current visibility
+    Buffer<TriangleHit> prev_visibility;  // Previous visibility
+    Buffer<float2> motion_vectors;        // Motion vectors in subpixel space (dx, dy)
     float3 camera_pos{};                      // Current camera position (from l2w * origin)
     float3 prev_camera_pos{};                 // Previous camera position
     float alpha_base{0.1f};                   // Base blending factor
@@ -46,7 +46,7 @@ struct TemporalAccumParam {
 
 }// namespace vision::ssat
 
-OC_PARAM_STRUCT(vision::ssat, TemporalAccumParam,
+VISION_GPU_PARAMS(vision::ssat, TemporalAccumParam,
                 spatial_result, history, output, ssat_data,
                 visibility, prev_visibility, motion_vectors,
                 camera_pos, prev_camera_pos,

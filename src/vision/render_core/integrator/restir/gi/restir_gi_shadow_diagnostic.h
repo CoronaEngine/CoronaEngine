@@ -48,7 +48,7 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
         const auto areas = shape->surface_areas();
         for (uint primitive = 0u; primitive < areas.size(); ++primitive)
             primitives.push_back(make_uint4(instance, primitive, shape->handle().light_id,
-                                             uint(color->node()->is_uniform())));
+                                             restir_di::emitter_flags(color->node()->is_uniform(), light->two_sided())));
     }
     const auto *environment = Toolkit::scene().light_manager().env_light();
     // Spherical environment power is a positive scene-radius factor times its
@@ -67,9 +67,9 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
                                                             2u * sizeof(uint4));
     const auto normal_storage = fb.prepare_screen_storage("ReSTIR DI surface normals", make_uint2(1u),
                                                           2u * sizeof(uint2));
-    Buffer<restir_di::Reservoir> reservoirs{reservoir_storage.view_as<restir_di::Reservoir>()};
-    Buffer<uint4> positions{position_storage.view_as<uint4>()};
-    Buffer<uint2> normals{normal_storage.view_as<uint2>()};
+    GpuBuffer<restir_di::Reservoir> reservoirs{reservoir_storage.view_as<restir_di::Reservoir>()};
+    GpuBuffer<uint4> positions{position_storage.view_as<uint4>()};
+    GpuBuffer<uint2> normals{normal_storage.view_as<uint2>()};
     const auto indices = native_reblur_diagnostic_indices(size);
     const uint count = uint(indices.size()), pixels = size.x * size.y;
     auto index_buffer = device.create_buffer<uint>(count);
@@ -117,7 +117,8 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
                 const auto p0 = geo.compute_light_eval_context(primitive.x, primitive.y, make_float2(1.f, 0.f));
                 const auto p1 = geo.compute_light_eval_context(primitive.x, primitive.y, make_float2(0.f, 1.f));
                 const auto p2 = geo.compute_light_eval_context(primitive.x, primitive.y, make_float2(0.f));
-                const Bool cacheable = primitive.w != 0u && p0.PDF_pos > 0.f && restir_di::finite(p0.PDF_pos) &&
+                const Bool uniform = (primitive.w & restir_di::uniform_emission) != 0u;
+                const Bool cacheable = uniform && p0.PDF_pos > 0.f && restir_di::finite(p0.PDF_pos) &&
                                        all(p0.ng == p1.ng) && all(p0.ng == p2.ng);
                 auto point = geo.compute_light_eval_context(primitive.x, primitive.y, bary);
                 $if(cacheable) {
@@ -130,7 +131,7 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
                 Float3 emission = make_float3(0.f);
                 lights->dispatch_light(primitive.z, [&](const Light *light) {
                     if (!light->match(LightType::Area)) return;
-                    $if(primitive.w != 0u) {
+                    $if(uniform) {
                         emission = light->input_slot("color")->eval_illumination_spectrum(p0.uv, swl).sample.vec3() * light->scale();
                     } $else {
                         LightSampleContext front;
@@ -150,7 +151,8 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
                 row.values[2u] = make_float4(point.pos, reservoir.weight);
                 row.values[3u] = make_float4(point.ng, reservoir.target);
                 row.values[4u] = make_float4(emission, reservoir.count);
-                $if(dot(segment, point.ng) < 0.f && distance > restir_di::ray_epsilon &&
+                const Bool two_sided = (primitive.w & restir_di::two_sided_emission) != 0u;
+                $if((two_sided || dot(segment, point.ng) < 0.f) && distance > restir_di::ray_epsilon &&
                     pdf > 0.f && restir_di::finite(pdf)) {
                     flags |= 8u;
                     auto old_ray = it.spawn_ray(wi, max(0.f, distance - 1e-4f));
@@ -299,7 +301,7 @@ struct EnvironmentDiagnosticSample {
             const Bool blocked = Toolkit::geometry().occluded(it, endpoint);
             result.events.w = cast<float>(blocked);
             $if(!blocked) {
-                result.value = ocarina::zero_if_nan_inf(f * incoming / pdf);
+                result.value = ocarina::zero_if_nan_inf<Float3>(f * incoming / pdf);
                 result.events.y = cast<float>(solar);
             };
         };
@@ -343,7 +345,7 @@ inline void download_environment_diagnostics(Device &device, Stream &stream, Fra
             Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
                 const auto bsdf = material->create_evaluator(it, swl);
                 Uint state = tea(index, Uint{0xe1100000u ^ frame});
-                $for(sample, full_samples) {
+                $for(Uint sample = 0u; sample < full_samples; ++sample) {
                     const Float ux = lcg(state), uy = lcg(state);
                     const auto contribution = environment_diagnostic_sample(it, bsdf, swl,
                                                                              make_float2(ux, uy), true);
@@ -385,7 +387,7 @@ inline void download_environment_diagnostics(Device &device, Stream &stream, Fra
                     Float4 events = make_float4(0.f);
                     Float positive = 0.f;
                     Uint state = tea(index, Uint{(mode == 0u ? 0xe1200000u : 0xe1300000u) ^ frame});
-                    $for(sample, sparse_samples) {
+                    $for(Uint sample = 0u; sample < sparse_samples; ++sample) {
                         const Float ux = lcg(state), uy = lcg(state);
                         const auto contribution = environment_diagnostic_sample(it, bsdf, swl,
                                                                                  make_float2(ux, uy), mode != 0u);

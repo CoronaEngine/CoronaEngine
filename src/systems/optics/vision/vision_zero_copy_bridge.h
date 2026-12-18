@@ -1,14 +1,8 @@
 #pragma once
 
-// Vision runs its display passes on the linear framebuffer and writes float4
-// pixels into an exportable buffer. The engine imports the same allocation and
-// writes those pixels to its RGBA16F storage image on the GPU.
-//
-// NOTE: no external Vulkan timeline semaphore yet. Optics currently waits
-// for the preceding Vulkan submit receipt before Vision reuses or releases
-// the allocation.
-
-#include <Horizon.h>
+// Vision resolves the linear framebuffer into a shared float4 buffer. The
+// engine stores these pixels in an RGBA16F image on the same Horizon device.
+#include <gpu.h>
 
 #include <cstdint>
 
@@ -30,32 +24,29 @@ public:
     VisionZeroCopyBridge(const VisionZeroCopyBridge&) = delete;
     VisionZeroCopyBridge& operator=(const VisionZeroCopyBridge&) = delete;
 
-    // (Re)allocates the shared exportable buffer and re-imports it into Vulkan
-    // when the resolution changes. Safe to call every frame; a no-op when the
-    // dimensions are unchanged. Failure is latched until the bridge is recreated:
-    // callers must skip rendering/publishing this view while failed() is true.
+    // Reallocate only on resize. A failure is latched until view recreation.
     bool ensure(::vision::Pipeline& pipeline, uint32_t width, uint32_t height);
 
-    // Resolves the linear display source into shared float4 pixels on the Vision
-    // stream, then synchronizes before handing ownership to the engine.
+    // Wait on ready() on the consuming queue before reading pixels().
     bool render_display(::vision::Pipeline& pipeline, float exposure,
                         const VisionDisplayProfile* profile);
 
-    // Source for the engine's image-store pass after render_display().
-    [[nodiscard]] HardwareBuffer& imported() noexcept { return imported_; }
+    // Helicon's ArrayProxy binds a mutable HardwareBuffer handle.
+    [[nodiscard]] HardwareBuffer& pixels() noexcept { return pixels_; }
+    [[nodiscard]] const Gpu::Submission& ready() const noexcept { return ready_; }
     [[nodiscard]] bool valid() const noexcept { return valid_; }
     [[nodiscard]] bool failed() const noexcept { return failed_; }
     [[nodiscard]] uint32_t width() const noexcept { return width_; }
     [[nodiscard]] uint32_t height() const noexcept { return height_; }
 
 private:
-    // Releases the imported buffer before its exportable allocation.
     void release();
     bool fail(const char* reason);
 
     struct Shared;
     Shared* shared_ = nullptr;
-    HardwareBuffer imported_;
+    HardwareBuffer pixels_;
+    Gpu::Submission ready_;
     uint32_t width_ = 0;
     uint32_t height_ = 0;
     bool valid_ = false;

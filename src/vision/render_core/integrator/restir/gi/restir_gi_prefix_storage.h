@@ -23,7 +23,7 @@ struct alignas(16) ReSTIRGIPrefixAux {
 static_assert(sizeof(ReSTIRGIPrefixPlane) == 96u);
 static_assert(sizeof(ReSTIRGIPrefixAux) == 32u);
 }
-OC_PARAM_STRUCT(vision, ReSTIRGICameraParam, columns) {};
+VISION_GPU_PARAMS(vision, ReSTIRGICameraParam, columns) {};
 OC_STRUCT(vision, ReSTIRGIPrefixPlane, hit_words, origin_distance, direction_vertex,
           throughput_flags, interiors_branch, virtual_position) {};
 OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput, packed_motion, plane) {};

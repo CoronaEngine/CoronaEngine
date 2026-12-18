@@ -1,7 +1,7 @@
 #pragma once
 #include "config.h"
 #include "math/geometry.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include <array>
 #include <functional>
 
@@ -32,13 +32,13 @@ struct TemporalData {
 };
 struct FilterParam {
     Settings settings;
-    BufferDesc<float4> guide;
-    BufferDesc<GeometryHistory> prev_guide;
-    BufferDesc<PersistentHistory> prev_history;
-    BufferDesc<TemporalData> history;
-    BufferDesc<float4> raw_diffuse, raw_specular, output_diffuse, output_specular;
-    BufferDesc<float4> prepass_diffuse, prepass_specular;
-    BufferDesc<float4> src_diffuse, src_specular, dst_diffuse, dst_specular;
+    Buffer<float4> guide;
+    Buffer<GeometryHistory> prev_guide;
+    Buffer<PersistentHistory> prev_history;
+    Buffer<TemporalData> history;
+    Buffer<float4> raw_diffuse, raw_specular, output_diffuse, output_specular;
+    Buffer<float4> prepass_diffuse, prepass_specular;
+    Buffer<float4> src_diffuse, src_specular, dst_diffuse, dst_specular;
     uint2 size{};
     uint frame{}, history_valid{}, step{1u}, first{}, last{};
     float4x4 world_to_raster{make_float4x4(1.f)}, prev_world_to_raster{make_float4x4(1.f)};
@@ -53,7 +53,7 @@ OC_STRUCT(vision::relax, Guide, position, depth_position, normal_roughness, diff
 OC_STRUCT(vision::relax, GeometryHistory, position, normal_roughness, identity) {};
 OC_STRUCT(vision::relax, PersistentHistory, diffuse, specular, diffuse_fast, specular_fast, length_hit) {};
 OC_STRUCT(vision::relax, TemporalData, diffuse_fast, specular_fast, meta) {};
-OC_PARAM_STRUCT(vision::relax, FilterParam, settings, guide, prev_guide, prev_history, history,
+VISION_GPU_PARAMS(vision::relax, FilterParam, settings, guide, prev_guide, prev_history, history,
                 raw_diffuse, raw_specular, output_diffuse, output_specular, prepass_diffuse, prepass_specular,
                 src_diffuse, src_specular, dst_diffuse, dst_specular, size, frame, history_valid, step, first, last,
                 world_to_raster, prev_world_to_raster, prev_world_to_view, camera, prev_camera, unproject, framerate_scale,
@@ -64,15 +64,15 @@ namespace vision::relax {
 class Filter {
     uint2 size_{};
     struct Layer {
-        Buffer<GeometryHistory> geometry;
-        Buffer<PersistentHistory> history;
+        GpuBuffer<GeometryHistory> geometry;
+        GpuBuffer<PersistentHistory> history;
         uint frame{~0u};
     };
     std::array<Layer, 3> layers_;
-    Buffer<float4> guide_;
-    Buffer<TemporalData> temporal_data_;
-    std::array<Buffer<float4>, 2> diffuse_, specular_;
-    Buffer<float4> prepass_diffuse_, prepass_specular_;
+    GpuBuffer<float4> guide_;
+    GpuBuffer<TemporalData> temporal_data_;
+    std::array<GpuBuffer<float4>, 2> diffuse_, specular_;
+    GpuBuffer<float4> prepass_diffuse_, prepass_specular_;
     Shader<void(FilterParam)> pack_, reconstruct_, prepass_;
     Shader<void(FilterParam)> temporal_;
     Shader<void(FilterParam)> fix_, clamp_, firefly_;

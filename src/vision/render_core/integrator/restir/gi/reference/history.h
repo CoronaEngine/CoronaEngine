@@ -7,11 +7,11 @@ namespace vision::restir_gi {
 // Native temporal history precision, plus the Corona light replay seed.
 // Five images use 48 logical bytes per GI cell. The tracing origin stays FP32.
 class HistoryImages {
-    Texture2D origins_;
-    Texture2D offsets_;
-    Texture2D radiance_;
-    Texture2D normals_;
-    Texture2D metadata_;
+    GpuTexture2D origins_;
+    GpuTexture2D offsets_;
+    GpuTexture2D radiance_;
+    GpuTexture2D normals_;
+    GpuTexture2D metadata_;
 
 public:
     void allocate(Device &device,uint2 extent,const std::string &name) {

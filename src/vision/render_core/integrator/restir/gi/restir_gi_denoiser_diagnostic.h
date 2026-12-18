@@ -1,7 +1,6 @@
 #pragma once
 #include "render_core/denoiser/ReBLUR/filter.h"
-#include "rhi/device.h"
-#include "rhi/resources/stream.h"
+#include "gpu_runtime/runtime.h"
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>

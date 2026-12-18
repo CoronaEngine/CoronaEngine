@@ -7,7 +7,7 @@ from build_tools import horizon_package
 
 
 def _source_state() -> dict[str, str]:
-    return {"head": "abc123", "dirty": "clean", "layout": "1"}
+    return {"head": "abc123", "dirty": "clean", "layout": str(horizon_package.PACKAGE_LAYOUT_VERSION)}
 
 
 def test_package_paths_follow_configuration(tmp_path: Path) -> None:
@@ -68,6 +68,7 @@ def test_ensure_horizon_package_builds_installable_package(tmp_path: Path, monke
     assert prefix == horizon_package.horizon_package_prefix(root, "RelWithDebInfo")
     assert [call[0][0] for call in calls] == ["cmake", "cmake", "cmake"]
     configure = calls[0][0]
+    assert "-DCMAKE_POSITION_INDEPENDENT_CODE=ON" in configure
     assert "-DHORIZON_BUILD_OCARINA=ON" in configure
     assert "-DHORIZON_BUILD_TOOLS=ON" in configure
     assert "-DHORIZON_INSTALL_PACKAGE=ON" in configure

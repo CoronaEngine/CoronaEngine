@@ -20,16 +20,11 @@ uint2 Visualizer::resolution() const noexcept {
 }
 
 void Visualizer::init() noexcept {
-#define ALLOCATE(member, Type, num)                                             \
-    member.set_bindless_array(pipeline()->bindless_array());                    \
-    member.set_buffer(device().create_list<Type>(10000, "Visualizer::" #member)); \
-    member.register_self();
-
-    ALLOCATE(line_segments_, LineSegment, 10000)
-    ALLOCATE(shading_frames_, float3x4, 100)
-    ALLOCATE(geometry_normals_, LineSegment, 100)
-
-#undef ALLOCATE
+    auto &table = pipeline()->bindless_array();
+    constexpr uint capacity = 10000u;
+    line_segments_.allocate(device(), table, capacity, "Visualizer::line_segments_");
+    shading_frames_.allocate(device(), table, capacity, "Visualizer::shading_frames_");
+    geometry_normals_.allocate(device(), table, capacity, "Visualizer::geometry_normals_");
     clear();
 }
 
@@ -101,25 +96,14 @@ void Visualizer::draw_line_segment(LineSegment ls, float3 color,
 }
 
 void Visualizer::draw_rays(float4 *data) const noexcept {
-    static vector<LineSegment> host;
-    host.resize(line_segments_.capacity());
-    stream() << line_segments_.storage_segment().download(host.data(), false);
-    uint count = line_segments_.host_count();
-
-    for (int index = 0; index < count; ++index) {
-        LineSegment ls = host[index];
+    for (const auto &ls : line_segments_.readback(stream())) {
         draw_line_segment(ls, color_, data);
     }
 }
 
 void Visualizer::draw_frames(ocarina::float4 *data) const noexcept {
-    static vector<float3x4> host;
-    host.resize(shading_frames_.capacity());
-    stream() << shading_frames_.storage_segment().download(host.data(), false);
-    uint count = shading_frames_.host_count();
     static constexpr std::array colors = {float3{1, 0, 0}, float3{0, 1, 0}, float3{0, 0, 1}};
-    for (int index = 0; index < count; ++index) {
-        float3x4 mat = host[index];
+    for (const auto &mat : shading_frames_.readback(stream())) {
         float3 org = mat[0];
         for (int i = 1; i < 4; ++i) {
             float3 color = colors[i - 1];
@@ -132,15 +116,8 @@ void Visualizer::draw_frames(ocarina::float4 *data) const noexcept {
 }
 
 void Visualizer::draw_normals(ocarina::float4 *data) const noexcept {
-    static vector<LineSegment> host;
-    host.resize(geometry_normals_.capacity());
-    stream() << geometry_normals_.storage_segment().download(host.data(), false);
-    uint count = geometry_normals_.host_count();
-
-    for (int index = 0; index < count; ++index) {
-        LineSegment ls = host[index];
-        ls = scaling(ls);
-        draw_line_segment(ls, color_, data);
+    for (const auto &ls : geometry_normals_.readback(stream())) {
+        draw_line_segment(scaling(ls), color_, data);
     }
 }
 

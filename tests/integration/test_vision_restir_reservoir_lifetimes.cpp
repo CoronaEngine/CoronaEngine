@@ -62,7 +62,7 @@ inline void check_restore(Pipeline& pipeline) {
     // sizeof(T) changes GPU records, not the host Buffer<T> metadata layout.
     static_assert(sizeof(RegistrableBuffer<StablePlaneData>)==sizeof(RegistrableBuffer<float4>));
     static_assert(alignof(RegistrableBuffer<StablePlaneData>)==alignof(RegistrableBuffer<float4>));
-    const uint first=pipeline.bindless_array()->buffer_num();
+    const uint first=pipeline.bindless_array().buffer_num();
     RestoreProbe fresh, restored_empty;
     restored_empty.restore(&fresh);
     if(restored_empty.stable_planes().size()!=0u || !restored_empty.stable_raw_outputs_retained() ||
@@ -84,9 +84,9 @@ inline void check_restore(Pipeline& pipeline) {
     }
     previous.init_buffer_impl(previous.stable_planes(),false,"H2 restore fixture",StablePlaneCount,1u);
     previous.manage_stable_plane_buffers(false,false,true,false);
-    const auto handle=previous.stable_planes().handle();
+    const auto handle=previous.stable_planes().native();
     const auto count=previous.stable_planes().size();
-    const auto direct_handle=previous.stable_direct().handle(), indirect_handle=previous.stable_indirect().handle();
+    const auto direct_handle=previous.stable_direct().native(), indirect_handle=previous.stable_indirect().native();
     const auto direct_index=previous.stable_direct().index().hv(), indirect_index=previous.stable_indirect().index().hv();
     if(!negative.empty()) {
         // Root runs this as an expected-failing subprocess. No GPU work follows
@@ -96,16 +96,16 @@ inline void check_restore(Pipeline& pipeline) {
         throw std::runtime_error("H2 restore wrongly accepted a legacy SP allocation tag");
     }
     restored.restore(&previous);
-    if(restored.stable_planes().handle()!=handle || restored.stable_planes().size()!=count ||
+    if(restored.stable_planes().native()!=handle || restored.stable_planes().size()!=count ||
        !restored.stable_planes().name().ends_with(" [surface-motion-history-v5]"))
         throw std::runtime_error("H2 compatible restore failed to move the existing SP allocation");
     if(restored.stable_raw_outputs_retained() || !restored.compact_coverage_history() || restored.stable_plane_history_retained() ||
-       restored.stable_direct().handle()!=direct_handle || restored.stable_indirect().handle()!=indirect_handle ||
+       restored.stable_direct().native()!=direct_handle || restored.stable_indirect().native()!=indirect_handle ||
        restored.stable_direct().index().hv()!=direct_index || restored.stable_indirect().index().hv()!=indirect_index ||
        restored.stable_direct().size()!=StablePlaneCount || restored.stable_indirect().size()!=StablePlaneCount)
         throw std::runtime_error("Compatible v5 restore must preserve suppressed raw mode and registered stubs");
-    ByteBufferView empty{handle_ty{0u},0u};
-    const uint end=pipeline.bindless_array()->buffer_num();
+    ByteBufferView empty{};
+    const uint end=pipeline.bindless_array().buffer_num();
     for(uint slot=first;slot<end;++slot) pipeline.bindless_array().set_buffer(slot,empty);
 }
 inline void run(Pipeline& pipeline) {
@@ -288,8 +288,8 @@ void check_radiance_storage(vision::Pipeline& pipeline, const char *kind) {
         for(uint i=0u;i<n;++i) for(uint k=0u;k<4u;++k)
             require(std::bit_cast<uint>(downloaded[i][k])==actual[4u*i+k],"ReSTIR radiance CPU diagnostic decode differs");
         if(compact) {
-            const auto desc=pipeline.bindless_array()->buffer_view(di->raw_radiance().index().hv());
-            require(desc.size==size_t(n)*8u && di->radiance()->view().size()==0u,
+            const auto desc=pipeline.bindless_array().byte_buffer_view(di->raw_radiance().index().hv());
+            require(desc.size()==size_t(n)*8u && di->radiance()->view().size()==0u,
                     "Compact ReSTIR output must own only one 8-byte-per-pixel buffer");
             std::vector<uint2> words(n);
             pipeline.stream()<<di->raw_radiance().view().download(words.data())<<synchronize()<<commit();
@@ -314,7 +314,7 @@ void check_radiance_storage(vision::Pipeline& pipeline, const char *kind) {
         exercise(true); exercise(false); exercise(true);
     }
     pipeline.change_resolution(original_resolution); di->update_resolution(original_resolution); exercise(true);
-    ByteBufferView empty{handle_ty{0u},0u};
+    ByteBufferView empty{};
     for(uint slot=first_slot;slot<pipeline.bindless_array().buffer_num();++slot)
         pipeline.bindless_array().set_buffer(slot,empty);
     di.reset(); pipeline.invalidate();

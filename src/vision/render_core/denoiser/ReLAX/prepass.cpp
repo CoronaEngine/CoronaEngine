@@ -13,8 +13,8 @@ void Filter::compile_prepass(Device &device) {
             Float npd = 1.f / atan(lobe_tan(1.f, .75f));
             Float nps = 1.f / max(atan(lobe_tan(center.normal_roughness.w, .75f)), .5f / 255.f);
             Int radius = select(p.settings.reconstruction == 2u, 2, 1);
-            $for(y, -2, 3) {
-                $for(x, -2, 3) {
+            $for(Int y = -2; y < 3; ++y) {
+                $for(Int x = -2; x < 3; ++x) {
                     $if((x != 0 || y != 0) && abs(x) <= radius && abs(y) <= radius && inside(pos + make_int2(x, y), p.size)) {
                         Uint tap = pixel_index(pos + make_int2(x, y), p.size);
                         auto g = load_guide(p, tap);

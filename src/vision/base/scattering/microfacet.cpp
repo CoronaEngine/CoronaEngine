@@ -168,7 +168,10 @@ template<EPort p>
                             ocarina::abs(dot(wi, wh) * dot(wo, wh)) * ocarina::sqr(eta);
     oc_float<p> denom = ocarina::sqr(dot(wi, wh) * eta + dot(wo, wh)) * ocarina::abs(cos_theta_i * cos_theta_o);
     oc_float<p> ft = numerator / denom;
-    oc_float<p> factor = tm == Radiance ? ocarina::rcp(ocarina::sqr(eta)) : 1.f;
+    oc_float<p> factor = 1.f;
+    if (tm == Radiance) {
+        factor = ocarina::rcp(ocarina::sqr(eta));
+    }
     /// consider that the result of cos_theta_i * cos_theta_o could be zero
     ft = ocarina::select(denom == 0.f, 0.f, ft);
     return ft * factor;

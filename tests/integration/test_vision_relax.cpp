@@ -1,6 +1,6 @@
 #include "render_core/denoiser/ReLAX/utils.h"
 #include "render_core/integrator/restir/denoiser_signals.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -155,7 +155,7 @@ int main(int argc, char **argv) {
     try {
         using namespace ocarina;
         Env::set_valid_check(false);
-        auto device = RHIContext::instance().create_device();
+        auto device = Device{};
         auto stream = device.create_stream();
         const std::string_view group = argc > 1 ? argv[1] : "helpers";
         if (group == "helpers") check_helpers(device, stream);

@@ -6,6 +6,7 @@
 
 #include "GUI.h"
 #include "dsl/dsl.h"
+#include "gpu_runtime/polymorphic.h"
 #include "window/GUI/widgets.h"
 
 namespace vision {

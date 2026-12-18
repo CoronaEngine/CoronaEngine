@@ -105,7 +105,7 @@ constexpr const char *kPrincipledJson = R"json(
 
 float3 evaluate_material(Device &device, PolymorphicGUI<SP<Material>> &material_set, uint material_id) {
     Stream stream = device.create_stream();
-    Buffer<float3> buffer = device.create_buffer<float3>(1u, "test_material_reset_result");
+    GpuBuffer<float3> buffer = device.create_buffer<float3>(1u, "test_material_reset_result");
 
     Kernel kernel = [&](BufferVar<float3> out, Uint encoded_id) {
         SampledWavelengths swl = make_test_swl();
@@ -142,7 +142,7 @@ bool is_finite_vec(float3 value) {
 }// namespace
 
 int main() {
-    auto device = RHIContext::instance().create_device();
+    auto device = Device{};
     Global::instance().set_device(&device);
 
     PipelineDesc desc;

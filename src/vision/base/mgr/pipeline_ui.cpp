@@ -54,7 +54,7 @@ bool PipelineUI::render(Widgets *widgets) noexcept {
         widgets->check_box("hotfix", &show_hotfix_);
         widgets->check_box("output setting", &show_output_);
         widgets->button_click("clear cache", [&] {
-            RHIContext::instance().clear_cache();
+            ocarina::gpu::clear_shader_cache();
         });
     });
     if (show_scene_data_) {
@@ -193,8 +193,12 @@ void PipelineUI::render_hotfix(Widgets *widgets) noexcept {
 }
 
 void PipelineUI::render_stats(Widgets *widgets) noexcept {
-    auto tex_size = MemoryStats::instance().tex_size();
-    auto buffer_size = MemoryStats::instance().buffer_size();
+    const auto allocations = MemoryStats::instance().snapshot();
+    size_t tex_size{}, buffer_size{};
+    for (const auto &entry : allocations) {
+        if (entry.kind == ocarina::GpuAllocation::Kind::Texture) tex_size += entry.size;
+        else buffer_size += entry.size;
+    }
     BindlessStats bindless_stats = pipeline_->bindless_stats();
     size_t tex_slot_mem_size = bindless_stats.texture_slot_mem_size;
     size_t buffer_slot_mem_size = bindless_stats.buffer_slot_mem_size;
@@ -203,21 +207,22 @@ void PipelineUI::render_stats(Widgets *widgets) noexcept {
     widgets->use_window(label, [&] {
         widgets->use_folding_header("texture stats", [&] {
             widgets->text("total texture size is %s", bytes_string(tex_size).c_str());
-            MemoryStats::instance().foreach_tex_info([&](auto data) {
-                double percent = double(data.size()) / tex_size;
+            for (const auto &data : allocations) {
+                if (data.kind != ocarina::GpuAllocation::Kind::Texture) continue;
+                const double percent = tex_size ? 100.0 * data.size / tex_size : 0.0;
                 widgets->text(ocarina::format("size {}, percent {:.2f} %%, tex name {}\n",
-                                              bytes_string(data.size()), percent * 100, data.name));
-            });
+                                              bytes_string(data.size), percent, data.name));
+            }
         });
 
         widgets->use_folding_header("buffer stats", [&] {
             widgets->text("total buffer size is %s", bytes_string(buffer_size).c_str());
-            MemoryStats::instance().foreach_buffer_info([&](auto data) {
-                double percent = double(data.size) / buffer_size;
+            for (const auto &data : allocations) {
+                if (data.kind != ocarina::GpuAllocation::Kind::Buffer) continue;
+                const double percent = buffer_size ? 100.0 * data.size / buffer_size : 0.0;
                 widgets->text(ocarina::format("size {}, percent {:.2f} %%, block {}\n",
-                                              bytes_string(data.size), percent * 100,
-                                              data.name));
-            });
+                                              bytes_string(data.size), percent, data.name));
+            }
         });
 
         widgets->use_folding_header("mesh stats", [&] {
@@ -230,12 +235,9 @@ void PipelineUI::render_stats(Widgets *widgets) noexcept {
         });
 
         widgets->use_folding_header("bindless_array stats", [&] {
-            size_t max_slot_num = BindlessArray::max_slot_num();
-
             widgets->text(ocarina::format("bindless buffer num is {}", bindless_stats.buffer_num));
             widgets->text(ocarina::format("bindless tex num is {}", bindless_stats.texture_num));
-            widgets->text(ocarina::format("max slot num is {}", max_slot_num));
-            widgets->text(ocarina::format("bindless slot men size is {}",
+            widgets->text(ocarina::format("bindless slot memory size is {}",
                                           bytes_string(tex_slot_mem_size + buffer_slot_mem_size)));
         });
     });

@@ -7,7 +7,7 @@ namespace vision {
 // Supplies the physical primary's material flags when GI runs without DI.
 class GIReceiver final : public Toolkit {
 private:
-    Buffer<uint> primary_flags_;
+    GpuBuffer<uint> primary_flags_;
     Shader<void(uint)> prepare_;
 
 public:

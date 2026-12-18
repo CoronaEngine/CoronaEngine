@@ -53,7 +53,7 @@ public:
         alias_table_->upload_immediately();
     }
 
-    void prepare(BindlessArray &bindless_array, Device &device) noexcept override {
+    void prepare(GpuBindlessArray &bindless_array, Device &device) noexcept override {
         LightSampler::prepare(bindless_array, device);
         prepare_alias_table();
     }

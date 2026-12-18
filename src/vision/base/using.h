@@ -13,12 +13,7 @@
 #include "math/geometry.h"
 #include "math/matrix_types.h"
 #include "dsl/dsl.h"
-#include "rhi/resources/dynamic_buffer.h"
-
-namespace ocarina {
-class Device;
-class RHIContext;
-}
+#include "gpu_runtime/scene_data.h"
 
 namespace vision {
 
@@ -106,7 +101,6 @@ using ocarina::DynamicModule;
 using ocarina::thread_safety;
 using ocarina::ptr_t;
 using ocarina::Device;
-using ocarina::RHIContext;
 using ocarina::DataAccessor;
 
 // ============================================================
@@ -242,16 +236,19 @@ using ocarina::Encodable;
 // GPU / RHI types
 // ============================================================
 using ocarina::Buffer;
+using ocarina::GpuBuffer;
+using ocarina::GpuByteBuffer;
+using ocarina::ByteBuffer;
 using ocarina::BufferView;
 using ocarina::ByteBufferView;
 using ocarina::Image;
 using ocarina::Texture2D;
+using ocarina::GpuTexture2D;
 using ocarina::Texture3D;
+using ocarina::GpuTexture3D;
 using ocarina::Accel;
 using ocarina::Stream;
 using ocarina::CommandBatch;
-using ocarina::Command;
-using ocarina::BufferUploadCommand;
 using ocarina::Shader;
 using ocarina::Callable;
 using ocarina::Kernel;
@@ -263,7 +260,7 @@ using ocarina::float3_array;
 using ocarina::float4_array;
 using ocarina::uint_array;
 using ocarina::int_array;
-using ocarina::BindlessArray;
+using ocarina::GpuBindlessArray;
 
 // ============================================================
 // Memory / Resource management
@@ -274,13 +271,11 @@ using ocarina::RegistrableManaged;
 using ocarina::RegistrableTexture3D;
 using ocarina::RegistrableCountedBuffer;
 using ocarina::EncodedData;
-using ocarina::BufferDesc;
 
 // ============================================================
 // Other types
 // ============================================================
 using ocarina::Type;
-using ocarina::RHIResource;
 using ocarina::array_float3;
 using ocarina::type_dimension_v;
 using ocarina::remove_device_t;

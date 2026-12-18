@@ -119,7 +119,7 @@ void install_srgb_spectrum(Pipeline &pipeline) {
 
 void test_material_energy(Device &device, const std::array<SP<Material>, kMaterialCount> &materials) {
     Stream stream = device.create_stream();
-    Buffer<float3> results = device.create_buffer<float3>(kMaterialCount, "material_energy");
+    GpuBuffer<float3> results = device.create_buffer<float3>(kMaterialCount, "material_energy");
     Kernel kernel = [&](BufferVar<float3> out) {
         SampledWavelengths swl = make_test_swl();
         auto frame = make_identity_frame();
@@ -133,7 +133,7 @@ void test_material_energy(Device &device, const std::array<SP<Material>, kMateri
             sampler->load_data();
             sampler->set_seed(make_uint2(i, 0u), 0u, 0u);
             SampledSpectrum energy = SampledSpectrum::zero(swl);
-            $for(sample_index, kSampleCount) {
+            $for(Uint sample_index = 0u; sample_index < kSampleCount; ++sample_index) {
                 auto sample = evaluator.sample(wo, sampler);
                 $if(sample.eval.pdf() > 0.f) { energy += sample.eval.safe_throughput(); };
             };
@@ -164,7 +164,7 @@ void test_material_energy(Device &device, const std::array<SP<Material>, kMateri
 }// namespace
 
 int main() {
-    auto device = RHIContext::instance().create_device();
+    auto device = Device{};
     Global::instance().set_device(&device);
     PipelineDesc desc;
     auto pipeline = make_shared<TestPipeline>(desc);

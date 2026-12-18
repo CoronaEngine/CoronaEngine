@@ -14,7 +14,7 @@ using namespace ocarina;
 SampledSpectrum Lobe::integral_albedo(const Float3 &wo, TSampler &sampler,
                                       const Uint &sample_num) const noexcept {
     SampledSpectrum ret = SampledSpectrum::zero(*swl());
-    $for(i, sample_num) {
+    $for(Uint i = 0u; i < sample_num; ++i) {
         BSDFSample bs = sample_local(wo, BxDFFlag::All, sampler, Importance);
         ScatterEval se = bs.eval;
         $if(se.pdf() > 0) {
@@ -322,7 +322,7 @@ Float DielectricLobe::eta_to_ratio_z(const Float &eta) noexcept {
 
 Float2 DielectricLobe::sample_lut(const Float3 &wo, const SampledSpectrum &eta) const noexcept {
     Uint idx = select_lut(eta);
-    const BindlessArray &ba = MaterialLut::instance().bindless_array(lut_name);
+    const GpuBindlessArray &ba = MaterialLut::instance().bindless_array(lut_name);
     Float x = to_ratio_x();
     Float y = abs_cos_theta(wo);
     Float z = eta_to_ratio_z(eta[0]);

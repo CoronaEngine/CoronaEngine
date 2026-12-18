@@ -5,7 +5,7 @@ add_library(vision-UI SHARED ${SOURCE_FILES})
 target_link_libraries(vision-UI PUBLIC
         vision-math
         Horizon::ocarina-include
-        Horizon::ocarina)
+        corona-gpu-runtime)
 
 set_target_properties(vision-UI PROPERTIES
         PUBLIC_HEADER "${HEADER_FILES}"

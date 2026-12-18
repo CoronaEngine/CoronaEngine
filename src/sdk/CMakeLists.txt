@@ -94,9 +94,12 @@ if(CORONA_SDK_SHARED)
                     DESTINATION ${CMAKE_INSTALL_BINDIR}
                     COMPONENT corona-sdk)
         endif()
-    endif()    # 运行时动态加载的插件（ocarina 后端、slang 模块、vision 反噪/滤镜）不在导入表里，
+    endif()
+    install(DIRECTORY "${Horizon_BUILTIN_SLANG_DIR}"
+            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    # 运行时动态加载的插件（slang 模块、vision 反噪/滤镜）不在导入表里，
     # 依赖扫描看不到；直接从构建的运行时目录整包收进来，排除 UI/Script 的重型运行时。
-    install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/"
+    install(DIRECTORY "$<TARGET_FILE_DIR:corona-gpu-runtime>/"
             DESTINATION ${CMAKE_INSTALL_BINDIR}
             COMPONENT corona-sdk
             FILES_MATCHING

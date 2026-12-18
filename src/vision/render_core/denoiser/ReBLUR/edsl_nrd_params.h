@@ -81,11 +81,11 @@ struct alignas(16) SharedConstants {
     uint gResetHistory{};
 };
 struct ImageDesc {
-    ulong texture{}, surface{};
+    // Keep both sampled and storage views until Horizon encodes this dispatch.
+    ocarina::Texture2D texture;
     uint2 size{};
     ImageDesc() = default;
-    ImageDesc(const Texture2D &image, uint2 extent)
-        : texture(image->descriptor().texture), surface(image->descriptor().surface), size(extent) {}
+    ImageDesc(const ocarina::Texture2D &image, uint2 extent) : texture(image), size(extent) {}
 };
 struct InputImages {
     ImageDesc t0; ImageDesc t1; ImageDesc t2; ImageDesc t3; ImageDesc t4; ImageDesc t5; ImageDesc t6; ImageDesc t7; ImageDesc t8; ImageDesc t9; ImageDesc t10; ImageDesc t11; ImageDesc t12; ImageDesc t13; ImageDesc t14; ImageDesc t15; ImageDesc t16; ImageDesc t17; ImageDesc t18; ImageDesc t19;
@@ -134,7 +134,7 @@ struct OutputImages {
     }
 };
 struct ComposeParam {
-    BufferDesc<float4> diffuse, specular, bypass, stable_radiance, output;
+    ocarina::Buffer<float4> diffuse, specular, bypass, stable_radiance, output;
     uint layer_count{1u}, layer_index{}, layered{};
     float direct_factor{1.f};
 };
@@ -155,12 +155,12 @@ struct Dispatch {
 };
 }
 OC_STRUCT(vision::reblur::edsl, SharedConstants, gWorldToClip, gViewToClip, gViewToWorld, gWorldToViewPrev, gWorldToClipPrev, gWorldPrevToWorld, gRotatorPre, gRotator, gRotatorPost, gFrustum, gFrustumPrev, gCameraDelta, gHitDistParams, gViewVectorWorld, gViewVectorWorldPrev, gMvScale, gAntilagParams, gResourceSize, gResourceSizeInv, gResourceSizeInvPrev, gRectSize, gRectSizeInv, gRectSizePrev, gResolutionScale, gResolutionScalePrev, gRectOffset, gSpecProbabilityThresholdsForMvModification, gJitter, gPrintfAt, gRectOrigin, gRectSizeMinusOne, gDisocclusionThreshold, gDisocclusionThresholdAlternate, gCameraAttachedReflectionMaterialID, gStrandMaterialID, gStrandThickness, gStabilizationStrength, gDebug, gOrthoMode, gUnproject, gDenoisingRange, gPlaneDistSensitivity, gFramerateScale, gMinBlurRadius, gMaxBlurRadius, gDiffPrepassBlurRadius, gSpecPrepassBlurRadius, gMaxAccumulatedFrameNum, gMaxFastAccumulatedFrameNum, gAntiFirefly, gLobeAngleFraction, gRoughnessFraction, gResponsiveAccumulationRoughnessThreshold, gHistoryFixFrameNum, gHistoryFixBasePixelStride, gMinRectDimMulUnproject, gUsePrepassNotOnlyForSpecularMotionEstimation, gSplitScreen, gSplitScreenPrev, gCheckerboardResolveAccumSpeed, gViewZScale, gFireflySuppressorMinRelativeScale, gMinHitDistanceWeight, gDiffMinMaterial, gSpecMinMaterial, gHasHistoryConfidence, gHasDisocclusionThresholdMix, gDiffCheckerboard, gSpecCheckerboard, gFrameIndex, gIsRectChanged, gResetHistory) {};
-OC_PARAM_STRUCT(vision::reblur::edsl, ImageDesc, texture, surface, size) {};
-OC_PARAM_STRUCT(vision::reblur::edsl, InputImages, t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19) {};
-OC_PARAM_STRUCT(vision::reblur::edsl, OutputImages, t0, t1, t2, t3, t4, t5, t6, t7) {};
-OC_PARAM_STRUCT(vision::reblur::edsl, ComposeParam, diffuse, specular, bypass, stable_radiance, output, layer_count, layer_index, layered, direct_factor) {};
-OC_PARAM_STRUCT(vision::reblur::edsl, BatchUnpackParam, diffuse0, specular0, diffuse1, specular1, diffuse2, specular2, composition) {};
-OC_PARAM_STRUCT(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, inputs_precleared) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, ImageDesc, texture, size) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, InputImages, t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, OutputImages, t0, t1, t2, t3, t4, t5, t6, t7) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, ComposeParam, diffuse, specular, bypass, stable_radiance, output, layer_count, layer_index, layered, direct_factor) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, BatchUnpackParam, diffuse0, specular0, diffuse1, specular1, diffuse2, specular2, composition) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, inputs_precleared) {};
 
 namespace vision::reblur::edsl {
 using PassShader = Shader<void(Dispatch)>;

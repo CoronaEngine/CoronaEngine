@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "scene.h"
 #include "renderer.h"
 #include "core/image/image.h"
@@ -54,7 +54,7 @@ protected:
     RendererDesc renderer_desc_{};
     SensorDesc sensor_desc_{};
     FrameBufferDesc frame_buffer_desc_{};
-    BindlessArray bindless_array_{};
+    GpuBindlessArray bindless_array_{};
     mutable Stream stream_;
     bool need_save_{false};
     OutputDesc output_desc_{};
@@ -179,10 +179,10 @@ public:
     }
     [[nodiscard]] BindlessStats bindless_stats() const noexcept {
         return {
-            .buffer_num = bindless_array().buffer_num(),
-            .texture_num = bindless_array().texture3d_num(),
-            .buffer_slot_mem_size = bindless_array()->buffer_slot_size(),
-            .texture_slot_mem_size = bindless_array()->tex3d_slot_size()};
+            .buffer_num = bindless_array_.buffer_num(),
+            .texture_num = bindless_array_.texture3d_num(),
+            .buffer_slot_mem_size = bindless_array_.buffer_slot_size(),
+            .texture_slot_mem_size = bindless_array_.tex3d_slot_size()};
     }
     [[nodiscard]] double frame_delta_ms() const noexcept { return delta_time_ * 1000.0; }
     [[nodiscard]] double avg_frame_delta_ms() const noexcept {

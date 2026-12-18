@@ -57,7 +57,7 @@ float dot(Float3 a, Float3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 namespace ocarina { using ::select; }
 #define $if if
 #define $else else
-#define $for(i, n) for (Uint i = 0; i < (n); ++i)
+#define $for for
 #define $break break
 void near(float actual, double expected, double tolerance, const char *message) {
     if (!std::isfinite(actual) || std::abs(actual-expected)>tolerance) {
@@ -539,10 +539,10 @@ def test_empty_boundary_view_does_not_capture_an_unallocated_gpu_buffer():
     functions = '\n'.join(_function(source, signature) for signature in [
         'MediumBoundaryEvent Geometry::trace_medium_boundary(', 'Uint Geometry::initial_medium('])
     program = r'''
-// DSL loops generate their body once even for a zero runtime trip count. This
-// narrow shim exposes accidental capture/read of an unallocated empty buffer.
+// Both boundary kernels record their loop body with an index even when the
+// runtime trip count is zero. A read during that recording must fail here.
 #undef $for
-#define $for(i,n) for(Uint i=0;i<std::max(1u,uint(n));++i)
+#define $for(...) for (Uint index = 0u; index < 1u; ++index)
 struct RayVar {
     const RayVar *operator->() const { return this; }
     Float t_max() const { return RayTMax; }

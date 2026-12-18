@@ -5,7 +5,7 @@
 #pragma once
 
 #include "math/basic_types.h"
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "dsl/dsl.h"
 #include "window/GUI/widgets.h"
 #include "base/node.h"

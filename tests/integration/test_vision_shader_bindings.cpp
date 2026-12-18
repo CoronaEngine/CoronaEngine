@@ -1,6 +1,9 @@
 #include "dsl/dsl.h"
-#include "rhi/context.h"
-#include "dsl/data/registrable.h"
+#include "gpu_runtime/scene_data.h"
+#ifdef _WIN32
+#include "math/ktm_bridge.h"
+#include <windows.h>
+#endif
 
 #include <filesystem>
 #include <iostream>
@@ -9,11 +12,239 @@
 
 void check_shader_comment_identity();
 
+namespace binding_test {
+struct WriteParams {
+    ocarina::Buffer<unsigned> data;
+    unsigned increment;
+};
+}
+VISION_GPU_PARAMS(binding_test, WriteParams, data, increment) {};
+
 namespace {
 using namespace ocarina;
 
 void expect(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+#ifdef _WIN32
+// Run in a fresh process. The failure occurs during DLL detach, after the hit
+// has already been read back, so the process exit code is part of the test.
+int check_ray_pipeline_exit() {
+    Device device;
+    if (!trace_capabilities(device.capabilities()).ray_tracing_pipeline) {
+        std::cout << "SKIP: native ray tracing pipeline unavailable\n";
+        return 77;
+    }
+    expect(GetModuleHandleW(L"VkLayer_khronos_validation.dll") != nullptr,
+           "ray pipeline exit regression requires VK_LAYER_KHRONOS_validation");
+    using Pipeline = ::RayTracePipeline<>;
+    using AS = Pipeline::AccelerationStructure;
+    constexpr auto storage = HardwareBuffer::Usage::StorageBuffer;
+    const std::vector<float3> vertices{make_float3(-1.f, -1.f, 0.f), make_float3(1.f, -1.f, 0.f),
+                                       make_float3(0.f, 1.f, 0.f)};
+    const std::vector<uint> indices{0u, 1u, 2u};
+    AS::TriangleRange range{};
+    range.vertexStride = sizeof(float3);
+    range.vertexCount = 3;
+    range.indexCount = 3;
+    range.triangleStride = 3 * sizeof(uint);
+    AS mesh, tlas;
+    auto stream = device.create_stream();
+    stream << mesh.build(HardwareBuffer(vertices, storage), HardwareBuffer(indices, storage), range);
+    const std::vector<Pipeline::Instance> instances{{mesh, bridge::as_ktm(make_float4x4(1.f))}};
+    stream << tlas.build(instances, true) << synchronize() << commit();
+    Accel scene{tlas};
+    auto hits = device.create_buffer<TriangleHit>(2);
+    Kernel kernel = [&](BufferVar<TriangleHit> out) {
+        Uint i = dispatch_id();
+        auto ray = make_ray(make_float3(cast<float>(i) * 4.f, 0.f, 1.f), make_float3(0.f, 0.f, -1.f));
+        out.write(i, scene.trace_closest(ray));
+    };
+    {
+        ShaderCompileOptions options;
+        options.trace_mode = TraceMode::RayTracingPipeline;
+        auto shader = device.compile(kernel, "ray-pipeline-exit", options);
+        stream << shader(hits).dispatch(2u);
+        // Drop the shader before submitting. The queued trace must keep the
+        // pipeline and its binding table alive until GPU completion.
+    }
+    TriangleHit hit[2]{};
+    stream << hits.download(hit) << synchronize() << commit();
+    expect(hit[0].inst_id == 0u && hit[1].inst_id == InvalidUI32,
+           "native ray pipeline must report one hit and one miss");
+    std::cout << "PASS: validated RayTracingPipeline dispatch and readback" << std::endl;
+    return 0;
+}
+#endif
+
+void check_compute_early_return(Device &device, Stream &stream) {
+    Kernel kernel = [](BufferVar<uint> output) {
+        Uint i = dispatch_id();
+        $if(i == 0u) {
+            output.write(i, 17u);
+            $return();
+        };
+        output.write(i, 42u);
+    };
+    auto shader = device.compile(kernel, "vision_compute_early_return");
+    auto output = device.create_buffer<uint>(2, "compute early return");
+    uint actual[2]{};
+    stream << shader(output).dispatch(2u) << output.download(actual) << synchronize() << commit();
+    expect(actual[0] == 17u && actual[1] == 42u,
+           "a bare compute return must exit only the matching invocation");
+    std::cout << "PASS: compute early return exits only the matching invocation\n";
+}
+
+void check_shared_submission(Device &device) {
+    auto vision = device.create_stream();
+    auto buffer = device.create_buffer<uint>(3, "shared dispatch slice");
+    auto middle = buffer.view(1, 1);
+    Kernel kernel = [](binding_test::WriteParamsVar p) {
+        p.data.write(0u, p.data.read(0u) + p.increment);
+    };
+    auto shader = device.compile(kernel, "vision_shared_dispatch");
+    uint initial[] = {11u, 41u, 22u};
+    auto upload = buffer.upload(initial);
+    initial[1] = 0;
+    auto owner = std::make_shared<int>(1);
+    std::weak_ptr<int> lifetime = owner;
+    vision << std::move(upload) << shader({middle.descriptor(), 1u}).dispatch(1u)
+           << retain_until_complete(std::move(owner)) << commit();
+    expect(!lifetime.expired(), "submission must hold resources until completion");
+
+    // Helicon consumes the EDSL allocation directly through the engine queue.
+    HardwareBuffer checked(1u, sizeof(uint), HardwareBuffer::Usage::StorageBuffer);
+    auto allocation = buffer.native();
+    EmbeddedShader::ArrayProxy<uint32_t> input(allocation), output(checked);
+    EmbeddedShader::CompilerOption options;
+    options.compileGLSL = false;
+    options.compileHLSL = false;
+    ComputePipeline verify([&] { output[0] = input[1] + input[1]; }, ktm::uvec3(1), options);
+    Corona::Gpu::Queue engine;
+    const auto produced = vision.last_submission();
+    engine.wait(produced);
+    auto done = engine << verify(1u) << Corona::Gpu::commit();
+    vision.wait(done);
+    uint result[3]{}, doubled{};
+    vision << buffer.download(result) << synchronize() << commit();
+    Corona::Gpu::Queue::wait_completed(done);
+    Corona::Gpu::Queue::wait_completed(produced);
+    expect(checked.copyToData(&doubled, sizeof(doubled)) && doubled == 84u,
+           "Helicon must wait for the Vision write to the shared buffer");
+    expect(result[0] == 11u && result[1] == 42u && result[2] == 22u,
+           "queued upload and structured buffer arguments must preserve slice offsets");
+    expect(lifetime.expired(), "completion must release retained owners");
+    std::cout << "PASS: Vision and engine exchange one GPU allocation across queues\n";
+}
+
+void check_registered_views(Device &device, Stream &stream) {
+    auto table = device.create_bindless_array();
+    RegistrableManaged<uint> input{table};
+    input.reset_all(device, 4u, "registered frames");
+    input.host_buffer() = {21u, 22u, 31u, 32u};
+    input.upload_immediately();
+    input.register_self(2u, 2u);
+    auto output = device.create_buffer<uint>(2u, "selected frame");
+    Kernel kernel = [&](BufferVar<uint> result) {
+        Uint i = dispatch_id();
+        result.write(i, input.read(i));
+    };
+    auto shader = device.compile(kernel, "registered_frame_view");
+    uint actual[2]{};
+    stream << shader(output).dispatch(2u) << output.download(actual) << synchronize() << commit();
+    expect(actual[0] == 31u && actual[1] == 32u, "registered frame must include its element offset");
+
+    const uint slot = input.index().hv();
+    input.register_self(0u, 2u);
+    stream << shader(output).dispatch(2u) << output.download(actual) << synchronize() << commit();
+    expect(input.index().hv() == slot && actual[0] == 21u && actual[1] == 22u,
+           "rebinding the first frame must reuse the slot and the compiled shader");
+
+    ByteBufferView bytes{ByteBuffer{input.view(2u, 2u).descriptor()}};
+    expect(bytes.size() == sizeof(actual), "the byte view must stay bounded to one frame");
+    bytes.download_immediately(actual);
+    expect(actual[0] == 31u && actual[1] == 32u, "the byte view must apply its offset exactly once");
+    input.clear_all();
+    expect(input.empty() && !input.device_buffer().valid() && input.name() == "registered frames",
+           "clearing managed storage must preserve the logical resource name");
+    std::cout << "PASS: registered and byte views preserve frame slices\n";
+}
+
+void check_counted_buffer(Device &device, Stream &stream) {
+    auto table = device.create_bindless_array();
+    RegistrableCountedBuffer<uint> list;
+    list.allocate(device, table, 3u, "bounded list");
+    list.clear_immediately();
+    Kernel append = [&] {
+        $for(Uint i = 0u; i < 5u; ++i) {
+            list.push_back(i + 11u);
+        };
+    };
+    auto shader = device.compile(append, "bounded_list_append");
+    stream << shader().dispatch(1u);
+    const auto values = list.readback(stream);
+    expect(values.size() == 3u && values[0] == 11u && values[1] == 12u && values[2] == 13u,
+           "overflow must preserve the counted buffer payload and its capacity");
+    list.clear_immediately();
+    expect(list.readback(stream).empty(), "clearing the counted buffer must reset its counter");
+
+    // The visualizer stores the position and the three shading axes in four columns.
+    RegistrableCountedBuffer<float3x4> frames;
+    frames.allocate(device, table, 1u, "shading frames");
+    frames.clear_immediately();
+    Kernel record = [&] {
+        Float3x4 frame = make_float3x4(make_float3(1.f, 2.f, 3.f), make_float3(4.f, 5.f, 6.f),
+                                       make_float3(7.f, 8.f, 9.f), make_float3(10.f, 11.f, 12.f));
+        frames.push_back(frame);
+    };
+    auto record_shader = device.compile(record, "shading_frame_append");
+    stream << record_shader().dispatch(1u);
+    const auto readback = frames.readback(stream);
+    expect(readback.size() == 1u && readback[0][0].x == 1.f && readback[0][2].y == 8.f &&
+               readback[0][3].z == 12.f, "shading frame columns must retain their native layout");
+    std::cout << "PASS: append and clear preserve counted buffer bounds\n";
+}
+
+void check_lut_boundaries(Device &device, Stream &stream) {
+    // Material tables address the full [0, 1] interval, including normal
+    // incidence. Repeat would blend opposite rows at both endpoints.
+    auto table = device.create_bindless_array();
+    RegistrableTexture3D lut{table};
+    lut.device_tex() = device.create_texture3d(make_uint3(2u), PixelStorage::FLOAT2, "sampler LUT");
+    float2 values[8]{};
+    for (unsigned i = 0; i < 8; ++i) values[i] = make_float2(i & 2u ? 6.f : 2.f);
+    lut.device_tex().upload_immediately(values);
+    lut.register_self();
+    auto output = device.create_buffer<float>(3u);
+    Kernel kernel = [&](BufferVar<float> result) {
+        Uint i = dispatch_id();
+        Float3 uvw = make_float3(0.25f, cast<float>(i) * 0.5f, 0.25f);
+        Float2 sample = table.tex3d_var(lut.index_var()).sample(2, uvw).as_vec2();
+        result.write(i, sample.x);
+    };
+    auto shader = device.compile(kernel, "material_lut_boundaries");
+    float actual[3]{};
+    stream << shader(output).dispatch(3u) << output.download(actual) << synchronize() << commit();
+    expect(actual[0] == 2.f && actual[1] == 4.f && actual[2] == 6.f,
+           "3D LUTs must interpolate internally and mirror at both boundaries");
+    std::cout << "PASS: material LUT endpoints and linear filtering\n";
+}
+
+void check_texture_stats(Device &device) {
+    auto &stats = MemoryStats::instance();
+    const size_t buffers = stats.buffer_size();
+    const size_t count = stats.snapshot().size();
+    {
+        auto texture = device.create_texture2d(make_uint2(4u, 2u), PixelStorage::FLOAT4, "stats image");
+        const auto live = stats.snapshot();
+        expect(live.size() == count + 1 && live.back().name == "stats image" &&
+                   live.back().kind == GpuAllocation::Kind::Texture && live.back().size == 8u * sizeof(float4),
+               "the live texture must report its name and pixel storage size");
+        expect(stats.buffer_size() == buffers, "buffer statistics must exclude texture memory");
+    }
+    expect(stats.snapshot().size() == count, "texture statistics must expire with the last owner");
+    std::cout << "PASS: texture statistics track resource lifetime independently of buffers\n";
 }
 
 void check_uniform_capture(Device &device, Stream &stream) {
@@ -88,7 +319,6 @@ void check_registered_buffer_identity(Device &device, Stream &stream) {
     uint first_value = 13u, second_value = 71u;
     first.upload_immediately(&first_value);
     second.upload_immediately(&second_value);
-    stream << table.update_slotSOA() << table.upload_handles() << synchronize() << commit();
     auto make_kernel = [](const RegistrableBuffer<uint> &input) {
         return Kernel{[&](BufferVar<uint> result) { result.write(0u, input.read(0u)); }};
     };
@@ -110,13 +340,22 @@ void check_registered_buffer_identity(Device &device, Stream &stream) {
 
 int main(int argc, char **argv) {
     try {
+#ifdef _WIN32
+        if (argc == 2 && std::string_view{argv[1]} == "--ray-pipeline-exit") return check_ray_pipeline_exit();
+#endif
         Env::set_valid_check(false);
         if (argc != 2 || std::string_view{argv[1]} != "--bindings-only") check_shader_comment_identity();
         if (argc == 2 && std::string_view{argv[1]} == "--comments-only") return 0;
-        auto device = RHIContext::instance().create_device();
+        auto device = Device{};
         auto stream = device.create_stream();
+        check_compute_early_return(device, stream);
+        check_shared_submission(device);
         check_uniform_capture(device, stream);
         check_registered_buffer_identity(device, stream);
+        check_registered_views(device, stream);
+        check_counted_buffer(device, stream);
+        check_lut_boundaries(device, stream);
+        check_texture_stats(device);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << "FAIL: " << error.what() << '\n';

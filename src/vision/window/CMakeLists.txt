@@ -12,7 +12,7 @@ set_target_properties(vision-window-base PROPERTIES
 
 add_library(vision-window SHARED ${HEADER_FILES} ${SOURCE_FILES})
 target_link_libraries(vision-window PUBLIC
-        Horizon::ocarina
+        corona-gpu-runtime
         vision-window-base
         Horizon::ocarina-include)
 target_link_libraries(vision-window PUBLIC

@@ -63,11 +63,11 @@ void EncodedObject::upload_immediately() noexcept {
     datas().upload_immediately();
 }
 
-BufferUploadCommand *EncodedObject::upload_sync() noexcept {
+CommandBatch EncodedObject::upload_sync() noexcept {
     return datas().upload_sync();
 }
 
-BufferUploadCommand *EncodedObject::upload() noexcept {
+CommandBatch EncodedObject::upload() noexcept {
     return datas().upload();
 }
 

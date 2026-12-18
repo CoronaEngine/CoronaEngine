@@ -3,7 +3,7 @@
 //
 
 #include "base/sampler.h"
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/mgr/pipeline.h"
 #include "math/util.h"
 

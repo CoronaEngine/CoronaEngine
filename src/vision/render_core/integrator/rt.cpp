@@ -27,20 +27,20 @@
 
 namespace vision {
 struct NativeReblurComposeParam {
-    BufferDesc<float4> di_diffuse, di_specular, di_bypass, gi_bypass, output;
-    BufferDesc<float4> gi_diffuse0, gi_specular0, gi_diffuse1, gi_specular1, gi_diffuse2, gi_specular2;
-    BufferDesc<uint4> gi_headers;
+    Buffer<float4> di_diffuse, di_specular, di_bypass, gi_bypass, output;
+    Buffer<float4> gi_diffuse0, gi_specular0, gi_diffuse1, gi_specular1, gi_diffuse2, gi_specular2;
+    Buffer<uint4> gi_headers;
     float direct_factor{1.f}, indirect_factor{1.f};
 };
 struct ReSTIRDILobeStageParam {
-    BufferDesc<float4> diffuse, specular, bypass;
+    Buffer<float4> diffuse, specular, bypass;
     float factor{1.f};
 };
 }
-OC_PARAM_STRUCT(vision, NativeReblurComposeParam, di_diffuse, di_specular, di_bypass,
+VISION_GPU_PARAMS(vision, NativeReblurComposeParam, di_diffuse, di_specular, di_bypass,
                 gi_bypass, output, gi_diffuse0, gi_specular0, gi_diffuse1, gi_specular1,
                 gi_diffuse2, gi_specular2, gi_headers, direct_factor, indirect_factor) {};
-OC_PARAM_STRUCT(vision, ReSTIRDILobeStageParam, diffuse, specular, bypass, factor) {};
+VISION_GPU_PARAMS(vision, ReSTIRDILobeStageParam, diffuse, specular, bypass, factor) {};
 
 namespace vision {
 namespace {
@@ -254,12 +254,14 @@ public:
 
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] bool jitter_primary_samples() const noexcept override {
+        // Explicit pixel-center sampling must also apply to accumulating ReBLUR
+        // views. ReSTIR DI rejects jittered receiver positions.
+        if (const char *value = std::getenv("VISION_RESTIR_PRIMARY_JITTER"); value && value[0] != '\0')
+            return value[0] != '0';
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
             return frame_buffer().enable_accumulation();
         }
-        if (const char *value = std::getenv("VISION_RESTIR_PRIMARY_JITTER"); value && value[0] != '\0')
-            return value[0] != '0';
         return frame_buffer().enable_accumulation() || (denoiser_enabled && (!di_settings_ || !di_settings_->open()));
     }
     void prepare() noexcept override {

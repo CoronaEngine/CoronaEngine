@@ -1,7 +1,7 @@
 #pragma once
 
 #include "base/mgr/scene.h"
-#include "rhi/device.h"
+#include "gpu_runtime/runtime.h"
 #include <algorithm>
 #include <bit>
 
@@ -62,7 +62,7 @@ class StandardMaterialInputs : private Toolkit {
     static constexpr uint AlphaTested = 16u;
     // Keep the stride used by shaders and buffers across GI hot reloads.
     static constexpr uint MaterialStride = 3u;
-    Buffer<uint4> metadata_;
+    GpuBuffer<uint4> metadata_;
     bool has_alpha_tested_{false};
 
 public:

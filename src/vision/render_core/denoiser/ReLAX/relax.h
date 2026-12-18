@@ -12,23 +12,23 @@
 namespace vision::relax {
 
 struct GuideParam {
-    BufferDesc<TriangleHit> visibility;
-    BufferDesc<StablePlaneData> planes;
-    BufferDesc<SurfaceData> surfaces;
-    BufferDesc<SurfaceExtend> extensions;
-    BufferDesc<float2> motion;
-    BufferDesc<float4> output;
-    BufferDesc<float4> diffuse, specular;
-    BufferDesc<float4> packed_diffuse, packed_specular;
+    Buffer<TriangleHit> visibility;
+    Buffer<StablePlaneData> planes;
+    Buffer<SurfaceData> surfaces;
+    Buffer<SurfaceExtend> extensions;
+    Buffer<float2> motion;
+    Buffer<float4> output;
+    Buffer<float4> diffuse, specular;
+    Buffer<float4> packed_diffuse, packed_specular;
     uint layered{}, stable{}, frame{};
 };
 struct PublishParam {
-    BufferDesc<float4> diffuse, specular, bypass;
-    BufferDesc<RadType4> direct, indirect;
+    Buffer<float4> diffuse, specular, bypass;
+    Buffer<RadType4> direct, indirect;
 };
 }
-OC_PARAM_STRUCT(vision::relax, GuideParam, visibility, planes, surfaces, extensions, motion, output, diffuse, specular, packed_diffuse, packed_specular, layered, stable, frame) {};
-OC_PARAM_STRUCT(vision::relax, PublishParam, diffuse, specular, bypass, direct, indirect) {};
+VISION_GPU_PARAMS(vision::relax, GuideParam, visibility, planes, surfaces, extensions, motion, output, diffuse, specular, packed_diffuse, packed_specular, layered, stable, frame) {};
+VISION_GPU_PARAMS(vision::relax, PublishParam, diffuse, specular, bypass, direct, indirect) {};
 
 namespace vision::relax {
 

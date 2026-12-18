@@ -116,7 +116,8 @@ Float jacobian(const Float3 &receiver, const Float3 &source,
     Float3 n = receiver - position, o = source - position;
     Float dn = length(n), od = length(o);
     Float cn = saturate(dot(normal, n / dn)), co = saturate(dot(normal, o / od));
-    return zero_if_nan_inf((cn * od * od) / (co * dn * dn));
+    const Float ratio = (cn * od * od) / (co * dn * dn);
+    return zero_if_nan_inf(ratio);
 }
 
 Bool validate_jacobian(Float &value) noexcept {
@@ -365,7 +366,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                         Int start = cast<int>(reuse.next_1d() * 8.f);
                         Uint uniform = native_jenkins(frame);
                         // No discarded lane may leave before the group boiling barriers.
-                        $for(i, 6u) {
+                        $for(Uint i = 0u; i < 6u; ++i) {
                             Bool fallback = i == 5u;
                             $if(fallback && param.restir_gi_fallback == 0u) { $continue; };
                             Int2 p = projected;
@@ -482,7 +483,7 @@ void ReSTIRGI::compile_spatial() noexcept {
                 surface.with_evaluator(sampled_wavelengths(), [&](const MaterialEvaluator &bsdf) {
                     selected_target = target(surface, input, &bsdf);
                     $if(input.M != 0u) { (void)restir_gi::combine(result, input, .5f, selected_target); };
-                    $for(i, count) {
+                    $for(Uint i = 0u; i < count; ++i) {
                         Int2 p = neighbor_pixel(i);
                         Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
                         auto neighbor_surface = read_pt_surface(n, frame);
@@ -1237,7 +1238,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             capture.active = receiver_written && sample.valid() && !delta && any(physical != make_float3(0.f));
             $if(capture.active) {
                 Float pdf = sample.eval.pdf();
-                fresh_scale *= ocarina::zero_if_nan_inf(sample.eval.f.vec3() / pdf);
+                fresh_scale *= ocarina::zero_if_nan_inf<Float3>(sample.eval.f.vec3() / pdf);
                 restir_gi_proposals_.write(index, make_float4(sample.wi, pdf));
                 if (buffer_endpoint) samples_.write(index, GISampleVar{});
             };
@@ -1267,7 +1268,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                 capture.first_scatter_transmission = dot(n, it.wo) * dot(n, sample.wi) < 0.f;
             };
             auto match_planes = [&] {
-                $for(plane, 3u) {
+                $for(Uint plane = 0u; plane < 3u; ++plane) {
                     $if(header[plane] == restir_gi::PrefixInvalid || header[plane] == restir_gi::PrefixQueued) { $continue; };
                     auto node = storage.read(plane, index);
                     $if(!matches_plane(it, hit, bounce, header[plane], node)) { $continue; };
@@ -1323,7 +1324,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             $if(gi_prefix_stable_emission_allowed(ideal_prefix, bounce + 1u, sampled_branch,
                 capture.first_reflection_covered_by_di)) {
                 Uint4 emission_header = signals ? header : storage.headers.read(index);
-                $for(plane, 3u) {
+                $for(Uint plane = 0u; plane < 3u; ++plane) {
                     $if(emission_header[plane] == restir_gi::PrefixInvalid || emission_header[plane] == restir_gi::PrefixQueued) { $continue; };
                     auto node = storage.read(plane, index);
                     $if(!restir_gi::pt_prefix_ideal_path(node)) { $continue; };
@@ -1584,12 +1585,12 @@ void ReSTIRGI::set_compact_radiance(bool compact) noexcept {
     if (radiance_prepared_ && compact == compact_radiance_) return;
     const string suffix = " [restir-gi-runtime-v8]";
     if (!radiance_->name().ends_with(suffix)) radiance_->set_name(radiance_->name() + suffix);
-    ByteBufferView empty{handle_ty{0u}, 0u};
+    ByteBufferView empty{};
     if (radiance_prepared_) {
         // remove_buffer renumbers later slots; preserve their captured indices.
         if (compact_radiance_) {
             pipeline()->bindless_array().set_buffer(raw_radiance_.index().hv(), empty);
-            raw_radiance_.super().destroy();
+            raw_radiance_.super().reset();
         } else {
             frame_buffer().unregister(radiance_);
             pipeline()->bindless_array().set_buffer(radiance_->index().hv(), empty);
@@ -1687,8 +1688,8 @@ bool ReSTIRGI::set_native_reblur_enabled(bool enabled) noexcept {
     }
     invalidate_history();
     if (!enabled && native_reblur_diffuse_.size() != 0u) {
-        native_reblur_diffuse_.destroy(); native_reblur_specular_.destroy();
-        native_reblur_motion_y_.destroy();
+        native_reblur_diffuse_.reset(); native_reblur_specular_.reset();
+        native_reblur_motion_y_.reset();
     }
     return true;
 }

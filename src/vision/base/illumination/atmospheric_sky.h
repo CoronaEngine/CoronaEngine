@@ -40,7 +40,7 @@ class AtmosphericSky {
             };
             Float2 view_depth = make_float2(0.f);
             Float3 radiance = make_float3(0.f);
-            $for(i, steps) {
+            $for(Uint i = 0u; i < steps; ++i) {
                 const Float3 p = origin + view * ((cast<float>(i) + .5f) * step);
                 const Float2 segment = density(p) * step;
                 const Float radius = length(p);
@@ -50,7 +50,7 @@ class AtmosphericSky {
                 $if(along_sun >= 0.f || along_sun*along_sun < ground) {
                     const Float exit = -along_sun + sqrt(max(along_sun*along_sun + (top-radius)*(top+radius), 0.f));
                     Float2 sun_depth = make_float2(0.f);
-                    $for(j, sun_steps) {
+                    $for(Uint j = 0u; j < sun_steps; ++j) {
                         const Float a = cast<float>(j) / float(sun_steps);
                         const Float z = (cast<float>(j) + 1.f) / float(sun_steps);
                         const Float mid = .5f * (a*a + z*z) * exit;

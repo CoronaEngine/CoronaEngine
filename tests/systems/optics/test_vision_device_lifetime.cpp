@@ -1,8 +1,7 @@
-// Exercise the real Optics shutdown path with a CPU-only Device handle/deleter.
-// No backend plugin or GPU device is created by this test.
+// Supplying a capability snapshot keeps this shutdown test independent of Vulkan.
 #include <systems/optics/optics_system.h>
 #include "base/mgr/global.h"
-#include "rhi/device.h"
+#include "gpu_runtime/runtime.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -13,7 +12,6 @@
 namespace Corona::Systems {
 struct VisionDeviceLifetimeTest {
     static inline std::vector<std::string> events;
-    static inline int handle_token;
 
     static void require(bool condition, const char* message) {
         if (!condition) {
@@ -22,20 +20,14 @@ struct VisionDeviceLifetimeTest {
         }
     }
 
-    static void destroy_device(ocarina::Device::Impl* handle) {
-        require(handle == reinterpret_cast<ocarina::Device::Impl*>(&handle_token),
-                "unexpected device deleter handle");
-        events.emplace_back("device");
-    }
-
     static void attach_device(OpticsSystem& optics, bool initialized) {
-        // Opaque sentinel: only stored and passed to our deleter, never dereferenced.
-        optics.vision_device_ = std::make_unique<ocarina::Device>(
-            ocarina::Device::Handle{reinterpret_cast<ocarina::Device::Impl*>(&handle_token), &destroy_device});
+        optics.vision_device_ = std::make_unique<ocarina::Device>(ocarina::TargetCapabilities{});
         optics.vision_initialized_ = initialized;
         vision::Global::instance().set_device(optics.vision_device_.get());
         auto resource = std::shared_ptr<Vision::VisionSceneResource>(
-            new Vision::VisionSceneResource{}, [](auto* value) {
+            new Vision::VisionSceneResource{}, [&optics, expected = optics.vision_device_.get()](auto* value) {
+                require(optics.vision_device_.get() == expected,
+                        "scene resources must retire before the Vision device is detached");
                 events.emplace_back("scene");
                 delete value;
             });
@@ -53,17 +45,15 @@ struct VisionDeviceLifetimeTest {
         require(events == std::vector<std::string>{"scene"} && optics.vision_device_,
                 "scene unload destroyed the reusable compute device");
         optics.shutdown_vision_backend();
-        require(events == std::vector<std::string>{"scene", "device"},
-                "shutdown did not explicitly destroy the device after scene resources");
+        require(events == std::vector<std::string>{"scene"}, "shutdown released the scene twice");
         require(!optics.vision_device_ && !optics.vision_initialized_, "shutdown left stale owner state");
         optics.shutdown_vision_backend();
-        require(events.size() == 2, "repeated shutdown double-destroyed the device");
+        require(events.size() == 1 && !optics.vision_device_, "repeated shutdown changed owner state");
 
         events.clear();
         attach_device(optics, false); // Device creation succeeded but scene initialization failed.
         optics.shutdown_vision_backend();
-        require(events == std::vector<std::string>{"scene", "device"},
-                "partial initialization leaked the device or released it before dependents");
+        require(events == std::vector<std::string>{"scene"}, "partial initialization leaked the scene");
         require(!optics.vision_device_ && !optics.vision_initialized_, "partial shutdown left stale state");
         std::cout << "Vision device lifetime CPU tests passed\n";
     }

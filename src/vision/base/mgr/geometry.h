@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/shape.h"
 #include "base/color/spectrum.h"
 #include "base/scattering/interaction.h"
@@ -48,10 +48,10 @@ namespace vision {
 class GeometryData {
 private:
     Device *device_{};
-    BindlessArray *bindless_array_{};
+    GpuBindlessArray *bindless_array_{};
     RegistrableManaged<InstanceData> instances_;
     RegistrableManaged<MeshHandle> mesh_handles_;
-    Buffer<SkinningVertex> skinning_vertices_;
+    ocarina::GpuBuffer<SkinningVertex> skinning_vertices_;
     vector<uint> skinning_vertex_offsets_;
     bool upload_skinning_vertices_{};
 
@@ -61,7 +61,7 @@ private:
     vector<Mesh *> meshes_;
 
 public:
-    GeometryData(Device &device, BindlessArray &bindless) noexcept;
+    GeometryData(Device &device, GpuBindlessArray &bindless) noexcept;
     void add_instance(InstanceData instance) noexcept;
     void add_mesh_handle(MeshHandle handle) noexcept;
     void reset_gpu_buffers() noexcept;
@@ -69,8 +69,8 @@ public:
     void clear_all() noexcept;
     [[nodiscard]] Device &device() noexcept { return *device_; }
     [[nodiscard]] const Device &device() const noexcept { return *device_; }
-    [[nodiscard]] BindlessArray &bindless_array() noexcept { return *bindless_array_; }
-    [[nodiscard]] const BindlessArray &bindless_array() const noexcept { return *bindless_array_; }
+    [[nodiscard]] GpuBindlessArray &bindless_array() noexcept { return *bindless_array_; }
+    [[nodiscard]] const GpuBindlessArray &bindless_array() const noexcept { return *bindless_array_; }
     OC_MAKE_MEMBER_GETTER(instances, &)
     OC_MAKE_MEMBER_GETTER(mesh_handles, &)
     OC_MAKE_MEMBER_GETTER(skinning_vertices, &)
@@ -90,15 +90,34 @@ public:
     void clear_meshes() noexcept;
 };
 
+// Kernels capture one logical scene slot. A transform update replaces the
+// immutable native TLAS or TinyBVH scene behind that slot before the next encode.
+class GeometryAccel {
+    struct State;
+    std::unique_ptr<State> state_;
+    ocarina::MemoryBlock binding_;
+    [[nodiscard]] const ocarina::Expression *expression() const noexcept;
+
+public:
+    GeometryAccel();
+    ~GeometryAccel();
+    void clear();
+    void build(GeometryData &data, Stream &stream, const vector<bool> *dirty_meshes = nullptr);
+    [[nodiscard]] size_t mesh_num() const noexcept;
+    [[nodiscard]] size_t vertex_num() const noexcept;
+    [[nodiscard]] size_t triangle_num() const noexcept;
+    [[nodiscard]] TriangleHitVar trace_closest(const RayVar &ray) const noexcept;
+    [[nodiscard]] TriangleHitVar trace_closest(const RayVar &ray, Float &distance) const noexcept;
+    [[nodiscard]] Bool trace_occlusion(const RayVar &ray) const noexcept;
+};
+
 class GeometryGpuResource {
 private:
     Device *device_{};
-    BindlessArray bindless_array_;
+    GpuBindlessArray bindless_array_;
     GeometryData data_;
-    ocarina::Accel accel_;
+    GeometryAccel accel_;
     vector<uint> accel_mesh_ids_;
-    // Non-owning mesh command handles, invalidated whenever accel_ is cleared.
-    vector<ocarina::handle_ty> blas_meshes_;
     uint64_t build_count_{0};
     uint64_t visibility_revision_{0};
 
@@ -116,7 +135,6 @@ public:
     OC_MAKE_MEMBER_GETTER(data, &)
     OC_MAKE_MEMBER_GETTER(accel, &)
     OC_MAKE_MEMBER_GETTER(accel_mesh_ids, &)
-    OC_MAKE_MEMBER_GETTER(blas_meshes, &)
     OC_MAKE_MEMBER_GETTER(build_count, )
     void record_build() noexcept { ++build_count_; }
     OC_MAKE_MEMBER_GETTER(visibility_revision, )
@@ -143,10 +161,10 @@ public:
 
     [[nodiscard]] GeometryData *data() noexcept { return gpu_resource_ ? &gpu_resource_->data() : nullptr; }
     [[nodiscard]] const GeometryData *data() const noexcept { return gpu_resource_ ? &gpu_resource_->data() : nullptr; }
-    [[nodiscard]] ocarina::Accel &accel() noexcept { return gpu_resource_->accel(); }
-    [[nodiscard]] const ocarina::Accel &accel() const noexcept { return gpu_resource_->accel(); }
-    [[nodiscard]] BindlessArray &bindless_array() noexcept { return gpu_resource_->bindless_array(); }
-    [[nodiscard]] const BindlessArray &bindless_array() const noexcept { return gpu_resource_->bindless_array(); }
+    [[nodiscard]] GeometryAccel &accel() noexcept { return gpu_resource_->accel(); }
+    [[nodiscard]] const GeometryAccel &accel() const noexcept { return gpu_resource_->accel(); }
+    [[nodiscard]] GpuBindlessArray &bindless_array() noexcept { return gpu_resource_->bindless_array(); }
+    [[nodiscard]] const GpuBindlessArray &bindless_array() const noexcept { return gpu_resource_->bindless_array(); }
 
     void update_instances(const vector<SP<ShapeInstance>> &instances);
     void reset_device_buffer();

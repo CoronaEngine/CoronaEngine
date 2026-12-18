@@ -45,7 +45,7 @@ struct ReSTIRGIReservoir {
 };
 }// namespace vision
 
-OC_PARAM_STRUCT(vision, GIParam, camera_jitter, precise_lobes, denoiser_di_active, denoiser_di_factor, denoiser_gi_factor, max_age, spatial, N,
+VISION_GPU_PARAMS(vision, GIParam, camera_jitter, precise_lobes, denoiser_di_active, denoiser_di_factor, denoiser_gi_factor, max_age, spatial, N,
                 s_dot, s_depth, s_radius, temporal, history_limit,
                 t_dot, t_depth, restir_gi_bias_correction, restir_gi_final_visibility, restir_gi_final_mis,
                 restir_gi_permutation, restir_gi_fallback, restir_gi_vary_age, restir_gi_boiling, restir_gi_boiling_strength){};
@@ -91,11 +91,11 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
     Shader<void(GBufferParam, Buffer<uint>, ReSTIRGICameraParam)> restir_gi_prefix_build_;
     Shader<void(uint, Buffer<uint>)> restir_gi_initial_samples_;
-    ocarina::Buffer<path_cost::PathWorkCounters> path_work_counters_;
+    ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
-    mutable Buffer<float4> native_reblur_diffuse_, native_reblur_specular_;
-    mutable Buffer<float> native_reblur_motion_y_;
+    mutable GpuBuffer<float4> native_reblur_diffuse_, native_reblur_specular_;
+    mutable GpuBuffer<float> native_reblur_motion_y_;
 
     RegistrableBuffer<ReSTIRGIStorage> reservoirs_{pipeline()->bindless_array()};
     RegistrableBuffer<float2> neighbors_{pipeline()->bindless_array()};
@@ -104,16 +104,19 @@ class ReSTIRGI final : public ReSTIR {
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
     Shader<void(GIParam, uint, uint2)> spatial_shader_;
     Shader<void(uint)> pt_validation_;
-    Buffer<float4> pt_validation_output_;
+    GpuBuffer<float4> pt_validation_output_;
     mutable bool pt_validation_pending_{};
     uint2 extent_{};
     mutable uint previous_frame_{InvalidUI32}, previous_jitter_{InvalidUI32};
 
     [[nodiscard]] restir_gi::PrefixStorage prefix_storage() const noexcept {
         auto &bindings = pipeline()->bindless_array();
+        // Build and Fill reuse their kernels after a resize. Each dispatch
+        // covers the current image, which is the stride between plane layers.
+        const Uint2 extent = dispatch_dim().xy();
         return {bindings.buffer_var<ReSTIRGIPrefixPlane>(restir_gi_prefix_planes_.index_var()),
                 bindings.buffer_var<uint4>(restir_gi_prefix_headers_.index_var()),
-                bindings.buffer_var<float4>(restir_gi_prefix_stable_.index_var()), Uint{pipeline()->pixel_num()}, native_reblur_storage()};
+                bindings.buffer_var<float4>(restir_gi_prefix_stable_.index_var()), extent.x * extent.y, native_reblur_storage()};
     }
 
     void prepare_restir_gi_candidate_buffers() noexcept;

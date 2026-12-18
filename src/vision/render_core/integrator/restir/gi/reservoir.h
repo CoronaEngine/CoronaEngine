@@ -101,13 +101,13 @@ OC_STRUCT(vision,GIReservoir, weight_sum, C, W, sample) {
         // An overflowing incoming weight must not poison future history.
         weight = ocarina::select(ocarina::isnan(combined) || ocarina::isinf(combined), 0.f, weight);
         weight_sum += weight;
-        C = ocarina::zero_if_nan_inf(C + ocarina::max(ocarina::zero_if_nan_inf(new_C), 0.f));
+        C = ocarina::zero_if_nan_inf<oc_float<p>>(C + ocarina::max(ocarina::zero_if_nan_inf(new_C), 0.f));
         Bool ret = weight > 0.f && u * weight_sum < weight;
         sample = ocarina::select(ret, v, sample);
         return ret;
     }
     void truncation(oc_float<p> limit) noexcept {
-        oc_float<p> factor = ocarina::zero_if_nan_inf(limit / C);
+        oc_float<p> factor = ocarina::zero_if_nan_inf<oc_float<p>>(limit / C);
         C = ocarina::min(limit, C);
         weight_sum = ocarina::select(factor < 1.f, weight_sum * factor, weight_sum);
         W = ocarina::select(C > 0.f, W, 0.f);
@@ -117,11 +117,11 @@ OC_STRUCT(vision,GIReservoir, weight_sum, C, W, sample) {
         weight_sum = ocarina::select(occluded, 0.f, weight_sum);
     }
     [[nodiscard]] oc_float<p> cal_W(const oc_float<p> &p_hat) const noexcept {
-        oc_float<p> ret = ocarina::zero_if_nan_inf((weight_sum / C) / p_hat);
+        oc_float<p> ret = ocarina::zero_if_nan_inf<oc_float<p>>((weight_sum / C) / p_hat);
         return ocarina::select(p_hat > 0.f && C > 0.f, ocarina::max(ret, 0.f), 0.f);
     }
     void update_W_with_support(const oc_float<p> &p_hat, const oc_float<p> &normalization) noexcept {
-        oc_float<p> corrected = ocarina::zero_if_nan_inf((weight_sum / normalization) / p_hat);
+        oc_float<p> corrected = ocarina::zero_if_nan_inf<oc_float<p>>((weight_sum / normalization) / p_hat);
         W = ocarina::select(p_hat > 0.f && normalization > 0.f && C > 0.f,
                             ocarina::max(corrected, 0.f), 0.f);
         // C remains the stream confidence. Store its equivalent weight sum,

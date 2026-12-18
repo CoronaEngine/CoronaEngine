@@ -13,7 +13,7 @@ public:
                                                   const Uint &sample_num) const noexcept override {
         SampledSpectrum ret = SampledSpectrum::zero(*swl());
 
-        $for(i, sample_num) {
+        $for(Uint i = 0u; i < sample_num; ++i) {
             BSDFSample bs = sample_local(wo, BxDFFlag::All, sampler, Importance);
             ScatterEval se = bs.eval;
             $if(se.pdf() > 0) {

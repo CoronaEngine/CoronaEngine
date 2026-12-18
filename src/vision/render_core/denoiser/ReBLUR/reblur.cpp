@@ -8,7 +8,7 @@
 #include <cstring>
 #include <fstream>
 #ifdef VISION_REBLUR_EDSL
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #endif
 
 namespace vision::reblur {
@@ -432,7 +432,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         edsl::ComposeParam composition;
         const edsl::ComposeParam *compose = nullptr;
         auto matches = [](const auto &a, const auto &b) {
-            return a.handle() + a.offset_in_byte() == b.handle() + b.offset_in_byte() && a.size() == b.size();
+            return a.native() == b.native() && a.offset_in_byte() == b.offset_in_byte() && a.size() == b.size();
         };
         const bool defer_unpack = input.compose_only &&
             matches(input.lobe_signals.diffuse_radiance_hitdist, input.lobe_signals.output_diffuse) &&

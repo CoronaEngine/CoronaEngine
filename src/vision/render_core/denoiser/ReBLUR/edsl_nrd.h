@@ -13,7 +13,7 @@ class EdslReblur {
     struct Impl;
     std::unique_ptr<Impl> impl_;
 public:
-    using PackCommand = std::function<ocarina::Command *(const edsl::Dispatch &)>;
+    using PackCommand = std::function<CommandBatch(const edsl::Dispatch &)>;
     explicit EdslReblur(Device &device, bool compact_guide = false);
     ~EdslReblur();
     EdslReblur(const EdslReblur &) = delete;

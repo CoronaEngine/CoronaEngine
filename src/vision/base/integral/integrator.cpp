@@ -89,7 +89,10 @@ SampledSpectrum IlluminationIntegrator::direct_lighting(const Interaction &it, c
     }();
     ss = sf.sample(it.wo, sampler);
     Bool is_delta_light = ls.eval.pdf < 0;
-    Float weight = mis ? select(is_delta_light, 1.f, vision::MIS_weight<D>(ls.eval.pdf, scatter_eval.pdf())) : 1.f;
+    Float weight = 1.f;
+    if (mis) {
+        weight = select(is_delta_light, 1.f, vision::MIS_weight<D>(ls.eval.pdf, scatter_eval.pdf()));
+    }
     ls.eval.pdf = select(is_delta_light, -ls.eval.pdf, ls.eval.pdf);
     SampledSpectrum Ld = {swl.dimension(), 0.f};
     $if(!occluded && scatter_eval.valid() && ls.valid()) {
@@ -615,7 +618,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
     };
 
     Float eta_scale = 1.f;
-    $for(&bounces, 0, max_depth) {
+    $for(Int bounces = 0; bounces < max_depth; ++bounces) {
         continuation_ready = false;
         mis_bsdf(bounces, true);
         Env::instance().set("bounces", bounces);
@@ -878,12 +881,12 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         /// Supplement only direct light BSDF sampling
         if (hc.complete_terminal_direct) {
             $if(continuation_ready && continuation_depth == max_depth && max_depth > 0u) {
-                $for(&bounce, 1u) {
+                $for(Uint bounce = 0u; bounce < 1u; ++bounce) {
                     mis_bsdf(continuation_depth, false);
                 };
             };
         } else {
-            $for(&bounce, 1u) {
+            $for(Uint bounce = 0u; bounce < 1u; ++bounce) {
                 // This ray already scattered at the primary surface. The explicit denoiser input's
                 // lobe ownership and hit distance must use that first segment.
                 if (hc.lobe_hitdist) mis_bsdf(continuation_depth, false);

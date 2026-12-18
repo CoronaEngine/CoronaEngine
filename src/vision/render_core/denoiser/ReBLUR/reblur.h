@@ -18,26 +18,26 @@
 namespace vision ::inline reblur {
 
 struct GuideParam {
-    BufferDesc<TriangleHit> visibility;
-    BufferDesc<StablePlaneData> planes;
-    BufferDesc<SurfaceData> surfaces;
-    BufferDesc<SurfaceExtend> extensions;
-    BufferDesc<float2> motion;
-    BufferDesc<float> motion_depth;
+    ocarina::Buffer<TriangleHit> visibility;
+    ocarina::Buffer<StablePlaneData> planes;
+    ocarina::Buffer<SurfaceData> surfaces;
+    ocarina::Buffer<SurfaceExtend> extensions;
+    ocarina::Buffer<float2> motion;
+    ocarina::Buffer<float> motion_depth;
     uint has_motion_depth{};
-    BufferDesc<> output;
-    BufferDesc<float4> diffuse, specular;
-    BufferDesc<Guide> prepared_guides;
-    BufferDesc<ReSTIRGIPrefixPlane> prepared_prefix;
-    BufferDesc<uint4> prepared_headers;
-    BufferDesc<float> prepared_motion_y;
+    ocarina::ByteBuffer output;
+    ocarina::Buffer<float4> diffuse, specular;
+    ocarina::Buffer<Guide> prepared_guides;
+    ocarina::Buffer<ReSTIRGIPrefixPlane> prepared_prefix;
+    ocarina::Buffer<uint4> prepared_headers;
+    ocarina::Buffer<float> prepared_motion_y;
     uint prepared_plane{};
     uint2 size{};
     uint layered{}, stable{}, frame{}, prepared{};
 };
 struct PublishParam {
-    BufferDesc<float4> diffuse, specular, bypass;
-    BufferDesc<RadType4> direct, indirect;
+    ocarina::Buffer<float4> diffuse, specular, bypass;
+    ocarina::Buffer<RadType4> direct, indirect;
 };
 #ifdef VISION_REBLUR_EDSL
 struct GuidePackParam {
@@ -46,10 +46,10 @@ struct GuidePackParam {
 };
 #endif
 }
-OC_PARAM_STRUCT(vision::reblur, GuideParam, visibility, planes, surfaces, extensions, motion, motion_depth, has_motion_depth, output, diffuse, specular, prepared_guides, prepared_prefix, prepared_headers, prepared_motion_y, prepared_plane, size, layered, stable, frame, prepared) {};
-OC_PARAM_STRUCT(vision::reblur, PublishParam, diffuse, specular, bypass, direct, indirect) {};
+VISION_GPU_PARAMS(vision::reblur, GuideParam, visibility, planes, surfaces, extensions, motion, motion_depth, has_motion_depth, output, diffuse, specular, prepared_guides, prepared_prefix, prepared_headers, prepared_motion_y, prepared_plane, size, layered, stable, frame, prepared) {};
+VISION_GPU_PARAMS(vision::reblur, PublishParam, diffuse, specular, bypass, direct, indirect) {};
 #ifdef VISION_REBLUR_EDSL
-OC_PARAM_STRUCT(vision::reblur, GuidePackParam, guide, pack) {};
+VISION_GPU_PARAMS(vision::reblur, GuidePackParam, guide, pack) {};
 #endif
 
 namespace vision::reblur {

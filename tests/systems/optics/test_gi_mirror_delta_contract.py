@@ -41,8 +41,12 @@ def test_actual_gi_stable_metal_flag_is_delta_while_ordinary_and_rough_stay_orig
     prefix = PROGRAM[:PROGRAM.index('__HELPERS__')]
     checks = r'''
 #include <optional>
-struct SurfaceData {static constexpr unsigned NearSpec=64;};
-struct LobeSet {virtual unsigned flag()const noexcept{return 16;} virtual ~LobeSet()=default;};
+struct SurfaceData {static constexpr unsigned NearSpec=64,Glossy=16;};
+struct LobeSet {
+    unsigned children=SurfaceData::Glossy;
+    virtual unsigned flag()const noexcept{return children;}
+    virtual ~LobeSet()=default;
+};
 struct PrincipledLobeSet : LobeSet {
     unsigned stable_lobe_=~0u;std::optional<bool>ideal_glass_;
     __FLAG__
@@ -57,6 +61,13 @@ int main(){
     if(p.flag()!=16){std::cerr<<"rough/mixed GI metal changed\n";return 3;}
     p.ideal_glass_=true;
     if(p.flag()!=(BxDFFlag::SpecRefl|BxDFFlag::SpecTrans)){std::cerr<<"ideal glass changed\n";return 4;}
+    p.children=SurfaceData::NearSpec|SurfaceData::NearSpec;
+    p.ideal_glass_=false;
+    if(p.flag()!=SurfaceData::Glossy){std::cerr<<"smooth GI coat mixture exposed a stable branch\n";return 5;}
+    p.ideal_glass_.reset();
+    if(p.flag()!=SurfaceData::Glossy){std::cerr<<"smooth coat mixture exposed a stable branch\n";return 6;}
+    p.children=SurfaceData::NearSpec|SurfaceData::Glossy;
+    if(p.flag()!=p.children){std::cerr<<"mixed child flags changed\n";return 7;}
     std::cout<<"PASS actual GI pure-metal delta classification; ordinary, rough and glass isolation\n";
 }
 '''
@@ -96,7 +107,7 @@ def test_actual_material_dispatch_uses_gi_mirror_delta_and_keeps_ordinary_propos
     shim = r'''
 #include <optional>
 enum TransportMode{Radiance};using TSampler=int;
-struct SurfaceData{static constexpr unsigned NearSpec=64;};
+struct SurfaceData{static constexpr unsigned NearSpec=64,Glossy=16;};
 struct LobeSet{virtual unsigned flag()const noexcept{return 16;}virtual~LobeSet()=default;};
 struct PrincipledLobeSet:LobeSet{unsigned stable_lobe_=~0u;std::optional<bool>ideal_glass_;__FLAG__};
 bool scoped=false,individual=false;unsigned ordinary_calls=0,delta_calls=0;

@@ -11,7 +11,7 @@ corona_add_system(network
         discovery.cpp
             collaboration_state.cpp
     DEPENDENCIES
-        Horizon::Horizon
+        corona-gpu-runtime
         enet
         nlohmann_json
         corona::resource::manager

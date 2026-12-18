@@ -12,12 +12,13 @@ corona_add_system(display
         # linkable on hosts that build without the CEF UI system.
         ${PROJECT_SOURCE_DIR}/src/systems/ui/ui_surface_lifecycle.cpp
     DEPENDENCIES
-        Horizon::Horizon
+        corona-gpu-runtime
         corona::resource::manager
 )
 
-# Horizon::Horizon carries the package's internal-header include root
-# (include/horizon/src) for the native surface adapter.
+# The surface adapter uses Vulkan formats and extents. Horizon's public package
+# no longer exposes the Vulkan SDK or volk headers.
+target_link_libraries(corona_display_system PRIVATE Vulkan::Headers)
 if(APPLE)
     set_source_files_properties(presentation_surface.cpp PROPERTIES LANGUAGE OBJCXX)
     set_target_properties(corona_display_system PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)

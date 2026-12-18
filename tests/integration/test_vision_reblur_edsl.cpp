@@ -2,7 +2,7 @@
 #include "render_core/denoiser/ReBLUR/edsl_nrd.h"
 #include "test_reblur_matrix_probe.h"
 #include "test_reblur_parameter_probe.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include <algorithm>
 #include <cmath>
 #include <bit>
@@ -16,7 +16,7 @@ using namespace vision::reblur::edsl;
 void expect(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
 void check_resources(Device &device, Stream &stream) {
     constexpr uint n = 8u;
-    std::vector<Texture2D> storage;
+    std::vector<GpuTexture2D> storage;
     Dispatch parameters;
     const PixelStorage formats[]{PixelStorage::RGB10A2, PixelStorage::HALF4,
                                  PixelStorage::UNORM1, PixelStorage::UNORM2,
@@ -79,30 +79,28 @@ void check_resources(Device &device, Stream &stream) {
                actual[56u+i].z == actual[44].x && actual[56u+i].w == actual[43].x, "HLSL gather order");
         expect(std::abs(actual[64u+i].x - .5f) < .001f, "linear clamp sampling");
     }
-    // Exercise the public Texture2D API too: NRD's private Image helpers do
-    // not pass through the generic storage-format addressing or bounds paths.
+    // Public texture reads use the storage format's addressing rules. Horizon
+    // requires valid coordinates, so the NRD view handles border reads.
     auto generic_output = device.create_buffer<uint4>(n);
     Kernel generic_write = [](Texture2DVar texture) {
         Uint i = dispatch_id();
         texture.write(Uint(65535u - i * 1234u), i, 0u);
-        $if(i == 0u) {
-            texture.write(Uint(123u), 8u, 0u);
-            texture.write(Uint(456u), 0u, 1u);
-        };
     };
-    Kernel generic_read = [](Texture2DVar texture, BufferVar<uint4> out) {
+    Kernel generic_read = [](Var<ImageDesc> descriptor, BufferVar<uint4> out) {
         Uint i = dispatch_id();
-        Uint bounds = call<bool>("oc_tex2d_in_bounds", texture, i, 0u).cast<uint>();
-        bounds |= call<bool>("oc_tex2d_in_bounds", texture, 8u, 0u).cast<uint>() << 1u;
-        bounds |= call<bool>("oc_tex2d_in_bounds", texture, 0u, 1u).cast<uint>() << 2u;
-        out.write(i, make_uint4(texture.read<uint>(i, 0u), texture.read<uint>(8u, 0u),
-                               texture.read<uint>(0u, 1u), bounds));
+        vision::reblur::edsl::Image<uint, Format::R16Uint> image{descriptor};
+        Uint bounds = image.contains(make_int2(i.cast<int>(), 0)).cast<uint>();
+        bounds |= image.contains(make_int2(8, 0)).cast<uint>() << 1u;
+        bounds |= image.contains(make_int2(0, 1)).cast<uint>() << 2u;
+        out.write(i, make_uint4(descriptor.texture.read<uint>(i, 0u), image.read(make_int2(8, 0)),
+                               image.read(make_int2(0, 1)), bounds));
     };
     auto write_generic = device.compile(generic_write, "REBLUR-EDSL-USHORT1-generic-write-contract");
     auto read_generic = device.compile(generic_read, "REBLUR-EDSL-USHORT1-generic-read-contract");
     std::array<uint4, n> generic_actual{};
     std::array<uint16_t, n> generic_pixels{};
-    stream << write_generic(storage[4]).dispatch(n) << read_generic(storage[4], generic_output).dispatch(n)
+    stream << write_generic(storage[4]).dispatch(n)
+           << read_generic(ImageDesc{storage[4], make_uint2(n, 1u)}, generic_output).dispatch(n)
            << generic_output.download(generic_actual.data()) << storage[4].download(generic_pixels.data())
            << synchronize() << commit();
     for (uint i = 0u; i != n; ++i) {
@@ -181,8 +179,8 @@ void check_uint_gather(Device &device, Stream &stream) {
         vision::reblur::edsl::Image<uint, Format::R32Uint> input32{p.inputs.t1};
         vision::reblur::edsl::Image<float, Format::R32Float> input_float{p.inputs.t2};
         out.write(i, make_uint4(input16.read(q), input32.read(q), 0u, 0u));
-        out.write(64u + i, call<uint4>("oc_nrd_tex2d_gather_uint", p.inputs.t0.texture, uv));
-        out.write(128u + i, call<uint4>("oc_nrd_tex2d_gather_uint", p.inputs.t1.texture, uv));
+        out.write(64u + i, input16.gather_uint(uv));
+        out.write(128u + i, input32.gather_uint(uv));
         out.write(192u + i, make_uint4(input16.gather(uv)));
         // Statically use float and uint sampled arrays in this same shader.
         out.write(256u + i, make_uint4(as<uint>(input_float.read(clamp(q, make_int2(0), make_int2(3)))), 0u, 0u, 0u));
@@ -221,8 +219,8 @@ void check_queued_resize(Device &device, Stream &stream) {
     struct Replay {
         uint2 size{};
         bool in_place{};
-        ByteBuffer guide;
-        Buffer<float4> input_d, input_s, output_d, output_s;
+        GpuByteBuffer guide;
+        GpuBuffer<float4> input_d, input_s, output_d, output_s;
         HostByteBuffer packed;
         std::vector<float4> diffuse, specular, actual_d, actual_s;
     };
@@ -288,7 +286,7 @@ int main() {
     try {
         using namespace ocarina;
         Env::set_valid_check(false);
-        auto device = RHIContext::instance().create_device();
+        Device device;
         auto stream = device.create_stream();
         check_resources(device, stream);
         check_uint_gather(device, stream);

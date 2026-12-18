@@ -197,7 +197,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         Int2 temporal_pixel = make_int2(-1);
 
         // Search the reprojected pixel first, then try a small local neighborhood.
-        $for(attempt, 9u) {
+        $for(Uint attempt = 0u; attempt < 9u; ++attempt) {
             Int2 offset = make_int2(0);
             $if(attempt != 0u) {
                 offset = cast<int2>(4.f * (sampler->next_2d() - 0.5f));

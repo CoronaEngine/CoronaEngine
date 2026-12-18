@@ -11,7 +11,6 @@ namespace vision {
 OC_MAKE_INSTANCE_FUNC_DEF_WITH_HOTFIX(Global, s_global)
 
 Global::~Global() {
-    RHIContext::destroy_instance();
     ImagePool::destroy_instance();
 }
 
@@ -23,7 +22,7 @@ SP<Pipeline> Global::pipeline_shared() {
     return pipeline_.lock();
 }
 
-Global::SceneGpuContextScope::SceneGpuContextScope(BindlessArray &bindless_array,
+Global::SceneGpuContextScope::SceneGpuContextScope(GpuBindlessArray &bindless_array,
                                                    Device &device) noexcept
     : global_(Global::instance()),
       previous_(global_.push_scene_gpu_context(bindless_array, device)) {}
@@ -36,7 +35,7 @@ Pipeline *Global::pipeline() {
     return pipeline_shared().get();
 }
 
-BindlessArray &Global::bindless_array() {
+GpuBindlessArray &Global::bindless_array() {
     auto *rp = pipeline();
     if (rp->scene().geometry().has_gpu_resource()) {
         return rp->scene().geometry().bindless_array();
@@ -44,7 +43,7 @@ BindlessArray &Global::bindless_array() {
     return rp->bindless_array();
 }
 
-Global::SceneGpuContext Global::push_scene_gpu_context(BindlessArray &bindless_array,
+Global::SceneGpuContext Global::push_scene_gpu_context(GpuBindlessArray &bindless_array,
                                                        Device &device) noexcept {
     SceneGpuContext previous = scene_gpu_context_;
     scene_gpu_context_ = {.bindless_array = &bindless_array, .device = &device};

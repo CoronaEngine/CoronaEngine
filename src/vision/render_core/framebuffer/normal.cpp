@@ -3,7 +3,7 @@
 //
 
 #include "base/sensor/frame_buffer.h"
-#include "rhi/resources/shader.h"
+#include "gpu_runtime/runtime.h"
 #include "base/mgr/scene.h"
 #include "base/mgr/pipeline.h"
 

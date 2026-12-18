@@ -78,10 +78,6 @@ function(corona_add_engine_app)
     # Dynamically loaded MODULE libraries are absent from TARGET_RUNTIME_DLLS
     # of the executable. Deploy them and their dependencies explicitly.
     get_property(_vision_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
-    if(NOT TARGET Horizon::ocarina-backend-vulkan-compute)
-        message(FATAL_ERROR "Vision requires the Ocarina Vulkan compute backend (Vulkan SDK and Slang).")
-    endif()
-    list(APPEND _vision_plugins Horizon::ocarina-backend-vulkan-compute)
     set(_vision_plugin_dependencies)
     foreach(_plugin IN LISTS _vision_plugins)
         get_target_property(_plugin_imported "${_plugin}" IMPORTED)
@@ -142,12 +138,8 @@ function(corona_add_engine_app)
             COMMAND_EXPAND_LISTS VERBATIM
         )
     endforeach()
-    add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>/slang"
-            "$<TARGET_FILE_DIR:corona_engine>/slang"
-        VERBATIM
-    )
+    # corona_add_host_program already deploys the installed Horizon Slang
+    # builtins beside the executable via helicon_install_runtime_deps().
     add_dependencies(corona_engine corona_engine_vision_runtime)
 
     add_custom_command(TARGET corona_engine POST_BUILD

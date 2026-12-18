@@ -50,7 +50,7 @@ uint storage_bytes(nrd::Format format) {
     }
 }
 struct Storage {
-    Texture2D texture;
+    GpuTexture2D texture;
     uint2 size{};
     nrd::Format format{};
     [[nodiscard]] edsl::ImageDesc descriptor() const { return {texture, size}; }
@@ -444,7 +444,10 @@ struct EdslReblur::Impl {
         parameters.constants.gDenoisingRange = camera.denoising_range;
         parameters.constants.gHitDistParams = make_float4(3.f, .1f, 20.f, -25.f);
         for (uint c = 0u; c != 4u; ++c) parameters.previous_view_depth_row[c] = camera.world_to_view_prev[c * 4u + 2u];
-        auto alias = [](const auto &a, const auto &b) { return a.head() + a.offset_in_byte() == b.head() + b.offset_in_byte(); };
+        auto alias = [](const Buffer<float4> &a, const Buffer<float4> &b) {
+            return a.offset_in_byte() == b.offset_in_byte() &&
+                   GpuBuffer<float4>{a}.native() == GpuBuffer<float4>{b}.native();
+        };
         parameters.output_alias_mask = uint(alias(p.raw_diffuse, p.output_diffuse)) | (uint(alias(p.raw_specular, p.output_specular)) << 1u);
         require_edsl(!defer_unpack || parameters.output_alias_mask == 3u,
             "batched Unpack requires retired in-place raw/output lobe buffers");
@@ -452,10 +455,8 @@ struct EdslReblur::Impl {
         parameters.outputs[2] = r.normal.descriptor(); parameters.outputs[3] = r.view_z.descriptor();
         parameters.outputs[4] = r.motion.descriptor(); parameters.outputs[5] = r.disocclusion.descriptor();
         CommandBatch commands;
-        // ImageDesc contains borrowed bindless slots. Keep this resource
-        // generation alive even if another resolution is queued before commit.
-        // The final lifetime hold owns these descriptors through the covering
-        // GPU fence without splitting the EDSL command batch.
+        // Keep CPU-side replay and snapshot data alive across queued resizes.
+        // Hardware commands retain their own sampled/storage descriptors.
         if (prepare_and_pack) commands << prepare_and_pack(parameters);
         else commands << pack(parameters).dispatch(p.size);
         const Storage *packed[]{&r.input_d, &r.input_s, &r.normal, &r.view_z, &r.motion, &r.disocclusion};
