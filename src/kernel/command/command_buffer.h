@@ -24,12 +24,14 @@
 /// @endcode
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <exception>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -372,6 +374,21 @@ class CommandTicket {
     bool settled_{false};
     bool abandoned_{false};
     Result result_{};
+};
+
+/// 适配器共用的一次性完成状态：第一个完成值胜出，等待策略由适配器决定。
+template <typename T>
+struct CompletionSlot {
+    std::promise<T> promise;
+    std::shared_future<T> future{promise.get_future().share()};
+    std::atomic<bool> completed{false};
+    bool complete(T value) {
+        if (completed.exchange(true)) {
+            return false;
+        }
+        promise.set_value(std::move(value));
+        return true;
+    }
 };
 
 }  // namespace Corona::Kernel

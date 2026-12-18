@@ -1,5 +1,7 @@
 #include "systems/ui/ui_surface_lifecycle.h"
 
+#include <kernel/command/command_buffer.h>
+
 #include <atomic>
 #include <utility>
 
@@ -21,9 +23,7 @@ DisplaySurfaceResult::DisplaySurfaceResult(Status result_status,
     : status(result_status), message(std::move(result_message)) {}
 
 struct SurfaceCompletionTicket::SharedState {
-    std::mutex mutex;
-    std::condition_variable completed;
-    std::shared_ptr<const DisplaySurfaceResult> result;
+    Kernel::CompletionSlot<std::shared_ptr<const DisplaySurfaceResult>> completion;
 };
 
 SurfaceCompletionTicket::SurfaceCompletionTicket()
@@ -33,15 +33,7 @@ bool SurfaceCompletionTicket::try_complete(DisplaySurfaceResult::Status status,
                                            std::string message) const {
     auto completion =
         std::make_shared<const DisplaySurfaceResult>(status, std::move(message));
-    {
-        std::lock_guard lock(state_->mutex);
-        if (state_->result) {
-            return false;
-        }
-        state_->result = std::move(completion);
-    }
-    state_->completed.notify_all();
-    return true;
+    return state_->completion.complete(std::move(completion));
 }
 
 bool SurfaceCompletionTicket::succeed() const {
@@ -57,19 +49,19 @@ bool SurfaceCompletionTicket::cancel(std::string message) const {
 }
 
 bool SurfaceCompletionTicket::is_ready() const {
-    std::lock_guard lock(state_->mutex);
-    return state_->result != nullptr;
+    return state_->completion.future.wait_for(std::chrono::milliseconds::zero()) ==
+           std::future_status::ready;
 }
 
 std::shared_ptr<const DisplaySurfaceResult> SurfaceCompletionTicket::result() const {
-    std::lock_guard lock(state_->mutex);
-    return state_->result;
+    if (!is_ready()) {
+        return nullptr;
+    }
+    return state_->completion.future.get();
 }
 
 bool SurfaceCompletionTicket::wait_until(Deadline deadline) const {
-    std::unique_lock lock(state_->mutex);
-    return state_->completed.wait_until(
-        lock, deadline, [this]() { return state_->result != nullptr; });
+    return state_->completion.future.wait_until(deadline) == std::future_status::ready;
 }
 
 UiSurfaceLifecycle::UiSurfaceLifecycle()

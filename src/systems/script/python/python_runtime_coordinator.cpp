@@ -1,5 +1,7 @@
 #include <systems/script/python/python_runtime_coordinator.h>
 
+#include <kernel/command/command_buffer.h>
+
 #include <utility>
 #include <vector>
 
@@ -11,10 +13,7 @@ std::atomic<PythonRuntimeCoordinator*> g_active_coordinator{nullptr};
 
 namespace Detail {
 struct PythonRuntimeTicketState {
-    mutable std::mutex mutex;
-    std::condition_variable cv;
-    bool done = false;
-    PythonRuntimeResponse response;
+    Corona::Kernel::CompletionSlot<PythonRuntimeResponse> completion;
     std::shared_ptr<PythonRuntimeCancellation> cancellation;
 };
 }  // namespace Detail
@@ -22,14 +21,7 @@ struct PythonRuntimeTicketState {
 namespace {
 bool finish_ticket(const std::shared_ptr<Detail::PythonRuntimeTicketState>& ticket,
                    PythonRuntimeResponse response) {
-    {
-        std::lock_guard lock(ticket->mutex);
-        if (ticket->done) return false;
-        ticket->done = true;
-        ticket->response = std::move(response);
-    }
-    ticket->cv.notify_all();
-    return true;
+    return ticket->completion.complete(std::move(response));
 }
 }  // namespace
 
@@ -55,18 +47,15 @@ PythonRuntimeResponse PythonRuntimeResponse::runtime_stopping() {
 
 PythonRuntimeResponse PythonRuntimeTicket::wait(std::chrono::milliseconds timeout) const {
     if (!accepted || !state_) return response;
-    std::unique_lock lock(state_->mutex);
-    if (!state_->cv.wait_for(lock, timeout, [&] { return state_->done; })) {
+    if (state_->completion.future.wait_for(timeout) != std::future_status::ready) {
         return PythonRuntimeResponse::timeout();
     }
-    return state_->response;
+    return state_->completion.future.get();
 }
 
 PythonRuntimeResponse PythonRuntimeTicket::wait() const {
     if (!accepted || !state_) return response;
-    std::unique_lock lock(state_->mutex);
-    state_->cv.wait(lock, [&] { return state_->done; });
-    return state_->response;
+    return state_->completion.future.get();
 }
 
 PythonRuntimeCoordinator::PythonRuntimeCoordinator(std::size_t capacity)
