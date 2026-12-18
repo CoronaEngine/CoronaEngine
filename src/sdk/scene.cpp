@@ -1459,29 +1459,29 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
         }
     }
 
-    auto promise = std::make_shared<std::promise<bool>>();
-    auto capture = promise->get_future().share();
     Corona::OpticsScreenshotCommand command{};
     command.camera_handle = camera_handle;
     command.file_path = desc.path;
-    command.completion_promise = promise;
     command.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     command.render_frames = desc.render_frames;
     command.warmup_frames = desc.warmup_frames;
     command.timings_path = desc.timings_path;
 
     std::uint64_t bits = 0;
+    std::shared_ptr<Corona::Kernel::CommandTicket> capture;
     {
         SceneGuard lock(impl_->mutex);
         if (!impl_->alive) return Status::ShuttingDown;
         auto record = std::make_unique<detail::ScreenshotRecord>();
         record->path = desc.path;
-        record->capture = capture;
         const std::uint64_t index = impl_->screenshots.size() + 1;
         bits = make_handle(static_cast<std::uint32_t>(index), 1);
+        capture = std::make_shared<Corona::Kernel::CommandTicket>(bits);
+        record->capture = capture;
         impl_->screenshots.push_back(std::move(record));
         ++impl_->revision;
     }
+    command.completion = capture;
 
     // Queue after the record exists: an immediate rejection (bad camera/deadline) still has a
     // state cell to answer through.
@@ -1511,9 +1511,8 @@ ScreenshotState Scene::screenshot_state(ScreenshotId id) const {
         state.status = Status::StaleHandle;
         return state;
     }
-    if (!record->done && record->capture.valid() &&
-        record->capture.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        record->ok = record->capture.get();
+    if (!record->done && record->capture && record->capture->ready()) {
+        record->ok = record->capture->result().ok();
         record->done = true;
     }
     state.done = record->done;

@@ -8,7 +8,7 @@
 /// 通道放在领域自己的头里（理由见 mechanics_commands.h）：不进 shared_data_hub.h，
 /// 避免每加一个命令类型就让全仓 600 个 TU 重编。
 ///
-/// 语义类别：Command / Inbox；`OpticsScreenshotCommandChannel` 是带 promise 的请求型命令。
+/// 语义类别：Command / Inbox；`OpticsScreenshotCommandChannel` 是带 `CommandTicket` 的请求型命令。
 
 #include <kernel/command/command_buffer.h>
 #include <kernel/core/runtime_context.h>
@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -197,11 +196,11 @@ struct OpticsSnapshot {
     std::vector<OpticsSnapshotRow> rows;
 };
 
-/// 截图请求（FIFO；调用方持有 promise，Optics 在 DAG tick 消费）。
+/// 截图请求（FIFO；调用方持有 CommandTicket，Optics 在 DAG tick 消费）。
 struct OpticsScreenshotCommand {
     EntityId camera_handle{0};
     std::string file_path;
-    std::shared_ptr<std::promise<bool>> completion_promise;
+    std::shared_ptr<Kernel::CommandTicket> completion;
     std::chrono::steady_clock::time_point deadline{};
     /// 0 = 下一帧普通截图；非 0 为固定帧数捕获。
     unsigned render_frames{};

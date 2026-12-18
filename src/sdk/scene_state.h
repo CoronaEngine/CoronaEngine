@@ -6,9 +6,9 @@
 // through the single-writer command channels.
 
 #include <CoronaEngine.h>
+#include <kernel/command/command_buffer.h>
 
 #include <cstdint>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -73,7 +73,7 @@ struct TriggerRecord {
 
 struct ScreenshotRecord {
     std::string path;
-    std::shared_future<bool> capture;
+    std::shared_ptr<Corona::Kernel::CommandTicket> capture;
     bool done = false;
     bool ok = false;
     std::uint32_t generation = 1;

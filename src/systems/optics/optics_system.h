@@ -1,6 +1,7 @@
 #pragma once
 
 #include <gpu.h>
+#include <kernel/command/command_buffer.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 #include <shared_data_hub.h>
@@ -282,7 +283,7 @@ class OpticsSystem : public Kernel::SystemBase {
     struct PendingScreenshot {
         EntityId camera_handle = 0;
         std::string file_path;
-        std::shared_ptr<std::promise<bool>> completion_promise;
+        std::shared_ptr<Kernel::CommandTicket> completion;
         std::chrono::steady_clock::time_point expires_at{};
         unsigned render_frames{};
         unsigned warmup_frames{};

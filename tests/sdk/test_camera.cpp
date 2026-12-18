@@ -100,7 +100,7 @@ int main() {
     CHECK(read_vision.denoise);
 
     // Screenshot requests are asynchronous: argument/camera errors are synchronous, the actual
-    // capture completes through a promise and is polled via screenshot_state().
+    // capture completes through a command ticket and is polled via screenshot_state().
     ScreenshotDesc shot{};
     CHECK(!static_cast<bool>(scene.request_screenshot(shot)));  // empty path
     shot.path = "sdk-screenshot-test.png";
