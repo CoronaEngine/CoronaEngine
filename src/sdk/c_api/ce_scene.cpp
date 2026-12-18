@@ -225,3 +225,17 @@ ce_status ce_scene_actor_at(ce_scene scene, size_t index, ce_actor* out_actor) {
         return CE_OK;
     });
 }
+
+ce_status ce_scene_set_active_camera(ce_scene scene, ce_camera camera_handle) {
+    return CApi::guarded([&]() -> ce_status {
+        if (camera_handle.bits == 0) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera handle is invalid");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        Camera camera = target.camera(CameraId{camera_handle.bits});
+        if (!camera) return CApi::fail(CE_NOT_FOUND, "camera handle was not found");
+        return CApi::fail_status(target.set_active_camera(camera), "set_active_camera");
+    });
+}

@@ -309,7 +309,58 @@ int main(int argc, char** argv) {
         CHECK(ce_scene_destroy(scene) == CE_OK);
     }
 
-    /* Task 4 adds camera checks here. */
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd);
+        sd.name = "cameras";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_camera_desc cd;
+        ce_camera_desc_default(&cd);
+        cd.pose.position.x = 10.0f;
+        cd.pose.position.y = 20.0f;
+        cd.pose.position.z = 30.0f;
+        cd.pose.forward.x = 0.0f;
+        cd.pose.forward.y = 0.0f;
+        cd.pose.forward.z = -1.0f;
+        cd.pose.fov = 60.0f;
+        cd.view.open = 1;
+        cd.view.width = 1280;
+        cd.view.height = 720;
+        cd.projection.near_plane = 0.05f;
+        cd.projection.far_plane = 500.0f;
+
+        ce_camera camera = {0};
+        CHECK(ce_camera_create(scene, NULL, &camera) == CE_INVALID_ARGUMENT);
+        CHECK(ce_camera_create(scene, &cd, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_camera_create(scene, &cd, &camera) == CE_OK);
+        CHECK(camera.bits != 0);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+
+        ce_pose pose;
+        CHECK(ce_camera_get_pose(scene, camera, &pose) == CE_OK);
+        CHECK(pose.position.x == 10.0f && pose.position.y == 20.0f &&
+              pose.position.z == 30.0f);
+        CHECK(pose.forward.z == -1.0f);
+        CHECK(pose.fov == 60.0f);
+        pose.position.x = -1.0f;
+        CHECK(ce_camera_set_pose(scene, camera, &pose) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_camera_get_pose(scene, camera, &pose) == CE_OK);
+        CHECK(pose.position.x == -1.0f);
+
+        CHECK(ce_scene_set_active_camera(scene, camera) == CE_OK);
+        CHECK(ce_scene_set_active_camera(scene, (ce_camera){0}) == CE_INVALID_ARGUMENT);
+
+        CHECK(ce_camera_destroy(scene, camera) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_camera_get_pose(scene, camera, &pose) == CE_NOT_FOUND);
+        CHECK(ce_scene_set_active_camera(scene, camera) == CE_NOT_FOUND);
+
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
 
     ce_request_exit();
     CHECK(ce_should_exit() == 1);
