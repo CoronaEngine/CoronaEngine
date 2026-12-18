@@ -49,6 +49,51 @@ if(CORONA_SDK_SHARED)
         )
     endforeach()
 endif()
+
+if(CORONA_SDK_SHARED AND MSVC)
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(_corona_sdk_multi_config 1)
+    else()
+        set(_corona_sdk_multi_config 0)
+    endif()
+    string(REGEX REPLACE "/bin/Host[^/]+/[^/]+/cl\\.exe$" "" _corona_sdk_vc_root
+           "${CMAKE_C_COMPILER}")
+    string(REGEX REPLACE "^.*/bin/([^/]+)/[^/]+/mt\\.exe$" "\\1" _corona_sdk_sdk_version
+           "${CMAKE_MT}")
+    string(REGEX REPLACE "/bin/[^/]+/[^/]+/mt\\.exe$" "" _corona_sdk_sdk_root
+           "${CMAKE_MT}")
+    add_test(NAME SdkInstalledPackageSmoke
+             COMMAND ${CMAKE_COMMAND}
+                     -DBUILD_DIR=${CMAKE_BINARY_DIR}
+                     -DCONFIG=$<CONFIG>
+                     "-DGENERATOR=${CMAKE_GENERATOR}"
+                     "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                     -DMULTI_CONFIG=${_corona_sdk_multi_config}
+                     "-DVC_ROOT=${_corona_sdk_vc_root}"
+                     "-DSDK_ROOT=${_corona_sdk_sdk_root}"
+                     "-DSDK_VERSION=${_corona_sdk_sdk_version}"
+                     "-DMT=${CMAKE_MT}"
+                     "-DRC_COMPILER=${CMAKE_RC_COMPILER}"
+                     -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/package_smoke
+                     -DINSTALL_DIR=${CMAKE_BINARY_DIR}/sdk-package-smoke
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/package_smoke/run_package_smoke.cmake)
+    set_tests_properties(SdkInstalledPackageSmoke PROPERTIES TIMEOUT 300)
+endif()
+
+if(CORONA_SDK_SHARED AND WIN32)
+    get_filename_component(_corona_sdk_linker_dir "${CMAKE_LINKER}" DIRECTORY)
+    find_program(_corona_sdk_dumpbin NAMES dumpbin HINTS "${_corona_sdk_linker_dir}")
+    if(_corona_sdk_dumpbin)
+        add_test(NAME SdkSharedExports
+                 COMMAND ${CMAKE_COMMAND}
+                         "-DDUMPBIN=${_corona_sdk_dumpbin}"
+                         "-DDLL=$<TARGET_FILE:corona_sdk>"
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_shared_exports.cmake)
+    endif()
+endif()
+
+# The C++ SDK is not a shared ABI product: these consumers run against the static/full SDK.
+if(NOT CORONA_SDK_SHARED)
 add_executable(corona_sdk_types_tests test_types.cpp)
 target_link_libraries(corona_sdk_types_tests PRIVATE corona::sdk)
 add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)
@@ -230,3 +275,4 @@ add_test(NAME SdkHeaderGuard
          COMMAND ${CMAKE_COMMAND}
                  -DHEADER_DIR=${PROJECT_SOURCE_DIR}/include
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_headers.cmake)
+endif()

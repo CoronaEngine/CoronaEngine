@@ -1,5 +1,8 @@
 # The scene SDK consumer: it includes only <CoronaEngine.h> and links only
 # corona::sdk. It doubles as the packaging smoke test.
+if(CORONA_SDK_SHARED)
+    return()
+endif()
 corona_add_host_program(
     NAME corona_sdk_scene
     SOURCES main.cpp

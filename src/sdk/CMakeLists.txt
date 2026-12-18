@@ -57,7 +57,12 @@ if(CORONA_SDK_SHARED)
         scene_state.h
         $<TARGET_OBJECTS:corona_c_api_objects>
     )
-    set_target_properties(corona_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    # The shared SDK is a C ABI product: C++ symbols stay internal and only CE_API
+    # functions are exported. The C++ sources still compile into the DLL.
+    set_target_properties(corona_sdk PROPERTIES
+        WINDOWS_EXPORT_ALL_SYMBOLS OFF
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
     # 场景专用装配：SDK 只启动场景系统，DLL 不依赖 CEF / Python。
     target_compile_definitions(corona_sdk PRIVATE CORONA_SDK_SCENE_RUNTIME=1)
     # C ABI 头对消费者切换到 dllimport；对象库本身用 CE_API_BUILD 导出。
@@ -103,12 +108,20 @@ target_include_directories(corona_sdk PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-target_link_libraries(corona_sdk
-    PUBLIC corona::vendor::ktm
-    PRIVATE CoronaEngine
-)
-
-target_compile_features(corona_sdk PUBLIC cxx_std_20)
+if(CORONA_SDK_SHARED)
+    # Shared consumers are C hosts: ktm and C++20 are implementation details.
+    target_link_libraries(corona_sdk
+        PRIVATE corona::vendor::ktm
+        PRIVATE CoronaEngine
+    )
+    target_compile_features(corona_sdk PRIVATE cxx_std_20)
+else()
+    target_link_libraries(corona_sdk
+        PUBLIC corona::vendor::ktm
+        PRIVATE CoronaEngine
+    )
+    target_compile_features(corona_sdk PUBLIC cxx_std_20)
+endif()
 
 if(CORONA_SDK_SHARED)
     install(TARGETS corona_sdk EXPORT corona-sdk-targets
@@ -130,11 +143,12 @@ else()
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
 endif()
 
-# The only public third-party header, bundled with the SDK so the package is
-# self-contained (the generated target links corona::vendor::ktm).
-install(DIRECTORY "${CORONA_THIRD_PARTY_DIR}/ktm/ktm"
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-        COMPONENT corona-sdk)
+if(NOT CORONA_SDK_SHARED)
+    # Static C++ consumers need the public header's ktm dependency.
+    install(DIRECTORY "${CORONA_THIRD_PARTY_DIR}/ktm/ktm"
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            COMPONENT corona-sdk)
+endif()
 
 if(CORONA_SDK_SHARED)
     # Vision loads MODULEs by name. Build and install the registered plugins
@@ -172,10 +186,17 @@ if(CORONA_SDK_SHARED)
                 COMPONENT corona-sdk-symbols OPTIONAL)
     endif()
 endif()
-install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
-              ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-        COMPONENT corona-sdk)
+if(CORONA_SDK_SHARED)
+    # The shared product promises only the C ABI; the C++ header is tree/static-only.
+    install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            COMPONENT corona-sdk)
+else()
+    install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+                  ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
+            DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+            COMPONENT corona-sdk)
+endif()
 configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/corona-sdk-config.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake

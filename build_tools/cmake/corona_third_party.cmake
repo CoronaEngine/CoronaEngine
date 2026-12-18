@@ -289,6 +289,12 @@ if(MSVC)
 endif()
 add_subdirectory("${CORONA_THIRD_PARTY_DIR}/assimp"
     "${CMAKE_BINARY_DIR}/third_party/assimp" EXCLUDE_FROM_ALL)
+if(TARGET assimp)
+    # The vendored pugixml config marks its classes as dllexport on Windows.
+    # Those directives leak into every DLL that links static Assimp (including
+    # the C ABI-only corona_sdk). Keep pugixml internal to the static library.
+    target_compile_definitions(assimp PRIVATE PUGIXML_CLASS= PUGIXML_FUNCTION=)
+endif()
 if(MSVC)
     set(CMAKE_CXX_FLAGS "${_corona_saved_cxx_flags}")
 endif()
