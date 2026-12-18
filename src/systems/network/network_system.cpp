@@ -373,127 +373,8 @@ bool NetworkSystem::initialize(Kernel::ISystemContext* ctx) {
     return true;
 }
 
-namespace {
-/// 应用 CEF / 脚本线程投递的只写控制命令。
-/// 必须在 update() 的 "session 不 Active 就 return" 之前调用：
-/// set_project_root / clear_discovered_peers / set_sync_paused 在空闲态也要生效。
-void drain_network_commands(NetworkSystem& sys) {
-    auto commands = Corona::Network::NetworkCommandChannel::instance().commands().drain();
-    for (const auto& command : commands) {
-        // 需要回执的分支在应用后回一条结果；fire-and-forget 的 request_id 为 0。
-        const auto reply = [&command](bool ok, std::string error = {}) {
-            if (command.request_id == 0) {
-                return;
-            }
-            Corona::Network::NetworkReplyQueue::instance().push(
-                {command.request_id, ok, std::move(error)});
-        };
-        // 标量字符串回执（locked_by / check_preview_collision）。
-        const auto reply_text = [&command](std::string text) {
-            if (command.request_id == 0) {
-                return;
-            }
-            Corona::Network::NetworkCommandResult payload;
-            payload.request_id = command.request_id;
-            payload.ok = true;
-            payload.text = std::move(text);
-            Corona::Network::NetworkReplyQueue::instance().push(std::move(payload));
-        };
-        const auto arg = [&command](std::size_t index) -> std::string {
-            return index < command.params.size() ? command.params[index] : std::string{};
-        };
-        const auto arg_u64 = [&command](std::size_t index) -> std::uint64_t {
-            const auto text = index < command.params.size() ? command.params[index] : std::string{};
-            return text.empty() ? 0 : std::strtoull(text.c_str(), nullptr, 10);
-        };
-        switch (command.kind) {
-            case Corona::Network::NetworkCommandKind::StopSession:
-                sys.stop_session();
-                break;
-            case Corona::Network::NetworkCommandKind::SetSyncPaused:
-                sys.set_sync_paused(command.flag);
-                break;
-            case Corona::Network::NetworkCommandKind::SetProjectRoot:
-                sys.set_project_root(command.name);
-                break;
-            case Corona::Network::NetworkCommandKind::ClearDiscoveredPeers:
-                sys.clear_discovered_peers();
-                break;
-            case Corona::Network::NetworkCommandKind::BroadcastActorTransformUpdate:
-                sys.broadcast_actor_transform_update(command.guid, command.scene,
-                                                     command.transform.data(),
-                                                     command.source_user_id,
-                                                     command.correlation_id);
-                break;
-            case Corona::Network::NetworkCommandKind::BroadcastActorDelete:
-                sys.broadcast_actor_delete(command.guid, command.scene, command.name);
-                break;
-            case Corona::Network::NetworkCommandKind::BroadcastActorStateUpdate:
-                sys.broadcast_actor_state_update(command.guid, command.scene, command.json);
-                break;
-            case Corona::Network::NetworkCommandKind::BroadcastActorCreate: {
-                // 命令是异步应用的，所以二进制负载在入队时就已拷成字节。
-                // blob 尺寸不符时保持全零（正常路径不会走到，纯防御）。
-                Corona::Network::ActorCreatePacked packed{};
-                if (command.blob.size() == sizeof(packed)) {
-                    std::memcpy(&packed, command.blob.data(), sizeof(packed));
-                }
-                sys.broadcast_actor_create(command.guid, command.scene, command.name,
-                                           command.params, command.transform.data(),
-                                           &packed, sizeof(packed), command.json);
-                break;
-            }
-            case Corona::Network::NetworkCommandKind::RequestActorSceneSnapshot:
-                sys.request_actor_scene_snapshot(command.scene);
-                break;
-            case Corona::Network::NetworkCommandKind::BroadcastActorSceneSnapshot:
-                sys.broadcast_actor_scene_snapshot(command.scene, command.json);
-                break;
-            case Corona::Network::NetworkCommandKind::RegisterActorIdentity:
-                reply(sys.register_actor_identity(command.guid, command.handle, command.flag));
-                break;
-            case Corona::Network::NetworkCommandKind::ClaimActorOwnership:
-                reply(sys.claim_actor_ownership(command.guid));
-                break;
-            case Corona::Network::NetworkCommandKind::StartSession: {
-                // params[0]=instance_name params[1]=project_id params[2]=port params[3]=role
-                const auto role = arg(3) == "none"   ? NetworkSystem::SessionRole::None
-                                : arg(3) == "client" ? NetworkSystem::SessionRole::Client
-                                                     : NetworkSystem::SessionRole::Host;
-                reply(sys.start_session(arg(0), arg_u64(1),
-                                        static_cast<std::uint16_t>(arg_u64(2)), role));
-                break;
-            }
-            case Corona::Network::NetworkCommandKind::StartDiscovery:
-                reply(sys.start_discovery(arg(0), arg_u64(1)));
-                break;
-            case Corona::Network::NetworkCommandKind::ConnectToPeer:
-                reply(sys.connect_to_peer(arg(0), command.port, arg(1)));
-                break;
-            case Corona::Network::NetworkCommandKind::BroadcastIntent:
-                sys.broadcast_intent(arg(0), arg(1), command.position, arg(2), arg_u64(3));
-                break;
-            case Corona::Network::NetworkCommandKind::LockObject: {
-                const auto result = sys.lock_object(arg(0), arg(1), arg(2), arg_u64(3));
-                reply(result.ok, result.error);
-                break;
-            }
-            case Corona::Network::NetworkCommandKind::UnlockObject: {
-                const auto result = sys.unlock_object(arg(0), arg(1));
-                reply(result.ok, result.error);
-                break;
-            }
-            case Corona::Network::NetworkCommandKind::LockedBy:
-                reply_text(sys.locked_by(arg(0), arg_u64(1)));
-                break;
-            case Corona::Network::NetworkCommandKind::CheckPreviewCollision:
-                reply_text(sys.check_preview_collision(
-                    arg(0), command.position,
-                    static_cast<float>(std::strtod(arg(1).c_str(), nullptr)), arg_u64(2)));
-                break;
-        }    }
-}
 
+namespace {
 /// 发布网络状态投影（只读侧）。CEF 的网络面板只读这一份，不再直接调
 /// NetworkSystem 的 getter。
 void publish_network_state(NetworkSystem& sys) {
@@ -527,7 +408,6 @@ void publish_network_state(NetworkSystem& sys) {
 }  // namespace
 
 void NetworkSystem::update() {
-    drain_network_commands(*this);
     publish_network_state(*this);
 
     bool sync_due = false;

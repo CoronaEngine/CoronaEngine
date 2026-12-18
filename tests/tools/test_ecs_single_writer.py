@@ -289,7 +289,6 @@ def test_static_command_channels_are_owned_by_the_runtimes():
         ),
         "src/systems/display/display_surface_commands.h": ("DisplaySurfaceCommandChannel",),
         "src/systems/ui/ui_commands.h": ("UiCommandChannel",),
-        "src/systems/network/network_commands.h": ("NetworkCommandChannel",),
         "src/systems/optics/optics_commands.h": ("OpticsScreenshotCommandChannel",),
     }
     for path, channels in headers.items():
@@ -301,7 +300,6 @@ def test_static_command_channels_are_owned_by_the_runtimes():
     engine = read(ROOT / "src" / "engine.cpp")
     for channel in (
         "Corona::OpticsScreenshotCommandChannel",
-        "Corona::Network::NetworkCommandChannel",
         "Corona::OpticsFrameCommandChannel",
         "Corona::UIFrameCommandChannel",
         "Corona::DisplaySurfaceCommandChannel",
@@ -314,7 +312,6 @@ def test_static_command_channels_are_owned_by_the_runtimes():
     assert "context_->add<Corona::OpticsScreenshotCommandChannel>()" in scene, (
         "SceneRuntime must own the screenshot channel because it owns OpticsSystem")
     for channel in (
-        "Corona::Network::NetworkCommandChannel",
         "Corona::OpticsFrameCommandChannel",
         "Corona::UIFrameCommandChannel",
         "Corona::DisplaySurfaceCommandChannel",
@@ -324,24 +321,27 @@ def test_static_command_channels_are_owned_by_the_runtimes():
             f"SceneRuntime has no consumer for {channel}")
 
 
-def test_network_state_and_reply_queue_are_owned_by_engine_runtime():
+def test_network_state_is_owned_by_engine_runtime():
     network = read(ROOT / "src" / "systems" / "network" / "network_commands.h")
     assert "RuntimeContext::find<NetworkStateChannel>()" in network, (
         "NetworkStateChannel must resolve the active RuntimeContext")
-    assert "RuntimeContext::find<NetworkReplyQueue>()" in network, (
-        "NetworkReplyQueue must resolve the active RuntimeContext")
+    for removed in ("class NetworkCommandChannel", "class NetworkReplyQueue",
+                    "struct NetworkCommand", "push_network_command(",
+                    "submit_and_wait("):
+        assert removed not in network, (
+            f"the dead network control layer must not keep {removed}")
 
     engine = read(ROOT / "src" / "engine.cpp")
-    for channel in ("Corona::Network::NetworkStateChannel",
+    assert "context_->add<Corona::Network::NetworkStateChannel>()" in engine, (
+        "EngineRuntime must own NetworkStateChannel")
+    for removed in ("Corona::Network::NetworkCommandChannel",
                     "Corona::Network::NetworkReplyQueue"):
-        assert f"context_->add<{channel}>()" in engine, (
-            f"EngineRuntime must own {channel}")
+        assert f"context_->add<{removed}>()" not in engine, (
+            f"EngineRuntime must not own the removed {removed}")
 
     scene = read(ROOT / "src" / "scene_runtime.cpp")
-    for channel in ("Corona::Network::NetworkStateChannel",
-                    "Corona::Network::NetworkReplyQueue"):
-        assert f"context_->add<{channel}>()" not in scene, (
-            f"SceneRuntime has no network consumer for {channel}")
+    assert "Corona::Network::NetworkStateChannel" not in scene, (
+        "SceneRuntime has no network consumer")
 
 
 def test_editor_signal_mailbox_is_owned_by_engine_runtime():

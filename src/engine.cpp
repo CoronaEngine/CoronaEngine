@@ -235,9 +235,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     context_->add<EnvironmentCommandChannel>();
     context_->add<AcousticsCommandChannel>();
     context_->add<Corona::OpticsScreenshotCommandChannel>();
-    context_->add<Corona::Network::NetworkCommandChannel>();
     context_->add<Corona::Network::NetworkStateChannel>();
-    context_->add<Corona::Network::NetworkReplyQueue>();
     context_->add<Corona::OpticsFrameCommandChannel>();
     context_->add<Corona::UIFrameCommandChannel>();
     context_->add<Corona::DisplaySurfaceCommandChannel>();

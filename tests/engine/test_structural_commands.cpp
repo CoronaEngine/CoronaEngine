@@ -1070,7 +1070,6 @@ void test_static_command_channels_resolve_the_runtime_context() {
     auto* surface_fallback = &Corona::DisplaySurfaceCommandChannel::instance();
     auto* optics_frame_fallback = &Corona::OpticsFrameCommandChannel::instance();
     auto* ui_frame_fallback = &Corona::UIFrameCommandChannel::instance();
-    auto* network_fallback = &Corona::Network::NetworkCommandChannel::instance();
     auto* screenshot_fallback = &Corona::OpticsScreenshotCommandChannel::instance();
 
     {
@@ -1079,21 +1078,18 @@ void test_static_command_channels_resolve_the_runtime_context() {
         CHECK(&Corona::DisplaySurfaceCommandChannel::instance() == surface_fallback);
         CHECK(&Corona::OpticsFrameCommandChannel::instance() == optics_frame_fallback);
         CHECK(&Corona::UIFrameCommandChannel::instance() == ui_frame_fallback);
-        CHECK(&Corona::Network::NetworkCommandChannel::instance() == network_fallback);
         CHECK(&Corona::OpticsScreenshotCommandChannel::instance() == screenshot_fallback);
 
         auto& ui = context.add<Corona::UiCommandChannel>();
         auto& surface = context.add<Corona::DisplaySurfaceCommandChannel>();
         auto& optics_frame = context.add<Corona::OpticsFrameCommandChannel>();
         auto& ui_frame = context.add<Corona::UIFrameCommandChannel>();
-        auto& network = context.add<Corona::Network::NetworkCommandChannel>();
         auto& screenshot = context.add<Corona::OpticsScreenshotCommandChannel>();
 
         CHECK(&Corona::UiCommandChannel::instance() == &ui);
         CHECK(&Corona::DisplaySurfaceCommandChannel::instance() == &surface);
         CHECK(&Corona::OpticsFrameCommandChannel::instance() == &optics_frame);
         CHECK(&Corona::UIFrameCommandChannel::instance() == &ui_frame);
-        CHECK(&Corona::Network::NetworkCommandChannel::instance() == &network);
         CHECK(&Corona::OpticsScreenshotCommandChannel::instance() == &screenshot);
     }
 
@@ -1101,27 +1097,21 @@ void test_static_command_channels_resolve_the_runtime_context() {
     CHECK(&Corona::DisplaySurfaceCommandChannel::instance() == surface_fallback);
     CHECK(&Corona::OpticsFrameCommandChannel::instance() == optics_frame_fallback);
     CHECK(&Corona::UIFrameCommandChannel::instance() == ui_frame_fallback);
-    CHECK(&Corona::Network::NetworkCommandChannel::instance() == network_fallback);
     CHECK(&Corona::OpticsScreenshotCommandChannel::instance() == screenshot_fallback);
 }
 
-void test_network_state_and_reply_queue_resolve_the_runtime_context() {
+void test_network_state_resolves_the_runtime_context() {
     auto* state_fallback = &Corona::Network::NetworkStateChannel::instance();
-    auto* reply_fallback = &Corona::Network::NetworkReplyQueue::instance();
 
     {
         Corona::RuntimeContext context;
         CHECK(&Corona::Network::NetworkStateChannel::instance() == state_fallback);
-        CHECK(&Corona::Network::NetworkReplyQueue::instance() == reply_fallback);
 
         auto& state = context.add<Corona::Network::NetworkStateChannel>();
-        auto& reply = context.add<Corona::Network::NetworkReplyQueue>();
         CHECK(&Corona::Network::NetworkStateChannel::instance() == &state);
-        CHECK(&Corona::Network::NetworkReplyQueue::instance() == &reply);
     }
 
     CHECK(&Corona::Network::NetworkStateChannel::instance() == state_fallback);
-    CHECK(&Corona::Network::NetworkReplyQueue::instance() == reply_fallback);
 }
 
 void test_editor_signal_mailbox_resolves_the_runtime_context() {
@@ -1336,7 +1326,7 @@ int main() {
     test_pipeline_phase_order_and_ownership();
     test_pipeline_diagnostics_aggregate_the_four_channels();
     test_static_command_channels_resolve_the_runtime_context();
-    test_network_state_and_reply_queue_resolve_the_runtime_context();
+    test_network_state_resolves_the_runtime_context();
     test_editor_signal_mailbox_resolves_the_runtime_context();
     test_network_sync_boundary_resolves_the_runtime_context();
     test_thread_pool_resolves_the_runtime_context();
