@@ -113,7 +113,77 @@ int main(void) {
     CHECK(ce_tick(0.0) == CE_OK);
     CHECK(ce_flush() == CE_OK);
 
-    /* Tasks 2-4 add scene, actor/model and camera checks here. */
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd);
+        sd.name = "main";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(NULL, &scene) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_create(&sd, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+        CHECK(scene.bits != 0);
+
+        size_t count = 0;
+        CHECK(ce_engine_scene_count(&count) == CE_OK);
+        CHECK(count == 1);
+        ce_scene listed = {0};
+        CHECK(ce_engine_scene_at(0, &listed) == CE_OK);
+        CHECK(listed.bits == scene.bits);
+        CHECK(ce_engine_scene_at(1, &listed) == CE_NOT_FOUND);
+
+        char buffer[64];
+        size_t size = 0;
+        CHECK(ce_scene_name(scene, NULL, &size) == CE_BUFFER_TOO_SMALL);
+        CHECK(size == 5); /* "main" + NUL */
+        size = sizeof buffer;
+        CHECK(ce_scene_name(scene, buffer, &size) == CE_OK);
+        CHECK(strcmp(buffer, "main") == 0);
+        CHECK(size == 5);
+        size = 2;
+        CHECK(ce_scene_name(scene, buffer, &size) == CE_BUFFER_TOO_SMALL);
+        CHECK(size == 5);
+        CHECK(ce_scene_name(scene, buffer, NULL) == CE_INVALID_ARGUMENT);
+
+        uint64_t revision0 = 0;
+        CHECK(ce_scene_revision(scene, &revision0) == CE_OK);
+        CHECK(ce_scene_set_name(scene, "renamed") == CE_OK);
+        size = sizeof buffer;
+        CHECK(ce_scene_name(scene, buffer, &size) == CE_OK);
+        CHECK(strcmp(buffer, "renamed") == 0);
+        uint64_t revision1 = 0;
+        CHECK(ce_scene_revision(scene, &revision1) == CE_OK);
+        CHECK(revision1 > revision0);
+
+        uint8_t flag = 0xFF;
+        CHECK(ce_scene_enabled(scene, &flag) == CE_OK);
+        CHECK(flag == 1);
+        CHECK(ce_scene_set_enabled(scene, 0) == CE_OK);
+        CHECK(ce_scene_enabled(scene, &flag) == CE_OK);
+        CHECK(flag == 0);
+        CHECK(ce_scene_simulation_enabled(scene, &flag) == CE_OK);
+        CHECK(flag == 0);
+        CHECK(ce_scene_set_simulation_enabled(scene, 1) == CE_OK);
+        CHECK(ce_scene_simulation_enabled(scene, &flag) == CE_OK);
+        CHECK(flag == 1);
+
+        ce_aabb bounds;
+        CHECK(ce_scene_bounds(scene, &bounds) == CE_OK);
+        ce_asset_summary assets = {99, 99, 99};
+        CHECK(ce_scene_assets(scene, &assets) == CE_OK);
+        CHECK(assets.ready == 0 && assets.loading == 0 && assets.failed == 0);
+
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+        CHECK(ce_engine_scene_count(&count) == CE_OK);
+        CHECK(count == 0);
+        size = sizeof buffer;
+        CHECK(ce_scene_name(scene, buffer, &size) == CE_NOT_FOUND);
+        CHECK(strlen(ce_last_error()) > 0);
+        CHECK(ce_scene_destroy(scene) == CE_NOT_FOUND);
+        CHECK(ce_engine_scene_count(&count) == CE_OK);
+        CHECK(ce_last_error()[0] == '\0');
+    }
+
+    /* Task 3-4 add actor/model and camera checks here. */
 
     ce_request_exit();
     CHECK(ce_should_exit() == 1);
