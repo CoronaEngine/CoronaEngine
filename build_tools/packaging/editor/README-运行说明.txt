@@ -18,17 +18,47 @@ Corona Engine 编辑器 — 运行说明
 
 四、用 Python 直接调用引擎
   包根目录的 corona_python_bridge.dll 导出的是 C 接口（ce_* 前缀），任何能加载
-  DLL 的语言都能直接调，不需要编辑器、不需要 MCP、不需要编译：
+  DLL 的语言都能直接调，不需要编辑器、不需要 MCP、不需要编译。完整声明见源码仓库的
+  include/CoronaEngineC.h；描述符先用对应的 ce_*_default() 初始化：
 
     import ctypes, os
     os.add_dll_directory(包目录)
     lib = ctypes.CDLL(os.path.join(包目录, "corona_python_bridge.dll"))
-    lib.ce_initialize.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
-    lib.ce_initialize(0, 60)              # 0 = 只装 Geometry+Mechanics，无需窗口/GPU
-    scene = lib.ce_scene_create(b"my-scene")
-    actor = lib.ce_actor_create(scene, b"cube", None, None, None)
+    lib.ce_last_error.restype = ctypes.c_char_p
 
-  返回 0 表示失败，用 ce_last_error() 取原因；字符串在下一次调用前有效。
+    class CeHeader(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint32), ("version", ctypes.c_uint32)]
+
+    class CeEngineDesc(ctypes.Structure):
+        _fields_ = [("header", CeHeader), ("systems", ctypes.c_uint32),
+                    ("tick_rate", ctypes.c_uint32)]
+
+    class CeSceneDesc(ctypes.Structure):
+        _fields_ = [("header", CeHeader), ("name", ctypes.c_char_p)]
+
+    class CeScene(ctypes.Structure):
+        _fields_ = [("bits", ctypes.c_uint64)]
+
+    lib.ce_engine_desc_default.argtypes = [ctypes.POINTER(CeEngineDesc)]
+    lib.ce_scene_desc_default.argtypes = [ctypes.POINTER(CeSceneDesc)]
+    lib.ce_initialize.argtypes = [ctypes.POINTER(CeEngineDesc)]
+    lib.ce_initialize.restype = ctypes.c_uint32
+    lib.ce_scene_create.argtypes = [ctypes.POINTER(CeSceneDesc), ctypes.POINTER(CeScene)]
+    lib.ce_scene_create.restype = ctypes.c_uint32
+
+    engine = CeEngineDesc()
+    lib.ce_engine_desc_default(ctypes.byref(engine))
+    engine.systems = 3                    # Geometry | Mechanics，无窗口装配
+    assert lib.ce_initialize(ctypes.byref(engine)) == 0, lib.ce_last_error()
+
+    scene_desc = CeSceneDesc()
+    lib.ce_scene_desc_default(ctypes.byref(scene_desc))
+    scene_desc.name = b"my-scene"
+    scene = CeScene()
+    assert lib.ce_scene_create(ctypes.byref(scene_desc), ctypes.byref(scene)) == 0
+
+  返回 0 表示成功；非 0 时用 ce_last_error() 取当前线程的诊断文本。
+  接口不会返回需要调用方 free 的引擎内存；文本输出由调用方提供缓冲区。
 
 五、排查
   - 启动失败先看 logs/ 下最新的 *_corona.log；
