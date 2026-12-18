@@ -675,6 +675,38 @@ int main(int argc, char** argv) {
         CHECK(ce_camera_get_pose(scene, camera, &pose) == CE_OK);
         CHECK(pose.position.x == -1.0f);
 
+        ce_view view;
+        CHECK(ce_camera_get_view(scene, camera, &view) == CE_OK);
+        CHECK(view.open == 1);
+        CHECK(view.width == 1280 && view.height == 720);
+        view.open = 0;
+        view.width = 800;
+        view.height = 600;
+        CHECK(ce_camera_set_view(scene, camera, &view) == CE_OK);
+        CHECK(ce_camera_get_view(scene, camera, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_camera_set_view(scene, camera, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_camera_get_view(scene, camera, &view) == CE_OK);
+        CHECK(view.open == 0);
+        CHECK(view.width == 800 && view.height == 600);
+
+        ce_projection projection;
+        CHECK(ce_camera_get_projection(scene, camera, &projection) == CE_OK);
+        CHECK(projection.near_plane == 0.05f);
+        CHECK(projection.far_plane == 500.0f);
+        CHECK(projection.mirrored == 0);
+        projection.mirrored = 1;
+        projection.near_plane = 0.2f;
+        CHECK(ce_camera_set_projection(scene, camera, &projection) == CE_OK);
+        CHECK(ce_camera_get_projection(scene, camera, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_camera_set_projection(scene, camera, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_camera_get_projection(scene, camera, &projection) == CE_OK);
+        CHECK(projection.mirrored == 1);
+        CHECK(projection.near_plane == 0.2f);
+
         CHECK(ce_scene_set_active_camera(scene, camera) == CE_OK);
         CHECK(ce_scene_set_active_camera(scene, (ce_camera){0}) == CE_INVALID_ARGUMENT);
 

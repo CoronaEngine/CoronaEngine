@@ -371,6 +371,14 @@ CE_API ce_status ce_camera_get_pose(ce_scene scene, ce_camera camera,
                                     ce_pose* out_pose);
 CE_API ce_status ce_camera_set_pose(ce_scene scene, ce_camera camera,
                                     const ce_pose* pose);
+CE_API ce_status ce_camera_get_view(ce_scene scene, ce_camera camera,
+                                    ce_view* out_view);
+CE_API ce_status ce_camera_set_view(ce_scene scene, ce_camera camera,
+                                    const ce_view* view);
+CE_API ce_status ce_camera_get_projection(ce_scene scene, ce_camera camera,
+                                          ce_projection* out_projection);
+CE_API ce_status ce_camera_set_projection(ce_scene scene, ce_camera camera,
+                                          const ce_projection* projection);
 
 #ifdef __cplusplus
 }

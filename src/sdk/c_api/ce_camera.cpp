@@ -132,3 +132,75 @@ ce_status ce_camera_set_pose(ce_scene scene_handle, ce_camera camera_handle,
         return CApi::fail_status(camera.set_pose(to_cpp_pose(*pose)), "camera set_pose");
     });
 }
+
+ce_status ce_camera_get_view(ce_scene scene_handle, ce_camera camera_handle,
+                             ce_view* out_view) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_view == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera view output is required");
+        }
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        const View view = camera.view();
+        out_view->open = view.open ? 1 : 0;
+        out_view->width = view.width;
+        out_view->height = view.height;
+        return CE_OK;
+    });
+}
+
+ce_status ce_camera_set_view(ce_scene scene_handle, ce_camera camera_handle,
+                             const ce_view* view) {
+    return CApi::guarded([&]() -> ce_status {
+        if (view == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera view is required");
+        }
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        View value{};
+        value.open = view->open != 0;
+        value.width = view->width;
+        value.height = view->height;
+        return CApi::fail_status(camera.set_view(value), "camera set_view");
+    });
+}
+
+ce_status ce_camera_get_projection(ce_scene scene_handle, ce_camera camera_handle,
+                                   ce_projection* out_projection) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_projection == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera projection output is required");
+        }
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        const Projection projection = camera.projection();
+        out_projection->near_plane = projection.near_plane;
+        out_projection->far_plane = projection.far_plane;
+        out_projection->mirrored = projection.mirrored ? 1 : 0;
+        return CE_OK;
+    });
+}
+
+ce_status ce_camera_set_projection(ce_scene scene_handle, ce_camera camera_handle,
+                                   const ce_projection* projection) {
+    return CApi::guarded([&]() -> ce_status {
+        if (projection == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "camera projection is required");
+        }
+        Scene scene;
+        Camera camera;
+        const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
+        if (status != CE_OK) return status;
+        Projection value{};
+        value.near_plane = projection->near_plane;
+        value.far_plane = projection->far_plane;
+        value.mirrored = projection->mirrored != 0;
+        return CApi::fail_status(camera.set_projection(value), "camera set_projection");
+    });
+}
