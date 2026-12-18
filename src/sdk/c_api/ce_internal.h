@@ -10,6 +10,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace Corona::Sdk::CApi {
 
@@ -85,6 +86,11 @@ class ObjectRegistry {
                          std::uint64_t& out_sdk) const;
     void remove_screenshot(std::uint64_t handle);
 
+    std::uint64_t add_trigger(std::uint64_t scene, std::uint64_t sdk);
+    bool find_trigger(std::uint64_t handle, std::uint64_t scene,
+                      std::uint64_t& out_sdk) const;
+    void remove_trigger(std::uint64_t handle);
+
     void remove_scene(std::uint64_t scene);
     void clear();
 
@@ -98,10 +104,25 @@ class ObjectRegistry {
     std::map<std::uint64_t, ObjectRef> models_;
     std::map<std::uint64_t, ObjectRef> sounds_;
     std::map<std::uint64_t, ObjectRef> screenshots_;
+    std::map<std::uint64_t, ObjectRef> triggers_;
+};
+
+class TriggerEventsRegistry {
+   public:
+    std::uint64_t add(std::vector<Corona::Sdk::TriggerEvent> events);
+    bool find(std::uint64_t handle, std::vector<Corona::Sdk::TriggerEvent>& out) const;
+    bool remove(std::uint64_t handle);
+    void clear();
+
+   private:
+    mutable std::mutex mutex_;
+    std::map<std::uint64_t, std::vector<Corona::Sdk::TriggerEvent>> events_;
+    std::uint64_t next_handle_ = 1;
 };
 
 SceneRegistry& scene_registry();
 ObjectRegistry& object_registry();
+TriggerEventsRegistry& trigger_events_registry();
 ce_status lookup_scene(ce_scene handle, Corona::Sdk::Scene& out);
 
 }  // namespace Corona::Sdk::CApi

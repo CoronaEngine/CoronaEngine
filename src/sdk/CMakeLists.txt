@@ -34,6 +34,7 @@ add_library(corona_c_api_objects OBJECT
     c_api/ce_audio.cpp
     c_api/ce_screenshot.cpp
     c_api/ce_material.cpp
+    c_api/ce_trigger.cpp
 )
 target_include_directories(corona_c_api_objects PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)

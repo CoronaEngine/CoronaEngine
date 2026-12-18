@@ -99,6 +99,8 @@ typedef struct ce_camera { uint64_t bits; } ce_camera;
 typedef struct ce_model { uint64_t bits; } ce_model;
 typedef struct ce_sound { uint64_t bits; } ce_sound;
 typedef struct ce_screenshot { uint64_t bits; } ce_screenshot;
+typedef struct ce_trigger { uint64_t bits; } ce_trigger;
+typedef struct ce_trigger_events { uint64_t bits; } ce_trigger_events;
 
 typedef struct ce_vec3 {
     float x, y, z;
@@ -340,6 +342,11 @@ typedef struct ce_animation_clip_info {
     double duration_seconds;
 } ce_animation_clip_info;
 
+typedef struct ce_trigger_event {
+    uint64_t id;
+    uint8_t entered;
+} ce_trigger_event;
+
 /*
  * Descriptors start with a ce_header. Use the matching ce_*_default function
  * first, passing sizeof(*desc) as size, then overwrite the fields you need.
@@ -491,6 +498,19 @@ CE_API ce_status ce_scene_screenshot_state(ce_scene scene, ce_screenshot screens
 CE_API ce_status ce_scene_screenshot_path(ce_scene scene, ce_screenshot screenshot,
                                           char* buffer, size_t* inout_size);
 CE_API ce_status ce_scene_set_active_camera(ce_scene scene, ce_camera camera);
+CE_API ce_status ce_scene_create_trigger(ce_scene scene, ce_actor target, float radius,
+                                         const char* name, ce_trigger* out_trigger);
+CE_API ce_status ce_scene_destroy_trigger(ce_scene scene, ce_trigger trigger);
+CE_API ce_status ce_scene_poll_triggers(ce_scene scene, ce_actor observer,
+                                        ce_trigger_events* out_events);
+CE_API ce_status ce_trigger_events_count(ce_trigger_events events, size_t* out_count);
+CE_API ce_status ce_trigger_events_get(ce_trigger_events events, size_t index,
+                                       ce_trigger_event* out_event);
+CE_API ce_status ce_trigger_events_name(ce_trigger_events events, size_t index,
+                                        char* buffer, size_t* inout_size);
+CE_API ce_status ce_trigger_events_target(ce_trigger_events events, size_t index,
+                                          char* buffer, size_t* inout_size);
+CE_API ce_status ce_trigger_events_release(ce_trigger_events events);
 
 CE_API ce_status ce_actor_create(ce_scene scene, const ce_actor_desc* desc,
                                  ce_actor* out_actor);

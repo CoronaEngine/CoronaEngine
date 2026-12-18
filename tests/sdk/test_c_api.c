@@ -877,6 +877,96 @@ int main(int argc, char** argv) {
     {
         ce_scene_desc sd;
         ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "triggers";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_actor_desc target_desc;
+        ce_actor_desc_default(&target_desc, sizeof target_desc);
+        target_desc.name = "trigger-target";
+        target_desc.guid = "trigger-target";
+        ce_actor target = {0};
+        CHECK(ce_actor_create(scene, &target_desc, &target) == CE_OK);
+        ce_actor_desc observer_desc;
+        ce_actor_desc_default(&observer_desc, sizeof observer_desc);
+        observer_desc.name = "trigger-observer";
+        observer_desc.guid = "trigger-observer";
+        ce_actor observer = {0};
+        CHECK(ce_actor_create(scene, &observer_desc, &observer) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+
+        ce_trigger trigger = {0};
+        ce_trigger invalid_trigger = {0};
+        CHECK(ce_scene_create_trigger(scene, target, 5.0f, "zone", &trigger) == CE_OK);
+        CHECK(trigger.bits != 0);
+        CHECK(ce_scene_create_trigger(scene, target, 5.0f, "zone", NULL) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_create_trigger(scene, target, 5.0f, NULL, &invalid_trigger) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_create_trigger(scene, target, -1.0f, "zone", &invalid_trigger) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_create_trigger(scene, (ce_actor){0xDEADBEEF12345678ull}, 5.0f, "zone",
+                                      &invalid_trigger) == CE_NOT_FOUND);
+
+        ce_trigger_events events = {0};
+        CHECK(ce_scene_poll_triggers(scene, observer, &events) == CE_OK);
+        CHECK(events.bits != 0);
+        size_t event_count = 0;
+        CHECK(ce_trigger_events_count(events, &event_count) == CE_OK);
+        CHECK(event_count == 1);
+        CHECK(ce_trigger_events_count(events, NULL) == CE_INVALID_ARGUMENT);
+
+        ce_trigger_event event;
+        CHECK(ce_trigger_events_get(events, 0, &event) == CE_OK);
+        CHECK(event.entered == 1);
+        CHECK(event.id != 0);
+        CHECK(ce_trigger_events_get(events, 1, &event) == CE_NOT_FOUND);
+        CHECK(ce_trigger_events_get(events, 0, NULL) == CE_INVALID_ARGUMENT);
+
+        char trigger_name[64];
+        size_t trigger_name_size = 0;
+        CHECK(ce_trigger_events_name(events, 0, NULL, &trigger_name_size) ==
+              CE_BUFFER_TOO_SMALL);
+        CHECK(trigger_name_size == 5);
+        trigger_name_size = sizeof trigger_name;
+        CHECK(ce_trigger_events_name(events, 0, trigger_name, &trigger_name_size) == CE_OK);
+        CHECK(strcmp(trigger_name, "zone") == 0);
+        CHECK(ce_trigger_events_name(events, 1, trigger_name, &trigger_name_size) ==
+              CE_NOT_FOUND);
+        char target_guid[64];
+        size_t target_guid_size = sizeof target_guid;
+        CHECK(ce_trigger_events_target(events, 0, target_guid, &target_guid_size) == CE_OK);
+        CHECK(strcmp(target_guid, "trigger-target") == 0);
+        CHECK(ce_trigger_events_target(events, 1, target_guid, &target_guid_size) ==
+              CE_NOT_FOUND);
+        CHECK(ce_trigger_events_release(events) == CE_OK);
+        CHECK(ce_trigger_events_release(events) == CE_NOT_FOUND);
+        CHECK(ce_trigger_events_release((ce_trigger_events){0}) == CE_INVALID_ARGUMENT);
+        CHECK(ce_trigger_events_count(events, &event_count) == CE_NOT_FOUND);
+
+        CHECK(ce_scene_poll_triggers(scene, observer, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_scene_poll_triggers(scene, (ce_actor){0xDEADBEEF12345678ull}, &events) ==
+              CE_NOT_FOUND);
+        CHECK(ce_scene_poll_triggers(scene, observer, &events) == CE_OK);
+        CHECK(events.bits != 0);
+        CHECK(ce_trigger_events_count(events, &event_count) == CE_OK);
+        CHECK(event_count == 0);
+        CHECK(ce_trigger_events_release(events) == CE_OK);
+
+        CHECK(ce_scene_destroy_trigger(scene, trigger) == CE_OK);
+        CHECK(ce_scene_destroy_trigger(scene, trigger) == CE_NOT_FOUND);
+        CHECK(ce_scene_destroy_trigger(scene, (ce_trigger){0}) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_destroy(scene, target) == CE_OK);
+        CHECK(ce_actor_destroy(scene, observer) == CE_OK);
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
         sd.name = "materials";
         ce_scene scene = {0};
         CHECK(ce_scene_create(&sd, &scene) == CE_OK);

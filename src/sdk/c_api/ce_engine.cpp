@@ -62,6 +62,7 @@ ce_status ce_shutdown(void) {
         }
         CApi::scene_registry().clear();
         CApi::object_registry().clear();
+        CApi::trigger_events_registry().clear();
         if (failure != nullptr) std::rethrow_exception(failure);
         return CE_OK;
     });

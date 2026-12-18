@@ -92,6 +92,11 @@ static_assert(offsetof(ce_animation_state, paused) == 32);
 static_assert(offsetof(ce_animation_state, loop) == 33);
 static_assert(offsetof(ce_animation_state, finished) == 34);
 static_assert(sizeof(ce_animation_clip_info) == 8);
+static_assert(sizeof(ce_trigger) == 8);
+static_assert(sizeof(ce_trigger_events) == 8);
+static_assert(sizeof(ce_trigger_event) == 16);
+static_assert(offsetof(ce_trigger_event, id) == 0);
+static_assert(offsetof(ce_trigger_event, entered) == 8);
 
 static_assert(sizeof(ce_mat4) == 64);
 static_assert(offsetof(ce_mat4, m) == 0);
