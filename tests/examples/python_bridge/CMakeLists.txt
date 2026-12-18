@@ -6,8 +6,8 @@
 # to without a compiler.
 #
 # It lives under tests/examples/ with the other consumer programs: the C ABI
-# surface is exercised by the test family's build, and package_editor.py picks
-# the produced DLL up from the tests build tree.
+# surface is exercised by the test family's build, and the editor package's
+# install script picks the produced DLL up from the tests build tree.
 
 add_library(corona_python_bridge SHARED python_bridge.cpp)
 

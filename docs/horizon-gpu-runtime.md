@@ -1,6 +1,6 @@
 # Horizon 升级与 GPU 资源共享
 
-本次迁移从 `4664f5d1` 升到以 [Horizon 7863d864](https://github.com/CoronaEngine/Horizon/tree/7863d864ab64b60728e75b77f730c34d8f49ac6b) 为基础的 `899e195c`，包含 Slang 提前返回和光追管线退出两项源码修复。引擎仓库的子模块指针、Horizon 安装包与所有使用它的插件必须一起更新。升级后需要重启进程，旧版渲染插件的对象布局与新版本不兼容。
+本次迁移从 `4664f5d1` 升到[Horizon 00667ea3](https://github.com/CoronaEngine/Horizon/commit/00667ea35c433c1af7fd0d288bf18a2e42bb46f8)，包含 Slang 提前返回和光追管线退出两项源码修复。引擎仓库的子模块指针、Horizon 安装包与所有使用它的插件必须一起更新。升级后需要重启进程，旧版渲染插件的对象布局与新版本不兼容。
 
 ## 运行库边界
 
