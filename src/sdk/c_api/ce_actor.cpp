@@ -30,8 +30,15 @@ ce_status find_actor(ce_scene scene_handle, ce_actor actor_handle, Scene& out_sc
     if (actor_handle.bits == 0) {
         return CApi::fail(CE_INVALID_ARGUMENT, "actor handle is invalid");
     }
-    out_actor = out_scene.actor(ActorId{actor_handle.bits});
-    if (!out_actor) return CApi::fail(CE_NOT_FOUND, "actor handle was not found");
+    std::uint64_t sdk_actor = 0;
+    if (!CApi::object_registry().find_actor(actor_handle.bits, scene_handle.bits, sdk_actor)) {
+        return CApi::fail(CE_NOT_FOUND, "actor handle was not found in this scene");
+    }
+    out_actor = out_scene.actor(ActorId{sdk_actor});
+    if (!out_actor) {
+        CApi::object_registry().remove_actor(actor_handle.bits);
+        return CApi::fail(CE_NOT_FOUND, "actor handle is stale");
+    }
     return CE_OK;
 }
 
@@ -78,7 +85,14 @@ ce_status ce_actor_create(ce_scene scene_handle, const ce_actor_desc* desc,
             GeometryDesc geometry{};
             corona_geometry_desc_default(&geometry);
             geometry.model = desc->geometry.model;
-            geometry.model_id = desc->geometry.model_id;
+            if (desc->geometry.model_handle.bits != 0) {
+                std::uint64_t sdk_model = 0;
+                if (!CApi::object_registry().find_model(desc->geometry.model_handle.bits,
+                                                        scene_handle.bits, sdk_model)) {
+                    return CApi::fail(CE_NOT_FOUND, "model handle was not found in this scene");
+                }
+                geometry.model_id = sdk_model;
+            }
             geometry.import_flags = desc->geometry.import_flags;
             geometry.scale = desc->geometry.scale;
             actor_desc.geometry = geometry;
@@ -87,7 +101,14 @@ ce_status ce_actor_create(ce_scene scene_handle, const ce_actor_desc* desc,
         Result<Actor> created = scene.create_actor(actor_desc);
         if (!created) return CApi::fail_status(created.status(), "create_actor");
         Actor actor = std::move(created).value();
-        out_actor->bits = actor.id().bits;
+        std::uint64_t handle = 0;
+        try {
+            handle = CApi::object_registry().get_or_add_actor(scene_handle.bits, actor.id().bits);
+        } catch (...) {
+            (void)scene.destroy_actor(actor);
+            return CApi::fail(CE_INTERNAL, "actor registry allocation failed");
+        }
+        out_actor->bits = handle;
         return CE_OK;
     });
 }
@@ -98,7 +119,12 @@ ce_status ce_actor_destroy(ce_scene scene_handle, ce_actor actor_handle) {
         Actor actor;
         const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
         if (status != CE_OK) return status;
-        return CApi::fail_status(scene.destroy_actor(actor), "destroy_actor");
+        const Status destroyed = scene.destroy_actor(actor);
+        if (destroyed == Status::Ok || destroyed == Status::StaleHandle ||
+            destroyed == Status::NotFound) {
+            CApi::object_registry().remove_actor(actor_handle.bits);
+        }
+        return CApi::fail_status(destroyed, "destroy_actor");
     });
 }
 

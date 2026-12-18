@@ -37,6 +37,10 @@ ce_status ce_initialize(const ce_engine_desc* desc) {
         }
         const ce_status header_status = CApi::check_header(&desc->header, sizeof(ce_engine_desc));
         if (header_status != CE_OK) return header_status;
+        if ((desc->systems & ~CE_SYSTEMS_SCENE) != 0) {
+            return CApi::fail(CE_INVALID_ARGUMENT,
+                              "the scene SDK accepts only scene systems");
+        }
 
         EngineDesc engine_desc{};
         corona_engine_desc_default(&engine_desc);
@@ -57,6 +61,7 @@ ce_status ce_shutdown(void) {
             failure = std::current_exception();
         }
         CApi::scene_registry().clear();
+        CApi::object_registry().clear();
         if (failure != nullptr) std::rethrow_exception(failure);
         return CE_OK;
     });

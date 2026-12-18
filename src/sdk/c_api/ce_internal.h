@@ -9,20 +9,21 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <utility>
 
 namespace Corona::Sdk::CApi {
 
-void clear_error();
-const char* last_error_text();
-ce_status fail(ce_status status, const std::string& message);
-ce_status fail_status(Corona::Sdk::Status status, const char* context);
-ce_status check_header(const ce_header* header, std::size_t minimum_size);
-ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size);
+void clear_error() noexcept;
+const char* last_error_text() noexcept;
+ce_status fail(ce_status status, const char* message) noexcept;
+ce_status fail_status(Corona::Sdk::Status status, const char* context) noexcept;
+ce_status check_header(const ce_header* header, std::size_t minimum_size) noexcept;
+ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept;
 
 template <class Fn>
-ce_status guarded(Fn&& fn) {
-    clear_error();
+ce_status guarded(Fn&& fn) noexcept {
     try {
+        clear_error();
         return fn();
     } catch (const std::exception& error) {
         return fail(CE_INTERNAL, error.what());
@@ -46,7 +47,42 @@ class SceneRegistry {
     std::uint64_t next_handle_ = 1;
 };
 
+struct ObjectRef {
+    std::uint64_t scene = 0;
+    std::uint64_t sdk = 0;
+};
+
+class ObjectRegistry {
+   public:
+    std::uint64_t add_actor(std::uint64_t scene, std::uint64_t sdk);
+    std::uint64_t get_or_add_actor(std::uint64_t scene, std::uint64_t sdk);
+    bool find_actor(std::uint64_t handle, std::uint64_t scene, std::uint64_t& out_sdk) const;
+    void remove_actor(std::uint64_t handle);
+
+    std::uint64_t add_camera(std::uint64_t scene, std::uint64_t sdk);
+    std::uint64_t get_or_add_camera(std::uint64_t scene, std::uint64_t sdk);
+    bool find_camera(std::uint64_t handle, std::uint64_t scene, std::uint64_t& out_sdk) const;
+    void remove_camera(std::uint64_t handle);
+
+    std::uint64_t add_model(std::uint64_t scene, std::uint64_t sdk);
+    bool find_model(std::uint64_t handle, std::uint64_t scene, std::uint64_t& out_sdk) const;
+    void remove_model(std::uint64_t handle);
+
+    void remove_scene(std::uint64_t scene);
+    void clear();
+
+   private:
+    mutable std::mutex mutex_;
+    std::uint64_t next_handle_ = 1;
+    std::map<std::uint64_t, ObjectRef> actors_;
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> actor_index_;
+    std::map<std::uint64_t, ObjectRef> cameras_;
+    std::map<std::pair<std::uint64_t, std::uint64_t>, std::uint64_t> camera_index_;
+    std::map<std::uint64_t, ObjectRef> models_;
+};
+
 SceneRegistry& scene_registry();
+ObjectRegistry& object_registry();
 ce_status lookup_scene(ce_scene handle, Corona::Sdk::Scene& out);
 
 }  // namespace Corona::Sdk::CApi

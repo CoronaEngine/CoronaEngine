@@ -31,8 +31,15 @@ ce_status find_camera(ce_scene scene_handle, ce_camera camera_handle, Scene& out
     if (camera_handle.bits == 0) {
         return CApi::fail(CE_INVALID_ARGUMENT, "camera handle is invalid");
     }
-    out_camera = out_scene.camera(CameraId{camera_handle.bits});
-    if (!out_camera) return CApi::fail(CE_NOT_FOUND, "camera handle was not found");
+    std::uint64_t sdk_camera = 0;
+    if (!CApi::object_registry().find_camera(camera_handle.bits, scene_handle.bits, sdk_camera)) {
+        return CApi::fail(CE_NOT_FOUND, "camera handle was not found in this scene");
+    }
+    out_camera = out_scene.camera(CameraId{sdk_camera});
+    if (!out_camera) {
+        CApi::object_registry().remove_camera(camera_handle.bits);
+        return CApi::fail(CE_NOT_FOUND, "camera handle is stale");
+    }
     return CE_OK;
 }
 
@@ -69,7 +76,15 @@ ce_status ce_camera_create(ce_scene scene_handle, const ce_camera_desc* desc,
         Result<Camera> created = scene.create_camera(camera_desc);
         if (!created) return CApi::fail_status(created.status(), "create_camera");
         Camera camera = std::move(created).value();
-        out_camera->bits = camera.id().bits;
+        std::uint64_t handle = 0;
+        try {
+            handle = CApi::object_registry().get_or_add_camera(scene_handle.bits,
+                                                              camera.id().bits);
+        } catch (...) {
+            (void)scene.destroy_camera(camera);
+            return CApi::fail(CE_INTERNAL, "camera registry allocation failed");
+        }
+        out_camera->bits = handle;
         return CE_OK;
     });
 }
@@ -80,7 +95,12 @@ ce_status ce_camera_destroy(ce_scene scene_handle, ce_camera camera_handle) {
         Camera camera;
         const ce_status status = find_camera(scene_handle, camera_handle, scene, camera);
         if (status != CE_OK) return status;
-        return CApi::fail_status(scene.destroy_camera(camera), "destroy_camera");
+        const Status destroyed = scene.destroy_camera(camera);
+        if (destroyed == Status::Ok || destroyed == Status::StaleHandle ||
+            destroyed == Status::NotFound) {
+            CApi::object_registry().remove_camera(camera_handle.bits);
+        }
+        return CApi::fail_status(destroyed, "destroy_camera");
     });
 }
 

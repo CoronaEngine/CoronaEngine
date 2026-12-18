@@ -56,6 +56,8 @@ if(CORONA_SDK_SHARED)
     set_target_properties(corona_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
     # 场景专用装配：SDK 只启动场景系统，DLL 不依赖 CEF / Python。
     target_compile_definitions(corona_sdk PRIVATE CORONA_SDK_SCENE_RUNTIME=1)
+    # C ABI 头对消费者切换到 dllimport；对象库本身用 CE_API_BUILD 导出。
+    target_compile_definitions(corona_sdk PUBLIC CE_SHARED)
 else()
     add_library(corona_sdk STATIC
         ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h

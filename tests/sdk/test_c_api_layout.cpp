@@ -1,0 +1,50 @@
+// The C ABI is a binary contract: keep its C and C++ layouts pinned explicitly.
+#include <CoronaEngineC.h>
+
+#include <cstddef>
+
+static_assert(sizeof(void*) == 8, "the C ABI targets 64-bit hosts");
+static_assert(sizeof(ce_header) == 8);
+static_assert(sizeof(ce_scene) == 8);
+static_assert(sizeof(ce_actor) == 8);
+static_assert(sizeof(ce_camera) == 8);
+static_assert(sizeof(ce_model) == 8);
+
+static_assert(sizeof(ce_vec3) == 12);
+static_assert(sizeof(ce_euler_radians) == 12);
+static_assert(sizeof(ce_transform) == 36);
+static_assert(sizeof(ce_aabb) == 24);
+static_assert(sizeof(ce_pose) == 40);
+static_assert(sizeof(ce_view) == 12);
+static_assert(offsetof(ce_view, open) == 0);
+static_assert(offsetof(ce_view, width) == 4);
+static_assert(offsetof(ce_view, height) == 8);
+static_assert(sizeof(ce_projection) == 12);
+static_assert(offsetof(ce_projection, mirrored) == 8);
+static_assert(sizeof(ce_asset_summary) == 12);
+
+static_assert(sizeof(ce_engine_desc) == 16);
+static_assert(offsetof(ce_engine_desc, systems) == 8);
+static_assert(offsetof(ce_engine_desc, tick_rate) == 12);
+static_assert(sizeof(ce_scene_desc) == 16);
+static_assert(offsetof(ce_scene_desc, name) == 8);
+static_assert(sizeof(ce_geometry_desc) == 32);
+static_assert(offsetof(ce_geometry_desc, model) == 8);
+static_assert(offsetof(ce_geometry_desc, model_handle) == 16);
+static_assert(offsetof(ce_geometry_desc, import_flags) == 24);
+static_assert(offsetof(ce_geometry_desc, scale) == 28);
+static_assert(sizeof(ce_actor_desc) == 96);
+static_assert(offsetof(ce_actor_desc, name) == 8);
+static_assert(offsetof(ce_actor_desc, guid) == 16);
+static_assert(offsetof(ce_actor_desc, transform) == 24);
+static_assert(offsetof(ce_actor_desc, visible) == 60);
+static_assert(offsetof(ce_actor_desc, has_geometry) == 61);
+static_assert(offsetof(ce_actor_desc, geometry) == 64);
+static_assert(sizeof(ce_camera_desc) == 72);
+static_assert(offsetof(ce_camera_desc, pose) == 8);
+static_assert(offsetof(ce_camera_desc, view) == 48);
+static_assert(offsetof(ce_camera_desc, projection) == 60);
+
+int main() {
+    return 0;
+}

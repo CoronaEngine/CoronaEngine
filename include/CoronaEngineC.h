@@ -24,16 +24,18 @@
  * CE_BUFFER_TOO_SMALL and writes the required size through inout_size.
  *
  * Handles are session-local, are not pointers, and are invalidated by their
- * owning object's destruction. A zero handle is invalid. Handle values must not
- * be persisted or passed between processes. The engine is a process singleton:
+ * owning object's destruction. A zero handle is invalid. Actor, camera, and
+ * model handles are also bound to their owning scene: passing one with another
+ * scene returns CE_NOT_FOUND. Handle values must not be persisted or passed
+ * between processes. The engine is a process singleton:
  * initialize it once, tick it from the host, and shut it down after all other
  * calls have stopped. The scene SDK accepts only scene systems; requesting UI,
  * script, or network systems is rejected by the runtime.
  *
- * Threading follows the C++ SDK: initialize, shutdown, initialize, and any UI
- * work are host-thread operations; tick is called by the host on one thread at
- * a time; scene/actor/camera reads may run on other threads and writes take
- * effect at a later tick. ce_shutdown must not race with other calls.
+ * Threading follows the C++ SDK: initialization and shutdown are host-thread
+ * operations; tick is called by the host on one thread at a time; scene,
+ * actor, and camera reads may run on other threads and writes take effect at a
+ * later tick. ce_shutdown must not race with other calls.
  *
  * ce_last_error() is diagnostic text for the calling thread. It is cleared at
  * the start of every status-returning call and set on failure. Async results
@@ -46,12 +48,16 @@
 #if defined(_WIN32)
 #    if defined(CE_API_BUILD)
 #        define CE_API __declspec(dllexport)
+#    elif defined(CE_SHARED)
+#        define CE_API __declspec(dllimport)
 #    else
 #        define CE_API
 #    endif
 #    define CE_CALL __cdecl
 #else
 #    if defined(CE_API_BUILD)
+#        define CE_API __attribute__((visibility("default")))
+#    elif defined(CE_SHARED)
 #        define CE_API __attribute__((visibility("default")))
 #    else
 #        define CE_API
@@ -158,15 +164,19 @@ typedef struct ce_asset_summary {
 
 /*
  * Descriptors start with a ce_header. Use the matching ce_*_default function
- * first, then overwrite the fields you need. The default functions initialize
- * the whole structure; they do not preserve values written beforehand.
+ * first, passing sizeof(*desc) as size, then overwrite the fields you need.
+ * The function writes at most min(size, the library's known structure size),
+ * stamps header.size with the number of bytes it actually wrote, and does not
+ * preserve values written beforehand.
  *
  * The library validates header.size/header.version on input. A version newer
  * than the library supports is rejected with CE_UNSUPPORTED; a structure
  * smaller than the library's initial shape is rejected with
  * CE_INVALID_ARGUMENT. Larger structures are accepted and fields beyond the
  * library's known shape are ignored. Output structures are written only within
- * the caller's declared size.
+ * the caller's declared size. The size argument to ce_*_default is the
+ * caller's buffer capacity; it lets an older caller use the same helper with a
+ * newer library without having memory beyond its descriptor overwritten.
  */
 typedef struct ce_engine_desc {
     ce_header header;
@@ -182,7 +192,7 @@ typedef struct ce_scene_desc {
 typedef struct ce_geometry_desc {
     ce_header header;
     const char* model; /* borrowed for the call; "" means no model path */
-    uint64_t model_id;
+    ce_model model_handle; /* C ABI model handle; zero means no reused import */
     uint32_t import_flags;
     float scale;
 } ce_geometry_desc;
@@ -208,11 +218,11 @@ CE_API uint32_t ce_abi_version(void);
 CE_API const char* ce_status_string(ce_status status);
 CE_API const char* ce_last_error(void);
 
-CE_API void ce_engine_desc_default(ce_engine_desc* desc);
-CE_API void ce_scene_desc_default(ce_scene_desc* desc);
-CE_API void ce_geometry_desc_default(ce_geometry_desc* desc);
-CE_API void ce_actor_desc_default(ce_actor_desc* desc);
-CE_API void ce_camera_desc_default(ce_camera_desc* desc);
+CE_API void ce_engine_desc_default(ce_engine_desc* desc, size_t size);
+CE_API void ce_scene_desc_default(ce_scene_desc* desc, size_t size);
+CE_API void ce_geometry_desc_default(ce_geometry_desc* desc, size_t size);
+CE_API void ce_actor_desc_default(ce_actor_desc* desc, size_t size);
+CE_API void ce_camera_desc_default(ce_camera_desc* desc, size_t size);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);

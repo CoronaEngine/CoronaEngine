@@ -1,61 +1,69 @@
 #include <CoronaEngineC.h>
 
+#include <cstddef>
 #include <cstring>
 
 namespace {
 
 template <class T>
-void stamp_header(T& value) {
-    value.header.size = static_cast<uint32_t>(sizeof(T));
-    value.header.version = CE_STRUCT_VERSION;
+void copy_initialized(T* dest, T& full, std::size_t size) {
+    std::size_t bytes = size < sizeof(T) ? size : sizeof(T);
+    if (bytes < sizeof(ce_header)) return;
+    full.header.size = static_cast<uint32_t>(bytes);
+    std::memcpy(dest, &full, bytes);
 }
 
 }  // namespace
 
-void ce_engine_desc_default(ce_engine_desc* desc) {
+void ce_engine_desc_default(ce_engine_desc* desc, size_t size) {
     if (desc == nullptr) return;
-    std::memset(desc, 0, sizeof(*desc));
-    stamp_header(*desc);
-    desc->systems = CE_SYSTEMS_SCENE;
-    desc->tick_rate = 120;
+    ce_engine_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.systems = CE_SYSTEMS_SCENE;
+    full.tick_rate = 120;
+    copy_initialized(desc, full, size);
 }
 
-void ce_scene_desc_default(ce_scene_desc* desc) {
+void ce_scene_desc_default(ce_scene_desc* desc, size_t size) {
     if (desc == nullptr) return;
-    std::memset(desc, 0, sizeof(*desc));
-    stamp_header(*desc);
-    desc->name = "";
+    ce_scene_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.name = "";
+    copy_initialized(desc, full, size);
 }
 
-void ce_geometry_desc_default(ce_geometry_desc* desc) {
+void ce_geometry_desc_default(ce_geometry_desc* desc, size_t size) {
     if (desc == nullptr) return;
-    std::memset(desc, 0, sizeof(*desc));
-    stamp_header(*desc);
-    desc->model = "";
-    desc->scale = 1.0f;
+    ce_geometry_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.model = "";
+    full.scale = 1.0f;
+    copy_initialized(desc, full, size);
 }
 
-void ce_actor_desc_default(ce_actor_desc* desc) {
+void ce_actor_desc_default(ce_actor_desc* desc, size_t size) {
     if (desc == nullptr) return;
-    std::memset(desc, 0, sizeof(*desc));
-    stamp_header(*desc);
-    desc->name = "";
-    desc->guid = "";
-    desc->transform.scale = ce_vec3{1.0f, 1.0f, 1.0f};
-    desc->visible = 1;
-    desc->has_geometry = 0;
-    ce_geometry_desc_default(&desc->geometry);
+    ce_actor_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.name = "";
+    full.guid = "";
+    full.transform.scale = ce_vec3{1.0f, 1.0f, 1.0f};
+    full.visible = 1;
+    full.has_geometry = 0;
+    ce_geometry_desc_default(&full.geometry, sizeof full.geometry);
+    copy_initialized(desc, full, size);
 }
 
-void ce_camera_desc_default(ce_camera_desc* desc) {
+void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {
     if (desc == nullptr) return;
-    std::memset(desc, 0, sizeof(*desc));
-    stamp_header(*desc);
-    desc->pose.forward = ce_vec3{0.0f, 0.0f, 1.0f};
-    desc->pose.world_up = ce_vec3{0.0f, 1.0f, 0.0f};
-    desc->pose.fov = 45.0f;
-    desc->view.width = 960;
-    desc->view.height = 540;
-    desc->projection.near_plane = 0.1f;
-    desc->projection.far_plane = 1000.0f;
+    ce_camera_desc full{};
+    full.header.version = CE_STRUCT_VERSION;
+    full.pose.forward = ce_vec3{0.0f, 0.0f, 1.0f};
+    full.pose.world_up = ce_vec3{0.0f, 1.0f, 0.0f};
+    full.pose.fov = 45.0f;
+    full.view.width = 960;
+    full.view.height = 540;
+    full.projection.near_plane = 0.1f;
+    full.projection.far_plane = 1000.0f;
+    copy_initialized(desc, full, size);
 }

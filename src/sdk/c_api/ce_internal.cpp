@@ -1,37 +1,41 @@
 #include "ce_internal.h"
 
+#include <cstdio>
 #include <cstring>
 #include <iterator>
-#include <utility>
 
 namespace {
 
-thread_local std::string g_last_error;
+constexpr std::size_t kErrorBufferSize = 512;
+thread_local char g_last_error[kErrorBufferSize] = {};
 
 }  // namespace
 
 namespace Corona::Sdk::CApi {
 
-void clear_error() {
-    g_last_error.clear();
+void clear_error() noexcept {
+    g_last_error[0] = '\0';
 }
 
-const char* last_error_text() {
-    return g_last_error.c_str();
+const char* last_error_text() noexcept {
+    return g_last_error;
 }
 
-ce_status fail(ce_status status, const std::string& message) {
-    g_last_error = message;
+ce_status fail(ce_status status, const char* message) noexcept {
+    const char* text = message == nullptr ? "" : message;
+    std::snprintf(g_last_error, sizeof(g_last_error), "%s", text);
     return status;
 }
 
-ce_status fail_status(Corona::Sdk::Status status, const char* context) {
+ce_status fail_status(Corona::Sdk::Status status, const char* context) noexcept {
     if (status == Corona::Sdk::Status::Ok) return CE_OK;
-    return fail(static_cast<ce_status>(status),
-                std::string(context) + ": " + Corona::Sdk::to_string(status));
+    const char* prefix = context == nullptr ? "" : context;
+    std::snprintf(g_last_error, sizeof(g_last_error), "%s%s%s", prefix,
+                  prefix[0] == '\0' ? "" : ": ", Corona::Sdk::to_string(status));
+    return static_cast<ce_status>(status);
 }
 
-ce_status check_header(const ce_header* header, std::size_t minimum_size) {
+ce_status check_header(const ce_header* header, std::size_t minimum_size) noexcept {
     if (header == nullptr) return fail(CE_INVALID_ARGUMENT, "descriptor is required");
     if (header->size < minimum_size) {
         return fail(CE_INVALID_ARGUMENT, "descriptor is too small");
@@ -45,7 +49,7 @@ ce_status check_header(const ce_header* header, std::size_t minimum_size) {
     return CE_OK;
 }
 
-ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) {
+ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept {
     if (inout_size == nullptr) {
         return fail(CE_INVALID_ARGUMENT, "size output is required");
     }
@@ -102,8 +106,134 @@ bool SceneRegistry::at(std::size_t index, std::uint64_t& out_handle) const {
     return true;
 }
 
+std::uint64_t ObjectRegistry::add_actor(std::uint64_t scene, std::uint64_t sdk) {
+    return get_or_add_actor(scene, sdk);
+}
+
+std::uint64_t ObjectRegistry::get_or_add_actor(std::uint64_t scene, std::uint64_t sdk) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto key = std::make_pair(scene, sdk);
+    const auto found = actor_index_.find(key);
+    if (found != actor_index_.end()) return found->second;
+    const std::uint64_t handle = next_handle_++;
+    actors_.emplace(handle, ObjectRef{scene, sdk});
+    actor_index_.emplace(key, handle);
+    return handle;
+}
+
+bool ObjectRegistry::find_actor(std::uint64_t handle, std::uint64_t scene,
+                                std::uint64_t& out_sdk) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = actors_.find(handle);
+    if (found == actors_.end() || found->second.scene != scene) return false;
+    out_sdk = found->second.sdk;
+    return true;
+}
+
+void ObjectRegistry::remove_actor(std::uint64_t handle) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = actors_.find(handle);
+    if (found == actors_.end()) return;
+    actor_index_.erase(std::make_pair(found->second.scene, found->second.sdk));
+    actors_.erase(found);
+}
+
+std::uint64_t ObjectRegistry::add_camera(std::uint64_t scene, std::uint64_t sdk) {
+    return get_or_add_camera(scene, sdk);
+}
+
+std::uint64_t ObjectRegistry::get_or_add_camera(std::uint64_t scene, std::uint64_t sdk) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto key = std::make_pair(scene, sdk);
+    const auto found = camera_index_.find(key);
+    if (found != camera_index_.end()) return found->second;
+    const std::uint64_t handle = next_handle_++;
+    cameras_.emplace(handle, ObjectRef{scene, sdk});
+    camera_index_.emplace(key, handle);
+    return handle;
+}
+
+bool ObjectRegistry::find_camera(std::uint64_t handle, std::uint64_t scene,
+                                 std::uint64_t& out_sdk) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = cameras_.find(handle);
+    if (found == cameras_.end() || found->second.scene != scene) return false;
+    out_sdk = found->second.sdk;
+    return true;
+}
+
+void ObjectRegistry::remove_camera(std::uint64_t handle) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = cameras_.find(handle);
+    if (found == cameras_.end()) return;
+    camera_index_.erase(std::make_pair(found->second.scene, found->second.sdk));
+    cameras_.erase(found);
+}
+
+std::uint64_t ObjectRegistry::add_model(std::uint64_t scene, std::uint64_t sdk) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const std::uint64_t handle = next_handle_++;
+    models_.emplace(handle, ObjectRef{scene, sdk});
+    return handle;
+}
+
+bool ObjectRegistry::find_model(std::uint64_t handle, std::uint64_t scene,
+                                std::uint64_t& out_sdk) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = models_.find(handle);
+    if (found == models_.end() || found->second.scene != scene) return false;
+    out_sdk = found->second.sdk;
+    return true;
+}
+
+void ObjectRegistry::remove_model(std::uint64_t handle) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    models_.erase(handle);
+}
+
+void ObjectRegistry::remove_scene(std::uint64_t scene) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (auto it = actors_.begin(); it != actors_.end();) {
+        if (it->second.scene == scene) {
+            actor_index_.erase(std::make_pair(it->second.scene, it->second.sdk));
+            it = actors_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = cameras_.begin(); it != cameras_.end();) {
+        if (it->second.scene == scene) {
+            camera_index_.erase(std::make_pair(it->second.scene, it->second.sdk));
+            it = cameras_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto it = models_.begin(); it != models_.end();) {
+        if (it->second.scene == scene) {
+            it = models_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void ObjectRegistry::clear() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    actors_.clear();
+    actor_index_.clear();
+    cameras_.clear();
+    camera_index_.clear();
+    models_.clear();
+}
+
 SceneRegistry& scene_registry() {
     static SceneRegistry registry;
+    return registry;
+}
+
+ObjectRegistry& object_registry() {
+    static ObjectRegistry registry;
     return registry;
 }
 

@@ -6,6 +6,7 @@
 
 static int failures = 0;
 static const char* g_model_path = NULL;
+static const char* g_self_path = NULL;
 
 static void check(int condition, const char* expr, int line) {
     if (!condition) {
@@ -25,7 +26,7 @@ _Static_assert(sizeof(ce_model) == 8, "ce_model must be one uint64_t");
 static void test_defaults(void) {
     ce_engine_desc engine;
     memset(&engine, 0xA5, sizeof engine);
-    ce_engine_desc_default(&engine);
+    ce_engine_desc_default(&engine, sizeof engine);
     CHECK(engine.header.size == sizeof engine);
     CHECK(engine.header.version == CE_STRUCT_VERSION);
     CHECK(engine.systems == CE_SYSTEMS_SCENE);
@@ -33,24 +34,24 @@ static void test_defaults(void) {
 
     ce_scene_desc scene;
     memset(&scene, 0xA5, sizeof scene);
-    ce_scene_desc_default(&scene);
+    ce_scene_desc_default(&scene, sizeof scene);
     CHECK(scene.header.size == sizeof scene);
     CHECK(scene.name != NULL);
     CHECK(strcmp(scene.name, "") == 0);
 
     ce_geometry_desc geometry;
     memset(&geometry, 0xA5, sizeof geometry);
-    ce_geometry_desc_default(&geometry);
+    ce_geometry_desc_default(&geometry, sizeof geometry);
     CHECK(geometry.header.size == sizeof geometry);
     CHECK(geometry.model != NULL);
     CHECK(strcmp(geometry.model, "") == 0);
-    CHECK(geometry.model_id == 0);
+    CHECK(geometry.model_handle.bits == 0);
     CHECK(geometry.import_flags == 0);
     CHECK(geometry.scale == 1.0f);
 
     ce_actor_desc actor;
     memset(&actor, 0xA5, sizeof actor);
-    ce_actor_desc_default(&actor);
+    ce_actor_desc_default(&actor, sizeof actor);
     CHECK(actor.header.size == sizeof actor);
     CHECK(actor.name != NULL && strcmp(actor.name, "") == 0);
     CHECK(actor.guid != NULL && strcmp(actor.guid, "") == 0);
@@ -64,7 +65,7 @@ static void test_defaults(void) {
 
     ce_camera_desc camera;
     memset(&camera, 0xA5, sizeof camera);
-    ce_camera_desc_default(&camera);
+    ce_camera_desc_default(&camera, sizeof camera);
     CHECK(camera.header.size == sizeof camera);
     CHECK(camera.pose.forward.z == 1.0f);
     CHECK(camera.pose.world_up.y == 1.0f);
@@ -75,10 +76,32 @@ static void test_defaults(void) {
     CHECK(camera.projection.near_plane == 0.1f);
     CHECK(camera.projection.far_plane == 1000.0f);
     CHECK(camera.projection.mirrored == 0);
+
+    /* A caller built against an older, smaller descriptor must not be
+       overwritten past the size it passed. */
+    ce_actor_desc partial;
+    memset(&partial, 0xA5, sizeof partial);
+    const size_t partial_size = offsetof(ce_actor_desc, geometry);
+    ce_actor_desc_default(&partial, partial_size);
+    CHECK(partial.header.size == partial_size);
+    CHECK(partial.header.version == CE_STRUCT_VERSION);
+    CHECK(partial.name != NULL && strcmp(partial.name, "") == 0);
+    CHECK(partial.transform.scale.x == 1.0f);
+    CHECK(partial.visible == 1);
+    CHECK(partial.has_geometry == 0);
+    {
+        const unsigned char* bytes = (const unsigned char*)&partial;
+        int untouched = 1;
+        for (size_t i = partial_size; i < sizeof partial; ++i) {
+            if (bytes[i] != 0xA5) untouched = 0;
+        }
+        CHECK(untouched);
+    }
 }
 
 int main(int argc, char** argv) {
     if (argc > 1) g_model_path = argv[1];
+    g_self_path = argv[0];
     test_defaults();
 
     CHECK(ce_abi_version() == CE_ABI_VERSION);
@@ -94,7 +117,7 @@ int main(int argc, char** argv) {
     CHECK(strlen(ce_last_error()) > 0);
 
     ce_engine_desc desc;
-    ce_engine_desc_default(&desc);
+    ce_engine_desc_default(&desc, sizeof desc);
     desc.tick_rate = 60;
 
     ce_engine_desc bad = desc;
@@ -105,6 +128,9 @@ int main(int argc, char** argv) {
     CHECK(ce_initialize(&bad) == CE_INVALID_ARGUMENT);
     bad = desc;
     bad.systems = CE_SYSTEM_OPTICS;
+    CHECK(ce_initialize(&bad) == CE_INVALID_ARGUMENT);
+    bad = desc;
+    bad.systems = CE_SYSTEM_UI; /* the C ABI exposes the scene SDK only */
     CHECK(ce_initialize(&bad) == CE_INVALID_ARGUMENT);
 
     CHECK(ce_initialize(&desc) == CE_OK);
@@ -117,8 +143,39 @@ int main(int argc, char** argv) {
 
     {
         ce_scene_desc sd;
-        ce_scene_desc_default(&sd);
+        ce_scene_desc_default(&sd, sizeof sd);
         sd.name = "main";
+        {
+            ce_scene_desc bad_desc;
+            ce_scene_desc_default(&bad_desc, sizeof bad_desc);
+            bad_desc.name = "bad";
+            bad_desc.header.version = CE_STRUCT_VERSION + 1;
+            ce_scene bad_scene = {0};
+            CHECK(ce_scene_create(&bad_desc, &bad_scene) == CE_UNSUPPORTED);
+            CHECK(bad_scene.bits == 0);
+
+            ce_scene_desc_default(&bad_desc, sizeof bad_desc);
+            bad_desc.name = "bad";
+            bad_desc.header.version = 0;
+            CHECK(ce_scene_create(&bad_desc, &bad_scene) == CE_INVALID_ARGUMENT);
+
+            ce_scene_desc_default(&bad_desc, sizeof bad_desc);
+            bad_desc.name = "bad";
+            bad_desc.header.size = sizeof(ce_header);
+            CHECK(ce_scene_create(&bad_desc, &bad_scene) == CE_INVALID_ARGUMENT);
+
+            struct {
+                ce_scene_desc desc;
+                unsigned char extra[16];
+            } large;
+            memset(&large, 0xA5, sizeof large);
+            ce_scene_desc_default(&large.desc, sizeof large.desc);
+            large.desc.name = "large";
+            large.desc.header.size = sizeof large;
+            ce_scene large_scene = {0};
+            CHECK(ce_scene_create(&large.desc, &large_scene) == CE_OK);
+            CHECK(ce_scene_destroy(large_scene) == CE_OK);
+        }
         ce_scene scene = {0};
         CHECK(ce_scene_create(NULL, &scene) == CE_INVALID_ARGUMENT);
         CHECK(ce_scene_create(&sd, NULL) == CE_INVALID_ARGUMENT);
@@ -144,6 +201,13 @@ int main(int argc, char** argv) {
         size = 2;
         CHECK(ce_scene_name(scene, buffer, &size) == CE_BUFFER_TOO_SMALL);
         CHECK(size == 5);
+        char exact[6];
+        memset(exact, 0x7F, sizeof exact);
+        size_t exact_size = 5;
+        CHECK(ce_scene_name(scene, exact, &exact_size) == CE_OK);
+        CHECK(exact_size == 5);
+        CHECK(memcmp(exact, "main", 5) == 0);
+        CHECK(exact[5] == 0x7F);
         CHECK(ce_scene_name(scene, buffer, NULL) == CE_INVALID_ARGUMENT);
 
         uint64_t revision0 = 0;
@@ -187,13 +251,28 @@ int main(int argc, char** argv) {
 
     {
         ce_scene_desc sd;
-        ce_scene_desc_default(&sd);
+        ce_scene_desc_default(&sd, sizeof sd);
         sd.name = "actors";
         ce_scene scene = {0};
         CHECK(ce_scene_create(&sd, &scene) == CE_OK);
 
+        {
+            ce_actor_desc bad_actor_desc;
+            ce_actor_desc_default(&bad_actor_desc, sizeof bad_actor_desc);
+            bad_actor_desc.name = "bad";
+            bad_actor_desc.header.version = CE_STRUCT_VERSION + 1;
+            ce_actor bad_actor = {0};
+            CHECK(ce_actor_create(scene, &bad_actor_desc, &bad_actor) == CE_UNSUPPORTED);
+
+            ce_actor_desc_default(&bad_actor_desc, sizeof bad_actor_desc);
+            bad_actor_desc.name = "bad";
+            bad_actor_desc.has_geometry = 1;
+            bad_actor_desc.geometry.header.version = CE_STRUCT_VERSION + 1;
+            CHECK(ce_actor_create(scene, &bad_actor_desc, &bad_actor) == CE_UNSUPPORTED);
+        }
+
         ce_actor_desc ad;
-        ce_actor_desc_default(&ad);
+        ce_actor_desc_default(&ad, sizeof ad);
         ad.name = "cube";
         ad.guid = "guid-cube";
         ad.transform.position.x = 1.0f;
@@ -245,6 +324,13 @@ int main(int argc, char** argv) {
         size = sizeof buffer;
         CHECK(ce_actor_name(scene, actor, buffer, &size) == CE_OK);
         CHECK(strcmp(buffer, "cube") == 0);
+        char actor_exact[6];
+        memset(actor_exact, 0x7F, sizeof actor_exact);
+        size_t actor_exact_size = 5;
+        CHECK(ce_actor_name(scene, actor, actor_exact, &actor_exact_size) == CE_OK);
+        CHECK(actor_exact_size == 5);
+        CHECK(memcmp(actor_exact, "cube", 5) == 0);
+        CHECK(actor_exact[5] == 0x7F);
         CHECK(ce_actor_set_name(scene, actor, "crate") == CE_OK);
         size = sizeof buffer;
         CHECK(ce_actor_name(scene, actor, buffer, &size) == CE_OK);
@@ -276,8 +362,15 @@ int main(int argc, char** argv) {
         CHECK(ce_actor_destroy(scene, actor) == CE_NOT_FOUND);
 
         ce_geometry_desc geometry;
-        ce_geometry_desc_default(&geometry);
+        ce_geometry_desc_default(&geometry, sizeof geometry);
         ce_model model = {0};
+        {
+            ce_geometry_desc bad_geometry;
+            ce_geometry_desc_default(&bad_geometry, sizeof bad_geometry);
+            bad_geometry.header.version = CE_STRUCT_VERSION + 1;
+            CHECK(ce_model_import(scene, g_self_path, &bad_geometry, &model) ==
+                  CE_UNSUPPORTED);
+        }
         CHECK(ce_model_import(scene, NULL, &geometry, &model) == CE_INVALID_ARGUMENT);
         CHECK(ce_model_import(scene, "", &geometry, &model) == CE_INVALID_ARGUMENT);
         CHECK(ce_model_import(scene, "x.fbx", NULL, &model) == CE_INVALID_ARGUMENT);
@@ -294,7 +387,7 @@ int main(int argc, char** argv) {
             CHECK(ce_model_release(scene, model) == CE_OK);
 
             ce_actor_desc model_actor;
-            ce_actor_desc_default(&model_actor);
+            ce_actor_desc_default(&model_actor, sizeof model_actor);
             model_actor.name = "modeled";
             model_actor.has_geometry = 1;
             model_actor.geometry = geometry;
@@ -311,13 +404,13 @@ int main(int argc, char** argv) {
 
     {
         ce_scene_desc sd;
-        ce_scene_desc_default(&sd);
+        ce_scene_desc_default(&sd, sizeof sd);
         sd.name = "cameras";
         ce_scene scene = {0};
         CHECK(ce_scene_create(&sd, &scene) == CE_OK);
 
         ce_camera_desc cd;
-        ce_camera_desc_default(&cd);
+        ce_camera_desc_default(&cd, sizeof cd);
         cd.pose.position.x = 10.0f;
         cd.pose.position.y = 20.0f;
         cd.pose.position.z = 30.0f;
@@ -330,6 +423,14 @@ int main(int argc, char** argv) {
         cd.view.height = 720;
         cd.projection.near_plane = 0.05f;
         cd.projection.far_plane = 500.0f;
+        {
+            ce_camera_desc bad_camera_desc;
+            ce_camera_desc_default(&bad_camera_desc, sizeof bad_camera_desc);
+            bad_camera_desc.header.version = 0;
+            ce_camera bad_camera = {0};
+            CHECK(ce_camera_create(scene, &bad_camera_desc, &bad_camera) ==
+                  CE_INVALID_ARGUMENT);
+        }
 
         ce_camera camera = {0};
         CHECK(ce_camera_create(scene, NULL, &camera) == CE_INVALID_ARGUMENT);
@@ -362,11 +463,93 @@ int main(int argc, char** argv) {
         CHECK(ce_scene_destroy(scene) == CE_OK);
     }
 
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "scope-a";
+        ce_scene scope_a = {0};
+        CHECK(ce_scene_create(&sd, &scope_a) == CE_OK);
+        sd.name = "scope-b";
+        ce_scene scope_b = {0};
+        CHECK(ce_scene_create(&sd, &scope_b) == CE_OK);
+
+        ce_actor_desc ad;
+        ce_actor_desc_default(&ad, sizeof ad);
+        ad.name = "actor-a";
+        ce_actor actor_a = {0};
+        CHECK(ce_actor_create(scope_a, &ad, &actor_a) == CE_OK);
+        ad.name = "actor-b";
+        ce_actor actor_b = {0};
+        CHECK(ce_actor_create(scope_b, &ad, &actor_b) == CE_OK);
+        CHECK(actor_a.bits != actor_b.bits);
+        ce_transform transform;
+        CHECK(ce_actor_get_transform(scope_b, actor_a, &transform) == CE_NOT_FOUND);
+        CHECK(ce_actor_get_transform(scope_a, actor_b, &transform) == CE_NOT_FOUND);
+
+        ce_camera_desc cd;
+        ce_camera_desc_default(&cd, sizeof cd);
+        ce_camera camera_a = {0};
+        ce_camera camera_b = {0};
+        CHECK(ce_camera_create(scope_a, &cd, &camera_a) == CE_OK);
+        CHECK(ce_camera_create(scope_b, &cd, &camera_b) == CE_OK);
+        CHECK(camera_a.bits != camera_b.bits);
+        ce_pose pose;
+        CHECK(ce_camera_get_pose(scope_b, camera_a, &pose) == CE_NOT_FOUND);
+        CHECK(ce_camera_get_pose(scope_a, camera_b, &pose) == CE_NOT_FOUND);
+        CHECK(ce_scene_set_active_camera(scope_a, camera_b) == CE_NOT_FOUND);
+
+        ce_geometry_desc geometry;
+        ce_geometry_desc_default(&geometry, sizeof geometry);
+        ce_model model_a = {0};
+        ce_model model_b = {0};
+        CHECK(ce_model_import(scope_a, g_self_path, &geometry, &model_a) == CE_OK);
+        CHECK(ce_model_import(scope_b, g_self_path, &geometry, &model_b) == CE_OK);
+        CHECK(model_a.bits != model_b.bits);
+        ce_asset_state state = 0;
+        CHECK(ce_model_state(scope_b, model_a, &state) == CE_NOT_FOUND);
+        CHECK(ce_model_state(scope_a, model_b, &state) == CE_NOT_FOUND);
+        ce_model garbage = {0xDEADBEEF12345678ull};
+        CHECK(ce_model_state(scope_a, garbage, &state) == CE_NOT_FOUND);
+        {
+            ce_actor_desc bad_geometry_actor;
+            ce_actor_desc_default(&bad_geometry_actor, sizeof bad_geometry_actor);
+            bad_geometry_actor.name = "bad-geometry";
+            bad_geometry_actor.has_geometry = 1;
+            bad_geometry_actor.geometry.model_handle = garbage;
+            ce_actor bad_actor = {0};
+            CHECK(ce_actor_create(scope_a, &bad_geometry_actor, &bad_actor) == CE_NOT_FOUND);
+        }
+        CHECK(ce_model_release(scope_a, model_a) == CE_OK);
+        CHECK(ce_model_state(scope_a, model_a, &state) == CE_NOT_FOUND);
+
+        CHECK(ce_actor_destroy(scope_a, actor_a) == CE_OK);
+        CHECK(ce_actor_destroy(scope_b, actor_b) == CE_OK);
+        CHECK(ce_camera_destroy(scope_a, camera_a) == CE_OK);
+        CHECK(ce_camera_destroy(scope_b, camera_b) == CE_OK);
+        CHECK(ce_scene_destroy(scope_a) == CE_OK);
+        CHECK(ce_scene_destroy(scope_b) == CE_OK);
+        CHECK(ce_model_state(scope_b, model_b, &state) == CE_NOT_FOUND);
+    }
+
+    ce_scene_desc live_desc;
+    ce_scene_desc_default(&live_desc, sizeof live_desc);
+    live_desc.name = "live-until-shutdown";
+    ce_scene live_scene = {0};
+    CHECK(ce_scene_create(&live_desc, &live_scene) == CE_OK);
+
     ce_request_exit();
     CHECK(ce_should_exit() == 1);
     CHECK(ce_shutdown() == CE_OK);
     CHECK(ce_initialized() == 0);
     CHECK(ce_should_exit() == 1);
+    {
+        size_t remaining = 99;
+        CHECK(ce_engine_scene_count(&remaining) == CE_OK);
+        CHECK(remaining == 0);
+        char shutdown_name[16];
+        size_t shutdown_size = sizeof shutdown_name;
+        CHECK(ce_scene_name(live_scene, shutdown_name, &shutdown_size) == CE_NOT_FOUND);
+    }
     CHECK(ce_flush() == CE_SHUTTING_DOWN);
     CHECK(ce_initialize(&desc) == CE_UNSUPPORTED);
 

@@ -22,7 +22,7 @@ Corona Engine 编辑器 — 运行说明
   include/CoronaEngineC.h；描述符先用对应的 ce_*_default() 初始化：
 
     import ctypes, os
-    os.add_dll_directory(包目录)
+    dll_dir = os.add_dll_directory(包目录)  # 保留返回句柄，避免目录句柄被立即释放
     lib = ctypes.CDLL(os.path.join(包目录, "corona_python_bridge.dll"))
     lib.ce_last_error.restype = ctypes.c_char_p
 
@@ -39,20 +39,20 @@ Corona Engine 编辑器 — 运行说明
     class CeScene(ctypes.Structure):
         _fields_ = [("bits", ctypes.c_uint64)]
 
-    lib.ce_engine_desc_default.argtypes = [ctypes.POINTER(CeEngineDesc)]
-    lib.ce_scene_desc_default.argtypes = [ctypes.POINTER(CeSceneDesc)]
+    lib.ce_engine_desc_default.argtypes = [ctypes.POINTER(CeEngineDesc), ctypes.c_size_t]
+    lib.ce_scene_desc_default.argtypes = [ctypes.POINTER(CeSceneDesc), ctypes.c_size_t]
     lib.ce_initialize.argtypes = [ctypes.POINTER(CeEngineDesc)]
     lib.ce_initialize.restype = ctypes.c_uint32
     lib.ce_scene_create.argtypes = [ctypes.POINTER(CeSceneDesc), ctypes.POINTER(CeScene)]
     lib.ce_scene_create.restype = ctypes.c_uint32
 
     engine = CeEngineDesc()
-    lib.ce_engine_desc_default(ctypes.byref(engine))
+    lib.ce_engine_desc_default(ctypes.byref(engine), ctypes.sizeof(engine))
     engine.systems = 3                    # Geometry | Mechanics，无窗口装配
     assert lib.ce_initialize(ctypes.byref(engine)) == 0, lib.ce_last_error()
 
     scene_desc = CeSceneDesc()
-    lib.ce_scene_desc_default(ctypes.byref(scene_desc))
+    lib.ce_scene_desc_default(ctypes.byref(scene_desc), ctypes.sizeof(scene_desc))
     scene_desc.name = b"my-scene"
     scene = CeScene()
     assert lib.ce_scene_create(ctypes.byref(scene_desc), ctypes.byref(scene)) == 0

@@ -74,15 +74,15 @@ ce_status ce_scene_create(const ce_scene_desc* desc, ce_scene* out_scene) {
 
 ce_status ce_scene_destroy(ce_scene scene) {
     return CApi::guarded([&]() -> ce_status {
-        if (scene.bits == 0) {
-            return CApi::fail(CE_INVALID_ARGUMENT, "scene handle is invalid");
-        }
         Scene target;
-        if (!CApi::scene_registry().remove(scene.bits, target)) {
-            return CApi::fail(CE_NOT_FOUND, "scene handle was not found");
-        }
+        const ce_status lookup = CApi::lookup_scene(scene, target);
+        if (lookup != CE_OK) return lookup;
         const Status status = Engine::instance().destroy_scene(target);
-        return CApi::fail_status(status, "destroy_scene");
+        if (status != Status::Ok) return CApi::fail_status(status, "destroy_scene");
+        Scene removed;
+        (void)CApi::scene_registry().remove(scene.bits, removed);
+        CApi::object_registry().remove_scene(scene.bits);
+        return CE_OK;
     });
 }
 
@@ -221,7 +221,8 @@ ce_status ce_scene_actor_at(ce_scene scene, size_t index, ce_actor* out_actor) {
         if (index >= actors.size()) {
             return CApi::fail(CE_NOT_FOUND, "actor index is out of range");
         }
-        out_actor->bits = actors[index].id().bits;
+        out_actor->bits =
+            CApi::object_registry().get_or_add_actor(scene.bits, actors[index].id().bits);
         return CE_OK;
     });
 }
@@ -234,8 +235,15 @@ ce_status ce_scene_set_active_camera(ce_scene scene, ce_camera camera_handle) {
         Scene target;
         const ce_status status = CApi::lookup_scene(scene, target);
         if (status != CE_OK) return status;
-        Camera camera = target.camera(CameraId{camera_handle.bits});
-        if (!camera) return CApi::fail(CE_NOT_FOUND, "camera handle was not found");
+        std::uint64_t sdk_camera = 0;
+        if (!CApi::object_registry().find_camera(camera_handle.bits, scene.bits, sdk_camera)) {
+            return CApi::fail(CE_NOT_FOUND, "camera handle was not found in this scene");
+        }
+        Camera camera = target.camera(CameraId{sdk_camera});
+        if (!camera) {
+            CApi::object_registry().remove_camera(camera_handle.bits);
+            return CApi::fail(CE_NOT_FOUND, "camera handle is stale");
+        }
         return CApi::fail_status(target.set_active_camera(camera), "set_active_camera");
     });
 }

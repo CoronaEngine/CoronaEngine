@@ -9,6 +9,14 @@
 # surface is exercised by the test family's build, and the editor package's
 # install script picks the produced DLL up from the tests build tree.
 
+if(CORONA_SDK_SHARED)
+    # The shared SDK already owns the one C ABI implementation. Do not embed a
+    # second copy in the bridge: shared-build consumers load corona_sdk.dll.
+    add_library(corona_python_bridge ALIAS corona_sdk)
+    message(STATUS "[Corona:PythonBridge] shared SDK owns the C ABI; bridge target aliases corona_sdk")
+    return()
+endif()
+
 add_library(corona_python_bridge SHARED python_bridge.cpp)
 
 target_compile_features(corona_python_bridge PRIVATE cxx_std_20)
