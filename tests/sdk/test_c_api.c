@@ -5,6 +5,7 @@
 #include <string.h>
 
 static int failures = 0;
+static const char* g_model_path = NULL;
 
 static void check(int condition, const char* expr, int line) {
     if (!condition) {
@@ -76,7 +77,8 @@ static void test_defaults(void) {
     CHECK(camera.projection.mirrored == 0);
 }
 
-int main(void) {
+int main(int argc, char** argv) {
+    if (argc > 1) g_model_path = argv[1];
     test_defaults();
 
     CHECK(ce_abi_version() == CE_ABI_VERSION);
@@ -183,7 +185,131 @@ int main(void) {
         CHECK(ce_last_error()[0] == '\0');
     }
 
-    /* Task 3-4 add actor/model and camera checks here. */
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd);
+        sd.name = "actors";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_actor_desc ad;
+        ce_actor_desc_default(&ad);
+        ad.name = "cube";
+        ad.guid = "guid-cube";
+        ad.transform.position.x = 1.0f;
+        ad.transform.position.y = 2.0f;
+        ad.transform.position.z = 3.0f;
+        ad.transform.rotation.yaw = 0.5f;
+        ad.transform.scale.x = 2.0f;
+        ad.transform.scale.y = 2.0f;
+        ad.transform.scale.z = 2.0f;
+        ad.visible = 1;
+
+        ce_actor actor = {0};
+        ce_scene no_scene = {0};
+        CHECK(ce_actor_create(no_scene, &ad, &actor) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_create(scene, NULL, &actor) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_create(scene, &ad, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_create(scene, &ad, &actor) == CE_OK);
+        CHECK(actor.bits != 0);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+
+        size_t count = 0;
+        CHECK(ce_scene_actor_count(scene, &count) == CE_OK);
+        CHECK(count == 1);
+        ce_actor listed = {0};
+        CHECK(ce_scene_actor_at(scene, 0, &listed) == CE_OK);
+        CHECK(listed.bits == actor.bits);
+        CHECK(ce_scene_actor_at(scene, 1, &listed) == CE_NOT_FOUND);
+
+        ce_transform transform;
+        CHECK(ce_actor_get_transform(scene, actor, &transform) == CE_OK);
+        CHECK(transform.position.x == 1.0f && transform.position.y == 2.0f &&
+              transform.position.z == 3.0f);
+        CHECK(transform.rotation.yaw == 0.5f);
+        CHECK(transform.scale.x == 2.0f);
+        transform.position.x = 4.0f;
+        transform.position.y = 5.0f;
+        transform.position.z = 6.0f;
+        CHECK(ce_actor_set_transform(scene, actor, &transform) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_actor_get_transform(scene, actor, &transform) == CE_OK);
+        CHECK(transform.position.x == 4.0f && transform.position.y == 5.0f &&
+              transform.position.z == 6.0f);
+
+        char buffer[64];
+        size_t size = 0;
+        CHECK(ce_actor_name(scene, actor, NULL, &size) == CE_BUFFER_TOO_SMALL);
+        CHECK(size == 5); /* "cube" + NUL */
+        size = sizeof buffer;
+        CHECK(ce_actor_name(scene, actor, buffer, &size) == CE_OK);
+        CHECK(strcmp(buffer, "cube") == 0);
+        CHECK(ce_actor_set_name(scene, actor, "crate") == CE_OK);
+        size = sizeof buffer;
+        CHECK(ce_actor_name(scene, actor, buffer, &size) == CE_OK);
+        CHECK(strcmp(buffer, "crate") == 0);
+        size = sizeof buffer;
+        CHECK(ce_actor_guid(scene, actor, buffer, &size) == CE_OK);
+        CHECK(strcmp(buffer, "guid-cube") == 0);
+        size = sizeof buffer;
+        CHECK(ce_actor_model_path(scene, actor, buffer, &size) == CE_OK);
+        CHECK(strcmp(buffer, "") == 0);
+
+        uint8_t visible = 0;
+        CHECK(ce_actor_visible(scene, actor, &visible) == CE_OK);
+        CHECK(visible == 1);
+        CHECK(ce_actor_set_visible(scene, actor, 0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_actor_visible(scene, actor, &visible) == CE_OK);
+        CHECK(visible == 0);
+
+        ce_asset_state state = 0xFFFFFFFFu;
+        CHECK(ce_actor_asset_state(scene, actor, &state) == CE_OK);
+        CHECK(state == CE_ASSET_READY);
+
+        CHECK(ce_actor_destroy(scene, actor) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_scene_actor_count(scene, &count) == CE_OK);
+        CHECK(count == 0);
+        CHECK(ce_actor_get_transform(scene, actor, &transform) == CE_NOT_FOUND);
+        CHECK(ce_actor_destroy(scene, actor) == CE_NOT_FOUND);
+
+        ce_geometry_desc geometry;
+        ce_geometry_desc_default(&geometry);
+        ce_model model = {0};
+        CHECK(ce_model_import(scene, NULL, &geometry, &model) == CE_INVALID_ARGUMENT);
+        CHECK(ce_model_import(scene, "", &geometry, &model) == CE_INVALID_ARGUMENT);
+        CHECK(ce_model_import(scene, "x.fbx", NULL, &model) == CE_INVALID_ARGUMENT);
+        CHECK(ce_model_import(scene, "x.fbx", &geometry, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_model_state(scene, (ce_model){0}, &state) == CE_INVALID_ARGUMENT);
+        CHECK(ce_model_release(scene, (ce_model){0}) == CE_INVALID_ARGUMENT);
+
+        if (g_model_path != NULL) {
+            geometry.model = g_model_path;
+            CHECK(ce_model_import(scene, g_model_path, &geometry, &model) == CE_OK);
+            CHECK(model.bits != 0);
+            CHECK(ce_model_state(scene, model, &state) == CE_OK);
+            CHECK(state <= CE_ASSET_FAILED);
+            CHECK(ce_model_release(scene, model) == CE_OK);
+
+            ce_actor_desc model_actor;
+            ce_actor_desc_default(&model_actor);
+            model_actor.name = "modeled";
+            model_actor.has_geometry = 1;
+            model_actor.geometry = geometry;
+            ce_actor model_handle = {0};
+            CHECK(ce_actor_create(scene, &model_actor, &model_handle) == CE_OK);
+            size = sizeof buffer;
+            CHECK(ce_actor_model_path(scene, model_handle, buffer, &size) == CE_OK);
+            CHECK(strcmp(buffer, g_model_path) == 0);
+            CHECK(ce_actor_destroy(scene, model_handle) == CE_OK);
+        }
+
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    /* Task 4 adds camera checks here. */
 
     ce_request_exit();
     CHECK(ce_should_exit() == 1);

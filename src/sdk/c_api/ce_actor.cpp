@@ -1,0 +1,219 @@
+#include "ce_internal.h"
+
+#include <utility>
+
+using namespace Corona::Sdk;
+
+namespace {
+
+ce_transform to_ce_transform(const Transform& value) {
+    return ce_transform{
+        ce_vec3{value.position.x, value.position.y, value.position.z},
+        ce_euler_radians{value.rotation.pitch, value.rotation.yaw, value.rotation.roll},
+        ce_vec3{value.scale.x, value.scale.y, value.scale.z},
+    };
+}
+
+Transform to_cpp_transform(const ce_transform& value) {
+    Transform transform{};
+    transform.position = ktm::fvec3{value.position.x, value.position.y, value.position.z};
+    transform.rotation = EulerRadians{value.rotation.pitch, value.rotation.yaw,
+                                      value.rotation.roll};
+    transform.scale = ktm::fvec3{value.scale.x, value.scale.y, value.scale.z};
+    return transform;
+}
+
+ce_status find_actor(ce_scene scene_handle, ce_actor actor_handle, Scene& out_scene,
+                     Actor& out_actor) {
+    const ce_status status = CApi::lookup_scene(scene_handle, out_scene);
+    if (status != CE_OK) return status;
+    if (actor_handle.bits == 0) {
+        return CApi::fail(CE_INVALID_ARGUMENT, "actor handle is invalid");
+    }
+    out_actor = out_scene.actor(ActorId{actor_handle.bits});
+    if (!out_actor) return CApi::fail(CE_NOT_FOUND, "actor handle was not found");
+    return CE_OK;
+}
+
+}  // namespace
+
+ce_status ce_actor_create(ce_scene scene_handle, const ce_actor_desc* desc,
+                          ce_actor* out_actor) {
+    return CApi::guarded([&]() -> ce_status {
+        if (desc == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor descriptor is required");
+        }
+        if (out_actor == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor output is required");
+        }
+        *out_actor = ce_actor{0};
+        const ce_status header_status = CApi::check_header(&desc->header, sizeof(ce_actor_desc));
+        if (header_status != CE_OK) return header_status;
+        if (desc->name == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor name is required");
+        }
+        if (desc->guid == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor guid is required");
+        }
+        if (desc->has_geometry != 0) {
+            const ce_status geometry_status =
+                CApi::check_header(&desc->geometry.header, sizeof(ce_geometry_desc));
+            if (geometry_status != CE_OK) return geometry_status;
+            if (desc->geometry.model == nullptr) {
+                return CApi::fail(CE_INVALID_ARGUMENT, "geometry model path is required");
+            }
+        }
+
+        Scene scene;
+        const ce_status scene_status = CApi::lookup_scene(scene_handle, scene);
+        if (scene_status != CE_OK) return scene_status;
+
+        ActorDesc actor_desc{};
+        corona_actor_desc_default(&actor_desc);
+        actor_desc.name = desc->name;
+        actor_desc.guid = desc->guid;
+        actor_desc.transform = to_cpp_transform(desc->transform);
+        actor_desc.visible = desc->visible != 0;
+        if (desc->has_geometry != 0) {
+            GeometryDesc geometry{};
+            corona_geometry_desc_default(&geometry);
+            geometry.model = desc->geometry.model;
+            geometry.model_id = desc->geometry.model_id;
+            geometry.import_flags = desc->geometry.import_flags;
+            geometry.scale = desc->geometry.scale;
+            actor_desc.geometry = geometry;
+        }
+
+        Result<Actor> created = scene.create_actor(actor_desc);
+        if (!created) return CApi::fail_status(created.status(), "create_actor");
+        Actor actor = std::move(created).value();
+        out_actor->bits = actor.id().bits;
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_destroy(ce_scene scene_handle, ce_actor actor_handle) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(scene.destroy_actor(actor), "destroy_actor");
+    });
+}
+
+ce_status ce_actor_get_transform(ce_scene scene_handle, ce_actor actor_handle,
+                                 ce_transform* out_transform) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_transform == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "transform output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_transform = to_ce_transform(actor.transform());
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_set_transform(ce_scene scene_handle, ce_actor actor_handle,
+                                 const ce_transform* transform) {
+    return CApi::guarded([&]() -> ce_status {
+        if (transform == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "transform is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.set_transform(to_cpp_transform(*transform)),
+                                 "actor set_transform");
+    });
+}
+
+ce_status ce_actor_name(ce_scene scene_handle, ce_actor actor_handle, char* buffer,
+                        size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::copy_text(actor.name(), buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_set_name(ce_scene scene_handle, ce_actor actor_handle, const char* name) {
+    return CApi::guarded([&]() -> ce_status {
+        if (name == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor name is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.set_name(name), "actor set_name");
+    });
+}
+
+ce_status ce_actor_guid(ce_scene scene_handle, ce_actor actor_handle, char* buffer,
+                        size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::copy_text(actor.guid(), buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_model_path(ce_scene scene_handle, ce_actor actor_handle, char* buffer,
+                              size_t* inout_size) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::copy_text(actor.model_path(), buffer, inout_size);
+    });
+}
+
+ce_status ce_actor_asset_state(ce_scene scene_handle, ce_actor actor_handle,
+                               ce_asset_state* out_state) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_state == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "asset state output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_state = static_cast<ce_asset_state>(actor.asset_state());
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_visible(ce_scene scene_handle, ce_actor actor_handle, uint8_t* out_visible) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_visible == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "visibility output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_visible = actor.visible() ? 1 : 0;
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_set_visible(ce_scene scene_handle, ce_actor actor_handle,
+                               uint8_t visible) {
+    return CApi::guarded([&]() -> ce_status {
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.set_visible(visible != 0), "actor set_visible");
+    });
+}

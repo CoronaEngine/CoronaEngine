@@ -1,6 +1,7 @@
 #include "ce_internal.h"
 
 #include <utility>
+#include <vector>
 
 using namespace Corona::Sdk;
 
@@ -191,6 +192,36 @@ ce_status ce_scene_assets(ce_scene scene, ce_asset_summary* out_summary) {
         out_summary->ready = summary.ready;
         out_summary->loading = summary.loading;
         out_summary->failed = summary.failed;
+        return CE_OK;
+    });
+}
+
+ce_status ce_scene_actor_count(ce_scene scene, size_t* out_count) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_count == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor count output is required");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        *out_count = target.actor_count();
+        return CE_OK;
+    });
+}
+
+ce_status ce_scene_actor_at(ce_scene scene, size_t index, ce_actor* out_actor) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_actor == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "actor output is required");
+        }
+        Scene target;
+        const ce_status status = CApi::lookup_scene(scene, target);
+        if (status != CE_OK) return status;
+        const std::vector<Actor> actors = target.actors();
+        if (index >= actors.size()) {
+            return CApi::fail(CE_NOT_FOUND, "actor index is out of range");
+        }
+        out_actor->bits = actors[index].id().bits;
         return CE_OK;
     });
 }

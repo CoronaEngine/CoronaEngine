@@ -28,6 +28,8 @@ add_library(corona_c_api_objects OBJECT
     c_api/ce_types.cpp
     c_api/ce_engine.cpp
     c_api/ce_scene.cpp
+    c_api/ce_actor.cpp
+    c_api/ce_model.cpp
 )
 target_include_directories(corona_c_api_objects PRIVATE ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)

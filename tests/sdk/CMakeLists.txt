@@ -10,6 +10,11 @@ if(COMMAND corona_resource_copy_runtime_dlls)
 endif()
 add_test(NAME SdkCApiTests COMMAND corona_sdk_c_api_tests)
 set_tests_properties(SdkCApiTests PROPERTIES TIMEOUT 120)
+set(_corona_c_api_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
+if(EXISTS "${_corona_c_api_model}")
+    add_test(NAME SdkCApiModelTests COMMAND corona_sdk_c_api_tests "${_corona_c_api_model}")
+    set_tests_properties(SdkCApiModelTests PROPERTIES TIMEOUT 180)
+endif()
 
 # SHARED SDK: 测试只能链接 DLL，不能再链静态 CoronaEngine（否则进程里有两份引擎状态）。
 if(CORONA_SDK_SHARED)
