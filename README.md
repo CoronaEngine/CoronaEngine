@@ -173,8 +173,8 @@ target_link_libraries(app PRIVATE corona::sdk)
   `bin/` 带齐运行时 DLL 与 `slang/` 内建模块，部署时将 `bin/` 的全部内容复制到可执行文件所在目录，保留 `slang/` 子目录。
 - 共享 SDK 包还安装纯 C ABI 头 `include/CoronaEngineC.h`（`ce_*` 符号），供外部原生宿主和
   FFI 直接使用；它不包含 C++ 或 STL 头，接口、句柄和缓冲区的所有权规则见头文件注释。
-  当前提供引擎生命周期、场景、Actor、相机和模型的首版接口，另有 Actor 力学/移动/IK/矩阵/材质与外观、
-  场景环境/音频/截图、相机视图/投影/视觉设置和场景查询接口；动画、触发器等其余能力按设计分阶段扩展。
+  当前 C ABI 覆盖引擎生命周期、场景、Actor、相机和模型，以及 Actor 力学/移动/IK/矩阵/材质与外观/动画、
+  场景环境/音频/截图/触发器、相机视图/投影/视觉设置和场景查询接口。
   C ABI 实现只随共享 `corona_sdk.dll` 提供，静态 SDK 不承诺 C ABI。
 - 默认的 `CORONA_SDK_SHARED=OFF` 是树内静态形态，安装结果只有归档和头文件，不含引擎对象闭包，
   不能独立链接；`package-sdk` 目标也只在该选项为 ON 时存在。
