@@ -76,6 +76,12 @@ void ce_mechanics_state_default(ce_mechanics_state* state) {
     state->damping = 0.99f;
 }
 
+void ce_move_input_default(ce_move_input* input) {
+    if (input == nullptr) return;
+    *input = ce_move_input{};
+    input->dt = 1.0f / 60.0f;
+}
+
 void ce_camera_desc_default(ce_camera_desc* desc, size_t size) {
     if (desc == nullptr) return;
     ce_camera_desc full{};

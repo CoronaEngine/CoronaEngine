@@ -189,6 +189,26 @@ typedef struct ce_mechanics_state {
     uint8_t lock_angular[3];
 } ce_mechanics_state;
 
+typedef struct ce_move_input {
+    ce_vec3 velocity;
+    float dt;
+    uint8_t jump;
+    uint8_t turn;
+    float facing;
+} ce_move_input;
+
+typedef struct ce_move_state {
+    uint8_t valid;
+    uint8_t in_flight;
+    ce_status status;
+    ce_vec3 position;
+    ce_vec3 normal;
+    ce_vec3 rotation;
+    uint8_t grounded;
+    uint8_t ceiling;
+    uint8_t collided;
+} ce_move_state;
+
 /*
  * Descriptors start with a ce_header. Use the matching ce_*_default function
  * first, passing sizeof(*desc) as size, then overwrite the fields you need.
@@ -255,6 +275,7 @@ CE_API void ce_actor_desc_default(ce_actor_desc* desc, size_t size);
 CE_API void ce_camera_desc_default(ce_camera_desc* desc, size_t size);
 CE_API void ce_mechanics_desc_default(ce_mechanics_desc* desc, size_t size);
 CE_API void ce_mechanics_state_default(ce_mechanics_state* state);
+CE_API void ce_move_input_default(ce_move_input* input);
 
 CE_API ce_status ce_initialize(const ce_engine_desc* desc);
 CE_API ce_status ce_shutdown(void);
@@ -305,6 +326,14 @@ CE_API ce_status ce_actor_get_mechanics(ce_scene scene, ce_actor actor,
 CE_API ce_status ce_actor_set_mechanics(ce_scene scene, ce_actor actor,
                                         const ce_mechanics_state* state);
 CE_API ce_status ce_actor_has_body(ce_scene scene, ce_actor actor, uint8_t* out_has_body);
+CE_API ce_status ce_actor_get_bounds(ce_scene scene, ce_actor actor, ce_aabb* out_bounds);
+CE_API ce_status ce_actor_move(ce_scene scene, ce_actor actor, const ce_move_input* input);
+CE_API ce_status ce_actor_get_move_state(ce_scene scene, ce_actor actor,
+                                         ce_move_state* out_state);
+CE_API ce_status ce_actor_set_foot_plant(ce_scene scene, ce_actor actor, const char* bone,
+                                         int32_t chain_length, float damping,
+                                         float weight_decay);
+CE_API ce_status ce_actor_clear_foot_plant(ce_scene scene, ce_actor actor, const char* bone);
 
 CE_API ce_status ce_model_import(ce_scene scene, const char* path,
                                  const ce_geometry_desc* desc, ce_model* out_model);

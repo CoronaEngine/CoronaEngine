@@ -58,6 +58,37 @@ ce_mechanics_state to_ce_mechanics_state(const MechanicsState& state) {
     return result;
 }
 
+MoveInput to_cpp_move_input(const ce_move_input& input) {
+    MoveInput result{};
+    result.velocity = ktm::fvec3{input.velocity.x, input.velocity.y, input.velocity.z};
+    result.dt = input.dt;
+    result.jump = input.jump != 0;
+    result.turn = input.turn != 0;
+    result.facing = input.facing;
+    return result;
+}
+
+ce_move_state to_ce_move_state(const MoveState& state) {
+    ce_move_state result{};
+    result.valid = state.valid ? 1 : 0;
+    result.in_flight = state.in_flight ? 1 : 0;
+    result.status = static_cast<ce_status>(state.status);
+    result.position = ce_vec3{state.position.x, state.position.y, state.position.z};
+    result.normal = ce_vec3{state.normal.x, state.normal.y, state.normal.z};
+    result.rotation = ce_vec3{state.rotation.x, state.rotation.y, state.rotation.z};
+    result.grounded = state.grounded ? 1 : 0;
+    result.ceiling = state.ceiling ? 1 : 0;
+    result.collided = state.collided ? 1 : 0;
+    return result;
+}
+
+ce_aabb to_ce_aabb(const Aabb& value) {
+    return ce_aabb{
+        ce_vec3{value.min.x, value.min.y, value.min.z},
+        ce_vec3{value.max.x, value.max.y, value.max.z},
+    };
+}
+
 ce_status find_actor(ce_scene scene_handle, ce_actor actor_handle, Scene& out_scene,
                      Actor& out_actor) {
     const ce_status status = CApi::lookup_scene(scene_handle, out_scene);
@@ -350,5 +381,80 @@ ce_status ce_actor_has_body(ce_scene scene_handle, ce_actor actor_handle,
         if (status != CE_OK) return status;
         *out_has_body = actor.has_body() ? 1 : 0;
         return CE_OK;
+    });
+}
+
+ce_status ce_actor_get_bounds(ce_scene scene_handle, ce_actor actor_handle,
+                              ce_aabb* out_bounds) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_bounds == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "bounds output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_bounds = to_ce_aabb(actor.bounds());
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_move(ce_scene scene_handle, ce_actor actor_handle,
+                        const ce_move_input* input) {
+    return CApi::guarded([&]() -> ce_status {
+        if (input == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "move input is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.move(to_cpp_move_input(*input)), "actor move");
+    });
+}
+
+ce_status ce_actor_get_move_state(ce_scene scene_handle, ce_actor actor_handle,
+                                  ce_move_state* out_state) {
+    return CApi::guarded([&]() -> ce_status {
+        if (out_state == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "move state output is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        *out_state = to_ce_move_state(actor.move_state());
+        return CE_OK;
+    });
+}
+
+ce_status ce_actor_set_foot_plant(ce_scene scene_handle, ce_actor actor_handle,
+                                  const char* bone, int32_t chain_length, float damping,
+                                  float weight_decay) {
+    return CApi::guarded([&]() -> ce_status {
+        if (bone == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "bone name is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(
+            actor.set_foot_plant(bone, chain_length, damping, weight_decay),
+            "actor set_foot_plant");
+    });
+}
+
+ce_status ce_actor_clear_foot_plant(ce_scene scene_handle, ce_actor actor_handle,
+                                    const char* bone) {
+    return CApi::guarded([&]() -> ce_status {
+        if (bone == nullptr) {
+            return CApi::fail(CE_INVALID_ARGUMENT, "bone name is required");
+        }
+        Scene scene;
+        Actor actor;
+        const ce_status status = find_actor(scene_handle, actor_handle, scene, actor);
+        if (status != CE_OK) return status;
+        return CApi::fail_status(actor.clear_foot_plant(bone), "actor clear_foot_plant");
     });
 }

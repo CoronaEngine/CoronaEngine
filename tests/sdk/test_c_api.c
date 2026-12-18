@@ -101,6 +101,14 @@ static void test_defaults(void) {
     CHECK(mechanics_state.damping == 0.99f);
     CHECK(mechanics_state.lock_linear[0] == 0 && mechanics_state.lock_angular[2] == 0);
 
+    ce_move_input move_input;
+    memset(&move_input, 0xA5, sizeof move_input);
+    ce_move_input_default(&move_input);
+    CHECK(move_input.dt == 1.0f / 60.0f);
+    CHECK(move_input.jump == 0 && move_input.turn == 0);
+    CHECK(move_input.facing == 0.0f);
+    CHECK(move_input.velocity.x == 0.0f);
+
     /* A caller built against an older, smaller descriptor must not be
        overwritten past the size it passed. */
     ce_actor_desc partial;
@@ -469,6 +477,22 @@ int main(int argc, char** argv) {
         CHECK(state.restitution == 0.5f);
         changed.mass = 0.0f;
         CHECK(ce_actor_set_mechanics(scene, mechanical, &changed) == CE_INVALID_ARGUMENT);
+
+        ce_aabb bounds;
+        CHECK(ce_actor_get_bounds(scene, mechanical, &bounds) == CE_OK);
+        ce_move_state move_state;
+        memset(&move_state, 0xA5, sizeof move_state);
+        CHECK(ce_actor_get_move_state(scene, mechanical, &move_state) == CE_OK);
+        CHECK(move_state.valid == 0);
+        CHECK(move_state.status == CE_NOT_READY);
+        ce_move_input move_input;
+        ce_move_input_default(&move_input);
+        move_input.dt = 0.0f;
+        CHECK(ce_actor_move(scene, mechanical, &move_input) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_move(scene, mechanical, NULL) == CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_set_foot_plant(scene, mechanical, NULL, 3, 0.88f, 0.8f) ==
+              CE_INVALID_ARGUMENT);
+        CHECK(ce_actor_clear_foot_plant(scene, mechanical, NULL) == CE_INVALID_ARGUMENT);
 
         ce_actor_desc plain_desc;
         ce_actor_desc_default(&plain_desc, sizeof plain_desc);
