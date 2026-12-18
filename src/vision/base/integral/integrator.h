@@ -6,7 +6,7 @@
 
 #include "base/node.h"
 #include "base/encoded_object.h"
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/scattering/interaction.h"
 #include "base/denoiser.h"
 #include "base/illumination/lightsampler.h"
@@ -153,15 +153,15 @@ struct PTParam {
     uint frame_index{};
     uint dimension_index{1u};
     uint enable_sparse_sampling{0u};
-    BufferDesc<RayData> rays{};
-    BufferDesc<float4> colors{};
-    BufferDesc<RadType4> indirect{};
-    BufferDesc<RadType4> direct{};
-    BufferDesc<uint> sampling_mask{};
+    Buffer<RayData> rays{};
+    Buffer<float4> colors{};
+    Buffer<RadType4> indirect{};
+    Buffer<RadType4> direct{};
+    Buffer<uint> sampling_mask{};
 };
 }// namespace vision
 
-OC_PARAM_STRUCT(vision, PTParam, frame_index, dimension_index, enable_sparse_sampling, rays, colors, indirect, direct, sampling_mask){};
+VISION_GPU_PARAMS(vision, PTParam, frame_index, dimension_index, enable_sparse_sampling, rays, colors, indirect, direct, sampling_mask){};
 
 namespace vision {
 
@@ -184,14 +184,14 @@ protected:
     bool separate_{false};
     HotfixSlot<SP<Denoiser>> denoiser_{};
     ocarina::Shader<void(PTParam)> path_tracing_;
-    ocarina::Buffer<path_cost::PathWorkCounters> path_work_counters_;
+    ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     struct MediumDiagnosticTotals {
         uint64_t boundary_crossings{};
         uint64_t scattering_events{};
         uint64_t sampled_frames{};
     };
     bool medium_diagnostics_compiled_{false};
-    ocarina::Buffer<uint> medium_diagnostic_counters_;
+    ocarina::GpuBuffer<uint> medium_diagnostic_counters_;
     mutable SP<MediumDiagnosticTotals> medium_diagnostics_totals_{make_shared<MediumDiagnosticTotals>()};
 
     [[nodiscard]] DataWrap illumination_settings() const;

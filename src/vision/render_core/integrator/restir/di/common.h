@@ -52,6 +52,14 @@ inline constexpr uint tile_size = 1024u;
 inline constexpr uint tile_count = 128u;
 inline constexpr uint neighbor_count = 8192u;
 inline constexpr float environment_ray_distance = 1e16f;
+// Flags in light_primitives.w for triangle emitters. Sidedness belongs to the
+// light, since a reused sample can be evaluated from either side of its plane.
+inline constexpr uint uniform_emission = 1u;
+inline constexpr uint two_sided_emission = 2u;
+
+[[nodiscard]] inline uint emitter_flags(bool uniform, bool two_sided) noexcept {
+    return (uniform ? uniform_emission : 0u) | (two_sided ? two_sided_emission : 0u);
+}
 
 [[nodiscard]] inline vector<float> light_selection_probabilities(const vector<float> &area_weights, bool has_environment) {
     float power = 0.f;
@@ -114,18 +122,19 @@ struct Context {
     Bool has_history;
     uint light_count;
     uint environment_index;
-    const Buffer<uint4> &surfaces0;
-    const Buffer<uint2> &surface_normals;
-    Buffer<Reservoir> &reservoirs;
-    const Buffer<float2> &neighbors;
-    const Buffer<uint4> &light_primitives;
-    const Buffer<LightTriangleGeometry> &light_geometry;
-    const Buffer<float> &probabilities;
-    const Buffer<uint> &light_bases;
-    Buffer<uint2> &ris;
-    const Buffer<uint2> &light_alias;
-    Buffer<float4> &ris_points;
+    const GpuBuffer<uint4> &surfaces0;
+    const GpuBuffer<uint2> &surface_normals;
+    GpuBuffer<Reservoir> &reservoirs;
+    const GpuBuffer<float2> &neighbors;
+    const GpuBuffer<uint4> &light_primitives;
+    const GpuBuffer<LightTriangleGeometry> &light_geometry;
+    const GpuBuffer<float> &probabilities;
+    const GpuBuffer<uint> &light_bases;
+    GpuBuffer<uint2> &ris;
+    const GpuBuffer<uint2> &light_alias;
+    GpuBuffer<float4> &ris_points;
     bool precompute_light_points;
+    bool has_two_sided_emitters;
 };
 
 struct Surface {
@@ -273,8 +282,12 @@ struct TriangleSample {
             sample.radiance = emission;
         } $else {
             const Float3 to_light = point.pos - surface.position;
-            $if(dot(to_light, point.ng) < 0.f) {
+            Bool emits = dot(to_light, point.ng) < 0.f;
+            if (ctx.has_two_sided_emitters)
+                emits |= (ctx.light_primitives.read(index, false).w & two_sided_emission) != 0u;
+            $if(emits) {
                 // RIS accounts for selecting the triangle. Keep its conditional PDF.
+                // PDF_wi already uses the absolute projected cosine on either side.
                 const Float pdf = vision::PDF_wi(point.PDF_pos, point.ng, surface.position - point.pos);
                 $if(pdf > 0.f && finite(pdf)) {
                     sample.distance = length(to_light);

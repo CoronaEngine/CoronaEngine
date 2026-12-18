@@ -3,7 +3,7 @@
 #include "render_core/denoiser/ReBLUR/edsl_nrd.h"
 #include "render_core/denoiser/ReBLUR/edsl_nrd_common.h"
 #include "render_core/denoiser/ReBLUR/edsl_nrd_resources.h"
-#include "rhi/resources/dynamic_buffer.h"
+#include "gpu_runtime/runtime.h"
 #include <array>
 #include <bit>
 #include <iostream>
@@ -55,7 +55,7 @@ inline void check(Device &device, Stream &stream) {
     auto batch_raw_d = device.create_buffer<float4>(n * 3u, "compose probe batch reference raw D");
     auto batch_raw_s = device.create_buffer<float4>(n * 3u, "compose probe batch reference raw S");
     auto batch_total = device.create_buffer<float4>(n, "compose probe batched total");
-    std::array<Texture2D, 3> batch_images_d, batch_images_s;
+    std::array<GpuTexture2D, 3> batch_images_d, batch_images_s;
     for (uint layer = 0u; layer != 3u; ++layer) {
         batch_images_d[layer] = device.create_texture2d(size, PixelStorage::HALF4, "compose probe layer NRD diffuse");
         batch_images_s[layer] = device.create_texture2d(size, PixelStorage::HALF4, "compose probe layer NRD specular");
@@ -85,7 +85,7 @@ inline void check(Device &device, Stream &stream) {
         Uint i = pixel.y * p.external.size.x + pixel.x;
         Float3 total = make_float3(0.f);
         $if(cp.layered != 0u) { total = cp.stable_radiance.read(i).xyz() * cp.direct_factor; };
-        $for(layer, cp.layer_count) {
+        $for(Uint layer = 0u; layer < cp.layer_count; ++layer) {
             Uint j = layer * (p.external.size.x * p.external.size.y) + i;
             total += cp.diffuse.read(j).xyz() + cp.specular.read(j).xyz() + cp.bypass.read(j).xyz();
         };
@@ -123,7 +123,7 @@ inline void check(Device &device, Stream &stream) {
     raw_d.upload_immediately(input_d.data()); raw_s.upload_immediately(input_s.data());
     stable.upload_immediately(stable_values.data()); bypass.upload_immediately(bypass_values.data());
     std::array<std::vector<Guide>, 3> layer_guides;
-    std::array<ByteBuffer, 3> layer_full_guides, layer_compact_guides;
+    std::array<GpuByteBuffer, 3> layer_full_guides, layer_compact_guides;
     std::vector<float4> batch_raw_values_d(n * 3u), batch_raw_values_s(n * 3u);
     for (uint layer = 0u; layer != 3u; ++layer) {
         layer_guides[layer] = guides;

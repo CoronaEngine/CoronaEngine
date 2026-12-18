@@ -1,8 +1,8 @@
 #pragma once
 
+#include <vulkan/vulkan_core.h>
 
 struct HardwareDisplayer;
-#include <volk.h>
 
 namespace Corona::Systems::DisplayDetail {
 

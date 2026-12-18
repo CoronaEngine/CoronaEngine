@@ -3,6 +3,8 @@
 //
 
 #include "geometry.h"
+#include "dsl/arguments/software_scene.h"
+#include "math/ktm_bridge.h"
 #include "math/transform.h"
 #include "scene.h"
 #include "base/scattering/medium.h"
@@ -28,7 +30,7 @@ vector<uint> collect_instance_mesh_ids(const GeometryData &data) {
     return mesh_ids;
 }
 
-bool can_update_tlas(const GeometryData &data, const vector<uint> &accel_mesh_ids, const Accel &accel) {
+bool can_update_tlas(const GeometryData &data, const vector<uint> &accel_mesh_ids, const GeometryAccel &accel) {
     const auto &instances = data.instances().host_buffer();
     if (instances.empty()) {
         return false;
@@ -44,46 +46,167 @@ bool can_update_tlas(const GeometryData &data, const vector<uint> &accel_mesh_id
     return true;
 }
 
-void update_accel_transforms(const GeometryData &data, Accel &accel) {
-    const auto &instances = data.instances().host_buffer();
-    for (uint i = 0; i < instances.size(); ++i) {
-        accel.set_transform(i, instances[i].o2w());
-    }
-}
-
-void rebuild_accel(GeometryGpuResource &resource, Stream &stream) {
-    auto &data = resource.data();
-    auto &device = resource.device();
-    auto &bindless_array = resource.bindless_array();
-    auto &accel = resource.accel();
-    resource.blas_meshes().clear();
-    accel.clear();
-    if (data.instances().empty()) {
-        return;
-    }
-
-    vector<bool> deformable;
-    data.for_each_mesh([&](const Mesh *mesh, uint) { deformable.push_back(mesh->deformable()); });
-    for (const auto &inst : data.instances()) {
-        uint mesh_id = inst.mesh_id;
-        const auto &mesh_handle = data.mesh_handles()[mesh_id];
-        BufferView<Vertex> vert_buffer = bindless_array.buffer_view<Vertex>(mesh_handle.vertex_buffer);
-        BufferView<Triangle> tri_buffer = bindless_array.buffer_view<Triangle>(mesh_handle.triangle_buffer);
-        ocarina::RHIMesh mesh = device.create_mesh(vert_buffer, tri_buffer, deformable[mesh_id] ? FAST_UPDATE : FAST_TRACE);
-        resource.blas_meshes().push_back(mesh.handle());
-        stream << mesh.build_bvh();
-        accel.add_instance(ocarina::move(mesh), inst.o2w());
-    }
-
-    OC_INFO_FORMAT("vertex num is {}, triangle num is {}", accel.vertex_num(), accel.triangle_num());
-    stream << accel.build_bvh();
-    stream << synchronize();
-    stream << commit();
-}
-
 }// namespace
 
-GeometryData::GeometryData(Device &device, BindlessArray &bindless) noexcept
+struct GeometryAccel::State {
+    using Native = ::RayTracePipeline<>::AccelerationStructure;
+    std::vector<Native> hardware_meshes;
+    Native tlas;
+    std::vector<SoftwareMeshData> software_meshes;
+    std::vector<HardwareBuffer> software_buffers;
+    std::shared_ptr<ocarina::Accel> current = std::make_shared<ocarina::Accel>();
+    size_t instances{}, vertices{}, triangles{};
+};
+
+GeometryAccel::GeometryAccel()
+    : state_(std::make_unique<State>()),
+      binding_(ocarina::detail::resource_block(uint64_t{}, [scene = state_->current](
+          ocarina::detail::Parameters &params, ocarina::detail::Target target, uint32_t offset, ocarina::Usage usage) {
+          // Accel captures one immutable version. Only defer selection of that
+          // version, leaving the actual hardware/software encoding to Horizon.
+          scene->memory_block().resource->bind(params, target, offset, usage);
+      })) {}
+
+GeometryAccel::~GeometryAccel() = default;
+
+const ocarina::Expression *GeometryAccel::expression() const noexcept {
+    return Function::current()->get_captured_resource(Type::of<ocarina::Accel>(),
+        Variable::Tag::ACCEL, binding_).expression();
+}
+
+TriangleHitVar GeometryAccel::trace_closest(const RayVar &ray) const noexcept {
+    return ocarina::make_expr<ocarina::Accel>(expression()).trace_closest(ray);
+}
+
+TriangleHitVar GeometryAccel::trace_closest(const RayVar &ray, Float &distance) const noexcept {
+    return ocarina::make_expr<ocarina::Accel>(expression()).trace_closest(ray, distance);
+}
+
+Bool GeometryAccel::trace_occlusion(const RayVar &ray) const noexcept {
+    return ocarina::make_expr<ocarina::Accel>(expression()).trace_occlusion(ray);
+}
+
+size_t GeometryAccel::mesh_num() const noexcept { return state_->instances; }
+size_t GeometryAccel::vertex_num() const noexcept { return state_->vertices; }
+size_t GeometryAccel::triangle_num() const noexcept { return state_->triangles; }
+
+void GeometryAccel::clear() {
+    auto &s = *state_;
+    *s.current = ocarina::Accel{};
+    s.tlas = {};
+    s.hardware_meshes.clear();
+    s.software_meshes.clear();
+    s.software_buffers.clear();
+    s.instances = s.vertices = s.triangles = 0;
+}
+
+void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool> *dirty_meshes) {
+    const auto &instances = data.instances().host_buffer();
+    if (instances.empty()) {
+        clear();
+        return;
+    }
+    auto &s = *state_;
+    const bool software = data.device().software_trace();
+    const auto mesh_count = data.mesh_handles().host_buffer().size();
+    const bool refit = dirty_meshes && s.instances == instances.size() &&
+        mesh_count == (software ? s.software_meshes.size() : s.hardware_meshes.size());
+    if (!refit) {
+        clear();
+        if (software) {
+            s.software_meshes.resize(mesh_count);
+            s.software_buffers.resize(mesh_count);
+        } else {
+            s.hardware_meshes.resize(mesh_count);
+        }
+    }
+
+    // Multiple instances of the same geometry share one BLAS. Mesh indices
+    // address the registry, while traversal returns the instance table index.
+    std::vector<Mesh *> meshes(mesh_count);
+    data.for_each_mesh([&](Mesh *mesh, uint i) {
+        if (i < meshes.size()) meshes[i] = mesh;
+    });
+    std::vector<bool> rebuild(mesh_count);
+    size_t vertices = 0, triangles = 0;
+    for (const auto &inst : instances) {
+        auto *mesh = meshes.at(inst.mesh_id);
+        if (!mesh || mesh->vertices().empty() || mesh->triangles().empty())
+            throw std::invalid_argument("Vision acceleration requires a nonempty triangle mesh");
+        vertices += mesh->vertices().size();
+        triangles += mesh->triangles().size();
+        rebuild[inst.mesh_id] = !refit || (!dirty_meshes->empty() && dirty_meshes->at(inst.mesh_id));
+    }
+
+    ocarina::Accel next;
+    if (software) {
+        // TinyBVH is built on the host. Static meshes keep their CPU positions,
+        // but the latest skinning result can exist only on the GPU. Batch those
+        // readbacks, including a full rebuild of a previously deformed mesh.
+        constexpr auto storage = HardwareBuffer::Usage::StorageBuffer;
+        std::vector<HardwareBuffer> readbacks(mesh_count);
+        bool needs_readback = false;
+        for (size_t i = 0; i < mesh_count; ++i) {
+            if (!rebuild[i]) continue;
+            const auto &mesh = *meshes[i];
+            if (!mesh.deformed_bounds() && !(refit && mesh.deformable())) continue;
+            readbacks[i] = HardwareBuffer(ocarina::detail::checked_dimension(mesh.vertices().size()), sizeof(Vertex), storage);
+            stream << mesh.vertex_buffer().view().native().copyTo(readbacks[i]);
+            needs_readback = true;
+        }
+        if (needs_readback) stream << synchronize() << commit();
+        for (size_t i = 0; i < mesh_count; ++i) {
+            if (!rebuild[i]) continue;
+            const auto &mesh = *meshes[i];
+            std::vector<Vertex> deformed;
+            const auto *source = mesh.vertices().data();
+            if (readbacks[i]) {
+                deformed.resize(mesh.vertices().size());
+                if (!readbacks[i].copyToData(deformed.data(), deformed.size() * sizeof(Vertex)))
+                    throw std::runtime_error("Failed to read deformed vertices for software tracing");
+                source = deformed.data();
+            }
+            std::vector<float3> positions(mesh.vertices().size());
+            for (size_t v = 0; v < positions.size(); ++v) positions[v] = source[v].position();
+            auto &layout = s.software_meshes[i];
+            layout = build_software_mesh(positions, mesh.triangles());
+            s.software_buffers[i] = HardwareBuffer(layout.bytes, storage);
+        }
+        std::vector<SoftwareInstance> items;
+        items.reserve(instances.size());
+        for (const auto &inst : instances) items.push_back({inst.mesh_id, inst.o2w()});
+        const auto layout = build_software_scene(s.software_meshes, items);
+        next = ocarina::Accel(layout, HardwareBuffer(layout.bytes, storage), s.software_buffers);
+    } else {
+        for (size_t i = 0; i < mesh_count; ++i) {
+            if (!rebuild[i]) continue;
+            const auto &mesh = *meshes[i];
+            State::Native::TriangleRange range{};
+            range.vertexOffset = Vertex::pos_offset();
+            range.vertexStride = sizeof(Vertex);
+            range.vertexCount = ocarina::detail::checked_dimension(mesh.vertices().size());
+            range.indexCount = ocarina::detail::checked_dimension(mesh.triangles().size() * 3u);
+            range.triangleStride = sizeof(Triangle);
+            range.preferFastBuild = mesh.deformable();
+            stream << s.hardware_meshes[i].build(mesh.vertex_buffer().view().native(),
+                                                 mesh.triangle_buffer().view().native(), range);
+        }
+        std::vector<::RayTracePipeline<>::Instance> items;
+        items.reserve(instances.size());
+        for (const auto &inst : instances)
+            items.push_back({s.hardware_meshes[inst.mesh_id], ocarina::bridge::as_ktm(inst.o2w())});
+        if (refit) stream << s.tlas.update(items, s.tlas);
+        else stream << s.tlas.build(items, true);
+        next = ocarina::Accel(s.tlas);
+    }
+    stream << synchronize() << commit();
+    *s.current = std::move(next);
+    s.instances = instances.size();
+    s.vertices = vertices;
+    s.triangles = triangles;
+}
+
+GeometryData::GeometryData(Device &device, GpuBindlessArray &bindless) noexcept
     : device_(&device), bindless_array_(&bindless), instances_(bindless), mesh_handles_(bindless) {}
 
 void GeometryData::add_instance(InstanceData instance) noexcept {
@@ -235,8 +358,7 @@ Geometry::Geometry() = default;
 GeometryGpuResource::GeometryGpuResource(Device &device) noexcept
     : device_(&device),
       bindless_array_(device.create_bindless_array()),
-      data_(device, bindless_array_),
-      accel_(device.create_accel(FAST_UPDATE)) {}
+      data_(device, bindless_array_) {}
 
 void Geometry::init(Device &device) {
     bind_gpu_resource(make_shared<GeometryGpuResource>(device));
@@ -295,39 +417,25 @@ void Geometry::update_accel(Stream &stream) {
         if (!accel_mesh_ids.empty()) resource.record_build();
         accel.clear();
         accel_mesh_ids.clear();
-        resource.blas_meshes().clear();
         return;
     }
     if (!can_update_tlas(geometry_data, accel_mesh_ids, accel)) {
-        rebuild_accel(resource, stream);
+        accel.build(geometry_data, stream);
         resource.record_build();
         accel_mesh_ids = ocarina::move(current_mesh_ids);
         return;
     }
 
-    update_accel_transforms(geometry_data, accel);
-    stream << accel.update_bvh();
-    stream << synchronize();
-    stream << commit();
+    const vector<bool> transforms_only;
+    accel.build(geometry_data, stream, &transforms_only);
     accel_mesh_ids = ocarina::move(current_mesh_ids);
 }
 
 void Geometry::update_dynamic_geometry(Stream &stream, const vector<bool> &dirty_meshes, bool transforms_changed) {
     if (dirty_meshes.empty() && !transforms_changed) return;
     auto &resource = *gpu_resource_;
-    if (!dirty_meshes.empty()) {
-        const auto &instances = resource.accel_mesh_ids();
-        for (size_t i = 0; i < instances.size(); ++i) {
-            if (dirty_meshes.at(instances[i])) {
-                stream << BLASBuildCommand::create(resource.blas_meshes().at(i));
-            }
-        }
-    }
-    if (transforms_changed) {
-        update_accel_transforms(resource.data(), resource.accel());
-        stream << resource.data().instances().upload();
-    }
-    stream << resource.accel().update_bvh() << synchronize() << commit();
+    if (transforms_changed) stream << resource.data().instances().upload();
+    resource.accel().build(resource.data(), stream, &dirty_meshes);
     resource.record_visibility_change();
 }
 
@@ -335,7 +443,7 @@ void Geometry::build_accel(Stream &stream) {
     TIMER(build_accel);
     auto &resource = *gpu_resource_;
     resource.record_visibility_change();
-    rebuild_accel(resource, stream);
+    resource.accel().build(resource.data(), stream);
     resource.accel_mesh_ids() = collect_instance_mesh_ids(resource.data());
     resource.record_build();
 }
@@ -354,9 +462,9 @@ void Geometry::upload(Stream &stream) {
 }
 
 void Geometry::upload_bindless_array(Stream &stream) {
-    auto &bindless = gpu_resource_->bindless_array();
-    stream << bindless.update_slotSOA() << synchronize() << commit();
-    stream << bindless.upload_handles() << synchronize() << commit();
+    // Horizon encodes current bindless slots at dispatch. Complete preceding
+    // mesh uploads before other views start reading this shared geometry.
+    stream << synchronize() << commit();
 }
 
 void Geometry::clear() noexcept {
@@ -368,7 +476,6 @@ void Geometry::clear() noexcept {
     gpu_resource_->data().clear_all();
     gpu_resource_->accel().clear();
     gpu_resource_->accel_mesh_ids().clear();
-    gpu_resource_->blas_meshes().clear();
 }
 
 Interaction Geometry::compute_surface_interaction(const TriangleHitVar &hit, bool is_complete) const noexcept {
@@ -492,7 +599,7 @@ MediumBoundaryEvent Geometry::trace_medium_boundary(const RayVar &ray, const Flo
     // A zero-trip DSL loop still generates its body. Keep an empty transport
     // view from capturing an unallocated GPU buffer while generating the AST.
     if (medium_boundaries_.host_buffer().empty()) return nearest;
-    $for(index, uint(medium_boundaries_.host_buffer().size())) {
+    $for(Uint index = 0u; index < uint(medium_boundaries_.host_buffer().size()); ++index) {
         auto boundary = medium_boundaries_.read(index);
         Float3 origin = transform_point(boundary.world_to_object, ray->origin());
         Float3 direction = transform_vector(boundary.world_to_object, ray->direction());
@@ -517,7 +624,7 @@ Uint Geometry::initial_medium(const Float3 &position, const Uint &fallback) cons
     Uint medium = fallback;
     Float inner_volume = 0.f, outer_volume = 0.f;
     Bool contained = false;
-    $for(index, uint(medium_boundaries_.host_buffer().size())) {
+    $for(Uint index = 0u; index < uint(medium_boundaries_.host_buffer().size()); ++index) {
         auto boundary = medium_boundaries_.read(index);
         Float3 local = transform_point(boundary.world_to_object, position);
         Bool inside = abs(local.x) < 1.f && abs(local.y) < 1.f && abs(local.z) < 1.f;
@@ -548,7 +655,7 @@ TriangleHitVar Geometry::trace_transport(Scene &scene, TSampler &sampler, const 
     // A line crosses a convex cube at most twice. Keep the original ray origin
     // and advance an exact parameter cursor: no epsilon gaps, IOR changes or
     // duplicate boundary hits, and no consumption of scattering depth.
-    $for(segment_index, uint(2u * medium_boundaries_.host_buffer().size() + 1u)) {
+    $for(Uint segment_index = 0u; segment_index < uint(2u * medium_boundaries_.host_buffer().size() + 1u); ++segment_index) {
         auto boundary = trace_medium_boundary(rs.ray, cursor);
         RayState segment = rs;
         segment.ray = make_ray(rs.origin() + rs.direction() * cursor, rs.direction(), boundary.t - cursor);
@@ -587,7 +694,7 @@ SampledSpectrum Geometry::Tr(Scene &scene, TSampler &sampler, const SampledWavel
     if (scene.process_mediums()) {
         RayState segment = ray_state;
         Float cursor = 0.f;
-        $for(segment_index, uint(2u * medium_boundaries_.host_buffer().size() + 1u)) {
+        $for(Uint segment_index = 0u; segment_index < uint(2u * medium_boundaries_.host_buffer().size() + 1u); ++segment_index) {
             auto boundary = trace_medium_boundary(ray_state.ray, cursor);
             segment.ray = make_ray(ray_state.origin() + ray_state.direction() * cursor,
                                    ray_state.direction(), boundary.t - cursor);

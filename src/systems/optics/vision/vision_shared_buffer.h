@@ -1,13 +1,19 @@
 #pragma once
 
 #include <Horizon.h>
-
-namespace ocarina { class Device; }
+#include <stdexcept>
 
 namespace Corona::Systems::Vision {
 
-// Both devices reference the dedicated allocation owned by the Vision buffer.
-HardwareBuffer import_vision_buffer(ocarina::Device& device, std::uint64_t buffer,
-                                 std::size_t count, std::uint32_t stride);
+// Share the complete allocation with an engine pass. A sliced view would lose
+// its byte offset when bound as a plain HardwareBuffer.
+template<class Buffer>
+[[nodiscard]] HardwareBuffer shared_vision_buffer(const Buffer& buffer) {
+    const auto native = buffer.native();
+    if (!native || native.getElementCount() * native.getElementSize() !=
+                       uint64_t(buffer.size()) * buffer.element_size())
+        throw std::invalid_argument("Vision requires a complete shared buffer");
+    return native;
+}
 
 }  // namespace Corona::Systems::Vision

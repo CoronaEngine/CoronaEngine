@@ -20,8 +20,8 @@ void Filter::compile_history_clamping(Device &device) {
             Float4 slow = slow_buffer.read(idx), fast = fast_buffer.read(idx);
             Float3 mean = make_float3(0.f), second = make_float3(0.f), noisy_mean = make_float3(0.f);
             Float noisy_second = 0.f, count = 0.f;
-            $for(y, -2, 3) {
-                $for(x, -2, 3) {
+            $for(Int y = -2; y < 3; ++y) {
+                $for(Int x = -2; x < 3; ++x) {
                     Uint tap = pixel_index(pixel + make_int2(x, y), p.size);
                     $if(valid_guide(load_guide(p, tap))) {
                         Float3 c = to_ycocg(fast_buffer.read(tap).xyz());

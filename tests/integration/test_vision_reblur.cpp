@@ -3,8 +3,7 @@
 #include "render_core/denoiser/ReBLUR/edsl_nrd.h"
 #endif
 #include "render_core/denoiser/ReBLUR/utils.h"
-#include "rhi/context.h"
-#include "rhi/stats.h"
+#include "gpu_runtime/runtime.h"
 #include "../support/vision_test_scene.h"
 #include "base/integral/integrator.h"
 #include "base/mgr/pipeline.h"
@@ -906,8 +905,8 @@ int main() {
     try {
         check_input_contract<vision::reblur::ReBLUR>();
         Env::set_valid_check(false);
-        static auto device = RHIContext::instance().create_device();
-        device.init_rtx();
+        static Device device;
+
         Global::instance().set_device(&device);
         auto stream = device.create_stream();
 #ifdef VISION_REBLUR_EDSL

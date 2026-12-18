@@ -1,5 +1,5 @@
 #include "render_core/denoiser/ReBLUR/edsl_nrd.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -79,8 +79,8 @@ void print_settings(const Settings &s) {
 }
 
 struct LayerInput {
-    ocarina::ByteBuffer guide;
-    Buffer<float4> diffuse, specular, output_diffuse, output_specular;
+    ocarina::GpuByteBuffer guide;
+    GpuBuffer<float4> diffuse, specular, output_diffuse, output_specular;
 };
 
 uint hash_pattern(uint x) {
@@ -294,7 +294,7 @@ int main() {
             return 0;
         }
         Env::set_valid_check(false);
-        auto device = RHIContext::instance().create_device();
+        Device device;
         auto stream = device.create_stream();
         run(device, stream);
         return 0;

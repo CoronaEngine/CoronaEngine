@@ -119,13 +119,12 @@ struct ModelResource {
 
 namespace Systems::Vision { struct SkinningReadView; }
 
-// Runtime owners retain the export. Geometry only advertises a weak write target.
+// Runtime owners retain the shared GPU allocation. Geometry only advertises a weak write target.
 // Read and replace targets under SharedDataHub::skinned_output_mutex.
 struct SkinnedMeshWriteTarget {
     std::uint64_t model_id{};
     std::shared_ptr<Systems::Vision::SkinningReadView> reader;
     HardwareBuffer vertices;
-    bool corona_owned{};
 };
 
 using SkinningMatrices = std::vector<std::array<float, 16>>;
@@ -184,7 +183,7 @@ struct GeometryDevice {
     std::vector<SkinnedMeshOutput> skinned_mesh_outputs;
     std::vector<std::weak_ptr<SkinnedMeshWriteTarget>> skinned_write_targets;
 
-    // Under skinned_output_mutex. Both private and exported buffers can be
+    // Under skinned_output_mutex. Both private and shared buffers can be
     // overwritten in place. A rejected batch must leave no stale publication.
     [[nodiscard]] std::shared_ptr<const SkinningMatrices> begin_skinning_write(std::uint64_t model) {
         std::shared_ptr<const SkinningMatrices> previous;
@@ -202,7 +201,7 @@ struct GeometryDevice {
                                                                 std::size_t bytes) const {
         if (mesh >= skinned_write_targets.size()) return {};
         const auto target = skinned_write_targets[mesh].lock();
-        if (!target || !target->corona_owned || target->model_id != model ||
+        if (!target || target->model_id != model ||
             !target->vertices || target->vertices.getElementCount() * target->vertices.getElementSize() != bytes) return {};
         return target->vertices;
     }

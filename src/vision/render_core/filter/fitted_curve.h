@@ -9,7 +9,7 @@
 #include "base/mgr/global.h"
 #include "base/sensor/filter.h"
 #include "base/mgr/pipeline.h"
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/using.h"
 
 namespace vision {

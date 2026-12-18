@@ -19,7 +19,7 @@ from build_tools.build_environment import visual_studio_environment
 from build_tools.workflow import configuration_slug, run_command
 
 
-PACKAGE_LAYOUT_VERSION = 1
+PACKAGE_LAYOUT_VERSION = 2
 
 
 def _source_state(horizon_root: Path) -> dict[str, str]:
@@ -90,6 +90,7 @@ def ensure_horizon_package(repo_root: Path, configuration: str) -> Path:
         configure.append(f"-DCMAKE_MAKE_PROGRAM={Path(ninja).resolve()}")
     configure += [
         f"-DHORIZON_DEV_CONFIGURATION={configuration}",
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
         "-DHORIZON_DEV_TARGET_FAMILY=engine",
         "-DHORIZON_BUILD_ENGINE=ON",
         "-DHORIZON_BUILD_OCARINA=ON",

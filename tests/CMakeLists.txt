@@ -14,12 +14,14 @@ function(corona_tests_use_local_temp)
 endfunction()
 
 # Engine tests mirror the main source modules; cross-system tests live in integration.
-# Ocarina discovers its backend, Slang builtins and plugins beside the executable.
+# Put GPU tests next to the Vision modules and stage Slang beside the executables.
+# ShaderFiles uses the executable directory even when CTest overrides the cwd.
 function(corona_use_vision_test_runtime)
     foreach(_target IN LISTS ARGN)
         if(TARGET ${_target})
             set_target_properties(${_target} PROPERTIES
-                RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>")
+                RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:corona-gpu-runtime>")
+            add_dependencies(${_target} corona-gpu-runtime)
         endif()
     endforeach()
 endfunction()

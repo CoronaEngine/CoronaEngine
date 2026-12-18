@@ -9,7 +9,7 @@
 
 #include "base/mgr/registries.h"
 #include "base/scattering/material.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include "vision/vision_material_adapter.h"
 
 namespace {

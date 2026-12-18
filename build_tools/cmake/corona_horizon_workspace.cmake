@@ -30,7 +30,10 @@ macro(corona_add_horizon_workspace)
             Horizon::ocarina-core
             Horizon::ocarina-native
             Horizon::ocarina-include
-            Horizon::ocarina-backend-vulkan-compute
+            Horizon::ocarina-ast
+            Horizon::ocarina-math
+            Horizon::ocarina-dsl
+            Horizon::ocarina-generator
             Horizon::hotfix-runtime-api)
         if(NOT TARGET "${_required_target}")
             message(FATAL_ERROR
@@ -39,6 +42,8 @@ macro(corona_add_horizon_workspace)
         endif()
     endforeach()
 
+    include(corona_gpu_runtime)
+    corona_configure_gpu_runtime()
     include(corona_hotfix)
     corona_configure_hotfix_runtime()
 endmacro()

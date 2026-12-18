@@ -6,9 +6,6 @@
 #include <stdexcept>
 #include <shared_data_hub.h>
 #include <horizon/core/logging.h>
-#ifdef _WIN32
-#include <windows.h>
-#endif
 
 #include "base/mgr/pipeline.h"
 #include "base/sensor/frame_buffer.h"
@@ -61,47 +58,10 @@ auto make_display_resolve_kernel() {
 
 }  // namespace
 
-HardwareBuffer import_vision_buffer(ocarina::Device& device, std::uint64_t buffer,
-                                    std::size_t count, std::uint32_t stride) {
-#if !defined(_WIN32)
-    // The shared allocation crosses from Ocarina's compute device into the engine's
-    // graphics device through an OS handle. Only the Win32 path exists end to end
-    // today: Horizon's compute backend enables VK_KHR_external_memory_win32 and no
-    // opaque-fd equivalent, so there is nothing to import here. Fail loudly instead
-    // of silently rendering nothing; the caller latches the failure per view.
-    (void)device;
-    (void)buffer;
-    (void)count;
-    (void)stride;
-    throw std::runtime_error(
-        "Vision GPU display requires Win32 external memory; this platform has no "
-        "shared-handle path yet (see import_vision_buffer)");
-#else
-    if (count > UINT32_MAX) throw std::length_error("Vision buffer exceeds Horizon element count");
-    const uint64_t shareable_handle = device.export_handle(buffer);
-    // Importing an NT handle does not transfer handle ownership to Vulkan.
-    const std::unique_ptr<void, decltype(&CloseHandle)> exported_handle(
-        reinterpret_cast<HANDLE>(shareable_handle), &CloseHandle);
-    const uint64_t alloc_size = device.get_aligned_memory_size(buffer);
-    if (shareable_handle == 0 || alloc_size == 0) {
-        throw std::runtime_error("Vulkan buffer export returned an invalid handle or size");
-    }
-
-    const auto metadata = device.buffer_export_metadata(buffer);
-    const ::HardwareBuffer::VulkanImportInfo info{
-        uint64_t(count) * stride, alloc_size, metadata.memory_type_index, metadata.usage,
-        {metadata.queue_families.data(), metadata.queue_families.size()}, metadata.device_uuid, metadata.driver_uuid
-    };
-    HardwareBuffer imported({exported_handle.get()}, static_cast<uint32_t>(count), stride, info);
-    if (!imported) throw std::runtime_error("Vision external buffer import failed");
-    return imported;
-#endif
-}
-
 struct VisionZeroCopyBridge::Shared {
-    ocarina::Buffer<ocarina::float4> output;
-    ocarina::Buffer<ocarina::uint2> bloom_half, bloom_quarter, bloom_blur;
-    ocarina::Buffer<float> exposure_gain;
+    ocarina::GpuBuffer<ocarina::float4> output;
+    ocarina::GpuBuffer<ocarina::uint2> bloom_half, bloom_quarter, bloom_blur;
+    ocarina::GpuBuffer<float> exposure_gain;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<uint2>, uint2, uint2, uint)> bloom_shader;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, uint2, uint2, float, float, float)> exposure_shader;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, Buffer<float4>, uint2, uint2, float, float, uint)> resolve_shader;
@@ -113,8 +73,8 @@ VisionZeroCopyBridge::~VisionZeroCopyBridge() {
 }
 
 void VisionZeroCopyBridge::release() {
-    // Drop the imported consumer before the backing Ocarina allocation.
-    imported_ = HardwareBuffer{};
+    ready_ = {};
+    pixels_ = {};
     if (shared_) shared_->output = {};
     valid_ = false;
 }
@@ -145,25 +105,16 @@ bool VisionZeroCopyBridge::ensure(::vision::Pipeline& pipeline, uint32_t width, 
 
     try {
         ocarina::Device& device = pipeline.device();
-        if (!device.supports_buffer_export()) {
-            throw std::runtime_error("Vulkan external buffer export is required");
-        }
-        const uint64_t pixel_count = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
-
-        // Allocate the shared color buffer as an OS-exportable allocation
-        // (dedicated Vulkan memory). A plain create_buffer is NOT
-        // exportable and export_handle() would throw "Invalid handle".
+        const uint64_t pixel_count = static_cast<uint64_t>(width) * height;
+        if (pixel_count > UINT32_MAX) throw std::length_error("Vision display exceeds shader indexing range");
         if (!shared_) shared_ = new Shared;
-        shared_->output = device.create_exported_buffer<ocarina::float4>(
-            pixel_count, "VisionZeroCopyBridge::display");
-
-        const auto& output = shared_->output;
-        imported_ = import_vision_buffer(device, output.handle(), output.size(), output.element_size());
+        shared_->output = device.create_buffer<ocarina::float4>(pixel_count, "VisionZeroCopyBridge::display");
+        pixels_ = shared_vision_buffer(shared_->output);
 
         width_ = width;
         height_ = height;
         valid_ = true;
-        CFW_LOG_INFO("Vision output: external-memory buffer {}x{} (Vulkan)", width, height);
+        CFW_LOG_INFO("Vision output: shared Horizon buffer {}x{}", width, height);
         return true;
     } catch (const std::exception& error) {
         release();
@@ -208,7 +159,7 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
 
         const uint2 half_extent = (extent + 1u) / 2u;
         const uint2 bloom_extent = (half_extent + 1u) / 2u;
-        const auto ensure_bloom_buffer = [&](Buffer<uint2>& buffer, uint2 size, const char* name) {
+        const auto ensure_bloom_buffer = [&](GpuBuffer<uint2>& buffer, uint2 size, const char* name) {
             const uint64_t count = uint64_t(size.x) * size.y;
             if (buffer.size() < count) buffer = device.create_buffer<uint2>(count, name);
         };
@@ -232,10 +183,6 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
             display.resolve_shader = device.compile(make_display_resolve_kernel(), "Corona-Vision-Resolve");
         }
 
-        // Optics has waited for the previous resolve receipt before reusing us.
-        // Vulkan instances require explicit external ownership even on one GPU.
-
-        device.set_buffer_external_ownership(display.output.handle(), false);
         auto& stream = pipeline.stream();
         if (bloom) {
             const auto& filter = display.bloom_shader;
@@ -251,8 +198,9 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
         }
         stream << display.resolve_shader(src, display.bloom_quarter, display.exposure_gain, display.output,
                                          extent, bloom_extent, intensity, exposure, mode).dispatch(extent)
-               << synchronize() << commit();
-        device.set_buffer_external_ownership(display.output.handle(), true);
+               << commit();
+        ready_ = stream.last_submission();
+        if (!ready_.data) return fail("Vision display did not submit the resolve pass");
 
         return true;
     } catch (const std::exception& error) {

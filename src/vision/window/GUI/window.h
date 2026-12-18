@@ -5,6 +5,7 @@
 #pragma once
 
 #include "decl.h"
+#include "gpu_runtime/buffer_fwd.h"
 #include "widgets.h"
 
 namespace vision {
@@ -87,8 +88,8 @@ public:
     void set_background(const ocarina::uchar4 *pixels) noexcept {
         set_background(pixels, size());
     }
-    virtual void set_background(const ocarina::Buffer<ocarina::float4> &buffer, ocarina::uint2 size) noexcept = 0;
-    void set_background(const ocarina::Buffer<ocarina::float4> &buffer) noexcept {
+    virtual void set_background(const ocarina::GpuBuffer<ocarina::float4> &buffer, ocarina::uint2 size) noexcept = 0;
+    void set_background(const ocarina::GpuBuffer<ocarina::float4> &buffer) noexcept {
         set_background(buffer, size());
     }
     void set_clear_color(ocarina::float4 color) noexcept { clear_color_ = color; }

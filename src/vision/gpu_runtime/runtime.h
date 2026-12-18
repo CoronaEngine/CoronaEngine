@@ -1,0 +1,97 @@
+#pragma once
+
+#include "resources.h"
+#include "core/runtime/dynamic_module.h"
+#include <tuple>
+
+namespace ocarina {
+namespace gpu {
+struct PipelineCache;
+CORONA_GPU_API std::shared_ptr<PipelineCache> make_cache();
+CORONA_GPU_API CommandBatch dispatch(PipelineCache &cache, const KernelVariant &variant,
+                                     ShaderExecutionMode mode, const DispatchArguments &args);
+CORONA_GPU_API const HardwareBuffer &texture_locks();
+CORONA_GPU_API void initialize_diagnostics();
+CORONA_GPU_API CommandBatch update_debugger();
+CORONA_GPU_API CommandBatch retrieve_prints();
+CORONA_GPU_API const DynamicModule *plugin(const string &name);
+CORONA_GPU_API void clear_shader_cache();
+} // namespace gpu
+
+struct ShaderBase {
+    virtual ~ShaderBase() = default;
+};
+
+template<class Signature> class Shader;
+
+// The cache belongs to the compiled program. Two unrelated kernels can
+// legitimately produce the same branch key but must never share a pipeline.
+template<class... Args>
+class Shader<void(Args...)> final : public ShaderBase {
+    using Program = KernelProgram<void(Args...)>;
+    Program code_;
+    std::shared_ptr<gpu::PipelineCache> cache_;
+    struct Call {
+        const Shader &shader;
+        std::tuple<Args...> arguments;
+        template<class Dim>
+        [[nodiscard]] CommandBatch dispatch(Dim size) const {
+            const auto &code = shader.code_;
+            const auto &variant = code.variant();
+            const auto encoded = std::apply([&](const auto &...args) { return code.encode(size, args...); }, arguments);
+            return gpu::dispatch(*shader.cache_, variant, code.execution_mode(), encoded);
+        }
+    };
+public:
+    Shader() = default;
+    explicit Shader(Program code) : code_(std::move(code)), cache_(gpu::make_cache()) {
+        code_.texture_locks = gpu::texture_locks();
+    }
+    [[nodiscard]] bool has_function() const { return bool(cache_); }
+    [[nodiscard]] explicit operator bool() const { return has_function(); }
+    [[nodiscard]] Call operator()(const Args &...args) const {
+        return {*this, std::tuple<Args...>{args...}};
+    }
+    template<class T> void set(const Var<T> &var, const T &value) { code_.set(var, value); }
+};
+
+// Lightweight Vision allocation and compilation policy. Horizon owns the device.
+class Device {
+    TargetCapabilities caps_{::ComputePipeline<>::capabilities()};
+public:
+    Device() = default;
+    explicit Device(TargetCapabilities caps) : caps_(caps) {}
+    [[nodiscard]] bool software_trace() const { return trace_capabilities(caps_).software; }
+    [[nodiscard]] const TargetCapabilities &capabilities() const { return caps_; }
+    [[nodiscard]] bool supports_bc7_textures() const {
+        using Format = HardwareImage::Format;
+        constexpr auto sampled = HardwareImage::Usage::SampledImage;
+        return HardwareImage::supportsFormat(Format::BC7_UNORM, sampled, true) &&
+               HardwareImage::supportsFormat(Format::BC7_SRGB, sampled, true);
+    }
+    [[nodiscard]] Stream create_stream() const { return {}; }
+    [[nodiscard]] GpuBindlessArray create_bindless_array() const { return {}; }
+
+    template<class T>
+    [[nodiscard]] GpuBuffer<T> create_buffer(size_t count, const string &name = {}) const {
+        return GpuBuffer<T>{gpu::allocate(count, sizeof(T)), name};
+    }
+    [[nodiscard]] GpuByteBuffer create_byte_buffer(size_t bytes, const string &name = {}) const {
+        return GpuByteBuffer{gpu::allocate(bytes, 1), name};
+    }
+    [[nodiscard]] GpuTexture2D create_texture2d(uint2 size, PixelStorage format, const string &name = {}) const {
+        return GpuTexture2D{gpu::image(make_uint3(size, 1u), format, false), format, name};
+    }
+    [[nodiscard]] GpuTexture3D create_texture3d(uint3 size, PixelStorage format, const string &name = {}) const {
+        return GpuTexture3D{gpu::image(size, format, true), format, name};
+    }
+    [[nodiscard]] GpuTexture3D create_texture3d(uint2 size, PixelStorage format, const string &name = {}) const {
+        return create_texture3d(make_uint3(size, 1u), format, name);
+    }
+    template<class Signature>
+    [[nodiscard]] Shader<Signature> compile(const Kernel<Signature> &kernel, const string &name = {},
+                                            ShaderCompileOptions options = {}) const {
+        return Shader<Signature>{compile_kernel(kernel, caps_, name, options)};
+    }
+};
+} // namespace ocarina

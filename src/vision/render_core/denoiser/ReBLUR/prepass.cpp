@@ -11,8 +11,8 @@ void ReblurFilter::compile_prepass(Device &device) {
         $if(d.w == 0.f || s.w == 0.f) {
             Float2 sum = make_float2(0.f), weights = make_float2(0.f);
             Int radius = select(p.reconstruction == 1u, 1, 2);
-            $for(y, -radius, radius + 1) {
-                $for(x, -radius, radius + 1) {
+            $for(Int y = -radius; y < radius + 1; ++y) {
+                $for(Int x = -radius; x < radius + 1; ++x) {
                     Int2 q = pixel + make_int2(x, y);
                     $if(in_screen(q, p.size)) {
                         Uint j = pixel_index(q, p.size);

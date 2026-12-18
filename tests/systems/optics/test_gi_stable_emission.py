@@ -238,7 +238,7 @@ def test_actual_gi_emission_callback_counts_represented_energy_once_and_preserve
     shim = r'''
 #include <bit>
 #include <functional>
-#define $for(index,count) for(Uint index=0;index<(count);++index)
+#define $for for
 #define $continue continue
 #define $break break
 template<class T,class V>T cast(V v){return static_cast<T>(v);}

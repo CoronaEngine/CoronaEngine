@@ -11,6 +11,7 @@
 #include "base/mgr/scene.h"
 #include "base/scattering/material.h"
 #include "base/illumination/lightsampler.h"
+#include "math/transform.h"
 
 #include <concepts>
 #include <cstdlib>
@@ -59,32 +60,32 @@ void geometry_requires_explicit_command_stream_for_gpu_updates() {
 void scene_tables_accept_explicit_scene_gpu_bindless() {
     static_assert(std::is_same_v<
                   decltype(static_cast<void (vision::MaterialRegistry::*)(
-                               vision::BindlessArray&, vision::Device&) noexcept>(
+                               vision::GpuBindlessArray&, vision::Device&) noexcept>(
                       &vision::MaterialRegistry::prepare)),
                   void (vision::MaterialRegistry::*)(
-                      vision::BindlessArray&, vision::Device&) noexcept>);
+                      vision::GpuBindlessArray&, vision::Device&) noexcept>);
     static_assert(!std::is_invocable_v<
                   decltype(static_cast<void (vision::MaterialRegistry::*)(
-                               vision::BindlessArray&, vision::Device&) noexcept>(
+                               vision::GpuBindlessArray&, vision::Device&) noexcept>(
                       &vision::MaterialRegistry::prepare)),
                   vision::MaterialRegistry*>);
     static_assert(std::is_same_v<
                   decltype(static_cast<void (vision::MediumRegistry::*)(
-                               vision::BindlessArray&, vision::Device&) noexcept>(
+                               vision::GpuBindlessArray&, vision::Device&) noexcept>(
                       &vision::MediumRegistry::prepare)),
                   void (vision::MediumRegistry::*)(
-                      vision::BindlessArray&, vision::Device&) noexcept>);
+                      vision::GpuBindlessArray&, vision::Device&) noexcept>);
     static_assert(!std::is_invocable_v<
                   decltype(static_cast<void (vision::MediumRegistry::*)(
-                               vision::BindlessArray&, vision::Device&) noexcept>(
+                               vision::GpuBindlessArray&, vision::Device&) noexcept>(
                       &vision::MediumRegistry::prepare)),
                   vision::MediumRegistry*>);
     static_assert(std::is_same_v<
                   decltype(static_cast<void (vision::LightSampler::*)(
-                               vision::BindlessArray&, vision::Device&) noexcept>(
+                               vision::GpuBindlessArray&, vision::Device&) noexcept>(
                       &vision::LightSampler::prepare)),
                   void (vision::LightSampler::*)(
-                      vision::BindlessArray&, vision::Device&) noexcept>);
+                      vision::GpuBindlessArray&, vision::Device&) noexcept>);
     static_assert(std::is_same_v<
                   decltype(static_cast<void (vision::Renderer::*)(
                                vision::Scene&) noexcept>(
@@ -111,17 +112,17 @@ void image_pool_accepts_explicit_scene_gpu_bindless() {
     static_assert(std::is_same_v<
                   decltype(static_cast<vision::RegistrableTexture3D (vision::ImagePool::*)(
                                const vision::ShaderNodeDesc&,
-                               vision::BindlessArray&,
+                               vision::GpuBindlessArray&,
                                vision::Device&) noexcept>(
                       &vision::ImagePool::load_texture)),
                   vision::RegistrableTexture3D (vision::ImagePool::*)(
                       const vision::ShaderNodeDesc&,
-                      vision::BindlessArray&,
+                      vision::GpuBindlessArray&,
                       vision::Device&) noexcept>);
     static_assert(!std::is_invocable_v<
                   decltype(static_cast<vision::RegistrableTexture3D (vision::ImagePool::*)(
                                const vision::ShaderNodeDesc&,
-                               vision::BindlessArray&,
+                               vision::GpuBindlessArray&,
                                vision::Device&) noexcept>(
                       &vision::ImagePool::load_texture)),
                   vision::ImagePool*,
@@ -129,17 +130,17 @@ void image_pool_accepts_explicit_scene_gpu_bindless() {
     static_assert(std::is_same_v<
                   decltype(static_cast<vision::RegistrableTexture3D& (vision::ImagePool::*)(
                                const vision::ShaderNodeDesc&,
-                               vision::BindlessArray&,
+                               vision::GpuBindlessArray&,
                                vision::Device&) noexcept>(
                       &vision::ImagePool::obtain_texture)),
                   vision::RegistrableTexture3D& (vision::ImagePool::*)(
                       const vision::ShaderNodeDesc&,
-                      vision::BindlessArray&,
+                      vision::GpuBindlessArray&,
                       vision::Device&) noexcept>);
     static_assert(!std::is_invocable_v<
                   decltype(static_cast<vision::RegistrableTexture3D& (vision::ImagePool::*)(
                                const vision::ShaderNodeDesc&,
-                               vision::BindlessArray&,
+                               vision::GpuBindlessArray&,
                                vision::Device&) noexcept>(
                       &vision::ImagePool::obtain_texture)),
                   vision::ImagePool*,
@@ -155,7 +156,7 @@ void image_pool_accepts_explicit_scene_gpu_bindless() {
 
 void material_lut_can_detect_the_active_bindless_owner() {
     static_assert(std::is_invocable_r_v<
-                  vision::BindlessArray*,
+                  vision::GpuBindlessArray*,
                   decltype(&vision::RegistrableTexture3D::bindless_array),
                   const vision::RegistrableTexture3D*>);
 }
@@ -163,8 +164,7 @@ void material_lut_can_detect_the_active_bindless_owner() {
 
 void scene_gpu_context_routes_material_lut_to_scene_bindless() {
     try {
-        auto device = ocarina::RHIContext::instance().create_device();
-        device.init_rtx();
+        auto device = ocarina::Device{};
         vision::Global::instance().set_device(&device);
 
         auto first_scene_bindless = device.create_bindless_array();
@@ -327,10 +327,74 @@ vision::ProjectDesc make_empty_project_desc() {
 
 #include "test_world_bounds_gpu.h"
 
+void trace_updates_rebind_the_compiled_scene() {
+    using namespace ocarina;
+    Device* device{};
+    try {
+        device = &world_bounds_test_device();
+    } catch (const std::exception& e) {
+        std::cout << "SKIP: Horizon device unavailable: " << e.what() << '\n';
+        return;
+    }
+    const auto caps = trace_capabilities(device->capabilities());
+    if (!caps.ray_query && !caps.ray_tracing_pipeline && !caps.software) {
+        std::cout << "SKIP: device has no supported trace mode\n";
+        return;
+    }
+
+    vision::Geometry geometry;
+    geometry.init(*device);
+    auto stream = device->create_stream();
+    const auto vertex = [](float x, float y) {
+        return Vertex{make_float3(x, y, 0.f), make_float3(0.f, 0.f, 1.f), make_float2(0.f)};
+    };
+    auto mesh = geometry.data()->register_mesh(vision::Mesh{
+        {vertex(-1.f, -1.f), vertex(1.f, -1.f), vertex(0.f, 1.f)}, {Triangle{0, 1, 2}}, true});
+    geometry.data()->tidy_up_meshes();
+    vector<SP<vision::ShapeInstance>> instances;
+    for (float x : {0.f, 4.f}) {
+        auto instance = std::make_shared<vision::ShapeInstance>(mesh);
+        instance->fill_mesh_id();
+        instance->set_o2w(transform::translation<H>(x, 0.f, 0.f));
+        instances.push_back(std::move(instance));
+    }
+    geometry.update_instances(instances);
+    geometry.reset_device_buffer();
+    geometry.upload(stream);
+    geometry.build_accel(stream);
+
+    Kernel kernel = [&](Float x, BufferVar<TriangleHit> output) {
+        const auto ray = make_ray(make_float3(x, 0.f, 5.f), make_float3(0.f, 0.f, -1.f));
+        output.write(0u, geometry.trace_closest(ray));
+    };
+    const auto shader = device->compile(kernel, "vision-trace-updates");
+    auto output = device->create_buffer<TriangleHit>(1);
+    const auto trace = [&](float x) {
+        TriangleHit hit{};
+        stream << shader(x, output).dispatch(1u) << output.download(&hit) << synchronize() << commit();
+        return hit.inst_id;
+    };
+    expect(trace(0.f) == 0u && trace(4.f) == 1u && trace(8.f) == InvalidUI32,
+           "shared mesh traversal must return the instance table index");
+    instances[0]->set_o2w(transform::translation<H>(8.f, 0.f, 0.f));
+    geometry.update_instances(instances);
+    geometry.update_dynamic_geometry(stream, {}, true);
+    expect(trace(0.f) == InvalidUI32 && trace(8.f) == 0u,
+           "the original kernel must see a refitted TLAS");
+
+    // Keep the host mesh in bind pose. Both trace modes must consume the
+    // changed GPU stream that the skinning bridge would publish.
+    auto moved = mesh->vertices();
+    for (auto& v : moved) v.pos[0] += 1.25f;
+    stream << mesh->upload_vertices(moved);
+    geometry.update_dynamic_geometry(stream, {true}, false);
+    expect(trace(8.f) == InvalidUI32 && trace(9.25f) == 0u && trace(5.25f) == 1u,
+           "the original kernel must see deformed vertices in both instances");
+}
+
 void two_scene_views_bind_one_real_scene_gpu_resource() {
     try {
-        auto device = ocarina::RHIContext::instance().create_device();
-        device.init_rtx();
+        auto device = ocarina::Device{};
         vision::Global::instance().set_device(&device);
 
         auto shared_gpu_resource =
@@ -363,8 +427,7 @@ void two_scene_views_bind_one_real_scene_gpu_resource() {
 
 void two_pipelines_consume_one_shared_logical_scene() {
     try {
-        auto device = ocarina::RHIContext::instance().create_device();
-        device.init_rtx();
+        auto device = ocarina::Device{};
         vision::Global::instance().set_device(&device);
 
         Corona::Systems::Vision::VisionSceneResource scene_resource;
@@ -408,6 +471,7 @@ void two_pipelines_consume_one_shared_logical_scene() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    trace_updates_rebind_the_compiled_scene();
     if (argc == 2 && std::string_view{argv[1]} == "--world-bounds-gpu") {
         world_bounds_gpu_regressions();
         world_bounds_multiview_area_regression();

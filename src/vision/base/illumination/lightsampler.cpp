@@ -50,7 +50,7 @@ void LightSampler::update_runtime_object(const vision::IObjectConstructor *const
     light_manager_->update_runtime_object(constructor);
 }
 
-void LightSampler::prepare(BindlessArray &bindless_array, Device &device) noexcept {
+void LightSampler::prepare(GpuBindlessArray &bindless_array, Device &device) noexcept {
     for_each([&](TLight light, uint index) noexcept {
         light->prepare();
     });
@@ -108,7 +108,7 @@ Uint LightSampler::combine_to_light_index(const Uint &type_id, const Uint &inst_
                 nums.push_back(static_cast<uint>(lights().instance_num(i)));
             }
             DynamicArray<uint> arr{nums};
-            $for(i, type_id) {
+            $for(Uint i = 0u; i < type_id; ++i) {
                 ret += arr[i];
             };
             ret += inst_id;

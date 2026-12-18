@@ -23,6 +23,7 @@ class ReSTIRDI final : private Toolkit {
     FrameBuffer *frame_buffer_{};
     uint light_count_{};
     uint area_light_count_{};
+    bool has_two_sided_emitters_{};
     uint directional_light_count_{};
     uint environment_index_{InvalidUI32};
     uint previous_frame_{InvalidUI32};
@@ -32,20 +33,20 @@ class ReSTIRDI final : private Toolkit {
     bool export_primary_flags_{};
     bool publish_gi_proposal_{};
     bool lobe_signals_{};
-    Buffer<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
+    GpuBuffer<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
     // Non-owning typed descriptors captured by the compiled shaders.
-    Buffer<uint4> surfaces0_;
-    Buffer<uint2> surface_normals_;
-    Buffer<uint> primary_flags_;
-    Buffer<restir_di::Reservoir> reservoirs_;
-    Buffer<uint2> ris_;
-    Buffer<float4> ris_points_;
-    Buffer<float2> neighbors_;
-    Buffer<uint4> light_primitives_;
-    Buffer<restir_di::LightTriangleGeometry> light_geometry_;
-    Buffer<float> probabilities_;
-    Buffer<uint> light_bases_;
-    Buffer<uint2> light_alias_;
+    GpuBuffer<uint4> surfaces0_;
+    GpuBuffer<uint2> surface_normals_;
+    GpuBuffer<uint> primary_flags_;
+    GpuBuffer<restir_di::Reservoir> reservoirs_;
+    GpuBuffer<uint2> ris_;
+    GpuBuffer<float4> ris_points_;
+    GpuBuffer<float2> neighbors_;
+    GpuBuffer<uint4> light_primitives_;
+    GpuBuffer<restir_di::LightTriangleGeometry> light_geometry_;
+    GpuBuffer<float> probabilities_;
+    GpuBuffer<uint> light_bases_;
+    GpuBuffer<uint2> light_alias_;
     vector<float> lit_environment_probabilities_;
     bool environment_lit_{};
     Shader<void()> prepare_light_geometry_;
@@ -54,7 +55,7 @@ class ReSTIRDI final : private Toolkit {
     Shader<void(uint, uint3, uint)> reuse_;
 
     template<typename T>
-    [[nodiscard]] static Buffer<T> uploaded(const vector<T> &values, const char *name) {
+    [[nodiscard]] static GpuBuffer<T> uploaded(const vector<T> &values, const char *name) {
         auto result = device().create_buffer<T>(values.size(), name);
         result.upload_immediately(values.data());
         return result;
@@ -92,16 +93,18 @@ class ReSTIRDI final : private Toolkit {
             const auto &shape = instances[i];
             if (!shape->has_emission()) continue;
             const auto *light = shape->emission().get();
-            if (light->impl_type() != "area" || light->two_sided() || !light->color_)
-                throw std::runtime_error("ReSTIR DI requires one-sided area lights");
+            if (light->impl_type() != "area" || !light->color_)
+                throw std::runtime_error("ReSTIR DI requires area lights with a color input");
             // Numeric and uniform graph radiance is spatially constant too.
             // The geometry pass refreshes the cached value every frame.
-            const bool uniform = light->color_->is_uniform();
+            const bool two_sided = light->two_sided();
+            has_two_sided_emitters_ |= two_sided;
+            const uint flags = restir_di::emitter_flags(light->color_->is_uniform(), two_sided);
             const auto areas = shape->surface_areas();
-            const auto emission_luminance = luminance(light->average());
+            const auto emission_luminance = luminance(light->average()) * (two_sided ? 2.f : 1.f);
             bases[i] = static_cast<uint>(probabilities.size());
             for (uint prim_id = 0; prim_id < areas.size(); ++prim_id) {
-                primitives.push_back(make_uint4(i, prim_id, shape->handle().light_id, uint(uniform)));
+                primitives.push_back(make_uint4(i, prim_id, shape->handle().light_id, flags));
                 probabilities.push_back(areas[prim_id] * emission_luminance);
             }
         }
@@ -133,10 +136,10 @@ class ReSTIRDI final : private Toolkit {
     }
 
     void bind_screen_buffers() {
-        const auto bind = [&]<typename T>(Buffer<T> &view, const char *name, uint block_size, uint slices) {
+        const auto bind = [&]<typename T>(GpuBuffer<T> &view, const char *name, uint block_size, uint slices) {
             const auto storage = frame_buffer_->prepare_screen_storage(
                 name, make_uint2(block_size), size_t(block_size) * block_size * slices * sizeof(T));
-            view = Buffer<T>{storage.template view_as<T>()};
+            view = GpuBuffer<T>{storage.template view_as<T>()};
         };
         bind(surfaces0_, "ReSTIR DI surface position and depth", 1u, 2u);
         bind(surface_normals_, "ReSTIR DI surface normals", 1u, 2u);
@@ -224,7 +227,8 @@ class ReSTIRDI final : private Toolkit {
             triangle.p2_nz = make_float4(p2.pos, p0.ng.z);
             // The authored normal is interpolated by the framework. When the
             // corner hemispheres disagree, let it resolve the sampled point.
-            const Bool cacheable = primitive.w != 0u && p0.PDF_pos > 0.f && restir_di::finite(p0.PDF_pos) &&
+            const Bool uniform = (primitive.w & restir_di::uniform_emission) != 0u;
+            const Bool cacheable = uniform && p0.PDF_pos > 0.f && restir_di::finite(p0.PDF_pos) &&
                                    all(p0.ng == p1.ng) && all(p0.ng == p2.ng);
             // Uniform emitters retain the cached fast path. Textured emitters
             // resolve the sampled barycentric point/UV in load_light_point.
@@ -232,7 +236,7 @@ class ReSTIRDI final : private Toolkit {
             Float3 emission = make_float3(0.f);
             lights->dispatch_light(primitive.z, [&](const Light *light) {
                 if (!light->match(LightType::Area)) return;
-                $if(primitive.w != 0u) {
+                $if(uniform) {
                     emission = light->color_.eval_illumination_spectrum(p0.uv, swl).sample.vec3() * light->scale();
                 };
             });
@@ -246,7 +250,8 @@ class ReSTIRDI final : private Toolkit {
             return restir_di::Context{extent_, frame, has_history, light_count_, environment_index_, surfaces0_, surface_normals_,
                                      reservoirs_, neighbors_, light_primitives_, light_geometry_,
                                      probabilities_, light_bases_, ris_, light_alias_, ris_points_,
-                                     !export_primary_flags_ && environment_index_ != InvalidUI32};
+                                     !export_primary_flags_ && environment_index_ != InvalidUI32,
+                                     has_two_sided_emitters_};
         };
         Kernel presample = [&](Uint frame) {
             sampler->load_data();

@@ -87,8 +87,8 @@ PassShader compile_history_fix(Device &device) {
         Float2 frame_average = frames;
         Float2 frame_weight = make_float2(1.f);
         Float inverse_fix = 1.f / (c.gHistoryFixFrameNum + NRD_EPS);
-        $for(x, -1, 2) {
-            $for(y, -1, 2) {
+        $for(Int x = -1; x < 2; ++x) {
+            $for(Int y = -1; y < 2; ++y) {
                 $if(x != 0 || y != 0) {
                     Float2 f = cached_frames.read(shared_index(shared_pos + make_int2(x, y)));
                     Float2 w = select(f >= frames, Float2{make_float2(1.f)}, Float2{make_float2(0.f)});
@@ -197,8 +197,8 @@ PassShader compile_history_fix(Device &device) {
             if (specular) f = Lerp(1.f, f, magic);
             center = Lerp(GetLuma(signal), center, f);
             output_fast.write_in_bounds(pixel, center);
-            $for(y, 0, 5) {
-                $for(x, 0, 5) {
+            $for(Int y = 0; y < 5; ++y) {
+                $for(Int x = 0; x < 5; ++x) {
                     $if(x != 2 || y != 2) {
                         Float sample = cached_luma.read(luma_index(local + make_int2(x, y) + 2));
                         moment1 += sample;
@@ -212,8 +212,8 @@ PassShader compile_history_fix(Device &device) {
             Float luma = GetLuma(signal);
             $if(c.gAntiFirefly != 0.f) {
                 Float m1 = 0.f, m2 = 0.f;
-                $for(y, -4, 5) {
-                    $for(x, -4, 5) {
+                $for(Int y = -4; y < 5; ++y) {
+                    $for(Int x = -4; x < 5; ++x) {
                         $if(abs(x) > 1 || abs(y) > 1) {
                             Float sample = cached_luma.read(luma_index(luma_pos + make_int2(x, y)));
                             m1 += sample;
@@ -222,13 +222,13 @@ PassShader compile_history_fix(Device &device) {
                     };
                 };
                 Float raw_m1 = m1;
-                m1 = call<float>("oc_nrd_round_mul", m1, 1.f / 72.f);
+                m1 = nrd_round_mul(m1, 1.f / 72.f);
                 Float sigma = sqrt(abs(ocarina::fma(m2, 1.f / 72.f, -(m1 * m1)))) * 2.f;
                 luma = clamp(luma, ocarina::fma(raw_m1, 1.f / 72.f, -sigma),
                              ocarina::fma(raw_m1, 1.f / 72.f, sigma));
             };
             Float raw_moment1 = moment1;
-            moment1 = call<float>("oc_nrd_round_mul", moment1, 1.f / 25.f);
+            moment1 = nrd_round_mul(moment1, 1.f / 25.f);
             Float sigma = sqrt(abs(ocarina::fma(moment2, 1.f / 25.f, -(moment1 * moment1)))) * 2.f;
             Float clamped_luma = clamp(luma, ocarina::fma(raw_moment1, 1.f / 25.f, -sigma),
                                        ocarina::fma(raw_moment1, 1.f / 25.f, sigma));

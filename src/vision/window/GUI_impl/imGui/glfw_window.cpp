@@ -243,7 +243,7 @@ void GLWindow::set_background(const ocarina::float4 *pixels, ocarina::uint2 size
     texture_->upload(pixels);
 }
 
-void GLWindow::set_background(const ocarina::Buffer<ocarina::float4> &buffer, ocarina::uint2 size) noexcept {
+void GLWindow::set_background(const ocarina::GpuBuffer<ocarina::float4> &buffer, ocarina::uint2 size) noexcept {
     if (texture_ == nullptr) {
         texture_ = ocarina::make_unique<GLTexture>();
         texture_->update(size);

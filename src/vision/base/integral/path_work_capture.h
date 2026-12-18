@@ -1,6 +1,6 @@
 #pragma once
 #include "path_work_diagnostic.h"
-#include "rhi/resources/stream.h"
+#include "gpu_runtime/runtime.h"
 #include <filesystem>
 #include <fstream>
 #include <iomanip>

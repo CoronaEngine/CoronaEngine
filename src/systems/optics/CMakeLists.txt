@@ -29,13 +29,11 @@ corona_add_system(optics
         vision/vision_zero_copy_bridge.cpp
         vision/vision_zero_copy_bridge.h
     DEPENDENCIES
-        Horizon::Horizon
+        corona-gpu-runtime
         corona::resource::manager
     INCLUDE_DIRS
         ${CMAKE_SOURCE_DIR}/src/vision
 )
-
-target_link_libraries(corona_optics_system PRIVATE Horizon::vendor::volk)
 
 # vision-all_libs is linked PRIVATEly here on purpose: vision bundles its own
 # copy of Dear ImGui v1.80 under src/vision/ext/window/imgui and exposes it via

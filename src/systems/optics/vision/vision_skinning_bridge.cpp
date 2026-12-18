@@ -13,7 +13,7 @@ namespace Corona::Systems::Vision {
 
 struct SkinningReadView {
     ocarina::Device* device{};
-    ocarina::Buffer<float> packed;
+    ocarina::GpuBuffer<float> packed;
 };
 
 namespace {
@@ -46,14 +46,6 @@ struct PoseUpdate {
     SkinnedMeshOutput pose;
 };
 
-void return_to_corona(SkinnedMeshWriteTarget& target) {
-    auto& view = *target.reader;
-    view.device->set_buffer_external_ownership(view.packed.handle(), true);
-    ::HardwareExecutor ownership;
-    (ownership << target.vertices.acquireFromExternal()).commit().wait();
-    target.corona_owned = true;
-}
-
 std::shared_ptr<SkinnedMeshWriteTarget> register_target(Device& device, const VisionSkinnedMesh& mesh,
                                                        GeometryDevice& geometry) {
     const auto count = mesh.mesh->vertices().size();
@@ -68,15 +60,13 @@ std::shared_ptr<SkinnedMeshWriteTarget> register_target(Device& device, const Vi
         if (target->reader->device != &device) throw std::runtime_error("Skinning target belongs to a different Vision device");
         return target;
     }
-    if (!device.supports_buffer_export()) throw std::runtime_error("Vision skinned geometry requires Vulkan buffer export");
     auto target = std::make_shared<SkinnedMeshWriteTarget>();
     target->model_id = mesh.model;
     target->reader = std::make_shared<SkinningReadView>();
     auto& view = *target->reader;
     view.device = &device;
-    view.packed = device.create_exported_buffer<float>(words, "Corona-Vision skinning output");
-    target->vertices = import_vision_buffer(device, view.packed.handle(), view.packed.size(), view.packed.element_size());
-    return_to_corona(*target);
+    view.packed = device.create_buffer<float>(words, "Corona-Vision skinning output");
+    target->vertices = shared_vision_buffer(view.packed);
 
     // A paused character can have a valid native pose before the first Vision
     // camera opens. Seed this new allocation once; all future skin dispatches
@@ -115,7 +105,7 @@ VisionSkinningBridge::VisionSkinningBridge(ocarina::Device& device, std::vector<
     }
 }
 VisionSkinningBridge::~VisionSkinningBridge() {
-    // Drain any producer inspecting weak targets before the exporting device is destroyed.
+    // Serialize target retirement with Mechanics inspecting the weak handles.
     std::lock_guard lock(SharedDataHub::instance().skinned_output_mutex);
     state_->bindings.clear();
 }
@@ -136,7 +126,6 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
         auto geometry = Corona::find_geometry(binding.target.geometry);
         if (!geometry) continue;
         auto& shared = *binding.shared;
-        if (!shared.corona_owned) return_to_corona(shared);
         const auto& outputs = geometry->skinned_mesh_outputs;
         if (binding.target.mesh_index >= outputs.size() || !outputs[binding.target.mesh_index].vertices) {
             const auto* model = Corona::find_model_resource(geometry->model_resource_handle);
@@ -176,37 +165,20 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
     if (!updates.empty()) {
         auto& device = pipeline.device();
         if (!state.convert.has_function()) state.convert = device.compile(convert_vertices(), "Corona-Vision-Skinned-Vertices");
-        std::vector<SkinnedMeshWriteTarget*> borrowed;
-        borrowed.reserve(updates.size());
+        // Mechanics publishes completed poses under this mutex. Hold it until
+        // the last GPU read, including commands queued before an encoding failure.
         std::exception_ptr failure;
         try {
             for (const auto& update : updates) {
-                auto& shared = *update.binding->shared;
-                auto& buffer = shared.reader->packed;
-                if (shared.corona_owned) {
-                    borrowed.push_back(&shared);
-                    shared.corona_owned = false;
-                    ::HardwareExecutor ownership;
-                    (ownership << shared.vertices.releaseToExternal()).commit().wait();
-                    device.set_buffer_external_ownership(buffer.handle(), false);
-                }
                 auto& mesh = *update.binding->target.mesh;
+                const auto& buffer = update.binding->shared->reader->packed;
                 stream << state.convert(buffer, mesh.vertex_buffer().view()).dispatch(static_cast<uint>(mesh.vertices().size()));
                 dirty_meshes.at(mesh.index()) = true;
             }
         } catch (...) {
             failure = std::current_exception();
         }
-        // Complete the last shader read before allowing Mechanics to overwrite
-        // the shared output. BLAS builds and tracing use Vision's converted mesh.
         stream << synchronize() << commit();
-        for (auto* target : borrowed) {
-            try {
-                return_to_corona(*target);
-            } catch (...) {
-                if (!failure) failure = std::current_exception();
-            }
-        }
         lock.unlock();
         if (failure) std::rethrow_exception(failure);
     }

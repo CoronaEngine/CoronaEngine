@@ -13,7 +13,7 @@ corona_add_system(geometry
         frustum.cpp
         actor_cache.cpp
     DEPENDENCIES
-        Horizon::Horizon
+        corona-gpu-runtime
         corona::resource::manager
         nlohmann_json::nlohmann_json
 )

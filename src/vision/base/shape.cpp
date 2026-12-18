@@ -104,7 +104,7 @@ GPUMesh::GPUMesh(const vector<Vertex> &,
                  const vector<Triangle> &) noexcept
     : GPUMesh() {}
 
-void GPUMesh::update_data(Device &device, BindlessArray &bindless,
+void GPUMesh::update_data(Device &device, GpuBindlessArray &bindless,
                           ocarina::uint vert_num, ocarina::uint tri_num) noexcept {
     auto v_buffer = device.create_buffer<Vertex>(vert_num, "GPUMesh::vertex_buffer_");
     auto t_buffer = device.create_buffer<Triangle>(tri_num, "GPUMesh::triangle_buffer_");
@@ -122,11 +122,11 @@ void GPUMesh::upload_triangles_immediately(const vector<vision::Triangle> &trian
     triangle_buffer_.upload_immediately(triangles.data());
 }
 
-BufferUploadCommand *GPUMesh::upload_triangles(const vector<vision::Triangle> &triangles) noexcept {
+CommandBatch GPUMesh::upload_triangles(const vector<vision::Triangle> &triangles) noexcept {
     return triangle_buffer_.upload(triangles.data());
 }
 
-BufferUploadCommand *GPUMesh::upload_vertices(const vector<vision::Vertex> &vertices) noexcept {
+CommandBatch GPUMesh::upload_vertices(const vector<vision::Vertex> &vertices) noexcept {
     return vertex_buffer_.upload(vertices.data());
 }
 
@@ -153,7 +153,7 @@ CommandBatch Mesh::upload() noexcept {
     return ret;
 }
 
-void Mesh::update_data(Device &device, BindlessArray &bindless) noexcept {
+void Mesh::update_data(Device &device, GpuBindlessArray &bindless) noexcept {
     GPUMesh::update_data(device, bindless, vertices_.size(), triangles_.size());
 }
 

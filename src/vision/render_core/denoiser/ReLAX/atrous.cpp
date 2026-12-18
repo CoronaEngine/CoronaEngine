@@ -116,8 +116,8 @@ void Filter::compile_atrous(Device &device) {
                     Float4 color = input.read(idx), filtered = make_float4(0.f);
                     $if(data.meta.x < p.settings.variance_history_threshold) {
                         Float4 sum = make_float4(0.f); Float weights = 0.f;
-                        $for(y, -2, 3) {
-                            $for(x, -2, 3) {
+                        $for(Int y = -2; y < 3; ++y) {
+                            $for(Int x = -2; x < 3; ++x) {
                                 Uint tap = pixel_index(pixel + make_int2(x, y), p.size); auto g = load_guide(p, tap);
                                 $if(spatial_compatible(center, g)) {
                                     Float angle = acos_approx(dot(normal, g.normal_roughness.xyz()));

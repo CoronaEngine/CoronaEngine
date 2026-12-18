@@ -41,9 +41,11 @@ target_include_directories(corona_vision_reblur_tests PRIVATE ${CMAKE_SOURCE_DIR
 target_link_libraries(corona_vision_reblur_tests PRIVATE
     corona::engine vision-all_libs vision-reblur-kernels)
 add_test(NAME VisionReblurTests COMMAND corona_vision_reblur_tests)
+# A cold Slang and driver cache can take over five minutes to compile
+# the complete ReBLUR pipeline before the first dispatch.
 set_tests_properties(VisionReblurTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
-    RUN_SERIAL TRUE TIMEOUT 300)
+    RUN_SERIAL TRUE TIMEOUT 900)
 
 if(TARGET vision-reblur-scheduler)
     add_executable(corona_vision_reblur_edsl_tests test_vision_reblur_edsl.cpp)
@@ -53,7 +55,7 @@ if(TARGET vision-reblur-scheduler)
     add_test(NAME VisionReblurEdslTests COMMAND corona_vision_reblur_edsl_tests)
     set_tests_properties(VisionReblurEdslTests PROPERTIES
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
-        RUN_SERIAL TRUE TIMEOUT 300)
+        RUN_SERIAL TRUE TIMEOUT 900)
 
     add_executable(corona_vision_reblur_replay test_vision_reblur_replay.cpp)
     target_include_directories(corona_vision_reblur_replay PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
@@ -97,16 +99,24 @@ add_test(NAME VisionRelaxHistory COMMAND corona_vision_relax_tests history)
 add_test(NAME VisionRelaxAtrous COMMAND corona_vision_relax_tests atrous)
 add_test(NAME VisionRelaxLayerHistory COMMAND corona_vision_relax_tests layers)
 set_tests_properties(VisionRelaxHelpers VisionRelaxPrepass VisionRelaxTemporal VisionRelaxHistory VisionRelaxAtrous VisionRelaxLayerHistory PROPERTIES
-    WORKING_DIRECTORY "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:corona_vision_relax_tests>"
     RUN_SERIAL TRUE TIMEOUT 120)
 
 add_executable(corona_vision_shader_binding_tests
     test_vision_shader_bindings.cpp test_vision_shader_comments.cpp)
-target_link_libraries(corona_vision_shader_binding_tests PRIVATE Horizon::ocarina-native Horizon::ocarina-include)
+target_link_libraries(corona_vision_shader_binding_tests PRIVATE corona-gpu-runtime Horizon::ocarina-include)
 add_test(NAME VisionShaderBindingTests COMMAND corona_vision_shader_binding_tests)
 set_tests_properties(VisionShaderBindingTests PROPERTIES
-    WORKING_DIRECTORY "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>"
+    WORKING_DIRECTORY "$<TARGET_FILE_DIR:corona_vision_shader_binding_tests>"
     RUN_SERIAL TRUE TIMEOUT 120)
+if(WIN32)
+    add_test(NAME VisionRayPipelineExitTests COMMAND corona_vision_shader_binding_tests --ray-pipeline-exit)
+    set_tests_properties(VisionRayPipelineExitTests PROPERTIES
+        WORKING_DIRECTORY "$<TARGET_FILE_DIR:corona_vision_shader_binding_tests>"
+        ENVIRONMENT "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation;OC_SOFTWARE_TRACE=0"
+        FAIL_REGULAR_EXPRESSION "Validation Error|VUID-"
+        RUN_SERIAL TRUE SKIP_RETURN_CODE 77 TIMEOUT 120)
+endif()
 
 add_executable(corona_vision_skinned_geometry_tests test_vision_skinned_geometry.cpp)
 target_include_directories(corona_vision_skinned_geometry_tests PRIVATE
@@ -194,7 +204,7 @@ target_include_directories(corona_ui_multisurface_smoke
 )
 target_link_libraries(corona_ui_multisurface_smoke
     PRIVATE corona_ui_system corona_display_system corona_script_system corona::resource::manager
-            EnTT::EnTT nlohmann_json::nlohmann_json
+            EnTT::EnTT nlohmann_json::nlohmann_json Vulkan::Headers
 )
 if(COMMAND helicon_install_runtime_deps)
     helicon_install_runtime_deps(corona_ui_multisurface_smoke)

@@ -10,7 +10,7 @@ void ReblurFilter::compile_modulation(Device &device) {
         Uint width = (p.size.x + 15u) / 16u;
         Uint2 origin = make_uint2(tile % width, tile / width) * 16u;
         Uint active = 0u;
-        $for(k, 8u) {
+        $for(Uint k = 0u; k < 8u; ++k) {
             Uint t = k * 32u + lane;
             Uint2 q = origin + make_uint2(t % 16u, t / 16u);
             $if(all(q < p.size)) {

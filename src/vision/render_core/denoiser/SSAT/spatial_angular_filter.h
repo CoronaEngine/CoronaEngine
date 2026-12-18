@@ -29,11 +29,11 @@ class SSAT;
 // ============================================================================
 
 struct SpatialAngularParam {
-    BufferDesc<RadType4> radiance_src;
-    BufferDesc<RadType4> radiance_dst;
-    BufferDesc<TriangleHit> visibility;
-    BufferDesc<uint> sampling_mask;
-    BufferDesc<float> shear_magnitude;
+    Buffer<RadType4> radiance_src;
+    Buffer<RadType4> radiance_dst;
+    Buffer<TriangleHit> visibility;
+    Buffer<uint> sampling_mask;
+    Buffer<float> shear_magnitude;
     array_float3 camera_pos{};
     float sigma_lum{3.0f};
     float sigma_normal{128.0f};
@@ -50,7 +50,7 @@ struct SpatialAngularParam {
 
 }// namespace vision::ssat
 
-OC_PARAM_STRUCT(vision::ssat, SpatialAngularParam,
+VISION_GPU_PARAMS(vision::ssat, SpatialAngularParam,
                 radiance_src, radiance_dst, visibility, sampling_mask, shear_magnitude,
                 camera_pos, sigma_lum, sigma_normal, sigma_depth_angular,
                 sigma_x, sigma_u, z_ref, beta, angular_range,
@@ -68,7 +68,7 @@ private:
 
     Shader<void(SpatialAngularParam, LenticularParams, LightFieldGeometry, float4x4)> filter_shader_;
 
-    Buffer<RadType4> temp_buffer_;
+    GpuBuffer<RadType4> temp_buffer_;
 
 public:
     void set_ssat(SSAT *ssat) noexcept { ssat_ = ssat; }
@@ -148,14 +148,14 @@ public:
             Float sigma_u_sq = sigma_u * sigma_u;
 
             // Joint spatio-angular aperture loop (à-trous: step_size scales offsets)
-            $for(dy, -spatial_radius, spatial_radius + 1) {
-                $for(dx, -spatial_radius, spatial_radius + 1) {
+            $for(Int dy = -spatial_radius; dy < spatial_radius + 1; ++dy) {
+                $for(Int dx = -spatial_radius; dx < spatial_radius + 1; ++dx) {
                     Int actual_dx = dx * step_size;
                     Int actual_dy = dy * step_size;
                     Float dist_sq = cast<float>(actual_dx * actual_dx + actual_dy * actual_dy);
                     Float w_spatial = exp(-dist_sq / sigma_x_sq);
 
-                    $for(ang_idx, 0, angular_samples) {
+                    $for(Int ang_idx = 0; ang_idx < angular_samples; ++ang_idx) {
                         Float du = 0.f;
                         $if(angular_samples > 1) {
                             du = (cast<float>(ang_idx) / (cast<float>(angular_samples) - 1.f) - 0.5f)

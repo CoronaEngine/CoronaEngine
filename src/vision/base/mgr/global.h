@@ -4,9 +4,9 @@
 
 #pragma once
 
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include "image_pool.h"
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/using.h"
 
 namespace vision {
@@ -18,7 +18,7 @@ class Global {
 
 private:
     struct SceneGpuContext {
-        BindlessArray *bindless_array{};
+        GpuBindlessArray *bindless_array{};
         Device *device{};
     };
 
@@ -34,7 +34,7 @@ public:
         SceneGpuContext previous_{};
 
     public:
-        SceneGpuContextScope(BindlessArray &bindless_array, Device &device) noexcept;
+        SceneGpuContextScope(GpuBindlessArray &bindless_array, Device &device) noexcept;
         SceneGpuContextScope(const SceneGpuContextScope &) = delete;
         SceneGpuContextScope &operator=(const SceneGpuContextScope &) = delete;
         ~SceneGpuContextScope();
@@ -49,21 +49,18 @@ public:
     }
     [[nodiscard]] Device &device() noexcept { return *device_; }
     void set_device(Device *val) noexcept { device_ = val; }
-    [[nodiscard]] BindlessArray &bindless_array();
-    [[nodiscard]] BindlessArray *scene_bindless_array() noexcept {
+    [[nodiscard]] GpuBindlessArray &bindless_array();
+    [[nodiscard]] GpuBindlessArray *scene_bindless_array() noexcept {
         return scene_gpu_context_.bindless_array;
     }
     [[nodiscard]] Device *scene_device() noexcept {
         return scene_gpu_context_.device;
     }
-    [[nodiscard]] SceneGpuContext push_scene_gpu_context(BindlessArray &bindless_array,
+    [[nodiscard]] SceneGpuContext push_scene_gpu_context(GpuBindlessArray &bindless_array,
                                                         Device &device) noexcept;
     void restore_scene_gpu_context(SceneGpuContext context) noexcept;
     void set_scene_path(const fs::path &sp) noexcept;
     OC_MAKE_MEMBER_GETTER(scene_path, )
-    [[nodiscard]] static decltype(auto) context() {
-        return RHIContext::instance();
-    }
 };
 
 class FrameBuffer;

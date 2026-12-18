@@ -48,7 +48,7 @@ public:
     [[nodiscard]] ocarina::uint shared_texture_handle() const noexcept override { return texture_->tex_handle(); }
     void set_background(const ocarina::uchar4 *pixels, ocarina::uint2 size) noexcept override;
     void set_background(const ocarina::float4 *pixels, ocarina::uint2 size) noexcept override;
-    void set_background(const ocarina::Buffer<ocarina::float4> &buffer, ocarina::uint2 size) noexcept override;
+    void set_background(const ocarina::GpuBuffer<ocarina::float4> &buffer, ocarina::uint2 size) noexcept override;
     void make_current() noexcept override;
     void set_should_close() noexcept override;
     void set_size(ocarina::uint2 size) noexcept override;

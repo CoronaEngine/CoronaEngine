@@ -13,7 +13,7 @@ AliasTable::AliasTable()
     : table_(pipeline()->bindless_array()),
       func_(pipeline()->bindless_array()) {}
 
-AliasTable::AliasTable(BindlessArray &bindless_array)
+AliasTable::AliasTable(GpuBindlessArray &bindless_array)
     : table_(bindless_array),
       func_(bindless_array) {}
 

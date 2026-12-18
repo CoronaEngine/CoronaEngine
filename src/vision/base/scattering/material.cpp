@@ -18,7 +18,7 @@ OC_MAKE_INSTANCE_FUNC_DEF_WITH_HOTFIX(MaterialLut, s_material_lut)
 
 namespace {
 
-[[nodiscard]] BindlessArray &active_material_lut_bindless() noexcept {
+[[nodiscard]] GpuBindlessArray &active_material_lut_bindless() noexcept {
     if (auto *bindless = Global::instance().scene_bindless_array()) {
         return *bindless;
     }
@@ -41,7 +41,7 @@ void MaterialLut::load_lut(const string &name, uint3 res,
 
 void MaterialLut::load_lut(const string &name, uint3 res,
                            PixelStorage storage, const void *data,
-                           BindlessArray &bindless_array, Device &device) noexcept {
+                           GpuBindlessArray &bindless_array, Device &device) noexcept {
     const LutKey key{.name = name, .bindless_array = &bindless_array};
     auto iter = lut_map_.find(key);
     if (iter != lut_map_.end()) {
@@ -65,7 +65,7 @@ void MaterialLut::unload_lut(const std::string &name) noexcept {
     }
 }
 
-void MaterialLut::release_scene_luts(const BindlessArray &bindless_array) noexcept {
+void MaterialLut::release_scene_luts(const GpuBindlessArray &bindless_array) noexcept {
     if (!s_material_lut) return;
     // No slot removal: the whole array is retiring. Other scene registrations
     // stay alive, and no dangling address can alias a later scene's LUT cache.
@@ -82,7 +82,7 @@ const RegistrableTexture3D &MaterialLut::get_lut(const std::string &name) const 
     return iter->second;
 }
 
-const BindlessArray &MaterialLut::bindless_array(const std::string &name) const noexcept {
+const GpuBindlessArray &MaterialLut::bindless_array(const std::string &name) const noexcept {
     const auto *bindless = get_lut(name).bindless_array();
     OC_ASSERT(bindless != nullptr);
     return *bindless;

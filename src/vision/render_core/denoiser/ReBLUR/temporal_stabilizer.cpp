@@ -25,7 +25,7 @@ void ReblurFilter::compile_stabilization(Device &device) {
         ocarina::SharedArray<float4, 180> cached_luma;
         ocarina::SharedArray<uint4, 180> cached_identity;
         // Halo pixels use the same screen clamping as the original 3x3 reads.
-        $for(entry, local.y * 16u + local.x, 180u, 128u) {
+        $for(Uint entry = local.y * 16u + local.x; entry < 180u; entry += 128u) {
             Int2 q = origin + make_int2(entry % 18u, entry / 18u) - 1;
             Uint j = pixel_index(q, p.size);
             Uint4 identity = guides.identity.read(j);
@@ -57,8 +57,8 @@ void ReblurFilter::compile_stabilization(Device &device) {
         $if(valid_guide(g)) {
             Float2 means = make_float2(0.f), moments = make_float2(0.f);
             Float sum = 0.f;
-            $for(y, -1, 2) {
-                $for(x, -1, 2) {
+            $for(Int y = -1; y < 2; ++y) {
+                $for(Int x = -1; x < 2; ++x) {
                     Uint j = (cache_center.cast<int>() + y * 18 + x).template cast<uint>();
                     Uint4 identity = cached_identity.read(j);
                     Float2 v = cached_luma.read(j).xy();

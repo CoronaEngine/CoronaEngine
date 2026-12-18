@@ -34,7 +34,7 @@ inline auto make_vision_auto_exposure_kernel() {
 
         // Read the center of each stratum so the meter fits in one workgroup.
         Float sum = 0.f;
-        $for(i, lane, sample_count, threads) {
+        $for(Uint i = lane; i < sample_count; i += threads) {
             const Uint2 stratum = make_uint2(i % strata.x, i / strata.x);
             const Uint2 meter_pixel = (stratum * meter_size + meter_size / 2u) / strata;
             const Float2 position = (make_float2(meter_pixel) + 0.5f) * make_float2(extent) /

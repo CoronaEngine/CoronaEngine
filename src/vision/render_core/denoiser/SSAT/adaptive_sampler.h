@@ -26,9 +26,9 @@ class SSAT;  // Forward declaration
 // ============================================================================
 
 struct AdaptiveSamplerParam {
-    BufferDesc<TriangleHit> prev_visibility;  // Previous frame visibility for depth
-    BufferDesc<uint> sampling_mask;           // Output: binary sampling mask M_t
-    BufferDesc<float> shear_magnitude;        // Output: shear magnitude λ(p)
+    Buffer<TriangleHit> prev_visibility;  // Previous frame visibility for depth
+    Buffer<uint> sampling_mask;           // Output: binary sampling mask M_t
+    Buffer<float> shear_magnitude;        // Output: shear magnitude λ(p)
     array_float3 camera_pos{};                // Camera position for depth
     float rho_base{0.5f};                     // Baseline fill rate ρ_base
     float alpha{1.0f};                        // Sensitivity coefficient α
@@ -38,7 +38,7 @@ struct AdaptiveSamplerParam {
 
 }// namespace vision::ssat
 
-OC_PARAM_STRUCT(vision::ssat, AdaptiveSamplerParam, 
+VISION_GPU_PARAMS(vision::ssat, AdaptiveSamplerParam,
                 prev_visibility, sampling_mask, shear_magnitude,
                 camera_pos, rho_base, alpha, z_ref, frame_index){};
 
@@ -61,8 +61,8 @@ private:
     Shader<void(AdaptiveSamplerParam, LenticularParams)> compute_mask_shader_;
     
     // Buffers
-    Buffer<uint> sampling_mask_;      // Binary mask M_t (1 = sample, 0 = skip)
-    Buffer<float> shear_magnitude_;   // Shear magnitude λ(p) per subpixel
+    GpuBuffer<uint> sampling_mask_;      // Binary mask M_t (1 = sample, 0 = skip)
+    GpuBuffer<float> shear_magnitude_;   // Shear magnitude λ(p) per subpixel
     
 public:
     void set_ssat(SSAT *ssat) noexcept { ssat_ = ssat; }

@@ -20,7 +20,7 @@ class MaterialLut {
 private:
     struct LutKey {
         string name;
-        const BindlessArray *bindless_array{};
+        const GpuBindlessArray *bindless_array{};
 
         [[nodiscard]] friend bool operator<(const LutKey &lhs,
                                             const LutKey &rhs) noexcept {
@@ -40,21 +40,21 @@ public:
         load_lut(name, make_uint3(res, 1u), storage, data);
     }
     void load_lut(const string &name, uint2 res, PixelStorage storage, const void *data,
-                  BindlessArray &bindless_array, Device &device) noexcept {
+                  GpuBindlessArray &bindless_array, Device &device) noexcept {
         load_lut(name, make_uint3(res, 1u), storage, data, bindless_array, device);
     }
     void load_lut(const string &name, uint3 res, PixelStorage storage, const void *data) noexcept;
     void load_lut(const string &name, uint3 res, PixelStorage storage, const void *data,
-                  BindlessArray &bindless_array, Device &device) noexcept;
+                  GpuBindlessArray &bindless_array, Device &device) noexcept;
     void unload_lut(const string &name) noexcept;
     // Called while retiring a scene GPU resource, before its bindless array dies.
-    static void release_scene_luts(const BindlessArray &bindless_array) noexcept;
+    static void release_scene_luts(const GpuBindlessArray &bindless_array) noexcept;
     template<typename... Args>
     [[nodiscard]] float_array sample(const string &name, Args &&...args) const noexcept {
         return get_lut(name).sample(OC_FORWARD(args)...);
     }
     [[nodiscard]] const RegistrableTexture3D &get_lut(const string &name) const noexcept;
-    [[nodiscard]] const BindlessArray &bindless_array(const string &name) const noexcept;
+    [[nodiscard]] const GpuBindlessArray &bindless_array(const string &name) const noexcept;
     [[nodiscard]] const EncodedData<uint> &get_index(const string &name) const noexcept;
 };
 
@@ -195,7 +195,7 @@ protected:
 
         using data_type = basic_t<float, N>;
 
-        Buffer<data_type> buffer = device.create_buffer<data_type>(res.x * res.y * res.z);
+        GpuBuffer<data_type> buffer = device.create_buffer<data_type>(res.x * res.y * res.z);
 
         Kernel kernel = [&](Uint sample_num) {
             sampler->load_data();
@@ -222,7 +222,7 @@ protected:
         auto shader = device.compile(kernel);
         stream << shader(precompute_sample_num).dispatch(res)
                << buffer.download(ret.data.data())
-               << Env::printer().retrieve()
+               << ocarina::gpu::retrieve_prints()
                << synchronize() << ocarina::commit();
         clk.end();
         ret.elapsed_time = clk.elapse_s();

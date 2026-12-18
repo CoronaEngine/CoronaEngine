@@ -71,7 +71,7 @@
 #include "base/sensor/frame_buffer.h"
 #include "base/sensor/light_field_types.h"
 #include "base/sensor/sensor.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include "vision/vision_geometry_adapter.h"
 #include "vision/vision_geometry_sync_policy.h"
 #include "vision/vision_skinning_bridge.h"
@@ -1496,13 +1496,11 @@ void OpticsSystem::clear_vision_runtimes() {
 }
 
 void OpticsSystem::shutdown_vision_backend() {
-    // Join stream workers and release shared imports, pipelines and scene GPU
-    // resources before invoking the backend's Device deleter. The executable
-    // ultimately calls TerminateProcess, so a function-static Device would
-    // never run its cleanup callbacks or release its Vulkan context.
+    // Finish queued work before dropping the Vision resources. Horizon owns
+    // the shared graphics device and keeps it alive for the remaining systems.
     clear_vision_runtimes();
     if (vision_device_) {
-        CFW_LOG_INFO("OpticsSystem: destroying Vision compute device");
+        CFW_LOG_INFO("OpticsSystem: releasing Vision GPU resources");
         auto& global = vision::Global::instance();
         global.set_pipeline(nullptr);
         vision::ImagePool::destroy_instance();
@@ -1514,7 +1512,7 @@ void OpticsSystem::shutdown_vision_backend() {
         Corona::Hotfix::shutdown();
         vision_device_.reset();
         global.set_device(nullptr);
-        CFW_LOG_INFO("OpticsSystem: Vision compute device destroyed");
+        CFW_LOG_INFO("OpticsSystem: Vision GPU resources released");
     }
     vision_initialized_ = false;
 }
@@ -2519,13 +2517,10 @@ bool OpticsSystem::init_vision_lazy() {
         // Keep the device across scene changes, but release it explicitly in
         // shutdown instead of relying on static destruction after process exit.
         if (!vision_device_) {
-            vision_device_ = std::make_unique<ocarina::Device>([] {
-                auto& context = ocarina::RHIContext::instance();
-                CFW_LOG_INFO("OpticsSystem: Vision compute backend = vulkan-compute");
-                return context.create_device();
-            }());
+            vision_device_ = std::make_unique<ocarina::Device>();
+            CFW_LOG_INFO("OpticsSystem: Vision shares the Horizon device, software trace={}",
+                         vision_device_->software_trace());
         }
-        vision_device_->init_rtx();
         vision::Global::instance().set_device(vision_device_.get());
         vision::Global::instance().set_scene_path(std::filesystem::current_path());
 
@@ -2915,7 +2910,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // reallocates its shared buffer. Frame pixels never visit the CPU.
                 vision_phase.set("vision:interop");
                 const auto reuse_start = profile_now();
-                runtime.wait_for_interop_submission(cam_handle, "shared buffer reuse", false);
+                if (auto it = runtime.interop_submissions.find(cam_handle); it != runtime.interop_submissions.end())
+                    pipeline->stream().wait(it->second);
                 const auto reuse_end = profile_now();
                 const auto& display = environment.vision_display_profile;
                 if (!bridge->ensure(*pipeline, w, h) ||
@@ -2939,14 +2935,13 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 }
 
                 const auto target_end = profile_now();
+                hardware_->executor.wait(bridge->ready());
                 auto stream = hardware_->executor.stream();
                 // Keep the display image in GENERAL for the overlay and compositor.
-                hardware_->visionDisplayPixels = bridge->imported();
+                hardware_->visionDisplayPixels = bridge->pixels();
                 hardware_->visionDisplayImage = target.final_output;
                 hardware_->visionDisplayExtent = ktm::uvec2{w, h};
-                stream << bridge->imported().acquireFromExternal()
-                       << (*hardware_->visionDisplayPipeline)(RenderDetail::groups8(w), RenderDetail::groups8(h))
-                       << bridge->imported().releaseToExternal();
+                stream << (*hardware_->visionDisplayPipeline)(RenderDetail::groups8(w), RenderDetail::groups8(h));
 
                 const auto ui_state =
                     SharedDataHub::instance().viewport_ui_state(cam_handle);

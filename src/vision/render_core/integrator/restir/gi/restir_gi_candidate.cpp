@@ -295,7 +295,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     // The camera plane is always present. Only a split enqueues two children.
     trace_plane(Uint{0u}, true);
     $if(header.y == PrefixQueued) {
-        $for(child, 2u) { trace_plane(child + 1u, false); };
+        $for(Uint child = 0u; child < 2u; ++child) { trace_plane(child + 1u, false); };
     };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
     storage.headers.write(dispatch_id(), header);

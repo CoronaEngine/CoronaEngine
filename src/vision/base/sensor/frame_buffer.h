@@ -10,7 +10,7 @@
 #include "tonemapper.h"
 #include "base/scattering/interaction.h"
 #include "visualizer.h"
-#include "rhi/resources/byte_buffer.h"
+#include "gpu_runtime/scene_data.h"
 #include "base/using.h"
 #include "base/shape.h"
 
@@ -40,8 +40,8 @@ void foreach_neighbor(const TPixel &pixel, Func func, const Int2 &radius = make_
     y_start = max(0, y_start);
     Int y_end = cur_pixel.y + radius.y;
     y_end = min(y_end, res.y - 1);
-    $for(x, x_start, x_end + 1) {
-        $for(y, y_start, y_end + 1) {
+    $for(Int x = x_start; x < x_end + 1; ++x) {
+        $for(Int y = y_start; y < y_end + 1; ++y) {
             func(make_int2(x, y));
         };
     };
@@ -110,19 +110,19 @@ namespace vision {
 struct GBufferParam {
     uint frame_index{};
     uint camera_jitter{1u};
-    BufferDesc<TriangleHit> visibility_buffer;
-    BufferDesc<float2> motion_vectors;
-    BufferDesc<RayData> rays;
-    BufferDesc<InstanceData> previous_instances;
-    BufferDesc<SkinningVertex> skinning_vertices;
-    BufferDesc<uint4> previous_skinning_ranges;
-    BufferDesc<float4x4> previous_skinning_matrices;
-    BufferDesc<float> motion_depth;
+    Buffer<TriangleHit> visibility_buffer;
+    Buffer<float2> motion_vectors;
+    Buffer<RayData> rays;
+    Buffer<InstanceData> previous_instances;
+    Buffer<SkinningVertex> skinning_vertices;
+    Buffer<uint4> previous_skinning_ranges;
+    Buffer<float4x4> previous_skinning_matrices;
+    Buffer<float> motion_depth;
     uint motion_history_valid{};
 };
 }// namespace vision
 
-OC_PARAM_STRUCT(vision, GBufferParam, frame_index, camera_jitter, visibility_buffer, motion_vectors, rays,
+VISION_GPU_PARAMS(vision, GBufferParam, frame_index, camera_jitter, visibility_buffer, motion_vectors, rays,
                 previous_instances, skinning_vertices, previous_skinning_ranges, previous_skinning_matrices,
                 motion_depth, motion_history_valid){};
 
@@ -215,12 +215,10 @@ public:                                                                     \
         }                                                                   \
     }                                                                       \
     [[nodiscard]] ByteBufferView buffer_name##_byte_view() const noexcept { \
-        return ByteBufferView(buffer_name##_.view());                       \
+        return ByteBufferView{ocarina::ByteBuffer{buffer_name##_.descriptor()}}; \
     }
 
-    // Host-dispatched kernels need a pointer to the selected half, with offset
-    // already applied. The bindless host view loses its slot's byte offset, and
-    // Parameter-buffer indexing does not apply a descriptor offset either.
+    // Horizon encodes the offset in both bindless and parameter descriptors.
     // Keep each view bounded to one frame so writes cannot alias previous data.
 #define VS_MAKE_DOUBLE_BUFFER(Type, buffer_name)                                                                              \
     VS_MAKE_BUFFER(Type, buffer_name, 2)                                                                                      \
@@ -243,12 +241,10 @@ public:                                                                     \
         }                                                                                                                   \
     }                                                                                                                         \
     [[nodiscard]] auto prev_##buffer_name##_view(uint frame_index) const noexcept {                                           \
-        auto view = buffer_name##_.view().subview(prev_index(frame_index) * frame_buffer_size(), frame_buffer_size());        \
-        return decltype(view)(view.handle() + view.offset_in_byte(), view.size());                                             \
+        return buffer_name##_.view(prev_index(frame_index) * frame_buffer_size(), frame_buffer_size());                     \
     }                                                                                                                         \
     [[nodiscard]] auto cur_##buffer_name##_view(uint frame_index) const noexcept {                                            \
-        auto view = buffer_name##_.view().subview(cur_index(frame_index) * frame_buffer_size(), frame_buffer_size());         \
-        return decltype(view)(view.handle() + view.offset_in_byte(), view.size());                                             \
+        return buffer_name##_.view(cur_index(frame_index) * frame_buffer_size(), frame_buffer_size());                      \
     }                                                                                                                         \
     [[nodiscard]] auto prev_##buffer_name##_var(const Uint &frame_index) const noexcept {                                     \
         return bindless_array().buffer_var<decltype(buffer_name##_)::element_type>(prev_##buffer_name##_index(frame_index));  \
@@ -257,10 +253,10 @@ public:                                                                     \
         return bindless_array().buffer_var<decltype(buffer_name##_)::element_type>(cur_##buffer_name##_index(frame_index));   \
     }                                                                                                                         \
     [[nodiscard]] auto prev_##buffer_name##_byte_view(uint frame_index) const noexcept {                                      \
-        return ByteBufferView(prev_##buffer_name##_view(frame_index));                                                        \
+        return ByteBufferView{ocarina::ByteBuffer{prev_##buffer_name##_view(frame_index).descriptor()}};                    \
     }                                                                                                                         \
     [[nodiscard]] auto cur_##buffer_name##_byte_view(uint frame_index) const noexcept {                                       \
-        return ByteBufferView(cur_##buffer_name##_view(frame_index));                                                         \
+        return ByteBufferView{ocarina::ByteBuffer{cur_##buffer_name##_view(frame_index).descriptor()}};                     \
     }
 
     VS_MAKE_BUFFER(RegistrableBuffer<StablePlaneData>, stable_planes, 3)
@@ -272,12 +268,10 @@ public:                                                                     \
     [[nodiscard]] auto cur_stable_planes_view(uint) const noexcept { return stable_planes_.view(); }
     [[nodiscard]] auto prev_stable_planes_view(uint) const noexcept { return stable_plane_history_.view(); }
     [[nodiscard]] auto cur_stable_planes_view(uint, uint layer) const noexcept {
-        auto view = stable_planes_.view().subview(layer * frame_buffer_size(), frame_buffer_size());
-        return decltype(view)(view.handle() + view.offset_in_byte(), view.size());
+        return stable_planes_.view(layer * frame_buffer_size(), frame_buffer_size());
     }
     [[nodiscard]] auto prev_stable_planes_view(uint, uint layer) const noexcept {
-        auto view = stable_plane_history_.view().subview(layer * frame_buffer_size(), frame_buffer_size());
-        return decltype(view)(view.handle() + view.offset_in_byte(), view.size());
+        return stable_plane_history_.view(layer * frame_buffer_size(), frame_buffer_size());
     }
     [[nodiscard]] auto cur_stable_planes_var(const Uint &) const noexcept {
         return bindless_array().buffer_var<StablePlaneData>(stable_planes_.index_var());
@@ -291,12 +285,10 @@ public:                                                                     \
     OC_MAKE_MEMBER_GETTER(compact_coverage_history, )
     OC_MAKE_MEMBER_GETTER(stable_raw_outputs_retained, )
     [[nodiscard]] auto stable_direct_view(uint layer) const noexcept {
-        auto view = stable_direct_.view().subview(layer * frame_buffer_size(), frame_buffer_size());
-        return decltype(view)(view.handle() + view.offset_in_byte(), view.size());
+        return stable_direct_.view(layer * frame_buffer_size(), frame_buffer_size());
     }
     [[nodiscard]] auto stable_indirect_view(uint layer) const noexcept {
-        auto view = stable_indirect_.view().subview(layer * frame_buffer_size(), frame_buffer_size());
-        return decltype(view)(view.handle() + view.offset_in_byte(), view.size());
+        return stable_indirect_.view(layer * frame_buffer_size(), frame_buffer_size());
     }
     VS_MAKE_BUFFER(RegistrableBuffer<float2>, motion_vectors, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<float>, motion_depth, 1)
@@ -316,8 +308,7 @@ public:                                                                     \
         prepare_denoiser_di_specular(); prepare_denoiser_gi_specular(); prepare_denoiser_di_bypass();
     }
     [[nodiscard]] BufferView<float4> denoiser_layer_view(const RegistrableBuffer<float4> &buffer, uint layer) const noexcept {
-        auto view = buffer.view().subview(layer * frame_buffer_size(), frame_buffer_size());
-        return {view.handle() + view.offset_in_byte(), view.size()};
+        return buffer.view(layer * frame_buffer_size(), frame_buffer_size());
     }
     VS_MAKE_BUFFER(RegistrableManaged<float4>, accumulation_buffer, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<RayData>, rays, 1)
@@ -325,7 +316,7 @@ public:                                                                     \
     /// used for editor
     /// Display in full screen on the screen
 
-    Texture2D view_texture_;
+    GpuTexture2D view_texture_;
 
     RegistrableManaged<TriangleHit> hit_buffer_;
     OC_MAKE_MEMBER_GETTER(hit_buffer, &)
@@ -337,7 +328,7 @@ public:                                                                     \
 
 private:
     // Each view retains the geometry it actually rendered, independent of mechanics ticks.
-    Buffer<InstanceData> previous_instances_;
+    GpuBuffer<InstanceData> previous_instances_;
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
@@ -349,7 +340,7 @@ private:
     struct ScreenStorage {
         uint2 block_extent{};
         size_t bytes_per_block{};
-        ocarina::ByteBuffer buffer;
+        ocarina::GpuByteBuffer buffer;
 
         void allocate(Device &device, uint2 extent, const string &name) noexcept;
     };
@@ -365,7 +356,7 @@ public:
     }
     explicit FrameBuffer(const FrameBufferDesc &desc);
     ~FrameBuffer() override;
-    // Buffer<T> stores handles/counts/descriptors, not inline T records; this
+    // GpuBuffer<T> stores handles/counts/descriptors, not inline T records; this
     // guard reads the unchanged host name before moving typed GPU allocations.
     void require_stable_plane_storage_abi() const noexcept {
         OC_ERROR_IF(!stable_planes_.name().ends_with(motion_history_abi),
@@ -406,7 +397,7 @@ public:
     void update_screen_window() noexcept;
     OC_MAKE_MEMBER_GETTER(screen_window, )
     OC_MAKE_MEMBER_GETTER(tone_mapper, &)
-    void prepare_view_texture(uint external_handle = InvalidUI32);
+    void prepare_view_texture();
     OC_MAKE_MEMBER_GETTER(view_texture, &)
     void register_callback(const SP<GBufferCallback> &cb) noexcept;
     void deregister_callback(const SP<GBufferCallback> &cb) noexcept;
@@ -418,15 +409,15 @@ public:
     void set_enable_accumulation(bool enable) noexcept { accumulation_ = enable; }
     OC_MAKE_MEMBER_GETTER(visualizer, &)
     OC_MAKE_MEMBER_GETTER(window_buffer, &)
-    void fill_window_buffer(const Texture2D &input) noexcept;
+    void fill_window_buffer(const GpuTexture2D &input) noexcept;
     void download_final_picture(float4 *data) const noexcept;
     void resize(uint2 res) noexcept;
     virtual void update_resolution(uint2 res) noexcept;
     [[nodiscard]] uint pixel_num() const noexcept;
     OC_MAKE_MEMBER_GETTER(resolution, )
     [[nodiscard]] uint pixel_index(uint2 pos) const noexcept;
-    [[nodiscard]] BindlessArray &bindless_array() const noexcept;
-    [[nodiscard]] const Buffer<float4> &cur_screen_buffer() const noexcept;
+    [[nodiscard]] GpuBindlessArray &bindless_array() const noexcept;
+    [[nodiscard]] const GpuBuffer<float4> &cur_screen_buffer() const noexcept;
     [[nodiscard]] virtual uint2 raytracing_resolution() const noexcept { return resolution_; }
     [[nodiscard]] virtual uint frame_buffer_size() const noexcept {
         uint2 dim = raytracing_resolution();
@@ -441,7 +432,7 @@ public:
     [[nodiscard]] ByteBufferView prepare_screen_storage(const string &name, uint2 block_extent,
                                                         size_t bytes_per_block) noexcept;
 
-    [[nodiscard]] BindlessArray &bindless_array() noexcept;
+    [[nodiscard]] GpuBindlessArray &bindless_array() noexcept;
     void after_render() noexcept;
     void prepare_motion_history() noexcept;
     [[nodiscard]] GBufferParam gbuffer_param(uint frame_index) const noexcept;
@@ -456,8 +447,8 @@ public:
     void compile_accumulation() noexcept;
     void compile_tone_mapping() noexcept;
     void update_device_data() noexcept override;
-    [[nodiscard]] CommandBatch gamma_correct(const Texture2D &input,
-                                            const Texture2D &output) const noexcept;
+    [[nodiscard]] CommandBatch gamma_correct(const GpuTexture2D &input,
+                                            const GpuTexture2D &output) const noexcept;
     [[nodiscard]] virtual CommandBatch gamma_correct() const noexcept;
     [[nodiscard]] virtual CommandBatch compute_geom(const GBufferParam &param) const noexcept;
     [[nodiscard]] virtual CommandBatch compute_GBuffer(const GBufferParam &param) const noexcept;
@@ -466,7 +457,7 @@ public:
     [[nodiscard]] CommandBatch accumulate(BufferView<float4> input, BufferView<float4> output,
                                          uint frame_index) const noexcept;
     [[nodiscard]] CommandBatch tone_mapping(BufferView<float4> input,
-                                           const Texture2D &output) const noexcept;
+                                           const GpuTexture2D &output) const noexcept;
     /// Post-processing hook after path tracing, before accumulation/tone mapping
     /// Override in subclasses (e.g. LightFieldFrameBuffer) for custom post-processing
     [[nodiscard]] virtual CommandBatch post_path_tracing(uint frame_index) const noexcept {

@@ -18,7 +18,7 @@ using namespace ocarina;
 // ============================================================================
 
 template<typename T>
-inline void init_buffer_zero(Device &dev, Buffer<T> &buffer, uint num, const string &desc = "") {
+inline void init_buffer_zero(Device &dev, GpuBuffer<T> &buffer, uint num, const string &desc = "") {
     buffer = dev.create_buffer<T>(num, desc);
     vector<T> vec(num, T{});
     buffer.upload_immediately(vec.data());

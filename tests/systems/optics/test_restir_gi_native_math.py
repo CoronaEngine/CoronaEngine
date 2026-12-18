@@ -443,16 +443,19 @@ def _binary():
     program = program.replace('__RESET_HISTORY__', body(source, 'void ReSTIRGI::reset_history(')[1])
     program = program.replace('__STORAGE__', _struct(header, 'ReSTIRGIStorage'))
     program = program.replace('__RESERVOIR__', _struct(header, 'ReSTIRGIReservoir'))
-    compiler = shutil.which('g++') or shutil.which('clang++')
+    compiler = shutil.which('g++') or shutil.which('clang++') or shutil.which('cl')
     if not compiler:
-        raise SkipTest('ReSTIR GI analytical CPU tests require g++ or clang++')
+        raise SkipTest('ReSTIR GI analytical CPU tests require a C++20 compiler')
     TEMP.mkdir(parents=True, exist_ok=True)
     directory = tempfile.TemporaryDirectory(prefix='production-', dir=TEMP)
     path = Path(directory.name)
     cpp, binary = path / 'native_math.cpp', path / 'native_math.exe'
     cpp.write_text(program, encoding='utf-8')
-    result = subprocess.run([compiler, '-std=c++20', '-O0', str(cpp), '-o', str(binary)],
-                            capture_output=True, text=True)
+    if Path(compiler).stem.lower() == 'cl':
+        args = ['/nologo', '/std:c++20', '/utf-8', '/EHsc', str(cpp), '/Fe:' + str(binary)]
+    else:
+        args = ['-std=c++20', '-O0', str(cpp), '-o', str(binary)]
+    result = subprocess.run([compiler, *args], cwd=path, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
     return directory, binary
 
@@ -502,7 +505,7 @@ def test_restir_gi_native_temporal_and_spatial_streams():
 
 if __name__ == '__main__':
     try:
-        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'reuse_pixel'):
+        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'reuse_pixel', 'reuse_streams'):
             _run(fixture)
     except SkipTest as reason:
         print(reason)

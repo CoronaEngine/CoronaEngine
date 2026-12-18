@@ -188,8 +188,8 @@ public:
         Float sum_weight = 0.f;
         
         // Iterate over neighborhood N(C)
-        $for(dy, -neighbor_radius, neighbor_radius + 1) {
-            $for(dx, -neighbor_radius, neighbor_radius + 1) {
+        $for(Int dy = -neighbor_radius; dy < neighbor_radius + 1; ++dy) {
+            $for(Int dx = -neighbor_radius; dx < neighbor_radius + 1; ++dx) {
                 Int neighbor_x = center_x + dx;
                 Int neighbor_y = center_y + dy;
                 
@@ -199,7 +199,7 @@ public:
                 
                 $if(in_bounds) {
                     // For each pixel, we have 3 channels (subpixels)
-                    $for(k, 0, 3) {
+                    $for(Int k = 0; k < 3; ++k) {
                         // Compute buffer index
                         Uint buf_dx = cast<uint>(neighbor_x) * 3u + cast<uint>(k);
                         Uint buf_dy = cast<uint>(neighbor_y);
@@ -321,8 +321,8 @@ public:
         Float3 sum_radiance = make_float3(0.f);
         Float sum_weight = 0.f;
         
-        $for(dy, -neighbor_radius, neighbor_radius + 1) {
-            $for(dx, -neighbor_radius, neighbor_radius + 1) {
+        $for(Int dy = -neighbor_radius; dy < neighbor_radius + 1; ++dy) {
+            $for(Int dx = -neighbor_radius; dx < neighbor_radius + 1; ++dx) {
                 Int neighbor_x = center_x + dx;
                 Int neighbor_y = center_y + dy;
                 
@@ -330,7 +330,7 @@ public:
                                  neighbor_y >= 0 && neighbor_y < cast<int>(res_h);
                 
                 $if(in_bounds) {
-                    $for(k, 0, 3) {
+                    $for(Int k = 0; k < 3; ++k) {
                         Uint buf_dx = cast<uint>(neighbor_x) * 3u + cast<uint>(k);
                         Uint buf_dy = cast<uint>(neighbor_y);
                         Uint buf_idx = buf_dy * res_w_3 + buf_dx;

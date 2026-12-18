@@ -3,7 +3,7 @@
 block()
     foreach(required_target IN ITEMS corona_optics_system vision-all_libs
             vision-base corona-hotfix-runtime
-            Horizon::ocarina Horizon::ocarina-backend-vulkan-compute
+            corona-gpu-runtime Horizon::ocarina-dsl Horizon::ocarina-generator
             Horizon::ocarina-native Horizon::ocarina-include)
         if(NOT TARGET "${required_target}")
             message(FATAL_ERROR "Missing required Vision target: ${required_target}")
@@ -13,6 +13,10 @@ block()
     get_target_property(runtime_type corona-hotfix-runtime TYPE)
     if(NOT runtime_type STREQUAL "SHARED_LIBRARY")
         message(FATAL_ERROR "Vision hotfix runtime must have one shared owner")
+    endif()
+    get_target_property(gpu_type corona-gpu-runtime TYPE)
+    if(NOT gpu_type STREQUAL "SHARED_LIBRARY")
+        message(FATAL_ERROR "Vision and Engine must share one GPU runtime")
     endif()
     foreach(helper Horizon::hotfix-build-cmake Horizon::hotfix-process-windows
             Horizon::hotfix-process-posix Horizon::logging)
@@ -31,7 +35,9 @@ block()
     endif()
     # Upstream may define its static runtime, but production Vision must not
     # acquire a second singleton/registry copy through any linked dependency.
-    set(pending_targets vision-base)
+    get_property(vision_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
+    get_property(hotfix_patches GLOBAL PROPERTY CORONA_HOTFIX_PATCH_TARGETS)
+    set(pending_targets CoronaEngine vision-base corona_optics_system ${vision_plugins} ${hotfix_patches})
     set(checked_targets)
     while(pending_targets)
         list(POP_FRONT pending_targets linked_target)
@@ -39,9 +45,20 @@ block()
             continue()
         endif()
         list(APPEND checked_targets "${linked_target}")
-        foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
+        # Patches store the original links until corona_finalize_hotfix().
+        foreach(property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES CORONA_HOTFIX_LINK_LIBRARIES)
+            if(linked_target STREQUAL "corona-gpu-runtime" AND property STREQUAL "LINK_LIBRARIES")
+                # Only the GPU runtime may privately embed Horizon's static code.
+                continue()
+            endif()
             get_target_property(links "${linked_target}" "${property}")
             foreach(link IN LISTS links)
+                if(link MATCHES "^[$]<LINK_ONLY:(.*)>$")
+                    set(link "${CMAKE_MATCH_1}")
+                endif()
+                if(link MATCHES "Horizon::(Horizon|ocarina|ocarina-native|ocarina-dsl|ocarina-generator)([^A-Za-z0-9_-]|$)")
+                    message(FATAL_ERROR "GPU runtime bypass: ${linked_target} -> ${link}")
+                endif()
                 if(link MATCHES "(^|[^A-Za-z0-9_-])Horizon::horizon-hotfix(-all)?([^A-Za-z0-9_-]|$)")
                     message(FATAL_ERROR "Vision must not link the upstream static hotfix runtime: ${linked_target} -> ${link}")
                 endif()

@@ -120,8 +120,8 @@ inline void check_allocation(Pipeline &pipeline) {
             // The base slot exposes the complete array; subsequent slots are
             // bounded single-layer views, matching register_self/register_view.
             const size_t bytes = (layer == 0u ? StablePlaneCount : 1u) * (keep_raw ? pixels : 1u) * sizeof(float4);
-            require(pipeline.bindless_array()->buffer_view(direct_base + layer).size == bytes &&
-                    pipeline.bindless_array()->buffer_view(indirect_base + layer).size == bytes,
+            require(pipeline.bindless_array().byte_buffer_view(direct_base + layer).size_in_byte() == bytes &&
+                    pipeline.bindless_array().byte_buffer_view(indirect_base + layer).size_in_byte() == bytes,
                     "raw channel mode must rebind every layer to its current physical extent");
         }
         require(fb.stable_planes().size() == pixels * StablePlaneCount && fb.coverage_history().size() == pixels,

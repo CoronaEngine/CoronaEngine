@@ -2,6 +2,7 @@
 
 #include "params.h"
 #include "base/using.h"
+#include "gpu_runtime/runtime.h"
 #include <array>
 
 namespace vision::reblur {
@@ -58,15 +59,15 @@ struct Settings {
 };
 
 struct FilterParam {
-    BufferDesc<> guide; // Guide fields stored contiguously through Ocarina's SOA view
-    BufferDesc<> prev_guide;
-    BufferDesc<> history;
-    BufferDesc<> prev_history;
-    BufferDesc<float4> raw_diffuse, raw_specular, output_diffuse, output_specular;
-    BufferDesc<half4> src_diffuse, src_specular, dst_diffuse, dst_specular;
-    BufferDesc<half2> fast;
-    BufferDesc<float> tracking;
-    BufferDesc<uint> tiles;
+    ocarina::ByteBuffer guide; // Guide fields stored contiguously through Ocarina's SOA view
+    ocarina::ByteBuffer prev_guide;
+    ocarina::ByteBuffer history;
+    ocarina::ByteBuffer prev_history;
+    ocarina::Buffer<float4> raw_diffuse, raw_specular, output_diffuse, output_specular;
+    ocarina::Buffer<half4> src_diffuse, src_specular, dst_diffuse, dst_specular;
+    ocarina::Buffer<half2> fast;
+    ocarina::Buffer<float> tracking;
+    ocarina::Buffer<uint> tiles;
     uint2 size{};
     uint frame{}, history_valid{}, reconstruction{};
     float4x4 world_to_raster{make_float4x4(1.f)}, prev_world_to_raster{make_float4x4(1.f)};
@@ -85,7 +86,7 @@ OC_STRUCT(vision::reblur, History, diffuse, specular, fast_count, stabilized, tr
 OC_STRUCT(vision::reblur, GeometryHistory, position, normal_roughness, identity) {};
 OC_STRUCT(vision::reblur, PersistentHistory, diffuse, specular, fast_count, stabilized, hit_distance) {};
 OC_STRUCT(vision::reblur, TemporalData, fast_count, stabilized, tracking) {};
-OC_PARAM_STRUCT(vision::reblur, FilterParam, guide, prev_guide, history, prev_history,
+VISION_GPU_PARAMS(vision::reblur, FilterParam, guide, prev_guide, history, prev_history,
                 raw_diffuse, raw_specular, output_diffuse, output_specular,
                 src_diffuse, src_specular, dst_diffuse, dst_specular, fast, tracking, tiles,
                 size, frame, history_valid, reconstruction, world_to_raster, prev_world_to_raster,
@@ -101,17 +102,17 @@ namespace vision::reblur {
 class ReblurFilter {
     uint2 size_{};
     struct Layer {
-        ocarina::ByteBuffer guide;
-        ocarina::ByteBuffer history;
+        ocarina::GpuByteBuffer guide;
+        ocarina::GpuByteBuffer history;
         uint frame{InvalidUI32};
     };
     std::array<Layer, 3> layers_;
-    ocarina::ByteBuffer guide_;
-    ocarina::ByteBuffer history_;
-    std::array<Buffer<half4>, 2> diffuse_, specular_;
-    Buffer<half2> fast_;
-    Buffer<float> tracking_;
-    Buffer<uint> tiles_;
+    ocarina::GpuByteBuffer guide_;
+    ocarina::GpuByteBuffer history_;
+    std::array<ocarina::GpuBuffer<half4>, 2> diffuse_, specular_;
+    ocarina::GpuBuffer<half2> fast_;
+    ocarina::GpuBuffer<float> tracking_;
+    ocarina::GpuBuffer<uint> tiles_;
     Shader<void(FilterParam)> pack_, reconstruct_, prepass_, temporal_;
     Shader<void(FilterParam)> fix_, blur_, post_blur_, stabilize_;
     void compile_modulation(Device &device);

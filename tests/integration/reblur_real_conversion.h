@@ -48,7 +48,7 @@ inline PassShader compile_frontend(Device &device) {
         Uint index = pixel.y * p.external.size.x + pixel.x;
         Ulong field_bytes = p.external.size.x.cast<ulong>() * p.external.size.y.cast<ulong>() * 16ull;
         Ulong offset = index.cast<ulong>() * 16ull;
-        Float4 motion_view_z = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, offset);
+        Float4 motion_view_z = std::as_const(p.external.guide).load_as<float4>(offset);
         Int2 position = make_int2(pixel);
         Image<float4, Format::RGBA16Float> diffuse_output{p.outputs.t0};
         Image<float4, Format::RGBA16Float> specular_output{p.outputs.t1};
@@ -60,11 +60,11 @@ inline PassShader compile_frontend(Device &device) {
         // Match the original exact no-surface marker and sky's depth-only store.
         $if(as<uint>(motion_view_z.w) == 0x7f7fffffu) { $return(); };
 
-        Float4 normal_roughness = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes + offset);
-        Float4 diffuse_factor_mix = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * 2ull + offset);
-        Float4 specular_factor_suppression = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * 3ull + offset);
-        Float4 diffuse = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * 4ull + offset);
-        Float4 specular = call<float4>("oc_nrd_byte_load_float4_aligned16", p.external.guide, field_bytes * 5ull + offset);
+        Float4 normal_roughness = std::as_const(p.external.guide).load_as<float4>(field_bytes + offset);
+        Float4 diffuse_factor_mix = std::as_const(p.external.guide).load_as<float4>(field_bytes * 2ull + offset);
+        Float4 specular_factor_suppression = std::as_const(p.external.guide).load_as<float4>(field_bytes * 3ull + offset);
+        Float4 diffuse = std::as_const(p.external.guide).load_as<float4>(field_bytes * 4ull + offset);
+        Float4 specular = std::as_const(p.external.guide).load_as<float4>(field_bytes * 5ull + offset);
         motion_output.write_in_bounds(position, make_float4(motion_view_z.xyz(), 0.f));
         mix_output.write_in_bounds(position, diffuse_factor_mix.w);
         Float filtering_roughness = saturate(normal_roughness.w + diffuse_factor_mix.w);
@@ -177,10 +177,10 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
     std::array<std::shared_ptr<std::vector<std::byte>>, 3> canonical;
     std::array<std::shared_ptr<PackedNrdInputs>, 3> actual;
     std::array<std::shared_ptr<PackedNrdOutputs>, 3> nrd_outputs, linear_outputs;
-    std::array<ByteBuffer, 3> edsl_inputs;
-    std::array<std::array<Texture2D, 6>, 3> images;
-    std::array<std::array<Texture2D, 2>, 3> fixed_nrd_images;
-    std::array<std::array<Buffer<float4>, 2>, 3> linear_buffers;
+    std::array<GpuByteBuffer, 3> edsl_inputs;
+    std::array<std::array<GpuTexture2D, 6>, 3> images;
+    std::array<std::array<GpuTexture2D, 2>, 3> fixed_nrd_images;
+    std::array<std::array<GpuBuffer<float4>, 2>, 3> linear_buffers;
     std::array<Dispatch, 3> parameters{};
     auto frontend = compile_frontend(device);
     Kernel empty = [](Var<Dispatch>) { configure_block(16u, 8u); };
@@ -244,10 +244,10 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
     for (uint iteration = 0u; iteration != warmup + measured_frames; ++iteration) {
         const auto start = std::chrono::steady_clock::now();
         for (uint layer : {2u, 1u, 0u}) {
-            // Keep each plane in a separate profiling batch.
-            stream << native_callback([](const NativeInteropContext &) {});
+            // Submit each plane separately without a host callback or a wait.
             stream << frontend(parameters[layer]).dispatch(size)
-                   << endpoint(parameters[layer]).dispatch(size) << unpack(parameters[layer]).dispatch(size);
+                   << endpoint(parameters[layer]).dispatch(size) << unpack(parameters[layer]).dispatch(size)
+                   << commit();
         }
         stream << synchronize() << commit();
         if (iteration % 16u == 0u || iteration + 1u == warmup + measured_frames)

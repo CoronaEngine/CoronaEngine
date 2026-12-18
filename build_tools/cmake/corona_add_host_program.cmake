@@ -68,6 +68,7 @@ function(corona_add_host_program)
     endif()
 
     corona_install_runtime_deps(${HOST_NAME})
+    corona_copy_runtime_files(corona-gpu-runtime ${HOST_NAME})
     corona_copy_runtime_files(assimp::assimp ${HOST_NAME})
 
     # FFmpeg runtime DLLs are UNKNOWN IMPORTED targets reached through a private

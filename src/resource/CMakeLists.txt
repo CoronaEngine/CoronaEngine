@@ -121,7 +121,7 @@ target_link_libraries(CoronaResourceManager
     tinyexr_headers
     PUBLIC
     nlohmann_json::nlohmann_json
-    Horizon::Horizon
+    corona-gpu-runtime
     ktm::ktm
 )
 

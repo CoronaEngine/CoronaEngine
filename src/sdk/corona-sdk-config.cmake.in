@@ -20,12 +20,14 @@ if(NOT TARGET corona::vendor::ktm)
     add_library(corona::vendor::ktm INTERFACE IMPORTED GLOBAL)
     set_target_properties(corona::vendor::ktm PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES "${corona-sdk_INCLUDE_DIR}"
-        INTERFACE_COMPILE_FEATURES "cxx_std_17")
+        INTERFACE_COMPILE_FEATURES "cxx_std_17"
+        # windows.h must not replace ktm::min and ktm::max with macros.
+        INTERFACE_COMPILE_DEFINITIONS "$<$<PLATFORM_ID:Windows>:NOMINMAX>")
 endif()
 
 if(@CORONA_SDK_SHARED@)
     include("${CMAKE_CURRENT_LIST_DIR}/corona-sdk-targets.cmake")
-    # 消费方把 DLL 复制到自己的可执行文件旁边即可运行。
+    # Deploy the entire bin directory next to the host, including slang/.
     set(corona-sdk_RUNTIME_DLLS
         "${corona-sdk_BINARY_DIR}/${CMAKE_SHARED_LIBRARY_PREFIX}corona_sdk${CMAKE_SHARED_LIBRARY_SUFFIX}")
 else()

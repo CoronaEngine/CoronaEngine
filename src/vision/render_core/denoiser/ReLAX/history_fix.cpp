@@ -14,8 +14,8 @@ void Filter::compile_history_fix(Device &device) {
             Float2 normal_params = atrous_normal_params(center.normal_roughness.w, 5.f, 1.f, 0.f,
                                                        p.settings.lobe_fraction, p.settings.specular_lobe_slack);
             Int stride = cast<int>(floor(p.settings.history_fix_stride / (1.f + data.meta.x) + .5f));
-            $for(y, -2, 3) {
-                $for(x, -2, 3) {
+            $for(Int y = -2; y < 3; ++y) {
+                $for(Int x = -2; x < 3; ++x) {
                     Int2 pixel_tap = pixel + make_int2(x, y) * stride;
                     $if((x != 0 || y != 0) && inside(pixel_tap, p.size)) {
                         Uint tap = pixel_index(pixel_tap, p.size); auto g = load_guide(p, tap);

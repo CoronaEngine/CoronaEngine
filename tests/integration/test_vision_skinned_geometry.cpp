@@ -9,7 +9,7 @@
 #include "vision/vision_camera_adapter.h"
 #include "vision/vision_geometry_adapter.h"
 #include "vision/vision_skinning_bridge.h"
-#include "rhi/context.h"
+#include "gpu_runtime/runtime.h"
 #include <cmath>
 #include "base/mgr/pipeline.h"
 #include "base/mgr/global.h"
@@ -545,7 +545,7 @@ struct VisionEngineSceneTest {
             Corona::Ecs::try_get<Corona::SceneDevice>(scene)->environment = environment;
             OpticsSystem system;
             system.current_vision_render_mode_ = CameraVisionRenderMode::ReSTIR;
-            system.vision_device_ = std::make_unique<Device>(RHIContext::instance().create_device());
+            system.vision_device_ = std::make_unique<Device>();
             struct Cleanup {
                 OpticsSystem& system;
                 ~Cleanup() { system.shutdown_vision_backend(); }
@@ -594,8 +594,7 @@ struct VisionEngineSceneTest {
         // cache is seeded directly instead of going through SceneMember/rebuild.
         {
             OpticsSystem system;
-            auto& context = RHIContext::instance();
-            system.vision_device_ = std::make_unique<Device>(context.create_device());
+            system.vision_device_ = std::make_unique<Device>();
             struct Cleanup {
                 OpticsSystem& system;
                 ~Cleanup() { system.shutdown_vision_backend(); }
@@ -704,7 +703,7 @@ struct VisionEngineSceneTest {
                 check(static_cast<bool>(request.output_target), "Vision must advertise a writable shared target");
                 const auto output = skin.update(std::span(&request, 1), std::span(&matrix, 1)).at(0);
                 check(output.output == request.output_target,
-                      "the skin dispatch must publish the imported allocation itself");
+                      "the skin dispatch must publish the shared allocation itself");
                 check(output.vertices.empty(), "production poses must not require vertex readback");
                 Corona::Ecs::try_get<Corona::GeometryDevice>(actor.geometry)->skinned_mesh_outputs = {
                     {output.output, id, output.pose_revision, output.min_xyz, output.max_xyz,

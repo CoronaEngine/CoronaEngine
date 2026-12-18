@@ -104,10 +104,10 @@ void expect_nearly_equal(float lhs, float rhs, float eps, const char *message) {
     const SP<AliasTable2D> &warper,
                                                       const std::vector<float2> &inputs) {
     Stream stream = device.create_stream();
-    Buffer<float2> input_buffer = device.create_buffer<float2>(static_cast<uint>(inputs.size()), "test_warper2d_inputs");
-    Buffer<float2> point_buffer = device.create_buffer<float2>(static_cast<uint>(inputs.size()), "test_warper2d_points");
-    Buffer<float> pdf_buffer = device.create_buffer<float>(static_cast<uint>(inputs.size()), "test_warper2d_pdfs");
-    Buffer<uint2> coord_buffer = device.create_buffer<uint2>(static_cast<uint>(inputs.size()), "test_warper2d_coords");
+    GpuBuffer<float2> input_buffer = device.create_buffer<float2>(static_cast<uint>(inputs.size()), "test_warper2d_inputs");
+    GpuBuffer<float2> point_buffer = device.create_buffer<float2>(static_cast<uint>(inputs.size()), "test_warper2d_points");
+    GpuBuffer<float> pdf_buffer = device.create_buffer<float>(static_cast<uint>(inputs.size()), "test_warper2d_pdfs");
+    GpuBuffer<uint2> coord_buffer = device.create_buffer<uint2>(static_cast<uint>(inputs.size()), "test_warper2d_coords");
 
     Kernel kernel = [&](BufferVar<float2> in,
                         BufferVar<float2> out_points,
@@ -152,10 +152,10 @@ struct InspectRecord {
                                                         const std::vector<float2> &points) {
     Stream stream = device.create_stream();
     const uint count = static_cast<uint>(coords.size());
-    Buffer<uint2> coord_buffer = device.create_buffer<uint2>(count, "test_warper2d_inspect_coords");
-    Buffer<float2> point_buffer = device.create_buffer<float2>(count, "test_warper2d_inspect_points");
-    Buffer<float> func_buffer = device.create_buffer<float>(count, "test_warper2d_inspect_func");
-    Buffer<float> pdf_buffer = device.create_buffer<float>(count, "test_warper2d_inspect_pdf");
+    GpuBuffer<uint2> coord_buffer = device.create_buffer<uint2>(count, "test_warper2d_inspect_coords");
+    GpuBuffer<float2> point_buffer = device.create_buffer<float2>(count, "test_warper2d_inspect_points");
+    GpuBuffer<float> func_buffer = device.create_buffer<float>(count, "test_warper2d_inspect_func");
+    GpuBuffer<float> pdf_buffer = device.create_buffer<float>(count, "test_warper2d_inspect_pdf");
 
     Kernel kernel = [&](BufferVar<uint2> in_coords,
                         BufferVar<float2> in_points,
@@ -303,7 +303,7 @@ void test_sampling_distribution(Device &device, Pipeline &pipeline) {
 }// namespace
 
 int main(int argc, char *argv[]) {
-    auto device = RHIContext::instance().create_device();
+    auto device = Device{};
     Global::instance().set_device(&device);
 
     PipelineDesc desc;

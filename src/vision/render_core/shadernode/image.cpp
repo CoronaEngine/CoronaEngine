@@ -4,7 +4,7 @@
 
 #include "base/shader_graph/shader_node.h"
 #include "base/import/param_schema.h"
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "base/mgr/pipeline.h"
 #include "base/mgr/global.h"
 
@@ -160,9 +160,12 @@ public:
             AttrEvalContext ctx_processed = vector_.evaluate(ctx, swl);
             Float2 uv=transform_point(*uv_transform_,make_float3(ctx_processed.uv(),0.f)).xy();
             Bool outside=any(uv<make_float2(0.f)) || any(uv>make_float2(1.f));
-            uv=select(*wrap_mode_==1u,clamp(uv,make_float2(0.000001f),make_float2(.999999f)),uv);
-            uv=select(*wrap_mode_==2u,make_float2(1.f)-abs(fract(uv*.5f)*2.f-make_float2(1.f)),uv);
             const Float2 extent = *texture_extent_;
+            const Float2 edge = make_float2(.5f) / extent;
+            uv=select(*wrap_mode_==2u,make_float2(1.f)-abs(fract(uv*.5f)*2.f-make_float2(1.f)),uv);
+            // The shared sampler repeats. Keep linear taps inside the image for
+            // clamp, mirrored repeat and clipped coordinates.
+            uv=select(*wrap_mode_!=0u,clamp(uv,edge,make_float2(1.f)-edge),uv);
             uv=select(*nearest_!=0u,(floor(uv*extent)+make_float2(.5f))/extent,uv);
             // A topology group compiles one representative ImageNode for many
             // materials. Its host texture pointer is not the current material's
@@ -182,7 +185,7 @@ public:
         return texture_->host_tex().average_vector();
     }
     [[nodiscard]] uint2 resolution() const noexcept override {
-        return texture_->device_tex()->resolution().xy();
+        return texture_->device_tex().resolution().xy();
     }
     void for_each_pixel(const function<Image::foreach_signature> &func) const noexcept override {
         texture_->host_tex().for_each_pixel(func);

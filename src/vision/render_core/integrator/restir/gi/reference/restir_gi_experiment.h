@@ -31,17 +31,17 @@ class RestirGIExperiment final : private Toolkit {
     bool feedback_{};
     bool aligned_lambert_{};
     bool multibounce_bench_{}, multibounce_diagnostics_{};
-    mutable Buffer<float4> multibounce_path_stats_;
+    mutable GpuBuffer<float4> multibounce_path_stats_;
     uint multibounce_sample_offset_{};
     uint previous_frame_{InvalidUI32};
     WP<const GeometryGpuResource> previous_geometry_;
     uint64_t previous_geometry_revision_{};
-    Buffer<float4> positions_, normals_, albedo_, feedback_history_, reprojected_;
+    GpuBuffer<float4> positions_, normals_, albedo_, feedback_history_, reprojected_;
     std::array<restir_gi::HistoryImages,2> history_;
-    Texture2D guide_depth_, guide_view_normal_, guide_world_normal_;
-    Texture2D spatial_samples_, selected_radiance_, candidate_hit_, candidate_radiance_, candidate_normals_;
-    std::array<Texture2D,3> reservoirs_;
-    Buffer<float> invalidity_;
+    GpuTexture2D guide_depth_, guide_view_normal_, guide_world_normal_;
+    GpuTexture2D spatial_samples_, selected_radiance_, candidate_hit_, candidate_radiance_, candidate_normals_;
+    std::array<GpuTexture2D,3> reservoirs_;
+    GpuBuffer<float> invalidity_;
     std::string literal_header_;
     std::array<Shader<void(uint)>,2> validate_;
     Shader<void(uint,float4x4)> prepare_;
@@ -86,9 +86,9 @@ class RestirGIExperiment final : private Toolkit {
         return transform_point(scene().sensor()->device_c2w(),ray*(depth/ray.z));
     }
 
-    template<typename T> void bind(Buffer<T> &buffer,const char *name,uint scale,uint slices) {
+    template<typename T> void bind(GpuBuffer<T> &buffer,const char *name,uint scale,uint slices) {
         auto bytes=frame_buffer_->prepare_screen_storage(name,make_uint2(scale),sizeof(T)*slices);
-        buffer=Buffer<T>{bytes.template view_as<T>()};
+        buffer=GpuBuffer<T>{bytes.template view_as<T>()};
     }
 
     // Screen feedback is irradiance/pi. Diffuse body reflectance converts it
@@ -135,7 +135,7 @@ class RestirGIExperiment final : private Toolkit {
                     RayVar path_ray=ray;
                     TriangleHitVar path_hit=hit;
                     Uint last_depth=1u,rr_tests=0u,rr_survivals=0u,reason=1u;
-                    $for(depth,2u,17u) {
+                    $for(Uint depth = 2u; depth < 17u; ++depth) {
                         $if(path_hit->is_miss()) { reason=1u; $break; };
                         auto path_it=geo.compute_surface_interaction(path_hit,path_ray);
                         Float3 path_n=normalize(path_it.ng);
@@ -390,7 +390,7 @@ class RestirGIExperiment final : private Toolkit {
                     stream.initialize(target);
                 };
                 $if((flags&1u)!=0u) {
-                    $for(slot,5u) {
+                    $for(Uint slot = 0u; slot < 5u; ++slot) {
                         $if(stream.count>=25.f) { $break; };
                         // The deterministic permutation table is shared with the source.
                         auto offset_for=[](const Uint &p) {
@@ -449,7 +449,7 @@ class RestirGIExperiment final : private Toolkit {
         }
     }
 
-    [[nodiscard]] const ocarina::Expression *image_argument(const Texture2D &image,ocarina::Usage usage) const {
+    [[nodiscard]] const ocarina::Expression *image_argument(const GpuTexture2D &image,ocarina::Usage usage) const {
         const auto *expression=image.expression();
         expression->mark(usage);
         return expression;
@@ -498,7 +498,7 @@ class RestirGIExperiment final : private Toolkit {
                 Float4 receiver=position(pixel,frame);
                 Float3 delta=candidate_hit_.read_native<float4>(pixel).xyz();
                 Float3 radiance=candidate_radiance_.read_native<float4>(pixel).xyz();
-                Float3 result=max(zero_if_nan_inf(radiance*(2.f*max(0.f,dot(normal(pixel,frame),restir_gi::direction(delta))))),make_float3(0.f));
+                Float3 result=max(zero_if_nan_inf<Float3>(radiance*(2.f*max(0.f,dot(normal(pixel,frame),restir_gi::direction(delta))))),make_float3(0.f));
                 $if(receiver.w<=0.f) { result=make_float3(0.f); };
                 return result;
             }
@@ -608,11 +608,12 @@ public:
             bind(feedback_history_,name("feedback irradiance").c_str(),1u,2u);
             bind(reprojected_,name("reprojected irradiance").c_str(),1u,1u);
         }
-        auto *context=device().context();
+        auto *context = &ocarina::ShaderFiles::instance();
         std::string literal_source{restir_gi::LiteralSource};
         if(diagnostic_index!=0u) literal_source="#define CORONA_RESTIR_GI_DIAGNOSTIC "+std::to_string(diagnostic_index)+"\n"+literal_source;
         std::string library_name="restir_gi_literal_"+std::to_string(hash64(std::string_view{literal_source}))+".slangh";
-        context->write_global_cache(library_name,literal_source);
+        fs::create_directories(context->cache_directory());
+        std::ofstream(context->cache_directory() / library_name) << literal_source;
         literal_header_=(context->cache_directory()/library_name).generic_string();
         compile_surface(); compile_tracing(); compile_temporal(); compile_spatial(0u); compile_spatial(1u); compile_resolve(output);
         OC_INFO("RestirGI literal compute kernels active: spatial and resolve");

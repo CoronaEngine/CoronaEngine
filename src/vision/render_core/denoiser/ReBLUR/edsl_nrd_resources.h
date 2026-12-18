@@ -11,7 +11,7 @@ template<Format F> inline constexpr uint pixel_bytes =
 // Native image formats use the same GPU format conversion and texture units
 // as the HLSL oracle. No software half or UNORM rounding is inserted.
 template<typename T, Format F> class Image {
-    Ulong texture_, surface_;
+    Texture2DVar texture_;
     Uint2 size_;
     static constexpr bool integer = F == Format::R16Uint || F == Format::R32Uint;
     [[nodiscard]] static Var<T> narrow(const Float4 &value) {
@@ -19,71 +19,72 @@ template<typename T, Format F> class Image {
         else if constexpr (std::is_same_v<T, float2>) return value.xy();
         else return value;
     }
+    [[nodiscard]] Int2 clamped(const Int2 &pixel) const {
+        return clamp(pixel, make_int2(0), make_int2(size_) - 1);
+    }
+    [[nodiscard]] Int2 gather_origin(const Float2 &uv) const {
+        return make_int2(floor(uv * make_float2(size_) - .5f));
+    }
 public:
     explicit Image(const Var<ImageDesc> &descriptor)
-        : texture_(descriptor.texture), surface_(descriptor.surface), size_(descriptor.size) {}
+        : texture_(descriptor.texture.expression()), size_(descriptor.size) {}
     [[nodiscard]] Uint2 size() const { return size_; }
-    // Caller guarantees 0 <= pixel < size(); used only after an explicit clamp.
+    [[nodiscard]] Bool contains(const Int2 &pixel) const {
+        return all(pixel >= 0) && all(pixel < make_int2(size_));
+    }
     [[nodiscard]] Var<T> read_in_bounds(const Int2 &pixel) const {
-        if constexpr (integer) return call<uint4>("oc_nrd_tex2d_read_uint", texture_, pixel).x;
-        else return narrow(call<float4>("oc_nrd_tex2d_read", texture_, pixel));
+        return texture_.read_native<T>(pixel);
     }
     [[nodiscard]] Var<T> read(const Int2 &pixel) const {
-        // ReBLUR descriptors have nonzero extents; preserve zero-border loads
-        // without issuing an out-of-bounds image access or multiplying NaNs.
-        Bool inside = all(pixel >= 0) && all(pixel < make_int2(size_));
-        Int2 q = clamp(pixel, make_int2(0), make_int2(size_) - 1);
-        Var<T> value = read_in_bounds(q);
-        return select(inside, value, Var<T>{T{}});
+        // Never issue an out-of-range load, even if the result is discarded.
+        return select(contains(pixel), read_in_bounds(clamped(pixel)), Var<T>{T{}});
     }
     [[nodiscard]] Var<T> nearest(const Int2 &pixel) const {
-        return read(clamp(pixel, make_int2(0), make_int2(size_) - 1));
+        return read_in_bounds(clamped(pixel));
     }
-    // Caller guarantees 0 <= pixel < size(); other coordinates use checked write.
     void write_in_bounds(const Int2 &pixel, const Var<T> &value) const {
-        if constexpr (integer) call("oc_nrd_tex2d_write_uint", surface_, pixel, make_uint4(value, 0u, 0u, 0u));
-        else {
-            Float4 expanded = make_float4(0.f);
-            if constexpr (std::is_same_v<T, float>) expanded.x = value;
-            else if constexpr (std::is_same_v<T, float2>) expanded.xy() = value;
-            else expanded = value;
-            call("oc_nrd_tex2d_write", surface_, pixel, expanded);
-        }
+        texture_.write_native(pixel, value);
     }
     void write(const Int2 &pixel, const Var<T> &value) const {
-        $if(all(pixel >= 0) && all(pixel < make_int2(size_))) {
-            if constexpr (integer) call("oc_nrd_tex2d_write_uint", surface_, pixel, make_uint4(value, 0u, 0u, 0u));
-            else {
-                Float4 expanded = make_float4(0.f);
-                if constexpr (std::is_same_v<T, float>) expanded.x = value;
-                else if constexpr (std::is_same_v<T, float2>) expanded.xy() = value;
-                else expanded = value;
-                call("oc_nrd_tex2d_write", surface_, pixel, expanded);
-            }
-        };
+        $if(contains(pixel)) { write_in_bounds(pixel, value); }
     }
     [[nodiscard]] Var<T> sample(const Float2 &uv, bool linear = true) const {
-        if constexpr (integer) return nearest(make_int2(floor(uv * make_float2(size_))));
         if constexpr (!integer) {
-            return narrow(call<float4>(linear ? "oc_nrd_tex2d_sample" : "oc_nrd_tex2d_sample_point", texture_, uv));
+            if (linear) {
+                // The hardware sampler repeats. Clamp to texel centers so its
+                // bilinear footprint never crosses the opposite edge.
+                Float2 edge = .5f / make_float2(size_);
+                Float2 coords = clamp(uv, edge, 1.f - edge);
+                return narrow(texture_.sample(4u, coords).as_vec4());
+            }
+        }
+        return nearest(make_int2(floor(uv * make_float2(size_))));
+    }
+
+    // HLSL Gather order is bottom-left, bottom-right, top-right, top-left.
+    // Use typed loads so uint32 indices do not round through float.
+    [[nodiscard]] Uint4 gather_uint(const Float2 &uv) const requires(integer) {
+        Int2 p = gather_origin(uv);
+        return make_uint4(nearest(p + make_int2(0, 1)), nearest(p + make_int2(1)),
+                          nearest(p + make_int2(1, 0)), nearest(p));
+    }
+    [[nodiscard]] Float4 gather(const Float2 &uv, uint component = 0u) const {
+        if constexpr (integer) {
+            return make_float4(gather_uint(uv));
+        } else {
+            Int2 p = gather_origin(uv);
+            auto load = [&](const Int2 &q) -> Float {
+                Float4 value = texture_.read_native<float4>(clamped(q));
+                return value[component];
+            };
+            return make_float4(load(p + make_int2(0, 1)), load(p + make_int2(1)),
+                               load(p + make_int2(1, 0)), load(p));
         }
     }
     template<uint Component>
     [[nodiscard]] Float4 gather(const Float2 &uv) const {
         static_assert(Component == 0u || Component == 2u);
-        if constexpr (!integer) {
-            if constexpr (Component == 0u) return call<float4>("oc_nrd_tex2d_gather_red", texture_, uv);
-            else return call<float4>("oc_nrd_tex2d_gather_blue", texture_, uv);
-        } else {
-            return make_float4(call<uint4>("oc_nrd_tex2d_gather_uint", texture_, uv));
-        }
-    }
-    [[nodiscard]] Float4 gather(const Float2 &uv, uint component = 0u) const {
-        if constexpr (!integer) {
-            return call<float4>("oc_nrd_tex2d_gather", texture_, uv, component);
-        } else {
-            return make_float4(call<uint4>("oc_nrd_tex2d_gather_uint", texture_, uv));
-        }
+        return gather(uv, Component);
     }
 };
 }

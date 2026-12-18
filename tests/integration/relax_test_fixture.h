@@ -16,7 +16,7 @@ struct Fixture {
     Stream &stream;
     uint2 size;
     uint n;
-    Buffer<float4> diffuse, specular, output_d, output_s;
+    GpuBuffer<float4> diffuse, specular, output_d, output_s;
     std::vector<vision::relax::Guide> guides;
     std::vector<float4> guide_columns;
     std::vector<float4> d, s, got_d, got_s, prepass_d, prepass_s;

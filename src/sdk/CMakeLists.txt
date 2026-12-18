@@ -1,12 +1,8 @@
 # The scene SDK: the public header is include/CoronaEngine.h, implementation here. The only
 # public third-party dependency is ktm.
 #
-# Packaging status (interim, "ship the engine's runtime alongside"):
-#   corona_sdk is a STATIC library that links the engine privately. A static archive cannot carry
-#   those objects to a consumer, so the installed package only provides the SDK archive, the
-#   headers and a config that points at both. A consumer must also link the engine's libraries
-#   and ship the runtime DLLs (Vision/Ocarina/Horizon/FFmpeg/Slang). Making the SDK self-contained
-#   needs the engine's services to become instance-scoped first.
+# The shared SDK ships the scene runtime, renderer modules and shader assets.
+# Consumers of the static archive must also link and deploy the engine.
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
@@ -19,6 +15,7 @@ if(NOT TARGET corona::vendor::ktm)
     set_target_properties(corona::vendor::ktm PROPERTIES
         INTERFACE_INCLUDE_DIRECTORIES "${CORONA_THIRD_PARTY_DIR}/ktm"
         INTERFACE_COMPILE_FEATURES "cxx_std_17"
+        INTERFACE_COMPILE_DEFINITIONS "$<$<PLATFORM_ID:Windows>:NOMINMAX>"
     )
 endif()
 
@@ -112,66 +109,40 @@ install(DIRECTORY "${CORONA_THIRD_PARTY_DIR}/ktm/ktm"
         COMPONENT corona-sdk)
 
 if(CORONA_SDK_SHARED)
-    # 运行时动态加载的插件（vision 反噪/滤镜等）不在导入表里，依赖扫描看不到；
-    # 先从构建的运行时目录收进来，排除 UI/Script 的重型运行时。这个目录可能同时
-    # 留有旧版 Horizon/FFmpeg 的副本，因此后面的 TARGET_RUNTIME_DLLS 和 FFmpeg
-    # 安装必须放在它之后，用当前依赖树里的版本覆盖同名文件。
-    install(DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/"
-            DESTINATION ${CMAKE_INSTALL_BINDIR}
-            COMPONENT corona-sdk
-            FILES_MATCHING
-            PATTERN "*.dll"
-            PATTERN "libcef.dll" EXCLUDE
-            PATTERN "chrome_elf.dll" EXCLUDE
-            PATTERN "python313.dll" EXCLUDE
-            PATTERN "slang-llvm.dll" EXCLUDE
-            PATTERN "vision-integrator-*.dll" EXCLUDE
-            PATTERN "vision-denoiser-*.dll" EXCLUDE
-            PATTERN "vision-framebuffer-*.dll" EXCLUDE
-            PATTERN "vision-spectrum-*.dll" EXCLUDE
-            PATTERN "vision-material-*.dll" EXCLUDE
-            PATTERN "vision-light*.dll" EXCLUDE
-            PATTERN "vision-main*.dll" EXCLUDE)
+    # Vision loads MODULEs by name. Build and install the registered plugins
+    # even when package-sdk is the only target built in a clean directory.
+    get_property(_sdk_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
+    set(_sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:corona_sdk>")
+    foreach(_plugin IN LISTS _sdk_plugins)
+        add_dependencies(corona_sdk ${_plugin})
+        install(FILES "$<TARGET_FILE:${_plugin}>"
+                DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+        # A plugin may link private libraries such as the ReSTIR integrator.
+        list(APPEND _sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:${_plugin}>")
+    endforeach()
 
-    # The compute backend is a MODULE loaded by name, so it is not part of
-    # TARGET_RUNTIME_DLLS. Take the current module from its target instead of the
-    # build runtime directory (which may still hold a previous Horizon build).
-    if(TARGET Horizon::ocarina-backend-vulkan-compute)
-        install(FILES "$<TARGET_FILE:Horizon::ocarina-backend-vulkan-compute>"
+    # The native backend is part of corona-gpu-runtime. Slang loads modules
+    # dynamically, so the link interface alone cannot describe the deployment.
+    install(FILES "$<TARGET_FILE:corona-gpu-runtime>"
+            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    install(DIRECTORY "${Horizon_BUILTIN_SLANG_DIR}/"
+            DESTINATION ${CMAKE_INSTALL_BINDIR}/slang COMPONENT corona-sdk)
+    if(WIN32)
+        install(DIRECTORY "${Horizon_PACKAGE_RUNTIME_DIR}/"
+                DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk
+                FILES_MATCHING PATTERN "*.dll"
+                PATTERN "slang-llvm.dll" EXCLUDE)
+    endif()
+
+    # Install the current link dependencies and the pinned FFmpeg binaries.
+    install(FILES "$<REMOVE_DUPLICATES:${_sdk_runtime_dlls}>" ${CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS}
+            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+
+    if(MSVC)
+        install(FILES $<TARGET_PDB_FILE:corona_sdk>
                 DESTINATION ${CMAKE_INSTALL_BINDIR}
-                COMPONENT corona-sdk)
-        # Slang's builtin modules live beside the backend; ocarina resolves them
-        # relative to its own directory at runtime.
-        install(DIRECTORY "$<TARGET_FILE_DIR:Horizon::ocarina-backend-vulkan-compute>/slang/"
-                DESTINATION ${CMAKE_INSTALL_BINDIR}/slang
-                COMPONENT corona-sdk)
+                COMPONENT corona-sdk-symbols OPTIONAL)
     endif()
-
-    # Direct and transitive shared-library dependencies (Slang, Ocarina, the
-    # scene runtime modules). Installed last so their versions win over any stale
-    # copies collected from the build runtime directory above.
-    install(FILES $<TARGET_RUNTIME_DLLS:corona_sdk>
-            DESTINATION ${CMAKE_INSTALL_BINDIR}
-            COMPONENT corona-sdk OPTIONAL)
-    # FFmpeg 以间接方式进入，$<TARGET_RUNTIME_DLLS> 不会列出它；按 SDK 的 bin 目录随包发布。
-    if(DEFINED ffmpeg_BIN_DIRS_RELWITHDEBINFO)
-        file(GLOB _corona_ffmpeg_dlls
-             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/avcodec-*.dll"
-             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/avformat-*.dll"
-             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/avutil-*.dll"
-             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/swscale-*.dll"
-             "${ffmpeg_BIN_DIRS_RELWITHDEBINFO}/swresample-*.dll")
-        if(_corona_ffmpeg_dlls)
-            install(FILES ${_corona_ffmpeg_dlls}
-                    DESTINATION ${CMAKE_INSTALL_BINDIR}
-                    COMPONENT corona-sdk)
-        endif()
-    endif()
-
-    # 符号单独成一个组件：运行包不背 400MB 的 PDB，调试时按需发布。
-    install(FILES $<TARGET_PDB_FILE:corona_sdk>
-            DESTINATION ${CMAKE_INSTALL_BINDIR}
-            COMPONENT corona-sdk-symbols OPTIONAL)
 endif()
 install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}

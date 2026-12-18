@@ -52,7 +52,7 @@ corona_add_system(ui
     SOURCES ${UI_SYSTEM_SOURCES}
     DEPENDENCIES
         corona::dynamic_binding
-        Horizon::Horizon
+        corona-gpu-runtime
         corona::system::network
         corona::system::mechanics
         # CEF_LINK_LIBRARIES carries platform-specific entries: the wrapper plus

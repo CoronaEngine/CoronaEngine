@@ -45,7 +45,7 @@ void TRegistry<T>::upload_device_data() noexcept {
 }
 
 template<typename T>
-void TRegistry<T>::prepare(BindlessArray &bindless_array, Device &device) noexcept {
+void TRegistry<T>::prepare(GpuBindlessArray &bindless_array, Device &device) noexcept {
     elements_.for_each_instance([&](const SP<element_ty> &element) noexcept {
         element->prepare();
     });

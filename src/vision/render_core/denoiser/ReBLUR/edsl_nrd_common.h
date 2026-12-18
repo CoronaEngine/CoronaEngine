@@ -1,7 +1,27 @@
 #pragma once
 #include "edsl_nrd_params.h"
+#include "dsl/api/external.h"
 #include <array>
 namespace vision::reblur::edsl {
+// Preserve the separate FP32 roundings used by the NRD reference. Only attach
+// the helper library to stages that call it.
+inline const ExternalShader nrd_arithmetic{"vision/reblur/rounding.slang", R"(
+float nrd_round_mul(float a, float b) {
+    precise float product = a * b;
+    return product;
+}
+float nrd_round_add(float a, float b) {
+    precise float sum = a + b;
+    return sum;
+}
+)"};
+inline Float nrd_round_mul(const Float &a, const Float &b) {
+    return nrd_arithmetic.call<Float>("nrd_round_mul", a, b);
+}
+inline Float nrd_round_add(const Float &a, const Float &b) {
+    return nrd_arithmetic.call<Float>("nrd_round_add", a, b);
+}
+
 inline constexpr float NRD_EPS = 1e-6f;
 inline constexpr float NRD_NORMAL_ENCODING_ERROR = .75f / 255.f;
 inline constexpr float REBLUR_MAX_ACCUM_FRAME_NUM = 63.f;
@@ -112,7 +132,7 @@ inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x,
     object.z = -object.z;
     Float mag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
-    mag = call<float>("oc_nrd_round_mul", mag, 1.f / ocarina::fma(f, max(curvature, 0.f), 1.f));
+    mag = nrd_round_mul(mag, 1.f / ocarina::fma(f, max(curvature, 0.f), 1.f));
     Float3 iw = v * length(object * mag);
     Float closeness = saturate(length(iw) / (hit + NRD_EPS));
     return Lerp(prev, x, closeness * d.w) - iw * d.w;

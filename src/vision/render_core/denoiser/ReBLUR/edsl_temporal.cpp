@@ -315,7 +315,7 @@ PassShader compile_temporal(Device &device) {
         Float3 N = normalAndRoughness.xyz();
         Float roughness = normalAndRoughness.w;
         Float roughnessModified = temporal_modified_roughness(roughness, Navg);
-        roughnessM1 = call<float>("oc_nrd_round_mul", roughnessM1, 1.f / 9.f);
+        roughnessM1 = nrd_round_mul(roughnessM1, 1.f / 9.f);
         Float roughnessSigma = sqrt(abs(ocarina::fma(roughnessM2, 1.f / 9.f, -(roughnessM1 * roughnessM1))));
         Uint rng = temporal_rng_init(make_uint2(pixel), c.gFrameIndex);
         hitDistForTracking = select(hitDistForTracking == 1e6f, 0.f, hitDistForTracking);
@@ -785,7 +785,7 @@ PassShader compile_stabilization(Device &device) {
             }
         }
         Float diffMomentSum = diffM1;
-        diffM1 = call<float>("oc_nrd_round_mul", diffM1, 1.f / 9.f);
+        diffM1 = nrd_round_mul(diffM1, 1.f / 9.f);
         Float diffSigma = sqrt(abs(ocarina::fma(diffM2, 1.f / 9.f, -(diffM1 * diffM1))));
         $if(c.gMaxBlurRadius != 0.f) { diffLuma = clamp(diffLuma, diffMin, diffMax); };
         Float2 smbSampleUv = saturate(smbPixelUv);
@@ -816,7 +816,7 @@ PassShader compile_stabilization(Device &device) {
             }
         }
         Float specMomentSum = specM1;
-        specM1 = call<float>("oc_nrd_round_mul", specM1, 1.f / 9.f);
+        specM1 = nrd_round_mul(specM1, 1.f / 9.f);
         Float specSigma = sqrt(abs(ocarina::fma(specM2, 1.f / 9.f, -(specM1 * specM1))));
         $if(c.gMaxBlurRadius != 0.f) { specLuma = clamp(specLuma, specMin, specMax); };
 

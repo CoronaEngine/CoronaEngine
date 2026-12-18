@@ -35,8 +35,8 @@ inline void download_primary_light_diagnostics(Device &device, Stream &stream, F
                                                            2u * sizeof(uint4));
     const auto normal_storage = fb.prepare_screen_storage("ReSTIR DI surface normals", make_uint2(1u),
                                                          2u * sizeof(uint2));
-    Buffer<uint4> positions{position_storage.view_as<uint4>()};
-    Buffer<uint2> normals{normal_storage.view_as<uint2>()};
+    GpuBuffer<uint4> positions{position_storage.view_as<uint4>()};
+    GpuBuffer<uint2> normals{normal_storage.view_as<uint2>()};
     auto index_buffer = device.create_buffer<uint>(count);
     auto output = device.create_buffer<ReSTIRGIPrimaryLightDiagnostic>(count);
     auto &geo = Toolkit::geometry();

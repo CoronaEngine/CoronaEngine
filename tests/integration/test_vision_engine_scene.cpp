@@ -899,16 +899,18 @@ struct VisionEngineSceneTest {
             const bool restir = std::string_view(algorithm) == "rt";
             const bool use_di_only = restir && enabled &&
                 type == CameraVisionDenoiser::ReLAX;
-            const bool reblur_selected = type == CameraVisionDenoiser::ReBLUR ||
-                (type == CameraVisionDenoiser::Scene && restir);
+            // This scene has no explicit filter. Both PT and ReSTIR default
+            // to ReBLUR in configure_vision_scene_for_mode.
+            const std::string_view expected_filter =
+                type == CameraVisionDenoiser::ReLAX ? "ReLAX" : "ReBLUR";
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
                        16, 16, enabled, false, true, type, reblur, relax, vision::DataWrap::object(),
                        use_di_only ? direct_only : vision::DataWrap::object()), "denoiser selection must prepare a usable view");
             auto* integrator = dynamic_cast<vision::IlluminationIntegrator*>(pipeline.renderer().integrator().get());
             expect(integrator && integrator->impl_type() == algorithm &&
+                       integrator->denoiser() && integrator->denoiser()->impl_type() == expected_filter &&
                        integrator->denoiser()->enabled() == enabled &&
-                       integrator->denoiser()->requires_lobe_signals() ==
-                           (reblur_selected || type == CameraVisionDenoiser::ReLAX),
+                       integrator->denoiser()->requires_lobe_signals(),
                    "camera selection must control the actual plugin while preserving the integrator");
         };
         prepare(first_camera, CameraVisionDenoiser::ReLAX);
@@ -1220,7 +1222,7 @@ struct VisionEngineSceneTest {
                "engine-built mode must select rt");
         expect(engine_restir->frame_buffer()->rays().size() == 0u &&
                    engine_restir->frame_buffer()->rt_buffer().device_buffer().size() == 0u &&
-                   engine_restir->frame_buffer()->view_texture().handle() == 0u,
+                   !engine_restir->frame_buffer()->view_texture(),
                "an unused embedded base must not allocate per-pixel buffers or a display image");
         // The fixture registers no engine geometry or environment. Its empty
         // engine-built scene must remain finite and black through both modes.
@@ -1230,7 +1232,7 @@ struct VisionEngineSceneTest {
         render(*engine_restir, "Engine-ReSTIR", false);
         expect(engine_restir->frame_buffer()->rays().size() == engine_restir->pixel_num() &&
                    engine_restir->frame_buffer()->rt_buffer().device_buffer().size() == engine_restir->pixel_num() &&
-                   engine_restir->frame_buffer()->view_texture().handle() != 0u,
+                   engine_restir->frame_buffer()->view_texture(),
                "the first actual base render must prepare its pixel buffers and display image");
         system.apply_vision_render_mode(CameraVisionRenderMode::ProgressivePathTracing);
         auto engine_pt = vision::Global::instance().pipeline_shared();
@@ -1255,14 +1257,14 @@ struct VisionEngineSceneTest {
         render(*engine_return, "Engine-ReSTIR-return", false);
         engine_restir.reset(); engine_pt.reset(); engine_return.reset();
     }
-    static void check_external_buffer_handoff(ocarina::Device& device) {
-        // An odd logical size exercises dedicated allocation padding. Each lane
+    static void check_shared_buffer_handoff(ocarina::Device& device) {
+        // Exercise an odd buffer length and independent consumers. Each lane
         // remains in flight until it is reused, just like the two camera windows.
         constexpr uint32_t words = 257;
         using Data = std::array<uint32_t, words>;
         struct Lane {
-            ocarina::Buffer<uint32_t> producer;
-            HardwareBuffer imported;
+            ocarina::GpuBuffer<uint32_t> producer;
+            HardwareBuffer shared;
             HardwareBuffer readback{std::tuple_size_v<Data>, sizeof(uint32_t), HardwareBuffer::Usage::StorageBuffer};
             HardwareExecutor consumer;
             Data expected{};
@@ -1278,38 +1280,42 @@ struct VisionEngineSceneTest {
                    "consumer must read the current camera and frame in all 257 words");
         };
         for (auto& lane : lanes) {
-            lane.producer = device.create_exported_buffer<uint32_t>(words, "handoff test");
-            lane.imported = Vision::import_vision_buffer(device, lane.producer.handle(),
-                lane.producer.size(), lane.producer.element_size());
+            lane.producer = device.create_buffer<uint32_t>(words, "handoff test");
+            lane.shared = Vision::shared_vision_buffer(lane.producer);
+            expect(lane.shared == lane.producer.native(), "the consumer must use the producer's allocation");
         }
+        bool rejected_slice = false;
+        try {
+            (void)Vision::shared_vision_buffer(lanes[0].producer.view(1, words - 1));
+        } catch (const std::invalid_argument&) {
+            rejected_slice = true;
+        }
+        expect(rejected_slice, "sharing a plain allocation must not silently discard a view offset");
         for (uint32_t frame = 0; frame < 48; ++frame) {
             auto& lane = lanes[frame % lanes.size()];
             retire(lane);
-            device.set_buffer_external_ownership(lane.producer.handle(), false);
             for (uint32_t i = 0; i < words; ++i) lane.expected[i] = frame * words + i;
-            stream << lane.producer.upload(lane.expected.data())
-                   << ocarina::synchronize() << ocarina::commit();
-            device.set_buffer_external_ownership(lane.producer.handle(), true);
-            (lane.consumer << lane.imported.acquireFromExternal()
-                           << lane.imported.copyTo(lane.readback)
-                           << lane.imported.releaseToExternal()).commit();
+            stream << lane.producer.upload(lane.expected.data()) << ocarina::commit();
+            stream.last_submission().wait_on(lane.consumer);
+            (lane.consumer << lane.shared.copyTo(lane.readback)).commit();
             lane.submitted = true;
         }
         for (auto& lane : lanes) retire(lane);
-        std::cout << "PASS: 48 two-lane external Vulkan buffer handoffs\n";
+        std::cout << "PASS: 48 two-lane Horizon buffer handoffs\n";
     }
 
     static void check_shared_display(vision::Pipeline& pipeline, CameraDevice camera) {
         const auto resolution = pipeline.frame_buffer()->resolution();
-        check_external_buffer_handoff(pipeline.device());
+        check_shared_buffer_handoff(pipeline.device());
         Vision::VisionZeroCopyBridge bridge;
         expect(bridge.ensure(pipeline, resolution.x, resolution.y),
-               "Vision display must export and import Vulkan external memory");
+               "Vision display must allocate shared GPU storage");
         const auto shared_size = uint64_t(resolution.x) * resolution.y * sizeof(ocarina::float4);
-        expect(bridge.imported().getElementCount() * bridge.imported().getElementSize() == shared_size,
-               "shared display must export one float4 per pixel");
+        expect(bridge.pixels().getElementCount() * bridge.pixels().getElementSize() == shared_size,
+               "shared display must contain one float4 per pixel");
         {
-            const auto imported = bridge.imported();
+            const auto pixels = bridge.pixels();
+            HardwareBuffer readback(1, sizeof(ocarina::float4), HardwareBuffer::Usage::StorageBuffer);
             for (int frame = 0; frame < 3; ++frame) {
                 pipeline.upload_data();
                 pipeline.display(1.0 / 60.0);
@@ -1317,9 +1323,14 @@ struct VisionEngineSceneTest {
                            bridge.render_display(pipeline, 1.f, nullptr),
                        "consecutive Vision frames must transfer through the shared buffer");
                 HardwareExecutor consumer;
-                (consumer << imported.acquireFromExternal() << imported.releaseToExternal()).commit().wait();
+                expect(bridge.ready().serial != 0, "display must publish a GPU dependency");
+                bridge.ready().wait_on(consumer);
+                (consumer << pixels.copyTo(readback, 0, 0, sizeof(ocarina::float4))).commit().wait();
+                ocarina::float4 pixel;
+                expect(readback.copyToData(&pixel, sizeof(pixel)) && pixel.w == 1.f,
+                       "display consumer must observe the resolved alpha");
                 expect(bridge.valid() && !bridge.failed() &&
-                           bridge.imported() == imported,
+                           bridge.pixels() == pixels,
                        "steady-state display must reuse its shared allocation");
             }
         }
@@ -1338,7 +1349,7 @@ struct VisionEngineSceneTest {
         pipeline.upload_data();
         expect(pick_center().is_miss(), "picking away from the receiver must clear the previous hit");
         expect(bridge.ensure(pipeline, resolution.x + 1, resolution.y),
-               "shared buffer resize must reallocate and import successfully");
+               "shared buffer resize must reallocate successfully");
         expect(!bridge.render_display(pipeline, 1.f, nullptr) && bridge.failed() && !bridge.valid(),
                "mismatched framebuffer must fail instead of publishing stale pixels");
         expect(!bridge.ensure(pipeline, resolution.x, resolution.y) &&
@@ -1721,8 +1732,7 @@ struct VisionEngineSceneTest {
         const auto base = fs::current_path() / "engine-scene-test-assets";
         fs::create_directories(base);
         std::ofstream(base / "receiver.obj") << "v -100 -100 0\nv 0 100 0\nv 100 -100 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n";
-        static auto device = ocarina::RHIContext::instance().create_device();
-        device.init_rtx();
+        static ocarina::Device device;
         vision::Global::instance().set_device(&device);
         auto& hub = SharedDataHub::instance();
         Resource::ModelImportOptions options; options.scene_geometry = true;

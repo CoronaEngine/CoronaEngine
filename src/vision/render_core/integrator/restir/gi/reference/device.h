@@ -120,7 +120,7 @@ struct Stream {
     void initialize(const Float &target) { sum=target; count=1.f; selected_target=target; }
     Bool merge(const Reservoir &r,const Float &target,const Float &extra,Uint &rng) {
         count += r.M;
-        Float weight = ocarina::max(0.f,ocarina::zero_if_nan_inf(target*extra*r.W*r.M));
+        Float weight = ocarina::max(0.f,ocarina::zero_if_nan_inf<Float>(target*extra*r.W*r.M));
         sum += weight;
         Bool chosen = weight > 0.f && random(rng)*sum <= weight;
         selected_target = ocarina::select(chosen,target,selected_target);

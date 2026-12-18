@@ -98,8 +98,7 @@ void Pipeline::initialize_(const vision::NodeDesc &node_desc) noexcept {
     const Desc &desc = static_cast<const Desc &>(node_desc);
     Global::instance().set_pipeline(shared_from_this());
     frame_buffer_desc_ = desc.frame_buffer_desc;
-    Env::printer().init(device());
-    Env::debugger().init(device());
+    ocarina::gpu::initialize_diagnostics();
     Env::set_code_obfuscation(desc["obfuscation"].as_bool(false));
     Env::set_valid_check(desc["valid_check"].as_bool(false));
     renderer_.set_frame_buffer(Node::create_shared<FrameBuffer>(desc.frame_buffer_desc));
@@ -338,6 +337,9 @@ void Pipeline::change_resolution(uint2 res) noexcept {
                    res.x, res.y, resolution().x, resolution().y);
     if (all(res == resolution())) { return; }
     frame_buffer()->update_resolution(res);
+    // Scene-only pipelines have no presentation image until the first render.
+    // Resize an existing one for all callers, including non-editor pipelines.
+    if (frame_buffer()->view_texture().valid()) frame_buffer()->prepare_view_texture();
     scene_view_.sensor()->update_resolution(res);
     integrator()->update_resolution(res);
     OC_INFO_FORMAT("Pipeline::change_resolution applied framebuffer=({}, {}), raytracing=({}, {})",
@@ -436,20 +438,20 @@ void Pipeline::clear_geometry() noexcept {
 void Pipeline::upload_bindless_array() noexcept {
     ocarina::switch_profile::Scope profile{"bindless.upload", "upload"};
     activate_global_context();
-    stream_ << bindless_array_.update_slotSOA() << synchronize() << commit();
-    stream_ << bindless_array_.upload_handles() << synchronize() << commit();
+    // Bindings are encoded on dispatch. Finish pending resource uploads here.
+    stream_ << synchronize() << commit();
 }
 
 void Pipeline::deregister_buffer(handle_ty index) noexcept {
-    bindless_array_->remove_buffer(index);
+    bindless_array_.remove_buffer(index);
 }
 
 void Pipeline::deregister_texture3d(handle_ty index) noexcept {
-    bindless_array_->remove_texture3d(index);
+    bindless_array_.remove_texture3d(index);
 }
 
 void Pipeline::deregister_texture2d(handle_ty index) noexcept {
-    bindless_array_->remove_texture2d(index);
+    bindless_array_.remove_texture2d(index);
 }
 
 void Pipeline::before_render() noexcept {
@@ -461,7 +463,7 @@ void Pipeline::before_render() noexcept {
     }
     sync_output_denoise();
     renderer().frame_buffer()->prepare_motion_history();
-    stream_ << Env::debugger().upload();
+    stream_ << ocarina::gpu::update_debugger();
 }
 
 void Pipeline::set_output_denoise(bool denoise) noexcept {
@@ -511,7 +513,7 @@ void Pipeline::display(double dt) noexcept {
     auto &printer = Env::printer();
     uint log_words = 0u;
     if (printer.enabled() && !Env::valid_check()) {
-        const auto &buffer = printer.buffer().device_buffer();
+        const GpuBuffer<uint> buffer{printer.buffer()};
         stream_ << buffer.view(buffer.size() - 1u, 1u).download(&log_words);
     }
 #endif
@@ -520,7 +522,7 @@ void Pipeline::display(double dt) noexcept {
     double ms = clk.elapse_ms();
     integrator()->accumulate_render_time(ms);
 #if VISION_INTERACTIVE_AUX_WORK
-    if (Env::valid_check() || log_words) printer.retrieve_immediately();
+    if (Env::valid_check() || log_words) stream_ << ocarina::gpu::retrieve_prints() << commit();
 #endif
 }
 

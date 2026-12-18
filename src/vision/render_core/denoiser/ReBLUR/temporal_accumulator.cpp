@@ -28,7 +28,7 @@ Reprojected reproject(const Var<FilterParam> &p, const Var<Guide> &g, Float2 ras
     Int2 base = make_int2(floor(coord)); Float2 f = coord - floor(coord);
     Float4 weights = make_float4((1.f - f.x) * (1.f - f.y), f.x * (1.f - f.y),
                                 (1.f - f.x) * f.y, f.x * f.y);
-    $for(k, 4u) {
+    $for(Uint k = 0u; k < 4u; ++k) {
         Int2 q = base + make_int2(k % 2u, k / 2u);
         $if(in_screen(q, p.size) && weights[k] > 0.f) {
             Uint j = pixel_index(q, p.size); auto old_g = read_geometry(q);
@@ -69,8 +69,8 @@ Reprojected reproject(const Var<FilterParam> &p, const Var<Guide> &g, Float2 ras
     $if(result.quality > .999f) {
         Float4 d = make_float4(0.f), s = make_float4(0.f);
         Bool all_valid = true;
-        $for(y, -1, 3) {
-            $for(x, -1, 3) {
+        $for(Int y = -1; y < 3; ++y) {
+            $for(Int x = -1; x < 3; ++x) {
                 Int2 q = base + make_int2(x, y);
                 Uint j = pixel_index(q, p.size); auto ng = read_geometry(q);
                 Float plane = abs(dot(g.normal_roughness.xyz(), ng.position.xyz() - g.position.xyz()));
@@ -123,7 +123,7 @@ void ReblurFilter::compile_temporal(Device &device) {
         ocarina::SharedArray<uint4, 240> cached_identity;
         Int2 cache_origin = pixel - make_int2(local) - 2;
         $if(p.history_valid != 0u) {
-            $for(entry, local.y * 16u + local.x, 240u, 128u) {
+            $for(Uint entry = local.y * 16u + local.x; entry < 240u; entry += 128u) {
                 Int2 q = cache_origin + make_int2(entry % 20u, entry / 20u);
                 auto old = previous_geometry.read(pixel_index(q, p.size));
                 cached_position.write(entry, old.position);

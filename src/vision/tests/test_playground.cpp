@@ -4,7 +4,7 @@
 
 #include "math/box.h"
 #include "core/stl.h"
-#include "rhi/common.h"
+#include "gpu_runtime/runtime.h"
 #include "core/util/string_util.h"
 #include "math/transform.h"
 #include "base/scattering/interaction.h"

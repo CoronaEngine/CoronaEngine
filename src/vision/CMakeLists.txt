@@ -107,7 +107,7 @@ function(vision_add_builtin_nodes)
     set_target_properties(${ARG_TARGET} PROPERTIES UNITY_BUILD OFF)
     target_compile_definitions(${ARG_TARGET} PRIVATE VISION_CATEGORY="${ARG_CATEGORY}")
     target_link_libraries(${ARG_TARGET} PRIVATE
-            Horizon::ocarina
+            corona-gpu-runtime
             Horizon::ocarina-include
             vision-window
             vision-UI

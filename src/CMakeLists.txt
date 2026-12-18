@@ -156,9 +156,9 @@ if (BUILD_CORONA_EDITOR)
     corona_configure_corona_editor(CoronaEngine)
 endif ()
 
+add_subdirectory(vision)            # Register runtime plugins before SDK packaging
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngine.h)
 add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
-add_subdirectory(vision)            # Local Vision renderer module
 
 # ==============================================================================
 # CoronaEngine 主程序（原 examples/engine）：入口在 src/main.cpp，启动配置在

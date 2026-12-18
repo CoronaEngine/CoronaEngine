@@ -76,11 +76,11 @@ public:
     GPUMesh(uint vert_num, uint tri_num) noexcept;
     GPUMesh(GPUMesh &&other) noexcept;
     GPUMesh &operator=(GPUMesh &&other) noexcept;
-    void update_data(Device &device, BindlessArray &bindless, uint vert_num, uint tri_num) noexcept;
+    void update_data(Device &device, GpuBindlessArray &bindless, uint vert_num, uint tri_num) noexcept;
     void upload_vertices_immediately(const vector<Vertex> &vertices) noexcept;
     void upload_triangles_immediately(const vector<Triangle> &triangles) noexcept;
-    [[nodiscard]] BufferUploadCommand *upload_vertices(const vector<Vertex> &vertices) noexcept;
-    [[nodiscard]] BufferUploadCommand *upload_triangles(const vector<Triangle> &triangles) noexcept;
+    [[nodiscard]] CommandBatch upload_vertices(const vector<Vertex> &vertices) noexcept;
+    [[nodiscard]] CommandBatch upload_triangles(const vector<Triangle> &triangles) noexcept;
     OC_MAKE_MEMBER_GETTER_SETTER(index, )
     OC_MAKE_MEMBER_GETTER_SETTER(vertex_buffer, &)
     OC_MAKE_MEMBER_GETTER_SETTER(triangle_buffer, &)
@@ -116,7 +116,7 @@ public:
     OC_MAKE_MEMBER_GETTER_SETTER(triangles, &)
     void upload_immediately() noexcept;
     [[nodiscard]] CommandBatch upload() noexcept;
-    void update_data(Device &device, BindlessArray &bindless) noexcept;
+    void update_data(Device &device, GpuBindlessArray &bindless) noexcept;
     [[nodiscard]] Box3f compute_aabb() const noexcept;
 };
 

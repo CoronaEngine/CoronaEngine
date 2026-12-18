@@ -170,7 +170,7 @@ target_link_libraries(app PRIVATE corona::sdk)
 
 - 只有 `CORONA_SDK_SHARED=ON`（推荐用于发布）的 SDK 包是自包含的：`corona_sdk.dll` 带场景运行时，
   `ktm` 头文件随 `include/` 打包并通过私有目标 `corona::vendor::ktm` 暴露，不需要另装 `ktm` 包；
-  `bin/` 带齐运行时 DLL 与 `slang/` 内建模块，把 `bin/*.dll` 放到可执行文件旁或把 `bin` 加入 `PATH` 即可。
+  `bin/` 带齐运行时 DLL 与 `slang/` 内建模块，部署时将 `bin/` 的全部内容复制到可执行文件所在目录，保留 `slang/` 子目录。
 - 默认的 `CORONA_SDK_SHARED=OFF` 是树内静态形态，安装结果只有归档和头文件，不含引擎对象闭包，
   不能独立链接；`package-sdk` 目标也只在该选项为 ON 时存在。
 - 安装组件为 `corona-sdk`（PDB 单独为 `corona-sdk-symbols`）；`corona::sdk_full` 是树内完整宿主形态，
