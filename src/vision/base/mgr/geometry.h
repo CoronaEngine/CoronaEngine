@@ -59,6 +59,8 @@ private:
     std::map<uint64_t, SP<Mesh>> mesh_map_;
     std::map<Mesh *, SP<Mesh>> deformable_meshes_;
     vector<Mesh *> meshes_;
+    uint64_t instance_layout_revision_{};
+    uint64_t instance_upload_revision_{};
 
 public:
     GeometryData(Device &device, GpuBindlessArray &bindless) noexcept;
@@ -71,7 +73,12 @@ public:
     [[nodiscard]] const Device &device() const noexcept { return *device_; }
     [[nodiscard]] GpuBindlessArray &bindless_array() noexcept { return *bindless_array_; }
     [[nodiscard]] const GpuBindlessArray &bindless_array() const noexcept { return *bindless_array_; }
-    OC_MAKE_MEMBER_GETTER(instances, &)
+    // All instance writes, including handle-only changes that don't touch the
+    // acceleration structure, must go through upload_instances().
+    [[nodiscard]] const auto &instances() const noexcept { return instances_; }
+    void upload_instances(Stream &stream) noexcept;
+    [[nodiscard]] uint64_t instance_layout_revision() const noexcept { return instance_layout_revision_; }
+    [[nodiscard]] uint64_t instance_upload_revision() const noexcept { return instance_upload_revision_; }
     OC_MAKE_MEMBER_GETTER(mesh_handles, &)
     OC_MAKE_MEMBER_GETTER(skinning_vertices, &)
     OC_MAKE_MEMBER_GETTER(skinning_vertex_offsets, &)

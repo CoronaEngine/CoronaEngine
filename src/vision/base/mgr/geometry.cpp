@@ -218,6 +218,7 @@ void GeometryData::add_mesh_handle(MeshHandle handle) noexcept {
 }
 
 void GeometryData::reset_gpu_buffers() noexcept {
+    ++instance_layout_revision_;
     instances_.reset_device_buffer_immediately(device(), "Geometry::instances_");
     mesh_handles_.reset_device_buffer_immediately(device(), "Geometry::mesh_handles_");
     instances_.register_self();
@@ -235,12 +236,18 @@ void GeometryData::reset_gpu_buffers() noexcept {
     upload_skinning_vertices_ = count != 0;
 }
 
+void GeometryData::upload_instances(Stream &stream) noexcept {
+    stream << instances_.upload();
+    ++instance_upload_revision_;
+}
+
 void GeometryData::clear_host() noexcept {
     instances_.host_buffer().clear();
     mesh_handles_.host_buffer().clear();
 }
 
 void GeometryData::clear_all() noexcept {
+    ++instance_layout_revision_;
     instances_.clear_all();
     mesh_handles_.clear_all();
     skinning_vertices_ = {};
@@ -345,6 +352,7 @@ void GeometryData::tidy_up_meshes() noexcept {
 }
 
 void GeometryData::clear_meshes() noexcept {
+    ++instance_layout_revision_;
     skinning_vertices_ = {};
     skinning_vertex_offsets_.clear();
     upload_skinning_vertices_ = false;
@@ -434,7 +442,7 @@ void Geometry::update_accel(Stream &stream) {
 void Geometry::update_dynamic_geometry(Stream &stream, const vector<bool> &dirty_meshes, bool transforms_changed) {
     if (dirty_meshes.empty() && !transforms_changed) return;
     auto &resource = *gpu_resource_;
-    if (transforms_changed) stream << resource.data().instances().upload();
+    if (transforms_changed) resource.data().upload_instances(stream);
     resource.accel().build(resource.data(), stream, &dirty_meshes);
     resource.record_visibility_change();
 }
@@ -454,11 +462,9 @@ void Geometry::reset_device_buffer() {
 
 void Geometry::upload(Stream &stream) {
     auto &geometry_data = gpu_resource_->data();
-    stream << geometry_data.upload_meshes()
-           << geometry_data.mesh_handles().upload()
-           << geometry_data.instances().upload()
-           << synchronize();
-    stream << commit();
+    stream << geometry_data.upload_meshes() << geometry_data.mesh_handles().upload();
+    geometry_data.upload_instances(stream);
+    stream << synchronize() << commit();
 }
 
 void Geometry::upload_bindless_array(Stream &stream) {

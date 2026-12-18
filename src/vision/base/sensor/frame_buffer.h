@@ -13,11 +13,10 @@
 #include "gpu_runtime/scene_data.h"
 #include "base/using.h"
 #include "base/shape.h"
+#include <memory>
 
 namespace vision {
-}// namespace vision
-
-namespace vision {
+class GeometryGpuResource;
 
 /// use for pingpong
 template<typename T>
@@ -332,9 +331,16 @@ private:
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
-    static constexpr auto motion_history_abi = " [surface-motion-history-v5]";
-    const void *motion_geometry_{};
-    uint64_t motion_build_{};
+    static constexpr auto motion_history_abi = " [surface-motion-history-v6]";
+    struct MotionSnapshot {
+        std::weak_ptr<const GeometryGpuResource> geometry;
+        uint64_t build{};
+        uint64_t layout_revision{};
+        uint64_t upload_revision{};
+        uint64_t visibility_revision{};
+        size_t instance_count{};
+        bool has_skinning{};
+    } motion_snapshot_;
     bool motion_history_valid_{};
 
     struct ScreenStorage {
@@ -371,7 +377,7 @@ public:
                            gbuffer_callbacks_, hit_bsdfs_,
                            stable_planes_, stable_plane_history_, stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_, coverage_history_, stable_direct_, stable_indirect_, stable_radiance_, stable_dominant_,
                            motion_vectors_, motion_depth_, previous_instances_, previous_skinning_ranges_, previous_skinning_matrices_,
-                           motion_geometry_, motion_build_, motion_history_valid_, hit_buffer_, screen_buffers_,
+                           motion_snapshot_, motion_history_valid_, hit_buffer_, screen_buffers_,
                            denoiser_diffuse_, denoiser_specular_, denoiser_bypass_, denoiser_di_specular_, denoiser_gi_specular_, denoiser_di_bypass_,
                            view_texture_, visualizer_, window_buffer_, rt_buffer_, direct_lighting_, indirect_lighting_,
                            accumulation_buffer_, rays_, visibility_buffer_,

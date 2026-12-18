@@ -508,16 +508,12 @@ void Pipeline::display(double dt) noexcept {
     before_render();
     render(dt);
 #if VISION_INTERACTIVE_AUX_WORK
-    // The last word is the printer's atomic allocation counter. Read it at
-    // the existing frame fence instead of downloading 16 MiB on empty frames.
-    auto &printer = Env::printer();
-    uint log_words = 0u;
-    if (printer.enabled() && !Env::valid_check()) {
-        const GpuBuffer<uint> buffer{printer.buffer()};
-        stream_ << buffer.view(buffer.size() - 1u, 1u).download(&log_words);
-    }
+    const bool poll_printer = printer_counter_.enqueue(stream_);
 #endif
     commit_command();
+#if VISION_INTERACTIVE_AUX_WORK
+    const uint log_words = poll_printer ? printer_counter_.read_after_sync() : 0u;
+#endif
     after_render();
     double ms = clk.elapse_ms();
     integrator()->accumulate_render_time(ms);
