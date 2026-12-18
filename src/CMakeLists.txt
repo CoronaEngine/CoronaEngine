@@ -173,6 +173,10 @@ add_subdirectory(vision)            # Local Vision renderer module
 if(BUILD_CORONA_EXAMPLES)
     include(corona_engine_app)
     corona_add_engine_app(SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    # CMake-native distribution packaging: install component `corona-editor`
+    # collects the deployed runtime; CPack targets live in corona_packaging.
+    include(corona_editor_package)
+    corona_install_editor_package()
 endif()
 
 message(STATUS "[CoronaEngine] Core engine library configured")

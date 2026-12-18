@@ -121,6 +121,61 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 .venv\Scripts\python build_tools\dev.py build corona_engine
 ```
 
+## 打包（CMake / CPack）
+
+发行包由 CMake install 规则和 CPack 生成；Python 只负责 configure 之前的环境准备。编译时请限制并发，
+例如 `--parallel 12`；下面的 `package-editor` 与 `package-sdk` 目标依赖对应的编译目标。
+
+### 编辑器发行包
+
+```powershell
+cmake --preset examples-release
+cmake --build --preset examples-release --parallel 12 --target corona_engine
+cmake --build --preset examples-release --parallel 12 --target package-editor       # ZIP
+cmake --build --preset examples-release --parallel 12 --target package-editor-sfx   # 7-Zip SFX 安装器
+```
+
+| 目标 | 产物（`build/examples/release/dist/`） |
+| --- | --- |
+| `package-editor` | `CoronaEngine-Editor-0.5.0-win64.zip`（内容在压缩包根目录） |
+| `package-editor-sfx` | `CoronaEngine-Editor-0.5.0-win64-Setup.exe` |
+
+- `package-editor` 用 CPack 打包 install 组件 `corona-editor`；`package-editor-sfx` 运行
+  `build_tools/cmake/corona_editor_sfx.cmake`，调用 7-Zip 生成 SFX 并自检。
+  7-Zip 默认在 `C:/Program Files/7-Zip`，可用 `-DCORONA_SEVEN_ZIP_DIR=<目录>` 指定。
+- 选文件规则与旧打包保持一致：白名单、CEF 语言包裁剪、PDB/ILK/导入库/日志排除，并生成
+  `VERSION.txt`、`README-运行说明.txt`、`启动 Corona Engine.cmd` 和 `manifest.json`。
+  `CabbageEditor/Frontend/node_modules` 只用于构建前端，不进入发行包（运行时读取 `Frontend/dist`）。
+- 选项：`CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES=ON` 保留全部 CEF 语言包；
+  `CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE=ON`（默认）在找到同配置的 `corona_python_bridge.dll` 时随包发布。
+
+### SDK 包与 find_package
+
+```powershell
+cmake --preset examples-release -DCORONA_SDK_SHARED=ON
+cmake --build --preset examples-release --parallel 12 --target corona_sdk
+cmake --build --preset examples-release --parallel 12 --target package-sdk
+```
+
+产物是 `build/examples/release/dist/corona-sdk-0.5.0-win64.zip`，解压后的目录就是一个 CMake prefix
+（`bin/`、`include/`、`lib/`）。消费方只需要：
+
+```cmake
+find_package(corona-sdk CONFIG REQUIRED)
+target_link_libraries(app PRIVATE corona::sdk)
+```
+
+用 `-DCMAKE_PREFIX_PATH=<解压目录>` 指向它；也可以直接安装：
+`cmake --install build/examples/release --config Release --component corona-sdk --prefix <prefix>`。
+
+- 只有 `CORONA_SDK_SHARED=ON`（推荐用于发布）的 SDK 包是自包含的：`corona_sdk.dll` 带场景运行时，
+  `ktm` 头文件随 `include/` 打包并通过私有目标 `corona::vendor::ktm` 暴露，不需要另装 `ktm` 包；
+  `bin/` 带齐运行时 DLL 与 `slang/` 内建模块，把 `bin/*.dll` 放到可执行文件旁或把 `bin` 加入 `PATH` 即可。
+- 默认的 `CORONA_SDK_SHARED=OFF` 是树内静态形态，安装结果只有归档和头文件，不含引擎对象闭包，
+  不能独立链接；`package-sdk` 目标也只在该选项为 ON 时存在。
+- 安装组件为 `corona-sdk`（PDB 单独为 `corona-sdk-symbols`）；`corona::sdk_full` 是树内完整宿主形态，
+  不随 SDK 包发布。
+
 ## 构建系统目录
 
 根目录的 `CMakeLists.txt` 保留工具链初始化和 `project()`，其余顶层规则位于

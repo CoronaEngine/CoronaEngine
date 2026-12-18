@@ -24,6 +24,8 @@ option(BUILD_CORONA_RUNTIME "Build Corona runtime" ON)
 option(BUILD_CORONA_TESTING "Build Corona test suite" ${PROJECT_IS_TOP_LEVEL})
 option(BUILD_CORONA_EXAMPLES "Build the CoronaEngine host application (historical option name)" ${PROJECT_IS_TOP_LEVEL})
 option(CORONA_BUILD_HARDWARE "Build Corona Hardware features" ON)
+option(CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES "Keep all CEF locales in the editor package" OFF)
+option(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE "Include corona_python_bridge.dll in the editor package when one is found" ON)
 
 # ------------------------------------------------------------------------------
 # Vision is a required part of every engine build.
@@ -40,4 +42,6 @@ message(STATUS "[Options] BUILD_CORONA_RUNTIME                    = ${BUILD_CORO
 message(STATUS "[Options] BUILD_CORONA_TESTING                    = ${BUILD_CORONA_TESTING}")
 message(STATUS "[Options] BUILD_CORONA_EXAMPLES                   = ${BUILD_CORONA_EXAMPLES}")
 message(STATUS "[Options] CORONA_BUILD_HARDWARE                   = ${CORONA_BUILD_HARDWARE}")
+message(STATUS "[Options] CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES  = ${CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES}")
+message(STATUS "[Options] CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE    = ${CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE}")
 message(STATUS "[Options] VISION_BUILD_TESTS                      = ${VISION_BUILD_TESTS}")

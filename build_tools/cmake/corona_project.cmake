@@ -44,6 +44,10 @@ corona_finalize_hotfix()
 include(corona_test_runtime)
 corona_configure_test_runtime("${CMAKE_CURRENT_SOURCE_DIR}")
 
+# CPack configuration and package targets (editor ZIP/SFX, shared SDK ZIP).
+# Included last so every install() rule and component is already registered.
+include(corona_packaging)
+
 # ------------------------------------------------------------------------------
 # Configuration Summary
 # ------------------------------------------------------------------------------
