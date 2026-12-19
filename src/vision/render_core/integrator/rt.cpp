@@ -766,10 +766,10 @@ public:
                 native_di_denoiser_->reblur_settings() != physical_di_settings)
                 stream << synchronize() << commit();
             prepare_native_di_denoiser(physical_di_settings);
-            begin_denoise_timing(stream);
-            // Start tracing while the host builds the four REBLUR dispatch
-            // lists. The timing callback and all consumers stay on this stream.
+            // A host callback waits for earlier GPU work at commit. Queue it
+            // in the next batch so the CPU can build REBLUR lists during tracing.
             if (!cur_stage_profile_.enabled) stream << commit();
+            begin_denoise_timing(stream);
             auto physical = denoise_input();
             physical.use_stable_planes = false;
             physical.layer_count = 1u; physical.layer_index = 0u;
