@@ -267,6 +267,10 @@ lifecycle, descriptor, enumeration and snapshot helpers:
   surface are outside the scene C ABI. UI pumping and the CEF dynamic bridge
   (`Corona::Host::Bridge`) are host-layer capabilities and no longer part of the
   C++ SDK.
+- Editor host RPC (`editor.signal` / `editor.results`), the editor signal
+  mailbox, and project/blueprint services are host state. The C ABI does not
+  expose them; the embedded Python host reaches the mailbox through a host
+  callback boundary while it is being extracted from the engine.
 - Callbacks, function-pointer dispatch tables and callback-based async results
   are not part of version 1. Async state is queried through the dedicated
   functions.

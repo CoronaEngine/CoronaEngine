@@ -1,11 +1,14 @@
 #pragma once
 
-/// One mailbox between the editor page and the embedded runtime.
+/// One mailbox between the editor page and the host-owned runtime service.
 ///
 /// The page posts an opaque name plus a JSON payload; the runtime takes it, does the work and
 /// settles a result; the page collects settled results. Nothing here knows a single signal
 /// name - that is the point. Adding editor functionality must not add a C++ function, so the
 /// names live in the runtime (`embedded_python/signals.py`), not in this table.
+///
+/// This is editor/host state, not engine state. The engine only sees the host-service callback
+/// boundary in `host_signals.h`.
 #include <cstddef>
 #include <cstdint>
 #include <deque>

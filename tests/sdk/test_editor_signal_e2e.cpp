@@ -7,7 +7,7 @@
 
 #include <CoronaEngine.h>
 #include "sdk_bridge.h"
-#include <systems/common/editor_signal.h>
+#include <editor_host/editor_signal.h>
 
 #include <Python.h>
 

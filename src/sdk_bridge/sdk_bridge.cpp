@@ -4,7 +4,8 @@
 
 #include <horizon/core/logging.h>
 
-#include <systems/common/editor_signal.h>
+#include <editor_host/editor_signal.h>
+#include <host_signals.h>
 #include <systems/ui/cef/dynamic_bridge.h>
 
 #include <cmath>
@@ -320,6 +321,17 @@ DynamicValue do_editor_results() {
         list.push_back(Json{{"id", result.id}, {"ok", result.ok}, {"json", result.json}});
     }
     return json_result(list);
+}
+
+std::optional<Corona::Host::PendingSignal> take_host_signal() {
+    auto request = Corona::Editor::SignalMailbox::instance().take();
+    if (!request) return std::nullopt;
+    return Corona::Host::PendingSignal{request->id, std::move(request->name),
+                                       std::move(request->payload)};
+}
+
+void settle_host_signal(std::uint64_t id, bool ok, const std::string& json) {
+    Corona::Editor::SignalMailbox::instance().settle(id, ok, json);
 }
 
 DynamicValue do_scene_list() {
@@ -927,6 +939,11 @@ void install() {
         return;
     }
     installed = true;
+
+    // The embedded Python host drains editor signals through this host service callback,
+    // keeping the mailbox itself out of engine code.
+    Corona::Host::set_signal_callbacks(
+        Corona::Host::SignalCallbacks{&take_host_signal, &settle_host_signal});
 
     // ---- engine ---------------------------------------------------------------
     add_typed("engine.info", {}, &do_engine_info);
