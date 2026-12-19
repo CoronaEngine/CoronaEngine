@@ -8,6 +8,7 @@
 #endif
 #endif
 #include <utils/path_utils.h>
+#include "game_launch.h"
 #include "startup_config.h"
 
 #include <csignal>
@@ -15,9 +16,11 @@
 #include <cstdlib>
 #include <cstdint>
 #include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <sstream>
 #include <string_view>
+#include <system_error>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -107,6 +110,12 @@ void signal_handler(int signal) {
  * 4. 优雅关闭引擎
  */
 int main(int argc, char* argv[]) {
+    std::string launch_error;
+    if (!Corona::GameLaunch::apply_command_line(argc, argv, launch_error)) {
+        std::fprintf(stderr, "CoronaEngine: %s\n", launch_error.c_str());
+        return EXIT_FAILURE;
+    }
+
 #if CORONA_ENABLE_CEF && defined(__APPLE__)
     // The macOS CEF distribution resolves every C API entry point through the
     // framework it loads at run time (libcef_dll_dylib.cc trampolines). Load it
@@ -138,8 +147,18 @@ int main(int argc, char* argv[]) {
 #endif
     std::ostringstream log_filename;
     log_filename << std::put_time(&local_time, "%Y-%m-%d_%H-%M-%S") << "_corona.log";
+    std::filesystem::path log_directory = "logs";
+    const auto game_data = Corona::GameLaunch::user_data_directory();
+    if (!game_data.empty()) {
+        std::error_code ec;
+        const auto candidate = game_data / "logs";
+        std::filesystem::create_directories(candidate, ec);
+        if (!ec) {
+            log_directory = candidate;
+        }
+    }
     horizon::core::LoggingOptions logging_options;
-    logging_options.file_path = std::filesystem::path("logs") / log_filename.str();
+    logging_options.file_path = log_directory / log_filename.str();
     logging_options.install_signal_handlers = true;
     logging_options.configure_utf8_console = true;
     horizon::core::initialize_logging(logging_options);

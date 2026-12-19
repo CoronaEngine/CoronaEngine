@@ -20,6 +20,7 @@ from pathlib import Path
 import blueprint_runtime
 import bridge
 import game_controller
+import game_paths
 import project_service
 import signals
 from host import native
@@ -71,7 +72,7 @@ class GameRuntime:
                  context_factory=None, runtime_factory=None, clock=None,
                  take_input=None, set_input_mode=None, config_loader=None,
                  controller_factory=None, scan_interval=0.5, reload_debounce=0.3,
-                 watch_blueprints=True, gameplay_mode=GAMEPLAY):
+                 watch_blueprints=True, gameplay_mode=GAMEPLAY, user_data_dir=None):
         self._call = call or bridge.call
         self._open_project = open_project or project_service.open_project
         self._close_project = close_project or project_service.close_project
@@ -110,6 +111,7 @@ class GameRuntime:
         self._attempts = 0
         self._watch_blueprints = bool(watch_blueprints)
         self._gameplay_mode = int(gameplay_mode)
+        self._user_data_dir = Path(user_data_dir) if user_data_dir is not None else None
         self._scan_interval = float(scan_interval)
         self._reload_debounce = float(reload_debounce)
         self._blueprint_snapshot = {}
@@ -478,7 +480,10 @@ class GameRuntime:
     def _save_path(self):
         if not self.project_path:
             return None
-        return Path(self.project_path) / SAVE_FILE
+        root = self._user_data_dir
+        if root is None:
+            root = game_paths.game_user_data_dir(self.project_path)
+        return root / SAVE_FILE
 
     def _snapshot_variables(self):
         result = {}
@@ -517,6 +522,7 @@ class GameRuntime:
             "variables": self._snapshot_variables(),
         }
         try:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                             encoding="utf-8")
         except OSError:

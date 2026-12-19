@@ -238,6 +238,7 @@ def make_runtime(project, nodes=None, edges=None, *, with_config=True, scene=3, 
         context_factory=lambda _scene: context,
         take_input=feed.take,
         set_input_mode=feed.set_mode,
+        user_data_dir=Path(project) / "user-data",
     )
     context.game_state_callback = runtime._set_game_state
     context.hud_callback = runtime._set_hud
@@ -370,6 +371,8 @@ def test_save_and_load_restore_player_and_variables(tmp_path):
     assert saved_z > 0.0
     runtime.runtime.modules[0].namespace["score"] = 5
     assert runtime.save()["saved"] is True
+    assert (Path(tmp_path) / "user-data" / "save.json").is_file()
+    assert not (Path(tmp_path) / "save.json").exists()
 
     feed.events.append({"kind": "keyUp", "code": "KeyW"})
     runtime.update()

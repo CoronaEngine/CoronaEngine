@@ -19,6 +19,7 @@
 #include "cef_client.h"
 #include "browser_manager.h"
 #include <utils/runtime_paths.h>
+#include <game_launch.h>
 
 #include <horizon/core/logging.h>
 
@@ -456,8 +457,7 @@ void create_editor_panel_on_ui_thread(std::string kind) {
         return;
     }
 
-    const auto index =
-        Utils::editor_directory() / "Frontend" / "dist" / "index.html";
+    const auto index = GameLaunch::frontend_index_path();
     if (!std::filesystem::exists(index)) {
         CFW_LOG_WARNING("[Bridge] editor.create_panel: frontend missing at {}",
                         Utils::path_to_utf8(index));
