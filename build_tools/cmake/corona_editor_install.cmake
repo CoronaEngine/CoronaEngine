@@ -19,6 +19,7 @@
 
 set(_corona_output "${CORONA_EDITOR_BUILD_OUTPUT}")
 set(_corona_dest "${CMAKE_INSTALL_PREFIX}")
+include("${CORONA_BUILD_TOOLS_DIR}/cmake/corona_runtime_common.cmake")
 
 if(NOT IS_DIRECTORY "${_corona_output}")
     message(FATAL_ERROR
@@ -34,26 +35,14 @@ endif()
 # ------------------------------------------------------------------------------
 # Collect the whitelist from the deployed build output directory.
 # ------------------------------------------------------------------------------
-set(_corona_exclude_dir_parts ".cache" "logs" "cef_root" "cache" "models" "media")
-set(_corona_exclude_suffixes ".pdb" ".ilk" ".exp" ".lib" ".log" ".ipdb")
-set(_corona_exclude_files "CoronaEditor.ini")
 set(_corona_keep_locales "zh-CN.pak" "zh-TW.pak" "en-US.pak" "en-GB.pak")
 
 set(_corona_candidates)
 
 # Root-level files: the host itself, the startup seed, and all runtime binaries
 # (DLLs, CEF resources, ICU data, snapshot blobs).
-file(GLOB _corona_top_files LIST_DIRECTORIES false
-    "${_corona_output}/corona_engine.exe"
-    "${_corona_output}/CoronaEngine.json"
-    "${_corona_output}/*.dll"
-    "${_corona_output}/*.pak"
-    "${_corona_output}/*.dat"
-    "${_corona_output}/*.bin")
-foreach(_file IN LISTS _corona_top_files)
-    file(RELATIVE_PATH _relative "${_corona_output}" "${_file}")
-    list(APPEND _corona_candidates "${_relative}")
-endforeach()
+corona_runtime_collect_root(_corona_root_files "${_corona_output}")
+list(APPEND _corona_candidates ${_corona_root_files})
 
 # Whole directories: editor payload, embedded Python runtime, shared assets,
 # Slang modules and CEF locales.
@@ -70,27 +59,8 @@ list(REMOVE_DUPLICATES _corona_candidates)
 
 set(_corona_payload)
 foreach(_relative IN LISTS _corona_candidates)
-    set(_skip FALSE)
+    corona_runtime_relative_excluded(_skip "${_relative}")
     get_filename_component(_name "${_relative}" NAME)
-    get_filename_component(_extension "${_relative}" EXT)
-    string(TOLOWER "${_extension}" _extension)
-
-    if(_name IN_LIST _corona_exclude_files)
-        set(_skip TRUE)
-    endif()
-    if(_extension IN_LIST _corona_exclude_suffixes)
-        set(_skip TRUE)
-    endif()
-
-    get_filename_component(_relative_dir "${_relative}" DIRECTORY)
-    if(_relative_dir)
-        string(REPLACE "/" ";" _dir_parts "${_relative_dir}")
-        foreach(_part IN LISTS _dir_parts)
-            if(_part IN_LIST _corona_exclude_dir_parts)
-                set(_skip TRUE)
-            endif()
-        endforeach()
-    endif()
 
     if(NOT CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES AND _relative MATCHES "^locales/")
         if(NOT _name IN_LIST _corona_keep_locales)
