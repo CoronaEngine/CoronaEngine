@@ -395,12 +395,6 @@ void add_typed(std::string name, std::vector<ParamSpec> params,
     });
 }
 
-DynamicValue do_engine_info() {
-    return json_result(Json{{"version", "0.5.0"},
-                            {"initialized", ce_initialized() != 0},
-                            {"should_exit", ce_should_exit() != 0}});
-}
-
 DynamicValue do_engine_exit() {
     ce_request_exit();
     return DynamicValue{};
@@ -1140,7 +1134,6 @@ void install() {
     installed = true;
 
     // ---- engine ---------------------------------------------------------------
-    add_typed("engine.info", {}, &do_engine_info);
     add_typed("engine.exit", {}, &do_engine_exit);
     add_typed("engine.flush", {}, &do_engine_flush);
     add_typed("texture.import", {param<std::string>("path")}, &do_texture_import);

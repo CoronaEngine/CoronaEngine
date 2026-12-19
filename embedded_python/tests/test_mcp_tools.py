@@ -35,7 +35,6 @@ def clean_native():
 @pytest.fixture()
 def module():
     module = FakeModule(results={
-        "engine.info": {"version": "0.5.0", "initialized": True, "should_exit": False},
         "scene.list": [{"id": 1, "name": "main"}],
         "scene.create": 7,
         "actor.create": 3,
@@ -43,12 +42,6 @@ def module():
     })
     native.install(module)
     return module
-
-
-def test_engine_info_forwards_the_dynamic_call(module):
-    assert tools.engine_info() == {
-        "version": "0.5.0", "initialized": True, "should_exit": False}
-    assert module.calls == [("engine.info", ())]
 
 
 def test_scene_calls_forward_ids_and_names(module):

@@ -50,7 +50,7 @@ C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用
 
 设置 `CORONA_MCP=1`（或 `true` / `yes` / `on`）后，`host/bootstrap.py` 的 `run()` 会在启动运行时
 之后，在名为 `corona-mcp` 的 daemon 线程里起一个 FastMCP 服务。工具经 `bridge.call` 调注册表：
-`engine_info`、`scene_*`、`actor_*`、`camera_*`、`model_import`，共 20 个（清单见
+`scene_*`、`actor_*`、`camera_*`、`model_import`，共 19 个（清单见
 [mcp_server/tools.py](mcp_server/tools.py)）。
 
 - 默认**HTTP**传输：`http://127.0.0.1:8765/mcp`（`CORONA_MCP_HOST` / `CORONA_MCP_PORT` 可改）。

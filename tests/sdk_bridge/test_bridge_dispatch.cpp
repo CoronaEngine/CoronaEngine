@@ -70,6 +70,8 @@ int main(int argc, char** argv) {
     using namespace Corona::Sdk;
 
     Corona::Host::Bridge::install();
+    check(DynamicFunctionRegistry::instance().find("engine.info") == std::nullopt,
+          "engine.info is not registered");
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
@@ -78,13 +80,6 @@ int main(int argc, char** argv) {
     if (Engine::instance().initialize(desc) != Status::Ok) {
         std::fprintf(stderr, "FAIL: engine initialize\n");
         return 1;
-    }
-
-    // engine.info
-    {
-        const Json info = json_of(call("engine.info"));
-        check(info["version"] == "0.5.0", "engine.info version");
-        check(info["initialized"] == true, "engine.info initialized");
     }
 
     // scene.create / list / info

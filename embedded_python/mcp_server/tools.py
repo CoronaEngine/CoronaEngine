@@ -12,11 +12,6 @@ Editor scripts do not need this layer: they call the namespaces the native modul
 from bridge import call
 
 
-def engine_info() -> dict:
-    """Return the engine version, whether it is initialized, and whether exit was requested."""
-    return call("engine.info")
-
-
 def scene_list() -> dict:
     """List the live scenes as ``{"scenes": [...]}`` with id, name, enabled and simulation."""
     return {"scenes": call("scene.list")}
@@ -169,7 +164,6 @@ def model_import(scene: int, path: str, desc: dict | None = None) -> int:
 
 
 TOOLS = (
-    engine_info,
     scene_list,
     scene_create,
     scene_info,
