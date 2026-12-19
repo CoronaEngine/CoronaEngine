@@ -1,6 +1,6 @@
 # Installed shared-SDK package smoke. Run by CTest only in CORONA_SDK_SHARED builds.
 foreach(_required BUILD_DIR CONFIG GENERATOR C_COMPILER MULTI_CONFIG VC_ROOT SDK_ROOT
-                  SDK_VERSION MT RC_COMPILER SOURCE_DIR INSTALL_DIR)
+                  SDK_VERSION MT RC_COMPILER PYTHON_EXECUTABLE SOURCE_DIR INSTALL_DIR)
     if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
         message(FATAL_ERROR "missing required variable ${_required}")
     endif()
@@ -30,7 +30,8 @@ if(NOT _result EQUAL 0)
     message(FATAL_ERROR "SDK install failed (${_result}):\n${_output}\n${_error}")
 endif()
 
-foreach(_must_exist include/CoronaEngineC.h bin/corona_sdk.dll lib/corona_sdk.lib)
+foreach(_must_exist include/CoronaEngineC.h bin/corona_sdk.dll lib/corona_sdk.lib
+                     share/doc/corona-sdk/c-abi-reference.md)
     if(NOT EXISTS "${_install_demo}/${_must_exist}")
         message(FATAL_ERROR "shared SDK package is missing ${_must_exist}")
     endif()
@@ -40,6 +41,12 @@ foreach(_must_not_exist include/CoronaEngine.h include/ktm)
         message(FATAL_ERROR "shared SDK package must not contain ${_must_not_exist}")
     endif()
 endforeach()
+file(GLOB _installed_include_entries RELATIVE "${_install_demo}/include"
+     "${_install_demo}/include/*")
+if(NOT _installed_include_entries STREQUAL "CoronaEngineC.h")
+    message(FATAL_ERROR
+        "shared SDK include/ must contain only CoronaEngineC.h, found: ${_installed_include_entries}")
+endif()
 
 set(_consumer_configure "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${_consumer_build}"
     -G "${GENERATOR}" "-DCMAKE_PREFIX_PATH=${_install_demo}"
@@ -102,5 +109,17 @@ execute_process(
     TIMEOUT 120)
 if(NOT _result EQUAL 0)
     message(FATAL_ERROR "pure C consumer run failed (${_result}):\n${_output}\n${_error}")
+endif()
+message(STATUS "${_output}")
+
+execute_process(
+    COMMAND "${PYTHON_EXECUTABLE}" "${SOURCE_DIR}/ctypes_smoke.py" "${_install_demo}"
+    WORKING_DIRECTORY "${_install_demo}/bin"
+    RESULT_VARIABLE _result
+    OUTPUT_VARIABLE _output
+    ERROR_VARIABLE _error
+    TIMEOUT 120)
+if(NOT _result EQUAL 0)
+    message(FATAL_ERROR "ctypes smoke failed (${_result}):\n${_output}\n${_error}")
 endif()
 message(STATUS "${_output}")

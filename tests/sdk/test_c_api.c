@@ -22,6 +22,22 @@ static int nearf(float a, float b) {
     return fabsf(a - b) < 1e-5f;
 }
 
+static int write_test_wav(const char* path) {
+    static const unsigned char header[44] = {
+        'R', 'I', 'F', 'F', 38, 0, 0, 0, 'W', 'A', 'V', 'E',
+        'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0,
+        0x40, 0x1F, 0, 0, 0x80, 0x3E, 0, 0, 2, 0, 16, 0,
+        'd', 'a', 't', 'a', 2, 0, 0, 0,
+    };
+    static const unsigned char sample[2] = {0, 0};
+    FILE* file = fopen(path, "wb");
+    if (file == NULL) return 0;
+    const int ok = fwrite(header, 1, sizeof header, file) == sizeof header &&
+                   fwrite(sample, 1, sizeof sample, file) == sizeof sample;
+    fclose(file);
+    return ok;
+}
+
 _Static_assert(sizeof(ce_header) == 8, "ce_header must be two uint32_t fields");
 _Static_assert(sizeof(ce_scene) == 8, "ce_scene must be one uint64_t");
 _Static_assert(sizeof(ce_actor) == 8, "ce_actor must be one uint64_t");
@@ -29,6 +45,51 @@ _Static_assert(sizeof(ce_camera) == 8, "ce_camera must be one uint64_t");
 _Static_assert(sizeof(ce_model) == 8, "ce_model must be one uint64_t");
 _Static_assert(sizeof(ce_sound) == 8, "ce_sound must be one uint64_t");
 _Static_assert(sizeof(ce_screenshot) == 8, "ce_screenshot must be one uint64_t");
+_Static_assert(sizeof(ce_trigger) == 8, "ce_trigger must be one uint64_t");
+_Static_assert(sizeof(ce_trigger_events) == 8, "ce_trigger_events must be one uint64_t");
+_Static_assert(sizeof(ce_engine_desc) == 16, "engine descriptor shape changed");
+_Static_assert(sizeof(ce_scene_desc) == 16, "scene descriptor shape changed");
+_Static_assert(sizeof(ce_geometry_desc) == 32, "geometry descriptor shape changed");
+_Static_assert(offsetof(ce_actor_desc, has_mechanics) == 96,
+               "Phase 2A append offset changed");
+_Static_assert(offsetof(ce_actor_desc, materials) == 136,
+               "Phase 2C append offset changed");
+_Static_assert(offsetof(ce_actor_desc, material_count) == 144,
+               "material_count offset changed");
+_Static_assert(offsetof(ce_actor_desc, has_appearance) == 152,
+               "has_appearance offset changed");
+_Static_assert(offsetof(ce_actor_desc, appearance) == 160,
+               "appearance offset changed");
+_Static_assert(sizeof(ce_actor_desc) == 1128, "actor descriptor shape changed");
+_Static_assert(offsetof(ce_actor_desc, name) == 8, "actor name offset changed");
+_Static_assert(offsetof(ce_actor_desc, transform) == 24, "actor transform offset changed");
+_Static_assert(offsetof(ce_actor_desc, visible) == 60, "actor visibility offset changed");
+_Static_assert(offsetof(ce_actor_desc, geometry) == 64, "actor geometry offset changed");
+_Static_assert(sizeof(ce_mechanics_desc) == 32, "mechanics descriptor shape changed");
+_Static_assert(sizeof(ce_mechanics_state) == 24, "mechanics state shape changed");
+_Static_assert(sizeof(ce_move_input) == 24, "move input shape changed");
+_Static_assert(sizeof(ce_move_state) == 48, "move state shape changed");
+_Static_assert(sizeof(ce_environment_desc) == 52, "environment shape changed");
+_Static_assert(sizeof(ce_mat4) == 64, "matrix shape changed");
+_Static_assert(sizeof(ce_vision_settings) == 24, "vision settings shape changed");
+_Static_assert(sizeof(ce_material_texture) == 88, "material texture shape changed");
+_Static_assert(sizeof(ce_material_slot) == 120, "material slot shape changed");
+_Static_assert(sizeof(ce_principled_desc) == 968, "principled descriptor shape changed");
+_Static_assert(sizeof(ce_material_override) == 152, "material override shape changed");
+_Static_assert(sizeof(ce_material_state) == 84, "material state shape changed");
+_Static_assert(offsetof(ce_material_state, metallic) == 40, "material metallic offset changed");
+_Static_assert(offsetof(ce_material_state, double_sided) == 81,
+               "material double_sided offset changed");
+_Static_assert(offsetof(ce_material_override, metallic) == 72,
+               "material override metallic offset changed");
+_Static_assert(sizeof(ce_animation_state) == 40, "animation state shape changed");
+_Static_assert(offsetof(ce_animation_state, time_seconds) == 8,
+               "animation time offset changed");
+_Static_assert(offsetof(ce_animation_state, paused) == 32,
+               "animation paused offset changed");
+_Static_assert(sizeof(ce_animation_clip_info) == 8, "animation clip shape changed");
+_Static_assert(sizeof(ce_trigger_event) == 16, "trigger event shape changed");
+_Static_assert(offsetof(ce_trigger_event, entered) == 8, "trigger event entered offset changed");
 
 static void test_defaults(void) {
     ce_engine_desc engine;
@@ -760,6 +821,30 @@ int main(int argc, char** argv) {
         CHECK(ce_scene_stop_sound(scene, (ce_sound){0}) == CE_INVALID_ARGUMENT);
         CHECK(ce_scene_stop_sound(scene, (ce_sound){0xDEADBEEF12345678ull}) == CE_NOT_FOUND);
         CHECK(ce_scene_sound_count(scene, NULL) == CE_INVALID_ARGUMENT);
+
+        const char* wav_path = "c_api_audio_smoke.wav";
+        CHECK(write_test_wav(wav_path));
+        ce_scene_desc other_desc;
+        ce_scene_desc_default(&other_desc, sizeof other_desc);
+        other_desc.name = "audio-other";
+        ce_scene other_scene = {0};
+        CHECK(ce_scene_create(&other_desc, &other_scene) == CE_OK);
+        desc.path = wav_path;
+        desc.source = (ce_actor){0};
+        desc.loop = 0;
+        desc.volume = 0.5f;
+        CHECK(ce_scene_play_sound(scene, &desc, &sound) == CE_OK);
+        CHECK(sound.bits != 0);
+        count = 0;
+        CHECK(ce_scene_sound_count(scene, &count) == CE_OK);
+        CHECK(count == 1);
+        CHECK(ce_scene_stop_sound(other_scene, sound) == CE_NOT_FOUND);
+        CHECK(ce_scene_stop_sound(scene, sound) == CE_OK);
+        CHECK(ce_scene_sound_count(scene, &count) == CE_OK);
+        CHECK(count == 0);
+        CHECK(ce_scene_stop_sound(scene, sound) == CE_NOT_FOUND);
+        CHECK(ce_scene_destroy(other_scene) == CE_OK);
+        remove(wav_path);
         CHECK(ce_scene_destroy(scene) == CE_OK);
     }
 
@@ -962,6 +1047,58 @@ int main(int argc, char** argv) {
         CHECK(ce_actor_destroy(scene, target) == CE_OK);
         CHECK(ce_actor_destroy(scene, observer) == CE_OK);
         CHECK(ce_scene_destroy(scene) == CE_OK);
+    }
+
+    {
+        ce_scene_desc sd;
+        ce_scene_desc_default(&sd, sizeof sd);
+        sd.name = "trigger-snapshot";
+        ce_scene scene = {0};
+        CHECK(ce_scene_create(&sd, &scene) == CE_OK);
+
+        ce_actor_desc target_desc;
+        ce_actor_desc_default(&target_desc, sizeof target_desc);
+        target_desc.name = "snapshot-target";
+        target_desc.guid = "snapshot-target";
+        ce_actor target = {0};
+        CHECK(ce_actor_create(scene, &target_desc, &target) == CE_OK);
+        ce_actor_desc observer_desc;
+        ce_actor_desc_default(&observer_desc, sizeof observer_desc);
+        observer_desc.name = "snapshot-observer";
+        ce_actor observer = {0};
+        CHECK(ce_actor_create(scene, &observer_desc, &observer) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(ce_tick(0.0) == CE_OK);
+
+        ce_trigger trigger = {0};
+        CHECK(ce_scene_create_trigger(scene, target, 5.0f, "snapshot-zone", &trigger) ==
+              CE_OK);
+        ce_trigger_events events = {0};
+        CHECK(ce_scene_poll_triggers(scene, observer, &events) == CE_OK);
+        size_t event_count = 0;
+        CHECK(ce_trigger_events_count(events, &event_count) == CE_OK);
+        CHECK(event_count == 1);
+
+        CHECK(ce_actor_destroy(scene, target) == CE_OK);
+        CHECK(ce_actor_destroy(scene, observer) == CE_OK);
+        CHECK(ce_scene_destroy(scene) == CE_OK);
+
+        CHECK(ce_trigger_events_count(events, &event_count) == CE_OK);
+        CHECK(event_count == 1);
+        ce_trigger_event event;
+        CHECK(ce_trigger_events_get(events, 0, &event) == CE_OK);
+        CHECK(event.entered == 1);
+        char name[32];
+        size_t name_size = sizeof name;
+        CHECK(ce_trigger_events_name(events, 0, name, &name_size) == CE_OK);
+        CHECK(strcmp(name, "snapshot-zone") == 0);
+        char target_guid[32];
+        size_t target_guid_size = sizeof target_guid;
+        CHECK(ce_trigger_events_target(events, 0, target_guid, &target_guid_size) == CE_OK);
+        CHECK(strcmp(target_guid, "snapshot-target") == 0);
+        CHECK(ce_trigger_events_release(events) == CE_OK);
     }
 
     {
@@ -1272,6 +1409,12 @@ int main(int argc, char** argv) {
         CHECK(ce_camera_get_pose(scope_a, camera_b, &pose) == CE_NOT_FOUND);
         CHECK(ce_scene_set_active_camera(scope_a, camera_b) == CE_NOT_FOUND);
 
+        ce_trigger scope_trigger = {0};
+        CHECK(ce_scene_create_trigger(scope_a, actor_a, 5.0f, "scope-zone", &scope_trigger) ==
+              CE_OK);
+        CHECK(ce_scene_destroy_trigger(scope_b, scope_trigger) == CE_NOT_FOUND);
+        CHECK(ce_scene_destroy_trigger(scope_a, scope_trigger) == CE_OK);
+
         ce_geometry_desc geometry;
         ce_geometry_desc_default(&geometry, sizeof geometry);
         ce_model garbage = {0xDEADBEEF12345678ull};
@@ -1294,6 +1437,17 @@ int main(int argc, char** argv) {
             CHECK(model_a.bits != model_b.bits);
             CHECK(ce_model_state(scope_b, model_a, &state) == CE_NOT_FOUND);
             CHECK(ce_model_state(scope_a, model_b, &state) == CE_NOT_FOUND);
+            ce_geometry_desc reused_geometry = geometry;
+            reused_geometry.model_handle = model_a;
+            ce_actor_desc reuse_desc;
+            ce_actor_desc_default(&reuse_desc, sizeof reuse_desc);
+            reuse_desc.name = "reused-model-actor";
+            reuse_desc.guid = "reused-model-actor";
+            reuse_desc.has_geometry = 1;
+            reuse_desc.geometry = reused_geometry;
+            ce_actor reused_actor = {0};
+            CHECK(ce_actor_create(scope_a, &reuse_desc, &reused_actor) == CE_OK);
+            CHECK(ce_actor_destroy(scope_a, reused_actor) == CE_OK);
             CHECK(ce_model_release(scope_a, model_a) == CE_OK);
             CHECK(ce_model_state(scope_a, model_a, &state) == CE_NOT_FOUND);
             CHECK(ce_model_state(scope_b, model_b, &state) == CE_OK);
@@ -1313,6 +1467,30 @@ int main(int argc, char** argv) {
     ce_scene live_scene = {0};
     CHECK(ce_scene_create(&live_desc, &live_scene) == CE_OK);
 
+    ce_actor_desc live_target_desc;
+    ce_actor_desc_default(&live_target_desc, sizeof live_target_desc);
+    live_target_desc.name = "live-trigger-target";
+    live_target_desc.guid = "live-trigger-target";
+    ce_actor live_target = {0};
+    CHECK(ce_actor_create(live_scene, &live_target_desc, &live_target) == CE_OK);
+    ce_actor_desc live_observer_desc;
+    ce_actor_desc_default(&live_observer_desc, sizeof live_observer_desc);
+    live_observer_desc.name = "live-trigger-observer";
+    ce_actor live_observer = {0};
+    CHECK(ce_actor_create(live_scene, &live_observer_desc, &live_observer) == CE_OK);
+    CHECK(ce_tick(0.0) == CE_OK);
+    CHECK(ce_tick(0.0) == CE_OK);
+    CHECK(ce_tick(0.0) == CE_OK);
+    CHECK(ce_tick(0.0) == CE_OK);
+    ce_trigger live_trigger = {0};
+    CHECK(ce_scene_create_trigger(live_scene, live_target, 5.0f, "live-zone",
+                                  &live_trigger) == CE_OK);
+    ce_trigger_events live_events = {0};
+    CHECK(ce_scene_poll_triggers(live_scene, live_observer, &live_events) == CE_OK);
+    size_t live_event_count = 0;
+    CHECK(ce_trigger_events_count(live_events, &live_event_count) == CE_OK);
+    CHECK(live_event_count == 1);
+
     ce_request_exit();
     CHECK(ce_should_exit() == 1);
     CHECK(ce_shutdown() == CE_OK);
@@ -1325,6 +1503,9 @@ int main(int argc, char** argv) {
         char shutdown_name[16];
         size_t shutdown_size = sizeof shutdown_name;
         CHECK(ce_scene_name(live_scene, shutdown_name, &shutdown_size) == CE_NOT_FOUND);
+        size_t shutdown_events = 99;
+        CHECK(ce_trigger_events_count(live_events, &shutdown_events) == CE_NOT_FOUND);
+        CHECK(ce_trigger_events_release(live_events) == CE_NOT_FOUND);
     }
     CHECK(ce_flush() == CE_SHUTTING_DOWN);
     CHECK(ce_initialize(&desc) == CE_UNSUPPORTED);

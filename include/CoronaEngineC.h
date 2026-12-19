@@ -24,22 +24,77 @@
  * CE_BUFFER_TOO_SMALL and writes the required size through inout_size.
  *
  * Handles are session-local, are not pointers, and are invalidated by their
- * owning object's destruction. A zero handle is invalid. Actor, camera, and
- * model handles are also bound to their owning scene: passing one with another
- * scene returns CE_NOT_FOUND. Handle values must not be persisted or passed
- * between processes. The engine is a process singleton:
- * initialize it once, tick it from the host, and shut it down after all other
- * calls have stopped. The scene SDK accepts only scene systems; requesting UI,
- * script, or network systems is rejected by the runtime.
+ * owning object's destruction. A zero handle is invalid. Actor, camera, model,
+ * sound, screenshot, and trigger handles are also bound to their owning scene:
+ * passing one with another scene returns CE_NOT_FOUND. Trigger-event snapshots
+ * are the exception: they are created by ce_scene_poll_triggers, are not
+ * scene-bound, and stay valid until ce_trigger_events_release() or
+ * ce_shutdown(), whichever comes first. A release is consuming; releasing the
+ * same snapshot twice returns CE_NOT_FOUND. Handle values must not be persisted
+ * or passed between processes. The engine is a process singleton:
+ *
+ * initialize it once, tick it from the host, shut it down after all other calls
+ * have stopped, and do not reinitialize it in the same process. The scene SDK
+ * accepts only scene systems; requesting UI, script, or network systems is
+ * rejected by the runtime.
  *
  * Threading follows the C++ SDK: initialization and shutdown are host-thread
  * operations; tick is called by the host on one thread at a time; scene,
  * actor, and camera reads may run on other threads and writes take effect at a
- * later tick. ce_shutdown must not race with other calls.
+ * later tick. ce_shutdown must not race with any other call. Each diagnostic is
+ * per calling thread.
  *
  * ce_last_error() is diagnostic text for the calling thread. It is cleared at
  * the start of every status-returning call and set on failure. Async results
  * carry their own state and must not rely on the thread-local error text.
+ *
+ * Descriptor contract:
+ *   - Descriptors start with ce_header {size, version}. Initialize them with the
+ *     matching ce_*_default(desc, size) before changing fields. The default
+ *     function writes only the declared size and sets header.size to that
+ *     written byte count; header.version is CE_STRUCT_VERSION.
+ *   - A function reads only fields covered by header.size. An older/smaller
+ *     descriptor remains valid; appended fields are ignored. A descriptor larger
+ *     than the library knows keeps its trailing bytes untouched.
+ *   - header.version == 0 is invalid; a version newer than CE_STRUCT_VERSION is
+ *     rejected with CE_UNSUPPORTED.
+ *   - Input strings and pointer arrays are borrowed for the duration of the call
+ *     only. The library copies what it needs before returning.
+ *   - Material and appearance data appended after the Phase 2A actor shape are
+ *     ignored by older libraries and cannot be read back through this header;
+ *     consumers that need cross-version readback should query the returned SDK
+ *     state.
+ *
+ * Semantics worth calling out:
+ *   - ce_actor_material_count()/indices describe stored MaterialOverride rows,
+ *     not mesh material slots. ce_actor_material_get() returns an expanded
+ *     MaterialState; the name is queried separately.
+ *   - ce_actor_material_override_get() sets out->name to NULL and fills only
+ *     scalar/optional fields. Query the name with
+ *     ce_actor_material_override_name() before passing that row back to
+ *     ce_actor_set_material_overrides(); setters require a non-null name.
+ *   - ce_actor_play_animation() returns CE_NOT_READY while the player has no
+ *     ready clip; animation_state and load_status report "none"/"loading"/
+ *     "ready"/"error" without blocking.
+ *   - ce_vision_settings values are a closed set: render_mode is one of
+ *     path_tracing, restir, ssat, progressive_path_tracing, svgf; denoiser is
+ *     one of scene, svgf, reblur, relax. Invalid values return
+ *     CE_INVALID_ARGUMENT.
+ *   - ce_scene_set_environment_with_lighting() with an empty string preserves
+ *     the scene's current authored lighting; it does not clear it.
+ *   - ce_screenshot_desc.timings_path must be a non-null string ("" disables
+ *     timings). A screenshot handle lives until its scene is destroyed or the
+ *     engine is shut down; there is no separate screenshot-release function.
+ *   - ce_trigger_event.id is the SDK trigger id reported by poll_triggers; it is
+ *     not a ce_trigger handle and must not be passed to ce_scene_destroy_trigger().
+ *   - ce_actor_desc.materials/appearance are copied at actor creation. An older
+ *     library that does not know those fields ignores them silently; this ABI
+ *     has no way to report that the fields were not consumed.
+ *
+ * The full reference and the mapping from the C++ scene SDK methods to C ABI
+ * functions (including explicit N/A entries) is shipped with the shared package
+ * as share/doc/corona-sdk/c-abi-reference.md; it is also in the source tree at
+ * docs/c-abi-reference.md.
  */
 
 #include <stddef.h>
@@ -146,6 +201,9 @@ typedef struct ce_mat4 {
     float m[16];
 } ce_mat4;
 
+/* Closed value sets: render_mode = path_tracing | restir | ssat |
+ * progressive_path_tracing | svgf; denoiser = scene | svgf | reblur | relax.
+ * Strings are borrowed for the call. */
 typedef struct ce_vision_settings {
     const char* render_mode; /* borrowed for the call */
     const char* denoiser;
@@ -343,7 +401,7 @@ typedef struct ce_animation_clip_info {
 } ce_animation_clip_info;
 
 typedef struct ce_trigger_event {
-    uint64_t id;
+    uint64_t id; /* TriggerId from the SDK, not a ce_trigger handle */
     uint8_t entered;
 } ce_trigger_event;
 
@@ -417,11 +475,11 @@ typedef struct ce_sound_desc {
 
 typedef struct ce_screenshot_desc {
     ce_header header;
-    const char* path; /* borrowed for the call */
+    const char* path; /* borrowed for the call; "" is rejected */
     ce_camera camera; /* zero = active camera; otherwise a camera in the same scene */
     uint32_t render_frames;
     uint32_t warmup_frames;
-    const char* timings_path;
+    const char* timings_path; /* required, non-null; "" disables timings */
 } ce_screenshot_desc;
 
 typedef struct ce_screenshot_state {
@@ -483,6 +541,7 @@ CE_API ce_status ce_scene_bounds(ce_scene scene, ce_aabb* out_bounds);
 CE_API ce_status ce_scene_assets(ce_scene scene, ce_asset_summary* out_summary);
 CE_API ce_status ce_scene_set_environment(ce_scene scene,
                                           const ce_environment_desc* desc);
+/* An empty authored_lighting string preserves the current authored lighting. */
 CE_API ce_status ce_scene_set_environment_with_lighting(ce_scene scene,
                                                         const ce_environment_desc* desc,
                                                         const char* authored_lighting);
@@ -538,6 +597,11 @@ CE_API ce_status ce_actor_has_body(ce_scene scene, ce_actor actor, uint8_t* out_
 CE_API ce_status ce_actor_get_bounds(ce_scene scene, ce_actor actor, ce_aabb* out_bounds);
 CE_API ce_status ce_actor_get_matrix(ce_scene scene, ce_actor actor, ce_mat4* out_matrix);
 CE_API ce_status ce_actor_set_matrix(ce_scene scene, ce_actor actor, const ce_mat4* matrix);
+/* Material count/index refer to stored MaterialOverride rows, not mesh material
+ * slots. material_get() returns the expanded state without the name; use
+ * material_name() for that. override_get() sets out->name to NULL and fills
+ * scalar/optional fields only; use override_name() before feeding that row back
+ * to a setter. Out-of-range indices return CE_NOT_FOUND. */
 CE_API ce_status ce_actor_material_count(ce_scene scene, ce_actor actor,
                                          uint32_t* out_count);
 CE_API ce_status ce_actor_material_get(ce_scene scene, ce_actor actor, uint32_t index,
@@ -553,6 +617,10 @@ CE_API ce_status ce_actor_material_override_name(ce_scene scene, ce_actor actor,
 CE_API ce_status ce_actor_set_material_overrides(ce_scene scene, ce_actor actor,
                                                  const ce_material_override* overrides,
                                                  uint32_t count);
+/* Animation reads return the SDK snapshot without waiting for a tick; writes
+ * take effect on a later tick. clip_count/indices are zero-based. While the
+ * player has no ready clip, play_animation returns CE_NOT_READY and
+ * load_status reports "loading"/"none"/"error". */
 CE_API ce_status ce_actor_animation_state(ce_scene scene, ce_actor actor,
                                           ce_animation_state* out_state);
 CE_API ce_status ce_actor_animation_current_clip(ce_scene scene, ce_actor actor,

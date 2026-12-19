@@ -111,6 +111,7 @@ void ce_mat4_identity(ce_mat4* matrix) {
 
 void ce_vision_settings_default(ce_vision_settings* settings) {
     if (settings == nullptr) return;
+    *settings = ce_vision_settings{};
     settings->render_mode = "path_tracing";
     settings->denoiser = "scene";
     settings->denoise = 0;

@@ -74,6 +74,7 @@ if(CORONA_SDK_SHARED AND MSVC)
                      "-DSDK_VERSION=${_corona_sdk_sdk_version}"
                      "-DMT=${CMAKE_MT}"
                      "-DRC_COMPILER=${CMAKE_RC_COMPILER}"
+                     "-DPYTHON_EXECUTABLE=${Python_EXECUTABLE}"
                      -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/package_smoke
                      -DINSTALL_DIR=${CMAKE_BINARY_DIR}/sdk-package-smoke
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/package_smoke/run_package_smoke.cmake)
@@ -88,6 +89,7 @@ if(CORONA_SDK_SHARED AND WIN32)
                  COMMAND ${CMAKE_COMMAND}
                          "-DDUMPBIN=${_corona_sdk_dumpbin}"
                          "-DDLL=$<TARGET_FILE:corona_sdk>"
+                         "-DEXPECTED_COUNT=121"
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_shared_exports.cmake)
     endif()
 endif()

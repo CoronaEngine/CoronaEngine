@@ -197,6 +197,9 @@ else()
             DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
             COMPONENT corona-sdk)
 endif()
+install(FILES ${PROJECT_SOURCE_DIR}/docs/c-abi-reference.md
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/corona-sdk
+        COMPONENT corona-sdk)
 configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/corona-sdk-config.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/corona-sdk-config.cmake

@@ -389,5 +389,25 @@ static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::Internal) == CE_IN
               "status mapping changed");
 static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::NotReady) == CE_NOT_READY,
               "status mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Queued) ==
+                  CE_ASSET_QUEUED,
+              "asset state mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Loading) ==
+                  CE_ASSET_LOADING,
+              "asset state mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Ready) == CE_ASSET_READY,
+              "asset state mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Failed) ==
+                  CE_ASSET_FAILED,
+              "asset state mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Static) == CE_BODY_STATIC,
+              "body type mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Dynamic) == CE_BODY_DYNAMIC,
+              "body type mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Phantom) == CE_BODY_PHANTOM,
+              "body type mapping changed");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Kinematic) ==
+                  CE_BODY_KINEMATIC,
+              "body type mapping changed");
 
 }  // namespace Corona::Sdk::CApi
