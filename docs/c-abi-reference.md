@@ -135,7 +135,7 @@ Deferred items are listed at the end.
 | `Engine::initialize(desc)` | `ce_initialize` + `ce_engine_desc_default` | Scene systems only; `CE_SYSTEMS_SCENE` mask rules apply. |
 | `Engine::shutdown()` | `ce_shutdown` | Clears C ABI registries; no reinitialization afterward. |
 | `Engine::tick(dt)` | `ce_tick` | Host thread, one tick at a time. |
-| `Engine::pump_ui()` | N/A | UI is outside the scene C ABI. |
+| `Engine::pump_ui()` | Removed from SDK | UI pumping is a host-layer call (`Corona::Sdk::pump_host_ui`) and is not part of the public C++ SDK or C ABI. |
 | `Engine::flush()` | `ce_flush` | Waits for the current boundary. |
 | `Engine::request_exit()` | `ce_request_exit` | |
 | `Engine::should_exit()` | `ce_should_exit` | |

@@ -112,7 +112,7 @@ add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)
 
 # Instantiating the runtime pulls the FFmpeg-backed parsers transitively; without their DLLs the
 # process blocks on the Windows loader dialog instead of failing, which looks like a hang.
-add_executable(corona_sdk_engine_tests test_engine.cpp)
+add_executable(corona_sdk_engine_tests test_engine.cpp ${PROJECT_SOURCE_DIR}/src/host_ui.cpp)
 if(CORONA_SDK_SHARED)
     target_link_libraries(corona_sdk_engine_tests PRIVATE corona::sdk)
 else()

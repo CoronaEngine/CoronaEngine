@@ -7,6 +7,7 @@
 #include <systems/optics/environment_commands.h>
 #include <engine.h>
 #include <scene_runtime.h>
+#include "engine_impl.h"
 #include "scene_state.h"
 
 #include <algorithm>
@@ -36,30 +37,6 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
 
 
 }  // namespace
-
-struct Engine::Impl {
-#ifdef CORONA_SDK_SCENE_RUNTIME
-    // SHARED SDK：场景专用装配，避免把 UI / Script / CEF / Python 拖进 DLL。
-    std::unique_ptr<Corona::SceneRuntime> owned;
-    Corona::SceneRuntime* runtime = nullptr;
-#else
-    std::unique_ptr<Corona::EngineRuntime> owned;
-    Corona::EngineRuntime* runtime = nullptr;
-#endif
-    std::uint32_t systems = 0;
-    bool started_once = false;  ///< a runtime has been assembled and then torn down
-    /// Guards `scenes`; a Scene's own state is guarded by Scene::Impl::mutex.
-    mutable std::mutex scenes_mutex;
-    std::vector<std::shared_ptr<Scene::Impl>> scenes;
-    /// Serializes the host entries that drive the runtime (`tick` / `flush` / `initialize` /
-    /// `shutdown`). It is not held by the SDK's Scene/Actor/Camera calls, so a scene write never
-    /// waits behind a frame.
-    mutable std::mutex host_mutex;
-    /// Serializes `pump_ui()`; shutdown takes it too, so a frame cannot be pumped into a runtime
-    /// that is being torn down. Never held by `tick()`, which is what lets a host pump on one
-    /// thread and step on another.
-    mutable std::mutex ui_mutex;
-};
 
 Engine::Engine() : impl_(std::make_unique<Impl>()) {}
 
@@ -180,15 +157,6 @@ void Engine::tick(double delta_seconds) {
             std::this_thread::sleep_for(wanted - elapsed);
         }
     }
-}
-
-bool Engine::pump_ui() {
-    if (impl_ == nullptr) return false;
-    // Not the host mutex: the pump must not queue behind a tick, or ticking on a worker thread
-    // would stall the UI.
-    std::lock_guard<std::mutex> ui_lock(impl_->ui_mutex);
-    if (impl_->runtime == nullptr) return false;
-    return impl_->runtime->pump_ui();
 }
 
 Status Engine::flush() {

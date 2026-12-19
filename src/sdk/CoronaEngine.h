@@ -734,12 +734,12 @@ class Scene;
 ///
 /// There is one engine per process - `instance()` hands out the only one. Several worlds at once
 /// are several scenes, not several engines. `tick()` is thread-independent: it steps the engine
-/// and can run on any single thread (concurrent calls are serialized). The UI frame is a separate
-/// entry, `pump_ui()`, which only the thread that called `initialize()` may run because SDL/CEF
-/// are bound to it. Writes land at the next `tick()`. Reads never wait for the DAG: engine state
-/// comes from published snapshots and the SDK's own bookkeeping is serialized by a per-scene
-/// mutex, so `Scene` / `Actor` / `Camera` calls may come from any thread. `shutdown()` runs on the
-/// owner thread, after the frame loop exits.
+/// and can run on any single thread (concurrent calls are serialized). Writes land at the next
+/// `tick()`. Reads never wait for the DAG: engine state comes from published snapshots and the
+/// SDK's own bookkeeping is serialized by a per-scene mutex, so `Scene` / `Actor` / `Camera`
+/// calls may come from any thread. `shutdown()` runs on the owner thread, after the frame loop
+/// exits. A host that assembles a UI owns its per-frame pump; that host capability is not part of
+/// this SDK class.
 class Engine {
    public:
     /// The process-wide engine. Valid from the first call; inert until `initialize()`.
@@ -772,12 +772,6 @@ class Engine {
     /// wait for a frame.
     void tick(double delta_seconds);
 
-    /// Pump the UI frame (SDL/CEF) once. Only the thread that called `initialize()` may call
-    /// this: the UI stack is bound to that thread, and pumping from elsewhere is refused with a
-    /// log line. A scene-only assembly has no UI and returns false. Hosts with a UI call this on
-    /// their UI thread every frame, next to `tick()`.
-    bool pump_ui();
-
     /// Settle pending writes without advancing a frame.
     Status flush();
 
@@ -797,6 +791,8 @@ class Engine {
     [[nodiscard]] std::vector<Scene> scenes() const;
 
    private:
+    friend bool pump_host_ui(Engine& engine);
+
     Engine();
     ~Engine();
 

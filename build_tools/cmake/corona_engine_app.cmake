@@ -34,6 +34,7 @@ function(corona_add_engine_app)
         NAME corona_engine
         SOURCES
             "${APP_SOURCE_DIR}/main.cpp"
+            "${APP_SOURCE_DIR}/host_ui.cpp"
             "${APP_SOURCE_DIR}/startup_config.cpp"
         COPY_ASSETS
     )

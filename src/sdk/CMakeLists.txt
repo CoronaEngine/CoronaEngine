@@ -56,6 +56,7 @@ if(CORONA_SDK_SHARED)
         camera.cpp
         audio.cpp
         scene_state.h
+        engine_impl.h
         $<TARGET_OBJECTS:corona_c_api_objects>
     )
     # The shared SDK is a C ABI product: C++ symbols stay internal and only CE_API
@@ -77,6 +78,7 @@ else()
         camera.cpp
         audio.cpp
         scene_state.h
+        engine_impl.h
     )
 endif()
 
@@ -93,6 +95,7 @@ add_library(corona_sdk_full STATIC
     camera.cpp
     audio.cpp
     scene_state.h
+    engine_impl.h
 )
 add_library(corona::sdk_full ALIAS corona_sdk_full)
 target_include_directories(corona_sdk_full PUBLIC

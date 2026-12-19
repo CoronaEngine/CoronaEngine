@@ -3,10 +3,24 @@
 
 #include <CoronaEngine.h>
 
+#include "host_ui.h"
+
 #include <chrono>
 #include <cstdio>
+#include <type_traits>
+#include <utility>
 
 namespace {
+
+template <typename T, typename = void>
+struct has_pump_ui : std::false_type {};
+
+template <typename T>
+struct has_pump_ui<T, std::void_t<decltype(std::declval<T&>().pump_ui())>> : std::true_type {};
+
+// UI pumping is a host/editor capability, not part of the engine SDK contract.
+static_assert(!has_pump_ui<Corona::Sdk::Engine>::value,
+              "UI pumping must live in the host layer, not on Corona::Sdk::Engine");
 
 int g_failures = 0;
 
@@ -43,8 +57,8 @@ int main() {
     // Initializing again is a no-op, not a second runtime.
     CHECK(Engine::instance().initialize(desc) == Status::Ok);
 
-    // A scene-only assembly has no UI, so pumping is a no-op rather than an error.
-    CHECK(!engine.pump_ui());
+    // A scene-only assembly has no UI, so host pumping is a no-op rather than an error.
+    CHECK(!Corona::Sdk::pump_host_ui(engine));
 
     // The host loop's exit sources: nothing has asked to stop yet, and request_exit() is the
     // one the signal handler uses.
@@ -79,7 +93,7 @@ int main() {
     engine.shutdown();
     CHECK(!static_cast<bool>(engine));
     CHECK(engine.flush() == Status::ShuttingDown);
-    CHECK(!engine.pump_ui());
+    CHECK(!Corona::Sdk::pump_host_ui(engine));
 
     if (g_failures == 0) std::printf("SdkEngineTests: all checks passed\n");
     return g_failures == 0 ? 0 : 1;
