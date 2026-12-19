@@ -1,0 +1,422 @@
+#!/usr/bin/env python3
+"""Compose a Player Runtime with a validated game project.
+
+The engine runtime is a CMake/CPack product (``package-player``); this tool does
+not copy a build directory or compile C++. It verifies the project, copies only
+its runtime payload, writes a manifest and launcher, and optionally creates a
+ZIP that contains the package directory at its root.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+EMBEDDED_PYTHON = ROOT / "embedded_python"
+
+RUNTIME_SCHEMA = "corona.runtime.manifest/1"
+GAME_SCHEMA = "corona.game.manifest/1"
+PROJECT_SCHEMA = "corona.project/1"
+RUNTIME_PRODUCT = "CoronaEngine Player Runtime"
+
+PROJECT_FILES = ("project.json", "game.json")
+PROJECT_DIRS = ("scenes", "assets", "blueprints", "ui")
+RUNTIME_REQUIRED = (
+    "corona_engine.exe",
+    "runtime-manifest.json",
+    "CabbageEditor/main.py",
+    "CabbageEditor/game_runtime.py",
+    "CabbageEditor/host/bootstrap.py",
+    "python-runtime",
+    "web/index.html",
+)
+
+
+class ExportError(RuntimeError):
+    """A refusal the user can fix without a stack trace."""
+
+
+def _read_json(path: Path) -> dict:
+    try:
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        raise ExportError(f"无法读取 JSON 文件 {path}: {error}") from error
+    if not isinstance(document, dict):
+        raise ExportError(f"JSON 文件必须是对象: {path}")
+    return document
+
+
+def _slug(value: str, fallback: str = "game") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", str(value or "")).strip("._-")
+    return cleaned or fallback
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _replace_with_retry(source: Path, target: Path) -> None:
+    """Rename a finished staging path, tolerating transient Windows file locks."""
+    for attempt in range(6):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError as error:
+            if target.exists():
+                raise ExportError(f"输出位置已存在，请先移走或换一个 --out: {target}") from error
+            if attempt == 5:
+                raise ExportError(f"无法写入输出位置 {target}: {error}") from error
+            time.sleep(0.2 * (attempt + 1))
+
+
+def _ensure_embedded_python() -> None:
+    value = str(EMBEDDED_PYTHON)
+    if value not in sys.path:
+        sys.path.insert(0, value)
+
+
+def validate_runtime(runtime: Path) -> dict:
+    """Validate a clean Player Runtime directory and return its manifest."""
+    runtime = runtime.resolve()
+    if not runtime.is_dir():
+        raise ExportError(f"Player Runtime 目录不存在: {runtime}")
+    missing = [name for name in RUNTIME_REQUIRED if not (runtime / name).exists()]
+    if missing:
+        raise ExportError(
+            "Player Runtime 不完整，缺少: " + ", ".join(missing) +
+            "\n请先构建 package-player 并解压运行时 ZIP。")
+    manifest = _read_json(runtime / "runtime-manifest.json")
+    if manifest.get("schema") != RUNTIME_SCHEMA:
+        raise ExportError("runtime-manifest.json 的 schema 不受支持")
+    if manifest.get("product") != RUNTIME_PRODUCT:
+        raise ExportError("该产物不是 CoronaEngine Player Runtime")
+    if not isinstance(manifest.get("version"), str) or not manifest["version"]:
+        raise ExportError("runtime-manifest.json 缺少版本号")
+    if manifest.get("platform") != "windows-x64":
+        raise ExportError(f"不支持的运行时平台: {manifest.get('platform')!r}")
+    listed = manifest.get("files")
+    if not isinstance(listed, list):
+        raise ExportError("runtime-manifest.json 缺少 files 列表")
+    return manifest
+
+
+def _validate_project(project: Path) -> dict:
+    """Parse every scene and the game config, then return export metadata."""
+    project = project.resolve()
+    if not project.is_dir():
+        raise ExportError(f"工程目录不存在: {project}")
+    manifest_path = project / "project.json"
+    if not manifest_path.is_file():
+        raise ExportError(f"不是 CoronaEngine 工程（缺少 project.json）: {project}")
+    _ensure_embedded_python()
+    try:
+        from archive import project_v2
+        from archive.errors import ArchiveParseError
+        from game_controller import load_game_config
+    except ImportError as error:
+        raise ExportError(f"无法加载工程校验器: {error}") from error
+    try:
+        project_manifest = project_v2.load_manifest(project)
+        for scene in project_manifest["scenes"]:
+            project_v2.load_project_scene(project, project_manifest, scene["id"])
+    except ArchiveParseError as error:
+        raise ExportError(f"工程校验失败: {error}") from error
+    if project_manifest.get("schema") != PROJECT_SCHEMA:
+        raise ExportError("project.json 的 schema 不受支持")
+    if not isinstance(project_manifest.get("name"), str) or not project_manifest["name"].strip():
+        raise ExportError("project.json 缺少游戏名 name")
+
+    game_config = None
+    if (project / "game.json").is_file():
+        try:
+            game_config = load_game_config(project)
+        except ValueError as error:
+            raise ExportError(f"game.json 校验失败: {error}") from error
+        if game_config is None:
+            raise ExportError("存在 game.json 但未能解析游戏配置")
+    ui_page = project / "ui" / "index.html"
+    if (project / "ui").exists() and not ui_page.is_file():
+        raise ExportError("工程存在 ui/ 目录，但缺少 ui/index.html")
+    return {
+        "manifest": project_manifest,
+        "game_config": game_config,
+        "ui": "game/ui/index.html" if ui_page.is_file() else None,
+    }
+
+
+def _project_payload(project: Path) -> list[tuple[Path, Path]]:
+    """Return (source, relative) pairs from the project's export whitelist."""
+    project = project.resolve()
+    selected: list[tuple[Path, Path]] = []
+    for name in PROJECT_FILES:
+        path = project / name
+        if path.exists():
+            if not path.is_file():
+                raise ExportError(f"工程文件不是普通文件: {path}")
+            selected.append((path, Path(name)))
+    for directory in PROJECT_DIRS:
+        root = project / directory
+        if not root.exists():
+            continue
+        if not root.is_dir():
+            raise ExportError(f"工程导出目录不是目录: {root}")
+        for path in sorted(root.rglob("*")):
+            if path.is_symlink():
+                raise ExportError(f"工程导出内容不能包含符号链接: {path}")
+            if not path.is_file():
+                continue
+            if path.suffix.lower() in {".pyc", ".pyo"}:
+                continue
+            resolved = path.resolve()
+            try:
+                relative = resolved.relative_to(project)
+            except ValueError as error:
+                raise ExportError(f"工程文件逃逸出工程目录: {path}") from error
+            selected.append((resolved, relative))
+    return selected
+
+
+def _copy_project(project: Path, destination: Path) -> list[dict]:
+    project = project.resolve()
+    destination.mkdir(parents=True, exist_ok=False)
+    files = []
+    for source, relative in _project_payload(project):
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+        files.append({
+            "path": relative.as_posix(),
+            "bytes": target.stat().st_size,
+            "sha256": _sha256(target),
+        })
+    files.sort(key=lambda item: item["path"])
+    return files
+
+
+def _prepare_runtime(runtime: Path, temp_parent: Path) -> tuple[Path, tempfile.TemporaryDirectory | None]:
+    """Accept an extracted runtime directory or a runtime ZIP."""
+    runtime = runtime.resolve()
+    if runtime.is_dir():
+        return runtime, None
+    if runtime.is_file() and runtime.suffix.lower() == ".zip":
+        temporary = tempfile.TemporaryDirectory(prefix="corona-runtime-", dir=str(temp_parent))
+        target = Path(temporary.name) / "runtime"
+        try:
+            with zipfile.ZipFile(runtime) as archive:
+                names = [name for name in archive.namelist() if not name.endswith("/")]
+                top_level = {name.split("/", 1)[0] for name in names}
+                prefix = ""
+                if "runtime-manifest.json" not in names and len(top_level) == 1:
+                    candidate = next(iter(top_level))
+                    if f"{candidate}/runtime-manifest.json" in names:
+                        prefix = candidate + "/"
+                target.mkdir(parents=True)
+                for member in archive.infolist():
+                    if member.is_dir() or not member.filename.startswith(prefix):
+                        continue
+                    relative = member.filename[len(prefix):]
+                    if not relative:
+                        continue
+                    destination = (target / relative).resolve()
+                    if not destination.is_relative_to(target.resolve()):
+                        raise ExportError(f"运行时 ZIP 包含不安全路径: {member.filename}")
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    with archive.open(member) as source, destination.open("wb") as output:
+                        shutil.copyfileobj(source, output)
+        except (OSError, zipfile.BadZipFile) as error:
+            temporary.cleanup()
+            raise ExportError(f"无法解压运行时 ZIP {runtime}: {error}") from error
+        except Exception:
+            temporary.cleanup()
+            raise
+        return target, temporary
+    raise ExportError(f"Player Runtime 必须是目录或 ZIP: {runtime}")
+
+
+def _copy_runtime(runtime: Path, destination: Path) -> None:
+    shutil.copytree(
+        runtime,
+        destination,
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns("README-运行说明.txt"),
+    )
+
+
+def _write_launcher(package: Path) -> None:
+    content = (
+        "@echo off\r\n"
+        "cd /d \"%~dp0\"\r\n"
+        "start \"\" \"corona_engine.exe\" --game \"game\"\r\n"
+    )
+    (package / "启动游戏.cmd").write_bytes(content.encode("utf-8"))
+
+
+def _write_readme(package: Path, name: str, version: str) -> None:
+    content = (
+        f"{name} {version}\r\n"
+        "\r\n"
+        "双击『启动游戏.cmd』启动。\r\n"
+        "游戏 UI 位于 game\\ui\\index.html；没有此文件时使用运行时自带的空白游戏壳。\r\n"
+        "存档与日志位于用户数据目录中的 CoronaEngine\\Games\\<游戏ID>。\r\n"
+        "请保留 game.manifest.json 与 runtime-manifest.json，它们用于识别游戏和运行时版本。\r\n"
+    )
+    (package / "游戏说明.txt").write_bytes(content.encode("utf-8-sig"))
+
+
+def _zip_package(package: Path, archive: Path) -> None:
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    if archive.exists():
+        raise ExportError(f"ZIP 已存在，请先移走或换一个 --out: {archive}")
+    handle = tempfile.NamedTemporaryFile(
+        prefix=archive.name + ".", suffix=".tmp", dir=archive.parent, delete=False)
+    temporary = Path(handle.name)
+    handle.close()
+    try:
+        with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as output:
+            for path in sorted(package.rglob("*")):
+                relative = path.relative_to(package)
+                arcname = (Path(package.name) / relative).as_posix()
+                if path.is_dir():
+                    output.writestr(arcname + "/", b"")
+                elif path.is_file():
+                    output.write(path, arcname)
+        _replace_with_retry(temporary, archive)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def export_game(
+    project: Path,
+    runtime: Path,
+    out: Path,
+    *,
+    name: str | None = None,
+    version: str | None = None,
+    make_zip: bool = False,
+) -> dict:
+    """Export one game package and return a summary dictionary."""
+    project = Path(project).resolve()
+    runtime = Path(runtime).resolve()
+    out = Path(out).resolve()
+
+    project_info = _validate_project(project)
+    runtime_temp = None
+    staging = None
+    archive = out.parent / (out.name + ".zip") if make_zip else None
+    try:
+        if archive is not None and archive.exists():
+            raise ExportError(f"ZIP 已存在，请先移走或换一个 --out: {archive}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        runtime_dir, runtime_temp = _prepare_runtime(runtime, out.parent)
+        runtime_manifest = validate_runtime(runtime_dir)
+        if out.exists():
+            raise ExportError(f"输出位置已存在，请先移走或换一个 --out: {out}")
+
+        project_manifest = project_info["manifest"]
+        game_name = (name or project_manifest["name"]).strip()
+        game_version = (version or "1.0.0").strip()
+        game_id = str(project_manifest.get("id") or project.name)
+        if not game_name or not game_version:
+            raise ExportError("游戏名和版本号不能为空")
+
+        staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=str(out.parent)))
+        _copy_runtime(runtime_dir, staging)
+        project_files = _copy_project(project, staging / "game")
+        _write_launcher(staging)
+        _write_readme(staging, game_name, game_version)
+
+        game_manifest = {
+            "schema": GAME_SCHEMA,
+            "game": {"id": game_id, "name": game_name, "version": game_version},
+            "engine": {
+                "version": runtime_manifest["version"],
+                "revision": runtime_manifest.get("revision", "unknown"),
+                "platform": runtime_manifest["platform"],
+                "configuration": runtime_manifest.get("configuration", ""),
+                "manifest": "runtime-manifest.json",
+            },
+            "project": {
+                "schema": project_manifest["schema"],
+                "startup_scene": project_manifest["startup_scene"],
+                "entry": "game",
+                "files": project_files,
+            },
+            "ui": project_info["ui"],
+        }
+        (staging / "game.manifest.json").write_text(
+            json.dumps(game_manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")
+
+        _replace_with_retry(staging, out)
+        staging = None
+        summary = {
+            "output": str(out),
+            "name": game_name,
+            "version": game_version,
+            "engineVersion": runtime_manifest["version"],
+            "files": len(project_files),
+        }
+        if make_zip:
+            assert archive is not None
+            _zip_package(out, archive)
+            summary["archive"] = str(archive)
+        return summary
+    finally:
+        if runtime_temp is not None:
+            runtime_temp.cleanup()
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+def create_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--project", required=True, type=Path, help="要导出的工程目录")
+    parser.add_argument("--runtime", required=True, type=Path,
+                        help="Player Runtime 目录或 package-player 生成的 ZIP")
+    parser.add_argument("--out", required=True, type=Path, help="输出游戏包目录（必须不存在）")
+    parser.add_argument("--name", help="覆盖游戏显示名（默认读取 project.json）")
+    parser.add_argument("--version", default="1.0.0", help="游戏版本号（默认 1.0.0）")
+    parser.add_argument("--zip", action="store_true", dest="make_zip",
+                        help="同时生成 <out>.zip（包目录位于压缩包根目录）")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = create_parser().parse_args(argv)
+    try:
+        summary = export_game(
+            args.project,
+            args.runtime,
+            args.out,
+            name=args.name,
+            version=args.version,
+            make_zip=args.make_zip,
+        )
+    except ExportError as error:
+        print(f"[export-game] {error}", file=sys.stderr)
+        return 1
+    print(f"[export-game] package: {summary['output']}")
+    print(f"[export-game] game: {summary['name']} {summary['version']} "
+          f"(engine {summary['engineVersion']}, {summary['files']} project files)")
+    if "archive" in summary:
+        print(f"[export-game] archive: {summary['archive']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
