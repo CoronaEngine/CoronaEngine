@@ -45,6 +45,8 @@ public:
     CORONA_GPU_API std::shared_ptr<GpuAllocation> record(
         size_t bytes, const string &name, GpuAllocation::Kind kind = GpuAllocation::Kind::Buffer);
     CORONA_GPU_API std::vector<GpuAllocation> snapshot() const;
+    // Main-device totals span all Horizon users and overlap the logical Vision entries.
+    [[nodiscard]] CORONA_GPU_API HardwareExecutor::DeviceMemoryStats device_memory() const;
     size_t buffer_size() const {
         size_t bytes{};
         for (const auto &entry : snapshot())

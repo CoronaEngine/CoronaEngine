@@ -1931,8 +1931,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
     }
     if (!collision_updates.empty()) {
         Corona::Diagnostics::PhaseScope collision_phase{"Mechanics", "skinned:gpu_collision"};
-        // A shared skin output can change queue-family ownership immediately after
-        // publication. Finish every collision read of it before releasing the lock.
+        // Finish collision reads of shared skinning buffers before releasing
+        // the lock that protects their use by Mechanics and Vision.
         impl_->gpu_collision->update_vertices(collision_updates, shared_collision_input);
     }
 

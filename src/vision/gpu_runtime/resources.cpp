@@ -19,6 +19,9 @@ std::vector<GpuAllocation> MemoryStats::snapshot() const {
         if (auto entry = weak.lock()) result.push_back(*entry);
     return result;
 }
+HardwareExecutor::DeviceMemoryStats MemoryStats::device_memory() const {
+    return HardwareExecutor::deviceMemoryStats();
+}
 
 namespace gpu {
 namespace {
@@ -64,7 +67,7 @@ HardwareImage::Format format_for(PixelStorage storage) {
 HardwareBuffer allocate(size_t count, size_t stride) {
     if (!count) return {};
     // Vision and engine passes now retain the same Vulkan buffer on one device.
-    return HardwareBuffer::privateDeviceLocal(narrow(count), narrow(stride), storage);
+    return HardwareBuffer::deviceLocal(narrow(count), narrow(stride), storage);
 }
 CommandBatch upload(const HardwareBuffer &dst, size_t offset, size_t bytes, const void *source) {
     if (!bytes) return {};

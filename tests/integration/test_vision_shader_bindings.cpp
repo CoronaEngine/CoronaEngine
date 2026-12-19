@@ -273,6 +273,19 @@ void check_texture_stats(Device &device) {
                    live.back().kind == GpuAllocation::Kind::Texture && live.back().size == 8u * sizeof(float4),
                "the live texture must report its name and pixel storage size");
         expect(stats.buffer_size() == buffers, "buffer statistics must exclude texture memory");
+        const auto memory = stats.device_memory();
+        expect(memory.heapBytes && memory.heapBytes == ComputePipeline<>::capabilities().deviceLocalMemoryBytes,
+               "Vision must report the capacity of the main Horizon device");
+        expect(memory.unusedBytes() + memory.allocationBytes == memory.blockBytes,
+               "device-local block space must account for allocations and unused space");
+        expect(stats.snapshot().size() == live.size() && stats.buffer_size() == buffers,
+               "sampling GPU memory must not add logical Vision resources");
+        std::cout << "Device memory: " << memory.blockBytes << " bytes in " << memory.blockCount
+                  << " blocks, " << memory.allocationBytes << " bytes in " << memory.allocationCount
+                  << " allocations, " << memory.unusedBytes() << " bytes unused";
+        if (memory.driver)
+            std::cout << ", driver usage/budget " << memory.driver->usageBytes << "/" << memory.driver->budgetBytes;
+        std::cout << '\n';
     }
     expect(stats.snapshot().size() == count, "texture statistics must expire with the last owner");
     std::cout << "PASS: texture statistics track resource lifetime independently of buffers\n";

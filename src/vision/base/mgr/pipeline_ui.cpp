@@ -202,9 +202,21 @@ void PipelineUI::render_stats(Widgets *widgets) noexcept {
     BindlessStats bindless_stats = pipeline_->bindless_stats();
     size_t tex_slot_mem_size = bindless_stats.texture_slot_mem_size;
     size_t buffer_slot_mem_size = bindless_stats.buffer_slot_mem_size;
-    auto label = ocarina::format("memory stats total is {}", bytes_string(tex_size + buffer_size +
-                                                                          tex_slot_mem_size + buffer_slot_mem_size));
-    widgets->use_window(label, [&] {
+    widgets->use_window("memory stats", [&] {
+        const auto memory = MemoryStats::instance().device_memory();
+        widgets->text(ocarina::format("Vision logical resources and slots {}",
+                                      bytes_string(tex_size + buffer_size + tex_slot_mem_size + buffer_slot_mem_size)));
+        widgets->text(ocarina::format("Main GPU device-local capacity {}", bytes_string(memory.heapBytes)));
+        widgets->text(ocarina::format("VMA reserved {} ({} blocks), allocated {} ({} allocations), unused {}",
+                                      bytes_string(memory.blockBytes), memory.blockCount,
+                                      bytes_string(memory.allocationBytes), memory.allocationCount,
+                                      bytes_string(memory.unusedBytes())));
+        if (memory.driver) {
+            widgets->text(ocarina::format("Driver estimate {} used, budget {}",
+                                          bytes_string(memory.driver->usageBytes), bytes_string(memory.driver->budgetBytes)));
+        } else {
+            widgets->text("Driver usage and budget unavailable");
+        }
         widgets->use_folding_header("texture stats", [&] {
             widgets->text("total texture size is %s", bytes_string(tex_size).c_str());
             for (const auto &data : allocations) {

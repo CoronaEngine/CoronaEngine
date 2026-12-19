@@ -2568,9 +2568,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 }
 
                 // ѡ��������������������ʾ������� surface ר��Ŀ�꣬�����ù�������ͼ��
-                // A visible camera may switch back to this runtime at any time. Keep
-                // its imported bridge alive while the surface exists; closing or
-                // suspending the view clears the surface and releases the bridge.
+                // A visible camera may switch back to this runtime at any time.
+                // Keep its shared display buffer until the view closes or suspends.
                 if (retain_bridge) {
                     if (!runtime.retained_contexts.contains(camera_handle)) {
                         pipeline->commit_command();
@@ -3061,6 +3060,15 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 std::chrono::duration<double, std::milli>(acquired - start).count(),
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - feedback_start).count(),
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+            const auto memory = ocarina::MemoryStats::instance().device_memory();
+            CFW_LOG_INFO("VisionMemoryProfile frame={} camera={} device_local_heap_bytes={} "
+                         "vma_block_bytes={} vma_allocation_bytes={} vma_unused_bytes={} "
+                         "vma_blocks={} vma_allocations={} driver_usage_bytes={} driver_budget_bytes={}",
+                         frame_index, view.camera_handle, memory.heapBytes,
+                         memory.blockBytes, memory.allocationBytes, memory.unusedBytes(),
+                         memory.blockCount, memory.allocationCount,
+                         memory.driver ? std::to_string(memory.driver->usageBytes) : "n/a",
+                         memory.driver ? std::to_string(memory.driver->budgetBytes) : "n/a");
         }
         return fallback_settings;
     };
