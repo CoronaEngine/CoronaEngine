@@ -1,7 +1,7 @@
 #pragma once
 
 // JSON conversion for the engine C ABI host bridge. The bridge speaks only the C ABI types;
-// this module owns the descriptor/result translation that used to live in sdk_json/sdk_schema.
+// this module owns the descriptor/result translation for the engine host bridge.
 #include <CoronaEngineC.h>
 
 #include <nlohmann/json.hpp>

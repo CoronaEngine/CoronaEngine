@@ -2,9 +2,10 @@
 
 #include <dynamic_binding/dynamic_binding.h>
 #include "sdk_bridge.h"
-#include "sdk_json.h"
 #include <CoronaEngine.h>
 #include <systems/optics/vision_settings.h>
+
+#include <nlohmann/json.hpp>
 
 #include <cstdio>
 #include <stdexcept>
@@ -27,7 +28,7 @@ using Corona::DynamicBinding::DynamicFunctionRegistry;
 using Corona::DynamicBinding::DynamicValue;
 using Corona::DynamicBinding::JsonText;
 using Corona::DynamicBinding::prepare_arguments;
-using Corona::Host::Bridge::Json;
+using Json = nlohmann::json;
 
 DynamicValue call(const std::string& name, std::vector<std::optional<DynamicValue>> args = {}) {
     const auto desc = DynamicFunctionRegistry::instance().find(name);
