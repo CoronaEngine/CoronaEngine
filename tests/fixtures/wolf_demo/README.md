@@ -10,6 +10,9 @@ A small playable project used as an engine feature showcase and as the packaging
 - `E` greet the elder wolf
 - `Esc` pause / quit
 
+The HUD page lives at `ui/index.html` and belongs to the project; `run_game.py`
+and the exported package both read it directly.
+
 ## What it exercises
 
 - Engine swept movement (`Actor::move`): floor grounding, collision, jump
@@ -27,11 +30,20 @@ python build_tools/run_game.py --project tests/fixtures/wolf_demo
 
 ## Package
 
+First build the Player Runtime (once per engine version), then export this
+project onto it. The exporter also accepts the runtime ZIP directly.
+
 ```powershell
-python build_tools/pack_game.py --project tests/fixtures/wolf_demo --out build/wolf_demo_package
+cmake --build --preset examples-relwithdebinfo --parallel 12 --target package-player
+.venv\Scripts\python build_tools/export_game.py `
+  --project tests/fixtures/wolf_demo `
+  --runtime build/examples/relwithdebinfo/dist/CoronaEngine-Player-0.5.0-win64.zip `
+  --out build/game/WolfDemo-0.5.0-win64 --version 0.5.0 --zip
 ```
 
-Then run `build/wolf_demo_package/play.bat`.
+Then run `build/game/WolfDemo-0.5.0-win64/启动游戏.cmd`. Saves and logs are
+written to the user data directory (`%LOCALAPPDATA%\CoronaEngine\Games\<project id>`
+on Windows), not into the package.
 
 ## Test
 
