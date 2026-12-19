@@ -79,12 +79,12 @@ void check_resources(Device &device, Stream &stream) {
                actual[56u+i].z == actual[44].x && actual[56u+i].w == actual[43].x, "HLSL gather order");
         expect(std::abs(actual[64u+i].x - .5f) < .001f, "linear clamp sampling");
     }
-    // Public texture reads use the storage format's addressing rules. Horizon
-    // requires valid coordinates, so the NRD view handles border reads.
+    // Each x coordinate selects one R16 texel even when the shader uses uint.
+    // The NRD view handles border reads before accessing the texture.
     auto generic_output = device.create_buffer<uint4>(n);
     Kernel generic_write = [](Texture2DVar texture) {
         Uint i = dispatch_id();
-        texture.write(Uint(65535u - i * 1234u), i, 0u);
+        texture.write(i, 0u, Uint(65535u - i * 1234u));
     };
     Kernel generic_read = [](Var<ImageDesc> descriptor, BufferVar<uint4> out) {
         Uint i = dispatch_id();

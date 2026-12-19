@@ -197,7 +197,7 @@ void FrameBuffer::compile_tone_mapping() noexcept {
         val = apply_exposure(exposure, val);
         val = tone_mapper_->apply(val);
         val.w = 1.f;
-        output.write(val, dispatch_idx().xy());
+        output.write(dispatch_idx().xy(), val);
     };
     tone_mapping_ = device().compile(kernel_tex, "RGBFilm-tone_mapping-tex");
 }
@@ -208,7 +208,7 @@ void FrameBuffer::compile_gamma() noexcept {
         Float4 val = input.read<float4>(dispatch_idx().xy());
         val = linear_to_srgb(val);
         val.w = 1.f;
-        output.write(val, dispatch_idx().xy());
+        output.write(dispatch_idx().xy(), val);
     };
     gamma_correct_ = device().compile(kernel_tex, "FrameBuffer-gamma_correction-tex");
 }
