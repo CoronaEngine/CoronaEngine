@@ -50,7 +50,7 @@ float f16tof32(uint value){return half_to_float(uint16_t(value));}
 }
 ACTUAL_CODEC
 enum class PixelStorage{FLOAT4,HALF4,UINT2};
-struct Texture2D{
+struct GpuTexture2D{
     struct Storage{
         PixelStorage format;
         uint width;
@@ -58,28 +58,28 @@ struct Texture2D{
         std::vector<Uint2> uints;
     };
     std::shared_ptr<Storage> storage;
-    template<class T>T read_native(Uint2 pixel)const{
+    template<class T>T read(Uint2 pixel)const{
         const uint i=pixel.x+pixel.y*storage->width;
         if constexpr(std::is_same_v<T,Float4>)return storage->floats.at(i);
         else return storage->uints.at(i);
     }
-    void write_native(Uint2 pixel,Float4 value)const{
+    void write(Uint2 pixel,Float4 value)const{
         if(storage->format==PixelStorage::HALF4){
             auto half=[](float f){return ocarina::half_to_float(ocarina::float_to_half(f));};
             value={half(value.x),half(value.y),half(value.z),half(value.w)};
         }
         storage->floats.at(pixel.x+pixel.y*storage->width)=value;
     }
-    void write_native(Uint2 pixel,Uint2 value)const{
+    void write(Uint2 pixel,Uint2 value)const{
         storage->uints.at(pixel.x+pixel.y*storage->width)=value;
     }
 };
 struct Device{
     uint bytes_per_cell=0;
-    Texture2D create_texture2d(uint2 extent,PixelStorage format,const std::string&){
+    GpuTexture2D create_texture2d(uint2 extent,PixelStorage format,const std::string&){
         const uint bytes=format==PixelStorage::FLOAT4?16u:8u;
         bytes_per_cell+=bytes;
-        return{std::make_shared<Texture2D::Storage>(Texture2D::Storage{
+        return{std::make_shared<GpuTexture2D::Storage>(GpuTexture2D::Storage{
             format,extent.x,std::vector<Float4>(extent.x*extent.y),std::vector<Uint2>(extent.x*extent.y)})};
     }
 };

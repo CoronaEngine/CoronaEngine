@@ -64,11 +64,6 @@ Diagnostics &diagnostics() {
 }
 } // namespace
 
-const HardwareBuffer &texture_locks() {
-    static auto locks = zeroed(TextureDesc::write_lock_count, sizeof(uint));
-    return locks;
-}
-
 void initialize_diagnostics() { (void)diagnostics(); }
 CommandBatch update_debugger() {
     return upload(diagnostics().debugger, 0, sizeof(DebugData), &Env::debugger().host_data());

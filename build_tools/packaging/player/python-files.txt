@@ -1,0 +1,24 @@
+# Player Runtime Python payload. A trailing slash includes every *.py below
+# that directory. Keep this list limited to modules reachable from host/bootstrap
+# in game mode; editor services and MCP tooling must not be added here.
+main.py
+host/__init__.py
+host/bootstrap.py
+host/loop.py
+host/native.py
+host/logging.py
+host/lifecycle.py
+config/__init__.py
+config/app_config.py
+config/paths_config.py
+config/runtime_config.py
+archive/
+blueprint_runtime.py
+collision.py
+bridge.py
+errors.py
+game_controller.py
+game_paths.py
+game_runtime.py
+project_service.py
+signals.py

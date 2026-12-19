@@ -177,6 +177,10 @@ if(BUILD_CORONA_EXAMPLES)
     # collects the deployed runtime; CPack targets live in corona_packaging.
     include(corona_editor_package)
     corona_install_editor_package()
+    # Player runtime: the engine-side product consumed by game export. It is
+    # distinct from the editor package and is archived by package-player.
+    include(corona_player_package)
+    corona_install_player_package()
 endif()
 
 message(STATUS "[CoronaEngine] Core engine library configured")

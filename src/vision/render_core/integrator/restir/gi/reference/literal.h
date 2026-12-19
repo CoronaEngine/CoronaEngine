@@ -154,7 +154,7 @@ float rg_lit_visibility(float3 start, float3 hit, float3 source, float2 p0,
         int2 cell = int2(floor((projected - float2(rg_lit_subpixel(frame, scale))) / float(scale)));
         if (!rg_lit_in_cells(cell, sampling)) continue;
         uint2 pixel = rg_lit_full_pixel(uint2(cell), frame, scale, extent);
-        float depth = oc_tex2d_read_native_float(depth_tex, int2(pixel));
+        float depth = oc_tex2d_read_float(depth_tex, int2(pixel));
         float inverse_depth = lerp(inverse_start, inverse_end, t);
         float quantized_t = length((float2(pixel) + 0.5 - p0) / float2(extent)) * inverse_segment_length;
         float biased_inverse = lerp(inverse_start, inverse_end, quantized_t);
@@ -176,15 +176,15 @@ void restir_gi_literal_spatial(uint2 pixel, uint frame, uint random_frame, uint 
 #if defined(CORONA_RESTIR_GI_DIAGNOSTIC) && CORONA_RESTIR_GI_DIAGNOSTIC <= 3
     // Diagnostic fresh/fresh_resolve/temporal: keep ping-pong storage valid
     // without changing the reservoir produced by temporal initialization.
-    oc_tex2d_write_native(reservoir_output, int2(pixel), oc_tex2d_read_native_uint2(reservoir_input, int2(pixel)));
+    oc_tex2d_write(reservoir_output, int2(pixel), oc_tex2d_read_uint2(reservoir_input, int2(pixel)));
 #else
     uint2 receiver_pixel = rg_lit_full_pixel(pixel, frame, scale, extent);
-    float receiver_depth = oc_tex2d_read_native_float(depth_tex, int2(receiver_pixel));
+    float receiver_depth = oc_tex2d_read_float(depth_tex, int2(receiver_pixel));
     float3 receiver = rg_lit_reconstruct(receiver_pixel, receiver_depth, raster_to_camera, camera_to_world);
-    float3 view_normal = oc_tex2d_read_native_float4(view_normal_tex, int2(receiver_pixel)).xyz;
+    float3 view_normal = oc_tex2d_read_float4(view_normal_tex, int2(receiver_pixel)).xyz;
     float3 normal = rg_lit_vector(camera_to_world, view_normal);
     float2 center_pixel = float2(receiver_pixel) + 0.5;
-    float2 center_mw = rg_lit_reservoir_mw(oc_tex2d_read_native_uint2(reservoir_input, int2(pixel)));
+    float2 center_mw = rg_lit_reservoir_mw(oc_tex2d_read_uint2(reservoir_input, int2(pixel)));
     float sum = 0.0, stream_count = 0.0, selected_target = 0.0;
     uint selected = 0u;
     uint rng = rg_lit_seed(pixel, random_frame + pass * 123u);
@@ -205,13 +205,13 @@ void restir_gi_literal_spatial(uint2 pixel, uint frame, uint random_frame, uint 
             float2 distance = slot == 0u ? float2(0.0) : sqrt((float(slot) + radius_offset) / float(count)) * radius;
             int2 other = int2(pixel) + int2(float2(cos(angle), sin(angle)) * distance);
             if (!rg_lit_in_cells(other, sampling)) continue;
-            uint2 raw = oc_tex2d_read_native_uint2(reservoir_input, other);
+            uint2 raw = oc_tex2d_read_uint2(reservoir_input, other);
             float2 mw = rg_lit_reservoir_mw(raw);
             if (mw.x <= 0.0) continue;
             uint2 donor_pixel = rg_lit_full_pixel(uint2(other), frame, scale, extent);
-            float donor_depth = oc_tex2d_read_native_float(depth_tex, int2(donor_pixel));
+            float donor_depth = oc_tex2d_read_float(depth_tex, int2(donor_pixel));
             if (donor_depth <= 0.0) continue;
-            float normal_dot = dot(oc_tex2d_read_native_float4(view_normal_tex, int2(donor_pixel)).xyz, view_normal);
+            float normal_dot = dot(oc_tex2d_read_float4(view_normal_tex, int2(donor_pixel)).xyz, view_normal);
             float normal_term = max(0.0, normal_dot + 0.5);
             float relevance = normal_term * normal_term / 2.25;
             if (slot != 0u) {
@@ -221,7 +221,7 @@ void restir_gi_literal_spatial(uint2 pixel, uint frame, uint random_frame, uint 
             if (!(relevance > 0.0)) continue;
             float3 donor = rg_lit_reconstruct(donor_pixel, donor_depth, raster_to_camera, camera_to_world);
             uint2 payload_pixel = rg_lit_payload_pixel(raw.x);
-            RgLiteralSample sample = rg_lit_sample(oc_tex2d_read_native_uint4(sample_tex, int2(payload_pixel)));
+            RgLiteralSample sample = rg_lit_sample(oc_tex2d_read_uint4(sample_tex, int2(payload_pixel)));
             float3 source = rg_lit_reconstruct(rg_lit_full_pixel(payload_pixel, frame, scale, extent), sample.depth, raster_to_camera, camera_to_world);
             float3 hit = source + sample.offset;
             float3 delta = hit - receiver;
@@ -253,7 +253,7 @@ void restir_gi_literal_spatial(uint2 pixel, uint frame, uint random_frame, uint 
     }
     float W = clamp(rg_lit_safe(sum / max(1e-8, stream_count * selected_target)), 0.0, 10.0);
     uint packed_mw = f32tof16(stream_count) | (f32tof16(W) << 16);
-    oc_tex2d_write_native(reservoir_output, int2(pixel), uint2(selected, packed_mw));
+    oc_tex2d_write(reservoir_output, int2(pixel), uint2(selected, packed_mw));
 #endif
 }
 
@@ -272,21 +272,21 @@ float3 restir_gi_literal_resolve(uint2 pixel, uint frame, uint random_frame, uin
     OCTextureDesc depth_tex, OCTextureDesc view_normal_tex, OCTextureDesc world_normal_tex,
     OCTextureDesc sample_tex, OCTextureDesc candidate_hit_tex, OCTextureDesc candidate_radiance_tex,
     OCTextureDesc selected_radiance_tex, OCTextureDesc reservoir_tex) {
-    float receiver_depth = oc_tex2d_read_native_float(depth_tex, int2(pixel));
+    float receiver_depth = oc_tex2d_read_float(depth_tex, int2(pixel));
     if (!(receiver_depth > 0.0)) return float3(0.0);
     float3 receiver = rg_lit_reconstruct(pixel, receiver_depth, raster_to_camera, camera_to_world);
-    float3 normal = rg_lit_normal(oc_tex2d_read_native_uint(world_normal_tex, int2(pixel)));
+    float3 normal = rg_lit_normal(oc_tex2d_read_uint(world_normal_tex, int2(pixel)));
 #if defined(CORONA_RESTIR_GI_DIAGNOSTIC) && CORONA_RESTIR_GI_DIAGNOSTIC >= 3
     // Full-resolution center-only output measures the selected full path;
     // neither a nearby gather nor the near/far fades enter this estimator.
-    uint2 raw = oc_tex2d_read_native_uint2(reservoir_tex, int2(pixel));
+    uint2 raw = oc_tex2d_read_uint2(reservoir_tex, int2(pixel));
     float2 mw = rg_lit_reservoir_mw(raw);
     if (mw.x <= 0.0) return float3(0.0);
     uint2 source_pixel = rg_lit_payload_pixel(raw.x);
-    RgLiteralSample sample = rg_lit_sample(oc_tex2d_read_native_uint4(sample_tex, int2(source_pixel)));
+    RgLiteralSample sample = rg_lit_sample(oc_tex2d_read_uint4(sample_tex, int2(source_pixel)));
     float3 source = rg_lit_reconstruct(source_pixel, sample.depth, raster_to_camera, camera_to_world);
     float3 direction = rg_lit_direction(source + sample.offset - receiver);
-    float3 radiance = oc_tex2d_read_native_float4(selected_radiance_tex, int2(source_pixel)).xyz;
+    float3 radiance = oc_tex2d_read_float4(selected_radiance_tex, int2(source_pixel)).xyz;
     return max(rg_lit_safe3(radiance * (2.0 * max(0.0, dot(normal, direction))) * mw.y), float3(0.0));
 #else
     float3 view_normal = rg_lit_vector(world_to_camera, normal);
@@ -303,12 +303,12 @@ float3 restir_gi_literal_resolve(uint2 pixel, uint frame, uint random_frame, uin
         int2 cell = int2(floor(float2(pixel) / float(scale) + float2(cos(angle), sin(angle)) * radius));
         if (!rg_lit_in_cells(cell, sampling)) continue;
         uint2 donor_pixel = rg_lit_full_pixel(uint2(cell), frame, scale, extent);
-        float donor_depth = oc_tex2d_read_native_float(depth_tex, int2(donor_pixel));
+        float donor_depth = oc_tex2d_read_float(depth_tex, int2(donor_pixel));
         if (donor_depth <= 0.0) continue;
         float3 hit = rg_lit_reconstruct(donor_pixel, donor_depth, raster_to_camera, camera_to_world) +
-            oc_tex2d_read_native_float4(candidate_hit_tex, cell).xyz;
-        float3 radiance = oc_tex2d_read_native_float4(candidate_radiance_tex, cell).xyz;
-        float3 sample_normal = oc_tex2d_read_native_float4(view_normal_tex, int2(donor_pixel)).xyz;
+            oc_tex2d_read_float4(candidate_hit_tex, cell).xyz;
+        float3 radiance = oc_tex2d_read_float4(candidate_radiance_tex, cell).xyz;
+        float3 sample_normal = oc_tex2d_read_float4(view_normal_tex, int2(donor_pixel)).xyz;
         float3 delta = hit - receiver;
         float distance = length(delta);
         float3 direction = rg_lit_direction(delta);
@@ -326,17 +326,17 @@ float3 restir_gi_literal_resolve(uint2 pixel, uint frame, uint random_frame, uin
         int2 cell = int2(floor(float2(pixel) / float(scale) + float2(cos(angle), sin(angle)) * radius));
         if (!rg_lit_in_cells(cell, sampling)) continue;
         uint2 donor_pixel = rg_lit_full_pixel(uint2(cell), frame, scale, extent);
-        float donor_depth = oc_tex2d_read_native_float(depth_tex, int2(donor_pixel));
+        float donor_depth = oc_tex2d_read_float(depth_tex, int2(donor_pixel));
         if (donor_depth <= 0.0) continue;
-        uint2 raw = oc_tex2d_read_native_uint2(reservoir_tex, cell);
+        uint2 raw = oc_tex2d_read_uint2(reservoir_tex, cell);
         float2 mw = rg_lit_reservoir_mw(raw);
         if (mw.x <= 0.0) continue;
         uint2 source_pixel = rg_lit_payload_pixel(raw.x);
-        RgLiteralSample sample = rg_lit_sample(oc_tex2d_read_native_uint4(sample_tex, int2(source_pixel)));
+        RgLiteralSample sample = rg_lit_sample(oc_tex2d_read_uint4(sample_tex, int2(source_pixel)));
         uint2 full_source = rg_lit_full_pixel(source_pixel, frame, scale, extent);
-        float3 sample_normal = oc_tex2d_read_native_float4(view_normal_tex, int2(full_source)).xyz;
+        float3 sample_normal = oc_tex2d_read_float4(view_normal_tex, int2(full_source)).xyz;
         float3 hit = rg_lit_reconstruct(full_source, sample.depth, raster_to_camera, camera_to_world) + sample.offset;
-        float3 radiance = oc_tex2d_read_native_float4(selected_radiance_tex, int2(source_pixel)).xyz;
+        float3 radiance = oc_tex2d_read_float4(selected_radiance_tex, int2(source_pixel)).xyz;
         float3 delta = hit - receiver;
         float distance = length(delta);
         float3 direction = rg_lit_direction(delta);

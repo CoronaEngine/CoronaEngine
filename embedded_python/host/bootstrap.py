@@ -192,7 +192,11 @@ def _drain_signals():
         len(payload or ""))
     try:
         import project_service  # noqa: F401  (registers project.open/save/import/close)
-        import blueprint_service  # noqa: F401  (registers blueprint.list/get/save/delete)
+        if _game_runtime is None:
+            # Player Runtime intentionally has no editor blueprint service. In a
+            # game launch project_service and GameRuntime already registered the
+            # only signals a drain can receive.
+            import blueprint_service  # noqa: F401  (registers blueprint.list/get/save/delete)
         import signals as editor_signals
 
         result = editor_signals.dispatch(name, json.loads(payload) if payload else {})

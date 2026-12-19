@@ -33,7 +33,7 @@ public:
         return all(pixel >= 0) && all(pixel < make_int2(size_));
     }
     [[nodiscard]] Var<T> read_in_bounds(const Int2 &pixel) const {
-        return texture_.read_native<T>(pixel);
+        return texture_.read<T>(pixel);
     }
     [[nodiscard]] Var<T> read(const Int2 &pixel) const {
         // Never issue an out-of-range load, even if the result is discarded.
@@ -43,7 +43,7 @@ public:
         return read_in_bounds(clamped(pixel));
     }
     void write_in_bounds(const Int2 &pixel, const Var<T> &value) const {
-        texture_.write_native(pixel, value);
+        texture_.write(pixel, value);
     }
     void write(const Int2 &pixel, const Var<T> &value) const {
         $if(contains(pixel)) { write_in_bounds(pixel, value); }
@@ -74,7 +74,7 @@ public:
         } else {
             Int2 p = gather_origin(uv);
             auto load = [&](const Int2 &q) -> Float {
-                Float4 value = texture_.read_native<float4>(clamped(q));
+                Float4 value = texture_.read<float4>(clamped(q));
                 return value[component];
             };
             return make_float4(load(p + make_int2(0, 1)), load(p + make_int2(1)),

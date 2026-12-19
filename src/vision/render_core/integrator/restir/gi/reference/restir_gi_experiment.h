@@ -256,9 +256,9 @@ class RestirGIExperiment final : private Toolkit {
             Uint2 pixel=dispatch_idx().xy();
             Uint packed_normal=restir_gi::pack_normal_11_10_11(n.xyz());
             Float3 view_normal=normalize(transform_vector(world_to_camera,restir_gi::unpack_normal_11_10_11(packed_normal)));
-            guide_depth_.write_native(pixel,make_float4(p.w,0.f,0.f,0.f));
-            guide_view_normal_.write_native(pixel,make_float4(view_normal,1.f));
-            guide_world_normal_.write_native(pixel,make_uint4(packed_normal,0u,0u,0u));
+            guide_depth_.write(pixel,make_float4(p.w,0.f,0.f,0.f));
+            guide_view_normal_.write(pixel,make_float4(view_normal,1.f));
+            guide_world_normal_.write(pixel,make_uint4(packed_normal,0u,0u,0u));
         };
         prepare.function()->set_block_dim(8u,8u);
         prepare_=device().compile(prepare,"RestirGI reference surface preparation");
@@ -314,9 +314,9 @@ class RestirGIExperiment final : private Toolkit {
             };
             // W preserves the tracing-origin side exactly. Temporal can rebuild
             // that origin from the same FP32 receiver and primary normal.
-            candidate_hit_.write_native(pixel,make_float4(result.hit_distance.xyz()-receiver.xyz(),offset_side));
-            candidate_radiance_.write_native(pixel,make_float4(result.radiance_count.xyz(),0.f));
-            candidate_normals_.write_native(pixel,make_float4(result.normal_weight.xyz(),result.origin_cosine.w));
+            candidate_hit_.write(pixel,make_float4(result.hit_distance.xyz()-receiver.xyz(),offset_side));
+            candidate_radiance_.write(pixel,make_float4(result.radiance_count.xyz(),0.f));
+            candidate_normals_.write(pixel,make_float4(result.normal_weight.xyz(),result.origin_cosine.w));
             invalidity_.write(index,0.f,false);
         };
         candidates.function()->set_block_dim(8u,8u);
@@ -376,13 +376,13 @@ class RestirGIExperiment final : private Toolkit {
             };
             $if(receiver.w>0.f) {
                 $if((flags&2u)==0u) {
-                    Float4 hit=candidate_hit_.read_native<float4>(pixel);
-                    Float4 secondary_normal=candidate_normals_.read_native<float4>(pixel);
+                    Float4 hit=candidate_hit_.read<float4>(pixel);
+                    Float4 secondary_normal=candidate_normals_.read<float4>(pixel);
                     selected.hit_distance=make_float4(receiver.xyz()+hit.xyz(),0.f);
                     Float3 receiver_position=receiver.xyz();
                     Float3 offset_normal=n*hit.w;
                     selected.origin_cosine=make_float4(Interaction::custom_offset_ray_origin(receiver_position,offset_normal),secondary_normal.w);
-                    selected.radiance_count=make_float4(candidate_radiance_.read_native<float4>(pixel).xyz(),1.f);
+                    selected.radiance_count=make_float4(candidate_radiance_.read<float4>(pixel).xyz(),1.f);
                     selected.normal_weight=make_float4(secondary_normal.xyz(),1.f);
                     selected.light_seed=restir_gi::hash(restir_gi::seed(pixel,frame+multibounce_sample_offset_)^0xa511e9b3u);
                     Float3 dir=restir_gi::direction(selected.hit_distance.xyz()-receiver.xyz());
@@ -438,11 +438,11 @@ class RestirGIExperiment final : private Toolkit {
             selected.radiance_count.w=stored.x;
             selected.normal_weight.w=stored.y;
             current_history.write(pixel,selected);
-            spatial_samples_.write_native(pixel,restir_gi::pack_temporal_output(receiver.w,
+            spatial_samples_.write(pixel,restir_gi::pack_temporal_output(receiver.w,
                 selected.hit_distance.xyz()-receiver.xyz(),restir_gi::luminance(selected.radiance_count.xyz()),
                 selected.normal_weight.xyz()));
-            selected_radiance_.write_native(pixel,make_float4(selected.radiance_count.xyz(),dot(n,dir)));
-            reservoirs_[0].write_native(pixel,restir_gi::pack(Reservoir{restir_gi::pack_pixel(pixel),count,weight}));
+            selected_radiance_.write(pixel,make_float4(selected.radiance_count.xyz(),dot(n,dir)));
+            reservoirs_[0].write(pixel,restir_gi::pack(Reservoir{restir_gi::pack_pixel(pixel),count,weight}));
         };
         temporal.function()->set_block_dim(8u,8u);
         temporal_[phase]=device().compile(temporal,"RestirGI reference temporal reuse");
@@ -496,8 +496,8 @@ class RestirGIExperiment final : private Toolkit {
                 // Uniform-hemisphere candidate estimator before any reuse or
                 // reconstruction. Use the actual proposal's FP32 normal.
                 Float4 receiver=position(pixel,frame);
-                Float3 delta=candidate_hit_.read_native<float4>(pixel).xyz();
-                Float3 radiance=candidate_radiance_.read_native<float4>(pixel).xyz();
+                Float3 delta=candidate_hit_.read<float4>(pixel).xyz();
+                Float3 radiance=candidate_radiance_.read<float4>(pixel).xyz();
                 Float3 result=max(zero_if_nan_inf<Float3>(radiance*(2.f*max(0.f,dot(normal(pixel,frame),restir_gi::direction(delta))))),make_float3(0.f));
                 $if(receiver.w<=0.f) { result=make_float3(0.f); };
                 return result;
@@ -525,11 +525,11 @@ class RestirGIExperiment final : private Toolkit {
                     Float3 receiver_normal=normal(pixel,frame);
                     Float3 hit;
                     if(diagnostic_=="fresh_visible") {
-                        hit=receiver+candidate_hit_.read_native<float4>(pixel).xyz();
+                        hit=receiver+candidate_hit_.read<float4>(pixel).xyz();
                     } else {
-                        auto reservoir=restir_gi::unpack(reservoirs_[2].read_native<uint2>(pixel));
+                        auto reservoir=restir_gi::unpack(reservoirs_[2].read<uint2>(pixel));
                         Uint2 source_pixel=restir_gi::unpack_pixel(reservoir.payload);
-                        auto sample=restir_gi::unpack_temporal_output(spatial_samples_.read_native<uint4>(source_pixel));
+                        auto sample=restir_gi::unpack_temporal_output(spatial_samples_.read<uint4>(source_pixel));
                         hit=reconstruct(source_pixel,sample.depth,raster_to_camera)+sample.hit_offset;
                     }
                     Float3 delta=hit-receiver;
@@ -542,7 +542,7 @@ class RestirGIExperiment final : private Toolkit {
                 };
             }
             if(feedback_) {
-                Float depth=guide_depth_.read_native<float>(pixel);
+                Float depth=guide_depth_.read<float>(pixel);
                 feedback_history_.write((frame&1u)*pixels_+i,make_float4(result,select(depth>0.f,1.f,0.f)),false);
             }
             output.write_radiance(i,make_float4(result*albedo_.read(i,false).xyz(),1.f));

@@ -121,10 +121,12 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 .venv\Scripts\python build_tools\dev.py build corona_engine
 ```
 
-## 打包（CMake / CPack）
+## 打包（CMake / CPack 与游戏导出）
 
-发行包由 CMake install 规则和 CPack 生成；Python 只负责 configure 之前的环境准备。编译时请限制并发，
-例如 `--parallel 12`；下面的 `package-editor` 与 `package-sdk` 目标依赖对应的编译目标。
+编辑器、SDK 和 Player Runtime 三个引擎产品都由 CMake install 规则和 CPack 生成；Python 只负责
+configure 之前的环境准备。游戏包则由 `build_tools/export_game.py` 把已构建的 Player Runtime
+与经过校验的工程数据组合起来，不复制原始构建目录，也不重新编译引擎。编译时请限制并发，例如
+`--parallel 12`；下面的 `package-*` 目标依赖对应的编译目标。
 
 ### 编辑器发行包
 
@@ -175,6 +177,41 @@ target_link_libraries(app PRIVATE corona::sdk)
   不能独立链接；`package-sdk` 目标也只在该选项为 ON 时存在。
 - 安装组件为 `corona-sdk`（PDB 单独为 `corona-sdk-symbols`）；`corona::sdk_full` 是树内完整宿主形态，
   不随 SDK 包发布。
+
+### Player Runtime 与游戏导出
+
+Player Runtime 是给游戏导出消费的运行时产品，不包含编辑器前端、编辑器 Python 服务、MCP 工具或
+Node 依赖。它由 `corona-player` 安装组件生成，并通过 `package-player` 打成 ZIP：
+
+```powershell
+cmake --preset examples-release
+cmake --build --preset examples-release --parallel 12 --target package-player
+```
+
+产物是 `build/examples/release/dist/CoronaEngine-Player-0.5.0-win64.zip`。运行时 Python 文件由
+`build_tools/packaging/player/python-files.txt` 显式列出，避免重新引入编辑器模块。
+
+游戏导出接收 Player Runtime 的 ZIP 或解压目录，以及一个 v2 工程：
+
+```powershell
+.venv\Scripts\python build_tools/export_game.py `
+  --project tests/fixtures/wolf_demo `
+  --runtime build/examples/release/dist/CoronaEngine-Player-0.5.0-win64.zip `
+  --out dist/WolfDemo-1.0.0-win64 --version 1.0.0 --zip
+```
+
+- 导出前会解析工程的全部场景、校验 `game.json` 和资源，并检查 `ui/index.html`；工程必须有
+  `project.json`，`ui/` 存在时必须有入口页面。
+- 导出只复制显式白名单：`project.json`、可选的 `game.json`、`scenes/`、`assets/`、`blueprints/`
+  和 `ui/`。`.git`、缓存、源码和其他开发文件不会进入游戏包。
+- 导出的清单是 `game.manifest.json`，记录游戏版本、引擎版本、启动场景和工程文件哈希；包内同时
+  带 Player Runtime 的 `runtime-manifest.json`。启动脚本使用 `corona_engine.exe --game game`。
+- 游戏 UI 直接读取 `game/ui/index.html`；没有工程 UI 时回退到运行时自带的空白壳页面。游戏模式
+  不会替换或修改部署目录里的编辑器页面。
+- 存档和日志写入用户数据目录，Windows 默认为
+  `%LOCALAPPDATA%\CoronaEngine\Games\<项目 ID>\`，`CORONA_GAME_USER_DIR` 可覆盖这个位置。因此
+  游戏包可以放在只读目录中运行。
+- 若输出目录已存在，导出器会拒绝覆盖；需要重新导出时先移走旧目录或换一个 `--out`。
 
 ## 构建系统目录
 

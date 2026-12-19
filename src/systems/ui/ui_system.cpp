@@ -10,6 +10,7 @@
 #include <systems/ui/ui_commands.h>
 #include <systems/ui/ui_system.h>
 #include <utils/runtime_paths.h>
+#include <game_launch.h>
 
 #include <algorithm>
 #include <atomic>
@@ -29,7 +30,7 @@ namespace Corona::Systems {
 namespace {
 
 std::filesystem::path find_frontend_index_path() {
-    return Utils::editor_directory() / "Frontend" / "dist" / "index.html";
+    return GameLaunch::frontend_index_path();
 }
 
 void create_initial_frontend_tab(SDL_Window* window) {

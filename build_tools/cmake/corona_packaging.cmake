@@ -8,6 +8,7 @@
 #
 #   package-editor      -> dist/CoronaEngine-Editor-<version>-win64.zip
 #   package-editor-sfx  -> dist/CoronaEngine-Editor-<version>-win64-Setup.exe
+#   package-player      -> dist/CoronaEngine-Player-<version>-win64.zip
 #   package-sdk         -> dist/corona-sdk-<version>-win64.zip   (shared SDK only)
 #
 # The package targets depend on the artifacts they need, so a plain
@@ -71,10 +72,29 @@ if(TARGET corona_engine)
         USES_TERMINAL
         VERBATIM
         COMMENT "Building the CoronaEngine editor 7-Zip SFX installer")
+
+    set(_corona_cpack_player "${CMAKE_BINARY_DIR}/CPackConfig-player.cmake")
+    file(WRITE "${_corona_cpack_player}"
+        "include(\"${_corona_cpack_base}\")\n"
+        "set(CPACK_GENERATOR \"ZIP\")\n"
+        "set(CPACK_COMPONENTS_ALL \"corona-player\")\n"
+        "set(CPACK_INSTALL_CMAKE_PROJECTS \"${CMAKE_BINARY_DIR};CoronaEngine;corona-player;/\")\n"
+        "set(CPACK_PACKAGE_FILE_NAME \"CoronaEngine-Player-${PROJECT_VERSION}-win64\")\n"
+        "set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)\n"
+        "set(CPACK_PACKAGE_DIRECTORY \"${CMAKE_BINARY_DIR}/dist\")\n")
+
+    add_custom_target(package-player
+        COMMAND "${CMAKE_CPACK_COMMAND}" --config "${_corona_cpack_player}" -C "$<CONFIG>"
+        DEPENDS corona_engine
+        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+        USES_TERMINAL
+        VERBATIM
+        COMMENT "Packaging the CoronaEngine Player Runtime ZIP with CPack")
 else()
     # A previous configure may have produced these wrappers; drop them so a
     # stale config file cannot package a component that no longer exists.
     file(REMOVE "${CMAKE_BINARY_DIR}/CPackConfig-editor.cmake")
+    file(REMOVE "${CMAKE_BINARY_DIR}/CPackConfig-player.cmake")
 endif()
 
 if(CORONA_SDK_SHARED AND TARGET corona_sdk)
