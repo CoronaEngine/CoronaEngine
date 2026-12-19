@@ -66,6 +66,11 @@
  *     state.
  *
  * Semantics worth calling out:
+ *   - ce_engine_scene_count()/ce_engine_scene_at() enumerate the engine's live
+ *     scene list, including scenes created outside this ABI. A scene handle is a
+ *     stable token while that scene is alive; if the engine destroys the scene,
+ *     the handle becomes invalid and subsequent calls return CE_NOT_FOUND. The C
+ *     ABI does not own or create scene objects itself.
  *   - ce_actor_material_count()/indices describe stored MaterialOverride rows,
  *     not mesh material slots. ce_actor_material_get() returns an expanded
  *     MaterialState; the name is queried separately.

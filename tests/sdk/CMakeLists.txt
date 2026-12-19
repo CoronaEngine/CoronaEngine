@@ -96,6 +96,16 @@ endif()
 
 # The C++ SDK is not a shared ABI product: these consumers run against the static/full SDK.
 if(NOT CORONA_SDK_SHARED)
+add_executable(corona_sdk_c_api_scene_tests test_c_api_scene.cpp)
+target_compile_features(corona_sdk_c_api_scene_tests PRIVATE cxx_std_20)
+target_link_libraries(corona_sdk_c_api_scene_tests PRIVATE
+    corona::sdk CoronaEngine corona_c_api_objects)
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_c_api_scene_tests)
+endif()
+add_test(NAME SdkCApiSceneTests COMMAND corona_sdk_c_api_scene_tests)
+set_tests_properties(SdkCApiSceneTests PROPERTIES TIMEOUT 180)
+
 add_executable(corona_sdk_types_tests test_types.cpp)
 target_link_libraries(corona_sdk_types_tests PRIVATE corona::sdk)
 add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)

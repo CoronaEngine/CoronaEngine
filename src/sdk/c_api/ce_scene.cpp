@@ -50,7 +50,7 @@ ce_status ce_engine_scene_count(size_t* out_count) {
         if (out_count == nullptr) {
             return CApi::fail(CE_INVALID_ARGUMENT, "scene count output is required");
         }
-        *out_count = CApi::scene_registry().count();
+        *out_count = Engine::instance().scenes().size();
         return CE_OK;
     });
 }
@@ -60,9 +60,14 @@ ce_status ce_engine_scene_at(size_t index, ce_scene* out_scene) {
         if (out_scene == nullptr) {
             return CApi::fail(CE_INVALID_ARGUMENT, "scene output is required");
         }
-        std::uint64_t handle = 0;
-        if (!CApi::scene_registry().at(index, handle)) {
+        *out_scene = ce_scene{0};
+        const std::vector<Scene> scenes = Engine::instance().scenes();
+        if (index >= scenes.size()) {
             return CApi::fail(CE_NOT_FOUND, "scene index is out of range");
+        }
+        const std::uint64_t handle = CApi::scene_registry().get_or_add(scenes[index]);
+        if (handle == 0) {
+            return CApi::fail(CE_NOT_FOUND, "scene is no longer alive");
         }
         out_scene->bits = handle;
         return CE_OK;
@@ -94,10 +99,14 @@ ce_status ce_scene_create(const ce_scene_desc* desc, ce_scene* out_scene) {
         Scene scene = std::move(created).value();
         std::uint64_t handle = 0;
         try {
-            handle = CApi::scene_registry().add(scene);
+            handle = CApi::scene_registry().get_or_add(scene);
         } catch (...) {
             (void)Engine::instance().destroy_scene(scene);
             return CApi::fail(CE_INTERNAL, "scene registry allocation failed");
+        }
+        if (handle == 0) {
+            (void)Engine::instance().destroy_scene(scene);
+            return CApi::fail(CE_INTERNAL, "scene handle could not be assigned");
         }
         out_scene->bits = handle;
         return CE_OK;

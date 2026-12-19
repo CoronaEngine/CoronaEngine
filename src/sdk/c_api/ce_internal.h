@@ -41,18 +41,24 @@ ce_status guarded(Fn&& fn) noexcept {
     }
 }
 
+// Maps engine scenes to opaque C ABI handles. The engine's scene list is the
+// authority; this table never owns or enumerates the scene set.
 class SceneRegistry {
    public:
-    std::uint64_t add(Corona::Sdk::Scene scene);
+    std::uint64_t get_or_add(Corona::Sdk::Scene scene);
     bool find(std::uint64_t handle, Corona::Sdk::Scene& out) const;
     bool remove(std::uint64_t handle, Corona::Sdk::Scene& out);
     void clear();
-    std::size_t count() const;
-    bool at(std::size_t index, std::uint64_t& out_handle) const;
 
    private:
+    struct Entry {
+        Corona::Sdk::Scene scene;
+        std::uint64_t identity = 0;
+    };
+
     mutable std::mutex mutex_;
-    std::map<std::uint64_t, Corona::Sdk::Scene> scenes_;
+    std::map<std::uint64_t, Entry> scenes_;
+    std::map<std::uint64_t, std::uint64_t> scene_index_;
     std::uint64_t next_handle_ = 1;
 };
 

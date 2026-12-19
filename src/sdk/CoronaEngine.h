@@ -505,6 +505,10 @@ class Scene {
     /// answers "did anything change under me".
     [[nodiscard]] std::uint64_t revision() const;
 
+    /// Internal engine identity for the C ABI adapter; 0 for an empty or destroyed scene.
+    /// This is not part of the stable C ABI and must not be exposed through the public header.
+    [[nodiscard]] std::uint64_t internal_id() const;
+
     // ---- entities -------------------------------------------------------------------
     Result<Actor> create_actor(const ActorDesc& desc);
 

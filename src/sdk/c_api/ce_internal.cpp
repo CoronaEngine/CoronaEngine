@@ -2,7 +2,6 @@
 
 #include <cstdio>
 #include <cstring>
-#include <iterator>
 
 namespace {
 
@@ -63,10 +62,24 @@ ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_si
     return CE_OK;
 }
 
-std::uint64_t SceneRegistry::add(Corona::Sdk::Scene scene) {
+std::uint64_t SceneRegistry::get_or_add(Corona::Sdk::Scene scene) {
+    const std::uint64_t identity = scene.internal_id();
+    if (identity == 0) return 0;
+
     std::lock_guard<std::mutex> lock(mutex_);
+    const auto existing = scene_index_.find(identity);
+    if (existing != scene_index_.end()) {
+        const auto entry = scenes_.find(existing->second);
+        if (entry != scenes_.end() && entry->second.scene.internal_id() != 0) {
+            return entry->first;
+        }
+        if (entry != scenes_.end()) scenes_.erase(entry);
+        scene_index_.erase(existing);
+    }
+
     const std::uint64_t handle = next_handle_++;
-    scenes_.emplace(handle, std::move(scene));
+    scenes_.emplace(handle, Entry{std::move(scene), identity});
+    scene_index_.emplace(identity, handle);
     return handle;
 }
 
@@ -74,7 +87,7 @@ bool SceneRegistry::find(std::uint64_t handle, Corona::Sdk::Scene& out) const {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = scenes_.find(handle);
     if (found == scenes_.end()) return false;
-    out = found->second;
+    out = found->second.scene;
     return true;
 }
 
@@ -82,7 +95,8 @@ bool SceneRegistry::remove(std::uint64_t handle, Corona::Sdk::Scene& out) {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto found = scenes_.find(handle);
     if (found == scenes_.end()) return false;
-    out = found->second;
+    out = found->second.scene;
+    scene_index_.erase(found->second.identity);
     scenes_.erase(found);
     return true;
 }
@@ -90,20 +104,7 @@ bool SceneRegistry::remove(std::uint64_t handle, Corona::Sdk::Scene& out) {
 void SceneRegistry::clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     scenes_.clear();
-}
-
-std::size_t SceneRegistry::count() const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    return scenes_.size();
-}
-
-bool SceneRegistry::at(std::size_t index, std::uint64_t& out_handle) const {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (index >= scenes_.size()) return false;
-    auto it = scenes_.begin();
-    std::advance(it, static_cast<std::ptrdiff_t>(index));
-    out_handle = it->first;
-    return true;
+    scene_index_.clear();
 }
 
 std::uint64_t ObjectRegistry::add_actor(std::uint64_t scene, std::uint64_t sdk) {
@@ -359,9 +360,18 @@ ce_status lookup_scene(ce_scene handle, Corona::Sdk::Scene& out) {
     if (handle.bits == 0) {
         return fail(CE_INVALID_ARGUMENT, "scene handle is invalid");
     }
-    if (!scene_registry().find(handle.bits, out)) {
+    Corona::Sdk::Scene candidate;
+    if (!scene_registry().find(handle.bits, candidate)) {
+        object_registry().remove_scene(handle.bits);
         return fail(CE_NOT_FOUND, "scene handle was not found");
     }
+    if (candidate.internal_id() == 0) {
+        Corona::Sdk::Scene removed;
+        (void)scene_registry().remove(handle.bits, removed);
+        object_registry().remove_scene(handle.bits);
+        return fail(CE_NOT_FOUND, "scene handle is stale");
+    }
+    out = candidate;
     return CE_OK;
 }
 

@@ -141,7 +141,7 @@ Deferred items are listed at the end.
 | `Engine::should_exit()` | `ce_should_exit` | |
 | `Engine::create_scene(desc)` | `ce_scene_create` + `ce_scene_desc_default` | |
 | `Engine::destroy_scene(scene)` | `ce_scene_destroy` | |
-| `Engine::scenes()` | `ce_engine_scene_count` / `ce_engine_scene_at` | Enumerates C ABI-created scenes only; C++-created scenes are not exposed by this registry. |
+| `Engine::scenes()` | `ce_engine_scene_count` / `ce_engine_scene_at` | Enumerates the engine's live scene list, including scenes created through C++; scene handles are stable engine-owned tokens and become invalid after engine-side destruction. |
 | Engine constructor | N/A | Singleton. |
 | `ce_abi_version`, `ce_initialized`, `ce_status_string`, `ce_last_error` | C-only diagnostics | Not C++ SDK methods; described in the header. |
 
@@ -257,7 +257,7 @@ lifecycle, descriptor, enumeration and snapshot helpers:
 | `ce_engine_desc_default`, `ce_scene_desc_default`, `ce_geometry_desc_default`, `ce_actor_desc_default`, `ce_camera_desc_default` | Versioned descriptor initialization. |
 | `ce_mechanics_desc_default`, `ce_mechanics_state_default`, `ce_move_input_default`, `ce_environment_desc_default`, `ce_vision_settings_default`, `ce_mat4_identity` | Value/default helpers. |
 | `ce_sound_desc_default`, `ce_screenshot_desc_default`, `ce_material_texture_default`, `ce_material_slot_default`, `ce_principled_desc_default`, `ce_material_override_default` | Value/default helpers for the Phase 2B/2C types. |
-| `ce_engine_scene_count`, `ce_engine_scene_at` | Enumerate scenes created through the C ABI registry. |
+| `ce_engine_scene_count`, `ce_engine_scene_at` | Query the engine's authoritative scene list and map each live scene to a `ce_scene` handle. |
 | `ce_trigger_events_count`, `ce_trigger_events_get`, `ce_trigger_events_name`, `ce_trigger_events_target`, `ce_trigger_events_release` | Inspect/release a `ce_scene_poll_triggers()` snapshot. |
 | `ce_model_import`, `ce_model_state`, `ce_model_release` | Map `Scene::import_model` / `model_state` / `release_model`; handles are scene-scoped. |
 
