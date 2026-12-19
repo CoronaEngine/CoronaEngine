@@ -18,10 +18,11 @@
 #include <utility>
 #include <vector>
 
+#include "sdk_bridge.h"
 #include "sdk_json.h"
 #include "sdk_schema.h"
 
-namespace Corona::Sdk::Bridge {
+namespace Corona::Host::Bridge {
 namespace {
 
 using Systems::UI::DynamicArgs;
@@ -1107,7 +1108,7 @@ void uninstall() {
     g_registered.clear();
 }
 
-}  // namespace Corona::Sdk::Bridge
+}  // namespace Corona::Host::Bridge
 
 
 

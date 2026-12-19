@@ -21,13 +21,13 @@ void check(bool condition, const char* what, int line) {
 
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
-using Corona::Sdk::Bridge::actor_desc_from;
-using Corona::Sdk::Bridge::as_int;
-using Corona::Sdk::Bridge::as_id;
-using Corona::Sdk::Bridge::Json;
-using Corona::Sdk::Bridge::material_from;
-using Corona::Sdk::Bridge::to_json;
-using Corona::Sdk::Bridge::transform_from;
+using Corona::Host::Bridge::actor_desc_from;
+using Corona::Host::Bridge::as_int;
+using Corona::Host::Bridge::as_id;
+using Corona::Host::Bridge::Json;
+using Corona::Host::Bridge::material_from;
+using Corona::Host::Bridge::to_json;
+using Corona::Host::Bridge::transform_from;
 
 void test_transform_roundtrip() {
     Corona::Sdk::Transform transform{};

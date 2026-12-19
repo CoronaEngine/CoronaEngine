@@ -4,6 +4,7 @@
 // 这不是 ctest 用例：它启动 CEF 和引擎，耗时以秒计，适合手动或发布前跑一遍。
 
 #include <CoronaEngine.h>
+#include "sdk_bridge.h"
 #include <systems/ui/cef/cef_runtime.h>
 
 #include <include/cef_command_line.h>
@@ -86,7 +87,7 @@ int main(int argc, char* argv[]) {
         return *exit_code;
     }
 
-    Bridge::install();
+    Corona::Host::Bridge::install();
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);

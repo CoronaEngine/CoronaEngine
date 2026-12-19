@@ -6,6 +6,7 @@
 // whole path: mailbox -> signals -> project_service -> dynamic registry -> SDK -> writer.
 
 #include <CoronaEngine.h>
+#include "sdk_bridge.h"
 #include <systems/common/editor_signal.h>
 
 #include <Python.h>
@@ -132,12 +133,12 @@ int main() {
     step("engine initialized");
     CHECK(engine_status == Status::Ok);
     if (engine_status != Status::Ok) return 1;
-    Bridge::install();
+    Corona::Host::Bridge::install();
     // Every exit path must tear the runtime down: a bare return from main leaves the engine's
     // worker threads running into process teardown.
     struct RuntimeGuard {
         ~RuntimeGuard() {
-            Corona::Sdk::Bridge::uninstall();
+            Corona::Host::Bridge::uninstall();
             Corona::Sdk::Engine::instance().shutdown();
         }
     } guard;

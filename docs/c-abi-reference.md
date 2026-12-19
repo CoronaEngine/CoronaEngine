@@ -264,7 +264,9 @@ lifecycle, descriptor, enumeration and snapshot helpers:
 ## Explicitly Not Applicable / Deferred
 
 - UI, Script and Network systems, CEF, custom UI callbacks and the full-host
-  surface are outside the scene C ABI.
+  surface are outside the scene C ABI. UI pumping and the CEF dynamic bridge
+  (`Corona::Host::Bridge`) are host-layer capabilities and no longer part of the
+  C++ SDK.
 - Callbacks, function-pointer dispatch tables and callback-based async results
   are not part of version 1. Async state is queried through the dedicated
   functions.
@@ -274,7 +276,8 @@ lifecycle, descriptor, enumeration and snapshot helpers:
   `Actor::id()`, `Camera::id()`) are intentionally not exposed; use C handles and
   the count/at/by-guid queries.
 - A C++ shared-library ABI and a C++ convenience wrapper are not promised; the
-  C++ SDK remains the source-level/tree/full-host interface.
+  C++ SDK remains the tree-internal source-level scene interface. Editor/host
+  integrations (UI pump, CEF bridge) live outside it.
 - The static SDK archive does not promise the C ABI. The C ABI object library is
   linked into the shared `corona_sdk.dll` and the tree-internal bridge/tests.
 - The C++ source SDK header is `src/sdk/CoronaEngine.h` and is tree-internal; the

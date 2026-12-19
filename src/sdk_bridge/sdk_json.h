@@ -10,7 +10,10 @@
 #include <cstdint>
 #include <string>
 
-namespace Corona::Sdk::Bridge {
+namespace Corona::Host::Bridge {
+
+// The bridge is host code and names SDK values directly; it is not part of Corona::Sdk.
+using namespace Corona::Sdk;
 
 using Json = nlohmann::json;
 
@@ -70,4 +73,4 @@ Json to_json(const AnimationState& value);
 Json to_json(const ActorDesc& value);
 ActorDesc actor_desc_from(const Json& value);
 
-}  // namespace Corona::Sdk::Bridge
+}  // namespace Corona::Host::Bridge

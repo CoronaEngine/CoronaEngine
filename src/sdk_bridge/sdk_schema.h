@@ -24,7 +24,7 @@
 #include <utility>
 #include <vector>
 
-namespace Corona::Sdk::Bridge {
+namespace Corona::Host::Bridge {
 
 template <class Owner, class Member>
 struct field_descriptor {
@@ -577,4 +577,4 @@ T decode_json(const Json& in) {
     return result;
 }
 
-}  // namespace Corona::Sdk::Bridge
+}  // namespace Corona::Host::Bridge

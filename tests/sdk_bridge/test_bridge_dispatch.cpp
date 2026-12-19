@@ -1,6 +1,7 @@
 // SDK 接口经桥接层：install() 之后直接按名字派发，验证 49 个方法里的场景/actor 主链路。
 
 #include <dynamic_binding/dynamic_binding.h>
+#include "sdk_bridge.h"
 #include "sdk_json.h"
 #include <CoronaEngine.h>
 #include <systems/optics/vision_settings.h>
@@ -26,7 +27,7 @@ using Corona::DynamicBinding::DynamicFunctionRegistry;
 using Corona::DynamicBinding::DynamicValue;
 using Corona::DynamicBinding::JsonText;
 using Corona::DynamicBinding::prepare_arguments;
-using Corona::Sdk::Bridge::Json;
+using Corona::Host::Bridge::Json;
 
 DynamicValue call(const std::string& name, std::vector<std::optional<DynamicValue>> args = {}) {
     const auto desc = DynamicFunctionRegistry::instance().find(name);
@@ -67,7 +68,7 @@ bool throws(const std::function<void()>& action) {
 int main(int argc, char** argv) {
     using namespace Corona::Sdk;
 
-    Corona::Sdk::Bridge::install();
+    Corona::Host::Bridge::install();
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
@@ -392,7 +393,7 @@ int main(int argc, char** argv) {
     call("scene.destroy", {std::int64_t{scene}});
     check(json_of(call("scene.list")).empty(), "scene.destroy removes it");
 
-    Corona::Sdk::Bridge::uninstall();
+    Corona::Host::Bridge::uninstall();
     check(DynamicFunctionRegistry::instance().size() == 0, "uninstall clears the registry");
 
     Engine::instance().shutdown();
