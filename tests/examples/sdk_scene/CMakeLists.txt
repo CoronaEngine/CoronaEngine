@@ -1,5 +1,5 @@
-# The scene SDK consumer: it includes only <CoronaEngine.h> and links only
-# corona::sdk. It doubles as the packaging smoke test.
+# Tree-internal C++ scene SDK consumer: it includes <CoronaEngine.h> from the
+# internal include path and links only corona::sdk.
 if(CORONA_SDK_SHARED)
     return()
 endif()

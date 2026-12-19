@@ -1,9 +1,13 @@
 #pragma once
 
 // ============================================================================
-// CoronaEngine public API - the one header a consumer needs.
+// CoronaEngine C++ scene SDK API (tree-internal).
 //
-// Everything reachable from here is the stable scene SDK surface: the process-wide
+// This header is the source-level C++ SDK used inside the repository and by the
+// full-host build; it is not installed and is not part of the shared C ABI.
+// External consumers use the pure C header include/CoronaEngineC.h.
+//
+// Everything reachable from here is the scene SDK surface: the process-wide
 // engine, scenes, actors, cameras and the value types they exchange. No engine-internal
 // header and no third-party dependency other than ktm is exposed.
 // ============================================================================

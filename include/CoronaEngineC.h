@@ -7,7 +7,7 @@
  * CoronaEngine scene SDK - stable C ABI.
  *
  * This header is pure C. It never includes a C++ or engine-internal header.
- * The C ABI wraps the public C++ scene SDK; objects are addressed by opaque
+ * The C ABI wraps the tree-internal C++ scene SDK (src/sdk/CoronaEngine.h); objects are addressed by opaque
  * 64-bit handles, operations return ce_status, and values are written through
  * output parameters.
  *

@@ -55,10 +55,12 @@ add_library(CoronaEngine STATIC
 
 add_library(corona::engine ALIAS CoronaEngine)
 
-# 设置包含目录：include/ 只有公共 SDK 头 CoronaEngine.h，引擎内部头按模块放在 src/ 下。
+# 设置包含目录：include/ 只有公开的 C ABI 头 CoronaEngineC.h；C++ SDK 头位于
+# src/sdk/CoronaEngine.h（树内使用），其余引擎内部头按模块放在 src/ 下。
 target_include_directories(CoronaEngine PUBLIC
         ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/src
+        ${PROJECT_SOURCE_DIR}/src/sdk
 )
 
 # CoronaEngine's public system headers include Helicon-generated shader headers.
@@ -157,7 +159,7 @@ if (BUILD_CORONA_EDITOR)
 endif ()
 
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
-add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngine.h)
+add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
 add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
 
 # ==============================================================================

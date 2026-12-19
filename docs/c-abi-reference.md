@@ -277,3 +277,6 @@ lifecycle, descriptor, enumeration and snapshot helpers:
   C++ SDK remains the source-level/tree/full-host interface.
 - The static SDK archive does not promise the C ABI. The C ABI object library is
   linked into the shared `corona_sdk.dll` and the tree-internal bridge/tests.
+- The C++ source SDK header is `src/sdk/CoronaEngine.h` and is tree-internal; the
+  public `include/` directory and installed packages contain only
+  `CoronaEngineC.h`. The C++ header is not installed.

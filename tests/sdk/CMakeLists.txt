@@ -267,7 +267,8 @@ set_tests_properties(SdkAnimationTests PROPERTIES TIMEOUT 180)
 
 # The public headers must compile for a consumer that has ktm and nothing else.
 add_executable(corona_sdk_header_consumer consumer.cpp)
-target_include_directories(corona_sdk_header_consumer PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(corona_sdk_header_consumer PRIVATE
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/sdk)
 target_link_libraries(corona_sdk_header_consumer PRIVATE ktm::ktm)
 target_compile_features(corona_sdk_header_consumer PRIVATE cxx_std_20)
 add_test(NAME SdkHeaderConsumer COMMAND corona_sdk_header_consumer)

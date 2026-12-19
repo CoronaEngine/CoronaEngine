@@ -172,13 +172,15 @@ target_link_libraries(app PRIVATE corona::sdk)
   `bin/` 带齐运行时 DLL 与 `slang/` 内建模块，部署时将 `bin/` 的全部内容复制到可执行文件所在目录，保留 `slang/` 子目录。
 - 共享 SDK 包只安装纯 C ABI 头 `include/CoronaEngineC.h`（`ce_*` 符号）、导入库和共享库，供外部原生宿主和
   FFI 直接使用；共享 `corona_sdk.dll` 只导出 `ce_*` 符号，不安装 `CoronaEngine.h` 或 `ktm` 头。
+  仓库的公开 `include/` 目录也只保留这一个 C ABI 头；C++ SDK 头位于 `src/sdk/CoronaEngine.h`，只在树内使用。
   接口、句柄和缓冲区的所有权规则见头文件注释；完整的 C++ 方法到 C ABI 覆盖表和接口契约见
   [docs/c-abi-reference.md](docs/c-abi-reference.md)，也随共享包安装到 `share/doc/corona-sdk/`。
   当前 C ABI 覆盖引擎生命周期、场景、Actor、相机和模型，以及 Actor 力学/移动/IK/矩阵/材质与外观/动画、
   场景环境/音频/截图/触发器、相机视图/投影/视觉设置和场景查询接口。
   C ABI 实现只随共享 `corona_sdk.dll` 提供，静态 SDK 不承诺 C ABI。
-- 默认的 `CORONA_SDK_SHARED=OFF` 是树内静态 C++ SDK 形态，安装 `CoronaEngine.h`、`CoronaEngineC.h` 和 `ktm` 头，
-  安装结果只有一个归档，不含引擎对象闭包，不能独立链接；`package-sdk` 目标也只在该选项为 ON 时存在。
+- 默认的 `CORONA_SDK_SHARED=OFF` 是树内静态 C++ SDK 形态，安装结果只含 `CoronaEngineC.h` 和一个静态归档；
+  C++ SDK 头 `src/sdk/CoronaEngine.h` 不随包安装。静态归档不含引擎对象闭包，不能独立链接；
+  `package-sdk` 目标也只在该选项为 ON 时存在。
 - 安装组件为 `corona-sdk`（PDB 单独为 `corona-sdk-symbols`）；`corona::sdk_full` 是树内完整宿主形态，
   不随 SDK 包发布。
 
