@@ -260,6 +260,7 @@ lifecycle, descriptor, enumeration and snapshot helpers:
 | `ce_engine_scene_count`, `ce_engine_scene_at` | Query the engine's authoritative scene list and map each live scene to a `ce_scene` handle. |
 | `ce_trigger_events_count`, `ce_trigger_events_get`, `ce_trigger_events_name`, `ce_trigger_events_target`, `ce_trigger_events_release` | Inspect/release a `ce_scene_poll_triggers()` snapshot. |
 | `ce_model_import`, `ce_model_state`, `ce_model_release` | Map `Scene::import_model` / `model_state` / `release_model`; handles are scene-scoped. |
+| `ce_texture_import` | Import a texture resource by path; returns the resource id used by `ce_material_texture.resource_id`. |
 
 ## Explicitly Not Applicable / Deferred
 

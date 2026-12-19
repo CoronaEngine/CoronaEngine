@@ -34,9 +34,11 @@ add_library(corona_c_api_objects OBJECT
     c_api/ce_screenshot.cpp
     c_api/ce_material.cpp
     c_api/ce_trigger.cpp
+    c_api/ce_texture.cpp
 )
 target_include_directories(corona_c_api_objects PRIVATE
     ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src
     ${PROJECT_SOURCE_DIR}/src/sdk)
 target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)
 target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm)

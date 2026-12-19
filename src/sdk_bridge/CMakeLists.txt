@@ -1,16 +1,16 @@
 # Editor/host integration is split into two targets so engine-facing bridge code can move to
 # the C ABI without dragging the editor mailbox or host services along.
 #
-# - corona_engine_bridge: engine/scene/actor/camera/model bridge over the engine SDK.
+# - corona_engine_bridge: engine/scene/actor/camera/model bridge over the C ABI. The C++ SDK
+#   implementation remains a PRIVATE implementation dependency of the C ABI object library.
 # - corona_editor_bridge: editor signal mailbox and editor-only host methods.
 # - corona_sdk_bridge: facade preserving the existing install()/uninstall() entry point.
 
 add_library(corona_engine_bridge STATIC
     engine_bridge.cpp
     engine_bridge.h
-    sdk_json.cpp
-    sdk_json.h
-    sdk_schema.h
+    ce_bridge_json.cpp
+    ce_bridge_json.h
 )
 add_library(corona::engine_bridge ALIAS corona_engine_bridge)
 target_include_directories(corona_engine_bridge
@@ -21,7 +21,8 @@ target_include_directories(corona_engine_bridge
 target_compile_features(corona_engine_bridge PUBLIC cxx_std_20)
 target_link_libraries(corona_engine_bridge
     PUBLIC corona::sdk_full
-    PRIVATE CoronaEngine
+    PRIVATE corona_c_api_objects
+            CoronaEngine
             nlohmann_json::nlohmann_json
             Horizon::logging
 )

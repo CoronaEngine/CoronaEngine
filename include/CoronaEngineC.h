@@ -526,6 +526,11 @@ CE_API uint8_t ce_should_exit(void);
 CE_API ce_status ce_engine_scene_count(size_t* out_count);
 CE_API ce_status ce_engine_scene_at(size_t index, ce_scene* out_scene);
 
+/* Import a texture resource by path and return the engine resource id used by
+ * ce_material_texture.resource_id. The resource remains managed by the engine
+ * resource manager; this call does not create a scene object or a C handle. */
+CE_API ce_status ce_texture_import(const char* path, uint64_t* out_resource_id);
+
 CE_API ce_status ce_scene_create(const ce_scene_desc* desc, ce_scene* out_scene);
 CE_API ce_status ce_scene_destroy(ce_scene scene);
 CE_API ce_status ce_scene_name(ce_scene scene, char* buffer, size_t* inout_size);

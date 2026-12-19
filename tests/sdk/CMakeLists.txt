@@ -27,6 +27,25 @@ if(COMMAND corona_resource_copy_runtime_dlls)
 endif()
 add_test(NAME SdkCApiThreadsTests COMMAND corona_sdk_c_api_threads_tests)
 set_tests_properties(SdkCApiThreadsTests PROPERTIES TIMEOUT 120)
+set(_corona_c_api_texture
+    "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/textures/Wolf_Eyes_1.jpg")
+if(EXISTS "${_corona_c_api_texture}")
+    add_executable(corona_sdk_c_api_texture_tests test_c_api_texture.c)
+    target_compile_features(corona_sdk_c_api_texture_tests PRIVATE c_std_11)
+    set_target_properties(corona_sdk_c_api_texture_tests PROPERTIES LINKER_LANGUAGE CXX)
+    target_link_libraries(corona_sdk_c_api_texture_tests PRIVATE corona::sdk)
+    if(NOT CORONA_SDK_SHARED)
+        target_link_libraries(corona_sdk_c_api_texture_tests PRIVATE
+            CoronaEngine corona_c_api_objects)
+    endif()
+    if(COMMAND corona_resource_copy_runtime_dlls)
+        corona_resource_copy_runtime_dlls(corona_sdk_c_api_texture_tests)
+    endif()
+    add_test(NAME SdkCApiTextureTests
+             COMMAND corona_sdk_c_api_texture_tests "${_corona_c_api_texture}")
+    set_tests_properties(SdkCApiTextureTests PROPERTIES TIMEOUT 120)
+endif()
+
 set(_corona_c_api_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
 if(EXISTS "${_corona_c_api_model}")
     add_test(NAME SdkCApiModelTests COMMAND corona_sdk_c_api_tests "${_corona_c_api_model}")
@@ -89,7 +108,7 @@ if(CORONA_SDK_SHARED AND WIN32)
                  COMMAND ${CMAKE_COMMAND}
                          "-DDUMPBIN=${_corona_sdk_dumpbin}"
                          "-DDLL=$<TARGET_FILE:corona_sdk>"
-                         "-DEXPECTED_COUNT=121"
+                         "-DEXPECTED_COUNT=122"
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_shared_exports.cmake)
     endif()
 endif()
