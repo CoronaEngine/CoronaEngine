@@ -490,8 +490,6 @@ public:
     // ReSTIR can opt into distinct finite and infinite shadow connections. Ordinary PT
     // keeps its original light sampling and Geometry::occluded expressions.
     bool restir_shadow_connections{false};
-    // Explicit controlled PT comparison with the reference GI Lambert transport.
-    bool aligned_lambert{false};
 
 public:
     HitContext() = default;

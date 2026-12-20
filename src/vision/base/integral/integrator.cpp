@@ -179,15 +179,6 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
     lobe_signals = lobe_signals && denoiser_ && denoiser_->requires_lobe_signals();
     TSensor &camera = scene().sensor();
     TSampler &sampler = renderer().sampler();
-    const char *aligned_value = std::getenv("VISION_PT_ALIGNED_LAMBERT");
-    const bool aligned_lambert = aligned_value && aligned_value[0] != '\0' && aligned_value[0] != '0';
-    if (aligned_lambert) {
-        OC_INFO("PT aligned Lambert benchmark active: albedo=0.7, opaque two-sided interpolated shading normal; native PT sampling/NEE/depth/RR, original geometric ray offsets");
-    }
-    const char *mb_log = std::getenv("VISION_RESTIR_GI_MULTIBOUNCE_BENCH");
-    if (mb_log && mb_log[0] == '1') {
-        OC_INFO("PT multibounce benchmark active: min_depth=5 max_depth=16 rr_threshold=1; first_RR_after_surface=6; faceforward_geometric_normals; raw_total=pure_indirect_without_primary_Ld");
-    }
     const bool count_work = path_cost::enabled();
     medium_diagnostics_compiled_ = participating_media_enabled() && scene().process_mediums() && medium_diagnostics_enabled();
     if (medium_diagnostics_compiled_) {
@@ -216,12 +207,8 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
         sampler->load_data();
         load_data();
         const Uint &frame_index = param.frame_index;
-        const char *mb_offset_value = std::getenv("VISION_BENCH_SAMPLE_OFFSET");
-        const uint mb_offset = std::getenv("VISION_RESTIR_GI_MULTIBOUNCE_BENCH") && mb_offset_value
-            ? uint(std::strtoul(mb_offset_value, nullptr, 10)) : 0u;
-        Uint sample_index = frame_index + mb_offset;
-        render_env.initial(sampler, sample_index, spectrum());
-        sampler->set_seed(pixel, sample_index, param.dimension_index);
+        render_env.initial(sampler, frame_index, spectrum());
+        sampler->set_seed(pixel, frame_index, param.dimension_index);
         RayDataVar ray_data = param.rays.read(dispatch_id());
         RayState rs = ray_data->to_ray_state();
         if (participating_media_enabled() && scene().process_mediums()) {
@@ -230,8 +217,6 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
         Float scatter_pdf = 1e16f;
         RadType3Var Ld;
         RadType3Var Ld_specular;
-        const char *mb = std::getenv("VISION_RESTIR_GI_MULTIBOUNCE_BENCH");
-        if (mb && mb[0] == '1') Ld = make_RadType3(make_float3(0.f));
         Float3 bypass = make_float3(0.f);
         Float2 hit_distance = make_float2(0.f);
         optional<path_cost::PathWorkCountersVar> work_counters;
@@ -243,7 +228,6 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
             context.medium_events = &*medium_events;
         }
         context.work_counters = work_counters ? &*work_counters : nullptr;
-        context.aligned_lambert = aligned_lambert;
         if (lobe_signals) { context.bypass = &bypass; context.lobe_hitdist = &hit_distance; }
         Float3 L = Integrator::Li(rs, scatter_pdf, context, render_env);
         if (medium_events) {
@@ -251,11 +235,6 @@ void IlluminationIntegrator::compile_path_tracing(bool lobe_signals) noexcept {
             (void)medium_diagnostic_counters_.atomic(Uint{1u}).fetch_add(medium_events->y);
         }
         if (work_counters) path_work_counters_.write(dispatch_id(), *work_counters);
-        if (mb && mb[0] == '1') {
-            // Ld is the primary-vertex contribution, not the lobe-labelled
-            // `indirect` framebuffer. The benchmark exports true indirect here.
-            L = max(L - make_float3(Ld), make_float3(0.f));
-        }
         // The denoiser uses direct for diffuse and indirect for specular.
         // Subtract specular to preserve the total radiance stored in colors.
         Float3 L_diffuse = L - Ld_specular;
@@ -543,13 +522,6 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                     capture.signal_hit_distance, length(it.pos - rs.origin()), relative_bounce, capture.signal_delta_only);
             };
         }
-        const char *mb = std::getenv("VISION_RESTIR_GI_MULTIBOUNCE_BENCH");
-        if (mb && mb[0] == '1' && hc.aligned_lambert) {
-            Float3 n = normalize(it.ng);
-            n = ocarina::select(dot(n, rs.direction()) > 0.f, -n, n);
-            it.ng = n;
-            it.shading.set_frame(Frame<Float3>{n});
-        }
         $if(bounces == 0) {
             frame_buffer().visualizer()->condition_add_normal(it);
         };
@@ -713,37 +685,6 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         };
 
         auto sample_surface = [&]() {
-            if (hc.aligned_lambert) {
-                // Match the controlled GI's Lambert hemisphere; retain it.ng for
-                // visibility and ray offsets, changing only the BSDF evaluator.
-                auto shading = it.shading;
-                Float side = ocarina::select(dot(shading.normal(), it.wo) < 0.f, -1.f, 1.f);
-                shading.y *= side;
-                shading.z = normalize(shading.normal()) * side;
-                shading.dn_du *= side;
-                shading.dn_dv *= side;
-                Interaction lambert_it = it;
-                lambert_it.shading = shading;
-                lambert_it.ng = shading.normal();
-                if (hc.work_counters) hc.work_counters->trace.w += 1u;
-                MaterialEvaluator evaluator(lambert_it, swl);
-                evaluator.update_frame(shading);
-                evaluator.link(make_unique<DiffuseLobe>(SampledSpectrum{swl, .7f}, swl, shading));
-                if (cost_skip_nee) {
-                    if (hc.work_counters) hc.work_counters->bsdf.x += 1u;
-                    bsdf_sample = evaluator.sample(it.wo, sampler);
-                    Ld = spectrum()->zero();
-                } else {
-                    count_material_work(evaluator);
-                    Ld = direct_light_mis(it, evaluator, light_sample, occluded,
-                                          sampler, swl, bsdf_sample);
-                }
-                albedo = make_float3(.7f);
-                delta_scatter = false;
-                spec_frac_b0 = make_float3(0.f);
-                spec_route = make_float3(0.f);
-                return;
-            }
             if (separate_) {
                 MaterialEvaluator evaluator(it, swl);
                 scene().materials().dispatch(it.material_id(), [&](const Material *material) {
