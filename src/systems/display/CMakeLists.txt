@@ -26,7 +26,7 @@ if(APPLE)
 elseif(UNIX)
     # The Linux presentation adapter queries the X11 window geometry directly.
     find_package(X11 REQUIRED)
-    target_link_libraries(corona_display_system PRIVATE X11::X11)
+    target_link_libraries(corona_display_system PRIVATE "${X11_X11_LIB}" X11)
 endif()
 
 helicon_compile_shaders(corona_display_system

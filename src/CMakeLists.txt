@@ -53,6 +53,13 @@ add_library(CoronaEngine STATIC
         ${PROJECT_SOURCE_DIR}/src/shared_data_hub.h
 )
 
+if(UNIX AND NOT APPLE)
+    # Display's Linux adapter calls X11 directly. Keep the dependency on the
+    # engine link interface as well, so every host/test consumer resolves it.
+    find_package(X11 REQUIRED)
+    target_link_libraries(CoronaEngine PUBLIC "${X11_X11_LIB}" X11)
+endif()
+
 add_library(corona::engine ALIAS CoronaEngine)
 
 # 设置包含目录：include/ 只有公开的 C ABI 头 CoronaEngineC.h；C++ SDK 头位于
