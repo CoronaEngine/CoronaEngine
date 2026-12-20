@@ -1,3 +1,38 @@
+add_executable(corona_sdk_c_api_tests test_c_api.c)
+target_compile_features(corona_sdk_c_api_tests PRIVATE c_std_11)
+set_target_properties(corona_sdk_c_api_tests PROPERTIES LINKER_LANGUAGE CXX)
+target_link_libraries(corona_sdk_c_api_tests PRIVATE corona::sdk)
+if(NOT CORONA_SDK_SHARED)
+    target_link_libraries(corona_sdk_c_api_tests PRIVATE CoronaEngine corona_c_api_objects)
+endif()
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_c_api_tests)
+endif()
+add_test(NAME SdkCApiTests COMMAND corona_sdk_c_api_tests)
+set_tests_properties(SdkCApiTests PROPERTIES TIMEOUT 120)
+
+add_executable(corona_sdk_c_api_layout_tests test_c_api_layout.cpp)
+target_compile_features(corona_sdk_c_api_layout_tests PRIVATE cxx_std_20)
+target_include_directories(corona_sdk_c_api_layout_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+add_test(NAME SdkCApiLayoutTests COMMAND corona_sdk_c_api_layout_tests)
+
+add_executable(corona_sdk_c_api_threads_tests test_c_api_threads.cpp)
+target_compile_features(corona_sdk_c_api_threads_tests PRIVATE cxx_std_20)
+target_link_libraries(corona_sdk_c_api_threads_tests PRIVATE corona::sdk)
+if(NOT CORONA_SDK_SHARED)
+    target_link_libraries(corona_sdk_c_api_threads_tests PRIVATE CoronaEngine corona_c_api_objects)
+endif()
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_c_api_threads_tests)
+endif()
+add_test(NAME SdkCApiThreadsTests COMMAND corona_sdk_c_api_threads_tests)
+set_tests_properties(SdkCApiThreadsTests PROPERTIES TIMEOUT 120)
+set(_corona_c_api_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
+if(EXISTS "${_corona_c_api_model}")
+    add_test(NAME SdkCApiModelTests COMMAND corona_sdk_c_api_tests "${_corona_c_api_model}")
+    set_tests_properties(SdkCApiModelTests PROPERTIES TIMEOUT 180)
+endif()
+
 # SHARED SDK: 测试只能链接 DLL，不能再链静态 CoronaEngine（否则进程里有两份引擎状态）。
 if(CORONA_SDK_SHARED)
     get_property(_corona_sdk_test_targets DIRECTORY PROPERTY TESTS)
@@ -14,6 +49,63 @@ if(CORONA_SDK_SHARED)
         )
     endforeach()
 endif()
+
+if(CORONA_SDK_SHARED AND MSVC)
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(_corona_sdk_multi_config 1)
+    else()
+        set(_corona_sdk_multi_config 0)
+    endif()
+    string(REGEX REPLACE "/bin/Host[^/]+/[^/]+/cl\\.exe$" "" _corona_sdk_vc_root
+           "${CMAKE_C_COMPILER}")
+    string(REGEX REPLACE "^.*/bin/([^/]+)/[^/]+/mt\\.exe$" "\\1" _corona_sdk_sdk_version
+           "${CMAKE_MT}")
+    string(REGEX REPLACE "/bin/[^/]+/[^/]+/mt\\.exe$" "" _corona_sdk_sdk_root
+           "${CMAKE_MT}")
+    add_test(NAME SdkInstalledPackageSmoke
+             COMMAND ${CMAKE_COMMAND}
+                     -DBUILD_DIR=${CMAKE_BINARY_DIR}
+                     -DCONFIG=$<CONFIG>
+                     "-DGENERATOR=${CMAKE_GENERATOR}"
+                     "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                     -DMULTI_CONFIG=${_corona_sdk_multi_config}
+                     "-DVC_ROOT=${_corona_sdk_vc_root}"
+                     "-DSDK_ROOT=${_corona_sdk_sdk_root}"
+                     "-DSDK_VERSION=${_corona_sdk_sdk_version}"
+                     "-DMT=${CMAKE_MT}"
+                     "-DRC_COMPILER=${CMAKE_RC_COMPILER}"
+                     "-DPYTHON_EXECUTABLE=${Python_EXECUTABLE}"
+                     -DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/package_smoke
+                     -DINSTALL_DIR=${CMAKE_BINARY_DIR}/sdk-package-smoke
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/package_smoke/run_package_smoke.cmake)
+    set_tests_properties(SdkInstalledPackageSmoke PROPERTIES TIMEOUT 300)
+endif()
+
+if(CORONA_SDK_SHARED AND WIN32)
+    get_filename_component(_corona_sdk_linker_dir "${CMAKE_LINKER}" DIRECTORY)
+    find_program(_corona_sdk_dumpbin NAMES dumpbin HINTS "${_corona_sdk_linker_dir}")
+    if(_corona_sdk_dumpbin)
+        add_test(NAME SdkSharedExports
+                 COMMAND ${CMAKE_COMMAND}
+                         "-DDUMPBIN=${_corona_sdk_dumpbin}"
+                         "-DDLL=$<TARGET_FILE:corona_sdk>"
+                         "-DEXPECTED_COUNT=121"
+                         -P ${CMAKE_CURRENT_SOURCE_DIR}/check_shared_exports.cmake)
+    endif()
+endif()
+
+# The C++ SDK is not a shared ABI product: these consumers run against the static/full SDK.
+if(NOT CORONA_SDK_SHARED)
+add_executable(corona_sdk_c_api_scene_tests test_c_api_scene.cpp)
+target_compile_features(corona_sdk_c_api_scene_tests PRIVATE cxx_std_20)
+target_link_libraries(corona_sdk_c_api_scene_tests PRIVATE
+    corona::sdk CoronaEngine corona_c_api_objects)
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_c_api_scene_tests)
+endif()
+add_test(NAME SdkCApiSceneTests COMMAND corona_sdk_c_api_scene_tests)
+set_tests_properties(SdkCApiSceneTests PROPERTIES TIMEOUT 180)
+
 add_executable(corona_sdk_types_tests test_types.cpp)
 target_link_libraries(corona_sdk_types_tests PRIVATE corona::sdk)
 add_test(NAME SdkTypesTests COMMAND corona_sdk_types_tests)
@@ -185,7 +277,8 @@ set_tests_properties(SdkAnimationTests PROPERTIES TIMEOUT 180)
 
 # The public headers must compile for a consumer that has ktm and nothing else.
 add_executable(corona_sdk_header_consumer consumer.cpp)
-target_include_directories(corona_sdk_header_consumer PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(corona_sdk_header_consumer PRIVATE
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/sdk)
 target_link_libraries(corona_sdk_header_consumer PRIVATE ktm::ktm)
 target_compile_features(corona_sdk_header_consumer PRIVATE cxx_std_20)
 add_test(NAME SdkHeaderConsumer COMMAND corona_sdk_header_consumer)
@@ -195,3 +288,4 @@ add_test(NAME SdkHeaderGuard
          COMMAND ${CMAKE_COMMAND}
                  -DHEADER_DIR=${PROJECT_SOURCE_DIR}/include
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_headers.cmake)
+endif()

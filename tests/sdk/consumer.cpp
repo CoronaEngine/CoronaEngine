@@ -1,5 +1,6 @@
-// A consumer that has the SDK headers and ktm, and nothing else. Compiling this proves the
-// public surface does not need an engine header, a third-party type or a source-tree path.
+// A tree-internal consumer that has the C++ SDK header and ktm, and nothing else.
+// Compiling this proves the C++ source SDK does not need an engine header, a
+// third-party type or another source-tree path.
 #include <CoronaEngine.h>
 
 int main() {

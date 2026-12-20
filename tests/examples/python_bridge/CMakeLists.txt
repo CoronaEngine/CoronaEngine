@@ -9,13 +9,22 @@
 # surface is exercised by the test family's build, and the editor package's
 # install script picks the produced DLL up from the tests build tree.
 
+if(CORONA_SDK_SHARED)
+    # The shared SDK already owns the one C ABI implementation. Do not embed a
+    # second copy in the bridge: shared-build consumers load corona_sdk.dll.
+    add_library(corona_python_bridge ALIAS corona_sdk)
+    message(STATUS "[Corona:PythonBridge] shared SDK owns the C ABI; bridge target aliases corona_sdk")
+    return()
+endif()
+
 add_library(corona_python_bridge SHARED python_bridge.cpp)
 
 target_compile_features(corona_python_bridge PRIVATE cxx_std_20)
 
-# The bridge links the scene SDK only; the engine stays a private dependency, so
-# a host links nothing but this DLL.
+# The bridge links the scene SDK and the C ABI implementation object library;
+# the engine stays a private dependency, so a host links nothing but this DLL.
 target_link_libraries(corona_python_bridge PRIVATE corona::sdk)
+target_sources(corona_python_bridge PRIVATE $<TARGET_OBJECTS:corona_c_api_objects>)
 
 # Symbols are exported one by one with CE_API rather than through
 # WINDOWS_EXPORT_ALL_SYMBOLS: the engine's static libraries drag in thousands of

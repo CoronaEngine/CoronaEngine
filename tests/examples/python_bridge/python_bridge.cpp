@@ -1,5 +1,3 @@
-// Thin translation unit for the C ABI shared library.
-//
-// The C ABI implementation currently lives in include/CoronaEngineC.h; keep a
-// .cpp TU here so CMake can compile and export the DLL.
+// The bridge DLL exports the C ABI implemented in src/sdk/c_api.
+// This translation unit keeps the target a normal shared-library target.
 #include <CoronaEngineC.h>

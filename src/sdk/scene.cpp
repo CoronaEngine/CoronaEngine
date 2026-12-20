@@ -423,6 +423,13 @@ std::uint64_t Scene::revision() const {
     return impl_->revision;
 }
 
+std::uint64_t Scene::internal_id() const {
+    if (!impl_) return 0;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive || impl_->scene_handle == 0) return 0;
+    return static_cast<std::uint64_t>(impl_->scene_handle);
+}
+
 Status Scene::set_name(std::string_view name) {
     if (!impl_) return Status::ShuttingDown;
     SceneGuard lock(impl_->mutex);

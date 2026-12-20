@@ -1,15 +1,14 @@
-# The scene SDK: the public header is include/CoronaEngine.h, implementation here. The only
-# public third-party dependency is ktm.
+# The scene SDK: the public C ABI header is include/CoronaEngineC.h; the C++ source SDK
+# header is src/sdk/CoronaEngine.h (tree-internal, not installed). Implementation is here.
 #
 # The shared SDK ships the scene runtime, renderer modules and shader assets.
 # Consumers of the static archive must also link and deploy the engine.
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-# The public header includes <ktm/ktm.h>. Expose the vendored header-only library through
-# a private imported target: install(EXPORT) may reference imported targets by name, and
-# the installed package config recreates this target against the bundled headers. That
-# keeps the installed SDK independent of an externally installed ktm package.
+# The tree-internal C++ SDK header includes <ktm/ktm.h>. Expose the vendored header-only
+# library through a private imported target for the build; it is not installed or required
+# by the public C ABI.
 if(NOT TARGET corona::vendor::ktm)
     add_library(corona::vendor::ktm INTERFACE IMPORTED GLOBAL)
     set_target_properties(corona::vendor::ktm PROPERTIES
@@ -21,22 +20,57 @@ endif()
 
 option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime linked in)" OFF)
 
+# C ABI implementation objects. They are linked into the shared scene SDK and
+# into the tree-internal C bridge/tests; the static C++ SDK does not embed them.
+add_library(corona_c_api_objects OBJECT
+    c_api/ce_internal.cpp
+    c_api/ce_types.cpp
+    c_api/ce_engine.cpp
+    c_api/ce_scene.cpp
+    c_api/ce_actor.cpp
+    c_api/ce_model.cpp
+    c_api/ce_camera.cpp
+    c_api/ce_audio.cpp
+    c_api/ce_screenshot.cpp
+    c_api/ce_material.cpp
+    c_api/ce_trigger.cpp
+)
+target_include_directories(corona_c_api_objects PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src/sdk)
+target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)
+target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm)
+target_compile_definitions(corona_c_api_objects PRIVATE CE_API_BUILD)
+set_target_properties(corona_c_api_objects PROPERTIES
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+
 if(CORONA_SDK_SHARED)
     add_library(corona_sdk SHARED
-        ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+        ${PROJECT_SOURCE_DIR}/src/sdk/CoronaEngine.h
+        ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
         types.cpp
         engine.cpp
         scene.cpp
         camera.cpp
         audio.cpp
         scene_state.h
+        $<TARGET_OBJECTS:corona_c_api_objects>
     )
-    set_target_properties(corona_sdk PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    # The shared SDK is a C ABI product: C++ symbols stay internal and only CE_API
+    # functions are exported. The C++ sources still compile into the DLL.
+    set_target_properties(corona_sdk PROPERTIES
+        WINDOWS_EXPORT_ALL_SYMBOLS OFF
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
     # 场景专用装配：SDK 只启动场景系统，DLL 不依赖 CEF / Python。
     target_compile_definitions(corona_sdk PRIVATE CORONA_SDK_SCENE_RUNTIME=1)
+    # C ABI 头对消费者切换到 dllimport；对象库本身用 CE_API_BUILD 导出。
+    target_compile_definitions(corona_sdk PUBLIC CE_SHARED)
 else()
     add_library(corona_sdk STATIC
-        ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+        ${PROJECT_SOURCE_DIR}/src/sdk/CoronaEngine.h
         types.cpp
         engine.cpp
         scene.cpp
@@ -52,7 +86,7 @@ set_target_properties(corona_sdk PROPERTIES EXPORT_NAME sdk)
 # 完整宿主的静态 SDK：app（带 UI/Script/Network）与桥接层用它。与 CORONA_SDK_SHARED 无关，
 # 始终以静态 + 完整运行时装配，避免把场景专用 DLL 塞给需要 UI 的宿主。
 add_library(corona_sdk_full STATIC
-    ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+    ${PROJECT_SOURCE_DIR}/src/sdk/CoronaEngine.h
     types.cpp
     engine.cpp
     scene.cpp
@@ -62,7 +96,8 @@ add_library(corona_sdk_full STATIC
 )
 add_library(corona::sdk_full ALIAS corona_sdk_full)
 target_include_directories(corona_sdk_full PUBLIC
-    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>)
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/sdk>)
 target_link_libraries(corona_sdk_full
     PUBLIC ktm::ktm
     PRIVATE CoronaEngine
@@ -72,15 +107,24 @@ target_compile_features(corona_sdk_full PUBLIC cxx_std_20)
 
 target_include_directories(corona_sdk PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+    $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/sdk>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-target_link_libraries(corona_sdk
-    PUBLIC corona::vendor::ktm
-    PRIVATE CoronaEngine
-)
-
-target_compile_features(corona_sdk PUBLIC cxx_std_20)
+if(CORONA_SDK_SHARED)
+    # Shared consumers are C hosts: ktm and C++20 are implementation details.
+    target_link_libraries(corona_sdk
+        PRIVATE corona::vendor::ktm
+        PRIVATE CoronaEngine
+    )
+    target_compile_features(corona_sdk PRIVATE cxx_std_20)
+else()
+    target_link_libraries(corona_sdk
+        PUBLIC corona::vendor::ktm
+        PRIVATE CoronaEngine
+    )
+    target_compile_features(corona_sdk PUBLIC cxx_std_20)
+endif()
 
 if(CORONA_SDK_SHARED)
     install(TARGETS corona_sdk EXPORT corona-sdk-targets
@@ -101,12 +145,6 @@ else()
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT corona-sdk
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
 endif()
-
-# The only public third-party header, bundled with the SDK so the package is
-# self-contained (the generated target links corona::vendor::ktm).
-install(DIRECTORY "${CORONA_THIRD_PARTY_DIR}/ktm/ktm"
-        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-        COMPONENT corona-sdk)
 
 if(CORONA_SDK_SHARED)
     # Vision loads MODULEs by name. Build and install the registered plugins
@@ -144,8 +182,13 @@ if(CORONA_SDK_SHARED)
                 COMPONENT corona-sdk-symbols OPTIONAL)
     endif()
 endif()
-install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngine.h
+# The installed include surface is the C ABI only. The C++ SDK header remains
+# tree-internal at src/sdk/CoronaEngine.h.
+install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+        COMPONENT corona-sdk)
+install(FILES ${PROJECT_SOURCE_DIR}/docs/c-abi-reference.md
+        DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/corona-sdk
         COMPONENT corona-sdk)
 configure_package_config_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/corona-sdk-config.cmake.in

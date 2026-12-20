@@ -1,9 +1,13 @@
 #pragma once
 
 // ============================================================================
-// CoronaEngine public API - the one header a consumer needs.
+// CoronaEngine C++ scene SDK API (tree-internal).
 //
-// Everything reachable from here is the stable scene SDK surface: the process-wide
+// This header is the source-level C++ SDK used inside the repository and by the
+// full-host build; it is not installed and is not part of the shared C ABI.
+// External consumers use the pure C header include/CoronaEngineC.h.
+//
+// Everything reachable from here is the scene SDK surface: the process-wide
 // engine, scenes, actors, cameras and the value types they exchange. No engine-internal
 // header and no third-party dependency other than ktm is exposed.
 // ============================================================================
@@ -500,6 +504,10 @@ class Scene {
     /// Bumped by every mutation that landed. `revision()` before and after a multi-object read
     /// answers "did anything change under me".
     [[nodiscard]] std::uint64_t revision() const;
+
+    /// Internal engine identity for the C ABI adapter; 0 for an empty or destroyed scene.
+    /// This is not part of the stable C ABI and must not be exposed through the public header.
+    [[nodiscard]] std::uint64_t internal_id() const;
 
     // ---- entities -------------------------------------------------------------------
     Result<Actor> create_actor(const ActorDesc& desc);

@@ -1,4 +1,7 @@
 # SHARED SDK 最小复现：消费方只链接 corona::sdk，不链接 CoronaEngine。
+if(CORONA_SDK_SHARED)
+    return()
+endif()
 corona_add_host_program(NAME shared_sdk_smoke SOURCES main.cpp NO_EDITOR)
 
 if(WIN32)

@@ -14,17 +14,6 @@ set(corona-sdk_INCLUDE_DIRS "${corona-sdk_INCLUDE_DIR}")
 set(corona-sdk_LIBRARY_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_LIBDIR@")
 set(corona-sdk_BINARY_DIR "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_BINDIR@")
 
-# ktm is the SDK's only public third-party header. It is bundled in include/ and
-# presented under a private target; no separately installed ktm package is needed.
-if(NOT TARGET corona::vendor::ktm)
-    add_library(corona::vendor::ktm INTERFACE IMPORTED GLOBAL)
-    set_target_properties(corona::vendor::ktm PROPERTIES
-        INTERFACE_INCLUDE_DIRECTORIES "${corona-sdk_INCLUDE_DIR}"
-        INTERFACE_COMPILE_FEATURES "cxx_std_17"
-        # windows.h must not replace ktm::min and ktm::max with macros.
-        INTERFACE_COMPILE_DEFINITIONS "$<$<PLATFORM_ID:Windows>:NOMINMAX>")
-endif()
-
 if(@CORONA_SDK_SHARED@)
     include("${CMAKE_CURRENT_LIST_DIR}/corona-sdk-targets.cmake")
     # Deploy the entire bin directory next to the host, including slang/.
@@ -37,7 +26,6 @@ else()
             IMPORTED_LOCATION
                 "${corona-sdk_LIBRARY_DIR}/${CMAKE_STATIC_LIBRARY_PREFIX}corona_sdk${CMAKE_STATIC_LIBRARY_SUFFIX}"
             INTERFACE_INCLUDE_DIRECTORIES "${corona-sdk_INCLUDE_DIR}"
-            INTERFACE_LINK_LIBRARIES corona::vendor::ktm
         )
     endif()
     set(corona-sdk_RUNTIME_DLLS "")
