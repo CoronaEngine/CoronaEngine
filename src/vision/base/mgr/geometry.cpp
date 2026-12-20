@@ -556,7 +556,7 @@ Interaction Geometry::compute_surface_interaction(const TriangleHitVar &hit, boo
                               v1->normal() - v0->normal());
 
             $if(degenerate_uv) {
-                $if(length_squared(dn)) {
+                $if(length_squared(dn) > 0.f) {
                     dn_du = make_float3(0.f);
                     dn_dv = make_float3(0.f);
                 }
