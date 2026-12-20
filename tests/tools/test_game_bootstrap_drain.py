@@ -28,8 +28,8 @@ def test_game_signal_drain_does_not_import_blueprint_service(monkeypatch):
     real_import = builtins.__import__
 
     def guarded_import(name, *args, **kwargs):
-        if name == "blueprint_service":
-            raise AssertionError("Player Runtime must not import blueprint_service")
+        if name in ("blueprint_service", "ui_service"):
+            raise AssertionError(f"Player Runtime must not import {name}")
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", guarded_import)

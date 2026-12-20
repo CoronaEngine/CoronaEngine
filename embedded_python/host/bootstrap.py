@@ -197,6 +197,7 @@ def _drain_signals():
             # game launch project_service and GameRuntime already registered the
             # only signals a drain can receive.
             import blueprint_service  # noqa: F401  (registers blueprint.list/get/save/delete)
+            import ui_service  # noqa: F401  (registers ui.load/render/save)
         import signals as editor_signals
 
         result = editor_signals.dispatch(name, json.loads(payload) if payload else {})
