@@ -83,14 +83,14 @@ public:
     requires concepts::integral<expr_value_t<Index>>
     [[nodiscard]] Var<T> read(Index &&index) const noexcept {
         if (!has_registered()) return Super::read(OC_FORWARD(index));
-        return table().buffer_var<T>(index_var()).read(Uint{OC_FORWARD(index)});
+        return table().template buffer_var<T>(index_var()).read(Uint{OC_FORWARD(index)});
     }
 
     template<typename Index, typename Val>
     requires concepts::integral<expr_value_t<Index>> && ocarina::is_same_v<T, expr_value_t<Val>>
     void write(Index &&index, Val &&value) {
         if (!has_registered()) Super::write(OC_FORWARD(index), OC_FORWARD(value));
-        else table().buffer_var<T>(index_var()).write(OC_FORWARD(index), OC_FORWARD(value));
+        else table().template buffer_var<T>(index_var()).write(OC_FORWARD(index), OC_FORWARD(value));
     }
 };
 
