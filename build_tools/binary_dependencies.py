@@ -30,11 +30,11 @@ CEF_ASSETS = {
         "windows64",
         "0fa946d0f3834165632483fa3a3c2744aaa2d69862697953766293100d2d8b1d",
     ),
-    ("Linux", "x86_64"): (
+    ("Linux", "AMD64"): (
         "linux64",
         "2cfc308db5cfe4d27137f298f0e6a7c2a6dab4dca652e639a2d9af42e372d4ae",
     ),
-    ("Darwin", "arm64"): (
+    ("Darwin", "ARM64"): (
         "macosarm64",
         "ae5f87645a077179ea209e33148f7db75c991d774da1a1087eb266d0b7cf4b2b",
     ),
@@ -50,15 +50,15 @@ SLANG_ASSETS = {
         "windows-aarch64",
         "8380746b38cff5c727f7ff6a73a9d9608eee7230a886540244b977af3596d8ec",
     ),
-    ("Linux", "x86_64"): (
+    ("Linux", "AMD64"): (
         "linux-x86_64-glibc-2.28",
         "e16c6333c43d29a33fba76655777c237a420ac22696cb087ef66b789020b9f3d",
     ),
-    ("Darwin", "arm64"): (
+    ("Darwin", "ARM64"): (
         "macos-aarch64",
         "595f06cb9c1c306609cd61d9ced20dc75d56c0153d7c1bf1e509834edf133c75",
     ),
-    ("Darwin", "x86_64"): (
+    ("Darwin", "AMD64"): (
         "macos-x86_64",
         "764ae0e20714930db2e319f7e6339b233d4a7d668dc9bfa2f37772838d6ecaaa",
     ),

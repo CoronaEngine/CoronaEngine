@@ -9,10 +9,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_asset_tables_cover_the_pinned_platforms():
-    assert set(deps.CEF_ASSETS) == {("Windows", "AMD64"), ("Linux", "x86_64"), ("Darwin", "arm64")}
+    assert set(deps.CEF_ASSETS) == {("Windows", "AMD64"), ("Linux", "AMD64"), ("Darwin", "ARM64")}
     assert ("Windows", "AMD64") in deps.SLANG_ASSETS
-    assert ("Linux", "x86_64") in deps.SLANG_ASSETS
-    assert ("Darwin", "arm64") in deps.SLANG_ASSETS
+    assert ("Linux", "AMD64") in deps.SLANG_ASSETS
+    assert ("Darwin", "ARM64") in deps.SLANG_ASSETS
     for asset, digest in (*deps.CEF_ASSETS.values(), *deps.SLANG_ASSETS.values()):
         assert asset
         assert len(digest) == 64 and digest == digest.lower()
