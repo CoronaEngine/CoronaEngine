@@ -21,7 +21,9 @@ project(CoronaEngine
 )
 
 if(APPLE)
-    # Engine presentation adapters and Horizon both compile Objective-C++.
+    # Engine/Horizon presentation adapters use Objective-C++, and GLFW's Cocoa
+    # backend uses Objective-C. Both languages are needed by the same build.
+    enable_language(OBJC)
     enable_language(OBJCXX)
 endif()
 
