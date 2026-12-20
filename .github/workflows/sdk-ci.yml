@@ -111,6 +111,14 @@ jobs:
             libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libdrm-dev libgbm-dev libegl-dev \
             mesa-vulkan-drivers
 
+      - name: Expose Horizon Slang runtime
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          slang_lib="$GITHUB_WORKSPACE/.workspace/horizon-package/release/prefix/lib/horizon/slang/lib"
+          echo "LD_LIBRARY_PATH=${slang_lib}:${LD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+          echo "DYLD_LIBRARY_PATH=${slang_lib}:${DYLD_LIBRARY_PATH:-}" >> "$GITHUB_ENV"
+
       # The configure step bootstraps the project venv from
       # build_tools/requirements-build.txt (Ninja) and fetches pinned binary SDKs.
       - name: Cache pinned binary dependencies
