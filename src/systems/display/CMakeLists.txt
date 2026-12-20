@@ -23,6 +23,10 @@ if(APPLE)
     set_source_files_properties(presentation_surface.cpp PROPERTIES LANGUAGE OBJCXX)
     set_target_properties(corona_display_system PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
     target_link_libraries(corona_display_system PRIVATE "-framework AppKit" "-framework QuartzCore")
+elseif(UNIX)
+    # The Linux presentation adapter queries the X11 window geometry directly.
+    find_package(X11 REQUIRED)
+    target_link_libraries(corona_display_system PRIVATE X11::X11)
 endif()
 
 helicon_compile_shaders(corona_display_system
