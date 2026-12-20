@@ -85,6 +85,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      # The Ninja preset invokes cl/rc directly. Load the MSVC environment so
+      # Windows SDK include paths (for example winres.h used by Assimp's RC
+      # resource) are available to the resource compiler as well.
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       # The configure step bootstraps the project venv from
       # build_tools/requirements-build.txt (Ninja) and fetches pinned binary SDKs.
       - name: Cache pinned binary dependencies
