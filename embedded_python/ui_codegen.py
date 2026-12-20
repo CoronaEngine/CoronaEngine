@@ -424,6 +424,12 @@ _RUNTIME_JS = """
   var HEIGHT = $height;
   var stage = document.getElementById("stage");
   var bridgeWarned = false;
+  var literalSlots = new Map();
+  var initialSlots = document.querySelectorAll("[data-slot]");
+  for (var initialSlotIndex = 0; initialSlotIndex < initialSlots.length; initialSlotIndex += 1) {
+    var initialSlot = initialSlots[initialSlotIndex];
+    literalSlots.set(initialSlot, initialSlot.textContent);
+  }
 
   function fit() {
     if (!stage) return;
@@ -508,6 +514,8 @@ _RUNTIME_JS = """
       var slot = node.getAttribute("data-slot");
       if (Object.prototype.hasOwnProperty.call(slots, slot)) {
         node.textContent = slots[slot];
+      } else if (literalSlots.has(node)) {
+        node.textContent = literalSlots.get(node);
       }
     }
   }
