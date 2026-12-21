@@ -48,10 +48,6 @@ namespace {
     return value != nullptr && value[0] != '\0' && value[0] != '0';
 }
 
-[[nodiscard]] bool stage_profile_runtime_enabled() noexcept {
-    const char *value = std::getenv("VISION_STAGE_PROFILE");
-    return value != nullptr && value[0] != '\0' && value[0] != '0';
-}
 
 [[nodiscard]] bool precise_lobes_requested() noexcept {
     // Diagnostic oracle: compare producer staging with the original FP32
@@ -451,13 +447,13 @@ public:
     }
 
     void render() const noexcept override {
+        reset_gpu_timing();
         if (const char *reason = render_incompatibility()) {
             OC_WARNING_FORMAT("ReSTIR unavailable: {}", reason);
             return;
         }
         const Pipeline *rp = pipeline();
         Stream &stream = rp->stream();
-        reset_denoise_timing();
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
         const bool native_denoising = native_reblur_requested();
@@ -482,22 +478,8 @@ public:
             indirect_->compile();
             const_cast<RealTimeIntegrator *>(this)->compile_composition();
         }
-        cur_stage_profile_ = {};
-        cur_stage_profile_.enabled = stage_profile_runtime_enabled();
-        auto submit = [&](auto &&command, double *stage_ms) {
-            if (!cur_stage_profile_.enabled) {
-                stream << command;
-                return;
-            }
-            Clock clk;
-            stream << command;
-            stream << synchronize() << commit();
-            if (stage_ms != nullptr) {
-                *stage_ms += clk.elapse_ms();
-            }
-        };
-
-        submit(frame_buffer().compute_GBuffer(frame_index_), &cur_stage_profile_.gbuffer_ms);
+        auto submit = stage_submitter(stream);
+        submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
         const char *di_mode = restir_di_mode();
         const bool gi_enabled = indirect_->open();
         const bool publish_gi_proposal = native_denoising && restir_gi::primary_light_diagnostic_enabled();
@@ -544,44 +526,43 @@ public:
         }
         restir_di_was_active_ = use_di;
         if (use_di) {
-            submit(restir_di_->dispatch(frame_index_), &cur_stage_profile_.restir_di_ms);
+            submit(restir_di_->dispatch(frame_index_), &IntegratorStageProfile::restir_di_ms);
         } else {
             if (di_radiance_->compact_radiance()) {
                 submit(rp->reset_buffer(di_radiance_->raw_radiance().view(), make_uint2(0u), "DI radiance clear"),
-                       &cur_stage_profile_.restir_di_ms);
+                       &IntegratorStageProfile::restir_di_ms);
             } else {
                 submit(rp->reset_buffer(di_radiance_->radiance()->view(), make_float4(0.f), "DI radiance clear"),
-                       &cur_stage_profile_.restir_di_ms);
+                       &IntegratorStageProfile::restir_di_ms);
             }
             if (denoiser_ && denoiser_->requires_lobe_signals()) {
                 submit(rp->reset_buffer(frame_buffer().denoiser_di_specular().view(), make_float4(0.f), "DI specular clear"),
-                       &cur_stage_profile_.restir_di_ms);
+                       &IntegratorStageProfile::restir_di_ms);
                 submit(rp->reset_buffer(frame_buffer().denoiser_di_bypass().view(), make_float4(0.f), "DI bypass clear"),
-                       &cur_stage_profile_.restir_di_ms);
+                       &IntegratorStageProfile::restir_di_ms);
             }
         }
         if (!gi_enabled) {
             indirect_->invalidate_history();
             if (indirect_->compact_radiance()) {
                 submit(rp->reset_buffer(indirect_->raw_radiance().view(), make_uint2(0u), "ReSTIR indirect clear"),
-                       &cur_stage_profile_.restir_gi_ms);
+                       &IntegratorStageProfile::restir_gi_ms);
             } else {
                 submit(rp->reset_buffer(indirect_->radiance()->view(), make_float4(0.f), "ReSTIR indirect clear"),
-                       &cur_stage_profile_.restir_gi_ms);
+                       &IntegratorStageProfile::restir_gi_ms);
             }
             if (!precise_lobes && denoiser_ && denoiser_->requires_lobe_signals()) {
                 submit(rp->reset_buffer(frame_buffer().denoiser_gi_specular().view(), make_float4(0.f),
-                                       "ReSTIR indirect specular clear"), &cur_stage_profile_.restir_gi_ms);
+                                       "ReSTIR indirect specular clear"), &IntegratorStageProfile::restir_gi_ms);
             }
         } else {
             if (receiver_needed) {
-                submit(gi_receiver_->dispatch(frame_index_), &cur_stage_profile_.restir_gi_ms);
+                submit(gi_receiver_->dispatch(frame_index_), &IntegratorStageProfile::restir_gi_ms);
             }
             submit(indirect_->dispatch(frame_index_, precise_lobes, primary_flags,
                                        di_settings_->factor(), indirect_->factor(), di_settings_->open()),
-                   &cur_stage_profile_.restir_gi_ms);
+                   &IntegratorStageProfile::restir_gi_ms);
         }
-        cur_stage_profile_.path_tracing_ms = cur_stage_profile_.restir_di_ms + cur_stage_profile_.restir_gi_ms;
         auto debug_readback = [&](const char *stage) {
             const auto directory = evaluation_debug::directory(frame_index_);
             if (directory.empty()) return;
@@ -683,9 +664,8 @@ public:
                 native_di_denoiser_->reblur_settings() != physical_di_settings)
                 stream << synchronize() << commit();
             prepare_native_di_denoiser(physical_di_settings);
-            // A host callback waits for earlier GPU work at commit. Queue it
-            // in the next batch so the CPU can build REBLUR lists during tracing.
-            if (!cur_stage_profile_.enabled) stream << commit();
+            // Let tracing run while the CPU builds the four REBLUR lists.
+            stream << commit();
             begin_denoise_timing(stream);
             auto physical = denoise_input();
             physical.use_stable_planes = false;
@@ -693,7 +673,7 @@ public:
             physical.allow_fused_composition = false; physical.compose_only = false;
             auto dd = restir_di_->denoiser_diffuse(), ds = restir_di_->denoiser_specular();
             physical.lobe_signals = {dd, ds, dd, ds};
-            submit(native_di_denoiser_->dispatch(physical), &cur_stage_profile_.spatial_angular_ms);
+            submit(native_di_denoiser_->dispatch(physical), &IntegratorStageProfile::spatial_angular_ms, "DI");
             if (!evaluation_debug::directory(frame_index_).empty())
                 restir_gi::copy_physical_di_snapshots(stream, frame_index_);
             for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
@@ -705,7 +685,8 @@ public:
                 gi.prepared_reblur_prefix = indirect_->native_reblur_prefix();
                 gi.prepared_reblur_headers = indirect_->native_reblur_headers();
                 gi.prepared_reblur_motion_y = indirect_->native_reblur_motion_y();
-                submit(denoiser_->dispatch(gi), &cur_stage_profile_.spatial_angular_ms);
+                static constexpr std::array<std::string_view, StablePlaneCount> names{"GI0", "GI1", "GI2"};
+                submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, names[layer]);
             }
             NativeReblurComposeParam p;
             p.di_diffuse = dd.descriptor(); p.di_specular = ds.descriptor();
@@ -720,7 +701,7 @@ public:
             p.gi_specular1 = indirect_->native_reblur_specular(1u).descriptor();
             p.gi_diffuse2 = indirect_->native_reblur_diffuse(2u).descriptor();
             p.gi_specular2 = indirect_->native_reblur_specular(2u).descriptor();
-            submit(native_reblur_compose_(p).dispatch(pipeline()->resolution()), &cur_stage_profile_.combine_ms);
+            submit(native_reblur_compose_(p).dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
             end_denoise_timing(stream);
             debug_readback("filtered");
             debug_readback("composite_native");
@@ -738,10 +719,10 @@ public:
                 signals.specular = restir_di_->denoiser_specular().descriptor();
                 signals.bypass = restir_di_->denoiser_bypass().descriptor();
                 signals.factor = factors.x;
-                submit(stage_restir_di_lobes_(signals).dispatch(rp->resolution()), &cur_stage_profile_.combine_ms);
+                submit(stage_restir_di_lobes_(signals).dispatch(rp->resolution()), &IntegratorStageProfile::combine_ms);
             } else if (!precise_lobes || !gi_enabled)
                 submit(prepare_denoiser_(factors.x, factors.y).dispatch(pipeline()->resolution()),
-                       &cur_stage_profile_.combine_ms);
+                       &IntegratorStageProfile::combine_ms);
         }
         if (!denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled()) {
             begin_denoise_timing(stream);
@@ -749,11 +730,11 @@ public:
             const char *batch_compose = std::getenv("REBLUR_BATCH_COMPOSE");
             dn_input.compose_only = denoiser_->impl_type() == "ReBLUR" &&
                 (!batch_compose || batch_compose[0] != '0') && !raw_lobes_requested(precise_lobes);
-            submit(denoiser_->dispatch(dn_input), &cur_stage_profile_.spatial_angular_ms);
+            submit(denoiser_->dispatch(dn_input), &IntegratorStageProfile::spatial_angular_ms);
             debug_readback("filtered");
             if (denoiser) {
                 if (!dn_input.composed_lobe_output)
-                    submit(compose_denoiser_().dispatch(pipeline()->resolution()), &cur_stage_profile_.combine_ms);
+                    submit(compose_denoiser_().dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
                 debug_readback("composite_pre");
                 debug_readback("composite_post");
             }
@@ -763,9 +744,9 @@ public:
         // Raw ownership is unchanged. Filtered output resolves that same sum
         // before channel factors are applied exactly once in presentation.
         submit(combine_(frame_index_, denoiser ? 1.f : di_settings_->factor(), denoiser ? 1.f : indirect_->factor(), uint(denoiser))
-                   .dispatch(pipeline()->resolution()), &cur_stage_profile_.combine_ms);
-        submit(frame_buffer().post_path_tracing(frame_index_), &cur_stage_profile_.postprocess_ms);
-        submit(frame_buffer().render_final(frame_index_), &cur_stage_profile_.render_final_ms);
+                   .dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
+        submit(frame_buffer().post_path_tracing(frame_index_), &IntegratorStageProfile::postprocess_ms);
+        submit(frame_buffer().render_final(frame_index_), &IntegratorStageProfile::render_final_ms);
         increase_frame_index();
     }
 };

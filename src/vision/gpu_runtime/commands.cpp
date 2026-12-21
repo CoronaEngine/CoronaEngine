@@ -16,6 +16,8 @@ Stream &Stream::operator<<(CommitStream) {
     for (auto &entry : batch.entries_) {
         if (auto *cmd = std::get_if<HardwareExecutor::Command>(&entry)) {
             stream << std::move(*cmd);
+        } else if (auto *pass = std::get_if<ProfiledDispatch>(&entry)) {
+            stream << std::move(pass->command);
         } else if (auto *resource = std::get_if<Retained>(&entry)) {
             keep.push_back(std::move(resource->owner));
         } else {

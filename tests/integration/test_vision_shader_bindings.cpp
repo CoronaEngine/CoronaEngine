@@ -6,9 +6,12 @@
 #include <windows.h>
 #endif
 
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 void check_shader_comment_identity();
@@ -79,6 +82,54 @@ int check_ray_pipeline_exit() {
 }
 #endif
 
+void check_profiled_dispatch(Device &device, Stream &stream, const auto &shader) {
+    struct StageProfiling {
+        const char *key = "VISION_STAGE_PROFILE";
+        std::optional<std::string> previous;
+        void set(const char *value) const {
+#ifdef _WIN32
+            _putenv_s(key, value ? value : "");
+#else
+            if (value) setenv(key, value, 1); else unsetenv(key);
+#endif
+        }
+        StageProfiling() {
+            if (const char *value = std::getenv(key)) previous = value;
+            set("1");
+        }
+        ~StageProfiling() { set(previous ? previous->c_str() : nullptr); }
+    } profiling;
+
+    auto output = device.create_buffer<uint>(6, "profiled output");
+    auto owner = std::make_shared<int>(1);
+    std::weak_ptr<int> lifetime = owner;
+    uint actual[6]{};
+    uint callbacks = 0, passes = 0;
+    CommandBatch batch;
+    batch << [&] {
+        expect(!lifetime.expired(), "a later dispatch must still own its resources");
+        ++callbacks;
+    } << output.upload(actual) << retain_until_complete(std::move(owner))
+      << shader(output).dispatch(make_uint2(3u, 2u)) << output.download(actual) << [&] {
+        expect(callbacks == 1 && lifetime.expired(), "readback must follow dispatch completion");
+        expect(actual[0] == 17u && actual[5] == 42u, "the callback must see both rows of GPU output");
+        ++callbacks;
+    };
+    std::move(batch).for_each_pass([&](CommandBatch part, std::string_view name, uint width, uint height) {
+        if (name.empty()) {
+            expect(!width && !height, "only dispatches have an extent");
+        } else {
+            expect(name == "vision_compute_early_return" && width == 3u && height == 2u,
+                   "profiling must retain the shader name and logical dispatch extent");
+            ++passes;
+        }
+        stream << std::move(part);
+    });
+    stream << commit();
+    expect(passes == 1 && callbacks == 2, "profiling must preserve one dispatch and both callbacks");
+    std::cout << "PASS: dispatch profiling preserves metadata and command order\n";
+}
+
 void check_compute_early_return(Device &device, Stream &stream) {
     Kernel kernel = [](BufferVar<uint> output) {
         Uint i = dispatch_id();
@@ -95,6 +146,7 @@ void check_compute_early_return(Device &device, Stream &stream) {
     expect(actual[0] == 17u && actual[1] == 42u,
            "a bare compute return must exit only the matching invocation");
     std::cout << "PASS: compute early return exits only the matching invocation\n";
+    check_profiled_dispatch(device, stream, shader);
 }
 
 void check_shared_submission(Device &device) {

@@ -1,7 +1,10 @@
 #pragma once
 
 #include "gpu.h"
+#include <cstdint>
 #include <functional>
+#include <string>
+#include <string_view>
 #include <variant>
 #include <utility>
 #include <type_traits>
@@ -17,6 +20,8 @@
 #endif
 
 namespace ocarina {
+[[nodiscard]] CORONA_GPU_API bool gpu_pass_profiling_enabled() noexcept;
+
 struct Synchronize {};
 struct CommitStream {};
 inline Synchronize synchronize() { return {}; }
@@ -28,11 +33,17 @@ struct Retained {
 template<typename T>
 Retained retain_until_complete(std::shared_ptr<T> owner) { return {std::move(owner)}; }
 
+struct ProfiledDispatch {
+    HardwareExecutor::Command command;
+    std::string name;
+    uint32_t width, height;
+};
+
 // A batch owns its encoded commands and any host readback until submission.
 // Host callbacks are ordered after all preceding device commands.
 class CommandBatch {
     friend class Stream;
-    using Entry = std::variant<HardwareExecutor::Command, std::function<void()>, Synchronize, Retained>;
+    using Entry = std::variant<HardwareExecutor::Command, std::function<void()>, Synchronize, Retained, ProfiledDispatch>;
     std::vector<Entry> entries_;
 
 public:
@@ -52,6 +63,21 @@ public:
         return *this;
     }
     template<class T> void push_back(T &&op) { *this << std::forward<T>(op); }
+
+    // Only dispatches carry a name. Preserve intervening transfers, callbacks,
+    // sync and lifetime entries at their original positions in the stream.
+    template<class F> void for_each_pass(F &&emit) && {
+        for (auto &entry : entries_) {
+            if (auto *pass = std::get_if<ProfiledDispatch>(&entry)) {
+                emit(CommandBatch{std::move(pass->command)}, std::string_view{pass->name}, pass->width, pass->height);
+            } else {
+                CommandBatch part;
+                part.entries_.emplace_back(std::move(entry));
+                emit(std::move(part), std::string_view{}, 0u, 0u);
+            }
+        }
+        entries_.clear();
+    }
 };
 
 class Stream {

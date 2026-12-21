@@ -7,10 +7,10 @@
 namespace ocarina {
 namespace gpu {
 struct PipelineCache;
-CORONA_GPU_API std::shared_ptr<PipelineCache> make_cache();
+CORONA_GPU_API std::shared_ptr<PipelineCache> make_cache(const string &name);
 CORONA_GPU_API void prewarm_compute(PipelineCache &cache, const KernelVariant &variant);
 CORONA_GPU_API CommandBatch dispatch(PipelineCache &cache, const KernelVariant &variant,
-                                     ShaderExecutionMode mode, const DispatchArguments &args);
+                                     ShaderExecutionMode mode, const DispatchArguments &args, uint2 extent);
 CORONA_GPU_API void initialize_diagnostics();
 CORONA_GPU_API CommandBatch update_debugger();
 CORONA_GPU_API CommandBatch retrieve_prints();
@@ -39,12 +39,15 @@ class Shader<void(Args...)> final : public ShaderBase {
             const auto &code = shader.code_;
             const auto &variant = code.variant();
             const auto encoded = std::apply([&](const auto &...args) { return code.encode(size, args...); }, arguments);
-            return gpu::dispatch(*shader.cache_, variant, code.execution_mode(), encoded);
+            uint2 extent;
+            if constexpr (std::is_integral_v<Dim>) extent = make_uint2(uint(size), 1u);
+            else extent = make_uint2(size.x, size.y);
+            return gpu::dispatch(*shader.cache_, variant, code.execution_mode(), encoded, extent);
         }
     };
 public:
     Shader() = default;
-    explicit Shader(Program code) : code_(std::move(code)), cache_(gpu::make_cache()) {}
+    explicit Shader(Program code, const string &name = {}) : code_(std::move(code)), cache_(gpu::make_cache(name)) {}
     void prewarm_compute() const {
         if (!cache_ || code_.execution_mode() == ShaderExecutionMode::RayTracingPipeline) return;
         if (const auto *variant = code_.static_variant()) gpu::prewarm_compute(*cache_, *variant);
@@ -96,7 +99,7 @@ public:
         // Vision allocates sampleable texture inputs. In-place kernels still
         // read their own writes through Horizon's storage view.
         options.sampled_texture_inputs = true;
-        return Shader<Signature>{compile_kernel(kernel, caps_, name, options)};
+        return Shader<Signature>{compile_kernel(kernel, caps_, name, options), name};
     }
 };
 } // namespace ocarina

@@ -806,10 +806,7 @@ void ReSTIRGI::compile_pt_validation() noexcept {
 CommandBatch ReSTIRGI::dispatch_reuse(uint frame, GIParam param) const noexcept {
     uint2 padded = make_uint2((extent_.x + 7u) & ~7u, (extent_.y + 7u) & ~7u);
     CommandBatch batch;
-    const char *stage_profile = std::getenv("VISION_STAGE_PROFILE");
-    const bool stage_sync = stage_profile && string_view(stage_profile) == "1";
     batch << temporal_shader_(param, frame, extent_).dispatch(padded);
-    if (stage_sync) batch << synchronize();
     batch << spatial_shader_(param, frame, extent_).dispatch(padded);
     if (pt_validation_pending_ && frame >= 2u) {
         pt_validation_pending_ = false;
@@ -1523,9 +1520,6 @@ CommandBatch ReSTIRGI::dispatch(uint frame_index, bool precise_lobes, BufferView
     param.temporal = param.temporal && history_valid && frame_index != 0u && continuous && same_lattice;
     previous_frame_ = frame_index;
     previous_jitter_ = param.camera_jitter;
-    const char *stage_profile = std::getenv("VISION_STAGE_PROFILE");
-    const bool synchronize_native_stages = stage_profile && string_view(stage_profile) == "1";
-    if (synchronize_native_stages) ret << synchronize();
     ReSTIRGICameraParam camera;
     const float4x4 world_to_camera = inverse(scene().sensor()->host_c2w());
     const float4x4 camera_to_raster = inverse(scene().sensor()->host_raster_to_sensor());
@@ -1534,10 +1528,8 @@ CommandBatch ReSTIRGI::dispatch(uint frame_index, bool precise_lobes, BufferView
         camera.columns[4u + column] = camera_to_raster[column];
     }
     ret << restir_gi_prefix_build_(frame_buffer().gbuffer_param(frame_index), primary_flags, camera).dispatch(rp->resolution());
-    if (synchronize_native_stages) ret << synchronize();
     ret << restir_gi_initial_samples_(frame_index, primary_flags).dispatch(rp->resolution());
     if (path_cost::enabled()) ret << path_cost::capture(path_work_counters_.view(), frame_index, rp->resolution(), "gi");
-    if (synchronize_native_stages) ret << synchronize();
     ret << dispatch_reuse(frame_index, param);
     return ret;
 }

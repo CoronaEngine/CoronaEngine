@@ -21,10 +21,6 @@ namespace {
     return value != nullptr && value[0] != '\0' && value[0] != '0';
 }
 
-[[nodiscard]] bool stage_profile_runtime_enabled() noexcept {
-    const char *value = std::getenv("VISION_STAGE_PROFILE");
-    return value != nullptr && value[0] != '\0' && value[0] != '0';
-}
 }
 class PathTracingIntegrator : public IlluminationIntegrator, public Observer{
 private:
@@ -277,22 +273,9 @@ public:
     void render() const noexcept override {
         const Pipeline *rp = pipeline();
         Stream &stream = rp->stream();
-        reset_denoise_timing();
-        cur_stage_profile_ = {};
-        cur_stage_profile_.enabled = stage_profile_runtime_enabled();
-        auto submit = [&](auto &&command, double *stage_ms) {
-            if (!cur_stage_profile_.enabled) {
-                stream << command;
-                return;
-            }
-            Clock clk;
-            stream << command;
-            stream << synchronize() << commit();
-            if (stage_ms != nullptr) {
-                *stage_ms += clk.elapse_ms();
-            }
-        };
-        submit(frame_buffer().compute_GBuffer(frame_index_), &cur_stage_profile_.gbuffer_ms);
+        reset_gpu_timing();
+        auto submit = stage_submitter(stream);
+        submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
 
         PTParam param;
         param.frame_index = frame_index_;
@@ -339,7 +322,7 @@ public:
 
             auto *ssat_denoiser = dynamic_cast<ssat::SSAT *>(denoiser_.get());
             if (ssat_denoiser != nullptr) {
-                submit(ssat_denoiser->prepass_sampling_mask(lf_input), &cur_stage_profile_.sampling_mask_ms);
+                submit(ssat_denoiser->prepass_sampling_mask(lf_input), &IntegratorStageProfile::sampling_mask_ms);
                 param.enable_sparse_sampling = ssat_denoiser->use_adaptive_sampling() ? 1u : 0u;
                 if (param.enable_sparse_sampling != 0u) {
                     param.sampling_mask = ssat_denoiser->sampling_mask().descriptor();
@@ -347,7 +330,7 @@ public:
             }
 
             if (denoiser_enabled) {
-                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &cur_stage_profile_.path_tracing_ms);
+                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &IntegratorStageProfile::path_tracing_ms);
                 begin_denoise_timing(stream);
                 if (ssat_denoiser != nullptr) {
                     // Merge indirect into direct (always needed)
@@ -360,7 +343,7 @@ public:
 
                     if (!skip_phase2) {
                         auto spatial = ssat_denoiser->dispatch_spatial_filter(lf_input);
-                        submit(spatial.commands, &cur_stage_profile_.spatial_angular_ms);
+                        submit(spatial.commands, &IntegratorStageProfile::spatial_angular_ms);
                         spatial_result = spatial.spatial_result;
                     } else {
                         ssat_denoiser->ensure_phase_buffers(lf_input.resolution);
@@ -371,21 +354,21 @@ public:
 
                     if (!skip_phase3) {
                         submit(ssat_denoiser->dispatch_temporal_accumulation(lf_input, spatial_result),
-                               &cur_stage_profile_.temporal_ms);
+                               &IntegratorStageProfile::temporal_ms);
                     } else {
                         submit(lf_input.direct.copy_from(spatial_result), nullptr);
                     }
                 } else {
-                    submit(denoiser_->dispatch_lightfield(lf_input), &cur_stage_profile_.spatial_angular_ms);
+                    submit(denoiser_->dispatch_lightfield(lf_input), &IntegratorStageProfile::spatial_angular_ms);
                 }
                 end_denoise_timing(stream);
                 submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
-                       &cur_stage_profile_.combine_ms);
+                       &IntegratorStageProfile::combine_ms);
             } else {
                 param.enable_sparse_sampling = 0u;
-                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &cur_stage_profile_.path_tracing_ms);
+                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &IntegratorStageProfile::path_tracing_ms);
                 submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
-                       &cur_stage_profile_.combine_ms);
+                       &IntegratorStageProfile::combine_ms);
             }
         } else {
             // Standard denoising path
@@ -412,14 +395,14 @@ public:
             param.enable_sparse_sampling = 0u;
 
             if (denoiser_enabled && !bypass_incompatible_lightfield_denoiser) {
-                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &cur_stage_profile_.path_tracing_ms);
+                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &IntegratorStageProfile::path_tracing_ms);
                 begin_denoise_timing(stream);
-                submit(denoiser_->dispatch(dn_input), &cur_stage_profile_.spatial_angular_ms);
+                submit(denoiser_->dispatch(dn_input), &IntegratorStageProfile::spatial_angular_ms);
                 end_denoise_timing(stream);
                 submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
-                       &cur_stage_profile_.combine_ms);
+                       &IntegratorStageProfile::combine_ms);
             } else {
-                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &cur_stage_profile_.path_tracing_ms);
+                submit(path_tracing(param, frame_buffer().raytracing_resolution()), &IntegratorStageProfile::path_tracing_ms);
                 // Diagnostic reference before lobe decoding, composition and display transforms.
                 const auto directory = evaluation_debug::directory(frame_index_);
                 if (!directory.empty()) {
@@ -432,14 +415,14 @@ public:
                     if (!out) throw std::runtime_error("PT reference diagnostic write failed");
                 }
                 submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
-                       &cur_stage_profile_.combine_ms);
+                       &IntegratorStageProfile::combine_ms);
             }
         }
         
         // Post-processing hook for custom frame buffers (e.g. light field interlacing)
-        submit(frame_buffer().post_path_tracing(frame_index_), &cur_stage_profile_.postprocess_ms);
+        submit(frame_buffer().post_path_tracing(frame_index_), &IntegratorStageProfile::postprocess_ms);
         // Final presentation stage (may differ across frame buffer implementations)
-        submit(frame_buffer().render_final(frame_index_), &cur_stage_profile_.render_final_ms);
+        submit(frame_buffer().render_final(frame_index_), &IntegratorStageProfile::render_final_ms);
 
         increase_frame_index();
     }
