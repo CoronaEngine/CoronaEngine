@@ -1,25 +1,15 @@
 #pragma once
 #include "edsl_nrd_params.h"
 #include "dsl/api/external.h"
+#include OCARINA_SLANG(nrd_arithmetic.slang)
 #include <array>
 namespace vision::reblur::edsl {
-// Preserve the separate FP32 roundings used by the NRD reference. Only attach
-// the helper library to stages that call it.
-inline const ExternalShader nrd_arithmetic{"vision/reblur/rounding.slang", R"(
-float nrd_round_mul(float a, float b) {
-    precise float product = a * b;
-    return product;
-}
-float nrd_round_add(float a, float b) {
-    precise float sum = a + b;
-    return sum;
-}
-)"};
+using NrdArithmetic = ocarina::shader_library::nrd_arithmetic_slang;
 inline Float nrd_round_mul(const Float &a, const Float &b) {
-    return nrd_arithmetic.call<Float>("nrd_round_mul", a, b);
+    return NrdArithmetic::nrd_round_mul(a, b);
 }
 inline Float nrd_round_add(const Float &a, const Float &b) {
-    return nrd_arithmetic.call<Float>("nrd_round_add", a, b);
+    return NrdArithmetic::nrd_round_add(a, b);
 }
 
 inline constexpr float NRD_EPS = 1e-6f;
@@ -117,7 +107,7 @@ inline Float GetSpecularDominantFactor(Float NoV, Float roughness) {
     Float complement = ocarina::fma(-.298475f, logarithm, 1.f);
     return saturate(ocarina::fma(pow(saturate(1.f - NoV), 10.8649f), complement, a));
 }
-inline Float3 GetSpecularDominantDirectionWithFactor(Float3 n, Float3 v, Float f) { return normalize(Lerp(n, call<float3>("reflect", -v, n), f)); }
+inline Float3 GetSpecularDominantDirectionWithFactor(Float3 n, Float3 v, Float f) { return normalize(Lerp(n, NrdArithmetic::nrd_reflect(-v, n), f)); }
 inline Float4 GetSpecularDominantDirection(Float3 n, Float3 v, Float roughness) { Float f = GetSpecularDominantFactor(abs(dot(n, v)), roughness); return make_float4(GetSpecularDominantDirectionWithFactor(n, v, f), f); }
 // Reuse the identical dominant direction across TA hit-distance reprojections.
 inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x, Float3 prev, Float3 n, Float3 v) {
@@ -128,7 +118,7 @@ inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x,
     Float3 ray = d.xyz() * hit;
     // Match the original mul(basis, ray) intrinsic. The generic DSL matrix
     // operator introduces a transpose and changes its floating-point lowering.
-    Float3 object = call<float3>("mul", make_float3x3(t, binormal, n), ray);
+    Float3 object = NrdArithmetic::to_local(make_float3x3(t, binormal, n), ray);
     object.z = -object.z;
     Float mag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
@@ -149,7 +139,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
                               std::array<Float, 63> &values) {
     Float NoV = abs(dot(n, v));
     Float factor = GetSpecularDominantFactor(NoV, roughness);
-    Float3 reflection = call<float3>("reflect", -v, n);
+    Float3 reflection = NrdArithmetic::nrd_reflect(-v, n);
     Float3 mixed = Lerp(n, reflection, factor);
     Float3 direction = normalize(mixed);
     Float4 d = make_float4(direction, factor);
@@ -158,7 +148,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
     Float3 t = make_float3(ocarina::fma(nxsz * n.x, a, -1.f), sz * b, nxsz);
     Float3 binormal = make_float3(b, ocarina::fma(n.y, ya, -sz), n.y);
     Float3 ray = d.xyz() * hit;
-    Float3 object = call<float3>("mul", make_float3x3(t, binormal, n), ray);
+    Float3 object = NrdArithmetic::to_local(make_float3x3(t, binormal, n), ray);
     object.z = -object.z;
     Float initialMag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
@@ -198,8 +188,8 @@ inline Uint PackInternalData(Float diffuse, Float specular, Float material) { Ui
 inline Float3 UnpackInternalData(Uint p) { Float3 unpacked = make_float3((p & 63u).cast<float>(), ((p >> 6u) & 63u).cast<float>(), ((p >> 12u) & 15u).cast<float>()) * make_float3(1.f / 63.f, 1.f / 63.f, 1.f / 15.f); return unpacked * make_float3(63.f, 63.f, 15.f); }
 inline Float2 PackData1(Float d, Float s) { return saturate(make_float2(d, s) / 63.f); }
 inline Float2 UnpackData1(Float2 p) { return p * 63.f; }
-inline Uint PackData2(Float bits, Float curvature, Float virtualHistory, Bool catrom) { Uint p = (bits + .5f).cast<uint>(); p |= (saturate(virtualHistory) * 127.f + .5f).cast<uint>() << 8u; p |= select(catrom, 1u << 15u, 0u); p |= call<uint>("f32tof16", curvature) << 16u; return p; }
-inline Float2 UnpackData2(Uint p, Uint &bits, Bool &catrom) { bits = p & 255u; catrom = (p & (1u << 15u)) != 0u; Float curvature = call<float>("f16tof32", p >> 16u); return make_float2(((p >> 8u) & 127u).cast<float>() / 127.f, curvature); }
+inline Uint PackData2(Float bits, Float curvature, Float virtualHistory, Bool catrom) { Uint p = (bits + .5f).cast<uint>(); p |= (saturate(virtualHistory) * 127.f + .5f).cast<uint>() << 8u; p |= select(catrom, 1u << 15u, 0u); p |= ocarina::f32tof16(curvature) << 16u; return p; }
+inline Float2 UnpackData2(Uint p, Uint &bits, Bool &catrom) { bits = p & 255u; catrom = (p & (1u << 15u)) != 0u; Float curvature = ocarina::f16tof32(p >> 16u); return make_float2(((p >> 8u) & 127u).cast<float>() / 127.f, curvature); }
 inline Float GetMinAllowedLimitForHitDistNonLinearAccumSpeed(const Var<SharedConstants> &c, Float roughness) { return 1.f / ocarina::fma(.5f * GetSpecMagicCurve(roughness), c.gMaxAccumulatedFrameNum, 1.f); }
 inline Float GetFadeBasedOnAccumulatedFrames(const Var<SharedConstants> &c, Float accum) { return LinearStep(c.gHistoryFixFrameNum * 2.f / 3.f + 1e-6f, c.gHistoryFixFrameNum * 4.f / 3.f + 2e-6f, accum); }
 inline Float GetNonLinearAccumSpeed(const Var<SharedConstants> &c, Float accum, Float maximum, Float confidence, Bool hasData) { Float f = max(1.f - confidence, 1.f / (1.f + min(accum, maximum))); return select(hasData, f, f * Lerp(1.f - c.gCheckerboardResolveAccumSpeed, 1.f, f)); }

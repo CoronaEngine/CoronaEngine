@@ -195,10 +195,10 @@ bool QuadCompositor::composite(
         pipeline.draw.translate = up2(translate);
         pipeline.draw.clipRect = up4(cx0, cy0, cx1, cy1);
         pipeline.draw.textureIndex = (q.texture ? *q.texture : white_image_).storeSampledDescriptor();
-        const std::array packets{::RasterPipeline<>::IndirectPacket{
+        const std::array packets{::HeliconRasterPipeline<>::IndirectPacket{
             .vertexCount=6, .instanceCount=1, .firstIndex=static_cast<uint32_t>(i*6),
             .baseVertex=static_cast<int32_t>(i*4)}};
-        const auto packet_bytes = sizeof(::RasterPipeline<>::IndirectPacket);
+        const auto packet_bytes = sizeof(::HeliconRasterPipeline<>::IndirectPacket);
         if (res.quad_indirect.size() <= i) res.quad_indirect.emplace_back();
         auto &indirect = res.quad_indirect[i];
         if (!indirect || indirect.getElementCount() * indirect.getElementSize() < packet_bytes) {

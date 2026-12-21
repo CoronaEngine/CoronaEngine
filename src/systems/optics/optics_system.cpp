@@ -1984,7 +1984,7 @@ HardwareImage* OpticsSystem::compose_surface_ui_overlay(
         followCamera.overlay.tint = draw.material.materialColor;
         followCamera.overlay.textured = uint32_t(draw.material.textured);
         if (draw.material.textured) followCamera.overlay.textureIndex = draw.texture.storeSampledDescriptor();
-        const std::array packets{::RasterPipeline<>::IndirectPacket{.vertexCount = draw.count, .instanceCount = 1}};
+        const std::array packets{::HeliconRasterPipeline<>::IndirectPacket{.vertexCount = draw.count, .instanceCount = 1}};
         ::HardwareBuffer indirect(packets, ::HardwareBuffer::Usage::RasterIndirect);
         stream << followCamera(draw.vertices, draw.indices, indirect, 1, {}, hardware_->uiDepthImage, {},
                                ::RasterPipeline<>::Pass{.loadColor = i != 0, .loadDepth = i != 0});

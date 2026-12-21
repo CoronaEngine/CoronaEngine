@@ -282,7 +282,7 @@ PassShader compile_temporal(Device &device) {
                 };
             }
         };
-        call("GroupMemoryBarrierWithGroupSync");
+        synchronize_block(true);
         $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float viewZ = UnpackViewZ(c, view_z.read_in_bounds(pixel));
         $if(viewZ > c.gDenoisingRange) { $return(); };
@@ -746,7 +746,7 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
                 };
             }
         };
-        call("GroupMemoryBarrierWithGroupSync");
+        synchronize_block(true);
         $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float viewZ = UnpackViewZ(c, view_z.read_in_bounds(pixel));
         $if(viewZ > c.gDenoisingRange) { $return(); };

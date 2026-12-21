@@ -505,7 +505,7 @@ void ReSTIRGI::compile_spatial() noexcept {
                     // Visit the accepted neighbors in the original ascending order.
                     $loop {
                         $if(mask == 0u) { $break; };
-                        Uint i = ocarina::call<uint>("firstbitlow", mask);
+                        Uint i = ocarina::firstbitlow(mask);
                         mask &= mask - 1u;
                         Int2 p = neighbor_pixel(i);
                         Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;

@@ -103,9 +103,9 @@ bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& reso
         pipeline.draw.translate = packet.translate;
         pipeline.draw.clipRect = command.clip;
         pipeline.draw.textureIndex = texture->storeSampledDescriptor();
-        const std::array packets{::RasterPipeline<>::IndirectPacket{
+        const std::array packets{::HeliconRasterPipeline<>::IndirectPacket{
             .vertexCount=command.count,.instanceCount=1,.firstIndex=command.first_index,.baseVertex=command.vertex_offset}};
-        const auto packet_bytes = sizeof(::RasterPipeline<>::IndirectPacket);
+        const auto packet_bytes = sizeof(::HeliconRasterPipeline<>::IndirectPacket);
         auto &indirect_slots = frame.indirect;
         if (indirect_slots.size() <= i) indirect_slots.emplace_back();
         auto &indirect = indirect_slots[static_cast<std::size_t>(i)];

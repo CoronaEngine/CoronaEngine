@@ -204,7 +204,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         const Float2 jitter = sampler->next_2d();
         const Float2 projected = cast<float2>(pixel) + motion_vector.xy() + jitter - 0.5f;
         // Match the original reprojection: round half-integers to even.
-        const Int2 reprojected = cast<int2>(ocarina::call<float2>("round", projected));
+        const Int2 reprojected = cast<int2>(ocarina::round(projected));
         const Float history_limit = 20.f * current.count;
         HistoryInput temporal, spatial;
         Int2 temporal_pixel = make_int2(-1);
