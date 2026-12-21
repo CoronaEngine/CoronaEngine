@@ -10,11 +10,6 @@ set(UI_SYSTEM_SOURCES
     camera_viewport_manager.cpp
     panel_resize_policy.cpp
 
-    # Python module entry: it binds Script's host-support group. It lives here so the script
-    # library never needs to reference back into UI, which was a static-library cycle only
-    # Windows resolved.
-    ../script/python/corona_engine_module.cpp
-
     # CEF plumbing kept for the redesigned interface: process/OSR lifecycle, browser tabs,
     # paint upload and the shared-texture probe.
     cef/browser_manager.h
@@ -63,13 +58,9 @@ corona_add_system(ui
         # macOS, where the framework is loaded at run time instead of linked.
         ${CEF_LINK_LIBRARIES}
         SDL3::SDL3-static
-        Python::Python
-        nanobind-static
         corona::resource::manager
         assimp::assimp
         nlohmann_json::nlohmann_json
-        corona::python::runtime
-        corona::system::script
     INCLUDE_DIRS
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/cef

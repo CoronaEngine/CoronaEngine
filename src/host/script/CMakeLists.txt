@@ -33,6 +33,7 @@ corona_add_system(script
             python/python_api.cpp
         python/python_path_config.cpp
         python/python_error_handler.cpp
+        python/corona_engine_module.cpp
     DEPENDENCIES
         corona::dynamic_binding
         corona::host_services
@@ -46,13 +47,6 @@ corona_add_system(script
         # geometry 不依赖 script，此依赖无环。
         corona::system::geometry
 )
-
-if(NOT CORONA_ENABLE_CEF)
-    # Without the UI system nothing compiles the embedded module entry, so the
-    # script library provides it (UI owns it on CEF builds to avoid a library cycle).
-    target_sources(corona_script_system PRIVATE
-        python/corona_engine_module.cpp)
-endif()
 
 # Add Python-specific include directories
 target_include_directories(corona_script_system PUBLIC

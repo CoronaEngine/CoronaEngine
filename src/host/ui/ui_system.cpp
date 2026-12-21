@@ -3,7 +3,6 @@
 #include <kernel/system/i_system_manager.h>
 #include <horizon/core/logging.h>
 #include <core/shared_data_hub.h>
-#include <host/script/script_system.h>
 #include <host/ui/camera_viewport_manager.h>
 #include <host/ui/display_config.h>
 #include <host/ui/sdl/sdl_window_manager.h>
