@@ -9,7 +9,11 @@
 #endif
 #include <utils/path_utils.h>
 #include <host/game_launch.h>
+#include <host/script/script_host.h>
 #include <host/startup_config.h>
+#if CORONA_ENABLE_CEF
+#include <host/ui/ui_host.h>
+#endif
 
 #include <csignal>
 #include <cstdio>
@@ -201,10 +205,22 @@ int main(int argc, char* argv[]) {
     desc.systems = Corona::Sdk::kSystemGeometry | Corona::Sdk::kSystemMechanics |
                    Corona::Sdk::kSystemAcoustics | Corona::Sdk::kSystemOptics |
                    Corona::Sdk::kSystemDisplay | Corona::Sdk::kSystemNetwork |
-                   Corona::Sdk::kSystemScript | Corona::Sdk::kSystemUi;
+                   Corona::Sdk::kSystemScript;
+#if CORONA_ENABLE_CEF
+    desc.systems |= Corona::Sdk::kSystemUi;
+#endif
     desc.tick_rate = 120;
 
     g_engine = &engine;
+
+    if (!Corona::Script::Python::register_engine_module()) {
+        CFW_LOG_ERROR("[Main] Failed to register the script host module");
+    }
+#if CORONA_ENABLE_CEF
+    if (!Corona::Systems::UI::register_engine_module()) {
+        CFW_LOG_ERROR("[Main] Failed to register the UI host module");
+    }
+#endif
 
     // 场景 SDK 的全部接口注册成 window.coronaNative.*，页面加载时自动注入。
     Corona::Sdk::Bridge::install();

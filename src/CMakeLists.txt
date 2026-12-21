@@ -49,6 +49,7 @@ add_subdirectory(host/script)
 add_library(CoronaEngine STATIC
     core/scene_runtime.cpp
     core/runtime_support.cpp
+    core/engine_extensions.cpp
         core/engine.cpp
         core/shared_data_hub.cpp
         ${PROJECT_SOURCE_DIR}/src/core/engine.h

@@ -1,0 +1,31 @@
+#pragma once
+
+#include <core/engine.h>
+#include <kernel/system/i_system.h>
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+
+namespace Corona {
+
+using OptionalSystemFactory = std::function<std::shared_ptr<Kernel::ISystem>()>;
+
+struct EngineSystemProvider {
+    std::uint32_t bit{0};
+    std::string name;
+    OptionalSystemFactory create;
+    PresentationPump pump{};
+};
+
+/// Register the host module that provides an optional system bit (UI or Script).
+/// Registration is process-wide, happens before engine.initialize(), and rejects
+/// duplicates so the first provider stays in effect.
+bool register_engine_system_provider(EngineSystemProvider provider);
+void clear_engine_system_providers();
+[[nodiscard]] bool has_engine_system_provider(std::uint32_t bit);
+[[nodiscard]] std::shared_ptr<Kernel::ISystem> create_engine_system(std::uint32_t bit,
+                                                                    PresentationPump* pump_out);
+
+}  // namespace Corona

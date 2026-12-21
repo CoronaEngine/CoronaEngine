@@ -3,6 +3,8 @@
 # browser/OSR/paint plumbing, the ImGui shell, and the Vulkan presentation path.
 set(UI_SYSTEM_SOURCES
     ui_system.cpp
+    ui_host.h
+    ui_host.cpp
     ui_frame_runner.cpp
     display_config.cpp
     ui_surface_lifecycle.cpp

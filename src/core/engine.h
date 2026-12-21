@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <thread>
 
 namespace Corona {
@@ -31,6 +32,13 @@ inline constexpr std::uint32_t kEngineSystemsAll =
 struct EngineOptions {
     std::uint32_t systems{kEngineSystemsAll};
     std::uint32_t tick_rate{120};
+};
+
+/// Main-thread presentation hooks contributed by the optional UI host module.
+struct PresentationPump {
+    std::function<void()> update;
+    std::function<bool()> is_running;
+    std::function<void()> stop;
 };
 
 /**
@@ -221,6 +229,7 @@ class EngineRuntime {
     std::atomic<bool> running_;         ///< 运行标志
     std::atomic<bool> exit_requested_;  ///< 退出请求标志
     std::unique_ptr<ExitRequests> exit_requests_;  ///< 退出信号（惰性订阅）
+    PresentationPump presentation_pump_;            ///< 可选 UI 模块的呈现钩子
 
     uint64_t frame_number_;  ///< 当前帧号
     float last_frame_time_;  ///< 上一帧时间（秒）

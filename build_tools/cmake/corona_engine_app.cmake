@@ -33,8 +33,8 @@ function(corona_add_engine_app)
     corona_add_host_program(
         NAME corona_engine
         SOURCES
-            "${APP_SOURCE_DIR}/main.cpp"
-            "${APP_SOURCE_DIR}/startup_config.cpp"
+            "${APP_SOURCE_DIR}/host/main.cpp"
+            "${APP_SOURCE_DIR}/host/startup_config.cpp"
         COPY_ASSETS
     )
 

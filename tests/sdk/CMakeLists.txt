@@ -289,3 +289,10 @@ add_test(NAME SdkHeaderGuard
                  -DHEADER_DIR=${PROJECT_SOURCE_DIR}/include
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/check_headers.cmake)
 endif()
+
+if(NOT CORONA_SDK_SHARED)
+    add_executable(corona_sdk_engine_system_provider_tests test_engine_system_provider.cpp)
+    target_link_libraries(corona_sdk_engine_system_provider_tests PRIVATE corona::sdk CoronaEngine)
+    add_test(NAME EngineSystemProviderTests COMMAND corona_sdk_engine_system_provider_tests)
+    set_tests_properties(EngineSystemProviderTests PROPERTIES TIMEOUT 60)
+endif()

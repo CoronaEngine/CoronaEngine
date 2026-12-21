@@ -29,10 +29,7 @@
 #include <systems/mechanics/mechanics_system.h>
 #include <systems/network/network_system.h>
 #include <systems/optics/optics_system.h>
-#include <host/script/script_system.h>
-#if CORONA_ENABLE_CEF
-#include <host/ui/ui_system.h>
-#endif
+#include <core/engine_extensions.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -52,11 +49,6 @@ namespace {
 struct EngineRuntime::ExitRequests {
     Kernel::EventSubscription<Events::EngineShutdownEvent> shutdown;
 };
-
-// 保存 UiSystem 指针，用于主循环中直接调用
-#if CORONA_ENABLE_CEF
-static Systems::UiSystem* g_ui_system_ = nullptr;
-#endif
 
 // ============================================================================
 // 系统 DAG 装配
@@ -229,6 +221,8 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
         return false;
     }
 
+    presentation_pump_ = PresentationPump{};
+
     // 0. 让本运行时拥有命令通道实例：通道随运行时创建/销毁，而不是活到进程退出。
     context_ = std::make_unique<RuntimeContext>();
     context_->add<Corona::Ecs::StructuralCommandChannel>();
@@ -397,15 +391,11 @@ void EngineRuntime::shutdown() {
 
     auto* sys_mgr = kernel_->system_manager();
     if (sys_mgr) {
-#if CORONA_ENABLE_CEF
         // UI stop retires all windows and camera surfaces through Display/Optics.
         // Keep the DAG alive until those acknowledgements have completed.
-        auto ui_system = sys_mgr->get_system("UI");
-        if (auto* ui =
-                dynamic_cast<Corona::Systems::UiSystem*>(ui_system ? ui_system.get() : nullptr)) {
-            ui->stop();
+        if (presentation_pump_.stop) {
+            presentation_pump_.stop();
         }
-#endif
 
         // 结构命令通道：先关入口，并把未消费的请求以失败结算。DAG 的 stop 钩子会
         // 再调用一次（幂等）。放在 stop_all() 之前 —— 入口一关，之后到达的创建请求
@@ -429,12 +419,10 @@ void EngineRuntime::shutdown() {
     // 注意：kernel_->shutdown() 会重置 logger，所以之后不能再使用 logger 指针
     kernel_->shutdown();
 
-    // The subscription points into the kernel's stream, and the UI pointer into the system the
+    // The subscription points into the kernel's stream, and the UI pump into the system the
     // runtime just destroyed. Both go stale here: a later poll must not touch either.
     exit_requests_.reset();
-#if CORONA_ENABLE_CEF
-    g_ui_system_ = nullptr;
-#endif
+    presentation_pump_ = PresentationPump{};
 
     initialized_.store(false);
     owner_thread_ = std::thread::id{};
@@ -518,7 +506,14 @@ bool EngineRuntime::register_systems(std::uint32_t systems) {
     }
 
     if ((systems & kEngineSystemScript) != 0) {
-        sys_mgr->register_system(std::make_shared<Systems::ScriptSystem>());
+        PresentationPump ignored_pump;
+        auto script_system = create_engine_system(kEngineSystemScript, &ignored_pump);
+        if (!script_system) {
+            CFW_LOG_CRITICAL(
+                "[Engine] Script system was requested but no script host module is registered");
+            return false;
+        }
+        sys_mgr->register_system(script_system);
     }
 
     if ((systems & kEngineSystemNetwork) != 0) {
@@ -526,14 +521,15 @@ bool EngineRuntime::register_systems(std::uint32_t systems) {
         sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
     }
 
-#if CORONA_ENABLE_CEF
     if ((systems & kEngineSystemUi) != 0) {
-        // UiSystem - 运行在主线程
-        auto ui_system = std::make_shared<Systems::UiSystem>();
-        g_ui_system_ = ui_system.get();  // 保存指针用于主循环
+        auto ui_system = create_engine_system(kEngineSystemUi, &presentation_pump_);
+        if (!ui_system) {
+            CFW_LOG_CRITICAL(
+                "[Engine] UI system was requested but no UI host module is registered");
+            return false;
+        }
         sys_mgr->register_system(ui_system);
     }
-#endif
 
     CFW_LOG_NOTICE("All core systems registered successfully");
 
@@ -606,8 +602,7 @@ void EngineRuntime::tick() {
 }
 
 bool EngineRuntime::pump_ui() {
-#if CORONA_ENABLE_CEF
-    if (g_ui_system_ == nullptr || !running_.load()) {
+    if (!presentation_pump_.update || !running_.load()) {
         return false;
     }
     if (owner_thread_ != std::this_thread::get_id()) {
@@ -621,17 +616,14 @@ bool EngineRuntime::pump_ui() {
         }
         return false;
     }
-    g_ui_system_->update();
+    presentation_pump_.update();
     // Closing the window is a UI-thread event; fold it into the exit flag here so `tick()` never
     // has to read UI state from another thread.
-    if (!g_ui_system_->is_ui_running()) {
+    if (presentation_pump_.is_running && !presentation_pump_.is_running()) {
         CFW_LOG_INFO("UI window closed, requesting exit...");
         request_exit();
     }
     return true;
-#else
-    return false;
-#endif
 }
 
 }  // namespace Corona

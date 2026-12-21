@@ -25,6 +25,8 @@ corona_add_system(script
         python/python_runtime_coordinator.h
         python/python_api.h
         python/engine_scripts.h
+        script_host.h
+        script_host.cpp
         script_system.cpp
 
         ${PROJECT_SOURCE_DIR}/src/systems/optics/vision_settings.cpp
