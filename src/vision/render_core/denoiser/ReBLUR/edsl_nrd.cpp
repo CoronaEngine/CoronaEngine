@@ -69,6 +69,8 @@ struct Resources {
 }
 
 struct EdslReblur::Impl {
+    // The compiled pass and the scheduler must agree on whether motion can be modified.
+    static constexpr bool has_base_color_metalness = false;
     Device &device;
     const bool compact_guide_cache;
     edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, prepass, temporal, history_fix, blur, post, post_no_ts, stabilization;
@@ -138,7 +140,7 @@ struct EdslReblur::Impl {
         prepass = edsl::compile_prepass(device); temporal = edsl::compile_temporal(device);
         history_fix = edsl::compile_history_fix(device); blur = edsl::compile_blur(device, false);
         post = edsl::compile_blur(device, true); post_no_ts = edsl::compile_blur(device, true, false);
-        stabilization = edsl::compile_stabilization(device);
+        stabilization = edsl::compile_stabilization(device, has_base_color_metalness);
     }
     Storage allocate(uint2 size, nrd::Format format) {
         PixelStorage storage;
@@ -426,6 +428,7 @@ struct EdslReblur::Impl {
         std::memcpy(common.cameraJitter, camera.jitter.data(), sizeof(common.cameraJitter));
         std::memcpy(common.cameraJitterPrev, camera.jitter_prev.data(), sizeof(common.cameraJitterPrev));
         common.motionVectorScale[0] = 1.f / float(p.size.x); common.motionVectorScale[1] = 1.f / float(p.size.y); common.motionVectorScale[2] = 1.f;
+        common.isBaseColorMetalnessAvailable = has_base_color_metalness;
         common.isMotionVectorInWorldSpace = false; common.isDisocclusionThresholdMixAvailable = true;
         common.timeDeltaBetweenFrames = camera.frame_delta_ms; common.denoisingRange = camera.denoising_range;
         common.disocclusionThreshold = camera.disocclusion_threshold; common.disocclusionThresholdAlternate = camera.disocclusion_threshold_alternate;

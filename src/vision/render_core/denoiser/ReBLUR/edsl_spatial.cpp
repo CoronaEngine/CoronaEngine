@@ -491,7 +491,7 @@ PassShader compile_prepass(Device &device) {
         configure_block(8u, 16u);
         spatial_filter(p, 0u, true, prepass_probe);
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-PrePass");
+    return device.compile(kernel, "NRD-EDSL-REBLUR-PrePass", uniform_pass_options);
 }
 
 PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) {
@@ -499,6 +499,8 @@ PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) 
         configure_block(8u, 16u);
         spatial_filter(p, post ? 2u : 1u, temporal_stabilization);
     };
-    return device.compile(kernel, post ? (temporal_stabilization ? "NRD-EDSL-REBLUR-PostBlur" : "NRD-EDSL-REBLUR-PostBlurNoTS") : "NRD-EDSL-REBLUR-Blur");
+    const char *name = post ? (temporal_stabilization ? "NRD-EDSL-REBLUR-PostBlur" : "NRD-EDSL-REBLUR-PostBlurNoTS")
+                            : "NRD-EDSL-REBLUR-Blur";
+    return device.compile(kernel, name, uniform_pass_options);
 }
 } // namespace vision::reblur::edsl

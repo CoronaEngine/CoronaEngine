@@ -164,6 +164,8 @@ VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, ex
 
 namespace vision::reblur::edsl {
 using PassShader = Shader<void(Dispatch)>;
+// All threads in a REBLUR pass share the scheduler constants and image descriptors.
+inline constexpr ShaderCompileOptions uniform_pass_options{.prefer_uniform_arguments = true};
 using ComposingUnpackShader = Shader<void(Dispatch, ComposeParam)>;
 using BatchedUnpackShader = Shader<void(Dispatch, BatchUnpackParam)>;
 // Emit the unchanged format conversion while scene guides are still in registers.
@@ -178,5 +180,5 @@ PassShader compile_prepass(Device &device);
 PassShader compile_blur(Device &device, bool post, bool temporal_stabilization = true);
 PassShader compile_temporal(Device &device);
 PassShader compile_history_fix(Device &device);
-PassShader compile_stabilization(Device &device);
+PassShader compile_stabilization(Device &device, bool has_base_color_metalness);
 }

@@ -704,10 +704,10 @@ PassShader compile_temporal(Device &device) {
             };
         }
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalAccumulation");
+    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalAccumulation", uniform_pass_options);
 }
 
-PassShader compile_stabilization(Device &device) {
+PassShader compile_stabilization(Device &device, bool has_base_color_metalness) {
     const char *probe = std::getenv("REBLUR_EDSL_EDGE_PROBE");
     const bool edge_probe = probe && std::string_view(probe) == "1";
     const bool xvirtual_chain_probe = probe && std::string_view(probe) == "4";
@@ -715,7 +715,7 @@ PassShader compile_stabilization(Device &device) {
     const bool full_replay_chain_probe = probe && std::string_view(probe) == "6";
     const bool replay_chain_probe = probe && (std::string_view(probe) == "3" || xvirtual_chain_probe || clip_chain_probe || full_replay_chain_probe);
     const bool chain_probe = probe && (std::string_view(probe) == "2" || replay_chain_probe);
-    Kernel kernel = [edge_probe, chain_probe, replay_chain_probe, xvirtual_chain_probe, clip_chain_probe, full_replay_chain_probe](Var<Dispatch> p) {
+    Kernel kernel = [has_base_color_metalness, edge_probe, chain_probe, replay_chain_probe, xvirtual_chain_probe, clip_chain_probe, full_replay_chain_probe](Var<Dispatch> p) {
         configure_block(8u, 16u);
         auto &c = p.constants;
         Image<float, Format::R8Unorm> tiles{p.inputs.t0};
@@ -831,7 +831,9 @@ PassShader compile_stabilization(Device &device) {
         Float3 Xvirtual = GetXvirtual(c, hitDistForTracking, curvature, X, Xprev, N, V, roughness);
         Float2 vmbPixelUv = GetScreenUv(c.gWorldToClipPrev, Xvirtual);
         vmbPixelUv = select(materialID == c.gCameraAttachedReflectionMaterialID, pixelUv, vmbPixelUv);
-        $if(c.gSpecProbabilityThresholdsForMvModification.x < 1.f) {
+        // With no base color NRD disables this branch. Omit the store from the
+        // AST as well so motion and the other inputs can use sampled views.
+        if (has_base_color_metalness) $if(c.gSpecProbabilityThresholdsForMvModification.x < 1.f) {
             Float4 bc = base_color.read_in_bounds(pixel);
             Float3 albedo = bc.xyz() * saturate(1.f - bc.w);
             Float3 rf0 = Lerp(make_float3(.04f), bc.xyz(), bc.w);
@@ -917,6 +919,6 @@ PassShader compile_stabilization(Device &device) {
         }
 
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalStabilization");
+    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalStabilization", uniform_pass_options);
 }
 }

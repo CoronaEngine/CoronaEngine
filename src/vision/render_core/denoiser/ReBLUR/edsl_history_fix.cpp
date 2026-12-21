@@ -239,6 +239,6 @@ PassShader compile_history_fix(Device &device) {
         filter_lobe(false);
         filter_lobe(true);
     };
-    return device.compile(kernel, "REBLUR-EDSL-HistoryFix");
+    return device.compile(kernel, "REBLUR-EDSL-HistoryFix", uniform_pass_options);
 }
 }
