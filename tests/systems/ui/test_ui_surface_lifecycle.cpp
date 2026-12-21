@@ -14,7 +14,7 @@
 
 #include "systems/display/display_frame_commands.h"
 #include "systems/display/display_surface_commands.h"
-#include "systems/ui/ui_surface_lifecycle.h"
+#include "host/ui/ui_surface_lifecycle.h"
 
 namespace {
 

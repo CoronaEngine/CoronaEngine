@@ -1,0 +1,13 @@
+#include "host/script/python/engine_scripts.h"
+#include <nanobind/nanobind.h>
+#include "dynamic_bindings.h"
+
+// Two groups, and no third: the engine object model that used to sit under `.script` went
+// with the script runtime it served. What is left is what the embedded host calls and the
+// transport the editor needs; `tests/tools/python_surface.py` pins both.
+NB_MODULE(CoronaEngine, m) {
+    m.doc() = "CoronaEngine embedded Python module (nanobind): the host-support entries the "
+              "embedded host calls, plus the editor transport";
+    EngineScripts::BindHostSupport(m);
+    Corona::Script::Python::install_dynamic_bindings(m);
+}

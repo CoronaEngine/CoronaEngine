@@ -1,5 +1,5 @@
 
-#include <systems/script/python/python_path_config.h>
+#include <host/script/python/python_path_config.h>
 #include <utils/runtime_paths.h>
 
 #include <cstdlib>

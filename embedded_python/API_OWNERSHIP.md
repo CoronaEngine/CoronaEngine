@@ -4,11 +4,11 @@
 
 | 语义 | C++ owner | Python 侧 | 调用方 |
 |---|---|---|---|
-| 宿主支持 | [`host_support_bindings.cpp`](../src/systems/script/python/host_support_bindings.cpp) 的 `send_log`、`python_runtime_phase`、`should_stop` | `host/native.py`、`host/logging.py`、`host/lifecycle.py` | 宿主自身 |
-| 场景接口 | [`sdk_bridge.cpp`](../src/sdk_bridge/sdk_bridge.cpp) 注册的 `scene.*` / `actor.*` / `camera.*` / `model.*` | `bridge.py`（错误码出口）+ `CoronaEngine` 运行期命名空间（C++ 生成） | 编辑器脚本、MCP 工具与测试 |
+| 宿主支持 | [`host_support_bindings.cpp`](../src/host/script/python/host_support_bindings.cpp) 的 `send_log`、`python_runtime_phase`、`should_stop` | `host/native.py`、`host/logging.py`、`host/lifecycle.py` | 宿主自身 |
+| 场景接口 | [`sdk_bridge.cpp`](../src/host/scene_bridge/sdk_bridge.cpp) 注册的 `scene.*` / `actor.*` / `camera.*` / `model.*` | `bridge.py`（错误码出口）+ `CoronaEngine` 运行期命名空间（C++ 生成） | 编辑器脚本、MCP 工具与测试 |
 | 存档 | 无（纯 Python） | `archive/` | 直接调用 `archive.*` 的代码 |
 
-`dynamic_call` / `dynamic_functions` 由 [`dynamic_bindings.cpp`](../src/systems/script/python/dynamic_bindings.cpp)
+`dynamic_call` / `dynamic_functions` 由 [`dynamic_bindings.cpp`](../src/host/script/python/dynamic_bindings.cpp)
 绑定，读的是进程级 `DynamicFunctionRegistry`——与 CEF 动态桥同一张表。`dynamic_bindings.cpp`
 还按名字里的 `.` 生成 `CoronaEngine.scene/actor/camera/model/engine` 命名空间，所以新增一个
 场景函数不需要任何 Python 改动。
@@ -18,9 +18,9 @@
 
 ## 规则
 
-1. **一份 schema**：Python 侧只传名字和参数；参数形状由 `src/sdk_bridge` 拥有。
+1. **一份 schema**：Python 侧只传名字和参数；参数形状由 `src/host/scene_bridge` 拥有。
    禁止在 Python 里定义第二套 desc/transform 校验。
-2. **只调已注册的名字**：`mcp_server/` 里的每个 `call("...")` 都必须能在 `src/sdk_bridge`
+2. **只调已注册的名字**：`mcp_server/` 里的每个 `call("...")` 都必须能在 `src/host/scene_bridge`
    里找到；`CoronaEngine` 命名空间本身就是从注册表生成的。守卫测试
    `tests/tools/test_python_native_surface.py` 会比对两张表。
 3. **错误只有一个出口**：`bridge.py` 把缺绑定翻成 `NATIVE_UNAVAILABLE`、把原生异常翻成

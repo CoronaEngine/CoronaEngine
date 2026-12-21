@@ -2,8 +2,8 @@
 //
 // 页面在 DOMContentLoaded 时调用 coronaNative，结果通过 console.log 回传；测试捕获日志。
 
-#include <systems/ui/cef/dynamic_bridge.h>
-#include <systems/ui/cef/cef_runtime.h>
+#include <host/ui/cef/dynamic_bridge.h>
+#include <host/ui/cef/cef_runtime.h>
 
 #include <include/cef_command_line.h>
 

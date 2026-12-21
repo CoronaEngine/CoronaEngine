@@ -8,7 +8,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[2]
 BINDINGS = [
-    ROOT / "src/systems/script/python/host_support_bindings.cpp",
+    ROOT / "src/host/script/python/host_support_bindings.cpp",
 ]
 
 
@@ -17,7 +17,7 @@ def test_the_loop_entry_is_bound():
     assert re.search(r'm\.def\(\s*"should_stop"', text), "should_stop is not bound"
 
 
-API = ROOT / "src/systems/script/python/python_api.cpp"
+API = ROOT / "src/host/script/python/python_api.cpp"
 GETATTR = re.compile(r'getattr\((?:\w+|\w+\.\w+),\s*"(\w+)"\)')
 INITIALIZE_INTERPRETER = "bool PythonAPI::initializeInterpreter()"
 

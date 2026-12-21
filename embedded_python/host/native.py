@@ -1,7 +1,7 @@
 """The one native boundary: module loading, dynamic calls and the host stop flag.
 
 ``dynamic_call`` reads the same process-wide registry the CEF layer reads, so a function added
-to ``src/sdk_bridge`` is reachable from Python without a second binding list. Nothing here
+to ``src/host/scene_bridge`` is reachable from Python without a second binding list. Nothing here
 caches that registry, retries a call, or invents a schema.
 
 A missing module is not an import error: ``main`` must stay importable on a machine without the

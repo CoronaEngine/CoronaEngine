@@ -1,8 +1,8 @@
 #include <CoronaEngine.h>
-#include <systems/ui/cef/dynamic_bridge.h>
+#include <host/ui/cef/dynamic_bridge.h>
 #include <horizon/core/logging.h>
 #if CORONA_ENABLE_CEF
-#include <systems/ui/cef/cef_runtime.h>
+#include <host/ui/cef/cef_runtime.h>
 #if defined(__APPLE__)
 #include <wrapper/cef_library_loader.h>
 #endif

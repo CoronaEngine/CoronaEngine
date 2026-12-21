@@ -1,7 +1,7 @@
 """The rejection vocabulary the interface layer can put in front of Web.
 
 One place owns the list so the guard and the generated contract agree: every
-code below is emitted by a source file under ``src/systems/ui`` and reaches a
+code below is emitted by a source file under ``src/host/ui`` and reaches a
 Promise rejection (or a bridge reply) verbatim. Adding a code means adding it
 here and explaining it in the contract document; the guard fails otherwise.
 
@@ -149,7 +149,7 @@ def python_refusal_codes(root: Path = ROOT / "embedded_python") -> set[str]:
     return codes
 
 
-def emitted_codes(root: Path = ROOT / "src/systems/ui") -> dict[str, set[str]]:
+def emitted_codes(root: Path = ROOT / "src/host/ui") -> dict[str, set[str]]:
     """Every code a source file under the interface layer writes, per code."""
     codes: dict[str, set[str]] = {}
     for path in sorted(root.rglob("*.cpp")):

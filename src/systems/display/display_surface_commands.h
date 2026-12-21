@@ -9,7 +9,7 @@
 /// Fifo：注册与移除的顺序有意义，不可合并。
 
 #include <kernel/command/command_buffer.h>
-#include <systems/ui/ui_surface_lifecycle.h>
+#include <host/ui/ui_surface_lifecycle.h>
 
 #include <cstdint>
 #include <future>

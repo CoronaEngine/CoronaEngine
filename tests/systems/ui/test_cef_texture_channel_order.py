@@ -1,7 +1,7 @@
 """CEF 位图的通道序必须在三处保持一致：纹理格式声明、view 侧转换、popup 侧转换。
 
 背景：CEF 在 Windows 上给的是 BGRA。当前管线逐像素把 BGRA→RGBA 转掉，再把纹理声明为
-`SRGBA8_UNORM`（`src/systems/ui/cef/cef_client.cpp` 与 `src/systems/ui/vulk/browser_manager_vulkan.cpp`）。
+`SRGBA8_UNORM`（`src/host/ui/cef/cef_client.cpp` 与 `src/host/ui/vulk/browser_manager_vulkan.cpp`）。
 
 陷阱：`PopupOverlay::composite_over()` 是把 popup 像素 **memcpy 到同一块 view 缓冲**上
 （参数名就叫 `view_rgba`），所以 view 侧与 popup 侧**必须处于同一通道序**。
@@ -16,7 +16,7 @@
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-UI_ROOT = REPO_ROOT / "src" / "systems" / "ui"
+UI_ROOT = REPO_ROOT / "src" / "host" / "ui"
 
 VIEW_SOURCE = UI_ROOT / "cef" / "cef_client.cpp"
 POPUP_SOURCE = UI_ROOT / "cef" / "popup_overlay.cpp"

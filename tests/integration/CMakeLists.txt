@@ -200,7 +200,7 @@ add_executable(corona_ui_multisurface_smoke
 )
 target_include_directories(corona_ui_multisurface_smoke
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/src/systems/ui
+            ${PROJECT_SOURCE_DIR}/src/host/ui
 )
 target_link_libraries(corona_ui_multisurface_smoke
     PRIVATE corona_ui_system corona_display_system corona_script_system corona::resource::manager

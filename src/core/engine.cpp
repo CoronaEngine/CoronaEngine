@@ -29,9 +29,9 @@
 #include <systems/mechanics/mechanics_system.h>
 #include <systems/network/network_system.h>
 #include <systems/optics/optics_system.h>
-#include <systems/script/script_system.h>
+#include <host/script/script_system.h>
 #if CORONA_ENABLE_CEF
-#include <systems/ui/ui_system.h>
+#include <host/ui/ui_system.h>
 #endif
 
 #include <chrono>

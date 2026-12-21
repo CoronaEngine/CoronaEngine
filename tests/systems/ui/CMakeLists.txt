@@ -5,7 +5,7 @@ add_executable(corona_cef_dynamic_binding_tests
 )
 target_include_directories(corona_cef_dynamic_binding_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/src/systems/ui
+            ${PROJECT_SOURCE_DIR}/src/host/ui
 )
 target_link_libraries(corona_cef_dynamic_binding_tests
     PRIVATE corona_ui_system corona::dynamic_binding corona::resource::manager
@@ -44,7 +44,7 @@ add_executable(corona_cef_app_tests
 )
 target_include_directories(corona_cef_app_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/src/systems/ui
+            ${PROJECT_SOURCE_DIR}/src/host/ui
 )
 target_link_libraries(corona_cef_app_tests
     PRIVATE corona_ui_system corona::resource::manager
@@ -70,10 +70,10 @@ add_test(NAME CefAppTests COMMAND corona_cef_app_tests)
 
 add_executable(corona_cef_popup_overlay_tests
     test_cef_popup_overlay.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/ui/cef/popup_overlay.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/ui/cef/popup_overlay.cpp
 )
 target_include_directories(corona_cef_popup_overlay_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/systems/ui
+    PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui
 )
 add_test(NAME CefPopupOverlayTests COMMAND corona_cef_popup_overlay_tests)
 
@@ -103,7 +103,7 @@ add_test(NAME CameraViewportManagerTests
 # 面板缩放「合并应用」策略：纯函数（无 SDL/CEF 依赖），因此不需要注入任何运行时。
 add_executable(corona_panel_resize_policy_tests
     test_panel_resize_policy.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/ui/panel_resize_policy.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/ui/panel_resize_policy.cpp
 )
 target_include_directories(corona_panel_resize_policy_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
@@ -120,7 +120,7 @@ add_test(NAME MouseMoveDispatchTests COMMAND corona_mouse_move_dispatch_tests)
 # CEF 绘制缓冲上传决策：同样是纯函数，钉住"推迟纹理重建"的语义（避免行错位斜切与空纹理帧）。
 add_executable(corona_cef_paint_upload_tests
     test_cef_paint_upload.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/ui/cef/cef_paint_upload.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/ui/cef/cef_paint_upload.cpp
 )
 target_include_directories(corona_cef_paint_upload_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
@@ -137,15 +137,15 @@ add_test(NAME ResourceCacheNowaitTests COMMAND corona_resource_cache_nowait_test
 # 和还没有 owner 线程（CEF 未起，加锁就地执行）。纯头文件实现，不需要 CEF 运行时。
 add_executable(corona_imgui_draw_packet_tests
     test_imgui_draw_packet.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/ui/imgui/imgui_draw_packet.cpp)
-target_include_directories(corona_imgui_draw_packet_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/systems/ui)
+    ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_draw_packet.cpp)
+target_include_directories(corona_imgui_draw_packet_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui)
 target_link_libraries(corona_imgui_draw_packet_tests PRIVATE corona::imgui)
 add_test(NAME ImGuiDrawPacketTests COMMAND corona_imgui_draw_packet_tests)
 
 add_executable(corona_imgui_workspace_tests
     test_imgui_workspace.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/ui/imgui/imgui_workspace.cpp)
-target_include_directories(corona_imgui_workspace_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/systems/ui)
+    ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_workspace.cpp)
+target_include_directories(corona_imgui_workspace_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui)
 target_link_libraries(corona_imgui_workspace_tests PRIVATE corona::imgui)
 add_test(NAME ImGuiWorkspaceTests COMMAND corona_imgui_workspace_tests)
 

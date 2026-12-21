@@ -12,7 +12,7 @@
 #include <kernel/command/command_buffer.h>
 #include <kernel/entity_id.h>
 #include <systems/display/published_image.h>
-#include <systems/ui/ui_surface_lifecycle.h>
+#include <host/ui/ui_surface_lifecycle.h>
 
 #include <cstdint>
 #include <optional>

@@ -13,7 +13,7 @@ def test_platform_adoption_does_not_wait_for_display(tmp_path):
     compiler = shutil.which('g++') or shutil.which('clang++')
     if not compiler:
         pytest.skip('Standalone window registration regression requires a C++ compiler')
-    source = (ROOT / 'src/systems/ui/sdl/sdl_window_manager.cpp').read_text(encoding='utf-8')
+    source = (ROOT / 'src/host/ui/sdl/sdl_window_manager.cpp').read_text(encoding='utf-8')
     start = source.index('bool SdlWindowManager::adopt_platform_window(')
     end = source.index('\nvoid SdlWindowManager::forget_platform_window', start)
     sdl = tmp_path / 'SDL3'
@@ -26,7 +26,7 @@ inline SDL_WindowID SDL_GetWindowID(SDL_Window* window) { return window->id; }
 ''', encoding='utf-8')
     harness = tmp_path / 'registration.cpp'
     harness.write_text('''
-#include <systems/ui/sdl/sdl_window_manager.h>
+#include <host/ui/sdl/sdl_window_manager.h>
 #include <systems/display/display_surface_commands.h>
 #include <iostream>
 namespace Corona::Kernel {
@@ -77,7 +77,7 @@ int main() {
     executable = tmp_path / 'registration.exe'
     built = subprocess.run([compiler, '-std=c++20', '-I' + str(tmp_path),
                             '-I' + str(ROOT / 'include'), '-I' + str(ROOT / 'src'), str(harness),
-                            str(ROOT / 'src/systems/ui/ui_surface_lifecycle.cpp'),
+                            str(ROOT / 'src/host/ui/ui_surface_lifecycle.cpp'),
                             '-o', str(executable)], capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=10)

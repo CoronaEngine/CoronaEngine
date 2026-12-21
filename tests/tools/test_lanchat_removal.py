@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class LanChatRemovalTests(unittest.TestCase):
     def test_production_sources_do_not_include_chat_protocol_or_storage(self):
         for folder in ('src/systems/network',
-                       'src/systems/ui/cef', 'src/systems/ui/editor_api'):
+                       'src/host/ui/cef', 'src/host/ui/editor_api'):
             for path in (ROOT / folder).rglob('*'):
                 if path.suffix not in ('.h', '.cpp', '.txt'):
                     continue

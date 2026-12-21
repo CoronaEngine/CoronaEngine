@@ -5,7 +5,7 @@
 | 层 | 负责 | 不负责 |
 |---|---|---|
 | C++ | 场景/Actor/资源的当前内存值、渲染、帧边界 | 存档格式、文档读写 |
-| 场景 SDK 桥（`src/sdk_bridge`） | 把 `Corona::Sdk` 暴露成进程级动态函数，参数校验与 JSON 形状 | 业务编排 |
+| 场景 SDK 桥（`src/host/scene_bridge`） | 把 `Corona::Sdk` 暴露成进程级动态函数，参数校验与 JSON 形状 | 业务编排 |
 | Python | 宿主入口、生命周期、动态函数封装、存档解析/校验/写盘 | 场景事实、帧推进、渲染 |
 
 Python 不持有场景：它调用的每个读操作都回到 C++，每个写操作都入队等宿主线程落地。
@@ -19,7 +19,7 @@ Python 不持有场景：它调用的每个读操作都回到 C++，每个写操
 
 第三面（`CoronaEngine.script` 引擎对象模型）随脚本运行时删除；没有 submodule。
 
-`src/sdk_bridge` 在宿主初始化时就 `install()`（见
+`src/host/scene_bridge` 在宿主初始化时就 `install()`（见
 [examples/engine/main.cpp](../examples/engine/main.cpp)），因此 Python 启动后可见全部
 `scene.*` / `actor.*` / `camera.*` / `model.*`。`dynamic_bindings.cpp` 把这 34 个名字按
 `.` 拆成命名空间，编辑器脚本直接 `import CoronaEngine` 即可调 `CoronaEngine.scene.create(...)`；
@@ -67,4 +67,4 @@ created → initializing → initialized → running → stop_requested → stop
 
 - 不定义 Web → Python 的传输：前端 JSON 契约与队列绑定属于下一轮，由 C++ 侧决定。
 - 不在 Python 里推进帧。
-- 不提供第二份接口描述：函数名与参数形状的 owner 是 `src/sdk_bridge` 与绑定源码。
+- 不提供第二份接口描述：函数名与参数形状的 owner 是 `src/host/scene_bridge` 与绑定源码。

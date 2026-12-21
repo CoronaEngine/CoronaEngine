@@ -23,12 +23,7 @@ foreach (_system_dir IN LISTS _CORONA_SYSTEM_DIRS)
     if (IS_DIRECTORY "${_system_dir}")
         get_filename_component(_system_name "${_system_dir}" NAME)
 
-        # The UI system is built on CEF (Chromium), which ships as a Windows-only
-        # binary package. Hosts without CEF build the engine without it instead of
-        # failing on headers that cannot exist there.
-        if (_system_name STREQUAL "ui" AND NOT CORONA_ENABLE_CEF)
-            message(STATUS "[CoronaEngine] Skipping system 'ui' (CEF is disabled)")
-        elseif (EXISTS "${_system_dir}/CMakeLists.txt")
+        if (EXISTS "${_system_dir}/CMakeLists.txt")
             add_subdirectory("systems/${_system_name}")
         else ()
             message(WARNING "[CoronaEngine] System '${_system_name}' has no CMakeLists.txt, skipping")
@@ -39,6 +34,13 @@ endforeach ()
 unset(_CORONA_SYSTEM_DIRS)
 unset(_system_dir)
 unset(_system_name)
+
+# Host modules are not core systems: UI is built only with CEF, and the script
+# module is built by the host with Python enabled.
+if(CORONA_ENABLE_CEF)
+    add_subdirectory(host/ui)
+endif()
+add_subdirectory(host/script)
 
 
 # ==============================================================================
@@ -76,7 +78,7 @@ target_include_directories(CoronaEngine PUBLIC
 target_include_directories(CoronaEngine BEFORE PUBLIC
         ${CMAKE_BINARY_DIR}/src/systems/display/generated_shaders
         ${CMAKE_BINARY_DIR}/src/systems/optics/generated_shaders
-        ${CMAKE_BINARY_DIR}/src/systems/ui/generated_shaders
+        ${CMAKE_BINARY_DIR}/src/host/ui/generated_shaders
 )
 
 if(TARGET corona_display_system_shaders)
@@ -167,7 +169,7 @@ endif ()
 
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
-add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
+add_subdirectory(host/scene_bridge)       # CEF dynamic bridge over the scene SDK
 
 # ==============================================================================
 # CoronaEngine 主程序（原 examples/engine）：入口在 src/host/main.cpp，启动配置在
