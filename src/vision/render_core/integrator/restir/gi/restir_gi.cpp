@@ -1172,9 +1172,8 @@ void ReSTIRGI::compile_initial_samples() noexcept {
         capture.reuse_signal_distance = reuse_signal_distance;
         capture.evaluate_signal_direct_fraction = !skip_signal_direct_fraction;
         capture.native_signal_miss = native_signal_miss;
-        // With REBLUR, spill the endpoint so its six components do not
-        // stay live alongside the diffuse and specular signals across bounces.
-        const bool buffer_endpoint = native_reblur_enabled();
+        // Publish the endpoint and its radiance together after tracing.
+        // A miss keeps the zero normal used by resampling.
         GISampleVar candidate_sample;
         // The camera receiver has unit prefix. A delta path replaces it
         // before we fold in the receiver BSDF / PDF exactly once.
@@ -1261,7 +1260,6 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                 Float pdf = sample.eval.pdf();
                 fresh_scale *= ocarina::zero_if_nan_inf<Float3>(sample.eval.f.vec3() / pdf);
                 restir_gi_proposals_.write(index, make_float4(sample.wi, pdf));
-                if (buffer_endpoint) samples_.write(index, GISampleVar{});
             };
         };
         // Only REBLUR visits the other planes. For GI alone, Build already
@@ -1291,22 +1289,26 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             auto match_planes = [&] {
                 $for(Uint plane = 0u; plane < 3u; ++plane) {
                     $if(header[plane] == restir_gi::PrefixInvalid || header[plane] == restir_gi::PrefixQueued) { $continue; };
+                    // Reject a different branch before fetching its full endpoint.
+                    $if(header[plane] != sampled_branch) { $continue; };
                     auto node = storage.read(plane, index);
                     $if(!matches_plane(it, hit, bounce, header[plane], node)) { $continue; };
                     // Signals follow every visited plane, including a
                     // consumed primary and an ineligible GI receiver.
-                    if (!skip_signal_commit) {
+                    if (!skip_signal_commit && buffer_signal_commit) {
+                        // Commit the previous visit before switching planes.
+                        // Buffer storage accepts the actual plane as an index.
+                        $if(bounce != 0u) {
+                            gi_signal_commit_buffer_visit(storage.denoiser, index, signal_plane,
+                                signal_base_diffuse, signal_base_specular, signal_secondary,
+                                skip_distance ? Float{0.f} : capture.signal_hit_distance, signal_scatter_diffuse);
+                        };
+                    } else if (!skip_signal_commit) {
                         for (uint p = 0u; p < 3u; ++p) {
                             $if(bounce != 0u && signal_plane == p) {
-                                if (buffer_signal_commit) {
-                                    gi_signal_commit_buffer_visit(storage.denoiser, index, Uint{p},
-                                        signal_base_diffuse, signal_base_specular, signal_secondary,
-                                        skip_distance ? Float{0.f} : capture.signal_hit_distance, signal_scatter_diffuse);
-                                } else {
-                                    gi_signal_commit_visit((*signal_diffuse)[p], (*signal_specular)[p], signal_base_diffuse,
-                                        signal_base_specular, signal_secondary,
-                                        skip_distance ? Float{0.f} : capture.signal_hit_distance, signal_scatter_diffuse);
-                                }
+                                gi_signal_commit_visit((*signal_diffuse)[p], (*signal_specular)[p], signal_base_diffuse,
+                                    signal_base_specular, signal_secondary,
+                                    skip_distance ? Float{0.f} : capture.signal_hit_distance, signal_scatter_diffuse);
                             };
                         }
                     }
@@ -1423,7 +1425,6 @@ void ReSTIRGI::compile_initial_samples() noexcept {
                 }
                 candidate_sample.sp->set_normal(normal);
             }
-            if (buffer_endpoint) samples_.write(index, candidate_sample);
         };
         if (skip_endpoint) capture.on_endpoint = {};
         RadType3Var direct = make_RadType3(make_float3(0.f));
@@ -1445,7 +1446,6 @@ void ReSTIRGI::compile_initial_samples() noexcept {
             indirect -= sampled_stable;
         }
         $if(capture.active) {
-            if (buffer_endpoint) candidate_sample = samples_.read(index);
             candidate_sample.Lo.set(ocarina::zero_if_nan_inf(capture.radiance));
             samples_.write(index, candidate_sample);
             Float3 fresh = fresh_scale * candidate_sample.Lo.as_vec3();
