@@ -8,8 +8,8 @@
 #endif
 #endif
 #include <utils/path_utils.h>
-#include "game_launch.h"
-#include "startup_config.h"
+#include <host/game_launch.h>
+#include <host/startup_config.h>
 
 #include <csignal>
 #include <cstdio>

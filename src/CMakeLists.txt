@@ -8,7 +8,7 @@
 # 自动发现并添加系统模块
 # ------------------------------------------------------------------------------
 add_subdirectory(kernel)
-add_subdirectory(dynamic_binding) # runtime dynamic binding core
+add_subdirectory(services/dynamic_binding) # runtime dynamic binding core
 
 # 资源导入 / 缓存库（头文件与实现在 src/resource/）。各 system 都链接它，
 # 所以必须在系统模块之前定义。
@@ -45,12 +45,12 @@ unset(_system_name)
 # CoronaEngine 核心库
 # ==============================================================================
 add_library(CoronaEngine STATIC
-    scene_runtime.cpp
-    runtime_support.cpp
-        engine.cpp
-        shared_data_hub.cpp
-        ${PROJECT_SOURCE_DIR}/src/engine.h
-        ${PROJECT_SOURCE_DIR}/src/shared_data_hub.h
+    core/scene_runtime.cpp
+    core/runtime_support.cpp
+        core/engine.cpp
+        core/shared_data_hub.cpp
+        ${PROJECT_SOURCE_DIR}/src/core/engine.h
+        ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.h
 )
 
 if(UNIX AND NOT APPLE)
@@ -170,7 +170,7 @@ add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEn
 add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
 
 # ==============================================================================
-# CoronaEngine 主程序（原 examples/engine）：入口在 src/main.cpp，启动配置在
+# CoronaEngine 主程序（原 examples/engine）：入口在 src/host/main.cpp，启动配置在
 # src/startup_config.*，Windows 清单在 build_tools/manifests/。
 #
 # 目标定义（链接、运行时部署、Vision 插件、启动配置种子）集中在

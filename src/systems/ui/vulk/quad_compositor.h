@@ -1,6 +1,6 @@
 #pragma once
 
-#include <gpu.h>
+#include <core/gpu.h>
 #include "Codegen/ControlFlows.h"  // Horizon: GLSL()/HLSL() include macros
 // clang-format off
 #include SLANG(shaders/ui_quad_vert.slang)

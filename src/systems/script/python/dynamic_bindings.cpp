@@ -1,6 +1,6 @@
 #include "dynamic_bindings.h"
 
-#include <dynamic_binding/dynamic_binding.h>
+#include <services/dynamic_binding/dynamic_binding.h>
 
 #include <nanobind/stl/string.h>
 

@@ -2,7 +2,7 @@
 #include <kernel/core/kernel_context.h>
 #include <kernel/system/i_system_manager.h>
 #include <horizon/core/logging.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/script/script_system.h>
 #include <systems/ui/camera_viewport_manager.h>
 #include <systems/ui/display_config.h>
@@ -10,7 +10,7 @@
 #include <systems/ui/ui_commands.h>
 #include <systems/ui/ui_system.h>
 #include <utils/runtime_paths.h>
-#include <game_launch.h>
+#include <host/game_launch.h>
 
 #include <algorithm>
 #include <atomic>

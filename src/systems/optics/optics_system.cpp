@@ -14,7 +14,7 @@
 #include <resource/types/image.h>
 #include <resource/types/scene.h>
 #include <ecs/structural_commands.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/geometry/geometry_system.h>
 #include <systems/optics/optics_system.h>
 

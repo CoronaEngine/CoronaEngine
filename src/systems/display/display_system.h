@@ -1,7 +1,7 @@
 #pragma once
 
 #include <kernel/entity_id.h>
-#include <gpu.h>
+#include <core/gpu.h>
 #include "systems/display/surface_frame_coordinator.h"
 #include "systems/display/surface_lifecycle_acks.h"
 #include "systems/display/scene_present_cadence.h"

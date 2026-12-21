@@ -1,4 +1,4 @@
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <utils/scene_path_key.h>

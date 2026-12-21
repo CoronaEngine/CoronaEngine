@@ -1,6 +1,6 @@
 #pragma once
 
-#include <gpu.h>
+#include <core/gpu.h>
 
 #include "Codegen/BuiltinVariate.h"
 #include "Codegen/ControlFlows.h"

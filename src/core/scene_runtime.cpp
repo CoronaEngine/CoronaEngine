@@ -1,4 +1,4 @@
-#include <scene_runtime.h>
+#include <core/scene_runtime.h>
 
 #include <concurrency/thread_pool.h>
 #include <ecs/actor_world.h>
@@ -12,8 +12,8 @@
 #include <resource/types/scene.h>
 #include <resource/types/text.h>
 #include <resource/types/video.h>
-#include <shared_data_hub.h>
-#include "runtime_support.h"
+#include <core/shared_data_hub.h>
+#include <core/runtime_support.h>
 #include <systems/acoustics/acoustics_commands.h>
 #include <systems/acoustics/acoustics_system.h>
 #include <systems/geometry/geometry_commands.h>

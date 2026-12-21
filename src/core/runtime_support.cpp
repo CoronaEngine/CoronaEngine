@@ -1,6 +1,6 @@
-#include "runtime_support.h"
+#include <core/runtime_support.h>
 
-#include <engine.h>
+#include <core/engine.h>
 
 #include <ecs/structural_commands.h>
 #include <systems/geometry/scene_commands.h>

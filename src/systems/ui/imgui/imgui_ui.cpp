@@ -4,7 +4,7 @@
 #include <systems/ui/sdl/sdl_window_manager.h>
 #include <systems/ui/camera_viewport_manager.h>
 #include <systems/script/script_input.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include "imgui_platform.h"
 #include "imgui_workspace.h"
 #include "input_mode.h"

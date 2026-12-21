@@ -5,7 +5,7 @@
 // acoustics. Nothing here pulls the UI, the script host or the network stack, which is what would
 // otherwise drag libcef and python313 into the SDK binary.
 
-#include <engine.h>
+#include <core/engine.h>
 #include <kernel/core/runtime_context.h>
 
 #include <memory>

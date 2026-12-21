@@ -2,7 +2,7 @@
 
 #include <Horizon.h>
 
-#include <shared_data_hub.h>  // MeshDevice
+#include <core/shared_data_hub.h>  // MeshDevice
 
 #include <cstddef>
 #include <cstdint>

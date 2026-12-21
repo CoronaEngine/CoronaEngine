@@ -19,7 +19,7 @@
 #include "cef_client.h"
 #include "browser_manager.h"
 #include <utils/runtime_paths.h>
-#include <game_launch.h>
+#include <host/game_launch.h>
 
 #include <horizon/core/logging.h>
 

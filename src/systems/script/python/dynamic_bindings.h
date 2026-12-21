@@ -1,6 +1,6 @@
 #pragma once
 
-// Python 侧的运行时动态绑定：与 CEF 同一套注册表（dynamic_binding/dynamic_binding.h），Python 模块里
+// Python 侧的运行时动态绑定：与 CEF 同一套注册表（services/dynamic_binding/dynamic_binding.h），Python 模块里
 // 提供 dynamic_call / dynamic_functions，并把合法标识符形式的函数挂成模块属性。
 
 #include <nanobind/nanobind.h>

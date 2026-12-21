@@ -1,7 +1,7 @@
 # CEF 侧运行时调用能力：真实浏览器上下文里调 coronaNative。
 add_executable(corona_cef_dynamic_binding_tests
     test_cef_dynamic_binding.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
 )
 target_include_directories(corona_cef_dynamic_binding_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
@@ -30,7 +30,7 @@ add_custom_command(TARGET corona_cef_dynamic_binding_tests POST_BUILD
 add_test(NAME CefDynamicBindingTests COMMAND corona_cef_dynamic_binding_tests)
 add_executable(corona_dynamic_value_tests
     test_dynamic_value.cpp
-    ${PROJECT_SOURCE_DIR}/src/dynamic_binding/dynamic_binding.cpp
+    ${PROJECT_SOURCE_DIR}/src/services/dynamic_binding/dynamic_binding.cpp
 )
 target_include_directories(corona_dynamic_value_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
@@ -40,7 +40,7 @@ add_test(NAME DynamicValueTests COMMAND corona_dynamic_value_tests)
 add_executable(corona_cef_app_tests
     test_cef_app.cpp
     test_cef_lifecycle.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
 )
 target_include_directories(corona_cef_app_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src

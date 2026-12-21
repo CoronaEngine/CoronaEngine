@@ -10,7 +10,7 @@
 #include <systems/network/scoped_bool_override.h>
 #include <systems/network/scene_snapshot_policy.h>
 #include <systems/network/sync_boundary.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 
 #include <chrono>
 #include <cstdlib>

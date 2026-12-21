@@ -11,7 +11,7 @@
  */
 
 #include <ecs/structural_commands.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/optics_commands.h>

@@ -6,7 +6,7 @@
 #include <optional>
 
 #include "systems/display/image_frame_metadata.h"
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include "systems/display/surface_frame_coordinator.h"
 
 namespace Corona::Systems::Detail {

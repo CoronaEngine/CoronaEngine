@@ -16,7 +16,7 @@
 ///       ActorStreamingRecord 只存资源路径和句柄引用，不重复序列化几何数据。
 
 #include <resource/cache/lru_cache.h>
-#include <shared_data_hub.h>  // ModelTransform
+#include <core/shared_data_hub.h>  // ModelTransform
 
 #include <cstdint>
 #include <filesystem>

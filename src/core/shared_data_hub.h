@@ -30,7 +30,7 @@
 #include <vector>
 #include <filesystem>
 
-#include <gpu.h>
+#include <core/gpu.h>
 
 // Forward declarations
 

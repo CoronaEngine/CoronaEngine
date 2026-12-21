@@ -4,7 +4,7 @@
 #include <kernel/engine_events.h>
 #include <horizon/core/logging.h>
 #include <kernel/event/i_event_stream.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/display/display_system.h>
 #include <systems/display/display_surface_commands.h>
 

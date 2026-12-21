@@ -3,7 +3,7 @@
 #include <horizon/core/logging.h>
 #include <resource/resource_manager.h>
 #include <resource/types/scene.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/geometry/model_node_geometry.h>
 #include <systems/geometry/model_node_import.h>
 

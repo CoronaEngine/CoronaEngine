@@ -1,11 +1,11 @@
-#include "engine.h"
-#include "runtime_support.h"
+#include <core/engine.h>
+#include <core/runtime_support.h>
 
 #include <concurrency/thread_pool.h>
 #include <ecs/actor_world.h>
 #include <ecs/structural_commands.h>
 #include <ecs/world.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
 #include <kernel/engine_events.h>
 #include <systems/geometry/geometry_commands.h>

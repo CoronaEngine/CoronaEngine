@@ -1,7 +1,7 @@
 
 add_executable(corona_engine_startup_config_tests
     test_engine_startup_config.cpp
-    ${PROJECT_SOURCE_DIR}/src/startup_config.cpp)
+    ${PROJECT_SOURCE_DIR}/src/host/startup_config.cpp)
 target_include_directories(corona_engine_startup_config_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_engine_startup_config_tests PRIVATE nlohmann_json::nlohmann_json)
@@ -196,7 +196,7 @@ if(CORONA_ENABLE_CEF)
     # The multisurface smoke probe drives the CEF UI system's surface policy.
 add_executable(corona_ui_multisurface_smoke
     ui_multisurface_smoke.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
 )
 target_include_directories(corona_ui_multisurface_smoke
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src

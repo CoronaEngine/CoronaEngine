@@ -3,7 +3,7 @@
 #include <kernel/entity_id.h>
 #include "camera_window_lifetime.h"
 
-#include <gpu.h>
+#include <core/gpu.h>
 #include <SDL3/SDL.h>
 #include <include/internal/cef_types.h>
 #include <include/internal/cef_types_wrappers.h>

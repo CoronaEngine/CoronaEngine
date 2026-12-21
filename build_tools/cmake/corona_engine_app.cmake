@@ -3,7 +3,7 @@
 #
 # Purpose:
 #   Build the CoronaEngine host application (`corona_engine`). The entry point is
-#   src/main.cpp; the startup configuration is the small, separately testable
+#   src/host/main.cpp; the startup configuration is the small, separately testable
 #   unit at src/startup_config.*, and the Windows application manifest is a build
 #   input under build_tools/manifests/.
 #

@@ -3,7 +3,7 @@
 #include <resource/types/audio.h>
 #include <resource/types/image.h>
 #include <CoronaEngine.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/acoustics/acoustics_commands.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/optics/environment_commands.h>

@@ -6,7 +6,7 @@
 #include <resource/types/scene.h>
 #include <resource/types/animation_pose.h>
 #include <resource/types/image.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <systems/geometry/model_node_geometry.h>

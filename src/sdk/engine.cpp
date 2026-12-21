@@ -5,8 +5,8 @@
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/environment_commands.h>
-#include <engine.h>
-#include <scene_runtime.h>
+#include <core/engine.h>
+#include <core/scene_runtime.h>
 #include "scene_state.h"
 
 #include <algorithm>

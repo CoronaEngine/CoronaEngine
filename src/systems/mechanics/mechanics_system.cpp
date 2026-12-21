@@ -23,7 +23,7 @@
 #include <utility>        // pair, move
 #include <vector>         // mechanics_data, collision_pairs 等
 
-#include "shared_data_hub.h"  // 场景/几何/transform 集中存储
+#include <core/shared_data_hub.h>  // 场景/几何/transform 集中存储
 #include "ktm/ktm.h"                 // 向量矩阵四元数
 
 // Resource layer — 用于加载 LOD 碰撞网格

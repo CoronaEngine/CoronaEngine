@@ -5,7 +5,7 @@
 #include <systems/network/network_system.h>
 #include <systems/network/protocol.h>
 #include <systems/network/sync_engine.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <utils/scene_path_key.h>
 
 #include <cstring>

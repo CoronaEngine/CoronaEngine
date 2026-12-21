@@ -8,7 +8,7 @@
 #include <kernel/core/kernel_context.h>
 #include <systems/ui/vulk/quad_compositor.h>
 #include <systems/ui/vulk/vulkan_backend.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include "../../src/systems/common/render_resource_bindings.h"
 #include "../../src/systems/display/presentation_surface.h"
 

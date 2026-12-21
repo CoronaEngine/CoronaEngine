@@ -1,7 +1,7 @@
 #include <CoronaEngine.h>
 
 #include <ecs/structural_commands.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/optics/vision_settings.h>
 

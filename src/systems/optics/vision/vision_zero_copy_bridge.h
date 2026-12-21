@@ -2,7 +2,7 @@
 
 // Vision resolves the linear framebuffer into a shared float4 buffer. The
 // engine stores these pixels in an RGBA16F image on the same Horizon device.
-#include <gpu.h>
+#include <core/gpu.h>
 
 #include <cstdint>
 

@@ -1,7 +1,7 @@
 #include <systems/optics/vision_settings.h>
 
 #include <systems/optics/optics_commands.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <horizon/core/logging.h>
 #include <nlohmann/json.hpp>
 

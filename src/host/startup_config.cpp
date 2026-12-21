@@ -1,4 +1,4 @@
-#include "startup_config.h"
+#include <host/startup_config.h>
 
 #include <utils/path_utils.h>
 #include <nlohmann/json.hpp>

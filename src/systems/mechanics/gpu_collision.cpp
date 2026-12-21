@@ -3,7 +3,7 @@
 #include "gpu_compute_pipeline.h"
 
 #include <concurrency/thread_pool.h>
-#include <gpu.h>
+#include <core/gpu.h>
 
 #include <Codegen/BuiltinVariate.h>
 #include <Codegen/ControlFlows.h>

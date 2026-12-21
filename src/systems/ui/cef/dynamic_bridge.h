@@ -1,9 +1,9 @@
 #pragma once
 
-// UI 侧动态绑定入口：运行时值容器与注册表在 dynamic_binding/dynamic_binding.h，
+// UI 侧动态绑定入口：运行时值容器与注册表在 services/dynamic_binding/dynamic_binding.h，
 // 这里保留 UI 的历史名字，并额外提供 renderer 线程上的同步入口。
 
-#include "dynamic_binding/dynamic_binding.h"
+#include "services/dynamic_binding/dynamic_binding.h"
 
 namespace Corona::Systems::UI {
 

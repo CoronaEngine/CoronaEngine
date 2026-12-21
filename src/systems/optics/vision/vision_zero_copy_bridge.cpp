@@ -4,7 +4,7 @@
 #include "vision_shared_buffer.h"
 
 #include <stdexcept>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <horizon/core/logging.h>
 
 #include "base/mgr/pipeline.h"
