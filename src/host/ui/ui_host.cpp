@@ -2,6 +2,7 @@
 
 #include <core/engine.h>
 #include <core/engine_extensions.h>
+#include <host/ui/cef/dynamic_bridge.h>
 #include <host/ui/ui_commands.h>
 #include <host/ui/ui_system.h>
 #include <services/host_services/host_commands.h>
@@ -26,6 +27,7 @@ bool register_engine_module() {
     Corona::Host::set_show_window_handler([] {
         Corona::UiCommandChannel::instance().commands().push(Corona::UiShowWindowCommand{});
     });
+    install_dynamic_event_sink();
     return register_engine_system_provider(std::move(provider));
 }
 

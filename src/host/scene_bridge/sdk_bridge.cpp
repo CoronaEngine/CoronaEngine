@@ -4,8 +4,8 @@
 
 #include <horizon/core/logging.h>
 
+#include <services/dynamic_binding/dynamic_binding.h>
 #include <services/host_services/signal_mailbox.h>
-#include <host/ui/cef/dynamic_bridge.h>
 
 #include <cmath>
 #include <filesystem>
@@ -24,14 +24,14 @@
 namespace Corona::Sdk::Bridge {
 namespace {
 
-using Systems::UI::DynamicArgs;
-using Systems::UI::DynamicFuncDesc;
-using Systems::UI::DynamicValue;
-using Systems::UI::JsonText;
-using Systems::UI::param;
-using Systems::UI::ParamSpec;
-using Systems::UI::register_dynamic_function;
-using Systems::UI::unregister_dynamic_function;
+using Corona::DynamicBinding::DynamicArgs;
+using Corona::DynamicBinding::DynamicFuncDesc;
+using Corona::DynamicBinding::DynamicValue;
+using Corona::DynamicBinding::JsonText;
+using Corona::DynamicBinding::param;
+using Corona::DynamicBinding::ParamSpec;
+using Corona::DynamicBinding::register_dynamic_function;
+using Corona::DynamicBinding::unregister_dynamic_function;
 
 struct ActorEventState {
     bool asset_ready{false};
@@ -78,7 +78,7 @@ DynamicValue json_result(const Json& value) { return JsonText{value.dump()}; }
 
 void emit_scene_changed(std::uint32_t scene_id) {
 #if CORONA_ENABLE_CEF
-    Corona::Systems::UI::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
+    Corona::DynamicBinding::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
 #else
     (void)scene_id;  // no UI transport without CEF
 #endif

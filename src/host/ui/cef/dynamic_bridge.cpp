@@ -24,6 +24,7 @@
 #include <horizon/core/logging.h>
 
 namespace Corona::Systems::UI {
+using namespace Corona::DynamicBinding;
 namespace {
 
 constexpr const char* kBridgeObjectName = "coronaNative";
@@ -542,17 +543,20 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 
 }  // namespace
 
-void publish_dynamic_event(const std::string& name, const std::string& json_payload) {
-    // 未初始化 CEF 的进程（scene-only 测试、无 UI 宿主）没有渲染进程，调用 CEF API 会直接
-    // 以 "invalid version" FATAL 退出，因此事件在这里丢弃。
-    if (!cef_runtime_initialized()) {
-        return;
-    }
-    if (CefCurrentlyOn(TID_UI)) {
-        run_event_on_ui_thread(name, json_payload);
-        return;
-    }
-    CefPostTask(TID_UI, new EventTask(name, json_payload));
+void install_dynamic_event_sink() {
+    Corona::DynamicBinding::set_dynamic_event_sink(
+        [](const std::string& name, const std::string& json_payload) {
+            // 未初始化 CEF 的进程（scene-only 测试、无 UI 宿主）没有渲染进程，调用 CEF API 会直接
+            // 以 "invalid version" FATAL 退出，因此事件在这里丢弃。
+            if (!cef_runtime_initialized()) {
+                return;
+            }
+            if (CefCurrentlyOn(TID_UI)) {
+                run_event_on_ui_thread(name, json_payload);
+                return;
+            }
+            CefPostTask(TID_UI, new EventTask(name, json_payload));
+        });
 }
 
 void refresh_dynamic_functions() {

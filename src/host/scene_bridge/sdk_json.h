@@ -3,7 +3,7 @@
 // SDK 结构体 ↔ JSON。纯数据转换，不依赖 CEF，也不调用引擎；单独成模块以便脱离 UI 测试。
 
 #include <CoronaEngine.h>
-#include <host/ui/cef/dynamic_bridge.h>
+#include <services/dynamic_binding/dynamic_binding.h>
 
 #include <nlohmann/json.hpp>
 
@@ -15,13 +15,13 @@ namespace Corona::Sdk::Bridge {
 using Json = nlohmann::json;
 
 // 值提取：调用方已通过 ParamSpec 校验，这里只在类型意外时抛 std::runtime_error。
-std::int64_t as_int(const Systems::UI::DynamicValue& value);
+std::int64_t as_int(const Corona::DynamicBinding::DynamicValue& value);
 
 /// 句柄类参数：必须是 [0, UINT32_MAX] 内的整数；越界直接报错而不是截断。
-std::uint32_t as_id(const Systems::UI::DynamicValue& value);
-double as_double(const Systems::UI::DynamicValue& value);
-std::string as_string(const Systems::UI::DynamicValue& value);
-Json as_json(const Systems::UI::DynamicValue& value);
+std::uint32_t as_id(const Corona::DynamicBinding::DynamicValue& value);
+double as_double(const Corona::DynamicBinding::DynamicValue& value);
+std::string as_string(const Corona::DynamicBinding::DynamicValue& value);
+Json as_json(const Corona::DynamicBinding::DynamicValue& value);
 
 Json to_json(ktm::fvec3 value);
 ktm::fvec3 fvec3_from(const Json& value);

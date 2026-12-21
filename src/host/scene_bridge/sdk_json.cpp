@@ -9,8 +9,8 @@
 
 namespace Corona::Sdk::Bridge {
 
-using Systems::UI::DynamicValue;
-using Systems::UI::JsonText;
+using Corona::DynamicBinding::DynamicValue;
+using Corona::DynamicBinding::JsonText;
 
 std::int64_t as_int(const DynamicValue& value) {
     if (const auto* integer = std::get_if<std::int64_t>(&value)) {

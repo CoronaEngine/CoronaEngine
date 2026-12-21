@@ -139,7 +139,7 @@ void test_material_partial() {
 }
 
 void test_integral_only() {
-    using Corona::Systems::UI::DynamicValue;
+    using Corona::DynamicBinding::DynamicValue;
     CHECK(as_int(DynamicValue{7.0}) == 7);
 
     for (const auto bad : {7.5, -0.25}) {
@@ -162,7 +162,7 @@ void test_integral_only() {
 }
 
 void test_id_range() {
-    using Corona::Systems::UI::DynamicValue;
+    using Corona::DynamicBinding::DynamicValue;
     CHECK(as_id(DynamicValue{std::int64_t{0}}) == 0u);
     CHECK(as_id(DynamicValue{std::int64_t{7}}) == 7u);
     CHECK(as_id(DynamicValue{3.0}) == 3u);
@@ -179,15 +179,15 @@ void test_id_range() {
 }
 
 void test_argument_extraction() {
-    const Corona::Systems::UI::DynamicValue integer = std::int64_t{7};
+    const Corona::DynamicBinding::DynamicValue integer = std::int64_t{7};
     CHECK(as_int(integer) == 7);
 
-    const Corona::Systems::UI::DynamicValue number = 3.0;
+    const Corona::DynamicBinding::DynamicValue number = 3.0;
     CHECK(as_int(number) == 3);
 
     bool threw = false;
     try {
-        (void)as_int(Corona::Systems::UI::DynamicValue{std::string{"7"}});
+        (void)as_int(Corona::DynamicBinding::DynamicValue{std::string{"7"}});
     } catch (const std::exception&) {
         threw = true;
     }

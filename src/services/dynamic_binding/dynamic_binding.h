@@ -6,7 +6,7 @@
 //
 // 用法：
 //
-//   Corona::Systems::UI::DynamicFuncDesc desc;
+//   Corona::DynamicBinding::DynamicFuncDesc desc;
 //   desc.name = "ping";
 //   desc.params = {
 //       {"message", ValType::String, false, {}},
@@ -15,7 +15,7 @@
 //   desc.callback = [](const DynamicArgs& args) -> DynamicValue {
 //       return std::get<std::string>(args[0]);
 //   };
-//   Corona::Systems::UI::register_dynamic_function(std::move(desc));
+//   Corona::DynamicBinding::register_dynamic_function(std::move(desc));
 //
 // 回调在 renderer 线程执行（本工程的 CEF 是单进程 + 主线程消息循环，所以就是引擎主线程）。
 
@@ -157,4 +157,10 @@ std::size_t dynamic_function_count();
 /// 任意线程可调用；V8 操作会投递到 renderer 线程执行。
 void refresh_dynamic_functions();
 
-}  // namespace Corona::Systems::UI
+/// 动态事件 sink：由宿主传输层（CEF V8 桥）安装。publish_dynamic_event 可在任意线程调用，
+/// sink 在调用线程上同步执行；未安装 sink 时事件被丢弃。
+using DynamicEventSink = std::function<void(const std::string& name, const std::string& json)>;
+void set_dynamic_event_sink(DynamicEventSink sink);
+void publish_dynamic_event(const std::string& name, const std::string& json);
+
+}  // namespace Corona::DynamicBinding

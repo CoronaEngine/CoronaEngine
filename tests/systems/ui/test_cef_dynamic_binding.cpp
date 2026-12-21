@@ -19,51 +19,51 @@
 
 namespace {
 
-Corona::Systems::UI::DynamicFuncDesc ping_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
+Corona::DynamicBinding::DynamicFuncDesc ping_desc() {
+    Corona::DynamicBinding::DynamicFuncDesc desc;
     desc.name = "ping";
-    desc.params = {Corona::Systems::UI::param<std::string>("message")};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs& args)
-        -> Corona::Systems::UI::DynamicValue {
-        return Corona::Systems::UI::DynamicValue{
+    desc.params = {Corona::DynamicBinding::param<std::string>("message")};
+    desc.callback = [](const Corona::DynamicBinding::DynamicArgs& args)
+        -> Corona::DynamicBinding::DynamicValue {
+        return Corona::DynamicBinding::DynamicValue{
             std::string{"pong: "} + std::get<std::string>(args[0])};
     };
     return desc;
 }
 
-Corona::Systems::UI::DynamicFuncDesc sum_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
+Corona::DynamicBinding::DynamicFuncDesc sum_desc() {
+    Corona::DynamicBinding::DynamicFuncDesc desc;
     desc.name = "sum";
-    desc.params = {Corona::Systems::UI::param<std::int64_t>("a"),
-                   Corona::Systems::UI::param<std::int64_t>("b", std::int64_t{10})};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs& args)
-        -> Corona::Systems::UI::DynamicValue {
-        return Corona::Systems::UI::DynamicValue{
+    desc.params = {Corona::DynamicBinding::param<std::int64_t>("a"),
+                   Corona::DynamicBinding::param<std::int64_t>("b", std::int64_t{10})};
+    desc.callback = [](const Corona::DynamicBinding::DynamicArgs& args)
+        -> Corona::DynamicBinding::DynamicValue {
+        return Corona::DynamicBinding::DynamicValue{
             std::get<std::int64_t>(args[0]) + std::get<std::int64_t>(args[1])};
     };
     return desc;
 }
 
-Corona::Systems::UI::DynamicFuncDesc object_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
+Corona::DynamicBinding::DynamicFuncDesc object_desc() {
+    Corona::DynamicBinding::DynamicFuncDesc desc;
     desc.name = "makeObject";
     desc.params = {};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs&)
-        -> Corona::Systems::UI::DynamicValue {
-        return Corona::Systems::UI::DynamicValue{
-            Corona::Systems::UI::JsonText{R"({"ok":true,"count":3})"}};
+    desc.callback = [](const Corona::DynamicBinding::DynamicArgs&)
+        -> Corona::DynamicBinding::DynamicValue {
+        return Corona::DynamicBinding::DynamicValue{
+            Corona::DynamicBinding::JsonText{R"({"ok":true,"count":3})"}};
     };
     return desc;
 }
 
-Corona::Systems::UI::DynamicFuncDesc echo_object_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
+Corona::DynamicBinding::DynamicFuncDesc echo_object_desc() {
+    Corona::DynamicBinding::DynamicFuncDesc desc;
     desc.name = "readObject";
-    desc.params = {Corona::Systems::UI::param<Corona::Systems::UI::JsonText>("value")};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs& args)
-        -> Corona::Systems::UI::DynamicValue {
-        const auto* text = std::get_if<Corona::Systems::UI::JsonText>(&args[0]);
-        return Corona::Systems::UI::DynamicValue{text != nullptr ? text->text : ""};
+    desc.params = {Corona::DynamicBinding::param<Corona::DynamicBinding::JsonText>("value")};
+    desc.callback = [](const Corona::DynamicBinding::DynamicArgs& args)
+        -> Corona::DynamicBinding::DynamicValue {
+        const auto* text = std::get_if<Corona::DynamicBinding::JsonText>(&args[0]);
+        return Corona::DynamicBinding::DynamicValue{text != nullptr ? text->text : ""};
     };
     return desc;
 }
