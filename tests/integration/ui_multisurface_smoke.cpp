@@ -33,7 +33,11 @@ struct DisplayPixelTest {
         auto& composite = display.composite_resources_.at(reinterpret_cast<uintptr_t>(window));
         return std::pair{composite.output, composite.last_receipt};
     }
-
+    static void replace_displayer(DisplaySystem& display, void* window) {
+        // Keep the same surface, dimensions, format and address of the wrapper.
+        Gpu::Queue::wait_completed(output(display, window).second);
+        display.displayers_.at(reinterpret_cast<uintptr_t>(window)) = HardwareDisplayer(window);
+    }
 };
 }
 
@@ -51,9 +55,10 @@ bool verify_surface_format_policy() {
 bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::string& test_case) try {
     namespace Gpu = Corona::Gpu;
     using namespace Corona::Systems;
-    constexpr uint32_t width = 32;
-    constexpr uint32_t height = 16;
-    const bool scene_only = test_case == "scene-only";
+    const bool present_cache = test_case == "present-cache";
+    const uint32_t width = present_cache ? 1920 : 32;
+    const uint32_t height = present_cache ? 1080 : 16;
+    const bool scene_only = test_case == "scene-only" || present_cache;
     const bool ui_only = test_case == "ui-only";
     const bool shader_srgb = test_case == "shader-srgb";
     const bool shader_unorm = test_case == "shader-unorm";
@@ -118,8 +123,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     // Display composite must decode these before the SRGB swapchain encodes
     // its output, including where the UI layer is completely transparent.
     using Pixel = std::array<uint16_t, 4>;
-    std::array<Pixel, width * height> scene_pixels;
-    scene_pixels.fill({0x3800, 0x3800, 0x3800, 0x3c00});  // binary16 (0.5, 0.5, 0.5, 1).
+    std::vector<Pixel> scene_pixels(width * height, Pixel{0x3800, 0x3800, 0x3800, 0x3c00});
     HardwareImage scene(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
     const auto scene_staging = HardwareBuffer(std::as_bytes(std::span(scene_pixels)), HardwareBuffer::Usage::StorageBuffer);
     const auto scene_receipt = upload_executor.stream()
@@ -191,7 +195,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         // source before presentation, so the target's conversion is excluded.
         surface_cleanup.reset();
         if (cleanup_failed) return false;
-        std::array<Pixel, width * height> ui_pixels{};
+        std::vector<Pixel> ui_pixels(width * height);
         for (uint32_t y = 0; y < height; ++y) {
             for (uint32_t x = 0; x < width; ++x) {
                 if (x >= 8 && x < 16) ui_pixels[y * width + x] = {0, 0, 0, 0x3800};
@@ -252,11 +256,13 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         }
         for (int frame = 0; frame < 5; ++frame) present_output();
     } else {
+        uint64_t previous_serial = 0;
         for (int frame = 0; frame < 5; ++frame) {
-            if (scene_only && frame == 2) SDL_SetWindowSize(window.get(), width + 16, height + 16);
-            if (scene_only && frame == 3) SDL_SetWindowSize(window.get(), width, height);
+            if (present_cache && frame == 2) DisplayPixelTest::replace_displayer(display, surface);
+            if (test_case == "scene-only" && frame == 2) SDL_SetWindowSize(window.get(), width + 16, height + 16);
+            if (test_case == "scene-only" && frame == 3) SDL_SetWindowSize(window.get(), width, height);
             SDL_PumpEvents();
-            if (scene_only && (frame == 2 || frame == 3)) {
+            if (test_case == "scene-only" && (frame == 2 || frame == 3)) {
                 const auto native = DisplayPixelTest::surface(display, surface);
                 const uint32_t expected_width = frame == 2 ? width + 16 : width;
                 const uint32_t expected_height = frame == 2 ? height + 16 : height;
@@ -265,7 +271,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                     return false;
                 }
             }
-            if (!ui_only && !scene_only && frame > 0) {
+            if ((!ui_only && !scene_only && frame > 0) || (present_cache && frame == 4)) {
                 // Publish real producer submissions for this constant diagnostic.
                 // Reusing one receipt would correctly hit Display's frame cache.
                 if (auto image_device = image_storage.image_write(scene_handle)) {
@@ -283,9 +289,8 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 scene_frame.frame_index = frame + 1;
                 Corona::push_optics_frame(scene_frame);
             }
-            // scene-only deliberately retains its original producer receipt:
-            // frame 1 exercises cached re-presentation; resize/restore must
-            // still produce a correct final pixel capture without a new scene.
+            // A static scene must survive both resize and same-size replacement
+            // without a fresh producer receipt.
             if (!scene_only) {
                 // The final readback must see the last UI submission even when
                 // the display compute queue overtakes an earlier graphics frame.
@@ -296,6 +301,17 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 backend.present_surface(surface);
             }
             display.update();
+            if (present_cache) {
+                const auto serial = DisplayPixelTest::output(display, surface).second.serial;
+                // First frame, replacement and new scene must present. The two
+                // intervening ticks must keep the last actual submission.
+                const bool expected_present = frame == 0 || frame == 2 || frame == 4;
+                if (!serial || (serial != previous_serial) != expected_present) {
+                    std::cerr << "Unexpected display submission at tick " << frame << '\n';
+                    return false;
+                }
+                previous_serial = serial;
+            }
         }
     }
     if (!direct_shader) {
@@ -303,7 +319,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         encode_output_srgb = !DisplayDetail::presentation_surface_encodes_srgb(presentation.format.format);
         capture = DisplayPixelTest::output(display, surface);
     }
-    std::array<Pixel, width * height> pixels;
+    std::vector<Pixel> pixels(width * height);
     HardwareBuffer readback(width * height, sizeof(Pixel), HardwareBuffer::Usage::StorageBuffer);
     HardwareExecutor transfer;
     capture.second.wait_on(transfer);
@@ -572,7 +588,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--display-pixels") return run_smoke(argv[2], false);
     if (const char* enabled = std::getenv("CORONA_RUN_GPU_SMOKE"); enabled && std::string(enabled) == "1") {
         // Isolate each window lifecycle and its renderer singleton.
-        for (const char* pixel_case : {"ui-only", "scene-only", "shader-srgb", "shader-unorm"}) {
+        for (const char* pixel_case : {"ui-only", "scene-only", "present-cache", "shader-srgb", "shader-unorm"}) {
             const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--display-pixels", pixel_case, nullptr);
             if (result != 0) return result == -1 ? 1 : static_cast<int>(result);
         }
