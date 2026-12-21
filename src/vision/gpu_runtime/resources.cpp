@@ -104,4 +104,25 @@ HardwareImage image(uint3 extent, PixelStorage format, bool volume) {
     return HardwareImage(info);
 }
 } // namespace gpu
+
+namespace {
+// Retired slots remain addressable by captured shaders. Share one transparent
+// black texel per dimension and allocate it only when a slot is retired.
+HardwareImage black_texel(bool volume) {
+    auto image = gpu::image(make_uint3(1u), PixelStorage::BYTE4, volume);
+    const uint32_t zero = 0;
+    gpu::complete(image.copyFrom(&zero));
+    return image;
+}
+} // namespace
+
+void GpuBindlessArray::remove_texture2d(size_t i) {
+    if (!black_2d_) black_2d_ = black_texel(false);
+    set_texture2d(i, Texture2D{black_2d_});
+}
+
+void GpuBindlessArray::remove_texture3d(size_t i) {
+    if (!black_3d_) black_3d_ = black_texel(true);
+    set_texture3d(i, Texture3D{black_3d_});
+}
 } // namespace ocarina

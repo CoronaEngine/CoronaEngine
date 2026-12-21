@@ -314,6 +314,44 @@ void check_lut_boundaries(Device &device, Stream &stream) {
     std::cout << "PASS: material LUT endpoints and linear filtering\n";
 }
 
+void check_retired_texture_slots(Device &device, Stream &stream) {
+    auto table = device.create_bindless_array();
+    auto image = device.create_texture2d(make_uint2(1u), PixelStorage::FLOAT4, "live image");
+    RegistrableTexture3D lut{table};
+    lut.device_tex() = device.create_texture3d(make_uint3(1u), PixelStorage::FLOAT4, "live LUT");
+    const float4 color = make_float4(1.f, 2.f, 3.f, 4.f);
+    image.upload_immediately(&color);
+    lut.device_tex().upload_immediately(&color);
+    table.emplace(image);
+    table.emplace(image);
+    lut.register_self();
+    table.emplace(lut.device_tex());
+
+    Kernel kernel = [&](BufferVar<float4> result) {
+        Uint i = dispatch_id();
+        result.write(i, table.tex2d_var(i).sample(4u, make_float2(0.5f)).as_vec4());
+        result.write(i + 2u, table.tex3d_var(i).sample(4u, make_float3(0.5f)).as_vec4());
+    };
+    auto shader = device.compile(kernel, "retired_texture_slots");
+    auto output = device.create_buffer<float4>(4u);
+    auto check = [&](float4 first) {
+        float4 actual[4]{};
+        stream << shader(output).dispatch(2u) << output.download(actual) << synchronize() << commit();
+        for (uint c = 0; c < 4u; ++c) {
+            expect(actual[0][c] == first[c] && actual[2][c] == first[c], "incorrect retired texture sample");
+            expect(actual[1][c] == color[c] && actual[3][c] == color[c], "neighbor texture slot shifted");
+        }
+    };
+    check(color);
+    table.remove_texture2d(0u);
+    lut.unregister();
+    check(make_float4(0.f));
+    table.set_texture2d(0u, image);
+    table.set_texture3d(0u, lut.device_tex());
+    check(color);
+    std::cout << "PASS: retired 2D and 3D texture slots keep their indices and can be rebound\n";
+}
+
 void check_texture_stats(Device &device) {
     auto &stats = MemoryStats::instance();
     const size_t buffers = stats.buffer_size();
@@ -452,6 +490,7 @@ int main(int argc, char **argv) {
         check_registered_views(device, stream);
         check_counted_buffer(device, stream);
         check_lut_boundaries(device, stream);
+        check_retired_texture_slots(device, stream);
         check_texture_stats(device);
         return 0;
     } catch (const std::exception &error) {

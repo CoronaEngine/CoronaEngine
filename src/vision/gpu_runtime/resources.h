@@ -161,10 +161,11 @@ using GpuTexture3D = GpuTexture<Texture3D>;
 // Kernel captures refer to slot numbers. Retiring a resource must not shift
 // subsequent indices or shrink the captured layout.
 class GpuBindlessArray : public BindlessArray {
+    HardwareImage black_2d_, black_3d_;
 public:
     void remove_buffer(size_t i) { set_buffer(i, HardwareBuffer{}); }
-    void remove_texture2d(size_t i) { set_texture2d(i, Texture2D{}); }
-    void remove_texture3d(size_t i) { set_texture3d(i, Texture3D{}); }
+    CORONA_GPU_API void remove_texture2d(size_t i);
+    CORONA_GPU_API void remove_texture3d(size_t i);
     template<class T> GpuBuffer<T> buffer_view(uint index) const {
         GpuByteBuffer bytes{byte_buffer_view(index)};
         if (bytes.offset() % sizeof(T) || bytes.size() % sizeof(T))
