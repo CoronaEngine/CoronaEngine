@@ -118,7 +118,6 @@ struct FinalShading{
     SampledWavelengths sampled_wavelengths()const{return{};}
     int restir_gi_materials()const{return 0;}
     Result combine_production(Surface surface,Reservoir reused,Reservoir proposed,Params param={})const{
-        float hit_distance=0;
         const Uint index=17u;
         Uint fresh_reads=0;
         const PackedReservoir packed_result{reused};
@@ -228,7 +227,7 @@ def _binary():
     pt = (BASE / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
     material = (ROOT / 'src/vision/base/scattering/gi_principled_parameters.h').read_text(encoding='utf-8-sig')
     flags = '\n'.join(line for line in material.splitlines() if line.startswith('inline constexpr uint '))
-    start = source.index('$if(surface.valid)', source.index('history.write(index, packed_result);'))
+    start = source.index('Float3 diffuse_result =', source.index('history.write(index, packed_result);'))
     end = source.index('Float3 prefix =', start)
     helpers = '\n'.join(_function(source, name) for name in ('Float luminance_legacy(', 'Float mis_initial_weight('))
     rough = _function(pt, '[[nodiscard]] Float3 f_roughness_clamp(')

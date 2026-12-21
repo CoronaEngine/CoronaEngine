@@ -231,31 +231,6 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
     if (!metadata) throw std::runtime_error("GI shadow diagnostic metadata write failed");
 }
 
-inline void copy_physical_di_snapshots(Stream &stream, uint frame) {
-    const char *enabled = std::getenv("VISION_GI_NRD_SNAPSHOT_COPY");
-    const char *root = std::getenv("REBLUR_EDSL_SNAPSHOT_DIR");
-    if (!enabled || enabled[0] != '1' || !root || !root[0]) return;
-    stream << synchronize() << ocarina::commit();
-    const std::filesystem::path source(root), destination = source / "physical-di";
-    std::filesystem::create_directories(destination);
-    const std::string prefix = "f" + std::to_string(frame) + "_l0_p";
-    uint copied = 0u;
-    for (const auto &entry : std::filesystem::directory_iterator(source)) {
-        if (!entry.is_regular_file() || !entry.path().filename().string().starts_with(prefix)) continue;
-        std::filesystem::copy_file(entry.path(), destination / entry.path().filename(),
-                                   std::filesystem::copy_options::overwrite_existing);
-        ++copied;
-    }
-    std::ifstream input(source / "metadata.jsonl");
-    std::ofstream metadata(destination / "metadata.jsonl");
-    const std::string selected = "\"frame\":" + std::to_string(frame) + ",\"layer\":0,";
-    uint metadata_rows = 0u;
-    for (std::string line; std::getline(input, line);)
-        if (line.find(selected) != std::string::npos) { metadata << line << '\n'; ++metadata_rows; }
-    if (!copied || !metadata_rows || !metadata)
-        throw std::runtime_error("GI physical DI snapshot copy found no selected-frame payload");
-}
-
 struct EnvironmentDiagnosticSample {
     Float3 value{make_float3(0.f)};
     // Incoming solar, visible supported solar, rays traced, rays blocked.

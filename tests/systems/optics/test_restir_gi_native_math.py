@@ -438,8 +438,9 @@ def _binary():
     program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
     spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
     program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('auto neighbor_pixel')].replace('$if', 'if'))
-    dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch(')[1]
-    program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):dispatch.index('const char *stage_profile')])
+    dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch_final(')[1]
+    end = dispatch.index(';', dispatch.index('previous_jitter_ = param.camera_jitter')) + 1
+    program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):end])
     program = program.replace('__RESET_HISTORY__', body(source, 'void ReSTIRGI::reset_history(')[1])
     program = program.replace('__STORAGE__', _struct(header, 'ReSTIRGIStorage'))
     program = program.replace('__RESERVOIR__', _struct(header, 'ReSTIRGIReservoir'))

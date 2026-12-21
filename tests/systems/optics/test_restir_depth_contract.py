@@ -33,7 +33,7 @@ class Harness {
 public:
     Param<uint> max_depth_{16},min_depth_{5};Param<float>rr_threshold_{1};uint apply_count=0;
     bool restir_di_needs_compile_=false;
-    std::shared_ptr<Node>di_settings_=std::make_shared<Node>(),indirect_=std::make_shared<Node>(),gi_receiver_=std::make_shared<Node>();
+    std::shared_ptr<Node>di_settings_=std::make_shared<Node>(),indirect_=std::make_shared<Node>();
     DataWrap scene_restir_settings_;
     explicit Harness(uint depth){max_depth_=depth;__CONSTRUCTOR__ scene_restir_settings_=settings();}
     void update_data(){apply_count++;}void upload_immediately(){}

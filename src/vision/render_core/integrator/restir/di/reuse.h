@@ -19,7 +19,7 @@ struct ReceiverTargets {
 };
 
 [[nodiscard]] inline Bool reuse_similar(const Surface &receiver, const Surface &history) {
-    return valid_surface(history) &&
+    return valid_surface(history) && receiver.plane_hash == history.plane_hash &&
            dot(receiver.normal, history.normal) >= 0.8191520442889918f &&
            abs(receiver.depth - history.depth) <= 0.1f * max(receiver.depth, 1e-6f);
 }
@@ -62,17 +62,25 @@ struct ReceiverTargets {
         Bool supported = sample.pdf > 0.f;
         $if(supported && trace) { supported = visible(history.surface, sample); };
         $if(supported) {
-            const auto hit = Toolkit::frame_buffer().prev_visibility_buffer_var(ctx.frame).read(history.pixel_index);
-            $if(hit->is_hit()) {
-                auto &camera = Toolkit::scene().sensor();
-                camera->load_data();
-                // This route uses a pinhole camera and static scene geometry.
-                auto it = Toolkit::geometry().compute_surface_interaction(hit, camera->prev_device_position());
+            const auto evaluate = [&](const Interaction &it) {
                 Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
                     const auto bsdf = material->create_evaluator(it, swl);
                     target = reflection_target_weight(bsdf, it.wo, sample);
                 });
             };
+            if (ctx.shared_gi) {
+                Receiver previous;
+                previous.set_hit(ctx.previous_hits.read(history.pixel_index, false));
+                previous.wo = as<float3>(Uint3{ctx.previous_views.read(history.pixel_index, false).xyz()});
+                evaluate(previous.interaction());
+            } else {
+                const auto hit = Toolkit::frame_buffer().prev_visibility_buffer_var(ctx.frame).read(history.pixel_index);
+                $if(hit->is_hit()) {
+                    auto &camera = Toolkit::scene().sensor();
+                    camera->load_data();
+                    evaluate(Toolkit::geometry().compute_surface_interaction(hit, camera->prev_device_position()));
+                };
+            }
         };
         return target;
     });
@@ -187,9 +195,14 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
     if (!use_temporal && !use_spatial) return output;
     $if(ctx.has_history) {
         sampler->set_seed(pixel, ctx.frame, Dimension::ReSTIRDI_reuse);
-        const Float2 motion_vector = motion(pixel_index(pixel, ctx.extent));
+        const Uint index = pixel_index(pixel, ctx.extent);
+        const auto endpoint = load_receiver(ctx, index);
+        const Float3 motion_vector = motion(ctx, index);
+        Surface expected = receiver;
+        expected.depth += motion_vector.z;
+        expected.plane_hash = endpoint.plane_hash;
         const Float2 jitter = sampler->next_2d();
-        const Float2 projected = cast<float2>(pixel) + motion_vector + jitter - 0.5f;
+        const Float2 projected = cast<float2>(pixel) + motion_vector.xy() + jitter - 0.5f;
         // Match the original reprojection: round half-integers to even.
         const Int2 reprojected = cast<int2>(ocarina::call<float2>("round", projected));
         const Float history_limit = 20.f * current.count;
@@ -204,7 +217,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
             };
             const Int2 previous_pixel = reprojected + offset;
             const Surface previous = load_surface(ctx, previous_pixel, true);
-            $if(reuse_similar(receiver, previous)) {
+            $if(reuse_similar(expected, previous)) {
                 if (use_temporal) {
                     temporal.surface = previous;
                     temporal.pixel_index = pixel_index(make_uint2(previous_pixel), ctx.extent);
@@ -221,7 +234,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
             const Int2 spatial_pixel = reprojected + cast<int2>(30.f * ctx.neighbors.read(neighbor_index, false));
             $if(any(spatial_pixel != temporal_pixel)) {
                 const Surface neighbor = load_surface(ctx, spatial_pixel, true);
-                $if(reuse_similar(receiver, neighbor)) {
+                $if(reuse_similar(expected, neighbor)) {
                     spatial.surface = neighbor;
                     spatial.pixel_index = pixel_index(make_uint2(spatial_pixel), ctx.extent);
                     spatial.reservoir = read_history(ctx, spatial_pixel, history_slice, history_limit);
@@ -233,11 +246,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         const auto temporal_sample = sample_history(ctx, temporal, receiver);
         const auto spatial_sample = sample_history(ctx, spatial, receiver);
         $if(temporal_sample.pdf > 0.f || spatial_sample.pdf > 0.f) {
-            auto &fb = Toolkit::frame_buffer();
-            const Uint index = pixel_index(pixel, ctx.extent);
-            const auto hit = fb.cur_visibility_buffer_var(ctx.frame).read(index);
-            auto ray = fb.rays().read(index)->to_ray_state().ray;
-            auto it = Toolkit::geometry().compute_surface_interaction(hit, ray);
+            auto it = endpoint.interaction();
             Toolkit::scene().materials().dispatch(it.material_id(), [&](const Material *material) {
                 const auto bsdf = material->create_evaluator(it, swl);
                 targets.temporal = target_at(temporal_sample, bsdf, it.wo);

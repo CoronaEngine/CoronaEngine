@@ -10,7 +10,6 @@
 #include "base/color/spectrum.h"
 #include "restir/di/di_settings.h"
 #include "restir/di/di_radiance.h"
-#include "restir/gi/gi_receiver.h"
 #include "restir/gi/restir_gi.h"
 #include "restir/gi/restir_gi_lights.h"
 #include "restir/gi/restir_gi_denoiser_diagnostic.h"
@@ -18,7 +17,6 @@
 #include "restir/gi/restir_gi_shadow_diagnostic.h"
 #include "restir/gi/restir_gi_primary_light_diagnostic.h"
 #include "restir/denoiser_signals.h"
-#include "restir/di/reblur_settings.h"
 #include "restir/di/restir_di.h"
 #include <cstdlib>
 #include <fstream>
@@ -26,19 +24,17 @@
 
 namespace vision {
 struct NativeReblurComposeParam {
-    Buffer<float4> di_diffuse, di_specular, di_bypass, gi_bypass, output;
-    Buffer<float4> gi_diffuse0, gi_specular0, gi_diffuse1, gi_specular1, gi_diffuse2, gi_specular2;
-    Buffer<uint4> gi_headers;
-    float direct_factor{1.f}, indirect_factor{1.f};
+    Buffer<float4> bypass, output;
+    Buffer<float4> diffuse0, specular0, diffuse1, specular1, diffuse2, specular2;
+    Buffer<uint4> headers;
 };
 struct ReSTIRDILobeStageParam {
     Buffer<float4> diffuse, specular, bypass;
     float factor{1.f};
 };
 }
-VISION_GPU_PARAMS(vision, NativeReblurComposeParam, di_diffuse, di_specular, di_bypass,
-                gi_bypass, output, gi_diffuse0, gi_specular0, gi_diffuse1, gi_specular1,
-                gi_diffuse2, gi_specular2, gi_headers, direct_factor, indirect_factor) {};
+VISION_GPU_PARAMS(vision, NativeReblurComposeParam, bypass, output, diffuse0, specular0,
+                  diffuse1, specular1, diffuse2, specular2, headers) {};
 VISION_GPU_PARAMS(vision, ReSTIRDILobeStageParam, diffuse, specular, bypass, factor) {};
 
 namespace vision {
@@ -112,12 +108,9 @@ private:
     Shader<void()> compose_denoiser_;
     mutable float2 denoiser_factors_{make_float2(-1.f)};
     mutable std::unique_ptr<ReSTIRDI> restir_di_;
-    mutable std::unique_ptr<GIReceiver> gi_receiver_;
     mutable std::string restir_di_error_;
     mutable bool restir_di_needs_compile_{true};
     mutable bool restir_di_was_active_{};
-    mutable HotfixSlot<SP<Denoiser>> native_di_denoiser_{};
-    mutable uint2 native_denoiser_size_{};
     Shader<void(NativeReblurComposeParam)> native_reblur_compose_;
 
     [[nodiscard]] const char *restir_di_mode() const noexcept {
@@ -129,27 +122,6 @@ private:
         return indirect_->open() && di_settings_->open() &&
             !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled() &&
             denoiser_->impl_type() == "ReBLUR";
-    }
-
-    void prepare_native_di_denoiser(const DataWrap &settings) const noexcept {
-        // Runtime compilation needs the scene's material LUT bindings.
-        Global::SceneGpuContextScope scene_gpu_context{
-            scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
-        if (!native_di_denoiser_) {
-            DenoiserDesc desc{"ReBLUR"};
-            desc.set_value("enabled", true);
-            native_di_denoiser_ = Node::create_shared<Denoiser>(desc);
-            native_di_denoiser_->set_enabled(true);
-            native_di_denoiser_->prepare();
-            native_di_denoiser_->compile();
-            native_denoiser_size_ = pipeline()->resolution();
-            OC_INFO("ReSTIR GI + ReSTIR DI + REBLUR active: private_planes=3, physical_DI_contexts=1, GI_contexts=3, shared_transport=false");
-        } else if (any(native_denoiser_size_ != pipeline()->resolution())) {
-            native_di_denoiser_->update_resolution(pipeline()->resolution());
-            native_denoiser_size_ = pipeline()->resolution();
-        }
-        native_di_denoiser_->set_enabled(true);
-        native_di_denoiser_->set_reblur_settings(settings);
     }
 
 public:
@@ -178,13 +150,8 @@ public:
 
     [[nodiscard]] DataWrap reblur_context_settings() const override {
         if (!native_reblur_requested()) return DataWrap::object();
-        const auto parent = denoiser_->reblur_settings();
-        const auto target = physical_di_reblur_settings(parent);
-        const auto physical = native_di_denoiser_
-            ? native_di_denoiser_->reblur_settings() : DataWrap::object();
-        return {{"policy", "physical-di-detail-preserving-v1"},
-                {"physical_di", {{"count", 1u}, {"ready", physical == target}, {"settings", physical}}},
-                {"gi", {{"count", 3u}, {"settings", parent}}}};
+        return {{"policy", "shared-stable-planes-v1"},
+                {"planes", {{"count", StablePlaneCount}, {"settings", denoiser_->reblur_settings()}}}};
     }
 
     RealTimeIntegrator() = default;
@@ -216,13 +183,12 @@ public:
         IlluminationIntegrator::restore(old_obj);
         VS_HOTFIX_MOVE_ATTRS(di_settings_, di_radiance_, indirect_, scene_restir_settings_,
                              combine_, prepare_denoiser_, stage_restir_di_lobes_, compose_denoiser_, denoiser_factors_, denoiser_,
-                             native_di_denoiser_, native_denoiser_size_, native_reblur_compose_)
+                             native_reblur_compose_)
         di_settings_->set_integrator(shared_from_this());
         indirect_->set_integrator(shared_from_this());
     }
 
     void update_resolution(ocarina::uint2 res) noexcept override {
-        gi_receiver_.reset();
         restir_di_needs_compile_ = true;
         di_radiance_->update_resolution(res);
         // Resizing native REBLUR can recompile GI transport with scene material LUTs.
@@ -239,7 +205,6 @@ public:
         std::tuple tp = {addressof(indirect_)};
         HotfixSystem::replace_objects(constructor, tp);
         restir_di_needs_compile_ = true;
-        gi_receiver_.reset();
     }
 
     VS_MAKE_PLUGIN_NAME_FUNC
@@ -317,7 +282,6 @@ public:
         // A camera's view and scene GPU context must be active before applying.
         // Finish readers before replacing a shader captured by an earlier frame.
         pipeline()->stream() << synchronize() << commit();
-        const bool was_direct_enabled = di_settings_->open();
         const bool was_indirect_enabled = indirect_->open();
         di_settings_->set_settings(candidate["direct"]);
         indirect_->set_settings(candidate["indirect"]);
@@ -330,14 +294,12 @@ public:
                 scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
             indirect_->compile();
         }
-        if (was_direct_enabled != di_settings_->open() || was_indirect_enabled != indirect_->open()) gi_receiver_.reset();
         return true;
     }
 
     void compile() noexcept override {
         ocarina::switch_profile::Scope profile{"integrator.compile", "compile"};
         restir_di_needs_compile_ = true;
-        gi_receiver_.reset();
         indirect_->compile(true);
         if (!denoiser_runtime_disabled() && denoiser_ &&
             (denoiser_->enabled() || denoiser_->has_prepared_resources())) {
@@ -396,21 +358,20 @@ public:
         if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
             Kernel compose_native = [](Var<NativeReblurComposeParam> p) {
                 Uint i = dispatch_id();
-                Float3 direct = p.di_diffuse.read(i).xyz() + p.di_specular.read(i).xyz() + p.di_bypass.read(i).xyz();
-                Float3 indirect = p.gi_bypass.read(i).xyz();
-                indirect += p.gi_diffuse0.read(i).xyz(); indirect += p.gi_specular0.read(i).xyz();
+                Float3 radiance = p.bypass.read(i).xyz();
+                radiance += p.diffuse0.read(i).xyz() + p.specular0.read(i).xyz();
                 // Only absent branches are guaranteed zero. A miss can have
                 // an invalid denoising guide but still carry raw radiance.
-                Uint4 headers = p.gi_headers.read(i);
+                Uint4 headers = p.headers.read(i);
                 $if(headers.y != restir_gi::PrefixInvalid && headers.y != restir_gi::PrefixQueued) {
-                    indirect += p.gi_diffuse1.read(i).xyz(); indirect += p.gi_specular1.read(i).xyz();
+                    radiance += p.diffuse1.read(i).xyz() + p.specular1.read(i).xyz();
                 };
                 $if(headers.z != restir_gi::PrefixInvalid && headers.z != restir_gi::PrefixQueued) {
-                    indirect += p.gi_diffuse2.read(i).xyz(); indirect += p.gi_specular2.read(i).xyz();
+                    radiance += p.diffuse2.read(i).xyz() + p.specular2.read(i).xyz();
                 };
-                p.output.write(i, make_float4(direct * p.direct_factor + indirect * p.indirect_factor, 1.f));
+                p.output.write(i, make_float4(radiance, 1.f));
             };
-            native_reblur_compose_ = device().compile(compose_native, "REBLUR-ComposePhysicalDI-PrivateGI");
+            native_reblur_compose_ = device().compile(compose_native, "REBLUR-ComposeStablePlanes");
         }
         {
             ocarina::switch_profile::Scope combine_profile{"combine.compile", "compile"};
@@ -463,7 +424,6 @@ public:
             indirect_->set_native_reblur_enabled(native_denoising);
             restir_di_needs_compile_ = true;
         }
-        if (!native_denoising && native_di_denoiser_) native_di_denoiser_->set_enabled(false);
         const bool compact = !denoiser_enabled || precise_lobes;
         if (di_radiance_->compact_radiance() != compact || indirect_->compact_radiance() != compact) {
             // Finish the old representation before changing bindings captured by
@@ -482,12 +442,13 @@ public:
         submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
         const char *di_mode = restir_di_mode();
         const bool gi_enabled = indirect_->open();
+        const ReSTIRGI *shared_gi = gi_enabled ? indirect_.get() : nullptr;
         const bool publish_gi_proposal = native_denoising && restir_gi::primary_light_diagnostic_enabled();
         const bool di_lobe_signals = native_denoising ||
             (!gi_enabled && denoiser_ && denoiser_->requires_lobe_signals());
         const bool di_requested = di_settings_->open();
         const bool prepare_di = di_requested && (restir_di_needs_compile_ ||
-            (restir_di_ && !restir_di_->matches(rp->resolution(), di_mode, gi_enabled, publish_gi_proposal, di_lobe_signals)));
+            (restir_di_ && !restir_di_->matches(rp->resolution(), di_mode, shared_gi, publish_gi_proposal, di_lobe_signals)));
         if (prepare_di) {
             stream << synchronize() << commit();
             Global::SceneGpuContextScope scene_gpu_context{
@@ -501,7 +462,7 @@ public:
                     pipeline()->upload_bindless_array();
                 }
                 restir_di_ = std::make_unique<ReSTIRDI>(*di_settings_, *di_radiance_, di_mode,
-                                                        gi_enabled, publish_gi_proposal, di_lobe_signals);
+                                                        shared_gi, publish_gi_proposal, di_lobe_signals);
             } catch (const std::exception &error) {
                 restir_di_error_ = error.what();
                 OC_WARNING_FORMAT("ReSTIR DI unavailable: {}", error.what());
@@ -509,22 +470,18 @@ public:
             }
         }
         const bool use_di = di_requested && restir_di_;
-        const bool receiver_needed = gi_enabled && !use_di;
-        const bool prepare_receiver = receiver_needed && !gi_receiver_;
-        if (prepare_receiver) {
-            stream << synchronize() << commit();
-            Global::SceneGpuContextScope scene_gpu_context{
-                scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
-            gi_receiver_ = std::make_unique<GIReceiver>();
-            gi_receiver_->compile();
-        }
-        const auto primary_flags = use_di ? restir_di_->primary_flags() :
-            receiver_needed ? gi_receiver_->primary_flags() : BufferView<uint>{};
-        if (prepare_receiver || prepare_di || use_di != restir_di_was_active_ || frame_index_ == 0u) {
-            OC_INFO_FORMAT("ReSTIR surface storage: full_bytes=0, primary_flag_bytes={}", primary_flags.size_in_byte());
+        if (prepare_di || use_di != restir_di_was_active_ || frame_index_ == 0u) {
+            if (native_denoising)
+                OC_INFO("ReSTIR GI + ReSTIR DI + REBLUR active: shared_planes=3, shared_transport=true");
             indirect_->invalidate_history();
+            denoiser_factors_ = make_float2(-1.f);
         }
         restir_di_was_active_ = use_di;
+        const float2 factors = make_float2(di_settings_->factor(), indirect_->factor());
+        if (gi_enabled) {
+            submit(indirect_->dispatch_initial(frame_index_, use_di, factors.y),
+                   &IntegratorStageProfile::restir_gi_ms);
+        }
         if (use_di) {
             submit(restir_di_->dispatch(frame_index_), &IntegratorStageProfile::restir_di_ms);
         } else {
@@ -555,12 +512,12 @@ public:
                 submit(rp->reset_buffer(frame_buffer().denoiser_gi_specular().view(), make_float4(0.f),
                                        "ReSTIR indirect specular clear"), &IntegratorStageProfile::restir_gi_ms);
             }
+        } else if (native_denoising) {
+            submit(indirect_->dispatch_final(frame_index_, precise_lobes, factors.x, factors.y, use_di,
+                                             restir_di_->denoiser_diffuse(), restir_di_->denoiser_specular(),
+                                             restir_di_->denoiser_bypass()), &IntegratorStageProfile::restir_gi_ms);
         } else {
-            if (receiver_needed) {
-                submit(gi_receiver_->dispatch(frame_index_), &IntegratorStageProfile::restir_gi_ms);
-            }
-            submit(indirect_->dispatch(frame_index_, precise_lobes, primary_flags,
-                                       di_settings_->factor(), indirect_->factor(), di_settings_->open()),
+            submit(indirect_->dispatch_final(frame_index_, precise_lobes, factors.x, factors.y, use_di),
                    &IntegratorStageProfile::restir_gi_ms);
         }
         auto debug_readback = [&](const char *stage) {
@@ -569,10 +526,7 @@ public:
             fs::create_directories(directory);
             if (native_denoising && use_di && !string_view(stage).starts_with("composite_")) {
                 restir_gi::NativeReblurDiagnosticViews views;
-                views.di_diffuse = restir_di_->denoiser_diffuse();
-                views.di_specular = restir_di_->denoiser_specular();
-                views.di_bypass = restir_di_->denoiser_bypass();
-                views.gi_stable = indirect_->native_reblur_bypass();
+                views.bypass = indirect_->native_reblur_bypass();
                 if (string_view(stage) == "producer" && std::getenv("VISION_GI_GUIDE_REUSE_FULL_READBACK")) {
                     auto prefix_view = indirect_->native_reblur_prefix().view_as<ReSTIRGIPrefixPlane>();
                     auto header_view = indirect_->native_reblur_headers();
@@ -606,9 +560,9 @@ public:
                 auto decode_shader = device().compile(decode, "ReSTIR GI diagnostic-only Guide decode");
                 stream << decode_shader(prefixes, headers, motion_y, guides.view(), rp->resolution()).dispatch(rp->resolution());
                 for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
-                    views.gi_diffuse[layer] = indirect_->native_reblur_diffuse(layer);
-                    views.gi_specular[layer] = indirect_->native_reblur_specular(layer);
-                    views.gi_guides[layer] = guides.view(size_t(layer) * pipeline()->pixel_num(), pipeline()->pixel_num()).view_as<std::byte>();
+                    views.diffuse[layer] = indirect_->native_reblur_diffuse(layer);
+                    views.specular[layer] = indirect_->native_reblur_specular(layer);
+                    views.guides[layer] = guides.view(size_t(layer) * pipeline()->pixel_num(), pipeline()->pixel_num()).view_as<std::byte>();
                 }
                 restir_gi::download_native_reblur_diagnostics(device(), stream, views, rp->resolution(), directory, stage);
                 if (string_view(stage) == "raw") {
@@ -657,25 +611,15 @@ public:
         }
         debug_readback("raw");
         const bool denoiser = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled() && denoiser_->requires_lobe_signals();
+        if (denoiser && any(factors != denoiser_factors_)) {
+            denoiser_->set_enabled(false);
+            denoiser_->set_enabled(true);
+            denoiser_factors_ = factors;
+        }
         if (native_denoising && use_di) {
-            const auto physical_di_settings = physical_di_reblur_settings(
-                denoiser_->reblur_settings());
-            if (!native_di_denoiser_ || any(native_denoiser_size_ != pipeline()->resolution()) ||
-                native_di_denoiser_->reblur_settings() != physical_di_settings)
-                stream << synchronize() << commit();
-            prepare_native_di_denoiser(physical_di_settings);
-            // Let tracing run while the CPU builds the four REBLUR lists.
+            // Submit tracing before building the three shared plane filter lists.
             stream << commit();
             begin_denoise_timing(stream);
-            auto physical = denoise_input();
-            physical.use_stable_planes = false;
-            physical.layer_count = 1u; physical.layer_index = 0u;
-            physical.allow_fused_composition = false; physical.compose_only = false;
-            auto dd = restir_di_->denoiser_diffuse(), ds = restir_di_->denoiser_specular();
-            physical.lobe_signals = {dd, ds, dd, ds};
-            submit(native_di_denoiser_->dispatch(physical), &IntegratorStageProfile::spatial_angular_ms, "DI");
-            if (!evaluation_debug::directory(frame_index_).empty())
-                restir_gi::copy_physical_di_snapshots(stream, frame_index_);
             for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
                 auto gi = denoise_input();
                 gi.use_stable_planes = true; gi.layer_count = StablePlaneCount; gi.layer_index = layer;
@@ -685,22 +629,19 @@ public:
                 gi.prepared_reblur_prefix = indirect_->native_reblur_prefix();
                 gi.prepared_reblur_headers = indirect_->native_reblur_headers();
                 gi.prepared_reblur_motion_y = indirect_->native_reblur_motion_y();
-                static constexpr std::array<std::string_view, StablePlaneCount> names{"GI0", "GI1", "GI2"};
+                static constexpr std::array<std::string_view, StablePlaneCount> names{"Plane0", "Plane1", "Plane2"};
                 submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, names[layer]);
             }
             NativeReblurComposeParam p;
-            p.di_diffuse = dd.descriptor(); p.di_specular = ds.descriptor();
-            p.di_bypass = restir_di_->denoiser_bypass().descriptor();
-            p.gi_bypass = indirect_->native_reblur_bypass().descriptor();
-            p.gi_headers = indirect_->native_reblur_headers().descriptor();
+            p.bypass = indirect_->native_reblur_bypass().descriptor();
+            p.headers = indirect_->native_reblur_headers().descriptor();
             p.output = frame_buffer().rt_buffer().view().descriptor();
-            p.direct_factor = di_settings_->factor(); p.indirect_factor = indirect_->factor();
-            p.gi_diffuse0 = indirect_->native_reblur_diffuse(0u).descriptor();
-            p.gi_specular0 = indirect_->native_reblur_specular(0u).descriptor();
-            p.gi_diffuse1 = indirect_->native_reblur_diffuse(1u).descriptor();
-            p.gi_specular1 = indirect_->native_reblur_specular(1u).descriptor();
-            p.gi_diffuse2 = indirect_->native_reblur_diffuse(2u).descriptor();
-            p.gi_specular2 = indirect_->native_reblur_specular(2u).descriptor();
+            p.diffuse0 = indirect_->native_reblur_diffuse(0u).descriptor();
+            p.specular0 = indirect_->native_reblur_specular(0u).descriptor();
+            p.diffuse1 = indirect_->native_reblur_diffuse(1u).descriptor();
+            p.specular1 = indirect_->native_reblur_specular(1u).descriptor();
+            p.diffuse2 = indirect_->native_reblur_diffuse(2u).descriptor();
+            p.specular2 = indirect_->native_reblur_specular(2u).descriptor();
             submit(native_reblur_compose_(p).dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
             end_denoise_timing(stream);
             debug_readback("filtered");
@@ -709,10 +650,6 @@ public:
         // Keep the explicit raw lobe contract observable with denoising off,
         // just as PT does. This path exists only when Denoiser was selected.
         if (denoiser_ && denoiser_->requires_lobe_signals()) {
-            const float2 factors = make_float2(di_settings_->factor(), indirect_->factor());
-            if (denoiser && any(factors != denoiser_factors_)) {
-                denoiser_->set_enabled(false); denoiser_->set_enabled(true); denoiser_factors_ = factors;
-            }
             if (use_di && !gi_enabled && di_lobe_signals) {
                 ReSTIRDILobeStageParam signals;
                 signals.diffuse = restir_di_->denoiser_diffuse().descriptor();

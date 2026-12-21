@@ -34,7 +34,11 @@ struct uint2 { uint x, y; };
 using Uint2 = uint2;
 Uint2 operator/(Uint2 v, uint d) { return {v.x / d, v.y / d}; }
 Uint2 operator%(Uint2 v, uint d) { return {v.x % d, v.y % d}; }
-struct Surface { float3 position{}, normal{0, 0, 1}, geometric_normal{0, 0, 1}; float depth{10}; };
+struct Surface {
+    float3 position{}, normal{0, 0, 1}, geometric_normal{0, 0, 1};
+    float depth{10};
+    Uint plane_hash{};
+};
 float dot(const float3 &a, const float3 &b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
 template<class T> auto as(const float3 &v) { return std::bit_cast<T>(v); }
 bool all(bool value) { return value; }
@@ -43,6 +47,12 @@ __FUNCTIONS__
 int main() {
     Surface receiver, history;
     check(reuse_similar(receiver, history), "same receiver must reuse history");
+    receiver.plane_hash = (1u << 24u) | 7u;
+    for (uint hash : {0u, (1u << 24u) | 8u, (2u << 24u) | 7u, receiver.plane_hash}) {
+        history.plane_hash = hash;
+        check(reuse_similar(receiver, history) == (hash == receiver.plane_hash),
+              "matching position and normal cannot authorize reuse across stable plane branches");
+    }
     for (float angle : {34.f, 36.f}) {
         const float radians = angle * 3.14159265f / 180.f;
         history.normal = {std::sin(radians), 0.f, std::cos(radians)};

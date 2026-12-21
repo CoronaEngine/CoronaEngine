@@ -111,13 +111,13 @@ Uint2 pack_motion(const Var<ReSTIRGICameraParam> &camera, const Float3 &position
 
 }// namespace
 
-Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
+Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &di_active,
                        const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
                        ReSTIRGIPrefixAuxVar &aux, bool reuse_camera_hit) noexcept {
     const auto &geometry = Toolkit::geometry();
     const auto &swl = env.sampled_wavelengths();
     auto &lights = Toolkit::renderer().light_sampler();
-    const Bool first_reflection_covered_by_di = !BxDFFlag::is_specular(primary_flag);
+    Bool first_reflection_covered_by_di = false;
     RayVar camera = Toolkit::frame_buffer().rays().read(dispatch_id())->to_ray();
     Float near_depth = camera->t_min() * dot(camera->direction(), Toolkit::scene().sensor()->device_forward());
     camera->update_origin(camera->origin() + camera->direction() * camera->t_min());
@@ -127,6 +127,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     // Camera receivers have unit throughput. Fill supplies the sampled
     // throughput only for receivers reached through a delta prefix.
     aux.prefix_throughput = make_float4(1.f);
+    aux.plane = 3u;
     Float3 stable = make_float3(0.f);
     // Plane zero is consumed immediately. Only a split needs the queue.
     auto first_plane = make_pt_plane(camera, Float3{make_float3(1.f)}, Uint{0u}, Float{0.f},
@@ -188,6 +189,15 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                     auto bsdf = material->create_evaluator(it, swl);
                     auto lobes = bsdf.eval_stable_lobes(it.wo);
                     has_remainder = lobes.has_stochastic_remainder;
+                    if (camera_plane) {
+                        // Share the primary BSDF evaluation with Fill. Once DI
+                        // moves behind glass, the camera's ideal reflection
+                        // belongs to the deterministic prefix.
+                        $if(depth == 1u) {
+                            first_reflection_covered_by_di = !BxDFFlag::is_specular(bsdf.flag()) &&
+                                (di_active == 0u || has_remainder);
+                        };
+                    }
                     shading_normal = bsdf.shading_frame().normal();
                     if (storage.denoiser.enabled()) {
                         SampledSpectrum d{swl.dimension()}, s{swl.dimension()};
@@ -263,9 +273,10 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             header[plane] = branch;
             $if(gi_prefix_receiver_eligible(hit->is_hit(), consumed, has_remainder) && (dominant_plane == 3u || dominant)) {
                 dominant_plane = plane;
+                aux.plane = plane;
+                aux.di_throughput = standard_r11(beta);
                 if (motion_camera) {
                     aux.packed_motion = pack_motion(*motion_camera, virtual_point, previous_virtual_point);
-                    aux.plane = plane;
                 }
             };
             if (storage.denoiser.enabled()) {
@@ -298,6 +309,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
         $for(Uint child = 0u; child < 2u; ++child) { trace_plane(child + 1u, false); };
     };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
+    aux.prefix_throughput.w = cast<float>(first_reflection_covered_by_di);
     storage.headers.write(dispatch_id(), header);
     return make_float4(zero_if_nan_inf(stable), 0.f);
 }

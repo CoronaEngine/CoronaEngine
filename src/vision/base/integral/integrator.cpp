@@ -325,6 +325,8 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
     optional<Bool> gi_previous_delta;
     if (gi_principled::reading() || gi_principled::writing()) gi_previous_delta.emplace(false);
     const bool reflection_only_direct = hc.path_capture && hc.path_capture->reflection_only_direct;
+    optional<Bool> shared_di_reflection;
+    if (reflection_only_direct && hc.path_capture->shared_plane_di) shared_di_reflection.emplace(false);
     // REBLUR also uses the light direction for its per-plane signal split.
     // Keep its original material evaluation order and rounding.
     const bool skip_blocked_eval = reflection_only_direct && !hc.path_capture->on_signal && !use_media;
@@ -445,6 +447,11 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
             };
         }
         Bool include_emission = true;
+        if (shared_di_reflection) {
+            // A non-camera DI receiver owns only the immediate reflected
+            // emitter/miss. Its later transport still belongs to the GI path.
+            include_emission = !(*shared_di_reflection && bounces == hc.path_capture->receiver_bounce + 1u);
+        }
         // The only-direct supplement is already a post-scattering segment,
         // even though its own loop counter starts at zero.
         if (hc.suppress_initial_emission && inner) {
@@ -653,6 +660,21 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                 auto direct = direct_light_mis(it, evaluator, light_sample, occluded, sampler, swl,
                                                bsdf_sample, skip_blocked_eval);
                 hc.path_capture->on_sample(it, hit, evaluator, bsdf_sample, bounces, throughput);
+                if (shared_di_reflection) {
+                    // Fill has now matched the actual path against Build's
+                    // dominant receiver. Retain transmission and every other
+                    // plane, including the alternative branch of a glass split.
+                    const auto &capture = *hc.path_capture;
+                    $if(*capture.shared_plane_di != 0u && bounces > 0u && bounces == capture.receiver_bounce &&
+                        !BxDFFlag::is_specular(evaluator.flag())) {
+                        const Float3 normal = evaluator.shading_frame().normal();
+                        Float outgoing = dot(normal, it.wo);
+                        $if(outgoing * dot(normal, light_sample.p_light - it.pos) > 0.f) {
+                            direct = spectrum()->zero();
+                        };
+                        *shared_di_reflection = outgoing * dot(normal, bsdf_sample.wi) > 0.f;
+                    };
+                }
                 if (hc.path_capture->on_signal && hc.path_capture->evaluate_signal_direct_fraction) {
                     // GI records direct-light signals only at secondary plane bases.
                     $if(bounces > 0u && bounces == hc.path_capture->signal_bounce) {

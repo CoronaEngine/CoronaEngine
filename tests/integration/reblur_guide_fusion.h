@@ -146,6 +146,9 @@ inline void check_reblur_guide_fusion() {
         }
         const bool combined = scenario == 1u || scenario >= 3u;
         scene["render"]["integrator"]["param"]["direct"]["open"] = combined;
+        // Keep the shared path active but isolate GI so direct lighting cannot
+        // hide a missing contribution from the textured receiver's second hit.
+        if (scenario == 4u) scene["render"]["integrator"]["param"]["direct"]["factor"] = 0.f;
         std::ofstream(directory / ("scene-" + std::to_string(scenario) + ".json")) << scene.dump(2);
         std::vector<float4> reference_rgb, reference_lobes;
         const auto baseline = directory / (std::to_string(scenario) + "-staged");
@@ -161,7 +164,7 @@ inline void check_reblur_guide_fusion() {
             Environment debug_root{"VISION_EVAL_DEBUG_DIR", combined ? capture.string().c_str() : nullptr};
             Environment debug_frame{"VISION_EVAL_DEBUG_FRAME", combined ? "2" : nullptr};
             Environment full_diagnostics{"VISION_GI_GUIDE_REUSE_FULL_READBACK", combined ? "1" : nullptr};
-            Environment physical_snapshot{"VISION_GI_NRD_SNAPSHOT_COPY", combined ? "1" : nullptr};
+            Environment producer{"VISION_EVAL_GI_STORAGE_DEBUG", combined ? "1" : nullptr};
             Global::instance().set_scene_path(directory);
             auto pipeline = Corona::Tests::make_vision_test_pipeline(scene, directory);
             auto *integrator = dynamic_cast<IlluminationIntegrator *>(pipeline->renderer().integrator().get());
@@ -207,7 +210,6 @@ inline void check_reblur_guide_fusion() {
             for (uint layer = 0; layer < layers; ++layer) for (uint slot = 0; slot < 6u; ++slot) {
                 const auto name = "f2_l" + std::to_string(layer) + "_p0_u" + std::to_string(slot) + ".bin";
                 const auto packed = compare(name);
-                if (combined && layer == 0u) compare(fs::path{"physical-di"} / name);
                 if (scenario == 0u && slot < 2u) {
                     const auto magnitude = [&](size_t offset) {
                         const uint lo = static_cast<unsigned char>(packed[offset]);
@@ -239,31 +241,40 @@ inline void check_reblur_guide_fusion() {
                 ++pack_count[layer];
             }
             for (uint layer = 0; layer < layers; ++layer)
-                if (pack_count[layer] != ((combined && layer == 0u) ? 2u : 1u))
-                    throw std::runtime_error("unexpected physical DI / private GI pack dispatch count");
+                if (pack_count[layer] != 1u)
+                    throw std::runtime_error("each active stable plane must be packed exactly once");
             if (combined) {
+                constexpr uint channels = 7u; // three diffuse/specular pairs and one bypass
+                std::vector<char> producer_guides, producer_bypass;
                 for (const auto *stage_name : {"producer", "filtered"}) {
                     const auto prefix = std::string{"native_reblur_samples_"} + stage_name;
                     const auto signals = compare(prefix + ".signals.f32");
                     const auto guides = compare(prefix + ".guides.bin");
-                    if (signals.size() != 10u * count * sizeof(float4) || guides.size() != 3u * count * sizeof(reblur::Guide))
-                        throw std::runtime_error("full physical DI and three private GI signals or guides are incomplete");
-                    if (std::string_view(stage_name) != "filtered") continue;
-                    std::vector<float4> values(10u * count);
+                    if (signals.size() != channels * count * sizeof(float4) || guides.size() != 3u * count * sizeof(reblur::Guide))
+                        throw std::runtime_error("shared stable plane signals or guides are incomplete");
+                    const std::vector<char> bypass(signals.end() - count * sizeof(float4), signals.end());
+                    if (std::string_view(stage_name) == "producer") {
+                        producer_guides = guides;
+                        producer_bypass = bypass;
+                        continue;
+                    }
+                    if (guides != producer_guides || bypass != producer_bypass)
+                        throw std::runtime_error("ReBLUR must preserve stable plane guides and bypass radiance");
+                    std::vector<float4> values(channels * count);
                     std::memcpy(values.data(), signals.data(), signals.size());
-                    bool lit_gi = false;
+                    bool lit = false;
                     for (uint i = 0; i < count; ++i) for (uint c = 0; c < 3u; ++c) {
                         double sum = 0;
-                        for (uint channel = 0; channel < 10u; ++channel) {
+                        for (uint channel = 0; channel < channels; ++channel) {
                             const auto value = values[channel * count + i][c];
                             sum += value;
-                            if (channel >= 3u && channel <= 8u && value > 0.f) lit_gi = true;
+                            if (channel < channels - 1u && value > 0.f) lit = true;
                         }
                         if (!std::isfinite(sum) || std::abs(sum - rgb[i][c]) > 1e-5 * std::max(1., std::abs(sum)))
-                            throw std::runtime_error("the filtered physical DI and private GI layers must sum to the final pixel");
+                            throw std::runtime_error("the filtered shared lobes and bypass must sum to the final pixel exactly once");
                     }
-                    if (scenario >= 3u && !lit_gi)
-                        throw std::runtime_error("the lit second surface must produce measurable GI in the textured fixture");
+                    if (scenario >= 3u && !lit)
+                        throw std::runtime_error("the textured fixture must retain filtered radiance, including when DI is zero");
                 }
             }
         }

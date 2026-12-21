@@ -30,14 +30,14 @@ class ReSTIRDI final : private Toolkit {
     WP<const GeometryGpuResource> previous_geometry_;
     uint64_t previous_geometry_revision_{};
     std::string mode_;
-    bool export_primary_flags_{};
+    const ReSTIRGI *shared_gi_{};
     bool publish_gi_proposal_{};
     bool lobe_signals_{};
     GpuBuffer<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
     // Non-owning typed descriptors captured by the compiled shaders.
     GpuBuffer<uint4> surfaces0_;
     GpuBuffer<uint2> surface_normals_;
-    GpuBuffer<uint> primary_flags_;
+    GpuBuffer<uint4> previous_hits_, previous_views_;
     GpuBuffer<restir_di::Reservoir> reservoirs_;
     GpuBuffer<uint2> ris_;
     GpuBuffer<float4> ris_points_;
@@ -135,7 +135,7 @@ class ReSTIRDI final : private Toolkit {
         light_bases_ = uploaded(bases, "ReSTIR DI emitter offsets");
     }
 
-    void bind_screen_buffers() {
+    void bind_screen_buffers(const DISettings &settings) {
         const auto bind = [&]<typename T>(GpuBuffer<T> &view, const char *name, uint block_size, uint slices) {
             const auto storage = frame_buffer_->prepare_screen_storage(
                 name, make_uint2(block_size), size_t(block_size) * block_size * slices * sizeof(T));
@@ -143,8 +143,11 @@ class ReSTIRDI final : private Toolkit {
         };
         bind(surfaces0_, "ReSTIR DI surface position and depth", 1u, 2u);
         bind(surface_normals_, "ReSTIR DI surface normals", 1u, 2u);
-        if (export_primary_flags_)
-            bind(primary_flags_, "ReSTIR DI physical primary flags", 1u, 1u);
+        if (shared_gi_ && (settings.temporal_enabled() || settings.spatial_enabled())) {
+            // Final shading replaces these only after every reuse read.
+            bind(previous_hits_, "ReSTIR DI stable receiver hits", 1u, 1u);
+            bind(previous_views_, "ReSTIR DI stable receiver views and branches", 1u, 1u);
+        }
         bind(reservoirs_, "ReSTIR DI packed reservoir", restir_di::screen_tile_size, 3u);
         if (lobe_signals_) {
             bind(denoiser_diffuse_, "ReSTIR DI denoiser diffuse", 1u, 1u);
@@ -155,7 +158,7 @@ class ReSTIRDI final : private Toolkit {
 
     void prepare_sampling_buffers() {
         ris_ = device().create_buffer<uint2>(restir_di::tile_count * restir_di::tile_size, "ReSTIR DI RIS tiles");
-        if (!export_primary_flags_ && environment_index_ != InvalidUI32) {
+        if (!shared_gi_ && environment_index_ != InvalidUI32) {
             ris_points_ = device().create_buffer<float4>(restir_di::tile_count * restir_di::tile_size *
                                                             restir_di::ris_point_words, "ReSTIR DI RIS light points");
         }
@@ -248,9 +251,10 @@ class ReSTIRDI final : private Toolkit {
 
         const auto context = [&](const Uint &frame, const Bool &has_history) {
             return restir_di::Context{extent_, frame, has_history, light_count_, environment_index_, surfaces0_, surface_normals_,
+                                     shared_gi_, previous_hits_, previous_views_,
                                      reservoirs_, neighbors_, light_primitives_, light_geometry_,
                                      probabilities_, light_bases_, ris_, light_alias_, ris_points_,
-                                     !export_primary_flags_ && environment_index_ != InvalidUI32,
+                                     !shared_gi_ && environment_index_ != InvalidUI32,
                                      has_two_sided_emitters_};
         };
         Kernel presample = [&](Uint frame) {
@@ -266,24 +270,21 @@ class ReSTIRDI final : private Toolkit {
             const Uint2 pixel = dispatch_idx().xy();
             const Uint index = dispatch_id();
             const Uint offset = (frame & 1u) * pixels + index;
-            const auto hit = fb.cur_visibility_buffer_var(frame).read(index);
-            camera->load_data();
+            const auto receiver = restir_di::load_receiver(ctx, index);
+            if (!shared_gi_) camera->load_data();
             sampler->load_data();
             sampler->set_seed(pixel, frame, Dimension::ReSTIR_RIS);
             const auto swl = spec->sample_wavelength(sampler);
             Float4 position_depth = make_float4(0.f, 0.f, 0.f, -1.f);
             Uint2 normals = make_uint2(0u);
-            Uint primary_flag = BxDFFlag::Unset;
             restir_di::ReservoirVar reservoir;
             HitBSDFVar gi_proposal;
-            $if(hit->is_hit()) {
-                auto ray = fb.rays().read(index)->to_ray_state().ray;
-                auto it = geo.compute_surface_interaction(hit, ray);
+            $if(receiver.hit->is_hit()) {
+                auto it = receiver.interaction();
                 materials.dispatch(it.material_id(), [&](const Material *material) {
                     const auto bsdf = material->create_evaluator(it, swl);
-                    position_depth = make_float4(it.pos, length(it.pos - camera->device_position()));
+                    position_depth = make_float4(it.pos, shared_gi_ ? receiver.depth : length(it.pos - camera->device_position()));
                     normals = make_uint2(encode_normal(bsdf.shading_frame().normal()), encode_normal(it.ng));
-                    if (export_primary_flags_) primary_flag = bsdf.flag();
                     // RIS and later passes must use the same SNORM16 normals,
                     // including the geometric normal used to offset the ray.
                     const restir_di::Surface surface{position_depth.xyz(), restir_di::unpack_normal(normals.x),
@@ -295,7 +296,6 @@ class ReSTIRDI final : private Toolkit {
                     };
                 });
             };
-            if (export_primary_flags_) primary_flags_.write(index, primary_flag);
             surfaces0_.write(offset, as<uint4>(position_depth));
             surface_normals_.write(offset, normals);
             restir_di::store_reservoir(ctx, pixel, slice, reservoir);
@@ -341,7 +341,10 @@ class ReSTIRDI final : private Toolkit {
             const auto ctx = context(frame, Bool{false});
             const Uint i = dispatch_id();
             const Uint2 pixel = dispatch_idx().xy();
-            auto hit = fb.cur_visibility_buffer_var(frame).read(i);
+            const auto receiver = restir_di::load_receiver(ctx, i);
+            // Only the camera's own emission and sky bypass the denoiser.
+            // Emission behind delta events is already recorded by GI Build.
+            const auto hit = shared_gi_ ? fb.cur_visibility_buffer_var(frame).read(i) : receiver.hit;
             Float3 value = make_float3(0.f);
             optional<Float3> diffuse, specular, bypass;
             optional<Float> hit_distance;
@@ -353,9 +356,9 @@ class ReSTIRDI final : private Toolkit {
             }
             const auto swl = spec->sample_wavelength(sampler);
             $if(hit->is_hit()) {
-                auto primary = fb.rays().read(i)->to_ray_state().ray;
-                auto it = geo.compute_surface_interaction(hit, primary);
-                $if(it.has_emission()) {
+                $if(geo.is_emissive(hit.inst_id)) {
+                    auto primary = fb.rays().read(i)->to_ray_state().ray;
+                    auto it = geo.compute_surface_interaction(hit, primary);
                     lights->dispatch_light(it.light_id(), [&](const Light *light) {
                         if (!light->match(LightType::Area)) return;
                         LightSampleContext ref;
@@ -364,6 +367,22 @@ class ReSTIRDI final : private Toolkit {
                         if (lobe_signals_) *bypass = value;
                     });
                 };
+            } $else {
+                if (environment_index_ != InvalidUI32) {
+                    const auto primary = fb.rays().read(i)->to_ray_state().ray;
+                    LightSampleContext ref;
+                    ref.pos = primary.org_min.xyz();
+                    ref.ng = primary.dir_max.xyz();
+                    value = lights->evaluate_miss_wi(ref, primary.dir_max.xyz(), swl, LightEvalMode::L).L.vec3();
+                    if (lobe_signals_) *bypass = value;
+                }
+            };
+            $if(receiver.hit->is_hit()) {
+                if (shared_gi_ && (use_temporal || use_spatial)) {
+                    previous_hits_.write(i, make_uint4(receiver.hit.inst_id, receiver.hit.prim_id,
+                        as<uint2>(Float2{receiver.hit.bary})), false);
+                    previous_views_.write(i, make_uint4(as<uint3>(receiver.wo), receiver.plane_hash), false);
+                }
                 {
                     const auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
                     const auto reservoir = restir_di::load_reservoir(ctx, pixel, slice);
@@ -375,19 +394,24 @@ class ReSTIRDI final : private Toolkit {
                             Bool visible = true;
                             if (bias_mode != 2u) visible = restir_di::visible(surface, sample);
                             $if(visible) {
+                                auto it = receiver.interaction();
+                                // ReSTIR targets live at the receiver. Transport its
+                                // final estimate to the camera once, before splitting.
+                                Float3 radiance_at_camera = weighted_radiance;
+                                if (shared_gi_) {
+                                    radiance_at_camera *= restir_gi::standard_unr11(shared_gi_->prefix_aux(i).di_throughput);
+                                }
                                 materials.dispatch(it.material_id(), [&](const Material *material) {
                                     auto bsdf = material->create_evaluator(it, swl);
                                     $if(restir_di::reflection_supported(bsdf, it.wo, sample.direction)) {
+                                        const Float3 contribution = bsdf.evaluate(it.wo, sample.direction, MaterialEvalMode::F).f.vec3() * radiance_at_camera;
+                                        value += contribution;
                                         if (lobe_signals_) {
-                                            const Float3 contribution = bsdf.evaluate(it.wo, sample.direction, MaterialEvalMode::F).f.vec3() * weighted_radiance;
-                                            value += contribution;
                                             const auto split = restir_di::split_denoiser_contribution(
                                                 contribution, bsdf.specular_fraction_rgb(it.wo, sample.direction));
                                             *diffuse = split.diffuse;
                                             *specular = split.specular;
                                             *hit_distance = max(sample.distance, 1e-5f);
-                                        } else {
-                                            value += bsdf.evaluate(it.wo, sample.direction, MaterialEvalMode::F).f.vec3() * weighted_radiance;
                                         }
                                     };
                                 });
@@ -395,15 +419,6 @@ class ReSTIRDI final : private Toolkit {
                         };
                     };
                 };
-            } $else {
-                if (environment_index_ != InvalidUI32) {
-                    const auto primary = fb.rays().read(i)->to_ray_state().ray;
-                    LightSampleContext ref;
-                    ref.pos = primary.org_min.xyz();
-                    ref.ng = primary.dir_max.xyz();
-                    value = lights->evaluate_miss_wi(ref, primary.dir_max.xyz(), swl, LightEvalMode::L).L.vec3();
-                    if (lobe_signals_) *bypass = value;
-                }
             };
             radiance.write_radiance(i, make_float4(value, 1.f));
             if (lobe_signals_) {
@@ -418,8 +433,8 @@ class ReSTIRDI final : private Toolkit {
 
 public:
     ReSTIRDI(const DISettings &settings, const DIRadiance &radiance, std::string_view mode,
-             bool export_primary_flags, bool publish_gi_proposal, bool lobe_signals)
-        : extent_{pipeline()->resolution()}, frame_buffer_{&frame_buffer()}, mode_{mode}, export_primary_flags_{export_primary_flags},
+             const ReSTIRGI *shared_gi, bool publish_gi_proposal, bool lobe_signals)
+        : extent_{pipeline()->resolution()}, frame_buffer_{&frame_buffer()}, mode_{mode}, shared_gi_{shared_gi},
           publish_gi_proposal_{publish_gi_proposal}, lobe_signals_{lobe_signals} {
         uint bias_mode = 0u;
         if (mode == "basic") bias_mode = 1u;
@@ -427,13 +442,12 @@ public:
         else if (mode == "raytraced") bias_mode = 3u;
         else throw std::runtime_error("VISION_RESTIR_DI_MODE must be basic, pairwise, or raytraced");
         prepare_lights();
-        bind_screen_buffers();
+        bind_screen_buffers(settings);
         prepare_sampling_buffers();
         compile(settings, radiance, bias_mode);
-        OC_INFO_FORMAT("ReSTIR DI primary surface output: {}",
-                       export_primary_flags_ ? "4B flag" : "DI only");
+        OC_INFO_FORMAT("ReSTIR DI receiver: {}", shared_gi_ ? "shared dominant stable plane" : "physical primary");
         if (lobe_signals_)
-            OC_INFO("ReSTIR DI denoiser outputs active: physical primary, original BSDF lobe split, emission/sky bypass, independent buffers");
+            OC_INFO("ReSTIR DI denoiser outputs active: original BSDF lobe split, camera emission/sky bypass");
         OC_INFO_FORMAT("ReSTIR DI native route active: mode={}, {} triangles, {}x{}, environment={}, DI_proposals={}+{}, env_pdf=hdr_importance, env_uv=world_equal_area16, actual_scene_radiance, directionals={}, delta_pdf=discrete, selection={}", mode,
                        area_light_count_, extent_.x, extent_.y, environment_index_ != InvalidUI32,
                        settings.M_light(), settings.M_bsdf(),
@@ -445,13 +459,10 @@ public:
     [[nodiscard]] BufferView<float4> denoiser_specular() const { return denoiser_specular_.view(); }
     [[nodiscard]] BufferView<float4> denoiser_bypass() const { return denoiser_bypass_.view(); }
 
-    // A full-surface GI producer exposes no separate primary flags.
-    [[nodiscard]] BufferView<uint> primary_flags() const noexcept { return primary_flags_.view(); }
-
-    [[nodiscard]] bool matches(uint2 extent, std::string_view mode, bool export_primary_flags, bool publish_gi_proposal, bool lobe_signals) const noexcept {
+    [[nodiscard]] bool matches(uint2 extent, std::string_view mode, const ReSTIRGI *shared_gi, bool publish_gi_proposal, bool lobe_signals) const noexcept {
         // A replacement FrameBuffer owns different storage even when the extent is unchanged.
         return frame_buffer_ == &frame_buffer() && extent.x == extent_.x && extent.y == extent_.y &&
-               mode == mode_ && export_primary_flags == export_primary_flags_ &&
+               mode == mode_ && shared_gi == shared_gi_ &&
                publish_gi_proposal == publish_gi_proposal_ && lobe_signals == lobe_signals_;
     }
 

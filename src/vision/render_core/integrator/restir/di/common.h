@@ -7,6 +7,7 @@
 #include "base/scattering/material.h"
 #include "base/illumination/lightsampler.h"
 #include "base/integral/restir_shadow.h"
+#include "../gi/restir_gi.h"
 #include "math/warp.h"
 #include <cmath>
 #include <stdexcept>
@@ -124,6 +125,9 @@ struct Context {
     uint environment_index;
     const GpuBuffer<uint4> &surfaces0;
     const GpuBuffer<uint2> &surface_normals;
+    const ReSTIRGI *shared_gi;
+    const GpuBuffer<uint4> &previous_hits;
+    const GpuBuffer<uint4> &previous_views;
     GpuBuffer<Reservoir> &reservoirs;
     const GpuBuffer<float2> &neighbors;
     const GpuBuffer<uint4> &light_primitives;
@@ -142,7 +146,51 @@ struct Surface {
     Float3 normal{make_float3(0.f)};
     Float3 geometric_normal{make_float3(0.f)};
     Float depth{-1.f};
+    Uint plane_hash{0u};
 };
+
+// A stable plane may lie behind a specular chain. Reconstruct the original
+// material from the terminal hit even when GI cannot pack it for reuse.
+struct Receiver {
+    TriangleHitVar hit;
+    Float3 wo{make_float3(0.f)};
+    Float depth{-1.f};
+    Uint plane_hash{0u};
+
+    void set_hit(const Uint4 &words) {
+        hit.inst_id = words.x;
+        hit.prim_id = words.y;
+        hit.bary = as<float2>(Uint2{words.zw()});
+    }
+
+    [[nodiscard]] Interaction interaction() const {
+        auto it = Toolkit::geometry().compute_surface_interaction(hit, true);
+        it.wo = wo;
+        return it;
+    }
+};
+
+[[nodiscard]] inline Receiver load_receiver(const Context &ctx, const Uint &index) {
+    Receiver receiver;
+    if (ctx.shared_gi) {
+        const auto storage = ctx.shared_gi->prefix_storage();
+        const Uint4 header = storage.headers.read(index);
+        const Uint plane = header.w & 3u;
+        receiver.hit.inst_id = InvalidUI32;
+        $if(plane != 3u) {
+            const auto node = storage.read(plane, index);
+            receiver.set_hit(node.hit_words);
+            receiver.wo = normalize(-node.direction_vertex.xyz());
+            receiver.depth = node.virtual_position.w;
+            receiver.plane_hash = (plane << 24u) | header[plane];
+        };
+    } else {
+        auto &fb = Toolkit::frame_buffer();
+        receiver.hit = fb.cur_visibility_buffer_var(ctx.frame).read(index);
+        receiver.wo = normalize(-fb.rays().read(index)->to_ray_state().ray->direction());
+    }
+    return receiver;
+}
 
 struct TriangleSample {
     Float3 direction{make_float3(0.f)};
@@ -180,7 +228,8 @@ struct TriangleSample {
     const Bool in_bounds = all(pixel >= make_int2(0)) && all(pixel < make_int2(ctx.extent));
     $if(in_bounds && (previous ? ctx.has_history : Bool{true})) {
         const Uint slot = (ctx.frame & 1u) ^ uint(previous);
-        const Uint index = slot * (ctx.extent.x * ctx.extent.y) + pixel_index(make_uint2(pixel), ctx.extent);
+        const Uint address = pixel_index(make_uint2(pixel), ctx.extent);
+        const Uint index = slot * (ctx.extent.x * ctx.extent.y) + address;
         const Float4 position_depth = as<float4>(ctx.surfaces0.read(index, false));
         $if(position_depth.w >= 0.f) {
             surface.position = position_depth.xyz();
@@ -188,13 +237,19 @@ struct TriangleSample {
             surface.normal = unpack_normal(normals.x);
             surface.geometric_normal = unpack_normal(normals.y);
             surface.depth = position_depth.w;
+            if (previous && ctx.shared_gi) surface.plane_hash = ctx.previous_views.read(address, false).w;
         };
     };
     return surface;
 }
 
-[[nodiscard]] inline Float2 motion(const Uint &index) {
-    return -Toolkit::frame_buffer().motion_vectors().read(index);
+[[nodiscard]] inline Float3 motion(const Context &ctx, const Uint &index) {
+    if (ctx.shared_gi) {
+        const Uint2 packed = ctx.shared_gi->prefix_aux(index).packed_motion;
+        // XY is current minus previous, Z is previous minus current.
+        return make_float3(-unpack_storage_half2(packed.x), f16tof32(packed.y & 0xffffu));
+    }
+    return make_float3(-Toolkit::frame_buffer().motion_vectors().read(index), 0.f);
 }
 
 [[nodiscard]] inline LightEvalContext load_light_point(const Context &ctx, const Uint &index,

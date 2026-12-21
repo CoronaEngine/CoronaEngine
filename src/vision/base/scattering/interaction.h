@@ -435,6 +435,7 @@ struct PTPathCapture {
     bool reuse_camera_hit{false};
     // GI-only reflection DI ownership; ordinary PT never enables this policy.
     bool reflection_only_direct{false};
+    const Uint *shared_plane_di{};
     Bool first_reflection_covered_by_di{true}, first_scatter_transmission{false};
     Bool active{false};
     Uint receiver_bounce{InvalidUI32};
