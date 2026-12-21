@@ -87,7 +87,7 @@ add_test(NAME CefTextureChannelOrderTests
 add_executable(corona_ui_surface_lifecycle_tests
     test_ui_surface_lifecycle.cpp
 )
-target_link_libraries(corona_ui_surface_lifecycle_tests PRIVATE corona::system::ui)
+target_link_libraries(corona_ui_surface_lifecycle_tests PRIVATE corona::system::display)
 add_test(NAME UiSurfaceLifecycleTests
          COMMAND corona_ui_surface_lifecycle_tests)
 

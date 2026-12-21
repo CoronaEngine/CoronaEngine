@@ -7,7 +7,6 @@ set(UI_SYSTEM_SOURCES
     ui_host.cpp
     ui_frame_runner.cpp
     display_config.cpp
-    ui_surface_lifecycle.cpp
     camera_viewport_manager.cpp
     panel_resize_policy.cpp
 
@@ -56,6 +55,7 @@ corona_add_system(ui
         corona::dynamic_binding
         corona::host_services
         corona-gpu-runtime
+        corona::system::display
         corona::system::network
         corona::system::mechanics
         # CEF_LINK_LIBRARIES carries platform-specific entries: the wrapper plus

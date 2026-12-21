@@ -14,16 +14,16 @@
 
 #include "systems/display/display_frame_commands.h"
 #include "systems/display/display_surface_commands.h"
-#include "host/ui/ui_surface_lifecycle.h"
+#include <systems/common/display_surface_lifecycle.h>
 
 namespace {
 
 using namespace std::chrono_literals;
-using Corona::Systems::UI::DisplaySurfaceResult;
-using Corona::Systems::UI::drain_ui_surfaces;
-using Corona::Systems::UI::SurfaceCompletionTicket;
-using Corona::Systems::UI::UiSurfaceLifecycle;
-using Corona::Systems::UI::UiSurfaceState;
+using Corona::Display::DisplaySurfaceResult;
+using Corona::Display::drain_ui_surfaces;
+using Corona::Display::SurfaceCompletionTicket;
+using Corona::Display::UiSurfaceLifecycle;
+using Corona::Display::UiSurfaceState;
 
 static_assert(std::is_copy_constructible_v<SurfaceCompletionTicket>);
 static_assert(std::is_copy_assignable_v<SurfaceCompletionTicket>);

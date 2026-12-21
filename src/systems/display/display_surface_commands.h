@@ -9,7 +9,7 @@
 /// Fifo：注册与移除的顺序有意义，不可合并。
 
 #include <kernel/command/command_buffer.h>
-#include <host/ui/ui_surface_lifecycle.h>
+#include <systems/common/display_surface_lifecycle.h>
 
 #include <cstdint>
 #include <future>
@@ -24,9 +24,9 @@ struct DisplaySurfaceCommand {
     Kind kind{Kind::Changed};
     void* surface{nullptr};
     /// 注册回执（仅 Changed 用；调用方 wait_until 它）
-    std::optional<Systems::UI::SurfaceCompletionTicket> registration_ticket;
+    std::optional<Corona::Display::SurfaceCompletionTicket> registration_ticket;
     /// 拆除回执（仅 Removed 用）
-    std::optional<Systems::UI::SurfaceCompletionTicket> removal_ticket;
+    std::optional<Corona::Display::SurfaceCompletionTicket> removal_ticket;
     /// 拆除完成信号（仅 Removed 用；Display 拆完 swapchain 后兑现）
     std::shared_ptr<std::promise<void>> done;
 };

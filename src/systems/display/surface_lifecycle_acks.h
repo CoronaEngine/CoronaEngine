@@ -12,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "host/ui/ui_surface_lifecycle.h"
+#include <systems/common/display_surface_lifecycle.h>
 
 namespace Corona::Systems::Detail {
 
@@ -51,8 +51,8 @@ class ForwardCompletionFence {
 /** Thread-safe acknowledgement state for one Display-owned surface. */
 class SurfaceLifecycleAcks {
    public:
-    using Result = UI::DisplaySurfaceResult;
-    using Ticket = UI::SurfaceCompletionTicket;
+    using Result = Corona::Display::DisplaySurfaceResult;
+    using Ticket = Corona::Display::SurfaceCompletionTicket;
     using FirstPresentBoundary = std::uint64_t;
 
     explicit SurfaceLifecycleAcks(

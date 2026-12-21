@@ -38,7 +38,7 @@ struct KernelContext {
 namespace Corona::Events {
 struct DisplaySurfaceChangedEvent {
     void* surface = nullptr;
-    std::optional<Systems::UI::SurfaceCompletionTicket> registration_ticket;
+    std::optional<Corona::Display::SurfaceCompletionTicket> registration_ticket;
 };
 }
 namespace Corona::Systems::UI {
@@ -77,7 +77,7 @@ int main() {
     executable = tmp_path / 'registration.exe'
     built = subprocess.run([compiler, '-std=c++20', '-I' + str(tmp_path),
                             '-I' + str(ROOT / 'include'), '-I' + str(ROOT / 'src'), str(harness),
-                            str(ROOT / 'src/host/ui/ui_surface_lifecycle.cpp'),
+                            str(ROOT / 'src/systems/common/display_surface_lifecycle.cpp'),
                             '-o', str(executable)], capture_output=True, text=True)
     assert built.returncode == 0, built.stdout + built.stderr
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=10)

@@ -140,6 +140,11 @@ target_link_libraries(corona_sdk_python_smoke_tests PRIVATE
     CoronaEngine
     Python::Python
 )
+if(CORONA_ENABLE_CEF)
+    target_link_libraries(corona_sdk_python_smoke_tests PRIVATE corona::system::ui)
+else()
+    target_link_libraries(corona_sdk_python_smoke_tests PRIVATE corona::system::script)
+endif()
 target_compile_definitions(corona_sdk_python_smoke_tests PRIVATE
     CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
     CORONA_TEST_PYTHON_EXE="${Python_EXECUTABLE}"
@@ -177,6 +182,11 @@ target_link_libraries(corona_sdk_editor_signal_tests PRIVATE
     CoronaEngine
     Python::Python
 )
+if(CORONA_ENABLE_CEF)
+    target_link_libraries(corona_sdk_editor_signal_tests PRIVATE corona::system::ui)
+else()
+    target_link_libraries(corona_sdk_editor_signal_tests PRIVATE corona::system::script)
+endif()
 target_compile_definitions(corona_sdk_editor_signal_tests PRIVATE
     CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
     CORONA_TEST_PYTHON_EXE="${Python_EXECUTABLE}"

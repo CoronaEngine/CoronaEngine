@@ -9,7 +9,7 @@
 #include <span>
 #include <string>
 
-namespace Corona::Systems::UI {
+namespace Corona::Display {
 
 /** Immutable acknowledgement published by a display-surface operation. */
 struct DisplaySurfaceResult {
@@ -121,4 +121,4 @@ class UiSurfaceLifecycle {
     std::span<UiSurfaceLifecycle* const> surfaces,
     UiSurfaceLifecycle::Deadline deadline);
 
-}  // namespace Corona::Systems::UI
+}  // namespace Corona::Display

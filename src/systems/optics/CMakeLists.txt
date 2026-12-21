@@ -5,6 +5,7 @@
 corona_add_system(optics
     SOURCES
         optics_system.cpp
+        vision_settings.cpp
         hardware.h
         vision/vision_material_adapter.cpp
         vision/vision_material_adapter.h

@@ -62,8 +62,13 @@ function(corona_add_engine_app)
         corona::sdk_full
         corona::sdk_bridge
         corona::engine
+        corona::dynamic_binding
         nlohmann_json::nlohmann_json
     )
+    if(CORONA_ENABLE_CEF)
+        target_link_libraries(corona_engine PRIVATE corona::system::ui)
+    endif()
+    target_link_libraries(corona_engine PRIVATE corona::system::script)
 
     add_custom_target(corona_engine_startup_config
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:corona_engine>"

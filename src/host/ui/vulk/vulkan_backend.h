@@ -6,7 +6,7 @@
 // avoid a circular dependency.
 #include <host/ui/vulk/quad_compositor.h>
 #include <host/ui/imgui/imgui_renderer.h>
-#include <host/ui/ui_surface_lifecycle.h>
+#include <systems/common/display_surface_lifecycle.h>
 #include <systems/display/published_image.h>
 
 #include <SDL3/SDL.h>
@@ -80,7 +80,7 @@ class VulkanBackend {
         EntityId image_handle = 0;
         Detail::PublishedImage published_image;
         uint64_t frame_index = 0;
-        UI::SurfaceCompletionTicket first_present_ticket;
+        Corona::Display::SurfaceCompletionTicket first_present_ticket;
         bool first_present_published = false;
     };
 

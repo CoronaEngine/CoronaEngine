@@ -1,9 +1,9 @@
-#include "host/ui/ui_surface_lifecycle.h"
+#include <systems/common/display_surface_lifecycle.h>
 
 #include <atomic>
 #include <utility>
 
-namespace Corona::Systems::UI {
+namespace Corona::Display {
 namespace {
 
 std::atomic<std::uint64_t> next_trace_id{1};
@@ -268,4 +268,4 @@ bool drain_ui_surfaces(std::span<UiSurfaceLifecycle* const> surfaces,
     return true;
 }
 
-}  // namespace Corona::Systems::UI
+}  // namespace Corona::Display

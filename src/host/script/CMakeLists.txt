@@ -28,8 +28,6 @@ corona_add_system(script
         script_host.h
         script_host.cpp
         script_system.cpp
-
-        ${PROJECT_SOURCE_DIR}/src/systems/optics/vision_settings.cpp
         python/host_support_bindings.cpp
         python/dynamic_bindings.cpp
             python/python_api.cpp

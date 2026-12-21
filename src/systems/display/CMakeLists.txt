@@ -10,7 +10,7 @@ corona_add_system(display
         # Surface completion tickets are declared next to the UI headers but carry no
         # CEF types; Display completes them, so it owns the implementation and stays
         # linkable on hosts that build without the CEF UI system.
-        ${PROJECT_SOURCE_DIR}/src/host/ui/ui_surface_lifecycle.cpp
+        ${PROJECT_SOURCE_DIR}/src/systems/common/display_surface_lifecycle.cpp
     DEPENDENCIES
         corona-gpu-runtime
         corona::resource::manager

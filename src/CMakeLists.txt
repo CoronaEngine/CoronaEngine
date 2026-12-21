@@ -80,7 +80,6 @@ target_include_directories(CoronaEngine PUBLIC
 target_include_directories(CoronaEngine BEFORE PUBLIC
         ${CMAKE_BINARY_DIR}/src/systems/display/generated_shaders
         ${CMAKE_BINARY_DIR}/src/systems/optics/generated_shaders
-        ${CMAKE_BINARY_DIR}/src/host/ui/generated_shaders
 )
 
 if(TARGET corona_display_system_shaders)
@@ -89,10 +88,6 @@ endif()
 
 if(TARGET corona_optics_system_shaders)
     add_dependencies(CoronaEngine corona_optics_system_shaders)
-endif()
-
-if(TARGET corona_ui_system_shaders)
-    add_dependencies(CoronaEngine corona_ui_system_shaders)
 endif()
 
 # 链接依赖
@@ -108,53 +103,9 @@ set(_corona_core_links
         corona::system::display
         corona::system::network)
 
-# Script and UI reference each other across their archives: the Python module entry
-# (PyInit_CoronaEngine) binds UI's CEF transport, and the script library imports that
-# entry. The nanobind runtime they both call into has to sit in the same group, or it
-# is scanned before the archives that need it. MSVC's linker resolves a cycle
-# regardless of archive order; GNU ld scans each archive once. RESCAN makes the linker
-# revisit the group until it settles.
-#
-# CMake implements RESCAN only for toolchains whose linker supports archive groups.
-# ld64 has no --start-group, so Apple loads the same archives in full instead, which
-# makes their symbols available whatever order the linker visits them in.
-set(_corona_archive_cycle corona::system::script)
-if(CORONA_ENABLE_CEF)
-    list(APPEND _corona_archive_cycle corona::system::ui)
-endif()
-list(APPEND _corona_archive_cycle nanobind-static)
-if(NOT MSVC AND NOT APPLE)
-    # The UI system publishes its frames through Display's default-surface registry,
-    # and Display is linked before the group: GNU ld scans an archive once, so the
-    # reference would be seen before the definition. Keep both in the same group.
-    list(APPEND _corona_archive_cycle corona::system::display)
-endif()
-
-if(MSVC)
-    # MSVC's linker resolves the cycle whatever the archive order.
-    list(APPEND _corona_core_links ${_corona_archive_cycle})
-elseif(APPLE)
-    # ld64 has no --start-group, so the same archives are loaded in full below.
-    list(APPEND _corona_core_links ${_corona_archive_cycle})
-    foreach(_corona_cycle_target IN LISTS _corona_archive_cycle)
-        target_link_libraries(CoronaEngine PUBLIC
-            "-Wl,-force_load,$<TARGET_FILE:${_corona_cycle_target}>")
-    endforeach()
-else()
-    # GNU ld and lld scan an archive once, so the mutually referencing archives sit
-    # in one group. The members are linked *only* through the group expression: a
-    # plain entry next to it makes CMake emit the archives without their link
-    # interface (observed with CMake 4.4), which silently drops SDL, ImGui, CEF and
-    # the Python runtime from the executable's link line.
-    string(REPLACE ";" "," _corona_cycle_list "${_corona_archive_cycle}")
-    list(APPEND _corona_core_links "$<LINK_GROUP:RESCAN,${_corona_cycle_list}>")
-endif()
-
+# Optional host modules (UI/script) link their own archives from the host target;
+# the core library only links core systems.
 target_link_libraries(CoronaEngine PUBLIC ${_corona_core_links})
-
-unset(_corona_archive_cycle)
-unset(_corona_cycle_target)
-unset(_corona_cycle_list)
 
 # 设置 C++ 标准
 target_compile_features(CoronaEngine PUBLIC cxx_std_20)
