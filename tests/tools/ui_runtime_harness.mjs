@@ -26,6 +26,8 @@ async function tick() {
 
 async function runtime() {
   const slots = extra?.slots ?? []
+  const malformedFirst = extra?.malformedFirst === true
+  const warnings = []
   const timers = []
   const slotNodes = slots.map((entry) => ({
     textContent: entry.text,
@@ -37,10 +39,17 @@ async function runtime() {
   }))
   const stage = { style: {} }
   let nextId = 0
+  let requestCount = 0
   let inbox = []
   let hud = [{ slot: slots[0].slot, text: '运行时文本' }]
   const sandbox = {
-    console,
+    console: malformedFirst
+      ? {
+          log: console.log,
+          error: console.error,
+          warn: (...args) => warnings.push(args.map(String).join(' ')),
+        }
+      : console,
     innerWidth: 1280,
     innerHeight: 720,
     setInterval(callback, ms) {
@@ -62,8 +71,15 @@ async function runtime() {
     coronaNative: {
       'editor.signal'(name, _payload) {
         nextId += 1
+        requestCount += 1
         const result = { state: 'playing', ui: false, hud }
-        inbox.push({ id: nextId, ok: true, json: JSON.stringify(result) })
+        inbox.push({
+          id: nextId,
+          ok: true,
+          json: malformedFirst && requestCount === 1
+            ? '{bad json'
+            : JSON.stringify(result),
+        })
         return nextId
       },
       'editor.results'() {
@@ -85,6 +101,16 @@ async function runtime() {
 
   await runTimer(50)
   const afterPresent = slotNodes[0].textContent
+  if (malformedFirst) {
+    hud = [{ slot: slots[0].slot, text: '恢复文本' }]
+    await runTimer(250)
+    await runTimer(50)
+    return {
+      warnings,
+      beforeRecovery: afterPresent,
+      afterRecovery: slotNodes[0].textContent,
+    }
+  }
   hud = []
   await runTimer(250)
   await runTimer(50)

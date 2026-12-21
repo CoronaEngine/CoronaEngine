@@ -144,6 +144,32 @@ def test_no_project_refuses_all_signals(monkeypatch):
         assert error.value.code == "NO_ACTIVE_PROJECT"
 
 
+def test_no_project_is_reported_before_payload_validation(monkeypatch):
+    monkeypatch.setattr(project_service, "_project", None)
+    calls = (
+        lambda: ui_service.render_document("not an object"),
+        lambda: ui_service.render_document({"document": {"format": "other"}}),
+        lambda: ui_service.save_document({"overwrite_page": "yes"}),
+        lambda: ui_service.save_document({"document": {"format": "other"}}),
+    )
+    for call in calls:
+        with pytest.raises(BridgeError) as error:
+            call()
+        assert error.value.code == "NO_ACTIVE_PROJECT"
+
+
+def test_load_reports_unreadable_page_as_file_operation_failure(project, monkeypatch):
+    ui_service.save_document({"document": _document()})
+
+    def fail_read(self):
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", fail_read)
+    with pytest.raises(BridgeError) as error:
+        ui_service.load_document()
+    assert error.value.code == "FILE_OPERATION_FAILED"
+
+
 def test_invalid_document_reports_the_path_and_writes_nothing(project):
     document = _document()
     document["resolution"]["width"] = 10

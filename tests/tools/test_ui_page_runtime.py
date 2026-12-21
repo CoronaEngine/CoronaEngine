@@ -80,6 +80,17 @@ def test_hud_slot_value_and_missing_slot_fallback():
     assert result["afterAbsent"] == "字面文本"
 
 
+def test_runtime_survives_malformed_result_json():
+    result = _run(
+        "runtime",
+        ui_codegen.compile_document(_document()),
+        {"slots": [{"slot": "目标", "text": "字面文本"}], "malformedFirst": True},
+    )
+    assert result["beforeRecovery"] == "字面文本"
+    assert result["afterRecovery"] == "恢复文本"
+    assert any("parse" in warning.lower() for warning in result["warnings"])
+
+
 def test_preview_mock_notifies_its_parent_on_menu_action():
     result = _run(
         "mock",

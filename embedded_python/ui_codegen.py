@@ -10,7 +10,6 @@ import html
 import json
 import math
 import re
-from pathlib import PurePosixPath
 from string import Template
 
 SCHEMA = "corona.ui/1"
@@ -112,7 +111,7 @@ def _check_string(value, path, limit, *, allow_empty=True):
 
 
 def _check_color(value, path):
-    if not isinstance(value, str) or _COLOR_RE.match(value) is None:
+    if not isinstance(value, str) or _COLOR_RE.fullmatch(value) is None:
         _fail(path, "expected #rgb, #rrggbb, #rrggbbaa, or transparent")
 
 
@@ -124,7 +123,7 @@ def _check_range(value, path, low, high):
 
 
 def _check_id(value, path):
-    if not isinstance(value, str) or _ID_RE.match(value) is None:
+    if not isinstance(value, str) or _ID_RE.fullmatch(value) is None:
         _fail(path, "expected 1..64 characters from [A-Za-z0-9_-]")
 
 
@@ -176,14 +175,15 @@ def _check_src(value, path):
         return
     if "\\" in value or value.startswith("/") or ":" in value or "//" in value:
         _fail(path, "expected a project-relative path")
-    if _SRC_RE.match(value) is None:
+    if _SRC_RE.fullmatch(value) is None:
         _fail(path, "contains characters outside [A-Za-z0-9._/-]")
-    parts = PurePosixPath(value).parts
+    parts = value.split("/")
     if len(parts) < 2 or parts[0] not in ("assets", "ui"):
         _fail(path, "must start with assets/ or ui/")
     if any(part in ("", ".", "..") for part in parts):
         _fail(path, "path segments may not be empty, '.', or '..'")
-    if PurePosixPath(value).suffix.lower() not in _SRC_EXTENSIONS:
+    stem, dot, extension = parts[-1].rpartition(".")
+    if not stem or not dot or f".{extension}".lower() not in _SRC_EXTENSIONS:
         _fail(path, "expected a png/jpg/jpeg/webp/gif/svg file")
 
 
@@ -476,8 +476,16 @@ _RUNTIME_JS = """
       var waiter = pending.get(hit.id);
       if (!waiter) continue;
       pending.delete(hit.id);
-      if (hit.ok) waiter.resolve(hit.json ? JSON.parse(hit.json) : null);
-      else waiter.reject(new Error(hit.json || "request failed"));
+      if (hit.ok) {
+        try {
+          waiter.resolve(hit.json ? JSON.parse(hit.json) : null);
+        } catch (error) {
+          console.warn("[corona-ui] result parse failed", error);
+          waiter.reject(error);
+        }
+      } else {
+        waiter.reject(new Error(hit.json || "request failed"));
+      }
     }
   }, 50);
 

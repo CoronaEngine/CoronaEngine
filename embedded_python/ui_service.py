@@ -69,11 +69,11 @@ def _stored_hash(generated):
     return value if isinstance(value, str) and value else None
 
 
-def _file_hash(path):
+def _file_hash(path, failure_code="SAVE_FAILED"):
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError as error:
-        raise BridgeError("SAVE_FAILED", f"Cannot read ui/index.html: {error}") from error
+        raise BridgeError(failure_code, f"Cannot read ui/index.html: {error}") from error
 
 
 def load_document():
@@ -83,7 +83,8 @@ def load_document():
     page_exists = page_path.is_file()
     if document_exists:
         document, generated = _read_document(document_path)
-        page_stale = (not page_exists) or _file_hash(page_path) != _stored_hash(generated)
+        page_stale = (not page_exists) or _file_hash(
+            page_path, "FILE_OPERATION_FAILED") != _stored_hash(generated)
         unmanaged = False
     else:
         document = None
@@ -99,6 +100,7 @@ def load_document():
 
 
 def render_document(payload):
+    root = _root()
     if not isinstance(payload, dict):
         raise BridgeError("INVALID_ARGUMENT", "Render payload must be an object")
     document = payload.get("document")
@@ -107,7 +109,6 @@ def render_document(payload):
     if not isinstance(preview, bool):
         raise BridgeError("INVALID_ARGUMENT", "preview must be a boolean",
                           details={"path": "preview"})
-    root = _root()
     base_url = (root / FOLDER).resolve().as_uri() + "/"
     try:
         html = ui_codegen.compile_document(document, preview=preview, base_url=base_url)
@@ -117,6 +118,7 @@ def render_document(payload):
 
 
 def save_document(payload):
+    root = _root()
     if not isinstance(payload, dict):
         raise BridgeError("INVALID_ARGUMENT", "Save payload must be an object")
     overwrite = payload.get("overwrite_page", False)
@@ -126,7 +128,6 @@ def save_document(payload):
     document = payload.get("document")
     _validate(document)
 
-    root = _root()
     folder, document_path, page_path = _paths(root)
     document_exists = document_path.is_file()
     page_exists = page_path.is_file()

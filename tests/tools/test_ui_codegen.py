@@ -187,6 +187,14 @@ def test_validation_rejects_invalid_documents(mutate, path):
      "screens[0].widgets[0].style.background"),
     (lambda d: d["screens"][0]["widgets"][2].update({"src": "ui/a b.png"}),
      "screens[0].widgets[2].src"),
+    (lambda d: d["screens"][0]["widgets"][0]["style"].update(
+        {"background": "#ffffff\n"}), "screens[0].widgets[0].style.background"),
+    (lambda d: d["screens"][0]["widgets"][0].update({"id": "w-box1\n"}),
+     "screens[0].widgets[0].id"),
+    (lambda d: d["screens"][0]["widgets"][2].update(
+        {"src": "assets/ui/icon.png/"}), "screens[0].widgets[2].src"),
+    (lambda d: d["screens"][0]["widgets"][2].update(
+        {"src": "assets/ui/icon.png\n"}), "screens[0].widgets[2].src"),
 ])
 def test_validation_rejects_out_of_contract_values(mutate, path):
     doc = _document()
