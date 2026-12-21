@@ -12,6 +12,13 @@
 
 #include "horizon/core/logging.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace Corona::Kernel {
 namespace {
 
@@ -40,10 +47,19 @@ SystemsThread::SystemsThread(SystemsThreadConfig config)
     : config_(std::move(config)),
       tick_rate_(config_.tick_rate) {
     systems_.reserve(config_.nodes.size());
+#ifdef _WIN32
+    tick_timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                         TIMER_MODIFY_STATE | SYNCHRONIZE);
+    if (tick_timer_) wake_event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+#endif
 }
 
 SystemsThread::~SystemsThread() {
     stop();
+#ifdef _WIN32
+    if (wake_event_) CloseHandle(wake_event_);
+    if (tick_timer_) CloseHandle(tick_timer_);
+#endif
 }
 
 bool SystemsThread::prepare(std::string* error) {
@@ -149,7 +165,7 @@ void SystemsThread::pause() {
         std::lock_guard lock{state_mutex_};
         paused_ = true;
     }
-    wake_cv_.notify_all();
+    notify_state_change();
 }
 
 void SystemsThread::resume() {
@@ -159,7 +175,7 @@ void SystemsThread::resume() {
         // 恢复后不要把暂停期间的时间一次性补回来
         next_tick_ = 0;
     }
-    wake_cv_.notify_all();
+    notify_state_change();
 }
 
 void SystemsThread::stop() {
@@ -180,7 +196,7 @@ void SystemsThread::stop() {
             std::lock_guard lock{state_mutex_};
             paused_ = false;
         }
-        wake_cv_.notify_all();
+        notify_state_change();
         thread_.join();
     }
 }
@@ -190,8 +206,44 @@ bool SystemsThread::is_running() const {
 }
 
 void SystemsThread::set_tick_rate(std::uint32_t hz) {
-    tick_rate_.store(hz, std::memory_order_relaxed);
+    {
+        std::lock_guard lock{state_mutex_};
+        tick_rate_.store(hz, std::memory_order_relaxed);
+    }
+    notify_state_change();
+}
+
+void SystemsThread::notify_state_change() {
+#ifdef _WIN32
+    if (wake_event_) SetEvent(wake_event_);
+#endif
     wake_cv_.notify_all();
+}
+
+void SystemsThread::wait_until_tick(Clock::time_point deadline, std::uint32_t rate,
+                                    std::stop_token stop_token) {
+    std::unique_lock lock{state_mutex_};
+    const auto interrupted = [&] { return stop_token.stop_requested() || paused_ || tick_rate() != rate; };
+#ifdef _WIN32
+    // MSVC rounds condition-variable timeouts up to whole milliseconds.
+    // Use one interruptible, relative timer without changing the system timer period.
+    if (wake_event_) {
+        using TimerUnit = std::chrono::duration<std::int64_t, std::ratio<1, 10'000'000>>;
+        const HANDLE handles[]{wake_event_, tick_timer_};
+        while (!interrupted()) {
+            const auto remaining = deadline - Clock::now();
+            if (remaining <= Clock::duration::zero()) return;
+            LARGE_INTEGER due{};
+            due.QuadPart = -std::chrono::ceil<TimerUnit>(remaining).count();
+            if (!SetWaitableTimer(tick_timer_, &due, 0, nullptr, nullptr, FALSE)) break;
+            lock.unlock();
+            const auto result = WaitForMultipleObjects(2, handles, FALSE, INFINITE);
+            lock.lock();
+            if (result == WAIT_FAILED) break;
+        }
+    }
+#endif
+    wake_cv_.wait_until(lock, deadline, interrupted);
 }
 
 double SystemsThread::period_ms() const {
@@ -325,31 +377,26 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
     using namespace std::chrono_literals;
 
     auto last = Clock::now();
-    Clock::duration previous_period{}, previous_cost{};
+    auto deadline = last;
+    Clock::duration previous_period{};
     while (!stop_token.stop_requested()) {
+        std::uint32_t rate;
         {
             std::unique_lock lock{state_mutex_};
-            if (paused_) {
+            if (paused_ || tick_rate() == 0) {
                 wake_cv_.wait(lock, [&] {
-                    return !paused_ || stop_token.stop_requested() ||
-                           tick_rate_.load(std::memory_order_relaxed) == 0;
+                    return stop_token.stop_requested() || (!paused_ && tick_rate() != 0);
                 });
                 last = Clock::now();
-                previous_cost = {};
-                if (stop_token.stop_requested()) break;
-                if (tick_rate_.load(std::memory_order_relaxed) == 0) {
-                    // 运行期切到手动模式（tick_rate=0）：不空转，等一下再说
-                    wake_cv_.wait_for(lock, 50ms);
-                    last = Clock::now();
-                    continue;
-                }
+                previous_period = {};
             }
+            if (stop_token.stop_requested()) break;
+            rate = tick_rate();
         }
 
-        const auto period_ns = std::chrono::nanoseconds{
-            static_cast<std::int64_t>(period_ms() * 1e6)};
+        const auto period_ns = std::chrono::nanoseconds{1'000'000'000 / rate};
         if (period_ns.count() <= 0) {
-            previous_cost = {};
+            previous_period = {};
             std::this_thread::sleep_for(1ms);
             continue;
         }
@@ -370,26 +417,20 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
             log_stats(tick_index);
         }
 
-        // Optics 隔一个 tick 执行。重帧已用掉的时间只抵扣紧随其后的
-        // 一个周期，避免轻帧重复等待。只看实际耗时，暂停或变频后不追赶。
+        // 从上次目标时刻推进，避免每次唤醒的迟到量累积成帧间漂移。
+        // Optics 重帧或调度延迟最多抵扣一个周期，暂停和变频后重新对齐。
         const Clock::duration period = period_ns;
-        const auto credit = previous_period == period
-            ? std::clamp(previous_cost - period, Clock::duration::zero(), period)
-            : Clock::duration::zero();
+        if (previous_period != period) deadline = begin;
+        deadline = std::max(deadline + period, begin);
         previous_period = period;
-        previous_cost = cost;
-        const auto deadline = begin + period;
-        std::unique_lock lock{state_mutex_};
-        wake_cv_.wait_until(lock, deadline - credit, [&] {
-            return stop_token.stop_requested() || paused_ ||
-                   tick_rate_.load(std::memory_order_relaxed) == 0;
-        });
+        wait_until_tick(deadline, rate, stop_token);
         if (stop_token.stop_requested()) break;
 
         // 落后太多（例如一次长阻塞）就重新对齐，不做逐帧补跑
         const auto behind = Clock::now() - deadline;
         if (behind > period_ns * static_cast<std::int64_t>(kMaxCatchUpTicks)) {
             last = Clock::now();
+            previous_period = {};
         }
     }
 }

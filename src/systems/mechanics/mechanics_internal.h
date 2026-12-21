@@ -995,6 +995,21 @@ inline void triangle_narrowphase(
 #include "mechanics_narrowphase2.h"
 
 namespace Corona::Systems::MechanicsInternal {
+// Only fully published, unskinned instances may enter this list. Model IDs
+// alone cannot distinguish two actors that share one mesh.
+struct StaticCollisionBinding {
+    EntityId geometry;
+    EntityId resource;
+    std::uint64_t model;
+    bool operator==(const StaticCollisionBinding&) const = default;
+};
+
+inline bool same_static_collisions(const std::vector<StaticCollisionBinding>& previous,
+                                   const std::vector<StaticCollisionBinding>& current,
+                                   std::size_t geometry_count) {
+    return !current.empty() && current.size() == geometry_count && current == previous;
+}
+
 struct FootGroundInstance {
     std::uintptr_t scene = 0;
     std::uintptr_t actor = 0;
@@ -1035,6 +1050,7 @@ struct MechanicsSystem::Impl {
     bool gpu_preparation_started{false};
     void start_gpu_preparation();
     std::size_t collision_preparation_cursor{};
+    std::vector<MechanicsInternal::StaticCollisionBinding> static_collisions;
     using GpuMeshIdentity = std::tuple<std::uintptr_t, std::uint64_t, std::size_t, std::size_t>;
     std::map<GpuMeshIdentity, std::uint64_t> gpu_skinning_keys;
     std::uint64_t next_gpu_skinning_key = 1;
@@ -1089,6 +1105,7 @@ struct MechanicsSystem::Impl {
         // 等价于原先 jthread 向量的 request_stop + 析构 join。
         gpu_preparation_tasks.wait();
         collision_preparation_cursor = 0;
+        static_collisions.clear();
         gpu_submission_batch.reset();
         gpu_floor_sleep.reset();
         gpu_contact_solver.reset();

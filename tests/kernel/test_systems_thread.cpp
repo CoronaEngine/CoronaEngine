@@ -17,6 +17,7 @@
 #include <chrono>
 #include <cstdio>
 #include <mutex>
+#include <semaphore>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -286,6 +287,30 @@ void test_start_requires_prepare_and_rate() {
     }
 }
 
+void test_deadline_can_be_interrupted() {
+    using namespace std::chrono_literals;
+    FakeSystem system{"Only", nullptr};
+    std::counting_semaphore<> started{0};
+    Corona::Kernel::SystemsThread thread{{.nodes = {node_of(system)}, .tick_rate = 1}};
+    thread.set_tick_boundary_hook([&] { started.release(); });
+    CHECK(thread.start());
+    CHECK(started.try_acquire_for(2s));
+    CHECK(!started.try_acquire_for(20ms));
+
+    // Changing a live rate must wake the one-second wait, even for a nonzero rate.
+    thread.set_tick_rate(10);
+    CHECK(started.try_acquire_for(500ms));
+    thread.set_tick_rate(0);
+    CHECK(!started.try_acquire_for(150ms));
+    thread.set_tick_rate(1);
+    CHECK(started.try_acquire_for(500ms));
+    CHECK(!started.try_acquire_for(20ms));
+
+    const auto before_stop = Clock::now();
+    thread.stop();
+    CHECK(Clock::now() - before_stop < 500ms);
+}
+
 }  // namespace
 
 int main() {
@@ -298,6 +323,7 @@ int main() {
     test_exception_isolated_to_tick();
     test_thread_lifecycle_and_pause();
     test_start_requires_prepare_and_rate();
+    test_deadline_can_be_interrupted();
 
     if (g_failures == 0) {
         std::printf("OK: %d checks passed\n", g_checks);

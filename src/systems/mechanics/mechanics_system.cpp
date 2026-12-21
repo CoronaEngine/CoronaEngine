@@ -1469,16 +1469,10 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
     // last_skin_update_time 保留但不再用于计算 dt，仅供外部诊断查询。
     impl_->last_skin_update_time = std::chrono::steady_clock::now();
 
-    Corona::Diagnostics::mark_thread_phase("Mechanics", "skinned:collect_handles");
     std::vector<std::uintptr_t> geom_handles;
-    bool needs_ground_queries = false;
-    for (auto it = geom_storage.cbegin(); it != geom_storage.cend(); ++it) {
-        const GeometryDevice& geom_dev = *it;
-        geom_handles.push_back(it.id());
-        for (const auto& chain : geom_dev.ik_chains)
-            needs_ground_queries |= chain.mode == Resource::IkChain::Mode::FootPlant && chain.enabled && chain.weight > 0;
-    }
-    Corona::Diagnostics::mark_thread_phase("Mechanics", "skinned:ground_cache");
+    geom_handles.reserve(geom_storage.size());
+    std::vector<StaticCollisionBinding> static_collisions;
+    static_collisions.reserve(geom_storage.size());
     // Retain the latest physics sample across animation frames with zero fixed
     // steps. Reproject its world targets using the current actor transform below.
     // The next physics step replaces it (also discarding earlier catch-up samples).
@@ -1545,25 +1539,16 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         return true;
     };
 
-    for (auto geom_handle : geom_handles) {
-        // ---- 第 1 步：读取 model_resource_handle（brief 读锁）----
-        EntityId model_resource_handle = 0;
-        std::uint64_t previous_skin_model = 0;
-        bool geometry_ready = false, geometry_failed = false;
-        std::shared_ptr<Resource::AnimationPlayer> player;
-        std::string model_path;
-        {
-            auto geom_read = Corona::find_geometry(geom_handle);
-            if (!geom_read) continue;
-            model_resource_handle = geom_read->model_resource_handle;
-            previous_skin_model = geom_read->skeleton_cache_model_id;
-            player = geom_read->animation_player;
-            const auto* model_source = Corona::find_model_source(geom_handle);
-            model_path = model_source != nullptr ? model_source->path_utf8 : std::string{};
-            geometry_failed = geom_read->gpu_build_state == GeometryDevice::GpuBuildState::Failed;
-            geometry_ready = geom_read->gpu_build_state == GeometryDevice::GpuBuildState::Ready &&
-                             !geom_read->mesh_handles.empty();
-        }
+    Corona::Diagnostics::mark_thread_phase("Mechanics", "skinned:scene_lookup");
+    for (auto it = geom_storage.cbegin(); it != geom_storage.cend(); ++it) {
+        const auto geom_handle = it.id();
+        geom_handles.push_back(geom_handle);
+        const GeometryDevice& geometry = *it;
+        const auto model_resource_handle = geometry.model_resource_handle;
+        const auto previous_skin_model = geometry.skeleton_cache_model_id;
+        const auto& player = geometry.animation_player;
+        const bool geometry_ready = geometry.gpu_build_state == GeometryDevice::GpuBuildState::Ready &&
+                                    !geometry.mesh_handles.empty();
         if (model_resource_handle == 0) {
             invalidate_skin(geom_handle);
             if (player) player->unavailable("ACTOR_HAS_NO_MODEL");
@@ -1578,12 +1563,12 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         if (model_id == 0 || (previous_skin_model != 0 && previous_skin_model != model_id))
             invalidate_skin(geom_handle);
         if (model_id == 0) {
-            if (geometry_failed) player->unavailable("MODEL_IMPORT_FAILED");
+            if (geometry.gpu_build_state == GeometryDevice::GpuBuildState::Failed)
+                player->unavailable("MODEL_IMPORT_FAILED");
             continue;
         }
 
         // ---- 第 3 步：取 Scene，判断是否蒙皮（非蒙皮直接跳过）----
-        Corona::Diagnostics::PhaseScope loop_phase{"Mechanics", "skinned:scene_lookup"};
         auto scene_entry = frame_scenes.find(model_id);
         if (scene_entry == frame_scenes.end()) {
             auto scene_read = resource_manager.acquire_read<Resource::Scene>(model_id);
@@ -1592,11 +1577,19 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         }
         const Resource::Scene& scene = *scene_entry->second;
         if (!scene.data.skeleton.has_value()) {
-            invalidate_skin(geom_handle);
+            if (geometry.is_skinned || geometry.skeleton_cache_model_id != 0) {
+                invalidate_skin(geom_handle);
+            } else if (geometry_ready && geometry.collision_model_id == model_id &&
+                       impl_->gpu_collision && impl_->gpu_collision->contains(geom_handle, model_id)) {
+                static_collisions.push_back({geom_handle, model_resource_handle, model_id});
+            }
+            // Source edits can change player status even on a static model.
             player->unavailable("ACTOR_HAS_NO_SKELETON");
             continue;
         }
 
+        const auto* model_source = Corona::find_model_source(geom_handle);
+        const std::string_view model_path = model_source ? std::string_view{model_source->path_utf8} : std::string_view{};
         const Resource::SkeletonData& skeleton = *scene.data.skeleton;
         std::vector<std::array<float, 16>> working_locals;
         bool animation_discontinuity = false;
@@ -1726,6 +1719,11 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         }
         frame_jobs.push_back(std::move(job));
     }
+
+    // A complete match leaves no skinning, pending uploads or evictions. The
+    // caller still processes mesh moves and physics, including new transforms.
+    if (same_static_collisions(impl_->static_collisions, static_collisions, geom_handles.size())) return;
+    impl_->static_collisions.clear();
 
     // Probe all characters against the one frozen support epoch before any CCD
     // or skinning. Pose vectors have stable addresses once collection is done.
@@ -2049,6 +2047,9 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         impl_->gpu_skinning->retain(active_gpu_keys);
         const std::unordered_set<std::uint64_t> active(active_gpu_keys.begin(), active_gpu_keys.end());
         std::erase_if(impl_->gpu_skinning_keys, [&](const auto& item) { return !active.contains(item.second); });
+    }
+    if (static_collisions.size() == geom_handles.size()) {
+        impl_->static_collisions = std::move(static_collisions);
     }
 }
 

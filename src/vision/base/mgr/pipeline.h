@@ -59,6 +59,7 @@ protected:
     ocarina::gpu::PrinterCounter printer_counter_;
     mutable Stream stream_;
     bool need_save_{false};
+    bool linear_display_only_{false};
     OutputDesc output_desc_{};
     float3 light_world_center_{};
     float light_world_radius_{};
@@ -156,6 +157,10 @@ public:
         frame_buffer()->compile();
     }
     virtual void display(double dt) noexcept;
+    // The external presenter consumes FrameBuffer::display_source_buffer().
+    // Only this call may leave the standalone view texture untouched.
+    void display_linear(double dt) noexcept;
+    [[nodiscard]] bool linear_display_only() const noexcept { return linear_display_only_; }
     virtual void render(double dt) noexcept = 0;
     virtual void commit_command() noexcept;
     virtual void before_render() noexcept;

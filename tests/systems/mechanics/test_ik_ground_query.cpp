@@ -90,11 +90,36 @@ void test_ground_shape_and_range() {
     expect(!ground.octree.query_ground_height(ground.world_vertices, ground.mesh, make_fvec3(10, 2.2f, 30), 0.5f, height),
            "downward-facing surfaces are excluded from foot support");
 }
+
+void test_static_collision_residency() {
+    const std::vector<StaticCollisionBinding> previous{{1, 4, 42}, {2, 5, 42}};
+    auto current = previous;
+    expect(same_static_collisions(previous, current, 2),
+           "two fully prepared instances sharing a model can reuse their collision data");
+    expect(!same_static_collisions(previous, current, 3),
+           "an additional pending, evicted or animated instance still needs maintenance");
+    current[1].geometry = 3;
+    expect(!same_static_collisions(previous, current, 2),
+           "a same-size actor replacement must release the previous instance");
+    current = previous;
+    current[1].resource = 6;
+    expect(!same_static_collisions(previous, current, 2),
+           "a replacement resource using the same model id must be rechecked");
+    current = previous;
+    current[1].model = 43;
+    expect(!same_static_collisions(previous, current, 2),
+           "a model change on an existing resource must be rechecked");
+    current.pop_back();
+    expect(!same_static_collisions(previous, current, 1) &&
+           !same_static_collisions(previous, {}, 0),
+           "removal including the last instance must still evict cached meshes");
+}
 } // namespace
 
 int main() {
     test_instance_world_queries();
     test_ground_shape_and_range();
+    test_static_collision_residency();
     std::printf("IK ground queries: %d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;
 }

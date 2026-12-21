@@ -2633,8 +2633,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
             }
             pipeline->activate_global_context();
 
-            if ((!runtime.skinning_ready || !runtime.engine_geometry_available ||
-                 (has_pending_screenshot(cam_handle) && !runtime.engine_geometry_ready))) return;
+            const bool screenshot_pending = has_pending_screenshot(cam_handle);
+            if (!runtime.skinning_ready || !runtime.engine_geometry_available ||
+                (screenshot_pending && !runtime.engine_geometry_ready)) return;
             active_contexts.insert(cam_handle);
             runtime.retained_contexts.erase(cam_handle);
             locked.scene = {};
@@ -2840,7 +2841,12 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     }
                     const auto sequence_integrator_before = pipeline->frame_index();
                     pipeline->upload_data();
-                    pipeline->display(1.0 / 60.0);
+                    // The editor bridge applies its own display transform to linear HDR.
+                    if (camera.surface && !screenshot_pending && !std::getenv("VISION_EVAL_DEBUG_DIR")) {
+                        pipeline->display_linear(1.0 / 60.0);
+                    } else {
+                        pipeline->display(1.0 / 60.0);
+                    }
                     if (incompatible()) return;
                     runtime.incompatible_views.erase(cam_handle);
                     const auto frame_qpc_end = stage_timings.is_open() ? capture_profile_qpc() : 0u;

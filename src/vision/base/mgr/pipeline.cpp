@@ -493,11 +493,18 @@ void Pipeline::upload_data() noexcept {
 
 void Pipeline::commit_command() noexcept {
     activate_global_context();
-    if (should_gamma_correct_for_display(output_desc_, window_)) {
+    if (!linear_display_only_ && should_gamma_correct_for_display(output_desc_, window_)) {
         integrator()->submit_display_pass(stream_, renderer().frame_buffer()->gamma_correct());
     }
     stream_ << synchronize();
     stream_ << commit();
+}
+
+void Pipeline::display_linear(double dt) noexcept {
+    linear_display_only_ = !window_ && !need_save_ && !output_desc_.spp &&
+                           !frame_buffer()->has_custom_post_processing();
+    display(dt);
+    linear_display_only_ = false;
 }
 
 void Pipeline::display(double dt) noexcept {
