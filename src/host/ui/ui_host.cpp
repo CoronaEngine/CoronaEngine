@@ -2,7 +2,9 @@
 
 #include <core/engine.h>
 #include <core/engine_extensions.h>
+#include <host/ui/ui_commands.h>
 #include <host/ui/ui_system.h>
+#include <services/host_services/host_commands.h>
 
 #include <memory>
 #include <utility>
@@ -21,6 +23,9 @@ bool register_engine_module() {
     provider.name = "UI";
     provider.create = [ui]() -> std::shared_ptr<Kernel::ISystem> { return ui; };
     provider.pump = std::move(pump);
+    Corona::Host::set_show_window_handler([] {
+        Corona::UiCommandChannel::instance().commands().push(Corona::UiShowWindowCommand{});
+    });
     return register_engine_system_provider(std::move(provider));
 }
 

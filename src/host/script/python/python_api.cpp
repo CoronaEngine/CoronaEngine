@@ -1,7 +1,7 @@
 #define PY_SSIZE_T_CLEAN
 #include <horizon/core/logging.h>
 #include <kernel/core/kernel_context.h>
-#include <host/ui/ui_commands.h>
+#include <services/host_services/host_commands.h>
 #include "host/script/python/python_api.h"
 #include "host/script/python/engine_scripts.h"
 #include <host/script/python/python_error_handler.h>
@@ -501,7 +501,7 @@ void PythonAPI::enter_runtime() {
         runtime_coordinator_.set_execution_phase("waiting");
         // UiSystem drains its command channel from the UI thread; queueing here
         // (script thread) replaces the old synchronous publish path.
-        Corona::UiCommandChannel::instance().commands().push(Corona::UiShowWindowCommand{});
+        Corona::Host::request_show_window();
         nanobind::gil_scoped_acquire gil;
         try {
             nanobind::object snapshot = loopFunc();

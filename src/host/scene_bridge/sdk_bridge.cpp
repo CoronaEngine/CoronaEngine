@@ -4,7 +4,7 @@
 
 #include <horizon/core/logging.h>
 
-#include <systems/common/editor_signal.h>
+#include <services/host_services/signal_mailbox.h>
 #include <host/ui/cef/dynamic_bridge.h>
 
 #include <cmath>
@@ -306,16 +306,16 @@ DynamicValue do_texture_import(const std::string& path) {
 // a JSON payload, the runtime settles a result, the page collects results. No signal name is
 // known here, so a new editor feature never adds a function to this table.
 DynamicValue do_editor_signal(const std::string& name, const std::string& payload) {
-    const std::uint64_t id = Corona::Editor::SignalMailbox::instance().post(name, payload);
+    const std::uint64_t id = Corona::Host::SignalMailbox::instance().post(name, payload);
     CFW_LOG_INFO("[Bridge] editor.signal name={} id={} payload={}B mailbox={}",
                  name, id, payload.size(),
-                 reinterpret_cast<std::uintptr_t>(&Corona::Editor::SignalMailbox::instance()));
+                 reinterpret_cast<std::uintptr_t>(&Corona::Host::SignalMailbox::instance()));
     return DynamicValue{static_cast<std::int64_t>(id)};
 }
 
 DynamicValue do_editor_results() {
     Json list = Json::array();
-    for (const auto& result : Corona::Editor::SignalMailbox::instance().drain_results()) {
+    for (const auto& result : Corona::Host::SignalMailbox::instance().drain_results()) {
         list.push_back(Json{{"id", result.id}, {"ok", result.ok}, {"json", result.json}});
     }
     return json_result(list);

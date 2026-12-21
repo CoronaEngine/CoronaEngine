@@ -6,7 +6,7 @@
 // whole path: mailbox -> signals -> project_service -> dynamic registry -> SDK -> writer.
 
 #include <CoronaEngine.h>
-#include <systems/common/editor_signal.h>
+#include <services/host_services/signal_mailbox.h>
 
 #include <Python.h>
 
@@ -178,7 +178,7 @@ int main() {
     }
     step("project written");
     const fs::path opened = project / "opened.json";
-    auto& mailbox = Corona::Editor::SignalMailbox::instance();
+    auto& mailbox = Corona::Host::SignalMailbox::instance();
 
     // ---- open: the mailbox carries only a name and a path -------------------------------
     const std::uint64_t posted = mailbox.post(

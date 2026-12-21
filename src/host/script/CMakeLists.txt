@@ -35,11 +35,9 @@ corona_add_system(script
             python/python_api.cpp
         python/python_path_config.cpp
         python/python_error_handler.cpp
-        # The input queue the Python runtime drains carries no CEF types; keeping it
-        # here means hosts without CEF still grant Python its input API.
-        input_queue.cpp
     DEPENDENCIES
         corona::dynamic_binding
+        corona::host_services
         Python::Python
         nanobind-static
         corona::resource::manager

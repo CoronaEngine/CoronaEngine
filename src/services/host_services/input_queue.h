@@ -4,7 +4,7 @@
 #include <string>
 #include <vector>
 
-namespace Corona::Systems::UI {
+namespace Corona::Host {
 
 // Owned SDL/Web input consumed by the Python runtime. No CEF or JSON types.
 //
@@ -49,4 +49,4 @@ std::vector<InputEvent> drain_input_events();
 void set_game_input_mode(int mode);
 int game_input_mode();
 
-} // namespace Corona::Systems::UI
+} // namespace Corona::Host

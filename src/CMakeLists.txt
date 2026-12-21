@@ -9,6 +9,7 @@
 # ------------------------------------------------------------------------------
 add_subdirectory(kernel)
 add_subdirectory(services/dynamic_binding) # runtime dynamic binding core
+add_subdirectory(services/host_services) # signal mailbox, input queue, host commands
 
 # 资源导入 / 缓存库（头文件与实现在 src/resource/）。各 system 都链接它，
 # 所以必须在系统模块之前定义。

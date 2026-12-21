@@ -1,8 +1,8 @@
 #include <horizon/core/logging.h>
-#include <systems/common/editor_signal.h>
+#include <services/host_services/input_queue.h>
+#include <services/host_services/signal_mailbox.h>
 #include "host/script/python/engine_scripts.h"
 #include <host/script/python/python_runtime_coordinator.h>
-#include <host/script/script_input.h>
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
@@ -74,7 +74,7 @@ void BindHostSupport(nanobind::module_& m) {
     // The editor mailbox. The loop drains one signal per iteration and settles it; both ends
     // stay name-free, because `embedded_python/signals.py` decides what a name means.
     m.def("signal_take", []() -> std::optional<std::tuple<std::uint64_t, std::string, std::string>> {
-        auto request = Corona::Editor::SignalMailbox::instance().take();
+        auto request = Corona::Host::SignalMailbox::instance().take();
         if (!request) {
             return std::nullopt;
         }
@@ -82,7 +82,7 @@ void BindHostSupport(nanobind::module_& m) {
     }, "The next editor signal as (id, name, payload), or None");
 
     m.def("signal_settle", [](std::uint64_t id, bool ok, const std::string& json) {
-        Corona::Editor::SignalMailbox::instance().settle(id, ok, json);
+        Corona::Host::SignalMailbox::instance().settle(id, ok, json);
     }, nb::arg("id"), nb::arg("ok"), nb::arg("json"),
        "Settle one editor signal so the page can collect its result");
 
@@ -90,7 +90,7 @@ void BindHostSupport(nanobind::module_& m) {
     // page receives none; in UI mode the page owns input and this stays empty.
     m.def("input_take", [] {
         nb::list events;
-        for (const auto& event : Corona::Systems::UI::drain_input_events()) {
+        for (const auto& event : Corona::Host::drain_input_events()) {
             nb::dict item;
             item["kind"] = event.kind;
             item["code"] = event.code;
@@ -108,7 +108,7 @@ void BindHostSupport(nanobind::module_& m) {
     }, "Drain the game input events collected since the last frame");
 
     m.def("input_mode", [](int mode) {
-        Corona::Systems::UI::set_game_input_mode(mode);
+        Corona::Host::set_game_input_mode(mode);
     }, nb::arg("mode"), "0 = gameplay, 1 = ui, 2 = editor Play (game and Web both receive input)");
 }
 

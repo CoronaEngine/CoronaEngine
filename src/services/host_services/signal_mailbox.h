@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace Corona::Editor {
+namespace Corona::Host {
 
 struct SignalRequest {
     std::uint64_t id{0};
@@ -98,4 +98,4 @@ class SignalMailbox {
     std::map<std::uint64_t, SignalResult> results_;
 };
 
-}  // namespace Corona::Editor
+}  // namespace Corona::Host

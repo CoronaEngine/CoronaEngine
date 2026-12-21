@@ -1,14 +1,13 @@
-#include <host/script/script_input.h>
+#include <services/host_services/input_queue.h>
 
 #include <atomic>
 #include <mutex>
 #include <utility>
 #include <vector>
 
-// The input queue the Python runtime drains. It carries no CEF or JSON types, so it
-// lives beside the Script system that owns the binding instead of inside the UI
-// system's CEF transport: hosts without CEF still grant Python its input API.
-namespace Corona::Systems::UI {
+// Shared input queue: the UI module writes events and the Python host drains them.
+// It carries no CEF or JSON types.
+namespace Corona::Host {
 namespace {
 
 struct QueuedInput {
@@ -51,4 +50,4 @@ int game_input_mode() {
     return game_mode.load();
 }
 
-}  // namespace Corona::Systems::UI
+}  // namespace Corona::Host

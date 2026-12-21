@@ -1,0 +1,4 @@
+add_executable(corona_host_services_tests test_host_services.cpp)
+target_link_libraries(corona_host_services_tests PRIVATE corona::host_services)
+add_test(NAME HostServicesTests COMMAND corona_host_services_tests)
+set_tests_properties(HostServicesTests PROPERTIES TIMEOUT 120)

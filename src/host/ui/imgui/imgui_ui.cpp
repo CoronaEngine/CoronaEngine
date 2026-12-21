@@ -3,7 +3,7 @@
 #include <host/ui/vulk/vulkan_backend.h>
 #include <host/ui/sdl/sdl_window_manager.h>
 #include <host/ui/camera_viewport_manager.h>
-#include <host/script/script_input.h>
+#include <services/host_services/input_queue.h>
 #include <core/shared_data_hub.h>
 #include "imgui_platform.h"
 #include "imgui_workspace.h"
@@ -95,14 +95,14 @@ std::string game_key_code(SDL_Keycode key) {
 void enqueue_game_key(const SDL_Event& event) {
     auto code = game_key_code(event.key.key);
     if (code.empty()) return;
-    InputEvent input;
+    Corona::Host::InputEvent input;
     input.kind = event.type == SDL_EVENT_KEY_DOWN ? "keyDown" : "keyUp";
     input.code = std::move(code);
-    enqueue_input_event(std::move(input));
+    Corona::Host::enqueue_input_event(std::move(input));
 }
 
 void enqueue_game_mouse(const SDL_Event& event) {
-    InputEvent input;
+    Corona::Host::InputEvent input;
     input.kind = "mouse";
     switch (event.type) {
         case SDL_EVENT_MOUSE_MOTION:
@@ -134,7 +134,7 @@ void enqueue_game_mouse(const SDL_Event& event) {
         default:
             return;
     }
-    enqueue_input_event(std::move(input));
+    Corona::Host::enqueue_input_event(std::move(input));
 }
 
 // Apply the side effects of the game input mode once per change: the Web page owns input
@@ -165,7 +165,7 @@ void UiFrameRunner::run_frame(UiFrameContext& context) {
     auto& manager = BrowserManager::instance();
     auto& io = ImGui::GetIO();
     const bool game = game_mode_enabled();
-    const int input_mode = game_input_mode();
+    const int input_mode = Corona::Host::game_input_mode();
     const bool game_ui = game && input_mode != 0;
     const bool editor_play = !game && input_mode == 2;
     const bool route_game = (game && !game_ui) || editor_play;
