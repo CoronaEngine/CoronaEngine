@@ -186,9 +186,19 @@ void test_json_parameter() {
     CHECK(!as_string.has_value());
 }
 
+void test_missing_and_explicit_null() {
+    DynamicFuncDesc desc;
+    desc.params = {param<std::string>("message", "default")};
+    std::string error;
+    const auto missing = prepare_arguments(desc, {std::nullopt}, error);
+    CHECK(missing && std::get<std::string>(missing->at(0)) == "default");
+    CHECK(!prepare_arguments(desc, {DynamicValue{std::monostate{}}}, error));
+}
+
 }  // namespace
 
 int main() {
+    test_missing_and_explicit_null();
     test_required_argument();
     test_type_mismatch();
     test_numeric_widening();

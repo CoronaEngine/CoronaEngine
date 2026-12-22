@@ -1,5 +1,6 @@
 #include "dynamic_bridge.h"
 
+#include <services/events/dynamic_events.h>
 #include <include/cef_browser.h>
 #include <include/cef_dialog_handler.h>
 #include <include/cef_frame.h>
@@ -536,7 +537,7 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 }  // namespace
 
 void install_dynamic_event_sink() {
-    Corona::DynamicBinding::set_dynamic_event_sink(
+    Corona::Events::set_dynamic_event_sink(
         [](const std::string& name, const std::string& json_payload) {
             // 未初始化 CEF 的进程（scene-only 测试、无 UI 宿主）没有渲染进程，调用 CEF API 会直接
             // 以 "invalid version" FATAL 退出，因此事件在这里丢弃。

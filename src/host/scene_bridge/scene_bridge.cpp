@@ -7,6 +7,7 @@
 #include <horizon/core/logging.h>
 
 #include <services/dynamic_binding/dynamic_binding.h>
+#include <services/events/dynamic_events.h>
 
 #include <cmath>
 #include <filesystem>
@@ -79,7 +80,7 @@ bool g_installed = false;
 DynamicValue json_result(const Json& value) { return JsonText{value.dump()}; }
 
 void emit_scene_changed(std::uint32_t scene_id) {
-    Corona::DynamicBinding::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
+    Corona::Events::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
 }
 
 [[noreturn]] void fail(const std::string& message) { throw std::runtime_error(message); }

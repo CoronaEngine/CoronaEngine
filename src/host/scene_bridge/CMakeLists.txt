@@ -21,5 +21,6 @@ target_link_libraries(corona_scene_bridge
     PUBLIC corona::sdk_full
     PRIVATE Horizon::ocarina-include
             corona::dynamic_binding
+            corona::events
             nlohmann_json::nlohmann_json
 )

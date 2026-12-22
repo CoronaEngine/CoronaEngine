@@ -464,7 +464,8 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "boom", {}, outcome);
+            check(call_dynamic(api, context.token(), "boom", {}, outcome) == CP_OK,
+                  "throwing dynamic call is delivered");
             check(outcome.call_count == 1 && outcome.status == CP_INTERNAL &&
                       outcome.error == "boom",
                   "dynamic callback exceptions are contained");

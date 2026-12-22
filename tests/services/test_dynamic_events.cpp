@@ -1,4 +1,4 @@
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <services/events/dynamic_events.h>
 
 #include <atomic>
 #include <cstdio>
@@ -21,7 +21,7 @@ void check(bool condition, const char* what, int line) {
 }  // namespace
 
 int main() {
-    using namespace Corona::DynamicBinding;
+    using namespace Corona::Events;
 
     set_dynamic_event_sink({});
     publish_dynamic_event("before", "{}");  // no sink: dropped, must not crash
@@ -46,6 +46,15 @@ int main() {
     set_dynamic_event_sink({});
     publish_dynamic_event("after", "{}");
     CHECK(calls.load() == 1);
+
+    int self_disconnecting_calls = 0;
+    set_dynamic_event_sink([&](const std::string&, const std::string&) {
+        ++self_disconnecting_calls;
+        set_dynamic_event_sink({});
+    });
+    publish_dynamic_event("disconnect", "{}");
+    publish_dynamic_event("after disconnect", "{}");
+    CHECK(self_disconnecting_calls == 1);
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
