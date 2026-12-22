@@ -261,6 +261,14 @@ struct TriangleSample {
     return make_float3(-Toolkit::frame_buffer().motion_vectors().read(index), 0.f);
 }
 
+[[nodiscard]] inline LightEvalContext cached_area_point(const LightTriangleGeometryVar &triangle, const Float2 &bary) {
+    LightEvalContext point;
+    point.pos = triangle_lerp<Float3>(bary, triangle.p0_nx.xyz(), triangle.p1_ny.xyz(), triangle.p2_nz.xyz());
+    point.ng = make_float3(triangle.p0_nx.w, triangle.p1_ny.w, triangle.p2_nz.w);
+    point.PDF_pos = triangle.emission_pdf.w;
+    return point;
+}
+
 [[nodiscard]] inline LightEvalContext load_light_point(const Context &ctx, const Uint &index,
                                                        const LightTriangleGeometryVar &triangle, const Float2 &u) {
     const Float2 uv = select(u.x + u.y <= 1.f, u, 1.f - u);
@@ -274,9 +282,7 @@ struct TriangleSample {
             point.PDF_pos = -1.f;
         } $else {
             $if(triangle.emission_pdf.w > 0.f) {
-                point.pos = triangle_lerp<Float3>(bary, triangle.p0_nx.xyz(), triangle.p1_ny.xyz(), triangle.p2_nz.xyz());
-                point.ng = make_float3(triangle.p0_nx.w, triangle.p1_ny.w, triangle.p2_nz.w);
-                point.PDF_pos = triangle.emission_pdf.w;
+                point = cached_area_point(triangle, bary);
             } $else {
                 const Uint4 primitive = ctx.light_primitives.read(index, false);
                 point = Toolkit::geometry().compute_light_eval_context(primitive.x, primitive.y, bary);

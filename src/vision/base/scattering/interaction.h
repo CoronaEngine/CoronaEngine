@@ -420,6 +420,9 @@ auto make_RadType3(Args &&...args) noexcept {
 #endif
 
 class MaterialEvaluator;
+struct LightEvalContext;
+// Shader construction only. The sampler still chooses the emitter, triangle and barycentrics.
+using AreaLightPoint = std::function<LightEvalContext(const Uint &, const Uint &, const Float2 &)>;
 
 // Optional observers of the ordinary PT path. They never sample a new ray or
 // change its NEE/BSDF/RR decisions. The independent suffix beta preserves RGB
@@ -436,6 +439,7 @@ struct PTPathCapture {
     // GI-only reflection DI ownership; ordinary PT never enables this policy.
     bool reflection_only_direct{false};
     const Uint *shared_plane_di{};
+    const AreaLightPoint *area_point{};
     Bool first_reflection_covered_by_di{true}, first_scatter_transmission{false};
     Bool active{false};
     Uint receiver_bounce{InvalidUI32};
@@ -596,6 +600,7 @@ struct LightEvalContext : public GeometrySurfacePoint {
 
 struct LightSampleContext : public SpacePoint {
     Float3 ns;
+    const AreaLightPoint *area_point{};
     LightSampleContext() = default;
     LightSampleContext(const Interaction &it)
         : SpacePoint(it), ns(it.shading.normal()) {}

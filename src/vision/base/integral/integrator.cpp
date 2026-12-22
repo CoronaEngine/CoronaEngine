@@ -591,7 +591,9 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         SampledSpectrum tr = spectrum()->one();
         auto sample_light = [&] {
             if (hc.work_counters) hc.work_counters->bsdf.w += 1u;
-            light_sample = light_sampler->sample_wi(it, sampler, swl,
+            LightSampleContext light_context{it};
+            if (hc.path_capture) light_context.area_point = hc.path_capture->area_point;
+            light_sample = light_sampler->sample_wi(light_context, sampler, swl,
                 light_sample_infinite ? &*light_sample_infinite : nullptr);
         };
         auto trace_shadow = [&] {

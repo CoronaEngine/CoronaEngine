@@ -944,7 +944,8 @@ void ReSTIRGI::compile(bool refresh_lighting) noexcept {
         // These buffers register bindless views after the pipeline's prepare-time upload.
         pipeline()->upload_bindless_array();
     }
-    compile_initial_samples();
+    // Shared Fill and Final capture DI buffers once DI has prepared its lights.
+    if (!native_reblur_enabled()) compile_initial_samples();
     OC_INFO("GI receiver evaluation: full Principled six-lobe MaterialEvaluator, packed96B receiver,36B sampled numeric parameters");
     compile_temporal();
     // With shared planes, DI finishes compilation once its resources are bound.
@@ -1029,7 +1030,7 @@ void ReSTIRGI::render_sub_UI(Widgets *widgets) noexcept {
     }
 }
 
-void ReSTIRGI::compile_initial_samples() noexcept {
+void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcept {
     ocarina::switch_profile::Scope profile{"GI.initial.compile", "compile"};
     const char *nee_diagnostic = std::getenv("VISION_GI_NEE_DIAGNOSTIC");
     OC_ERROR_IF(nee_diagnostic && string_view(nee_diagnostic) != "1x1",
@@ -1165,6 +1166,7 @@ void ReSTIRGI::compile_initial_samples() noexcept {
         capture.reuse_camera_hit = true;
         capture.reflection_only_direct = true;
         capture.shared_plane_di = &di_active;
+        if (area_point) capture.area_point = &area_point;
         capture.first_reflection_covered_by_di = prefix_aux(index).prefix_throughput.w != 0.f;
         capture.record_radiance = !skip_radiance;
         capture.record_hit_distance = cost_mode != "no-distance-math";
@@ -1700,8 +1702,10 @@ void ReSTIRGI::prepare_native_reblur_buffers() noexcept {
 }
 
 void ReSTIRGI::compile_denoiser_passes() noexcept {
-    compile_initial_samples();
-    if (!native_reblur_enabled()) compile_spatial();
+    if (!native_reblur_enabled()) {
+        compile_initial_samples();
+        compile_spatial();
+    }
     reset_history();
 }
 

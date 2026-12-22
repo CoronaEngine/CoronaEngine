@@ -129,7 +129,6 @@ private:
     void prepare_native_reblur_buffers() noexcept;
 
     [[nodiscard]] static TSampler &sampler() noexcept { return renderer().sampler(); }
-    void compile_initial_samples() noexcept;
     void prepare_reuse_buffers() noexcept;
     void resize_reuse_buffers(uint2 resolution) noexcept;
     void reset_history() noexcept;
@@ -158,6 +157,7 @@ public:
     };
     // Consumed during shader construction only. DI owns the material and light bindings.
     using DirectShading = std::function<DirectSignals(const Uint &, const Uint2 &, const Uint &)>;
+    void compile_initial_samples(const AreaLightPoint &area_point = {}) noexcept;
     void compile_spatial(const DirectShading &shade_direct = {});
     ReSTIRGI() = default;
     ReSTIRGI(IntegratorPtr integrator, const ParameterSet &desc);

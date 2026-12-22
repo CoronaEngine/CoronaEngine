@@ -428,6 +428,19 @@ class ReSTIRDI final : private Toolkit {
                                           make_float4(bypass, 0.f)};
         };
         if (shared_shading()) {
+            // GI supplies its original PT sample, not a quantized DI reservoir point.
+            auto area_point = [&](const Uint &instance, const Uint &primitive, const Float2 &bary) {
+                const Uint index = light_bases_.read(instance, false) + primitive;
+                const auto triangle = light_geometry_.read(index, false);
+                LightEvalContext point;
+                $if(triangle.emission_pdf.w > 0.f) {
+                    point = restir_di::cached_area_point(triangle, bary);
+                } $else {
+                    point = geometry().compute_light_eval_context(instance, primitive, bary);
+                };
+                return point;
+            };
+            shared_gi_->compile_initial_samples(area_point);
             shared_gi_->compile_spatial(shade_pixel);
             return;
         }

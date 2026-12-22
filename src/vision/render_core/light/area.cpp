@@ -147,16 +147,12 @@ public:
         return select(ocarina::isinf(ret) || ocarina::isnan(ret), 0.f, ret);
     }
 
-    [[nodiscard]] LightEvalContext sample_surface(Float2 u) const noexcept {
+    [[nodiscard]] LightEvalContext sample_surface(Float2 u, const AreaLightPoint *area_point) const noexcept {
         Float pmf;
         Uint prim_id = alias_table_->sample_discrete(u.x, addressof(pmf), addressof(u.x));
-        return sample_surface(u, prim_id, pmf);
-    }
-
-    [[nodiscard]] LightEvalContext sample_surface(Float2 u, Uint prim_id, Float pmf) const noexcept {
         Float2 bary = square_to_triangle(u);
-        auto rp = pipeline();
-        LightEvalContext p_light = rp->geometry().compute_light_eval_context(*inst_idx_, prim_id, bary);
+        LightEvalContext p_light = area_point ? (*area_point)(*inst_idx_, prim_id, bary)
+                                             : pipeline()->geometry().compute_light_eval_context(*inst_idx_, prim_id, bary);
         p_light.PDF_pos *= pmf;
         return p_light;
     }
@@ -172,7 +168,7 @@ public:
     [[nodiscard]] LightSample sample_wi(const LightSampleContext &p_ref, Float2 u,
                                         const SampledWavelengths &swl) const noexcept override {
         LightSample ret{swl.dimension()};
-        LightEvalContext p_light = sample_surface(u);
+        LightEvalContext p_light = sample_surface(u, p_ref.area_point);
         ret.eval = evaluate_wi(p_ref, p_light, swl, LightEvalMode::All);
         ret.p_light = p_light.robust_pos(p_ref.pos - p_light.pos);
         return ret;

@@ -205,6 +205,7 @@ void resolved_test(){
 }
 '''
     helpers = [definition(source,'struct ResolvedLight {')+';',
+               definition(source,'[[nodiscard]] inline LightEvalContext cached_area_point('),
                definition(source,'[[nodiscard]] inline LightEvalContext load_light_point('),
                definition(source,'[[nodiscard]] inline ResolvedLight resolve_light('),
                definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point(')]
