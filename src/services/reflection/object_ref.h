@@ -15,12 +15,15 @@ struct FunctionId {
     bool operator==(const FunctionId&) const = default;
 };
 
+namespace detail { struct FunctionDraft; }
+
 class ObjectRef {
    public:
     TypeId type_id() const { return type_; }
 
    private:
     friend class Registry;
+    friend struct detail::FunctionDraft;
     TypeId type_;
     std::weak_ptr<void> object_;
 };

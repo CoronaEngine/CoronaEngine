@@ -122,10 +122,64 @@ assert hasattr(ce, "scene") and hasattr(ce, "actor"), dir(ce)
 import inspect
 assert inspect.signature(ce.scene.create).parameters["name"].default == ""
 assert inspect.signature(ce.camera.create).parameters["desc"].default == {}
-sid = ce.scene.create(name="py-smoke")
+assert inspect.signature(ce.engine.create_scene).return_annotation is ce.Scene
+world = ce.engine.create_scene(name="initial")
+assert isinstance(world, ce.Scene)
+world.name = "py-smoke"
+sid = world.id
+assert ce.scene.get(sid).name == "py-smoke"
+assert ce.scene.info(sid)["name"] == world.name
 assert isinstance(sid, int) and sid > 0, sid
 
-aid = ce.actor.create(sid, {"name": "py-box", "guid": "py-smoke-box"})
+assert inspect.signature(world.create_actor).return_annotation is ce.Actor
+actor = world.create_actor(name="box", guid="py-smoke-box")
+actor.name = "py-box"
+assert world.actor_by_guid(actor.guid).name == "py-box"
+aid = actor.id
+assert world.actor_count == 1
+assert isinstance(actor.position, ce.Vec3)
+actor.position = ce.vec3(1, 2, 3)
+assert (actor.position.x, actor.position.y, actor.position.z) == (1, 2, 3)
+camera = world.create_camera()
+assert isinstance(camera, ce.Camera) and world.camera_count == 1
+camera.activate()
+camera.fov = 65.0
+assert camera.fov == 65.0
+assert ce.camera.info(sid, camera.id)["pose"]["fov"] == 65.0
+camera.destroy()
+def expired(fn):
+    try:
+        fn()
+    except ReferenceError:
+        return
+    raise AssertionError("stale reference still usable")
+expired(lambda: camera.fov)
+other = ce.scene.create("other")
+legacy = ce.scene.get(other)
+child = legacy.create_actor("child")
+eye = legacy.create_camera()
+for wrong_scene in (lambda: ce.actor.info(sid, child.id),
+                    lambda: ce.actor.set_name(sid, child.id, "wrong"),
+                    lambda: ce.camera.info(sid, eye.id)):
+    try:
+        wrong_scene()
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("cross-scene handle accepted")
+assert child.name == "child"
+ce.scene.destroy(other)
+expired(lambda: child.name)
+expired(lambda: eye.fov)
+expired(lambda: legacy.name)
+temp = world.create_actor("temp")
+ce.actor.destroy(sid, temp.id)
+expired(lambda: temp.name)
+assert world.actor_count == 1
+doomed = ce.engine.create_scene()
+doomed_actor = doomed.create_actor()
+doomed.destroy()
+expired(lambda: doomed_actor.id)
 assert isinstance(aid, int) and aid > 0, aid
 
 info = ce.actor.info(sid, aid)
@@ -158,7 +212,13 @@ assert isinstance(ce.scene.info(sid), dict)
             CHECK(state == AssetState::Queued || state == AssetState::Loading ||
                   state == AssetState::Ready);
         }
+        CHECK(run_python("live_camera = world.create_camera()"));
         CHECK(Engine::instance().destroy_scene(scene) == Status::Ok);
+        CHECK(run_python(R"PY(
+expired(lambda: world.name)
+expired(lambda: actor.name)
+expired(lambda: live_camera.fov)
+)PY"));
     }
 
     Corona::Sdk::Bridge::unregister_scene_bridge();

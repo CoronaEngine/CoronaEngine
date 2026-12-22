@@ -100,6 +100,11 @@ int main(int argc, char** argv) {
     existing.reset();
     check(Bridge::register_scene_bridge(registry), "register scene functions");
     check(!Bridge::register_scene_bridge(), "reject second scene owner");
+    const auto inspector = registry.find_type("Camera", {Source::Editor});
+    check(inspector && inspector->methods.empty() && inspector->properties.size() == 2 &&
+              inspector->properties[1].name == "fov" &&
+              inspector->properties[1].metadata.at("unit").get<std::string>() == "degrees",
+          "editor sees camera properties and units but no destructive methods");
     const auto invalid = registry.invoke("scene.info", {std::int64_t{-1}}, {Source::Script});
     check(invalid.code() == ErrorCode::Exception && invalid.error() == "id is out of range",
           "out-of-range scene ID preserves the script runtime error");

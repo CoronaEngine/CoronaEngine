@@ -42,7 +42,7 @@ struct Resolver {
         }
     }
 
-    TypeId resolve(std::type_index key, const Declaration& decl, std::string where) {
+    TypeId resolve(std::type_index key, const Declaration& decl, std::string where, bool object = false) {
         const TypeInfo* type = nullptr;
         if (auto it = batch.types.find(key); it != batch.types.end()) {
             type = it->second.get();
@@ -55,8 +55,8 @@ struct Resolver {
                 break;
             }
         }
-        if (!type || type->kind == TypeKind::Object)
-            throw std::invalid_argument(where + ": unknown or non-value type");
+        if (!type || (type->kind == TypeKind::Object) != object)
+            throw std::invalid_argument(where + (object ? ": unknown or non-object type" : ": unknown or non-value type"));
         if ((decl.scripts && !type->scripts) || (decl.editor && !type->editor))
             throw std::invalid_argument(where + ": hidden type " + type->name);
         return type->id;
@@ -73,7 +73,14 @@ struct Resolver {
         if (!f.invoke || f.owner != (owner ? owner->type : std::type_index(typeid(void))))
             throw std::invalid_argument(info.name + ": invalid callable");
         info.id = {state.instance, ++state.next};
-        info.return_type = resolve(f.result, info, info.name);
+        info.return_type = resolve(f.result, info, info.name, f.wrap_object != nullptr);
+        if (f.wrap_object) {
+            // Bind to the declaring registry and registration, even for isolated registries.
+            f.invoke = [invoke = std::move(f.invoke), wrap = f.wrap_object, type = info.return_type](
+                           void* self, const std::vector<Value>& args) {
+                return wrap(invoke(self, args), type);
+            };
+        }
         std::set<std::string> names;
         for (auto& p : f.params) {
             auto where = info.name + " parameter " + std::to_string(info.params.size()) + " " + p.name;
@@ -90,7 +97,7 @@ struct Resolver {
         auto snapshot = std::make_shared<const FunctionInfo>(info);
         if (!owner) batch.globals.emplace(info.name, snapshot);
         batch.calls.emplace(info.id.serial, std::make_shared<detail::Entry>(
-                                                detail::Entry{snapshot, std::move(f.params), std::move(f.invoke)}));
+                                                detail::Entry{snapshot, std::move(f.params), std::move(f.invoke), owner ? owner->alive : nullptr}));
         return info;
     }
 

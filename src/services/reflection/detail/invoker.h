@@ -7,12 +7,26 @@ namespace Corona::Reflection::detail {
 
 using Invoker = std::function<Value(void*, const std::vector<Value>&)>;
 
+template <class T>
+struct WeakResult {};
+template <class T>
+struct WeakResult<std::weak_ptr<T>> { using Target = T; };
+
 struct FunctionDraft {
     FunctionInfo info;
     std::type_index owner{typeid(void)}, result{typeid(Value)};
     std::vector<Parameter> params;
     Invoker invoke;
     size_t named{};
+    Value (*wrap_object)(const Value&, TypeId){};
+
+    template <class T>
+    static Value wrap(const Value& result, TypeId type) {
+        ObjectRef ref;
+        ref.type_ = type;
+        ref.object_ = result.get<std::weak_ptr<T>>();
+        return ref;
+    }
 };
 
 template <class A>
@@ -33,7 +47,14 @@ FunctionDraft bind_function(std::string name, F fn, std::index_sequence<I...>) {
     draft.info.name = std::move(name);
     draft.info.is_const = T::is_const;
     draft.owner = typeid(C);
-    draft.result = typeid(R);
+    if constexpr (requires { typename WeakResult<R>::Target; }) {
+        using Target = typename WeakResult<R>::Target;
+        static_assert(!std::is_const_v<Target>, "reflected objects must be mutable");
+        draft.result = typeid(Target);
+        draft.wrap_object = &FunctionDraft::wrap<Target>;
+    } else {
+        draft.result = typeid(R);
+    }
     draft.params = {Parameter{"", typeid(std::tuple_element_t<I, Args>)}...};
     if constexpr (T::supported) {
         if (fn) draft.invoke = [fn]([[maybe_unused]] void* object, [[maybe_unused]] const std::vector<Value>& values) -> Value {

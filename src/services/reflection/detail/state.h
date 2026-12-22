@@ -12,6 +12,7 @@ struct Entry {
     std::shared_ptr<const FunctionInfo> info;
     std::vector<Parameter> params;
     Invoker invoke;
+    std::function<bool(const void*)> alive;
 };
 
 struct Batch {

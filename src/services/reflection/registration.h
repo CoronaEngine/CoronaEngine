@@ -16,6 +16,7 @@ struct PropertyDraft {
 
 struct TypeDraft {
     TypeInfo info;
+    std::function<bool(const void*)> alive;
     std::type_index type{typeid(void)}, underlying{typeid(void)};
     std::vector<std::type_index> field_types;
     std::vector<FunctionDraft> methods;
@@ -49,8 +50,13 @@ class Registration {
     }
 
     template <class T>
-    Registration& object_type(std::string name) {
-        return declare<T>(std::move(name), TypeKind::Object);
+    Registration& object_type(std::string name, bool (*alive)(const T&) = nullptr) {
+        declare<T>(std::move(name), TypeKind::Object);
+        // SDK handles can become invalid before their owning C++ wrapper expires.
+        if (alive) {
+            types_.back().alive = [alive](const void* ptr) { return alive(*static_cast<const T*>(ptr)); };
+        }
+        return *this;
     }
 
     template <class T>

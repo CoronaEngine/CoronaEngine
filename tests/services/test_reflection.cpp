@@ -35,6 +35,31 @@ void registration_lifetime() {
     check(!owner.ok());
 }
 
+void typed_references() {
+    struct Item { int count() const { return 3; } };
+    static std::weak_ptr<Item> target;
+    auto item = std::make_shared<Item>();
+    target = item;
+    Registry registry;
+    Registration hidden;
+    hidden.object_type<Item>("Item");
+    hidden.function("lookup", +[] { return target; }).expose_to_scripts();
+    check(!registry.commit(std::move(hidden)).ok());
+
+    Registration batch;
+    batch.object_type<Item>("Item").expose_to_scripts()
+        .property("count", &Item::count).expose_to_scripts();
+    batch.function("lookup", +[] { return target; }).expose_to_scripts();
+    auto owner = registry.commit(std::move(batch));
+    check(owner.ok());
+    auto type = registry.find_type("Item");
+    check(registry.find_function("lookup")->return_type == type->id);
+    auto ref = registry.invoke("lookup", {}).value().get<ObjectRef>();
+    check(ref.type_id() == type->id && registry.get(ref, "count").value().get<int>() == 3);
+    item.reset();
+    check(registry.get(ref, "count").code() == ErrorCode::Object);
+}
+
 void dynamic_field() {
     struct Box { Value item; };
     Registry registry;
@@ -337,6 +362,7 @@ void shutdown() {
 
 int main() try {
     registration_lifetime();
+    typed_references();
     dynamic_field();
     registration();
     invocation();

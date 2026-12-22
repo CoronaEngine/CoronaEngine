@@ -134,6 +134,8 @@ CallResult Registry::dispatch(FunctionId id, const ObjectRef* ref, const Argumen
     auto object = ref ? ref->object_.lock() : nullptr;
     if (ref && !object) return {ErrorCode::Object, "expired object", info.name};
     try {
+        if (active->alive && !active->alive(object.get()))
+            return {ErrorCode::Object, "expired object", info.name};
         return execute(*active, object.get(), args, ctx);
     } catch (const std::exception& e) {
         return {ErrorCode::Exception, e.what(), info.name};

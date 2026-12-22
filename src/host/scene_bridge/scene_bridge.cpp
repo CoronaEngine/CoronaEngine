@@ -11,8 +11,9 @@
 
 #include <cmath>
 #include <filesystem>
+#include <limits>
+#include <memory>
 #include <mutex>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -32,16 +33,73 @@ struct ActorEventState {
     bool animation_finished{false};
 };
 
-std::unordered_map<std::uint32_t, ActorEventState> actor_event_states;
+// The bridge table owns each object. All languages refer to the same entry,
+// and erasing an entry expires every outstanding reflected weak reference.
+struct Vec3 {
+    double x, y, z;
+
+    ktm::fvec3 native() const {
+        auto component = [](double v) {
+            if (!std::isfinite(v) || std::abs(v) > (std::numeric_limits<float>::max)())
+                throw std::invalid_argument("invalid vector component");
+            return static_cast<float>(v);
+        };
+        return {component(x), component(y), component(z)};
+    }
+};
 
 struct ActorEntry {
-    std::uint32_t scene = 0;
+    uint32_t scene, id;
     Actor actor;
+    ActorEventState events{};
+
+    uint32_t identity() const { return id; }
+    std::string name() const { return actor.name(); }
+    std::string guid() const { return actor.guid(); }
+    bool visible() const { return actor.visible(); }
+    Vec3 position() const {
+        auto p = actor.transform().position;
+        return {p.x, p.y, p.z};
+    }
+    void rename(const std::string&);
+    void show(bool);
+    void move(Vec3);
+    void destroy();
 };
 
 struct CameraEntry {
-    std::uint32_t scene = 0;
+    uint32_t scene, id;
     Camera camera;
+
+    uint32_t identity() const { return id; }
+    double fov() const { return camera.pose().fov; }
+    Vec3 position() const {
+        auto p = camera.pose().position;
+        return {p.x, p.y, p.z};
+    }
+    void set_fov(double);
+    void move(Vec3);
+    void activate();
+    void destroy();
+};
+
+struct SceneEntry {
+    uint32_t id;
+    Scene scene;
+
+    uint32_t identity() const { return id; }
+    std::string name() const { return scene.name(); }
+    bool enabled() const { return scene.enabled(); }
+    bool simulation() const { return scene.simulation_enabled(); }
+    uint64_t actor_count() const { return scene.actor_count(); }
+    uint64_t camera_count() const { return scene.camera_count(); }
+    void rename(const std::string&);
+    void set_enabled(bool);
+    void set_simulation(bool);
+    std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&);
+    std::weak_ptr<ActorEntry> actor_by_guid(const std::string&) const;
+    std::weak_ptr<CameraEntry> create_camera();
+    void destroy();
 };
 
 struct ModelEntry {
@@ -53,9 +111,9 @@ struct ModelEntry {
 struct Tables {
     std::mutex mutex;
     std::uint32_t next_id = 1;
-    std::unordered_map<std::uint32_t, Scene> scenes;
-    std::unordered_map<std::uint32_t, ActorEntry> actors;
-    std::unordered_map<std::uint32_t, CameraEntry> cameras;
+    std::unordered_map<std::uint32_t, std::shared_ptr<SceneEntry>> scenes;
+    std::unordered_map<std::uint32_t, std::shared_ptr<ActorEntry>> actors;
+    std::unordered_map<std::uint32_t, std::shared_ptr<CameraEntry>> cameras;
     std::unordered_map<std::uint32_t, ModelEntry> models;
 
     std::uint32_t allocate() { return next_id++; }
@@ -94,10 +152,10 @@ Scene scene_or_throw(std::uint32_t id) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     const auto found = state.scenes.find(id);
-    if (found == state.scenes.end() || !found->second) {
+    if (found == state.scenes.end() || !found->second->scene) {
         fail("unknown scene " + std::to_string(id));
     }
-    return found->second;
+    return found->second->scene;
 }
 
 // 外部（宿主直接调 SDK）创建的 actor 也需要 id：按 ActorId 做惰性登记。
@@ -115,13 +173,13 @@ std::uint32_t actor_id_for(std::uint32_t scene_id, const Actor& actor) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     for (const auto& [id, entry] : state.actors) {
-        if (entry.scene == scene_id && entry.actor && actor &&
-            entry.actor.id().bits == actor.id().bits) {
+        if (entry->scene == scene_id && entry->actor && actor &&
+            entry->actor.id().bits == actor.id().bits) {
             return id;
         }
     }
     const std::uint32_t id = state.allocate();
-    state.actors.emplace(id, ActorEntry{scene_id, actor});
+    state.actors.emplace(id, std::make_shared<ActorEntry>(scene_id, id, actor));
     return id;
 }
 
@@ -129,35 +187,36 @@ std::uint32_t camera_id_for(std::uint32_t scene_id, const Camera& camera) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     for (const auto& [id, entry] : state.cameras) {
-        if (entry.scene == scene_id && entry.camera && camera &&
-            entry.camera.id().bits == camera.id().bits) {
+        if (entry->scene == scene_id && entry->camera && camera &&
+            entry->camera.id().bits == camera.id().bits) {
             return id;
         }
     }
     const std::uint32_t id = state.allocate();
-    state.cameras.emplace(id, CameraEntry{scene_id, camera});
+    state.cameras.emplace(id, std::make_shared<CameraEntry>(scene_id, id, camera));
     return id;
 }
 
-Actor actor_or_throw(std::uint32_t id, std::optional<std::uint32_t> scene = std::nullopt) {
+Actor actor_or_throw(std::uint32_t id, std::uint32_t scene) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     const auto found = state.actors.find(id);
-    if (found == state.actors.end() || !found->second.actor ||
-        (scene && found->second.scene != *scene)) {
+    if (found == state.actors.end() || !found->second->actor ||
+        found->second->scene != scene) {
         fail("unknown actor " + std::to_string(id));
     }
-    return found->second.actor;
+    return found->second->actor;
 }
 
-Camera camera_or_throw(std::uint32_t id) {
+Camera camera_or_throw(std::uint32_t id, std::uint32_t scene) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     const auto found = state.cameras.find(id);
-    if (found == state.cameras.end() || !found->second.camera) {
+    if (found == state.cameras.end() || !found->second->camera ||
+        found->second->scene != scene) {
         fail("unknown camera " + std::to_string(id));
     }
-    return found->second.camera;
+    return found->second->camera;
 }
 
 ModelId model_or_throw(std::uint32_t id) {
@@ -218,7 +277,8 @@ JsonText do_scene_list() {
     Json list = Json::array();
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
-    for (const auto& [id, scene] : state.scenes) {
+    for (const auto& [id, entry] : state.scenes) {
+        const auto& scene = entry->scene;
         if (!scene) {
             continue;
         }
@@ -238,9 +298,12 @@ std::int64_t do_scene_create(const std::string& name) {
     Scene scene = unwrap(Engine::instance().create_scene(desc), "create_scene");
 
     auto& state = tables();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    const std::uint32_t id = state.allocate();
-    state.scenes.emplace(id, scene);
+    std::uint32_t id;
+    {
+        std::lock_guard lock(state.mutex);
+        id = state.allocate();
+        state.scenes.emplace(id, std::make_shared<SceneEntry>(id, scene));
+    }
     // The editor keeps its own scene list; tell it a scene exists now instead of making the user
     // hit refresh.
     emit_scene_changed(id);
@@ -257,13 +320,13 @@ void do_scene_destroy(std::int64_t raw_id) {
         if (found == state.scenes.end()) {
             fail("unknown scene " + std::to_string(id));
         }
-        scene = found->second;
+        scene = found->second->scene;
 
         for (auto it = state.actors.begin(); it != state.actors.end();) {
-            it = it->second.scene == id ? state.actors.erase(it) : std::next(it);
+            it = it->second->scene == id ? state.actors.erase(it) : std::next(it);
         }
         for (auto it = state.cameras.begin(); it != state.cameras.end();) {
-            it = it->second.scene == id ? state.cameras.erase(it) : std::next(it);
+            it = it->second->scene == id ? state.cameras.erase(it) : std::next(it);
         }
         for (auto it = state.models.begin(); it != state.models.end();) {
             it = it->second.scene == id ? state.models.erase(it) : std::next(it);
@@ -279,7 +342,7 @@ std::int64_t do_scene_create_trigger(std::int64_t raw_scene_id, std::int64_t raw
     const auto scene_id = checked_id(raw_scene_id);
     const auto actor = checked_id(raw_actor);
     Scene scene = scene_or_throw(scene_id);
-    Actor target = actor_or_throw(actor);
+    Actor target = actor_or_throw(actor, scene_id);
     const auto id =
         unwrap(scene.create_trigger(target, static_cast<float>(radius), name), "create_trigger");
     return static_cast<std::int64_t>(id);
@@ -294,7 +357,7 @@ JsonText do_scene_poll_triggers(std::int64_t raw_scene_id, std::int64_t raw_obse
     const auto scene_id = checked_id(raw_scene_id);
     const auto observer = checked_id(raw_observer);
     Scene scene = scene_or_throw(scene_id);
-    Actor actor = actor_or_throw(observer);
+    Actor actor = actor_or_throw(observer, scene_id);
     Json list = Json::array();
     for (const auto& event : scene.poll_triggers(actor)) {
         list.push_back(Json{{"id", event.id},
@@ -382,7 +445,7 @@ std::int64_t do_scene_play_sound(std::int64_t raw_scene_id, const JsonText& payl
             fail("sound.source is out of range");
         }
         if (source != 0) {
-            sound.source = actor_or_throw(static_cast<std::uint32_t>(source)).id();
+            sound.source = actor_or_throw(static_cast<std::uint32_t>(source), scene_id).id();
         }
     }
 
@@ -416,7 +479,7 @@ std::int64_t do_scene_request_screenshot(std::int64_t raw_scene_id, const JsonTe
             fail("screenshot.camera is out of range");
         }
         if (camera != 0) {
-            shot.camera = camera_or_throw(static_cast<std::uint32_t>(camera)).id();
+            shot.camera = camera_or_throw(static_cast<std::uint32_t>(camera), scene_id).id();
         }
     }
     if (const auto it = desc.find("render_frames"); it != desc.end()) {
@@ -452,12 +515,12 @@ JsonText do_scene_poll_actor_events(std::int64_t raw_scene) {
     Json list = Json::array();
     std::lock_guard<std::mutex> lock(tables().mutex);
     for (auto& [id, entry] : tables().actors) {
-        if (entry.scene != scene || !entry.actor) continue;
-        const std::string guid = entry.actor.guid();
+        if (entry->scene != scene || !entry->actor) continue;
+        const std::string guid = entry->actor.guid();
         if (guid.empty()) continue;
-        const auto asset = entry.actor.asset_state();
-        const auto animation = entry.actor.animation_state();
-        auto& state = actor_event_states[id];
+        const auto asset = entry->actor.asset_state();
+        const auto animation = entry->actor.animation_state();
+        auto& state = entry->events;
         const bool asset_ready = asset == Corona::Sdk::AssetState::Ready;
         if (asset_ready && !state.asset_ready) {
             list.push_back(Json{{"target", guid}, {"kind", "asset_ready"}});
@@ -484,9 +547,7 @@ JsonText do_actor_list(std::int64_t raw_scene_id) {
     return json_result(list);
 }
 
-std::int64_t do_actor_create(std::int64_t raw_scene_id, const JsonText& payload) {
-    const auto scene_id = checked_id(raw_scene_id);
-    auto desc = decode_json<ActorDesc>(Json::parse(payload.text));
+uint32_t create_actor_entry(uint32_t scene_id, ActorDesc desc) {
     Scene scene = scene_or_throw(scene_id);
 
     if (desc.geometry.has_value() && desc.geometry->model_id != 0) {
@@ -496,14 +557,18 @@ std::int64_t do_actor_create(std::int64_t raw_scene_id, const JsonText& payload)
     }
     Actor actor = unwrap(scene.create_actor(desc), "create_actor");
     emit_scene_changed(scene_id);
-    return static_cast<std::int64_t>(actor_id_for(scene_id, actor));
+    return actor_id_for(scene_id, actor);
+}
+
+std::int64_t do_actor_create(std::int64_t raw_scene_id, const JsonText& payload) {
+    return create_actor_entry(checked_id(raw_scene_id), decode_json<ActorDesc>(Json::parse(payload.text)));
 }
 
 void do_actor_destroy(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
     const auto scene_id = checked_id(raw_scene_id);
     const auto actor_id = checked_id(raw_actor_id);
     Scene scene = scene_or_throw(scene_id);
-    const Actor actor = actor_or_throw(actor_id);
+    const Actor actor = actor_or_throw(actor_id, scene_id);
     check(scene.destroy_actor(actor), "destroy_actor");
 
     auto& state = tables();
@@ -514,7 +579,7 @@ void do_actor_destroy(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
 JsonText do_actor_info(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
     const auto scene_id = checked_id(raw_scene_id);
     const auto actor_id = checked_id(raw_actor_id);
-    const Actor actor = actor_or_throw(actor_id);
+    const Actor actor = actor_or_throw(actor_id, scene_id);
     Json info = actor_json(scene_id, actor);
     info["bounds"] = to_json(actor.bounds());
     info["materials"] = Json::array();
@@ -528,8 +593,7 @@ void do_actor_set_transform(std::int64_t raw_scene, std::int64_t raw_actor, cons
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
     const auto transform = decode_json<Transform>(Json::parse(payload.text));
-    (void)scene;
-    check(actor_or_throw(actor).set_transform(transform), "set_transform");
+    check(actor_or_throw(actor, scene).set_transform(transform), "set_transform");
 }
 
 void do_actor_set_matrix(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
@@ -555,29 +619,25 @@ void do_actor_set_matrix(std::int64_t raw_scene, std::int64_t raw_actor, const J
 JsonText do_actor_transform(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    return json_result(to_json(actor_or_throw(actor).transform()));
+    return json_result(to_json(actor_or_throw(actor, scene).transform()));
 }
 
 void do_actor_set_visible(std::int64_t raw_scene, std::int64_t raw_actor, bool visible) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).set_visible(visible), "set_visible");
+    check(actor_or_throw(actor, scene).set_visible(visible), "set_visible");
 }
 
 void do_actor_set_name(std::int64_t raw_scene, std::int64_t raw_actor, const std::string& name) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).set_name(name), "set_name");
+    check(actor_or_throw(actor, scene).set_name(name), "set_name");
 }
 
 void do_actor_set_materials(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
     const auto materials = Json::parse(payload.text);
-    (void)scene;
     if (!materials.is_array()) {
         fail("materials must be an array");
     }
@@ -586,50 +646,44 @@ void do_actor_set_materials(std::int64_t raw_scene, std::int64_t raw_actor, cons
     for (const Json& entry : materials) {
         overrides.push_back(material_from(entry));
     }
-    check(actor_or_throw(actor).set_material_overrides(overrides), "set_material_overrides");
+    check(actor_or_throw(actor, scene).set_material_overrides(overrides), "set_material_overrides");
 }
 
 JsonText do_actor_bounds(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    return json_result(to_json(actor_or_throw(actor).bounds()));
+    return json_result(to_json(actor_or_throw(actor, scene).bounds()));
 }
 
 JsonText do_actor_asset_state(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    return json_result(to_json(actor_or_throw(actor).asset_state()));
+    return json_result(to_json(actor_or_throw(actor, scene).asset_state()));
 }
 
 JsonText do_actor_animation_state(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    return json_result(to_json(actor_or_throw(actor).animation_state()));
+    return json_result(to_json(actor_or_throw(actor, scene).animation_state()));
 }
 
 JsonText do_actor_mechanics(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    return json_result(to_json(actor_or_throw(actor).mechanics()));
+    return json_result(to_json(actor_or_throw(actor, scene).mechanics()));
 }
 
 void do_actor_set_mechanics(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
     const auto state = decode_json<MechanicsState>(Json::parse(payload.text));
-    (void)scene;
-    check(actor_or_throw(actor).set_mechanics(state), "set_mechanics");
+    check(actor_or_throw(actor, scene).set_mechanics(state), "set_mechanics");
 }
 
 void do_actor_move(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
     const auto input = Json::parse(payload.text);
-    (void)scene;
     if (!input.is_object()) fail("move input must be an object");
     MoveInput move{};
     if (const auto it = input.find("velocity"); it != input.end()) {
@@ -640,14 +694,13 @@ void do_actor_move(std::int64_t raw_scene, std::int64_t raw_actor, const JsonTex
     if (const auto it = input.find("jump"); it != input.end()) move.jump = it->get<bool>();
     if (const auto it = input.find("turn"); it != input.end()) move.turn = it->get<bool>();
     if (const auto it = input.find("facing"); it != input.end()) move.facing = it->get<float>();
-    check(actor_or_throw(actor).move(move), "move");
+    check(actor_or_throw(actor, scene).move(move), "move");
 }
 
 JsonText do_actor_move_state(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    const MoveState state = actor_or_throw(actor).move_state();
+    const MoveState state = actor_or_throw(actor, scene).move_state();
     return json_result(Json{
         {"valid", state.valid},
         {"in_flight", state.in_flight},
@@ -665,9 +718,8 @@ void do_actor_set_foot_plant(std::int64_t raw_scene, std::int64_t raw_actor, con
                              std::int64_t chain_length, double damping, double weight_decay) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
     if (chain_length < 0 || chain_length > 64) fail("chain_length is out of range");
-    check(actor_or_throw(actor).set_foot_plant(bone, static_cast<int>(chain_length),
+    check(actor_or_throw(actor, scene).set_foot_plant(bone, static_cast<int>(chain_length),
                                                static_cast<float>(damping),
                                                static_cast<float>(weight_decay)),
           "set_foot_plant");
@@ -676,45 +728,39 @@ void do_actor_set_foot_plant(std::int64_t raw_scene, std::int64_t raw_actor, con
 void do_actor_clear_foot_plant(std::int64_t raw_scene, std::int64_t raw_actor, const std::string& bone) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).clear_foot_plant(bone), "clear_foot_plant");
+    check(actor_or_throw(actor, scene).clear_foot_plant(bone), "clear_foot_plant");
 }
 
 void do_actor_play_animation(std::int64_t raw_scene, std::int64_t raw_actor, const std::string& clip,
                              double blend_seconds) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).play_animation(clip, static_cast<float>(blend_seconds)),
+    check(actor_or_throw(actor, scene).play_animation(clip, static_cast<float>(blend_seconds)),
           "play_animation");
 }
 
 void do_actor_pause_animation(std::int64_t raw_scene, std::int64_t raw_actor, bool paused) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).pause_animation(paused), "pause_animation");
+    check(actor_or_throw(actor, scene).pause_animation(paused), "pause_animation");
 }
 
 void do_actor_stop_animation(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).stop_animation(), "stop_animation");
+    check(actor_or_throw(actor, scene).stop_animation(), "stop_animation");
 }
 
 void do_actor_set_animation_speed(std::int64_t raw_scene, std::int64_t raw_actor, double speed) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).set_animation_speed(static_cast<float>(speed)), "set_animation_speed");
+    check(actor_or_throw(actor, scene).set_animation_speed(static_cast<float>(speed)), "set_animation_speed");
 }
 
 void do_actor_set_animation_loop(std::int64_t raw_scene, std::int64_t raw_actor, bool loop) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    (void)scene;
-    check(actor_or_throw(actor).set_animation_loop(loop), "set_animation_loop");
+    check(actor_or_throw(actor, scene).set_animation_loop(loop), "set_animation_loop");
 }
 
 JsonText do_camera_list(std::int64_t raw_scene_id) {
@@ -729,10 +775,10 @@ JsonText do_camera_list(std::int64_t raw_scene_id) {
         auto& state = tables();
         std::lock_guard<std::mutex> lock(state.mutex);
         for (const auto& [id, entry] : state.cameras) {
-            if (entry.scene != scene_id || !entry.camera) {
+            if (entry->scene != scene_id || !entry->camera) {
                 continue;
             }
-            const Camera& camera = entry.camera;
+            const Camera& camera = entry->camera;
             list.push_back(Json{{"id", id},
                                 {"active", id == active_id},
                                 {"pose", to_json(camera.pose())},
@@ -743,19 +789,21 @@ JsonText do_camera_list(std::int64_t raw_scene_id) {
     return json_result(list);
 }
 
-std::int64_t do_camera_create(std::int64_t raw_scene_id, const JsonText& payload) {
-    const auto scene_id = checked_id(raw_scene_id);
-    const auto desc = decode_json<CameraDesc>(Json::parse(payload.text));
+uint32_t create_camera_entry(uint32_t scene_id, const CameraDesc& desc) {
     Scene scene = scene_or_throw(scene_id);
     Camera camera = unwrap(scene.create_camera(desc), "create_camera");
-    return static_cast<std::int64_t>(camera_id_for(scene_id, camera));
+    return camera_id_for(scene_id, camera);
+}
+
+std::int64_t do_camera_create(std::int64_t raw_scene_id, const JsonText& payload) {
+    return create_camera_entry(checked_id(raw_scene_id), decode_json<CameraDesc>(Json::parse(payload.text)));
 }
 
 void do_camera_destroy(std::int64_t raw_scene, std::int64_t raw_camera_id) {
     const auto scene = checked_id(raw_scene);
     const auto camera_id = checked_id(raw_camera_id);
     Scene scene_or_fail = scene_or_throw(scene);
-    check(scene_or_fail.destroy_camera(camera_or_throw(camera_id)), "destroy_camera");
+    check(scene_or_fail.destroy_camera(camera_or_throw(camera_id, scene)), "destroy_camera");
 
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -765,8 +813,7 @@ void do_camera_destroy(std::int64_t raw_scene, std::int64_t raw_camera_id) {
 JsonText do_camera_info(std::int64_t raw_scene, std::int64_t raw_camera) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
-    (void)scene;
-    const Camera camera_value = camera_or_throw(camera);
+    const Camera camera_value = camera_or_throw(camera, scene);
     return json_result(Json{{"pose", to_json(camera_value.pose())},
                             {"view", to_json(camera_value.view())},
                             {"projection", to_json(camera_value.projection())}});
@@ -776,31 +823,27 @@ void do_camera_set_pose(std::int64_t raw_scene, std::int64_t raw_camera, const J
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
     const auto pose = decode_json<Pose>(Json::parse(payload.text));
-    (void)scene;
-    check(camera_or_throw(camera).set_pose(pose), "set_pose");
+    check(camera_or_throw(camera, scene).set_pose(pose), "set_pose");
 }
 
 void do_camera_set_view(std::int64_t raw_scene, std::int64_t raw_camera, const JsonText& payload) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
     const auto view = decode_json<View>(Json::parse(payload.text));
-    (void)scene;
-    check(camera_or_throw(camera).set_view(view), "set_view");
+    check(camera_or_throw(camera, scene).set_view(view), "set_view");
 }
 
 void do_camera_set_projection(std::int64_t raw_scene, std::int64_t raw_camera, const JsonText& payload) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
     const auto projection = decode_json<Projection>(Json::parse(payload.text));
-    (void)scene;
-    check(camera_or_throw(camera).set_projection(projection), "set_projection");
+    check(camera_or_throw(camera, scene).set_projection(projection), "set_projection");
 }
 
 JsonText do_camera_vision(std::int64_t raw_scene, std::int64_t raw_camera) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
-    (void)scene;
-    const VisionSettings settings = camera_or_throw(camera).vision();
+    const VisionSettings settings = camera_or_throw(camera, scene).vision();
     return json_result(Json{
         {"render_mode", settings.render_mode},
         {"denoiser", settings.denoiser},
@@ -812,9 +855,8 @@ void do_camera_set_vision(std::int64_t raw_scene, std::int64_t raw_camera, const
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
     const auto desc = Json::parse(payload.text);
-    (void)scene;
     if (!desc.is_object()) fail("vision settings must be an object");
-    Camera camera_value = camera_or_throw(camera);
+    Camera camera_value = camera_or_throw(camera, scene);
     VisionSettings settings = camera_value.vision();
     if (const auto it = desc.find("render_mode"); it != desc.end()) {
         settings.render_mode = it->get<std::string>();
@@ -837,7 +879,7 @@ void do_camera_set_active(std::int64_t raw_scene, std::int64_t raw_camera) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
     Scene scene_value = scene_or_throw(scene);
-    check(scene_value.set_active_camera(camera_or_throw(camera)), "set_active_camera");
+    check(scene_value.set_active_camera(camera_or_throw(camera, scene)), "set_active_camera");
 }
 
 std::int64_t do_model_import(std::int64_t raw_scene_id, const std::string& path, const JsonText& payload) {
@@ -871,6 +913,123 @@ void do_model_release(std::int64_t raw_scene, std::int64_t raw_model_id) {
     state.models.erase(model_id);
 }
 
+template<class Entry>
+std::weak_ptr<Entry> reference(const std::unordered_map<uint32_t, std::shared_ptr<Entry>>& entries, uint32_t id) {
+    std::lock_guard lock(tables().mutex);
+    return entries.at(id);
+}
+
+std::weak_ptr<SceneEntry> get_scene(int64_t id) {
+    auto key = checked_id(id);
+    scene_or_throw(key);
+    return reference(tables().scenes, key);
+}
+
+std::weak_ptr<SceneEntry> create_scene(const std::string& name) {
+    return get_scene(do_scene_create(name));
+}
+
+void SceneEntry::rename(const std::string& name) { do_scene_set_name(id, name); }
+void SceneEntry::set_enabled(bool value) { do_scene_set_enabled(id, value); }
+void SceneEntry::set_simulation(bool value) { do_scene_set_simulation_enabled(id, value); }
+void SceneEntry::destroy() { do_scene_destroy(id); }
+
+std::weak_ptr<ActorEntry> SceneEntry::create_actor(const std::string& name, const std::string& guid) {
+    ActorDesc desc{};
+    corona_actor_desc_default(&desc);
+    desc.name = name;
+    desc.guid = guid;
+    return reference(tables().actors, create_actor_entry(id, std::move(desc)));
+}
+
+std::weak_ptr<ActorEntry> SceneEntry::actor_by_guid(const std::string& guid) const {
+    auto actor = scene.actor_by_guid(guid);
+    if (!actor) fail("unknown actor guid " + guid);
+    return reference(tables().actors, actor_id_for(id, actor));
+}
+
+std::weak_ptr<CameraEntry> SceneEntry::create_camera() {
+    CameraDesc desc{};
+    corona_camera_desc_default(&desc);
+    return reference(tables().cameras, create_camera_entry(id, desc));
+}
+
+void ActorEntry::rename(const std::string& name) { do_actor_set_name(scene, id, name); }
+void ActorEntry::show(bool value) { do_actor_set_visible(scene, id, value); }
+void ActorEntry::destroy() { do_actor_destroy(scene, id); }
+void ActorEntry::move(Vec3 p) {
+    auto transform = actor.transform();
+    transform.position = p.native();
+    check(actor.set_transform(transform), "set_transform");
+}
+
+void CameraEntry::set_fov(double value) {
+    if (!(value > 0 && value < 180)) fail("fov must be between 0 and 180 degrees");
+    auto pose = camera.pose();
+    pose.fov = static_cast<float>(value);
+    check(camera.set_pose(pose), "set_pose");
+}
+
+void CameraEntry::move(Vec3 p) {
+    auto pose = camera.pose();
+    pose.position = p.native();
+    check(camera.set_pose(pose), "set_pose");
+}
+
+void CameraEntry::activate() { do_camera_set_active(scene, id); }
+void CameraEntry::destroy() { do_camera_destroy(scene, id); }
+
+bool scene_alive(uint32_t id) {
+    auto& state = tables();
+    std::lock_guard lock(state.mutex);
+    const auto it = state.scenes.find(id);
+    return it != state.scenes.end() && it->second->scene;
+}
+
+void register_scene_objects(Reflection::Registration& batch) {
+    batch.value_type<Vec3>("Vec3").expose_to_scripts().expose_to_editor()
+        .field("x", &Vec3::x).expose_to_scripts().expose_to_editor()
+        .field("y", &Vec3::y).expose_to_scripts().expose_to_editor()
+        .field("z", &Vec3::z).expose_to_scripts().expose_to_editor();
+    batch.function("vec3", +[](double x, double y, double z) { return Vec3{x, y, z}; })
+        .param("x", 0.).param("y", 0.).param("z", 0.).expose_to_scripts();
+
+    batch.object_type<ActorEntry>("Actor", [](const ActorEntry& item) {
+        return scene_alive(item.scene) && item.actor;
+    }).expose_to_scripts().expose_to_editor()
+        .property("id", &ActorEntry::identity).expose_to_scripts()
+        .property("guid", &ActorEntry::guid).expose_to_scripts().expose_to_editor()
+        .property("name", &ActorEntry::name, &ActorEntry::rename).expose_to_scripts().expose_to_editor()
+        .property("visible", &ActorEntry::visible, &ActorEntry::show).expose_to_scripts().expose_to_editor()
+        .property("position", &ActorEntry::position, &ActorEntry::move).expose_to_scripts().expose_to_editor()
+        .method("destroy", &ActorEntry::destroy).expose_to_scripts();
+
+    batch.object_type<CameraEntry>("Camera", [](const CameraEntry& item) {
+        return scene_alive(item.scene) && item.camera;
+    }).expose_to_scripts().expose_to_editor()
+        .property("id", &CameraEntry::identity).expose_to_scripts()
+        .property("position", &CameraEntry::position, &CameraEntry::move).expose_to_scripts().expose_to_editor()
+        .property("fov", &CameraEntry::fov, &CameraEntry::set_fov).meta("unit", "degrees").expose_to_scripts().expose_to_editor()
+        .method("activate", &CameraEntry::activate).expose_to_scripts()
+        .method("destroy", &CameraEntry::destroy).expose_to_scripts();
+
+    batch.object_type<SceneEntry>("Scene", [](const SceneEntry& item) {
+        return static_cast<bool>(item.scene);
+    }).expose_to_scripts().expose_to_editor()
+        .property("id", &SceneEntry::identity).expose_to_scripts()
+        .property("name", &SceneEntry::name, &SceneEntry::rename).expose_to_scripts().expose_to_editor()
+        .property("enabled", &SceneEntry::enabled, &SceneEntry::set_enabled).expose_to_scripts().expose_to_editor()
+        .property("simulation_enabled", &SceneEntry::simulation, &SceneEntry::set_simulation).expose_to_scripts().expose_to_editor()
+        .property("actor_count", &SceneEntry::actor_count).expose_to_scripts().expose_to_editor()
+        .property("camera_count", &SceneEntry::camera_count).expose_to_scripts().expose_to_editor()
+        .method("create_actor", &SceneEntry::create_actor).param("name", "").param("guid", "").expose_to_scripts()
+        .method("actor_by_guid", &SceneEntry::actor_by_guid).param("guid").expose_to_scripts()
+        .method("create_camera", &SceneEntry::create_camera).expose_to_scripts()
+        .method("destroy", &SceneEntry::destroy).expose_to_scripts();
+    batch.function("engine.create_scene", &create_scene).param("name", "").expose_to_scripts();
+    batch.function("scene.get", &get_scene).param("scene").expose_to_scripts();
+}
+
 }  // namespace
 
 bool register_scene_bridge() { return register_scene_bridge(Reflection::runtime_registry()); }
@@ -880,6 +1039,7 @@ bool register_scene_bridge(Reflection::Registry& registry) {
         return false;
     }
     Reflection::Registration batch;
+    register_scene_objects(batch);
     // ---- engine ---------------------------------------------------------------
     batch.function("engine.info", &do_engine_info).expose_to_scripts();
     batch.function("engine.exit", &do_engine_exit).expose_to_scripts();
