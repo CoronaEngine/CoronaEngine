@@ -55,7 +55,7 @@ cef/dynamic_bridge.cpp
 corona_add_system(ui
     SOURCES ${UI_SYSTEM_SOURCES}
     DEPENDENCIES
-        corona::dynamic_binding
+        corona::reflection
         corona::events
         corona::host_services
         corona-gpu-runtime

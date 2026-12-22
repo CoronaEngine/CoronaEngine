@@ -65,7 +65,7 @@ function(corona_add_engine_app)
         corona::sdk_full
         corona::scene_bridge
         corona::engine
-        corona::dynamic_binding
+        corona::reflection
         corona::host::plugin_host
         nlohmann_json::nlohmann_json
     )

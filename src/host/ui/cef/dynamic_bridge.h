@@ -1,11 +1,11 @@
 #pragma once
 
-// UI 侧动态绑定入口：运行时值容器与注册表在 services/dynamic_binding/dynamic_binding.h，
-// 这里保留 UI 的历史名字，并额外提供 renderer 线程上的同步入口。
-
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <services/reflection/reflection.h>
 
 namespace Corona::Systems::UI {
+
+/// 编辑器模块持有返回的注册凭据，生命周期独立于页面导航。
+[[nodiscard]] Reflection::RegistrationResult register_editor_ui_functions(Reflection::Registry& registry);
 
 /// 安装动态事件 sink：页面里由 `window.__coronaEmit(name, payload)` 接收。
 /// sink 在调用线程同步执行，实际的 JS 执行会投递到浏览器 UI 线程。

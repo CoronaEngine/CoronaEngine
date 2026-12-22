@@ -3,7 +3,7 @@
 // 这里不 import 模块：模块入口编译在 UI 目标里、运行需要 CEF 运行时。派发逻辑与模块的
 // dynamic_call 是同一个函数，所以覆盖到的是真实路径。
 
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <host/host_dynamic.h>
 #include "dynamic_bindings.h"
 #include <host/plugin_host/plugin_host.h>
 #include <host/script/plugin_runtime.h>
@@ -32,7 +32,7 @@ void check(bool condition, const char* what) {
 }  // namespace
 
 int main() {
-    using namespace Corona::DynamicBinding;
+    using namespace Corona::Reflection;
 
     Corona::Host::PluginContext plugin_context("dynamic-test");
     cp_plugin_environment environment{};
@@ -46,25 +46,17 @@ int main() {
         ~RuntimeGuard() { Corona::Script::Python::Plugin::uninstall_host_api(); }
     } runtime_guard;
 
-    DynamicFuncDesc ping;
-    ping.name = "ping";
-    ping.params = {param<std::string>("message")};
-    ping.callback = [](const DynamicArgs& args) {
-        return DynamicValue{std::string{"pong: "} + std::get<std::string>(args[0])};
-    };
-    check(register_dynamic_function(std::move(ping)), "register ping");
-
-    DynamicFuncDesc sum;
-    sum.name = "sum";
-    sum.params = {param<std::int64_t>("a"), param<std::int64_t>("b", std::int64_t{10})};
-    sum.callback = [](const DynamicArgs& args) {
-        return DynamicValue{std::get<std::int64_t>(args[0]) + std::get<std::int64_t>(args[1])};
-    };
-    check(register_dynamic_function(std::move(sum)), "register sum");
+    auto& registry = runtime_registry();
+    auto ping = Corona::Host::register_host_dynamic_functions(registry);
+    check(ping.ok(), "register host ping");
+    Registration batch;
+    batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
+        .param("a").param("b", std::int64_t{10}).expose_to_scripts();
+    auto functions = registry.commit(std::move(batch));
+    check(functions.ok(), "register sum");
 
     Py_Initialize();
 
-    Corona::Script::Python::call_dynamic;
 
     // 字符串往返。
     {
@@ -100,6 +92,12 @@ int main() {
             threw = true;
         }
         check(threw, "type mismatch raises");
+    }
+
+    {
+        auto result = Corona::Script::Python::call_dynamic(
+            "sum", nb::make_tuple(nb::int_(5), nb::none()));
+        check(nb::cast<std::int64_t>(result) == 15, "Python None keeps the default");
     }
 
     if (g_failures == 0) {

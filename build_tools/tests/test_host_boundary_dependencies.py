@@ -121,6 +121,8 @@ def test_script_plugin_is_engine_independent():
         "corona::scene_bridge",
         "corona::host_services",
         "corona::dynamic_binding",
+        "corona::reflection",
+        "corona_reflection",
         "corona::host::editor",
         "corona::system::ui",
         "corona::system::geometry",
@@ -255,3 +257,17 @@ def test_moved_host_paths_do_not_survive():
                 if any(pattern.search(line) for pattern in compiled):
                     found.append(f"{path.relative_to(REPO_ROOT).as_posix()}:{line_number}: {line.strip()}")
     assert not found, "stale host paths remain:\n" + "\n".join(found)
+
+
+def test_single_reflection_implementation():
+    assert not (REPO_ROOT / "src/services/dynamic_binding").exists()
+    retired = ("DynamicFunctionRegistry", "DynamicFuncDesc", "services/dynamic_binding/",
+               "corona::dynamic_binding", "corona_dynamic_binding", "prepare_arguments(")
+    for root in ("src", "tests", "build_tools"):
+        for path in (REPO_ROOT / root).rglob("*"):
+            if path.name != "CMakeLists.txt" and path.suffix not in {".cmake", ".h", ".cpp", ".hpp", ".cc"}:
+                continue
+            if path.is_file():
+                source = _text(path)
+                for marker in retired:
+                    assert marker not in source, (path, marker)

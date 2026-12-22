@@ -4,7 +4,7 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <kernel/system/system_base.h>
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <host/host_dynamic.h>
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
 #include <services/host_services/signal_mailbox.h>
@@ -349,49 +349,28 @@ int main() {
 
     // Dynamic-function enumeration/call and host service bridges.
     {
-        using namespace Corona::DynamicBinding;
-        DynamicFunctionRegistry::instance().clear();
-
-        DynamicFuncDesc ping;
-        ping.name = "ping";
-        ping.params = {param<std::string>("message")};
-        ping.callback = [](const DynamicArgs& args) {
-            return DynamicValue{std::string{"pong: "} + std::get<std::string>(args[0])};
-        };
-        DynamicFuncDesc sum;
-        sum.name = "sum";
-        sum.params = {param<std::int64_t>("a"), param<std::int64_t>("b", std::int64_t{10})};
-        sum.callback = [](const DynamicArgs& args) {
-            return DynamicValue{std::get<std::int64_t>(args[0]) +
-                                std::get<std::int64_t>(args[1])};
-        };
-        DynamicFuncDesc echo_json;
-        echo_json.name = "echo_json";
-        echo_json.params = {param<JsonText>("value")};
-        echo_json.callback = [](const DynamicArgs& args) { return args[0]; };
-        DynamicFuncDesc flip;
-        flip.name = "flip";
-        flip.params = {param<bool>("value")};
-        flip.callback = [](const DynamicArgs& args) {
-            return DynamicValue{!std::get<bool>(args[0])};
-        };
-        DynamicFuncDesc half;
-        half.name = "half";
-        half.params = {param<double>("value")};
-        half.callback = [](const DynamicArgs& args) {
-            return DynamicValue{std::get<double>(args[0]) / 2.0};
-        };
-        DynamicFuncDesc boom;
-        boom.name = "boom";
-        boom.callback = [](const DynamicArgs&) -> DynamicValue {
-            throw std::runtime_error("boom");
-        };
-        check(register_dynamic_function(std::move(ping)), "register ping");
-        check(register_dynamic_function(std::move(sum)), "register sum");
-        check(register_dynamic_function(std::move(echo_json)), "register echo_json");
-        check(register_dynamic_function(std::move(flip)), "register flip");
-        check(register_dynamic_function(std::move(half)), "register half");
-        check(register_dynamic_function(std::move(boom)), "register boom");
+        using namespace Corona::Reflection;
+        auto& registry = runtime_registry();
+        auto ping = Corona::Host::register_host_dynamic_functions(registry);
+        check(ping.ok(), "register host ping");
+        Registration batch;
+        batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
+            .param("a").param("b", std::int64_t{10}).expose_to_scripts();
+        batch.function("echo_json", +[](JsonText value) { return value; })
+            .param("value").expose_to_scripts();
+        batch.function("flip", +[](bool value) { return !value; })
+            .param("value").expose_to_scripts();
+        batch.function("half", +[](double value) { return value / 2.0; })
+            .param("value").expose_to_scripts();
+        batch.function("boom", +[] { throw std::runtime_error("boom"); }).expose_to_scripts();
+        batch.function("internal", +[] { return true; });
+        batch.function("small", +[] { return std::uint32_t{42}; }).expose_to_scripts();
+        auto functions = registry.commit(std::move(batch));
+        check(functions.ok(), "register test functions");
+        auto info = registry.find_function("ping");
+        check(info && info->params.size() == 1 && info->params[0].name == "message" &&
+                  info->return_type == registry.find_type("string")->id,
+              "production ping signature is reflected");
 
         PluginContext context("dynamic-test");
         const cp_host_api* api = context.api();
@@ -557,7 +536,30 @@ int main() {
         Corona::Host::set_show_window_handler({});
 
         api->log(context.token(), CP_LOG_INFO, "host API log test");
-        DynamicFunctionRegistry::instance().clear();
+        {
+            cp_value malformed{};
+            malformed.type = CP_VALUE_STRING;
+            malformed.text_size = 1;
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "unknown", {malformed}, outcome);
+            check(outcome.status == CP_NOT_FOUND && outcome.call_count == 1,
+                  "unknown function takes precedence over invalid argument payload");
+        }
+        check(!has_name(names, "internal"), "internal function is hidden from plugins");
+        DynamicOutcome hidden;
+        (void)call_dynamic(api, context.token(), "internal", {}, hidden);
+        check(hidden.status == CP_NOT_FOUND, "hidden name cannot be invoked");
+        DynamicOutcome small;
+        (void)call_dynamic(api, context.token(), "small", {}, small);
+        check(small.result_type == CP_VALUE_INT && small.integer_value == 42, "typed uint32 result");
+        ping.reset();
+        names.clear();
+        api->visit_dynamic_functions(context.token(), &collect_dynamic_name, &names);
+        check(!has_name(names, "ping") && has_name(names, "sum"), "unregister only this batch");
+        DynamicOutcome removed;
+        (void)call_dynamic(api, context.token(), "ping", {}, removed);
+        check(removed.call_count == 1 && removed.status == CP_NOT_FOUND, "removed ping unavailable");
+        check(info && !registry.invoke(info->id, {Value("hi")}).ok(), "old ping id invalid");
     }
 
     const auto log_path = std::filesystem::temp_directory_path() / "corona_plugin_host_test.log";

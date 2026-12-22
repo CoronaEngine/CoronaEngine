@@ -15,7 +15,7 @@ std::optional<int> bootstrap_process(int argc, char* argv[]);
 
 /// Register the dynamic functions and engine system providers of the host.
 /// Must be called before engine.initialize().
-void register_modules();
+bool register_modules(std::string* error);
 
 /// Load configured plugin modules after host modules are registered and before
 /// engine.initialize(). A listed enabled plugin that fails to load fails startup.

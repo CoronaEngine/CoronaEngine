@@ -1,5 +1,6 @@
 add_executable(corona_python_dynamic_binding_tests
     test_python_dynamic_binding.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
 )
 target_include_directories(corona_python_dynamic_binding_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
@@ -8,7 +9,7 @@ target_include_directories(corona_python_dynamic_binding_tests PRIVATE
 target_link_libraries(corona_python_dynamic_binding_tests PRIVATE
     corona_python_plugin_core
     corona::host::plugin_host
-    corona::dynamic_binding
+    corona::reflection
     Python::Python
 )
 add_test(NAME PythonDynamicBindingTests COMMAND corona_python_dynamic_binding_tests)

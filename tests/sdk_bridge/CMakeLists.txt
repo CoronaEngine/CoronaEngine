@@ -1,5 +1,6 @@
 add_executable(corona_sdk_bridge_dispatch_tests
     test_bridge_dispatch.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
 )
 target_include_directories(corona_sdk_bridge_dispatch_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
@@ -7,7 +8,7 @@ target_include_directories(corona_sdk_bridge_dispatch_tests
 )
 target_link_libraries(corona_sdk_bridge_dispatch_tests
     PRIVATE corona::scene_bridge
-            corona::dynamic_binding
+            corona::reflection
             nlohmann_json::nlohmann_json
 )
 if(COMMAND corona_resource_copy_runtime_dlls)

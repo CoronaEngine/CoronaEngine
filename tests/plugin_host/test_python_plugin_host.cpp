@@ -7,7 +7,7 @@
 
 #include <core/engine.h>
 #include <core/engine_extensions.h>
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <host/host_dynamic.h>
 
 #include <chrono>
 #include <cstdio>
@@ -73,15 +73,8 @@ int main() {
     _putenv_s("PATH", "C:\\Windows\\System32;C:\\Windows");
 
     clear_engine_system_providers();
-    DynamicBinding::DynamicFunctionRegistry::instance().clear();
-    DynamicBinding::DynamicFuncDesc ping;
-    ping.name = "ping";
-    ping.params = {DynamicBinding::param<std::string>("message")};
-    ping.callback = [](const DynamicBinding::DynamicArgs& args) {
-        return DynamicBinding::DynamicValue{
-            std::string{"pong: "} + std::get<std::string>(args[0])};
-    };
-    check(DynamicBinding::register_dynamic_function(std::move(ping)), "register ping");
+    auto ping = Host::register_host_dynamic_functions(Reflection::runtime_registry());
+    check(ping.ok(), "register host ping");
 
     Host::PluginHost host;
     std::string error;
@@ -158,7 +151,7 @@ int main() {
     system.reset();
     host.shutdown();
     clear_engine_system_providers();
-    DynamicBinding::DynamicFunctionRegistry::instance().clear();
+    ping.reset();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);

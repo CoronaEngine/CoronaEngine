@@ -181,11 +181,10 @@ int main(int argc, char* argv[]) {
 
     g_engine = &engine;
 
-    Corona::Host::register_modules();
-
     std::string plugin_error;
-    if (!Corona::Host::load_plugins(startup, &plugin_error)) {
-        CFW_LOG_ERROR("[Main] Failed to load plugins: {}", plugin_error);
+    if (!Corona::Host::register_modules(&plugin_error) ||
+        !Corona::Host::load_plugins(startup, &plugin_error)) {
+        CFW_LOG_ERROR("[Main] Failed to register host modules or load plugins: {}", plugin_error);
         CFW_LOG_FLUSH();
         Corona::Host::shutdown_plugins();
 #ifdef _WIN32

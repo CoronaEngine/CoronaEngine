@@ -6,7 +6,6 @@
 
 #include <cstdio>
 #include <string>
-#include <limits>
 
 namespace {
 
@@ -22,8 +21,6 @@ void check(bool condition, const char* what, int line) {
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
 using Corona::Sdk::Bridge::actor_desc_from;
-using Corona::Sdk::Bridge::as_int;
-using Corona::Sdk::Bridge::as_id;
 using Corona::Sdk::Bridge::Json;
 using Corona::Sdk::Bridge::material_from;
 using Corona::Sdk::Bridge::to_json;
@@ -138,62 +135,6 @@ void test_material_partial() {
     CHECK(!material.roughness.has_value());
 }
 
-void test_integral_only() {
-    using Corona::DynamicBinding::DynamicValue;
-    CHECK(as_int(DynamicValue{7.0}) == 7);
-
-    for (const auto bad : {7.5, -0.25}) {
-        bool threw = false;
-        try {
-            (void)as_int(DynamicValue{bad});
-        } catch (const std::exception&) {
-            threw = true;
-        }
-        CHECK(threw);
-    }
-
-    bool nan_threw = false;
-    try {
-        (void)as_int(DynamicValue{std::numeric_limits<double>::quiet_NaN()});
-    } catch (const std::exception&) {
-        nan_threw = true;
-    }
-    CHECK(nan_threw);
-}
-
-void test_id_range() {
-    using Corona::DynamicBinding::DynamicValue;
-    CHECK(as_id(DynamicValue{std::int64_t{0}}) == 0u);
-    CHECK(as_id(DynamicValue{std::int64_t{7}}) == 7u);
-    CHECK(as_id(DynamicValue{3.0}) == 3u);
-
-    for (const auto bad : {std::int64_t{-1}, std::int64_t{4294967296}}) {
-        bool threw = false;
-        try {
-            (void)as_id(DynamicValue{bad});
-        } catch (const std::exception&) {
-            threw = true;
-        }
-        CHECK(threw);
-    }
-}
-
-void test_argument_extraction() {
-    const Corona::DynamicBinding::DynamicValue integer = std::int64_t{7};
-    CHECK(as_int(integer) == 7);
-
-    const Corona::DynamicBinding::DynamicValue number = 3.0;
-    CHECK(as_int(number) == 3);
-
-    bool threw = false;
-    try {
-        (void)as_int(Corona::DynamicBinding::DynamicValue{std::string{"7"}});
-    } catch (const std::exception&) {
-        threw = true;
-    }
-    CHECK(threw);
-}
-
 }  // namespace
 
 int main() {
@@ -204,11 +145,6 @@ int main() {
     test_material_texture_mapping();
     test_invalid_body();
     test_material_partial();
-    test_argument_extraction();
-    test_argument_extraction();
-    test_id_range();
-    test_id_range();
-    test_integral_only();
 
     if (g_failures == 0) {
         std::printf("SdkBridgeJsonTests: all checks passed\n");

@@ -2,65 +2,10 @@
 
 #include "sdk_schema.h"
 
-#include <cmath>
-#include <limits>
 #include <stdexcept>
 #include <string>
 
 namespace Corona::Sdk::Bridge {
-
-using Corona::DynamicBinding::DynamicValue;
-using Corona::DynamicBinding::JsonText;
-
-std::int64_t as_int(const DynamicValue& value) {
-    if (const auto* integer = std::get_if<std::int64_t>(&value)) {
-        return *integer;
-    }
-    if (const auto* number = std::get_if<double>(&value)) {
-        // JS 只有 double：接受 7.0，拒绝 7.5 / NaN / inf，避免静默截断。
-        if (!std::isfinite(*number) || std::trunc(*number) != *number) {
-            throw std::runtime_error("expected an integer argument");
-        }
-        if (*number < static_cast<double>(std::numeric_limits<std::int64_t>::min()) ||
-            *number > static_cast<double>(std::numeric_limits<std::int64_t>::max())) {
-            throw std::runtime_error("integer is out of range");
-        }
-        return static_cast<std::int64_t>(*number);
-    }
-    throw std::runtime_error("expected an integer argument");
-}
-
-std::uint32_t as_id(const DynamicValue& value) {
-    const std::int64_t number = as_int(value);
-    if (number < 0 || static_cast<std::uint64_t>(number) > 0xFFFFFFFFull) {
-        throw std::runtime_error("id is out of range");
-    }
-    return static_cast<std::uint32_t>(number);
-}
-
-double as_double(const DynamicValue& value) {
-    if (const auto* number = std::get_if<double>(&value)) {
-        return *number;
-    }
-    if (const auto* integer = std::get_if<std::int64_t>(&value)) {
-        return static_cast<double>(*integer);
-    }
-    throw std::runtime_error("expected a numeric argument");
-}
-
-std::string as_string(const DynamicValue& value) {
-    if (const auto* text = std::get_if<std::string>(&value)) {
-        return *text;
-    }
-    throw std::runtime_error("unexpected argument type");
-}
-
-Json as_json(const DynamicValue& value) {
-    if (const auto* text = std::get_if<JsonText>(&value)) {
-        return Json::parse(text->text);
-    }
-    throw std::runtime_error("expected an object argument");
-}
 
 Json to_json(ktm::fvec3 value) { return Json::array({value.x, value.y, value.z}); }
 

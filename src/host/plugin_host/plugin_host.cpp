@@ -3,7 +3,8 @@
 #include <core/engine_extensions.h>
 #include <horizon/core/logging.h>
 #include <kernel/system/system_base.h>
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <host/reflected_numbers.h>
+#include <services/reflection/reflection.h>
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
 #include <services/host_services/signal_mailbox.h>
@@ -247,18 +248,21 @@ extern "C" void CP_CALL cp_host_visit_dynamic_functions(
     if (token_from(plugin_token) == nullptr || visitor == nullptr) {
         return;
     }
-    const auto functions =
-        Corona::DynamicBinding::DynamicFunctionRegistry::instance().snapshot();
-    for (const auto& function : functions) {
-        visitor(user, function.name.c_str());
+    try {
+        for (const auto& name : Reflection::runtime_registry().names({Reflection::Source::Script})) {
+            visitor(user, name.c_str());
+        }
+    } catch (...) {
+        // This ABI entry has no error channel. Never unwind through a plugin.
+        return;
     }
 }
 
 namespace {
 
-bool cp_value_to_dynamic(const cp_value& value, std::optional<Corona::DynamicBinding::DynamicValue>& out,
+bool cp_value_to_dynamic(const cp_value& value, std::optional<Reflection::Value>& out,
                          std::string& error) {
-    using namespace Corona::DynamicBinding;
+    using namespace Corona::Reflection;
     switch (value.type) {
         case CP_VALUE_NULL:
             out.reset();
@@ -291,30 +295,32 @@ bool cp_value_to_dynamic(const cp_value& value, std::optional<Corona::DynamicBin
     }
 }
 
-cp_value dynamic_to_cp_value(const Corona::DynamicBinding::DynamicValue& value) {
-    using namespace Corona::DynamicBinding;
+std::optional<cp_value> dynamic_to_cp_value(const Reflection::Value& value) {
+    using namespace Corona::Reflection;
     cp_value out{};
     out.type = CP_VALUE_NULL;
-    if (std::holds_alternative<std::monostate>(value)) {
+    if (value.is_null() || value.is_void()) {
         return out;
     }
-    if (const auto* boolean = std::get_if<bool>(&value)) {
+    if (const auto* boolean = value.get_if<bool>()) {
         out.type = CP_VALUE_BOOL;
         out.scalar.boolean = *boolean ? 1 : 0;
-    } else if (const auto* integer = std::get_if<std::int64_t>(&value)) {
+    } else if (const auto integer = script_integer(value)) {
         out.type = CP_VALUE_INT;
         out.scalar.integer = *integer;
-    } else if (const auto* number = std::get_if<double>(&value)) {
+    } else if (const auto number = script_number(value)) {
         out.type = CP_VALUE_DOUBLE;
         out.scalar.number = *number;
-    } else if (const auto* text = std::get_if<std::string>(&value)) {
+    } else if (const auto* text = value.get_if<std::string>()) {
         out.type = CP_VALUE_STRING;
         out.text = text->data();
         out.text_size = text->size();
-    } else if (const auto* json = std::get_if<JsonText>(&value)) {
+    } else if (const auto* json = value.get_if<JsonText>()) {
         out.type = CP_VALUE_JSON;
         out.text = json->text.data();
         out.text_size = json->text.size();
+    } else {
+        return std::nullopt;
     }
     return out;
 }
@@ -324,64 +330,59 @@ cp_value dynamic_to_cp_value(const Corona::DynamicBinding::DynamicValue& value) 
 extern "C" cp_status CP_CALL cp_host_dynamic_call(
     void* plugin_token, const char* name, const cp_value* args, size_t arg_count,
     cp_dynamic_result_fn on_result, void* user) {
-    using namespace Corona::DynamicBinding;
+    using namespace Corona::Reflection;
     if (token_from(plugin_token) == nullptr) {
         return CP_INVALID_ARGUMENT;
     }
     if (on_result == nullptr) {
         return CP_INVALID_ARGUMENT;
     }
-    if (name == nullptr) {
-        on_result(user, CP_INVALID_ARGUMENT, nullptr, "dynamic function name is required");
-        return CP_OK;
-    }
-    if (arg_count != 0 && args == nullptr) {
-        on_result(user, CP_INVALID_ARGUMENT, nullptr, "dynamic arguments are missing");
-        return CP_OK;
-    }
-
-    std::optional<DynamicFuncDesc> function;
-    try {
-        function = DynamicFunctionRegistry::instance().find(std::string(name));
-    } catch (const std::exception& error) {
-        on_result(user, CP_INTERNAL, nullptr, error.what());
-        return CP_OK;
-    }
-    if (!function.has_value()) {
-        const std::string message = "unknown function: " + std::string(name);
-        on_result(user, CP_NOT_FOUND, nullptr, message.c_str());
-        return CP_OK;
-    }
-
-    std::vector<std::optional<DynamicValue>> raw;
-    raw.reserve(arg_count);
-    for (size_t index = 0; index < arg_count; ++index) {
-        std::optional<DynamicValue> converted;
-        std::string error;
-        if (!cp_value_to_dynamic(args[index], converted, error)) {
-            on_result(user, CP_INVALID_ARGUMENT, nullptr, error.c_str());
+    // A plugin may throw from its callback. Do not retry a notification already delivered.
+    auto deliver = [&](cp_status status, const cp_value* value, const char* message) noexcept {
+        try {
+            on_result(user, status, value, message);
             return CP_OK;
+        } catch (...) {
+            return CP_INTERNAL;
         }
-        raw.push_back(std::move(converted));
-    }
-
-    std::string argument_error;
-    auto prepared = prepare_arguments(*function, raw, argument_error);
-    if (!prepared.has_value()) {
-        on_result(user, CP_INVALID_ARGUMENT, nullptr, argument_error.c_str());
-        return CP_OK;
-    }
+    };
+    if (!name) return deliver(CP_INVALID_ARGUMENT, nullptr, "dynamic function name is required");
+    if (arg_count && !args) return deliver(CP_INVALID_ARGUMENT, nullptr, "dynamic arguments are missing");
 
     try {
-        const DynamicValue result = function->callback(*prepared);
-        const cp_value converted = dynamic_to_cp_value(result);
-        on_result(user, CP_OK, &converted, nullptr);
+        auto& registry = runtime_registry();
+        const CallContext script{Source::Script};
+        const auto function = registry.find_function(name, script);
+        if (!function) {
+            const std::string message = "unknown function: " + std::string(name);
+            return deliver(CP_NOT_FOUND, nullptr, message.c_str());
+        }
+        Arguments raw(arg_count);
+        for (size_t index = 0; index < arg_count; ++index) {
+            std::string error;
+            if (!cp_value_to_dynamic(args[index], raw[index], error)) {
+                return deliver(CP_INVALID_ARGUMENT, nullptr, error.c_str());
+            }
+        }
+        const auto result = registry.invoke(function->id, raw, script);
+        if (!result.ok()) {
+            cp_status status = CP_INTERNAL;
+            switch (result.code()) {
+                case ErrorCode::MissingFunction:
+                case ErrorCode::Visibility: status = CP_NOT_FOUND; break;
+                case ErrorCode::Argument: status = CP_INVALID_ARGUMENT; break;
+                default: break;
+            }
+            return deliver(status, nullptr, result.error().c_str());
+        }
+        const auto converted = dynamic_to_cp_value(result.value());
+        if (!converted) return deliver(CP_UNSUPPORTED, nullptr, "unsupported script return type");
+        return deliver(CP_OK, &*converted, nullptr);
     } catch (const std::exception& error) {
-        on_result(user, CP_INTERNAL, nullptr, error.what());
+        return deliver(CP_INTERNAL, nullptr, error.what());
     } catch (...) {
-        on_result(user, CP_INTERNAL, nullptr, "dynamic function callback failed");
+        return deliver(CP_INTERNAL, nullptr, "dynamic function callback failed");
     }
-    return CP_OK;
 }
 
 extern "C" int CP_CALL cp_host_signal_take(

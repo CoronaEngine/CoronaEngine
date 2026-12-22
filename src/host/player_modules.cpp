@@ -4,7 +4,6 @@
 
 #include <CoronaEngine.h>
 #include <core/engine_extensions.h>
-#include <horizon/core/logging.h>
 #include <host/scene_bridge/scene_bridge.h>
 #if CORONA_ENABLE_CEF
 #include <host/ui/ui_host.h>
@@ -12,9 +11,12 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace Corona::Host {
 namespace {
+
+Reflection::RegistrationResult host_functions;
 
 PluginHost& process_plugin_host() {
     static PluginHost host;
@@ -33,14 +35,26 @@ std::optional<int> bootstrap_process(int argc, char* argv[]) {
 #endif
 }
 
-void register_modules() {
-    register_host_dynamic_functions();
-    Corona::Sdk::Bridge::register_scene_bridge();
+bool register_modules(std::string* error) {
+    auto& registry = Reflection::runtime_registry();
+    auto functions = register_host_dynamic_functions(registry);
+    if (!functions.ok()) {
+        if (error) *error = functions.error();
+        return false;
+    }
+    if (!Corona::Sdk::Bridge::register_scene_bridge(registry)) {
+        if (error) *error = "scene bridge registration failed";
+        return false;
+    }
 #if CORONA_ENABLE_CEF
     if (!Corona::Systems::UI::register_engine_module()) {
-        CFW_LOG_ERROR("[Main] Failed to register the UI host module");
+        if (error) *error = "UI host module registration failed";
+        Corona::Sdk::Bridge::unregister_scene_bridge();
+        return false;
     }
 #endif
+    host_functions = std::move(functions);
+    return true;
 }
 
 bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* error) {
@@ -49,6 +63,9 @@ bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* err
 
 void shutdown_plugins() {
     process_plugin_host().shutdown();
+    Reflection::runtime_registry().close();
+    Corona::Sdk::Bridge::unregister_scene_bridge();
+    host_functions.reset();
 }
 
 std::uint32_t engine_system_mask() {

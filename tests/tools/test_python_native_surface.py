@@ -96,7 +96,10 @@ def _registered_by_sdk_bridge() -> set[str]:
     names = set()
     for path in (SDK_BRIDGE, EDITOR_BRIDGE):
         text = path.read_text(encoding="utf-8-sig")
-        names.update(re.findall(r'add_typed\(\s*"([\w.]+)"', text))
+        # Only explicitly exported functions can be reached through the script ABI.
+        for declaration in re.finditer(r'\.function\(\s*"([\w.]+)"([^;]*);', text):
+            if ".expose_to_scripts()" in declaration[2]:
+                names.add(declaration[1])
     return names
 
 

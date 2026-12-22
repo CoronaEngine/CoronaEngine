@@ -1,6 +1,7 @@
 #include "dynamic_bridge.h"
 
 #include <services/events/dynamic_events.h>
+#include <host/reflected_numbers.h>
 #include <include/cef_browser.h>
 #include <include/cef_dialog_handler.h>
 #include <include/cef_frame.h>
@@ -11,7 +12,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,8 +28,10 @@
 #include <horizon/core/logging.h>
 
 namespace Corona::Systems::UI {
-using namespace Corona::DynamicBinding;
 namespace {
+using namespace Corona::Reflection;
+
+constexpr CallContext kScript{Source::Script};
 
 constexpr const char* kBridgeObjectName = "coronaNative";
 constexpr const char* kListFunctionName = "__functions";
@@ -35,13 +40,13 @@ constexpr const char* kListFunctionName = "__functions";
 std::mutex g_contexts_mutex;
 std::vector<CefRefPtr<CefV8Context>> g_contexts;
 
-std::string join_names(const std::vector<DynamicFuncDesc>& functions) {
+std::string join_names(const std::vector<std::string>& functions) {
     std::string joined;
     for (const auto& function : functions) {
         if (!joined.empty()) {
             joined += ',';
         }
-        joined += function.name;
+        joined += function;
     }
     return joined;
 }
@@ -89,8 +94,8 @@ CefRefPtr<CefV8Value> parse_json_current(const std::string& text) {
     return result;
 }
 
-/// V8 值 → DynamicValue。对象/数组转成 JsonText，其余不支持的类型返回 false。
-bool from_v8(const CefRefPtr<CefV8Value>& value, DynamicValue& out) {
+/// V8 值 → Value。对象/数组转成 JsonText，其余不支持的类型返回 false。
+bool from_v8(const CefRefPtr<CefV8Value>& value, Value& out) {
     if (!value) {
         return false;
     }
@@ -124,26 +129,32 @@ bool from_v8(const CefRefPtr<CefV8Value>& value, DynamicValue& out) {
     return false;
 }
 
-CefRefPtr<CefV8Value> to_v8(const DynamicValue& value) {
-    if (std::holds_alternative<std::monostate>(value)) {
+CefRefPtr<CefV8Value> to_v8(const Value& value) {
+    if (value.is_void()) {
         return CefV8Value::CreateUndefined();
     }
-    if (const auto* boolean = std::get_if<bool>(&value)) {
+    if (value.is_null()) {
+        return CefV8Value::CreateNull();
+    }
+    if (const auto* boolean = value.get_if<bool>()) {
         return CefV8Value::CreateBool(*boolean);
     }
-    if (const auto* integer = std::get_if<std::int64_t>(&value)) {
+    if (const auto integer = Corona::Host::script_integer(value)) {
         if (*integer >= INT32_MIN && *integer <= INT32_MAX) {
             return CefV8Value::CreateInt(static_cast<int32_t>(*integer));
         }
         return CefV8Value::CreateDouble(static_cast<double>(*integer));
     }
-    if (const auto* number = std::get_if<double>(&value)) {
+    if (const auto number = Corona::Host::script_number(value)) {
         return CefV8Value::CreateDouble(*number);
     }
-    if (const auto* json = std::get_if<JsonText>(&value)) {
+    if (const auto* json = value.get_if<JsonText>()) {
         return parse_json_current(json->text);
     }
-    return CefV8Value::CreateString(std::get<std::string>(value));
+    if (const auto* text = value.get_if<std::string>()) {
+        return CefV8Value::CreateString(*text);
+    }
+    throw std::runtime_error("unsupported script return type");
 }
 
 class DynamicV8Handler final : public CefV8Handler {
@@ -156,27 +167,21 @@ class DynamicV8Handler final : public CefV8Handler {
         (void)object;
 
         const std::string function_name = name.ToString();
-        const auto& registry = DynamicFunctionRegistry::instance();
+        const auto& registry = runtime_registry();
 
         if (function_name == kListFunctionName) {
-            retval = CefV8Value::CreateString(join_names(registry.snapshot()));
+            retval = CefV8Value::CreateString(join_names(registry.names(kScript)));
             return true;
         }
 
-        const auto desc = registry.find(function_name);
-        if (!desc) {
-            exception = CefString(("unknown function: " + function_name).c_str());
-            return true;
-        }
-
-        std::vector<std::optional<DynamicValue>> raw;
+        Arguments raw;
         raw.reserve(arguments.size());
         for (const auto& argument : arguments) {
             if (!argument || argument->IsUndefined() || argument->IsNull()) {
                 raw.push_back(std::nullopt);
                 continue;
             }
-            DynamicValue value;
+            Value value;
             if (!from_v8(argument, value)) {
                 exception = CefString(
                     ("parameter " + std::to_string(raw.size()) + " has an unsupported type").c_str());
@@ -185,17 +190,13 @@ class DynamicV8Handler final : public CefV8Handler {
             raw.push_back(std::move(value));
         }
 
-        std::string error;
-        const auto prepared = prepare_arguments(*desc, raw, error);
-        if (!prepared) {
-            exception = CefString(error.c_str());
-            return true;
-        }
-
-        // 诊断插桩：回调抛出的 C++ 异常若逃出 V8 handler，Chromium 会以 fail-fast 结束进程
-        // （没有 SEH/VEH 记录）。这里捕获并打印真实原因，再把它变成 JS 异常。
         try {
-            retval = to_v8(desc->callback(*prepared));
+            const auto result = registry.invoke(function_name, raw, kScript);
+            if (!result.ok()) {
+                exception = CefString(result.error());
+                return true;
+            }
+            retval = to_v8(result.value());
         } catch (const std::exception& error) {
             std::fprintf(stderr, "[Bridge] callback failed: %s (method=%s)\n", error.what(),
                          function_name.c_str());
@@ -229,12 +230,10 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
         window->SetValue(kBridgeObjectName, bridge, V8_PROPERTY_ATTRIBUTE_NONE);
     }
 
-    const auto functions = DynamicFunctionRegistry::instance().snapshot();
+    const auto functions = runtime_registry().names(kScript);
 
     std::set<std::string> wanted{kListFunctionName};
-    for (const auto& function : functions) {
-        wanted.insert(function.name);
-    }
+    wanted.insert(functions.begin(), functions.end());
 
     std::vector<CefString> existing;
     bridge->GetKeys(existing);
@@ -246,7 +245,7 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
 
     CefRefPtr<CefV8Handler> handler = new DynamicV8Handler();
     for (const auto& function : functions) {
-        bridge->SetValue(function.name, CefV8Value::CreateFunction(function.name, handler),
+        bridge->SetValue(function, CefV8Value::CreateFunction(function, handler),
                          V8_PROPERTY_ATTRIBUTE_NONE);
     }
     bridge->SetValue(kListFunctionName, CefV8Value::CreateFunction(kListFunctionName, handler),
@@ -408,28 +407,15 @@ class PickPathTask final : public CefTask {
     IMPLEMENT_REFCOUNTING(PickPathTask);
 };
 
-void install_file_dialog_function() {
-    DynamicFuncDesc desc;
-    desc.name = "editor.pick_path";
-    desc.params = {param<std::string>("title", ""), param<std::string>("filters", ""),
-                   param<bool>("folder", false)};
-    desc.callback = [](const DynamicArgs& args) -> DynamicValue {
-        const std::string title = args.size() > 0 ? std::get<std::string>(args[0])
-                                                  : std::string("打开");
-        const std::string filters = args.size() > 1
-                                        ? std::get<std::string>(args[1])
-                                        : std::string("scene.ini,*.xml,*.pbrt,*.json");
-        const bool folder = args.size() > 2 && std::holds_alternative<bool>(args[2])
-                                ? std::get<bool>(args[2])
-                                : false;
-        if (CefCurrentlyOn(TID_UI)) {
-            run_pick_path_on_ui_thread(title, filters, folder);
-        } else {
-            CefPostTask(TID_UI, new PickPathTask(title, filters, folder));
-        }
-        return DynamicValue{};
-    };
-    register_dynamic_function(std::move(desc));
+void pick_path(const std::string& title, const std::string& filters, bool folder) {
+    if (!cef_runtime_initialized()) {
+        throw std::runtime_error("editor.pick_path: CEF is not initialized");
+    }
+    if (CefCurrentlyOn(TID_UI)) {
+        run_pick_path_on_ui_thread(title, filters, folder);
+    } else {
+        CefPostTask(TID_UI, new PickPathTask(title, filters, folder));
+    }
 }
 
 std::string editor_panel_title(std::string_view kind) {
@@ -476,21 +462,15 @@ class CreatePanelTask final : public CefTask {
     IMPLEMENT_REFCOUNTING(CreatePanelTask);
 };
 
-void install_editor_panel_function() {
-    DynamicFuncDesc desc;
-    desc.name = "editor.create_panel";
-    desc.params = {param<std::string>("kind", "")};
-    desc.callback = [](const DynamicArgs& args) -> DynamicValue {
-        const std::string kind = args.size() > 0 ? std::get<std::string>(args[0])
-                                                 : std::string{};
-        if (CefCurrentlyOn(TID_UI)) {
-            create_editor_panel_on_ui_thread(kind);
-        } else {
-            CefPostTask(TID_UI, new CreatePanelTask(kind));
-        }
-        return DynamicValue{};
-    };
-    register_dynamic_function(std::move(desc));
+void create_editor_panel(const std::string& kind) {
+    if (!cef_runtime_initialized()) {
+        throw std::runtime_error("editor.create_panel: CEF is not initialized");
+    }
+    if (CefCurrentlyOn(TID_UI)) {
+        create_editor_panel_on_ui_thread(kind);
+    } else {
+        CefPostTask(TID_UI, new CreatePanelTask(kind));
+    }
 }
 
 class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
@@ -500,13 +480,6 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
                           CefRefPtr<CefV8Context> context) override {
         (void)browser;
         (void)frame;  // events dispatch through the live browser main frame, not this callback
-        // CEF is up by the time a context exists, so this is the earliest safe place to hand the
-        // page a native file dialog.
-        static std::once_flag file_dialog_registered;
-        std::call_once(file_dialog_registered, [] {
-            install_file_dialog_function();
-            install_editor_panel_function();
-        });
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
             g_contexts.push_back(context);
@@ -535,6 +508,19 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 };
 
 }  // namespace
+
+Reflection::RegistrationResult register_editor_ui_functions(Reflection::Registry& registry) {
+    Reflection::Registration batch;
+    batch.function("editor.pick_path", &pick_path)
+        .param("title", std::string{})
+        .param("filters", std::string{})
+        .param("folder", false)
+        .expose_to_scripts();
+    batch.function("editor.create_panel", &create_editor_panel)
+        .param("kind", std::string{})
+        .expose_to_scripts();
+    return registry.commit(std::move(batch));
+}
 
 void install_dynamic_event_sink() {
     Corona::Events::set_dynamic_event_sink(
