@@ -233,6 +233,29 @@ function(corona_install_runtime_deps target_name)
                     )
                 endif()
             endif()
+
+            # CPython extension modules (.pyd) live in python-runtime/DLLs and
+            # search their own directory for support DLLs such as libssl/libffi.
+            # The plugin root still needs python313.dll for the module loader, so
+            # keep that copy and additionally place the Python DLL set where
+            # extension imports expect it.
+            if(WIN32 AND _CORONA_DEPS)
+                set(_CORONA_PY_RUNTIME_DLLS ${_CORONA_DEPS})
+                list(FILTER _CORONA_PY_RUNTIME_DLLS INCLUDE REGEX "\\.dll$")
+                if(_CORONA_PY_RUNTIME_DLLS)
+                    add_custom_command(
+                        TARGET ${target_name}
+                        POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E make_directory
+                            "${_CORONA_PY_RUNTIME_DIR}/DLLs"
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                            ${_CORONA_PY_RUNTIME_DLLS}
+                            "${_CORONA_PY_RUNTIME_DIR}/DLLs"
+                        COMMENT "[Corona:RuntimeDeps] Copy Python support DLLs into runtime DLLs -> ${target_name}"
+                        VERBATIM
+                    )
+                endif()
+            endif()
         endif()
     endif()
 

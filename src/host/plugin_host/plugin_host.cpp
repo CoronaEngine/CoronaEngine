@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -46,8 +47,23 @@ struct PluginHostToken {
 
 namespace {
 
+std::mutex& token_registry_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+
+std::unordered_set<PluginHostToken*>& live_tokens() {
+    static std::unordered_set<PluginHostToken*> tokens;
+    return tokens;
+}
+
 PluginHostToken* token_from(void* plugin_token) {
-    return static_cast<PluginHostToken*>(plugin_token);
+    if (plugin_token == nullptr) {
+        return nullptr;
+    }
+    auto* token = static_cast<PluginHostToken*>(plugin_token);
+    std::lock_guard lock(token_registry_mutex());
+    return live_tokens().count(token) == 0 ? nullptr : token;
 }
 
 const std::string* name_from(const PluginHostToken* token) {
@@ -58,8 +74,8 @@ const std::string* name_from(const PluginHostToken* token) {
 
 class PluginSystemAdapter final : public Kernel::SystemBase {
    public:
-    PluginSystemAdapter(cp_system_provider provider, void* state)
-        : provider_(provider), state_(state), name_(provider.name == nullptr ? "" : provider.name) {
+    PluginSystemAdapter(cp_system_provider provider, void* state, std::string name)
+        : provider_(provider), state_(state), name_(std::move(name)) {
         set_target_fps(provider_.target_fps);
     }
 
@@ -136,6 +152,12 @@ extern "C" void CP_CALL cp_host_log(void* plugin_token, uint32_t level, const ch
     }
     const auto& name = *name_from(token);
     switch (level) {
+        case CP_LOG_TRACE:
+            CFW_LOG_TRACE("[Plugin:{}] {}", name, message);
+            break;
+        case CP_LOG_DEBUG:
+            CFW_LOG_DEBUG("[Plugin:{}] {}", name, message);
+            break;
         case CP_LOG_WARNING:
             CFW_LOG_WARNING("[Plugin:{}] {}", name, message);
             break;
@@ -145,8 +167,6 @@ extern "C" void CP_CALL cp_host_log(void* plugin_token, uint32_t level, const ch
         case CP_LOG_CRITICAL:
             CFW_LOG_CRITICAL("[Plugin:{}] {}", name, message);
             break;
-        case CP_LOG_TRACE:
-        case CP_LOG_DEBUG:
         case CP_LOG_INFO:
         default:
             CFW_LOG_INFO("[Plugin:{}] {}", name, message);
@@ -172,15 +192,19 @@ extern "C" cp_status CP_CALL cp_host_register_system_provider(
         return CP_INVALID_ARGUMENT;
     }
 
-    const cp_system_provider copy = *provider;
+    cp_system_provider copy = *provider;
+    const std::string name(copy.name);
+    // The descriptor name is borrowed only for this call. The adapter owns a
+    // copy; callbacks keep their original user state.
+    copy.name = nullptr;
     auto binding = std::make_shared<PluginProviderBinding>();
 
     EngineSystemProvider engine_provider;
     engine_provider.bit = copy.bit;
-    engine_provider.name = copy.name;
-    engine_provider.create = [copy, binding]() -> std::shared_ptr<Kernel::ISystem> {
+    engine_provider.name = name;
+    engine_provider.create = [copy, binding, name]() -> std::shared_ptr<Kernel::ISystem> {
         void* state = copy.create(copy.userdata);
-        auto adapter = std::make_shared<PluginSystemAdapter>(copy, state);
+        auto adapter = std::make_shared<PluginSystemAdapter>(copy, state, name);
         {
             std::lock_guard lock(binding->mutex);
             binding->adapter = adapter;
@@ -434,6 +458,10 @@ extern "C" void CP_CALL cp_host_request_show_window(void* plugin_token) {
 
 PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginHostToken>()) {
     token_->name = std::move(name);
+    {
+        std::lock_guard lock(token_registry_mutex());
+        live_tokens().insert(token_.get());
+    }
     token_->api.header.size = sizeof(cp_host_api);
     token_->api.header.version = CP_ABI_VERSION;
     token_->api.log = &cp_host_log;
@@ -452,10 +480,15 @@ PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginH
 }
 
 PluginContext::~PluginContext() {
-    if (token_ != nullptr) {
-        for (const auto bit : token_->registered_bits) {
-            (void)unregister_engine_system_provider(bit);
-        }
+    if (token_ == nullptr) {
+        return;
+    }
+    {
+        std::lock_guard lock(token_registry_mutex());
+        live_tokens().erase(token_.get());
+    }
+    for (const auto bit : token_->registered_bits) {
+        (void)unregister_engine_system_provider(bit);
     }
 }
 
@@ -535,9 +568,25 @@ std::filesystem::path resolve_plugin_path(const std::string& configured, std::st
     return {};
 }
 
+void register_plugin_dll_directory(const std::filesystem::path& directory) {
+#if defined(_WIN32)
+    if (!directory.empty()) {
+        std::filesystem::path native_directory = directory;
+        native_directory.make_preferred();
+        (void)AddDllDirectory(native_directory.c_str());
+    }
+#else
+    (void)directory;
+#endif
+}
+
 void* load_plugin_module(const std::filesystem::path& path, std::string* error) {
 #if defined(_WIN32)
-    HMODULE handle = LoadLibraryW(path.c_str());
+    std::filesystem::path native_path = path;
+    native_path.make_preferred();
+    HMODULE handle = LoadLibraryExW(native_path.c_str(), nullptr,
+                                    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+                                        LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (handle == nullptr) {
         if (error != nullptr) {
             std::error_code ec(static_cast<int>(GetLastError()), std::system_category());
@@ -648,12 +697,16 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
             std::filesystem::path(Corona::Utils::utf8_to_path(config.path));
         const auto resolved = resolve_plugin_path(config.path, error);
         if (resolved.empty()) {
-            if (error != nullptr && error->empty()) {
-                *error = "plugin path could not be resolved: " +
-                         Corona::Utils::path_to_utf8(configured_path);
+            if (error != nullptr) {
+                if (error->empty()) {
+                    *error = "plugin path could not be resolved: " +
+                             Corona::Utils::path_to_utf8(configured_path);
+                }
+                *error = "plugin '" + config.name + "': " + *error;
             }
             return false;
         }
+        const std::string resolved_text = Corona::Utils::path_to_utf8(resolved);
 
         std::string module_error;
         void* module_handle = load_plugin_module(resolved, &module_error);
@@ -663,6 +716,7 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
             }
             return false;
         }
+        register_plugin_dll_directory(resolved.parent_path());
 
         cp_plugin_entry_fn entry = resolve_plugin_entry(module_handle, &module_error);
         if (entry == nullptr) {
@@ -676,7 +730,8 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
         const cp_status entry_status = entry(CP_ABI_VERSION, &plugin);
         if (entry_status != CP_OK) {
             if (error != nullptr) {
-                *error = "plugin '" + config.name + "' entry rejected ABI version " +
+                *error = "plugin '" + config.name + "' (" + resolved_text +
+                         ") entry rejected ABI version " +
                          std::to_string(CP_ABI_VERSION) + " (status " +
                          std::to_string(entry_status) + ")";
             }
@@ -684,14 +739,14 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
         }
         if (!validate_plugin_descriptor(plugin, &module_error)) {
             if (error != nullptr) {
-                *error = "plugin '" + config.name + "': " + module_error;
+                *error = "plugin '" + config.name + "' (" + resolved_text + "): " + module_error;
             }
             return false;
         }
         if (config.name != plugin.name) {
             if (error != nullptr) {
                 *error = "plugin name mismatch: configuration '" + config.name +
-                         "', module '" + plugin.name + "'";
+                         "', module '" + plugin.name + "' (" + resolved_text + ")";
             }
             return false;
         }
@@ -710,7 +765,8 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
                               context->environment());
         if (initialize_status != CP_OK) {
             if (error != nullptr) {
-                *error = "plugin '" + config.name + "' initialize failed (status " +
+                *error = "plugin '" + config.name + "' (" + resolved_text +
+                         ") initialize failed (status " +
                          std::to_string(initialize_status) + ")";
             }
             return false;
@@ -732,8 +788,12 @@ void PluginHost::shutdown() {
     for (auto it = impl_->loaded.rbegin(); it != impl_->loaded.rend(); ++it) {
         auto& loaded = *it;
         if (loaded.context != nullptr && loaded.plugin.shutdown != nullptr) {
-            (void)loaded.plugin.shutdown(loaded.plugin.state, loaded.context->api(),
-                                         loaded.context->token());
+            const cp_status shutdown_status = loaded.plugin.shutdown(
+                loaded.plugin.state, loaded.context->api(), loaded.context->token());
+            if (shutdown_status != CP_OK) {
+                CFW_LOG_ERROR("[Plugin:{}] shutdown failed (status {})",
+                              loaded.context->name(), shutdown_status);
+            }
         }
     }
     impl_->loaded.clear();

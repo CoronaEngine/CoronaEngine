@@ -1,7 +1,9 @@
 #pragma once
 
 #include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 
 namespace Corona::Script::Python {
 struct PythonAPI;
@@ -25,6 +27,9 @@ class ScriptSystem {
    private:
     std::unique_ptr<Script::Python::PythonAPI> python_api_;
     std::atomic<bool> runtime_entered_{false};
+    std::mutex update_mutex_;
+    std::condition_variable update_cv_;
+    bool update_active_{false};
 };
 
 }  // namespace Corona::Systems

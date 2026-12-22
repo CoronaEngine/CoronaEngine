@@ -76,6 +76,12 @@ foreach(_relative IN LISTS _corona_candidates)
         endif()
     endif()
 
+    # Python owns its own runtime under plugins/python/. An incremental build
+    # from the old layout can leave Python DLLs at the host root; never ship those.
+    if(CORONA_ENABLE_PYTHON AND _relative MATCHES "^python[^/]*\\.[dD][lL][lL]$")
+        set(_skip TRUE)
+    endif()
+
     # Frontend/node_modules is a build-time dependency only. The runtime loads
     # Frontend/dist/index.html; pnpm's junction farm (259 reparse points) must
     # not be duplicated into the distribution and cannot be installed without

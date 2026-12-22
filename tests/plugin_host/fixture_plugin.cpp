@@ -10,6 +10,7 @@ namespace {
 
 std::filesystem::path g_log_path;
 bool g_fail_init = false;
+bool g_fail_shutdown = false;
 int g_provider_state = 0;
 
 extern "C" void* CP_CALL fixture_provider_create(void* userdata) {
@@ -58,6 +59,7 @@ extern "C" cp_status CP_CALL test_plugin_initialize(
             const auto options = nlohmann::json::parse(environment->config_json);
             g_log_path = options.value("log", std::string{});
             g_fail_init = options.value("fail_init", false);
+            g_fail_shutdown = options.value("fail_shutdown", false);
             register_provider = options.value("register_provider", false);
         } catch (const std::exception&) {
             return CP_INTERNAL;
@@ -97,7 +99,7 @@ extern "C" cp_status CP_CALL test_plugin_shutdown(
     (void)host;
     (void)plugin_token;
     append_event("shutdown");
-    return CP_OK;
+    return g_fail_shutdown ? CP_INTERNAL : CP_OK;
 }
 
 extern "C" CP_PLUGIN_EXPORT cp_status CP_CALL cp_plugin_entry(

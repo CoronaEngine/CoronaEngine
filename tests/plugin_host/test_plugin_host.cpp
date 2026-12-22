@@ -304,14 +304,18 @@ int main() {
     {
         ProviderTrace trace;
         PluginContext context("provider-test");
+        std::string transient_name = "PluginScript";
         auto provider = make_trace_provider(&trace);
+        provider.name = transient_name.c_str();
         check(context.api()->register_system_provider(context.token(), &provider) == CP_OK,
               "provider registration succeeds");
-        check(Corona::has_engine_system_provider(Corona::kEngineSystemScript),
-              "provider is visible after registration");
+        std::string().swap(transient_name);
+        provider.name = "duplicate";
         check(context.api()->register_system_provider(context.token(), &provider) ==
                   CP_INVALID_ARGUMENT,
               "duplicate provider registration is rejected");
+        check(Corona::has_engine_system_provider(Corona::kEngineSystemScript),
+              "provider is visible after registration");
 
         Corona::PresentationPump pump;
         auto system = Corona::create_engine_system(Corona::kEngineSystemScript, &pump);
@@ -470,7 +474,15 @@ int main() {
             const auto status =
                 api->dynamic_call(nullptr, "ping", nullptr, 0, &collect_dynamic_result, &outcome);
             check(status == CP_INVALID_ARGUMENT && outcome.call_count == 0,
-                  "invalid plugin token is rejected without a callback");
+                  "null plugin token is rejected without a callback");
+            int foreign_token = 0;
+            const auto foreign_status = api->dynamic_call(
+                &foreign_token, "ping", nullptr, 0, &collect_dynamic_result, &outcome);
+            check(foreign_status == CP_INVALID_ARGUMENT && outcome.call_count == 0,
+                  "foreign plugin token is rejected without a callback");
+            api->log(&foreign_token, CP_LOG_INFO, "foreign token log");
+            check(api->signal_take(&foreign_token, nullptr, nullptr) == 0,
+                  "foreign token service call is rejected");
         }
 
         auto& mailbox = Corona::Host::SignalMailbox::instance();
@@ -637,6 +649,19 @@ int main() {
         check(!host.load({config}, &error), "failed initialize fails the load");
         check(!error.empty(), "failed initialize reports an error");
         check(host.plugin_count() == 0, "failed initialize is not counted");
+    }
+
+    // A plugin shutdown failure is reported but must not prevent host cleanup.
+    {
+        PluginHost host;
+        std::string error;
+        auto config = make_config("test_ok", "corona_test_plugin_ok", log_path);
+        auto options = nlohmann::json::parse(config.options);
+        options["fail_shutdown"] = true;
+        config.options = options.dump();
+        check(host.load({config}, &error), "shutdown-failure fixture loads");
+        host.shutdown();
+        check(host.plugin_count() == 0, "shutdown failure still clears the loaded plugin");
     }
 
     Corona::clear_engine_system_providers();

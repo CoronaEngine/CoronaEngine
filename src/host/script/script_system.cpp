@@ -38,34 +38,41 @@ void ScriptSystem::stop() {
     }
 
     constexpr auto kShutdownTimeout = std::chrono::seconds(3);
-    const auto deadline = std::chrono::steady_clock::now() + kShutdownTimeout;
-    while (python_api_->lifecycle_state() !=
-           Script::Python::PythonLifecycleState::Stopped) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            CFW_LOG_ERROR(
-                "ScriptSystem: Python worker did not stop within {} seconds; terminating process",
-                kShutdownTimeout.count());
-            const auto diagnostics = python_api_->shutdown_diagnostics();
-            std::cerr << diagnostics << std::endl;
+    std::unique_lock update_lock(update_mutex_);
+    if (!update_cv_.wait_for(update_lock, kShutdownTimeout,
+                             [this] { return !update_active_; })) {
+        update_lock.unlock();
+        CFW_LOG_ERROR(
+            "ScriptSystem: Python worker did not stop within {} seconds; terminating process",
+            kShutdownTimeout.count());
+        const auto diagnostics = python_api_->shutdown_diagnostics();
+        std::cerr << diagnostics << std::endl;
 #if defined(_WIN32)
-            ::OutputDebugStringA((diagnostics + "\n").c_str());
+        ::OutputDebugStringA((diagnostics + "\n").c_str());
 #endif
-            CFW_LOG_CRITICAL("{}", diagnostics);
-            CFW_LOG_FLUSH();
-            std::cerr.flush();
+        CFW_LOG_CRITICAL("{}", diagnostics);
+        CFW_LOG_FLUSH();
+        std::cerr.flush();
 #if defined(_WIN32)
-            ::TerminateProcess(::GetCurrentProcess(), 1);
+        ::TerminateProcess(::GetCurrentProcess(), 1);
 #else
-            std::_Exit(1);
+        std::_Exit(1);
 #endif
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 
 void ScriptSystem::update() {
+    {
+        std::lock_guard lock(update_mutex_);
+        update_active_ = true;
+    }
     runtime_entered_.store(true, std::memory_order_release);
     python_api_->enter_runtime();
+    {
+        std::lock_guard lock(update_mutex_);
+        update_active_ = false;
+    }
+    update_cv_.notify_all();
 }
 
 void ScriptSystem::shutdown() {

@@ -3,6 +3,7 @@
 #include <host/script/plugin_runtime.h>
 
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
 
 #include <cctype>
 #include <cstdint>
