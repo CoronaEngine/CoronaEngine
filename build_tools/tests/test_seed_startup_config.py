@@ -81,6 +81,21 @@ def test_no_plugin_args_keeps_copy_if_absent_behavior(tmp_path: Path):
     assert destination.read_bytes() == source.read_bytes()
 
 
+def test_utf8_bom_destination_is_accepted(tmp_path: Path):
+    source = tmp_path / "default.json"
+    _write(source, {"profiling": {"switch_profile": False}})
+    destination = tmp_path / "CoronaEngine.json"
+    destination.write_text(
+        '\ufeff{"profiling":{"switch_profile":true}}', encoding="utf-8"
+    )
+
+    result = _seed(source, destination, "name=python,path=plugins/python/corona_python_plugin")
+
+    assert result.returncode == 0, result.stderr
+    data = json.loads(destination.read_text(encoding="utf-8-sig"))
+    assert [entry["name"] for entry in data["plugins"]] == ["python"]
+
+
 def test_invalid_source_is_reported(tmp_path: Path):
     source = tmp_path / "default.json"
     source.write_text("not json", encoding="utf-8")

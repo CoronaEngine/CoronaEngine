@@ -6,11 +6,11 @@
 #
 # Overview:
 #   1. Configure-time (`corona_configure_runtime_deps`): gather Python-related
-#      runtime files and store them on the `CoronaEngine` target via the
-#      `INTERFACE_CORONA_RUNTIME_DEPS` property.
+#      runtime files and store them on the owning target via the
+#      `INTERFACE_CORONA_RUNTIME_DEPS` property. The Python plugin owns this list.
 #   2. Build-time (`corona_install_runtime_deps`): copy the collected files next
-#      to any executable target that opts in, preserving the ability to reuse the
-#      same dependency list for multiple consumers.
+#      to the target. A target marked CORONA_DEPLOYS_PYTHON_RUNTIME also receives
+#      the Python standard library; ordinary hosts only deploy CEF/Vulkan.
 #
 # Design highlights:
 #   - Decouple collection from installation so the list can be reused.

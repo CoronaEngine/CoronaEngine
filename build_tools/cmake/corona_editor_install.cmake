@@ -48,11 +48,11 @@ set(_corona_candidates)
 corona_runtime_collect_root(_corona_root_files "${_corona_output}")
 list(APPEND _corona_candidates ${_corona_root_files})
 
-# Whole directories: editor payload, embedded Python runtime, shared assets,
-# Slang modules and CEF locales.
+# Whole directories: editor payload, plugin modules (including the Python
+# plugin's own runtime), shared assets, Slang modules and CEF locales.
 set(_corona_runtime_dirs CabbageEditor assets slang locales)
 if(CORONA_ENABLE_PYTHON)
-    list(APPEND _corona_runtime_dirs python-runtime)
+    list(APPEND _corona_runtime_dirs plugins)
 endif()
 foreach(_directory IN LISTS _corona_runtime_dirs)
     if(IS_DIRECTORY "${_corona_output}/${_directory}")

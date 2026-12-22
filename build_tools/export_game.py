@@ -36,7 +36,7 @@ RUNTIME_REQUIRED = (
     "CabbageEditor/main.py",
     "CabbageEditor/game_runtime.py",
     "CabbageEditor/host/bootstrap.py",
-    "python-runtime",
+    "plugins/python",
     "web/index.html",
 )
 

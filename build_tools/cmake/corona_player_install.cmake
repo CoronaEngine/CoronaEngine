@@ -39,7 +39,7 @@ endforeach()
 
 set(_corona_player_dirs assets slang locales)
 if(CORONA_ENABLE_PYTHON)
-    list(APPEND _corona_player_dirs python-runtime)
+    list(APPEND _corona_player_dirs plugins)
 endif()
 foreach(_directory IN LISTS _corona_player_dirs)
     if(IS_DIRECTORY "${_corona_output}/${_directory}")

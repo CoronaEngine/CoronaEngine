@@ -35,7 +35,8 @@ def make_runtime(root: Path, version: str = "0.5.0") -> Path:
         "CabbageEditor/main.py",
         "CabbageEditor/game_runtime.py",
         "CabbageEditor/host/bootstrap.py",
-        "python-runtime/Lib/site.py",
+        "plugins/python/corona_python_plugin.dll",
+        "plugins/python/python-runtime/Lib/site.py",
         "web/index.html",
     ):
         path = runtime / relative
@@ -71,6 +72,8 @@ def test_export_composes_runtime_and_project_without_mutating_inputs(tmp_path):
 
     assert summary["version"] == "2.1.0"
     assert (out / "corona_engine.exe").read_bytes() == b"stub corona_engine.exe"
+    assert (out / "plugins" / "python" / "corona_python_plugin.dll").is_file()
+    assert not (out / "python-runtime").exists()
     assert (out / "game" / "project.json").is_file()
     assert (out / "game" / "ui" / "index.html").is_file()
     assert (out / "game" / "blueprints" / "bp.py").is_file()

@@ -45,7 +45,7 @@ def parse_plugin_spec(spec: str) -> dict:
 
 def _read_object(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as error:
         raise ValueError(f"invalid JSON in {path}: {error}") from error
     except OSError as error:
