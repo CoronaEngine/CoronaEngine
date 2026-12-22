@@ -30,24 +30,27 @@ function(corona_add_engine_app)
         message(FATAL_ERROR "corona_add_engine_app requires SOURCE_DIR")
     endif()
 
+    if(BUILD_CORONA_EDITOR)
+        set(_corona_host_composition "${APP_SOURCE_DIR}/host/editor_modules.cpp")
+    else()
+        set(_corona_host_composition "${APP_SOURCE_DIR}/host/player_modules.cpp")
+    endif()
+
     corona_add_host_program(
         NAME corona_engine
         SOURCES
             "${APP_SOURCE_DIR}/host/main.cpp"
             "${APP_SOURCE_DIR}/host/startup_config.cpp"
+            "${APP_SOURCE_DIR}/host/host_dynamic.cpp"
+            "${_corona_host_composition}"
         COPY_ASSETS
     )
+    unset(_corona_host_composition)
 
     if(MSVC)
         # longPathAware: let the Win32 file APIs accept paths beyond MAX_PATH.
         target_sources(corona_engine PRIVATE
             "${CORONA_BUILD_TOOLS_DIR}/manifests/runtime.manifest")
-    endif()
-
-    if(CORONA_ENABLE_CEF AND DEFINED CEF_INCLUDE_DIR)
-        # main() loads the CEF library before the first CEF call on macOS; the wrapper
-        # header lives in the CEF package rather than in the engine's own include tree.
-        target_include_directories(corona_engine PRIVATE ${CEF_INCLUDE_DIR})
     endif()
 
     set(CORONA_ENGINE_RUNTIME_DIR "" CACHE PATH
@@ -61,11 +64,13 @@ function(corona_add_engine_app)
     target_link_libraries(corona_engine PRIVATE
         corona::sdk_full
         corona::scene_bridge
-        corona::host::editor
         corona::engine
         corona::dynamic_binding
         nlohmann_json::nlohmann_json
     )
+    if(BUILD_CORONA_EDITOR)
+        target_link_libraries(corona_engine PRIVATE corona::host::editor)
+    endif()
     if(CORONA_ENABLE_CEF)
         target_link_libraries(corona_engine PRIVATE corona::system::ui)
     endif()
@@ -73,6 +78,7 @@ function(corona_add_engine_app)
         target_link_libraries(corona_engine PRIVATE corona::system::script)
     endif()
     target_compile_definitions(corona_engine PRIVATE
+        CORONA_ENABLE_CEF=$<BOOL:${CORONA_ENABLE_CEF}>
         CORONA_ENABLE_PYTHON=$<BOOL:${CORONA_ENABLE_PYTHON}>
     )
 

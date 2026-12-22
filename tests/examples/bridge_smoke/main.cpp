@@ -6,6 +6,7 @@
 #include <CoronaEngine.h>
 #include <host/scene_bridge/scene_bridge.h>
 #include <host/ui/cef/cef_runtime.h>
+#include <host/ui/ui_host.h>
 
 #include <include/cef_command_line.h>
 
@@ -83,7 +84,8 @@ window.addEventListener('DOMContentLoaded', () => {
 int main(int argc, char* argv[]) {
     using namespace Corona::Sdk;
 
-    if (const auto exit_code = Corona::Systems::UI::execute_cef_subprocess_if_needed(argc, argv)) {
+    if (const auto exit_code =
+            Corona::Systems::UI::initialize_cef_for_process(argc, argv)) {
         return *exit_code;
     }
 

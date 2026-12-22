@@ -1,23 +1,9 @@
 #include <CoronaEngine.h>
-#include <host/editor_bridge/editor_host.h>
-#include <host/scene_bridge/scene_bridge.h>
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <host/host_modules.h>
 #include <horizon/core/logging.h>
-#if CORONA_ENABLE_CEF
-#include <host/ui/cef/cef_runtime.h>
-#if defined(__APPLE__)
-#include <wrapper/cef_library_loader.h>
-#endif
-#endif
 #include <utils/path_utils.h>
 #include <host/game_launch.h>
-#if CORONA_ENABLE_PYTHON
-#include <host/script/script_host.h>
-#endif
 #include <host/startup_config.h>
-#if CORONA_ENABLE_CEF
-#include <host/ui/ui_host.h>
-#endif
 
 #include <csignal>
 #include <cstdio>
@@ -124,26 +110,10 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
-#if CORONA_ENABLE_CEF && defined(__APPLE__)
-    // The macOS CEF distribution resolves every C API entry point through the
-    // framework it loads at run time (libcef_dll_dylib.cc trampolines). Load it
-    // before the first CEF call -- the dispatch below and the settings built in
-    // the UI system both go through those trampolines.
-    static CefScopedLibraryLoader cef_library_loader;
-    const bool cef_child = Corona::Systems::UI::is_cef_child_process(argc, argv);
-    if (!(cef_child ? cef_library_loader.LoadInHelper() : cef_library_loader.LoadInMain())) {
-        std::fprintf(stderr, "Failed to load the CEF framework.\n");
-        return EXIT_FAILURE;
-    }
-#endif
-
-#if CORONA_ENABLE_CEF
-    if (const auto exit_code =
-            Corona::Systems::UI::execute_cef_subprocess_if_needed(argc, argv);
+    if (const auto exit_code = Corona::Host::bootstrap_process(argc, argv);
         exit_code.has_value()) {
         return *exit_code;
     }
-#endif
 
     // Horizon now leaves output configuration to the application.
     const auto now = std::time(nullptr);
@@ -201,53 +171,16 @@ int main(int argc, char* argv[]) {
     // 引擎由 SDK 持有：宿主不再创建第二个 EngineRuntime，进程级服务只有一个 owner。
     Corona::Sdk::Engine& engine = Corona::Sdk::Engine::instance();
 
-    // A windowed host: the scene stack (including Optics, the renderer) plus Display, Script,
-    // Network and UI. The UI owns the presented surface; Optics renders the active camera into
-    // it, which is why a scene shows up behind the transparent frontend.
+    // A windowed host: the composition decides which optional modules (UI, Script)
+    // and which dynamic-operations bridge (scene only, or scene + editor) are present.
     Corona::Sdk::EngineDesc desc{};
     Corona::Sdk::corona_engine_desc_default(&desc);
-    desc.systems = Corona::Sdk::kSystemGeometry | Corona::Sdk::kSystemMechanics |
-                   Corona::Sdk::kSystemAcoustics | Corona::Sdk::kSystemOptics |
-                   Corona::Sdk::kSystemDisplay | Corona::Sdk::kSystemNetwork;
-#if CORONA_ENABLE_PYTHON
-    desc.systems |= Corona::Sdk::kSystemScript;
-#endif
-#if CORONA_ENABLE_CEF
-    desc.systems |= Corona::Sdk::kSystemUi;
-#endif
+    desc.systems = Corona::Host::engine_system_mask();
     desc.tick_rate = 120;
 
     g_engine = &engine;
 
-#if CORONA_ENABLE_PYTHON
-    if (!Corona::Script::Python::register_engine_module()) {
-        CFW_LOG_ERROR("[Main] Failed to register the script host module");
-    }
-#endif
-#if CORONA_ENABLE_CEF
-    if (!Corona::Systems::UI::register_engine_module()) {
-        CFW_LOG_ERROR("[Main] Failed to register the UI host module");
-    }
-#endif
-
-    // 场景 SDK 的全部接口注册成 window.coronaNative.*，页面加载时自动注入。
-    Corona::Sdk::Bridge::register_scene_bridge();
-    Corona::Host::Editor::register_editor_bridge();
-
-    // 运行时动态接口示例：注册一个 ping，页面里 window.coronaNative.ping("hi") 即可调用。
-    // 真接口由插件/宿主按同样方式注册，不需要为每个函数手写 V8 绑定。
-    {
-        Corona::DynamicBinding::DynamicFuncDesc ping;
-        ping.name = "ping";
-        ping.params = {
-            Corona::DynamicBinding::param<std::string>("message"),
-        };
-        ping.callback = [](const Corona::DynamicBinding::DynamicArgs& args)
-            -> Corona::DynamicBinding::DynamicValue {
-            return "pong: " + std::get<std::string>(args[0]);
-        };
-        Corona::DynamicBinding::register_dynamic_function(std::move(ping));
-    }
+    Corona::Host::register_modules();
 
     // 注册信号处理器
     std::signal(SIGINT, signal_handler);   // Ctrl+C
