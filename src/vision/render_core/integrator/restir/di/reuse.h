@@ -16,6 +16,7 @@ struct HistoryInput {
 struct ReceiverTargets {
     Float temporal{0.f};
     Float spatial{0.f};
+    Float current_at_temporal{-1.f}; // Zero is a valid target.
 };
 
 [[nodiscard]] inline Bool reuse_similar(const Surface &receiver, const Surface &history) {
@@ -27,6 +28,12 @@ struct ReceiverTargets {
 [[nodiscard]] inline Bool same_shadow_receiver(const Surface &receiver, const Surface &history) {
     return all(as<uint3>(receiver.position) == as<uint3>(history.position)) &&
            all(as<uint3>(receiver.geometric_normal) == as<uint3>(history.geometric_normal));
+}
+
+[[nodiscard]] inline Bool same_material_receiver(const Surface &receiver, const Surface &history,
+                                                 const Uint4 &hit, const Uint4 &view,
+                                                 const Uint4 &previous_hit, const Uint4 &previous_view) {
+    return same_shadow_receiver(receiver, history) && all(hit == previous_hit) && all(view == previous_view);
 }
 
 [[nodiscard]] inline ReservoirVar read_history(const Context &ctx, const Int2 &pixel, const Uint &slice,
@@ -142,11 +149,14 @@ struct ReceiverTargets {
 inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonical_mis, const ReservoirVar &canonical,
                         const Surface &receiver, const ResolvedLight &light, const HistoryInput &history,
                         const Float &target_neighbor_at_current,
-                        const Float &pair_count, const Float &u, const SampledWavelengths &swl) {
+                        const Float &pair_count, const Float &u, const SampledWavelengths &swl,
+                        const Float &cached_target = -1.f) {
     const ReservoirVar &neighbor = history.reservoir;
     $if(!(neighbor.count <= 0.f)) {
         Float target_current_at_neighbor = 0.f;
-        $if(valid_reservoir(canonical)) {
+        $if(cached_target >= 0.f) {
+            target_current_at_neighbor = cached_target;
+        } $else $if(valid_reservoir(canonical)) {
             // The visibility pass already resolved this exact UV16 sample.
             target_current_at_neighbor = history_target(
                 ctx, light, canonical.light_index, history, swl, !same_shadow_receiver(receiver, history.surface));
@@ -175,7 +185,8 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
     } $else {
         Float canonical_mis = 0.f;
         const Float temporal_random = sampler->next_1d();
-        stream_pair(ctx, output, canonical_mis, current, receiver, light, temporal, targets.temporal, pair_count, temporal_random, swl);
+        stream_pair(ctx, output, canonical_mis, current, receiver, light, temporal, targets.temporal, pair_count,
+                    temporal_random, swl, targets.current_at_temporal);
         const Float spatial_random = sampler->next_1d();
         stream_pair(ctx, output, canonical_mis, current, receiver, light, spatial, targets.spatial, pair_count, spatial_random, swl);
         const Float current_random = sampler->next_1d();
@@ -251,6 +262,18 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
                 const auto bsdf = material->create_evaluator(it, swl);
                 targets.temporal = target_at(temporal_sample, bsdf, it.wo);
                 targets.spatial = target_at(spatial_sample, bsdf, it.wo);
+                if (ctx.shared_gi && use_temporal && bias_mode == 2u) {
+                    // Both directions of pairwise MIS use the same BSDF on an unchanged
+                    // stable plane. Re-evaluate the retained UV16 light, not the RIS UV.
+                    $if(temporal.reservoir.count > 0.f && valid_reservoir(current) &&
+                        same_material_receiver(receiver, temporal.surface, endpoint.hit_words(), endpoint.view_words(),
+                            ctx.previous_hits.read(temporal.pixel_index, false),
+                            ctx.previous_views.read(temporal.pixel_index, false))) {
+                        const auto sample = evaluate_light_point(ctx, current.light_index, canonical.emission,
+                                                                 canonical.point, receiver);
+                        targets.current_at_temporal = target_at(sample, bsdf, it.wo);
+                    };
+                }
             });
         };
 

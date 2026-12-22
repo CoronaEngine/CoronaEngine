@@ -163,6 +163,13 @@ struct Receiver {
         hit.bary = as<float2>(Uint2{words.zw()});
     }
 
+    [[nodiscard]] Uint4 hit_words() const {
+        return make_uint4(hit.inst_id, hit.prim_id, as<uint2>(Float2{hit.bary}));
+    }
+    [[nodiscard]] Uint4 view_words() const {
+        return make_uint4(as<uint3>(wo), plane_hash);
+    }
+
     [[nodiscard]] Interaction interaction() const {
         auto it = Toolkit::geometry().compute_surface_interaction(hit, true);
         it.wo = wo;

@@ -379,9 +379,8 @@ class ReSTIRDI final : private Toolkit {
             };
             $if(receiver.hit->is_hit()) {
                 if (shared_gi_ && (use_temporal || use_spatial)) {
-                    previous_hits_.write(i, make_uint4(receiver.hit.inst_id, receiver.hit.prim_id,
-                        as<uint2>(Float2{receiver.hit.bary})), false);
-                    previous_views_.write(i, make_uint4(as<uint3>(receiver.wo), receiver.plane_hash), false);
+                    previous_hits_.write(i, receiver.hit_words(), false);
+                    previous_views_.write(i, receiver.view_words(), false);
                 }
                 {
                     const auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);

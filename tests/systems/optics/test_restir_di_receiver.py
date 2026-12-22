@@ -11,6 +11,7 @@ def test_restir_di_receiver_history():
         (common, "inline Bool valid_surface("),
         (reuse, "inline Bool reuse_similar("),
         (reuse, "inline Bool same_shadow_receiver("),
+        (reuse, "inline Bool same_material_receiver("),
         (reservoir, "inline Uint reservoir_index("),
     ]]
     program = r"""
@@ -29,6 +30,7 @@ using std::abs;
 using std::max;
 using float3 = std::array<float, 3>;
 using uint3 = std::array<uint, 3>;
+using Uint4 = std::array<uint, 4>;
 using Float = float;
 struct uint2 { uint x, y; };
 using Uint2 = uint2;
@@ -70,6 +72,18 @@ int main() {
     history = receiver;
     history.geometric_normal[0] = .1f;
     check(!same_shadow_receiver(receiver, history), "changed geometric normal must refresh visibility");
+    const Uint4 hit{7, 11, 0x3e800000, 0x3f000000}, view{0, 0, 0xbf800000, 0x01000007};
+    history = receiver;
+    check(same_material_receiver(receiver, history, hit, view, hit, view), "identical shared-plane receiver");
+    for (int k = 0; k < 4; ++k) {
+        auto other_hit = hit, other_view = view;
+        other_hit[k] ^= 1;
+        other_view[k] ^= 1;
+        check(!same_material_receiver(receiver, history, hit, view, other_hit, view), "changed primitive or barycentrics");
+        check(!same_material_receiver(receiver, history, hit, view, hit, other_view), "changed view or branch");
+    }
+    history.position[2] = .01f;
+    check(!same_material_receiver(receiver, history, hit, view, hit, view), "moving receiver");
     for (uint2 extent : {uint2{1,1}, {16,16}, {17,31}, {33,17}}) {
         const uint slice_size = ((extent.x + 15) / 16) * ((extent.y + 15) / 16) * 256;
         std::vector<bool> seen(slice_size * 3, false);
@@ -87,3 +101,52 @@ int main() {
 """
     compile_run(program.replace("__FUNCTIONS__", "\n".join(head + block for head, block in functions)),
                 "restir-di-receiver")
+
+
+def test_restir_di_temporal_target_reuse():
+    source = (ROOT / "src/vision/render_core/integrator/restir/di/reuse.h").read_text(encoding="utf-8")
+    helpers = "\n".join("".join(body(source, token)) for token in ("inline Float pair_balance(", "inline void stream_pair("))
+    program = r"""
+#include <iostream>
+#include <stdexcept>
+#define $if if
+#define $else else
+using Float = float;
+struct Context {};
+struct Surface {};
+struct ResolvedLight {};
+struct SampledWavelengths {};
+struct ReservoirVar {
+    unsigned light_index{}, packed_uv{};
+    float target{3}, weight{1}, count{2};
+};
+struct HistoryInput { ReservoirVar reservoir; Surface surface; };
+bool valid_reservoir(const ReservoirVar &r) { return r.count > 0.f && r.target > 0.f; }
+bool same_shadow_receiver(Surface, Surface) { return true; }
+float select(bool b, float x, float y) { return b ? x : y; }
+int calls = 0;
+float reference = 0;
+float history_target(Context, ResolvedLight, unsigned, HistoryInput, SampledWavelengths, bool) {
+    ++calls;
+    return reference;
+}
+void stream_reservoir(ReservoirVar& out, unsigned, unsigned, float, float weight, float, float) {
+    out.weight = weight;
+}
+__HELPERS__
+int main() {
+    for (float target : {0.f, 1.75f}) {
+        reference = target;
+        calls = 0;
+        ReservoirVar before, after;
+        float a = 0.f, b = 0.f;
+        stream_pair({}, before, a, {}, {}, {}, {}, 2.f, 2.f, .25f, {});
+        if (calls != 1) throw std::runtime_error("unmatched receiver must evaluate the target");
+        stream_pair({}, after, b, {}, {}, {}, {}, 2.f, 2.f, .25f, {}, target);
+        if (calls != 1 || a != b || before.weight != after.weight)
+            throw std::runtime_error("cached target changed pairwise MIS or repeated evaluation");
+    }
+    std::cout << "PASS ReSTIR DI temporal target reuse";
+}
+"""
+    compile_run(program.replace("__HELPERS__", helpers), "restir-di-temporal-target")
