@@ -1,5 +1,6 @@
 #include <core/engine_extensions.h>
 
+#include <atomic>
 #include <mutex>
 #include <unordered_map>
 #include <utility>
@@ -22,10 +23,16 @@ bool is_optional_system_bit(std::uint32_t bit) {
     return bit == kEngineSystemUi || bit == kEngineSystemScript;
 }
 
+std::atomic<bool>& registration_open() {
+    static std::atomic<bool> open{true};
+    return open;
+}
+
 }  // namespace
 
 bool register_engine_system_provider(EngineSystemProvider provider) {
-    if (!is_optional_system_bit(provider.bit) || !provider.create) {
+    if (!registration_open().load(std::memory_order_acquire) ||
+        !is_optional_system_bit(provider.bit) || !provider.create) {
         return false;
     }
     auto& state = registry();
@@ -46,6 +53,10 @@ void clear_engine_system_providers() {
     auto& state = registry();
     std::lock_guard lock(state.mutex);
     state.providers.clear();
+}
+
+void set_engine_system_registration_open(bool open) {
+    registration_open().store(open, std::memory_order_release);
 }
 
 bool has_engine_system_provider(std::uint32_t bit) {

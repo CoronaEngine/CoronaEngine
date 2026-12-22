@@ -25,6 +25,9 @@ struct EngineSystemProvider {
 bool register_engine_system_provider(EngineSystemProvider provider);
 bool unregister_engine_system_provider(std::uint32_t bit);
 void clear_engine_system_providers();
+/// Providers are selected while the engine initializes. Close registration once
+/// initialization consumes them; shutdown reopens it for tests/recovery.
+void set_engine_system_registration_open(bool open);
 [[nodiscard]] bool has_engine_system_provider(std::uint32_t bit);
 [[nodiscard]] std::shared_ptr<Kernel::ISystem> create_engine_system(std::uint32_t bit,
                                                                     PresentationPump* pump_out);

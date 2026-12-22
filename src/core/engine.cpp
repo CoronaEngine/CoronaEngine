@@ -297,6 +297,9 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
                        stats.workers, stats.realtime_workers);
     }
 
+    // The engine has consumed all optional providers; reject registrations until
+    // a future runtime (or shutdown) reopens the window.
+    set_engine_system_registration_open(false);
     initialized_.store(true);
     // The UI stack (SDL/CEF) is bound to this thread; `pump_ui()` refuses any other caller.
     owner_thread_ = std::this_thread::get_id();
@@ -425,6 +428,7 @@ void EngineRuntime::shutdown() {
     presentation_pump_ = PresentationPump{};
 
     initialized_.store(false);
+    set_engine_system_registration_open(true);
     owner_thread_ = std::thread::id{};
 
     // 不要在 kernel_->shutdown() 之后使用 logger，因为它已经被释放

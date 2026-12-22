@@ -87,6 +87,8 @@ int main() {
     EngineRuntime runtime;
     EngineOptions options{.systems = kEngineSystemUi, .tick_rate = 120};
     CHECK(runtime.initialize(options));
+    CHECK(!register_engine_system_provider(EngineSystemProvider{
+        .bit = kEngineSystemScript, .name = "Late", .create = factory}));
     CHECK(runtime.start());
     CHECK(runtime.pump_ui());
     CHECK(fake->updates == 1);
