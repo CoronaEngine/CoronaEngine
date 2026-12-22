@@ -13,6 +13,7 @@ template <class T>
 void builtin(detail::State& state, detail::Batch& batch, const char* name) {
     auto type = std::make_shared<TypeInfo>();
     type->id = {state.instance, ++state.next};
+    type->native = typeid(T);
     type->name = name;
     type->scripts = type->editor = true;
     batch.types.emplace(typeid(T), std::move(type));
@@ -195,6 +196,7 @@ RegistrationResult Registry::commit(Registration&& input) {
             unique_name(names, t.info.name, "type");
             if (!keys.insert(t.type).second)
                 throw std::invalid_argument(t.info.name + ": duplicate C++ type");
+            t.info.native = t.type;
             t.info.id = {state_->instance, ++state_->next};
             candidate->types.emplace(t.type, std::make_shared<TypeInfo>(t.info));
         }
@@ -257,6 +259,11 @@ std::shared_ptr<const TypeInfo> Registry::find_type(std::string_view name, CallC
 
 std::shared_ptr<const TypeInfo> Registry::find_type(TypeId id, CallContext ctx) const {
     return find_visible_type(*state_, ctx, [&](const TypeInfo& type) { return type.id == id; });
+}
+
+std::shared_ptr<const TypeInfo> Registry::type_of(const Value& value, CallContext ctx) const {
+    if (auto* ref = value.get_if<ObjectRef>()) return find_type(ref->type_id(), ctx);
+    return find_visible_type(*state_, ctx, [&](const TypeInfo& type) { return type.native == value.type(); });
 }
 
 std::vector<std::string> Registry::type_names(CallContext ctx) const {

@@ -16,6 +16,10 @@ struct FunctionId {
 };
 
 class ObjectRef {
+   public:
+    TypeId type_id() const { return type_; }
+
+   private:
     friend class Registry;
     TypeId type_;
     std::weak_ptr<void> object_;

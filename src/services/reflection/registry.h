@@ -35,6 +35,7 @@ class Registry {
     RegistrationResult commit(Registration&& batch);
     std::shared_ptr<const TypeInfo> find_type(std::string_view name, CallContext ctx = {}) const;
     std::shared_ptr<const TypeInfo> find_type(TypeId id, CallContext ctx = {}) const;
+    std::shared_ptr<const TypeInfo> type_of(const Value&, CallContext ctx = {}) const;
     std::vector<std::string> type_names(CallContext ctx = {}) const;
     std::shared_ptr<const FunctionInfo> find_function(std::string_view name, CallContext ctx = {}) const;
     std::vector<std::string> names(CallContext ctx = {}) const;

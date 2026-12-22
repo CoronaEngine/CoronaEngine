@@ -26,7 +26,7 @@ struct SignalSnapshot {
     std::string payload;
 };
 
-extern "C" void CP_CALL collect_signal(void* user, std::uint64_t id, const char* name,
+extern "C" void ABI_CALL collect_signal(void* user, std::uint64_t id, const char* name,
                                        const char* payload) {
     auto* snapshot = static_cast<SignalSnapshot*>(user);
     snapshot->present = true;
@@ -48,7 +48,7 @@ struct InputSnapshot {
     double dy = 0;
 };
 
-extern "C" void CP_CALL collect_input(void* user, const cp_input_event* event) {
+extern "C" void ABI_CALL collect_input(void* user, const input_event* event) {
     if (user == nullptr || event == nullptr) {
         return;
     }
@@ -68,12 +68,12 @@ extern "C" void CP_CALL collect_input(void* user, const cp_input_event* event) {
 }
 
 std::uint32_t log_level(const std::string& level) {
-    if (level == "TRACE") return CP_LOG_TRACE;
-    if (level == "DEBUG") return CP_LOG_DEBUG;
-    if (level == "WARNING") return CP_LOG_WARNING;
-    if (level == "ERROR") return CP_LOG_ERROR;
-    if (level == "CRITICAL") return CP_LOG_CRITICAL;
-    return CP_LOG_INFO;
+    if (level == "TRACE") return LOG_LEVEL_TRACE;
+    if (level == "DEBUG") return LOG_LEVEL_DEBUG;
+    if (level == "WARNING") return LOG_LEVEL_WARNING;
+    if (level == "ERROR") return LOG_LEVEL_ERROR;
+    if (level == "CRITICAL") return LOG_LEVEL_CRITICAL;
+    return LOG_LEVEL_INFO;
 }
 
 }  // namespace
@@ -98,8 +98,8 @@ void BindHostSupport(nanobind::module_& m) {
                           message.find("missing") != std::string::npos);
               };
               auto mapped = log_level(level);
-              if (mapped == CP_LOG_ERROR && is_optional_tool_config_error()) {
-                  mapped = CP_LOG_WARNING;
+              if (mapped == LOG_LEVEL_ERROR && is_optional_tool_config_error()) {
+                  mapped = LOG_LEVEL_WARNING;
               }
               Corona::Script::Python::Plugin::log(mapped, message);
           },

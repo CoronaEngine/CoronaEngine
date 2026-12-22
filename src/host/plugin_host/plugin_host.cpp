@@ -3,8 +3,7 @@
 #include <core/engine_extensions.h>
 #include <horizon/core/logging.h>
 #include <kernel/system/system_base.h>
-#include <host/reflected_numbers.h>
-#include <services/reflection/reflection.h>
+#include <services/reflection/api.h>
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
 #include <services/host_services/signal_mailbox.h>
@@ -35,8 +34,8 @@
 namespace Corona::Host {
 
 struct PluginHostToken {
-    cp_host_api api{};
-    cp_plugin_environment environment{};
+    plugin_host_api api{};
+    plugin_environment environment{};
     std::string name;
     std::string executable_directory;
     std::string runtime_root;
@@ -75,7 +74,7 @@ const std::string* name_from(const PluginHostToken* token) {
 
 class PluginSystemAdapter final : public Kernel::SystemBase {
    public:
-    PluginSystemAdapter(cp_system_provider provider, void* state, std::string name)
+    PluginSystemAdapter(system_provider provider, void* state, std::string name)
         : provider_(provider), state_(state), name_(std::move(name)) {
         set_target_fps(provider_.target_fps);
     }
@@ -99,7 +98,7 @@ class PluginSystemAdapter final : public Kernel::SystemBase {
         if (provider_.initialize == nullptr) {
             return true;
         }
-        return provider_.initialize(state_) == CP_OK;
+        return provider_.initialize(state_) == ABI_OK;
     }
 
     void update() override {
@@ -126,7 +125,7 @@ class PluginSystemAdapter final : public Kernel::SystemBase {
     }
 
    private:
-    cp_system_provider provider_{};
+    system_provider provider_{};
     void* state_{nullptr};
     std::string name_;
 };
@@ -146,54 +145,54 @@ std::shared_ptr<PluginSystemAdapter> adapter_from(
 
 }  // namespace
 
-extern "C" void CP_CALL cp_host_log(void* plugin_token, uint32_t level, const char* message) {
+extern "C" void ABI_CALL host_log(void* plugin_token, uint32_t level, const char* message) {
     const auto* token = token_from(plugin_token);
     if (token == nullptr || message == nullptr) {
         return;
     }
     const auto& name = *name_from(token);
     switch (level) {
-        case CP_LOG_TRACE:
+        case LOG_LEVEL_TRACE:
             CFW_LOG_TRACE("[Plugin:{}] {}", name, message);
             break;
-        case CP_LOG_DEBUG:
+        case LOG_LEVEL_DEBUG:
             CFW_LOG_DEBUG("[Plugin:{}] {}", name, message);
             break;
-        case CP_LOG_WARNING:
+        case LOG_LEVEL_WARNING:
             CFW_LOG_WARNING("[Plugin:{}] {}", name, message);
             break;
-        case CP_LOG_ERROR:
+        case LOG_LEVEL_ERROR:
             CFW_LOG_ERROR("[Plugin:{}] {}", name, message);
             break;
-        case CP_LOG_CRITICAL:
+        case LOG_LEVEL_CRITICAL:
             CFW_LOG_CRITICAL("[Plugin:{}] {}", name, message);
             break;
-        case CP_LOG_INFO:
+        case LOG_LEVEL_INFO:
         default:
             CFW_LOG_INFO("[Plugin:{}] {}", name, message);
             break;
     }
 }
 
-extern "C" cp_status CP_CALL cp_host_register_system_provider(
-    void* plugin_token, const cp_system_provider* provider) {
+extern "C" abi_status ABI_CALL host_register_system_provider(
+    void* plugin_token, const system_provider* provider) {
     auto* token = token_from(plugin_token);
     if (token == nullptr || provider == nullptr) {
-        return CP_INVALID_ARGUMENT;
+        return ABI_INVALID_ARGUMENT;
     }
-    if (provider->header.version != CP_ABI_VERSION ||
-        provider->header.size < sizeof(cp_system_provider)) {
-        return CP_INVALID_ARGUMENT;
+    if (provider->header.version != ABI_VERSION ||
+        provider->header.size < sizeof(system_provider)) {
+        return ABI_INVALID_ARGUMENT;
     }
     if (provider->bit != kEngineSystemScript) {
-        return CP_UNSUPPORTED;
+        return ABI_UNSUPPORTED;
     }
     if (provider->name == nullptr || provider->name[0] == '\0' ||
         provider->create == nullptr) {
-        return CP_INVALID_ARGUMENT;
+        return ABI_INVALID_ARGUMENT;
     }
 
-    cp_system_provider copy = *provider;
+    system_provider copy = *provider;
     const std::string name(copy.name);
     // The descriptor name is borrowed only for this call. The adapter owns a
     // copy; callbacks keep their original user state.
@@ -237,156 +236,19 @@ extern "C" cp_status CP_CALL cp_host_register_system_provider(
     }
 
     if (!register_engine_system_provider(std::move(engine_provider))) {
-        return CP_INVALID_ARGUMENT;
+        return ABI_INVALID_ARGUMENT;
     }
     token->registered_bits.push_back(copy.bit);
-    return CP_OK;
+    return ABI_OK;
 }
 
-extern "C" void CP_CALL cp_host_visit_dynamic_functions(
-    void* plugin_token, cp_dynamic_visit_fn visitor, void* user) {
-    if (token_from(plugin_token) == nullptr || visitor == nullptr) {
-        return;
-    }
-    try {
-        for (const auto& name : Reflection::runtime_registry().names({Reflection::Source::Script})) {
-            visitor(user, name.c_str());
-        }
-    } catch (...) {
-        // This ABI entry has no error channel. Never unwind through a plugin.
-        return;
-    }
+extern "C" const reflection_api* ABI_CALL host_get_reflection_api(
+    void* plugin_token, uint32_t version) {
+    return token_from(plugin_token) ? Reflection::api(version) : nullptr;
 }
 
-namespace {
-
-bool cp_value_to_dynamic(const cp_value& value, std::optional<Reflection::Value>& out,
-                         std::string& error) {
-    using namespace Corona::Reflection;
-    switch (value.type) {
-        case CP_VALUE_NULL:
-            out.reset();
-            return true;
-        case CP_VALUE_BOOL:
-            out = value.scalar.boolean != 0;
-            return true;
-        case CP_VALUE_INT:
-            out = static_cast<std::int64_t>(value.scalar.integer);
-            return true;
-        case CP_VALUE_DOUBLE:
-            out = value.scalar.number;
-            return true;
-        case CP_VALUE_STRING:
-        case CP_VALUE_JSON:
-            if (value.text == nullptr && value.text_size != 0) {
-                error = "borrowed value text pointer is null";
-                return false;
-            }
-            if (value.type == CP_VALUE_JSON) {
-                out = JsonText{std::string(value.text == nullptr ? "" : value.text,
-                                           value.text_size)};
-            } else {
-                out = std::string(value.text == nullptr ? "" : value.text, value.text_size);
-            }
-            return true;
-        default:
-            error = "unsupported dynamic value type";
-            return false;
-    }
-}
-
-std::optional<cp_value> dynamic_to_cp_value(const Reflection::Value& value) {
-    using namespace Corona::Reflection;
-    cp_value out{};
-    out.type = CP_VALUE_NULL;
-    if (value.is_null() || value.is_void()) {
-        return out;
-    }
-    if (const auto* boolean = value.get_if<bool>()) {
-        out.type = CP_VALUE_BOOL;
-        out.scalar.boolean = *boolean ? 1 : 0;
-    } else if (const auto integer = script_integer(value)) {
-        out.type = CP_VALUE_INT;
-        out.scalar.integer = *integer;
-    } else if (const auto number = script_number(value)) {
-        out.type = CP_VALUE_DOUBLE;
-        out.scalar.number = *number;
-    } else if (const auto* text = value.get_if<std::string>()) {
-        out.type = CP_VALUE_STRING;
-        out.text = text->data();
-        out.text_size = text->size();
-    } else if (const auto* json = value.get_if<JsonText>()) {
-        out.type = CP_VALUE_JSON;
-        out.text = json->text.data();
-        out.text_size = json->text.size();
-    } else {
-        return std::nullopt;
-    }
-    return out;
-}
-
-}  // namespace
-
-extern "C" cp_status CP_CALL cp_host_dynamic_call(
-    void* plugin_token, const char* name, const cp_value* args, size_t arg_count,
-    cp_dynamic_result_fn on_result, void* user) {
-    using namespace Corona::Reflection;
-    if (token_from(plugin_token) == nullptr) {
-        return CP_INVALID_ARGUMENT;
-    }
-    if (on_result == nullptr) {
-        return CP_INVALID_ARGUMENT;
-    }
-    // A plugin may throw from its callback. Do not retry a notification already delivered.
-    auto deliver = [&](cp_status status, const cp_value* value, const char* message) noexcept {
-        try {
-            on_result(user, status, value, message);
-            return CP_OK;
-        } catch (...) {
-            return CP_INTERNAL;
-        }
-    };
-    if (!name) return deliver(CP_INVALID_ARGUMENT, nullptr, "dynamic function name is required");
-    if (arg_count && !args) return deliver(CP_INVALID_ARGUMENT, nullptr, "dynamic arguments are missing");
-
-    try {
-        auto& registry = runtime_registry();
-        const CallContext script{Source::Script};
-        const auto function = registry.find_function(name, script);
-        if (!function) {
-            const std::string message = "unknown function: " + std::string(name);
-            return deliver(CP_NOT_FOUND, nullptr, message.c_str());
-        }
-        Arguments raw(arg_count);
-        for (size_t index = 0; index < arg_count; ++index) {
-            std::string error;
-            if (!cp_value_to_dynamic(args[index], raw[index], error)) {
-                return deliver(CP_INVALID_ARGUMENT, nullptr, error.c_str());
-            }
-        }
-        const auto result = registry.invoke(function->id, raw, script);
-        if (!result.ok()) {
-            cp_status status = CP_INTERNAL;
-            switch (result.code()) {
-                case ErrorCode::MissingFunction:
-                case ErrorCode::Visibility: status = CP_NOT_FOUND; break;
-                case ErrorCode::Argument: status = CP_INVALID_ARGUMENT; break;
-                default: break;
-            }
-            return deliver(status, nullptr, result.error().c_str());
-        }
-        const auto converted = dynamic_to_cp_value(result.value());
-        if (!converted) return deliver(CP_UNSUPPORTED, nullptr, "unsupported script return type");
-        return deliver(CP_OK, &*converted, nullptr);
-    } catch (const std::exception& error) {
-        return deliver(CP_INTERNAL, nullptr, error.what());
-    } catch (...) {
-        return deliver(CP_INTERNAL, nullptr, "dynamic function callback failed");
-    }
-}
-
-extern "C" int CP_CALL cp_host_signal_take(
-    void* plugin_token, cp_signal_taken_fn on_taken, void* user) {
+extern "C" int ABI_CALL host_signal_take(
+    void* plugin_token, signal_taken_fn on_taken, void* user) {
     if (token_from(plugin_token) == nullptr || on_taken == nullptr) {
         return 0;
     }
@@ -398,7 +260,7 @@ extern "C" int CP_CALL cp_host_signal_take(
     return 1;
 }
 
-extern "C" void CP_CALL cp_host_signal_settle(
+extern "C" void ABI_CALL host_signal_settle(
     void* plugin_token, uint64_t id, int ok, const char* json) {
     if (token_from(plugin_token) == nullptr) {
         return;
@@ -406,14 +268,14 @@ extern "C" void CP_CALL cp_host_signal_settle(
     SignalMailbox::instance().settle(id, ok != 0, json == nullptr ? std::string{} : json);
 }
 
-extern "C" size_t CP_CALL cp_host_input_drain(
-    void* plugin_token, cp_input_event_fn on_event, void* user) {
+extern "C" size_t ABI_CALL host_input_drain(
+    void* plugin_token, input_event_fn on_event, void* user) {
     if (token_from(plugin_token) == nullptr || on_event == nullptr) {
         return 0;
     }
     const auto events = drain_input_events();
     for (const auto& item : events) {
-        cp_input_event event{};
+        input_event event{};
         event.kind = item.kind.c_str();
         event.archive_session = item.archive_session.c_str();
         event.scene_id = item.scene_id.c_str();
@@ -436,21 +298,21 @@ extern "C" size_t CP_CALL cp_host_input_drain(
     return events.size();
 }
 
-extern "C" void CP_CALL cp_host_set_game_input_mode(void* plugin_token, int mode) {
+extern "C" void ABI_CALL host_set_game_input_mode(void* plugin_token, int mode) {
     if (token_from(plugin_token) == nullptr) {
         return;
     }
     Corona::Host::set_game_input_mode(mode);
 }
 
-extern "C" int CP_CALL cp_host_game_input_mode(void* plugin_token) {
+extern "C" int ABI_CALL host_game_input_mode(void* plugin_token) {
     if (token_from(plugin_token) == nullptr) {
         return 0;
     }
     return Corona::Host::game_input_mode();
 }
 
-extern "C" void CP_CALL cp_host_request_show_window(void* plugin_token) {
+extern "C" void ABI_CALL host_request_show_window(void* plugin_token) {
     if (token_from(plugin_token) == nullptr) {
         return;
     }
@@ -463,21 +325,20 @@ PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginH
         std::lock_guard lock(token_registry_mutex());
         live_tokens().insert(token_.get());
     }
-    token_->api.header.size = sizeof(cp_host_api);
-    token_->api.header.version = CP_ABI_VERSION;
-    token_->api.log = &cp_host_log;
-    token_->api.register_system_provider = &cp_host_register_system_provider;
-    token_->api.visit_dynamic_functions = &cp_host_visit_dynamic_functions;
-    token_->api.dynamic_call = &cp_host_dynamic_call;
-    token_->api.signal_take = &cp_host_signal_take;
-    token_->api.signal_settle = &cp_host_signal_settle;
-    token_->api.input_drain = &cp_host_input_drain;
-    token_->api.set_game_input_mode = &cp_host_set_game_input_mode;
-    token_->api.game_input_mode = &cp_host_game_input_mode;
-    token_->api.request_show_window = &cp_host_request_show_window;
+    token_->api.header.size = sizeof(plugin_host_api);
+    token_->api.header.version = ABI_VERSION;
+    token_->api.log = &host_log;
+    token_->api.register_system_provider = &host_register_system_provider;
+    token_->api.get_reflection_api = &host_get_reflection_api;
+    token_->api.signal_take = &host_signal_take;
+    token_->api.signal_settle = &host_signal_settle;
+    token_->api.input_drain = &host_input_drain;
+    token_->api.set_game_input_mode = &host_set_game_input_mode;
+    token_->api.game_input_mode = &host_game_input_mode;
+    token_->api.request_show_window = &host_request_show_window;
 
-    token_->environment.header.size = sizeof(cp_plugin_environment);
-    token_->environment.header.version = CP_ABI_VERSION;
+    token_->environment.header.size = sizeof(plugin_environment);
+    token_->environment.header.version = ABI_VERSION;
 }
 
 PluginContext::~PluginContext() {
@@ -493,7 +354,7 @@ PluginContext::~PluginContext() {
     }
 }
 
-const cp_host_api* PluginContext::api() const {
+const plugin_host_api* PluginContext::api() const {
     return &token_->api;
 }
 
@@ -505,7 +366,7 @@ const std::string& PluginContext::name() const {
     return token_->name;
 }
 
-const cp_plugin_environment* PluginContext::environment() const {
+const plugin_environment* PluginContext::environment() const {
     return &token_->environment;
 }
 
@@ -528,7 +389,7 @@ void PluginContext::set_environment(const std::string& executable_directory,
 
 namespace {
 
-constexpr const char* kPluginEntrySymbol = "cp_plugin_entry";
+constexpr const char* kPluginEntrySymbol = "plugin_entry";
 
 std::vector<std::filesystem::path> platform_module_suffixes() {
 #if defined(_WIN32)
@@ -611,42 +472,42 @@ void* load_plugin_module(const std::filesystem::path& path, std::string* error) 
 #endif
 }
 
-cp_plugin_entry_fn resolve_plugin_entry(void* module_handle, std::string* error) {
+plugin_entry_fn resolve_plugin_entry(void* module_handle, std::string* error) {
 #if defined(_WIN32)
     auto* symbol = GetProcAddress(static_cast<HMODULE>(module_handle), kPluginEntrySymbol);
     if (symbol == nullptr) {
         if (error != nullptr) {
             std::error_code ec(static_cast<int>(GetLastError()), std::system_category());
-            *error = "plugin module does not export cp_plugin_entry: " + ec.message();
+            *error = "plugin module does not export plugin_entry: " + ec.message();
         }
         return nullptr;
     }
-    return reinterpret_cast<cp_plugin_entry_fn>(symbol);
+    return reinterpret_cast<plugin_entry_fn>(symbol);
 #else
     dlerror();
     void* symbol = dlsym(module_handle, kPluginEntrySymbol);
     if (symbol == nullptr) {
         const char* message = dlerror();
         if (error != nullptr) {
-            *error = "plugin module does not export cp_plugin_entry: " +
+            *error = "plugin module does not export plugin_entry: " +
                      std::string(message == nullptr ? "dlsym failed" : message);
         }
         return nullptr;
     }
-    return reinterpret_cast<cp_plugin_entry_fn>(symbol);
+    return reinterpret_cast<plugin_entry_fn>(symbol);
 #endif
 }
 
-bool validate_plugin_descriptor(const cp_plugin& plugin, std::string* error) {
-    if (plugin.header.version != CP_ABI_VERSION) {
+bool validate_plugin_descriptor(const plugin_desc& plugin, std::string* error) {
+    if (plugin.header.version != ABI_VERSION) {
         if (error != nullptr) {
             *error = "plugin ABI version mismatch";
         }
         return false;
     }
-    if (plugin.header.size < sizeof(cp_plugin)) {
+    if (plugin.header.size < sizeof(plugin_desc)) {
         if (error != nullptr) {
-            *error = "plugin descriptor is smaller than phase-1 cp_plugin";
+            *error = "plugin descriptor is smaller than phase-1 plugin_desc";
         }
         return false;
     }
@@ -671,7 +532,7 @@ bool validate_plugin_descriptor(const cp_plugin& plugin, std::string* error) {
 struct PluginHost::Impl {
     struct LoadedPlugin {
         std::unique_ptr<PluginContext> context;
-        cp_plugin plugin{};
+        plugin_desc plugin{};
     };
 
     std::vector<LoadedPlugin> loaded;
@@ -719,7 +580,7 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
         }
         register_plugin_dll_directory(resolved.parent_path());
 
-        cp_plugin_entry_fn entry = resolve_plugin_entry(module_handle, &module_error);
+        plugin_entry_fn entry = resolve_plugin_entry(module_handle, &module_error);
         if (entry == nullptr) {
             if (error != nullptr) {
                 *error = "plugin '" + config.name + "' (" + resolved_text + "): " + module_error;
@@ -727,13 +588,13 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
             return false;
         }
 
-        cp_plugin plugin{};
-        const cp_status entry_status = entry(CP_ABI_VERSION, &plugin);
-        if (entry_status != CP_OK) {
+        plugin_desc plugin{};
+        const abi_status entry_status = entry(ABI_VERSION, &plugin, sizeof(plugin));
+        if (entry_status != ABI_OK) {
             if (error != nullptr) {
                 *error = "plugin '" + config.name + "' (" + resolved_text +
                          ") entry rejected ABI version " +
-                         std::to_string(CP_ABI_VERSION) + " (status " +
+                         std::to_string(ABI_VERSION) + " (status " +
                          std::to_string(entry_status) + ")";
             }
             return false;
@@ -761,10 +622,10 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
                                  Corona::Utils::path_to_utf8(resolved_directory),
                                  config.options);
 
-        const cp_status initialize_status =
+        const abi_status initialize_status =
             plugin.initialize(plugin.state, context->api(), context->token(),
                               context->environment());
-        if (initialize_status != CP_OK) {
+        if (initialize_status != ABI_OK) {
             if (error != nullptr) {
                 *error = "plugin '" + config.name + "' (" + resolved_text +
                          ") initialize failed (status " +
@@ -789,9 +650,9 @@ void PluginHost::shutdown() {
     for (auto it = impl_->loaded.rbegin(); it != impl_->loaded.rend(); ++it) {
         auto& loaded = *it;
         if (loaded.context != nullptr && loaded.plugin.shutdown != nullptr) {
-            const cp_status shutdown_status = loaded.plugin.shutdown(
+            const abi_status shutdown_status = loaded.plugin.shutdown(
                 loaded.plugin.state, loaded.context->api(), loaded.context->token());
-            if (shutdown_status != CP_OK) {
+            if (shutdown_status != ABI_OK) {
                 CFW_LOG_ERROR("[Plugin:{}] shutdown failed (status {})",
                               loaded.context->name(), shutdown_status);
             }

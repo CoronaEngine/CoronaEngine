@@ -13,29 +13,29 @@ bool g_fail_init = false;
 bool g_fail_shutdown = false;
 int g_provider_state = 0;
 
-extern "C" void* CP_CALL fixture_provider_create(void* userdata) {
+extern "C" void* ABI_CALL fixture_provider_create(void* userdata) {
     (void)userdata;
     return &g_provider_state;
 }
 
-extern "C" void CP_CALL fixture_provider_destroy(void* state) {
+extern "C" void ABI_CALL fixture_provider_destroy(void* state) {
     (void)state;
 }
 
-extern "C" cp_status CP_CALL fixture_provider_initialize(void* state) {
+extern "C" abi_status ABI_CALL fixture_provider_initialize(void* state) {
     (void)state;
-    return CP_OK;
+    return ABI_OK;
 }
 
-extern "C" void CP_CALL fixture_provider_update(void* state) {
-    (void)state;
-}
-
-extern "C" void CP_CALL fixture_provider_stop(void* state) {
+extern "C" void ABI_CALL fixture_provider_update(void* state) {
     (void)state;
 }
 
-extern "C" void CP_CALL fixture_provider_shutdown(void* state) {
+extern "C" void ABI_CALL fixture_provider_stop(void* state) {
+    (void)state;
+}
+
+extern "C" void ABI_CALL fixture_provider_shutdown(void* state) {
     (void)state;
 }
 
@@ -49,9 +49,9 @@ void append_event(const char* event) {
 
 }  // namespace
 
-extern "C" cp_status CP_CALL test_plugin_initialize(
-    void* state, const cp_host_api* host, void* plugin_token,
-    const cp_plugin_environment* environment) {
+extern "C" abi_status ABI_CALL test_plugin_initialize(
+    void* state, const plugin_host_api* host, void* plugin_token,
+    const plugin_environment* environment) {
     (void)state;
     bool register_provider = false;
     if (environment != nullptr && environment->config_json != nullptr) {
@@ -62,21 +62,21 @@ extern "C" cp_status CP_CALL test_plugin_initialize(
             g_fail_shutdown = options.value("fail_shutdown", false);
             register_provider = options.value("register_provider", false);
         } catch (const std::exception&) {
-            return CP_INTERNAL;
+            return ABI_INTERNAL;
         }
     }
     append_event("init");
     if (g_fail_init) {
-        return CP_INTERNAL;
+        return ABI_INTERNAL;
     }
     if (register_provider) {
         if (host == nullptr || plugin_token == nullptr || host->register_system_provider == nullptr) {
-            return CP_INTERNAL;
+            return ABI_INTERNAL;
         }
-        cp_system_provider provider{};
-        provider.header.size = sizeof(cp_system_provider);
-        provider.header.version = CP_ABI_VERSION;
-        provider.bit = CP_SYSTEM_SCRIPT;
+        system_provider provider{};
+        provider.header.size = sizeof(system_provider);
+        provider.header.version = ABI_VERSION;
+        provider.bit = SYSTEM_SCRIPT;
         provider.name = "FixtureScript";
         provider.priority = 60;
         provider.target_fps = 60;
@@ -86,34 +86,37 @@ extern "C" cp_status CP_CALL test_plugin_initialize(
         provider.update = &fixture_provider_update;
         provider.stop = &fixture_provider_stop;
         provider.shutdown = &fixture_provider_shutdown;
-        if (host->register_system_provider(plugin_token, &provider) != CP_OK) {
-            return CP_INTERNAL;
+        if (host->register_system_provider(plugin_token, &provider) != ABI_OK) {
+            return ABI_INTERNAL;
         }
     }
-    return CP_OK;
+    return ABI_OK;
 }
 
-extern "C" cp_status CP_CALL test_plugin_shutdown(
-    void* state, const cp_host_api* host, void* plugin_token) {
+extern "C" abi_status ABI_CALL test_plugin_shutdown(
+    void* state, const plugin_host_api* host, void* plugin_token) {
     (void)state;
     (void)host;
     (void)plugin_token;
     append_event("shutdown");
-    return g_fail_shutdown ? CP_INTERNAL : CP_OK;
+    return g_fail_shutdown ? ABI_INTERNAL : ABI_OK;
 }
 
-extern "C" CP_PLUGIN_EXPORT cp_status CP_CALL cp_plugin_entry(
-    uint32_t host_abi_version, cp_plugin* out_plugin) {
-    if (out_plugin == nullptr || host_abi_version != CP_ABI_VERSION) {
-        return CP_UNSUPPORTED;
+extern "C" PLUGIN_EXPORT abi_status ABI_CALL plugin_entry(
+    uint32_t host_abi_version, plugin_desc* out_plugin, uint32_t capacity) {
+    if (host_abi_version != ABI_VERSION) {
+        return ABI_UNSUPPORTED;
+    }
+    if (out_plugin == nullptr || capacity < sizeof(plugin_desc)) {
+        return ABI_INVALID_ARGUMENT;
     }
     *out_plugin = {};
-    out_plugin->header.size = sizeof(cp_plugin);
-    out_plugin->header.version = CP_ABI_VERSION;
+    out_plugin->header.size = sizeof(plugin_desc);
+    out_plugin->header.version = ABI_VERSION;
     out_plugin->name = "test_ok";
     out_plugin->version = "1.0";
     out_plugin->state = nullptr;
     out_plugin->initialize = &test_plugin_initialize;
     out_plugin->shutdown = &test_plugin_shutdown;
-    return CP_OK;
+    return ABI_OK;
 }

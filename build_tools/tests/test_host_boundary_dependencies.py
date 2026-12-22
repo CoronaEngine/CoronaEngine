@@ -175,7 +175,10 @@ def test_public_include_directory_is_the_single_c_abi_header():
     entries = sorted(path.name for path in (REPO_ROOT / "include").iterdir() if path.is_file())
     assert entries == ["CoronaEngineC.h"], f"unexpected public headers: {entries}"
     header = _text(REPO_ROOT / "include/CoronaEngineC.h")
-    assert "cp_plugin_entry_fn" in header and "CP_ABI_VERSION" in header
+    assert "plugin_entry_fn" in header and "ABI_VERSION" in header
+    assert "get_reflection_api" in header and "typedef struct reflection_api" in header
+    for legacy in ("ce_", "cp_", "CE_", "CP_", "visit_dynamic_functions", "dynamic_call"):
+        assert not re.search(r"\b" + legacy, header), f"legacy ABI symbol: {legacy}"
     for token in ("#include <string>", "#include <vector>", "std::"):
         assert token not in header, f"the public C ABI header contains C++ token {token}"
 

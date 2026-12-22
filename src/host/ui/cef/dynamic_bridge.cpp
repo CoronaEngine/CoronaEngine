@@ -1,7 +1,7 @@
 #include "dynamic_bridge.h"
 
 #include <services/events/dynamic_events.h>
-#include <host/reflected_numbers.h>
+#include <services/reflection/numbers.h>
 #include <include/cef_browser.h>
 #include <include/cef_dialog_handler.h>
 #include <include/cef_frame.h>
@@ -139,13 +139,13 @@ CefRefPtr<CefV8Value> to_v8(const Value& value) {
     if (const auto* boolean = value.get_if<bool>()) {
         return CefV8Value::CreateBool(*boolean);
     }
-    if (const auto integer = Corona::Host::script_integer(value)) {
+    if (const auto integer = Corona::Reflection::script_integer(value)) {
         if (*integer >= INT32_MIN && *integer <= INT32_MAX) {
             return CefV8Value::CreateInt(static_cast<int32_t>(*integer));
         }
         return CefV8Value::CreateDouble(static_cast<double>(*integer));
     }
-    if (const auto number = Corona::Host::script_number(value)) {
+    if (const auto number = Corona::Reflection::script_number(value)) {
         return CefV8Value::CreateDouble(*number);
     }
     if (const auto* json = value.get_if<JsonText>()) {

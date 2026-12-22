@@ -3,40 +3,40 @@
 #include <stdio.h>
 #include <string.h>
 
-static int check_ok(ce_status status, const char* what) {
-    if (status == CE_OK) return 1;
-    fprintf(stderr, "%s failed: status=%u (%s)\n", what, status, ce_last_error());
+static int check_ok(abi_status status, const char* what) {
+    if (status == ABI_OK) return 1;
+    fprintf(stderr, "%s failed: status=%u (%s)\n", what, status, engine_last_error());
     return 0;
 }
 
 int main(void) {
-    ce_engine_desc engine;
+    engine_desc engine;
     memset(&engine, 0, sizeof engine);
-    ce_engine_desc_default(&engine, sizeof engine);
-    engine.systems = CE_SYSTEM_GEOMETRY | CE_SYSTEM_MECHANICS;
-    if (!check_ok(ce_initialize(&engine), "ce_initialize")) return 1;
+    engine_desc_default(&engine, sizeof engine);
+    engine.systems = SYSTEM_GEOMETRY | SYSTEM_MECHANICS;
+    if (!check_ok(engine_initialize(&engine), "engine_initialize")) return 1;
 
-    ce_scene_desc scene_desc;
-    memset(&scene_desc, 0, sizeof scene_desc);
-    ce_scene_desc_default(&scene_desc, sizeof scene_desc);
-    scene_desc.name = "package-smoke";
-    ce_scene scene = {0};
-    if (!check_ok(ce_scene_create(&scene_desc, &scene), "ce_scene_create")) return 1;
+    scene_desc test_scene_desc;
+    memset(&test_scene_desc, 0, sizeof test_scene_desc);
+    scene_desc_default(&test_scene_desc, sizeof test_scene_desc);
+    test_scene_desc.name = "package-smoke";
+    scene_handle scene = {0};
+    if (!check_ok(scene_create(&test_scene_desc, &scene), "scene_create")) return 1;
 
-    ce_actor_desc actor_desc;
-    memset(&actor_desc, 0, sizeof actor_desc);
-    ce_actor_desc_default(&actor_desc, sizeof actor_desc);
-    actor_desc.name = "smoke-actor";
-    actor_desc.guid = "smoke-actor";
-    ce_actor actor = {0};
-    if (!check_ok(ce_actor_create(scene, &actor_desc, &actor), "ce_actor_create")) return 1;
+    actor_desc test_actor_desc;
+    memset(&test_actor_desc, 0, sizeof test_actor_desc);
+    actor_desc_default(&test_actor_desc, sizeof test_actor_desc);
+    test_actor_desc.name = "smoke-actor";
+    test_actor_desc.guid = "smoke-actor";
+    actor_handle actor = {0};
+    if (!check_ok(actor_create(scene, &test_actor_desc, &actor), "actor_create")) return 1;
 
-    if (!check_ok(ce_tick(0.0), "ce_tick")) return 1;
-    if (!check_ok(ce_actor_destroy(scene, actor), "ce_actor_destroy")) return 1;
-    if (!check_ok(ce_scene_destroy(scene), "ce_scene_destroy")) return 1;
+    if (!check_ok(engine_tick(0.0), "engine_tick")) return 1;
+    if (!check_ok(actor_destroy(scene, actor), "actor_destroy")) return 1;
+    if (!check_ok(scene_destroy(scene), "scene_destroy")) return 1;
 
-    ce_request_exit();
-    if (!check_ok(ce_shutdown(), "ce_shutdown")) return 1;
+    engine_request_exit();
+    if (!check_ok(engine_shutdown(), "engine_shutdown")) return 1;
     puts("corona C ABI package smoke passed");
     return 0;
 }

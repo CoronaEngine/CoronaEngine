@@ -16,28 +16,28 @@ namespace Corona::Sdk::CApi {
 
 void clear_error() noexcept;
 const char* last_error_text() noexcept;
-ce_status fail(ce_status status, const char* message) noexcept;
-ce_status fail_status(Corona::Sdk::Status status, const char* context) noexcept;
-ce_status check_header(const ce_header* header, std::size_t minimum_size) noexcept;
-ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept;
+abi_status fail(abi_status status, const char* message) noexcept;
+abi_status fail_status(Corona::Sdk::Status status, const char* context) noexcept;
+abi_status check_header(const struct_header* header, std::size_t minimum_size) noexcept;
+abi_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept;
 
-bool valid_material_override(const ce_material_override& value) noexcept;
-Corona::Sdk::MaterialOverride to_cpp_material_override(const ce_material_override& value);
-bool valid_principled_desc(const ce_principled_desc& value) noexcept;
-Corona::Sdk::PrincipledDesc to_cpp_principled_desc(const ce_principled_desc& value);
-ce_material_state to_ce_material_state(const Corona::Sdk::MaterialState& value) noexcept;
-void to_ce_material_override(const Corona::Sdk::MaterialOverride& value,
-                             ce_material_override* out) noexcept;
+bool valid_material_override(const material_override& value) noexcept;
+Corona::Sdk::MaterialOverride to_cpp_material_override(const material_override& value);
+bool valid_principled_desc(const principled_desc& value) noexcept;
+Corona::Sdk::PrincipledDesc to_cpp_principled_desc(const principled_desc& value);
+material_state to_abi_material_state(const Corona::Sdk::MaterialState& value) noexcept;
+void to_abi_material_override(const Corona::Sdk::MaterialOverride& value,
+                             material_override* out) noexcept;
 
 template <class Fn>
-ce_status guarded(Fn&& fn) noexcept {
+abi_status guarded(Fn&& fn) noexcept {
     try {
         clear_error();
         return fn();
     } catch (const std::exception& error) {
-        return fail(CE_INTERNAL, error.what());
+        return fail(ABI_INTERNAL, error.what());
     } catch (...) {
-        return fail(CE_INTERNAL, "unknown exception");
+        return fail(ABI_INTERNAL, "unknown exception");
     }
 }
 
@@ -129,6 +129,6 @@ class TriggerEventsRegistry {
 SceneRegistry& scene_registry();
 ObjectRegistry& object_registry();
 TriggerEventsRegistry& trigger_events_registry();
-ce_status lookup_scene(ce_scene handle, Corona::Sdk::Scene& out);
+abi_status lookup_scene(scene_handle handle, Corona::Sdk::Scene& out);
 
 }  // namespace Corona::Sdk::CApi

@@ -8,18 +8,18 @@
 
 namespace Corona::Script::Python::Plugin {
 
-/// Install the host services/environment passed to cp_plugin_entry. The data
+/// Install the host services/environment passed to plugin_entry. The data
 /// is copied into plugin-owned storage; the host pointers remain borrowed.
-bool install_host_api(const cp_host_api* host, void* plugin_token,
-                      const cp_plugin_environment* environment);
+bool install_host_api(const plugin_host_api* host, void* plugin_token,
+                      const plugin_environment* environment);
 
 /// Drop the host services/environment. Must only run after the runtime is no
 /// longer using them (normally after the script system is shut down).
 void uninstall_host_api();
 
-const cp_host_api* host_api();
+const plugin_host_api* host_api();
 void* plugin_token();
-const cp_plugin_environment* environment();
+const plugin_environment* environment();
 
 const std::filesystem::path& executable_directory();
 const std::filesystem::path& runtime_root();

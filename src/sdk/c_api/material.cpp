@@ -1,19 +1,19 @@
-#include "ce_internal.h"
+#include "internal.h"
 
 using namespace Corona::Sdk;
 
 namespace {
 
-bool valid_texture(const ce_material_texture& value) noexcept {
+bool valid_texture(const material_texture& value) noexcept {
     return value.path != nullptr && value.encoding != nullptr && value.wrap != nullptr &&
            value.filter != nullptr;
 }
 
-bool valid_slot(const ce_material_slot& value) noexcept {
+bool valid_slot(const material_slot& value) noexcept {
     return !value.has_texture || valid_texture(value.texture);
 }
 
-MaterialTexture to_cpp_texture(const ce_material_texture& value) {
+MaterialTexture to_cpp_texture(const material_texture& value) {
     MaterialTexture texture{};
     texture.path = value.path;
     texture.encoding = value.encoding;
@@ -30,7 +30,7 @@ MaterialTexture to_cpp_texture(const ce_material_texture& value) {
     return texture;
 }
 
-MaterialSlot to_cpp_slot(const ce_material_slot& value) {
+MaterialSlot to_cpp_slot(const material_slot& value) {
     MaterialSlot slot{};
     if (value.has_constant != 0) {
         slot.constant = ktm::fvec3{value.constant.x, value.constant.y, value.constant.z};
@@ -42,23 +42,23 @@ MaterialSlot to_cpp_slot(const ce_material_slot& value) {
     return slot;
 }
 
-ce_vec3 to_ce_vec3(const ktm::fvec3& value) {
-    return ce_vec3{value.x, value.y, value.z};
+vec3 to_abi_vec3(const ktm::fvec3& value) {
+    return vec3{value.x, value.y, value.z};
 }
 
-ce_color4 to_ce_color4(const Color4& value) {
-    return ce_color4{value.r, value.g, value.b, value.a};
+color4 to_abi_color4(const Color4& value) {
+    return color4{value.r, value.g, value.b, value.a};
 }
 
 }  // namespace
 
 namespace Corona::Sdk::CApi {
 
-bool valid_material_override(const ce_material_override& value) noexcept {
+bool valid_material_override(const material_override& value) noexcept {
     return value.name != nullptr;
 }
 
-MaterialOverride to_cpp_material_override(const ce_material_override& value) {
+MaterialOverride to_cpp_material_override(const material_override& value) {
     MaterialOverride material{};
     material.name = value.name;
     if (value.has_index != 0) material.index = value.index;
@@ -94,7 +94,7 @@ MaterialOverride to_cpp_material_override(const ce_material_override& value) {
     return material;
 }
 
-bool valid_principled_desc(const ce_principled_desc& value) noexcept {
+bool valid_principled_desc(const principled_desc& value) noexcept {
     if (value.material == nullptr) return false;
     if (!valid_slot(value.base_color) || !valid_slot(value.roughness) ||
         !valid_slot(value.metallic) || !valid_slot(value.transmission) ||
@@ -106,7 +106,7 @@ bool valid_principled_desc(const ce_principled_desc& value) noexcept {
     return true;
 }
 
-PrincipledDesc to_cpp_principled_desc(const ce_principled_desc& value) {
+PrincipledDesc to_cpp_principled_desc(const principled_desc& value) {
     PrincipledDesc desc{};
     desc.material = value.material;
     if (value.has_index != 0) desc.index = value.index;
@@ -122,11 +122,11 @@ PrincipledDesc to_cpp_principled_desc(const ce_principled_desc& value) {
     return desc;
 }
 
-ce_material_state to_ce_material_state(const MaterialState& value) noexcept {
-    ce_material_state result{};
-    result.base_color = to_ce_color4(value.base_color);
-    result.emissive = to_ce_vec3(value.emissive);
-    result.specular_color = to_ce_vec3(value.specular_color);
+material_state to_abi_material_state(const MaterialState& value) noexcept {
+    material_state result{};
+    result.base_color = to_abi_color4(value.base_color);
+    result.emissive = to_abi_vec3(value.emissive);
+    result.specular_color = to_abi_vec3(value.specular_color);
     result.metallic = value.metallic;
     result.roughness = value.roughness;
     result.ior = value.ior;
@@ -142,10 +142,10 @@ ce_material_state to_ce_material_state(const MaterialState& value) noexcept {
     return result;
 }
 
-void to_ce_material_override(const MaterialOverride& value,
-                             ce_material_override* out) noexcept {
+void to_abi_material_override(const MaterialOverride& value,
+                             material_override* out) noexcept {
     if (out == nullptr) return;
-    *out = ce_material_override{};
+    *out = material_override{};
     out->name = nullptr;
     if (value.index) {
         out->has_index = 1;
@@ -153,15 +153,15 @@ void to_ce_material_override(const MaterialOverride& value,
     }
     if (value.base_color) {
         out->has_base_color = 1;
-        out->base_color = to_ce_color4(*value.base_color);
+        out->base_color = to_abi_color4(*value.base_color);
     }
     if (value.emissive) {
         out->has_emissive = 1;
-        out->emissive = to_ce_vec3(*value.emissive);
+        out->emissive = to_abi_vec3(*value.emissive);
     }
     if (value.specular_color) {
         out->has_specular_color = 1;
-        out->specular_color = to_ce_vec3(*value.specular_color);
+        out->specular_color = to_abi_vec3(*value.specular_color);
     }
     if (value.metallic) {
         out->has_metallic = 1;

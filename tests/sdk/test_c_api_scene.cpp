@@ -19,10 +19,10 @@ void check(bool condition, const char* what, int line) {
 
 #define CHECK(expr) check(!!(expr), #expr, __LINE__)
 
-bool name_is(ce_scene scene, const char* expected) {
+bool name_is(scene_handle scene, const char* expected) {
     char name[64];
     std::size_t size = sizeof name;
-    if (ce_scene_name(scene, name, &size) != CE_OK) return false;
+    if (scene_name(scene, name, &size) != ABI_OK) return false;
     return std::strcmp(name, expected) == 0;
 }
 
@@ -31,11 +31,11 @@ bool name_is(ce_scene scene, const char* expected) {
 int main() {
     using namespace Corona::Sdk;
 
-    ce_engine_desc engine;
-    ce_engine_desc_default(&engine, sizeof engine);
-    engine.systems = CE_SYSTEM_GEOMETRY | CE_SYSTEM_MECHANICS;
-    if (ce_initialize(&engine) != CE_OK) {
-        std::fprintf(stderr, "initialize failed: %s\n", ce_last_error());
+    engine_desc engine;
+    engine_desc_default(&engine, sizeof engine);
+    engine.systems = SYSTEM_GEOMETRY | SYSTEM_MECHANICS;
+    if (engine_initialize(&engine) != ABI_OK) {
+        std::fprintf(stderr, "initialize failed: %s\n", engine_last_error());
         return 1;
     }
 
@@ -48,43 +48,43 @@ int main() {
     Scene cpp_scene = std::move(cpp_result).value();
 
     std::size_t count = 0;
-    CHECK(ce_engine_scene_count(&count) == CE_OK);
+    CHECK(engine_scene_count(&count) == ABI_OK);
     CHECK(count == 1);
 
-    ce_scene cpp_handle = {0};
-    CHECK(ce_engine_scene_at(0, &cpp_handle) == CE_OK);
+    scene_handle cpp_handle = {0};
+    CHECK(engine_scene_at(0, &cpp_handle) == ABI_OK);
     CHECK(cpp_handle.bits != 0);
     CHECK(name_is(cpp_handle, "cpp-owned"));
 
-    ce_scene same_handle = {0};
-    CHECK(ce_engine_scene_at(0, &same_handle) == CE_OK);
+    scene_handle same_handle = {0};
+    CHECK(engine_scene_at(0, &same_handle) == ABI_OK);
     CHECK(same_handle.bits == cpp_handle.bits);
 
-    ce_actor_desc stale_actor_desc;
-    ce_actor_desc_default(&stale_actor_desc, sizeof stale_actor_desc);
+    actor_desc stale_actor_desc;
+    actor_desc_default(&stale_actor_desc, sizeof stale_actor_desc);
     stale_actor_desc.name = "stale-actor";
-    ce_actor stale_actor = {0};
-    CHECK(ce_actor_create(cpp_handle, &stale_actor_desc, &stale_actor) == CE_OK);
+    actor_handle stale_actor = {0};
+    CHECK(actor_create(cpp_handle, &stale_actor_desc, &stale_actor) == ABI_OK);
 
     CHECK(Engine::instance().destroy_scene(cpp_scene) == Status::Ok);
-    CHECK(ce_engine_scene_count(&count) == CE_OK);
+    CHECK(engine_scene_count(&count) == ABI_OK);
     CHECK(count == 0);
     {
         char name[64];
         std::size_t size = sizeof name;
-        CHECK(ce_scene_name(cpp_handle, name, &size) == CE_NOT_FOUND);
-        CHECK(ce_scene_actor_count(cpp_handle, &count) == CE_NOT_FOUND);
-        ce_transform transform;
-        CHECK(ce_actor_get_transform(cpp_handle, stale_actor, &transform) == CE_NOT_FOUND);
+        CHECK(scene_name(cpp_handle, name, &size) == ABI_NOT_FOUND);
+        CHECK(scene_actor_count(cpp_handle, &count) == ABI_NOT_FOUND);
+        transform_data transform;
+        CHECK(actor_get_transform(cpp_handle, stale_actor, &transform) == ABI_NOT_FOUND);
     }
 
     // One C ABI scene and one C++ scene coexist; both must be enumerated and handles
     // must be stable and distinct.
-    ce_scene_desc cabi_desc;
-    ce_scene_desc_default(&cabi_desc, sizeof cabi_desc);
+    scene_desc cabi_desc;
+    scene_desc_default(&cabi_desc, sizeof cabi_desc);
     cabi_desc.name = "cabi-owned";
-    ce_scene cabi_scene = {0};
-    CHECK(ce_scene_create(&cabi_desc, &cabi_scene) == CE_OK);
+    scene_handle cabi_scene = {0};
+    CHECK(scene_create(&cabi_desc, &cabi_scene) == ABI_OK);
 
     SceneDesc cpp_desc2{};
     corona_scene_desc_default(&cpp_desc2);
@@ -94,12 +94,12 @@ int main() {
     if (!cpp_result2) return 1;
     Scene cpp_scene2 = std::move(cpp_result2).value();
 
-    CHECK(ce_engine_scene_count(&count) == CE_OK);
+    CHECK(engine_scene_count(&count) == ABI_OK);
     CHECK(count == 2);
 
-    ce_scene seen[2] = {{0}, {0}};
+    scene_handle seen[2] = {{0}, {0}};
     for (std::size_t index = 0; index < 2; ++index) {
-        CHECK(ce_engine_scene_at(index, &seen[index]) == CE_OK);
+        CHECK(engine_scene_at(index, &seen[index]) == ABI_OK);
         CHECK(seen[index].bits != 0);
     }
     CHECK(seen[0].bits != seen[1].bits);
@@ -126,23 +126,23 @@ int main() {
     if (!actor_result) return 1;
 
     std::size_t actor_count = 0;
-    CHECK(ce_scene_actor_count(cabi_scene, &actor_count) == CE_OK);
+    CHECK(scene_actor_count(cabi_scene, &actor_count) == ABI_OK);
     CHECK(actor_count == 1);
-    ce_actor actor = {0};
-    CHECK(ce_scene_actor_at(cabi_scene, 0, &actor) == CE_OK);
+    actor_handle actor = {0};
+    CHECK(scene_actor_at(cabi_scene, 0, &actor) == ABI_OK);
     CHECK(actor.bits != 0);
 
     CHECK(Engine::instance().destroy_scene(cpp_scene2) == Status::Ok);
-    CHECK(ce_engine_scene_count(&count) == CE_OK);
+    CHECK(engine_scene_count(&count) == ABI_OK);
     CHECK(count == 1);
 
-    CHECK(ce_scene_destroy(cabi_scene) == CE_OK);
-    CHECK(ce_engine_scene_count(&count) == CE_OK);
+    CHECK(scene_destroy(cabi_scene) == ABI_OK);
+    CHECK(engine_scene_count(&count) == ABI_OK);
     CHECK(count == 0);
-    CHECK(ce_scene_actor_count(cabi_scene, &actor_count) == CE_NOT_FOUND);
+    CHECK(scene_actor_count(cabi_scene, &actor_count) == ABI_NOT_FOUND);
 
-    CHECK(ce_shutdown() == CE_OK);
-    CHECK(ce_engine_scene_count(&count) == CE_OK);
+    CHECK(engine_shutdown() == ABI_OK);
+    CHECK(engine_scene_count(&count) == ABI_OK);
     CHECK(count == 0);
 
     if (failures != 0) {

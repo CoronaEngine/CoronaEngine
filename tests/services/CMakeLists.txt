@@ -12,3 +12,11 @@ add_executable(corona_reflection_tests test_reflection.cpp)
 target_link_libraries(corona_reflection_tests PRIVATE corona::reflection)
 add_test(NAME ReflectionTests COMMAND corona_reflection_tests)
 set_tests_properties(ReflectionTests PROPERTIES TIMEOUT 60)
+
+add_executable(corona_reflection_api_tests test_reflection_api.cpp)
+target_link_libraries(corona_reflection_api_tests PRIVATE corona::reflection)
+add_test(NAME ReflectionApiTests COMMAND corona_reflection_api_tests)
+
+add_executable(corona_reflection_metadata_tests test_api_metadata.cpp)
+target_link_libraries(corona_reflection_metadata_tests PRIVATE corona::reflection)
+add_test(NAME ReflectionMetadataTests COMMAND corona_reflection_metadata_tests)

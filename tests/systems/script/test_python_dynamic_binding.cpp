@@ -35,10 +35,19 @@ int main() {
     using namespace Corona::Reflection;
 
     Corona::Host::PluginContext plugin_context("dynamic-test");
-    cp_plugin_environment environment{};
+    plugin_environment environment{};
     environment.header.size = sizeof(environment);
-    environment.header.version = CP_ABI_VERSION;
+    environment.header.version = ABI_VERSION;
     environment.config_json = "{}";
+    auto invalid_host = *plugin_context.api();
+    invalid_host.header.version = 1;
+    check(!Corona::Script::Python::Plugin::install_host_api(
+              &invalid_host, plugin_context.token(), &environment),
+          "legacy host API rejected");
+    invalid_host.header = {sizeof(struct_header), ABI_VERSION};
+    check(!Corona::Script::Python::Plugin::install_host_api(
+              &invalid_host, plugin_context.token(), &environment),
+          "truncated host API rejected");
     check(Corona::Script::Python::Plugin::install_host_api(
               plugin_context.api(), plugin_context.token(), &environment),
           "install plugin host API");
@@ -52,6 +61,8 @@ int main() {
     Registration batch;
     batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
         .param("a").param("b", std::int64_t{10}).expose_to_scripts();
+    batch.function("echo_unsigned", +[](std::uint64_t n) { return n; })
+        .param("n").expose_to_scripts();
     auto functions = registry.commit(std::move(batch));
     check(functions.ok(), "register sum");
 
@@ -98,6 +109,17 @@ int main() {
         auto result = Corona::Script::Python::call_dynamic(
             "sum", nb::make_tuple(nb::int_(5), nb::none()));
         check(nb::cast<std::int64_t>(result) == 15, "Python None keeps the default");
+    }
+
+    {
+        auto result = Corona::Script::Python::call_dynamic(
+            "echo_unsigned", nb::make_tuple(nb::int_(UINT64_MAX)));
+        check(nb::cast<std::uint64_t>(result) == UINT64_MAX, "full unsigned integer round trip");
+    }
+    {
+        auto result = Corona::Script::Python::call_dynamic(
+            "ping", nb::make_tuple(nb::str("a\0b", 3)));
+        check(nb::cast<std::string>(result) == std::string("pong: a\0b", 9), "embedded NUL round trip");
     }
 
     if (g_failures == 0) {

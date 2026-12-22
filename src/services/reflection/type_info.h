@@ -11,6 +11,8 @@ enum class TypeKind { Builtin,
 
 struct TypeInfo : Declaration {
     TypeId id;
+    std::type_index native{typeid(void)};
+    uint64_t (*enum_bits)(const Value&){};
     TypeKind kind{};
     std::vector<FieldInfo> fields;
     TypeId underlying_type;

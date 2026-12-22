@@ -23,24 +23,24 @@ option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime lin
 # C ABI implementation objects. They are linked into the shared scene SDK and
 # into the tree-internal C bridge/tests; the static C++ SDK does not embed them.
 add_library(corona_c_api_objects OBJECT
-    c_api/ce_internal.cpp
-    c_api/ce_types.cpp
-    c_api/ce_engine.cpp
-    c_api/ce_scene.cpp
-    c_api/ce_actor.cpp
-    c_api/ce_model.cpp
-    c_api/ce_camera.cpp
-    c_api/ce_audio.cpp
-    c_api/ce_screenshot.cpp
-    c_api/ce_material.cpp
-    c_api/ce_trigger.cpp
+    c_api/internal.cpp
+    c_api/base_types.cpp
+    c_api/engine.cpp
+    c_api/scene.cpp
+    c_api/actor.cpp
+    c_api/model.cpp
+    c_api/camera.cpp
+    c_api/audio.cpp
+    c_api/screenshot.cpp
+    c_api/material.cpp
+    c_api/trigger.cpp
 )
 target_include_directories(corona_c_api_objects PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src/sdk)
 target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)
-target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm)
-target_compile_definitions(corona_c_api_objects PRIVATE CE_API_BUILD)
+target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm corona::reflection)
+target_compile_definitions(corona_c_api_objects PRIVATE ABI_API_BUILD)
 set_target_properties(corona_c_api_objects PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
@@ -56,9 +56,8 @@ if(CORONA_SDK_SHARED)
         camera.cpp
         audio.cpp
         scene_state.h
-        $<TARGET_OBJECTS:corona_c_api_objects>
     )
-    # The shared SDK is a C ABI product: C++ symbols stay internal and only CE_API
+    # The shared SDK is a C ABI product: C++ symbols stay internal and only ABI_API
     # functions are exported. The C++ sources still compile into the DLL.
     set_target_properties(corona_sdk PROPERTIES
         WINDOWS_EXPORT_ALL_SYMBOLS OFF
@@ -66,8 +65,8 @@ if(CORONA_SDK_SHARED)
         VISIBILITY_INLINES_HIDDEN ON)
     # 场景专用装配：SDK 只启动场景系统，DLL 不依赖 CEF / Python。
     target_compile_definitions(corona_sdk PRIVATE CORONA_SDK_SCENE_RUNTIME=1)
-    # C ABI 头对消费者切换到 dllimport；对象库本身用 CE_API_BUILD 导出。
-    target_compile_definitions(corona_sdk PUBLIC CE_SHARED)
+    # C ABI 头对消费者切换到 dllimport；对象库本身用 ABI_API_BUILD 导出。
+    target_compile_definitions(corona_sdk PUBLIC ABI_SHARED)
 else()
     add_library(corona_sdk STATIC
         ${PROJECT_SOURCE_DIR}/src/sdk/CoronaEngine.h
@@ -80,6 +79,7 @@ else()
     )
 endif()
 
+target_link_libraries(corona_sdk PRIVATE corona_c_api_objects)
 add_library(corona::sdk ALIAS corona_sdk)
 set_target_properties(corona_sdk PROPERTIES EXPORT_NAME sdk)
 
@@ -187,7 +187,13 @@ endif()
 install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         COMPONENT corona-sdk)
-install(FILES ${PROJECT_SOURCE_DIR}/docs/c-abi-reference.md
+# Derive the packaged reference from the same declarations as the SDK.
+set(_abi_header "${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_abi_header}")
+file(READ "${_abi_header}" _abi_source)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/c-abi-reference.md"
+     CONTENT "# CoronaEngine C ABI\n\n```c\n${_abi_source}\n```\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/c-abi-reference.md"
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/corona-sdk
         COMPONENT corona-sdk)
 configure_package_config_file(

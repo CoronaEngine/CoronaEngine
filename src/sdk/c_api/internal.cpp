@@ -1,4 +1,4 @@
-#include "ce_internal.h"
+#include "internal.h"
 
 #include <cstdio>
 #include <cstring>
@@ -20,46 +20,46 @@ const char* last_error_text() noexcept {
     return g_last_error;
 }
 
-ce_status fail(ce_status status, const char* message) noexcept {
+abi_status fail(abi_status status, const char* message) noexcept {
     const char* text = message == nullptr ? "" : message;
     std::snprintf(g_last_error, sizeof(g_last_error), "%s", text);
     return status;
 }
 
-ce_status fail_status(Corona::Sdk::Status status, const char* context) noexcept {
-    if (status == Corona::Sdk::Status::Ok) return CE_OK;
+abi_status fail_status(Corona::Sdk::Status status, const char* context) noexcept {
+    if (status == Corona::Sdk::Status::Ok) return ABI_OK;
     const char* prefix = context == nullptr ? "" : context;
     std::snprintf(g_last_error, sizeof(g_last_error), "%s%s%s", prefix,
                   prefix[0] == '\0' ? "" : ": ", Corona::Sdk::to_string(status));
-    return static_cast<ce_status>(status);
+    return static_cast<abi_status>(status);
 }
 
-ce_status check_header(const ce_header* header, std::size_t minimum_size) noexcept {
-    if (header == nullptr) return fail(CE_INVALID_ARGUMENT, "descriptor is required");
+abi_status check_header(const struct_header* header, std::size_t minimum_size) noexcept {
+    if (header == nullptr) return fail(ABI_INVALID_ARGUMENT, "descriptor is required");
     if (header->size < minimum_size) {
-        return fail(CE_INVALID_ARGUMENT, "descriptor is too small");
+        return fail(ABI_INVALID_ARGUMENT, "descriptor is too small");
     }
     if (header->version == 0) {
-        return fail(CE_INVALID_ARGUMENT, "descriptor version is invalid");
+        return fail(ABI_INVALID_ARGUMENT, "descriptor version is invalid");
     }
-    if (header->version > CE_STRUCT_VERSION) {
-        return fail(CE_UNSUPPORTED, "descriptor version is not supported");
+    if (header->version > STRUCT_VERSION) {
+        return fail(ABI_UNSUPPORTED, "descriptor version is not supported");
     }
-    return CE_OK;
+    return ABI_OK;
 }
 
-ce_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept {
+abi_status copy_text(const std::string& text, char* buffer, std::size_t* inout_size) noexcept {
     if (inout_size == nullptr) {
-        return fail(CE_INVALID_ARGUMENT, "size output is required");
+        return fail(ABI_INVALID_ARGUMENT, "size output is required");
     }
     const std::size_t needed = text.size() + 1;
     if (buffer == nullptr || *inout_size < needed) {
         *inout_size = needed;
-        return fail(CE_BUFFER_TOO_SMALL, "output buffer is too small");
+        return fail(ABI_BUFFER_TOO_SMALL, "output buffer is too small");
     }
     std::memcpy(buffer, text.c_str(), needed);
     *inout_size = needed;
-    return CE_OK;
+    return ABI_OK;
 }
 
 std::uint64_t SceneRegistry::get_or_add(Corona::Sdk::Scene scene) {
@@ -356,68 +356,68 @@ TriggerEventsRegistry& trigger_events_registry() {
     return registry;
 }
 
-ce_status lookup_scene(ce_scene handle, Corona::Sdk::Scene& out) {
+abi_status lookup_scene(scene_handle handle, Corona::Sdk::Scene& out) {
     if (handle.bits == 0) {
-        return fail(CE_INVALID_ARGUMENT, "scene handle is invalid");
+        return fail(ABI_INVALID_ARGUMENT, "scene handle is invalid");
     }
     Corona::Sdk::Scene candidate;
     if (!scene_registry().find(handle.bits, candidate)) {
         object_registry().remove_scene(handle.bits);
-        return fail(CE_NOT_FOUND, "scene handle was not found");
+        return fail(ABI_NOT_FOUND, "scene handle was not found");
     }
     if (candidate.internal_id() == 0) {
         Corona::Sdk::Scene removed;
         (void)scene_registry().remove(handle.bits, removed);
         object_registry().remove_scene(handle.bits);
-        return fail(CE_NOT_FOUND, "scene handle is stale");
+        return fail(ABI_NOT_FOUND, "scene handle is stale");
     }
     out = candidate;
-    return CE_OK;
+    return ABI_OK;
 }
 
-static_assert(sizeof(ce_header) == 8, "ce_header must contain two uint32_t fields");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::Ok) == CE_OK,
+static_assert(sizeof(struct_header) == 8, "struct_header must contain two uint32_t fields");
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::Ok) == ABI_OK,
               "status mapping changed");
 static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::InvalidArgument) ==
-                  CE_INVALID_ARGUMENT,
+                  ABI_INVALID_ARGUMENT,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::WrongThread) == CE_WRONG_THREAD,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::WrongThread) == ABI_WRONG_THREAD,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::StaleHandle) == CE_STALE_HANDLE,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::StaleHandle) == ABI_STALE_HANDLE,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::NotFound) == CE_NOT_FOUND,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::NotFound) == ABI_NOT_FOUND,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::Unsupported) == CE_UNSUPPORTED,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::Unsupported) == ABI_UNSUPPORTED,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::IoError) == CE_IO_ERROR,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::IoError) == ABI_IO_ERROR,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::OutOfMemory) == CE_OUT_OF_MEMORY,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::OutOfMemory) == ABI_OUT_OF_MEMORY,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::ShuttingDown) == CE_SHUTTING_DOWN,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::ShuttingDown) == ABI_SHUTTING_DOWN,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::Internal) == CE_INTERNAL,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::Internal) == ABI_INTERNAL,
               "status mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::NotReady) == CE_NOT_READY,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::Status::NotReady) == ABI_NOT_READY,
               "status mapping changed");
 static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Queued) ==
-                  CE_ASSET_QUEUED,
+                  ASSET_QUEUED,
               "asset state mapping changed");
 static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Loading) ==
-                  CE_ASSET_LOADING,
+                  ASSET_LOADING,
               "asset state mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Ready) == CE_ASSET_READY,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Ready) == ASSET_READY,
               "asset state mapping changed");
 static_assert(static_cast<std::uint32_t>(Corona::Sdk::AssetState::Failed) ==
-                  CE_ASSET_FAILED,
+                  ASSET_FAILED,
               "asset state mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Static) == CE_BODY_STATIC,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Static) == BODY_STATIC,
               "body type mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Dynamic) == CE_BODY_DYNAMIC,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Dynamic) == BODY_DYNAMIC,
               "body type mapping changed");
-static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Phantom) == CE_BODY_PHANTOM,
+static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Phantom) == BODY_PHANTOM,
               "body type mapping changed");
 static_assert(static_cast<std::uint32_t>(Corona::Sdk::BodyType::Kinematic) ==
-                  CE_BODY_KINEMATIC,
+                  BODY_KINEMATIC,
               "body type mapping changed");
 
 }  // namespace Corona::Sdk::CApi

@@ -53,9 +53,9 @@ struct TestPluginRuntime {
     bool installed = false;
 
     TestPluginRuntime() {
-        cp_plugin_environment environment{};
+        plugin_environment environment{};
         environment.header.size = sizeof(environment);
-        environment.header.version = CP_ABI_VERSION;
+        environment.header.version = ABI_VERSION;
         environment.executable_directory = "";
         environment.runtime_root = "";
         environment.editor_directory = "";

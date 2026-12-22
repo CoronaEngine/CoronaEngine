@@ -1,8 +1,9 @@
 #include <CoronaEngineC.h>
 
-extern "C" CP_PLUGIN_EXPORT cp_status CP_CALL cp_plugin_entry(
-    uint32_t host_abi_version, cp_plugin* out_plugin) {
+extern "C" PLUGIN_EXPORT abi_status ABI_CALL plugin_entry(
+    uint32_t host_abi_version, plugin_desc* out_plugin, uint32_t capacity) {
     (void)host_abi_version;
     (void)out_plugin;
-    return CP_UNSUPPORTED;
+    (void)capacity;
+    return ABI_UNSUPPORTED;
 }

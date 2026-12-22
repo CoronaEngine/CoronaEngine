@@ -74,10 +74,11 @@ void make_complete_runtime(const fs::path& root, const PythonRuntimeLayout& layo
 
 bool install_path_environment(const fs::path& executable, const fs::path& editor,
                               const fs::path& plugin) {
-    static cp_host_api api{};
-    cp_plugin_environment environment{};
+    static plugin_host_api api{};
+    api.header = {sizeof(api), ABI_VERSION};
+    plugin_environment environment{};
     environment.header.size = sizeof(environment);
-    environment.header.version = CP_ABI_VERSION;
+    environment.header.version = ABI_VERSION;
     const std::string executable_text = Corona::Utils::path_to_utf8(executable);
     const std::string editor_text = Corona::Utils::path_to_utf8(editor);
     const std::string plugin_text = Corona::Utils::path_to_utf8(plugin);

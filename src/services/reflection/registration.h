@@ -56,6 +56,9 @@ class Registration {
     template <class T>
     Registration& enumeration(std::string name) {
         declare<T>(std::move(name), TypeKind::Enumeration);
+        types_.back().info.enum_bits = [](const Value& v) {
+            return static_cast<uint64_t>(v.get<T>());
+        };
         types_.back().underlying = typeid(std::underlying_type_t<T>);
         return *this;
     }

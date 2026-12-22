@@ -11,9 +11,9 @@ namespace {
 
 struct RuntimeState {
     bool installed = false;
-    const cp_host_api* host = nullptr;
+    const plugin_host_api* host = nullptr;
     void* token = nullptr;
-    cp_plugin_environment environment{};
+    plugin_environment environment{};
     std::string executable_string;
     std::string runtime_root_string;
     std::string editor_string;
@@ -37,14 +37,15 @@ std::string copy_string(const char* value) {
 
 }  // namespace
 
-bool install_host_api(const cp_host_api* host, void* plugin_token,
-                      const cp_plugin_environment* environment) {
+bool install_host_api(const plugin_host_api* host, void* plugin_token,
+                      const plugin_environment* environment) {
     auto& runtime = state();
     if (runtime.installed || host == nullptr || environment == nullptr) {
         return false;
     }
-    if (environment->header.version != CP_ABI_VERSION ||
-        environment->header.size < sizeof(cp_plugin_environment)) {
+    if (host->header.version != ABI_VERSION || host->header.size < sizeof(plugin_host_api) ||
+        plugin_token == nullptr || environment->header.version != ABI_VERSION ||
+        environment->header.size < sizeof(plugin_environment)) {
         return false;
     }
 
@@ -63,8 +64,8 @@ bool install_host_api(const cp_host_api* host, void* plugin_token,
     runtime.python_runtime = runtime.plugin / "python-runtime";
 
     runtime.environment = {};
-    runtime.environment.header.size = sizeof(cp_plugin_environment);
-    runtime.environment.header.version = CP_ABI_VERSION;
+    runtime.environment.header.size = sizeof(plugin_environment);
+    runtime.environment.header.version = ABI_VERSION;
     runtime.environment.executable_directory = runtime.executable_string.c_str();
     runtime.environment.runtime_root = runtime.runtime_root_string.c_str();
     runtime.environment.editor_directory = runtime.editor_string.c_str();
@@ -92,7 +93,7 @@ void uninstall_host_api() {
     runtime.python_runtime.clear();
 }
 
-const cp_host_api* host_api() {
+const plugin_host_api* host_api() {
     const auto& runtime = state();
     return runtime.installed ? runtime.host : nullptr;
 }
@@ -102,7 +103,7 @@ void* plugin_token() {
     return runtime.installed ? runtime.token : nullptr;
 }
 
-const cp_plugin_environment* environment() {
+const plugin_environment* environment() {
     const auto& runtime = state();
     return runtime.installed ? &runtime.environment : nullptr;
 }

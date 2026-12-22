@@ -6,51 +6,64 @@ import pathlib
 import sys
 
 
-class CeHeader(ctypes.Structure):
+class Header(ctypes.Structure):
     _fields_ = [("size", ctypes.c_uint32), ("version", ctypes.c_uint32)]
 
 
-class CeEngineDesc(ctypes.Structure):
+# Only read the prefix used to enumerate the available functions.
+class FunctionPrefix(ctypes.Structure):
+    _fields_ = [("name", ctypes.c_char_p)]
+
+
+Visitor = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.POINTER(FunctionPrefix))
+VisitFunctions = ctypes.CFUNCTYPE(ctypes.c_uint32, Visitor, ctypes.c_void_p)
+
+
+class ReflectionPrefix(ctypes.Structure):
+    _fields_ = [("header", Header), ("visit_functions", VisitFunctions)]
+
+
+class EngineDesc(ctypes.Structure):
     _fields_ = [
-        ("header", CeHeader),
+        ("header", Header),
         ("systems", ctypes.c_uint32),
         ("tick_rate", ctypes.c_uint32),
     ]
 
 
-class CeSceneDesc(ctypes.Structure):
-    _fields_ = [("header", CeHeader), ("name", ctypes.c_char_p)]
+class SceneDesc(ctypes.Structure):
+    _fields_ = [("header", Header), ("name", ctypes.c_char_p)]
 
 
-class CeScene(ctypes.Structure):
+class Scene(ctypes.Structure):
     _fields_ = [("bits", ctypes.c_uint64)]
 
 
-class CeVec3(ctypes.Structure):
+class Vec3(ctypes.Structure):
     _fields_ = [("x", ctypes.c_float), ("y", ctypes.c_float), ("z", ctypes.c_float)]
 
 
-class CeEuler(ctypes.Structure):
+class Euler(ctypes.Structure):
     _fields_ = [("pitch", ctypes.c_float), ("yaw", ctypes.c_float), ("roll", ctypes.c_float)]
 
 
-class CeTransform(ctypes.Structure):
+class Transform(ctypes.Structure):
     _fields_ = [
-        ("position", CeVec3),
-        ("rotation", CeEuler),
-        ("scale", CeVec3),
+        ("position", Vec3),
+        ("rotation", Euler),
+        ("scale", Vec3),
     ]
 
 
-class CeModel(ctypes.Structure):
+class Model(ctypes.Structure):
     _fields_ = [("bits", ctypes.c_uint64)]
 
 
-class CeGeometryDesc(ctypes.Structure):
+class GeometryDesc(ctypes.Structure):
     _fields_ = [
-        ("header", CeHeader),
+        ("header", Header),
         ("model", ctypes.c_char_p),
-        ("model_handle", CeModel),
+        ("model_handle", Model),
         ("import_flags", ctypes.c_uint32),
         ("scale", ctypes.c_float),
     ]
@@ -58,19 +71,19 @@ class CeGeometryDesc(ctypes.Structure):
 
 # The Phase 1 ActorDesc prefix. The C ABI accepts this old shape; fields appended
 # later are absent from header.size and must be ignored.
-class CeActorDescV1(ctypes.Structure):
+class ActorDescV1(ctypes.Structure):
     _fields_ = [
-        ("header", CeHeader),
+        ("header", Header),
         ("name", ctypes.c_char_p),
         ("guid", ctypes.c_char_p),
-        ("transform", CeTransform),
+        ("transform", Transform),
         ("visible", ctypes.c_uint8),
         ("has_geometry", ctypes.c_uint8),
-        ("geometry", CeGeometryDesc),
+        ("geometry", GeometryDesc),
     ]
 
 
-class CeActor(ctypes.Structure):
+class Actor(ctypes.Structure):
     _fields_ = [("bits", ctypes.c_uint64)]
 
 
@@ -81,66 +94,86 @@ def main() -> int:
         os.add_dll_directory(str(bin_dir))
     lib = ctypes.CDLL(str(bin_dir / "corona_sdk.dll"))
 
-    lib.ce_engine_desc_default.argtypes = [ctypes.POINTER(CeEngineDesc), ctypes.c_size_t]
-    lib.ce_scene_desc_default.argtypes = [ctypes.POINTER(CeSceneDesc), ctypes.c_size_t]
-    lib.ce_actor_desc_default.argtypes = [ctypes.POINTER(CeActorDescV1), ctypes.c_size_t]
-    lib.ce_initialize.argtypes = [ctypes.POINTER(CeEngineDesc)]
-    lib.ce_initialize.restype = ctypes.c_uint32
-    lib.ce_scene_create.argtypes = [ctypes.POINTER(CeSceneDesc), ctypes.POINTER(CeScene)]
-    lib.ce_scene_create.restype = ctypes.c_uint32
-    lib.ce_scene_destroy.argtypes = [CeScene]
-    lib.ce_scene_destroy.restype = ctypes.c_uint32
-    lib.ce_actor_create.argtypes = [
-        CeScene,
-        ctypes.POINTER(CeActorDescV1),
-        ctypes.POINTER(CeActor),
+    lib.abi_version.restype = ctypes.c_uint32
+    lib.get_reflection_api.argtypes = [ctypes.c_uint32]
+    lib.get_reflection_api.restype = ctypes.POINTER(Header)
+    api = lib.get_reflection_api(2)
+    if lib.abi_version() != 2 or not api or api.contents.version != 2 or lib.get_reflection_api(1):
+        raise RuntimeError("unexpected reflection ABI version")
+
+    if api.contents.size < ctypes.sizeof(ReflectionPrefix):
+        raise RuntimeError("truncated reflection table")
+    reflection = ctypes.cast(api, ctypes.POINTER(ReflectionPrefix)).contents
+
+    lib.engine_desc_default.argtypes = [ctypes.POINTER(EngineDesc), ctypes.c_size_t]
+    lib.scene_desc_default.argtypes = [ctypes.POINTER(SceneDesc), ctypes.c_size_t]
+    lib.actor_desc_default.argtypes = [ctypes.POINTER(ActorDescV1), ctypes.c_size_t]
+    lib.engine_initialize.argtypes = [ctypes.POINTER(EngineDesc)]
+    lib.engine_initialize.restype = ctypes.c_uint32
+    lib.scene_create.argtypes = [ctypes.POINTER(SceneDesc), ctypes.POINTER(Scene)]
+    lib.scene_create.restype = ctypes.c_uint32
+    lib.scene_destroy.argtypes = [Scene]
+    lib.scene_destroy.restype = ctypes.c_uint32
+    lib.actor_create.argtypes = [
+        Scene,
+        ctypes.POINTER(ActorDescV1),
+        ctypes.POINTER(Actor),
     ]
-    lib.ce_actor_create.restype = ctypes.c_uint32
-    lib.ce_actor_destroy.argtypes = [CeScene, CeActor]
-    lib.ce_actor_destroy.restype = ctypes.c_uint32
-    lib.ce_tick.argtypes = [ctypes.c_double]
-    lib.ce_tick.restype = ctypes.c_uint32
-    lib.ce_request_exit.argtypes = []
-    lib.ce_shutdown.argtypes = []
-    lib.ce_shutdown.restype = ctypes.c_uint32
-    lib.ce_last_error.restype = ctypes.c_char_p
+    lib.actor_create.restype = ctypes.c_uint32
+    lib.actor_destroy.argtypes = [Scene, Actor]
+    lib.actor_destroy.restype = ctypes.c_uint32
+    lib.engine_tick.argtypes = [ctypes.c_double]
+    lib.engine_tick.restype = ctypes.c_uint32
+    lib.engine_request_exit.argtypes = []
+    lib.engine_shutdown.argtypes = []
+    lib.engine_shutdown.restype = ctypes.c_uint32
+    lib.engine_last_error.restype = ctypes.c_char_p
 
     def check(status: int, what: str) -> None:
         if status != 0:
-            message = lib.ce_last_error()
+            message = lib.engine_last_error()
             raise RuntimeError(
                 f"{what} failed with {status}: "
                 f"{message.decode('utf-8', 'replace') if message else ''}"
             )
 
-    if ctypes.sizeof(CeEngineDesc) != 16 or ctypes.sizeof(CeActorDescV1) != 96:
+    if ctypes.sizeof(EngineDesc) != 16 or ctypes.sizeof(ActorDescV1) != 96:
         raise RuntimeError("unexpected ctypes descriptor layout")
 
-    engine = CeEngineDesc()
-    lib.ce_engine_desc_default(ctypes.byref(engine), ctypes.sizeof(engine))
+    engine = EngineDesc()
+    lib.engine_desc_default(ctypes.byref(engine), ctypes.sizeof(engine))
     engine.systems = 3  # Geometry | Mechanics, no window or GPU optics
-    check(lib.ce_initialize(ctypes.byref(engine)), "ce_initialize")
+    check(lib.engine_initialize(ctypes.byref(engine)), "engine_initialize")
 
-    scene_desc = CeSceneDesc()
-    lib.ce_scene_desc_default(ctypes.byref(scene_desc), ctypes.sizeof(scene_desc))
+    names = []
+
+    @Visitor
+    def collect_name(_user, function):
+        names.append(function.contents.name)
+
+    if reflection.visit_functions(collect_name, None) or b"scene.create" not in names:
+        raise RuntimeError("missing reflected scene functions")
+
+    scene_desc = SceneDesc()
+    lib.scene_desc_default(ctypes.byref(scene_desc), ctypes.sizeof(scene_desc))
     scene_desc.name = b"ctypes-smoke"
-    scene = CeScene()
-    check(lib.ce_scene_create(ctypes.byref(scene_desc), ctypes.byref(scene)), "ce_scene_create")
+    scene = Scene()
+    check(lib.scene_create(ctypes.byref(scene_desc), ctypes.byref(scene)), "scene_create")
 
-    actor_desc = CeActorDescV1()
-    lib.ce_actor_desc_default(ctypes.byref(actor_desc), ctypes.sizeof(actor_desc))
+    actor_desc = ActorDescV1()
+    lib.actor_desc_default(ctypes.byref(actor_desc), ctypes.sizeof(actor_desc))
     actor_desc.name = b"ctypes-actor"
     actor_desc.guid = b"ctypes-guid"
-    actor = CeActor()
+    actor = Actor()
     check(
-        lib.ce_actor_create(scene, ctypes.byref(actor_desc), ctypes.byref(actor)),
-        "ce_actor_create",
+        lib.actor_create(scene, ctypes.byref(actor_desc), ctypes.byref(actor)),
+        "actor_create",
     )
-    check(lib.ce_tick(0.0), "ce_tick")
-    check(lib.ce_actor_destroy(scene, actor), "ce_actor_destroy")
-    check(lib.ce_scene_destroy(scene), "ce_scene_destroy")
-    lib.ce_request_exit()
-    check(lib.ce_shutdown(), "ce_shutdown")
+    check(lib.engine_tick(0.0), "engine_tick")
+    check(lib.actor_destroy(scene, actor), "actor_destroy")
+    check(lib.scene_destroy(scene), "scene_destroy")
+    lib.engine_request_exit()
+    check(lib.engine_shutdown(), "engine_shutdown")
     print("ctypes C ABI smoke passed")
     return 0
 

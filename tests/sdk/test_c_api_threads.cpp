@@ -22,27 +22,27 @@ void check(bool condition, const char* what, int line) {
 }  // namespace
 
 int main() {
-    ce_engine_desc engine;
-    ce_engine_desc_default(&engine, sizeof engine);
-    engine.systems = CE_SYSTEM_GEOMETRY | CE_SYSTEM_MECHANICS;
-    if (ce_initialize(&engine) != CE_OK) {
-        std::fprintf(stderr, "initialize failed: %s\n", ce_last_error());
+    engine_desc engine;
+    engine_desc_default(&engine, sizeof engine);
+    engine.systems = SYSTEM_GEOMETRY | SYSTEM_MECHANICS;
+    if (engine_initialize(&engine) != ABI_OK) {
+        std::fprintf(stderr, "initialize failed: %s\n", engine_last_error());
         return 1;
     }
 
-    ce_scene_desc scene_desc;
-    ce_scene_desc_default(&scene_desc, sizeof scene_desc);
-    scene_desc.name = "threads";
-    ce_scene scene = {0};
-    CHECK(ce_scene_create(&scene_desc, &scene) == CE_OK);
+    scene_desc test_scene_desc;
+    scene_desc_default(&test_scene_desc, sizeof test_scene_desc);
+    test_scene_desc.name = "threads";
+    scene_handle scene = {0};
+    CHECK(scene_create(&test_scene_desc, &scene) == ABI_OK);
 
-    ce_actor_desc actor_desc;
-    ce_actor_desc_default(&actor_desc, sizeof actor_desc);
-    actor_desc.name = "threaded-actor";
-    ce_actor actor = {0};
-    CHECK(ce_actor_create(scene, &actor_desc, &actor) == CE_OK);
-    CHECK(ce_tick(0.0) == CE_OK);
-    CHECK(ce_tick(0.0) == CE_OK);
+    actor_desc test_actor_desc;
+    actor_desc_default(&test_actor_desc, sizeof test_actor_desc);
+    test_actor_desc.name = "threaded-actor";
+    actor_handle actor = {0};
+    CHECK(actor_create(scene, &test_actor_desc, &actor) == ABI_OK);
+    CHECK(engine_tick(0.0) == ABI_OK);
+    CHECK(engine_tick(0.0) == ABI_OK);
 
     std::atomic<bool> stop{false};
     std::atomic<int> unexpected{0};
@@ -50,14 +50,14 @@ int main() {
     for (int i = 0; i < 4; ++i) {
         readers.emplace_back([&] {
             while (!stop.load(std::memory_order_relaxed)) {
-                ce_transform transform;
-                const ce_status status = ce_actor_get_transform(scene, actor, &transform);
-                if (status != CE_OK && status != CE_NOT_FOUND) {
+                transform_data transform;
+                const abi_status status = actor_get_transform(scene, actor, &transform);
+                if (status != ABI_OK && status != ABI_NOT_FOUND) {
                     unexpected.fetch_add(1, std::memory_order_relaxed);
                 }
                 size_t count = 0;
-                const ce_status count_status = ce_scene_actor_count(scene, &count);
-                if (count_status != CE_OK) {
+                const abi_status count_status = scene_actor_count(scene, &count);
+                if (count_status != ABI_OK) {
                     unexpected.fetch_add(1, std::memory_order_relaxed);
                 }
             }
@@ -65,12 +65,12 @@ int main() {
     }
 
     for (int i = 0; i < 30; ++i) {
-        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(engine_tick(0.0) == ABI_OK);
         std::this_thread::yield();
     }
-    CHECK(ce_actor_destroy(scene, actor) == CE_OK);
+    CHECK(actor_destroy(scene, actor) == ABI_OK);
     for (int i = 0; i < 10; ++i) {
-        CHECK(ce_tick(0.0) == CE_OK);
+        CHECK(engine_tick(0.0) == ABI_OK);
         std::this_thread::yield();
     }
 
@@ -78,10 +78,10 @@ int main() {
     for (auto& reader : readers) reader.join();
 
     CHECK(unexpected.load(std::memory_order_relaxed) == 0);
-    ce_transform transform;
-    CHECK(ce_actor_get_transform(scene, actor, &transform) == CE_NOT_FOUND);
-    CHECK(ce_scene_destroy(scene) == CE_OK);
-    CHECK(ce_shutdown() == CE_OK);
+    transform_data transform;
+    CHECK(actor_get_transform(scene, actor, &transform) == ABI_NOT_FOUND);
+    CHECK(scene_destroy(scene) == ABI_OK);
+    CHECK(engine_shutdown() == ABI_OK);
 
     if (failures != 0) {
         std::fprintf(stderr, "SdkCApiThreadsTests: %d failure(s)\n", failures);

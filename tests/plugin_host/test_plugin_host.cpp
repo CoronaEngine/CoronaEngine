@@ -64,67 +64,69 @@ ProviderTrace* trace_from(void* state) {
     return static_cast<ProviderTrace*>(state);
 }
 
-extern "C" void* CP_CALL trace_create(void* userdata) {
+extern "C" void* ABI_CALL trace_create(void* userdata) {
     auto* trace = static_cast<ProviderTrace*>(userdata);
     trace->events.emplace_back("create");
     return trace;
 }
 
-extern "C" void CP_CALL trace_destroy(void* state) {
+extern "C" void ABI_CALL trace_destroy(void* state) {
     if (state != nullptr) {
         trace_from(state)->events.emplace_back("destroy");
     }
 }
 
-extern "C" cp_status CP_CALL trace_initialize(void* state) {
+extern "C" abi_status ABI_CALL trace_initialize(void* state) {
     trace_from(state)->events.emplace_back("initialize");
-    return CP_OK;
+    return ABI_OK;
 }
 
-extern "C" void CP_CALL trace_update(void* state) {
+extern "C" void ABI_CALL trace_update(void* state) {
     trace_from(state)->events.emplace_back("update");
 }
 
-extern "C" void CP_CALL trace_stop(void* state) {
+extern "C" void ABI_CALL trace_stop(void* state) {
     trace_from(state)->events.emplace_back("stop");
 }
 
-extern "C" void CP_CALL trace_shutdown(void* state) {
+extern "C" void ABI_CALL trace_shutdown(void* state) {
     trace_from(state)->events.emplace_back("shutdown");
 }
 
-extern "C" void CP_CALL trace_pump_update(void* state) {
+extern "C" void ABI_CALL trace_pump_update(void* state) {
     trace_from(state)->events.emplace_back("pump_update");
 }
 
-extern "C" int CP_CALL trace_pump_is_running(void* state) {
+extern "C" int ABI_CALL trace_pump_is_running(void* state) {
     return state != nullptr ? 1 : 0;
 }
 
-extern "C" void CP_CALL trace_pump_stop(void* state) {
+extern "C" void ABI_CALL trace_pump_stop(void* state) {
     trace_from(state)->events.emplace_back("pump_stop");
 }
 
 struct DynamicOutcome {
     int call_count = 0;
-    cp_status status = CP_INTERNAL;
+    abi_status status = ABI_INTERNAL;
     bool has_result = false;
-    uint32_t result_type = CP_VALUE_NULL;
+    uint32_t result_type = VALUE_NULL;
     int64_t integer_value = 0;
+    uint64_t unsigned_value = 0;
     bool boolean_value = false;
     double double_value = 0.0;
     std::string text;
     std::string error;
 };
 
-extern "C" void CP_CALL collect_dynamic_name(void* user, const char* name) {
+extern "C" void ABI_CALL collect_dynamic_name(void* user, const reflection_function* function) {
+    const char* name = function == nullptr ? nullptr : function->name;
     if (user != nullptr && name != nullptr) {
         static_cast<std::vector<std::string>*>(user)->emplace_back(name);
     }
 }
 
-extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
-                                               const cp_value* result, const char* error) {
+extern "C" void ABI_CALL collect_dynamic_result(void* user, abi_status status,
+                                               const reflection_value* result, const char* error) {
     auto* outcome = static_cast<DynamicOutcome*>(user);
     ++outcome->call_count;
     outcome->status = status;
@@ -135,17 +137,20 @@ extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
     outcome->has_result = true;
     outcome->result_type = result->type;
     switch (result->type) {
-        case CP_VALUE_BOOL:
+        case VALUE_BOOL:
             outcome->boolean_value = result->scalar.boolean != 0;
             break;
-        case CP_VALUE_INT:
+        case VALUE_INT:
             outcome->integer_value = result->scalar.integer;
             break;
-        case CP_VALUE_DOUBLE:
+        case VALUE_UINT:
+            outcome->unsigned_value = result->scalar.unsigned_integer;
+            break;
+        case VALUE_DOUBLE:
             outcome->double_value = result->scalar.number;
             break;
-        case CP_VALUE_STRING:
-        case CP_VALUE_JSON:
+        case VALUE_STRING:
+        case VALUE_JSON:
             outcome->text.assign(result->text == nullptr ? "" : result->text, result->text_size);
             break;
         default:
@@ -153,39 +158,40 @@ extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
     }
 }
 
-cp_value make_int(int64_t value) {
-    cp_value value_out{};
-    value_out.type = CP_VALUE_INT;
+reflection_value make_int(int64_t value) {
+    reflection_value value_out{};
+    value_out.type = VALUE_INT;
     value_out.scalar.integer = value;
     return value_out;
 }
 
-cp_value make_bool(bool value) {
-    cp_value value_out{};
-    value_out.type = CP_VALUE_BOOL;
+reflection_value make_bool(bool value) {
+    reflection_value value_out{};
+    value_out.type = VALUE_BOOL;
     value_out.scalar.boolean = value ? 1 : 0;
     return value_out;
 }
 
-cp_value make_double(double value) {
-    cp_value value_out{};
-    value_out.type = CP_VALUE_DOUBLE;
+reflection_value make_double(double value) {
+    reflection_value value_out{};
+    value_out.type = VALUE_DOUBLE;
     value_out.scalar.number = value;
     return value_out;
 }
 
-cp_value make_text(uint32_t type, std::string_view value) {
-    cp_value value_out{};
+reflection_value make_text(uint32_t type, std::string_view value) {
+    reflection_value value_out{};
     value_out.type = type;
     value_out.text = value.data();
     value_out.text_size = value.size();
     return value_out;
 }
 
-cp_status call_dynamic(const cp_host_api* api, void* token, const char* name,
-                       const std::vector<cp_value>& args, DynamicOutcome& outcome) {
-    return api->dynamic_call(token, name, args.empty() ? nullptr : args.data(), args.size(),
-                             &collect_dynamic_result, &outcome);
+abi_status call_dynamic(const plugin_host_api* api, void* token, const char* name,
+                       const std::vector<reflection_value>& args, DynamicOutcome& outcome) {
+    return api->get_reflection_api(token, ABI_VERSION)->invoke(
+        name, args.empty() ? nullptr : args.data(), args.size(),
+        &collect_dynamic_result, &outcome);
 }
 
 struct SignalObservation {
@@ -195,7 +201,7 @@ struct SignalObservation {
     int taken = 0;
 };
 
-extern "C" void CP_CALL collect_signal(void* user, uint64_t id, const char* name,
+extern "C" void ABI_CALL collect_signal(void* user, uint64_t id, const char* name,
                                        const char* payload) {
     auto* observation = static_cast<SignalObservation*>(user);
     observation->id = id;
@@ -225,7 +231,7 @@ struct InputObservation {
     double viewport_height = 0;
 };
 
-extern "C" void CP_CALL collect_input(void* user, const cp_input_event* event) {
+extern "C" void ABI_CALL collect_input(void* user, const input_event* event) {
     auto* observation = static_cast<InputObservation*>(user);
     ++observation->count;
     if (event == nullptr) {
@@ -254,11 +260,11 @@ bool has_name(const std::vector<std::string>& names, std::string_view name) {
     return std::find(names.begin(), names.end(), name) != names.end();
 }
 
-cp_system_provider make_trace_provider(ProviderTrace* trace) {
-    cp_system_provider provider{};
-    provider.header.size = sizeof(cp_system_provider);
-    provider.header.version = CP_ABI_VERSION;
-    provider.bit = CP_SYSTEM_SCRIPT;
+system_provider make_trace_provider(ProviderTrace* trace) {
+    system_provider provider{};
+    provider.header.size = sizeof(system_provider);
+    provider.header.version = ABI_VERSION;
+    provider.bit = SYSTEM_SCRIPT;
     provider.name = "PluginScript";
     provider.priority = 55;
     provider.target_fps = 60;
@@ -283,13 +289,13 @@ int main() {
     // The context exposes a well-formed host API table even before any plugin is loaded.
     {
         PluginContext context("context-test");
-        const cp_host_api* api = context.api();
+        const plugin_host_api* api = context.api();
         check(api != nullptr && context.token() != nullptr, "context exposes api and token");
         if (api != nullptr) {
-            check(api->header.size == sizeof(cp_host_api), "host API size");
-            check(api->header.version == CP_ABI_VERSION, "host API version");
+            check(api->header.size == sizeof(plugin_host_api), "host API size");
+            check(api->header.version == ABI_VERSION, "host API version");
             check(api->log != nullptr && api->register_system_provider != nullptr &&
-                      api->visit_dynamic_functions != nullptr && api->dynamic_call != nullptr &&
+                      api->get_reflection_api != nullptr &&
                       api->signal_take != nullptr && api->signal_settle != nullptr &&
                       api->input_drain != nullptr && api->set_game_input_mode != nullptr &&
                       api->game_input_mode != nullptr && api->request_show_window != nullptr,
@@ -307,12 +313,12 @@ int main() {
         std::string transient_name = "PluginScript";
         auto provider = make_trace_provider(&trace);
         provider.name = transient_name.c_str();
-        check(context.api()->register_system_provider(context.token(), &provider) == CP_OK,
+        check(context.api()->register_system_provider(context.token(), &provider) == ABI_OK,
               "provider registration succeeds");
         std::string().swap(transient_name);
         provider.name = "duplicate";
         check(context.api()->register_system_provider(context.token(), &provider) ==
-                  CP_INVALID_ARGUMENT,
+                  ABI_INVALID_ARGUMENT,
               "duplicate provider registration is rejected");
         check(Corona::has_engine_system_provider(Corona::kEngineSystemScript),
               "provider is visible after registration");
@@ -324,7 +330,7 @@ int main() {
             check(system->get_name() == std::string_view("PluginScript"), "system name");
             check(system->get_priority() == 55, "system priority");
             check(system->get_target_fps() == 60, "system target fps");
-            check(system->initialize(nullptr), "system initialize maps CP_OK");
+            check(system->initialize(nullptr), "system initialize maps ABI_OK");
             system->start_inline();
             system->update();
             check(pump.update != nullptr, "pump update exposed");
@@ -373,9 +379,13 @@ int main() {
               "production ping signature is reflected");
 
         PluginContext context("dynamic-test");
-        const cp_host_api* api = context.api();
+        const plugin_host_api* api = context.api();
         std::vector<std::string> names;
-        api->visit_dynamic_functions(context.token(), &collect_dynamic_name, &names);
+        const auto* reflection = api->get_reflection_api(context.token(), ABI_VERSION);
+        check(reflection && reflection->header.version == ABI_VERSION &&
+                  reflection->header.size >= sizeof(reflection_api), "reflection ABI version and size");
+        check(reflection->visit_functions(&collect_dynamic_name, &names) == ABI_OK,
+              "visit reflected functions");
         check(has_name(names, "ping") && has_name(names, "sum") &&
                   has_name(names, "echo_json"),
               "dynamic names are enumerated");
@@ -383,84 +393,78 @@ int main() {
         {
             DynamicOutcome outcome;
             check(call_dynamic(api, context.token(), "ping",
-                               {make_text(CP_VALUE_STRING, "hi")}, outcome) == CP_OK,
+                               {make_text(VALUE_STRING, "hi")}, outcome) == ABI_OK,
                   "string dynamic call delivers a result");
-            check(outcome.call_count == 1 && outcome.status == CP_OK && outcome.has_result &&
-                      outcome.result_type == CP_VALUE_STRING && outcome.text == "pong: hi",
+            check(outcome.call_count == 1 && outcome.status == ABI_OK && outcome.has_result &&
+                      outcome.result_type == VALUE_STRING && outcome.text == "pong: hi",
                   "string dynamic round trip");
         }
         {
             DynamicOutcome outcome;
             (void)call_dynamic(api, context.token(), "sum", {make_int(5)}, outcome);
-            check(outcome.call_count == 1 && outcome.status == CP_OK &&
-                      outcome.result_type == CP_VALUE_INT && outcome.integer_value == 15,
+            check(outcome.call_count == 1 && outcome.status == ABI_OK &&
+                      outcome.result_type == VALUE_INT && outcome.integer_value == 15,
                   "int dynamic call applies the default argument");
         }
         {
             DynamicOutcome outcome;
-            check(call_dynamic(api, context.token(), "ping", {}, outcome) == CP_OK,
+            check(call_dynamic(api, context.token(), "ping", {}, outcome) == ABI_OK,
                   "missing-argument call is delivered");
-            check(outcome.call_count == 1 && outcome.status == CP_INVALID_ARGUMENT &&
+            check(outcome.call_count == 1 && outcome.status == ABI_INVALID_ARGUMENT &&
                       !outcome.error.empty(),
                   "missing required dynamic argument is diagnosed");
         }
         {
             DynamicOutcome outcome;
             (void)call_dynamic(api, context.token(), "sum",
-                               {make_text(CP_VALUE_STRING, "5")}, outcome);
-            check(outcome.call_count == 1 && outcome.status == CP_INVALID_ARGUMENT &&
+                               {make_text(VALUE_STRING, "5")}, outcome);
+            check(outcome.call_count == 1 && outcome.status == ABI_INVALID_ARGUMENT &&
                       !outcome.error.empty(),
                   "typed dynamic argument mismatch is diagnosed");
         }
         {
             DynamicOutcome outcome;
             (void)call_dynamic(api, context.token(), "does_not_exist", {}, outcome);
-            check(outcome.call_count == 1 && outcome.status == CP_NOT_FOUND &&
+            check(outcome.call_count == 1 && outcome.status == ABI_NOT_FOUND &&
                       !outcome.error.empty(),
                   "unknown dynamic function is diagnosed");
         }
         {
             DynamicOutcome outcome;
             (void)call_dynamic(api, context.token(), "echo_json",
-                               {make_text(CP_VALUE_JSON, R"({"a":1})")}, outcome);
-            check(outcome.call_count == 1 && outcome.status == CP_OK &&
-                      outcome.result_type == CP_VALUE_JSON && outcome.text == R"({"a":1})",
+                               {make_text(VALUE_JSON, R"({"a":1})")}, outcome);
+            check(outcome.call_count == 1 && outcome.status == ABI_OK &&
+                      outcome.result_type == VALUE_JSON && outcome.text == R"({"a":1})",
                   "JSON dynamic round trip");
         }
         {
             DynamicOutcome outcome;
             (void)call_dynamic(api, context.token(), "flip", {make_bool(true)}, outcome);
-            check(outcome.call_count == 1 && outcome.status == CP_OK &&
-                      outcome.result_type == CP_VALUE_BOOL && !outcome.boolean_value,
+            check(outcome.call_count == 1 && outcome.status == ABI_OK &&
+                      outcome.result_type == VALUE_BOOL && !outcome.boolean_value,
                   "bool dynamic round trip");
         }
         {
             DynamicOutcome outcome;
             (void)call_dynamic(api, context.token(), "half", {make_double(7.5)}, outcome);
-            check(outcome.call_count == 1 && outcome.status == CP_OK &&
-                      outcome.result_type == CP_VALUE_DOUBLE && outcome.double_value == 3.75,
+            check(outcome.call_count == 1 && outcome.status == ABI_OK &&
+                      outcome.result_type == VALUE_DOUBLE && outcome.double_value == 3.75,
                   "double dynamic round trip");
         }
         {
             DynamicOutcome outcome;
-            check(call_dynamic(api, context.token(), "boom", {}, outcome) == CP_OK,
+            check(call_dynamic(api, context.token(), "boom", {}, outcome) == ABI_OK,
                   "throwing dynamic call is delivered");
-            check(outcome.call_count == 1 && outcome.status == CP_INTERNAL &&
+            check(outcome.call_count == 1 && outcome.status == ABI_INTERNAL &&
                       outcome.error == "boom",
                   "dynamic callback exceptions are contained");
         }
         {
-            DynamicOutcome outcome;
-            const auto status =
-                api->dynamic_call(nullptr, "ping", nullptr, 0, &collect_dynamic_result, &outcome);
-            check(status == CP_INVALID_ARGUMENT && outcome.call_count == 0,
-                  "null plugin token is rejected without a callback");
+            check(!api->get_reflection_api(nullptr, ABI_VERSION), "null plugin token is rejected");
             int foreign_token = 0;
-            const auto foreign_status = api->dynamic_call(
-                &foreign_token, "ping", nullptr, 0, &collect_dynamic_result, &outcome);
-            check(foreign_status == CP_INVALID_ARGUMENT && outcome.call_count == 0,
-                  "foreign plugin token is rejected without a callback");
-            api->log(&foreign_token, CP_LOG_INFO, "foreign token log");
+            check(!api->get_reflection_api(&foreign_token, ABI_VERSION), "foreign token is rejected");
+            check(!api->get_reflection_api(context.token(), 1), "v1 reflection ABI is rejected");
+            api->log(&foreign_token, LOG_LEVEL_INFO, "foreign token log");
             SignalObservation foreign_signal;
             check(api->signal_take(&foreign_token, &collect_signal, &foreign_signal) == 0 &&
                       foreign_signal.taken == 0,
@@ -535,30 +539,30 @@ int main() {
         check(show_window_calls == 1, "show-window request reaches the host handler");
         Corona::Host::set_show_window_handler({});
 
-        api->log(context.token(), CP_LOG_INFO, "host API log test");
+        api->log(context.token(), LOG_LEVEL_INFO, "host API log test");
         {
-            cp_value malformed{};
-            malformed.type = CP_VALUE_STRING;
+            reflection_value malformed{};
+            malformed.type = VALUE_STRING;
             malformed.text_size = 1;
             DynamicOutcome outcome;
             (void)call_dynamic(api, context.token(), "unknown", {malformed}, outcome);
-            check(outcome.status == CP_NOT_FOUND && outcome.call_count == 1,
+            check(outcome.status == ABI_NOT_FOUND && outcome.call_count == 1,
                   "unknown function takes precedence over invalid argument payload");
         }
         check(!has_name(names, "internal"), "internal function is hidden from plugins");
         DynamicOutcome hidden;
         (void)call_dynamic(api, context.token(), "internal", {}, hidden);
-        check(hidden.status == CP_NOT_FOUND, "hidden name cannot be invoked");
+        check(hidden.status == ABI_NOT_FOUND, "hidden name cannot be invoked");
         DynamicOutcome small;
         (void)call_dynamic(api, context.token(), "small", {}, small);
-        check(small.result_type == CP_VALUE_INT && small.integer_value == 42, "typed uint32 result");
+        check(small.result_type == VALUE_UINT && small.unsigned_value == 42, "typed uint32 result");
         ping.reset();
         names.clear();
-        api->visit_dynamic_functions(context.token(), &collect_dynamic_name, &names);
+        reflection->visit_functions(&collect_dynamic_name, &names);
         check(!has_name(names, "ping") && has_name(names, "sum"), "unregister only this batch");
         DynamicOutcome removed;
         (void)call_dynamic(api, context.token(), "ping", {}, removed);
-        check(removed.call_count == 1 && removed.status == CP_NOT_FOUND, "removed ping unavailable");
+        check(removed.call_count == 1 && removed.status == ABI_NOT_FOUND, "removed ping unavailable");
         check(info && !registry.invoke(info->id, {Value("hi")}).ok(), "old ping id invalid");
     }
 

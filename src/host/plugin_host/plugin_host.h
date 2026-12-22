@@ -22,10 +22,10 @@ class PluginContext {
     PluginContext(const PluginContext&) = delete;
     PluginContext& operator=(const PluginContext&) = delete;
 
-    const cp_host_api* api() const;
+    const plugin_host_api* api() const;
     void* token() const;
     const std::string& name() const;
-    const cp_plugin_environment* environment() const;
+    const plugin_environment* environment() const;
 
    private:
     friend class PluginHost;

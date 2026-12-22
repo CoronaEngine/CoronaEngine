@@ -48,17 +48,18 @@ std::string to_utf8(nb::handle value) {
 
 struct DynamicCallOutcome {
     bool called = false;
-    cp_status status = CP_INTERNAL;
-    uint32_t type = CP_VALUE_NULL;
+    abi_status status = ABI_INTERNAL;
+    uint32_t type = VALUE_NULL;
     bool boolean = false;
     std::int64_t integer = 0;
+    std::uint64_t unsigned_integer = 0;
     double number = 0.0;
     std::string text;
     std::string error;
 };
 
-extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
-                                               const cp_value* result, const char* error) {
+extern "C" void ABI_CALL collect_dynamic_result(void* user, abi_status status,
+                                               const reflection_value* result, const char* error) {
     auto* outcome = static_cast<DynamicCallOutcome*>(user);
     outcome->called = true;
     outcome->status = status;
@@ -68,17 +69,20 @@ extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
     }
     outcome->type = result->type;
     switch (result->type) {
-        case CP_VALUE_BOOL:
+        case VALUE_BOOL:
             outcome->boolean = result->scalar.boolean != 0;
             break;
-        case CP_VALUE_INT:
+        case VALUE_INT:
             outcome->integer = result->scalar.integer;
             break;
-        case CP_VALUE_DOUBLE:
+        case VALUE_UINT:
+            outcome->unsigned_integer = result->scalar.unsigned_integer;
+            break;
+        case VALUE_DOUBLE:
             outcome->number = result->scalar.number;
             break;
-        case CP_VALUE_STRING:
-        case CP_VALUE_JSON:
+        case VALUE_STRING:
+        case VALUE_JSON:
             outcome->text.assign(result->text == nullptr ? "" : result->text, result->text_size);
             break;
         default:
@@ -86,50 +90,67 @@ extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
     }
 }
 
-extern "C" void CP_CALL collect_dynamic_name(void* user, const char* name) {
+extern "C" void ABI_CALL collect_dynamic_name(void* user, const reflection_function* function) {
+    const char* name = function == nullptr ? nullptr : function->name;
     if (user != nullptr && name != nullptr) {
         static_cast<std::vector<std::string>*>(user)->emplace_back(name);
     }
 }
 
-std::vector<std::string> dynamic_names() {
+const reflection_api& reflection_service() {
     const auto* host = Plugin::host_api();
     void* token = Plugin::plugin_token();
-    if (host == nullptr || token == nullptr || host->visit_dynamic_functions == nullptr) {
-        throw std::runtime_error("host dynamic function service is unavailable");
+    const auto* api = host && token && host->get_reflection_api
+                          ? host->get_reflection_api(token, ABI_VERSION)
+                          : nullptr;
+    if (!api || api->header.version != ABI_VERSION || api->header.size < sizeof(reflection_api) ||
+        !api->visit_functions || !api->invoke) {
+        throw std::runtime_error("host reflection service is unavailable");
     }
+    return *api;
+}
+
+std::vector<std::string> dynamic_names() {
     std::vector<std::string> names;
-    host->visit_dynamic_functions(token, &collect_dynamic_name, &names);
+    if (reflection_service().visit_functions(&collect_dynamic_name, &names) != ABI_OK) {
+        throw std::runtime_error("cannot enumerate reflected functions");
+    }
     return names;
 }
 
-std::vector<cp_value> from_python_args(nb::tuple arguments, std::vector<std::string>& storage) {
+std::vector<reflection_value> from_python_args(nb::tuple arguments, std::vector<std::string>& storage) {
     storage.clear();
     storage.reserve(static_cast<std::size_t>(arguments.size()));
-    std::vector<cp_value> values;
+    std::vector<reflection_value> values;
     values.reserve(static_cast<std::size_t>(arguments.size()));
 
     for (nb::handle argument : arguments) {
-        cp_value value{};
+        reflection_value value{};
         if (argument.is_none()) {
-            value.type = CP_VALUE_NULL;
+            value.type = VALUE_MISSING;
         } else if (nb::isinstance<nb::bool_>(argument)) {
-            value.type = CP_VALUE_BOOL;
+            value.type = VALUE_BOOL;
             value.scalar.boolean = nb::cast<bool>(argument) ? 1 : 0;
         } else if (nb::isinstance<nb::int_>(argument)) {
-            value.type = CP_VALUE_INT;
-            value.scalar.integer = nb::cast<std::int64_t>(argument);
+            std::int64_t integer;
+            if (nb::try_cast(argument, integer)) {
+                value.type = VALUE_INT;
+                value.scalar.integer = integer;
+            } else {
+                value.type = VALUE_UINT;
+                value.scalar.unsigned_integer = nb::cast<std::uint64_t>(argument);
+            }
         } else if (nb::isinstance<nb::float_>(argument)) {
-            value.type = CP_VALUE_DOUBLE;
+            value.type = VALUE_DOUBLE;
             value.scalar.number = nb::cast<double>(argument);
         } else if (nb::isinstance<nb::str>(argument)) {
             storage.push_back(to_utf8(argument));
-            value.type = CP_VALUE_STRING;
+            value.type = VALUE_STRING;
             value.text = storage.back().data();
             value.text_size = storage.back().size();
         } else if (nb::isinstance<nb::dict>(argument) || nb::isinstance<nb::list>(argument)) {
             storage.push_back(to_utf8(dump_json(argument)));
-            value.type = CP_VALUE_JSON;
+            value.type = VALUE_JSON;
             value.text = storage.back().data();
             value.text_size = storage.back().size();
         } else {
@@ -144,44 +165,42 @@ nb::object to_python(const DynamicCallOutcome& outcome) {
     if (!outcome.called) {
         throw std::runtime_error("host dynamic call did not return a result");
     }
-    if (outcome.status != CP_OK) {
-        if (outcome.status == CP_NOT_FOUND || outcome.status == CP_INVALID_ARGUMENT) {
+    if (outcome.status != ABI_OK) {
+        if (outcome.status == ABI_NOT_FOUND || outcome.status == ABI_INVALID_ARGUMENT) {
             throw std::invalid_argument(outcome.error);
         }
         throw std::runtime_error(outcome.error);
     }
     switch (outcome.type) {
-        case CP_VALUE_NULL:
+        case VALUE_VOID:
+        case VALUE_NULL:
             return nb::none();
-        case CP_VALUE_BOOL:
+        case VALUE_BOOL:
             return nb::bool_(outcome.boolean);
-        case CP_VALUE_INT:
+        case VALUE_INT:
             return nb::int_(outcome.integer);
-        case CP_VALUE_DOUBLE:
+        case VALUE_UINT:
+            return nb::int_(outcome.unsigned_integer);
+        case VALUE_DOUBLE:
             return nb::float_(outcome.number);
-        case CP_VALUE_JSON:
+        case VALUE_JSON:
             return load_json(outcome.text);
-        case CP_VALUE_STRING:
-            return nb::str(outcome.text.c_str());
+        case VALUE_STRING:
+            return nb::str(outcome.text.data(), outcome.text.size());
         default:
             throw std::runtime_error("host returned an unsupported dynamic value");
     }
 }
 
 nb::object dispatch(const std::string& name, nb::tuple arguments) {
-    const auto* host = Plugin::host_api();
-    void* token = Plugin::plugin_token();
-    if (host == nullptr || token == nullptr || host->dynamic_call == nullptr) {
-        throw std::runtime_error("host dynamic function service is unavailable");
-    }
-
+    const auto& api = reflection_service();
     std::vector<std::string> storage;
     const auto values = from_python_args(arguments, storage);
     DynamicCallOutcome outcome;
-    const cp_status status = host->dynamic_call(
-        token, name.c_str(), values.empty() ? nullptr : values.data(), values.size(),
+    const abi_status status = api.invoke(
+        name.c_str(), values.empty() ? nullptr : values.data(), values.size(),
         &collect_dynamic_result, &outcome);
-    if (status != CP_OK) {
+    if (status != ABI_OK) {
         throw std::runtime_error("host dynamic call failed");
     }
     return to_python(outcome);

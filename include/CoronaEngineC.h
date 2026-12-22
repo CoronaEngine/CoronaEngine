@@ -8,7 +8,7 @@
  *
  * This header is pure C. It never includes a C++ or engine-internal header.
  * The C ABI wraps the tree-internal C++ scene SDK (src/sdk/CoronaEngine.h); objects are addressed by opaque
- * 64-bit handles, operations return ce_status, and values are written through
+ * 64-bit handles, operations return abi_status, and values are written through
  * output parameters.
  *
  * Strings are UTF-8, NUL-terminated, and required to be non-null on input.
@@ -16,21 +16,21 @@
  * Output strings use a caller-provided buffer:
  *
  *     size_t size = 0;
- *     ce_status status = ce_scene_name(scene, NULL, &size);
- *     // status == CE_BUFFER_TOO_SMALL and size is the required byte count
+ *     abi_status status = scene_name(scene, NULL, &size);
+ *     // status == ABI_BUFFER_TOO_SMALL and size is the required byte count
  *     // (including the terminator); call again with a buffer of that size.
  *
  * A null buffer or a buffer smaller than the required size returns
- * CE_BUFFER_TOO_SMALL and writes the required size through inout_size.
+ * ABI_BUFFER_TOO_SMALL and writes the required size through inout_size.
  *
  * Handles are session-local, are not pointers, and are invalidated by their
  * owning object's destruction. A zero handle is invalid. Actor, camera, model,
  * sound, screenshot, and trigger handles are also bound to their owning scene:
- * passing one with another scene returns CE_NOT_FOUND. Trigger-event snapshots
- * are the exception: they are created by ce_scene_poll_triggers, are not
- * scene-bound, and stay valid until ce_trigger_events_release() or
- * ce_shutdown(), whichever comes first. A release is consuming; releasing the
- * same snapshot twice returns CE_NOT_FOUND. Handle values must not be persisted
+ * passing one with another scene returns ABI_NOT_FOUND. Trigger-event snapshots
+ * are the exception: they are created by scene_poll_triggers, are not
+ * scene-bound, and stay valid until trigger_events_release() or
+ * engine_shutdown(), whichever comes first. A release is consuming; releasing the
+ * same snapshot twice returns ABI_NOT_FOUND. Handle values must not be persisted
  * or passed between processes. The engine is a process singleton:
  *
  * initialize it once, tick it from the host, shut it down after all other calls
@@ -41,23 +41,23 @@
  * Threading follows the C++ SDK: initialization and shutdown are host-thread
  * operations; tick is called by the host on one thread at a time; scene,
  * actor, and camera reads may run on other threads and writes take effect at a
- * later tick. ce_shutdown must not race with any other call. Each diagnostic is
+ * later tick. engine_shutdown must not race with any other call. Each diagnostic is
  * per calling thread.
  *
- * ce_last_error() is diagnostic text for the calling thread. It is cleared at
+ * engine_last_error() is diagnostic text for the calling thread. It is cleared at
  * the start of every status-returning call and set on failure. Async results
  * carry their own state and must not rely on the thread-local error text.
  *
  * Descriptor contract:
- *   - Descriptors start with ce_header {size, version}. Initialize them with the
- *     matching ce_*_default(desc, size) before changing fields. The default
+ *   - Descriptors start with struct_header {size, version}. Initialize them with the
+ *     matching *_default(desc, size) before changing fields. The default
  *     function writes only the declared size and sets header.size to that
- *     written byte count; header.version is CE_STRUCT_VERSION.
+ *     written byte count; header.version is STRUCT_VERSION.
  *   - A function reads only fields covered by header.size. An older/smaller
  *     descriptor remains valid; appended fields are ignored. A descriptor larger
  *     than the library knows keeps its trailing bytes untouched.
- *   - header.version == 0 is invalid; a version newer than CE_STRUCT_VERSION is
- *     rejected with CE_UNSUPPORTED.
+ *   - header.version == 0 is invalid; a version newer than STRUCT_VERSION is
+ *     rejected with ABI_UNSUPPORTED.
  *   - Input strings and pointer arrays are borrowed for the duration of the call
  *     only. The library copies what it needs before returning.
  *   - Material and appearance data appended after the Phase 2A actor shape are
@@ -66,251 +66,248 @@
  *     state.
  *
  * Semantics worth calling out:
- *   - ce_engine_scene_count()/ce_engine_scene_at() enumerate the engine's live
+ *   - engine_scene_count()/engine_scene_at() enumerate the engine's live
  *     scene list, including scenes created outside this ABI. A scene handle is a
  *     stable token while that scene is alive; if the engine destroys the scene,
- *     the handle becomes invalid and subsequent calls return CE_NOT_FOUND. The C
+ *     the handle becomes invalid and subsequent calls return ABI_NOT_FOUND. The C
  *     ABI does not own or create scene objects itself.
- *   - ce_actor_material_count()/indices describe stored MaterialOverride rows,
- *     not mesh material slots. ce_actor_material_get() returns an expanded
+ *   - actor_material_count()/indices describe stored MaterialOverride rows,
+ *     not mesh material slots. actor_material_get() returns an expanded
  *     MaterialState; the name is queried separately.
- *   - ce_actor_material_override_get() sets out->name to NULL and fills only
+ *   - actor_material_override_get() sets out->name to NULL and fills only
  *     scalar/optional fields. Query the name with
- *     ce_actor_material_override_name() before passing that row back to
- *     ce_actor_set_material_overrides(); setters require a non-null name.
- *   - ce_actor_play_animation() returns CE_NOT_READY while the player has no
+ *     actor_material_override_name() before passing that row back to
+ *     actor_set_material_overrides(); setters require a non-null name.
+ *   - actor_play_animation() returns ABI_NOT_READY while the player has no
  *     ready clip; animation_state and load_status report "none"/"loading"/
  *     "ready"/"error" without blocking.
- *   - ce_vision_settings values are a closed set: render_mode is one of
+ *   - vision_settings values are a closed set: render_mode is one of
  *     path_tracing, restir, ssat, progressive_path_tracing, svgf; denoiser is
  *     one of scene, svgf, reblur, relax. Invalid values return
- *     CE_INVALID_ARGUMENT.
- *   - ce_scene_set_environment_with_lighting() with an empty string preserves
+ *     ABI_INVALID_ARGUMENT.
+ *   - scene_set_environment_with_lighting() with an empty string preserves
  *     the scene's current authored lighting; it does not clear it.
- *   - ce_screenshot_desc.timings_path must be a non-null string ("" disables
+ *   - screenshot_desc.timings_path must be a non-null string ("" disables
  *     timings). A screenshot handle lives until its scene is destroyed or the
  *     engine is shut down; there is no separate screenshot-release function.
- *   - ce_trigger_event.id is the SDK trigger id reported by poll_triggers; it is
- *     not a ce_trigger handle and must not be passed to ce_scene_destroy_trigger().
- *   - ce_actor_desc.materials/appearance are copied at actor creation. An older
+ *   - trigger_event.id is the SDK trigger id reported by poll_triggers; it is
+ *     not a trigger_handle handle and must not be passed to scene_destroy_trigger().
+ *   - actor_desc.materials/appearance are copied at actor creation. An older
  *     library that does not know those fields ignores them silently; this ABI
  *     has no way to report that the fields were not consumed.
  *
- * The full reference and the mapping from the C++ scene SDK methods to C ABI
- * functions (including explicit N/A entries) is shipped with the shared package
- * as share/doc/corona-sdk/c-abi-reference.md; it is also in the source tree at
- * docs/c-abi-reference.md.
+ * The installed SDK generates share/doc/corona-sdk/c-abi-reference.md
+ * from this header. ABI v2 requires rebuilding all clients and plugins.
  */
 
 #include <stddef.h>
 #include <stdint.h>
 
 #if defined(_WIN32)
-#    if defined(CE_API_BUILD)
-#        define CE_API __declspec(dllexport)
-#    elif defined(CE_SHARED)
-#        define CE_API __declspec(dllimport)
+#    if defined(ABI_API_BUILD)
+#        define ABI_API __declspec(dllexport)
+#    elif defined(ABI_SHARED)
+#        define ABI_API __declspec(dllimport)
 #    else
-#        define CE_API
+#        define ABI_API
 #    endif
-#    define CE_CALL __cdecl
+#    define ABI_CALL __cdecl
 #else
-#    if defined(CE_API_BUILD)
-#        define CE_API __attribute__((visibility("default")))
-#    elif defined(CE_SHARED)
-#        define CE_API __attribute__((visibility("default")))
+#    if defined(ABI_API_BUILD)
+#        define ABI_API __attribute__((visibility("default")))
+#    elif defined(ABI_SHARED)
+#        define ABI_API __attribute__((visibility("default")))
 #    else
-#        define CE_API
+#        define ABI_API
 #    endif
-#    define CE_CALL
+#    define ABI_CALL
 #endif
 
 #if defined(_WIN32)
-#    define CP_CALL __cdecl
-#    define CP_PLUGIN_EXPORT __declspec(dllexport)
+#    define PLUGIN_EXPORT __declspec(dllexport)
 #else
-#    define CP_CALL
-#    define CP_PLUGIN_EXPORT __attribute__((visibility("default")))
+#    define PLUGIN_EXPORT __attribute__((visibility("default")))
 #endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define CE_ABI_VERSION 1u
-#define CE_STRUCT_VERSION 1u
+/* base_types */
+#define ABI_VERSION 2u
+#define STRUCT_VERSION 1u
 
-typedef uint32_t ce_status;
+typedef uint32_t abi_status;
 enum {
-    CE_OK = 0,
-    CE_INVALID_ARGUMENT = 1,
-    CE_WRONG_THREAD = 2,
-    CE_STALE_HANDLE = 3,
-    CE_NOT_FOUND = 4,
-    CE_UNSUPPORTED = 5,
-    CE_IO_ERROR = 6,
-    CE_OUT_OF_MEMORY = 7,
-    CE_SHUTTING_DOWN = 8,
-    CE_INTERNAL = 9,
-    CE_NOT_READY = 10,
-    CE_BUFFER_TOO_SMALL = 11
+    ABI_OK = 0,
+    ABI_INVALID_ARGUMENT = 1,
+    ABI_WRONG_THREAD = 2,
+    ABI_STALE_HANDLE = 3,
+    ABI_NOT_FOUND = 4,
+    ABI_UNSUPPORTED = 5,
+    ABI_IO_ERROR = 6,
+    ABI_OUT_OF_MEMORY = 7,
+    ABI_SHUTTING_DOWN = 8,
+    ABI_INTERNAL = 9,
+    ABI_NOT_READY = 10,
+    ABI_BUFFER_TOO_SMALL = 11
 };
 
-typedef struct ce_header {
+typedef struct struct_header {
     uint32_t size;
     uint32_t version;
-} ce_header;
+} struct_header;
 
-typedef struct ce_scene { uint64_t bits; } ce_scene;
-typedef struct ce_actor { uint64_t bits; } ce_actor;
-typedef struct ce_camera { uint64_t bits; } ce_camera;
-typedef struct ce_model { uint64_t bits; } ce_model;
-typedef struct ce_sound { uint64_t bits; } ce_sound;
-typedef struct ce_screenshot { uint64_t bits; } ce_screenshot;
-typedef struct ce_trigger { uint64_t bits; } ce_trigger;
-typedef struct ce_trigger_events { uint64_t bits; } ce_trigger_events;
+typedef struct scene_handle { uint64_t bits; } scene_handle;
+typedef struct actor_handle { uint64_t bits; } actor_handle;
+typedef struct camera_handle { uint64_t bits; } camera_handle;
+typedef struct model_handle { uint64_t bits; } model_handle;
+typedef struct sound_handle { uint64_t bits; } sound_handle;
+typedef struct screenshot_handle { uint64_t bits; } screenshot_handle;
+typedef struct trigger_handle { uint64_t bits; } trigger_handle;
+typedef struct trigger_events_handle { uint64_t bits; } trigger_events_handle;
 
-typedef struct ce_vec3 {
+typedef struct vec3 {
     float x, y, z;
-} ce_vec3;
+} vec3;
 
 /* Euler angles in radians, applied X then Y then Z (qz * qy * qx). */
-typedef struct ce_euler_radians {
+typedef struct euler_radians {
     float pitch, yaw, roll;
-} ce_euler_radians;
+} euler_radians;
 
-typedef struct ce_transform {
-    ce_vec3 position;
-    ce_euler_radians rotation;
-    ce_vec3 scale;
-} ce_transform;
+typedef struct transform_data {
+    vec3 position;
+    euler_radians rotation;
+    vec3 scale;
+} transform_data;
 
-typedef struct ce_aabb {
-    ce_vec3 min;
-    ce_vec3 max;
-} ce_aabb;
+typedef struct aabb {
+    vec3 min;
+    vec3 max;
+} aabb;
 
-typedef struct ce_pose {
-    ce_vec3 position;
-    ce_vec3 forward;
-    ce_vec3 world_up;
+typedef struct pose_data {
+    vec3 position;
+    vec3 forward;
+    vec3 world_up;
     float fov;
-} ce_pose;
+} pose_data;
 
-typedef struct ce_view {
+typedef struct view_data {
     uint8_t open;
     int32_t width;
     int32_t height;
-} ce_view;
+} view_data;
 
-typedef struct ce_projection {
+typedef struct projection_data {
     float near_plane;
     float far_plane;
     uint8_t mirrored;
-} ce_projection;
+} projection_data;
 
 /* Column-major 4x4 matrix: m[column * 4 + row], matching ktm::fmat4x4. */
-typedef struct ce_mat4 {
+typedef struct mat4 {
     float m[16];
-} ce_mat4;
+} mat4;
 
 /* Closed value sets: render_mode = path_tracing | restir | ssat |
  * progressive_path_tracing | svgf; denoiser = scene | svgf | reblur | relax.
  * Strings are borrowed for the call. */
-typedef struct ce_vision_settings {
+typedef struct vision_settings {
     const char* render_mode; /* borrowed for the call */
     const char* denoiser;
     uint8_t denoise;
-} ce_vision_settings;
+} vision_settings;
 
-#define CE_SYSTEM_GEOMETRY  (1u << 0)
-#define CE_SYSTEM_MECHANICS (1u << 1)
-#define CE_SYSTEM_OPTICS    (1u << 2)
-#define CE_SYSTEM_DISPLAY   (1u << 3)
-#define CE_SYSTEM_ACOUSTICS (1u << 4)
-#define CE_SYSTEM_SCRIPT    (1u << 5)
-#define CE_SYSTEM_NETWORK   (1u << 6)
-#define CE_SYSTEM_UI        (1u << 7)
-#define CE_SYSTEMS_SCENE \
-    (CE_SYSTEM_GEOMETRY | CE_SYSTEM_MECHANICS | CE_SYSTEM_OPTICS | CE_SYSTEM_ACOUSTICS)
+#define SYSTEM_GEOMETRY  (1u << 0)
+#define SYSTEM_MECHANICS (1u << 1)
+#define SYSTEM_OPTICS    (1u << 2)
+#define SYSTEM_DISPLAY   (1u << 3)
+#define SYSTEM_ACOUSTICS (1u << 4)
+#define SYSTEM_SCRIPT    (1u << 5)
+#define SYSTEM_NETWORK   (1u << 6)
+#define SYSTEM_UI        (1u << 7)
+#define SYSTEMS_SCENE \
+    (SYSTEM_GEOMETRY | SYSTEM_MECHANICS | SYSTEM_OPTICS | SYSTEM_ACOUSTICS)
 
-typedef uint32_t ce_asset_state;
+typedef uint32_t asset_state;
 enum {
-    CE_ASSET_QUEUED = 0,
-    CE_ASSET_LOADING = 1,
-    CE_ASSET_READY = 2,
-    CE_ASSET_FAILED = 3
+    ASSET_QUEUED = 0,
+    ASSET_LOADING = 1,
+    ASSET_READY = 2,
+    ASSET_FAILED = 3
 };
 
-typedef struct ce_asset_summary {
+typedef struct asset_summary {
     uint32_t ready;
     uint32_t loading;
     uint32_t failed;
-} ce_asset_summary;
+} asset_summary;
 
-typedef uint32_t ce_body_type;
+typedef uint32_t body_type;
 enum {
-    CE_BODY_STATIC = 0,
-    CE_BODY_DYNAMIC = 1,
-    CE_BODY_PHANTOM = 2,
-    CE_BODY_KINEMATIC = 3
+    BODY_STATIC = 0,
+    BODY_DYNAMIC = 1,
+    BODY_PHANTOM = 2,
+    BODY_KINEMATIC = 3
 };
 
-typedef struct ce_mechanics_desc {
-    ce_header header;
+typedef struct mechanics_desc {
+    struct_header header;
     uint32_t body;
     float mass;
     float restitution;
     float damping;
     uint8_t lock_linear[3];
     uint8_t lock_angular[3];
-} ce_mechanics_desc;
+} mechanics_desc;
 
-typedef struct ce_mechanics_state {
+typedef struct mechanics_state {
     uint32_t body;
     float mass;
     float restitution;
     float damping;
     uint8_t lock_linear[3];
     uint8_t lock_angular[3];
-} ce_mechanics_state;
+} mechanics_state;
 
-typedef struct ce_move_input {
-    ce_vec3 velocity;
+typedef struct move_input {
+    vec3 velocity;
     float dt;
     uint8_t jump;
     uint8_t turn;
     float facing;
-} ce_move_input;
+} move_input;
 
-typedef struct ce_move_state {
+typedef struct move_state {
     uint8_t valid;
     uint8_t in_flight;
-    ce_status status;
-    ce_vec3 position;
-    ce_vec3 normal;
-    ce_vec3 rotation;
+    abi_status status;
+    vec3 position;
+    vec3 normal;
+    vec3 rotation;
     uint8_t grounded;
     uint8_t ceiling;
     uint8_t collided;
-} ce_move_state;
+} move_state;
 
-typedef struct ce_environment_desc {
-    ce_header header;
-    ce_vec3 sun_direction;
+typedef struct environment_desc {
+    struct_header header;
+    vec3 sun_direction;
     float sun_intensity;
     float sky_intensity;
-    ce_vec3 gravity;
+    vec3 gravity;
     float floor_y;
     float floor_restitution;
     float fixed_dt;
-} ce_environment_desc;
+} environment_desc;
 
-typedef struct ce_color4 {
+typedef struct color4 {
     float r, g, b, a;
-} ce_color4;
+} color4;
 
-typedef struct ce_material_texture {
+typedef struct material_texture {
     const char* path;
     const char* encoding;
     uint8_t has_resource_id;
@@ -318,43 +315,43 @@ typedef struct ce_material_texture {
     float uv[9]; /* row-major affine UV transform */
     const char* wrap;
     const char* filter;
-} ce_material_texture;
+} material_texture;
 
-typedef struct ce_material_slot {
+typedef struct material_slot {
     uint8_t has_constant;
-    ce_vec3 constant;
+    vec3 constant;
     uint8_t has_texture;
-    ce_material_texture texture;
+    material_texture texture;
     uint8_t texture_sqrt;
-} ce_material_slot;
+} material_slot;
 
-typedef struct ce_principled_desc {
+typedef struct principled_desc {
     const char* material;
     uint8_t has_index;
     uint32_t index;
-    ce_material_slot base_color;
-    ce_material_slot roughness;
-    ce_material_slot metallic;
-    ce_material_slot transmission;
-    ce_material_slot coat;
-    ce_material_slot coat_roughness;
+    material_slot base_color;
+    material_slot roughness;
+    material_slot metallic;
+    material_slot transmission;
+    material_slot coat;
+    material_slot coat_roughness;
     uint8_t has_normal;
-    ce_material_texture normal;
+    material_texture normal;
     uint8_t has_emission;
-    ce_material_slot emission;
+    material_slot emission;
     uint8_t two_sided;
-} ce_principled_desc;
+} principled_desc;
 
-typedef struct ce_material_override {
+typedef struct material_override {
     const char* name;
     uint8_t has_index;
     uint32_t index;
     uint8_t has_base_color;
-    ce_color4 base_color;
+    color4 base_color;
     uint8_t has_emissive;
-    ce_vec3 emissive;
+    vec3 emissive;
     uint8_t has_specular_color;
-    ce_vec3 specular_color;
+    vec3 specular_color;
     uint8_t has_metallic;
     float metallic;
     uint8_t has_roughness;
@@ -379,12 +376,12 @@ typedef struct ce_material_override {
     uint8_t unlit;
     uint8_t has_double_sided;
     uint8_t double_sided;
-} ce_material_override;
+} material_override;
 
-typedef struct ce_material_state {
-    ce_color4 base_color;
-    ce_vec3 emissive;
-    ce_vec3 specular_color;
+typedef struct material_state {
+    color4 base_color;
+    vec3 emissive;
+    vec3 specular_color;
     float metallic;
     float roughness;
     float ior;
@@ -397,9 +394,9 @@ typedef struct ce_material_state {
     float anisotropic;
     uint8_t unlit;
     uint8_t double_sided;
-} ce_material_state;
+} material_state;
 
-typedef struct ce_animation_state {
+typedef struct animation_state {
     uint32_t clip_count;
     double time_seconds;
     float transition_weight;
@@ -407,376 +404,448 @@ typedef struct ce_animation_state {
     uint8_t paused;
     uint8_t loop;
     uint8_t finished;
-} ce_animation_state;
+} animation_state;
 
-typedef struct ce_animation_clip_info {
+typedef struct animation_clip_info {
     double duration_seconds;
-} ce_animation_clip_info;
+} animation_clip_info;
 
-typedef struct ce_trigger_event {
-    uint64_t id; /* TriggerId from the SDK, not a ce_trigger handle */
+typedef struct trigger_event {
+    uint64_t id; /* TriggerId from the SDK, not a trigger_handle handle */
     uint8_t entered;
-} ce_trigger_event;
+} trigger_event;
 
 /*
- * Descriptors start with a ce_header. Use the matching ce_*_default function
+ * Descriptors start with a struct_header. Use the matching *_default function
  * first, passing sizeof(*desc) as size, then overwrite the fields you need.
  * The function writes at most min(size, the library's known structure size),
  * stamps header.size with the number of bytes it actually wrote, and does not
  * preserve values written beforehand.
  *
  * The library validates header.size/header.version on input. A version newer
- * than the library supports is rejected with CE_UNSUPPORTED; a structure
+ * than the library supports is rejected with ABI_UNSUPPORTED; a structure
  * smaller than the library's initial shape is rejected with
- * CE_INVALID_ARGUMENT. Larger structures are accepted and fields beyond the
+ * ABI_INVALID_ARGUMENT. Larger structures are accepted and fields beyond the
  * library's known shape are ignored. Output structures are written only within
- * the caller's declared size. The size argument to ce_*_default is the
+ * the caller's declared size. The size argument to *_default is the
  * caller's buffer capacity; it lets an older caller use the same helper with a
  * newer library without having memory beyond its descriptor overwritten.
  */
-typedef struct ce_engine_desc {
-    ce_header header;
+typedef struct engine_desc {
+    struct_header header;
     uint32_t systems;
     uint32_t tick_rate;
-} ce_engine_desc;
+} engine_desc;
 
-typedef struct ce_scene_desc {
-    ce_header header;
+typedef struct scene_desc {
+    struct_header header;
     const char* name; /* borrowed for the call; "" is valid */
-} ce_scene_desc;
+} scene_desc;
 
-typedef struct ce_geometry_desc {
-    ce_header header;
+typedef struct geometry_desc {
+    struct_header header;
     const char* model; /* borrowed for the call; "" means no model path */
-    ce_model model_handle; /* C ABI model handle; zero means no reused import */
+    model_handle model_handle; /* C ABI model handle; zero means no reused import */
     uint32_t import_flags;
     float scale;
-} ce_geometry_desc;
+} geometry_desc;
 
-typedef struct ce_actor_desc {
-    ce_header header;
+typedef struct actor_desc {
+    struct_header header;
     const char* name;
     const char* guid;
-    ce_transform transform;
+    transform_data transform;
     uint8_t visible;      /* 0 or 1 */
     uint8_t has_geometry; /* 0 or 1 */
-    ce_geometry_desc geometry;
+    geometry_desc geometry;
     /* Appended after the Phase 1 shape; older descriptors omit these fields. */
     uint8_t has_mechanics; /* 0 or 1 */
-    ce_mechanics_desc mechanics;
+    mechanics_desc mechanics;
     /* Appended after the Phase 2A shape; older descriptors omit these fields. */
-    const ce_material_override* materials; /* borrowed for the call */
+    const material_override* materials; /* borrowed for the call */
     size_t material_count;
     uint8_t has_appearance; /* 0 or 1 */
-    ce_principled_desc appearance;
-} ce_actor_desc;
+    principled_desc appearance;
+} actor_desc;
 
-typedef struct ce_camera_desc {
-    ce_header header;
-    ce_pose pose;
-    ce_view view;
-    ce_projection projection;
-} ce_camera_desc;
+typedef struct camera_desc {
+    struct_header header;
+    pose_data pose;
+    view_data view;
+    projection_data projection;
+} camera_desc;
 
-typedef struct ce_sound_desc {
-    ce_header header;
+typedef struct sound_desc {
+    struct_header header;
     const char* path; /* borrowed for the call; "" is rejected by the SDK */
     float volume;
     uint8_t loop;
-    ce_actor source; /* zero = scene sound; otherwise an actor in the same scene */
-} ce_sound_desc;
+    actor_handle source; /* zero = scene sound; otherwise an actor in the same scene */
+} sound_desc;
 
-typedef struct ce_screenshot_desc {
-    ce_header header;
+typedef struct screenshot_desc {
+    struct_header header;
     const char* path; /* borrowed for the call; "" is rejected */
-    ce_camera camera; /* zero = active camera; otherwise a camera in the same scene */
+    camera_handle camera; /* zero = active camera; otherwise a camera in the same scene */
     uint32_t render_frames;
     uint32_t warmup_frames;
     const char* timings_path; /* required, non-null; "" disables timings */
-} ce_screenshot_desc;
+} screenshot_desc;
 
-typedef struct ce_screenshot_state {
+typedef struct screenshot_state {
     uint8_t done;
     uint8_t ok;
-    ce_status status;
-} ce_screenshot_state;
+    abi_status status;
+} screenshot_state;
 
-CE_API uint32_t ce_abi_version(void);
-CE_API const char* ce_status_string(ce_status status);
-CE_API const char* ce_last_error(void);
+ABI_API uint32_t abi_version(void);
+ABI_API const char* status_string(abi_status status);
+ABI_API const char* engine_last_error(void);
 
-CE_API void ce_engine_desc_default(ce_engine_desc* desc, size_t size);
-CE_API void ce_scene_desc_default(ce_scene_desc* desc, size_t size);
-CE_API void ce_geometry_desc_default(ce_geometry_desc* desc, size_t size);
-CE_API void ce_actor_desc_default(ce_actor_desc* desc, size_t size);
-CE_API void ce_camera_desc_default(ce_camera_desc* desc, size_t size);
-CE_API void ce_mechanics_desc_default(ce_mechanics_desc* desc, size_t size);
-CE_API void ce_mechanics_state_default(ce_mechanics_state* state);
-CE_API void ce_move_input_default(ce_move_input* input);
-CE_API void ce_environment_desc_default(ce_environment_desc* desc, size_t size);
-CE_API void ce_mat4_identity(ce_mat4* matrix);
-CE_API void ce_vision_settings_default(ce_vision_settings* settings);
-CE_API void ce_sound_desc_default(ce_sound_desc* desc, size_t size);
-CE_API void ce_screenshot_desc_default(ce_screenshot_desc* desc, size_t size);
-CE_API void ce_material_texture_default(ce_material_texture* texture);
-CE_API void ce_material_slot_default(ce_material_slot* slot);
-CE_API void ce_principled_desc_default(ce_principled_desc* desc);
-CE_API void ce_material_override_default(ce_material_override* desc);
+ABI_API void engine_desc_default(engine_desc* desc, size_t size);
+ABI_API void scene_desc_default(scene_desc* desc, size_t size);
+ABI_API void geometry_desc_default(geometry_desc* desc, size_t size);
+ABI_API void actor_desc_default(actor_desc* desc, size_t size);
+ABI_API void camera_desc_default(camera_desc* desc, size_t size);
+ABI_API void mechanics_desc_default(mechanics_desc* desc, size_t size);
+ABI_API void mechanics_state_default(mechanics_state* state);
+ABI_API void move_input_default(move_input* input);
+ABI_API void environment_desc_default(environment_desc* desc, size_t size);
+ABI_API void mat4_identity(mat4* matrix);
+ABI_API void vision_settings_default(vision_settings* settings);
+ABI_API void sound_desc_default(sound_desc* desc, size_t size);
+ABI_API void screenshot_desc_default(screenshot_desc* desc, size_t size);
+ABI_API void material_texture_default(material_texture* texture);
+ABI_API void material_slot_default(material_slot* slot);
+ABI_API void principled_desc_default(principled_desc* desc);
+ABI_API void material_override_default(material_override* desc);
 
-CE_API ce_status ce_initialize(const ce_engine_desc* desc);
-CE_API ce_status ce_shutdown(void);
-CE_API uint8_t ce_initialized(void);
-CE_API ce_status ce_tick(double delta_seconds);
-CE_API ce_status ce_flush(void);
-CE_API void ce_request_exit(void);
-CE_API uint8_t ce_should_exit(void);
+ABI_API abi_status engine_initialize(const engine_desc* desc);
+ABI_API abi_status engine_shutdown(void);
+ABI_API uint8_t engine_initialized(void);
+ABI_API abi_status engine_tick(double delta_seconds);
+ABI_API abi_status engine_flush(void);
+ABI_API void engine_request_exit(void);
+ABI_API uint8_t engine_should_exit(void);
 
-CE_API ce_status ce_engine_scene_count(size_t* out_count);
-CE_API ce_status ce_engine_scene_at(size_t index, ce_scene* out_scene);
+ABI_API abi_status engine_scene_count(size_t* out_count);
+ABI_API abi_status engine_scene_at(size_t index, scene_handle* out_scene);
 
-CE_API ce_status ce_scene_create(const ce_scene_desc* desc, ce_scene* out_scene);
-CE_API ce_status ce_scene_destroy(ce_scene scene);
-CE_API ce_status ce_scene_name(ce_scene scene, char* buffer, size_t* inout_size);
-CE_API ce_status ce_scene_set_name(ce_scene scene, const char* name);
-CE_API ce_status ce_scene_revision(ce_scene scene, uint64_t* out_revision);
-CE_API ce_status ce_scene_actor_count(ce_scene scene, size_t* out_count);
-CE_API ce_status ce_scene_actor_at(ce_scene scene, size_t index, ce_actor* out_actor);
-CE_API ce_status ce_scene_actor_by_guid(ce_scene scene, const char* guid,
-                                        ce_actor* out_actor);
-CE_API ce_status ce_scene_camera_count(ce_scene scene, size_t* out_count);
-CE_API ce_status ce_scene_camera_at(ce_scene scene, size_t index, ce_camera* out_camera);
-CE_API ce_status ce_scene_active_camera(ce_scene scene, ce_camera* out_camera);
-CE_API ce_status ce_scene_set_enabled(ce_scene scene, uint8_t enabled);
-CE_API ce_status ce_scene_enabled(ce_scene scene, uint8_t* out_enabled);
-CE_API ce_status ce_scene_set_simulation_enabled(ce_scene scene, uint8_t enabled);
-CE_API ce_status ce_scene_simulation_enabled(ce_scene scene, uint8_t* out_enabled);
-CE_API ce_status ce_scene_bounds(ce_scene scene, ce_aabb* out_bounds);
-CE_API ce_status ce_scene_assets(ce_scene scene, ce_asset_summary* out_summary);
-CE_API ce_status ce_scene_set_environment(ce_scene scene,
-                                          const ce_environment_desc* desc);
+ABI_API abi_status scene_create(const scene_desc* desc, scene_handle* out_scene);
+ABI_API abi_status scene_destroy(scene_handle scene);
+ABI_API abi_status scene_name(scene_handle scene, char* buffer, size_t* inout_size);
+ABI_API abi_status scene_set_name(scene_handle scene, const char* name);
+ABI_API abi_status scene_revision(scene_handle scene, uint64_t* out_revision);
+ABI_API abi_status scene_actor_count(scene_handle scene, size_t* out_count);
+ABI_API abi_status scene_actor_at(scene_handle scene, size_t index, actor_handle* out_actor);
+ABI_API abi_status scene_actor_by_guid(scene_handle scene, const char* guid,
+                                        actor_handle* out_actor);
+ABI_API abi_status scene_camera_count(scene_handle scene, size_t* out_count);
+ABI_API abi_status scene_camera_at(scene_handle scene, size_t index, camera_handle* out_camera);
+ABI_API abi_status scene_active_camera(scene_handle scene, camera_handle* out_camera);
+ABI_API abi_status scene_set_enabled(scene_handle scene, uint8_t enabled);
+ABI_API abi_status scene_enabled(scene_handle scene, uint8_t* out_enabled);
+ABI_API abi_status scene_set_simulation_enabled(scene_handle scene, uint8_t enabled);
+ABI_API abi_status scene_simulation_enabled(scene_handle scene, uint8_t* out_enabled);
+ABI_API abi_status scene_bounds(scene_handle scene, aabb* out_bounds);
+ABI_API abi_status scene_assets(scene_handle scene, asset_summary* out_summary);
+ABI_API abi_status scene_set_environment(scene_handle scene,
+                                          const environment_desc* desc);
 /* An empty authored_lighting string preserves the current authored lighting. */
-CE_API ce_status ce_scene_set_environment_with_lighting(ce_scene scene,
-                                                        const ce_environment_desc* desc,
+ABI_API abi_status scene_set_environment_with_lighting(scene_handle scene,
+                                                        const environment_desc* desc,
                                                         const char* authored_lighting);
-CE_API ce_status ce_scene_get_environment(ce_scene scene, ce_environment_desc* out);
-CE_API ce_status ce_scene_play_sound(ce_scene scene, const ce_sound_desc* desc,
-                                     ce_sound* out_sound);
-CE_API ce_status ce_scene_stop_sound(ce_scene scene, ce_sound sound);
-CE_API ce_status ce_scene_sound_count(ce_scene scene, uint32_t* out_count);
-CE_API ce_status ce_scene_request_screenshot(ce_scene scene, const ce_screenshot_desc* desc,
-                                             ce_screenshot* out_screenshot);
-CE_API ce_status ce_scene_screenshot_state(ce_scene scene, ce_screenshot screenshot,
-                                           ce_screenshot_state* out_state);
-CE_API ce_status ce_scene_screenshot_path(ce_scene scene, ce_screenshot screenshot,
+ABI_API abi_status scene_get_environment(scene_handle scene, environment_desc* out);
+ABI_API abi_status scene_play_sound(scene_handle scene, const sound_desc* desc,
+                                     sound_handle* out_sound);
+ABI_API abi_status scene_stop_sound(scene_handle scene, sound_handle sound);
+ABI_API abi_status scene_sound_count(scene_handle scene, uint32_t* out_count);
+ABI_API abi_status scene_request_screenshot(scene_handle scene, const screenshot_desc* desc,
+                                             screenshot_handle* out_screenshot);
+ABI_API abi_status scene_screenshot_state(scene_handle scene, screenshot_handle screenshot,
+                                           screenshot_state* out_state);
+ABI_API abi_status scene_screenshot_path(scene_handle scene, screenshot_handle screenshot,
                                           char* buffer, size_t* inout_size);
-CE_API ce_status ce_scene_set_active_camera(ce_scene scene, ce_camera camera);
-CE_API ce_status ce_scene_create_trigger(ce_scene scene, ce_actor target, float radius,
-                                         const char* name, ce_trigger* out_trigger);
-CE_API ce_status ce_scene_destroy_trigger(ce_scene scene, ce_trigger trigger);
-CE_API ce_status ce_scene_poll_triggers(ce_scene scene, ce_actor observer,
-                                        ce_trigger_events* out_events);
-CE_API ce_status ce_trigger_events_count(ce_trigger_events events, size_t* out_count);
-CE_API ce_status ce_trigger_events_get(ce_trigger_events events, size_t index,
-                                       ce_trigger_event* out_event);
-CE_API ce_status ce_trigger_events_name(ce_trigger_events events, size_t index,
+ABI_API abi_status scene_set_active_camera(scene_handle scene, camera_handle camera);
+ABI_API abi_status scene_create_trigger(scene_handle scene, actor_handle target, float radius,
+                                         const char* name, trigger_handle* out_trigger);
+ABI_API abi_status scene_destroy_trigger(scene_handle scene, trigger_handle trigger);
+ABI_API abi_status scene_poll_triggers(scene_handle scene, actor_handle observer,
+                                        trigger_events_handle* out_events);
+ABI_API abi_status trigger_events_count(trigger_events_handle events, size_t* out_count);
+ABI_API abi_status trigger_events_get(trigger_events_handle events, size_t index,
+                                       trigger_event* out_event);
+ABI_API abi_status trigger_events_name(trigger_events_handle events, size_t index,
                                         char* buffer, size_t* inout_size);
-CE_API ce_status ce_trigger_events_target(ce_trigger_events events, size_t index,
+ABI_API abi_status trigger_events_target(trigger_events_handle events, size_t index,
                                           char* buffer, size_t* inout_size);
-CE_API ce_status ce_trigger_events_release(ce_trigger_events events);
+ABI_API abi_status trigger_events_release(trigger_events_handle events);
 
-CE_API ce_status ce_actor_create(ce_scene scene, const ce_actor_desc* desc,
-                                 ce_actor* out_actor);
-CE_API ce_status ce_actor_destroy(ce_scene scene, ce_actor actor);
-CE_API ce_status ce_actor_get_transform(ce_scene scene, ce_actor actor,
-                                        ce_transform* out_transform);
-CE_API ce_status ce_actor_set_transform(ce_scene scene, ce_actor actor,
-                                        const ce_transform* transform);
-CE_API ce_status ce_actor_name(ce_scene scene, ce_actor actor, char* buffer,
+ABI_API abi_status actor_create(scene_handle scene, const actor_desc* desc,
+                                 actor_handle* out_actor);
+ABI_API abi_status actor_destroy(scene_handle scene, actor_handle actor);
+ABI_API abi_status actor_get_transform(scene_handle scene, actor_handle actor,
+                                        transform_data* out_transform);
+ABI_API abi_status actor_set_transform(scene_handle scene, actor_handle actor,
+                                        const transform_data* transform);
+ABI_API abi_status actor_name(scene_handle scene, actor_handle actor, char* buffer,
                                size_t* inout_size);
-CE_API ce_status ce_actor_set_name(ce_scene scene, ce_actor actor, const char* name);
-CE_API ce_status ce_actor_guid(ce_scene scene, ce_actor actor, char* buffer,
+ABI_API abi_status actor_set_name(scene_handle scene, actor_handle actor, const char* name);
+ABI_API abi_status actor_guid(scene_handle scene, actor_handle actor, char* buffer,
                                size_t* inout_size);
-CE_API ce_status ce_actor_model_path(ce_scene scene, ce_actor actor, char* buffer,
+ABI_API abi_status actor_model_path(scene_handle scene, actor_handle actor, char* buffer,
                                      size_t* inout_size);
-CE_API ce_status ce_actor_asset_state(ce_scene scene, ce_actor actor,
-                                      ce_asset_state* out_state);
-CE_API ce_status ce_actor_visible(ce_scene scene, ce_actor actor, uint8_t* out_visible);
-CE_API ce_status ce_actor_set_visible(ce_scene scene, ce_actor actor, uint8_t visible);
-CE_API ce_status ce_actor_get_mechanics(ce_scene scene, ce_actor actor,
-                                        ce_mechanics_state* out_state);
-CE_API ce_status ce_actor_set_mechanics(ce_scene scene, ce_actor actor,
-                                        const ce_mechanics_state* state);
-CE_API ce_status ce_actor_has_body(ce_scene scene, ce_actor actor, uint8_t* out_has_body);
-CE_API ce_status ce_actor_get_bounds(ce_scene scene, ce_actor actor, ce_aabb* out_bounds);
-CE_API ce_status ce_actor_get_matrix(ce_scene scene, ce_actor actor, ce_mat4* out_matrix);
-CE_API ce_status ce_actor_set_matrix(ce_scene scene, ce_actor actor, const ce_mat4* matrix);
+ABI_API abi_status actor_asset_state(scene_handle scene, actor_handle actor,
+                                      asset_state* out_state);
+ABI_API abi_status actor_visible(scene_handle scene, actor_handle actor, uint8_t* out_visible);
+ABI_API abi_status actor_set_visible(scene_handle scene, actor_handle actor, uint8_t visible);
+ABI_API abi_status actor_get_mechanics(scene_handle scene, actor_handle actor,
+                                        mechanics_state* out_state);
+ABI_API abi_status actor_set_mechanics(scene_handle scene, actor_handle actor,
+                                        const mechanics_state* state);
+ABI_API abi_status actor_has_body(scene_handle scene, actor_handle actor, uint8_t* out_has_body);
+ABI_API abi_status actor_get_bounds(scene_handle scene, actor_handle actor, aabb* out_bounds);
+ABI_API abi_status actor_get_matrix(scene_handle scene, actor_handle actor, mat4* out_matrix);
+ABI_API abi_status actor_set_matrix(scene_handle scene, actor_handle actor, const mat4* matrix);
 /* Material count/index refer to stored MaterialOverride rows, not mesh material
  * slots. material_get() returns the expanded state without the name; use
  * material_name() for that. override_get() sets out->name to NULL and fills
  * scalar/optional fields only; use override_name() before feeding that row back
- * to a setter. Out-of-range indices return CE_NOT_FOUND. */
-CE_API ce_status ce_actor_material_count(ce_scene scene, ce_actor actor,
+ * to a setter. Out-of-range indices return ABI_NOT_FOUND. */
+ABI_API abi_status actor_material_count(scene_handle scene, actor_handle actor,
                                          uint32_t* out_count);
-CE_API ce_status ce_actor_material_get(ce_scene scene, ce_actor actor, uint32_t index,
-                                       ce_material_state* out_state);
-CE_API ce_status ce_actor_material_name(ce_scene scene, ce_actor actor, uint32_t index,
+ABI_API abi_status actor_material_get(scene_handle scene, actor_handle actor, uint32_t index,
+                                       material_state* out_state);
+ABI_API abi_status actor_material_name(scene_handle scene, actor_handle actor, uint32_t index,
                                         char* buffer, size_t* inout_size);
-CE_API ce_status ce_actor_material_override_get(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_material_override_get(scene_handle scene, actor_handle actor,
                                                 uint32_t index,
-                                                ce_material_override* out_override);
-CE_API ce_status ce_actor_material_override_name(ce_scene scene, ce_actor actor,
+                                                material_override* out_override);
+ABI_API abi_status actor_material_override_name(scene_handle scene, actor_handle actor,
                                                  uint32_t index, char* buffer,
                                                  size_t* inout_size);
-CE_API ce_status ce_actor_set_material_overrides(ce_scene scene, ce_actor actor,
-                                                 const ce_material_override* overrides,
+ABI_API abi_status actor_set_material_overrides(scene_handle scene, actor_handle actor,
+                                                 const material_override* overrides,
                                                  uint32_t count);
 /* Animation reads return the SDK snapshot without waiting for a tick; writes
  * take effect on a later tick. clip_count/indices are zero-based. While the
- * player has no ready clip, play_animation returns CE_NOT_READY and
+ * player has no ready clip, play_animation returns ABI_NOT_READY and
  * load_status reports "loading"/"none"/"error". */
-CE_API ce_status ce_actor_animation_state(ce_scene scene, ce_actor actor,
-                                          ce_animation_state* out_state);
-CE_API ce_status ce_actor_animation_current_clip(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_animation_state(scene_handle scene, actor_handle actor,
+                                          animation_state* out_state);
+ABI_API abi_status actor_animation_current_clip(scene_handle scene, actor_handle actor,
                                                  char* buffer, size_t* inout_size);
-CE_API ce_status ce_actor_animation_target_clip(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_animation_target_clip(scene_handle scene, actor_handle actor,
                                                 char* buffer, size_t* inout_size);
-CE_API ce_status ce_actor_animation_load_status(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_animation_load_status(scene_handle scene, actor_handle actor,
                                                 char* buffer, size_t* inout_size);
-CE_API ce_status ce_actor_animation_load_error(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_animation_load_error(scene_handle scene, actor_handle actor,
                                                char* buffer, size_t* inout_size);
-CE_API ce_status ce_actor_animation_clip_count(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_animation_clip_count(scene_handle scene, actor_handle actor,
                                                uint32_t* out_count);
-CE_API ce_status ce_actor_animation_clip_info(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_animation_clip_info(scene_handle scene, actor_handle actor,
                                               uint32_t index,
-                                              ce_animation_clip_info* out_info);
-CE_API ce_status ce_actor_animation_clip_id(ce_scene scene, ce_actor actor,
+                                              animation_clip_info* out_info);
+ABI_API abi_status actor_animation_clip_id(scene_handle scene, actor_handle actor,
                                             uint32_t index, char* buffer,
                                             size_t* inout_size);
-CE_API ce_status ce_actor_animation_clip_name(ce_scene scene, ce_actor actor,
+ABI_API abi_status actor_animation_clip_name(scene_handle scene, actor_handle actor,
                                               uint32_t index, char* buffer,
                                               size_t* inout_size);
-CE_API ce_status ce_actor_play_animation(ce_scene scene, ce_actor actor, const char* clip,
+ABI_API abi_status actor_play_animation(scene_handle scene, actor_handle actor, const char* clip,
                                          float blend_seconds);
-CE_API ce_status ce_actor_pause_animation(ce_scene scene, ce_actor actor, uint8_t paused);
-CE_API ce_status ce_actor_stop_animation(ce_scene scene, ce_actor actor);
-CE_API ce_status ce_actor_set_animation_speed(ce_scene scene, ce_actor actor, float speed);
-CE_API ce_status ce_actor_set_animation_loop(ce_scene scene, ce_actor actor, uint8_t loop);
-CE_API ce_status ce_actor_move(ce_scene scene, ce_actor actor, const ce_move_input* input);
-CE_API ce_status ce_actor_get_move_state(ce_scene scene, ce_actor actor,
-                                         ce_move_state* out_state);
-CE_API ce_status ce_actor_set_foot_plant(ce_scene scene, ce_actor actor, const char* bone,
+ABI_API abi_status actor_pause_animation(scene_handle scene, actor_handle actor, uint8_t paused);
+ABI_API abi_status actor_stop_animation(scene_handle scene, actor_handle actor);
+ABI_API abi_status actor_set_animation_speed(scene_handle scene, actor_handle actor, float speed);
+ABI_API abi_status actor_set_animation_loop(scene_handle scene, actor_handle actor, uint8_t loop);
+ABI_API abi_status actor_move(scene_handle scene, actor_handle actor, const move_input* input);
+ABI_API abi_status actor_get_move_state(scene_handle scene, actor_handle actor,
+                                         move_state* out_state);
+ABI_API abi_status actor_set_foot_plant(scene_handle scene, actor_handle actor, const char* bone,
                                          int32_t chain_length, float damping,
                                          float weight_decay);
-CE_API ce_status ce_actor_clear_foot_plant(ce_scene scene, ce_actor actor, const char* bone);
+ABI_API abi_status actor_clear_foot_plant(scene_handle scene, actor_handle actor, const char* bone);
 
-CE_API ce_status ce_model_import(ce_scene scene, const char* path,
-                                 const ce_geometry_desc* desc, ce_model* out_model);
-CE_API ce_status ce_model_state(ce_scene scene, ce_model model,
-                                ce_asset_state* out_state);
-CE_API ce_status ce_model_release(ce_scene scene, ce_model model);
+ABI_API abi_status model_import(scene_handle scene, const char* path,
+                                 const geometry_desc* desc, model_handle* out_model);
+ABI_API abi_status model_state(scene_handle scene, model_handle model,
+                                asset_state* out_state);
+ABI_API abi_status model_release(scene_handle scene, model_handle model);
 
-CE_API ce_status ce_camera_create(ce_scene scene, const ce_camera_desc* desc,
-                                  ce_camera* out_camera);
-CE_API ce_status ce_camera_destroy(ce_scene scene, ce_camera camera);
-CE_API ce_status ce_camera_get_pose(ce_scene scene, ce_camera camera,
-                                    ce_pose* out_pose);
-CE_API ce_status ce_camera_set_pose(ce_scene scene, ce_camera camera,
-                                    const ce_pose* pose);
-CE_API ce_status ce_camera_get_view(ce_scene scene, ce_camera camera,
-                                    ce_view* out_view);
-CE_API ce_status ce_camera_set_view(ce_scene scene, ce_camera camera,
-                                    const ce_view* view);
-CE_API ce_status ce_camera_get_projection(ce_scene scene, ce_camera camera,
-                                          ce_projection* out_projection);
-CE_API ce_status ce_camera_set_projection(ce_scene scene, ce_camera camera,
-                                          const ce_projection* projection);
-CE_API ce_status ce_camera_set_vision(ce_scene scene, ce_camera camera,
-                                      const ce_vision_settings* settings);
-CE_API ce_status ce_camera_set_vision_with_overrides(ce_scene scene, ce_camera camera,
-                                                     const ce_vision_settings* settings,
+ABI_API abi_status camera_create(scene_handle scene, const camera_desc* desc,
+                                  camera_handle* out_camera);
+ABI_API abi_status camera_destroy(scene_handle scene, camera_handle camera);
+ABI_API abi_status camera_get_pose(scene_handle scene, camera_handle camera,
+                                    pose_data* out_pose);
+ABI_API abi_status camera_set_pose(scene_handle scene, camera_handle camera,
+                                    const pose_data* pose);
+ABI_API abi_status camera_get_view(scene_handle scene, camera_handle camera,
+                                    view_data* out_view);
+ABI_API abi_status camera_set_view(scene_handle scene, camera_handle camera,
+                                    const view_data* view);
+ABI_API abi_status camera_get_projection(scene_handle scene, camera_handle camera,
+                                          projection_data* out_projection);
+ABI_API abi_status camera_set_projection(scene_handle scene, camera_handle camera,
+                                          const projection_data* projection);
+ABI_API abi_status camera_set_vision(scene_handle scene, camera_handle camera,
+                                      const vision_settings* settings);
+ABI_API abi_status camera_set_vision_with_overrides(scene_handle scene, camera_handle camera,
+                                                     const vision_settings* settings,
                                                      const char* restir_settings,
                                                      const char* reblur_settings);
-CE_API ce_status ce_camera_vision_render_mode(ce_scene scene, ce_camera camera,
+ABI_API abi_status camera_vision_render_mode(scene_handle scene, camera_handle camera,
                                               char* buffer, size_t* inout_size);
-CE_API ce_status ce_camera_vision_denoiser(ce_scene scene, ce_camera camera,
+ABI_API abi_status camera_vision_denoiser(scene_handle scene, camera_handle camera,
                                            char* buffer, size_t* inout_size);
-CE_API ce_status ce_camera_vision_denoise(ce_scene scene, ce_camera camera,
+ABI_API abi_status camera_vision_denoise(scene_handle scene, camera_handle camera,
                                           uint8_t* out_denoise);
 
+/* reflection_api
+ * Obtain this table from the SDK or the plugin host using ABI_VERSION.
+ * Both return NULL for unknown versions. Check header.size before use.
+ * Function and type IDs belong to one registry and expire on unregistration.
+ * Global functions use invoke or invoke_id. Methods use invoke_method with
+ * the local name (e.g. "read" for "Counter.read") and an object handle.
+ */
+enum {
+    VALUE_NULL = 0,
+    VALUE_BOOL = 1,
+    VALUE_INT = 2,
+    VALUE_DOUBLE = 3,
+    VALUE_STRING = 4,
+    VALUE_JSON = 5,
+    VALUE_MISSING = 6, VALUE_VOID = 7, VALUE_UINT = 8,
+    VALUE_OBJECT = 9, VALUE_STRUCT = 10, VALUE_ENUM = 11
+};
+
+typedef struct reflection_id {
+    uint64_t registry, serial;
+} reflection_id;
+
+/* Initialize unused fields to zero. VALUE_OBJECT, VALUE_STRUCT and VALUE_ENUM
+ * carry type_id and handle. Pass those values back unchanged. An enum also
+ * reports its underlying integer converted to uint64_t in scalar.unsigned_integer.
+ * A string or JSON view may contain embedded NUL bytes. */
+typedef struct reflection_value {
+    uint32_t type;
+    uint32_t reserved;
+    union {
+        int32_t boolean;
+        int64_t integer;
+        uint64_t unsigned_integer;
+        double number;
+    } scalar;
+    const char* text;
+    size_t text_size;
+    reflection_id type_id;
+    uint64_t handle;
+} reflection_value;
+
+typedef struct reflection_metadata {
+    const char* key;
+    reflection_value value;
+} reflection_metadata;
+
+typedef struct reflection_parameter {
+    const char* name;
+    reflection_id type;
+    reflection_value default_value; /* VALUE_MISSING when required */
+} reflection_parameter;
+
+typedef struct reflection_function {
+    const char* name;
+    reflection_id id, owner, return_type;
+    const reflection_parameter* parameters;
+    size_t parameter_count;
+    const reflection_metadata* metadata;
+    size_t metadata_count;
+    uint32_t is_variadic, is_const, thread_bound;
+} reflection_function;
+
+typedef struct reflection_member {
+    const char* name;
+    reflection_id type;
+    uint32_t writable;
+    const reflection_metadata* metadata;
+    size_t metadata_count;
+} reflection_member;
+
+enum { REFLECTION_BUILTIN, REFLECTION_STRUCTURE, REFLECTION_ENUMERATION, REFLECTION_OBJECT };
+typedef struct reflection_type {
+    const char* name;
+    reflection_id id, underlying_type;
+    uint32_t kind;
+    const reflection_member* fields;
+    size_t field_count;
+    const reflection_member* properties;
+    size_t property_count;
+    const reflection_function* methods;
+    size_t method_count;
+    const reflection_metadata* values; /* enum constants */
+    size_t value_count;
+    const reflection_metadata* metadata;
+    size_t metadata_count;
+} reflection_type;
+
+/* Synchronous script-visible views. All pointers and handles are borrowed until
+ * callback return. retain makes an independent handle, released with release.
+ * A retained object reference remains weak. Strings are length-delimited UTF-8.
+ * invoke returns delivery status. The callback receives the operation status
+ * exactly once unless the callback itself is null. Missing selects a default,
+ * null is an explicit argument, and void is a result only. */
+typedef void (ABI_CALL* reflection_visit_fn)(void* user, const reflection_function* function);
+typedef void (ABI_CALL* reflection_type_visit_fn)(void* user, const reflection_type* type);
+typedef void (ABI_CALL* reflection_result_fn)(
+    void* user, abi_status status, const reflection_value* result, const char* error);
+typedef struct reflection_api {
+    struct_header header;
+    abi_status (ABI_CALL* visit_functions)(reflection_visit_fn visitor, void* user);
+    abi_status (ABI_CALL* visit_types)(reflection_type_visit_fn visitor, void* user);
+    abi_status (ABI_CALL* invoke)(const char* name, const reflection_value* args, size_t count,
+                                  reflection_result_fn result, void* user);
+    abi_status (ABI_CALL* invoke_id)(reflection_id id, const reflection_value* args, size_t count,
+                                     reflection_result_fn result, void* user);
+    abi_status (ABI_CALL* invoke_method)(uint64_t handle, const char* name,
+        const reflection_value* args, size_t count, reflection_result_fn result, void* user);
+    abi_status (ABI_CALL* get)(uint64_t handle, const char* name, reflection_result_fn result, void* user);
+    /* Struct writes return a new value. Object writes return void. */
+    abi_status (ABI_CALL* set)(uint64_t handle, const char* name, const reflection_value* value,
+                               reflection_result_fn result, void* user);
+    abi_status (ABI_CALL* retain)(uint64_t borrowed, uint64_t* owned);
+    abi_status (ABI_CALL* release)(uint64_t owned);
+} reflection_api;
+
+ABI_API const reflection_api* ABI_CALL get_reflection_api(uint32_t version);
+
 /* -----------------------------------------------------------------------------
- * Plugin host ABI (phase 1)
+ * Plugin host ABI
  *
  * A plugin is a same-process dynamic module exporting exactly the C symbol
- * `cp_plugin_entry` with type cp_plugin_entry_fn. The host calls it with
- * CP_ABI_VERSION and validates the returned descriptor header (size/version).
+ * `plugin_entry` with type plugin_entry_fn. The host calls it with
+ * ABI_VERSION and the capacity of out_plugin in bytes, then validates the returned descriptor header (size/version).
  *
- * The host passes a cp_host_api function table and a cp_plugin_environment to
+ * The host passes a plugin_host_api function table and a plugin_environment to
  * the plugin's initialize callback. Strings and arrays borrowed through a call
  * or callback are UTF-8 and remain valid only until that call/callback returns;
  * the plugin copies data it needs to keep. Plugin-owned system state is opaque
  * to the host and is released by the plugin's destroy/shutdown callbacks.
  *
  * Headers use {size, version}: the producer sets size to the number of bytes it
- * wrote and version to CP_ABI_VERSION; a consumer reads only the prefix covered
- * by size. Unknown ABI versions are rejected. CEF/UI plugin hooks are phase 2;
- * this section intentionally exposes only the phase-1 services.
+ * wrote and version to ABI_VERSION; a consumer reads only the prefix covered
+ * by size. Unknown ABI versions are rejected.
  * -------------------------------------------------------------------------- */
 
-#define CP_ABI_VERSION 1u
-#define CP_STRUCT_VERSION 1u
 
 enum {
-    CP_LOG_TRACE = 0,
-    CP_LOG_DEBUG = 1,
-    CP_LOG_INFO = 2,
-    CP_LOG_WARNING = 3,
-    CP_LOG_ERROR = 4,
-    CP_LOG_CRITICAL = 5
+    LOG_LEVEL_TRACE = 0,
+    LOG_LEVEL_DEBUG = 1,
+    LOG_LEVEL_INFO = 2,
+    LOG_LEVEL_WARNING = 3,
+    LOG_LEVEL_ERROR = 4,
+    LOG_LEVEL_CRITICAL = 5
 };
 
-typedef uint32_t cp_status;
-enum {
-    CP_OK = 0,
-    CP_INVALID_ARGUMENT = 1,
-    CP_NOT_FOUND = 2,
-    CP_UNSUPPORTED = 3,
-    CP_INTERNAL = 4
-};
-
-typedef struct cp_header {
-    uint32_t size;
-    uint32_t version;
-} cp_header;
-
-/* System-provider bits a phase-1 plugin may register. The values mirror the
- * engine's optional system bits without requiring the plugin to include any
- * engine C++ header. Phase 1 accepts only CP_SYSTEM_SCRIPT. */
-enum {
-    CP_SYSTEM_SCRIPT = 1u << 5
-};
-
-enum {
-    CP_VALUE_NULL = 0,
-    CP_VALUE_BOOL = 1,
-    CP_VALUE_INT = 2,
-    CP_VALUE_DOUBLE = 3,
-    CP_VALUE_STRING = 4,
-    CP_VALUE_JSON = 5
-};
-
-typedef struct cp_value {
-    uint32_t type;
-    uint32_t reserved;
-    union {
-        int32_t boolean;
-        int64_t integer;
-        double number;
-    } scalar;
-    const char* text;
-    size_t text_size;
-} cp_value;
-
-typedef struct cp_input_event {
+typedef struct input_event {
     const char* kind;
     const char* archive_session;
     const char* scene_id;
@@ -789,77 +858,70 @@ typedef struct cp_input_event {
     double x, y;
     double dx, dy;
     double viewport_x, viewport_y, viewport_width, viewport_height;
-} cp_input_event;
+} input_event;
 
-typedef struct cp_plugin_environment {
-    cp_header header;
+typedef struct plugin_environment {
+    struct_header header;
     const char* executable_directory;
     const char* runtime_root;
     const char* editor_directory;
     const char* plugin_directory;
     const char* config_json;
-} cp_plugin_environment;
+} plugin_environment;
 
-typedef struct cp_system_provider {
-    cp_header header;
+typedef struct system_provider {
+    struct_header header;
     uint32_t bit;
     const char* name;
     int32_t priority;
     int32_t target_fps;
     void* userdata;
-    void* (CP_CALL* create)(void* userdata);
-    void (CP_CALL* destroy)(void* state);
-    cp_status (CP_CALL* initialize)(void* state);
-    void (CP_CALL* update)(void* state);
-    void (CP_CALL* stop)(void* state);
-    void (CP_CALL* shutdown)(void* state);
-    void (CP_CALL* pump_update)(void* state);
-    int (CP_CALL* pump_is_running)(void* state);
-    void (CP_CALL* pump_stop)(void* state);
-} cp_system_provider;
+    void* (ABI_CALL* create)(void* userdata);
+    void (ABI_CALL* destroy)(void* state);
+    abi_status (ABI_CALL* initialize)(void* state);
+    void (ABI_CALL* update)(void* state);
+    void (ABI_CALL* stop)(void* state);
+    void (ABI_CALL* shutdown)(void* state);
+    void (ABI_CALL* pump_update)(void* state);
+    int (ABI_CALL* pump_is_running)(void* state);
+    void (ABI_CALL* pump_stop)(void* state);
+} system_provider;
 
-typedef void (CP_CALL* cp_dynamic_visit_fn)(void* user, const char* name);
-typedef void (CP_CALL* cp_dynamic_result_fn)(
-    void* user, cp_status status, const cp_value* result, const char* error);
-typedef void (CP_CALL* cp_signal_taken_fn)(
+typedef void (ABI_CALL* signal_taken_fn)(
     void* user, uint64_t id, const char* name, const char* payload);
-typedef void (CP_CALL* cp_input_event_fn)(void* user, const cp_input_event* event);
+typedef void (ABI_CALL* input_event_fn)(void* user, const input_event* event);
 
-typedef struct cp_host_api {
-    cp_header header;
-    void (CP_CALL* log)(void* plugin_token, uint32_t level, const char* message);
-    cp_status (CP_CALL* register_system_provider)(
-        void* plugin_token, const cp_system_provider* provider);
-    void (CP_CALL* visit_dynamic_functions)(
-        void* plugin_token, cp_dynamic_visit_fn visitor, void* user);
-    cp_status (CP_CALL* dynamic_call)(
-        void* plugin_token, const char* name, const cp_value* args, size_t arg_count,
-        cp_dynamic_result_fn on_result, void* user);
-    int (CP_CALL* signal_take)(
-        void* plugin_token, cp_signal_taken_fn on_taken, void* user);
-    void (CP_CALL* signal_settle)(
+typedef struct plugin_host_api {
+    struct_header header;
+    void (ABI_CALL* log)(void* plugin_token, uint32_t level, const char* message);
+    abi_status (ABI_CALL* register_system_provider)(
+        void* plugin_token, const system_provider* provider);
+    const reflection_api* (ABI_CALL* get_reflection_api)(void* plugin_token, uint32_t version);
+    int (ABI_CALL* signal_take)(
+        void* plugin_token, signal_taken_fn on_taken, void* user);
+    void (ABI_CALL* signal_settle)(
         void* plugin_token, uint64_t id, int ok, const char* json);
-    size_t (CP_CALL* input_drain)(
-        void* plugin_token, cp_input_event_fn on_event, void* user);
-    void (CP_CALL* set_game_input_mode)(void* plugin_token, int mode);
-    int (CP_CALL* game_input_mode)(void* plugin_token);
-    void (CP_CALL* request_show_window)(void* plugin_token);
-} cp_host_api;
+    size_t (ABI_CALL* input_drain)(
+        void* plugin_token, input_event_fn on_event, void* user);
+    void (ABI_CALL* set_game_input_mode)(void* plugin_token, int mode);
+    int (ABI_CALL* game_input_mode)(void* plugin_token);
+    void (ABI_CALL* request_show_window)(void* plugin_token);
+} plugin_host_api;
 
-typedef struct cp_plugin {
-    cp_header header;
+typedef struct plugin_desc {
+    struct_header header;
     const char* name;
     const char* version;
     void* state;
-    cp_status (CP_CALL* initialize)(
-        void* state, const cp_host_api* host, void* plugin_token,
-        const cp_plugin_environment* environment);
-    cp_status (CP_CALL* shutdown)(
-        void* state, const cp_host_api* host, void* plugin_token);
-} cp_plugin;
+    abi_status (ABI_CALL* initialize)(
+        void* state, const plugin_host_api* host, void* plugin_token,
+        const plugin_environment* environment);
+    abi_status (ABI_CALL* shutdown)(
+        void* state, const plugin_host_api* host, void* plugin_token);
+} plugin_desc;
 
-typedef cp_status (CP_CALL* cp_plugin_entry_fn)(
-    uint32_t host_abi_version, cp_plugin* out_plugin);
+typedef abi_status (ABI_CALL* plugin_entry_fn)(
+    uint32_t host_abi_version, plugin_desc* out_plugin, uint32_t capacity);
 
 #ifdef __cplusplus
 }
