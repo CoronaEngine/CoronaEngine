@@ -137,72 +137,68 @@ abi_status status_for(ErrorCode code) {
     }
 }
 
+struct Result : reflection_result {
+    Value backing;
+    std::string message;
+    detail::ValueViews views;
+};
+
+void ABI_CALL release_result(const reflection_result* result) noexcept {
+    delete static_cast<const Result*>(result);
+}
+
 template <class F>
-abi_status call(reflection_result_fn callback, void* user, F operation) noexcept {
-    if (!callback) return ABI_INVALID_ARGUMENT;
-    auto deliver = [&](abi_status code, const reflection_value* value, const char* error) noexcept {
-        try {
-            callback(user, code, value, error);
-            return ABI_OK;
-        } catch (...) {
-            return ABI_INTERNAL;
-        }
-    };
+abi_status call(const reflection_result** out, F operation) noexcept {
+    if (!out) return ABI_INVALID_ARGUMENT;
+    *out = nullptr;
     try {
-        auto result = operation(runtime_registry());
-        if (!result.ok()) return deliver(status_for(result.code()), nullptr, result.error().c_str());
-        detail::ValueViews views;
-        auto value = views.encode(result.value());
-        return deliver(ABI_OK, &value, nullptr);
-    } catch (Failure f) {
-        return deliver(f.status, nullptr, f.message);
-    } catch (const std::bad_alloc&) {
-        return deliver(ABI_OUT_OF_MEMORY, nullptr, "out of memory");
-    } catch (const std::invalid_argument& e) {
-        return deliver(ABI_INVALID_ARGUMENT, nullptr, e.what());
-    } catch (const std::exception& e) {
-        return deliver(ABI_INTERNAL, nullptr, e.what());
+        auto storage = std::make_unique<Result>();
+        auto fail = [&](abi_status status, const char* message) {
+            storage->message = message;
+            storage->error = storage->message.c_str();
+            *out = storage.release();
+            return status;
+        };
+        try {
+            auto result = operation(runtime_registry());
+            if (!result.ok()) return fail(status_for(result.code()), result.error().c_str());
+            storage->backing = result.value();
+            storage->value = storage->views.encode(storage->backing);
+            *out = storage.release();
+            return ABI_OK;
+        } catch (Failure f) {
+            return fail(f.status, f.message);
+        } catch (const std::bad_alloc&) {
+            return ABI_OUT_OF_MEMORY;
+        } catch (const std::invalid_argument& e) {
+            return fail(ABI_INVALID_ARGUMENT, e.what());
+        } catch (const std::exception& e) {
+            return fail(ABI_INTERNAL, e.what());
+        } catch (...) {
+            return fail(ABI_INTERNAL, "reflection call failed");
+        }
     } catch (...) {
-        return deliver(ABI_INTERNAL, nullptr, "reflection call failed");
+        return ABI_OUT_OF_MEMORY;
     }
 }
 
-abi_status ABI_CALL invoke(const char* name, const reflection_value* args, size_t count,
-                           reflection_result_fn callback, void* user) noexcept {
-    return call(callback, user, [&](Registry& registry) {
-        if (!name) throw Failure{ABI_INVALID_ARGUMENT, "missing function name"};
-        auto info = registry.find_function(name, script);
-        if (!info) return CallResult(ErrorCode::MissingFunction, "unknown function: " + std::string(name), name);
-        return registry.invoke(info->id, arguments(args, count), script);
-    });
-}
-
-abi_status ABI_CALL invoke_id(reflection_id id, const reflection_value* args, size_t count,
-                              reflection_result_fn callback, void* user) noexcept {
-    return call(callback, user, [&](Registry& registry) {
-        return registry.invoke(FunctionId{id.registry, id.serial}, arguments(args, count), script);
-    });
-}
-
-abi_status ABI_CALL invoke_method(uint64_t handle, const char* name, const reflection_value* args,
-                                  size_t count, reflection_result_fn callback, void* user) noexcept {
-    return call(callback, user, [&](Registry& registry) {
-        if (!name) throw Failure{ABI_INVALID_ARGUMENT, "missing method name"};
-        auto entry = handles().read(handle);
-        if (entry.kind != VALUE_OBJECT) throw Failure{ABI_INVALID_ARGUMENT, "expected object"};
-        return registry.invoke(entry.value.get<ObjectRef>(), name, arguments(args, count), script);
-    });
-}
-
-CallResult member(Registry& registry, uint64_t handle, const char* name, const reflection_value* input) {
-    if (!name) throw Failure{ABI_INVALID_ARGUMENT, "missing member name"};
+CallResult member(Registry& registry, const reflection_member* self, uint64_t handle,
+                  const reflection_value* input) {
+    if (!self) throw Failure{ABI_INVALID_ARGUMENT, "missing member"};
     auto entry = handles().read(handle);
-    if (auto* obj = entry.value.get_if<ObjectRef>())
-        return input ? registry.set(*obj, name, decode(*input), script) : registry.get(*obj, name, script);
+    if (entry.type != TypeId{self->owner.registry, self->owner.serial})
+        throw Failure{ABI_INVALID_ARGUMENT, "wrong member owner"};
     auto type = registry.find_type(entry.type, script);
     if (!type) throw Failure{ABI_STALE_HANDLE, "type expired"};
-    for (const auto& field : type->fields) {
-        if (field.name != name) continue;
+    if (auto* obj = entry.value.get_if<ObjectRef>()) {
+        if (self->index >= type->properties.size()) throw Failure{ABI_NOT_FOUND, "unknown property"};
+        const auto& prop = type->properties[self->index];
+        if (!input) return registry.invoke(*obj, prop.getter, {}, script);
+        if (!prop.setter) throw Failure{ABI_UNSUPPORTED, "read-only property"};
+        return registry.invoke(*obj, *prop.setter, {decode(*input)}, script);
+    }
+    if (self->index < type->fields.size()) {
+        const auto& field = type->fields[self->index];
         if (!input) return field.read(entry.value);
         if (!field.write) throw Failure{ABI_UNSUPPORTED, "read-only field"};
         auto target = registry.find_type(field.type, script);
@@ -217,18 +213,33 @@ CallResult member(Registry& registry, uint64_t handle, const char* name, const r
     throw Failure{ABI_NOT_FOUND, "unknown field"};
 }
 
-abi_status ABI_CALL get(uint64_t handle, const char* name, reflection_result_fn cb, void* user) noexcept {
-    return call(cb, user, [&](Registry& registry) { return member(registry, handle, name, nullptr); });
-}
+}  // namespace
 
-abi_status ABI_CALL set(uint64_t handle, const char* name, const reflection_value* value,
-                        reflection_result_fn cb, void* user) noexcept {
-    return call(cb, user, [&](Registry& registry) {
-        if (!value) throw Failure{ABI_INVALID_ARGUMENT, "missing value"};
-        return member(registry, handle, name, value);
+abi_status ABI_CALL detail::invoke(const reflection_function* self, uint64_t instance,
+                                   const reflection_value* args, size_t count,
+                                   const reflection_result** out) noexcept {
+    return call(out, [&](Registry& registry) {
+        if (!self) throw Failure{ABI_INVALID_ARGUMENT, "missing function"};
+        FunctionId id{self->id.registry, self->id.serial};
+        if (!instance) return registry.invoke(id, arguments(args, count), script);
+        auto entry = handles().read(instance);
+        if (entry.kind != VALUE_OBJECT) throw Failure{ABI_INVALID_ARGUMENT, "expected object"};
+        return registry.invoke(entry.value.get<ObjectRef>(), id, arguments(args, count), script);
     });
 }
-}  // namespace
+
+abi_status ABI_CALL detail::get(const reflection_member* self, uint64_t instance,
+                                const reflection_result** out) noexcept {
+    return call(out, [&](Registry& registry) { return member(registry, self, instance, nullptr); });
+}
+
+abi_status ABI_CALL detail::set(const reflection_member* self, uint64_t instance,
+                                const reflection_value* value, const reflection_result** out) noexcept {
+    return call(out, [&](Registry& registry) {
+        if (!value) throw Failure{ABI_INVALID_ARGUMENT, "missing value"};
+        return member(registry, self, instance, value);
+    });
+}
 
 detail::ValueViews::~ValueViews() {
     for (auto id : borrowed_) handles().remove(id, false);
@@ -284,7 +295,8 @@ reflection_value detail::ValueViews::encode(const Value& v) {
 }
 
 const reflection_api* api(uint32_t version) noexcept {
-    static const reflection_api table{{sizeof(reflection_api), ABI_VERSION}, detail::visit_functions, detail::visit_types, invoke, invoke_id, invoke_method, get, set, retain, release};
+    static const reflection_api table{{sizeof(reflection_api), ABI_VERSION},
+        detail::acquire_snapshot, detail::release_snapshot, release_result, retain, release};
     return version == ABI_VERSION ? &table : nullptr;
 }
 }  // namespace Corona::Reflection

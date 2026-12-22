@@ -1,4 +1,4 @@
-#include <CoronaEngineC.h>
+#include "scene.h"
 
 #include <cstddef>
 #include <cstring>
@@ -14,15 +14,6 @@ void copy_initialized(T* dest, T& full, std::size_t size) {
 }
 
 }  // namespace
-
-void engine_desc_default(engine_desc* desc, size_t size) {
-    if (desc == nullptr) return;
-    engine_desc full{};
-    full.header.version = STRUCT_VERSION;
-    full.systems = SYSTEMS_SCENE;
-    full.tick_rate = 120;
-    copy_initialized(desc, full, size);
-}
 
 void scene_desc_default(scene_desc* desc, size_t size) {
     if (desc == nullptr) return;

@@ -1,7 +1,35 @@
+add_executable(corona_sdk_api_smoke package_smoke/main.c)
+target_compile_features(corona_sdk_api_smoke PRIVATE c_std_11)
+set_target_properties(corona_sdk_api_smoke PROPERTIES LINKER_LANGUAGE CXX)
+target_link_libraries(corona_sdk_api_smoke PRIVATE corona::sdk)
+add_test(NAME SdkCApiSmoke COMMAND corona_sdk_api_smoke)
+
+if(NOT CORONA_SDK_SHARED)
+target_link_libraries(corona_sdk_api_smoke PRIVATE CoronaEngine)
+if(COMMAND corona_resource_copy_runtime_dlls)
+    corona_resource_copy_runtime_dlls(corona_sdk_api_smoke)
+endif()
+# Regression adapters are linked only into tests against the native static SDK.
+add_library(corona_scene_fixture STATIC
+    scene_fixture/actor.cpp
+    scene_fixture/audio.cpp
+    scene_fixture/base_types.cpp
+    scene_fixture/camera.cpp
+    scene_fixture/engine.cpp
+    scene_fixture/internal.cpp
+    scene_fixture/material.cpp
+    scene_fixture/model.cpp
+    scene_fixture/scene.cpp
+    scene_fixture/screenshot.cpp
+    scene_fixture/trigger.cpp
+)
+target_compile_features(corona_scene_fixture PRIVATE cxx_std_20)
+target_link_libraries(corona_scene_fixture PRIVATE corona::sdk corona::reflection corona::vendor::ktm)
+target_include_directories(corona_scene_fixture PRIVATE ${PROJECT_SOURCE_DIR}/src/sdk)
 add_executable(corona_sdk_c_api_tests test_c_api.c)
 target_compile_features(corona_sdk_c_api_tests PRIVATE c_std_11)
 set_target_properties(corona_sdk_c_api_tests PROPERTIES LINKER_LANGUAGE CXX)
-target_link_libraries(corona_sdk_c_api_tests PRIVATE corona::sdk)
+target_link_libraries(corona_sdk_c_api_tests PRIVATE corona_scene_fixture corona::sdk)
 if(NOT CORONA_SDK_SHARED)
     target_link_libraries(corona_sdk_c_api_tests PRIVATE CoronaEngine)
 endif()
@@ -18,7 +46,7 @@ add_test(NAME SdkCApiLayoutTests COMMAND corona_sdk_c_api_layout_tests)
 
 add_executable(corona_sdk_c_api_threads_tests test_c_api_threads.cpp)
 target_compile_features(corona_sdk_c_api_threads_tests PRIVATE cxx_std_20)
-target_link_libraries(corona_sdk_c_api_threads_tests PRIVATE corona::sdk)
+target_link_libraries(corona_sdk_c_api_threads_tests PRIVATE corona_scene_fixture corona::sdk)
 if(NOT CORONA_SDK_SHARED)
     target_link_libraries(corona_sdk_c_api_threads_tests PRIVATE CoronaEngine)
 endif()
@@ -31,6 +59,8 @@ set(_corona_c_api_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf
 if(EXISTS "${_corona_c_api_model}")
     add_test(NAME SdkCApiModelTests COMMAND corona_sdk_c_api_tests "${_corona_c_api_model}")
     set_tests_properties(SdkCApiModelTests PROPERTIES TIMEOUT 180)
+endif()
+
 endif()
 
 # SHARED SDK: 测试只能链接 DLL，不能再链静态 CoronaEngine（否则进程里有两份引擎状态）。
@@ -97,7 +127,7 @@ endif()
 if(NOT CORONA_SDK_SHARED)
 add_executable(corona_sdk_c_api_scene_tests test_c_api_scene.cpp)
 target_compile_features(corona_sdk_c_api_scene_tests PRIVATE cxx_std_20)
-target_link_libraries(corona_sdk_c_api_scene_tests PRIVATE
+target_link_libraries(corona_sdk_c_api_scene_tests PRIVATE corona_scene_fixture
     corona::sdk CoronaEngine)
 if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_c_api_scene_tests)

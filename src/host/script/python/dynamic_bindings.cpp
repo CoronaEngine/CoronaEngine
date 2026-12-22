@@ -23,13 +23,6 @@ constexpr char factory_source[] =
 #include "reflection_bindings.inc"
     ;
 
-extern "C" void ABI_CALL collect_dynamic_name(void* user, const reflection_function* function) {
-    const char* name = function == nullptr ? nullptr : function->name;
-    if (user != nullptr && name != nullptr) {
-        static_cast<std::vector<std::string>*>(user)->emplace_back(name);
-    }
-}
-
 const reflection_api& reflection_service() {
     const auto* host = Plugin::host_api();
     void* token = Plugin::plugin_token();
@@ -37,18 +30,27 @@ const reflection_api& reflection_service() {
                           ? host->get_reflection_api(token, ABI_VERSION)
                           : nullptr;
     if (!api || api->header.version != ABI_VERSION || api->header.size < sizeof(reflection_api) ||
-        !api->visit_functions || !api->visit_types || !api->invoke || !api->invoke_id ||
-        !api->invoke_method || !api->get || !api->set || !api->retain || !api->release) {
+        !api->acquire_snapshot || !api->release_snapshot || !api->release_result ||
+        !api->retain || !api->release) {
         throw std::runtime_error("host reflection service is unavailable");
     }
     return *api;
 }
 
+using Snapshot = std::shared_ptr<const reflection_snapshot>;
+
+Snapshot snapshot() {
+    const auto& api = reflection_service();
+    const reflection_snapshot* view = nullptr;
+    if (api.acquire_snapshot(&view) != ABI_OK || !view)
+        throw std::runtime_error("cannot acquire reflection snapshot");
+    return Snapshot(view, api.release_snapshot);
+}
+
 std::vector<std::string> dynamic_names() {
+    auto view = snapshot();
     std::vector<std::string> names;
-    if (reflection_service().visit_functions(&collect_dynamic_name, &names) != ABI_OK) {
-        throw std::runtime_error("cannot enumerate reflected functions");
-    }
+    for (size_t i = 0; i < view->function_count; ++i) names.emplace_back(view->functions[i].name);
     return names;
 }
 
@@ -69,7 +71,7 @@ const reflection_value& native_value(nb::handle capsule) {
     return owned->value;
 }
 
-// Text is copied and handles are retained while the host callback still owns the view.
+// Text is copied and handles are retained while the snapshot or result still owns the view.
 nb::object convert(const reflection_value& v) {
     switch (v.type) {
         case VALUE_MISSING:
@@ -175,39 +177,28 @@ struct Arguments {
     }
 };
 
-struct Result {
-    nb::object value;
-    std::exception_ptr exception;
-};
-
-void ABI_CALL receive(void* user, abi_status status, const reflection_value* value, const char* message) noexcept {
-    auto& result = *static_cast<Result*>(user);
-    try {
-        const char* error = message ? message : "reflection call failed";
-        if (status == ABI_STALE_HANDLE) {
-            PyErr_SetString(PyExc_ReferenceError, error);
-            nb::raise_python_error();
-        }
-        if (status == ABI_NOT_FOUND || status == ABI_INVALID_ARGUMENT) throw std::invalid_argument(error);
-        if (status != ABI_OK || !value) throw std::runtime_error(error);
-        result.value = convert(*value);
-    } catch (...) {
-        result.exception = std::current_exception();
+template <class Operation>
+nb::object dispatch(Operation operation) {
+    const auto& api = reflection_service();
+    const reflection_result* out = nullptr;
+    auto status = operation(&out);
+    std::unique_ptr<const reflection_result, decltype(api.release_result)> result(out, api.release_result);
+    const char* error = out && out->error ? out->error : "reflection call failed";
+    if (status == ABI_STALE_HANDLE) {
+        PyErr_SetString(PyExc_ReferenceError, error);
+        nb::raise_python_error();
     }
+    if (status == ABI_NOT_FOUND || status == ABI_INVALID_ARGUMENT) throw std::invalid_argument(error);
+    if (status != ABI_OK || !out) throw std::runtime_error(error);
+    return convert(out->value);
 }
 
-template <class Operation>
-nb::object dispatch(nb::tuple arguments, Operation operation) {
-    const auto& api = reflection_service();
+nb::object invoke(const reflection_function& f, uint64_t instance, nb::tuple arguments) {
     Arguments storage;
     std::vector<reflection_value> values;
     values.reserve(arguments.size());
     for (auto arg : arguments) values.push_back(storage.encode(arg));
-    Result result;
-    auto status = operation(api, values.data(), values.size(), &result);
-    if (result.exception) std::rethrow_exception(result.exception);
-    if (status != ABI_OK || !result.value.is_valid()) throw std::runtime_error("host did not deliver a result");
-    return result.value;
+    return dispatch([&](auto out) { return f.invoke(&f, instance, values.data(), values.size(), out); });
 }
 
 nb::dict metadata(const reflection_metadata* entries, size_t count) {
@@ -216,7 +207,7 @@ nb::dict metadata(const reflection_metadata* entries, size_t count) {
     return items;
 }
 
-nb::dict describe(const reflection_function& f) {
+nb::dict describe(const Snapshot& view, const reflection_function& f) {
     nb::dict info;
     nb::list params;
     for (size_t i = 0; i < f.parameter_count; ++i) {
@@ -224,6 +215,9 @@ nb::dict describe(const reflection_function& f) {
         params.append(nb::make_tuple(p.name, p.type.serial, p.default_value.type == VALUE_MISSING,
                                      convert(p.default_value)));
     }
+    info["invoke"] = nb::cpp_function([view, fn = &f](nb::handle obj, nb::tuple args) {
+        return invoke(*fn, obj.is_none() ? 0 : native_value(obj).handle, args);
+    }, nb::arg("instance").none(), nb::arg("args"));
     info["params"] = params;
     info["name"] = nb::str(f.name);
     info["id"] = nb::make_tuple(f.id.registry, f.id.serial);
@@ -233,19 +227,29 @@ nb::dict describe(const reflection_function& f) {
     return info;
 }
 
-nb::dict describe(const reflection_type& t) {
+nb::dict describe(const Snapshot& view, const reflection_type& t) {
     nb::dict info;
     nb::list members, methods;
     auto append = [&](const reflection_member* list, size_t count) {
         for (size_t i = 0; i < count; ++i) {
             const auto& m = list[i];
-            members.append(nb::make_tuple(m.name, m.type.serial, bool(m.writable),
-                                          metadata(m.metadata, m.metadata_count)));
+            auto access = nb::cpp_function([view, field = &m](nb::handle obj, nb::tuple args) {
+                auto instance = native_value(obj).handle;
+                if (!args.size())
+                    return dispatch([&](auto out) { return field->get(field, instance, out); });
+                if (!field->set || args.size() != 1) throw nb::type_error("invalid member write");
+                Arguments storage;
+                auto value = storage.encode(args[0]);
+                if (args[0].is_none()) value.type = VALUE_NULL;
+                return dispatch([&](auto out) { return field->set(field, instance, &value, out); });
+            });
+            members.append(nb::make_tuple(m.name, m.type.serial, bool(m.set),
+                                          metadata(m.metadata, m.metadata_count), access));
         }
     };
     append(t.fields, t.field_count);
     append(t.properties, t.property_count);
-    for (size_t i = 0; i < t.method_count; ++i) methods.append(describe(t.methods[i]));
+    for (size_t i = 0; i < t.method_count; ++i) methods.append(describe(view, t.methods[i]));
     info["members"] = members;
     info["methods"] = methods;
     info["id"] = t.id.serial;
@@ -258,32 +262,13 @@ nb::dict describe(const reflection_type& t) {
     return info;
 }
 
-struct Snapshot {
-    nb::list items;
-    std::exception_ptr error;
-
-    template <class T>
-    static void ABI_CALL append(void* user, const T* item) noexcept {
-        auto& self = *static_cast<Snapshot*>(user);
-        if (self.error) return;
-        try {
-            self.items.append(describe(*item));
-        } catch (...) {
-            self.error = std::current_exception();
-        }
-    }
-};
-
 void refresh(nb::handle module) {
-    const auto& api = reflection_service();
-    Snapshot types, functions;
-    if (api.visit_types(Snapshot::append<reflection_type>, &types) != ABI_OK ||
-        api.visit_functions(Snapshot::append<reflection_function>, &functions) != ABI_OK)
-        throw std::runtime_error("failed to enumerate reflection descriptors");
-    if (types.error) std::rethrow_exception(types.error);
-    if (functions.error) std::rethrow_exception(functions.error);
+    auto view = snapshot();
+    nb::list types, functions;
+    for (size_t i = 0; i < view->type_count; ++i) types.append(describe(view, view->types[i]));
+    for (size_t i = 0; i < view->function_count; ++i) functions.append(describe(view, view->functions[i]));
     auto state = nb::borrow<nb::dict>(module.attr("_reflection"));
-    auto result = state["_build"](module, types.items, functions.items, state["exports"], state["classes"]);
+    auto result = state["_build"](module, types, functions, state["exports"], state["classes"]);
     state["exports"] = result[0];
     state["unpack"] = result[1];
     state["classes"] = result[2];
@@ -299,9 +284,15 @@ void settle_signal(const plugin_host_api& host, void* token, uint64_t id, bool o
 }
 
 nb::object call_dynamic(const std::string& name, nb::tuple arguments) {
-    auto result = dispatch(arguments, [&](const reflection_api& api, auto args, auto size, Result* out) {
-        return api.invoke(name.c_str(), args, size, receive, out);
-    });
+    auto view = snapshot();
+    const reflection_function* fn = nullptr;
+    for (size_t i = 0; i < view->function_count; ++i)
+        if (name == view->functions[i].name) {
+            fn = &view->functions[i];
+            break;
+        }
+    if (!fn) throw std::invalid_argument("unknown function: " + name);
+    auto result = invoke(*fn, 0, arguments);
     if (!nb::isinstance<nb::tuple>(result)) return result;
     return nb::module_::import_("CoronaEngine").attr("_reflection")["unpack"](result);
 }
@@ -316,27 +307,6 @@ void install_dynamic_bindings(nb::module_& module) {
     state["__builtins__"] = nb::module_::import_("builtins").attr("__dict__");
     state["exports"] = nb::dict();
     state["classes"] = nb::dict();
-    state["_invoke_id"] = nb::cpp_function([](uint64_t registry, uint64_t serial, nb::tuple args) {
-        return dispatch(args, [&](const reflection_api& api, auto data, auto count, Result* out) {
-            return api.invoke_id({registry, serial}, data, count, receive, out);
-        });
-    });
-    state["_method"] = nb::cpp_function([](nb::handle obj, const std::string& name, nb::tuple args) {
-        return dispatch(args, [&](const reflection_api& api, auto data, auto count, Result* out) {
-            return api.invoke_method(native_value(obj).handle, name.c_str(), data, count, receive, out);
-        });
-    });
-    state["_get"] = nb::cpp_function([](nb::handle obj, const std::string& name) {
-        return dispatch(nb::make_tuple(), [&](const reflection_api& api, auto, auto, Result* out) {
-            return api.get(native_value(obj).handle, name.c_str(), receive, out);
-        });
-    });
-    state["_set"] = nb::cpp_function([](nb::handle obj, const std::string& name, nb::object value) {
-        return dispatch(nb::make_tuple(value), [&](const reflection_api& api, auto data, auto, Result* out) {
-            if (value.is_none()) data->type = VALUE_NULL;
-            return api.set(native_value(obj).handle, name.c_str(), data, receive, out);
-        });
-    }, nb::arg("object"), nb::arg("field"), nb::arg("value").none());
     nb::exec(factory_source, state);
     module.attr("_reflection") = state;
     refresh(module);

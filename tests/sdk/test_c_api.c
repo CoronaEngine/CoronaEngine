@@ -1,4 +1,4 @@
-#include <CoronaEngineC.h>
+#include "scene_fixture/scene.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -298,28 +298,14 @@ static void test_defaults(void) {
     }
 }
 
-struct call_result {
-    unsigned calls;
-    abi_status status;
-    int64_t id;
-};
-
-static void ABI_CALL capture_result(void* user, abi_status status,
-                                    const reflection_value* result, const char* error) {
-    struct call_result* call = user;
-    ++call->calls;
-    call->status = status;
-    if (status != ABI_OK) {
-        CHECK(error && *error);
-    } else if (result && result->type == VALUE_INT) {
-        call->id = result->scalar.integer;
-    }
+static const reflection_function* find_function(const reflection_snapshot* snapshot, const char* name) {
+    for (size_t i = 0; i < snapshot->function_count; ++i)
+        if (!strcmp(snapshot->functions[i].name, name)) return &snapshot->functions[i];
+    return NULL;
 }
 
-static void ABI_CALL inspect_scene_list(void* user, abi_status status,
-                                        const reflection_value* result, const char* error) {
-    (void)error;
-    CHECK(status == ABI_OK && result && result->type == VALUE_LIST && result->count == 1);
+static void inspect_scene_list(int* user, const reflection_value* result) {
+    CHECK(result && result->type == VALUE_LIST && result->count == 1);
     if (!result || result->type != VALUE_LIST || result->count != 1) return;
     const reflection_value* row = result->items;
     CHECK(row && row->type == VALUE_MAP);
@@ -336,22 +322,31 @@ static void ABI_CALL inspect_scene_list(void* user, abi_status status,
 }
 
 static void test_scene_reflection(const reflection_api* api) {
-    struct call_result create = {0}, destroy = {0};
+    const reflection_snapshot* view = NULL;
+    CHECK(api->acquire_snapshot(&view) == ABI_OK);
+    const reflection_function* create = find_function(view, "scene.create");
+    const reflection_function* list = find_function(view, "scene.list");
+    const reflection_function* destroy = find_function(view, "scene.destroy");
+    CHECK(create && list && destroy);
+    const reflection_result* result = NULL;
     size_t count = 0;
     reflection_value name = {0};
     name.type = VALUE_STRING;
     name.text = "a\0b";
     name.text_size = 3;
-    CHECK(api->invoke("scene.create", &name, 1, capture_result, &create) == ABI_OK);
+    CHECK(create->invoke(create, 0, &name, 1, &result) == ABI_OK);
+    reflection_value scene = result->value;
+    CHECK(scene.type == VALUE_INT && scene.scalar.integer > 0);
+    api->release_result(result);
     int seen = 0;
-    CHECK(api->invoke("scene.list", NULL, 0, inspect_scene_list, &seen) == ABI_OK && seen == 1);
-    CHECK(create.calls == 1 && create.status == ABI_OK && create.id > 0);
+    CHECK(list->invoke(list, 0, NULL, 0, &result) == ABI_OK);
+    inspect_scene_list(&seen, &result->value);
+    CHECK(seen == 1);
+    api->release_result(result);
     CHECK(engine_scene_count(&count) == ABI_OK && count == 1);
-    reflection_value scene = {0};
-    scene.type = VALUE_INT;
-    scene.scalar.integer = create.id;
-    CHECK(api->invoke("scene.destroy", &scene, 1, capture_result, &destroy) == ABI_OK);
-    CHECK(destroy.calls == 1 && destroy.status == ABI_OK);
+    CHECK(destroy->invoke(destroy, 0, &scene, 1, &result) == ABI_OK);
+    api->release_result(result);
+    api->release_snapshot(view);
     CHECK(engine_scene_count(&count) == ABI_OK && count == 0);
 }
 
@@ -360,12 +355,10 @@ int main(int argc, char** argv) {
     g_self_path = argv[0];
     test_defaults();
 
-    CHECK(ABI_VERSION == 3u);
-    CHECK(abi_version() == ABI_VERSION);
-    CHECK(get_reflection_api(2u) == NULL);
-    CHECK(get_reflection_api(1u) == NULL);
-    CHECK(get_reflection_api(ABI_VERSION + 1) == NULL);
-    const reflection_api* api = get_reflection_api(ABI_VERSION);
+    CHECK(ABI_VERSION == 4u && !get_engine_api(3u) && !get_engine_api(ABI_VERSION + 1));
+    const engine_api* engine_table = get_engine_api(ABI_VERSION);
+    CHECK(engine_table && engine_table->header.size == sizeof(engine_api));
+    const reflection_api* api = engine_table->reflection;
     CHECK(api != NULL);
     if (api == NULL) return 1;
     CHECK(api->header.version == ABI_VERSION);
@@ -1563,9 +1556,10 @@ int main(int argc, char** argv) {
     engine_request_exit();
     CHECK(engine_should_exit() == 1);
     CHECK(engine_shutdown() == ABI_OK);
-    struct call_result stopped = {0};
-    CHECK(api->invoke("scene.list", NULL, 0, capture_result, &stopped) == ABI_OK);
-    CHECK(stopped.calls == 1 && stopped.status == ABI_NOT_FOUND);
+    const reflection_snapshot* stopped = NULL;
+    CHECK(api->acquire_snapshot(&stopped) == ABI_OK);
+    CHECK(!find_function(stopped, "scene.list"));
+    api->release_snapshot(stopped);
     CHECK(engine_initialized() == 0);
     CHECK(engine_should_exit() == 1);
     {

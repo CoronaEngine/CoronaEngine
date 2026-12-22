@@ -1,7 +1,7 @@
 // C++-created scenes must be visible through the engine-authoritative C ABI scene list,
 // and engine-side destruction must invalidate existing C ABI scene handles.
 #include <CoronaEngine.h>
-#include <CoronaEngineC.h>
+#include "scene_fixture/scene.h"
 
 #include <cstdio>
 #include <cstring>

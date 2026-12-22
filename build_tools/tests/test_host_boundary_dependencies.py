@@ -179,7 +179,12 @@ def test_public_include_directory_is_the_single_c_abi_header():
     assert "VALUE_LIST" in header and "VALUE_MAP" in header
     assert "json" not in header.lower(), "keep serialized formats out of the public ABI"
     assert "get_reflection_api" in header and "typedef struct reflection_api" in header
-    for legacy in ("ce_", "cp_", "CE_", "CP_", "visit_dynamic_functions", "dynamic_call"):
+    assert re.findall(r"^ABI_API [^(]+ (\w+)\(", header, re.M) == ["get_engine_api"]
+    assert "acquire_snapshot" in header and "release_result" in header
+    for legacy in (
+        "visit_functions", "visit_types", "invoke_id", "reflection_result_fn",
+        "ce_", "cp_", "CE_", "CP_", "visit_dynamic_functions", "dynamic_call",
+    ):
         assert not re.search(r"\b" + legacy, header), f"legacy ABI symbol: {legacy}"
     for token in ("#include <string>", "#include <vector>", "std::"):
         assert token not in header, f"the public C ABI header contains C++ token {token}"

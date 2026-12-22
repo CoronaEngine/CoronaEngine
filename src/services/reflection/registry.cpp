@@ -245,12 +245,7 @@ void visit_visible_types(detail::State& state, CallContext ctx, Visitor visitor)
                 if (type->visible(ctx)) visitor(type);
 }
 
-template <class Predicate>
-std::shared_ptr<const TypeInfo> find_visible_type(detail::State& state, CallContext ctx, Predicate matches) {
-    std::shared_ptr<const TypeInfo> snapshot;
-    visit_visible_types(state, ctx, [&](const auto& type) {
-        if (matches(*type)) snapshot = type;
-    });
+std::shared_ptr<const TypeInfo> filter_type(std::shared_ptr<const TypeInfo> snapshot, CallContext ctx) {
     if (!snapshot || ctx.source == Source::Internal) return snapshot;
     auto filtered = std::make_shared<TypeInfo>(*snapshot);
     auto hidden = [ctx](const Declaration& d) { return !d.visible(ctx); };
@@ -259,7 +254,33 @@ std::shared_ptr<const TypeInfo> find_visible_type(detail::State& state, CallCont
     std::erase_if(filtered->fields, hidden);
     return filtered;
 }
+
+template <class Predicate>
+std::shared_ptr<const TypeInfo> find_visible_type(detail::State& state, CallContext ctx, Predicate matches) {
+    std::shared_ptr<const TypeInfo> snapshot;
+    visit_visible_types(state, ctx, [&](const auto& type) {
+        if (matches(*type)) snapshot = type;
+    });
+    return filter_type(std::move(snapshot), ctx);
+}
 }  // namespace
+
+RegistrySnapshot Registry::snapshot(CallContext ctx) const {
+    RegistrySnapshot result;
+    {
+        std::lock_guard lock(state_->mutex);
+        for (const auto& [id, batch] : state_->batches) {
+            for (const auto& [name, info] : batch->globals)
+                if (info->visible(ctx)) result.functions.emplace(name, info);
+            for (auto index : {&batch->types, &batch->dependencies})
+                for (const auto& [key, type] : *index)
+                    if (type->visible(ctx)) result.types.emplace(type->name, type);
+        }
+    }
+    for (auto& [name, type] : result.types) type = filter_type(std::move(type), ctx);
+    return result;
+}
+
 
 std::shared_ptr<const TypeInfo> Registry::find_type(std::string_view name, CallContext ctx) const {
     return find_visible_type(*state_, ctx, [&](const TypeInfo& type) { return type.name == name; });

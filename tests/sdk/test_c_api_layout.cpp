@@ -1,5 +1,5 @@
 // The C ABI is a binary contract: keep its C and C++ layouts pinned explicitly.
-#include <CoronaEngineC.h>
+#include "scene_fixture/scene.h"
 
 #include <cstddef>
 

@@ -1,11 +1,21 @@
 #include <CoronaEngineC.h>
 
+#include <cstddef>
 #include <type_traits>
 
 static_assert(std::is_standard_layout_v<struct_header>);
 static_assert(std::is_trivially_copyable_v<struct_header>);
 static_assert(std::is_standard_layout_v<reflection_value>);
 static_assert(std::is_trivially_copyable_v<reflection_value>);
+// The SDK targets 64-bit consumers. Keep descriptor strides in sync with FFI clients.
+static_assert(sizeof(engine_api) == 96 && offsetof(engine_api, reflection) == 8);
+static_assert(sizeof(reflection_api) == 48 && offsetof(reflection_api, acquire_snapshot) == 8);
+static_assert(sizeof(reflection_snapshot) == 32);
+static_assert(sizeof(reflection_value) == 80 && offsetof(reflection_value, handle) == 48);
+static_assert(sizeof(reflection_result) == 88 && offsetof(reflection_result, error) == 80);
+static_assert(sizeof(reflection_function) == 112 && offsetof(reflection_function, invoke) == 104);
+static_assert(sizeof(reflection_member) == 80 && offsetof(reflection_member, get) == 64);
+static_assert(sizeof(reflection_type) == 128);
 static_assert(VALUE_NULL == 0 && VALUE_LIST == 5);
 
 static_assert(std::is_same_v<plugin_entry_fn,

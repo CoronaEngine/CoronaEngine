@@ -1,7 +1,8 @@
 #pragma once
 
-#include "api.h"
 #include <abi/data.h>
+
+#include "api.h"
 #include "registry.h"
 
 namespace Corona::Reflection::detail {
@@ -16,6 +17,10 @@ class ValueViews {
     Abi::Views views_;
     std::vector<uint64_t> borrowed_;
 };
-abi_status ABI_CALL visit_functions(reflection_visit_fn, void*) noexcept;
-abi_status ABI_CALL visit_types(reflection_type_visit_fn, void*) noexcept;
+abi_status ABI_CALL acquire_snapshot(const reflection_snapshot**) noexcept;
+void ABI_CALL release_snapshot(const reflection_snapshot*) noexcept;
+abi_status ABI_CALL invoke(const reflection_function*, uint64_t, const reflection_value*, size_t,
+                           const reflection_result**) noexcept;
+abi_status ABI_CALL get(const reflection_member*, uint64_t, const reflection_result**) noexcept;
+abi_status ABI_CALL set(const reflection_member*, uint64_t, const reflection_value*, const reflection_result**) noexcept;
 }  // namespace Corona::Reflection::detail

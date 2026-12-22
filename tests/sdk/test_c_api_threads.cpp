@@ -1,5 +1,5 @@
 // Concurrent C ABI reads + tick + actor destruction must not corrupt registry state.
-#include <CoronaEngineC.h>
+#include "scene_fixture/scene.h"
 
 #include <atomic>
 #include <cstdio>

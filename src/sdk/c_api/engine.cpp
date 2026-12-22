@@ -1,39 +1,56 @@
-#include "internal.h"
-
-#include <exception>
 #include <scene_reflection.h>
 #include <services/reflection/api.h>
+
+#include <cstring>
+#include <exception>
+
+#include "internal.h"
 
 using namespace Corona::Sdk;
 
 namespace {
 // Initialization and shutdown are serialized on the SDK host thread.
 bool owns_scene_registration = false;
-}
 
-const reflection_api* ABI_CALL get_reflection_api(uint32_t version) {
-    return Corona::Reflection::api(version);
-}
-
-uint32_t abi_version(void) {
-    return ABI_VERSION;
+void engine_desc_default(engine_desc* desc, size_t size) {
+    if (desc == nullptr) return;
+    engine_desc full{};
+    full.header.version = STRUCT_VERSION;
+    full.systems = SYSTEMS_SCENE;
+    full.tick_rate = 120;
+    if (size < sizeof(struct_header)) return;
+    full.header.size = static_cast<uint32_t>(size < sizeof(full) ? size : sizeof(full));
+    std::memcpy(desc, &full, full.header.size);
 }
 
 const char* status_string(abi_status status) {
     switch (status) {
-        case ABI_OK: return "Ok";
-        case ABI_INVALID_ARGUMENT: return "InvalidArgument";
-        case ABI_WRONG_THREAD: return "WrongThread";
-        case ABI_STALE_HANDLE: return "StaleHandle";
-        case ABI_NOT_FOUND: return "NotFound";
-        case ABI_UNSUPPORTED: return "Unsupported";
-        case ABI_IO_ERROR: return "IoError";
-        case ABI_OUT_OF_MEMORY: return "OutOfMemory";
-        case ABI_SHUTTING_DOWN: return "ShuttingDown";
-        case ABI_INTERNAL: return "Internal";
-        case ABI_NOT_READY: return "NotReady";
-        case ABI_BUFFER_TOO_SMALL: return "BufferTooSmall";
-        default: return "Unknown";
+        case ABI_OK:
+            return "Ok";
+        case ABI_INVALID_ARGUMENT:
+            return "InvalidArgument";
+        case ABI_WRONG_THREAD:
+            return "WrongThread";
+        case ABI_STALE_HANDLE:
+            return "StaleHandle";
+        case ABI_NOT_FOUND:
+            return "NotFound";
+        case ABI_UNSUPPORTED:
+            return "Unsupported";
+        case ABI_IO_ERROR:
+            return "IoError";
+        case ABI_OUT_OF_MEMORY:
+            return "OutOfMemory";
+        case ABI_SHUTTING_DOWN:
+            return "ShuttingDown";
+        case ABI_INTERNAL:
+            return "Internal";
+        case ABI_NOT_READY:
+            return "NotReady";
+        case ABI_BUFFER_TOO_SMALL:
+            return "BufferTooSmall";
+        default:
+            return "Unknown";
     }
 }
 
@@ -89,9 +106,6 @@ abi_status engine_shutdown(void) {
         } catch (...) {
             failure = std::current_exception();
         }
-        CApi::scene_registry().clear();
-        CApi::object_registry().clear();
-        CApi::trigger_events_registry().clear();
         if (failure != nullptr) std::rethrow_exception(failure);
         return ABI_OK;
     });
@@ -134,4 +148,11 @@ uint8_t engine_should_exit(void) {
         (void)CApi::fail(ABI_INTERNAL, "should_exit failed");
         return 1;
     }
+}
+}  // namespace
+
+const engine_api* ABI_CALL get_engine_api(uint32_t version) {
+    static const engine_api table{
+        {sizeof(engine_api), ABI_VERSION}, Corona::Reflection::api(ABI_VERSION), status_string, engine_last_error, engine_desc_default, engine_initialize, engine_shutdown, engine_initialized, engine_tick, engine_flush, engine_request_exit, engine_should_exit};
+    return version == ABI_VERSION ? &table : nullptr;
 }

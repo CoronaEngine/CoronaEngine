@@ -119,16 +119,17 @@ struct DynamicOutcome {
     std::string error;
 };
 
-extern "C" void ABI_CALL collect_dynamic_name(void* user, const reflection_function* function) {
-    const char* name = function == nullptr ? nullptr : function->name;
-    if (user != nullptr && name != nullptr) {
-        static_cast<std::vector<std::string>*>(user)->emplace_back(name);
-    }
+abi_status collect_names(const reflection_api* api, std::vector<std::string>& names) {
+    const reflection_snapshot* view = nullptr;
+    auto status = api->acquire_snapshot(&view);
+    if (status != ABI_OK) return status;
+    for (size_t i = 0; i < view->function_count; ++i) names.emplace_back(view->functions[i].name);
+    api->release_snapshot(view);
+    return ABI_OK;
 }
 
-extern "C" void ABI_CALL collect_dynamic_result(void* user, abi_status status,
-                                               const reflection_value* result, const char* error) {
-    auto* outcome = static_cast<DynamicOutcome*>(user);
+void collect_dynamic_result(DynamicOutcome* outcome, abi_status status,
+                            const reflection_value* result, const char* error) {
     ++outcome->call_count;
     outcome->status = status;
     outcome->error = error == nullptr ? "" : error;
@@ -192,9 +193,23 @@ reflection_value make_text(uint32_t type, std::string_view value) {
 
 abi_status call_dynamic(const plugin_host_api* api, void* token, const char* name,
                        const std::vector<reflection_value>& args, DynamicOutcome& outcome) {
-    return api->get_reflection_api(token, ABI_VERSION)->invoke(
-        name, args.empty() ? nullptr : args.data(), args.size(),
-        &collect_dynamic_result, &outcome);
+    auto* service = api->get_reflection_api(token, ABI_VERSION);
+    const reflection_snapshot* view = nullptr;
+    auto status = service->acquire_snapshot(&view);
+    if (status != ABI_OK) return status;
+    const reflection_result* out = nullptr;
+    status = ABI_NOT_FOUND;
+    for (size_t i = 0; i < view->function_count; ++i) {
+        const auto& f = view->functions[i];
+        if (std::string_view(f.name) != name) continue;
+        status = f.invoke(&f, 0, args.data(), args.size(), &out);
+        break;
+    }
+    service->release_snapshot(view);
+    collect_dynamic_result(&outcome, status, status == ABI_OK ? &out->value : nullptr,
+                           out ? out->error : "unknown function");
+    service->release_result(out);
+    return status;
 }
 
 struct SignalObservation {
@@ -387,7 +402,7 @@ int main() {
         const auto* reflection = api->get_reflection_api(context.token(), ABI_VERSION);
         check(reflection && reflection->header.version == ABI_VERSION &&
                   reflection->header.size >= sizeof(reflection_api), "reflection ABI version and size");
-        check(reflection->visit_functions(&collect_dynamic_name, &names) == ABI_OK,
+        check(collect_names(reflection, names) == ABI_OK,
               "visit reflected functions");
         check(has_name(names, "ping") && has_name(names, "sum") &&
                   has_name(names, "echo_data"),
@@ -411,7 +426,7 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            check(call_dynamic(api, context.token(), "ping", {}, outcome) == ABI_OK,
+            check(call_dynamic(api, context.token(), "ping", {}, outcome) == ABI_INVALID_ARGUMENT,
                   "missing-argument call is delivered");
             check(outcome.call_count == 1 && outcome.status == ABI_INVALID_ARGUMENT &&
                       !outcome.error.empty(),
@@ -458,7 +473,7 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            check(call_dynamic(api, context.token(), "boom", {}, outcome) == ABI_OK,
+            check(call_dynamic(api, context.token(), "boom", {}, outcome) == ABI_INTERNAL,
                   "throwing dynamic call is delivered");
             check(outcome.call_count == 1 && outcome.status == ABI_INTERNAL &&
                       outcome.error == "boom",
@@ -566,7 +581,7 @@ int main() {
         check(small.result_type == VALUE_UINT && small.unsigned_value == 42, "typed uint32 result");
         ping.reset();
         names.clear();
-        reflection->visit_functions(&collect_dynamic_name, &names);
+        collect_names(reflection, names);
         check(!has_name(names, "ping") && has_name(names, "sum"), "unregister only this batch");
         DynamicOutcome removed;
         (void)call_dynamic(api, context.token(), "ping", {}, removed);

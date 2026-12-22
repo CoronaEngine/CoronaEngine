@@ -42,9 +42,7 @@ struct Observed {
 int main() {
     auto* table = Corona::Reflection::api(ABI_VERSION);
     CHECK(table);
-    CHECK(table->visit_functions(nullptr, nullptr) == ABI_INVALID_ARGUMENT);
-    CHECK(table->visit_types(nullptr, nullptr) == ABI_INVALID_ARGUMENT);
-
+    CHECK(table->acquire_snapshot(nullptr) == ABI_INVALID_ARGUMENT);
     Registration batch;
     batch.function("hidden", +[] {}).expose_to_editor();
     batch.function(
@@ -74,17 +72,15 @@ int main() {
     Observed result{runtime_registry().commit(std::move(batch))};
     CHECK(result.owner.ok());
 
-    CHECK(table->visit_types([](void*, const reflection_type*) { throw 1; }, nullptr) == ABI_INTERNAL);
-    CHECK(table->visit_functions([](void*, const reflection_function*) { throw 1; }, nullptr) ==
-          ABI_INTERNAL);
-
+    const reflection_snapshot* snapshot = nullptr;
+    CHECK(table->acquire_snapshot(&snapshot) == ABI_OK && snapshot);
     auto inspect_type = [](void* context, const reflection_type* type) {
         auto& out = *static_cast<Observed*>(context);
         if (type->name == "Hidden"sv) out.hidden = true;
         if (type->name == "Point"sv) {
             if (type->kind != REFLECTION_STRUCTURE || type->field_count != 1) return;
             const auto& field = type->fields[0];
-            out.point = field.name == "x"sv && field.writable && field.metadata_count == 1 &&
+            out.point = field.name == "x"sv && field.get && field.set && field.metadata_count == 1 &&
                         field.metadata[0].key == "unit"sv && text(field.metadata[0].value) == "px"sv;
         }
         if (type->name == "Counter"sv) {
@@ -92,7 +88,7 @@ int main() {
                 return;
             const auto& prop = type->properties[0];
             const auto& method = type->methods[0];
-            out.counter = prop.name == "current"sv && prop.writable && method.name == "Counter.read"sv &&
+            out.counter = prop.name == "current"sv && prop.get && prop.set && method.invoke && method.name == "Counter.read"sv &&
                           method.is_const && method.owner.serial == type->id.serial &&
                           method.return_type.serial == prop.type.serial;
         }
@@ -103,7 +99,7 @@ int main() {
                        type->values[0].value.scalar.unsigned_integer == 7;
         }
     };
-    CHECK(table->visit_types(inspect_type, &result) == ABI_OK);
+    for (size_t i = 0; i < snapshot->type_count; ++i) inspect_type(&result, &snapshot->types[i]);
     CHECK(result.point && result.counter && result.mode && !result.hidden);
 
     auto inspect_function = [](void* context, const reflection_function* fn) {
@@ -119,7 +115,9 @@ int main() {
         }
         ++out.functions;
     };
-    CHECK(table->visit_functions(inspect_function, &result) == ABI_OK);
-    CHECK(table->visit_functions(inspect_function, &result) == ABI_OK);
+    for (size_t i = 0; i < snapshot->function_count; ++i) inspect_function(&result, &snapshot->functions[i]);
+    table->release_snapshot(snapshot);
+    CHECK(table->acquire_snapshot(&snapshot) == ABI_OK && !snapshot->function_count);
+    table->release_snapshot(snapshot);
     CHECK(result.functions == 1 && !result.hidden);
 }

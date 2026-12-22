@@ -3,7 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-_Static_assert(ABI_VERSION == 3u, "plugin ABI version");
+_Static_assert(ABI_VERSION == 4u, "plugin ABI version");
+_Static_assert(offsetof(engine_api, header) == 0, "engine table header");
+_Static_assert(offsetof(reflection_function, invoke) > 0, "callable descriptor");
 _Static_assert(STRUCT_VERSION == 1u, "plugin struct version");
 _Static_assert(LOG_LEVEL_TRACE == 0 && LOG_LEVEL_DEBUG == 1 && LOG_LEVEL_INFO == 2 &&
                    LOG_LEVEL_WARNING == 3 && LOG_LEVEL_ERROR == 4 && LOG_LEVEL_CRITICAL == 5,

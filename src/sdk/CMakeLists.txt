@@ -24,16 +24,7 @@ option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime lin
 # into the tree-internal C bridge/tests; the static C++ SDK does not embed them.
 add_library(corona_c_api_objects OBJECT
     c_api/internal.cpp
-    c_api/base_types.cpp
     c_api/engine.cpp
-    c_api/scene.cpp
-    c_api/actor.cpp
-    c_api/model.cpp
-    c_api/camera.cpp
-    c_api/audio.cpp
-    c_api/screenshot.cpp
-    c_api/material.cpp
-    c_api/trigger.cpp
 )
 target_include_directories(corona_c_api_objects PRIVATE
     ${PROJECT_SOURCE_DIR}/include

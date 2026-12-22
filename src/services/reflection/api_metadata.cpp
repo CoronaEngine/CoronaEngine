@@ -26,9 +26,11 @@ uint32_t kind(TypeKind value) {
     throw std::logic_error("unknown reflection type");
 }
 
-// Each descriptor lives for one callback. Its strings borrow the registry snapshot;
-// nested arrays and handles must survive construction of all sibling descriptors.
+// Copy metadata without keeping plugin accessors alive.
 class Views {
+    std::deque<std::string> strings_;
+    std::deque<Value> backing_;
+    const char* text(const std::string& value) { return strings_.emplace_back(value).c_str(); }
     ValueViews values_;
     std::deque<std::vector<reflection_metadata>> metadata_;
     std::deque<std::vector<reflection_parameter>> parameters_;
@@ -39,13 +41,13 @@ class Views {
         if (source.empty()) return nullptr;
         auto& items = metadata_.emplace_back();
         items.reserve(source.size());
-        for (const auto& [key, value] : source) items.push_back({key.c_str(), values_.encode(value)});
+        for (const auto& [key, value] : source) items.push_back({text(key), values_.encode(backing_.emplace_back(value))});
         return items.data();
     }
 
-    reflection_member member(const auto& source, bool writable) {
-        return {source.name.c_str(), id(source.type), writable, metadata(source.metadata),
-                source.metadata.size()};
+    reflection_member member(const auto& source, bool writable, TypeId owner, size_t index) {
+        return {text(source.name), id(source.type), metadata(source.metadata),
+                source.metadata.size(), id(owner), index, get, writable ? set : nullptr};
     }
 
    public:
@@ -55,41 +57,51 @@ class Views {
         for (const auto& param : source.params) {
             reflection_value fallback{};
             fallback.type = VALUE_MISSING;
-            if (param.default_value) fallback = values_.encode(*param.default_value);
-            params.push_back({param.name.c_str(), id(param.type), fallback});
+            if (param.default_value) fallback = values_.encode(backing_.emplace_back(*param.default_value));
+            params.push_back({text(param.name), id(param.type), fallback});
         }
-        return {source.name.c_str(), id(source.id),   id(source.owner),          id(source.return_type),
-                params.data(),       params.size(),   metadata(source.metadata), source.metadata.size(),
-                source.is_variadic,  source.is_const, source.thread.has_value()};
+        return {text(source.name), id(source.id), id(source.owner), id(source.return_type),
+                params.data(), params.size(), metadata(source.metadata), source.metadata.size(),
+                source.is_variadic, source.is_const, source.thread.has_value(), invoke};
     }
 
     reflection_type type(const TypeInfo& source) {
         for (const auto& field : source.fields)
-            fields_.push_back(member(field, static_cast<bool>(field.write)));
+            fields_.push_back(member(field, static_cast<bool>(field.write), source.id, fields_.size()));
         for (const auto& prop : source.properties)
-            properties_.push_back(member(prop, prop.setter.has_value()));
+            properties_.push_back(member(prop, prop.setter.has_value(), source.id, properties_.size()));
         for (const auto& method : source.methods) methods_.push_back(function(method));
-        return {source.name.c_str(),       id(source.id),           id(source.underlying_type),
-                kind(source.kind),         fields_.data(),          fields_.size(),
-                properties_.data(),        properties_.size(),      methods_.data(),
-                methods_.size(),           metadata(source.values), source.values.size(),
+        return {text(source.name), id(source.id), id(source.underlying_type),
+                kind(source.kind), fields_.data(), fields_.size(),
+                properties_.data(), properties_.size(), methods_.data(),
+                methods_.size(), metadata(source.values), source.values.size(),
                 metadata(source.metadata), source.metadata.size()};
     }
 };
 
-template <class Visitor, class Enumerate, class Lookup, class Describe>
-abi_status visit(Visitor visitor, void* user, Enumerate enumerate, Lookup lookup,
-                 Describe describe) noexcept {
-    if (!visitor) return ABI_INVALID_ARGUMENT;
+struct Snapshot : reflection_snapshot {
+    std::deque<Views> views;
+    std::vector<reflection_function> globals;
+    std::vector<reflection_type> declarations;
+
+    explicit Snapshot(const RegistrySnapshot& source) {
+        for (const auto& [name, info] : source.functions)
+            globals.push_back(views.emplace_back().function(*info));
+        for (const auto& [name, info] : source.types)
+            declarations.push_back(views.emplace_back().type(*info));
+        functions = globals.data();
+        function_count = globals.size();
+        types = declarations.data();
+        type_count = declarations.size();
+    }
+};
+}  // namespace
+
+abi_status ABI_CALL acquire_snapshot(const reflection_snapshot** out) noexcept {
+    if (!out) return ABI_INVALID_ARGUMENT;
+    *out = nullptr;
     try {
-        auto& registry = runtime_registry();
-        for (const auto& name : (registry.*enumerate)(script)) {
-            auto snapshot = lookup(registry, name);
-            if (!snapshot) continue;  // A prior callback may have retired this registration.
-            Views views;
-            const auto descriptor = (views.*describe)(*snapshot);
-            visitor(user, &descriptor);
-        }
+        *out = new Snapshot(runtime_registry().snapshot(script));
         return ABI_OK;
     } catch (const std::bad_alloc&) {
         return ABI_OUT_OF_MEMORY;
@@ -97,17 +109,8 @@ abi_status visit(Visitor visitor, void* user, Enumerate enumerate, Lookup lookup
         return ABI_INTERNAL;
     }
 }
-}  // namespace
 
-abi_status ABI_CALL visit_functions(reflection_visit_fn visitor, void* user) noexcept {
-    return visit(
-        visitor, user, &Registry::names,
-        [](Registry& r, const std::string& name) { return r.find_function(name, script); }, &Views::function);
-}
-
-abi_status ABI_CALL visit_types(reflection_type_visit_fn visitor, void* user) noexcept {
-    return visit(
-        visitor, user, &Registry::type_names,
-        [](Registry& r, const std::string& name) { return r.find_type(name, script); }, &Views::type);
+void ABI_CALL release_snapshot(const reflection_snapshot* view) noexcept {
+    delete static_cast<const Snapshot*>(view);
 }
 }  // namespace Corona::Reflection::detail

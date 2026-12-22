@@ -118,8 +118,8 @@ def _build(module, types, functions, previous, previous_classes):
             if info["variadic"]:
                 values.extend(bound.get(tail, ()))
             if method:
-                return unpack(_method(values[0]._native, leaf, tuple(values[1:])))
-            return unpack(_invoke_id(*info["id"], tuple(values)))
+                return unpack(info["invoke"](values[0]._native, tuple(values[1:])))
+            return unpack(info["invoke"](None, tuple(values)))
 
         invoke.__name__ = leaf
         invoke.__qualname__ = info["name"]
@@ -131,12 +131,12 @@ def _build(module, types, functions, previous, previous_classes):
         invoke.__doc__ = invoke.__metadata__.get("doc")
         return invoke
 
-    def member(name, type_id, writable, annotations):
+    def member(name, type_id, writable, annotations, access):
         def read(self):
-            return unpack(_get(self._native, name))
+            return unpack(access(self._native, ()))
 
         def write(self, value):
-            replacement = _set(self._native, name, value)
+            replacement = access(self._native, (value,))
             if replacement is not None:  # Structures have copy-on-write semantics.
                 self._native = replacement[1]
 

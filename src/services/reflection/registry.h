@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include "invocation.h"
 #include "registration.h"
 
@@ -25,6 +26,11 @@ class RegistrationResult {
     std::string error_;
 };
 
+struct RegistrySnapshot {
+    std::map<std::string, std::shared_ptr<const FunctionInfo>> functions;
+    std::map<std::string, std::shared_ptr<const TypeInfo>> types;
+};
+
 class Registry {
    public:
     Registry();
@@ -32,6 +38,10 @@ class Registry {
     Registry(const Registry&) = delete;
     Registry& operator=(const Registry&) = delete;
 
+    RegistrySnapshot snapshot(CallContext ctx) const;
+    CallResult invoke(const ObjectRef& object, FunctionId id, const Arguments& args, CallContext ctx) const {
+        return dispatch(id, &object, args, ctx);
+    }
     RegistrationResult commit(Registration&& batch);
     std::shared_ptr<const TypeInfo> find_type(std::string_view name, CallContext ctx = {}) const;
     std::shared_ptr<const TypeInfo> find_type(TypeId id, CallContext ctx = {}) const;

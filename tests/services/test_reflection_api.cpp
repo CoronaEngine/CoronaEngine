@@ -24,24 +24,10 @@ struct Counter {
     int next() { return ++n; }
 };
 std::shared_ptr<Counter> counter;
-struct Outcome {
-    abi_status status{};
-    reflection_value value{};
-    int calls{};
-};
-void ABI_CALL collect(void* user, abi_status status, const reflection_value* value, const char*) {
-    auto& out = *static_cast<Outcome*>(user);
-    ++out.calls;
-    out.status = status;
-    if (!value) return;
-    out.value = *value;
-    if (value->handle)
-        CHECK(api(ABI_VERSION)->retain(value->handle, &out.value.handle) == ABI_OK);
-}
 }  // namespace
 
 int main() {
-    CHECK(!api(1) && !api(2));
+    CHECK(!api(1) && !api(2) && !api(3));
     auto* a = api(ABI_VERSION);
     CHECK(a && a->header.size == sizeof(*a) && a->header.version == ABI_VERSION);
     auto& registry = runtime_registry();
@@ -50,61 +36,86 @@ int main() {
     r.function("private", +[] { return 7; });
     r.value_type<Point>("Point").expose_to_scripts().field("x", &Point::x).expose_to_scripts();
     r.function("point", +[] { return Point{4}; }).expose_to_scripts();
-    r.object_type<Counter>("Counter").expose_to_scripts().property("n", &Counter::read, &Counter::write).expose_to_scripts().method("next", &Counter::next).expose_to_scripts();
+    r.object_type<Counter>("Counter").expose_to_scripts().property("n", &Counter::read, &Counter::write).expose_to_scripts().property("readonly", &Counter::read).expose_to_scripts().method("next", &Counter::next).expose_to_scripts();
     r.function("counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); }).expose_to_scripts();
     auto owner = registry.commit(std::move(r));
     CHECK(owner.ok());
-    Outcome out;
+    const reflection_snapshot* view = nullptr;
+    CHECK(a->acquire_snapshot(&view) == ABI_OK && view->function_count == 3);
+    auto find = [](const auto* entries, size_t count, std::string_view name) {
+        for (size_t i = 0; i < count; ++i)
+            if (entries[i].name == name) return entries + i;
+        std::abort();
+    };
+    auto echo = find(view->functions, view->function_count, "echo");
+    auto point = find(view->functions, view->function_count, "point");
+    auto make = find(view->functions, view->function_count, "counter");
+    auto x = find(view->types, view->type_count, "Point")->fields;
+    auto type = find(view->types, view->type_count, "Counter");
+    auto n = find(type->properties, type->property_count, "n");
+    CHECK(!find(type->properties, type->property_count, "readonly")->set);
+    auto next = type->methods;
+    const reflection_result* out = nullptr;
     reflection_value v{};
-    auto id = registry.find_function("echo")->id;
-    CHECK(a->invoke_id({id.registry, id.serial}, &v, 1, collect, &out) == ABI_OK);
-    CHECK(out.calls == 1 && out.status == ABI_OK && out.value.type == VALUE_NULL);
+    CHECK(echo->invoke(echo, 0, &v, 1, nullptr) == ABI_INVALID_ARGUMENT);
+    CHECK(echo->invoke(echo, 0, &v, 1, &out) == ABI_OK && out->value.type == VALUE_NULL);
+    a->release_result(out);
     reflection_value malformed{};
     malformed.type = VALUE_LIST;
     malformed.count = 1;
-    CHECK(a->invoke("echo", &malformed, 1, collect, &out) == ABI_OK && out.status == ABI_INVALID_ARGUMENT);
+    CHECK(echo->invoke(echo, 0, &malformed, 1, &out) == ABI_INVALID_ARGUMENT && out->error);
+    a->release_result(out);
     malformed.items = &malformed;
-    CHECK(a->invoke("echo", &malformed, 1, collect, &out) == ABI_OK && out.status == ABI_INVALID_ARGUMENT);
+    CHECK(echo->invoke(echo, 0, &malformed, 1, &out) == ABI_INVALID_ARGUMENT && out->error);
+    a->release_result(out);
     reflection_value keys[2]{}, items[2]{};
     keys[0].type = keys[1].type = VALUE_STRING;
     malformed.type = VALUE_MAP;
     malformed.count = 2;
     malformed.keys = keys;
     malformed.items = items;
-    CHECK(a->invoke("echo", &malformed, 1, collect, &out) == ABI_OK && out.status == ABI_INVALID_ARGUMENT);
+    CHECK(echo->invoke(echo, 0, &malformed, 1, &out) == ABI_INVALID_ARGUMENT && out->error);
+    a->release_result(out);
     v.type = VALUE_MISSING;
-    CHECK(a->invoke("echo", &v, 1, collect, &out) == ABI_OK && out.value.scalar.integer == 5);
-    CHECK(a->invoke("private", nullptr, 0, collect, &out) == ABI_OK && out.status == ABI_NOT_FOUND);
-    v.type = VALUE_UINT;
-    v.scalar.unsigned_integer = UINT64_MAX;
-    CHECK(a->invoke("echo", &v, 1, collect, &out) == ABI_OK && out.value.scalar.unsigned_integer == UINT64_MAX);
+    CHECK(echo->invoke(echo, 0, &v, 1, &out) == ABI_OK && out->value.scalar.integer == 5);
+    a->release_result(out);
+    CHECK(point->invoke(point, 0, nullptr, 0, &out) == ABI_OK && out->value.type == VALUE_STRUCT);
+    auto borrowed = out->value.handle;
+    uint64_t original{}, expired{};
+    CHECK(a->release(borrowed) == ABI_STALE_HANDLE && a->retain(borrowed, &original) == ABI_OK);
+    a->release_result(out);
+    CHECK(a->retain(borrowed, &expired) == ABI_STALE_HANDLE && !expired);
     v.type = VALUE_INT;
     v.scalar.integer = 42;
-    CHECK(a->invoke("point", nullptr, 0, collect, &out) == ABI_OK && out.value.type == VALUE_STRUCT);
-    auto point = out.value.handle;
-    CHECK(a->set(point, "x", &v, collect, &out) == ABI_OK && out.status == ABI_OK);
-    auto changed = out.value.handle;
-    CHECK(a->get(changed, "x", collect, &out) == ABI_OK && out.value.scalar.integer == 42);
-    CHECK(a->get(point, "x", collect, &out) == ABI_OK && out.value.scalar.integer == 4);
-    CHECK(a->release(point) == ABI_OK && a->release(changed) == ABI_OK);
+    const reflection_result* changed = nullptr;
+    CHECK(x->set(x, original, &v, &changed) == ABI_OK);
+    CHECK(x->get(x, changed->value.handle, &out) == ABI_OK && out->value.scalar.integer == 42);
+    a->release_result(out);
+    a->release_result(changed);
+    CHECK(x->get(x, original, &out) == ABI_OK && out->value.scalar.integer == 4);
+    a->release_result(out);
+    CHECK(n->get(n, original, &out) == ABI_INVALID_ARGUMENT);
+    a->release_result(out);
+    CHECK(a->release(original) == ABI_OK);
     counter = std::make_shared<Counter>();
-    CHECK(a->invoke("counter", nullptr, 0, collect, &out) == ABI_OK && out.value.type == VALUE_OBJECT);
-    auto handle = out.value.handle;
-    CHECK(a->set(handle, "n", &v, collect, &out) == ABI_OK && counter->n == 42);
-    CHECK(a->invoke_method(handle, "next", nullptr, 0, collect, &out) == ABI_OK && out.value.scalar.integer == 43);
+    CHECK(make->invoke(make, 0, nullptr, 0, &out) == ABI_OK && out->value.type == VALUE_OBJECT);
+    uint64_t handle{};
+    CHECK(a->retain(out->value.handle, &handle) == ABI_OK);
+    a->release_result(out);
+    CHECK(n->set(n, handle, &v, &out) == ABI_OK && counter->n == 42);
+    a->release_result(out);
+    CHECK(next->invoke(next, handle, nullptr, 0, &out) == ABI_OK && out->value.scalar.integer == 43);
+    a->release_result(out);
     counter.reset();
-    CHECK(a->get(handle, "n", collect, &out) == ABI_OK && out.status == ABI_STALE_HANDLE);
+    CHECK(n->get(n, handle, &out) == ABI_STALE_HANDLE);
+    a->release_result(out);
     CHECK(a->release(handle) == ABI_OK && a->release(handle) == ABI_STALE_HANDLE);
-    uint64_t borrowed = 0;
-    CHECK(a->invoke("point", nullptr, 0, [](void* user, abi_status status, const reflection_value* result, const char*) {
-            CHECK(status == ABI_OK && result);
-            *static_cast<uint64_t*>(user) = result->handle;
-            CHECK(api(ABI_VERSION)->release(result->handle) == ABI_STALE_HANDLE); }, &borrowed) == ABI_OK);
-    CHECK(borrowed && a->retain(borrowed, &changed) == ABI_STALE_HANDLE && !changed);
-    int calls = 0;
-    CHECK(a->invoke("echo", nullptr, 0, [](void* user, abi_status, const reflection_value*, const char*) {
-            ++*static_cast<int*>(user);
-            throw 1; }, &calls) == ABI_INTERNAL && calls == 1);
     owner.reset();
-    CHECK(a->invoke_id({id.registry, id.serial}, nullptr, 0, collect, &out) == ABI_OK && out.status == ABI_NOT_FOUND);
+    Registration replacement;
+    replacement.function("echo", +[] { return 42; }).expose_to_scripts();
+    auto second = registry.commit(std::move(replacement));
+    CHECK(second.ok() && echo->invoke(echo, 0, nullptr, 0, &out) == ABI_NOT_FOUND);
+    a->release_snapshot(view);
+    CHECK(out && out->error && *out->error);
+    a->release_result(out);
 }
