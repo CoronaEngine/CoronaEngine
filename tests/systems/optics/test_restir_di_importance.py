@@ -53,7 +53,14 @@ float length(Float3 a){return std::sqrt(dot(a,a));}
 float uniform_sphere_PDF(){return 1.f/(4.f*3.14159265358979323846f);}
 constexpr uint InvalidUI32=0xffffffffu;
 namespace vision{float PDF_wi(float p,Float3 n,Float3 delta){return p*dot(delta,delta)/std::abs(dot(n,delta)/length(delta));}}
-struct Context{uint environment_index{5u};};
+constexpr uint two_sided_emission=2u;
+struct Uint4 {uint x,y,z,w;};
+struct LightContext {
+    uint environment_index{5u};
+    bool has_two_sided_emitters{};
+    struct {Uint4 read(uint,bool)const{return {};}} light_primitives;
+};
+struct Context : LightContext {};
 struct LightEvalContext{Float3 pos{},ng{};float PDF_pos{};};
 struct Surface{Float3 position{};};
 struct TriangleSample{Float3 direction{};float distance{};Float3 radiance{};float pdf{};Float3 target{};bool infinite=false;bool delta=false;};
@@ -146,15 +153,12 @@ struct float4 {float x,y,z,w;Float3 xyz()const{return{x,y,z};}};
 __GEOMETRY__
 static_assert(sizeof(LightTriangleGeometry)==64);
 using LightTriangleGeometryVar=LightTriangleGeometry;
-struct Uint4 {uint x,y,z,w;};
-struct Context {
-    uint environment_index{5u};
+struct Context : LightContext {
     struct {LightTriangleGeometry value{};LightTriangleGeometry read(uint,bool)const{return value;}} light_geometry;
-    struct {Uint4 read(uint,bool)const{return {};}} light_primitives;
 };
 '''
     geometry = geometry.replace('__GEOMETRY__', definition(source, 'struct LightTriangleGeometry {')+';')
-    program = SHIM.replace('struct Context{uint environment_index{5u};};', geometry)
+    program = SHIM.replace('struct Context : LightContext {};', geometry)
     mocks = r'''
 Float2 select(bool flag,Float2 a,Float2 b){return flag?a:b;}
 Float2 make_float2(float x,float y){return{x,y};}

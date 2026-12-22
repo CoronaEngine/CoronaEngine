@@ -82,9 +82,10 @@ public:
     [[nodiscard]] Uint extract_light_index(const Interaction &it) const noexcept;
     [[nodiscard]] LightSample sample_wi(const SampledLight &sampled_light,
                                         const LightSampleContext &lsc,
-                                        const Float2 &u, const SampledWavelengths &swl) const noexcept;
+                                        const Float2 &u, const SampledWavelengths &swl,
+                                        Bool *infinite = nullptr) const noexcept;
     [[nodiscard]] LightSample sample_wi(const LightSampleContext &lsc, TSampler &sampler,
-                                        const SampledWavelengths &swl) const noexcept;
+                                        const SampledWavelengths &swl, Bool *infinite = nullptr) const noexcept;
     [[nodiscard]] LightSample evaluate_point(const LightSampleContext &lsc, const LightSurfacePoint &lsp,
                                              const SampledWavelengths &swl, LightEvalMode mode = LightEvalMode::All,
                                              LightEvalContext *area_context = nullptr) const noexcept;

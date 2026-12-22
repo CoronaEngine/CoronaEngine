@@ -53,7 +53,16 @@ RayVar make_ray(Float3 p,Float3 w,float t){return{make_float4(p,0),make_float4(w
 __OFFSET__
 struct Interaction{Float3 pos,ng;
  static Float3 custom_offset_ray_origin(Float3 p,Float3 n,Float3 w){return offset_ray_origin(p,n*select(dot(n,w)>0,1.f,-1.f));}};
-struct Context{uint environment_index=2;};struct Surface{Float3 position;};
+__TWO_SIDED_FLAG__
+struct Context{
+ uint environment_index=2;
+ bool has_two_sided_emitters=false;
+ struct Primitives{
+  uint w=0;
+  Primitives read(uint,bool)const{return *this;}
+ } light_primitives;
+};
+struct Surface{Float3 position;};
 struct LightEvalContext{Float3 pos,ng;float PDF_pos;};
 struct TriangleSample{Float3 direction{};float distance{};Float3 radiance{};float pdf{};Float3 target{};bool infinite=false;bool delta=false;};
 constexpr float environment_ray_distance=1e16f;
@@ -87,6 +96,11 @@ void payload(){Context c;Surface s{{-9358.03125f,6908.1474609375f,4564.739257812
  require(!sample.infinite,"area point must stay finite");
  auto reconstructed=s.position+sample.direction*sample.distance;
  require(std::abs(reconstructed.x-point.pos.x)>.0001f,"float32 witness must expose a roundtrip error larger than endpoint epsilon");
+ point.ng=-point.ng;
+ c.has_two_sided_emitters=true;
+ c.light_primitives.w=two_sided_emission;
+ auto back=evaluate_light_point(c,1u,{1,2,3},point,s);
+ require(!back.infinite&&back.pdf==sample.pdf,"two-sided area lights must still use a finite shadow ray");
  auto env=evaluate_light_point(c,2u,{1,2,3},{{.6f,.8f,0},{},.25f},s);
  require(env.infinite,"environment identity must be explicit in local payload");}
 int main(int argc,char**argv){try{std::string mode=argv[1];if(mode=="late")late_blocker();else if(mode=="offset")offset_target();else if(mode=="env")environment();else if(mode=="near")near_segment();else if(mode=="zero")zero_segment();else payload();std::cout<<"PASS production shadow "<<mode<<'\n';return 0;}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
@@ -112,7 +126,8 @@ def executable():
         parts=['constexpr float ShadowEpsilon=.0001f;',legacy,
                'RayVar test_finite(Float3 p,Float3 q){return spawn_ray_to(p,Float3{},q);}',
                'RayVar test_visibility(const Interaction&it,Float3 target,bool){return spawn_ray_to(it.pos,it.ng,target);}']
-    program=SHIM.replace('__OFFSET__',offset).replace('__EVALUATE_POINT__',evaluate).replace('__BUILDERS__','\n'.join(parts))
+    flag=next(line for line in common.splitlines() if 'constexpr uint two_sided_emission =' in line)
+    program=SHIM.replace('__TWO_SIDED_FLAG__',flag).replace('__OFFSET__',offset).replace('__EVALUATE_POINT__',evaluate).replace('__BUILDERS__','\n'.join(parts))
     compiler=shutil.which('g++')
     if not compiler:pytest.skip('g++ required for production geometry fixture')
     TEMP.mkdir(parents=True,exist_ok=True);cpp=TEMP/'shadow.cpp';exe=TEMP/'shadow.exe';cpp.write_text(program)

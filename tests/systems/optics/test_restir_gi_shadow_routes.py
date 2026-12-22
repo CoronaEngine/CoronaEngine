@@ -13,7 +13,8 @@ def route(source, marker):
 
 def test_shared_nee_samples_and_traces_one_light():
     source = (ROOT / 'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8-sig')
-    sample = route(source, 'light_sample = restir_shadow::sample_light(')
+    start = source.index('light_sample = light_sampler->sample_wi(')
+    sample = source[start:source.index(';', start) + 1]
     shadow = route(source, 'shadow_ray.ray = restir_shadow::visibility_ray(')
     program = r"""
 #include <cmath>
@@ -38,8 +39,9 @@ struct HitContext { bool restir_shadow_connections; };
 struct Wavelengths {};
 struct Sampler { float light_z; bool infinite; unsigned typed{}, ordinary{}; };
 struct LightSampler {
-    LightSample sample_wi(Interaction, Sampler &s, Wavelengths) const {
-        ++s.ordinary;
+    LightSample sample_wi(Interaction, Sampler &s, Wavelengths, Bool *infinite) const {
+        if (infinite) { ++s.typed; *infinite = s.infinite; }
+        else ++s.ordinary;
         return {{0, 0, s.light_z}};
     }
 };
@@ -58,15 +60,10 @@ struct Geometry {
     }
 };
 namespace restir_shadow {
-LightSample sample_light(const LightSampler &, const Interaction &, Sampler &s, Wavelengths, Bool &inf) {
-    ++s.typed;
-    inf = s.infinite;
-    return {{0, 0, s.light_z}};
-}
 Ray visibility_ray(Interaction, Float3, Bool infinite) { return {30, infinite}; }
 }
 void check(bool value, const char *message) { if (!value) throw std::runtime_error(message); }
-void run(bool gi, bool infinite, float light_z) {
+void run(bool gi, bool infinite, float light_z, bool use_media) {
     HitContext hc{gi};
     LightSampler lights;
     auto light_sampler = &lights;
@@ -81,7 +78,9 @@ void run(bool gi, bool infinite, float light_z) {
     RayState shadow_ray;
     Bool occluded = false;
     __SHADOW__
-    check(shadow_ray.medium == (light_z > 0 ? 9 : 7), "transmittance must receive the selected medium");
+    if (!gi || use_media)
+        check(shadow_ray.medium == (light_z > 0 ? 9 : 7), "transmittance must receive the selected medium");
+    else check(shadow_ray.medium == -1, "a vacuum GI connection needs only a visibility ray");
     if (gi) {
         check(sampler.typed == 1 && sampler.ordinary == 0 && geometry.typed == 1 && geometry.ordinary == 0,
               "GI must sample one typed light and trace it once");
@@ -96,7 +95,8 @@ void run(bool gi, bool infinite, float light_z) {
 int main() {
     for (bool gi : {false, true})
         for (bool infinite : {false, true})
-            for (float light_z : {-1000.f, 1000.f}) run(gi, infinite, light_z);
+            for (float light_z : {-1000.f, 1000.f})
+                for (bool media : {false, true}) run(gi, infinite, light_z, media);
     std::cout << "PASS shared 1x1 ordinary and GI shadow routes\n";
 }
 """

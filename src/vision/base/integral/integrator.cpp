@@ -591,17 +591,14 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         SampledSpectrum tr = spectrum()->one();
         auto sample_light = [&] {
             if (hc.work_counters) hc.work_counters->bsdf.w += 1u;
-            if (hc.restir_shadow_connections) {
-                light_sample = restir_shadow::sample_light(*light_sampler, it, sampler, swl, *light_sample_infinite);
-            } else {
-                light_sample = light_sampler->sample_wi(it, sampler, swl);
-            }
+            light_sample = light_sampler->sample_wi(it, sampler, swl,
+                light_sample_infinite ? &*light_sample_infinite : nullptr);
         };
         auto trace_shadow = [&] {
             RayState shadow_ray;
             if (hc.work_counters) { hc.work_counters->trace.y += 1u; hc.work_counters->path.x += 1u; }
             if (hc.restir_shadow_connections) {
-                shadow_ray = it.spawn_ray_state(normalize(light_sample.p_light - it.pos));
+                if (use_media) shadow_ray = it.spawn_ray_state(normalize(light_sample.p_light - it.pos));
                 shadow_ray.ray = restir_shadow::visibility_ray(it, light_sample.p_light, *light_sample_infinite);
                 occluded = geometry.trace_occlusion(shadow_ray.ray);
             } else {
@@ -611,7 +608,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         };
         if (!cost_skip_nee && reflection_only_direct && hc.restir_direct_split && hc.Ld &&
             hc.restir_shadow_connections && !use_media) {
-            // DI owns the primary NEE term. Match restir_shadow::sample_light's
+            // DI owns the primary NEE term. Match LightSampler::sample_wi's
             // selector and UV draws to keep the BSDF and suffix RNG unchanged.
             $if(bounces == 0u) {
                 static_cast<void>(sampler->next_1d());

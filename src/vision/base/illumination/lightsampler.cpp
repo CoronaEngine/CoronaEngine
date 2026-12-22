@@ -188,22 +188,23 @@ SampledLight LightSampler::select_light(const LightSampleContext &lsc, Float u) 
 }
 
 LightSample LightSampler::sample_wi(const SampledLight &sampled_light, const LightSampleContext &lsc,
-                                    const Float2 &u, const SampledWavelengths &swl) const noexcept {
+                                    const Float2 &u, const SampledWavelengths &swl, Bool *infinite) const noexcept {
     LightSample ls{swl.dimension()};
     auto [type_id, inst_id] = extract_light_id(sampled_light.light_index);
     dispatch_light(type_id, inst_id, [&](const Light *light) {
         ls = light->sample_wi(lsc, u, swl);
+        if (infinite) *infinite = light->match(LightType::Infinite);
     });
     ls.eval.pdf *= sampled_light.PMF;
     return ls;
 }
 
 LightSample LightSampler::sample_wi(const LightSampleContext &lsc, TSampler &sampler,
-                                    const SampledWavelengths &swl) const noexcept {
+                                    const SampledWavelengths &swl, Bool *infinite) const noexcept {
     Float u_light = sampler->next_1d();
     Float2 u_surface = sampler->next_2d();
     SampledLight sampled_light = select_light(lsc, u_light);
-    return sample_wi(sampled_light, lsc, u_surface, swl);
+    return sample_wi(sampled_light, lsc, u_surface, swl, infinite);
 }
 
 LightSurfacePoint LightSampler::sample_only(const LightSampleContext &lsc, TSampler &sampler) const noexcept {
