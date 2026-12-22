@@ -125,6 +125,14 @@
 #    define CE_CALL
 #endif
 
+#if defined(_WIN32)
+#    define CP_CALL __cdecl
+#    define CP_PLUGIN_EXPORT __declspec(dllexport)
+#else
+#    define CP_CALL
+#    define CP_PLUGIN_EXPORT __attribute__((visibility("default")))
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -694,6 +702,157 @@ CE_API ce_status ce_camera_vision_denoiser(ce_scene scene, ce_camera camera,
                                            char* buffer, size_t* inout_size);
 CE_API ce_status ce_camera_vision_denoise(ce_scene scene, ce_camera camera,
                                           uint8_t* out_denoise);
+
+/* -----------------------------------------------------------------------------
+ * Plugin host ABI (phase 1)
+ *
+ * A plugin is a same-process dynamic module exporting exactly the C symbol
+ * `cp_plugin_entry` with type cp_plugin_entry_fn. The host calls it with
+ * CP_ABI_VERSION and validates the returned descriptor header (size/version).
+ *
+ * The host passes a cp_host_api function table and a cp_plugin_environment to
+ * the plugin's initialize callback. Strings and arrays borrowed through a call
+ * or callback are UTF-8 and remain valid only until that call/callback returns;
+ * the plugin copies data it needs to keep. Plugin-owned system state is opaque
+ * to the host and is released by the plugin's destroy/shutdown callbacks.
+ *
+ * Headers use {size, version}: the producer sets size to the number of bytes it
+ * wrote and version to CP_ABI_VERSION; a consumer reads only the prefix covered
+ * by size. Unknown ABI versions are rejected. CEF/UI plugin hooks are phase 2;
+ * this section intentionally exposes only the phase-1 services.
+ * -------------------------------------------------------------------------- */
+
+#define CP_ABI_VERSION 1u
+#define CP_STRUCT_VERSION 1u
+
+enum {
+    CP_LOG_TRACE = 0,
+    CP_LOG_DEBUG = 1,
+    CP_LOG_INFO = 2,
+    CP_LOG_WARNING = 3,
+    CP_LOG_ERROR = 4,
+    CP_LOG_CRITICAL = 5
+};
+
+typedef uint32_t cp_status;
+enum {
+    CP_OK = 0,
+    CP_INVALID_ARGUMENT = 1,
+    CP_NOT_FOUND = 2,
+    CP_UNSUPPORTED = 3,
+    CP_INTERNAL = 4
+};
+
+typedef struct cp_header {
+    uint32_t size;
+    uint32_t version;
+} cp_header;
+
+enum {
+    CP_VALUE_NULL = 0,
+    CP_VALUE_BOOL = 1,
+    CP_VALUE_INT = 2,
+    CP_VALUE_DOUBLE = 3,
+    CP_VALUE_STRING = 4,
+    CP_VALUE_JSON = 5
+};
+
+typedef struct cp_value {
+    uint32_t type;
+    uint32_t reserved;
+    union {
+        int32_t boolean;
+        int64_t integer;
+        double number;
+    } scalar;
+    const char* text;
+    size_t text_size;
+} cp_value;
+
+typedef struct cp_input_event {
+    const char* kind;
+    const char* archive_session;
+    const char* scene_id;
+    const char* camera_id;
+    const char* code;
+    const char* key;
+    const char* modifiers;
+    const char* event;
+    const char* button;
+    double x, y;
+    double dx, dy;
+    double viewport_x, viewport_y, viewport_width, viewport_height;
+} cp_input_event;
+
+typedef struct cp_plugin_environment {
+    cp_header header;
+    const char* executable_directory;
+    const char* runtime_root;
+    const char* editor_directory;
+    const char* plugin_directory;
+    const char* config_json;
+} cp_plugin_environment;
+
+typedef struct cp_system_provider {
+    cp_header header;
+    uint32_t bit;
+    const char* name;
+    int32_t priority;
+    int32_t target_fps;
+    void* userdata;
+    void* (CP_CALL* create)(void* userdata);
+    void (CP_CALL* destroy)(void* state);
+    cp_status (CP_CALL* initialize)(void* state);
+    void (CP_CALL* update)(void* state);
+    void (CP_CALL* stop)(void* state);
+    void (CP_CALL* shutdown)(void* state);
+    void (CP_CALL* pump_update)(void* state);
+    int (CP_CALL* pump_is_running)(void* state);
+    void (CP_CALL* pump_stop)(void* state);
+} cp_system_provider;
+
+typedef void (CP_CALL* cp_dynamic_visit_fn)(void* user, const char* name);
+typedef void (CP_CALL* cp_dynamic_result_fn)(
+    void* user, cp_status status, const cp_value* result, const char* error);
+typedef void (CP_CALL* cp_signal_taken_fn)(
+    void* user, uint64_t id, const char* name, const char* payload);
+typedef void (CP_CALL* cp_input_event_fn)(void* user, const cp_input_event* event);
+
+typedef struct cp_host_api {
+    cp_header header;
+    void (CP_CALL* log)(void* plugin_token, uint32_t level, const char* message);
+    cp_status (CP_CALL* register_system_provider)(
+        void* plugin_token, const cp_system_provider* provider);
+    void (CP_CALL* visit_dynamic_functions)(
+        void* plugin_token, cp_dynamic_visit_fn visitor, void* user);
+    cp_status (CP_CALL* dynamic_call)(
+        void* plugin_token, const char* name, const cp_value* args, size_t arg_count,
+        cp_dynamic_result_fn on_result, void* user);
+    int (CP_CALL* signal_take)(
+        void* plugin_token, cp_signal_taken_fn on_taken, void* user);
+    void (CP_CALL* signal_settle)(
+        void* plugin_token, uint64_t id, int ok, const char* json);
+    size_t (CP_CALL* input_drain)(
+        void* plugin_token, cp_input_event_fn on_event, void* user);
+    void (CP_CALL* set_game_input_mode)(void* plugin_token, int mode);
+    int (CP_CALL* game_input_mode)(void* plugin_token);
+    void (CP_CALL* request_show_window)(void* plugin_token);
+} cp_host_api;
+
+typedef struct cp_plugin {
+    cp_header header;
+    const char* name;
+    const char* version;
+    void* state;
+    cp_status (CP_CALL* initialize)(
+        void* state, const cp_host_api* host, void* plugin_token,
+        const cp_plugin_environment* environment);
+    cp_status (CP_CALL* shutdown)(
+        void* state, const cp_host_api* host, void* plugin_token);
+} cp_plugin;
+
+typedef cp_status (CP_CALL* cp_plugin_entry_fn)(
+    uint32_t host_abi_version, cp_plugin* out_plugin);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,9 @@
+add_executable(corona_plugin_abi_c_tests test_plugin_abi_c.c)
+target_include_directories(corona_plugin_abi_c_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_compile_features(corona_plugin_abi_c_tests PRIVATE c_std_11)
+add_test(NAME PluginAbiCTests COMMAND corona_plugin_abi_c_tests)
+
+add_executable(corona_plugin_abi_cpp_tests test_plugin_abi_cpp.cpp)
+target_include_directories(corona_plugin_abi_cpp_tests PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_compile_features(corona_plugin_abi_cpp_tests PRIVATE cxx_std_20)
+add_test(NAME PluginAbiCppTests COMMAND corona_plugin_abi_cpp_tests)
