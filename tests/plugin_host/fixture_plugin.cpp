@@ -10,6 +10,33 @@ namespace {
 
 std::filesystem::path g_log_path;
 bool g_fail_init = false;
+int g_provider_state = 0;
+
+extern "C" void* CP_CALL fixture_provider_create(void* userdata) {
+    (void)userdata;
+    return &g_provider_state;
+}
+
+extern "C" void CP_CALL fixture_provider_destroy(void* state) {
+    (void)state;
+}
+
+extern "C" cp_status CP_CALL fixture_provider_initialize(void* state) {
+    (void)state;
+    return CP_OK;
+}
+
+extern "C" void CP_CALL fixture_provider_update(void* state) {
+    (void)state;
+}
+
+extern "C" void CP_CALL fixture_provider_stop(void* state) {
+    (void)state;
+}
+
+extern "C" void CP_CALL fixture_provider_shutdown(void* state) {
+    (void)state;
+}
 
 void append_event(const char* event) {
     if (g_log_path.empty()) {
@@ -25,19 +52,43 @@ extern "C" cp_status CP_CALL test_plugin_initialize(
     void* state, const cp_host_api* host, void* plugin_token,
     const cp_plugin_environment* environment) {
     (void)state;
-    (void)host;
-    (void)plugin_token;
+    bool register_provider = false;
     if (environment != nullptr && environment->config_json != nullptr) {
         try {
             const auto options = nlohmann::json::parse(environment->config_json);
             g_log_path = options.value("log", std::string{});
             g_fail_init = options.value("fail_init", false);
+            register_provider = options.value("register_provider", false);
         } catch (const std::exception&) {
             return CP_INTERNAL;
         }
     }
     append_event("init");
-    return g_fail_init ? CP_INTERNAL : CP_OK;
+    if (g_fail_init) {
+        return CP_INTERNAL;
+    }
+    if (register_provider) {
+        if (host == nullptr || plugin_token == nullptr || host->register_system_provider == nullptr) {
+            return CP_INTERNAL;
+        }
+        cp_system_provider provider{};
+        provider.header.size = sizeof(cp_system_provider);
+        provider.header.version = CP_ABI_VERSION;
+        provider.bit = CP_SYSTEM_SCRIPT;
+        provider.name = "FixtureScript";
+        provider.priority = 60;
+        provider.target_fps = 60;
+        provider.create = &fixture_provider_create;
+        provider.destroy = &fixture_provider_destroy;
+        provider.initialize = &fixture_provider_initialize;
+        provider.update = &fixture_provider_update;
+        provider.stop = &fixture_provider_stop;
+        provider.shutdown = &fixture_provider_shutdown;
+        if (host->register_system_provider(plugin_token, &provider) != CP_OK) {
+            return CP_INTERNAL;
+        }
+    }
+    return CP_OK;
 }
 
 extern "C" cp_status CP_CALL test_plugin_shutdown(

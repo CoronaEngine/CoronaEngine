@@ -100,6 +100,11 @@ int main() {
     CHECK(stopped == 1);
 
     clear_engine_system_providers();
+    CHECK(register_engine_system_provider(
+        EngineSystemProvider{.bit = kEngineSystemScript, .name = "Removable", .create = factory}));
+    CHECK(unregister_engine_system_provider(kEngineSystemScript));
+    CHECK(!has_engine_system_provider(kEngineSystemScript));
+    CHECK(!unregister_engine_system_provider(kEngineSystemScript));
     if (g_failures != 0) {
         std::fprintf(stderr, "%d check(s) failed\n", g_failures);
         return 1;

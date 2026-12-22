@@ -23,6 +23,7 @@ struct EngineSystemProvider {
 /// Registration is process-wide, happens before engine.initialize(), and rejects
 /// duplicates so the first provider stays in effect.
 bool register_engine_system_provider(EngineSystemProvider provider);
+bool unregister_engine_system_provider(std::uint32_t bit);
 void clear_engine_system_providers();
 [[nodiscard]] bool has_engine_system_provider(std::uint32_t bit);
 [[nodiscard]] std::shared_ptr<Kernel::ISystem> create_engine_system(std::uint32_t bit,

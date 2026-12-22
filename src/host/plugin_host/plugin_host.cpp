@@ -1,13 +1,18 @@
 #include <host/plugin_host/plugin_host.h>
 
+#include <core/engine_extensions.h>
 #include <horizon/core/logging.h>
+#include <kernel/system/system_base.h>
 #include <utils/path_utils.h>
 #include <utils/runtime_paths.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -32,6 +37,7 @@ struct PluginHostToken {
     std::string editor_directory;
     std::string plugin_directory;
     std::string config_json;
+    std::vector<std::uint32_t> registered_bits;
 };
 
 namespace {
@@ -42,6 +48,79 @@ PluginHostToken* token_from(void* plugin_token) {
 
 const std::string* name_from(const PluginHostToken* token) {
     return token == nullptr ? nullptr : &token->name;
+}
+
+}  // namespace
+
+class PluginSystemAdapter final : public Kernel::SystemBase {
+   public:
+    PluginSystemAdapter(cp_system_provider provider, void* state)
+        : provider_(provider), state_(state), name_(provider.name == nullptr ? "" : provider.name) {
+        set_target_fps(provider_.target_fps);
+    }
+
+    ~PluginSystemAdapter() override {
+        if (provider_.destroy != nullptr) {
+            provider_.destroy(state_);
+        }
+    }
+
+    std::string_view get_name() const override {
+        return name_;
+    }
+
+    int get_priority() const override {
+        return provider_.priority;
+    }
+
+    bool initialize(Kernel::ISystemContext* context) override {
+        (void)context;
+        if (provider_.initialize == nullptr) {
+            return true;
+        }
+        return provider_.initialize(state_) == CP_OK;
+    }
+
+    void update() override {
+        if (provider_.update != nullptr) {
+            provider_.update(state_);
+        }
+    }
+
+    void stop() override {
+        if (provider_.stop != nullptr) {
+            provider_.stop(state_);
+        }
+        Kernel::SystemBase::stop();
+    }
+
+    void shutdown() override {
+        if (provider_.shutdown != nullptr) {
+            provider_.shutdown(state_);
+        }
+    }
+
+    void* raw_state() const {
+        return state_;
+    }
+
+   private:
+    cp_system_provider provider_{};
+    void* state_{nullptr};
+    std::string name_;
+};
+
+namespace {
+
+struct PluginProviderBinding {
+    std::mutex mutex;
+    std::weak_ptr<PluginSystemAdapter> adapter;
+};
+
+std::shared_ptr<PluginSystemAdapter> adapter_from(
+    const std::shared_ptr<PluginProviderBinding>& binding) {
+    std::lock_guard lock(binding->mutex);
+    return binding->adapter.lock();
 }
 
 }  // namespace
@@ -73,9 +152,66 @@ extern "C" void CP_CALL cp_host_log(void* plugin_token, uint32_t level, const ch
 
 extern "C" cp_status CP_CALL cp_host_register_system_provider(
     void* plugin_token, const cp_system_provider* provider) {
-    (void)plugin_token;
-    (void)provider;
-    return CP_UNSUPPORTED;
+    auto* token = token_from(plugin_token);
+    if (token == nullptr || provider == nullptr) {
+        return CP_INVALID_ARGUMENT;
+    }
+    if (provider->header.version != CP_ABI_VERSION ||
+        provider->header.size < sizeof(cp_system_provider)) {
+        return CP_INVALID_ARGUMENT;
+    }
+    if (provider->bit != kEngineSystemScript) {
+        return CP_UNSUPPORTED;
+    }
+    if (provider->name == nullptr || provider->name[0] == '\0' ||
+        provider->create == nullptr) {
+        return CP_INVALID_ARGUMENT;
+    }
+
+    const cp_system_provider copy = *provider;
+    auto binding = std::make_shared<PluginProviderBinding>();
+
+    EngineSystemProvider engine_provider;
+    engine_provider.bit = copy.bit;
+    engine_provider.name = copy.name;
+    engine_provider.create = [copy, binding]() -> std::shared_ptr<Kernel::ISystem> {
+        void* state = copy.create(copy.userdata);
+        auto adapter = std::make_shared<PluginSystemAdapter>(copy, state);
+        {
+            std::lock_guard lock(binding->mutex);
+            binding->adapter = adapter;
+        }
+        return adapter;
+    };
+
+    if (copy.pump_update != nullptr || copy.pump_is_running != nullptr ||
+        copy.pump_stop != nullptr) {
+        engine_provider.pump.update = [copy, binding]() {
+            auto adapter = adapter_from(binding);
+            if (adapter != nullptr && copy.pump_update != nullptr) {
+                copy.pump_update(adapter->raw_state());
+            }
+        };
+        engine_provider.pump.is_running = [copy, binding]() {
+            auto adapter = adapter_from(binding);
+            if (adapter == nullptr || copy.pump_is_running == nullptr) {
+                return false;
+            }
+            return copy.pump_is_running(adapter->raw_state()) != 0;
+        };
+        engine_provider.pump.stop = [copy, binding]() {
+            auto adapter = adapter_from(binding);
+            if (adapter != nullptr && copy.pump_stop != nullptr) {
+                copy.pump_stop(adapter->raw_state());
+            }
+        };
+    }
+
+    if (!register_engine_system_provider(std::move(engine_provider))) {
+        return CP_INVALID_ARGUMENT;
+    }
+    token->registered_bits.push_back(copy.bit);
+    return CP_OK;
 }
 
 extern "C" void CP_CALL cp_host_visit_dynamic_functions(
@@ -155,7 +291,13 @@ PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginH
     token_->environment.header.version = CP_ABI_VERSION;
 }
 
-PluginContext::~PluginContext() = default;
+PluginContext::~PluginContext() {
+    if (token_ != nullptr) {
+        for (const auto bit : token_->registered_bits) {
+            (void)unregister_engine_system_provider(bit);
+        }
+    }
+}
 
 const cp_host_api* PluginContext::api() const {
     return &token_->api;

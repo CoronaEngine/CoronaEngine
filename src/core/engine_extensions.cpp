@@ -33,6 +33,15 @@ bool register_engine_system_provider(EngineSystemProvider provider) {
     return state.providers.emplace(provider.bit, std::move(provider)).second;
 }
 
+bool unregister_engine_system_provider(std::uint32_t bit) {
+    if (!is_optional_system_bit(bit)) {
+        return false;
+    }
+    auto& state = registry();
+    std::lock_guard lock(state.mutex);
+    return state.providers.erase(bit) != 0;
+}
+
 void clear_engine_system_providers() {
     auto& state = registry();
     std::lock_guard lock(state.mutex);

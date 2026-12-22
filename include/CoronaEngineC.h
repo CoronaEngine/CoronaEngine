@@ -748,6 +748,13 @@ typedef struct cp_header {
     uint32_t version;
 } cp_header;
 
+/* System-provider bits a phase-1 plugin may register. The values mirror the
+ * engine's optional system bits without requiring the plugin to include any
+ * engine C++ header. Phase 1 accepts only CP_SYSTEM_SCRIPT. */
+enum {
+    CP_SYSTEM_SCRIPT = 1u << 5
+};
+
 enum {
     CP_VALUE_NULL = 0,
     CP_VALUE_BOOL = 1,

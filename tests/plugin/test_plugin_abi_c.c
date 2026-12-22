@@ -15,6 +15,7 @@ _Static_assert(offsetof(cp_system_provider, header) == 0,
                "cp_system_provider starts with header");
 _Static_assert(offsetof(cp_system_provider, bit) == sizeof(cp_header),
                "cp_system_provider bit follows header");
+_Static_assert(CP_SYSTEM_SCRIPT == (1u << 5), "phase-1 system provider bit");
 
 static void* CP_CALL make_state(void* userdata) {
     return userdata;
