@@ -265,14 +265,6 @@ void sync_all_contexts() {
     }
 }
 
-class RefreshTask final : public CefTask {
-   public:
-    void Execute() override { sync_all_contexts(); }
-
-   private:
-    IMPLEMENT_REFCOUNTING(RefreshTask);
-};
-
 // 事件推送：直接取每个标签页当前的 browser 主 frame 执行 JS。OnContextCreated 里记住的
 // frame 在页面重导航后会变成过期对象，ExecuteJavaScript 静默不生效——这是事件丢在
 // about:blank 上的原因，所以这里每次都从 BrowserManager 取活着的 browser。
@@ -557,14 +549,6 @@ void install_dynamic_event_sink() {
             }
             CefPostTask(TID_UI, new EventTask(name, json_payload));
         });
-}
-
-void refresh_dynamic_functions() {
-    if (CefCurrentlyOn(TID_RENDERER)) {
-        sync_all_contexts();
-        return;
-    }
-    CefPostTask(TID_RENDERER, new RefreshTask());
 }
 
 void refresh_dynamic_functions_now() {

@@ -5,8 +5,14 @@
 | 语义 | C++ owner | Python 侧 | 调用方 |
 |---|---|---|---|
 | 宿主支持 | [`host_support_bindings.cpp`](../src/host/script/python/host_support_bindings.cpp) 的 `send_log`、`python_runtime_phase`、`should_stop` | `host/native.py`、`host/logging.py`、`host/lifecycle.py` | 宿主自身 |
-| 场景接口 | [`sdk_bridge.cpp`](../src/host/scene_bridge/sdk_bridge.cpp) 注册的 `scene.*` / `actor.*` / `camera.*` / `model.*` | `bridge.py`（错误码出口）+ `CoronaEngine` 运行期命名空间（C++ 生成） | 编辑器脚本、MCP 工具与测试 |
+| 场景接口 | [`scene_bridge.cpp`](../src/host/scene_bridge/scene_bridge.cpp) 注册的 `scene.*` / `actor.*` / `camera.*` / `model.*` | `bridge.py`（错误码出口）+ `CoronaEngine` 运行期命名空间（C++ 生成） | 编辑器脚本、MCP 工具与测试 |
+| 编辑器信号 | [`editor_bridge.cpp`](../src/host/editor_bridge/editor_bridge.cpp) 注册的 `editor.signal` / `editor.results` | `signals.py`（语义）+ `CoronaEngine` 运行期命名空间 | 编辑器页面与编辑器脚本 |
 | 存档 | 无（纯 Python） | `archive/` | 直接调用 `archive.*` 的代码 |
+
+宿主支持中的编辑器信号邮箱、输入队列/输入模式和窗口显示请求由
+[`corona::host_services`](../src/services/host_services) 拥有；UI 模块写入输入队列，Python host
+读取输入队列并设置输入模式，没有 UI 时窗口显示请求为空操作。场景桥与编辑器桥只依赖这个
+服务层和核心，不依赖 UI、CEF 或编辑器前端。
 
 `dynamic_call` / `dynamic_functions` 由 [`dynamic_bindings.cpp`](../src/host/script/python/dynamic_bindings.cpp)
 绑定，读的是进程级 `DynamicFunctionRegistry`——与 CEF 动态桥同一张表。`dynamic_bindings.cpp`
@@ -18,10 +24,10 @@
 
 ## 规则
 
-1. **一份 schema**：Python 侧只传名字和参数；参数形状由 `src/host/scene_bridge` 拥有。
-   禁止在 Python 里定义第二套 desc/transform 校验。
+1. **一份 schema**：Python 侧只传名字和参数；场景函数的参数形状由 `src/host/scene_bridge` 拥有，
+   编辑器信号的形状由 `src/host/editor_bridge` 拥有。禁止在 Python 里定义第二套 desc/transform 校验。
 2. **只调已注册的名字**：`mcp_server/` 里的每个 `call("...")` 都必须能在 `src/host/scene_bridge`
-   里找到；`CoronaEngine` 命名空间本身就是从注册表生成的。守卫测试
+   或 `src/host/editor_bridge` 里找到；`CoronaEngine` 命名空间本身就是从注册表生成的。守卫测试
    `tests/tools/test_python_native_surface.py` 会比对两张表。
 3. **错误只有一个出口**：`bridge.py` 把缺绑定翻成 `NATIVE_UNAVAILABLE`、把原生异常翻成
    `SERVICE_FAILED`；`BridgeError` 原样上抛。码表在

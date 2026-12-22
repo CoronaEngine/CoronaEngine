@@ -19,9 +19,11 @@ Python 不持有场景：它调用的每个读操作都回到 C++，每个写操
 
 第三面（`CoronaEngine.script` 引擎对象模型）随脚本运行时删除；没有 submodule。
 
-`src/host/scene_bridge` 在宿主初始化时就 `install()`（见
-[examples/engine/main.cpp](../examples/engine/main.cpp)），因此 Python 启动后可见全部
-`scene.*` / `actor.*` / `camera.*` / `model.*`。`dynamic_bindings.cpp` 把这 34 个名字按
+`src/host/scene_bridge` 在宿主初始化时由 `register_scene_bridge()` 注册（见
+`src/host/player_modules.cpp` 与 `src/host/editor_modules.cpp`），因此 Python 启动后可见全部
+`scene.*` / `actor.*` / `camera.*` / `model.*`。编辑器专用的 `editor.signal` /
+`editor.results` 由 `src/host/editor_bridge` 的 `register_editor_bridge()` 注册，不属于场景桥。
+`dynamic_bindings.cpp` 把这些名字按
 `.` 拆成命名空间，编辑器脚本直接 `import CoronaEngine` 即可调 `CoronaEngine.scene.create(...)`；
 `bridge.py` 是给需要 `BridgeError` 错误码的 Python 代码用的薄出口，没装桥时抛
 `BridgeError("NATIVE_UNAVAILABLE")`，而不是静默失败。
@@ -67,4 +69,4 @@ created → initializing → initialized → running → stop_requested → stop
 
 - 不定义 Web → Python 的传输：前端 JSON 契约与队列绑定属于下一轮，由 C++ 侧决定。
 - 不在 Python 里推进帧。
-- 不提供第二份接口描述：函数名与参数形状的 owner 是 `src/host/scene_bridge` 与绑定源码。
+- 不提供第二份接口描述：函数名与参数形状的 owner 是 `src/host/scene_bridge`、`src/host/editor_bridge` 与绑定源码。

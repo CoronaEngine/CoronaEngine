@@ -153,10 +153,6 @@ bool register_dynamic_function(DynamicFuncDesc desc);
 bool unregister_dynamic_function(const std::string& name);
 std::size_t dynamic_function_count();
 
-/// 把当前注册表同步到所有已创建的页面上下文：新增的挂上、注销的摘掉。
-/// 任意线程可调用；V8 操作会投递到 renderer 线程执行。
-void refresh_dynamic_functions();
-
 /// 动态事件 sink：由宿主传输层（CEF V8 桥）安装。publish_dynamic_event 可在任意线程调用，
 /// sink 在调用线程上同步执行；未安装 sink 时事件被丢弃。
 using DynamicEventSink = std::function<void(const std::string& name, const std::string& json)>;
