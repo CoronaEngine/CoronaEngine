@@ -43,6 +43,13 @@ add_library(corona_python_plugin_core STATIC
     python/python_runtime_coordinator.h
     python/corona_engine_module.cpp
 )
+# Embed the binding factory so the standalone plugin needs no companion Python file.
+set(_factory "${CMAKE_CURRENT_SOURCE_DIR}/python/reflection_bindings.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_factory}")
+file(READ "${_factory}" _factory_source)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/reflection_bindings.inc"
+    CONTENT "R\"python(${_factory_source})python\"")
+target_include_directories(corona_python_plugin_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_include_directories(corona_python_plugin_core PUBLIC
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src

@@ -119,7 +119,10 @@ import CoronaEngine as ce
 
 assert hasattr(ce, "scene") and hasattr(ce, "actor"), dir(ce)
 
-sid = ce.scene.create("py-smoke")
+import inspect
+assert inspect.signature(ce.scene.create).parameters["name"].default == ""
+assert inspect.signature(ce.camera.create).parameters["desc"].default == {}
+sid = ce.scene.create(name="py-smoke")
 assert isinstance(sid, int) and sid > 0, sid
 
 aid = ce.actor.create(sid, {"name": "py-box", "guid": "py-smoke-box"})

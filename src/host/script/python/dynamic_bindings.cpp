@@ -1,13 +1,13 @@
 #include "dynamic_bindings.h"
 
 #include <host/script/plugin_runtime.h>
-
+#include <nanobind/eval.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
-#include <cctype>
 #include <cstdint>
-#include <map>
+#include <exception>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -17,12 +17,10 @@ namespace {
 
 namespace nb = nanobind;
 
-// 故意不析构：Python 解释器 finalize 之后再释放 nb::object 会踩到已销毁的运行时。
-nb::object* g_module = nullptr;
-
-// The namespace attributes created by the last refresh, so a function group that disappears can
-// be removed from the module instead of leaving a stale `CoronaEngine.scene` behind.
-std::vector<std::string> g_namespace_groups;
+constexpr char capsule_name[] = "CoronaEngine.reflection_value";
+constexpr char factory_source[] =
+#include "reflection_bindings.inc"
+    ;
 
 nb::object json_module() {
     return nb::module_::import_("json");
@@ -46,50 +44,6 @@ std::string to_utf8(nb::handle value) {
     return std::string{data, static_cast<std::size_t>(length)};
 }
 
-struct DynamicCallOutcome {
-    bool called = false;
-    abi_status status = ABI_INTERNAL;
-    uint32_t type = VALUE_NULL;
-    bool boolean = false;
-    std::int64_t integer = 0;
-    std::uint64_t unsigned_integer = 0;
-    double number = 0.0;
-    std::string text;
-    std::string error;
-};
-
-extern "C" void ABI_CALL collect_dynamic_result(void* user, abi_status status,
-                                               const reflection_value* result, const char* error) {
-    auto* outcome = static_cast<DynamicCallOutcome*>(user);
-    outcome->called = true;
-    outcome->status = status;
-    outcome->error = error == nullptr ? "" : error;
-    if (result == nullptr) {
-        return;
-    }
-    outcome->type = result->type;
-    switch (result->type) {
-        case VALUE_BOOL:
-            outcome->boolean = result->scalar.boolean != 0;
-            break;
-        case VALUE_INT:
-            outcome->integer = result->scalar.integer;
-            break;
-        case VALUE_UINT:
-            outcome->unsigned_integer = result->scalar.unsigned_integer;
-            break;
-        case VALUE_DOUBLE:
-            outcome->number = result->scalar.number;
-            break;
-        case VALUE_STRING:
-        case VALUE_JSON:
-            outcome->text.assign(result->text == nullptr ? "" : result->text, result->text_size);
-            break;
-        default:
-            break;
-    }
-}
-
 extern "C" void ABI_CALL collect_dynamic_name(void* user, const reflection_function* function) {
     const char* name = function == nullptr ? nullptr : function->name;
     if (user != nullptr && name != nullptr) {
@@ -104,7 +58,8 @@ const reflection_api& reflection_service() {
                           ? host->get_reflection_api(token, ABI_VERSION)
                           : nullptr;
     if (!api || api->header.version != ABI_VERSION || api->header.size < sizeof(reflection_api) ||
-        !api->visit_functions || !api->invoke) {
+        !api->visit_functions || !api->visit_types || !api->invoke || !api->invoke_id ||
+        !api->invoke_method || !api->get || !api->set || !api->retain || !api->release) {
         throw std::runtime_error("host reflection service is unavailable");
     }
     return *api;
@@ -116,6 +71,63 @@ std::vector<std::string> dynamic_names() {
         throw std::runtime_error("cannot enumerate reflected functions");
     }
     return names;
+}
+
+struct OwnedValue {
+    const reflection_api* api;
+    reflection_value value;
+
+    ~OwnedValue() {
+        if (value.handle) api->release(value.handle);
+    }
+};
+
+const reflection_value& native_value(nb::handle capsule) {
+    if (!PyCapsule_IsValid(capsule.ptr(), capsule_name))
+        throw std::invalid_argument("expected a reflected value");
+    auto* owned = static_cast<OwnedValue*>(PyCapsule_GetPointer(capsule.ptr(), capsule_name));
+    if (owned->api != &reflection_service()) throw std::invalid_argument("foreign reflection handle");
+    return owned->value;
+}
+
+// Text is copied and handles are retained while the host callback still owns the view.
+nb::object convert(const reflection_value& v) {
+    switch (v.type) {
+        case VALUE_MISSING:
+        case VALUE_NULL:
+        case VALUE_VOID:
+            return nb::none();
+        case VALUE_BOOL:
+            return nb::bool_(v.scalar.boolean != 0);
+        case VALUE_INT:
+            return nb::int_(v.scalar.integer);
+        case VALUE_UINT:
+            return nb::int_(v.scalar.unsigned_integer);
+        case VALUE_DOUBLE:
+            return nb::float_(v.scalar.number);
+        case VALUE_STRING:
+            return nb::str(v.text ? v.text : "", v.text_size);
+        case VALUE_JSON:
+            return load_json(std::string(v.text ? v.text : "", v.text_size));
+        case VALUE_OBJECT:
+        case VALUE_STRUCT:
+        case VALUE_ENUM: {
+            const auto& api = reflection_service();
+            auto owner = std::make_unique<OwnedValue>();
+            owner->api = &api;
+            owner->value = v;
+            owner->value.handle = 0;
+            if (api.retain(v.handle, &owner->value.handle) != ABI_OK)
+                throw std::runtime_error("cannot retain reflected value");
+            nb::capsule capsule(owner.get(), capsule_name, [](void* ptr) noexcept {
+                delete static_cast<OwnedValue*>(ptr);
+            });
+            owner.release();
+            return nb::make_tuple(v.type_id.serial, capsule, v.type == VALUE_ENUM ? v.scalar.unsigned_integer : 0);
+        }
+        default:
+            throw std::runtime_error("unknown reflection value");
+    }
 }
 
 std::vector<reflection_value> from_python_args(nb::tuple arguments, std::vector<std::string>& storage) {
@@ -154,157 +166,174 @@ std::vector<reflection_value> from_python_args(nb::tuple arguments, std::vector<
             value.text = storage.back().data();
             value.text_size = storage.back().size();
         } else {
-            throw std::invalid_argument("unsupported argument type");
+            value = native_value(nb::getattr(argument, "_native", nb::none()));
         }
         values.push_back(value);
     }
     return values;
 }
 
-nb::object to_python(const DynamicCallOutcome& outcome) {
-    if (!outcome.called) {
-        throw std::runtime_error("host dynamic call did not return a result");
-    }
-    if (outcome.status != ABI_OK) {
-        if (outcome.status == ABI_NOT_FOUND || outcome.status == ABI_INVALID_ARGUMENT) {
-            throw std::invalid_argument(outcome.error);
+struct Result {
+    nb::object value;
+    std::exception_ptr exception;
+};
+
+void ABI_CALL receive(void* user, abi_status status, const reflection_value* value, const char* message) noexcept {
+    auto& result = *static_cast<Result*>(user);
+    try {
+        const char* error = message ? message : "reflection call failed";
+        if (status == ABI_STALE_HANDLE) {
+            PyErr_SetString(PyExc_ReferenceError, error);
+            nb::raise_python_error();
         }
-        throw std::runtime_error(outcome.error);
-    }
-    switch (outcome.type) {
-        case VALUE_VOID:
-        case VALUE_NULL:
-            return nb::none();
-        case VALUE_BOOL:
-            return nb::bool_(outcome.boolean);
-        case VALUE_INT:
-            return nb::int_(outcome.integer);
-        case VALUE_UINT:
-            return nb::int_(outcome.unsigned_integer);
-        case VALUE_DOUBLE:
-            return nb::float_(outcome.number);
-        case VALUE_JSON:
-            return load_json(outcome.text);
-        case VALUE_STRING:
-            return nb::str(outcome.text.data(), outcome.text.size());
-        default:
-            throw std::runtime_error("host returned an unsupported dynamic value");
+        if (status == ABI_NOT_FOUND || status == ABI_INVALID_ARGUMENT) throw std::invalid_argument(error);
+        if (status != ABI_OK || !value) throw std::runtime_error(error);
+        result.value = convert(*value);
+    } catch (...) {
+        result.exception = std::current_exception();
     }
 }
 
-nb::object dispatch(const std::string& name, nb::tuple arguments) {
+template <class Operation>
+nb::object dispatch(nb::tuple arguments, Operation operation) {
     const auto& api = reflection_service();
     std::vector<std::string> storage;
     const auto values = from_python_args(arguments, storage);
-    DynamicCallOutcome outcome;
-    const abi_status status = api.invoke(
-        name.c_str(), values.empty() ? nullptr : values.data(), values.size(),
-        &collect_dynamic_result, &outcome);
-    if (status != ABI_OK) {
-        throw std::runtime_error("host dynamic call failed");
-    }
-    return to_python(outcome);
+    Result result;
+    auto status = operation(api, values.data(), values.size(), &result);
+    if (result.exception) std::rethrow_exception(result.exception);
+    if (status != ABI_OK || !result.value.is_valid()) throw std::runtime_error("host did not deliver a result");
+    return result.value;
 }
 
-bool is_identifier(const std::string& name) {
-    if (name.empty()) {
-        return false;
+nb::dict metadata(const reflection_metadata* entries, size_t count) {
+    nb::dict items;
+    for (size_t i = 0; i < count; ++i) items[entries[i].key] = convert(entries[i].value);
+    return items;
+}
+
+nb::dict describe(const reflection_function& f) {
+    nb::dict info;
+    nb::list params;
+    for (size_t i = 0; i < f.parameter_count; ++i) {
+        const auto& p = f.parameters[i];
+        params.append(nb::make_tuple(p.name, p.type.serial, p.default_value.type == VALUE_MISSING,
+                                     convert(p.default_value)));
     }
-    for (std::size_t i = 0; i < name.size(); ++i) {
-        const unsigned char c = static_cast<unsigned char>(name[i]);
-        if (i == 0) {
-            if (std::isalpha(c) == 0 && c != '_') {
-                return false;
-            }
-        } else if (std::isalnum(c) == 0 && c != '_') {
-            return false;
+    info["params"] = params;
+    info["name"] = nb::str(f.name);
+    info["id"] = nb::make_tuple(f.id.registry, f.id.serial);
+    info["return"] = f.return_type.serial;
+    info["variadic"] = bool(f.is_variadic);
+    info["metadata"] = metadata(f.metadata, f.metadata_count);
+    return info;
+}
+
+nb::dict describe(const reflection_type& t) {
+    nb::dict info;
+    nb::list members, methods;
+    auto append = [&](const reflection_member* list, size_t count) {
+        for (size_t i = 0; i < count; ++i) {
+            const auto& m = list[i];
+            members.append(nb::make_tuple(m.name, m.type.serial, bool(m.writable),
+                                          metadata(m.metadata, m.metadata_count)));
+        }
+    };
+    append(t.fields, t.field_count);
+    append(t.properties, t.property_count);
+    for (size_t i = 0; i < t.method_count; ++i) methods.append(describe(t.methods[i]));
+    info["members"] = members;
+    info["methods"] = methods;
+    info["id"] = t.id.serial;
+    info["name"] = nb::str(t.name);
+    info["kind"] = nb::str(t.kind == REFLECTION_BUILTIN ? "builtin" : t.kind == REFLECTION_ENUMERATION ? "enum"
+                                                                                                       : "proxy");
+    info["underlying"] = t.underlying_type.serial;
+    info["metadata"] = metadata(t.metadata, t.metadata_count);
+    info["values"] = metadata(t.values, t.value_count);
+    return info;
+}
+
+struct Snapshot {
+    nb::list items;
+    std::exception_ptr error;
+
+    template <class T>
+    static void ABI_CALL append(void* user, const T* item) noexcept {
+        auto& self = *static_cast<Snapshot*>(user);
+        if (self.error) return;
+        try {
+            self.items.append(describe(*item));
+        } catch (...) {
+            self.error = std::current_exception();
         }
     }
-    return true;
-}
+};
 
+void refresh(nb::handle module) {
+    const auto& api = reflection_service();
+    Snapshot types, functions;
+    if (api.visit_types(Snapshot::append<reflection_type>, &types) != ABI_OK ||
+        api.visit_functions(Snapshot::append<reflection_function>, &functions) != ABI_OK)
+        throw std::runtime_error("failed to enumerate reflection descriptors");
+    if (types.error) std::rethrow_exception(types.error);
+    if (functions.error) std::rethrow_exception(functions.error);
+    auto state = nb::borrow<nb::dict>(module.attr("_reflection"));
+    auto result = state["_build"](module, types.items, functions.items, state["exports"], state["classes"]);
+    state["exports"] = result[0];
+    state["unpack"] = result[1];
+    state["classes"] = result[2];
+}
 }  // namespace
 
-nanobind::object call_dynamic(const std::string& name, nanobind::tuple arguments) {
-    return dispatch(name, arguments);
+nb::object call_dynamic(const std::string& name, nb::tuple arguments) {
+    auto result = dispatch(arguments, [&](const reflection_api& api, auto args, auto size, Result* out) {
+        return api.invoke(name.c_str(), args, size, receive, out);
+    });
+    if (!nb::isinstance<nb::tuple>(result)) return result;
+    return nb::module_::import_("CoronaEngine").attr("_reflection")["unpack"](result);
 }
 
 void install_dynamic_bindings(nb::module_& module) {
-    g_module = new nb::object(module);
+    module.def("dynamic_call", [](const std::string& name, nb::args args) { return call_dynamic(name, args); }, nb::arg("name"), nb::arg("args"));
+    module.def("dynamic_functions", &dynamic_names);
 
-    module.def(
-        "dynamic_call",
-        [](const std::string& name, nb::args arguments) { return dispatch(name, arguments); },
-        nb::arg("name"), nb::arg("args"));
-
-    module.def("dynamic_functions", []() { return dynamic_names(); });
-
-    refresh_dynamic_bindings();
+    nb::dict state;
+    state["__name__"] = module.attr("__name__");
+    // PyEval_EvalCode does not insert this key. Nested imports (e.g. JSON) need it.
+    state["__builtins__"] = nb::module_::import_("builtins").attr("__dict__");
+    state["exports"] = nb::dict();
+    state["classes"] = nb::dict();
+    state["_invoke_id"] = nb::cpp_function([](uint64_t registry, uint64_t serial, nb::tuple args) {
+        return dispatch(args, [&](const reflection_api& api, auto data, auto count, Result* out) {
+            return api.invoke_id({registry, serial}, data, count, receive, out);
+        });
+    });
+    state["_method"] = nb::cpp_function([](nb::handle obj, const std::string& name, nb::tuple args) {
+        return dispatch(args, [&](const reflection_api& api, auto data, auto count, Result* out) {
+            return api.invoke_method(native_value(obj).handle, name.c_str(), data, count, receive, out);
+        });
+    });
+    state["_get"] = nb::cpp_function([](nb::handle obj, const std::string& name) {
+        return dispatch(nb::make_tuple(), [&](const reflection_api& api, auto, auto, Result* out) {
+            return api.get(native_value(obj).handle, name.c_str(), receive, out);
+        });
+    });
+    state["_set"] = nb::cpp_function([](nb::handle obj, const std::string& name, nb::object value) {
+        return dispatch(nb::make_tuple(value), [&](const reflection_api& api, auto data, auto, Result* out) {
+            return api.set(native_value(obj).handle, name.c_str(), data, receive, out);
+        });
+    });
+    nb::exec(factory_source, state);
+    module.attr("_reflection") = state;
+    refresh(module);
 }
 
 void refresh_dynamic_bindings() {
-    if (g_module == nullptr) {
-        return;
-    }
-    // Refresh runs at module init (GIL held) and may run later from C++ after a plugin registers
-    // functions; Ensure is recursive-safe, so pay for it only when the caller does not hold it.
-    const bool already_held = PyGILState_Check() != 0;
-    const PyGILState_STATE gil = already_held ? PyGILState_LOCKED : PyGILState_Ensure();
-    const auto release_gil = [&] {
-        if (!already_held) PyGILState_Release(gil);
-    };
-
-    try {
-        // Dotted names become namespaces: CoronaEngine.scene.create(...). The registry keeps the
-        // names, so nothing here is handwritten per interface.
-        nb::object types = nb::module_::import_("types");
-        std::map<std::string, nb::object> groups;
-        std::vector<std::string> group_names;
-        for (const auto& function : dynamic_names()) {
-            const auto dot = function.find('.');
-            if (dot == std::string::npos) {
-                if (!is_identifier(function)) {
-                    continue;
-                }
-                const std::string name = function;
-                (*g_module).attr(name.c_str()) = nb::cpp_function(
-                    [name](nb::args arguments) { return dispatch(name, arguments); });
-                continue;
-            }
-            const std::string group = function.substr(0, dot);
-            const std::string leaf = function.substr(dot + 1);
-            if (!is_identifier(group) || !is_identifier(leaf)) {
-                continue;
-            }
-            auto it = groups.find(group);
-            if (it == groups.end()) {
-                it = groups.emplace(group, types.attr("SimpleNamespace")()).first;
-                group_names.push_back(group);
-            }
-            const std::string name = function;
-            it->second.attr(leaf.c_str()) = nb::cpp_function(
-                [name](nb::args arguments) { return dispatch(name, arguments); },
-                nb::name(leaf.c_str()));
-        }
-
-        for (auto& [group, namespace_object] : groups) {
-            (*g_module).attr(group.c_str()) = namespace_object;
-        }
-
-        for (const std::string& stale : g_namespace_groups) {
-            if (groups.find(stale) != groups.end()) {
-                continue;
-            }
-            if (PyObject_DelAttrString(g_module->ptr(), stale.c_str()) != 0) {
-                PyErr_Clear();
-            }
-        }
-        g_namespace_groups = std::move(group_names);
-    } catch (...) {
-        release_gil();
-        throw;
-    }
-    release_gil();
+    if (!Py_IsInitialized()) return;
+    nb::gil_scoped_acquire gil;
+    if (auto* module = PyDict_GetItemString(PyImport_GetModuleDict(), "CoronaEngine"))
+        refresh(nb::handle(module));
 }
 
 }  // namespace Corona::Script::Python

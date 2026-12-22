@@ -1,24 +1,36 @@
 // 端到端：注册函数 → 启动解释器 → 经 nanobind 派发调用，校验转换与错误路径。
 //
-// 这里不 import 模块：模块入口编译在 UI 目标里、运行需要 CEF 运行时。派发逻辑与模块的
-// dynamic_call 是同一个函数，所以覆盖到的是真实路径。
-
-#include <host/host_dynamic.h>
-#include "dynamic_bindings.h"
-#include <host/plugin_host/plugin_host.h>
-#include <host/script/plugin_runtime.h>
-
-#include <nanobind/nanobind.h>
-#include <nanobind/stl/string.h>
+// 使用独立 Python 模块测试真实的宿主反射表和自动绑定。
 
 #include <Python.h>
+#include <host/host_dynamic.h>
+#include <host/plugin_host/plugin_host.h>
+#include <host/script/plugin_runtime.h>
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
 
 #include <cstdio>
 #include <string>
 
+#include "dynamic_bindings.h"
+
 namespace nb = nanobind;
+extern "C" PyObject* PyInit_CoronaEngine();
 
 namespace {
+
+struct Counter {
+    int value{};
+    int read() const { return value; }
+    void write(int n) { value = n; }
+    int add(int n) { return value += n; }
+};
+struct Point {
+    int x;
+};
+enum class Mode : int32_t { Back = -1,
+                            Forward = 1 };
+std::shared_ptr<Counter> counter = std::make_shared<Counter>();
 
 int g_failures = 0;
 
@@ -59,15 +71,22 @@ int main() {
     auto ping = Corona::Host::register_host_dynamic_functions(registry);
     check(ping.ok(), "register host ping");
     Registration batch;
-    batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
-        .param("a").param("b", std::int64_t{10}).expose_to_scripts();
-    batch.function("echo_unsigned", +[](std::uint64_t n) { return n; })
-        .param("n").expose_to_scripts();
+    batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; }).param("a").param("b", std::int64_t{10}).expose_to_scripts();
+    batch.function("echo_unsigned", +[](std::uint64_t n) { return n; }).param("n").expose_to_scripts();
+    batch.enumeration<Mode>("demo.Mode").expose_to_scripts().value("Back", Mode::Back).value("Forward", Mode::Forward);
+    batch.value_type<Point>("demo.Point").expose_to_scripts().field("x", &Point::x).expose_to_scripts().meta("unit", "px");
+    batch.object_type<Counter>("demo.Counter").expose_to_scripts().property("value", &Counter::read, &Counter::write).expose_to_scripts().property("current", &Counter::read).expose_to_scripts().method("add", &Counter::add).param("n", 1).expose_to_scripts().method("hidden", &Counter::read);
+    batch.function("demo.counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); }).expose_to_scripts();
+    batch.function("demo.point", +[](int x) { return Point{x}; }).param("x").expose_to_scripts();
+    batch.function("demo.copy", +[](Point p) { return p; }).param("p").expose_to_scripts();
+    batch.function("demo.nested.mode", +[](Mode m) { return m; }).param("mode", Mode::Back).meta("group", "test").expose_to_scripts();
+    batch.function("demo.mix", +[](int a, int b) { return a + b; }).param("a", 8).param("b").expose_to_scripts();
+    batch.function("demo.json", +[](JsonText value) { return value; }).param("value").expose_to_scripts();
     auto functions = registry.commit(std::move(batch));
     check(functions.ok(), "register sum");
 
+    check(PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine) == 0, "register module");
     Py_Initialize();
-
 
     // 字符串往返。
     {
@@ -122,6 +141,79 @@ int main() {
         check(nb::cast<std::string>(result) == std::string("pong: a\0b", 9), "embedded NUL round trip");
     }
 
+    check(PyRun_SimpleString(R"py(
+import CoronaEngine as ce
+import inspect
+assert ce.demo.mix(b=3) == 11
+assert inspect.signature(ce.demo.mix).parameters['b'].kind is inspect.Parameter.KEYWORD_ONLY
+assert ce.demo.json({"data": [1, 2]}) == {"data": [1, 2]}
+assert hasattr(ce.demo, 'Counter'), 'missing generated object class'
+assert ce.sum(b=3, a=4) == 7 and ce.sum(3) == 13
+assert inspect.signature(ce.sum).parameters['b'].default == 10
+assert inspect.signature(ce.sum).return_annotation is int
+f = ce.demo.nested.mode
+assert f.__metadata__['group'] == 'test'
+assert inspect.signature(f).parameters['mode'].default is ce.demo.Mode.Back
+assert ce.demo.Mode.Back.value == -1
+assert f() is ce.demo.Mode.Back and f(mode=ce.demo.Mode.Forward) is ce.demo.Mode.Forward
+p = ce.demo.point(x=4)
+assert isinstance(p, ce.demo.Point) and p.x == 4
+q = ce.demo.copy(p)
+p.x = 7
+assert q.x == 4 and ce.dynamic_call('demo.copy', p).x == 7
+obj = ce.demo.counter()
+assert isinstance(obj, ce.demo.Counter) and not hasattr(obj, 'hidden')
+obj.value = 8
+assert obj.add() == 9 and obj.add(n=3) == 12 and obj.current == 12
+try:
+    obj.current = 0
+except AttributeError:
+    pass
+else:
+    raise AssertionError('wrote read-only property')
+old_sum = ce.sum
+)py") == 0,
+          "reflected Python types, methods and signatures");
+    Corona::Script::Python::refresh_dynamic_bindings();
+    check(PyRun_SimpleString(R"py(
+assert isinstance(obj, ce.demo.Counter) and isinstance(p, ce.demo.Point)
+assert f() is ce.demo.Mode.Back
+assert ce.demo.Point.x.fget.__metadata__["unit"] == "px"
+assert ce.demo.copy(p).x == 7
+)py") == 0,
+          "preserve registered type identity on refresh");
+    counter.reset();
+    check(PyRun_SimpleString(R"py(
+try:
+    obj.value
+except ReferenceError:
+    pass
+else:
+    raise AssertionError('expired weak reference')
+)py") == 0,
+          "expired object is rejected");
+    functions.reset();
+    Corona::Script::Python::refresh_dynamic_bindings();
+    check(PyRun_SimpleString(R"py(
+assert not hasattr(ce, 'sum') and not hasattr(ce, 'demo')
+assert ce.ping('ok') == 'pong: ok'
+)py") == 0,
+          "remove stale globals and namespaces");
+    Registration replacement;
+    replacement.function("sum", +[] { return 42; }).expose_to_scripts();
+    auto new_functions = registry.commit(std::move(replacement));
+    check(new_functions.ok(), "re-register same name");
+    Corona::Script::Python::refresh_dynamic_bindings();
+    check(PyRun_SimpleString(R"py(
+assert ce.sum() == 42
+try:
+    old_sum(1)
+except ValueError:
+    pass
+else:
+    raise AssertionError('old function silently rebound')
+)py") == 0,
+          "cached functions remain bound to registration IDs");
     if (g_failures == 0) {
         std::printf("PythonDynamicBindingTests: all checks passed\n");
     }
