@@ -51,7 +51,8 @@ set_tests_properties(VisionReblurTests PROPERTIES
 
 if(TARGET vision-reblur-scheduler)
     add_executable(corona_vision_reblur_edsl_tests test_vision_reblur_edsl.cpp)
-    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
+    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/vision "${reblur_shader_headers}")
     target_link_libraries(corona_vision_reblur_edsl_tests PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
     add_test(NAME VisionReblurEdslTests COMMAND corona_vision_reblur_edsl_tests)
@@ -60,7 +61,8 @@ if(TARGET vision-reblur-scheduler)
         RUN_SERIAL TRUE TIMEOUT 900)
 
     add_executable(corona_vision_reblur_replay test_vision_reblur_replay.cpp)
-    target_include_directories(corona_vision_reblur_replay PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
+    target_include_directories(corona_vision_reblur_replay PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/vision "${reblur_shader_headers}")
     target_link_libraries(corona_vision_reblur_replay PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
 

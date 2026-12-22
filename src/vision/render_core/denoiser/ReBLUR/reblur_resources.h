@@ -1,5 +1,5 @@
 #pragma once
-#include "edsl_nrd_params.h"
+#include "reblur_params.h"
 
 namespace vision::reblur::edsl {
 enum class Format { R8Unorm, RG8Unorm, R16Float, R16Uint, R32Float, R32Uint, RGBA16Float, RGB10A2Unorm };

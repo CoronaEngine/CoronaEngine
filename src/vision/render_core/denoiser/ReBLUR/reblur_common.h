@@ -1,19 +1,19 @@
 #pragma once
-#include "edsl_nrd_params.h"
+#include "reblur_params.h"
 #include "dsl/api/external.h"
-#include OCARINA_SLANG(nrd_arithmetic.slang)
+#include OCARINA_SLANG(reblur_arithmetic.slang)
 #include <array>
 namespace vision::reblur::edsl {
-using NrdArithmetic = ocarina::shader_library::nrd_arithmetic_slang;
-inline Float nrd_round_mul(const Float &a, const Float &b) {
-    return NrdArithmetic::nrd_round_mul(a, b);
+using ReblurArithmetic = ocarina::shader_library::reblur_arithmetic_slang;
+inline Float reblur_round_mul(const Float &a, const Float &b) {
+    return ReblurArithmetic::reblur_round_mul(a, b);
 }
-inline Float nrd_round_add(const Float &a, const Float &b) {
-    return NrdArithmetic::nrd_round_add(a, b);
+inline Float reblur_round_add(const Float &a, const Float &b) {
+    return ReblurArithmetic::reblur_round_add(a, b);
 }
 
-inline constexpr float NRD_EPS = 1e-6f;
-inline constexpr float NRD_NORMAL_ENCODING_ERROR = .75f / 255.f;
+inline constexpr float REBLUR_EPS = 1e-6f;
+inline constexpr float REBLUR_NORMAL_ENCODING_ERROR = .75f / 255.f;
 inline constexpr float REBLUR_MAX_ACCUM_FRAME_NUM = 63.f;
 
 // Ocarina's native lerp places the interpolation factor first.
@@ -47,15 +47,15 @@ inline Float4 IsInScreenBilinear(Float2 origin, Float2 size) {
     Float4 r = make_float4(p >= 0.f) * make_float4(p < make_float4(size, size));
     return make_float4(r.x, r.z, r.x, r.z) * make_float4(r.y, r.y, r.w, r.w);
 }
-inline Float3 _NRD_SafeNormalize(Float3 v) { return v * rsqrt(dot(v, v) + 1e-9f); }
-inline Float2 _NRD_EncodeUnitVector(Float3 v, bool signedEncoding = false) {
+inline Float3 REBLUR_SafeNormalize(Float3 v) { return v * rsqrt(dot(v, v) + 1e-9f); }
+inline Float2 REBLUR_EncodeUnitVector(Float3 v, bool signedEncoding = false) {
     v /= dot(abs(v), make_float3(1.f));
     Float2 signs = select(v.xy().decay() >= make_float2(0.f), Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});
     Float2 oct = (1.f - abs(v.yx())) * signs;
     Float2 p = select(v.z >= 0.f, Float2{v.xy()}, oct);
     return signedEncoding ? p : p * .5f + .5f;
 }
-inline Float3 _NRD_DecodeUnitVector(Float2 p, bool signedEncoding = false, bool normalizeResult = false) {
+inline Float3 REBLUR_DecodeUnitVector(Float2 p, bool signedEncoding = false, bool normalizeResult = false) {
     if (!signedEncoding) p = p * 2.f - 1.f;
     Float3 n = make_float3(p, 1.f - abs(p.x) - abs(p.y));
     Float t = saturate(-n.z);
@@ -63,24 +63,24 @@ inline Float3 _NRD_DecodeUnitVector(Float2 p, bool signedEncoding = false, bool 
     n = make_float3(n.xy() - t * signs, n.z);
     return normalizeResult ? normalize(n) : n;
 }
-inline Float4 NRD_FrontEnd_UnpackNormalAndRoughness(Float4 p, Float &material) {
+inline Float4 REBLUR_FrontEnd_UnpackNormalAndRoughness(Float4 p, Float &material) {
     material = p.w * 3.f;
-    return make_float4(_NRD_SafeNormalize(_NRD_DecodeUnitVector(p.xy())), p.z);
+    return make_float4(REBLUR_SafeNormalize(REBLUR_DecodeUnitVector(p.xy())), p.z);
 }
-inline Float4 NRD_FrontEnd_UnpackNormalAndRoughness(Float4 p) { Float material; return NRD_FrontEnd_UnpackNormalAndRoughness(p, material); }
-inline Float4 NRD_FrontEnd_PackNormalAndRoughness(Float3 n, Float roughness, Float material) { return make_float4(_NRD_EncodeUnitVector(n), roughness, saturate(material / 3.f)); }
-inline Float _NRD_Luminance(Float3 color) { return dot(color, make_float3(.2126f, .7152f, .0722f)); }
-inline Float3 _NRD_LinearToYCoCg(Float3 color) { return make_float3(dot(color, make_float3(.25f, .5f, .25f)), dot(color, make_float3(.5f, 0.f, -.5f)), dot(color, make_float3(-.25f, .5f, -.25f))); }
-inline Float3 _NRD_YCoCgToLinear(Float3 color) { Float t = color.x - color.z; return max(make_float3(t + color.y, color.x + color.z, t - color.y), make_float3(0.f)); }
+inline Float4 REBLUR_FrontEnd_UnpackNormalAndRoughness(Float4 p) { Float material; return REBLUR_FrontEnd_UnpackNormalAndRoughness(p, material); }
+inline Float4 REBLUR_FrontEnd_PackNormalAndRoughness(Float3 n, Float roughness, Float material) { return make_float4(REBLUR_EncodeUnitVector(n), roughness, saturate(material / 3.f)); }
+inline Float REBLUR_Luminance(Float3 color) { return dot(color, make_float3(.2126f, .7152f, .0722f)); }
+inline Float3 REBLUR_LinearToYCoCg(Float3 color) { return make_float3(dot(color, make_float3(.25f, .5f, .25f)), dot(color, make_float3(.5f, 0.f, -.5f)), dot(color, make_float3(-.25f, .5f, -.25f))); }
+inline Float3 REBLUR_YCoCgToLinear(Float3 color) { Float t = color.x - color.z; return max(make_float3(t + color.y, color.x + color.z, t - color.y), make_float3(0.f)); }
 inline Float _REBLUR_GetHitDistanceNormalization(Float z, Float4 params, Float roughness) { return ocarina::fma(abs(z), params.y, params.x) * Lerp(1.f, params.z, saturate(exp2(params.w * roughness * roughness))); }
 inline Float HitDistanceNormalization(Float z, Float4 params, Float roughness) { return _REBLUR_GetHitDistanceNormalization(z, params, roughness); }
 inline Float4 PackRadiance(Float3 rgb, Float normalizedHit) {
     rgb = select(any(ocarina::isnan(rgb)) || any(ocarina::isinf(rgb)), Float3{make_float3(0.f)}, clamp(rgb, make_float3(0.f), make_float3(65504.f)));
     normalizedHit = select(ocarina::isnan(normalizedHit) || ocarina::isinf(normalizedHit), 0.f, saturate(normalizedHit));
-    return make_float4(_NRD_LinearToYCoCg(rgb), normalizedHit);
+    return make_float4(REBLUR_LinearToYCoCg(rgb), normalizedHit);
 }
-inline Float3 UnpackRadiance(Float4 encoded) { return _NRD_YCoCgToLinear(encoded.xyz()); }
-inline Float4 PackNormalRoughness(Float3 normal, Float roughness, Float material) { return NRD_FrontEnd_PackNormalAndRoughness(normal, roughness, material); }
+inline Float3 UnpackRadiance(Float4 encoded) { return REBLUR_YCoCgToLinear(encoded.xyz()); }
+inline Float4 PackNormalRoughness(Float3 normal, Float roughness, Float material) { return REBLUR_FrontEnd_PackNormalAndRoughness(normal, roughness, material); }
 
 inline Float3 RotateVector(Float4x4 m, Float3 v) { return make_float3x3(m) * v; }
 inline Float3 RotateVector(Float3x3 m, Float3 v) { return m * v; }
@@ -107,7 +107,7 @@ inline Float GetSpecularDominantFactor(Float NoV, Float roughness) {
     Float complement = ocarina::fma(-.298475f, logarithm, 1.f);
     return saturate(ocarina::fma(pow(saturate(1.f - NoV), 10.8649f), complement, a));
 }
-inline Float3 GetSpecularDominantDirectionWithFactor(Float3 n, Float3 v, Float f) { return normalize(Lerp(n, NrdArithmetic::nrd_reflect(-v, n), f)); }
+inline Float3 GetSpecularDominantDirectionWithFactor(Float3 n, Float3 v, Float f) { return normalize(Lerp(n, ReblurArithmetic::reblur_reflect(-v, n), f)); }
 inline Float4 GetSpecularDominantDirection(Float3 n, Float3 v, Float roughness) { Float f = GetSpecularDominantFactor(abs(dot(n, v)), roughness); return make_float4(GetSpecularDominantDirectionWithFactor(n, v, f), f); }
 // Reuse the identical dominant direction across TA hit-distance reprojections.
 inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x, Float3 prev, Float3 n, Float3 v) {
@@ -118,13 +118,13 @@ inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x,
     Float3 ray = d.xyz() * hit;
     // Match the original mul(basis, ray) intrinsic. The generic DSL matrix
     // operator introduces a transpose and changes its floating-point lowering.
-    Float3 object = NrdArithmetic::to_local(make_float3x3(t, binormal, n), ray);
+    Float3 object = ReblurArithmetic::to_local(make_float3x3(t, binormal, n), ray);
     object.z = -object.z;
     Float mag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
-    mag = nrd_round_mul(mag, 1.f / ocarina::fma(f, max(curvature, 0.f), 1.f));
+    mag = reblur_round_mul(mag, 1.f / ocarina::fma(f, max(curvature, 0.f), 1.f));
     Float3 iw = v * length(object * mag);
-    Float closeness = saturate(length(iw) / (hit + NRD_EPS));
+    Float closeness = saturate(length(iw) / (hit + REBLUR_EPS));
     return Lerp(prev, x, closeness * d.w) - iw * d.w;
 }
 inline Float3 GetXvirtual(const Var<SharedConstants> &, Float hit, Float curvature, Float3 x, Float3 prev, Float3 n, Float3 v, Float roughness) {
@@ -139,7 +139,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
                               std::array<Float, 63> &values) {
     Float NoV = abs(dot(n, v));
     Float factor = GetSpecularDominantFactor(NoV, roughness);
-    Float3 reflection = NrdArithmetic::nrd_reflect(-v, n);
+    Float3 reflection = ReblurArithmetic::reblur_reflect(-v, n);
     Float3 mixed = Lerp(n, reflection, factor);
     Float3 direction = normalize(mixed);
     Float4 d = make_float4(direction, factor);
@@ -148,7 +148,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
     Float3 t = make_float3(ocarina::fma(nxsz * n.x, a, -1.f), sz * b, nxsz);
     Float3 binormal = make_float3(b, ocarina::fma(n.y, ya, -sz), n.y);
     Float3 ray = d.xyz() * hit;
-    Float3 object = NrdArithmetic::to_local(make_float3x3(t, binormal, n), ray);
+    Float3 object = ReblurArithmetic::to_local(make_float3x3(t, binormal, n), ray);
     object.z = -object.z;
     Float initialMag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
@@ -158,7 +158,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
     Float imageLength = length(image);
     Float3 iw = v * imageLength;
     Float iwLength = length(iw);
-    Float closeness = saturate(iwLength / (hit + NRD_EPS));
+    Float closeness = saturate(iwLength / (hit + REBLUR_EPS));
     Float3 origin = Lerp(prev, x, closeness * d.w);
     Float3 result = origin - iw * d.w;
     const std::array<Float, 61> captured{
@@ -173,7 +173,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
     for (uint index = 0u; index != captured.size(); ++index) values[index] = captured[index];
     return result;
 }
-inline Float GetNormalWeightParam(Float accum, Float fraction, Float roughness = 1.f) { Float volume = .75f * Lerp(fraction, 1.f, accum); return 1.f / max(atan(GetSpecularLobeTanHalfAngle(roughness, volume)), NRD_NORMAL_ENCODING_ERROR); }
+inline Float GetNormalWeightParam(Float accum, Float fraction, Float roughness = 1.f) { Float volume = .75f * Lerp(fraction, 1.f, accum); return 1.f / max(atan(GetSpecularLobeTanHalfAngle(roughness, volume)), REBLUR_NORMAL_ENCODING_ERROR); }
 inline Float2 GetGeometryWeightParams(Float sensitivity, Float frustum, Float3 x, Float3 n, Float) { Float a = 1.f / (sensitivity * frustum); return make_float2(a, -dot(n, x) * a); }
 inline Float2 GetHitDistanceWeightParams(Float hit, Float accum, Float roughness = 1.f) { Float norm = Lerp(.0005f, 1.f, min(accum, GetSpecMagicCurve(roughness))); Float a = 1.f / norm; return make_float2(a, -hit * a); }
 inline Float2 GetRoughnessWeightParams(Float roughness, Float fraction, Float sensitivity = .01f) { Float a = 1.f / Lerp(sensitivity, 1.f, saturate(roughness * fraction)); return make_float2(a, -roughness * a); }
@@ -193,13 +193,13 @@ inline Float2 UnpackData2(Uint p, Uint &bits, Bool &catrom) { bits = p & 255u; c
 inline Float GetMinAllowedLimitForHitDistNonLinearAccumSpeed(const Var<SharedConstants> &c, Float roughness) { return 1.f / ocarina::fma(.5f * GetSpecMagicCurve(roughness), c.gMaxAccumulatedFrameNum, 1.f); }
 inline Float GetFadeBasedOnAccumulatedFrames(const Var<SharedConstants> &c, Float accum) { return LinearStep(c.gHistoryFixFrameNum * 2.f / 3.f + 1e-6f, c.gHistoryFixFrameNum * 4.f / 3.f + 2e-6f, accum); }
 inline Float GetNonLinearAccumSpeed(const Var<SharedConstants> &c, Float accum, Float maximum, Float confidence, Bool hasData) { Float f = max(1.f - confidence, 1.f / (1.f + min(accum, maximum))); return select(hasData, f, f * Lerp(1.f - c.gCheckerboardResolveAccumSpeed, 1.f, f)); }
-inline Float RemapRoughnessToResponsiveFactor(const Var<SharedConstants> &c, Float roughness) { return SmoothStep01((roughness + NRD_EPS) / (c.gResponsiveAccumulationRoughnessThreshold + NRD_EPS)); }
+inline Float RemapRoughnessToResponsiveFactor(const Var<SharedConstants> &c, Float roughness) { return SmoothStep01((roughness + REBLUR_EPS) / (c.gResponsiveAccumulationRoughnessThreshold + REBLUR_EPS)); }
 inline Float GetLuma(Float4 value) { return value.x; }
 inline Float ExtractHitDist(Float4 value) { return value.w; }
-inline Float GetLumaScale(Float oldLuma, Float newLuma) { return (newLuma + NRD_EPS) / (oldLuma + NRD_EPS); }
+inline Float GetLumaScale(Float oldLuma, Float newLuma) { return (newLuma + REBLUR_EPS) / (oldLuma + REBLUR_EPS); }
 inline Float4 ChangeLuma(Float4 value, Float newLuma) { return make_float4(value.xyz() * GetLumaScale(value.x, newLuma), value.w); }
-inline Float4 ClampNegativeToZero(Float4 value) { return make_float4(_NRD_LinearToYCoCg(_NRD_YCoCgToLinear(value.xyz())), saturate(value.w)); }
+inline Float4 ClampNegativeToZero(Float4 value) { return make_float4(REBLUR_LinearToYCoCg(REBLUR_YCoCgToLinear(value.xyz())), saturate(value.w)); }
 inline Float4 MixHistoryAndCurrent(const Var<SharedConstants> &c, Float4 history, Float4 current, Float f, Float roughness = 1.f) { return make_float4(Lerp(history.xyz(), current.xyz(), f), Lerp(history.w, current.w, max(f, GetMinAllowedLimitForHitDistNonLinearAccumSpeed(c, roughness)))); }
-inline Float ComputeAntilag(const Var<SharedConstants> &c, Float history, Float rawMomentSum, Float sigma, Float accum) { Float s = sigma * c.gAntilagParams.x; Float hc = clamp(history, ocarina::fma(rawMomentSum, 1.f / 9.f, -s), ocarina::fma(rawMomentSum, 1.f / 9.f, s)); Float d = abs(history - hc) / (max(history, hc) + NRD_EPS); Float magic = c.gAntilagParams.y * c.gFramerateScale * c.gFramerateScale; return 1.f / (1.f + d * accum / magic); }
+inline Float ComputeAntilag(const Var<SharedConstants> &c, Float history, Float rawMomentSum, Float sigma, Float accum) { Float s = sigma * c.gAntilagParams.x; Float hc = clamp(history, ocarina::fma(rawMomentSum, 1.f / 9.f, -s), ocarina::fma(rawMomentSum, 1.f / 9.f, s)); Float d = abs(history - hc) / (max(history, hc) + REBLUR_EPS); Float magic = c.gAntilagParams.y * c.gFramerateScale * c.gFramerateScale; return 1.f / (1.f + d * accum / magic); }
 inline Float2 GetTemporalAccumulationParams(const Var<SharedConstants> &c, Float screenQuality, Float accum) { Float w = screenQuality; w *= accum / (1.f + accum); return make_float2(w, 1.f + 3.f * c.gFramerateScale * w); }
 }

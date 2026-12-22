@@ -1,5 +1,5 @@
-#include "edsl_nrd_common.h"
-#include "edsl_nrd_resources.h"
+#include "reblur_common.h"
+#include "reblur_resources.h"
 #include <cstdlib>
 #include <string_view>
 
@@ -73,7 +73,7 @@ PassShader compile_history_fix(Device &device) {
         $if(z > c.gDenoisingRange) { $return(); };
 
         Float material;
-        Float4 nr = NRD_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), material);
+        Float4 nr = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), material);
         Float3 n = nr.xyz();
         Float roughness = nr.w;
         Float frustum = GetFrustumSize(c.gMinRectDimMulUnproject, c.gOrthoMode, z);
@@ -86,7 +86,7 @@ PassShader compile_history_fix(Device &device) {
         Float2 frames = cached_frames.read(shared_index(shared_pos));
         Float2 frame_average = frames;
         Float2 frame_weight = make_float2(1.f);
-        Float inverse_fix = 1.f / (c.gHistoryFixFrameNum + NRD_EPS);
+        Float inverse_fix = 1.f / (c.gHistoryFixFrameNum + REBLUR_EPS);
         $for(Int x = -1; x < 2; ++x) {
             $for(Int y = -1; y < 2; ++y) {
                 $if(x != 0 || y != 0) {
@@ -129,7 +129,7 @@ PassShader compile_history_fix(Device &device) {
                             Int2 tap = clamp(pixel + make_int2(x, y) * stride_i, make_int2(0), c.gRectSizeMinusOne);
                             Float tap_z = UnpackViewZ(c, depth.read_in_bounds(tap));
                             Float tap_material;
-                            Float4 tap_nr = NRD_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(tap), tap_material);
+                            Float4 tap_nr = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(tap), tap_material);
                             Float angle = AcosApprox(dot(tap_nr.xyz(), n));
                             Float3 tap_x = ReconstructViewPosition(tap_uv, c.gFrustum, tap_z, c.gOrthoMode);
                             Float w = IsInScreenNearest(tap_uv);
@@ -193,7 +193,7 @@ PassShader compile_history_fix(Device &device) {
             auto &cached_luma = specular ? cached_spec_luma : cached_diff_luma;
             Float center = cached_luma.read(luma_index(luma_pos));
             Float moment1 = center, moment2 = center * center;
-            Float f = saturate(accum / (c.gHistoryFixFrameNum + NRD_EPS));
+            Float f = saturate(accum / (c.gHistoryFixFrameNum + REBLUR_EPS));
             if (specular) f = Lerp(1.f, f, magic);
             center = Lerp(GetLuma(signal), center, f);
             output_fast.write_in_bounds(pixel, center);
@@ -222,13 +222,13 @@ PassShader compile_history_fix(Device &device) {
                     };
                 };
                 Float raw_m1 = m1;
-                m1 = nrd_round_mul(m1, 1.f / 72.f);
+                m1 = reblur_round_mul(m1, 1.f / 72.f);
                 Float sigma = sqrt(abs(ocarina::fma(m2, 1.f / 72.f, -(m1 * m1)))) * 2.f;
                 luma = clamp(luma, ocarina::fma(raw_m1, 1.f / 72.f, -sigma),
                              ocarina::fma(raw_m1, 1.f / 72.f, sigma));
             };
             Float raw_moment1 = moment1;
-            moment1 = nrd_round_mul(moment1, 1.f / 25.f);
+            moment1 = reblur_round_mul(moment1, 1.f / 25.f);
             Float sigma = sqrt(abs(ocarina::fma(moment2, 1.f / 25.f, -(moment1 * moment1)))) * 2.f;
             Float clamped_luma = clamp(luma, ocarina::fma(raw_moment1, 1.f / 25.f, -sigma),
                                        ocarina::fma(raw_moment1, 1.f / 25.f, sigma));

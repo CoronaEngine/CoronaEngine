@@ -1,5 +1,5 @@
 #pragma once
-#include "render_core/denoiser/ReBLUR/edsl_nrd_params.h"
+#include "render_core/denoiser/ReBLUR/reblur_params.h"
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 namespace vision::reblur::edsl {
-// Exercise both the NRD opt-in and default placement with queued arguments.
+// Exercise both the ReBLUR opt-in and default placement with queued arguments.
 // Consecutive UBO dispatches require a new dynamic offset without rebinding the
 // pipeline; the BDA interleaves exercise mixed arena alignment and set layouts.
 inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) {
@@ -30,11 +30,11 @@ inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) 
     std::array<SharedConstants, 2> bda_values{
         parameters_for(1000.f, 6u, 33.f), parameters_for(2000.f, 8u, 34.f)};
     SharedConstants mutable_value = parameters_for(0.f, 10u, 23.f);
-    auto output = device.create_buffer<float4>(count, "NRD UBO mixed parameter semantics");
+    auto output = device.create_buffer<float4>(count, "ReBLUR UBO mixed parameter semantics");
     std::array<float4, count> actual;
     actual.fill(make_float4(std::numeric_limits<float>::quiet_NaN()));
 
-    Kernel readonly_nrd = [](Var<SharedConstants> value, BufferVar<float4> out) {
+    Kernel readonly_reblur = [](Var<SharedConstants> value, BufferVar<float4> out) {
         configure_block(1u);
         const auto &p = value;
         Uint slot = p.gFrameIndex;
@@ -52,17 +52,17 @@ inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) 
         out.write(slot, frustum);
         out.write(slot + 1u, matrix_and_range);
     };
-    Kernel mutated_nrd = [](Var<SharedConstants> p, BufferVar<float4> out) {
+    Kernel mutated_reblur = [](Var<SharedConstants> p, BufferVar<float4> out) {
         configure_block(1u);
         Float before = p.gFrustum.x;
         p.gFrustum.x += 7.f;
         out.write(p.gFrameIndex, make_float4(before, p.gFrustum.x, p.gFrustum.y, p.gDenoisingRange));
         out.write(p.gFrameIndex + 1u, p.gFrustum);
     };
-    auto ubo_shader = device.compile(readonly_nrd, "NRD-EDSL-REBLUR-ParameterContract-Readonly",
+    auto ubo_shader = device.compile(readonly_reblur, "NRD-EDSL-REBLUR-ParameterContract-Readonly",
                                      {.prefer_uniform_arguments = true});
     auto bda_shader = device.compile(readonly_bda, "parameter-contract-bda-interleave");
-    auto mutable_shader = device.compile(mutated_nrd, "NRD-EDSL-REBLUR-ParameterContract-Mutated",
+    auto mutable_shader = device.compile(mutated_reblur, "NRD-EDSL-REBLUR-ParameterContract-Mutated",
                                          {.prefer_uniform_arguments = true});
     stream << output.upload(actual.data())
            << ubo_shader(ubo_values[0], output).dispatch(1u)
@@ -85,13 +85,13 @@ inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) 
     for (uint row = 0u; row != count; ++row) {
         for (uint component = 0u; component != 4u; ++component) {
             if (!std::isfinite(actual[row][component]) || actual[row][component] != expected[row][component]) {
-                std::cerr << "NRD UBO parameter contract row=" << row << " component=" << component
+                std::cerr << "ReBLUR UBO parameter contract row=" << row << " component=" << component
                           << " actual=" << actual[row][component] << " expected=" << expected[row][component] << '\n';
-                throw std::runtime_error("NRD UBO/BDA snapshots or local mutations differ");
+                throw std::runtime_error("ReBLUR UBO/BDA snapshots or local mutations differ");
             }
         }
     }
-    std::cout << "PASS: NRD UBO/BDA parameter contract 3 queued UBO snapshots / 2 BDA interleaves / mutable UBO copy / 48 exact components\n";
+    std::cout << "PASS: ReBLUR UBO/BDA parameter contract 3 queued UBO snapshots / 2 BDA interleaves / mutable UBO copy / 48 exact components\n";
 }
 
 // Exercise generic parameter semantics in the already-configured ReBLUR target.

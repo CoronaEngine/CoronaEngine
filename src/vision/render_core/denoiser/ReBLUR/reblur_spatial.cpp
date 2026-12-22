@@ -1,5 +1,5 @@
-#include "edsl_nrd_common.h"
-#include "edsl_nrd_resources.h"
+#include "reblur_common.h"
+#include "reblur_resources.h"
 #include <cstdlib>
 
 namespace vision::reblur::edsl {
@@ -38,22 +38,22 @@ inline Float4 scale_rotation(Float4 rotation, Float2 scale) {
 inline Float4 prepass_dominant_direction(Float3 n, Float3 v, Float roughness) {
     Float factor = GetSpecularDominantFactor(abs(dot(n, v)), roughness);
     // Match the Native PrePass reflect/mix graph and its FP32 boundaries.
-    Float partial = nrd_round_add(
-        nrd_round_mul(n.x, v.x), nrd_round_mul(n.z, v.z));
+    Float partial = reblur_round_add(
+        reblur_round_mul(n.x, v.x), reblur_round_mul(n.z, v.z));
     Float reflection_dot = ocarina::fma(n.y, -v.y, -partial);
-    Float twice_dot = nrd_round_add(reflection_dot, reflection_dot);
+    Float twice_dot = reblur_round_add(reflection_dot, reflection_dot);
     Float3 delta = make_float3(
-        nrd_round_add(ocarina::fma(n.x, twice_dot, n.x), v.x),
-        nrd_round_add(ocarina::fma(n.y, twice_dot, n.y), v.y),
-        nrd_round_add(ocarina::fma(n.z, twice_dot, n.z), v.z));
+        reblur_round_add(ocarina::fma(n.x, twice_dot, n.x), v.x),
+        reblur_round_add(ocarina::fma(n.y, twice_dot, n.y), v.y),
+        reblur_round_add(ocarina::fma(n.z, twice_dot, n.z), v.z));
     Float3 mixed = ocarina::fma(make_float3(-factor), delta, n);
     Float length_squared = ocarina::fma(mixed.z, mixed.z,
-        ocarina::fma(mixed.x, mixed.x, nrd_round_mul(mixed.y, mixed.y)));
+        ocarina::fma(mixed.x, mixed.x, reblur_round_mul(mixed.y, mixed.y)));
     Float scale = rsqrt(length_squared);
     return make_float4(make_float3(
-        nrd_round_mul(mixed.x, scale),
-        nrd_round_mul(mixed.y, scale),
-        nrd_round_mul(mixed.z, scale)), factor);
+        reblur_round_mul(mixed.x, scale),
+        reblur_round_mul(mixed.y, scale),
+        reblur_round_mul(mixed.z, scale)), factor);
 }
 
 inline Int2 spatial_pixel(const Var<SharedConstants> &c, bool reversed) {
@@ -105,7 +105,7 @@ inline void kernel_basis(Float3 D, Float3 N, Float3 &T, Float3 &B) {
     T = make_float3(ocarina::fma(c * N.x, a, -1.f), sz * b, c);
     B = make_float3(b, ocarina::fma(N.y, ya, -sz), N.y);
     $if(abs(dot(D, N)) < .999f) {
-        Float3 R = NrdArithmetic::nrd_reflect(-D, N);
+        Float3 R = ReblurArithmetic::reblur_reflect(-D, N);
         T = normalize(cross(N, R));
         B = cross(R, T);
     };
@@ -141,7 +141,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
 
     Float material = 0.f;
     Float4 normal_packed = normals.read_in_bounds(pixel);
-    Float4 normal = NRD_FrontEnd_UnpackNormalAndRoughness(normal_packed, material);
+    Float4 normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normal_packed, material);
     Float3 N = normal.xyz();
     Float3 Nv = RotateVectorInverse(c.gViewToWorld, N);
     Float roughness = normal.w;
@@ -172,7 +172,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
             if (specular) {
                 if (stage == 0u && prepass_probe == 3u) {
                     Float factor = GetSpecularDominantFactor(abs(dot(Nv, Vv)), roughness);
-                    probe_reflection = NrdArithmetic::nrd_reflect(-Vv, Nv);
+                    probe_reflection = ReblurArithmetic::reblur_reflect(-Vv, Nv);
                     probe_mixed = Lerp(Nv, probe_reflection, factor);
                     Dv = make_float4(normalize(probe_mixed), factor);
                 } else if (stage == 0u) {
@@ -304,7 +304,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
                 Float2 uv_scaled = viewport_uv(c, uv);
                 Float sample_z = UnpackViewZ(c, view_z.sample(uv_scaled, false));
                 Float sample_material = 0.f;
-                Float4 sample_normal = NRD_FrontEnd_UnpackNormalAndRoughness(normals.sample(uv_scaled, false), sample_material);
+                Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.sample(uv_scaled, false), sample_material);
                 Float angle = spatial_angle(dot(N, sample_normal.xyz()));
                 Float3 sample_Xv = ReconstructViewPosition(uv, c.gFrustum, sample_z, c.gOrthoMode);
                 Float w = in_screen_weight(uv);
@@ -405,7 +405,7 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
                 Int2 q = origin + make_int2(entry % shared_width, entry / shared_width) - radius;
                 q = clamp(q, make_int2(0), c.gRectSizeMinusOne);
                 Float sample_z = UnpackViewZ(c, view_z.read_in_bounds(q));
-                Float4 sample_normal = NRD_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
+                Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
                 Float2 hit = make_float2(diffuse.read_in_bounds(q).w, specular.read_in_bounds(q).w);
                 cached_normals.write(entry, sample_normal);
                 cached_hit_view_z.write(entry, make_float3(hit, sample_z));

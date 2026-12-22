@@ -1,5 +1,5 @@
-#include "edsl_nrd_common.h"
-#include "edsl_nrd_resources.h"
+#include "reblur_common.h"
+#include "reblur_resources.h"
 #include "render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
 
 namespace vision::reblur::edsl {
@@ -232,8 +232,8 @@ void emit_composing_unpack(Var<Dispatch> &p, Var<Composition> &composition) {
             // These values previously crossed an FP32 buffer store before
             // composition. Keep each product rounded before the later sums.
             for (uint component = 0u; component != 3u; ++component) {
-                diffuse_rgb[component] = nrd_round_mul(diffuse_rgb[component], diffuse_factor[component]);
-                specular_rgb[component] = nrd_round_mul(specular_rgb[component], specular_factor[component]);
+                diffuse_rgb[component] = reblur_round_mul(diffuse_rgb[component], diffuse_factor[component]);
+                specular_rgb[component] = reblur_round_mul(specular_rgb[component], specular_factor[component]);
             }
             current_diffuse = diffuse_rgb; current_specular = specular_rgb;
             if constexpr (!restir) {
@@ -257,7 +257,7 @@ void emit_composing_unpack(Var<Dispatch> &p, Var<Composition> &composition) {
             }
         };
         if constexpr (restir) {
-            // Preserve both NRD's layer order and the original FP32 summation.
+            // Preserve both ReBLUR's layer order and the original FP32 summation.
             Float3 total;
             $if(composition.layer == 0u) { total = composition.bypass.read(index).xyz(); }
             $else { total = composition.output.read(index).xyz(); };
@@ -322,7 +322,7 @@ BatchedUnpackShader compile_unpack_batch(Device &device) {
         $if(composition.layered != 0u) {
             Float3 stable = composition.stable_radiance.read(index).xyz();
             for (uint component = 0u; component != 3u; ++component)
-                total[component] = nrd_round_mul(stable[component], composition.direct_factor);
+                total[component] = reblur_round_mul(stable[component], composition.direct_factor);
         };
         for (uint layer = 0u; layer != 3u; ++layer) {
             $if(layer < composition.layer_count) {
@@ -346,8 +346,8 @@ BatchedUnpackShader compile_unpack_batch(Device &device) {
                     Float3 diffuse_factor = max(diffuse_cache.xyz(), make_float3(1e-3f));
                     Float3 specular_factor = max(specular_cache.xyz(), make_float3(1e-3f));
                     for (uint component = 0u; component != 3u; ++component) {
-                        diffuse_rgb[component] = nrd_round_mul(diffuse_rgb[component], diffuse_factor[component]);
-                        specular_rgb[component] = nrd_round_mul(specular_rgb[component], specular_factor[component]);
+                        diffuse_rgb[component] = reblur_round_mul(diffuse_rgb[component], diffuse_factor[component]);
+                        specular_rgb[component] = reblur_round_mul(specular_rgb[component], specular_factor[component]);
                     }
                 };
                 total += diffuse_rgb + specular_rgb + composition.bypass.read(address).xyz();

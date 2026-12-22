@@ -117,7 +117,7 @@ inline Capture open_capture(const std::filesystem::path &root) {
 struct Frame {
     nrd::CommonSettings common{};
     nrd::ReblurSettings method{};
-    std::shared_ptr<PackedNrdInputs> inputs{std::make_shared<PackedNrdInputs>()};
+    std::shared_ptr<PackedReblurInputs> inputs{std::make_shared<PackedReblurInputs>()};
 };
 inline Frame read_frame(const Capture &capture, uint frame, uint layer, uint64_t &hash) {
     const auto directory = plane_path(capture.root, frame, layer);
@@ -218,11 +218,11 @@ inline void run(Device &device, Stream &stream, uint warmup, uint pause_ms) {
         std::strcmp(validation_option, "1") == 0, "REBLUR_REPLAY_VALIDATE_OUTPUTS must be 0 or 1");
     const bool validate_all_frames = !validation_option || std::strcmp(validation_option, "0") != 0;
     const std::filesystem::path output = output_path; std::filesystem::create_directories(output);
-    auto edsl = std::make_unique<EdslReblur>(device);
+    auto dispatcher = std::make_unique<ReblurDispatcher>(device);
     std::cout << "REBLUR packed-input replay backend=" << backend << " size=" << capture.size.x << 'x' << capture.size.y
               << " layers=3 warmup=" << warmup << " measure_frames=" << capture.frames - warmup
               << " frame_pause_ms=" << pause_ms << '\n'
-              << "Timing: NRD only; uploads/readbacks excluded; Pack/Unpack names are empty replay boundaries, not conversions.\n"
+              << "Timing: ReBLUR only; uploads/readbacks excluded; Pack/Unpack names are empty replay boundaries, not conversions.\n"
               << "Replay validation=" << (validate_all_frames ? "all_frames" : "final_frame_only")
               << " pacing=minimum_frame_start_interval_ms\n";
     uint64_t hash = 14695981039346656037ull;
@@ -233,18 +233,18 @@ inline void run(Device &device, Stream &stream, uint warmup, uint pause_ms) {
         std::array<Frame, 3> frames;
         for (uint layer : {2u, 1u, 0u}) {
             frames[layer] = read_frame(capture, index, layer, hash);
-            stream << edsl->upload_replay_inputs(capture.size, layer, frames[layer].inputs);
+            stream << dispatcher->upload_replay_inputs(capture.size, layer, frames[layer].inputs);
         }
         stream << synchronize() << commit();
         for (uint layer : {2u, 1u, 0u}) {
-            stream << edsl->replay_dispatch(capture.size, layer, frames[layer].common, frames[layer].method);
+            stream << dispatcher->replay_dispatch(capture.size, layer, frames[layer].common, frames[layer].method);
         }
         stream << synchronize() << commit();
         if (validate_all_frames || index + 1u == capture.frames) {
-            std::array<std::shared_ptr<PackedNrdOutputs>, 3> results;
+            std::array<std::shared_ptr<PackedReblurOutputs>, 3> results;
             for (uint layer : {2u, 1u, 0u}) {
-                results[layer] = std::make_shared<PackedNrdOutputs>();
-                stream << edsl->readback_replay_outputs(capture.size, layer, results[layer]);
+                results[layer] = std::make_shared<PackedReblurOutputs>();
+                stream << dispatcher->readback_replay_outputs(capture.size, layer, results[layer]);
             }
             stream << synchronize() << commit();
             for (uint layer : {2u, 1u, 0u}) {
@@ -265,7 +265,7 @@ inline void run(Device &device, Stream &stream, uint warmup, uint pause_ms) {
         if (pause_ms && index + 1u != capture.frames)
             std::this_thread::sleep_until(frame_start + std::chrono::milliseconds(pause_ms));
     }
-    edsl.reset();
+    dispatcher.reset();
     Json oracle = Json::array(); uint64_t mismatches = 0u, nonfinite = 0u;
     for (uint layer = 0u; layer != 3u; ++layer) for (uint signal = 0u; signal != 2u; ++signal) {
         auto record = oracles[layer][signal].json(); record["layer"] = layer; record["signal"] = output_names[signal];
@@ -283,7 +283,7 @@ inline void run(Device &device, Stream &stream, uint warmup, uint pause_ms) {
         {"tolerance", {{"absolute", .001}, {"relative", .002}}}, {"oracles", oracle}, {"mismatch_components", mismatches}};
     std::ofstream metadata(output / "packed_replay.json"); metadata << report.dump(2) << '\n';
     require(bool(metadata), "cannot write packed replay metadata");
-    require(nonfinite == 0u, "nonfinite output component at a valid NRD pixel; see packed_replay.json");
+    require(nonfinite == 0u, "nonfinite output component at a valid ReBLUR pixel; see packed_replay.json");
     std::cout << "Input combined_fnv64=" << hash_text(hash) << " order=frame0..N(plane2,1,0)(CommonSettings,ReblurSettings,MV,Normal,Z,Diffuse,Specular,Mix)\n"
               << "Reference mismatch_components=" << mismatches << '\n'
               << "PASS: packed replay completed; three independent instances; no timed upload/readback\n";

@@ -1,5 +1,5 @@
-#include "render_core/denoiser/ReBLUR/edsl_nrd_resources.h"
-#include "render_core/denoiser/ReBLUR/edsl_nrd.h"
+#include "render_core/denoiser/ReBLUR/reblur_resources.h"
+#include "render_core/denoiser/ReBLUR/reblur_dispatch.h"
 #include "test_reblur_matrix_probe.h"
 #include "test_reblur_parameter_probe.h"
 #include "gpu_runtime/runtime.h"
@@ -89,7 +89,7 @@ void check_resources(Device &device, Stream &stream) {
                "accumulation history clamps both edges and interpolates color and hit distance");
     }
     // Each x coordinate selects one R16 texel even when the shader uses uint.
-    // The NRD view handles border reads before accessing the texture.
+    // The ReBLUR view handles border reads before accessing the texture.
     auto generic_output = device.create_buffer<uint4>(n);
     Kernel generic_write = [](Texture2DVar texture) {
         Uint i = dispatch_id();
@@ -157,7 +157,7 @@ void check_resources(Device &device, Stream &stream) {
         expect(std::isnan(std::bit_cast<float>(zero_border_actual[i].z)) && zero_border_actual[i].w == zero_border_uint,
                "nearest must retain clamped NaN and full-width uint values");
     }
-    std::cout << "PASS: NRD EDSL formats, sampling, scalar shared storage and generic USHORT1 access\n";
+    std::cout << "PASS: ReBLUR EDSL formats, sampling, scalar shared storage and generic USHORT1 access\n";
 }
 void check_uint_gather(Device &device, Stream &stream) {
     // Use dyadic coordinates away from footprint boundaries so the expected
@@ -233,7 +233,7 @@ void check_queued_resize(Device &device, Stream &stream) {
         HostByteBuffer packed;
         std::vector<float4> diffuse, specular, actual_d, actual_s;
     };
-    EdslReblur implementation(device);
+    ReblurDispatcher implementation(device);
     std::array<Replay, 2> replays;
     const uint2 sizes[]{make_uint2(3u, 2u), make_uint2(5u, 3u)};
     for (uint index = 0u; index != replays.size(); ++index) {

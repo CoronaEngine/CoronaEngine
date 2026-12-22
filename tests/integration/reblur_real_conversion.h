@@ -1,9 +1,9 @@
 #pragma once
 
 // Diagnostic common-format conversion. Production Pack/Unpack stay intact.
-#include "render_core/denoiser/ReBLUR/edsl_nrd_common.h"
-#include "render_core/denoiser/ReBLUR/edsl_nrd_resources.h"
-#include "render_core/denoiser/ReBLUR/edsl_runtime.h"
+#include "render_core/denoiser/ReBLUR/reblur_common.h"
+#include "render_core/denoiser/ReBLUR/reblur_resources.h"
+#include "render_core/denoiser/ReBLUR/reblur_runtime.h"
 #include <nlohmann/json.hpp>
 #include "math/half.h"
 #include <algorithm>
@@ -75,11 +75,11 @@ inline PassShader compile_frontend(Device &device) {
 
         // Branch before dividing when clamping luminance.
         Float clamp_max = p.previous_view_depth_row.x;
-        Float diffuse_luminance = _NRD_Luminance(diffuse.xyz());
+        Float diffuse_luminance = REBLUR_Luminance(diffuse.xyz());
         $if(diffuse_luminance > clamp_max) {
             diffuse = make_float4(diffuse.xyz() * (clamp_max / diffuse_luminance), diffuse.w);
         };
-        Float specular_luminance = _NRD_Luminance(specular.xyz());
+        Float specular_luminance = REBLUR_Luminance(specular.xyz());
         $if(specular_luminance > clamp_max) {
             specular = make_float4(specular.xyz() * (clamp_max / specular_luminance), specular.w);
         };
@@ -175,11 +175,11 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
     const size_t pixels = size_t(size.x) * size.y;
     std::filesystem::create_directories(output);
     std::array<std::shared_ptr<std::vector<std::byte>>, 3> canonical;
-    std::array<std::shared_ptr<PackedNrdInputs>, 3> actual;
-    std::array<std::shared_ptr<PackedNrdOutputs>, 3> nrd_outputs, linear_outputs;
-    std::array<GpuByteBuffer, 3> edsl_inputs;
+    std::array<std::shared_ptr<PackedReblurInputs>, 3> actual;
+    std::array<std::shared_ptr<PackedReblurOutputs>, 3> reblur_outputs, linear_outputs;
+    std::array<GpuByteBuffer, 3> frontend_inputs;
     std::array<std::array<GpuTexture2D, 6>, 3> images;
-    std::array<std::array<GpuTexture2D, 2>, 3> fixed_nrd_images;
+    std::array<std::array<GpuTexture2D, 2>, 3> fixed_reblur_images;
     std::array<std::array<GpuBuffer<float4>, 2>, 3> linear_buffers;
     std::array<Dispatch, 3> parameters{};
     auto frontend = compile_frontend(device);
@@ -190,7 +190,7 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
     auto unpack = full ? compile_common_backend(device) : device.compile(empty, "NRD-EDSL-REBLUR-Unpack");
     const std::array<PixelStorage, 6> storage{PixelStorage::HALF4, PixelStorage::RGB10A2, PixelStorage::FLOAT1,
         PixelStorage::HALF4, PixelStorage::HALF4, PixelStorage::UNORM1};
-    auto zeros = std::make_shared<PackedNrdInputs>();
+    auto zeros = std::make_shared<PackedReblurInputs>();
     for (uint slot = 0u; slot != 6u; ++slot) (*zeros)[slot].resize(pixels * pixel_bytes[slot]);
     std::vector<float4> linear_zeros(full ? pixels : 0u);
     uint64_t input_hash = 14695981039346656037ull;
@@ -202,35 +202,35 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
         canonical[layer] = std::make_shared<std::vector<std::byte>>(read_bytes(
             input / ("plane" + std::to_string(layer)) / "canonical_inputs.bin", pixels * 96u));
         hash(*canonical[layer]);
-        actual[layer] = std::make_shared<PackedNrdInputs>();
+        actual[layer] = std::make_shared<PackedReblurInputs>();
         if (full) {
-            nrd_outputs[layer] = std::make_shared<PackedNrdOutputs>();
-            linear_outputs[layer] = std::make_shared<PackedNrdOutputs>();
+            reblur_outputs[layer] = std::make_shared<PackedReblurOutputs>();
+            linear_outputs[layer] = std::make_shared<PackedReblurOutputs>();
             for (uint slot = 0u; slot != 2u; ++slot) {
-                (*nrd_outputs[layer])[slot] = read_bytes(input / ("plane" + std::to_string(layer)) /
+                (*reblur_outputs[layer])[slot] = read_bytes(input / ("plane" + std::to_string(layer)) /
                     (slot == 0u ? "OUT_DIFF_RADIANCE_HITDIST.bin" : "OUT_SPEC_RADIANCE_HITDIST.bin"), pixels * 8u);
-                hash((*nrd_outputs[layer])[slot]);
+                hash((*reblur_outputs[layer])[slot]);
             }
         }
-        edsl_inputs[layer] = device.create_byte_buffer(pixels * 96u, "REBLUR frontend input");
-        stream << edsl_inputs[layer].upload(canonical[layer]->data());
+        frontend_inputs[layer] = device.create_byte_buffer(pixels * 96u, "REBLUR frontend input");
+        stream << frontend_inputs[layer].upload(canonical[layer]->data());
         for (uint slot = 0u; slot != 6u; ++slot) {
             images[layer][slot] = device.create_texture2d(size, storage[slot], "Canonical frontend output");
             stream << images[layer][slot].upload((*zeros)[slot].data());
         }
         auto &p = parameters[layer];
-        p.external.size = size; p.external.guide = edsl_inputs[layer].descriptor();
+        p.external.size = size; p.external.guide = frontend_inputs[layer].descriptor();
         p.constants.gHitDistParams = constants.hit_distance_parameters;
         p.previous_view_depth_row.x = constants.clamp_max;
         const uint output_to_input_slot[]{3u, 4u, 1u, 2u, 0u, 5u};
         for (uint slot = 0u; slot != 6u; ++slot) p.outputs[slot] = {images[layer][output_to_input_slot[slot]], size};
         if (full) for (uint slot = 0u; slot != 2u; ++slot) {
-            fixed_nrd_images[layer][slot] = device.create_texture2d(size, PixelStorage::HALF4, "Canonical fixed NRD output");
+            fixed_reblur_images[layer][slot] = device.create_texture2d(size, PixelStorage::HALF4, "Canonical fixed ReBLUR output");
             linear_buffers[layer][slot] = device.create_buffer<float4>(pixels, "Canonical common linear output");
-            stream << fixed_nrd_images[layer][slot].upload((*nrd_outputs[layer])[slot].data())
+            stream << fixed_reblur_images[layer][slot].upload((*reblur_outputs[layer])[slot].data())
                    << linear_buffers[layer][slot].upload(linear_zeros.data());
             // A complete write occurs at every pixel, including defined zero sky.
-            p.inputs[slot] = {fixed_nrd_images[layer][slot], size};
+            p.inputs[slot] = {fixed_reblur_images[layer][slot], size};
         }
         if (full) {
             p.external.output_diffuse = linear_buffers[layer][0].descriptor();
@@ -295,7 +295,7 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
         {"conversion_scopes", full ? Json::array({"Pack", "Unpack"}) : Json::array({"Pack"})},
         {"timing_scope", "Pack and enabled common Unpack each include output visibility; transfers and endpoint markers excluded"},
         {"ignored_profile_scopes", {"REBLUR-NRD", "REBLUR-Epilogue", "REBLUR-Filter"}},
-        {"backend_semantics", "fixed same-capture NRD outputs; real factors, world-hit restoration; zero sky; extends original RGB-only RTXPT Merge"},
+        {"backend_semantics", "fixed same-capture ReBLUR outputs; real factors, world-hit restoration; zero sky; extends original RGB-only RTXPT Merge"},
         {"comparison", "Original RTXPT prepared native storage; sky ignored except depth; no inverse or fabricated inputs"},
         {"byte_equal_on_compared_pixels", byte_equal}, {"nonfinite_components", nonfinite}, {"comparisons", comparisons}};
     std::ofstream metadata(output / "conversion.json"); metadata << report.dump(2) << '\n';

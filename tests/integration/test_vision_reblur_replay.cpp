@@ -1,4 +1,4 @@
-#include "render_core/denoiser/ReBLUR/edsl_nrd.h"
+#include "render_core/denoiser/ReBLUR/reblur_dispatch.h"
 #include "gpu_runtime/runtime.h"
 #include <algorithm>
 #include <array>
@@ -201,7 +201,7 @@ void run(Device &device, Stream &stream) {
     const uint frames = option("REBLUR_REPLAY_FRAMES", 32u);
     const uint pause_ms = option("REBLUR_REPLAY_FRAME_PAUSE_MS", 250u, true);
     if (size.x > UINT16_MAX || size.y > UINT16_MAX || uint64_t(size.x) * size.y > UINT32_MAX ||
-        uint64_t(warmup) + frames > UINT32_MAX) throw std::runtime_error("Replay dimensions/frame count exceed NRD limits");
+        uint64_t(warmup) + frames > UINT32_MAX) throw std::runtime_error("Replay dimensions/frame count exceed ReBLUR limits");
     std::cout << std::setprecision(std::numeric_limits<float>::max_digits10)
               << "REBLUR fixed-input replay backend=" << backend << " size=" << size.x << 'x' << size.y
               << " layers=" << layer_count << " warmup=" << warmup << " measure_frames=" << frames << " frame_pause_ms=" << pause_ms << '\n';
@@ -229,7 +229,7 @@ void run(Device &device, Stream &stream) {
     print_matrix("world_to_view", camera.world_to_view); print_matrix("world_to_view_prev", camera.world_to_view_prev);
     print_matrix("view_to_clip", camera.view_to_clip); print_matrix("view_to_clip_prev", camera.view_to_clip_prev);
     auto layers = make_inputs(device, stream, size);
-    auto edsl = std::make_unique<EdslReblur>(device);
+    auto dispatcher = std::make_unique<ReblurDispatcher>(device);
     std::cout << "Replay: GPU profiler owns pass timings; wall matrix below is host enqueue+frame sync only, excluding pauses/readback.\n";
     std::cout.flush();
     const uint total = warmup + frames;
@@ -243,7 +243,7 @@ void run(Device &device, Stream &stream) {
             p.guide = input.guide.descriptor();
             p.raw_diffuse = input.diffuse.descriptor(); p.raw_specular = input.specular.descriptor();
             p.output_diffuse = input.output_diffuse.descriptor(); p.output_specular = input.output_specular.descriptor();
-            stream << edsl->dispatch(p, camera, layer, settings, frame == 0u);
+            stream << dispatcher->dispatch(p, camera, layer, settings, frame == 0u);
         }
         stream << synchronize() << commit();
         wall_ms[frame] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
@@ -280,7 +280,7 @@ void run(Device &device, Stream &stream) {
     }
     std::cout << "Output combined_fnv64=" << hex_hash(output_hash) << " order=layer0..2(diffuseRGBA32F,specularRGBA32F)\n";
     // Destroy the backend now so pending GPU profile samples flush before exit.
-    edsl.reset();
+    dispatcher.reset();
     std::cout << "PASS: replay completed; immutable inputs, three independent histories, no timed-loop readback\n";
 }
 } // namespace

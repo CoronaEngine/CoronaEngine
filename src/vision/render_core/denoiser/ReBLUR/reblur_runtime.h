@@ -4,8 +4,8 @@
 #include <vector>
 
 namespace vision::inline reblur {
-using PackedNrdInputs = std::array<std::vector<std::byte>, 6>;
-using PackedNrdOutputs = std::array<std::vector<std::byte>, 2>;
+using PackedReblurInputs = std::array<std::vector<std::byte>, 6>;
+using PackedReblurOutputs = std::array<std::vector<std::byte>, 2>;
 
 // Non-jittered, column-major matrices consumed by the repository-local scheduler.
 struct NativeCameraParams {

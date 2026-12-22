@@ -1,5 +1,5 @@
-#include "edsl_nrd_common.h"
-#include "edsl_nrd_resources.h"
+#include "reblur_common.h"
+#include "reblur_resources.h"
 #include <array>
 #include <charconv>
 #include <cstdlib>
@@ -274,7 +274,7 @@ PassShader compile_temporal(Device &device) {
                 Uint entry = local.y * 8u + local.x + 128u * iteration;
                 $if(entry < 180u) {
                     Int2 q = clamp(origin + make_int2(entry % 10u, entry / 10u) - 1, make_int2(0), c.gRectSizeMinusOne);
-                    cached_normal.write(entry, NRD_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q)));
+                    cached_normal.write(entry, REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q)));
                     Float h;
                     $if(c.gSpecPrepassBlurRadius == 0.f) { h = in_spec.read_in_bounds(q).w; }
                     $else { h = in_hit.read_in_bounds(q); };
@@ -313,11 +313,11 @@ PassShader compile_temporal(Device &device) {
         }
         Navg /= 4.f;
         Float materialID;
-        Float4 normalAndRoughness = NRD_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), materialID);
+        Float4 normalAndRoughness = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), materialID);
         Float3 N = normalAndRoughness.xyz();
         Float roughness = normalAndRoughness.w;
         Float roughnessModified = temporal_modified_roughness(roughness, Navg);
-        roughnessM1 = nrd_round_mul(roughnessM1, 1.f / 9.f);
+        roughnessM1 = reblur_round_mul(roughnessM1, 1.f / 9.f);
         Float roughnessSigma = sqrt(abs(ocarina::fma(roughnessM2, 1.f / 9.f, -(roughnessM1 * roughnessM1))));
         Uint rng = temporal_rng_init(make_uint2(pixel), c.gFrameIndex);
         hitDistForTracking = select(hitDistForTracking == 1e6f, 0.f, hitDistForTracking);
@@ -353,7 +353,7 @@ PassShader compile_temporal(Device &device) {
         Uint2 previous_normal_origin = make_uint2(smb.origin);
         for (uint k = 0u; k < 4u; ++k) {
             Int2 q = make_int2(previous_normal_origin + make_uint2(k % 2u, k / 2u));
-            smbNavg += NRD_FrontEnd_UnpackNormalAndRoughness(prev_normals.read(q)).xyz() * normal_valid[k];
+            smbNavg += REBLUR_FrontEnd_UnpackNormalAndRoughness(prev_normals.read(q)).xyz() * normal_valid[k];
             normal_sum += normal_valid[k];
         }
         smbNavg /= select(normal_sum == 0.f, 1.f, normal_sum);
@@ -468,7 +468,7 @@ PassShader compile_temporal(Device &device) {
                 Float2 uvScaled = min(motionUvHigh * c.gResolutionScale, c.gResolutionScale - .5f * c.gResourceSizeInv);
                 Float zHigh = UnpackViewZ(c, view_z.sample(uvScaled, false));
                 Float3 xHigh = RotateVector(c.gViewToWorld, ReconstructViewPosition(motionUvHigh, c.gFrustum, zHigh, c.gOrthoMode));
-                Float3 nHigh = NRD_FrontEnd_UnpackNormalAndRoughness(normals.sample(uvScaled, false)).xyz();
+                Float3 nHigh = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.sample(uvScaled, false)).xyz();
                 Bool same = abs(zHigh - viewZ) / max(zHigh, viewZ) < .1f;
                 n = select(same, nHigh, n); x = select(same, xHigh, x);
             };
@@ -497,7 +497,7 @@ PassShader compile_temporal(Device &device) {
         Float4 roughnessWeight = temporal_nonexp_sigma(vmbRoughness * vmbRoughness, relaxedRoughnessWeightParams, roughnessSigma);
         roughnessWeight = Lerp(temporal_smooth(1.f, 0.f, smbParallaxInPixelsMax), 1.f, roughnessWeight);
         Float virtualHistoryRoughnessBasedConfidence = temporal_bilinear_value(roughnessWeight, vmb);
-        Float4 vmbNormalAndRoughness = NRD_FrontEnd_UnpackNormalAndRoughness(prev_normals.sample(
+        Float4 vmbNormalAndRoughness = REBLUR_FrontEnd_UnpackNormalAndRoughness(prev_normals.sample(
             temporal_stochastic_bilinear(vmbPixelUv, c.gRectSizePrev, rng) * c.gResolutionScalePrev, false));
         Float3 vmbN = RotateVector(c.gWorldPrevToWorld, vmbNormalAndRoughness.xyz());
         Float Dfactor = GetSpecularDominantFactor(NoV, roughness);
@@ -552,7 +552,7 @@ PassShader compile_temporal(Device &device) {
         // REBLUR_VIRTUAL_MOTION_PREV_PREV_WEIGHT_ITERATION_NUM == 1.
         {
             Float2 uvPrev = vmbPixelUv + vmbDelta * stepBetweenTaps;
-            Float4 nrPrev = NRD_FrontEnd_UnpackNormalAndRoughness(prev_normals.sample(
+            Float4 nrPrev = REBLUR_FrontEnd_UnpackNormalAndRoughness(prev_normals.sample(
                 temporal_stochastic_bilinear(uvPrev, c.gRectSizePrev, rng) * c.gResolutionScalePrev, false));
             Float2 w;
             w.x = GetEncodingAwareNormalWeight(vmbNormalAndRoughness.xyz(), nrPrev.xyz(), lobeHalfAngle, curvatureAngle * (1.f + stepBetweenTaps), temporal_normal_ulp);
@@ -765,7 +765,7 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
             Xprev += mv; smbPixelUv = GetScreenUv(c.gWorldToClipPrev, Xprev);
         };
         Float materialID;
-        Float4 nr = NRD_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), materialID);
+        Float4 nr = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), materialID);
         Float3 N = nr.xyz(); Float roughness = nr.w;
         Uint bits; Bool smbAllowCatRom;
         Float2 data1 = UnpackData1(data1_image.read_in_bounds(pixel));
@@ -787,7 +787,7 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
             }
         }
         Float diffMomentSum = diffM1;
-        diffM1 = nrd_round_mul(diffM1, 1.f / 9.f);
+        diffM1 = reblur_round_mul(diffM1, 1.f / 9.f);
         Float diffSigma = sqrt(abs(ocarina::fma(diffM2, 1.f / 9.f, -(diffM1 * diffM1))));
         $if(c.gMaxBlurRadius != 0.f) { diffLuma = clamp(diffLuma, diffMin, diffMax); };
         Float2 smbSampleUv = saturate(smbPixelUv);
@@ -818,7 +818,7 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
             }
         }
         Float specMomentSum = specM1;
-        specM1 = nrd_round_mul(specM1, 1.f / 9.f);
+        specM1 = reblur_round_mul(specM1, 1.f / 9.f);
         Float specSigma = sqrt(abs(ocarina::fma(specM2, 1.f / 9.f, -(specM1 * specM1))));
         $if(c.gMaxBlurRadius != 0.f) { specLuma = clamp(specLuma, specMin, specMax); };
 
@@ -831,7 +831,7 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         Float3 Xvirtual = GetXvirtual(c, hitDistForTracking, curvature, X, Xprev, N, V, roughness);
         Float2 vmbPixelUv = GetScreenUv(c.gWorldToClipPrev, Xvirtual);
         vmbPixelUv = select(materialID == c.gCameraAttachedReflectionMaterialID, pixelUv, vmbPixelUv);
-        // With no base color NRD disables this branch. Omit the store from the
+        // With no base color ReBLUR disables this branch. Omit the store from the
         // AST as well so motion and the other inputs can use sampled views.
         if (has_base_color_metalness) $if(c.gSpecProbabilityThresholdsForMvModification.x < 1.f) {
             Float4 bc = base_color.read_in_bounds(pixel);

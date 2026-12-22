@@ -173,7 +173,7 @@ void check_relax_temporal(ocarina::Device &device, ocarina::Stream &stream) {
     }
     download();
     expect(history[528].meta.x > 29.f && history[528].meta.x <= 31.f,
-           "stationary history must grow to the NRD maximum plus current frame");
+           "stationary history must grow to the ReLAX maximum plus current frame");
     expect(std::abs(f.got_d[528].x - .2f) < 1e-4f && std::abs(f.got_s[528].z - .1f) < 1e-4f,
            "temporal moments and both histories must preserve constant RGB");
     for (auto &g : f.guides) g.identity.z = 91u;

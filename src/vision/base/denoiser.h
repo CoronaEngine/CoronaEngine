@@ -44,7 +44,7 @@ struct RealTimeDenoiseInput {
     // Dispatch result: the final lobe pass wrote the complete FP32 rt_buffer.
     bool composed_lobe_output{};
     // Optional AOS reblur::Guide records supplied by a private transport
-    // producer. REBLUR converts them through its usual SOA/NRD pack path.
+    // producer. REBLUR converts them through its usual SoA packing path.
     BufferView<std::byte> prepared_reblur_guides;
     // Immutable ReSTIR GI terminals decoded into a register Guide by REBLUR.
     BufferView<std::byte> prepared_reblur_prefix;

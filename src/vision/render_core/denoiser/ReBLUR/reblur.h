@@ -11,8 +11,8 @@
 #include "filter.h"
 #include "render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
 #ifdef VISION_REBLUR_EDSL
-#include "edsl_nrd.h"
-#include "edsl_nrd_params.h"
+#include "reblur_dispatch.h"
+#include "reblur_params.h"
 #endif
 
 namespace vision ::inline reblur {
@@ -57,7 +57,7 @@ namespace vision::reblur {
 class ReBLUR : public Denoiser {
     SP<ReblurFilter> filter_{make_shared<ReblurFilter>()};
 #ifdef VISION_REBLUR_EDSL
-    SP<EdslReblur> edsl_;
+    SP<ReblurDispatcher> dispatcher_;
     NativeCameraParams native_camera_;
     Shader<void(GuidePackParam)> prepare_and_pack_, pack_prefix_;
     bool fuse_guides_{true};
@@ -87,7 +87,7 @@ public:
     [[nodiscard]] CommandBatch dispatch(RealTimeDenoiseInput &input) noexcept override;
     void render_sub_UI(Widgets *widgets) noexcept override;
 #ifdef VISION_REBLUR_EDSL
-    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, edsl_, native_camera_, prepare_and_pack_, pack_prefix_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
+    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, dispatcher_, native_camera_, prepare_and_pack_, pack_prefix_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
 #else
     VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
 #endif

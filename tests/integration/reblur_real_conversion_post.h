@@ -1,7 +1,7 @@
 #pragma once
 
 // Included inside vision::reblur::real_conversion by the canonical fixture.
-// The fixed NRD OUT textures come from the same actual frame64 capture.
+// The fixed ReBLUR OUT textures come from the same actual frame64 capture.
 inline PassShader compile_common_backend(Device &device) {
     Kernel kernel = [](Var<Dispatch> p) {
         configure_block(16u, 8u);

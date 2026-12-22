@@ -1,9 +1,9 @@
 #pragma once
 
-#include "render_core/denoiser/ReBLUR/edsl_nrd.h"
+#include "render_core/denoiser/ReBLUR/reblur_dispatch.h"
 #include "render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
-#include "render_core/denoiser/ReBLUR/edsl_nrd_common.h"
-#include "render_core/denoiser/ReBLUR/edsl_nrd_resources.h"
+#include "render_core/denoiser/ReBLUR/reblur_common.h"
+#include "render_core/denoiser/ReBLUR/reblur_resources.h"
 #include "gpu_runtime/runtime.h"
 #include <array>
 #include <bit>
@@ -39,8 +39,8 @@ inline void same(const std::vector<float4> &expected, const std::vector<float4> 
 inline void check(Device &device, Stream &stream) {
     const uint2 size = make_uint2(17u, 9u); // Padded 16x8 conversion dispatch.
     const uint n = size.x * size.y;
-    auto image_d = device.create_texture2d(size, PixelStorage::HALF4, "compose probe NRD diffuse");
-    auto image_s = device.create_texture2d(size, PixelStorage::HALF4, "compose probe NRD specular");
+    auto image_d = device.create_texture2d(size, PixelStorage::HALF4, "compose probe ReBLUR diffuse");
+    auto image_s = device.create_texture2d(size, PixelStorage::HALF4, "compose probe ReBLUR specular");
     auto raw_d = device.create_buffer<float4>(n, "compose probe distinct raw D");
     auto raw_s = device.create_buffer<float4>(n, "compose probe distinct raw S");
     auto stable = device.create_buffer<float4>(n, "compose probe stable radiance");
@@ -58,8 +58,8 @@ inline void check(Device &device, Stream &stream) {
     auto batch_total = device.create_buffer<float4>(n, "compose probe batched total");
     std::array<GpuTexture2D, 3> batch_images_d, batch_images_s;
     for (uint layer = 0u; layer != 3u; ++layer) {
-        batch_images_d[layer] = device.create_texture2d(size, PixelStorage::HALF4, "compose probe layer NRD diffuse");
-        batch_images_s[layer] = device.create_texture2d(size, PixelStorage::HALF4, "compose probe layer NRD specular");
+        batch_images_d[layer] = device.create_texture2d(size, PixelStorage::HALF4, "compose probe layer ReBLUR diffuse");
+        batch_images_s[layer] = device.create_texture2d(size, PixelStorage::HALF4, "compose probe layer ReBLUR specular");
     }
     auto pack_normal = device.create_texture2d(size, PixelStorage::RGB10A2, "compose probe pack normal");
     auto pack_depth = device.create_texture2d(size, PixelStorage::FLOAT1, "compose probe pack depth");
@@ -77,7 +77,7 @@ inline void check(Device &device, Stream &stream) {
         vision::reblur::edsl::Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position,
             PackRadiance(make_float3(.0625f + v, 2048.f + v, 3.f + v * .125f), .75f));
     };
-    auto seed_shader = device.compile(seed, "Unpack compose probe typed FP16 NRD outputs");
+    auto seed_shader = device.compile(seed, "Unpack compose probe typed FP16 ReBLUR outputs");
     // Independent exact copy of the old post-Unpack kernel. No fused helper.
     Kernel old_compose = [](Var<Dispatch> p, Var<ComposeParam> cp) {
         configure_block(16u, 8u);
@@ -223,7 +223,7 @@ inline void check(Device &device, Stream &stream) {
             // Independent batch oracle: old Unpack publishes every filtered
             // layer, then old Compose sums them once. The candidate's Pack
             // retires raw D/S into compact guides, and its final Unpack reads
-            // all retained typed NRD outputs without publishing filtered D/S.
+            // all retained typed ReBLUR outputs without publishing filtered D/S.
             std::vector<float4> total_sentinel(n, make_float4(-1234567.f, 987654.f, -321.f, 19.f));
             std::vector<float4> initial_cache_d(n * 3u), initial_cache_s(n * 3u);
             std::vector<float4> expected_cache_d(n * 3u), expected_cache_s(n * 3u);
@@ -355,7 +355,7 @@ inline void check(Device &device, Stream &stream) {
     DynamicBufferLayoutCodec<Guide>::encode(invalid_guides.data(), n, invalid_bytes, {}, DynamicBufferLayout::SOA);
     auto invalid_buffer = device.create_byte_buffer(invalid_bytes.size(), "compose probe default invalid guides");
     invalid_buffer.upload_immediately(invalid_bytes.data());
-    EdslReblur default_adapter(device);
+    ReblurDispatcher default_adapter(device);
     NativeCameraParams camera;
     camera.world_to_view = camera.world_to_view_prev = camera.view_to_clip = camera.view_to_clip_prev =
         {1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f};

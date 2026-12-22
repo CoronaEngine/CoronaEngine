@@ -1,5 +1,5 @@
-#include "edsl_nrd.h"
-#include "edsl_nrd_params.h"
+#include "reblur_dispatch.h"
+#include "reblur_params.h"
 #include "math/half.h"
 #include <algorithm>
 #include <charconv>
@@ -16,7 +16,7 @@
 namespace vision::reblur {
 namespace {
 void require_edsl(bool condition, const char *message) {
-    if (!condition) throw std::runtime_error(std::string("EDSL REBLUR: ") + message);
+    if (!condition) throw std::runtime_error(std::string("ReBLUR: ") + message);
 }
 void check_edsl(nrd::Result result, const char *operation) {
     require_edsl(result == nrd::Result::SUCCESS, operation);
@@ -46,7 +46,7 @@ uint storage_bytes(nrd::Format format) {
         case nrd::Format::RG8_UNORM: case nrd::Format::R16_SFLOAT: case nrd::Format::R16_UINT: return 2u;
         case nrd::Format::R32_SFLOAT: case nrd::Format::R32_UINT: case nrd::Format::R10_G10_B10_A2_UNORM: return 4u;
         case nrd::Format::RGBA16_SFLOAT: return 8u;
-        default: throw std::runtime_error("EDSL REBLUR: unsupported pool format");
+        default: throw std::runtime_error("ReBLUR: unsupported pool format");
     }
 }
 struct Storage {
@@ -69,7 +69,7 @@ struct Resources {
 };
 }
 
-struct EdslReblur::Impl {
+struct ReblurDispatcher::Impl {
     // The compiled pass and the scheduler must agree on whether motion can be modified.
     static constexpr bool has_base_color_metalness = false;
     const bool preserve_inputs = !has_base_color_metalness && !std::getenv("REBLUR_EDSL_EDGE_PROBE");
@@ -157,9 +157,9 @@ struct EdslReblur::Impl {
             case nrd::Format::R32_UINT: storage=PixelStorage::UINT1; break;
             case nrd::Format::RGBA16_SFLOAT: storage=PixelStorage::HALF4; break;
             case nrd::Format::R10_G10_B10_A2_UNORM: storage=PixelStorage::RGB10A2; break;
-            default: throw std::runtime_error("EDSL REBLUR: unsupported image format");
+            default: throw std::runtime_error("ReBLUR: unsupported image format");
         }
-        return {device.create_texture2d(size,storage,"REBLUR EDSL NRD resource"),size,format};
+        return {device.create_texture2d(size,storage,"REBLUR EDSL resource"),size,format};
     }
     std::string snapshot_prefix(uint frame, uint layer, uint pass) const {
         return "f" + std::to_string(frame) + "_l" + std::to_string(layer) + "_p" + std::to_string(pass);
@@ -253,7 +253,7 @@ struct EdslReblur::Impl {
             case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return deferred_layer < 2u ? r.deferred_s[deferred_layer] : r.output_s;
             case nrd::ResourceType::PERMANENT_POOL: return r.permanent.at(resource.indexInPool);
             case nrd::ResourceType::TRANSIENT_POOL: return r.transient.at(resource.indexInPool);
-            default: throw std::runtime_error("EDSL REBLUR: unexpected optional resource");
+            default: throw std::runtime_error("ReBLUR: unexpected optional resource");
         }
     }
     edsl::PassShader &shader(std::string_view file) {
@@ -265,9 +265,9 @@ struct EdslReblur::Impl {
         if (file.find("PostBlur") != file.npos) return file.find("NoTemporalStabilization") != file.npos ? post_no_ts : post;
         if (file.find("Blur") != file.npos) return blur;
         if (file.find("TemporalStabilization") != file.npos) return stabilization;
-        throw std::runtime_error("EDSL REBLUR: unsupported scheduled pass: " + std::string(file));
+        throw std::runtime_error("ReBLUR: unsupported scheduled pass: " + std::string(file));
     }
-    CommandBatch upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedNrdInputs> inputs) {
+    CommandBatch upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedReblurInputs> inputs) {
         require_edsl(bool(inputs), "missing replay input owner");
         auto r = prepare_replay(size, layer);
         Storage *textures[]{&r->motion, &r->normal, &r->view_z, &r->input_d, &r->input_s, &r->disocclusion};
@@ -386,7 +386,7 @@ struct EdslReblur::Impl {
         commands << ocarina::retain_until_complete(r);
         return commands;
     }
-    CommandBatch readback_replay_outputs(uint2 size, uint layer, std::shared_ptr<PackedNrdOutputs> outputs) {
+    CommandBatch readback_replay_outputs(uint2 size, uint layer, std::shared_ptr<PackedReblurOutputs> outputs) {
         require_edsl(bool(outputs), "missing replay output owner");
         auto r = prepare_replay(size, layer);
         const size_t bytes = size_t(size.x) * size.y * 8u;
@@ -398,7 +398,7 @@ struct EdslReblur::Impl {
         return commands;
     }
     CommandBatch dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
-                          const EdslReblur::PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
+                          const ReblurDispatcher::PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
                           const edsl::RestirComposeParam *restir) {
         require_edsl(!compact_guide_cache || bool(prepare_and_pack), "compact guide cache requires a fused preparation command");
         require_edsl(!restir || (layer == restir->layer && compact_guide_cache && !composition), "invalid ReSTIR plane composition");
@@ -580,21 +580,21 @@ struct EdslReblur::Impl {
         return commands;
     }
 };
-EdslReblur::EdslReblur(Device &device, bool compact_guide)
+ReblurDispatcher::ReblurDispatcher(Device &device, bool compact_guide)
     : impl_(std::make_unique<Impl>(device, compact_guide)) {}
-EdslReblur::~EdslReblur() = default;
-CommandBatch EdslReblur::dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
+ReblurDispatcher::~ReblurDispatcher() = default;
+CommandBatch ReblurDispatcher::dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
                                  const PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
                                  const edsl::RestirComposeParam *restir) {
     return impl_->dispatch(p, camera, layer, settings, reset, prepare_and_pack, composition, defer_unpack, restir);
 }
-CommandBatch EdslReblur::upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedNrdInputs> inputs) {
+CommandBatch ReblurDispatcher::upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedReblurInputs> inputs) {
     return impl_->upload_replay_inputs(size, layer, std::move(inputs));
 }
-CommandBatch EdslReblur::replay_dispatch(uint2 size, uint layer, const nrd::CommonSettings &common, const nrd::ReblurSettings &settings) {
+CommandBatch ReblurDispatcher::replay_dispatch(uint2 size, uint layer, const nrd::CommonSettings &common, const nrd::ReblurSettings &settings) {
     return impl_->replay_dispatch(size, layer, common, settings);
 }
-CommandBatch EdslReblur::readback_replay_outputs(uint2 size, uint layer, std::shared_ptr<PackedNrdOutputs> outputs) {
+CommandBatch ReblurDispatcher::readback_replay_outputs(uint2 size, uint layer, std::shared_ptr<PackedReblurOutputs> outputs) {
     return impl_->readback_replay_outputs(size, layer, std::move(outputs));
 }
 }

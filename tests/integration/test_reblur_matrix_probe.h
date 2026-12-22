@@ -4,7 +4,7 @@
 // The CPU reference below reads raw column-major floats independently of the
 // Ocarina host matrix operators. The chosen dyadic inputs make every transform
 // except the final perspective divide exactly representable in FP32.
-#include "render_core/denoiser/ReBLUR/edsl_nrd_common.h"
+#include "render_core/denoiser/ReBLUR/reblur_common.h"
 #include <algorithm>
 #include <array>
 #include <cmath>

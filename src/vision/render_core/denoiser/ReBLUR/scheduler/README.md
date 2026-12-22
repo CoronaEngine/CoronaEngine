@@ -14,7 +14,7 @@ and support Corona's three stable planes. Original resource pools, ping-pong
 updates, camera/common constants, reconstruction OFF/3x3/5x5, prepass, history
 fix, anti-firefly, and temporal stabilization scheduling are retained.
 
-GPU filtering remains in Corona's `edsl_*.cpp` kernels. Pipeline descriptions
+GPU filtering remains in Corona's `reblur_*.cpp` kernels. Pipeline descriptions
 retain the original names, resource ranges, and constant layouts, with empty
 DXBC/DXIL/SPIR-V records. `src/CpuResourceLayouts.h` and `CpuReblurConfig.h`
 contain only CPU constant records and group dimensions extracted from the

@@ -1,6 +1,6 @@
 #include "render_core/denoiser/ReBLUR/reblur.h"
 #ifdef VISION_REBLUR_EDSL
-#include "render_core/denoiser/ReBLUR/edsl_nrd.h"
+#include "render_core/denoiser/ReBLUR/reblur_dispatch.h"
 #endif
 #include "render_core/denoiser/ReBLUR/utils.h"
 #include "gpu_runtime/runtime.h"
@@ -149,7 +149,7 @@ void check_helpers(Device &device, Stream &stream) {
     expect(actual[10].z < .04f, "large mirror parallax must strongly reduce confidence");
     expect(actual[10].w > actual[10].y, "a broad reflection lobe must tolerate more parallax");
     expect_near(actual[11].x, 1.f / 3.f, "30 Hz antilag response");
-    expect_near(actual[11].y, 2.f / 3.f, "60 Hz antilag must use the squared NRD frame-rate scale");
+    expect_near(actual[11].y, 2.f / 3.f, "60 Hz antilag must use the squared ReBLUR frame-rate scale");
     std::cout << "PASS: reference packing, distance, motion and accumulation helpers\n";
 }
 

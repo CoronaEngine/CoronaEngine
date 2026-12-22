@@ -145,8 +145,8 @@ void check_helpers(Device &device, Stream &stream) {
     expect_near(actual[9].y, .02f, "motion y sign and pixel units");
     expect_near(actual[10].x, 35.25f, "bilinear pixel centers on a linear ramp");
     // Independently sum the 12 Catmull-Rom taps: 34.979736328125 / .9912109375.
-    // Omitting four corners gives the small bias specified by NRD's kernel.
-    expect_near(actual[11].x, 35.2899014778f, "NRD 12-tap bicubic footprint");
+    // Omitting four corners gives the small bias specified by ReLAX's kernel.
+    expect_near(actual[11].x, 35.2899014778f, "ReLAX 12-tap bicubic footprint");
     std::cout << "PASS: RELAX RGB, world hit distance, demodulation, motion and sampling\n";
 }
 }

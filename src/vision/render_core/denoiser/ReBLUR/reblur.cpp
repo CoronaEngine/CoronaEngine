@@ -105,7 +105,7 @@ void ReBLUR::update_resolution(uint2 resolution) noexcept {
     // or scratch buffers, including during the initial prepare.
     // Initial prepare precedes compile: derive the same layout before allocating
     // so fused EDSL never transiently allocates the unused 80-byte guide cache.
-    const bool compact = edsl_
+    const bool compact = dispatcher_
         ? compact_guides_
         : reblur_option_enabled("REBLUR_FUSE_GUIDES") &&
             reblur_option_enabled("REBLUR_COMPACT_GUIDE_CACHE");
@@ -131,10 +131,10 @@ void ReBLUR::render_sub_UI(Widgets *widgets) noexcept {
 }
 void ReBLUR::compile() noexcept {
 #ifdef VISION_REBLUR_EDSL
-    edsl_.reset();
+    dispatcher_.reset();
     fuse_guides_ = reblur_option_enabled("REBLUR_FUSE_GUIDES");
     compact_guides_ = fuse_guides_ && reblur_option_enabled("REBLUR_COMPACT_GUIDE_CACHE");
-    edsl_ = make_shared<EdslReblur>(device(), compact_guides_);
+    dispatcher_ = make_shared<ReblurDispatcher>(device(), compact_guides_);
 #endif
     auto &camera = scene().sensor(); auto &sampler = renderer().sampler();
     auto compile_guides = [&]<typename Param, bool compact = false>(bool prefix_only = false) {
@@ -227,7 +227,7 @@ void ReBLUR::compile() noexcept {
             branch = plane.branch_sequence; instance_hash = guide_instance(hit.inst_id, plane.instance_hash);
             motion = plane->motion();
 #ifdef VISION_REBLUR_EDSL
-            if (edsl_) {
+            if (dispatcher_) {
                 // The filter relaxes disocclusion and roughness where extended
                 // stable paths diverge. Store its R8 mix in spare validity bits.
                 $if(plane.depth > 0u && valid) {
@@ -265,7 +265,7 @@ void ReBLUR::compile() noexcept {
             g.position = make_float4(it.pos, camera->linear_depth(it.pos));
             g.identity = make_uint4(instance_hash, it.material_id(), branch, g.identity.w | 1u);
             $if(p.has_motion_depth != 0u && p.layered == 0u && p.stable == 0u) {
-                // Reuse the guide's explicit depth-motion encoding consumed by NRD.
+                // Reuse the guide's explicit depth-motion encoding consumed by ReBLUR.
                 g.identity.w |= 2u | (ocarina::f32tof16(Float{p.motion_depth.read(i)}) << 16u);
             };
             $if(it.has_material()) {
@@ -328,7 +328,7 @@ void ReBLUR::compile() noexcept {
     };
     prepare_guides_ = compile_guides.operator()<GuideParam>();
 #ifdef VISION_REBLUR_EDSL
-    if (edsl_ && fuse_guides_) {
+    if (dispatcher_ && fuse_guides_) {
         auto compile_pack = [&](bool prefix_only) {
             return compact_guides_ ? compile_guides.operator()<GuidePackParam, true>(prefix_only)
                                    : compile_guides.operator()<GuidePackParam, false>(prefix_only);
@@ -344,7 +344,7 @@ void ReBLUR::compile() noexcept {
     };
     publish_ = device().compile(publish, "REBLUR-PublishPT");
 #ifdef VISION_REBLUR_EDSL
-    if (!edsl_)
+    if (!dispatcher_)
 #endif
         filter_->compile(device());
     frame_ = InvalidUI32;
@@ -359,7 +359,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         return ret;
     }
 #ifdef VISION_REBLUR_EDSL
-    if (edsl_) filter_->prepare_native(device(), input.resolution, compact_guides_);
+    if (dispatcher_) filter_->prepare_native(device(), input.resolution, compact_guides_);
     else
 #endif
         filter_->prepare(device(), input.resolution, input.layer_count);
@@ -370,7 +370,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         if (restart) filter_->reset();
         previous_raster_ = current_raster_; current_raster_ = camera->host_world_to_raster();
 #ifdef VISION_REBLUR_EDSL
-        if (edsl_) update_native_camera(native_camera_, current_raster_, camera->host_c2w(),
+        if (dispatcher_) update_native_camera(native_camera_, current_raster_, camera->host_c2w(),
                                            input.resolution, restart, pipeline()->frame_delta_ms());
 #endif
         frame_ = input.frame_index; fov_ = camera->fov_y();
@@ -395,7 +395,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     gp.prepared_plane = input.layer_index;
     gp.prepared_guides = input.prepared_reblur_guides.view_as<Guide>().descriptor();
 #ifdef VISION_REBLUR_EDSL
-    if (!edsl_ || !fuse_guides_)
+    if (!dispatcher_ || !fuse_guides_)
 #endif
         ret << prepare_guides_(gp).dispatch(input.resolution);
 #ifdef VISION_REBLUR_EDSL
@@ -428,9 +428,9 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     const auto frame_delta_ms = pipeline()->frame_delta_ms();
     p.frame_rate_scale = frame_delta_ms > 0.0 ? std::max(33.333f / static_cast<float>(frame_delta_ms), 1.f) : 1.f;
 #ifdef VISION_REBLUR_EDSL
-    if (edsl_) {
+    if (dispatcher_) {
         p = filter_->native_parameters(p, input.layer_index);
-        EdslReblur::PackCommand prepare_and_pack;
+        ReblurDispatcher::PackCommand prepare_and_pack;
         if (fuse_guides_) prepare_and_pack = [this, gp](const edsl::Dispatch &parameters) {
             GuidePackParam fused; fused.guide = gp; fused.pack = parameters;
             auto &pack = gp.prepared == 2u ? pack_prefix_ : prepare_and_pack_;
@@ -475,7 +475,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
                 compose = &composition;
             }
         }
-        ret << edsl_->dispatch(p, native_camera_, input.layer_index, filter_->settings, p.history_valid == 0u,
+        ret << dispatcher_->dispatch(p, native_camera_, input.layer_index, filter_->settings, p.history_valid == 0u,
                                prepare_and_pack, compose, compose && defer_unpack, restir ? &plane : nullptr);
         input.composed_lobe_output = (restir || compose) && input.layer_index + 1u == input.layer_count;
     } else
