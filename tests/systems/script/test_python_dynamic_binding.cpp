@@ -5,6 +5,8 @@
 
 #include <services/dynamic_binding/dynamic_binding.h>
 #include "dynamic_bindings.h"
+#include <host/plugin_host/plugin_host.h>
+#include <host/script/plugin_runtime.h>
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
@@ -31,6 +33,18 @@ void check(bool condition, const char* what) {
 
 int main() {
     using namespace Corona::DynamicBinding;
+
+    Corona::Host::PluginContext plugin_context("dynamic-test");
+    cp_plugin_environment environment{};
+    environment.header.size = sizeof(environment);
+    environment.header.version = CP_ABI_VERSION;
+    environment.config_json = "{}";
+    check(Corona::Script::Python::Plugin::install_host_api(
+              plugin_context.api(), plugin_context.token(), &environment),
+          "install plugin host API");
+    struct RuntimeGuard {
+        ~RuntimeGuard() { Corona::Script::Python::Plugin::uninstall_host_api(); }
+    } runtime_guard;
 
     DynamicFuncDesc ping;
     ping.name = "ping";

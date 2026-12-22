@@ -1,7 +1,10 @@
 #pragma once
 
+#include <host/startup_config.h>
+
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace Corona::Host {
 
@@ -14,7 +17,15 @@ std::optional<int> bootstrap_process(int argc, char* argv[]);
 /// Must be called before engine.initialize().
 void register_modules();
 
-/// The SDK system bitmask the selected host composition needs.
+/// Load configured plugin modules after host modules are registered and before
+/// engine.initialize(). A listed enabled plugin that fails to load fails startup.
+bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* error);
+
+/// Shut down loaded plugins after engine.shutdown(). Modules remain loaded.
+void shutdown_plugins();
+
+/// The SDK system bitmask the selected host composition needs. Optional bits
+/// are derived from the providers that host modules and plugins registered.
 std::uint32_t engine_system_mask();
 
 }  // namespace Corona::Host

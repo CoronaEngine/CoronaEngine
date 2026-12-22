@@ -7,7 +7,9 @@
 // engine's script host does, and runs the namespace calls against a live engine.
 
 #include <CoronaEngine.h>
+#include <host/plugin_host/plugin_host.h>
 #include <host/scene_bridge/scene_bridge.h>
+#include <host/script/plugin_runtime.h>
 
 #include <Python.h>
 
@@ -46,10 +48,37 @@ bool run_python(const std::string& source) {
     return true;
 }
 
+struct TestPluginRuntime {
+    Corona::Host::PluginContext context{"sdk-python-test"};
+    bool installed = false;
+
+    TestPluginRuntime() {
+        cp_plugin_environment environment{};
+        environment.header.size = sizeof(environment);
+        environment.header.version = CP_ABI_VERSION;
+        environment.executable_directory = "";
+        environment.runtime_root = "";
+        environment.editor_directory = "";
+        environment.plugin_directory = "";
+        environment.config_json = "{}";
+        installed = Corona::Script::Python::Plugin::install_host_api(
+            context.api(), context.token(), &environment);
+    }
+
+    ~TestPluginRuntime() {
+        if (installed) {
+            Corona::Script::Python::Plugin::uninstall_host_api();
+        }
+    }
+};
+
 }  // namespace
 
 int main() {
     using namespace Corona::Sdk;
+
+    TestPluginRuntime plugin_runtime;
+    CHECK(plugin_runtime.installed);
 
     // 1. Live engine with the scene stack, then the bridge that Python will call.
     EngineDesc engine_desc{};

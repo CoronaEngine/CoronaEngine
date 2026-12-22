@@ -66,8 +66,16 @@ endfunction()
 # Function: install runtime dependencies to a target directory
 # ------------------------------------------------------------------------------
 function(corona_install_runtime_deps target_name)
-    # Retrieve the collected dependency list stored on the core library
-    get_target_property(_CORONA_DEPS CoronaEngine INTERFACE_CORONA_RUNTIME_DEPS)
+    # Retrieve the dependency list collected for this target. The Python
+    # plugin owns its deployment; hosts no longer inherit CoronaEngine's
+    # Python file list.
+    get_target_property(_CORONA_DEPS ${target_name} INTERFACE_CORONA_RUNTIME_DEPS)
+
+    get_target_property(_CORONA_DEPLOY_PYTHON_RUNTIME ${target_name}
+        CORONA_DEPLOYS_PYTHON_RUNTIME)
+    if(NOT _CORONA_DEPLOY_PYTHON_RUNTIME)
+        set(_CORONA_DEPLOY_PYTHON_RUNTIME FALSE)
+    endif()
 
     if(NOT _CORONA_DEPS)
         message(STATUS "[Corona:RuntimeDeps] No INTERFACE_CORONA_RUNTIME_DEPS; skipping file list copy")
@@ -118,7 +126,7 @@ function(corona_install_runtime_deps target_name)
     # root covers both. The deployed shape must match what
     # python_path_config.cpp resolves, or a relocated build starts without a
     # standard library.
-    if(CORONA_ENABLE_PYTHON AND DEFINED Python_EXECUTABLE)
+    if(CORONA_ENABLE_PYTHON AND _CORONA_DEPLOY_PYTHON_RUNTIME AND DEFINED Python_EXECUTABLE)
         include("${_CORONA_RUNTIME_DEPS_DIR}/corona_python_layout.cmake")
         corona_python_layout(_CORONA_PY_ENV_DIR _CORONA_PY_STDLIB_REL _CORONA_PY_EXT_MODULES_REL)
 
@@ -228,14 +236,16 @@ function(corona_install_runtime_deps target_name)
         endif()
     endif()
 
-    # CEF payload: binaries plus the pruned locale set. One implementation, shared
-    # with directly configured targets such as the CoronaEngine host, which used to
-    # deploy a different file set than hosts built through corona_add_host_program().
-    corona_install_cef_runtime(${target_name})
+    if(NOT _CORONA_DEPLOY_PYTHON_RUNTIME)
+        # CEF payload: binaries plus the pruned locale set. One implementation, shared
+        # with directly configured targets such as the CoronaEngine host, which used to
+        # deploy a different file set than hosts built through corona_add_host_program().
+        corona_install_cef_runtime(${target_name})
 
-    # CEF also ships vulkan-1.dll. Deploy our Vulkan loader last so the final
-    # runtime matches the package linked by Ocarina and used by Horizon/Volk.
-    horizon_install_vulkan_runtime(${target_name})
+        # CEF also ships vulkan-1.dll. Deploy our Vulkan loader last so the final
+        # runtime matches the package linked by Ocarina and used by Horizon/Volk.
+        horizon_install_vulkan_runtime(${target_name})
+    endif()
 
 endfunction()
 

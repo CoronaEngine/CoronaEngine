@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <sstream>
+#include <string>
 #include <string_view>
 #include <system_error>
 
@@ -142,8 +143,9 @@ int main(int argc, char* argv[]) {
     horizon::core::initialize_logging(logging_options);
     Corona::Kernel::CoronaLogger::set_log_level(Corona::Kernel::LogLevel::debug);
 
+    Corona::Startup::StartupConfig startup;
     try {
-        const auto startup = Corona::Startup::read_startup_config(
+        startup = Corona::Startup::read_startup_config(
             Corona::Startup::default_startup_config_path(), std::getenv("CORONA_SWITCH_PROFILE"));
         Corona::Startup::apply_startup_config(startup);
         CFW_LOG_INFO("[Startup] Configuration: {} ({})",
@@ -175,12 +177,26 @@ int main(int argc, char* argv[]) {
     // and which dynamic-operations bridge (scene only, or scene + editor) are present.
     Corona::Sdk::EngineDesc desc{};
     Corona::Sdk::corona_engine_desc_default(&desc);
-    desc.systems = Corona::Host::engine_system_mask();
     desc.tick_rate = 120;
 
     g_engine = &engine;
 
     Corona::Host::register_modules();
+
+    std::string plugin_error;
+    if (!Corona::Host::load_plugins(startup, &plugin_error)) {
+        CFW_LOG_ERROR("[Main] Failed to load plugins: {}", plugin_error);
+        CFW_LOG_FLUSH();
+        Corona::Host::shutdown_plugins();
+#ifdef _WIN32
+        ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(EXIT_FAILURE));
+#else
+        std::_Exit(EXIT_FAILURE);
+#endif
+        return EXIT_FAILURE;
+    }
+
+    desc.systems = Corona::Host::engine_system_mask();
 
     // 注册信号处理器
     std::signal(SIGINT, signal_handler);   // Ctrl+C
@@ -202,6 +218,7 @@ int main(int argc, char* argv[]) {
     if (status != Corona::Sdk::Status::Ok) {
         CFW_LOG_ERROR("[Main] Failed to initialize engine: {}", Corona::Sdk::to_string(status));
         CFW_LOG_FLUSH();
+        Corona::Host::shutdown_plugins();
 #ifdef _WIN32
         // 初始化失败时进程处于"半初始化"状态：实测 CefInitialize 失败后，即使正常从 main
         // 返回也会卡死在进程退出阶段（工作线程全部被挂起、主线程阻塞在 LPC 等待，60s 不退出）。
@@ -235,6 +252,7 @@ int main(int argc, char* argv[]) {
 
     engine.shutdown();
     g_engine = nullptr;
+    Corona::Host::shutdown_plugins();
 
     CFW_LOG_NOTICE(
         "[Main] Engine shutdown complete\n"

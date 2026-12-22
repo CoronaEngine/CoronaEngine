@@ -1,12 +1,11 @@
 #define PY_SSIZE_T_CLEAN
-#include <horizon/core/logging.h>
-#include <kernel/core/kernel_context.h>
-#include <services/host_services/host_commands.h>
+#include <host/script/plugin_logging.h>
+#include <host/script/plugin_paths.h>
+#include <host/script/plugin_runtime.h>
 #include "host/script/python/python_api.h"
 #include "host/script/python/engine_scripts.h"
 #include <host/script/python/python_error_handler.h>
 #include <host/script/python/python_path_config.h>
-#include <utils/path_utils.h>
 #include <nanobind/stl/string.h>
 #include <nlohmann/json.hpp>
 #include "python_value.h"
@@ -28,8 +27,6 @@
 extern "C" PyObject* PyInit_CoronaEngine();
 
 namespace Corona::Script::Python {
-
-const std::string codePath = PathCfg::engine_root();
 
 PythonAPI::PythonAPI() {
     lifecycle_snapshot_.state = PythonLifecycleState::Created;
@@ -282,7 +279,7 @@ bool PythonAPI::initializeInterpreterLocked() {
         const std::string configured_home = PathCfg::configured_python_home_dir();
         std::error_code fallback_ec;
         const bool fallback_available =
-            !configured_home.empty() && std::filesystem::exists(Utils::utf8_to_path(configured_home), fallback_ec);
+            !configured_home.empty() && std::filesystem::exists(Paths::from_utf8(configured_home), fallback_ec);
         const auto decision = PathCfg::decide_packaged_runtime_usage(
             packaged, PathCfg::packaged_runtime_required(), fallback_available);
 
@@ -354,17 +351,17 @@ bool PythonAPI::initializeInterpreterLocked() {
     const auto bundled_editor = PathCfg::runtime_backend_abs();
     const auto bundled_root = PathCfg::engine_root();
 
-    const auto bundled_stdlib_path = Utils::utf8_to_path(bundled_stdlib);
-    const auto bundled_ext_modules_path = Utils::utf8_to_path(bundled_ext_modules);
-    const auto bundled_stdlib_dir_path = Utils::utf8_to_path(bundled_stdlib_dir);
-    const auto bundled_editor_main_path = Utils::utf8_to_path(bundled_editor) / "main.py";
+    const auto bundled_stdlib_path = Paths::from_utf8(bundled_stdlib);
+    const auto bundled_ext_modules_path = Paths::from_utf8(bundled_ext_modules);
+    const auto bundled_stdlib_dir_path = Paths::from_utf8(bundled_stdlib_dir);
+    const auto bundled_editor_main_path = Paths::from_utf8(bundled_editor) / "main.py";
     if ((!std::filesystem::exists(bundled_stdlib_path) &&
          !std::filesystem::exists(bundled_stdlib_dir_path)) ||
         !std::filesystem::exists(bundled_ext_modules_path) ||
         !std::filesystem::exists(bundled_editor_main_path)) {
         const std::string message =
             "Bundled Python runtime is incomplete. Expected the stdlib zip or stdlib directory, " +
-            bundled_ext_modules + ", and " + Utils::path_to_utf8(bundled_editor_main_path);
+            bundled_ext_modules + ", and " + Paths::to_utf8(bundled_editor_main_path);
         lifecycle_.transition(PythonLifecycleState::Failed);
         {
             std::lock_guard lock(lifecycle_mtx_);
@@ -501,7 +498,7 @@ void PythonAPI::enter_runtime() {
         runtime_coordinator_.set_execution_phase("waiting");
         // UiSystem drains its command channel from the UI thread; queueing here
         // (script thread) replaces the old synchronous publish path.
-        Corona::Host::request_show_window();
+        Plugin::request_show_window();
         nanobind::gil_scoped_acquire gil;
         try {
             nanobind::object snapshot = loopFunc();

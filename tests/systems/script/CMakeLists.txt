@@ -6,7 +6,8 @@ target_include_directories(corona_python_dynamic_binding_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src/host/script/python
 )
 target_link_libraries(corona_python_dynamic_binding_tests PRIVATE
-    corona_script_system
+    corona_python_plugin_core
+    corona::host::plugin_host
     corona::dynamic_binding
     Python::Python
 )
@@ -40,6 +41,8 @@ add_test(NAME PythonValueTests COMMAND corona_python_value_tests)
 add_executable(corona_python_path_config_tests
     test_python_path_config.cpp
     ${PROJECT_SOURCE_DIR}/src/host/script/python/python_path_config.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/script/plugin_runtime.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/script/plugin_paths.cpp
 )
 target_include_directories(corona_python_path_config_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src

@@ -324,7 +324,7 @@ extern "C" cp_status CP_CALL cp_host_dynamic_call(
         return CP_OK;
     }
     if (!function.has_value()) {
-        const std::string message = "unknown dynamic function: " + std::string(name);
+        const std::string message = "unknown function: " + std::string(name);
         on_result(user, CP_NOT_FOUND, nullptr, message.c_str());
         return CP_OK;
     }

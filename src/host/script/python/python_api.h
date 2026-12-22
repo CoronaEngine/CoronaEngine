@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <Python.h>
 #include <host/script/python/python_lifecycle.h>
@@ -73,8 +73,6 @@ struct PythonAPI {
     nanobind::object loopFunc;    // callable 'main.loop'
 
    private:
-    static const std::string codePath;
-
     mutable std::mutex initMtx;
     std::atomic<bool> shutting_down_{false};  // 标记是否正在关闭
     std::atomic<bool> interpreter_initialized_{false};

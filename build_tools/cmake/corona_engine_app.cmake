@@ -66,6 +66,7 @@ function(corona_add_engine_app)
         corona::scene_bridge
         corona::engine
         corona::dynamic_binding
+        corona::host::plugin_host
         nlohmann_json::nlohmann_json
     )
     if(BUILD_CORONA_EDITOR)
@@ -74,23 +75,40 @@ function(corona_add_engine_app)
     if(CORONA_ENABLE_CEF)
         target_link_libraries(corona_engine PRIVATE corona::system::ui)
     endif()
-    if(CORONA_ENABLE_PYTHON)
-        target_link_libraries(corona_engine PRIVATE corona::system::script)
-    endif()
     target_compile_definitions(corona_engine PRIVATE
         CORONA_ENABLE_CEF=$<BOOL:${CORONA_ENABLE_CEF}>
-        CORONA_ENABLE_PYTHON=$<BOOL:${CORONA_ENABLE_PYTHON}>
     )
 
+    set(_corona_startup_plugin_args)
+    if(CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
+        list(APPEND _corona_startup_plugin_args
+            "-DPLUGIN_ARGS=name=python,path=plugins/python/corona_python_plugin")
+    endif()
     add_custom_target(corona_engine_startup_config
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:corona_engine>"
         COMMAND ${CMAKE_COMMAND}
             "-DSTARTUP_CONFIG_SOURCE=${PROJECT_SOURCE_DIR}/CoronaEngine.default.json"
             "-DSTARTUP_CONFIG_DESTINATION=$<TARGET_FILE_DIR:corona_engine>/CoronaEngine.json"
+            "-DPYTHON_EXECUTABLE=${Python_EXECUTABLE}"
+            ${_corona_startup_plugin_args}
             -P "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_seed_startup_config.cmake"
         VERBATIM
     )
     add_dependencies(corona_engine corona_engine_startup_config)
+
+    if(CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
+        # The plugin and its runtime are a dynamic module loaded by the host at
+        # startup; keep the host link graph free of Python/Script libraries.
+        add_dependencies(corona_engine corona_python_plugin)
+        add_custom_command(TARGET corona_engine POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "$<TARGET_FILE_DIR:corona_python_plugin>"
+                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
+            VERBATIM
+        )
+    endif()
 
     # Dynamically loaded MODULE libraries are absent from TARGET_RUNTIME_DLLS
     # of the executable. Deploy them and their dependencies explicitly.

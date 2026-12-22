@@ -140,7 +140,8 @@ target_link_libraries(corona_sdk_python_smoke_tests PRIVATE
     corona::sdk_full
     CoronaEngine
     Python::Python
-    corona::system::script
+    corona_python_plugin_core
+    corona::host::plugin_host
 )
 target_compile_definitions(corona_sdk_python_smoke_tests PRIVATE
     CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
@@ -179,7 +180,8 @@ target_link_libraries(corona_sdk_editor_signal_tests PRIVATE
     corona::sdk_full
     CoronaEngine
     Python::Python
-    corona::system::script
+    corona_python_plugin_core
+    corona::host::plugin_host
 )
 target_compile_definitions(corona_sdk_editor_signal_tests PRIVATE
     CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"

@@ -2,7 +2,8 @@
 // Created by 25473 on 2025/11/19.
 //
 #include <host/script/python/python_path_config.h>
-#include <utils/runtime_paths.h>
+#include <host/script/plugin_paths.h>
+#include <host/script/plugin_runtime.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -41,7 +42,7 @@ std::string python_version_tag() {
 
 std::filesystem::path configured_python_home() {
 #ifdef CORONA_PYTHON_HOME_DIR
-    return Utils::utf8_to_path(std::string(CORONA_PYTHON_HOME_DIR));
+    return Paths::from_utf8(std::string(CORONA_PYTHON_HOME_DIR));
 #else
     return {};
 #endif
@@ -56,7 +57,7 @@ std::filesystem::path packaged_or_configured(const std::filesystem::path& packag
 }
 
 bool packaged_python_runtime_available() {
-    const auto root = resolve_executable_dir() / "python-runtime";
+    const auto root = Plugin::python_runtime_directory();
     const auto& layout = platform_layout();
     std::error_code ec;
     return std::filesystem::is_directory(root / layout.stdlib_rel, ec) &&
@@ -64,13 +65,11 @@ bool packaged_python_runtime_available() {
 }
 
 std::filesystem::path resolve_executable_dir() {
-    return Utils::executable_directory();
+    return Plugin::executable_directory();
 }
 
 std::string normalize(const std::filesystem::path& path) {
-    auto value = Utils::path_to_utf8(path);
-    std::ranges::replace(value, '\\', '/');
-    return value;
+    return Paths::normalize(path);
 }
 
 }  // namespace
@@ -139,7 +138,7 @@ PackagedRuntimeInspection inspect_packaged_runtime(const std::filesystem::path& 
 }
 
 std::string PackagedRuntimeInspection::describe() const {
-    const std::string root_text = Utils::path_to_utf8(root);
+    const std::string root_text = Paths::to_utf8(root);
     switch (issue) {
         case PackagedRuntimeIssue::None:
             return "packaged python runtime is usable: " + root_text;
@@ -160,7 +159,7 @@ std::string PackagedRuntimeInspection::describe() const {
 }
 
 PackagedRuntimeInspection inspect_deployed_runtime() {
-    return inspect_packaged_runtime(engine_root_path() / "python-runtime");
+    return inspect_packaged_runtime(Plugin::python_runtime_directory());
 }
 
 std::string configured_python_home_dir() {
@@ -209,7 +208,7 @@ auto editor_backend_rel() -> const std::string& {
 }
 
 auto editor_backend_abs() -> const std::string& {
-    static const std::string abs = normalize(Utils::editor_directory());
+    static const std::string abs = normalize(Plugin::editor_directory());
     return abs;
 }
 
@@ -219,31 +218,31 @@ auto runtime_backend_abs() -> std::string {
 
 auto python_home_dir() -> std::string {
     return normalize(packaged_python_runtime_available()
-                         ? engine_root_path() / "python-runtime"
+                         ? Plugin::python_runtime_directory()
                          : configured_python_home());
 }
 
 auto python_stdlib_zip() -> std::string {
     const auto& layout = platform_layout();
     return normalize(packaged_or_configured(
-        engine_root_path() / layout.stdlib_zip_name,
+        Plugin::python_runtime_directory() / layout.stdlib_zip_name,
         configured_python_home() / layout.stdlib_zip_name));
 }
 
 auto python_stdlib_dir() -> std::string {
     return normalize(packaged_python_runtime_available()
-                         ? engine_root_path() / "python-runtime" / platform_layout().stdlib_rel
+                         ? Plugin::python_runtime_directory() / platform_layout().stdlib_rel
                          : configured_python_home() / platform_layout().stdlib_rel);
 }
 
 auto python_ext_modules_dir() -> std::string {
     return normalize(packaged_python_runtime_available()
-                         ? engine_root_path() / "python-runtime" / platform_layout().ext_modules_rel
+                         ? Plugin::python_runtime_directory() / platform_layout().ext_modules_rel
                          : configured_python_home() / platform_layout().ext_modules_rel);
 }
 
 auto site_packages_dir() -> std::string {
-    return normalize(engine_root_path() / "python-runtime" / platform_layout().site_packages_rel);
+    return normalize(Plugin::python_runtime_directory() / platform_layout().site_packages_rel);
 }
 
 }  // namespace Corona::Script::Python::PathCfg

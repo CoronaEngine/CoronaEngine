@@ -1,12 +1,12 @@
 #include "dynamic_bindings.h"
 
-#include <services/dynamic_binding/dynamic_binding.h>
+#include <host/script/plugin_runtime.h>
 
 #include <nanobind/stl/string.h>
 
 #include <cctype>
+#include <cstdint>
 #include <map>
-#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -15,12 +15,6 @@ namespace Corona::Script::Python {
 namespace {
 
 namespace nb = nanobind;
-using Corona::DynamicBinding::DynamicArgs;
-using Corona::DynamicBinding::DynamicFuncDesc;
-using Corona::DynamicBinding::DynamicFunctionRegistry;
-using Corona::DynamicBinding::DynamicValue;
-using Corona::DynamicBinding::JsonText;
-using Corona::DynamicBinding::prepare_arguments;
 
 // 故意不析构：Python 解释器 finalize 之后再释放 nb::object 会踩到已销毁的运行时。
 nb::object* g_module = nullptr;
@@ -41,9 +35,6 @@ nb::object load_json(const std::string& text) {
     return json_module().attr("loads")(text);
 }
 
-/// Python str -> UTF-8. Uses the CPython API rather than a nanobind cast: the cast path
-/// depends on the STL caster being visible to every translation unit that converts, and the
-/// engine's UI build (where this module is compiled when CEF is on) failed it with "bad cast".
 std::string to_utf8(nb::handle value) {
     Py_ssize_t length = 0;
     const char* data = PyUnicode_AsUTF8AndSize(value.ptr(), &length);
@@ -54,67 +45,145 @@ std::string to_utf8(nb::handle value) {
     return std::string{data, static_cast<std::size_t>(length)};
 }
 
-/// Python 值 → DynamicValue。nullopt 表示 None/缺失；不支持的类型报错而不是静默变 None。
-std::optional<DynamicValue> from_python(nb::handle value) {
-    if (value.is_none()) {
-        return std::nullopt;
+struct DynamicCallOutcome {
+    bool called = false;
+    cp_status status = CP_INTERNAL;
+    uint32_t type = CP_VALUE_NULL;
+    bool boolean = false;
+    std::int64_t integer = 0;
+    double number = 0.0;
+    std::string text;
+    std::string error;
+};
+
+extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
+                                               const cp_value* result, const char* error) {
+    auto* outcome = static_cast<DynamicCallOutcome*>(user);
+    outcome->called = true;
+    outcome->status = status;
+    outcome->error = error == nullptr ? "" : error;
+    if (result == nullptr) {
+        return;
     }
-    if (nb::isinstance<nb::bool_>(value)) {
-        return DynamicValue{nb::cast<bool>(value)};
+    outcome->type = result->type;
+    switch (result->type) {
+        case CP_VALUE_BOOL:
+            outcome->boolean = result->scalar.boolean != 0;
+            break;
+        case CP_VALUE_INT:
+            outcome->integer = result->scalar.integer;
+            break;
+        case CP_VALUE_DOUBLE:
+            outcome->number = result->scalar.number;
+            break;
+        case CP_VALUE_STRING:
+        case CP_VALUE_JSON:
+            outcome->text.assign(result->text == nullptr ? "" : result->text, result->text_size);
+            break;
+        default:
+            break;
     }
-    if (nb::isinstance<nb::int_>(value)) {
-        return DynamicValue{nb::cast<std::int64_t>(value)};
-    }
-    if (nb::isinstance<nb::float_>(value)) {
-        return DynamicValue{nb::cast<double>(value)};
-    }
-    if (nb::isinstance<nb::str>(value)) {
-        return DynamicValue{to_utf8(value)};
-    }
-    if (nb::isinstance<nb::dict>(value) || nb::isinstance<nb::list>(value)) {
-        const auto text = to_utf8(dump_json(value));
-        return DynamicValue{JsonText{text}};
-    }
-    throw std::invalid_argument("unsupported argument type");
 }
 
-nb::object to_python(const DynamicValue& value) {
-    if (std::holds_alternative<std::monostate>(value)) {
-        return nb::none();
+extern "C" void CP_CALL collect_dynamic_name(void* user, const char* name) {
+    if (user != nullptr && name != nullptr) {
+        static_cast<std::vector<std::string>*>(user)->emplace_back(name);
     }
-    if (const auto* boolean = std::get_if<bool>(&value)) {
-        return nb::bool_(*boolean);
+}
+
+std::vector<std::string> dynamic_names() {
+    const auto* host = Plugin::host_api();
+    void* token = Plugin::plugin_token();
+    if (host == nullptr || token == nullptr || host->visit_dynamic_functions == nullptr) {
+        throw std::runtime_error("host dynamic function service is unavailable");
     }
-    if (const auto* integer = std::get_if<std::int64_t>(&value)) {
-        return nb::int_(*integer);
+    std::vector<std::string> names;
+    host->visit_dynamic_functions(token, &collect_dynamic_name, &names);
+    return names;
+}
+
+std::vector<cp_value> from_python_args(nb::tuple arguments, std::vector<std::string>& storage) {
+    storage.clear();
+    storage.reserve(static_cast<std::size_t>(arguments.size()));
+    std::vector<cp_value> values;
+    values.reserve(static_cast<std::size_t>(arguments.size()));
+
+    for (nb::handle argument : arguments) {
+        cp_value value{};
+        if (argument.is_none()) {
+            value.type = CP_VALUE_NULL;
+        } else if (nb::isinstance<nb::bool_>(argument)) {
+            value.type = CP_VALUE_BOOL;
+            value.scalar.boolean = nb::cast<bool>(argument) ? 1 : 0;
+        } else if (nb::isinstance<nb::int_>(argument)) {
+            value.type = CP_VALUE_INT;
+            value.scalar.integer = nb::cast<std::int64_t>(argument);
+        } else if (nb::isinstance<nb::float_>(argument)) {
+            value.type = CP_VALUE_DOUBLE;
+            value.scalar.number = nb::cast<double>(argument);
+        } else if (nb::isinstance<nb::str>(argument)) {
+            storage.push_back(to_utf8(argument));
+            value.type = CP_VALUE_STRING;
+            value.text = storage.back().data();
+            value.text_size = storage.back().size();
+        } else if (nb::isinstance<nb::dict>(argument) || nb::isinstance<nb::list>(argument)) {
+            storage.push_back(to_utf8(dump_json(argument)));
+            value.type = CP_VALUE_JSON;
+            value.text = storage.back().data();
+            value.text_size = storage.back().size();
+        } else {
+            throw std::invalid_argument("unsupported argument type");
+        }
+        values.push_back(value);
     }
-    if (const auto* number = std::get_if<double>(&value)) {
-        return nb::float_(*number);
+    return values;
+}
+
+nb::object to_python(const DynamicCallOutcome& outcome) {
+    if (!outcome.called) {
+        throw std::runtime_error("host dynamic call did not return a result");
     }
-    if (const auto* text = std::get_if<JsonText>(&value)) {
-        return load_json(text->text);
+    if (outcome.status != CP_OK) {
+        if (outcome.status == CP_NOT_FOUND || outcome.status == CP_INVALID_ARGUMENT) {
+            throw std::invalid_argument(outcome.error);
+        }
+        throw std::runtime_error(outcome.error);
     }
-    return nb::str(std::get<std::string>(value).c_str());
+    switch (outcome.type) {
+        case CP_VALUE_NULL:
+            return nb::none();
+        case CP_VALUE_BOOL:
+            return nb::bool_(outcome.boolean);
+        case CP_VALUE_INT:
+            return nb::int_(outcome.integer);
+        case CP_VALUE_DOUBLE:
+            return nb::float_(outcome.number);
+        case CP_VALUE_JSON:
+            return load_json(outcome.text);
+        case CP_VALUE_STRING:
+            return nb::str(outcome.text.c_str());
+        default:
+            throw std::runtime_error("host returned an unsupported dynamic value");
+    }
 }
 
 nb::object dispatch(const std::string& name, nb::tuple arguments) {
-    const auto desc = DynamicFunctionRegistry::instance().find(name);
-    if (!desc) {
-        throw std::invalid_argument("unknown function: " + name);
+    const auto* host = Plugin::host_api();
+    void* token = Plugin::plugin_token();
+    if (host == nullptr || token == nullptr || host->dynamic_call == nullptr) {
+        throw std::runtime_error("host dynamic function service is unavailable");
     }
 
-    std::vector<std::optional<DynamicValue>> raw;
-    raw.reserve(static_cast<std::size_t>(arguments.size()));
-    for (nb::handle argument : arguments) {
-        raw.push_back(from_python(argument));
+    std::vector<std::string> storage;
+    const auto values = from_python_args(arguments, storage);
+    DynamicCallOutcome outcome;
+    const cp_status status = host->dynamic_call(
+        token, name.c_str(), values.empty() ? nullptr : values.data(), values.size(),
+        &collect_dynamic_result, &outcome);
+    if (status != CP_OK) {
+        throw std::runtime_error("host dynamic call failed");
     }
-
-    std::string error;
-    const auto prepared = prepare_arguments(*desc, raw, error);
-    if (!prepared) {
-        throw std::invalid_argument(error);
-    }
-    return to_python(desc->callback(*prepared));
+    return to_python(outcome);
 }
 
 bool is_identifier(const std::string& name) {
@@ -135,6 +204,7 @@ bool is_identifier(const std::string& name) {
 }
 
 }  // namespace
+
 nanobind::object call_dynamic(const std::string& name, nanobind::tuple arguments) {
     return dispatch(name, arguments);
 }
@@ -147,13 +217,7 @@ void install_dynamic_bindings(nb::module_& module) {
         [](const std::string& name, nb::args arguments) { return dispatch(name, arguments); },
         nb::arg("name"), nb::arg("args"));
 
-    module.def("dynamic_functions", []() {
-        std::vector<std::string> names;
-        for (const auto& function : DynamicFunctionRegistry::instance().snapshot()) {
-            names.push_back(function.name);
-        }
-        return names;
-    });
+    module.def("dynamic_functions", []() { return dynamic_names(); });
 
     refresh_dynamic_bindings();
 }
@@ -176,19 +240,19 @@ void refresh_dynamic_bindings() {
         nb::object types = nb::module_::import_("types");
         std::map<std::string, nb::object> groups;
         std::vector<std::string> group_names;
-        for (const auto& function : DynamicFunctionRegistry::instance().snapshot()) {
-            const auto dot = function.name.find('.');
+        for (const auto& function : dynamic_names()) {
+            const auto dot = function.find('.');
             if (dot == std::string::npos) {
-                if (!is_identifier(function.name)) {
+                if (!is_identifier(function)) {
                     continue;
                 }
-                const std::string name = function.name;
+                const std::string name = function;
                 (*g_module).attr(name.c_str()) = nb::cpp_function(
                     [name](nb::args arguments) { return dispatch(name, arguments); });
                 continue;
             }
-            const std::string group = function.name.substr(0, dot);
-            const std::string leaf = function.name.substr(dot + 1);
+            const std::string group = function.substr(0, dot);
+            const std::string leaf = function.substr(dot + 1);
             if (!is_identifier(group) || !is_identifier(leaf)) {
                 continue;
             }
@@ -197,7 +261,7 @@ void refresh_dynamic_bindings() {
                 it = groups.emplace(group, types.attr("SimpleNamespace")()).first;
                 group_names.push_back(group);
             }
-            const std::string name = function.name;
+            const std::string name = function;
             it->second.attr(leaf.c_str()) = nb::cpp_function(
                 [name](nb::args arguments) { return dispatch(name, arguments); },
                 nb::name(leaf.c_str()));

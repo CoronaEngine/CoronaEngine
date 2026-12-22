@@ -1,5 +1,5 @@
 # ==============================================================================
-# Script System (with Python binding)
+# Script plugin (external module over the C plugin ABI)
 # ==============================================================================
 
 # nanobind is provided by third_party/nanobind through corona_third_party.cmake.
@@ -18,44 +18,65 @@ target_include_directories(CoronaPythonRuntimeCoordinator PUBLIC
 target_compile_features(CoronaPythonRuntimeCoordinator PUBLIC cxx_std_20)
 target_link_libraries(CoronaPythonRuntimeCoordinator PUBLIC nlohmann_json::nlohmann_json)
 
-# Create system library
-corona_add_system(script
-    SOURCES
-        python/python_lifecycle.h
-        python/python_runtime_coordinator.h
-        python/python_api.h
-        python/engine_scripts.h
-        script_host.h
-        script_host.cpp
-        script_system.cpp
-        python/host_support_bindings.cpp
-        python/dynamic_bindings.cpp
-            python/python_api.cpp
-        python/python_path_config.cpp
-        python/python_error_handler.cpp
-        python/corona_engine_module.cpp
-    DEPENDENCIES
-        corona::dynamic_binding
-        corona::host_services
-        Python::Python
-        nanobind-static
-        corona::resource::manager
-        corona-gpu-runtime
-        corona::python::runtime
-        # geometry：复用 build_mesh_devices_from_scene（GPU MeshDevice 构建单一来源）。
-        # geometry 不依赖 script，此依赖无环。
-        corona::system::geometry
-        corona::system::optics
+# The core contains the plugin internals and is also the static library the
+# Python unit tests link. It intentionally links no engine C++ target.
+add_library(corona_python_plugin_core STATIC
+    plugin_runtime.cpp
+    plugin_runtime.h
+    plugin_paths.cpp
+    plugin_paths.h
+    plugin_logging.h
+    script_system.cpp
+    script_system.h
+    python/host_support_bindings.cpp
+    python/dynamic_bindings.cpp
+    python/dynamic_bindings.h
+    python/python_api.cpp
+    python/python_api.h
+    python/engine_scripts.h
+    python/python_lifecycle.h
+    python/python_path_config.cpp
+    python/python_path_config.h
+    python/python_error_handler.cpp
+    python/python_error_handler.h
+    python/python_value.h
+    python/python_runtime_coordinator.h
+    python/corona_engine_module.cpp
 )
-
-target_compile_definitions(corona_script_system PRIVATE CORONA_ENABLE_PYTHON_API)
-
-# Add Python-specific include directories
-target_include_directories(corona_script_system PUBLIC
+target_include_directories(corona_python_plugin_core PUBLIC
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src
     ${Python_INCLUDE_DIRS}
 )
-
-# Add Python library directories
-target_link_directories(corona_script_system PUBLIC
-    ${Python_LIBRARY_DIRS}
+target_link_libraries(corona_python_plugin_core PUBLIC
+    Python::Python
+    nanobind-static
+    nlohmann_json::nlohmann_json
+    corona::python::runtime
 )
+target_compile_features(corona_python_plugin_core PUBLIC cxx_std_20)
+
+add_library(corona_python_plugin MODULE
+    plugin_entry.cpp
+)
+target_include_directories(corona_python_plugin PRIVATE
+    ${PROJECT_SOURCE_DIR}/include
+    ${PROJECT_SOURCE_DIR}/src
+    ${Python_INCLUDE_DIRS}
+)
+target_link_libraries(corona_python_plugin PRIVATE
+    $<LINK_LIBRARY:WHOLE_ARCHIVE,corona_python_plugin_core>
+)
+target_compile_features(corona_python_plugin PRIVATE cxx_std_20)
+set_target_properties(corona_python_plugin PROPERTIES
+    PREFIX ""
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugin"
+    CORONA_DEPLOYS_PYTHON_RUNTIME TRUE
+)
+
+# Collect Python DLLs/PDBs and deploy python-runtime beside the plugin module.
+# The plugin owns its runtime; the host only copies this directory during
+# packaging/build deployment.
+corona_configure_runtime_deps(corona_python_plugin)
+corona_install_runtime_deps(corona_python_plugin)
