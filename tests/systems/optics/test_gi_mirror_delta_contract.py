@@ -234,7 +234,7 @@ namespace gi_principled{
     bool reading(){return decoding;}bool writing(){return !decoding;}
     unsigned flags(){return bits;}void set_flags(unsigned v){bits=v;}
 }
-bool classify(bool read,float metallic,bool stable_layers,unsigned&bits){
+bool classify(bool read,float metallic,bool stable_layers,unsigned&bits,float authored_roughness=0.f){
     gi_principled::decoding=read;gi_principled::bits=bits;unsigned flag=SurfaceData::NearSpec;
     __CLASSIFICATION__
     bits=gi_principled::bits;return ideal_metal;
@@ -248,7 +248,14 @@ int main(){
     if(classify(true,1.f,__HALF_COAT__==0.f,bits)){std::cerr<<"FP16 tiny-coat 1e-8->0 changed layered material into ideal mirror\n";return 4;}
     bits=0;
     if(!classify(false,1.f,true,bits)||!classify(true,1.f,true,bits)){std::cerr<<"pure authored mirror lost exact measure on cache read\n";return 5;}
-    std::cout<<"PASS authored ideal-metal classification survives FP16 metallic/coat rounding and pure mirror cache\n";
+    // The Veach MIS smooth conductor has alpha=0.01 (roughness=0.1) and is NearSpec.
+    bits=0;
+    if(classify(false,1.f,true,bits,.1f)||classify(true,1.f,true,bits,.1f)){
+        std::cerr<<"finite roughness lost its continuous GGX highlight\n";return 6;}
+    bits=0;
+    if(classify(false,1.f,true,bits,1e-8f)||classify(true,1.f,true,bits,0.f)){
+        std::cerr<<"FP16 roughness underflow changed a rough metal into an ideal mirror\n";return 7;}
+    std::cout<<"PASS authored ideal-metal classification survives FP16 rounding and preserves rough highlights\n";
 }
 '''
     shim = shim.replace('__CLASSIFICATION__', classification).replace('__HALF_METAL__', repr(half_metal)+'f').replace('__HALF_COAT__', repr(half_coat)+'f')

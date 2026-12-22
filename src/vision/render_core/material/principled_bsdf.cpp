@@ -798,7 +798,8 @@ public:
             if (iors.size() != 1u) Env::instance().get<Bool>(gi_principled::ReadyKey) = false;
         }
         Float ior = iors.as_scalar();
-        Float roughness = ocarina::clamp(gi_principled::scalar(3u, [&] { return roughness_.evaluate(it, swl)->as_scalar(); }), 0.0001f, 1.f);
+        Float authored_roughness = gi_principled::scalar(3u, [&] { return roughness_.evaluate(it, swl)->as_scalar(); });
+        Float roughness = ocarina::clamp(authored_roughness, 0.0001f, 1.f);
         Float anisotropic = gi_principled::scalar(17u, [&] { return anisotropic_.evaluate(it, swl)->as_scalar(); });
         SampledSpectrum specular_tint = gi_principled::color(4u, [&] { return spec_tint_.eval_albedo_spectrum(it, swl).sample; });
 
@@ -869,9 +870,11 @@ public:
                                                                                         swl, microfacet);
                 // Cache the original measure: FP16 can round mixed metal or
                 // nonzero layer weights into an apparently pure mirror.
+                // A finite GGX highlight needs a surface receiver even for NearSpec.
+                // Classify before the GGX clamp and preserve the decision across FP16 storage.
                 Bool ideal_metal = gi_principled::reading()
                     ? (gi_principled::flags() & gi_principled::IdealMetalBit) != 0u
-                    : stable_layers && metallic == 1.f && flag == SurfaceData::NearSpec;
+                    : stable_layers && metallic == 1.f && authored_roughness <= 0.f;
                 if (gi_principled::writing()) gi_principled::set_flags(gi_principled::flags() |
                     select(ideal_metal, gi_principled::IdealMetalBit, 0u));
                 WeightedLobe metal_lobe(metallic * weight.average(),
