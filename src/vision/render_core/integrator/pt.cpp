@@ -27,11 +27,61 @@ private:
     bool participating_media_{false};
     bool medium_diagnostics_{false};
     DataWrap scene_pt_settings_;
-    Shader<void(uint)> combine_;
+    Shader<void(uint, float)> combine_;
     Shader<void()> merge_indirect_into_direct_;
 
-    SP<ScreenBuffer> taa_history_;
-    Shader<void(uint)> taa_shader_;
+    SP<ScreenBuffer> taa_history_{make_shared<ScreenBuffer>("taa_history")};
+    struct History {
+        uint frame{InvalidUI32};
+        uint length{};
+        uint64_t visibility_revision{};
+        uint64_t projection_revision{};
+        float fov{};
+        float4x4 camera{};
+    };
+    mutable History history_;
+
+    [[nodiscard]] float current_frame_weight() const noexcept {
+        const auto &camera = scene().sensor();
+        const auto transform = camera->host_c2w();
+        const auto revision = scene().geometry().gpu_resource()->visibility_revision();
+        // PT can keep advancing while geometry moves. Only stationary views
+        // may reuse the same pixel. Primary ray jitter does not move the camera.
+        bool stationary = frame_index_ != 0u && history_.frame + 1u == frame_index_ &&
+                          history_.visibility_revision == revision &&
+                          history_.projection_revision == camera->external_projection_revision() &&
+                          history_.fov == camera->fov_y();
+        for (uint i = 0; i < 4 && stationary; ++i) stationary = all(transform[i] == history_.camera[i]);
+        const uint length = stationary ? std::min(history_.length + 1u, 32u) : 1u;
+        history_ = {frame_index_, length, revision, camera->external_projection_revision(), camera->fov_y(), transform};
+        return 1.f / static_cast<float>(length);
+    }
+
+    void compile_combine() noexcept {
+        const bool smooth = needs_lobe_signals() && denoiser_->impl_type() == "ReBLUR" &&
+                            !dynamic_cast<ILightFieldFrameBuffer *>(&frame_buffer());
+        history_ = {};
+        if (smooth && !taa_history_->has_registered()) frame_buffer().prepare_screen_buffer(taa_history_);
+        Kernel combine_kernel = [&](Uint frame_index, Float weight) {
+            scene().sensor()->load_data();
+            frame_buffer().load_data();
+            load_data();
+            Uint i = dispatch_id();
+            RadType3Var direct = frame_buffer().direct_lighting().read(i).xyz();
+            RadType3Var indirect = frame_buffer().indirect_lighting().read(i).xyz();
+            Float3 L = make_float3(direct + indirect);
+            if (smooth) {
+                $if(weight < 1.f) {
+                    Float3 previous = taa_history_->read(i).xyz();
+                    L = previous + weight * (L - previous);
+                };
+            }
+            Float3 result = frame_buffer().add_sample(dispatch_idx().xy(), L, frame_index);
+            // No neighboring taps: each invocation owns its history pixel.
+            if (smooth) taa_history_->write(i, make_float4(result, 1.f));
+        };
+        combine_ = device().compile(combine_kernel, "combine");
+    }
 
     [[nodiscard]] bool needs_lobe_signals() const noexcept {
         return !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled() &&
@@ -44,8 +94,7 @@ public:
         : IlluminationIntegrator(desc),
           participating_media_(desc["participating_media"].as_bool(false)),
           medium_diagnostics_(desc["medium_diagnostics"].as_bool(false)),
-          scene_pt_settings_(illumination_settings()),
-          taa_history_(make_shared<ScreenBuffer>("taa_history")) {
+          scene_pt_settings_(illumination_settings()) {
         scene_pt_settings_["participating_media"] = participating_media_;
         scene_pt_settings_["medium_diagnostics"] = medium_diagnostics_;
     }
@@ -65,6 +114,7 @@ public:
             Global::SceneGpuContextScope scene_gpu_context{
                 scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
             compile_path_tracing(needs_lobe_signals());
+            if (denoiser_->impl_type() == "ReBLUR") compile_combine();
         }
     }
 
@@ -123,7 +173,7 @@ public:
             (denoiser_->enabled() || denoiser_->has_prepared_resources())) {
             denoiser_->update_resolution(rt_res);
         }
-//        taa_history_->update_resolution(rt_res, device());
+        history_ = {}; // Registered screen buffers are resized by the framebuffer.
     }
 
     void prepare() noexcept override {
@@ -137,9 +187,8 @@ public:
         frame_buffer().prepare_indirect_lighting();
         frame_buffer().prepare_motion_vectors();
         if (denoiser_ && denoiser_->requires_lobe_signals()) frame_buffer().prepare_denoiser_signals();
-//        frame_buffer().prepare_screen_buffer(taa_history_);
     }
-    VS_HOTFIX_MAKE_RESTORE(IlluminationIntegrator, scene_pt_settings_, participating_media_, medium_diagnostics_)
+    VS_HOTFIX_MAKE_RESTORE(IlluminationIntegrator, scene_pt_settings_, participating_media_, medium_diagnostics_, taa_history_)
     void update_runtime_object(const vision::IObjectConstructor *) noexcept override {}
 
     void compile() noexcept override {
@@ -155,19 +204,7 @@ public:
                        frame_buffer().resolution().x, frame_buffer().resolution().y,
                        frame_buffer().raytracing_resolution().x, frame_buffer().raytracing_resolution().y,
                        denoiser_enabled, lf_fb != nullptr, compatible_lightfield_denoiser);
-        TSensor &camera = scene().sensor();
-        TSampler &sampler = renderer().sampler();
-
-        Kernel combine_kernel = [&](Uint frame_index) {
-            camera->load_data();
-            frame_buffer().load_data();
-            load_data();
-            RadType3Var direct = frame_buffer().direct_lighting().read(dispatch_id()).xyz();
-            RadType3Var indirect = frame_buffer().indirect_lighting().read(dispatch_id()).xyz();
-            Float3 L = make_float3(direct + indirect);
-            frame_buffer().add_sample(dispatch_idx().xy(), L, frame_index);
-        };
-        combine_ = device().compile(combine_kernel, "combine");
+        compile_combine();
 
         // Merge kernel: combines indirect into direct, zeros indirect
         Kernel merge_kernel = [&]() {
@@ -180,82 +217,6 @@ public:
             frame_buffer().indirect_lighting().write(idx, make_RadType4(make_float4(0.f)));
         };
         merge_indirect_into_direct_ = device().compile(merge_kernel, "merge_indirect_direct");
-
-//        Kernel taa_kernel = [&](Uint frame_index) {
-//            camera->load_data();
-//            frame_buffer().load_data();
-//
-//            Int2 screen_size = make_int2(dispatch_dim().xy());
-//            Int2 cur_pixel = make_int2(dispatch_idx().xy());
-//
-//            Float2 motion_vec = frame_buffer().motion_vectors().read(dispatch_id());
-//            Float2 prev_pixel_uv = make_float2(cur_pixel) + 0.5f - motion_vec;
-//
-//            Bool valid_history = prev_pixel_uv.x >= 0 && prev_pixel_uv.x < screen_size.x &&
-//                                 prev_pixel_uv.y >= 0 && prev_pixel_uv.y < screen_size.y &&
-//                                 frame_index > 0u;
-//
-//            Float4 cur_color = frame_buffer().rt_buffer().read(dispatch_id());
-//
-//            Float3 color_min = make_float3(1e10f);
-//            Float3 color_max = make_float3(-1e10f);
-//            Float3 color_avg = make_float3(0.f);
-//            for (int dy = -1; dy <= 1; ++dy) {
-//                for (int dx = -1; dx <= 1; ++dx) {
-//                    Int2 neighbor_pixel = clamp(cur_pixel + make_int2(dx, dy),
-//                                                make_int2(0), screen_size - 1);
-//                    Float3 neighbor_color = frame_buffer().rt_buffer().read(
-//                        dispatch_id(make_uint2(neighbor_pixel))).xyz();
-//                    color_min = min(color_min, neighbor_color);
-//                    color_max = max(color_max, neighbor_color);
-//                    color_avg = color_avg + neighbor_color;
-//                }
-//            }
-//            color_avg = color_avg / 9.f;
-//
-//            Float3 aabb_center = (color_min + color_max) * 0.5f;
-//            Float3 aabb_extent = (color_max - color_min) * 0.5f + 0.001f;
-//            color_min = aabb_center - aabb_extent;
-//            color_max = aabb_center + aabb_extent;
-//
-//            Float3 history_color = cur_color.xyz();
-//            $if(valid_history) {
-//                Float2 sample_pos = prev_pixel_uv - 0.5f;
-//                Float2 sample_floor = floor(sample_pos);
-//                Float2 frac_uv = sample_pos - sample_floor;
-//
-//                Int2 p00 = make_int2(sample_floor);
-//                Int2 p10 = p00 + make_int2(1, 0);
-//                Int2 p01 = p00 + make_int2(0, 1);
-//                Int2 p11 = p00 + make_int2(1, 1);
-//
-//                p00 = clamp(p00, make_int2(0), screen_size - 1);
-//                p10 = clamp(p10, make_int2(0), screen_size - 1);
-//                p01 = clamp(p01, make_int2(0), screen_size - 1);
-//                p11 = clamp(p11, make_int2(0), screen_size - 1);
-//
-//                Float3 c00 = taa_history_->read(dispatch_id(make_uint2(p00))).xyz();
-//                Float3 c10 = taa_history_->read(dispatch_id(make_uint2(p10))).xyz();
-//                Float3 c01 = taa_history_->read(dispatch_id(make_uint2(p01))).xyz();
-//                Float3 c11 = taa_history_->read(dispatch_id(make_uint2(p11))).xyz();
-//
-//                Float fx = frac_uv.x;
-//                Float fy = frac_uv.y;
-//                Float3 c0 = c00 * (1.f - fx) + c10 * fx;
-//                Float3 c1 = c01 * (1.f - fx) + c11 * fx;
-//                history_color = c0 * (1.f - fy) + c1 * fy;
-//
-//                history_color = clamp(history_color, color_min, color_max);
-//            };
-//
-//            Float motion_blend_factor = saturate(length(motion_vec) / 16.f);
-//            Float alpha = lerp(0.1f, 0.5f, motion_blend_factor);
-//            Float3 result = (1.0f - alpha) * history_color + alpha * cur_color.xyz();
-//
-//            frame_buffer().rt_buffer().write(dispatch_id(), make_float4(result, 1.0f));
-//            taa_history_->write(dispatch_id(), make_float4(result, 1.0f));
-//        };
-//        taa_shader_ = device().compile(taa_kernel, "TAA temporal accumulation");
 
         compile_path_tracing(needs_lobe_signals());
         OC_INFO_FORMAT("PathTracingIntegrator::compile after compile_path_tracing framebuffer=({}, {}), raytracing=({}, {})",
@@ -362,12 +323,12 @@ public:
                     submit(denoiser_->dispatch_lightfield(lf_input), &IntegratorStageProfile::spatial_angular_ms);
                 }
                 end_denoise_timing(stream);
-                submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
+                submit(combine_(frame_index_, 1.f).dispatch(frame_buffer().raytracing_resolution()),
                        &IntegratorStageProfile::combine_ms);
             } else {
                 param.enable_sparse_sampling = 0u;
                 submit(path_tracing(param, frame_buffer().raytracing_resolution()), &IntegratorStageProfile::path_tracing_ms);
-                submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
+                submit(combine_(frame_index_, 1.f).dispatch(frame_buffer().raytracing_resolution()),
                        &IntegratorStageProfile::combine_ms);
             }
         } else {
@@ -399,7 +360,8 @@ public:
                 begin_denoise_timing(stream);
                 submit(denoiser_->dispatch(dn_input), &IntegratorStageProfile::spatial_angular_ms);
                 end_denoise_timing(stream);
-                submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
+                const float weight = denoiser_->impl_type() == "ReBLUR" ? current_frame_weight() : 1.f;
+                submit(combine_(frame_index_, weight).dispatch(frame_buffer().raytracing_resolution()),
                        &IntegratorStageProfile::combine_ms);
             } else {
                 submit(path_tracing(param, frame_buffer().raytracing_resolution()), &IntegratorStageProfile::path_tracing_ms);
@@ -414,7 +376,7 @@ public:
                     out.write(reinterpret_cast<const char *>(raw.data()), raw.size() * sizeof(float4));
                     if (!out) throw std::runtime_error("PT reference diagnostic write failed");
                 }
-                submit(combine_(frame_index_).dispatch(frame_buffer().raytracing_resolution()),
+                submit(combine_(frame_index_, 1.f).dispatch(frame_buffer().raytracing_resolution()),
                        &IntegratorStageProfile::combine_ms);
             }
         }
