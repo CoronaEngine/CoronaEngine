@@ -8,6 +8,10 @@
 
 include("${CORONA_BUILD_TOOLS_DIR}/cmake/corona_runtime_common.cmake")
 
+if(NOT DEFINED CORONA_ENABLE_PYTHON)
+    set(CORONA_ENABLE_PYTHON ON)
+endif()
+
 set(_corona_output "${CORONA_PLAYER_BUILD_OUTPUT}")
 set(_corona_dest "${CMAKE_INSTALL_PREFIX}")
 set(_corona_template "${CORONA_PLAYER_TEMPLATE_DIR}")
@@ -33,7 +37,11 @@ foreach(_relative IN LISTS _corona_root_files)
     endif()
 endforeach()
 
-foreach(_directory IN ITEMS python-runtime assets slang locales)
+set(_corona_player_dirs assets slang locales)
+if(CORONA_ENABLE_PYTHON)
+    list(APPEND _corona_player_dirs python-runtime)
+endif()
+foreach(_directory IN LISTS _corona_player_dirs)
     if(IS_DIRECTORY "${_corona_output}/${_directory}")
         file(GLOB_RECURSE _directory_files LIST_DIRECTORIES false
             RELATIVE "${_corona_output}"
@@ -48,33 +56,58 @@ foreach(_directory IN ITEMS python-runtime assets slang locales)
 endforeach()
 
 # Player Python is an explicit allow-list. No editor services, MCP tooling,
-# Frontend source or tests enter the package.
-set(_python_manifest "${_corona_template}/python-files.txt")
-if(NOT EXISTS "${_python_manifest}")
-    message(FATAL_ERROR "[Corona:Player] Python payload list not found: ${_python_manifest}")
-endif()
-file(STRINGS "${_python_manifest}" _python_entries)
-foreach(_entry IN LISTS _python_entries)
-    string(STRIP "${_entry}" _entry)
-    if(_entry STREQUAL "" OR _entry MATCHES "^#")
-        continue()
+# Frontend source or tests enter the package. The build output holds the
+# embedded Python copy when editor resources were deployed; a player build with
+# BUILD_CORONA_EDITOR=OFF packages the same allow-list from the source tree.
+if(CORONA_ENABLE_PYTHON)
+    set(_python_source "${CORONA_PLAYER_PYTHON_SOURCE_DIR}")
+    if(NOT _python_source)
+        set(_python_source "${_corona_output}/CabbageEditor")
     endif()
-    if(_entry MATCHES "/$")
-        file(GLOB_RECURSE _python_files LIST_DIRECTORIES false
-            RELATIVE "${_corona_output}/CabbageEditor"
-            "${_corona_output}/CabbageEditor/${_entry}*.py")
-        foreach(_relative IN LISTS _python_files)
-            list(APPEND _corona_payload "CabbageEditor/${_relative}")
-        endforeach()
-    else()
-        if(NOT EXISTS "${_corona_output}/CabbageEditor/${_entry}")
-            message(FATAL_ERROR
-                "[Corona:Player] Player Python file is missing: "
-                "${_corona_output}/CabbageEditor/${_entry}")
+    set(_python_manifest "${_corona_template}/python-files.txt")
+    if(NOT EXISTS "${_python_manifest}")
+        message(FATAL_ERROR "[Corona:Player] Python payload list not found: ${_python_manifest}")
+    endif()
+    file(STRINGS "${_python_manifest}" _python_entries)
+    foreach(_entry IN LISTS _python_entries)
+        string(STRIP "${_entry}" _entry)
+        if(_entry STREQUAL "" OR _entry MATCHES "^#")
+            continue()
         endif()
-        list(APPEND _corona_payload "CabbageEditor/${_entry}")
-    endif()
-endforeach()
+        if(_entry MATCHES "/$")
+            file(GLOB_RECURSE _python_files LIST_DIRECTORIES false
+                RELATIVE "${_corona_output}/CabbageEditor"
+                "${_corona_output}/CabbageEditor/${_entry}*.py")
+            if(_python_files)
+                foreach(_relative IN LISTS _python_files)
+                    list(APPEND _corona_payload "CabbageEditor/${_relative}")
+                endforeach()
+            else()
+                file(GLOB_RECURSE _python_files LIST_DIRECTORIES false
+                    RELATIVE "${_python_source}"
+                    "${_python_source}/${_entry}*.py")
+                foreach(_relative IN LISTS _python_files)
+                    set(_relative_path "CabbageEditor/${_relative}")
+                    list(APPEND _corona_payload "${_relative_path}")
+                    string(MD5 _source_key "${_relative_path}")
+                    set(_corona_source_${_source_key} "${_python_source}/${_relative}")
+                endforeach()
+            endif()
+        else()
+            if(EXISTS "${_corona_output}/CabbageEditor/${_entry}")
+                list(APPEND _corona_payload "CabbageEditor/${_entry}")
+            elseif(EXISTS "${_python_source}/${_entry}")
+                set(_relative_path "CabbageEditor/${_entry}")
+                list(APPEND _corona_payload "${_relative_path}")
+                string(MD5 _source_key "${_relative_path}")
+                set(_corona_source_${_source_key} "${_python_source}/${_entry}")
+            else()
+                message(FATAL_ERROR
+                    "[Corona:Player] Player Python file is missing: ${_entry}")
+            endif()
+        endif()
+    endforeach()
+endif()
 
 # The neutral shell is emitted by the runtime, not by the exporting game.
 file(GLOB_RECURSE _web_files LIST_DIRECTORIES false

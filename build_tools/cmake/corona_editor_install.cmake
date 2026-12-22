@@ -21,6 +21,10 @@ set(_corona_output "${CORONA_EDITOR_BUILD_OUTPUT}")
 set(_corona_dest "${CMAKE_INSTALL_PREFIX}")
 include("${CORONA_BUILD_TOOLS_DIR}/cmake/corona_runtime_common.cmake")
 
+if(NOT DEFINED CORONA_ENABLE_PYTHON)
+    set(CORONA_ENABLE_PYTHON ON)
+endif()
+
 if(NOT IS_DIRECTORY "${_corona_output}")
     message(FATAL_ERROR
         "[Corona:Package] Build output directory not found: ${_corona_output}\n"
@@ -46,7 +50,11 @@ list(APPEND _corona_candidates ${_corona_root_files})
 
 # Whole directories: editor payload, embedded Python runtime, shared assets,
 # Slang modules and CEF locales.
-foreach(_directory IN ITEMS CabbageEditor python-runtime assets slang locales)
+set(_corona_runtime_dirs CabbageEditor assets slang locales)
+if(CORONA_ENABLE_PYTHON)
+    list(APPEND _corona_runtime_dirs python-runtime)
+endif()
+foreach(_directory IN LISTS _corona_runtime_dirs)
     if(IS_DIRECTORY "${_corona_output}/${_directory}")
         file(GLOB_RECURSE _corona_dir_files LIST_DIRECTORIES false
             RELATIVE "${_corona_output}"

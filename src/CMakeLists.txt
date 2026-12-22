@@ -129,7 +129,7 @@ add_subdirectory(host/editor_bridge)      # editor-only dynamic operations
 
 # ==============================================================================
 # CoronaEngine 主程序（原 examples/engine）：入口在 src/host/main.cpp，启动配置在
-# src/startup_config.*，Windows 清单在 build_tools/manifests/。
+# src/host/startup_config.*，Windows 清单在 build_tools/manifests/。
 #
 # 目标定义（链接、运行时部署、Vision 插件、启动配置种子）集中在
 # build_tools/cmake/corona_engine_app.cmake，保持 src/CMakeLists 只做模块装配。

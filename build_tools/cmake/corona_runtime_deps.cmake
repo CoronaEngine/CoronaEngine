@@ -273,6 +273,10 @@ function(corona_configure_runtime_deps target_name)
         return()
     endif()
 
+    if(NOT CORONA_ENABLE_PYTHON)
+        return()
+    endif()
+
     set(_CORONA_ALL_DEPS)
     if(WIN32 AND Python_BASE_PREFIX)
         set(_CORONA_PY_DLL_DIRS "${Python_BASE_PREFIX}" "${Python_BASE_PREFIX}/DLLs"
