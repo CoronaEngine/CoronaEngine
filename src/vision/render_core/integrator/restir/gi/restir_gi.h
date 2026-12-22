@@ -74,7 +74,8 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v9]")};
+    static constexpr auto runtime_suffix = " [restir-gi-runtime-v10]";
+    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>(string{"ReSTIRGI::radiance_"} + runtime_suffix)};
     RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
@@ -102,7 +103,7 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<ReSTIRGIPTSurface> surfaces_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPTReference> references_{pipeline()->bindless_array()};
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
-    Shader<void(GIParam, uint, uint2, Buffer<float4>, Buffer<float4>, Buffer<float4>)> spatial_shader_;
+    Shader<void(GIParam, uint, uint2)> spatial_shader_;
     Shader<void(uint)> pt_validation_;
     GpuBuffer<float4> pt_validation_output_;
     mutable bool pt_validation_pending_{};
@@ -135,8 +136,7 @@ private:
     void compile_denoiser_passes() noexcept;
     void write_pt_surface(const Uint &index, const restir_gi::PTSurfaceView &surface) const noexcept;
     [[nodiscard]] GIParam construct_param() const noexcept;
-    [[nodiscard]] CommandBatch dispatch_reuse(uint frame, GIParam param, BufferView<float4> di_diffuse,
-                                              BufferView<float4> di_specular, BufferView<float4> di_bypass) const noexcept;
+    [[nodiscard]] CommandBatch dispatch_reuse(uint frame, GIParam param) const noexcept;
 
     [[nodiscard]] ReSTIRGIReservoirVar read(const Uint &index, uint slice) const noexcept;
     void write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept;
@@ -150,12 +150,18 @@ private:
     [[nodiscard]] restir_gi::PTSurfaceView read_pt_surface(const Uint &index, const Uint &frame, bool previous = false) const noexcept;
     void initialize(const Uint &frame, const Uint2 &pixel) const noexcept;
     void compile_temporal() noexcept;
-    void compile_spatial() noexcept;
     void compile_pt_validation() noexcept;
 
 public:
+    struct DirectSignals {
+        Float4 diffuse, specular, bypass;
+    };
+    // Consumed during shader construction only. DI owns the material and light bindings.
+    using DirectShading = std::function<DirectSignals(const Uint &, const Uint2 &, const Uint &)>;
+    void compile_spatial(const DirectShading &shade_direct = {});
     ReSTIRGI() = default;
     ReSTIRGI(IntegratorPtr integrator, const ParameterSet &desc);
+    [[nodiscard]] bool compatible_runtime() const noexcept { return radiance_->name().ends_with(runtime_suffix); }
     void restore(RuntimeObject *old_obj) noexcept override;
     OC_MAKE_MEMBER_GETTER(radiance, &)
     [[nodiscard]] float factor() const noexcept { return open() ? factor_ : 0.f; }
@@ -207,7 +213,6 @@ public:
     void update_resolution(ocarina::uint2 res) noexcept override;
     [[nodiscard]] CommandBatch dispatch_initial(uint frame_index, bool di_active, float gi_factor) const noexcept;
     [[nodiscard]] CommandBatch dispatch_final(uint frame_index, bool precise_lobes, float di_factor, float gi_factor,
-                                              bool di_active, BufferView<float4> di_diffuse = {},
-                                              BufferView<float4> di_specular = {}, BufferView<float4> di_bypass = {}) const noexcept;
+                                              bool di_active) const noexcept;
 };
 }// namespace vision

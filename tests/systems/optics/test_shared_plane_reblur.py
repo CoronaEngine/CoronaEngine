@@ -151,15 +151,20 @@ void check_final(Uint dominant, Bool shaded, Bool shared) {
     struct { Uint denoiser_di_active; float denoiser_di_factor, denoiser_gi_factor; } param{shared, .5f, 2.f};
     struct Aux { Uint plane; };
     auto prefix_aux = [&](Uint) { return Aux{dominant}; };
-    GpuBuffer<Float4> diffuse, specular, di_diffuse, di_specular, di_bypass, restir_gi_prefix_stable_;
+    GpuBuffer<Float4> diffuse, specular, restir_gi_prefix_stable_;
     auto native_reblur_storage = [&] { return restir_gi::NativeReblurStorage{&diffuse, &specular, nullptr, 1}; };
-    di_diffuse.write(index, {4,0,0,4});
-    di_specular.write(index, {0,12,0,8});
-    di_bypass.write(index, {2,4,6,0});
+    struct DirectSignals { Float4 diffuse, specular, bypass; };
+    const Uint frame = 5, pixel = 13;
+    Uint calls = 0;
+    auto shade_direct = [&](Uint f, Uint p, Uint i) {
+        if (f != frame || p != pixel || i != index || ++calls != 1) throw std::runtime_error("DI pixel");
+        return DirectSignals{{4,0,0,4}, {0,12,0,8}, {2,4,6,0}};
+    };
     restir_gi_prefix_stable_.write(index, {1,2,3,0});
     Float3 diffuse_result{shaded ? 1.f : 0.f,0,0}, specular_result{0,shaded ? 3.f : 0.f,0};
     Float hit_distance = 2.f;
     __FINAL__
+    if (calls != 1) throw std::runtime_error("missing DI shading or bypass");
     for (Uint plane = 0; plane < 3; ++plane) {
         Float4 d{}, s{};
         if (plane == dominant && shared) {

@@ -442,7 +442,7 @@ void ReSTIRGI::compile_temporal() noexcept {
     temporal_shader_ = device().compile(kernel, "ReSTIR GI temporal resampling");
 }
 
-void ReSTIRGI::compile_spatial() noexcept {
+void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
     // This policy is host-owned; generate only the selected mode.
     const uint bias_correction = construct_param().restir_gi_bias_correction;
     OC_INFO_FORMAT("ReSTIR GI compiled bias correction: spatial mode={}", bias_correction);
@@ -457,8 +457,8 @@ void ReSTIRGI::compile_spatial() noexcept {
                    half_mis || mis_distance_only ? "legacy half with M guard" : "native directional cubic");
     const bool native_reblur = native_reblur_enabled();
     const bool lobes = !native_reblur && integrator()->denoiser() && integrator()->denoiser()->requires_lobe_signals();
-    Kernel kernel = [&](Var<GIParam> param, Uint frame, Uint2 resolution, BufferVar<float4> di_diffuse,
-                        BufferVar<float4> di_specular, BufferVar<float4> di_bypass) {
+    OC_ERROR_IF(native_reblur != bool(shade_direct), "Combined ReBLUR requires DI final shading.");
+    Kernel kernel = [&](Var<GIParam> param, Uint frame, Uint2 resolution) {
         Function::current()->require_ray_query_compute_workgroups();
         Uint2 pixel = reuse_pixel(resolution);
         $if(any(pixel >= resolution)) { $return(); };
@@ -611,6 +611,8 @@ void ReSTIRGI::compile_spatial() noexcept {
             };
         };
         if (native_reblur) {
+            // DI also shades misses and receivers without a valid GI reservoir.
+            const auto direct = shade_direct(frame, pixel, index);
             const auto output = native_reblur_storage();
             const Bool shared = param.denoiser_di_active != 0u;
             Uint plane = prefix_aux(index).plane;
@@ -620,8 +622,8 @@ void ReSTIRGI::compile_spatial() noexcept {
                 Float4 d = restir_gi::native_reblur_commit(output.read_diffuse(index, plane), diffuse_result, hit_distance);
                 Float4 s = restir_gi::native_reblur_commit(output.read_specular(index, plane), specular_result, hit_distance);
                 $if(shared) {
-                    d = restir_gi::native_reblur_merge_direct(d, di_diffuse.read(index), param.denoiser_di_factor, param.denoiser_gi_factor);
-                    s = restir_gi::native_reblur_merge_direct(s, di_specular.read(index), param.denoiser_di_factor, param.denoiser_gi_factor);
+                    d = restir_gi::native_reblur_merge_direct(d, direct.diffuse, param.denoiser_di_factor, param.denoiser_gi_factor);
+                    s = restir_gi::native_reblur_merge_direct(s, direct.specular, param.denoiser_di_factor, param.denoiser_gi_factor);
                 };
                 output.write(index, plane, restir_gi::native_reblur_half(d), restir_gi::native_reblur_half(s));
             };
@@ -629,7 +631,7 @@ void ReSTIRGI::compile_spatial() noexcept {
             // REBLUR along with deterministic emission after ideal scattering.
             $if(shared) {
                 Float3 stable = restir_gi_prefix_stable_.read(index).xyz() * param.denoiser_gi_factor;
-                stable += di_bypass.read(index).xyz() * param.denoiser_di_factor;
+                stable += direct.bypass.xyz() * param.denoiser_di_factor;
                 restir_gi_prefix_stable_.write(index, make_float4(stable, 0.f));
             };
         }
@@ -655,7 +657,8 @@ void ReSTIRGI::compile_spatial() noexcept {
         }
     };
     kernel.function()->set_block_dim(8u, 8u, 1u);
-    spatial_shader_ = device().compile(kernel, "ReSTIR GI spatial resampling and final shading");
+    spatial_shader_ = device().compile(kernel, native_reblur ? "ReSTIR GI spatial resampling and DI + GI final shading"
+                                                            : "ReSTIR GI spatial resampling and final shading");
 }
 
 void ReSTIRGI::reset_history() noexcept {
@@ -821,16 +824,11 @@ void ReSTIRGI::compile_pt_validation() noexcept {
     pt_validation_pending_ = true;
 }
 
-CommandBatch ReSTIRGI::dispatch_reuse(uint frame, GIParam param, BufferView<float4> di_diffuse,
-                                      BufferView<float4> di_specular, BufferView<float4> di_bypass) const noexcept {
+CommandBatch ReSTIRGI::dispatch_reuse(uint frame, GIParam param) const noexcept {
     uint2 padded = make_uint2((extent_.x + 7u) & ~7u, (extent_.y + 7u) & ~7u);
     CommandBatch batch;
     batch << temporal_shader_(param, frame, extent_).dispatch(padded);
-    // In standalone or raw modes these arguments remain unread. Bind a live
-    // view so the compiled kernel has valid descriptors in every mode.
-    if (!native_reblur_enabled() || !param.denoiser_di_active)
-        di_diffuse = di_specular = di_bypass = restir_gi_bypass_.view();
-    batch << spatial_shader_(param, frame, extent_, di_diffuse, di_specular, di_bypass).dispatch(padded);
+    batch << spatial_shader_(param, frame, extent_).dispatch(padded);
     if (pt_validation_pending_ && frame >= 2u) {
         pt_validation_pending_ = false;
         auto host = std::make_shared<vector<float4>>(2048u);
@@ -949,7 +947,8 @@ void ReSTIRGI::compile(bool refresh_lighting) noexcept {
     compile_initial_samples();
     OC_INFO("GI receiver evaluation: full Principled six-lobe MaterialEvaluator, packed96B receiver,36B sampled numeric parameters");
     compile_temporal();
-    compile_spatial();
+    // With shared planes, DI finishes compilation once its resources are bound.
+    if (!native_reblur_enabled()) compile_spatial();
     compile_pt_validation();
     OC_INFO("ReSTIR GI active: shared ordinary PT, complete BSDF, private proposals, packed32 reservoirs, temporal/spatial reuse");
 }
@@ -1548,8 +1547,7 @@ CommandBatch ReSTIRGI::dispatch_initial(uint frame_index, bool di_active, float 
 }
 
 CommandBatch ReSTIRGI::dispatch_final(uint frame_index, bool precise_lobes, float di_factor, float gi_factor,
-                                      bool di_active, BufferView<float4> di_diffuse, BufferView<float4> di_specular,
-                                      BufferView<float4> di_bypass) const noexcept {
+                                      bool di_active) const noexcept {
     GIParam param = construct_param();
     param.precise_lobes = uint(precise_lobes);
     param.denoiser_di_active = uint(di_active);
@@ -1562,7 +1560,7 @@ CommandBatch ReSTIRGI::dispatch_final(uint frame_index, bool precise_lobes, floa
     param.temporal = param.temporal && history_valid && frame_index != 0u && continuous && same_lattice;
     previous_frame_ = frame_index;
     previous_jitter_ = param.camera_jitter;
-    return dispatch_reuse(frame_index, param, di_diffuse, di_specular, di_bypass);
+    return dispatch_reuse(frame_index, param);
 }
 
 void ReSTIRGI::update_resolution(ocarina::uint2 res) noexcept {
@@ -1593,7 +1591,7 @@ void ReSTIRGI::update_resolution(ocarina::uint2 res) noexcept {
 void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
     const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
     if (!previous) return;
-    OC_ERROR_IF(!previous->radiance_->name().ends_with(" [restir-gi-runtime-v9]"),
+    OC_ERROR_IF(!previous->compatible_runtime(),
                 "ReSTIR GI runtime resource layout changed; restart the engine before loading the new shaders.");
     ReSTIR::restore(old_obj);
     VS_HOTFIX_MOVE_ATTRS(radiance_, samples_, raw_radiance_, compact_radiance_, radiance_prepared_,
@@ -1606,8 +1604,7 @@ void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
 
 void ReSTIRGI::set_compact_radiance(bool compact) noexcept {
     if (radiance_prepared_ && compact == compact_radiance_) return;
-    const string suffix = " [restir-gi-runtime-v9]";
-    if (!radiance_->name().ends_with(suffix)) radiance_->set_name(radiance_->name() + suffix);
+    if (!compatible_runtime()) radiance_->set_name(radiance_->name() + runtime_suffix);
     ByteBufferView empty{};
     if (radiance_prepared_) {
         // remove_buffer renumbers later slots; preserve their captured indices.
@@ -1698,7 +1695,7 @@ void ReSTIRGI::prepare_native_reblur_buffers() noexcept {
 
 void ReSTIRGI::compile_denoiser_passes() noexcept {
     compile_initial_samples();
-    compile_spatial();
+    if (!native_reblur_enabled()) compile_spatial();
     reset_history();
 }
 

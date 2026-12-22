@@ -30,7 +30,7 @@ class ReSTIRDI final : private Toolkit {
     WP<const GeometryGpuResource> previous_geometry_;
     uint64_t previous_geometry_revision_{};
     std::string mode_;
-    const ReSTIRGI *shared_gi_{};
+    ReSTIRGI *shared_gi_{};
     bool publish_gi_proposal_{};
     bool lobe_signals_{};
     GpuBuffer<float4> denoiser_diffuse_, denoiser_specular_, denoiser_bypass_;
@@ -50,9 +50,11 @@ class ReSTIRDI final : private Toolkit {
     vector<float> lit_environment_probabilities_;
     bool environment_lit_{};
     Shader<void()> prepare_light_geometry_;
-    Shader<void(uint)> presample_;
-    Shader<void(uint, uint)> candidates_, shade_;
+    Shader<void(uint)> presample_, shade_;
+    Shader<void(uint, uint)> candidates_;
     Shader<void(uint, uint3, uint)> reuse_;
+
+    [[nodiscard]] bool shared_shading() const noexcept { return shared_gi_ && lobe_signals_; }
 
     template<typename T>
     [[nodiscard]] static GpuBuffer<T> uploaded(const vector<T> &values, const char *name) {
@@ -149,7 +151,7 @@ class ReSTIRDI final : private Toolkit {
             bind(previous_views_, "ReSTIR DI stable receiver views and branches", 1u, 1u);
         }
         bind(reservoirs_, "ReSTIR DI packed reservoir", restir_di::screen_tile_size, 3u);
-        if (lobe_signals_) {
+        if (lobe_signals_ && !shared_shading()) {
             bind(denoiser_diffuse_, "ReSTIR DI denoiser diffuse", 1u, 1u);
             bind(denoiser_specular_, "ReSTIR DI denoiser specular", 1u, 1u);
             bind(denoiser_bypass_, "ReSTIR DI denoiser bypass", 1u, 1u);
@@ -337,23 +339,16 @@ class ReSTIRDI final : private Toolkit {
         reuse.function()->set_block_dim(32u, 1u);
         reuse_ = device().compile(reuse, "ReSTIR DI visibility and spatiotemporal reuse");
 
-        Kernel shade = [&](Uint frame, Uint slice) {
+        auto shade_pixel = [&](const Uint &frame, const Uint2 &pixel, const Uint &i) {
             const auto ctx = context(frame, Bool{false});
-            const Uint i = dispatch_id();
-            const Uint2 pixel = dispatch_idx().xy();
+            const Uint slice = 1u + (frame & 1u);
             const auto receiver = restir_di::load_receiver(ctx, i);
             // Only the camera's own emission and sky bypass the denoiser.
             // Emission behind delta events is already recorded by GI Build.
             const auto hit = shared_gi_ ? fb.cur_visibility_buffer_var(frame).read(i) : receiver.hit;
             Float3 value = make_float3(0.f);
-            optional<Float3> diffuse, specular, bypass;
-            optional<Float> hit_distance;
-            if (lobe_signals_) {
-                diffuse.emplace(make_float3(0.f));
-                specular.emplace(make_float3(0.f));
-                bypass.emplace(make_float3(0.f));
-                hit_distance.emplace(0.f);
-            }
+            Float3 diffuse = make_float3(0.f), specular = make_float3(0.f), bypass = make_float3(0.f);
+            Float hit_distance = 0.f;
             const auto swl = spec->sample_wavelength(sampler);
             $if(hit->is_hit()) {
                 $if(geo.is_emissive(hit.inst_id)) {
@@ -364,7 +359,7 @@ class ReSTIRDI final : private Toolkit {
                         LightSampleContext ref;
                         ref.pos = primary.org_min.xyz();
                         value = light->evaluate_wi(ref, it, swl, LightEvalMode::L).L.vec3();
-                        if (lobe_signals_) *bypass = value;
+                        if (lobe_signals_) bypass = value;
                     });
                 };
             } $else {
@@ -374,7 +369,7 @@ class ReSTIRDI final : private Toolkit {
                     ref.pos = primary.org_min.xyz();
                     ref.ng = primary.dir_max.xyz();
                     value = lights->evaluate_miss_wi(ref, primary.dir_max.xyz(), swl, LightEvalMode::L).L.vec3();
-                    if (lobe_signals_) *bypass = value;
+                    if (lobe_signals_) bypass = value;
                 }
             };
             $if(receiver.hit->is_hit()) {
@@ -408,9 +403,9 @@ class ReSTIRDI final : private Toolkit {
                                         if (lobe_signals_) {
                                             const auto split = restir_di::split_denoiser_contribution(
                                                 contribution, bsdf.specular_fraction_rgb(it.wo, sample.direction));
-                                            *diffuse = split.diffuse;
-                                            *specular = split.specular;
-                                            *hit_distance = max(sample.distance, 1e-5f);
+                                            diffuse = split.diffuse;
+                                            specular = split.specular;
+                                            hit_distance = max(sample.distance, 1e-5f);
                                         }
                                     };
                                 });
@@ -420,10 +415,20 @@ class ReSTIRDI final : private Toolkit {
                 };
             };
             radiance.write_radiance(i, make_float4(value, 1.f));
+            return ReSTIRGI::DirectSignals{make_float4(diffuse, hit_distance), make_float4(specular, hit_distance),
+                                          make_float4(bypass, 0.f)};
+        };
+        if (shared_shading()) {
+            shared_gi_->compile_spatial(shade_pixel);
+            return;
+        }
+        Kernel shade = [&](Uint frame) {
+            const Uint i = dispatch_id();
+            const auto signals = shade_pixel(frame, dispatch_idx().xy(), i);
             if (lobe_signals_) {
-                denoiser_diffuse_.write(i, make_float4(*diffuse, *hit_distance));
-                denoiser_specular_.write(i, make_float4(*specular, *hit_distance));
-                denoiser_bypass_.write(i, make_float4(*bypass, 0.f));
+                denoiser_diffuse_.write(i, signals.diffuse);
+                denoiser_specular_.write(i, signals.specular);
+                denoiser_bypass_.write(i, signals.bypass);
             }
         };
         shade.function()->set_block_dim(16u, 16u);
@@ -432,7 +437,7 @@ class ReSTIRDI final : private Toolkit {
 
 public:
     ReSTIRDI(const DISettings &settings, const DIRadiance &radiance, std::string_view mode,
-             const ReSTIRGI *shared_gi, bool publish_gi_proposal, bool lobe_signals)
+             ReSTIRGI *shared_gi, bool publish_gi_proposal, bool lobe_signals)
         : extent_{pipeline()->resolution()}, frame_buffer_{&frame_buffer()}, mode_{mode}, shared_gi_{shared_gi},
           publish_gi_proposal_{publish_gi_proposal}, lobe_signals_{lobe_signals} {
         uint bias_mode = 0u;
@@ -489,7 +494,7 @@ public:
         batch << presample_(frame).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
         batch << candidates_(frame, slices.x).dispatch(extent_);
         batch << reuse_(frame, slices, history).dispatch(extent_);
-        batch << shade_(frame, slices.z).dispatch(extent_);
+        if (!shared_shading()) batch << shade_(frame).dispatch(extent_);
         return batch;
     }
 };

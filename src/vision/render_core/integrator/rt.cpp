@@ -178,7 +178,8 @@ public:
         const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
         if (!previous) return;
         const RuntimeObject *previous_gi = previous->indirect_.get();
-        OC_ERROR_IF(previous_gi && string_view{previous_gi->class_name()} != hotfix::type_string<ReSTIRGI>(),
+        OC_ERROR_IF(previous_gi && (string_view{previous_gi->class_name()} != hotfix::type_string<ReSTIRGI>() ||
+                                    !previous->indirect_->compatible_runtime()),
                     "GI runtime object layout changed; restart the engine before reloading the integrator.");
         IlluminationIntegrator::restore(old_obj);
         VS_HOTFIX_MOVE_ATTRS(di_settings_, di_radiance_, indirect_, scene_restir_settings_,
@@ -442,7 +443,7 @@ public:
         submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
         const char *di_mode = restir_di_mode();
         const bool gi_enabled = indirect_->open();
-        const ReSTIRGI *shared_gi = gi_enabled ? indirect_.get() : nullptr;
+        ReSTIRGI *shared_gi = gi_enabled ? indirect_.get() : nullptr;
         const bool publish_gi_proposal = native_denoising && restir_gi::primary_light_diagnostic_enabled();
         const bool di_lobe_signals = native_denoising ||
             (!gi_enabled && denoiser_ && denoiser_->requires_lobe_signals());
@@ -512,10 +513,6 @@ public:
                 submit(rp->reset_buffer(frame_buffer().denoiser_gi_specular().view(), make_float4(0.f),
                                        "ReSTIR indirect specular clear"), &IntegratorStageProfile::restir_gi_ms);
             }
-        } else if (native_denoising) {
-            submit(indirect_->dispatch_final(frame_index_, precise_lobes, factors.x, factors.y, use_di,
-                                             restir_di_->denoiser_diffuse(), restir_di_->denoiser_specular(),
-                                             restir_di_->denoiser_bypass()), &IntegratorStageProfile::restir_gi_ms);
         } else {
             submit(indirect_->dispatch_final(frame_index_, precise_lobes, factors.x, factors.y, use_di),
                    &IntegratorStageProfile::restir_gi_ms);
@@ -625,26 +622,30 @@ public:
             for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
                 auto gi = denoise_input();
                 gi.use_stable_planes = true; gi.layer_count = StablePlaneCount; gi.layer_index = layer;
-                gi.allow_fused_composition = false; gi.compose_only = false;
+                gi.allow_fused_composition = compose;
                 auto d = indirect_->native_reblur_diffuse(layer), sp = indirect_->native_reblur_specular(layer);
                 gi.lobe_signals = {d, sp, d, sp};
                 gi.prepared_reblur_prefix = indirect_->native_reblur_prefix();
+                gi.prepared_reblur_bypass = indirect_->native_reblur_bypass();
                 gi.prepared_reblur_headers = indirect_->native_reblur_headers();
                 gi.prepared_reblur_motion_y = indirect_->native_reblur_motion_y();
                 static constexpr std::array<std::string_view, StablePlaneCount> names{"Plane0", "Plane1", "Plane2"};
                 submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, names[layer]);
+                composed = gi.composed_lobe_output;
             }
-            NativeReblurComposeParam p;
-            p.bypass = indirect_->native_reblur_bypass().descriptor();
-            p.headers = indirect_->native_reblur_headers().descriptor();
-            p.output = frame_buffer().rt_buffer().view().descriptor();
-            p.diffuse0 = indirect_->native_reblur_diffuse(0u).descriptor();
-            p.specular0 = indirect_->native_reblur_specular(0u).descriptor();
-            p.diffuse1 = indirect_->native_reblur_diffuse(1u).descriptor();
-            p.specular1 = indirect_->native_reblur_specular(1u).descriptor();
-            p.diffuse2 = indirect_->native_reblur_diffuse(2u).descriptor();
-            p.specular2 = indirect_->native_reblur_specular(2u).descriptor();
-            submit(native_reblur_compose_(p).dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
+            if (!composed) {
+                NativeReblurComposeParam p;
+                p.bypass = indirect_->native_reblur_bypass().descriptor();
+                p.headers = indirect_->native_reblur_headers().descriptor();
+                p.output = frame_buffer().rt_buffer().view().descriptor();
+                p.diffuse0 = indirect_->native_reblur_diffuse(0u).descriptor();
+                p.specular0 = indirect_->native_reblur_specular(0u).descriptor();
+                p.diffuse1 = indirect_->native_reblur_diffuse(1u).descriptor();
+                p.specular1 = indirect_->native_reblur_specular(1u).descriptor();
+                p.diffuse2 = indirect_->native_reblur_diffuse(2u).descriptor();
+                p.specular2 = indirect_->native_reblur_specular(2u).descriptor();
+                submit(native_reblur_compose_(p).dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
+            }
             end_denoise_timing(stream);
             debug_readback("filtered");
             debug_readback("composite_native");

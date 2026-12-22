@@ -180,7 +180,9 @@ struct Receiver {
 [[nodiscard]] inline Receiver load_receiver(const Context &ctx, const Uint &index) {
     Receiver receiver;
     if (ctx.shared_gi) {
-        const auto storage = ctx.shared_gi->prefix_storage();
+        auto storage = ctx.shared_gi->prefix_storage();
+        // GI's spatial dispatch can include padding beyond the real plane stride.
+        storage.pixel_count = ctx.extent.x * ctx.extent.y;
         const Uint4 header = storage.headers.read(index);
         const Uint plane = header.w & 3u;
         receiver.hit.inst_id = InvalidUI32;
