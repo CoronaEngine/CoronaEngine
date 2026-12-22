@@ -202,6 +202,23 @@ struct PTSurfaceView {
     return s;
 }
 
+struct SharedMaterialInputs {
+    bool base{}, specular{};
+};
+
+// Evaluated at shader construction for both the producer and the consumer.
+// Loading a constant locally costs less than moving it through a screen buffer.
+[[nodiscard]] inline SharedMaterialInputs shared_material_inputs(const Material *material) noexcept {
+    if (material->impl_type() != "principled_bsdf") return {};
+    const auto graph = [&](const char *name) {
+        const auto *slot = material->input_slot(name);
+        if (!slot || !slot->valid()) return false;
+        const auto type = slot->node()->impl_type();
+        return type != "number" && type != "constant";
+    };
+    return {graph("color") || graph("roughness"), graph("spec_tint") || graph("metallic")};
+}
+
 [[nodiscard]] Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &di_active,
                                      const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
                                      ReSTIRGIPrefixAuxVar &aux, bool reuse_camera_hit) noexcept;

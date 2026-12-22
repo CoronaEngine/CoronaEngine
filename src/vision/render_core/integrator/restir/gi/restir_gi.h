@@ -74,7 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    static constexpr auto runtime_suffix = " [restir-gi-runtime-v10]";
+    static constexpr auto runtime_suffix = " [restir-gi-runtime-v11]";
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>(string{"ReSTIRGI::radiance_"} + runtime_suffix)};
     RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
@@ -211,6 +211,7 @@ public:
     [[nodiscard]] const restir_gi::NativeLightSampler &restir_gi_lights() const noexcept { return *restir_gi_lights_; }
     [[nodiscard]] restir_gi::StandardMaterialInputs &restir_gi_materials() const noexcept { return *restir_gi_materials_; }
     void update_resolution(ocarina::uint2 res) noexcept override;
+    [[nodiscard]] CommandBatch dispatch_build(uint frame_index, bool di_active) const noexcept;
     [[nodiscard]] CommandBatch dispatch_initial(uint frame_index, bool di_active, float gi_factor) const noexcept;
     [[nodiscard]] CommandBatch dispatch_final(uint frame_index, bool precise_lobes, float di_factor, float gi_factor,
                                               bool di_active) const noexcept;

@@ -2,6 +2,62 @@
 from _restir_cpu import ROOT, body, compile_run
 
 
+def test_restir_di_material_input_sharing():
+    path = ROOT / "src/vision/render_core/integrator/restir/gi/restir_gi_pt.h"
+    source = path.read_text(encoding="utf-8")
+    gate = "".join(body(source, "struct SharedMaterialInputs")) + ";\n"
+    gate += "".join(body(source, "inline SharedMaterialInputs shared_material_inputs("))
+    program = r"""
+#include <iostream>
+#include <map>
+#include <string_view>
+struct Slot {
+    std::string_view type;
+    bool valid() const { return !type.empty(); }
+    const Slot *node() const { return this; }
+    auto impl_type() const { return type; }
+};
+struct Material {
+    std::string_view type = "principled_bsdf";
+    std::map<std::string_view, Slot> slots;
+    auto impl_type() const { return type; }
+    const Slot *input_slot(std::string_view name) const {
+        auto it = slots.find(name);
+        return it == slots.end() ? nullptr : &it->second;
+    }
+};
+__GATE__
+int main() {
+    Material m;
+    m.slots["normal"] = {"image"};
+    auto none = [&] { auto g = shared_material_inputs(&m); return !g.base && !g.specular; };
+    if (!none()) return 1;
+    for (std::string_view name : {"color", "roughness", "spec_tint", "metallic"}) {
+        for (auto type : {"", "number", "constant"}) {
+            m.slots[name] = {type};
+            if (!none()) return 2;
+        }
+        for (auto type : {"image", "math", "mix"}) {
+            m.slots[name] = {type};
+            auto g = shared_material_inputs(&m);
+            bool base = name == "color" || name == "roughness";
+            if (g.base != base || g.specular == base) return 3;
+            m.type = "diffuse";
+            if (!none()) return 4;
+            m.type = "principled_bsdf";
+        }
+        m.slots[name] = {"number"};
+    }
+    m.slots["color"] = {"image"};
+    m.slots["metallic"] = {"math"};
+    auto both = shared_material_inputs(&m);
+    if (!both.base || !both.specular) return 5;
+    std::cout << "PASS direct material input sharing for Principled graphs only";
+}
+"""
+    compile_run(program.replace("__GATE__", gate), "restir-di-material-inputs")
+
+
 def test_restir_di_receiver_history():
     base = ROOT / "src/vision/render_core/integrator/restir/di"
     common = (base / "common.h").read_text(encoding="utf-8")

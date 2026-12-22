@@ -651,12 +651,15 @@ public:
         }
         const_cast<Interaction &>(it).shading = shading_frame;
         LobeSet::Lobes lobes;
-        auto [color, color_lum] = color_.eval_albedo_spectrum(it, swl);
+        auto &env = ocarina::Env::instance();
+        const auto *base = env.has(gi_principled::DirectBaseKey) ? &env.get<Float4>(gi_principled::DirectBaseKey) : nullptr;
+        const auto *spec = env.has(gi_principled::DirectSpecularKey) ? &env.get<Float4>(gi_principled::DirectSpecularKey) : nullptr;
+        SampledSpectrum color = base ? SampledSpectrum{base->xyz()} : color_.eval_albedo_spectrum(it, swl).sample;
         DynamicArray<float> iors = ior_.evaluate(it, swl).array;
         Float ior = iors.as_scalar();
-        Float roughness = ocarina::clamp(roughness_.evaluate(it, swl)->as_scalar(), 0.0001f, 1.f);
+        Float roughness = ocarina::clamp(base ? Float{base->w} : roughness_.evaluate(it, swl)->as_scalar(), 0.0001f, 1.f);
         Float anisotropic = anisotropic_.evaluate(it, swl)->as_scalar();
-        SampledSpectrum specular_tint = spec_tint_.eval_albedo_spectrum(it, swl).sample;
+        SampledSpectrum specular_tint = spec ? SampledSpectrum{spec->xyz()} : spec_tint_.eval_albedo_spectrum(it, swl).sample;
 
         Float aspect = sqrt(1 - anisotropic * 0.9f);
         Float2 alpha = make_float2(max(0.001f, sqr(roughness) / aspect),
@@ -709,7 +712,7 @@ public:
         }
         if (switches_[EMetallic]) {
             outline("principled metallic", [&] {
-                metallic = metallic_.evaluate(it, swl)->as_scalar() * front_factor;
+                metallic = (spec ? Float{spec->w} : metallic_.evaluate(it, swl)->as_scalar()) * front_factor;
                 SP<FresnelF82Tint> fresnel_f82 = make_shared<FresnelF82Tint>(color, swl);
                 fresnel_f82->init_from_F82(specular_tint);
                 UP<MicrofacetReflection> metal_refl = make_unique<MicrofacetReflection>(weight * metallic,

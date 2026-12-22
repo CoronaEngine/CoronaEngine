@@ -284,7 +284,16 @@ class ReSTIRDI final : private Toolkit {
             $if(receiver.hit->is_hit()) {
                 auto it = receiver.interaction();
                 materials.dispatch(it.material_id(), [&](const Material *material) {
+                    const auto inputs = shared_shading() ? restir_gi::shared_material_inputs(material) :
+                                                           restir_gi::SharedMaterialInputs{};
+                    auto &env = ocarina::Env::instance();
+                    if (inputs.base || inputs.specular) {
+                        auto storage = shared_gi_->native_reblur_storage();
+                        if (inputs.base) env.set(gi_principled::DirectBaseKey, storage.read_diffuse(index, Uint{0u}));
+                        if (inputs.specular) env.set(gi_principled::DirectSpecularKey, storage.read_specular(index, Uint{0u}));
+                    }
                     const auto bsdf = material->create_evaluator(it, swl);
+                    if (inputs.base || inputs.specular) env.clear_global_vars();
                     position_depth = make_float4(it.pos, shared_gi_ ? receiver.depth : length(it.pos - camera->device_position()));
                     normals = make_uint2(encode_normal(bsdf.shading_frame().normal()), encode_normal(it.ng));
                     // RIS and later passes must use the same SNORM16 normals,
@@ -470,11 +479,19 @@ public:
                publish_gi_proposal == publish_gi_proposal_ && lobe_signals == lobe_signals_;
     }
 
-    [[nodiscard]] CommandBatch dispatch(uint frame) {
+    [[nodiscard]] CommandBatch dispatch_initial(uint frame) {
         if (frame == 0u && environment_index_ != InvalidUI32) {
             const bool lit = any(scene().light_manager().env_light()->average() != make_float3(0.f));
             if (lit != environment_lit_) upload_environment_selection(lit);
         }
+        CommandBatch batch;
+        batch << prepare_light_geometry_().dispatch(light_count_);
+        batch << presample_(frame).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
+        batch << candidates_(frame, 0u).dispatch(extent_);
+        return batch;
+    }
+
+    [[nodiscard]] CommandBatch dispatch(uint frame) {
         const uint current = 1u + (frame & 1u);
         const uint3 slices = make_uint3(0u, 3u - current, current);
         const bool has_history = previous_frame_ != InvalidUI32 && frame > 0u && previous_frame_ + 1u == frame;
@@ -490,9 +507,6 @@ public:
         }
         previous_frame_ = frame;
         CommandBatch batch;
-        batch << prepare_light_geometry_().dispatch(light_count_);
-        batch << presample_(frame).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
-        batch << candidates_(frame, slices.x).dispatch(extent_);
         batch << reuse_(frame, slices, history).dispatch(extent_);
         if (!shared_shading()) batch << shade_(frame).dispatch(extent_);
         return batch;

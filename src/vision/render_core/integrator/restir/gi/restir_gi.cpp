@@ -1530,7 +1530,7 @@ GIParam ReSTIRGI::construct_param() const noexcept {
     return param;
 }
 
-CommandBatch ReSTIRGI::dispatch_initial(uint frame_index, bool di_active, float gi_factor) const noexcept {
+CommandBatch ReSTIRGI::dispatch_build(uint frame_index, bool di_active) const noexcept {
     CommandBatch ret;
     const Pipeline *rp = pipeline();
     ReSTIRGICameraParam camera;
@@ -1541,6 +1541,12 @@ CommandBatch ReSTIRGI::dispatch_initial(uint frame_index, bool di_active, float 
         camera.columns[4u + column] = camera_to_raster[column];
     }
     ret << restir_gi_prefix_build_(frame_buffer().gbuffer_param(frame_index), uint(di_active), camera).dispatch(rp->resolution());
+    return ret;
+}
+
+CommandBatch ReSTIRGI::dispatch_initial(uint frame_index, bool di_active, float gi_factor) const noexcept {
+    CommandBatch ret;
+    const Pipeline *rp = pipeline();
     ret << restir_gi_initial_samples_(frame_index, uint(di_active), gi_factor).dispatch(rp->resolution());
     if (path_cost::enabled()) ret << path_cost::capture(path_work_counters_.view(), frame_index, rp->resolution(), "gi");
     return ret;

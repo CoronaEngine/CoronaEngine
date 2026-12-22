@@ -10,6 +10,10 @@ inline constexpr const char *ReadKey = "GI Principled parameter decode";
 inline constexpr const char *WriteKey = "GI Principled parameter capture";
 inline constexpr const char *SourceKey = "GI Principled parameter source";
 inline constexpr const char *ReadyKey = "GI Principled parameter ready";
+// DI keeps its ordinary lobe construction, but may reuse the evaluated
+// color/roughness and specular tint/metallic inputs of the selected GI hit.
+inline constexpr const char *DirectBaseKey = "ReSTIR DI base inputs";
+inline constexpr const char *DirectSpecularKey = "ReSTIR DI specular inputs";
 inline constexpr uint ValidBit = 1u << 10u;
 inline constexpr uint BaseNearBit = 1u << 8u;
 inline constexpr uint CoatNearBit = 1u << 9u;

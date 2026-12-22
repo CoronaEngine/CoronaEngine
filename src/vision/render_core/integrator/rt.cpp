@@ -479,6 +479,12 @@ public:
         }
         restir_di_was_active_ = use_di;
         const float2 factors = make_float2(di_settings_->factor(), indirect_->factor());
+        // Build lends layer zero to DI until Fill initializes the radiance planes.
+        if (gi_enabled) {
+            submit(indirect_->dispatch_build(frame_index_, use_di),
+                   &IntegratorStageProfile::restir_gi_ms);
+        }
+        if (use_di) submit(restir_di_->dispatch_initial(frame_index_), &IntegratorStageProfile::restir_di_ms);
         if (gi_enabled) {
             submit(indirect_->dispatch_initial(frame_index_, use_di, factors.y),
                    &IntegratorStageProfile::restir_gi_ms);

@@ -189,6 +189,15 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                     auto bsdf = material->create_evaluator(it, swl);
                     auto lobes = bsdf.eval_stable_lobes(it.wo);
                     has_remainder = lobes.has_stochastic_remainder;
+                    const auto inputs = storage.denoiser.enabled() ? shared_material_inputs(material) : SharedMaterialInputs{};
+                    if (inputs.base || inputs.specular) {
+                        // Only delta-only hits can continue or split. DI reads
+                        // the terminal receiver's inputs before Fill reuses layer 0.
+                        $if(has_remainder && (dominant_plane == 3u || dominant)) {
+                            if (inputs.base) storage.denoiser.diffuse->write(dispatch_id(), gi_principled::row(0u));
+                            if (inputs.specular) storage.denoiser.specular->write(dispatch_id(), gi_principled::row(1u));
+                        };
+                    }
                     if (camera_plane) {
                         // Share the primary BSDF evaluation with Fill. Once DI
                         // moves behind glass, the camera's ideal reflection
