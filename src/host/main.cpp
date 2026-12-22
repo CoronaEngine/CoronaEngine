@@ -1,4 +1,6 @@
 #include <CoronaEngine.h>
+#include <host/editor_bridge/editor_host.h>
+#include <host/scene_bridge/scene_bridge.h>
 #include <services/dynamic_binding/dynamic_binding.h>
 #include <horizon/core/logging.h>
 #if CORONA_ENABLE_CEF
@@ -229,7 +231,8 @@ int main(int argc, char* argv[]) {
 #endif
 
     // 场景 SDK 的全部接口注册成 window.coronaNative.*，页面加载时自动注入。
-    Corona::Sdk::Bridge::install();
+    Corona::Sdk::Bridge::register_scene_bridge();
+    Corona::Host::Editor::register_editor_bridge();
 
     // 运行时动态接口示例：注册一个 ping，页面里 window.coronaNative.ping("hi") 即可调用。
     // 真接口由插件/宿主按同样方式注册，不需要为每个函数手写 V8 绑定。

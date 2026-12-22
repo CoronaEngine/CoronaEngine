@@ -124,7 +124,8 @@ endif ()
 
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
-add_subdirectory(host/scene_bridge)       # CEF dynamic bridge over the scene SDK
+add_subdirectory(host/scene_bridge)       # dynamic bridge over the scene SDK
+add_subdirectory(host/editor_bridge)      # editor-only dynamic operations
 
 # ==============================================================================
 # CoronaEngine 主程序（原 examples/engine）：入口在 src/host/main.cpp，启动配置在

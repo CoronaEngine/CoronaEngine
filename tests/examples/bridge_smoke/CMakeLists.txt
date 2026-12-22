@@ -6,7 +6,7 @@ target_include_directories(bridge_smoke
 )
 
 target_link_libraries(bridge_smoke PRIVATE
-    corona::sdk_bridge
+    corona::scene_bridge
     corona_ui_system
     corona::engine
 )

@@ -6,7 +6,7 @@ target_include_directories(corona_sdk_bridge_dispatch_tests
             ${PROJECT_SOURCE_DIR}/src/host/scene_bridge
 )
 target_link_libraries(corona_sdk_bridge_dispatch_tests
-    PRIVATE corona::sdk_bridge
+    PRIVATE corona::scene_bridge
             corona::dynamic_binding
             nlohmann_json::nlohmann_json
 )

@@ -1,12 +1,13 @@
 // End-to-end: the native module's generated namespaces (`CoronaEngine.scene.create(...)`) drive
 // the real scene SDK through the same dynamic-function registry the CEF bridge installs.
 //
-// The static guard only compares names between `embedded_python/mcp_server` and `sdk_bridge.cpp`.
+// The static guard only compares names between `embedded_python/mcp_server` and `scene_bridge.cpp`.
 // This test proves the two halves agree on the wire: arguments, JSON shapes, handles and the
 // resulting engine state. It embeds CPython, imports the `CoronaEngine` module exactly as the
 // engine's script host does, and runs the namespace calls against a live engine.
 
 #include <CoronaEngine.h>
+#include <host/scene_bridge/scene_bridge.h>
 
 #include <Python.h>
 
@@ -57,7 +58,7 @@ int main() {
     const Status engine_status = Engine::instance().initialize(engine_desc);
     CHECK(engine_status == Status::Ok);
     if (engine_status != Status::Ok) return 1;
-    Corona::Sdk::Bridge::install();
+    Corona::Sdk::Bridge::register_scene_bridge();
 
     // 2. Embedded CPython with the engine module registered under its real name.
     PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine);
@@ -128,7 +129,7 @@ assert isinstance(ce.scene.info(sid), dict)
         CHECK(Engine::instance().destroy_scene(scene) == Status::Ok);
     }
 
-    Corona::Sdk::Bridge::uninstall();
+    Corona::Sdk::Bridge::unregister_scene_bridge();
 
     // The engine never finalizes the interpreter (the embedded host deliberately skips
     // Py_Finalize too: nanobind statics outlive the interpreter), so this test does the same.

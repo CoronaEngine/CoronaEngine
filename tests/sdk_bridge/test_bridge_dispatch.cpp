@@ -2,6 +2,7 @@
 
 #include <services/dynamic_binding/dynamic_binding.h>
 #include "sdk_json.h"
+#include <host/scene_bridge/scene_bridge.h>
 #include <CoronaEngine.h>
 #include <systems/optics/vision_settings.h>
 
@@ -67,7 +68,11 @@ bool throws(const std::function<void()>& action) {
 int main(int argc, char** argv) {
     using namespace Corona::Sdk;
 
-    Corona::Sdk::Bridge::install();
+    Corona::Sdk::Bridge::register_scene_bridge();
+    check(!DynamicFunctionRegistry::instance().find("editor.signal").has_value(),
+          "scene bridge does not register editor.signal");
+    check(!DynamicFunctionRegistry::instance().find("editor.results").has_value(),
+          "scene bridge does not register editor.results");
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
@@ -392,7 +397,7 @@ int main(int argc, char** argv) {
     call("scene.destroy", {std::int64_t{scene}});
     check(json_of(call("scene.list")).empty(), "scene.destroy removes it");
 
-    Corona::Sdk::Bridge::uninstall();
+    Corona::Sdk::Bridge::unregister_scene_bridge();
     check(DynamicFunctionRegistry::instance().size() == 0, "uninstall clears the registry");
 
     Engine::instance().shutdown();

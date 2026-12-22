@@ -18,7 +18,8 @@ SRC = ROOT / "src"
 MODULE = ROOT / "src/host/script/python/corona_engine_module.cpp"
 LOADER = "embedded_python/host/native.py"
 MCP_DIR = ROOT / "embedded_python/mcp_server"
-SDK_BRIDGE = ROOT / "src/host/scene_bridge/sdk_bridge.cpp"
+SDK_BRIDGE = ROOT / "src/host/scene_bridge/scene_bridge.cpp"
+EDITOR_BRIDGE = ROOT / "src/host/editor_bridge/editor_bridge.cpp"
 
 # A file binds into the module if it declares a module-level `m.def("name"`, a
 # `nb::class_<T>(<owner>, "Name")` or a submodule. `NB_MODULE(CoronaEngine, m)` is the only
@@ -92,8 +93,11 @@ def _called_by_python() -> set[str]:
 
 
 def _registered_by_sdk_bridge() -> set[str]:
-    text = SDK_BRIDGE.read_text(encoding="utf-8-sig")
-    return set(re.findall(r'add_typed\(\s*"([\w.]+)"', text))
+    names = set()
+    for path in (SDK_BRIDGE, EDITOR_BRIDGE):
+        text = path.read_text(encoding="utf-8-sig")
+        names.update(re.findall(r'add_typed\(\s*"([\w.]+)"', text))
+    return names
 
 
 def test_the_binding_is_still_discoverable():

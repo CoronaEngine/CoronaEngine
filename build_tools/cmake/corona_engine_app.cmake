@@ -60,7 +60,8 @@ function(corona_add_engine_app)
     # 链接时间：宿主只走 SDK 入口（SDK 私有链接 CoronaEngine，进程级服务由它持有）。
     target_link_libraries(corona_engine PRIVATE
         corona::sdk_full
-        corona::sdk_bridge
+        corona::scene_bridge
+        corona::host::editor
         corona::engine
         corona::dynamic_binding
         nlohmann_json::nlohmann_json

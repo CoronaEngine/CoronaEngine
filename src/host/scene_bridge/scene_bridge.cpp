@@ -1,3 +1,5 @@
+#include "scene_bridge.h"
+
 #include <CoronaEngine.h>
 
 #include <resource/resource_manager.h>
@@ -5,7 +7,6 @@
 #include <horizon/core/logging.h>
 
 #include <services/dynamic_binding/dynamic_binding.h>
-#include <services/host_services/signal_mailbox.h>
 
 #include <cmath>
 #include <filesystem>
@@ -73,6 +74,7 @@ Tables& tables() {
 }
 
 std::vector<std::string> g_registered;
+bool g_installed = false;
 
 DynamicValue json_result(const Json& value) { return JsonText{value.dump()}; }
 
@@ -300,25 +302,6 @@ DynamicValue do_texture_import(const std::string& path) {
     } catch (const std::exception& error) {
         fail(std::string("texture.import: ") + error.what());
     }
-}
-
-// The editor page and the runtime talk through one opaque mailbox: the page posts a name plus
-// a JSON payload, the runtime settles a result, the page collects results. No signal name is
-// known here, so a new editor feature never adds a function to this table.
-DynamicValue do_editor_signal(const std::string& name, const std::string& payload) {
-    const std::uint64_t id = Corona::Host::SignalMailbox::instance().post(name, payload);
-    CFW_LOG_INFO("[Bridge] editor.signal name={} id={} payload={}B mailbox={}",
-                 name, id, payload.size(),
-                 reinterpret_cast<std::uintptr_t>(&Corona::Host::SignalMailbox::instance()));
-    return DynamicValue{static_cast<std::int64_t>(id)};
-}
-
-DynamicValue do_editor_results() {
-    Json list = Json::array();
-    for (const auto& result : Corona::Host::SignalMailbox::instance().drain_results()) {
-        list.push_back(Json{{"id", result.id}, {"ok", result.ok}, {"json", result.json}});
-    }
-    return json_result(list);
 }
 
 DynamicValue do_scene_list() {
@@ -920,24 +903,17 @@ DynamicValue do_model_release(std::uint32_t scene, std::uint32_t model_id) {
 
 }  // namespace
 
-void install() {
-    static bool installed = false;
-    if (installed) {
-        return;
+bool register_scene_bridge() {
+    if (g_installed) {
+        return true;
     }
-    installed = true;
+    g_installed = true;
 
     // ---- engine ---------------------------------------------------------------
     add_typed("engine.info", {}, &do_engine_info);
     add_typed("engine.exit", {}, &do_engine_exit);
     add_typed("engine.flush", {}, &do_engine_flush);
     add_typed("texture.import", {param<std::string>("path")}, &do_texture_import);
-
-    // ---- editor signals -------------------------------------------------------
-    add_typed("editor.signal",
-              {param<std::string>("name", ""), param<std::string>("payload", "")},
-              &do_editor_signal);
-    add_typed("editor.results", {}, &do_editor_results);
 
     // ---- scene ----------------------------------------------------------------
     add_typed("scene.list", {}, &do_scene_list);
@@ -1098,13 +1074,15 @@ void install() {
               &do_model_state);
     add_typed("model.release", {param<std::int64_t>("scene"), param<std::int64_t>("model")},
               &do_model_release);
+    return true;
 }
 
-void uninstall() {
+void unregister_scene_bridge() {
     for (const std::string& name : g_registered) {
         unregister_dynamic_function(name);
     }
     g_registered.clear();
+    g_installed = false;
 }
 
 }  // namespace Corona::Sdk::Bridge
