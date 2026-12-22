@@ -27,6 +27,7 @@ function(corona_use_vision_test_runtime)
 endfunction()
 
 add_subdirectory(plugin)
+add_subdirectory(plugin_host)
 add_subdirectory(kernel)
 add_subdirectory(engine)
 add_subdirectory(resource)

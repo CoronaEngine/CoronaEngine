@@ -122,6 +122,7 @@ if (BUILD_CORONA_EDITOR)
     corona_configure_corona_editor(CoronaEngine)
 endif ()
 
+add_subdirectory(host/plugin_host)  # Host-side plugin loader and C ABI services
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
 add_subdirectory(host/scene_bridge)       # dynamic bridge over the scene SDK
