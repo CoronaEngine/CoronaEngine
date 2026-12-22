@@ -26,7 +26,7 @@ class ScriptSystem {
 
    private:
     std::unique_ptr<Script::Python::PythonAPI> python_api_;
-    std::atomic<bool> runtime_entered_{false};
+    std::atomic<bool> stop_requested_{false};
     std::mutex update_mutex_;
     std::condition_variable update_cv_;
     bool update_active_{false};

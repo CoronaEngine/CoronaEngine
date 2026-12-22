@@ -721,7 +721,7 @@ bool PluginHost::load(const std::vector<Corona::Startup::PluginConfig>& plugins,
         cp_plugin_entry_fn entry = resolve_plugin_entry(module_handle, &module_error);
         if (entry == nullptr) {
             if (error != nullptr) {
-                *error = "plugin '" + config.name + "': " + module_error;
+                *error = "plugin '" + config.name + "' (" + resolved_text + "): " + module_error;
             }
             return false;
         }

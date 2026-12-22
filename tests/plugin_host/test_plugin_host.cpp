@@ -481,7 +481,9 @@ int main() {
             check(foreign_status == CP_INVALID_ARGUMENT && outcome.call_count == 0,
                   "foreign plugin token is rejected without a callback");
             api->log(&foreign_token, CP_LOG_INFO, "foreign token log");
-            check(api->signal_take(&foreign_token, nullptr, nullptr) == 0,
+            SignalObservation foreign_signal;
+            check(api->signal_take(&foreign_token, &collect_signal, &foreign_signal) == 0 &&
+                      foreign_signal.taken == 0,
                   "foreign token service call is rejected");
         }
 

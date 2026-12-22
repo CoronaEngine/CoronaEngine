@@ -32,10 +32,8 @@ void ScriptSystem::stop() {
     if (!python_api_) {
         return;
     }
+    stop_requested_.store(true, std::memory_order_release);
     python_api_->request_stop();
-    if (!runtime_entered_.load(std::memory_order_acquire)) {
-        return;
-    }
 
     constexpr auto kShutdownTimeout = std::chrono::seconds(3);
     std::unique_lock update_lock(update_mutex_);
@@ -66,13 +64,25 @@ void ScriptSystem::update() {
         std::lock_guard lock(update_mutex_);
         update_active_ = true;
     }
-    runtime_entered_.store(true, std::memory_order_release);
-    python_api_->enter_runtime();
-    {
-        std::lock_guard lock(update_mutex_);
-        update_active_ = false;
+    const auto finish_update = [this] {
+        {
+            std::lock_guard lock(update_mutex_);
+            update_active_ = false;
+        }
+        update_cv_.notify_all();
+    };
+    struct UpdateGuard {
+        decltype(finish_update)& finish;
+
+        ~UpdateGuard() {
+            finish();
+        }
+    } guard{finish_update};
+
+    if (stop_requested_.load(std::memory_order_acquire)) {
+        return;
     }
-    update_cv_.notify_all();
+    python_api_->enter_runtime();
 }
 
 void ScriptSystem::shutdown() {

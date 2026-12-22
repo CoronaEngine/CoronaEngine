@@ -78,7 +78,7 @@ foreach(_relative IN LISTS _corona_candidates)
 
     # Python owns its own runtime under plugins/python/. An incremental build
     # from the old layout can leave Python DLLs at the host root; never ship those.
-    if(CORONA_ENABLE_PYTHON AND _relative MATCHES "^python[^/]*\\.[dD][lL][lL]$")
+    if(_relative MATCHES "^python[^/]*\\.[dD][lL][lL]$")
         set(_skip TRUE)
     endif()
 
