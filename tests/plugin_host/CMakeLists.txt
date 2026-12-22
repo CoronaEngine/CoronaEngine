@@ -21,6 +21,8 @@ target_include_directories(corona_plugin_host_tests PRIVATE
 )
 target_link_libraries(corona_plugin_host_tests PRIVATE
     corona::host::plugin_host
+    corona::dynamic_binding
+    corona::host_services
     nlohmann_json::nlohmann_json
 )
 target_compile_definitions(corona_plugin_host_tests PRIVATE

@@ -4,14 +4,20 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <kernel/system/system_base.h>
+#include <services/dynamic_binding/dynamic_binding.h>
+#include <services/host_services/host_commands.h>
+#include <services/host_services/input_queue.h>
+#include <services/host_services/signal_mailbox.h>
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -97,6 +103,155 @@ extern "C" int CP_CALL trace_pump_is_running(void* state) {
 
 extern "C" void CP_CALL trace_pump_stop(void* state) {
     trace_from(state)->events.emplace_back("pump_stop");
+}
+
+struct DynamicOutcome {
+    int call_count = 0;
+    cp_status status = CP_INTERNAL;
+    bool has_result = false;
+    uint32_t result_type = CP_VALUE_NULL;
+    int64_t integer_value = 0;
+    bool boolean_value = false;
+    double double_value = 0.0;
+    std::string text;
+    std::string error;
+};
+
+extern "C" void CP_CALL collect_dynamic_name(void* user, const char* name) {
+    if (user != nullptr && name != nullptr) {
+        static_cast<std::vector<std::string>*>(user)->emplace_back(name);
+    }
+}
+
+extern "C" void CP_CALL collect_dynamic_result(void* user, cp_status status,
+                                               const cp_value* result, const char* error) {
+    auto* outcome = static_cast<DynamicOutcome*>(user);
+    ++outcome->call_count;
+    outcome->status = status;
+    outcome->error = error == nullptr ? "" : error;
+    if (result == nullptr) {
+        return;
+    }
+    outcome->has_result = true;
+    outcome->result_type = result->type;
+    switch (result->type) {
+        case CP_VALUE_BOOL:
+            outcome->boolean_value = result->scalar.boolean != 0;
+            break;
+        case CP_VALUE_INT:
+            outcome->integer_value = result->scalar.integer;
+            break;
+        case CP_VALUE_DOUBLE:
+            outcome->double_value = result->scalar.number;
+            break;
+        case CP_VALUE_STRING:
+        case CP_VALUE_JSON:
+            outcome->text.assign(result->text == nullptr ? "" : result->text, result->text_size);
+            break;
+        default:
+            break;
+    }
+}
+
+cp_value make_int(int64_t value) {
+    cp_value value_out{};
+    value_out.type = CP_VALUE_INT;
+    value_out.scalar.integer = value;
+    return value_out;
+}
+
+cp_value make_bool(bool value) {
+    cp_value value_out{};
+    value_out.type = CP_VALUE_BOOL;
+    value_out.scalar.boolean = value ? 1 : 0;
+    return value_out;
+}
+
+cp_value make_double(double value) {
+    cp_value value_out{};
+    value_out.type = CP_VALUE_DOUBLE;
+    value_out.scalar.number = value;
+    return value_out;
+}
+
+cp_value make_text(uint32_t type, std::string_view value) {
+    cp_value value_out{};
+    value_out.type = type;
+    value_out.text = value.data();
+    value_out.text_size = value.size();
+    return value_out;
+}
+
+cp_status call_dynamic(const cp_host_api* api, void* token, const char* name,
+                       const std::vector<cp_value>& args, DynamicOutcome& outcome) {
+    return api->dynamic_call(token, name, args.empty() ? nullptr : args.data(), args.size(),
+                             &collect_dynamic_result, &outcome);
+}
+
+struct SignalObservation {
+    uint64_t id = 0;
+    std::string name;
+    std::string payload;
+    int taken = 0;
+};
+
+extern "C" void CP_CALL collect_signal(void* user, uint64_t id, const char* name,
+                                       const char* payload) {
+    auto* observation = static_cast<SignalObservation*>(user);
+    observation->id = id;
+    observation->name = name == nullptr ? "" : name;
+    observation->payload = payload == nullptr ? "" : payload;
+    ++observation->taken;
+}
+
+struct InputObservation {
+    int count = 0;
+    std::string kind;
+    std::string archive_session;
+    std::string scene_id;
+    std::string camera_id;
+    std::string code;
+    std::string key;
+    std::string modifiers;
+    std::string event;
+    std::string button;
+    double x = 0;
+    double y = 0;
+    double dx = 0;
+    double dy = 0;
+    double viewport_x = 0;
+    double viewport_y = 0;
+    double viewport_width = 0;
+    double viewport_height = 0;
+};
+
+extern "C" void CP_CALL collect_input(void* user, const cp_input_event* event) {
+    auto* observation = static_cast<InputObservation*>(user);
+    ++observation->count;
+    if (event == nullptr) {
+        return;
+    }
+    observation->kind = event->kind == nullptr ? "" : event->kind;
+    observation->archive_session = event->archive_session == nullptr ? "" : event->archive_session;
+    observation->scene_id = event->scene_id == nullptr ? "" : event->scene_id;
+    observation->camera_id = event->camera_id == nullptr ? "" : event->camera_id;
+    observation->code = event->code == nullptr ? "" : event->code;
+    observation->key = event->key == nullptr ? "" : event->key;
+    observation->modifiers = event->modifiers == nullptr ? "" : event->modifiers;
+    observation->event = event->event == nullptr ? "" : event->event;
+    observation->button = event->button == nullptr ? "" : event->button;
+    observation->x = event->x;
+    observation->y = event->y;
+    observation->dx = event->dx;
+    observation->dy = event->dy;
+    observation->viewport_x = event->viewport_x;
+    observation->viewport_y = event->viewport_y;
+    observation->viewport_width = event->viewport_width;
+    observation->viewport_height = event->viewport_height;
+}
+
+bool has_name(const std::vector<std::string>& names, std::string_view name) {
+    return std::find(names.begin(), names.end(), name) != names.end();
 }
 
 cp_system_provider make_trace_provider(ProviderTrace* trace) {
@@ -187,6 +342,208 @@ int main() {
     }
     check(!Corona::has_engine_system_provider(Corona::kEngineSystemScript),
           "context destruction unregisters the provider");
+
+    // Dynamic-function enumeration/call and host service bridges.
+    {
+        using namespace Corona::DynamicBinding;
+        DynamicFunctionRegistry::instance().clear();
+
+        DynamicFuncDesc ping;
+        ping.name = "ping";
+        ping.params = {param<std::string>("message")};
+        ping.callback = [](const DynamicArgs& args) {
+            return DynamicValue{std::string{"pong: "} + std::get<std::string>(args[0])};
+        };
+        DynamicFuncDesc sum;
+        sum.name = "sum";
+        sum.params = {param<std::int64_t>("a"), param<std::int64_t>("b", std::int64_t{10})};
+        sum.callback = [](const DynamicArgs& args) {
+            return DynamicValue{std::get<std::int64_t>(args[0]) +
+                                std::get<std::int64_t>(args[1])};
+        };
+        DynamicFuncDesc echo_json;
+        echo_json.name = "echo_json";
+        echo_json.params = {param<JsonText>("value")};
+        echo_json.callback = [](const DynamicArgs& args) { return args[0]; };
+        DynamicFuncDesc flip;
+        flip.name = "flip";
+        flip.params = {param<bool>("value")};
+        flip.callback = [](const DynamicArgs& args) {
+            return DynamicValue{!std::get<bool>(args[0])};
+        };
+        DynamicFuncDesc half;
+        half.name = "half";
+        half.params = {param<double>("value")};
+        half.callback = [](const DynamicArgs& args) {
+            return DynamicValue{std::get<double>(args[0]) / 2.0};
+        };
+        DynamicFuncDesc boom;
+        boom.name = "boom";
+        boom.callback = [](const DynamicArgs&) -> DynamicValue {
+            throw std::runtime_error("boom");
+        };
+        check(register_dynamic_function(std::move(ping)), "register ping");
+        check(register_dynamic_function(std::move(sum)), "register sum");
+        check(register_dynamic_function(std::move(echo_json)), "register echo_json");
+        check(register_dynamic_function(std::move(flip)), "register flip");
+        check(register_dynamic_function(std::move(half)), "register half");
+        check(register_dynamic_function(std::move(boom)), "register boom");
+
+        PluginContext context("dynamic-test");
+        const cp_host_api* api = context.api();
+        std::vector<std::string> names;
+        api->visit_dynamic_functions(context.token(), &collect_dynamic_name, &names);
+        check(has_name(names, "ping") && has_name(names, "sum") &&
+                  has_name(names, "echo_json"),
+              "dynamic names are enumerated");
+
+        {
+            DynamicOutcome outcome;
+            check(call_dynamic(api, context.token(), "ping",
+                               {make_text(CP_VALUE_STRING, "hi")}, outcome) == CP_OK,
+                  "string dynamic call delivers a result");
+            check(outcome.call_count == 1 && outcome.status == CP_OK && outcome.has_result &&
+                      outcome.result_type == CP_VALUE_STRING && outcome.text == "pong: hi",
+                  "string dynamic round trip");
+        }
+        {
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "sum", {make_int(5)}, outcome);
+            check(outcome.call_count == 1 && outcome.status == CP_OK &&
+                      outcome.result_type == CP_VALUE_INT && outcome.integer_value == 15,
+                  "int dynamic call applies the default argument");
+        }
+        {
+            DynamicOutcome outcome;
+            check(call_dynamic(api, context.token(), "ping", {}, outcome) == CP_OK,
+                  "missing-argument call is delivered");
+            check(outcome.call_count == 1 && outcome.status == CP_INVALID_ARGUMENT &&
+                      !outcome.error.empty(),
+                  "missing required dynamic argument is diagnosed");
+        }
+        {
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "sum",
+                               {make_text(CP_VALUE_STRING, "5")}, outcome);
+            check(outcome.call_count == 1 && outcome.status == CP_INVALID_ARGUMENT &&
+                      !outcome.error.empty(),
+                  "typed dynamic argument mismatch is diagnosed");
+        }
+        {
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "does_not_exist", {}, outcome);
+            check(outcome.call_count == 1 && outcome.status == CP_NOT_FOUND &&
+                      !outcome.error.empty(),
+                  "unknown dynamic function is diagnosed");
+        }
+        {
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "echo_json",
+                               {make_text(CP_VALUE_JSON, R"({"a":1})")}, outcome);
+            check(outcome.call_count == 1 && outcome.status == CP_OK &&
+                      outcome.result_type == CP_VALUE_JSON && outcome.text == R"({"a":1})",
+                  "JSON dynamic round trip");
+        }
+        {
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "flip", {make_bool(true)}, outcome);
+            check(outcome.call_count == 1 && outcome.status == CP_OK &&
+                      outcome.result_type == CP_VALUE_BOOL && !outcome.boolean_value,
+                  "bool dynamic round trip");
+        }
+        {
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "half", {make_double(7.5)}, outcome);
+            check(outcome.call_count == 1 && outcome.status == CP_OK &&
+                      outcome.result_type == CP_VALUE_DOUBLE && outcome.double_value == 3.75,
+                  "double dynamic round trip");
+        }
+        {
+            DynamicOutcome outcome;
+            (void)call_dynamic(api, context.token(), "boom", {}, outcome);
+            check(outcome.call_count == 1 && outcome.status == CP_INTERNAL &&
+                      outcome.error == "boom",
+                  "dynamic callback exceptions are contained");
+        }
+        {
+            DynamicOutcome outcome;
+            const auto status =
+                api->dynamic_call(nullptr, "ping", nullptr, 0, &collect_dynamic_result, &outcome);
+            check(status == CP_INVALID_ARGUMENT && outcome.call_count == 0,
+                  "invalid plugin token is rejected without a callback");
+        }
+
+        auto& mailbox = Corona::Host::SignalMailbox::instance();
+        while (mailbox.take().has_value()) {
+        }
+        (void)mailbox.drain_results();
+        (void)Corona::Host::drain_input_events();
+
+        const std::uint64_t signal_id = mailbox.post("editor.save", R"({"x":1})");
+        check(signal_id != 0, "signal mailbox accepts a request");
+        SignalObservation signal;
+        check(api->signal_take(context.token(), &collect_signal, &signal) == 1,
+              "signal_take consumes a request");
+        check(signal.taken == 1 && signal.id == signal_id && signal.name == "editor.save" &&
+                  signal.payload == R"({"x":1})",
+              "signal callback receives borrowed fields");
+        check(api->signal_take(context.token(), &collect_signal, &signal) == 0,
+              "empty signal mailbox reports no request");
+        api->signal_settle(context.token(), signal_id, 1, R"({"ok":true})");
+        const auto results = mailbox.drain_results();
+        check(results.size() == 1 && results[0].id == signal_id && results[0].ok &&
+                  results[0].json == R"({"ok":true})",
+              "signal_settle records the result");
+
+        Corona::Host::InputEvent input_event;
+        input_event.kind = "keyDown";
+        input_event.archive_session = "session";
+        input_event.scene_id = "scene";
+        input_event.camera_id = "camera";
+        input_event.code = "KeyW";
+        input_event.key = "w";
+        input_event.modifiers = "shift";
+        input_event.event = "keyDown";
+        input_event.button = "left";
+        input_event.x = 12.5;
+        input_event.y = 34.5;
+        input_event.dx = 1.0;
+        input_event.dy = 2.0;
+        input_event.viewport_x = 3.0;
+        input_event.viewport_y = 4.0;
+        input_event.viewport_width = 800.0;
+        input_event.viewport_height = 600.0;
+        Corona::Host::enqueue_input_event(input_event);
+        InputObservation input;
+        check(api->input_drain(context.token(), &collect_input, &input) == 1,
+              "input_drain forwards queued input");
+        check(input.count == 1 && input.kind == "keyDown" &&
+                  input.archive_session == "session" && input.scene_id == "scene" &&
+                  input.camera_id == "camera" && input.code == "KeyW" && input.key == "w" &&
+                  input.modifiers == "shift" && input.event == "keyDown" &&
+                  input.button == "left" && input.x == 12.5 && input.y == 34.5 &&
+                  input.dx == 1.0 && input.dy == 2.0 && input.viewport_x == 3.0 &&
+                  input.viewport_y == 4.0 && input.viewport_width == 800.0 &&
+                  input.viewport_height == 600.0,
+              "input callback receives all fields");
+        check(api->input_drain(context.token(), &collect_input, &input) == 0,
+              "input queue is drained");
+
+        const int previous_mode = Corona::Host::game_input_mode();
+        api->set_game_input_mode(context.token(), 2);
+        check(Corona::Host::game_input_mode() == 2 && api->game_input_mode(context.token()) == 2,
+              "game input mode round trip");
+        api->set_game_input_mode(context.token(), previous_mode);
+
+        int show_window_calls = 0;
+        Corona::Host::set_show_window_handler([&show_window_calls] { ++show_window_calls; });
+        api->request_show_window(context.token());
+        check(show_window_calls == 1, "show-window request reaches the host handler");
+        Corona::Host::set_show_window_handler({});
+
+        api->log(context.token(), CP_LOG_INFO, "host API log test");
+        DynamicFunctionRegistry::instance().clear();
+    }
 
     const auto log_path = std::filesystem::temp_directory_path() / "corona_plugin_host_test.log";
     std::error_code ec;

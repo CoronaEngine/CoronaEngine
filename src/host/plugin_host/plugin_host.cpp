@@ -3,6 +3,10 @@
 #include <core/engine_extensions.h>
 #include <horizon/core/logging.h>
 #include <kernel/system/system_base.h>
+#include <services/dynamic_binding/dynamic_binding.h>
+#include <services/host_services/host_commands.h>
+#include <services/host_services/input_queue.h>
+#include <services/host_services/signal_mailbox.h>
 #include <utils/path_utils.h>
 #include <utils/runtime_paths.h>
 
@@ -216,60 +220,216 @@ extern "C" cp_status CP_CALL cp_host_register_system_provider(
 
 extern "C" void CP_CALL cp_host_visit_dynamic_functions(
     void* plugin_token, cp_dynamic_visit_fn visitor, void* user) {
-    (void)plugin_token;
-    (void)visitor;
-    (void)user;
+    if (token_from(plugin_token) == nullptr || visitor == nullptr) {
+        return;
+    }
+    const auto functions =
+        Corona::DynamicBinding::DynamicFunctionRegistry::instance().snapshot();
+    for (const auto& function : functions) {
+        visitor(user, function.name.c_str());
+    }
 }
+
+namespace {
+
+bool cp_value_to_dynamic(const cp_value& value, std::optional<Corona::DynamicBinding::DynamicValue>& out,
+                         std::string& error) {
+    using namespace Corona::DynamicBinding;
+    switch (value.type) {
+        case CP_VALUE_NULL:
+            out.reset();
+            return true;
+        case CP_VALUE_BOOL:
+            out = value.scalar.boolean != 0;
+            return true;
+        case CP_VALUE_INT:
+            out = static_cast<std::int64_t>(value.scalar.integer);
+            return true;
+        case CP_VALUE_DOUBLE:
+            out = value.scalar.number;
+            return true;
+        case CP_VALUE_STRING:
+        case CP_VALUE_JSON:
+            if (value.text == nullptr && value.text_size != 0) {
+                error = "borrowed value text pointer is null";
+                return false;
+            }
+            if (value.type == CP_VALUE_JSON) {
+                out = JsonText{std::string(value.text == nullptr ? "" : value.text,
+                                           value.text_size)};
+            } else {
+                out = std::string(value.text == nullptr ? "" : value.text, value.text_size);
+            }
+            return true;
+        default:
+            error = "unsupported dynamic value type";
+            return false;
+    }
+}
+
+cp_value dynamic_to_cp_value(const Corona::DynamicBinding::DynamicValue& value) {
+    using namespace Corona::DynamicBinding;
+    cp_value out{};
+    out.type = CP_VALUE_NULL;
+    if (std::holds_alternative<std::monostate>(value)) {
+        return out;
+    }
+    if (const auto* boolean = std::get_if<bool>(&value)) {
+        out.type = CP_VALUE_BOOL;
+        out.scalar.boolean = *boolean ? 1 : 0;
+    } else if (const auto* integer = std::get_if<std::int64_t>(&value)) {
+        out.type = CP_VALUE_INT;
+        out.scalar.integer = *integer;
+    } else if (const auto* number = std::get_if<double>(&value)) {
+        out.type = CP_VALUE_DOUBLE;
+        out.scalar.number = *number;
+    } else if (const auto* text = std::get_if<std::string>(&value)) {
+        out.type = CP_VALUE_STRING;
+        out.text = text->data();
+        out.text_size = text->size();
+    } else if (const auto* json = std::get_if<JsonText>(&value)) {
+        out.type = CP_VALUE_JSON;
+        out.text = json->text.data();
+        out.text_size = json->text.size();
+    }
+    return out;
+}
+
+}  // namespace
 
 extern "C" cp_status CP_CALL cp_host_dynamic_call(
     void* plugin_token, const char* name, const cp_value* args, size_t arg_count,
     cp_dynamic_result_fn on_result, void* user) {
-    (void)plugin_token;
-    (void)name;
-    (void)args;
-    (void)arg_count;
-    if (on_result != nullptr) {
-        on_result(user, CP_UNSUPPORTED, nullptr, "dynamic function service is not available");
+    using namespace Corona::DynamicBinding;
+    if (token_from(plugin_token) == nullptr) {
+        return CP_INVALID_ARGUMENT;
     }
-    return CP_UNSUPPORTED;
+    if (on_result == nullptr) {
+        return CP_INVALID_ARGUMENT;
+    }
+    if (name == nullptr) {
+        on_result(user, CP_INVALID_ARGUMENT, nullptr, "dynamic function name is required");
+        return CP_OK;
+    }
+    if (arg_count != 0 && args == nullptr) {
+        on_result(user, CP_INVALID_ARGUMENT, nullptr, "dynamic arguments are missing");
+        return CP_OK;
+    }
+
+    std::optional<DynamicFuncDesc> function;
+    try {
+        function = DynamicFunctionRegistry::instance().find(std::string(name));
+    } catch (const std::exception& error) {
+        on_result(user, CP_INTERNAL, nullptr, error.what());
+        return CP_OK;
+    }
+    if (!function.has_value()) {
+        const std::string message = "unknown dynamic function: " + std::string(name);
+        on_result(user, CP_NOT_FOUND, nullptr, message.c_str());
+        return CP_OK;
+    }
+
+    std::vector<std::optional<DynamicValue>> raw;
+    raw.reserve(arg_count);
+    for (size_t index = 0; index < arg_count; ++index) {
+        std::optional<DynamicValue> converted;
+        std::string error;
+        if (!cp_value_to_dynamic(args[index], converted, error)) {
+            on_result(user, CP_INVALID_ARGUMENT, nullptr, error.c_str());
+            return CP_OK;
+        }
+        raw.push_back(std::move(converted));
+    }
+
+    std::string argument_error;
+    auto prepared = prepare_arguments(*function, raw, argument_error);
+    if (!prepared.has_value()) {
+        on_result(user, CP_INVALID_ARGUMENT, nullptr, argument_error.c_str());
+        return CP_OK;
+    }
+
+    try {
+        const DynamicValue result = function->callback(*prepared);
+        const cp_value converted = dynamic_to_cp_value(result);
+        on_result(user, CP_OK, &converted, nullptr);
+    } catch (const std::exception& error) {
+        on_result(user, CP_INTERNAL, nullptr, error.what());
+    } catch (...) {
+        on_result(user, CP_INTERNAL, nullptr, "dynamic function callback failed");
+    }
+    return CP_OK;
 }
 
 extern "C" int CP_CALL cp_host_signal_take(
     void* plugin_token, cp_signal_taken_fn on_taken, void* user) {
-    (void)plugin_token;
-    (void)on_taken;
-    (void)user;
-    return 0;
+    if (token_from(plugin_token) == nullptr || on_taken == nullptr) {
+        return 0;
+    }
+    auto request = SignalMailbox::instance().take();
+    if (!request.has_value()) {
+        return 0;
+    }
+    on_taken(user, request->id, request->name.c_str(), request->payload.c_str());
+    return 1;
 }
 
 extern "C" void CP_CALL cp_host_signal_settle(
     void* plugin_token, uint64_t id, int ok, const char* json) {
-    (void)plugin_token;
-    (void)id;
-    (void)ok;
-    (void)json;
+    if (token_from(plugin_token) == nullptr) {
+        return;
+    }
+    SignalMailbox::instance().settle(id, ok != 0, json == nullptr ? std::string{} : json);
 }
 
 extern "C" size_t CP_CALL cp_host_input_drain(
     void* plugin_token, cp_input_event_fn on_event, void* user) {
-    (void)plugin_token;
-    (void)on_event;
-    (void)user;
-    return 0;
+    if (token_from(plugin_token) == nullptr || on_event == nullptr) {
+        return 0;
+    }
+    const auto events = drain_input_events();
+    for (const auto& item : events) {
+        cp_input_event event{};
+        event.kind = item.kind.c_str();
+        event.archive_session = item.archive_session.c_str();
+        event.scene_id = item.scene_id.c_str();
+        event.camera_id = item.camera_id.c_str();
+        event.code = item.code.c_str();
+        event.key = item.key.c_str();
+        event.modifiers = item.modifiers.c_str();
+        event.event = item.event.c_str();
+        event.button = item.button.c_str();
+        event.x = item.x;
+        event.y = item.y;
+        event.dx = item.dx;
+        event.dy = item.dy;
+        event.viewport_x = item.viewport_x;
+        event.viewport_y = item.viewport_y;
+        event.viewport_width = item.viewport_width;
+        event.viewport_height = item.viewport_height;
+        on_event(user, &event);
+    }
+    return events.size();
 }
 
 extern "C" void CP_CALL cp_host_set_game_input_mode(void* plugin_token, int mode) {
-    (void)plugin_token;
-    (void)mode;
+    if (token_from(plugin_token) == nullptr) {
+        return;
+    }
+    Corona::Host::set_game_input_mode(mode);
 }
 
 extern "C" int CP_CALL cp_host_game_input_mode(void* plugin_token) {
-    (void)plugin_token;
-    return 0;
+    if (token_from(plugin_token) == nullptr) {
+        return 0;
+    }
+    return Corona::Host::game_input_mode();
 }
 
 extern "C" void CP_CALL cp_host_request_show_window(void* plugin_token) {
-    (void)plugin_token;
+    if (token_from(plugin_token) == nullptr) {
+        return;
+    }
+    Corona::Host::request_show_window();
 }
 
 PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginHostToken>()) {
