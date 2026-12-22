@@ -8,6 +8,7 @@
 # 自动发现并添加系统模块
 # ------------------------------------------------------------------------------
 add_subdirectory(kernel)
+add_subdirectory(services/reflection)
 add_subdirectory(services/events)
 add_subdirectory(services/dynamic_binding) # runtime dynamic binding core
 add_subdirectory(services/host_services) # signal mailbox, input queue, host commands

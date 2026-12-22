@@ -7,3 +7,8 @@ add_executable(corona_dynamic_events_tests test_dynamic_events.cpp)
 target_link_libraries(corona_dynamic_events_tests PRIVATE corona::events)
 add_test(NAME DynamicEventsTests COMMAND corona_dynamic_events_tests)
 set_tests_properties(DynamicEventsTests PROPERTIES TIMEOUT 120)
+
+add_executable(corona_reflection_tests test_reflection.cpp)
+target_link_libraries(corona_reflection_tests PRIVATE corona::reflection)
+add_test(NAME ReflectionTests COMMAND corona_reflection_tests)
+set_tests_properties(ReflectionTests PROPERTIES TIMEOUT 60)
