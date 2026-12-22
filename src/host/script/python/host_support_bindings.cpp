@@ -1,3 +1,4 @@
+#include "dynamic_bindings.h"
 #include "host/script/python/engine_scripts.h"
 
 #include <host/script/plugin_runtime.h>
@@ -23,16 +24,16 @@ struct SignalSnapshot {
     bool present = false;
     std::uint64_t id = 0;
     std::string name;
-    std::string payload;
+    nb::object payload;
 };
 
 extern "C" void ABI_CALL collect_signal(void* user, std::uint64_t id, const char* name,
-                                       const char* payload) {
+                                       const reflection_value* payload) {
     auto* snapshot = static_cast<SignalSnapshot*>(user);
     snapshot->present = true;
     snapshot->id = id;
     snapshot->name = name == nullptr ? "" : name;
-    snapshot->payload = payload == nullptr ? "" : payload;
+    snapshot->payload = payload ? Corona::Script::Python::read_signal_value(*payload) : nb::none();
 }
 
 struct InputSnapshot {
@@ -121,7 +122,7 @@ void BindHostSupport(nanobind::module_& m) {
 
     // The editor mailbox. The loop drains one signal per iteration and settles it; both ends
     // stay name-free, because `embedded_python/signals.py` decides what a name means.
-    m.def("signal_take", []() -> std::optional<std::tuple<std::uint64_t, std::string, std::string>> {
+    m.def("signal_take", []() -> std::optional<std::tuple<std::uint64_t, std::string, nb::object>> {
         const auto* host = Corona::Script::Python::Plugin::host_api();
         void* token = Corona::Script::Python::Plugin::plugin_token();
         if (host == nullptr || token == nullptr || host->signal_take == nullptr) {
@@ -134,13 +135,13 @@ void BindHostSupport(nanobind::module_& m) {
         return std::make_tuple(snapshot.id, std::move(snapshot.name), std::move(snapshot.payload));
     }, "The next editor signal as (id, name, payload), or None");
 
-    m.def("signal_settle", [](std::uint64_t id, bool ok, const std::string& json) {
+    m.def("signal_settle", [](std::uint64_t id, bool ok, nb::object result) {
         const auto* host = Corona::Script::Python::Plugin::host_api();
         void* token = Corona::Script::Python::Plugin::plugin_token();
         if (host != nullptr && token != nullptr && host->signal_settle != nullptr) {
-            host->signal_settle(token, id, ok ? 1 : 0, json.c_str());
+            Corona::Script::Python::settle_signal(*host, token, id, ok, result);
         }
-    }, nb::arg("id"), nb::arg("ok"), nb::arg("json"),
+    }, nb::arg("id"), nb::arg("ok"), nb::arg("result").none(),
        "Settle one editor signal so the page can collect its result");
 
     // Game input. In gameplay mode the UI frame queues SDL key/mouse events here and the Web

@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 #include <services/reflection/reflection.h>
 
 #include <algorithm>
@@ -202,16 +203,16 @@ void script_surface() {
     batch.value_type<Vec3>("vec").expose_to_scripts().field("x", &Vec3::x).expose_to_scripts().field("y", &Vec3::y);
     batch.value_type<Transform>("transform");
     batch.function("id", +[](uint32_t id) -> Value { return id; }).param("id").expose_to_scripts();
-    batch.function("echo", [](const std::vector<Value>& args) { return args.back(); }, {{"json", typeid(JsonText)}}, true).expose_to_scripts();
+    batch.function("echo", [](const std::vector<Value>& args) { return args.back(); }, {{"data", typeid(Data)}}, true).expose_to_scripts();
     auto owner = registry.commit(std::move(batch));
     check(owner.ok());
     CallContext ctx{Source::Script};
     check(registry.invoke("id", {4294967295.0}, ctx).value().get<uint32_t>() == UINT32_MAX);
     check(!registry.invoke("id", {4294967296.0}, ctx).ok());
     check(!registry.invoke("id", {1.25}, ctx).ok());
-    check(registry.invoke("echo", {JsonText{"[]"}, Value{}}, ctx).value().is_null());
-    check(registry.invoke("echo", {"[]"}, ctx).error() == "parameter 'json' expects json");
-    check(registry.invoke("echo", {JsonText{"[]"}, std::nullopt}, ctx).error() == "argument 1 is undefined");
+    check(registry.invoke("echo", {Data::array(), Value{}}, ctx).value().is_null());
+    check(registry.invoke("echo", {"[]"}, ctx).error() == "parameter 'data' expects data");
+    check(registry.invoke("echo", {Data::array(), std::nullopt}, ctx).error() == "argument 1 is undefined");
     auto type = registry.find_type("camera", ctx);
     check(type && type->methods.empty() && type->properties.size() == 1);
     check(type->properties.front().name == "public");

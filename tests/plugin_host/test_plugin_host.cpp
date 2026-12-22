@@ -1,3 +1,4 @@
+#include <abi/data.h>
 #include <host/plugin_host/plugin_host.h>
 #include <host/startup_config.h>
 
@@ -149,8 +150,10 @@ extern "C" void ABI_CALL collect_dynamic_result(void* user, abi_status status,
         case VALUE_DOUBLE:
             outcome->double_value = result->scalar.number;
             break;
+        case VALUE_MAP:
+            outcome->text = Corona::Abi::read(*result).dump();
+            break;
         case VALUE_STRING:
-        case VALUE_JSON:
             outcome->text.assign(result->text == nullptr ? "" : result->text, result->text_size);
             break;
         default:
@@ -202,11 +205,11 @@ struct SignalObservation {
 };
 
 extern "C" void ABI_CALL collect_signal(void* user, uint64_t id, const char* name,
-                                       const char* payload) {
+                                       const reflection_value* payload) {
     auto* observation = static_cast<SignalObservation*>(user);
     observation->id = id;
     observation->name = name == nullptr ? "" : name;
-    observation->payload = payload == nullptr ? "" : payload;
+    observation->payload = Corona::Abi::read(*payload).dump();
     ++observation->taken;
 }
 
@@ -362,7 +365,7 @@ int main() {
         Registration batch;
         batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
             .param("a").param("b", std::int64_t{10}).expose_to_scripts();
-        batch.function("echo_json", +[](JsonText value) { return value; })
+        batch.function("echo_data", +[](Data value) { return value; })
             .param("value").expose_to_scripts();
         batch.function("flip", +[](bool value) { return !value; })
             .param("value").expose_to_scripts();
@@ -387,7 +390,7 @@ int main() {
         check(reflection->visit_functions(&collect_dynamic_name, &names) == ABI_OK,
               "visit reflected functions");
         check(has_name(names, "ping") && has_name(names, "sum") &&
-                  has_name(names, "echo_json"),
+                  has_name(names, "echo_data"),
               "dynamic names are enumerated");
 
         {
@@ -431,11 +434,13 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "echo_json",
-                               {make_text(VALUE_JSON, R"({"a":1})")}, outcome);
+            Corona::Abi::Views views;
+            const auto data = Corona::Abi::Data::parse(R"({"a":1})");
+            (void)call_dynamic(api, context.token(), "echo_data",
+                               {views.encode(data)}, outcome);
             check(outcome.call_count == 1 && outcome.status == ABI_OK &&
-                      outcome.result_type == VALUE_JSON && outcome.text == R"({"a":1})",
-                  "JSON dynamic round trip");
+                      outcome.result_type == VALUE_MAP && outcome.text == R"({"a":1})",
+                  "typed map round trip");
         }
         {
             DynamicOutcome outcome;
@@ -477,7 +482,7 @@ int main() {
         (void)mailbox.drain_results();
         (void)Corona::Host::drain_input_events();
 
-        const std::uint64_t signal_id = mailbox.post("editor.save", R"({"x":1})");
+        const std::uint64_t signal_id = mailbox.post("editor.save", {{"x", 1}});
         check(signal_id != 0, "signal mailbox accepts a request");
         SignalObservation signal;
         check(api->signal_take(context.token(), &collect_signal, &signal) == 1,
@@ -487,10 +492,13 @@ int main() {
               "signal callback receives borrowed fields");
         check(api->signal_take(context.token(), &collect_signal, &signal) == 0,
               "empty signal mailbox reports no request");
-        api->signal_settle(context.token(), signal_id, 1, R"({"ok":true})");
+        Corona::Abi::Views views;
+        const auto settled = Corona::Abi::Data::parse(R"({"ok":true})");
+        auto result_view = views.encode(settled);
+        api->signal_settle(context.token(), signal_id, 1, &result_view);
         const auto results = mailbox.drain_results();
         check(results.size() == 1 && results[0].id == signal_id && results[0].ok &&
-                  results[0].json == R"({"ok":true})",
+                  results[0].value == settled,
               "signal_settle records the result");
 
         Corona::Host::InputEvent input_event;

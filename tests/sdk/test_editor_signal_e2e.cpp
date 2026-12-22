@@ -62,7 +62,6 @@ struct TestPluginRuntime {
         environment.runtime_root = "";
         environment.editor_directory = "";
         environment.plugin_directory = "";
-        environment.config_json = "{}";
         installed = Corona::Script::Python::Plugin::install_host_api(
             context.api(), context.token(), &environment);
     }
@@ -110,16 +109,16 @@ import project_service
 import signals
 
 def dispatch(name, payload):
-    posted = ce.editor.signal(name, json.dumps(payload))
+    posted = ce.editor.signal(name, payload)
     assert isinstance(posted, int) and posted > 0, posted
     request_id, request_name, request_payload = ce.signal_take()
     assert (request_id, request_name) == (posted, name)
-    result = signals.dispatch(request_name, json.loads(request_payload))
-    ce.signal_settle(request_id, True, json.dumps(result, ensure_ascii=False, default=str))
+    result = signals.dispatch(request_name, request_payload)
+    ce.signal_settle(request_id, True, result)
     results = ce.editor.results()
     assert len(results) == 1, results
     assert results[0]["id"] == posted and results[0]["ok"], results
-    assert json.loads(results[0]["json"]) == result, results
+    assert results[0]["value"] == result, results
     assert ce.editor.results() == []
     return result
 )PY");

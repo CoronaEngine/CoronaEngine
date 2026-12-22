@@ -12,24 +12,23 @@
 namespace Corona::Host::Editor {
 namespace {
 
-using Reflection::JsonText;
 using Json = nlohmann::json;
 
 Reflection::RegistrationResult g_owner;
 
 // The editor page and the runtime talk through one opaque mailbox: the page posts a name plus
-// a JSON payload, the runtime settles a result, the page collects results. No signal name is
+// a structured payload, the runtime settles a result, the page collects results. No signal name is
 // known here, so a new editor feature never adds a function to this table.
-std::int64_t do_editor_signal(const std::string& name, const std::string& payload) {
+std::int64_t do_editor_signal(const std::string& name, const Json& payload) {
     return static_cast<std::int64_t>(SignalMailbox::instance().post(name, payload));
 }
 
-JsonText do_editor_results() {
+Json do_editor_results() {
     Json list = Json::array();
     for (const auto& result : SignalMailbox::instance().drain_results()) {
-        list.push_back(Json{{"id", result.id}, {"ok", result.ok}, {"json", result.json}});
+        list.push_back(Json{{"id", result.id}, {"ok", result.ok}, {"value", result.value}});
     }
-    return JsonText{list.dump()};
+    return list;
 }
 
 }  // namespace
@@ -43,7 +42,7 @@ bool register_editor_bridge(Reflection::Registry& registry) {
     Reflection::Registration batch;
     batch.function("editor.signal", &do_editor_signal)
         .param("name", std::string{})
-        .param("payload", std::string{})
+        .param("payload", Json::object())
         .expose_to_scripts();
     batch.function("editor.results", &do_editor_results).expose_to_scripts();
 

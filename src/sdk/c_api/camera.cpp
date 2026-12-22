@@ -1,3 +1,4 @@
+#include <abi/data.h>
 #include "internal.h"
 
 #include <utility>
@@ -233,8 +234,8 @@ abi_status camera_set_vision(scene_handle scene_id, camera_handle camera_id,
 
 abi_status camera_set_vision_with_overrides(scene_handle scene_id, camera_handle camera_id,
                                               const vision_settings* settings,
-                                              const char* restir_settings,
-                                              const char* reblur_settings) {
+                                              const reflection_value* restir_settings,
+                                              const reflection_value* reblur_settings) {
     return CApi::guarded([&]() -> abi_status {
         if (settings == nullptr || settings->render_mode == nullptr ||
             settings->denoiser == nullptr || restir_settings == nullptr ||
@@ -245,8 +246,8 @@ abi_status camera_set_vision_with_overrides(scene_handle scene_id, camera_handle
         Camera camera;
         const abi_status status = find_camera(scene_id, camera_id, scene, camera);
         if (status != ABI_OK) return status;
-        return CApi::fail_status(camera.set_vision(to_cpp_vision(*settings), restir_settings,
-                                                  reblur_settings),
+        return CApi::fail_status(camera.set_vision(to_cpp_vision(*settings), Corona::Abi::settings(*restir_settings),
+                                                  Corona::Abi::settings(*reblur_settings)),
                                  "camera set_vision");
     });
 }

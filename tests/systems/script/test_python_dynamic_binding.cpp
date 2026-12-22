@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 // 端到端：注册函数 → 启动解释器 → 经 nanobind 派发调用，校验转换与错误路径。
 //
 // 使用独立 Python 模块测试真实的宿主反射表和自动绑定。
@@ -50,7 +51,6 @@ int main() {
     plugin_environment environment{};
     environment.header.size = sizeof(environment);
     environment.header.version = ABI_VERSION;
-    environment.config_json = "{}";
     auto invalid_host = *plugin_context.api();
     invalid_host.header.version = 1;
     check(!Corona::Script::Python::Plugin::install_host_api(
@@ -81,7 +81,7 @@ int main() {
     batch.function("demo.copy", +[](Point p) { return p; }).param("p").expose_to_scripts();
     batch.function("demo.nested.mode", +[](Mode m) { return m; }).param("mode", Mode::Back).meta("group", "test").expose_to_scripts();
     batch.function("demo.mix", +[](int a, int b) { return a + b; }).param("a", 8).param("b").expose_to_scripts();
-    batch.function("demo.json", +[](JsonText value) { return value; }).param("value").expose_to_scripts();
+    batch.function("demo.data", +[](Data value) { return value; }).param("value").expose_to_scripts();
     auto functions = registry.commit(std::move(batch));
     check(functions.ok(), "register sum");
 
@@ -146,7 +146,14 @@ import CoronaEngine as ce
 import inspect
 assert ce.demo.mix(b=3) == 11
 assert inspect.signature(ce.demo.mix).parameters['b'].kind is inspect.Parameter.KEYWORD_ONLY
-assert ce.demo.json({"data": [1, 2]}) == {"data": [1, 2]}
+nested = {"x\x00y": [None, True, 2**64-1, -3, 1.25, "a\x00b", {}, []]}
+assert ce.demo.data(nested) == nested
+try:
+    ce.demo.data({42: "bad key"})
+except (TypeError, ValueError):
+    pass
+else:
+    raise AssertionError("non-string map key silently coerced")
 assert hasattr(ce.demo, 'Counter'), 'missing generated object class'
 assert ce.sum(b=3, a=4) == 7 and ce.sum(3) == 13
 assert inspect.signature(ce.sum).parameters['b'].default == 10

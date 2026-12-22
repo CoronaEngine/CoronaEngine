@@ -22,7 +22,7 @@ def _build(module, types, functions, previous, previous_classes):
     classes = {}
     exports = {}
     builtin = {"void": None, "bool": bool, "string": str, "float": float,
-               "double": float, "any": object, "object": object, "json": object}
+               "double": float, "any": object, "object": object, "data": object}
     builtin.update({prefix + str(n): int for prefix in ("int", "uint") for n in (8, 16, 32, 64)})
 
     def publish(name, value):
@@ -68,7 +68,7 @@ def _build(module, types, functions, previous, previous_classes):
         publish(name, cls)
 
     def unpack(raw):
-        # Only native handles are encoded as tuples. JSON arrays arrive as lists.
+        # Only native handles are encoded as tuples. ABI lists arrive as lists.
         if not isinstance(raw, tuple):
             return raw
         type_id, capsule, bits = raw

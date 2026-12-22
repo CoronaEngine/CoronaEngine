@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 #include <cmath>
 #include <limits>
 
@@ -40,7 +41,7 @@ std::optional<Value> numeric(const Value& x, std::type_index target, CallContext
 std::string expected(std::type_index type) {
     if (type == typeid(bool)) return "bool";
     if (type == typeid(std::string)) return "string";
-    if (type == typeid(JsonText)) return "json";
+    if (type == typeid(Data)) return "data";
     if (type == typeid(double) || type == typeid(float)) return "double";
     if (type == typeid(Value)) return "any";
     if (type == typeid(int64_t) || type == typeid(uint64_t) ||

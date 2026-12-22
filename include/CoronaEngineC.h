@@ -85,7 +85,7 @@
  *     path_tracing, restir, ssat, progressive_path_tracing, svgf; denoiser is
  *     one of scene, svgf, reblur, relax. Invalid values return
  *     ABI_INVALID_ARGUMENT.
- *   - scene_set_environment_with_lighting() with an empty string preserves
+ *   - scene_set_environment_with_lighting() with VALUE_NULL preserves
  *     the scene's current authored lighting; it does not clear it.
  *   - screenshot_desc.timings_path must be a non-null string ("" disables
  *     timings). A screenshot handle lives until its scene is destroyed or the
@@ -97,7 +97,7 @@
  *     has no way to report that the fields were not consumed.
  *
  * The installed SDK generates share/doc/corona-sdk/c-abi-reference.md
- * from this header. ABI v2 requires rebuilding all clients and plugins.
+ * from this header. ABI v3 requires rebuilding all clients and plugins.
  */
 
 #include <stddef.h>
@@ -134,7 +134,7 @@ extern "C" {
 #endif
 
 /* base_types */
-#define ABI_VERSION 2u
+#define ABI_VERSION 3u
 #define STRUCT_VERSION 1u
 
 typedef uint32_t abi_status;
@@ -157,6 +157,46 @@ typedef struct struct_header {
     uint32_t size;
     uint32_t version;
 } struct_header;
+
+enum {
+    VALUE_NULL = 0,
+    VALUE_BOOL = 1,
+    VALUE_INT = 2,
+    VALUE_DOUBLE = 3,
+    VALUE_STRING = 4,
+    VALUE_LIST = 5, VALUE_MAP = 12,
+    VALUE_MISSING = 6, VALUE_VOID = 7, VALUE_UINT = 8,
+    VALUE_OBJECT = 9, VALUE_STRUCT = 10, VALUE_ENUM = 11
+};
+
+typedef struct reflection_id {
+    uint64_t registry, serial;
+} reflection_id;
+
+/* Initialize unused fields to zero. VALUE_OBJECT, VALUE_STRUCT and VALUE_ENUM
+ * carry type_id and handle. Pass those values back unchanged. An enum also
+ * reports its underlying integer converted to uint64_t in scalar.unsigned_integer.
+ * Strings are length-delimited and may contain embedded NUL bytes.
+ * LIST and MAP borrow count items, recursively composed of null, scalars,
+ * strings, lists and maps. MAP also borrows count unique VALUE_STRING keys.
+ * Empty containers may use NULL arrays. Maximum nesting depth is 64. */
+typedef struct reflection_value {
+    uint32_t type;
+    uint32_t reserved;
+    union {
+        int32_t boolean;
+        int64_t integer;
+        uint64_t unsigned_integer;
+        double number;
+    } scalar;
+    const char* text;
+    size_t text_size;
+    reflection_id type_id;
+    uint64_t handle;
+    const struct reflection_value* items;
+    const struct reflection_value* keys;
+    size_t count;
+} reflection_value;
 
 typedef struct scene_handle { uint64_t bits; } scene_handle;
 typedef struct actor_handle { uint64_t bits; } actor_handle;
@@ -551,10 +591,10 @@ ABI_API abi_status scene_bounds(scene_handle scene, aabb* out_bounds);
 ABI_API abi_status scene_assets(scene_handle scene, asset_summary* out_summary);
 ABI_API abi_status scene_set_environment(scene_handle scene,
                                           const environment_desc* desc);
-/* An empty authored_lighting string preserves the current authored lighting. */
+/* A VALUE_NULL authored_lighting value preserves the current authored lighting. */
 ABI_API abi_status scene_set_environment_with_lighting(scene_handle scene,
                                                         const environment_desc* desc,
-                                                        const char* authored_lighting);
+                                                        const reflection_value* authored_lighting);
 ABI_API abi_status scene_get_environment(scene_handle scene, environment_desc* out);
 ABI_API abi_status scene_play_sound(scene_handle scene, const sound_desc* desc,
                                      sound_handle* out_sound);
@@ -691,8 +731,8 @@ ABI_API abi_status camera_set_vision(scene_handle scene, camera_handle camera,
                                       const vision_settings* settings);
 ABI_API abi_status camera_set_vision_with_overrides(scene_handle scene, camera_handle camera,
                                                      const vision_settings* settings,
-                                                     const char* restir_settings,
-                                                     const char* reblur_settings);
+                                                     const reflection_value* restir_settings,
+                                                     const reflection_value* reblur_settings);
 ABI_API abi_status camera_vision_render_mode(scene_handle scene, camera_handle camera,
                                               char* buffer, size_t* inout_size);
 ABI_API abi_status camera_vision_denoiser(scene_handle scene, camera_handle camera,
@@ -707,40 +747,6 @@ ABI_API abi_status camera_vision_denoise(scene_handle scene, camera_handle camer
  * Global functions use invoke or invoke_id. Methods use invoke_method with
  * the local name (e.g. "read" for "Counter.read") and an object handle.
  */
-enum {
-    VALUE_NULL = 0,
-    VALUE_BOOL = 1,
-    VALUE_INT = 2,
-    VALUE_DOUBLE = 3,
-    VALUE_STRING = 4,
-    VALUE_JSON = 5,
-    VALUE_MISSING = 6, VALUE_VOID = 7, VALUE_UINT = 8,
-    VALUE_OBJECT = 9, VALUE_STRUCT = 10, VALUE_ENUM = 11
-};
-
-typedef struct reflection_id {
-    uint64_t registry, serial;
-} reflection_id;
-
-/* Initialize unused fields to zero. VALUE_OBJECT, VALUE_STRUCT and VALUE_ENUM
- * carry type_id and handle. Pass those values back unchanged. An enum also
- * reports its underlying integer converted to uint64_t in scalar.unsigned_integer.
- * A string or JSON view may contain embedded NUL bytes. */
-typedef struct reflection_value {
-    uint32_t type;
-    uint32_t reserved;
-    union {
-        int32_t boolean;
-        int64_t integer;
-        uint64_t unsigned_integer;
-        double number;
-    } scalar;
-    const char* text;
-    size_t text_size;
-    reflection_id type_id;
-    uint64_t handle;
-} reflection_value;
-
 typedef struct reflection_metadata {
     const char* key;
     reflection_value value;
@@ -866,7 +872,7 @@ typedef struct plugin_environment {
     const char* runtime_root;
     const char* editor_directory;
     const char* plugin_directory;
-    const char* config_json;
+    const reflection_value* config; /* optional borrowed map */
 } plugin_environment;
 
 typedef struct system_provider {
@@ -888,7 +894,7 @@ typedef struct system_provider {
 } system_provider;
 
 typedef void (ABI_CALL* signal_taken_fn)(
-    void* user, uint64_t id, const char* name, const char* payload);
+    void* user, uint64_t id, const char* name, const reflection_value* payload);
 typedef void (ABI_CALL* input_event_fn)(void* user, const input_event* event);
 
 typedef struct plugin_host_api {
@@ -900,7 +906,7 @@ typedef struct plugin_host_api {
     int (ABI_CALL* signal_take)(
         void* plugin_token, signal_taken_fn on_taken, void* user);
     void (ABI_CALL* signal_settle)(
-        void* plugin_token, uint64_t id, int ok, const char* json);
+        void* plugin_token, uint64_t id, int ok, const reflection_value* result);
     size_t (ABI_CALL* input_drain)(
         void* plugin_token, input_event_fn on_event, void* user);
     void (ABI_CALL* set_game_input_mode)(void* plugin_token, int mode);

@@ -11,6 +11,7 @@ struct PropertyInfo : Declaration {
 };
 
 struct FieldInfo : Declaration {
+    bool nullable{};
     TypeId type;
     std::function<Value(const Value&)> read;
     std::function<void(Value&, const Value&)> write;

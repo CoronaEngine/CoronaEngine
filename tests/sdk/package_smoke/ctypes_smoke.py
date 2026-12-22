@@ -97,8 +97,8 @@ def main() -> int:
     lib.abi_version.restype = ctypes.c_uint32
     lib.get_reflection_api.argtypes = [ctypes.c_uint32]
     lib.get_reflection_api.restype = ctypes.POINTER(Header)
-    api = lib.get_reflection_api(2)
-    if lib.abi_version() != 2 or not api or api.contents.version != 2 or lib.get_reflection_api(1):
+    api = lib.get_reflection_api(3)
+    if lib.abi_version() != 3 or not api or api.contents.version != 3 or lib.get_reflection_api(2):
         raise RuntimeError("unexpected reflection ABI version")
 
     if api.contents.size < ctypes.sizeof(ReflectionPrefix):

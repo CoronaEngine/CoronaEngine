@@ -94,12 +94,10 @@ Value decode(const reflection_value& v) {
         case VALUE_DOUBLE:
             return v.scalar.number;
         case VALUE_STRING:
-        case VALUE_JSON: {
-            if (!v.text && v.text_size) throw Failure{ABI_INVALID_ARGUMENT, "missing text"};
-            std::string text(v.text ? v.text : "", v.text_size);
-            if (v.type == VALUE_JSON) return JsonText{std::move(text)};
-            return text;
-        }
+        case VALUE_LIST:
+        case VALUE_MAP:
+            if (v.type == VALUE_STRING) return Abi::string_value(v);
+            return Value(Abi::read(v));
         case VALUE_STRUCT:
         case VALUE_ENUM:
         case VALUE_OBJECT: {
@@ -160,6 +158,8 @@ abi_status call(reflection_result_fn callback, void* user, F operation) noexcept
         return deliver(f.status, nullptr, f.message);
     } catch (const std::bad_alloc&) {
         return deliver(ABI_OUT_OF_MEMORY, nullptr, "out of memory");
+    } catch (const std::invalid_argument& e) {
+        return deliver(ABI_INVALID_ARGUMENT, nullptr, e.what());
     } catch (const std::exception& e) {
         return deliver(ABI_INTERNAL, nullptr, e.what());
     } catch (...) {
@@ -207,7 +207,9 @@ CallResult member(Registry& registry, uint64_t handle, const char* name, const r
         if (!field.write) throw Failure{ABI_UNSUPPORTED, "read-only field"};
         auto target = registry.find_type(field.type, script);
         if (!target) throw Failure{ABI_STALE_HANDLE, "field type expired"};
-        auto value = detail::convert(decode(*input), target->native, script);
+        auto value = field.nullable && input->type == VALUE_NULL
+                         ? std::optional<Value>{Value{}}
+                         : detail::convert(decode(*input), target->native, script);
         if (!value) throw Failure{ABI_INVALID_ARGUMENT, "field type mismatch"};
         field.write(entry.value, *value);
         return entry.value;
@@ -255,10 +257,8 @@ reflection_value detail::ValueViews::encode(const Value& v) {
         out.type = VALUE_STRING;
         out.text = text->data();
         out.text_size = text->size();
-    } else if (auto json = v.get_if<JsonText>()) {
-        out.type = VALUE_JSON;
-        out.text = json->text.data();
-        out.text_size = json->text.size();
+    } else if (auto data = v.get_if<Data>()) {
+        return views_.encode(*data);
     } else {
         auto info = runtime_registry().type_of(v, script);
         if (!info) throw Failure{ABI_UNSUPPORTED, "unsupported script return type"};

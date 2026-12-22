@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 #include "dynamic_bridge.h"
 
 #include <services/events/dynamic_events.h>
@@ -51,7 +52,7 @@ std::string join_names(const std::vector<std::string>& functions) {
     return joined;
 }
 
-/// 当前上下文的 JSON 全局函数；对象/数组与 JsonText 之间的桥。
+/// 当前上下文的 JSON 全局函数；对象/数组与 Data 之间的桥。
 std::optional<std::string> stringify_current(const CefRefPtr<CefV8Value>& value) {
     auto context = CefV8Context::GetCurrentContext();
     if (!context) {
@@ -94,7 +95,7 @@ CefRefPtr<CefV8Value> parse_json_current(const std::string& text) {
     return result;
 }
 
-/// V8 值 → Value。对象/数组转成 JsonText，其余不支持的类型返回 false。
+/// V8 值 → Value。对象/数组转成 Data，其余不支持的类型返回 false。
 bool from_v8(const CefRefPtr<CefV8Value>& value, Value& out) {
     if (!value) {
         return false;
@@ -117,7 +118,9 @@ bool from_v8(const CefRefPtr<CefV8Value>& value, Value& out) {
     }
     if (value->IsObject() || value->IsArray()) {
         if (auto text = stringify_current(value)) {
-            out = JsonText{std::move(*text)};
+            auto data = Data::parse(*text, nullptr, false);
+            if (data.is_discarded()) return false;
+            out = std::move(data);
             return true;
         }
         return false;
@@ -148,8 +151,8 @@ CefRefPtr<CefV8Value> to_v8(const Value& value) {
     if (const auto number = Corona::Reflection::script_number(value)) {
         return CefV8Value::CreateDouble(*number);
     }
-    if (const auto* json = value.get_if<JsonText>()) {
-        return parse_json_current(json->text);
+    if (const auto* json = value.get_if<Data>()) {
+        return parse_json_current(json->dump());
     }
     if (const auto* text = value.get_if<std::string>()) {
         return CefV8Value::CreateString(*text);
@@ -191,12 +194,27 @@ class DynamicV8Handler final : public CefV8Handler {
         }
 
         try {
+            // The existing editor web client serializes its mailbox envelope.
+            // Keep that protocol local to CEF, outside the reflection table.
+            if (function_name == "editor.signal" && raw.size() == 2 && raw[1]) {
+                if (auto* text = raw[1]->get_if<std::string>())
+                    raw[1] = text->empty() ? Data::object() : Data::parse(*text);
+            }
             const auto result = registry.invoke(function_name, raw, kScript);
             if (!result.ok()) {
                 exception = CefString(result.error());
                 return true;
             }
-            retval = to_v8(result.value());
+            if (function_name == "editor.results" && result.value().get_if<Data>()) {
+                auto rows = result.value().get<Data>();
+                for (auto& row : rows) {
+                    row["json"] = row.at("value").dump();
+                    row.erase("value");
+                }
+                retval = to_v8(Value(std::move(rows)));
+            } else {
+                retval = to_v8(result.value());
+            }
         } catch (const std::exception& error) {
             std::fprintf(stderr, "[Bridge] callback failed: %s (method=%s)\n", error.what(),
                          function_name.c_str());

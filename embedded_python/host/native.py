@@ -114,11 +114,11 @@ def signal_take():
     return take()
 
 
-def signal_settle(request_id, ok, payload_json=""):
+def signal_settle(request_id, ok, result=None):
     """Hand one editor signal's result back; False when the binding is missing."""
     module = load()
     settle = getattr(module, "signal_settle", None) if module is not None else None
     if not callable(settle):
         return False
-    settle(int(request_id), bool(ok), payload_json or "")
+    settle(int(request_id), bool(ok), result)
     return True

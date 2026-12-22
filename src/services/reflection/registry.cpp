@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <atomic>
 #include <stdexcept>
@@ -173,7 +174,7 @@ Registry::Registry() : state_(std::make_shared<detail::State>()) {
     builtin<float>(*state_, *base, "float");
     builtin<double>(*state_, *base, "double");
     builtin<std::string>(*state_, *base, "string");
-    builtin<JsonText>(*state_, *base, "json");
+    builtin<Data>(*state_, *base, "data");
     builtin<ObjectRef>(*state_, *base, "object");
     state_->batches.emplace(0, std::move(base));
 }

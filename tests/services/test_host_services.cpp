@@ -30,8 +30,8 @@ int main() {
 
     // Signal mailbox: FIFO drain and one-shot settled results.
     auto& mailbox = SignalMailbox::instance();
-    const auto first_id = mailbox.post("alpha", "{}");
-    const auto second_id = mailbox.post("beta", "[]");
+    const auto first_id = mailbox.post("alpha", nlohmann::json::object());
+    const auto second_id = mailbox.post("beta", nlohmann::json::array());
     CHECK(first_id != 0);
     CHECK(second_id != 0);
     CHECK(mailbox.pending() >= 2);
@@ -42,8 +42,8 @@ int main() {
     const auto second = mailbox.take();
     CHECK(second.has_value());
     CHECK(second && second->id == second_id);
-    CHECK(second && second->payload == "[]");
-    mailbox.settle(first_id, true, "{\"ok\":true}");
+    CHECK(second && second->payload.is_array());
+    mailbox.settle(first_id, true, {{"ok", true}});
     const auto results = mailbox.drain_results();
     CHECK(results.size() == 1);
     CHECK(!results.empty() && results.front().id == first_id && results.front().ok);

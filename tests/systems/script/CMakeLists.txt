@@ -48,6 +48,7 @@ add_executable(corona_python_path_config_tests
 target_include_directories(corona_python_path_config_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
+target_link_libraries(corona_python_path_config_tests PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME PythonPathConfigTests COMMAND corona_python_path_config_tests)
 
 # 夹具写在 TEMP 时会被本机策略拒绝，统一指到构建目录。

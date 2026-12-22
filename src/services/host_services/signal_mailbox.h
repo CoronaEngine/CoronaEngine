@@ -2,10 +2,11 @@
 
 /// One mailbox between the editor page and the embedded runtime.
 ///
-/// The page posts an opaque name plus a JSON payload; the runtime takes it, does the work and
+/// The page posts an opaque name plus a structured payload; the runtime takes it, does the work and
 /// settles a result; the page collects settled results. Nothing here knows a single signal
 /// name - that is the point. Adding editor functionality must not add a C++ function, so the
 /// names live in the runtime (`embedded_python/signals.py`), not in this table.
+#include <nlohmann/json.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -21,13 +22,13 @@ namespace Corona::Host {
 struct SignalRequest {
     std::uint64_t id{0};
     std::string name;
-    std::string payload;
+    nlohmann::json payload;
 };
 
 struct SignalResult {
     std::uint64_t id{0};
     bool ok{false};
-    std::string json;
+    nlohmann::json value;
 };
 
 class SignalMailbox {
@@ -42,7 +43,7 @@ class SignalMailbox {
     }
 
     /// Queue one signal; returns its id, or 0 when the queue is full.
-    std::uint64_t post(std::string name, std::string payload) {
+    std::uint64_t post(std::string name, nlohmann::json payload) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (pending_.size() >= kQueueCapacity) {
             return 0;
@@ -64,12 +65,12 @@ class SignalMailbox {
     }
 
     /// Record a result for the page to collect. A full result table drops the oldest entry.
-    void settle(std::uint64_t id, bool ok, std::string json) {
+    void settle(std::uint64_t id, bool ok, nlohmann::json value) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (results_.size() >= kResultCapacity) {
             results_.erase(results_.begin());
         }
-        results_[id] = SignalResult{id, ok, std::move(json)};
+        results_[id] = SignalResult{id, ok, std::move(value)};
     }
 
     /// Results the page has not collected yet; reading empties the table.

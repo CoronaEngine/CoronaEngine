@@ -9,6 +9,7 @@
 #include <services/events/dynamic_events.h>
 #include <services/reflection/reflection.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <limits>
@@ -26,28 +27,43 @@
 namespace Corona::Sdk::Bridge {
 namespace {
 
-using Reflection::JsonText;
+
 
 struct ActorEventState {
     bool asset_ready{false};
     bool animation_finished{false};
 };
 
-// The bridge table owns each object. All languages refer to the same entry,
-// and erasing an entry expires every outstanding reflected weak reference.
+float component(const double& v) {
+    if (!std::isfinite(v) || std::abs(v) > (std::numeric_limits<float>::max)())
+        throw std::invalid_argument("component outside float range");
+    return static_cast<float>(v);
+}
+
 struct Vec3 {
     double x, y, z;
-
-    ktm::fvec3 native() const {
-        auto component = [](double v) {
-            if (!std::isfinite(v) || std::abs(v) > (std::numeric_limits<float>::max)())
-                throw std::invalid_argument("invalid vector component");
-            return static_cast<float>(v);
-        };
-        return {component(x), component(y), component(z)};
-    }
+    ktm::fvec3 native() const { return {component(x), component(y), component(z)}; }
 };
 
+Vec3 vector_from(const ktm::fvec3& v) { return {v.x, v.y, v.z}; }
+
+struct Rotation {
+    double pitch{}, yaw{}, roll{};
+    EulerRadians native() const { return {component(pitch), component(yaw), component(roll)}; }
+};
+
+struct TransformValue {
+    Vec3 position{};
+    Rotation rotation;
+    Vec3 scale{1, 1, 1};
+};
+
+struct Color {
+    double r, g, b, a;
+};
+
+// The bridge table owns each object. All languages refer to the same entry,
+// and erasing an entry expires every outstanding reflected weak reference.
 struct ActorEntry {
     uint32_t scene, id;
     Actor actor;
@@ -61,6 +77,16 @@ struct ActorEntry {
         auto p = actor.transform().position;
         return {p.x, p.y, p.z};
     }
+    TransformValue transform() const {
+        const auto t = actor.transform();
+        return {vector_from(t.position), {t.rotation.pitch, t.rotation.yaw, t.rotation.roll}, vector_from(t.scale)};
+    }
+    void set_transform(const TransformValue&);
+    Rotation rotation() const { return transform().rotation; }
+    void set_rotation(Rotation);
+    uint32_t material_count() const { return actor.material_count(); }
+    MaterialOverride material(uint32_t index) const;
+    void set_material(const MaterialOverride&);
     void rename(const std::string&);
     void show(bool);
     void move(Vec3);
@@ -126,7 +152,7 @@ Tables& tables() {
 
 Reflection::RegistrationResult g_owner;
 
-JsonText json_result(const Json& value) { return JsonText{value.dump()}; }
+
 
 void emit_scene_changed(std::uint32_t scene_id) {
     Corona::Events::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
@@ -252,11 +278,11 @@ std::uint32_t checked_id(std::int64_t value) {
     return static_cast<std::uint32_t>(value);
 }
 
-JsonText do_engine_info() {
+Json do_engine_info() {
     Engine& engine = Engine::instance();
-    return json_result(Json{{"version", "0.5.0"},
+    return Json{{"version", "0.5.0"},
                             {"initialized", static_cast<bool>(engine)},
-                            {"should_exit", engine.should_exit()}});
+                            {"should_exit", engine.should_exit()}};
 }
 
 void do_engine_exit() { Engine::instance().request_exit(); }
@@ -273,7 +299,7 @@ std::int64_t do_texture_import(const std::string& path) {
     }
 }
 
-JsonText do_scene_list() {
+Json do_scene_list() {
     Json list = Json::array();
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
@@ -287,7 +313,7 @@ JsonText do_scene_list() {
                             {"enabled", scene.enabled()},
                             {"simulation", scene.simulation_enabled()}});
     }
-    return json_result(list);
+    return list;
 }
 
 std::int64_t do_scene_create(const std::string& name) {
@@ -353,7 +379,7 @@ void do_scene_destroy_trigger(std::int64_t raw_scene_id, std::int64_t id) {
     check(scene_or_throw(scene_id).destroy_trigger(static_cast<TriggerId>(id)), "destroy_trigger");
 }
 
-JsonText do_scene_poll_triggers(std::int64_t raw_scene_id, std::int64_t raw_observer) {
+Json do_scene_poll_triggers(std::int64_t raw_scene_id, std::int64_t raw_observer) {
     const auto scene_id = checked_id(raw_scene_id);
     const auto observer = checked_id(raw_observer);
     Scene scene = scene_or_throw(scene_id);
@@ -365,10 +391,10 @@ JsonText do_scene_poll_triggers(std::int64_t raw_scene_id, std::int64_t raw_obse
                             {"target", event.target},
                             {"entered", event.entered}});
     }
-    return json_result(list);
+    return list;
 }
 
-JsonText do_scene_info(std::int64_t raw_id) {
+Json do_scene_info(std::int64_t raw_id) {
     const auto id = checked_id(raw_id);
     Scene scene = scene_or_throw(id);
     const Camera active = scene.active_camera();
@@ -382,7 +408,7 @@ JsonText do_scene_info(std::int64_t raw_id) {
               {"cameras", scene.camera_count()},
               {"active_camera",
                active ? Json(static_cast<std::int64_t>(camera_id_for(id, active))) : Json(nullptr)}};
-    return json_result(info);
+    return info;
 }
 
 void do_scene_set_name(std::int64_t raw_scene, const std::string& name) {
@@ -400,30 +426,30 @@ void do_scene_set_simulation_enabled(std::int64_t raw_scene, bool enabled) {
     check(scene_or_throw(scene).set_simulation_enabled(enabled), "set_simulation_enabled");
 }
 
-JsonText do_scene_assets(std::int64_t raw_scene) {
+Json do_scene_assets(std::int64_t raw_scene) {
     const auto scene = checked_id(raw_scene);
-    return json_result(to_json(scene_or_throw(scene).assets()));
+    return to_json(scene_or_throw(scene).assets());
 }
 
-void do_scene_set_environment(std::int64_t raw_scene, const JsonText& payload) {
+void do_scene_set_environment(std::int64_t raw_scene, const Json& payload) {
     const auto scene = checked_id(raw_scene);
-    const auto desc = Json::parse(payload.text);
+    const auto& desc = payload;
     if (!desc.is_object()) fail("environment must be an object");
     const auto lighting = desc.find("authored_lighting");
     const auto text = lighting == desc.end() ? std::string{} : lighting->dump();
     check(scene_or_throw(scene).set_environment(environment_from(desc), text), "set_environment");
 }
 
-JsonText do_scene_environment(std::int64_t raw_scene) {
+Json do_scene_environment(std::int64_t raw_scene) {
     const auto scene = checked_id(raw_scene);
-    return json_result(to_json(scene_or_throw(scene).environment()));
+    return to_json(scene_or_throw(scene).environment());
 }
 
 // Audio: the JSON desc mirrors SoundDesc, but `source` is a bridge actor id that must be
 // translated to the SDK's ActorId before playback.
-std::int64_t do_scene_play_sound(std::int64_t raw_scene_id, const JsonText& payload) {
+std::int64_t do_scene_play_sound(std::int64_t raw_scene_id, const Json& payload) {
     const auto scene_id = checked_id(raw_scene_id);
-    const auto desc = Json::parse(payload.text);
+    const auto& desc = payload;
     Scene scene = scene_or_throw(scene_id);
     if (!desc.is_object()) fail("sound desc must be an object");
 
@@ -464,9 +490,9 @@ std::int64_t do_scene_sound_count(std::int64_t raw_scene_id) {
     return static_cast<std::int64_t>(scene_or_throw(scene_id).sound_count());
 }
 
-std::int64_t do_scene_request_screenshot(std::int64_t raw_scene_id, const JsonText& payload) {
+std::int64_t do_scene_request_screenshot(std::int64_t raw_scene_id, const Json& payload) {
     const auto scene_id = checked_id(raw_scene_id);
-    const auto desc = Json::parse(payload.text);
+    const auto& desc = payload;
     Scene scene = scene_or_throw(scene_id);
     if (!desc.is_object()) fail("screenshot desc must be an object");
 
@@ -496,21 +522,21 @@ std::int64_t do_scene_request_screenshot(std::int64_t raw_scene_id, const JsonTe
     return static_cast<std::int64_t>(id.bits);
 }
 
-JsonText do_scene_screenshot_state(std::int64_t raw_scene_id, std::int64_t screenshot_bits) {
+Json do_scene_screenshot_state(std::int64_t raw_scene_id, std::int64_t screenshot_bits) {
     const auto scene_id = checked_id(raw_scene_id);
     Scene scene = scene_or_throw(scene_id);
     const ScreenshotState state =
         scene.screenshot_state(ScreenshotId{static_cast<std::uint64_t>(screenshot_bits)});
     if (state.status == Status::StaleHandle) fail("screenshot id is stale");
-    return json_result(Json{
+    return Json{
         {"done", state.done},
         {"ok", state.ok},
         {"status", Corona::Sdk::to_string(state.status)},
         {"path", state.path},
-    });
+    };
 }
 
-JsonText do_scene_poll_actor_events(std::int64_t raw_scene) {
+Json do_scene_poll_actor_events(std::int64_t raw_scene) {
     const auto scene = checked_id(raw_scene);
     Json list = Json::array();
     std::lock_guard<std::mutex> lock(tables().mutex);
@@ -532,10 +558,10 @@ JsonText do_scene_poll_actor_events(std::int64_t raw_scene) {
         }
         state.animation_finished = animation.finished;
     }
-    return json_result(list);
+    return list;
 }
 
-JsonText do_actor_list(std::int64_t raw_scene_id) {
+Json do_actor_list(std::int64_t raw_scene_id) {
     const auto scene_id = checked_id(raw_scene_id);
     Scene scene = scene_or_throw(scene_id);
     Json list = Json::array();
@@ -544,7 +570,7 @@ JsonText do_actor_list(std::int64_t raw_scene_id) {
             list.push_back(actor_json(scene_id, actor));
         }
     }
-    return json_result(list);
+    return list;
 }
 
 uint32_t create_actor_entry(uint32_t scene_id, ActorDesc desc) {
@@ -560,8 +586,8 @@ uint32_t create_actor_entry(uint32_t scene_id, ActorDesc desc) {
     return actor_id_for(scene_id, actor);
 }
 
-std::int64_t do_actor_create(std::int64_t raw_scene_id, const JsonText& payload) {
-    return create_actor_entry(checked_id(raw_scene_id), decode_json<ActorDesc>(Json::parse(payload.text)));
+std::int64_t do_actor_create(std::int64_t raw_scene_id, const Json& payload) {
+    return create_actor_entry(checked_id(raw_scene_id), decode_json<ActorDesc>(payload));
 }
 
 void do_actor_destroy(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
@@ -576,7 +602,7 @@ void do_actor_destroy(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
     state.actors.erase(actor_id);
 }
 
-JsonText do_actor_info(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
+Json do_actor_info(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
     const auto scene_id = checked_id(raw_scene_id);
     const auto actor_id = checked_id(raw_actor_id);
     const Actor actor = actor_or_throw(actor_id, scene_id);
@@ -586,20 +612,20 @@ JsonText do_actor_info(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
     for (const MaterialOverride& material : actor.material_overrides()) {
         info["materials"].push_back(to_json(material));
     }
-    return json_result(info);
+    return info;
 }
 
-void do_actor_set_transform(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
+void do_actor_set_transform(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    const auto transform = decode_json<Transform>(Json::parse(payload.text));
+    const auto transform = decode_json<Transform>(payload);
     check(actor_or_throw(actor, scene).set_transform(transform), "set_transform");
 }
 
-void do_actor_set_matrix(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
+void do_actor_set_matrix(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    const auto values = Json::parse(payload.text);
+    const auto& values = payload;
     if (!values.is_array() || values.size() != 16) {
         fail("expected a 16-element column-major matrix");
     }
@@ -616,10 +642,10 @@ void do_actor_set_matrix(std::int64_t raw_scene, std::int64_t raw_actor, const J
     check(actor_or_throw(actor, scene).set_matrix(matrix), "set_matrix");
 }
 
-JsonText do_actor_transform(std::int64_t raw_scene, std::int64_t raw_actor) {
+Json do_actor_transform(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    return json_result(to_json(actor_or_throw(actor, scene).transform()));
+    return to_json(actor_or_throw(actor, scene).transform());
 }
 
 void do_actor_set_visible(std::int64_t raw_scene, std::int64_t raw_actor, bool visible) {
@@ -634,10 +660,10 @@ void do_actor_set_name(std::int64_t raw_scene, std::int64_t raw_actor, const std
     check(actor_or_throw(actor, scene).set_name(name), "set_name");
 }
 
-void do_actor_set_materials(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
+void do_actor_set_materials(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    const auto materials = Json::parse(payload.text);
+    const auto& materials = payload;
     if (!materials.is_array()) {
         fail("materials must be an array");
     }
@@ -649,41 +675,41 @@ void do_actor_set_materials(std::int64_t raw_scene, std::int64_t raw_actor, cons
     check(actor_or_throw(actor, scene).set_material_overrides(overrides), "set_material_overrides");
 }
 
-JsonText do_actor_bounds(std::int64_t raw_scene, std::int64_t raw_actor) {
+Json do_actor_bounds(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    return json_result(to_json(actor_or_throw(actor, scene).bounds()));
+    return to_json(actor_or_throw(actor, scene).bounds());
 }
 
-JsonText do_actor_asset_state(std::int64_t raw_scene, std::int64_t raw_actor) {
+Json do_actor_asset_state(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    return json_result(to_json(actor_or_throw(actor, scene).asset_state()));
+    return to_json(actor_or_throw(actor, scene).asset_state());
 }
 
-JsonText do_actor_animation_state(std::int64_t raw_scene, std::int64_t raw_actor) {
+Json do_actor_animation_state(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    return json_result(to_json(actor_or_throw(actor, scene).animation_state()));
+    return to_json(actor_or_throw(actor, scene).animation_state());
 }
 
-JsonText do_actor_mechanics(std::int64_t raw_scene, std::int64_t raw_actor) {
+Json do_actor_mechanics(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    return json_result(to_json(actor_or_throw(actor, scene).mechanics()));
+    return to_json(actor_or_throw(actor, scene).mechanics());
 }
 
-void do_actor_set_mechanics(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
+void do_actor_set_mechanics(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    const auto state = decode_json<MechanicsState>(Json::parse(payload.text));
+    const auto state = decode_json<MechanicsState>(payload);
     check(actor_or_throw(actor, scene).set_mechanics(state), "set_mechanics");
 }
 
-void do_actor_move(std::int64_t raw_scene, std::int64_t raw_actor, const JsonText& payload) {
+void do_actor_move(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    const auto input = Json::parse(payload.text);
+    const auto& input = payload;
     if (!input.is_object()) fail("move input must be an object");
     MoveInput move{};
     if (const auto it = input.find("velocity"); it != input.end()) {
@@ -697,11 +723,11 @@ void do_actor_move(std::int64_t raw_scene, std::int64_t raw_actor, const JsonTex
     check(actor_or_throw(actor, scene).move(move), "move");
 }
 
-JsonText do_actor_move_state(std::int64_t raw_scene, std::int64_t raw_actor) {
+Json do_actor_move_state(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
     const MoveState state = actor_or_throw(actor, scene).move_state();
-    return json_result(Json{
+    return Json{
         {"valid", state.valid},
         {"in_flight", state.in_flight},
         {"status", Corona::Sdk::to_string(state.status)},
@@ -711,7 +737,7 @@ JsonText do_actor_move_state(std::int64_t raw_scene, std::int64_t raw_actor) {
         {"position", {state.position.x, state.position.y, state.position.z}},
         {"normal", {state.normal.x, state.normal.y, state.normal.z}},
         {"rotation", {state.rotation.x, state.rotation.y, state.rotation.z}},
-    });
+    };
 }
 
 void do_actor_set_foot_plant(std::int64_t raw_scene, std::int64_t raw_actor, const std::string& bone,
@@ -763,7 +789,7 @@ void do_actor_set_animation_loop(std::int64_t raw_scene, std::int64_t raw_actor,
     check(actor_or_throw(actor, scene).set_animation_loop(loop), "set_animation_loop");
 }
 
-JsonText do_camera_list(std::int64_t raw_scene_id) {
+Json do_camera_list(std::int64_t raw_scene_id) {
     const auto scene_id = checked_id(raw_scene_id);
     Scene scene = scene_or_throw(scene_id);
     const Camera active = scene.active_camera();
@@ -786,7 +812,7 @@ JsonText do_camera_list(std::int64_t raw_scene_id) {
                                 {"projection", to_json(camera.projection())}});
         }
     }
-    return json_result(list);
+    return list;
 }
 
 uint32_t create_camera_entry(uint32_t scene_id, const CameraDesc& desc) {
@@ -795,8 +821,8 @@ uint32_t create_camera_entry(uint32_t scene_id, const CameraDesc& desc) {
     return camera_id_for(scene_id, camera);
 }
 
-std::int64_t do_camera_create(std::int64_t raw_scene_id, const JsonText& payload) {
-    return create_camera_entry(checked_id(raw_scene_id), decode_json<CameraDesc>(Json::parse(payload.text)));
+std::int64_t do_camera_create(std::int64_t raw_scene_id, const Json& payload) {
+    return create_camera_entry(checked_id(raw_scene_id), decode_json<CameraDesc>(payload));
 }
 
 void do_camera_destroy(std::int64_t raw_scene, std::int64_t raw_camera_id) {
@@ -810,51 +836,51 @@ void do_camera_destroy(std::int64_t raw_scene, std::int64_t raw_camera_id) {
     state.cameras.erase(camera_id);
 }
 
-JsonText do_camera_info(std::int64_t raw_scene, std::int64_t raw_camera) {
+Json do_camera_info(std::int64_t raw_scene, std::int64_t raw_camera) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
     const Camera camera_value = camera_or_throw(camera, scene);
-    return json_result(Json{{"pose", to_json(camera_value.pose())},
+    return Json{{"pose", to_json(camera_value.pose())},
                             {"view", to_json(camera_value.view())},
-                            {"projection", to_json(camera_value.projection())}});
+                            {"projection", to_json(camera_value.projection())}};
 }
 
-void do_camera_set_pose(std::int64_t raw_scene, std::int64_t raw_camera, const JsonText& payload) {
+void do_camera_set_pose(std::int64_t raw_scene, std::int64_t raw_camera, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
-    const auto pose = decode_json<Pose>(Json::parse(payload.text));
+    const auto pose = decode_json<Pose>(payload);
     check(camera_or_throw(camera, scene).set_pose(pose), "set_pose");
 }
 
-void do_camera_set_view(std::int64_t raw_scene, std::int64_t raw_camera, const JsonText& payload) {
+void do_camera_set_view(std::int64_t raw_scene, std::int64_t raw_camera, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
-    const auto view = decode_json<View>(Json::parse(payload.text));
+    const auto view = decode_json<View>(payload);
     check(camera_or_throw(camera, scene).set_view(view), "set_view");
 }
 
-void do_camera_set_projection(std::int64_t raw_scene, std::int64_t raw_camera, const JsonText& payload) {
+void do_camera_set_projection(std::int64_t raw_scene, std::int64_t raw_camera, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
-    const auto projection = decode_json<Projection>(Json::parse(payload.text));
+    const auto projection = decode_json<Projection>(payload);
     check(camera_or_throw(camera, scene).set_projection(projection), "set_projection");
 }
 
-JsonText do_camera_vision(std::int64_t raw_scene, std::int64_t raw_camera) {
+Json do_camera_vision(std::int64_t raw_scene, std::int64_t raw_camera) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
     const VisionSettings settings = camera_or_throw(camera, scene).vision();
-    return json_result(Json{
+    return Json{
         {"render_mode", settings.render_mode},
         {"denoiser", settings.denoiser},
         {"denoise", settings.denoise},
-    });
+    };
 }
 
-void do_camera_set_vision(std::int64_t raw_scene, std::int64_t raw_camera, const JsonText& payload) {
+void do_camera_set_vision(std::int64_t raw_scene, std::int64_t raw_camera, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
-    const auto desc = Json::parse(payload.text);
+    const auto& desc = payload;
     if (!desc.is_object()) fail("vision settings must be an object");
     Camera camera_value = camera_or_throw(camera, scene);
     VisionSettings settings = camera_value.vision();
@@ -882,9 +908,9 @@ void do_camera_set_active(std::int64_t raw_scene, std::int64_t raw_camera) {
     check(scene_value.set_active_camera(camera_or_throw(camera, scene)), "set_active_camera");
 }
 
-std::int64_t do_model_import(std::int64_t raw_scene_id, const std::string& path, const JsonText& payload) {
+std::int64_t do_model_import(std::int64_t raw_scene_id, const std::string& path, const Json& payload) {
     const auto scene_id = checked_id(raw_scene_id);
-    const auto desc = decode_json<GeometryDesc>(Json::parse(payload.text));
+    const auto desc = decode_json<GeometryDesc>(payload);
     Scene scene = scene_or_throw(scene_id);
     const ModelId model = unwrap(scene.import_model(path, desc), "import_model");
 
@@ -895,11 +921,11 @@ std::int64_t do_model_import(std::int64_t raw_scene_id, const std::string& path,
     return static_cast<std::int64_t>(id);
 }
 
-JsonText do_model_state(std::int64_t raw_scene, std::int64_t raw_model) {
+Json do_model_state(std::int64_t raw_scene, std::int64_t raw_model) {
     const auto scene = checked_id(raw_scene);
     const auto model = checked_id(raw_model);
     Scene scene_value = scene_or_throw(scene);
-    return json_result(to_json(scene_value.model_state(model_or_throw(model))));
+    return to_json(scene_value.model_state(model_or_throw(model)));
 }
 
 void do_model_release(std::int64_t raw_scene, std::int64_t raw_model_id) {
@@ -954,6 +980,33 @@ std::weak_ptr<CameraEntry> SceneEntry::create_camera() {
     return reference(tables().cameras, create_camera_entry(id, desc));
 }
 
+void ActorEntry::set_transform(const TransformValue& t) {
+    check(actor.set_transform({t.position.native(), t.rotation.native(), t.scale.native()}), "set_transform");
+}
+
+void ActorEntry::set_rotation(Rotation rotation) {
+    auto t = actor.transform();
+    t.rotation = rotation.native();
+    check(actor.set_transform(t), "set_transform");
+}
+
+MaterialOverride ActorEntry::material(uint32_t index) const {
+    auto rows = actor.material_overrides();
+    if (index >= rows.size()) fail("material override index out of range");
+    return rows[index];
+}
+
+void ActorEntry::set_material(const MaterialOverride& material) {
+    auto rows = actor.material_overrides();
+    const auto found = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+        if (material.index) return row.index == material.index;
+        return !row.index && row.name == material.name;
+    });
+    if (found == rows.end()) rows.push_back(material);
+    else *found = material;
+    check(actor.set_material_overrides(rows), "set_material_overrides");
+}
+
 void ActorEntry::rename(const std::string& name) { do_actor_set_name(scene, id, name); }
 void ActorEntry::show(bool value) { do_actor_set_visible(scene, id, value); }
 void ActorEntry::destroy() { do_actor_destroy(scene, id); }
@@ -994,6 +1047,61 @@ void register_scene_objects(Reflection::Registration& batch) {
     batch.function("vec3", +[](double x, double y, double z) { return Vec3{x, y, z}; })
         .param("x", 0.).param("y", 0.).param("z", 0.).expose_to_scripts();
 
+    batch.value_type<Rotation>("Rotation").expose_to_scripts().expose_to_editor()
+        .field("pitch", &Rotation::pitch).meta("unit", "radians").expose_to_scripts().expose_to_editor()
+        .field("yaw", &Rotation::yaw).meta("unit", "radians").expose_to_scripts().expose_to_editor()
+        .field("roll", &Rotation::roll).meta("unit", "radians").expose_to_scripts().expose_to_editor();
+    batch.function("rotation", +[](double pitch, double yaw, double roll) { return Rotation{pitch, yaw, roll}; })
+        .param("pitch", 0.).param("yaw", 0.).param("roll", 0.).expose_to_scripts();
+    batch.value_type<TransformValue>("Transform").expose_to_scripts().expose_to_editor()
+        .field("position", &TransformValue::position).expose_to_scripts().expose_to_editor()
+        .field("rotation", &TransformValue::rotation).expose_to_scripts().expose_to_editor()
+        .field("scale", &TransformValue::scale).expose_to_scripts().expose_to_editor();
+    batch.function("transform", +[](Vec3 position, Rotation rotation, Vec3 scale) {
+        return TransformValue{position, rotation, scale};
+    }).param("position", Vec3{}).param("rotation", Rotation{}).param("scale", Vec3{1, 1, 1}).expose_to_scripts();
+
+    batch.value_type<Color>("Color").expose_to_scripts().expose_to_editor()
+        .field("r", &Color::r).expose_to_scripts().expose_to_editor()
+        .field("g", &Color::g).expose_to_scripts().expose_to_editor()
+        .field("b", &Color::b).expose_to_scripts().expose_to_editor()
+        .field("a", &Color::a).expose_to_scripts().expose_to_editor();
+    batch.function("color", +[](double r, double g, double b, double a) { return Color{r, g, b, a}; })
+        .param("r", 1.).param("g", 1.).param("b", 1.).param("a", 1.).expose_to_scripts();
+    using M = MaterialOverride;
+    batch.value_type<M>("Material").expose_to_scripts().expose_to_editor()
+        .field("name", &M::name).expose_to_scripts().expose_to_editor()
+        .optional_field("index", &M::index).expose_to_scripts().expose_to_editor()
+        .optional_field("base_color", &M::base_color,
+            +[](const Color4& c) { return Color{c.r, c.g, c.b, c.a}; },
+            +[](const Color& c) { return Color4{component(c.r), component(c.g), component(c.b), component(c.a)}; })
+            .expose_to_scripts().expose_to_editor()
+        .optional_field("emissive", &M::emissive, vector_from, +[](const Vec3& v) { return v.native(); })
+            .expose_to_scripts().expose_to_editor()
+        .optional_field("specular_color", &M::specular_color, vector_from, +[](const Vec3& v) { return v.native(); })
+            .expose_to_scripts().expose_to_editor()
+        .optional_field("unlit", &M::unlit).expose_to_scripts().expose_to_editor()
+        .optional_field("double_sided", &M::double_sided).expose_to_scripts().expose_to_editor();
+    auto scalar = [&](const char* name, std::optional<float> M::* field) {
+        batch.optional_field(name, field, +[](const float& x) { return double(x); }, component)
+            .expose_to_scripts().expose_to_editor();
+    };
+    scalar("metallic", &M::metallic);
+    scalar("roughness", &M::roughness);
+    scalar("ior", &M::ior);
+    scalar("specular_factor", &M::specular_factor);
+    scalar("normal_scale", &M::normal_scale);
+    scalar("occlusion_strength", &M::occlusion_strength);
+    scalar("clearcoat", &M::clearcoat);
+    scalar("clearcoat_roughness", &M::clearcoat_roughness);
+    scalar("transmission", &M::transmission);
+    scalar("anisotropic", &M::anisotropic);
+    batch.function("material", +[](const std::string& name) {
+        M value;
+        value.name = name;
+        return value;
+    }).param("name", "*").expose_to_scripts();
+
     batch.object_type<ActorEntry>("Actor", [](const ActorEntry& item) {
         return scene_alive(item.scene) && item.actor;
     }).expose_to_scripts().expose_to_editor()
@@ -1002,6 +1110,11 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("name", &ActorEntry::name, &ActorEntry::rename).expose_to_scripts().expose_to_editor()
         .property("visible", &ActorEntry::visible, &ActorEntry::show).expose_to_scripts().expose_to_editor()
         .property("position", &ActorEntry::position, &ActorEntry::move).expose_to_scripts().expose_to_editor()
+        .property("rotation", &ActorEntry::rotation, &ActorEntry::set_rotation).expose_to_scripts().expose_to_editor()
+        .property("transform", &ActorEntry::transform, &ActorEntry::set_transform).expose_to_scripts().expose_to_editor()
+        .property("material_count", &ActorEntry::material_count).expose_to_scripts().expose_to_editor()
+        .method("material", &ActorEntry::material).param("index").expose_to_scripts()
+        .method("set_material", &ActorEntry::set_material).param("material").expose_to_scripts()
         .method("destroy", &ActorEntry::destroy).expose_to_scripts();
 
     batch.object_type<CameraEntry>("Camera", [](const CameraEntry& item) {
@@ -1208,7 +1321,7 @@ bool register_scene_bridge(Reflection::Registry& registry) {
     batch.function("camera.list", &do_camera_list).param("scene").expose_to_scripts();
     batch.function("camera.create", &do_camera_create)
         .param("scene")
-        .param("desc", JsonText{"{}"})
+        .param("desc", Json::object())
         .expose_to_scripts();
     batch.function("camera.destroy", &do_camera_destroy)
         .param("scene")
@@ -1248,7 +1361,7 @@ bool register_scene_bridge(Reflection::Registry& registry) {
     batch.function("model.import", &do_model_import)
         .param("scene")
         .param("path")
-        .param("desc", JsonText{"{}"})
+        .param("desc", Json::object())
         .expose_to_scripts();
     batch.function("model.state", &do_model_state).param("scene").param("model").expose_to_scripts();
     batch.function("model.release", &do_model_release).param("scene").param("model").expose_to_scripts();

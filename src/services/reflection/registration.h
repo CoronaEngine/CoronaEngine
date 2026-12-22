@@ -98,6 +98,35 @@ class Registration {
         return select(field);
     }
 
+    // Optional fields keep their concrete type in the schema. Null clears an
+    // override, while zero and false remain explicit overrides.
+    template <class C, class T, class Wire = T>
+    Registration& optional_field(std::string name, std::optional<T> C::* member,
+                                 Wire (*encode)(const T&) = [](const T& x) { return x; },
+                                 T (*decode)(const Wire&) = [](const Wire& x) { return x; }) {
+        if (!matches<C>(TypeKind::Structure) || !member || !encode || !decode) {
+            error_ = "invalid optional field " + name;
+            return *this;
+        }
+        auto& type = types_.back();
+        type.field_types.emplace_back(typeid(Wire));
+        auto& field = type.info.fields.emplace_back();
+        field.name = std::move(name);
+        field.nullable = true;
+        field.metadata.emplace("nullable", true);
+        field.read = [member, encode](const Value& v) {
+            const auto& x = v.get<C>().*member;
+            return x ? Value(encode(*x)) : Value{};
+        };
+        field.write = [member, decode](Value& v, const Value& x) {
+            C copy = v.get<C>();
+            if (x.is_null()) (copy.*member).reset();
+            else copy.*member = decode(x.get<Wire>());
+            v = std::move(copy);
+        };
+        return select(field);
+    }
+
     template <class F>
     Registration& function(std::string name, F fn) {
         auto& f = functions_.emplace_back(detail::bind_function(std::move(name), fn));

@@ -1,3 +1,4 @@
+#include <abi/data.h>
 #include "internal.h"
 
 #include <cstring>
@@ -352,13 +353,13 @@ abi_status scene_set_environment(scene_handle scene, const environment_desc* des
 
 abi_status scene_set_environment_with_lighting(scene_handle scene,
                                                 const environment_desc* desc,
-                                                const char* authored_lighting) {
+                                                const reflection_value* authored_lighting) {
     return CApi::guarded([&]() -> abi_status {
         if (desc == nullptr) {
             return CApi::fail(ABI_INVALID_ARGUMENT, "environment descriptor is required");
         }
         if (authored_lighting == nullptr) {
-            return CApi::fail(ABI_INVALID_ARGUMENT, "authored lighting text is required");
+            return CApi::fail(ABI_INVALID_ARGUMENT, "authored lighting value is required");
         }
         const abi_status header_status =
             CApi::check_header(&desc->header, sizeof(environment_desc));
@@ -367,7 +368,7 @@ abi_status scene_set_environment_with_lighting(scene_handle scene,
         const abi_status status = CApi::lookup_scene(scene, target);
         if (status != ABI_OK) return status;
         return CApi::fail_status(
-            target.set_environment(to_cpp_environment(*desc), authored_lighting),
+            target.set_environment(to_cpp_environment(*desc), Corona::Abi::settings(*authored_lighting)),
             "scene set_environment");
     });
 }

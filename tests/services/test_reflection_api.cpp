@@ -41,7 +41,7 @@ void ABI_CALL collect(void* user, abi_status status, const reflection_value* val
 }  // namespace
 
 int main() {
-    CHECK(!api(1));
+    CHECK(!api(1) && !api(2));
     auto* a = api(ABI_VERSION);
     CHECK(a && a->header.size == sizeof(*a) && a->header.version == ABI_VERSION);
     auto& registry = runtime_registry();
@@ -59,6 +59,19 @@ int main() {
     auto id = registry.find_function("echo")->id;
     CHECK(a->invoke_id({id.registry, id.serial}, &v, 1, collect, &out) == ABI_OK);
     CHECK(out.calls == 1 && out.status == ABI_OK && out.value.type == VALUE_NULL);
+    reflection_value malformed{};
+    malformed.type = VALUE_LIST;
+    malformed.count = 1;
+    CHECK(a->invoke("echo", &malformed, 1, collect, &out) == ABI_OK && out.status == ABI_INVALID_ARGUMENT);
+    malformed.items = &malformed;
+    CHECK(a->invoke("echo", &malformed, 1, collect, &out) == ABI_OK && out.status == ABI_INVALID_ARGUMENT);
+    reflection_value keys[2]{}, items[2]{};
+    keys[0].type = keys[1].type = VALUE_STRING;
+    malformed.type = VALUE_MAP;
+    malformed.count = 2;
+    malformed.keys = keys;
+    malformed.items = items;
+    CHECK(a->invoke("echo", &malformed, 1, collect, &out) == ABI_OK && out.status == ABI_INVALID_ARGUMENT);
     v.type = VALUE_MISSING;
     CHECK(a->invoke("echo", &v, 1, collect, &out) == ABI_OK && out.value.scalar.integer == 5);
     CHECK(a->invoke("private", nullptr, 0, collect, &out) == ABI_OK && out.status == ABI_NOT_FOUND);

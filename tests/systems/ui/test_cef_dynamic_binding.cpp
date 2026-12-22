@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 // CEF 侧的运行时调用能力：注册函数 → 真实浏览器上下文 → 页面脚本调用 → 校验返回值与错误。
 //
 // 页面在 DOMContentLoaded 时调用 coronaNative，结果通过 console.log 回传；测试捕获日志。
@@ -104,9 +105,9 @@ int main(int argc, char* argv[]) {
     Registration batch;
     batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
         .param("a").param("b", std::int64_t{10}).expose_to_scripts();
-    batch.function("makeObject", +[] { return JsonText{R"({"ok":true,"count":3})"}; })
+    batch.function("makeObject", +[] { return Data::parse(R"({"ok":true,"count":3})"); })
         .expose_to_scripts();
-    batch.function("readObject", +[](const JsonText& value) { return value.text; })
+    batch.function("readObject", +[](const Data& value) { return value.dump(); })
         .param("value").expose_to_scripts();
     batch.function("internalOnly", +[] {});
     auto fixtures = registry.commit(std::move(batch));

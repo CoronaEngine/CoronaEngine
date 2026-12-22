@@ -176,6 +176,8 @@ def test_public_include_directory_is_the_single_c_abi_header():
     assert entries == ["CoronaEngineC.h"], f"unexpected public headers: {entries}"
     header = _text(REPO_ROOT / "include/CoronaEngineC.h")
     assert "plugin_entry_fn" in header and "ABI_VERSION" in header
+    assert "VALUE_LIST" in header and "VALUE_MAP" in header
+    assert "json" not in header.lower(), "keep serialized formats out of the public ABI"
     assert "get_reflection_api" in header and "typedef struct reflection_api" in header
     for legacy in ("ce_", "cp_", "CE_", "CP_", "visit_dynamic_functions", "dynamic_call"):
         assert not re.search(r"\b" + legacy, header), f"legacy ABI symbol: {legacy}"

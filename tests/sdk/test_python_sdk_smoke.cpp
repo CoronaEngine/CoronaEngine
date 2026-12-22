@@ -60,7 +60,6 @@ struct TestPluginRuntime {
         environment.runtime_root = "";
         environment.editor_directory = "";
         environment.plugin_directory = "";
-        environment.config_json = "{}";
         installed = Corona::Script::Python::Plugin::install_host_api(
             context.api(), context.token(), &environment);
     }
@@ -140,6 +139,28 @@ assert world.actor_count == 1
 assert isinstance(actor.position, ce.Vec3)
 actor.position = ce.vec3(1, 2, 3)
 assert (actor.position.x, actor.position.y, actor.position.z) == (1, 2, 3)
+pose = ce.transform(position=ce.vec3(2, 3, 4), rotation=ce.rotation(yaw=0.5),
+                    scale=ce.vec3(2, 2, 2))
+assert isinstance(pose, ce.Transform) and isinstance(pose.rotation, ce.Rotation)
+actor.transform = pose
+assert actor.transform.position.y == 3 and abs(actor.transform.rotation.yaw - 0.5) < 0.001
+actor.rotation = ce.rotation(pitch=0.25)
+assert actor.rotation.pitch == 0.25 and actor.transform.scale.z == 2
+paint = ce.material(name="paint")
+assert isinstance(paint, ce.Material) and paint.roughness is None
+paint.roughness = 0.25
+paint.metallic = 0.0
+paint.double_sided = False
+paint.base_color = ce.color(1, 0.5, 0, 1)
+actor.set_material(paint)
+assert actor.material_count == 1
+stored = actor.material(0)
+assert stored.name == "paint" and stored.roughness == 0.25
+assert stored.metallic == 0 and stored.double_sided is False
+assert stored.base_color.g == 0.5 and stored.transmission is None
+stored.roughness = None
+actor.set_material(stored)
+assert actor.material(0).roughness is None and actor.material_count == 1
 camera = world.create_camera()
 assert isinstance(camera, ce.Camera) and world.camera_count == 1
 camera.activate()

@@ -34,6 +34,8 @@ abi_status guarded(Fn&& fn) noexcept {
     try {
         clear_error();
         return fn();
+    } catch (const std::invalid_argument& error) {
+        return fail(ABI_INVALID_ARGUMENT, error.what());
     } catch (const std::exception& error) {
         return fail(ABI_INTERNAL, error.what());
     } catch (...) {

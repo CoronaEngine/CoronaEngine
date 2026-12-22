@@ -1,3 +1,4 @@
+#include <abi/data.h>
 #include <host/plugin_host/plugin_host.h>
 
 #include <core/engine_extensions.h>
@@ -41,7 +42,9 @@ struct PluginHostToken {
     std::string runtime_root;
     std::string editor_directory;
     std::string plugin_directory;
-    std::string config_json;
+    Abi::Data options;
+    Abi::Views views;
+    reflection_value config{};
     std::vector<std::uint32_t> registered_bits;
 };
 
@@ -256,16 +259,27 @@ extern "C" int ABI_CALL host_signal_take(
     if (!request.has_value()) {
         return 0;
     }
-    on_taken(user, request->id, request->name.c_str(), request->payload.c_str());
-    return 1;
+    try {
+        Abi::Views views;
+        auto value = views.encode(request->payload);
+        on_taken(user, request->id, request->name.c_str(), &value);
+        return 1;
+    } catch (...) {
+        SignalMailbox::instance().settle(request->id, false, {{"error", "invalid signal payload"}});
+        return 0;
+    }
 }
 
 extern "C" void ABI_CALL host_signal_settle(
-    void* plugin_token, uint64_t id, int ok, const char* json) {
+    void* plugin_token, uint64_t id, int ok, const reflection_value* result) {
     if (token_from(plugin_token) == nullptr) {
         return;
     }
-    SignalMailbox::instance().settle(id, ok != 0, json == nullptr ? std::string{} : json);
+    try {
+        SignalMailbox::instance().settle(id, ok != 0, result ? Abi::read(*result) : Abi::Data(nullptr));
+    } catch (...) {
+        SignalMailbox::instance().settle(id, false, {{"error", "invalid signal result"}});
+    }
 }
 
 extern "C" size_t ABI_CALL host_input_drain(
@@ -379,12 +393,14 @@ void PluginContext::set_environment(const std::string& executable_directory,
     token_->runtime_root = runtime_root;
     token_->editor_directory = editor_directory;
     token_->plugin_directory = plugin_directory;
-    token_->config_json = config_json;
+    token_->options = config_json.empty() ? Abi::Data::object() : Abi::Data::parse(config_json);
+    token_->views = {};
+    token_->config = token_->views.encode(token_->options);
     token_->environment.executable_directory = token_->executable_directory.c_str();
     token_->environment.runtime_root = token_->runtime_root.c_str();
     token_->environment.editor_directory = token_->editor_directory.c_str();
     token_->environment.plugin_directory = token_->plugin_directory.c_str();
-    token_->environment.config_json = token_->config_json.c_str();
+    token_->environment.config = &token_->config;
 }
 
 namespace {

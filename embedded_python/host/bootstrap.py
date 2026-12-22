@@ -180,7 +180,6 @@ def _drain_signals():
     import, and `signals` decides what they mean. Kept here so the runtime's own modules never
     import the archive or the bridge.
     """
-    import json
     import logging
 
     request = native.signal_take()
@@ -188,8 +187,7 @@ def _drain_signals():
         return
     request_id, name, payload = request
     logging.getLogger(__name__).info(
-        "event=editor.signal.taken name=%s request=%s payload=%dB", name, request_id,
-        len(payload or ""))
+        "event=editor.signal.taken name=%s request=%s", name, request_id)
     try:
         import project_service  # noqa: F401  (registers project.open/save/import/close)
         if _game_runtime is None:
@@ -200,9 +198,8 @@ def _drain_signals():
             import ui_service  # noqa: F401  (registers ui.load/render/save)
         import signals as editor_signals
 
-        result = editor_signals.dispatch(name, json.loads(payload) if payload else {})
-        native.signal_settle(request_id, True,
-                             json.dumps(result, ensure_ascii=False, default=str))
+        result = editor_signals.dispatch(name, payload if payload is not None else {})
+        native.signal_settle(request_id, True, result)
     except Exception as error:
         code = getattr(error, "code", "SERVICE_FAILED")
         logging.getLogger(__name__).error(
@@ -210,8 +207,7 @@ def _drain_signals():
             name, code, request_id, error, exc_info=True)
         import signals as editor_signals
 
-        native.signal_settle(request_id, False, json.dumps(
-            editor_signals.failure_payload(error), ensure_ascii=False, default=str))
+        native.signal_settle(request_id, False, editor_signals.failure_payload(error))
 
 
 def loop():

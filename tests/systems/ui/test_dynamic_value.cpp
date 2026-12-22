@@ -1,3 +1,4 @@
+#include <nlohmann/json.hpp>
 // Runtime argument validation and the dynamic registry, without CEF: these are the pieces the
 // V8 handler relies on, so they are worth testing on their own.
 
@@ -29,7 +30,7 @@ void test_arguments() {
         return message + std::to_string(level);
     }).param("message").param("level", std::int64_t{1});
     batch.function("scale", +[](double x) { return x; }).param("factor");
-    batch.function("spawn", +[](const JsonText& spec) { return spec.text; }).param("spec");
+    batch.function("spawn", +[](const Data& spec) { return spec.dump(); }).param("spec");
     batch.function("optional", +[](std::string s) { return s; }).param("s", "default");
     batch.function("echo", [](const std::vector<Value>& args) { return args.front(); },
                    {{"value", typeid(Value)}});
@@ -56,9 +57,9 @@ void test_arguments() {
     for (const auto& value : {Value(true), Value(std::int64_t{3}), Value(1.5), Value("s")}) {
         CHECK(registry.invoke("echo", {value}).value().type() == value.type());
     }
-    const JsonText json{R"({"name":"x"})"};
-    CHECK(registry.invoke("spawn", {Value(json)}).value().get<std::string>() == json.text);
-    CHECK(!registry.invoke("spawn", {Value(json.text)}).ok());
+    const Data json = Data::parse(R"({"name":"x"})");
+    CHECK(registry.invoke("spawn", {Value(json)}).value().get<std::string>() == json.dump());
+    CHECK(!registry.invoke("spawn", {Value(json.dump())}).ok());
 }
 
 void test_registry() {

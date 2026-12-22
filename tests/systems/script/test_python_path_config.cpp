@@ -86,7 +86,6 @@ bool install_path_environment(const fs::path& executable, const fs::path& editor
     environment.runtime_root = executable_text.c_str();
     environment.editor_directory = editor_text.c_str();
     environment.plugin_directory = plugin_text.c_str();
-    environment.config_json = "{}";
     return Corona::Script::Python::Plugin::install_host_api(&api, &api, &environment);
 }
 

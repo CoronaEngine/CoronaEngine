@@ -58,11 +58,11 @@ void test_numeric_arguments() {
 }
 
 Json json_of(const Value& value) {
-    const auto* text = value.get_if<JsonText>();
+    const auto* text = value.get_if<Json>();
     if (text == nullptr) {
         throw std::runtime_error("expected json result");
     }
-    return Json::parse(text->text);
+    return *text;
 }
 
 std::uint32_t id_of(const Value& value) { return static_cast<std::uint32_t>(value.get<std::int64_t>()); }
@@ -111,7 +111,7 @@ int main(int argc, char** argv) {
     const auto camera = registry.find_function("camera.create", CallContext{Source::Script});
     check(camera && camera->params.size() == 2 && camera->params[0].name == "scene" &&
               camera->params[1].name == "desc" && camera->params[1].default_value &&
-              camera->params[1].default_value->get<JsonText>().text == "{}",
+              camera->params[1].default_value->get<Json>() == Json::object(),
           "script-visible camera signature preserves descriptor default");
     check(!registry.find_function("editor.signal"), "scene bridge does not register editor.signal");
     check(!registry.find_function("editor.results"),
@@ -155,7 +155,7 @@ int main(int argc, char** argv) {
     {
         // Authored lighting and scalar settings travel in one environment update.
         auto set_environment = [&](const Json& desc) {
-            call("scene.set_environment", {std::int64_t{scene}, JsonText{desc.dump()}});
+            call("scene.set_environment", {std::int64_t{scene}, desc});
         };
         Json desc = Json::parse(R"({
             "sun_intensity":0, "sky_intensity":0,
@@ -192,7 +192,7 @@ int main(int argc, char** argv) {
 
     const std::uint32_t actor = id_of(call(
         "actor.create", {std::int64_t{scene},
-                         JsonText{R"({"name":"box","transform":{"position":[1,2,3]},"visible":true})"}}));
+                         Json::parse(R"({"name":"box","transform":{"position":[1,2,3]},"visible":true})")}));
     settle();
     {
         const Json info = json_of(call("actor.info", {std::int64_t{scene}, std::int64_t{actor}}));
@@ -205,7 +205,7 @@ int main(int argc, char** argv) {
         settle();
         call("actor.set_transform",
              {std::int64_t{scene}, std::int64_t{actor},
-              JsonText{R"({"position":[4,5,6]})"}});
+              Json::parse(R"({"position":[4,5,6]})")});
         const Json transform = json_of(
             call("actor.transform", {std::int64_t{scene}, std::int64_t{actor}}));
         check(transform["position"][0] == 4.0, "actor.set_transform reflected");
@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
         const bool accepted = !throws([&] {
             call("actor.set_matrix",
                  {std::int64_t{scene}, std::int64_t{actor},
-                  JsonText{"[0,2,0,0, -3,0,0,0, 0.5,0,1,0, 7,8,9,1]"}});
+                  Json::parse("[0,2,0,0, -3,0,0,0, 0.5,0,1,0, 7,8,9,1]")});
         });
         check(accepted, "actor.set_matrix accepts a column-major affine transform");
         check(box.transform().position.x == 7.f, "pending matrix retains translation");
@@ -228,11 +228,11 @@ int main(int argc, char** argv) {
               "applied matrix retains translation");
         check(throws([&] {
                   call("actor.set_matrix", {std::int64_t{scene}, std::int64_t{actor},
-                                            JsonText{"[1,2,3]"}});
+                                            Json::parse("[1,2,3]")});
               }), "actor.set_matrix rejects a truncated matrix");
         check(throws([&] {
                   call("actor.set_matrix", {std::int64_t{scene}, std::int64_t{actor},
-                        JsonText{"[1,0,0,1, 0,1,0,0, 0,0,1,0, 0,0,0,1]"}});
+                        Json::parse("[1,0,0,1, 0,1,0,0, 0,0,1,0, 0,0,0,1]")});
               }), "actor.set_matrix rejects projective transforms");
     }
     {
@@ -255,7 +255,7 @@ int main(int argc, char** argv) {
         check(throws([&] {
                   (void)call("scene.play_sound",
                              {std::int64_t{scene},
-                              JsonText{R"({"path":"definitely-not-audio.wav"})"}});
+                              Json::parse(R"({"path":"definitely-not-audio.wav"})")});
               }),
               "scene.play_sound fails for a missing file");
         check(throws([&] {
@@ -291,18 +291,18 @@ int main(int argc, char** argv) {
         check(throws([&] {
                   (void)call("actor.set_mechanics",
                              {std::int64_t{scene}, std::int64_t{actor},
-                              JsonText{R"({"body":"dynamic","mass":2})"}});
+                              Json::parse(R"({"body":"dynamic","mass":2})")});
               }),
               "actor.set_mechanics rejects an actor without a body");
 
         const std::uint32_t body_actor = id_of(call(
             "actor.create",
             {std::int64_t{scene},
-             JsonText{R"({"name":"body","mechanics":{"body":"dynamic","mass":2}})"}}));
+             Json::parse(R"({"name":"body","mechanics":{"body":"dynamic","mass":2}})")}));
         settle();
         call("actor.set_mechanics",
              {std::int64_t{scene}, std::int64_t{body_actor},
-              JsonText{R"({"body":"kinematic","mass":3,"restitution":0.2,"damping":0.5,"lock_linear":[false,true,false],"lock_angular":[true,false,false]})"}});
+              Json::parse(R"({"body":"kinematic","mass":3,"restitution":0.2,"damping":0.5,"lock_linear":[false,true,false],"lock_angular":[true,false,false]})")});
         settle();
         const Json updated = json_of(
             call("actor.mechanics", {std::int64_t{scene}, std::int64_t{body_actor}}));
@@ -320,7 +320,7 @@ int main(int argc, char** argv) {
         check(throws([&] {
                   (void)call("actor.move",
                              {std::int64_t{scene}, std::int64_t{actor},
-                              JsonText{R"({"velocity":[1,0,0]})"}});
+                              Json::parse(R"({"velocity":[1,0,0]})")});
               }),
               "actor.move requires an active camera");
         check(throws([&] {
@@ -354,14 +354,14 @@ int main(int argc, char** argv) {
         const std::string desc =
             R"({"name":"reuse","geometry":{"model_id":)" + std::to_string(model) + "}}";
         const bool created = !throws([&] {
-            (void)call("actor.create", {std::int64_t{scene}, JsonText{desc}});
+            (void)call("actor.create", {std::int64_t{scene}, Json::parse(desc)});
         });
         check(created, "actor.create accepts the bridge model id");
 
         check(throws([&] {
                   (void)call("actor.create",
                              {std::int64_t{scene},
-                              JsonText{R"({"name":"bad","geometry":{"model_id":99999}})"}});
+                              Json::parse(R"({"name":"bad","geometry":{"model_id":99999}})")});
               }),
               "unknown bridge model id raises instead of crashing");
     }
@@ -375,10 +375,10 @@ int main(int argc, char** argv) {
         check(defaults["render_mode"] == "path_tracing", "camera.vision defaults to PT");
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
-              JsonText{R"({"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})"}});
+              Json::parse(R"({"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})")});
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
-              JsonText{R"({"render_mode":"restir","denoiser":"reblur","denoise":true})"}});
+              Json::parse(R"({"render_mode":"restir","denoiser":"reblur","denoise":true})")});
         settle();
         const Json updated =
             json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
@@ -392,10 +392,10 @@ int main(int argc, char** argv) {
         check(reblur == Json{{"max_history", 63}}, "camera.set_vision forwards REBLUR history");
         check(throws([&] {
                   call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
-                        JsonText{R"({"restir_settings":{"indirect":{"spatial":{"sample_num":0}}}})"}});
+                        Json::parse(R"({"restir_settings":{"indirect":{"spatial":{"sample_num":0}}}})")});
               }), "camera.set_vision rejects invalid GI settings");
         call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
-                                  JsonText{R"({"reblur_settings":{}})"}});
+                                  Json::parse(R"({"reblur_settings":{}})")});
         settle();
         check(Json::parse(Corona::API::get_requested_vision_reblur_settings()) == Json::object(),
               "an empty object restores the default REBLUR settings");
@@ -408,7 +408,7 @@ int main(int argc, char** argv) {
     // 错误路径
     check(throws([] { (void)call("scene.info", {std::int64_t{9999}}); }), "unknown scene throws");
     check(throws([&] {
-              (void)call("actor.create", {std::int64_t{scene}, JsonText{R"({"name":5})"}});
+              (void)call("actor.create", {std::int64_t{scene}, Json::parse(R"({"name":5})")});
           }),
           "wrong-typed field throws");
     check(throws([] {
@@ -420,7 +420,7 @@ int main(int argc, char** argv) {
         // 截图：参数/未知句柄同步报错；真实捕获需要渲染管线，测试只覆盖入口形状。
         check(throws([&] {
                   (void)call("scene.request_screenshot",
-                             {std::int64_t{scene}, JsonText{R"({"path":""})"}});
+                             {std::int64_t{scene}, Json::parse(R"({"path":""})")});
               }),
               "scene.request_screenshot rejects an empty path");
         check(throws([&] {

@@ -1,3 +1,4 @@
+#include <abi/data.h>
 #include <CoronaEngineC.h>
 
 #include <nlohmann/json.hpp>
@@ -54,9 +55,9 @@ extern "C" abi_status ABI_CALL test_plugin_initialize(
     const plugin_environment* environment) {
     (void)state;
     bool register_provider = false;
-    if (environment != nullptr && environment->config_json != nullptr) {
+    if (environment != nullptr && environment->config != nullptr) {
         try {
-            const auto options = nlohmann::json::parse(environment->config_json);
+            const auto options = Corona::Abi::read(*environment->config);
             g_log_path = options.value("log", std::string{});
             g_fail_init = options.value("fail_init", false);
             g_fail_shutdown = options.value("fail_shutdown", false);

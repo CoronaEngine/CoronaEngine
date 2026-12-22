@@ -1,5 +1,5 @@
 add_library(corona_test_plugin_ok MODULE fixture_plugin.cpp)
-target_include_directories(corona_test_plugin_ok PRIVATE ${PROJECT_SOURCE_DIR}/include)
+target_include_directories(corona_test_plugin_ok PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/include)
 target_compile_features(corona_test_plugin_ok PRIVATE cxx_std_20)
 target_link_libraries(corona_test_plugin_ok PRIVATE nlohmann_json::nlohmann_json)
 set_target_properties(corona_test_plugin_ok PROPERTIES PREFIX "")

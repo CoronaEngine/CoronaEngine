@@ -1,6 +1,7 @@
 #pragma once
 
 #include <any>
+#include <nlohmann/json_fwd.hpp>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -11,9 +12,7 @@
 
 namespace Corona::Reflection {
 
-struct JsonText {
-    std::string text;
-};
+using Data = nlohmann::json;
 
 // Immutable payloads keep descriptor copies from executing user code under the registry lock.
 // A default Value is null. Only a missing payload represents void.

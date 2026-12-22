@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <exception>
+#include <deque>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -21,28 +22,6 @@ constexpr char capsule_name[] = "CoronaEngine.reflection_value";
 constexpr char factory_source[] =
 #include "reflection_bindings.inc"
     ;
-
-nb::object json_module() {
-    return nb::module_::import_("json");
-}
-
-nb::object dump_json(nb::handle value) {
-    return json_module().attr("dumps")(value);
-}
-
-nb::object load_json(const std::string& text) {
-    return json_module().attr("loads")(text);
-}
-
-std::string to_utf8(nb::handle value) {
-    Py_ssize_t length = 0;
-    const char* data = PyUnicode_AsUTF8AndSize(value.ptr(), &length);
-    if (data == nullptr) {
-        PyErr_Clear();
-        throw std::runtime_error("expected a string argument");
-    }
-    return std::string{data, static_cast<std::size_t>(length)};
-}
 
 extern "C" void ABI_CALL collect_dynamic_name(void* user, const reflection_function* function) {
     const char* name = function == nullptr ? nullptr : function->name;
@@ -107,8 +86,16 @@ nb::object convert(const reflection_value& v) {
             return nb::float_(v.scalar.number);
         case VALUE_STRING:
             return nb::str(v.text ? v.text : "", v.text_size);
-        case VALUE_JSON:
-            return load_json(std::string(v.text ? v.text : "", v.text_size));
+        case VALUE_LIST: {
+            nb::list result;
+            for (size_t i = 0; i < v.count; ++i) result.append(convert(v.items[i]));
+            return result;
+        }
+        case VALUE_MAP: {
+            nb::dict result;
+            for (size_t i = 0; i < v.count; ++i) result[convert(v.keys[i])] = convert(v.items[i]);
+            return result;
+        }
         case VALUE_OBJECT:
         case VALUE_STRUCT:
         case VALUE_ENUM: {
@@ -130,16 +117,16 @@ nb::object convert(const reflection_value& v) {
     }
 }
 
-std::vector<reflection_value> from_python_args(nb::tuple arguments, std::vector<std::string>& storage) {
-    storage.clear();
-    storage.reserve(static_cast<std::size_t>(arguments.size()));
-    std::vector<reflection_value> values;
-    values.reserve(static_cast<std::size_t>(arguments.size()));
+// Borrow UTF-8 from the live Python arguments. Array storage is stable through
+// recursion and lasts until the synchronous host invocation returns.
+struct Arguments {
+    std::deque<std::vector<reflection_value>> arrays;
 
-    for (nb::handle argument : arguments) {
+    reflection_value encode(nb::handle argument, unsigned depth = 0) {
+        if (depth > 64) throw std::invalid_argument("value nesting exceeds 64");
         reflection_value value{};
         if (argument.is_none()) {
-            value.type = VALUE_MISSING;
+            value.type = depth ? VALUE_NULL : VALUE_MISSING;
         } else if (nb::isinstance<nb::bool_>(argument)) {
             value.type = VALUE_BOOL;
             value.scalar.boolean = nb::cast<bool>(argument) ? 1 : 0;
@@ -156,22 +143,37 @@ std::vector<reflection_value> from_python_args(nb::tuple arguments, std::vector<
             value.type = VALUE_DOUBLE;
             value.scalar.number = nb::cast<double>(argument);
         } else if (nb::isinstance<nb::str>(argument)) {
-            storage.push_back(to_utf8(argument));
             value.type = VALUE_STRING;
-            value.text = storage.back().data();
-            value.text_size = storage.back().size();
-        } else if (nb::isinstance<nb::dict>(argument) || nb::isinstance<nb::list>(argument)) {
-            storage.push_back(to_utf8(dump_json(argument)));
-            value.type = VALUE_JSON;
-            value.text = storage.back().data();
-            value.text_size = storage.back().size();
+            Py_ssize_t size{};
+            value.text = PyUnicode_AsUTF8AndSize(argument.ptr(), &size);
+            if (!value.text) nb::raise_python_error();
+            value.text_size = size;
+        } else if (nb::isinstance<nb::dict>(argument)) {
+            value.type = VALUE_MAP;
+            auto dict = nb::borrow<nb::dict>(argument);
+            auto& keys = arrays.emplace_back();
+            auto& items = arrays.emplace_back();
+            for (auto [key, item] : dict) {
+                if (!nb::isinstance<nb::str>(key)) throw nb::type_error("map keys must be strings");
+                keys.push_back(encode(key, depth + 1));
+                items.push_back(encode(item, depth + 1));
+            }
+            value.keys = keys.data();
+            value.items = items.data();
+            value.count = items.size();
+        } else if (nb::isinstance<nb::list>(argument) || nb::isinstance<nb::tuple>(argument)) {
+            value.type = VALUE_LIST;
+            auto& items = arrays.emplace_back();
+            for (auto item : argument) items.push_back(encode(item, depth + 1));
+            value.items = items.data();
+            value.count = items.size();
         } else {
+            if (depth) throw nb::type_error("cannot embed reflected handles in a data container");
             value = native_value(nb::getattr(argument, "_native", nb::none()));
         }
-        values.push_back(value);
+        return value;
     }
-    return values;
-}
+};
 
 struct Result {
     nb::object value;
@@ -197,8 +199,10 @@ void ABI_CALL receive(void* user, abi_status status, const reflection_value* val
 template <class Operation>
 nb::object dispatch(nb::tuple arguments, Operation operation) {
     const auto& api = reflection_service();
-    std::vector<std::string> storage;
-    const auto values = from_python_args(arguments, storage);
+    Arguments storage;
+    std::vector<reflection_value> values;
+    values.reserve(arguments.size());
+    for (auto arg : arguments) values.push_back(storage.encode(arg));
     Result result;
     auto status = operation(api, values.data(), values.size(), &result);
     if (result.exception) std::rethrow_exception(result.exception);
@@ -286,6 +290,14 @@ void refresh(nb::handle module) {
 }
 }  // namespace
 
+nb::object read_signal_value(const reflection_value& value) { return convert(value); }
+
+void settle_signal(const plugin_host_api& host, void* token, uint64_t id, bool ok, nb::handle result) {
+    Arguments storage;
+    auto value = storage.encode(result, 1);
+    host.signal_settle(token, id, ok ? 1 : 0, &value);
+}
+
 nb::object call_dynamic(const std::string& name, nb::tuple arguments) {
     auto result = dispatch(arguments, [&](const reflection_api& api, auto args, auto size, Result* out) {
         return api.invoke(name.c_str(), args, size, receive, out);
@@ -300,7 +312,7 @@ void install_dynamic_bindings(nb::module_& module) {
 
     nb::dict state;
     state["__name__"] = module.attr("__name__");
-    // PyEval_EvalCode does not insert this key. Nested imports (e.g. JSON) need it.
+    // PyEval_EvalCode does not insert this key for nested imports.
     state["__builtins__"] = nb::module_::import_("builtins").attr("__dict__");
     state["exports"] = nb::dict();
     state["classes"] = nb::dict();
@@ -321,9 +333,10 @@ void install_dynamic_bindings(nb::module_& module) {
     });
     state["_set"] = nb::cpp_function([](nb::handle obj, const std::string& name, nb::object value) {
         return dispatch(nb::make_tuple(value), [&](const reflection_api& api, auto data, auto, Result* out) {
+            if (value.is_none()) data->type = VALUE_NULL;
             return api.set(native_value(obj).handle, name.c_str(), data, receive, out);
         });
-    });
+    }, nb::arg("object"), nb::arg("field"), nb::arg("value").none());
     nb::exec(factory_source, state);
     module.attr("_reflection") = state;
     refresh(module);

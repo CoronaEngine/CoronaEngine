@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-_Static_assert(ABI_VERSION == 2u, "plugin ABI version");
+_Static_assert(ABI_VERSION == 3u, "plugin ABI version");
 _Static_assert(STRUCT_VERSION == 1u, "plugin struct version");
 _Static_assert(LOG_LEVEL_TRACE == 0 && LOG_LEVEL_DEBUG == 1 && LOG_LEVEL_INFO == 2 &&
                    LOG_LEVEL_WARNING == 3 && LOG_LEVEL_ERROR == 4 && LOG_LEVEL_CRITICAL == 5,
@@ -56,6 +56,17 @@ _Static_assert(offsetof(reflection_api, header) == 0, "reflection ABI header");
 _Static_assert(VALUE_NULL != VALUE_MISSING && VALUE_NULL != VALUE_VOID, "distinct null, omitted and void");
 
 int main(void) {
+    reflection_value value_map = {0};
+    reflection_value key = {0}, item = {0};
+    key.type = VALUE_STRING;
+    key.text = "list";
+    key.text_size = 4;
+    item.type = VALUE_LIST;
+    value_map.type = VALUE_MAP;
+    value_map.keys = &key;
+    value_map.items = &item;
+    value_map.count = 1;
+    if (value_map.items[0].type != VALUE_LIST) return 1;
     plugin_host_api host = {0};
     host.header.size = (uint32_t)sizeof(host);
     host.header.version = ABI_VERSION;

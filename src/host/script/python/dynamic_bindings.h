@@ -4,8 +4,12 @@
 // 提供 dynamic_call / dynamic_functions，并从脚本可见的类型和函数描述生成 Python 绑定。
 
 #include <nanobind/nanobind.h>
+#include <CoronaEngineC.h>
 
 namespace Corona::Script::Python {
+
+nanobind::object read_signal_value(const reflection_value& value);
+void settle_signal(const plugin_host_api& host, void* token, uint64_t id, bool ok, nanobind::handle result);
 
 /// 在模块初始化时调用一次：注册 dynamic_call / dynamic_functions 并同步当前注册表。
 void install_dynamic_bindings(nanobind::module_& module);

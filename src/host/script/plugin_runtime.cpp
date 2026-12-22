@@ -1,3 +1,4 @@
+#include <abi/data.h>
 #include <host/script/plugin_runtime.h>
 
 #include <host/script/plugin_paths.h>
@@ -18,7 +19,9 @@ struct RuntimeState {
     std::string runtime_root_string;
     std::string editor_string;
     std::string plugin_string;
-    std::string config_string;
+    Abi::Data options;
+    Abi::Views views;
+    reflection_value config{};
     std::filesystem::path executable;
     std::filesystem::path runtime_root_path;
     std::filesystem::path editor;
@@ -49,13 +52,19 @@ bool install_host_api(const plugin_host_api* host, void* plugin_token,
         return false;
     }
 
+    try {
+        runtime.options = environment->config ? Abi::read(*environment->config) : Abi::Data::object();
+        if (!runtime.options.is_object()) return false;
+        runtime.config = runtime.views.encode(runtime.options);
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
     runtime.host = host;
     runtime.token = plugin_token;
     runtime.executable_string = copy_string(environment->executable_directory);
     runtime.runtime_root_string = copy_string(environment->runtime_root);
     runtime.editor_string = copy_string(environment->editor_directory);
     runtime.plugin_string = copy_string(environment->plugin_directory);
-    runtime.config_string = copy_string(environment->config_json);
 
     runtime.executable = Paths::from_utf8(runtime.executable_string);
     runtime.runtime_root_path = Paths::from_utf8(runtime.runtime_root_string);
@@ -70,7 +79,7 @@ bool install_host_api(const plugin_host_api* host, void* plugin_token,
     runtime.environment.runtime_root = runtime.runtime_root_string.c_str();
     runtime.environment.editor_directory = runtime.editor_string.c_str();
     runtime.environment.plugin_directory = runtime.plugin_string.c_str();
-    runtime.environment.config_json = runtime.config_string.c_str();
+    runtime.environment.config = &runtime.config;
     runtime.installed = true;
     return true;
 }
@@ -85,7 +94,8 @@ void uninstall_host_api() {
     runtime.runtime_root_string.clear();
     runtime.editor_string.clear();
     runtime.plugin_string.clear();
-    runtime.config_string.clear();
+    runtime.options.clear();
+    runtime.views = {};
     runtime.executable.clear();
     runtime.runtime_root_path.clear();
     runtime.editor.clear();

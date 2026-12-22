@@ -316,10 +316,35 @@ static void ABI_CALL capture_result(void* user, abi_status status,
     }
 }
 
+static void ABI_CALL inspect_scene_list(void* user, abi_status status,
+                                        const reflection_value* result, const char* error) {
+    (void)error;
+    CHECK(status == ABI_OK && result && result->type == VALUE_LIST && result->count == 1);
+    if (!result || result->type != VALUE_LIST || result->count != 1) return;
+    const reflection_value* row = result->items;
+    CHECK(row && row->type == VALUE_MAP);
+    if (!row || row->type != VALUE_MAP) return;
+    for (size_t i = 0; i < row->count; ++i) {
+        const reflection_value* key = &row->keys[i];
+        CHECK(key->type == VALUE_STRING);
+        if (key->text_size == 4 && memcmp(key->text, "name", 4) == 0) {
+            const reflection_value* name = &row->items[i];
+            CHECK(name->type == VALUE_STRING && name->text_size == 3 && memcmp(name->text, "a\0b", 3) == 0);
+            ++*(int*)user;
+        }
+    }
+}
+
 static void test_scene_reflection(const reflection_api* api) {
     struct call_result create = {0}, destroy = {0};
     size_t count = 0;
-    CHECK(api->invoke("scene.create", NULL, 0, capture_result, &create) == ABI_OK);
+    reflection_value name = {0};
+    name.type = VALUE_STRING;
+    name.text = "a\0b";
+    name.text_size = 3;
+    CHECK(api->invoke("scene.create", &name, 1, capture_result, &create) == ABI_OK);
+    int seen = 0;
+    CHECK(api->invoke("scene.list", NULL, 0, inspect_scene_list, &seen) == ABI_OK && seen == 1);
     CHECK(create.calls == 1 && create.status == ABI_OK && create.id > 0);
     CHECK(engine_scene_count(&count) == ABI_OK && count == 1);
     reflection_value scene = {0};
@@ -335,8 +360,9 @@ int main(int argc, char** argv) {
     g_self_path = argv[0];
     test_defaults();
 
-    CHECK(ABI_VERSION == 2u);
+    CHECK(ABI_VERSION == 3u);
     CHECK(abi_version() == ABI_VERSION);
+    CHECK(get_reflection_api(2u) == NULL);
     CHECK(get_reflection_api(1u) == NULL);
     CHECK(get_reflection_api(ABI_VERSION + 1) == NULL);
     const reflection_api* api = get_reflection_api(ABI_VERSION);
@@ -787,7 +813,8 @@ int main(int argc, char** argv) {
         CHECK(read_back.floor_restitution == 0.25f);
         CHECK(read_back.fixed_dt == 1.0f / 30.0f);
 
-        CHECK(scene_set_environment_with_lighting(scene, &environment, "") == ABI_OK);
+        reflection_value preserve = {0};
+        CHECK(scene_set_environment_with_lighting(scene, &environment, &preserve) == ABI_OK);
         CHECK(scene_set_environment_with_lighting(scene, &environment, NULL) ==
               ABI_INVALID_ARGUMENT);
         environment.header.version = STRUCT_VERSION + 1;
@@ -1400,7 +1427,8 @@ int main(int argc, char** argv) {
         CHECK(strcmp(vision_buffer, "reblur") == 0);
         CHECK(camera_vision_denoise(scene, camera, &denoise) == ABI_OK);
         CHECK(denoise == 1);
-        CHECK(camera_set_vision_with_overrides(scene, camera, &vision, "", "") == ABI_OK);
+        reflection_value preserve_vision = {0};
+        CHECK(camera_set_vision_with_overrides(scene, camera, &vision, &preserve_vision, &preserve_vision) == ABI_OK);
         CHECK(camera_set_vision(scene, camera, NULL) == ABI_INVALID_ARGUMENT);
         CHECK(camera_vision_denoise(scene, camera, NULL) == ABI_INVALID_ARGUMENT);
 
