@@ -37,7 +37,9 @@ set_tests_properties(EngineStartupConfigTests EngineStartupConfigDeploymentTests
 # and could never link. Nothing references it any more.
 
 add_executable(corona_vision_reblur_tests test_vision_reblur.cpp)
-target_include_directories(corona_vision_reblur_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
+get_target_property(reblur_shader_headers vision-reblur-kernels OCARINA_SHADER_LIBRARY_INCLUDE_DIR)
+target_include_directories(corona_vision_reblur_tests PRIVATE
+    ${CMAKE_SOURCE_DIR}/src/vision "${reblur_shader_headers}")
 target_link_libraries(corona_vision_reblur_tests PRIVATE
     corona::engine vision-all_libs vision-reblur-kernels)
 add_test(NAME VisionReblurTests COMMAND corona_vision_reblur_tests)

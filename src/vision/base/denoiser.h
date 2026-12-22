@@ -50,7 +50,8 @@ struct RealTimeDenoiseInput {
     BufferView<std::byte> prepared_reblur_prefix;
     BufferView<uint4> prepared_reblur_headers;
     BufferView<float> prepared_reblur_motion_y;
-    // Independent DI/GI histories are composed explicitly by their owner.
+    // The shared ReSTIR planes can add their filtered RGB to this bypass in order.
+    BufferView<float4> prepared_reblur_bypass;
     bool allow_fused_composition{true};
 
 //    BufferView<float4> output;

@@ -7,6 +7,7 @@ namespace vision::reblur {
 namespace edsl {
 struct Dispatch;
 struct ComposeParam;
+struct RestirComposeParam;
 }
 // Repository-local CPU scheduling and Ocarina EDSL GPU kernels.
 class EdslReblur {
@@ -21,7 +22,8 @@ public:
     [[nodiscard]] CommandBatch dispatch(FilterParam parameters, const NativeCameraParams &camera,
                                          uint layer, const Settings &settings, bool reset_history = false,
                                          const PackCommand &prepare_and_pack = {},
-                                         const edsl::ComposeParam *composition = nullptr, bool defer_unpack = false);
+                                         const edsl::ComposeParam *composition = nullptr, bool defer_unpack = false,
+                                         const edsl::RestirComposeParam *restir = nullptr);
     // Diagnostic packed-input replay: transfers are separate from the filtering GPU
     // interval, and every plane owns an independent ReBLUR instance (identifier 0).
     [[nodiscard]] CommandBatch upload_replay_inputs(uint2 size, uint layer,

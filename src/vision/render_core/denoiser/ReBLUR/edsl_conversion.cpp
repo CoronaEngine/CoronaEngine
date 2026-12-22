@@ -1,5 +1,6 @@
 #include "edsl_nrd_common.h"
 #include "edsl_nrd_resources.h"
+#include "render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
 
 namespace vision::reblur::edsl {
 namespace {
@@ -7,14 +8,12 @@ inline Bool conversion_valid(Uint4 identity, Float z, Float range) {
     return (identity.w & 1u) != 0u && !ocarina::isnan(z) && !ocarina::isinf(z) && z > 0.f && z < range;
 }
 void pack_invalid_pixel(const Var<Dispatch> &p, const Int2 &position) {
-    $if(p.inputs_precleared == 0u) {
-        Image<float4, Format::RGBA16Float>{p.outputs.t0}.write_in_bounds(position, make_float4(0.f));
-        Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position, make_float4(0.f));
-        Image<float4, Format::RGB10A2Unorm>{p.outputs.t2}.write_in_bounds(position, make_float4(0.f));
-        Image<float, Format::R32Float>{p.outputs.t3}.write_in_bounds(position, max(1e6f, p.constants.gDenoisingRange * 2.f));
-        Image<float4, Format::RGBA16Float>{p.outputs.t4}.write_in_bounds(position, make_float4(0.f));
-        Image<float, Format::R8Unorm>{p.outputs.t5}.write_in_bounds(position, Float{0.f});
-    };
+    Image<float4, Format::RGBA16Float>{p.outputs.t0}.write_in_bounds(position, make_float4(0.f));
+    Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position, make_float4(0.f));
+    Image<float4, Format::RGB10A2Unorm>{p.outputs.t2}.write_in_bounds(position, make_float4(0.f));
+    Image<float, Format::R32Float>{p.outputs.t3}.write_in_bounds(position, max(1e6f, p.constants.gDenoisingRange * 2.f));
+    Image<float4, Format::RGBA16Float>{p.outputs.t4}.write_in_bounds(position, make_float4(0.f));
+    Image<float, Format::R8Unorm>{p.outputs.t5}.write_in_bounds(position, Float{0.f});
 }
 void pack_valid_signals(const Var<Dispatch> &p, const Var<Guide> &guide, const Int2 &position,
                         const Float2 &repaired_hits, Float4 diffuse, Float4 specular) {
@@ -178,13 +177,23 @@ PassShader compile_unpack(Device &device, bool compact_guide) {
 }
 
 namespace {
-template<bool compact>
-void emit_composing_unpack(Var<Dispatch> &p, Var<ComposeParam> &composition) {
+template<bool compact, typename Composition>
+void emit_composing_unpack(Var<Dispatch> &p, Var<Composition> &composition) {
+        constexpr bool restir = std::is_same_v<Composition, RestirComposeParam>;
         configure_block(16u, 8u);
         Uint2 pixel = dispatch_idx().xy();
         $if(any(pixel >= p.external.size)) { $return(); };
         Uint index = pixel.y * p.external.size.x + pixel.x;
         Int2 position = make_int2(pixel);
+        if constexpr (restir) {
+            // A missing branch contributes nothing. A real branch with an invalid
+            // guide still needs its raw radiance, including glass and sky misses.
+            $if(composition.layer != 0u) {
+                Uint4 headers = composition.headers.read(index);
+                Uint branch = select(composition.layer == 1u, headers.y, headers.z);
+                $if(branch == restir_gi::PrefixInvalid || branch == restir_gi::PrefixQueued) { $return(); };
+            };
+        }
         Float3 current_diffuse, current_specular;
         Float view_z;
         Uint4 identity;
@@ -227,41 +236,54 @@ void emit_composing_unpack(Var<Dispatch> &p, Var<ComposeParam> &composition) {
                 specular_rgb[component] = nrd_round_mul(specular_rgb[component], specular_factor[component]);
             }
             current_diffuse = diffuse_rgb; current_specular = specular_rgb;
-            Float diffuse_hit = diffuse.w * HitDistanceNormalization(view_z, c.gHitDistParams, 1.f);
-            Float specular_hit = specular.w * HitDistanceNormalization(view_z, c.gHitDistParams, roughness);
-            p.external.output_diffuse.write(index, make_float4(diffuse_rgb, diffuse_hit));
-            p.external.output_specular.write(index, make_float4(specular_rgb, specular_hit));
+            if constexpr (!restir) {
+                Float diffuse_hit = diffuse.w * HitDistanceNormalization(view_z, c.gHitDistParams, 1.f);
+                Float specular_hit = specular.w * HitDistanceNormalization(view_z, c.gHitDistParams, roughness);
+                p.external.output_diffuse.write(index, make_float4(diffuse_rgb, diffuse_hit));
+                p.external.output_specular.write(index, make_float4(specular_rgb, specular_hit));
+            }
         } $else {
             // Invalid guides keep the raw lobe, including in-place aliases.
             Float4 raw_diffuse = p.external.raw_diffuse.read(index);
             Float4 raw_specular = p.external.raw_specular.read(index);
             current_diffuse = raw_diffuse.xyz(); current_specular = raw_specular.xyz();
-            $if((p.output_alias_mask & 1u) == 0u) {
-                p.external.output_diffuse.write(index, raw_diffuse);
-            };
-            $if((p.output_alias_mask & 2u) == 0u) {
-                p.external.output_specular.write(index, raw_specular);
-            };
+            if constexpr (!restir) {
+                $if((p.output_alias_mask & 1u) == 0u) {
+                    p.external.output_diffuse.write(index, raw_diffuse);
+                };
+                $if((p.output_alias_mask & 2u) == 0u) {
+                    p.external.output_specular.write(index, raw_specular);
+                };
+            }
         };
-        // Only the final layer uses this variant. Earlier layer outputs are
-        // visible through the existing dispatch barrier; all reads are pixel-local.
-        Float3 total = make_float3(0.f);
-        $if(composition.layered != 0u) {
-            total = composition.stable_radiance.read(index).xyz() * composition.direct_factor;
-        };
-        Uint pixels = p.external.size.x * p.external.size.y;
-        $for(Uint layer = 0u; layer < composition.layer_count; ++layer) {
-            Uint address = layer * pixels + index;
-            Float3 diffuse_rgb, specular_rgb;
-            $if(layer == composition.layer_index) {
-                diffuse_rgb = current_diffuse; specular_rgb = current_specular;
-            } $else {
-                diffuse_rgb = composition.diffuse.read(address).xyz();
-                specular_rgb = composition.specular.read(address).xyz();
+        if constexpr (restir) {
+            // Preserve both NRD's layer order and the original FP32 summation.
+            Float3 total;
+            $if(composition.layer == 0u) { total = composition.bypass.read(index).xyz(); }
+            $else { total = composition.output.read(index).xyz(); };
+            total += current_diffuse + current_specular;
+            composition.output.write(index, make_float4(total, 1.f));
+        } else {
+            // Only the final layer uses this variant. Earlier layer outputs are
+            // visible through the existing dispatch barrier; all reads are pixel-local.
+            Float3 total = make_float3(0.f);
+            $if(composition.layered != 0u) {
+                total = composition.stable_radiance.read(index).xyz() * composition.direct_factor;
             };
-            total += diffuse_rgb + specular_rgb + composition.bypass.read(address).xyz();
-        };
-        composition.output.write(index, make_float4(total, 1.f));
+            Uint pixels = p.external.size.x * p.external.size.y;
+            $for(Uint layer = 0u; layer < composition.layer_count; ++layer) {
+                Uint address = layer * pixels + index;
+                Float3 diffuse_rgb, specular_rgb;
+                $if(layer == composition.layer_index) {
+                    diffuse_rgb = current_diffuse; specular_rgb = current_specular;
+                } $else {
+                    diffuse_rgb = composition.diffuse.read(address).xyz();
+                    specular_rgb = composition.specular.read(address).xyz();
+                };
+                total += diffuse_rgb + specular_rgb + composition.bypass.read(address).xyz();
+            };
+            composition.output.write(index, make_float4(total, 1.f));
+        }
 }
 } // namespace
 
@@ -278,6 +300,13 @@ ComposingUnpackShader compile_unpack_and_compose(Device &device, bool compact_gu
         emit_composing_unpack<false>(p, composition);
     };
     return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack");
+}
+
+RestirUnpackShader compile_unpack_restir(Device &device) {
+    Kernel kernel = [](Var<Dispatch> p, Var<RestirComposeParam> composition) {
+        emit_composing_unpack<true>(p, composition);
+    };
+    return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack-ComposeStablePlanes");
 }
 
 BatchedUnpackShader compile_unpack_batch(Device &device) {

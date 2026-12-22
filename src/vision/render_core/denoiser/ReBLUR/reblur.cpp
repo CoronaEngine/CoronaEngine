@@ -154,6 +154,13 @@ void ReBLUR::compile() noexcept {
                     Float z = guide.position.w;
                     Bool valid = (guide.identity.w & 1u) != 0u && !ocarina::isnan(z) && !ocarina::isinf(z) &&
                         z > 0.f && z < parameters.pack.constants.gDenoisingRange;
+                    if (prefix_only) {
+                        // An absent plane alone is insufficient: if the previous plane was
+                        // valid here, neighboring taps still need freshly cleared inputs.
+                        $if(parameters.pack.reuse_invalid_inputs != 0u && !valid) {
+                            $if(output.diffuse_depth.read(i).w == 0.f) { $return(); };
+                        };
+                    }
                     // Both Unpack variants test diffuse_depth.w before reading specular_roughness.
                     output.diffuse_depth.write(i, make_float4(guide.diffuse_factor.xyz(), select(valid, z, 0.f)));
                     $if(valid) {
@@ -438,9 +445,19 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
             matches(input.lobe_signals.diffuse_radiance_hitdist, input.lobe_signals.output_diffuse) &&
             matches(input.lobe_signals.specular_radiance_hitdist, input.lobe_signals.output_specular);
         const uint pixels = input.resolution.x * input.resolution.y;
-        if (input.allow_fused_composition && fuse_guides_ && compact_guides_ && reblur_option_enabled("REBLUR_COMPOSE_IN_UNPACK") &&
-            input.channel_kind == RealTimeDenoiseInput::ChannelKind::DirectIndirect &&
-            (input.layer_count == 1u || input.layer_count == StablePlaneCount) &&
+        const bool can_compose = input.allow_fused_composition && fuse_guides_ && compact_guides_ &&
+            reblur_option_enabled("REBLUR_COMPOSE_IN_UNPACK") &&
+            input.channel_kind == RealTimeDenoiseInput::ChannelKind::DirectIndirect;
+        edsl::RestirComposeParam plane;
+        const bool restir = can_compose && gp.prepared == 2u && input.layer_count == StablePlaneCount &&
+            input.prepared_reblur_bypass.size() == pixels;
+        if (restir) {
+            plane.bypass = input.prepared_reblur_bypass.descriptor();
+            plane.headers = input.prepared_reblur_headers.descriptor();
+            plane.output = frame_buffer().rt_buffer().view().descriptor();
+            plane.layer = input.layer_index;
+        }
+        if (can_compose && !restir && (input.layer_count == 1u || input.layer_count == StablePlaneCount) &&
             (defer_unpack || input.layer_index + 1u == input.layer_count)) {
             auto &fb = frame_buffer();
             // External-buffer standalone callers retain their original path.
@@ -459,8 +476,8 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
             }
         }
         ret << edsl_->dispatch(p, native_camera_, input.layer_index, filter_->settings, p.history_valid == 0u,
-                               prepare_and_pack, compose, compose && defer_unpack);
-        input.composed_lobe_output = compose != nullptr && input.layer_index + 1u == input.layer_count;
+                               prepare_and_pack, compose, compose && defer_unpack, restir ? &plane : nullptr);
+        input.composed_lobe_output = (restir || compose) && input.layer_index + 1u == input.layer_count;
     } else
 #endif
     ret << filter_->dispatch(p, input.layer_index);

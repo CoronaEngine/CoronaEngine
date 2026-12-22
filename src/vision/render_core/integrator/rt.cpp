@@ -620,6 +620,8 @@ public:
             // Submit tracing before building the three shared plane filter lists.
             stream << commit();
             begin_denoise_timing(stream);
+            const bool compose = !raw_lobes_requested(precise_lobes);
+            bool composed = false;
             for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
                 auto gi = denoise_input();
                 gi.use_stable_planes = true; gi.layer_count = StablePlaneCount; gi.layer_index = layer;

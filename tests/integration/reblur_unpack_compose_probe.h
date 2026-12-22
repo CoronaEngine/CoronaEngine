@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render_core/denoiser/ReBLUR/edsl_nrd.h"
+#include "render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
 #include "render_core/denoiser/ReBLUR/edsl_nrd_common.h"
 #include "render_core/denoiser/ReBLUR/edsl_nrd_resources.h"
 #include "gpu_runtime/runtime.h"
@@ -298,6 +299,48 @@ inline void check(Device &device, Stream &stream) {
             for (size_t i = 0u; i < size_t(n) * layers; ++i) for (uint c = 0u; c < 4u; ++c) {
                 observed_distinct_cache_and_filtered |= std::bit_cast<uint>(expected_cache_d[i][c]) != std::bit_cast<uint>(expected_d[i][c]) ||
                     std::bit_cast<uint>(expected_cache_s[i][c]) != std::bit_cast<uint>(expected_s[i][c]);
+            }
+            if (compact_guide && layers == 3u && alias == 3u && factor == 1.f) {
+                // The reference above unpacked each distinct layer to FP32.
+                // Accumulate its RGB once per present branch and add the bypass once.
+                using namespace vision::restir_gi;
+                std::vector<uint4> branches(n);
+                for (uint i = 0u; i < n; ++i) {
+                    const auto y = i % 3u == 0u ? PrefixInvalid : (i % 3u == 1u ? PrefixQueued : 7u);
+                    const auto z = i % 2u == 0u ? PrefixInvalid : 11u;
+                    branches[i] = make_uint4(1u, y, z, 0u);
+                    float3 rgb = bypass_values[i].xyz() + (expected_d[i].xyz() + expected_s[i].xyz());
+                    for (uint layer = 1u; layer < 3u; ++layer) {
+                        if (branches[i][layer] == PrefixInvalid || branches[i][layer] == PrefixQueued) continue;
+                        const auto j = layer * n + i;
+                        rgb += expected_d[j].xyz() + expected_s[j].xyz();
+                    }
+                    expected_total[i] = make_float4(rgb, 1.f);
+                }
+                auto headers = device.create_buffer<uint4>(n, "compose probe ReSTIR prefix headers");
+                RestirComposeParam planes;
+                planes.headers = headers.descriptor(); planes.bypass = bypass.view(0u, n).descriptor();
+                planes.output = actual_total.descriptor();
+                auto restir = compile_unpack_restir(device);
+                stream << headers.upload(branches.data())
+                       << actual_d.upload(initial_d.data()) << actual_s.upload(initial_s.data());
+                for (uint layer = 0u; layer < layers; ++layer) {
+                    planes.layer = layer;
+                    candidate.external.guide = layer_compact_guides[layer].descriptor();
+                    candidate.external.raw_diffuse = actual_d.view(layer * n, n).descriptor();
+                    candidate.external.raw_specular = actual_s.view(layer * n, n).descriptor();
+                    candidate.external.output_diffuse = candidate.external.raw_diffuse;
+                    candidate.external.output_specular = candidate.external.raw_specular;
+                    candidate.inputs.t0 = {batch_images_d[layer], size};
+                    candidate.inputs.t1 = {batch_images_s[layer], size};
+                    stream << restir(candidate, planes).dispatch(size);
+                }
+                stream << actual_total.download(got_total.data())
+                       << actual_d.download(got_d.data()) << actual_s.download(got_s.data())
+                       << synchronize() << commit();
+                same(expected_total, got_total, "ReSTIR ordered Unpack and sparse composition");
+                same(initial_d, got_d, "ReSTIR Unpack must not write back diffuse");
+                same(initial_s, got_s, "ReSTIR Unpack must not write back specular");
             }
             ++variants;
         }

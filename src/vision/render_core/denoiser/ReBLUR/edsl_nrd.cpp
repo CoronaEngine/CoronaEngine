@@ -59,6 +59,7 @@ struct Resources {
     nrd::Instance *instance{};
     uint2 size{};
     std::array<uint, 3> frames{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    float plane1_pack_range{};
     std::vector<Storage> permanent, transient;
     Storage motion, normal, view_z, disocclusion, input_d, input_s, output_d, output_s;
     std::array<Storage, 2> deferred_d, deferred_s;
@@ -71,10 +72,12 @@ struct Resources {
 struct EdslReblur::Impl {
     // The compiled pass and the scheduler must agree on whether motion can be modified.
     static constexpr bool has_base_color_metalness = false;
+    const bool preserve_inputs = !has_base_color_metalness && !std::getenv("REBLUR_EDSL_EDGE_PROBE");
     Device &device;
     const bool compact_guide_cache;
     edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, prepass, temporal, history_fix, blur, post, post_no_ts, stabilization;
     edsl::ComposingUnpackShader unpack_compose;
+    edsl::RestirUnpackShader unpack_restir;
     edsl::BatchedUnpackShader unpack_batch;
     std::shared_ptr<Resources> resources;
     std::array<std::shared_ptr<Resources>, 3> replay_resources;
@@ -133,6 +136,7 @@ struct EdslReblur::Impl {
         pack = edsl::compile_pack(device); unpack = edsl::compile_unpack(device, compact_guide);
         if (compact_guide) {
             unpack_compose = edsl::compile_unpack_and_compose(device, true);
+            unpack_restir = edsl::compile_unpack_restir(device);
             unpack_batch = edsl::compile_unpack_batch(device);
         }
         classify = edsl::compile_classify(device);
@@ -394,8 +398,10 @@ struct EdslReblur::Impl {
         return commands;
     }
     CommandBatch dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
-                          const EdslReblur::PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack) {
+                          const EdslReblur::PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
+                          const edsl::RestirComposeParam *restir) {
         require_edsl(!compact_guide_cache || bool(prepare_and_pack), "compact guide cache requires a fused preparation command");
+        require_edsl(!restir || (layer == restir->layer && compact_guide_cache && !composition), "invalid ReSTIR plane composition");
         require_edsl(!composition || compact_guide_cache, "composing Unpack requires compact guide cache");
         require_edsl(!defer_unpack || composition, "batched Unpack requires composition parameters");
         if (defer_unpack) {
@@ -443,7 +449,12 @@ struct EdslReblur::Impl {
         check_edsl(nrd::GetComputeDispatches(*r.instance, &identifier, 1u, dispatches, count), "GetComputeDispatches");
         edsl::Dispatch parameters{}; parameters.external = p;
         parameters.defer_unpack = uint(defer_unpack);
-        parameters.inputs_precleared = 0u;
+        // All six Pack inputs and the compact guide are shared. Only the immediately
+        // preceding, non-deferred Plane 1 can supply Plane 2's invalid texels.
+        const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs;
+        parameters.reuse_invalid_inputs = uint(compact_pack && layer == 2u && r.frames[1] == p.frame &&
+                                               r.plane1_pack_range == camera.denoising_range);
+        r.plane1_pack_range = compact_pack && layer == 1u ? camera.denoising_range : 0.f;
         parameters.constants.gDenoisingRange = camera.denoising_range;
         parameters.constants.gHitDistParams = make_float4(3.f, .1f, 20.f, -25.f);
         for (uint c = 0u; c != 4u; ++c) parameters.previous_view_depth_row[c] = camera.world_to_view_prev[c * 4u + 2u];
@@ -561,7 +572,8 @@ struct EdslReblur::Impl {
                 }
                 commands << unpack_batch(parameters, batch).dispatch(p.size);
             }
-        } else if (composition) commands << unpack_compose(parameters, *composition).dispatch(p.size);
+        } else if (restir) commands << unpack_restir(parameters, *restir).dispatch(p.size);
+        else if (composition) commands << unpack_compose(parameters, *composition).dispatch(p.size);
         else commands << unpack(parameters).dispatch(p.size);
         commands << ocarina::retain_until_complete(resources);
         r.frames[layer] = p.frame;
@@ -572,8 +584,9 @@ EdslReblur::EdslReblur(Device &device, bool compact_guide)
     : impl_(std::make_unique<Impl>(device, compact_guide)) {}
 EdslReblur::~EdslReblur() = default;
 CommandBatch EdslReblur::dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
-                                 const PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack) {
-    return impl_->dispatch(p, camera, layer, settings, reset, prepare_and_pack, composition, defer_unpack);
+                                 const PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
+                                 const edsl::RestirComposeParam *restir) {
+    return impl_->dispatch(p, camera, layer, settings, reset, prepare_and_pack, composition, defer_unpack, restir);
 }
 CommandBatch EdslReblur::upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedNrdInputs> inputs) {
     return impl_->upload_replay_inputs(size, layer, std::move(inputs));
