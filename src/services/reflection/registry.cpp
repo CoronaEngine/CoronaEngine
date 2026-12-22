@@ -130,14 +130,23 @@ struct Resolver {
     }
 };
 
-struct Lease {
+}  // namespace
+
+struct detail::Lease {
     std::weak_ptr<detail::State> state;
     uint64_t id{};
     ~Lease() {
         if (auto s = state.lock()) s->retire(id);
     }
 };
-}  // namespace
+
+bool RegistrationResult::ok() const {
+    if (!owner_) return false;
+    auto state = owner_->state.lock();
+    if (!state) return false;
+    std::lock_guard lock(state->mutex);
+    return state->batches.contains(owner_->id);
+}
 
 Registry::Registry() : state_(std::make_shared<detail::State>()) {
     state_->instance = ++next_instance;
@@ -198,7 +207,7 @@ RegistrationResult Registry::commit(Registration&& input) {
             unique_name(names, f.info.name, "function");
             resolver.bind(f);
         }
-        auto lease = std::make_shared<Lease>();
+        auto lease = std::make_shared<detail::Lease>();
         lease->id = ++state_->next;
         state_->batches.emplace(lease->id, candidate);
         lease->state = state_;

@@ -82,7 +82,7 @@ class Registration {
         if constexpr (std::is_assignable_v<T&, const T&>) {
             field.write = [member](Value& v, const Value& x) {
                 C copy = v.get<C>();
-                copy.*member = x.get<T>();
+                copy.*member = detail::unpack<T>(x);
                 v = std::move(copy);
             };
         }

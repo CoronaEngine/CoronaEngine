@@ -7,6 +7,7 @@ namespace Corona::Reflection {
 
 namespace detail {
 struct State;
+struct Lease;
 }
 
 class RegistrationResult {
@@ -14,13 +15,13 @@ class RegistrationResult {
     RegistrationResult() = default;
     RegistrationResult(RegistrationResult&&) = default;
     RegistrationResult& operator=(RegistrationResult&&) = default;
-    bool ok() const { return owner_ != nullptr; }
+    bool ok() const;
     const std::string& error() const { return error_; }
     void reset() { owner_.reset(); }
 
    private:
     friend class Registry;
-    std::shared_ptr<void> owner_;
+    std::shared_ptr<detail::Lease> owner_;
     std::string error_;
 };
 

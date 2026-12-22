@@ -21,6 +21,36 @@ struct Transform {
 };
 enum class Mode : uint8_t { Orbit = 1 };
 
+void registration_lifetime() {
+    RegistrationResult owner;
+    {
+        Registry registry;
+        Registration batch;
+        batch.function("ping", +[] {});
+        owner = registry.commit(std::move(batch));
+        check(owner.ok());
+        registry.close();
+        check(!owner.ok());
+    }
+    check(!owner.ok());
+}
+
+void dynamic_field() {
+    struct Box { Value item; };
+    Registry registry;
+    Registration batch;
+    batch.value_type<Box>("Box").field("item", &Box::item);
+    auto owner = registry.commit(std::move(batch));
+    check(owner.ok());
+    auto type = registry.find_type("Box");
+    const auto& field = type->fields.front();
+    Value box = Box{};
+    field.write(box, Value(42));
+    check(field.read(box).get<int>() == 42);
+    field.write(box, Value{});
+    check(field.read(box).is_null());
+}
+
 void registration() {
     check(std::any_cast<int>(Value(std::any{42}).get<std::any>()) == 42);
     Registry registry;
@@ -306,6 +336,8 @@ void shutdown() {
 }  // namespace
 
 int main() try {
+    registration_lifetime();
+    dynamic_field();
     registration();
     invocation();
     objects();
