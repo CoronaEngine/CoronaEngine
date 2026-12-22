@@ -26,7 +26,7 @@ StartupConfig read_startup_config(const std::filesystem::path& path,
             const auto data = nlohmann::json::parse(input);
             if (!data.is_object()) throw std::runtime_error("Root must be an object");
             for (const auto& [key, value] : data.items()) {
-                if (key != "profiling" && key != "display") {
+                if (key != "profiling" && key != "display" && key != "plugins") {
                     throw std::runtime_error("Unknown startup section: " + key);
                 }
             }
@@ -52,6 +52,66 @@ StartupConfig read_startup_config(const std::filesystem::path& path,
                         throw std::runtime_error("profiling.switch_profile must be a boolean (true/false)");
                     }
                     config.switch_profile = value.get<bool>();
+                }
+            }
+            if (data.contains("plugins")) {
+                const auto& plugins = data.at("plugins");
+                if (!plugins.is_array()) {
+                    throw std::runtime_error("plugins must be an array");
+                }
+                for (std::size_t index = 0; index < plugins.size(); ++index) {
+                    const auto& item = plugins.at(index);
+                    if (!item.is_object()) {
+                        throw std::runtime_error(
+                            "plugins[" + std::to_string(index) + "] must be an object");
+                    }
+                    PluginConfig plugin;
+                    bool has_name = false;
+                    bool has_path = false;
+                    for (const auto& [key, value] : item.items()) {
+                        if (key == "name") {
+                            if (!value.is_string() || value.get<std::string>().empty()) {
+                                throw std::runtime_error(
+                                    "plugins[" + std::to_string(index) +
+                                    "].name must be a non-empty string");
+                            }
+                            plugin.name = value.get<std::string>();
+                            has_name = true;
+                        } else if (key == "path") {
+                            if (!value.is_string() || value.get<std::string>().empty()) {
+                                throw std::runtime_error(
+                                    "plugins[" + std::to_string(index) +
+                                    "].path must be a non-empty string");
+                            }
+                            plugin.path = value.get<std::string>();
+                            has_path = true;
+                        } else if (key == "enabled") {
+                            if (!value.is_boolean()) {
+                                throw std::runtime_error(
+                                    "plugins[" + std::to_string(index) +
+                                    "].enabled must be a boolean (true/false)");
+                            }
+                            plugin.enabled = value.get<bool>();
+                        } else if (key == "options") {
+                            if (!value.is_object()) {
+                                throw std::runtime_error(
+                                    "plugins[" + std::to_string(index) +
+                                    "].options must be an object");
+                            }
+                            plugin.options = value.dump();
+                        } else {
+                            throw std::runtime_error("Unknown plugin option: " + key);
+                        }
+                    }
+                    if (!has_name) {
+                        throw std::runtime_error(
+                            "plugins[" + std::to_string(index) + "].name is required");
+                    }
+                    if (!has_path) {
+                        throw std::runtime_error(
+                            "plugins[" + std::to_string(index) + "].path is required");
+                    }
+                    config.plugins.push_back(std::move(plugin));
                 }
             }
             config.file_loaded = true;
