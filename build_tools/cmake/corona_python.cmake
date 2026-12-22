@@ -160,7 +160,7 @@ function(corona_run_python_requirements_check)
     endif()
 endfunction()
 
-if(BUILD_CORONA_EDITOR)
+if(CORONA_ENABLE_PYTHON)
     corona_run_python_requirements_check()
     add_custom_target(check_python_deps
             COMMAND "${Python_EXECUTABLE}" "${CORONA_PY_CHECK_SCRIPT}" -r "${CORONA_PY_REQUIREMENTS_FILE}" --no-unicode

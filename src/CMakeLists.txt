@@ -41,7 +41,9 @@ unset(_system_name)
 if(CORONA_ENABLE_CEF)
     add_subdirectory(host/ui)
 endif()
-add_subdirectory(host/script)
+if(CORONA_ENABLE_PYTHON)
+    add_subdirectory(host/script)
+endif()
 
 
 # ==============================================================================

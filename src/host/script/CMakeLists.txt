@@ -41,12 +41,14 @@ corona_add_system(script
         nanobind-static
         corona::resource::manager
         corona-gpu-runtime
-        SDL3::SDL3-static
         corona::python::runtime
         # geometry：复用 build_mesh_devices_from_scene（GPU MeshDevice 构建单一来源）。
         # geometry 不依赖 script，此依赖无环。
         corona::system::geometry
+        corona::system::optics
 )
+
+target_compile_definitions(corona_script_system PRIVATE CORONA_ENABLE_PYTHON_API)
 
 # Add Python-specific include directories
 target_include_directories(corona_script_system PUBLIC

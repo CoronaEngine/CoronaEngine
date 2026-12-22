@@ -9,7 +9,9 @@
 #endif
 #include <utils/path_utils.h>
 #include <host/game_launch.h>
+#if CORONA_ENABLE_PYTHON
 #include <host/script/script_host.h>
+#endif
 #include <host/startup_config.h>
 #if CORONA_ENABLE_CEF
 #include <host/ui/ui_host.h>
@@ -204,8 +206,10 @@ int main(int argc, char* argv[]) {
     Corona::Sdk::corona_engine_desc_default(&desc);
     desc.systems = Corona::Sdk::kSystemGeometry | Corona::Sdk::kSystemMechanics |
                    Corona::Sdk::kSystemAcoustics | Corona::Sdk::kSystemOptics |
-                   Corona::Sdk::kSystemDisplay | Corona::Sdk::kSystemNetwork |
-                   Corona::Sdk::kSystemScript;
+                   Corona::Sdk::kSystemDisplay | Corona::Sdk::kSystemNetwork;
+#if CORONA_ENABLE_PYTHON
+    desc.systems |= Corona::Sdk::kSystemScript;
+#endif
 #if CORONA_ENABLE_CEF
     desc.systems |= Corona::Sdk::kSystemUi;
 #endif
@@ -213,9 +217,11 @@ int main(int argc, char* argv[]) {
 
     g_engine = &engine;
 
+#if CORONA_ENABLE_PYTHON
     if (!Corona::Script::Python::register_engine_module()) {
         CFW_LOG_ERROR("[Main] Failed to register the script host module");
     }
+#endif
 #if CORONA_ENABLE_CEF
     if (!Corona::Systems::UI::register_engine_module()) {
         CFW_LOG_ERROR("[Main] Failed to register the UI host module");

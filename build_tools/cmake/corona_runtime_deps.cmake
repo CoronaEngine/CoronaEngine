@@ -118,7 +118,7 @@ function(corona_install_runtime_deps target_name)
     # root covers both. The deployed shape must match what
     # python_path_config.cpp resolves, or a relocated build starts without a
     # standard library.
-    if(DEFINED Python_EXECUTABLE)
+    if(CORONA_ENABLE_PYTHON AND DEFINED Python_EXECUTABLE)
         include("${_CORONA_RUNTIME_DEPS_DIR}/corona_python_layout.cmake")
         corona_python_layout(_CORONA_PY_ENV_DIR _CORONA_PY_STDLIB_REL _CORONA_PY_EXT_MODULES_REL)
 

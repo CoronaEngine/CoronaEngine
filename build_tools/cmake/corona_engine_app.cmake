@@ -68,7 +68,12 @@ function(corona_add_engine_app)
     if(CORONA_ENABLE_CEF)
         target_link_libraries(corona_engine PRIVATE corona::system::ui)
     endif()
-    target_link_libraries(corona_engine PRIVATE corona::system::script)
+    if(CORONA_ENABLE_PYTHON)
+        target_link_libraries(corona_engine PRIVATE corona::system::script)
+    endif()
+    target_compile_definitions(corona_engine PRIVATE
+        CORONA_ENABLE_PYTHON=$<BOOL:${CORONA_ENABLE_PYTHON}>
+    )
 
     add_custom_target(corona_engine_startup_config
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:corona_engine>"

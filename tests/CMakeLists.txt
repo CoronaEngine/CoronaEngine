@@ -34,7 +34,9 @@ add_subdirectory(systems/geometry)
 add_subdirectory(systems/mechanics)
 add_subdirectory(systems/network)
 add_subdirectory(systems/optics)
-add_subdirectory(systems/script)
+if(CORONA_ENABLE_PYTHON)
+    add_subdirectory(systems/script)
+endif()
 if(CORONA_ENABLE_CEF)
     # The UI tests exercise CEF transport and app lifecycle, so they only exist
     # where the CEF integration is built.

@@ -127,6 +127,7 @@ target_link_libraries(corona_sdk_scene_tests PRIVATE corona::sdk CoronaEngine)
 corona_resource_copy_runtime_dlls(corona_sdk_scene_tests)
 add_test(NAME SdkSceneTests COMMAND corona_sdk_scene_tests)
 
+if(CORONA_ENABLE_PYTHON)
 # End-to-end: the Python wrapper package drives the scene SDK through the dynamic registry.
 if(NOT Python_BASE_PREFIX)
     message(FATAL_ERROR
@@ -198,6 +199,7 @@ if(WIN32)
 endif()
 add_test(NAME SdkEditorSignalTests COMMAND corona_sdk_editor_signal_tests)
 set_tests_properties(SdkEditorSignalTests PROPERTIES TIMEOUT 120)
+endif()  # CORONA_ENABLE_PYTHON
 
 # Scene systems are DAG-only: the removed CORONA_SYSTEMS_DAG=0 switch must not select a
 # per-system-thread assembly, and tick() must wait for the shared boundary.
