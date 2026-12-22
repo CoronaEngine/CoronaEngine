@@ -33,9 +33,24 @@ CORE_FORBIDDEN_INCLUDES = (
     "host/script",
     "host/scene_bridge",
     "host/editor_bridge",
+    "host/plugin_host",
     "cef/",
     "nanobind",
     "Python.h",
+)
+PLUGIN_FORBIDDEN_INCLUDES = (
+    "core/",
+    "kernel/",
+    "systems/",
+    "services/",
+    "utils/",
+    "resource/",
+    "vision/",
+    "horizon/",
+    "host/ui",
+    "host/editor",
+    "host/plugin_host",
+    "cef/",
 )
 SOURCE_SUFFIXES = (".h", ".hpp", ".cpp", ".cc", ".c")
 TEXT_SUFFIXES = SOURCE_SUFFIXES + (".cmake", ".py", ".txt")
@@ -92,6 +107,96 @@ def test_ui_module_does_not_reach_script_or_cef_entry_ownership():
 def test_script_module_does_not_reach_ui_or_cef():
     found = _violations(REPO_ROOT / "src/host/script", ("host/ui", "cef/"))
     assert not found, "the script module includes UI/CEF code:\n" + "\n".join(found)
+
+
+def test_script_plugin_is_engine_independent():
+    found = _violations(REPO_ROOT / "src/host/script", PLUGIN_FORBIDDEN_INCLUDES)
+    assert not found, "the script plugin includes engine C++ headers:\n" + "\n".join(found)
+
+    cmake = _text(REPO_ROOT / "src/host/script/CMakeLists.txt")
+    for token in (
+        "CoronaEngine",
+        "corona::engine",
+        "corona::sdk",
+        "corona::scene_bridge",
+        "corona::host_services",
+        "corona::dynamic_binding",
+        "corona::host::editor",
+        "corona::system::ui",
+        "corona::system::geometry",
+        "corona::system::optics",
+        "corona::resource::manager",
+        "corona_script_system",
+    ):
+        assert token not in cmake, f"the script plugin still links {token}"
+    assert "corona_python_plugin_core" in cmake
+    assert "corona_python_plugin" in cmake
+
+
+def test_host_composition_has_no_python_link_path():
+    cmake = _text(REPO_ROOT / "build_tools/cmake/corona_engine_app.cmake")
+    for token in (
+        "corona::system::script",
+        "Python::Python",
+        "nanobind-static",
+        "corona::python::runtime",
+        "CORONA_ENABLE_PYTHON=$<BOOL",
+    ):
+        assert token not in cmake, f"the host still links or compiles Python through {token}"
+
+    for relative in (
+        "src/host/player_modules.cpp",
+        "src/host/editor_modules.cpp",
+        "src/host/host_modules.h",
+        "src/host/main.cpp",
+    ):
+        text = _text(REPO_ROOT / relative)
+        for token in ("CORONA_ENABLE_PYTHON", "host/script"):
+            assert token not in text, f"{relative} still contains {token}"
+
+    assert not (REPO_ROOT / "src/host/script/script_host.cpp").exists()
+    assert not (REPO_ROOT / "src/host/script/script_host.h").exists()
+
+
+def test_plugin_host_does_not_own_python():
+    cmake = _text(REPO_ROOT / "src/host/plugin_host/CMakeLists.txt")
+    for token in (
+        "corona_python_plugin_core",
+        "corona::system::script",
+        "Python::Python",
+        "nanobind-static",
+    ):
+        assert token not in cmake, f"the generic plugin host owns {token}"
+
+
+def test_public_include_directory_is_the_single_c_abi_header():
+    entries = sorted(path.name for path in (REPO_ROOT / "include").iterdir() if path.is_file())
+    assert entries == ["CoronaEngineC.h"], f"unexpected public headers: {entries}"
+    header = _text(REPO_ROOT / "include/CoronaEngineC.h")
+    assert "cp_plugin_entry_fn" in header and "CP_ABI_VERSION" in header
+    for token in ("#include <string>", "#include <vector>", "std::"):
+        assert token not in header, f"the public C ABI header contains C++ token {token}"
+
+
+def test_plugin_runtime_is_packaged_under_plugins():
+    engine_app = _text(REPO_ROOT / "build_tools/cmake/corona_engine_app.cmake")
+    assert "plugins/python" in engine_app
+    assert "corona_python_plugin" in engine_app
+
+    runtime_deps = _text(REPO_ROOT / "build_tools/cmake/corona_runtime_deps.cmake")
+    assert "CORONA_DEPLOYS_PYTHON_RUNTIME" in runtime_deps
+    assert "CORONA_DEPLOYS_PYTHON_RUNTIME" in _text(REPO_ROOT / "src/host/script/CMakeLists.txt")
+
+    for relative in (
+        "build_tools/cmake/corona_editor_install.cmake",
+        "build_tools/cmake/corona_player_install.cmake",
+        "build_tools/cmake/corona_deploy_cef.cmake",
+    ):
+        text = _text(REPO_ROOT / relative)
+        assert "plugins" in text, f"{relative} does not package plugins"
+        assert "python-runtime" not in text, f"{relative} still packages top-level python-runtime"
+
+    assert "plugins/python" in _text(REPO_ROOT / "build_tools/export_game.py")
 
 
 def test_scene_bridge_is_sdk_only():

@@ -228,7 +228,7 @@ cmake --build --preset examples-release --parallel 12 --target package-player
 公共 CMake 模块、构建辅助脚本及测试统一放在 `build_tools/`；依赖源码 submodule 位于 `third_party/`。
 各模块自身的 `CMakeLists.txt` 继续与源码放在一起。
 
-引擎源码按宿主编译边界分层：`src/core` 是引擎本体入口与运行时，`src/services` 是核心与宿主模块共享的服务（动态绑定注册表、信号邮箱、输入队列与窗口请求），各仿真系统位于 `src/systems/`；`src/host` 是可选宿主模块与宿主组合（`ui`、`script`、`scene_bridge`、`editor_bridge` 以及 `main.cpp`/`*_modules.cpp`）。`CoronaEngine` 核心库不链接 UI、Script、CEF 或 CPython；`CORONA_ENABLE_PYTHON`（默认 ON）控制嵌入式 Python 宿主模块，`CORONA_ENABLE_CEF` 控制 CEF/UI 模块，`BUILD_CORONA_EDITOR` 控制编辑器前端资源与 editor 宿主组合。
+引擎源码按宿主编译边界分层：`src/core` 是引擎本体入口与运行时，`src/services` 是核心与宿主模块共享的服务（动态绑定注册表、信号邮箱、输入队列与窗口请求），各仿真系统位于 `src/systems/`；`src/host` 是可选宿主模块与宿主组合（`ui`、`script`、`scene_bridge`、`editor_bridge`、`plugin_host` 以及 `main.cpp`/`*_modules.cpp`）。`CoronaEngine` 核心库不链接 UI、Script、CEF 或 CPython。`src/host/plugin_host` 是通用 C ABI 插件宿主；第一阶段 CEF/UI 仍静态链接并由 `CORONA_ENABLE_CEF` 控制，`CORONA_ENABLE_PYTHON`（默认 ON）把 Python/Script 构建为独立模块，部署到 `plugins/python/`（携带插件自己的 `python-runtime/`），启动时由 `CoronaEngine.json` 的 `plugins` 列表显式加载。宿主的链接图不包含 CPython、nanobind 或 Script 目标。`BUILD_CORONA_EDITOR` 控制编辑器前端资源与 editor 宿主组合。
 
 `build_tools/cmake/corona_third_party.cmake` 把 `third_party/` 下的依赖接入引擎，
 `build_tools/horizon_package.py` 会在依赖准备阶段把 `Horizon/` 构建并安装为独立的

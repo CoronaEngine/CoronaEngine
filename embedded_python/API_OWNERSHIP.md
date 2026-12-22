@@ -10,14 +10,16 @@
 | 存档 | 无（纯 Python） | `archive/` | 直接调用 `archive.*` 的代码 |
 
 宿主支持中的编辑器信号邮箱、输入队列/输入模式和窗口显示请求由
-[`corona::host_services`](../src/services/host_services) 拥有；UI 模块写入输入队列，Python host
-读取输入队列并设置输入模式，没有 UI 时窗口显示请求为空操作。场景桥与编辑器桥只依赖这个
-服务层和核心，不依赖 UI、CEF 或编辑器前端。
+[`corona::host_services`](../src/services/host_services) 拥有；UI 模块写入输入队列，CEF/UI
+通过 C++ 直接使用服务，Python 插件则经 `cp_host_api` 访问同一组服务。没有 UI 时窗口显示请求
+为空操作。场景桥与编辑器桥只依赖这个服务层和核心，不依赖 UI、CEF 或编辑器前端。
 
 `dynamic_call` / `dynamic_functions` 由 [`dynamic_bindings.cpp`](../src/host/script/python/dynamic_bindings.cpp)
-绑定，读的是进程级 `DynamicFunctionRegistry`——与 CEF 动态桥同一张表。`dynamic_bindings.cpp`
-还按名字里的 `.` 生成 `CoronaEngine.scene/actor/camera/model/engine` 命名空间，所以新增一个
-场景函数不需要任何 Python 改动。
+绑定。Python 是外部插件：该文件通过宿主 `cp_host_api` 的 `visit_dynamic_functions` /
+`dynamic_call` 访问进程级 `DynamicFunctionRegistry`——与 CEF 动态桥同一张表，不直接包含
+`services/dynamic_binding` 的 C++ 头，也不链接引擎目标。`dynamic_bindings.cpp` 还按名字里的 `.`
+生成 `CoronaEngine.scene/actor/camera/model/engine` 命名空间，所以新增一个场景函数不需要任何
+Python 改动。
 
 `mcp_server/` 不是第三组 API：它只经 `bridge.py` 调动态函数，不直接 import `host/native.py`，
 因此场景接口的 owner 仍然只有一个。
