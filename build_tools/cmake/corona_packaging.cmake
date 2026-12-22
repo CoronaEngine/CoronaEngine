@@ -73,6 +73,12 @@ if(TARGET corona_engine)
         VERBATIM
         COMMENT "Building the CoronaEngine editor 7-Zip SFX installer")
 
+    if(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE AND NOT CORONA_EDITOR_PYTHON_BRIDGE_FILE
+            AND TARGET corona_python_bridge AND NOT CORONA_SDK_SHARED)
+        add_dependencies(package-editor corona_python_bridge)
+        add_dependencies(package-editor-sfx corona_python_bridge)
+    endif()
+
     set(_corona_cpack_player "${CMAKE_BINARY_DIR}/CPackConfig-player.cmake")
     file(WRITE "${_corona_cpack_player}"
         "include(\"${_corona_cpack_base}\")\n"

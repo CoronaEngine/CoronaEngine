@@ -3,10 +3,6 @@
 #include "gpu_compute_pipeline.h"
 
 #include <Horizon.h>
-#include <Codegen/BuiltinVariate.h>
-#include <Codegen/ControlFlows.h>
-#include <Codegen/CustomLibrary.h>
-#include <Codegen/TypeAlias.h>
 
 #include <algorithm>
 #include <bit>
@@ -15,29 +11,26 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 
 namespace Corona::Systems {
 namespace {
-using namespace EmbeddedShader;
+using ocarina::BufferVar;
+using ocarina::Float;
+using ocarina::Uint;
+using ocarina::dispatch_id;
+using Floats = ocarina::Buffer<float>;
+using UInts = ocarina::Buffer<std::uint32_t>;
 using Vec = std::array<Float, 3>;
 constexpr std::uint32_t threads = 64, floor_words = 20;
 static_assert(GpuFloorSleepPipeline::max_bodies <= threads * 65535u);
 static_assert(std::uint64_t(GpuFloorSleepPipeline::max_bodies) * floor_words * sizeof(float) <= 128u * 1024u * 1024u);
 static_assert(sizeof(GpuFloorSleepPipeline::Velocity) == 6u * sizeof(float));
 
-template <class T>
-struct Binding {
-    HardwareBuffer handle;
-    EmbeddedShader::Array<T> values;
-    void bind(const HardwareBuffer& value) { handle = value; values = handle; }
-};
-using Floats = Binding<float>;
-using UInts = Binding<std::uint32_t>;
-
-Vec load3(Floats& buffer, const Uint& base) {
+Vec load3(const BufferVar<float>& buffer, const Uint& base) {
     Vec result;
-    for (std::uint32_t a = 0; a < 3; ++a) result[a] = buffer.values[base + Uint(a)];
+    for (std::uint32_t a = 0; a < 3; ++a) result[a] = buffer.read(base + a, false);
     return result;
 }
 Vec cross3(const Vec& a, const Vec& b) {
@@ -52,243 +45,237 @@ Float dot3(const Vec& a, const Vec& b) {
     result = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     return result;
 }
-Vec inertia_apply(Floats& input, const Uint& base, const Vec& world) {
+Vec inertia_apply(const BufferVar<float>& input, const Uint& base, const Vec& world) {
     Vec local, result;
     for (std::uint32_t a = 0; a < 3; ++a) {
-        local[a] = input.values[base + Uint(9u + 3u * a)] * world[0] +
-                   input.values[base + Uint(10u + 3u * a)] * world[1] +
-                   input.values[base + Uint(11u + 3u * a)] * world[2];
-        local[a] = local[a] * input.values[base + Uint(3u + a)];
+        local[a] = input.read(base + 9u + 3u * a, false) * world[0] +
+                   input.read(base + 10u + 3u * a, false) * world[1] +
+                   input.read(base + 11u + 3u * a, false) * world[2];
+        local[a] = local[a] * input.read(base + 3u + a, false);
     }
     for (std::uint32_t a = 0; a < 3; ++a)
-        result[a] = input.values[base + Uint(9u + a)] * local[0] +
-                    input.values[base + Uint(12u + a)] * local[1] +
-                    input.values[base + Uint(15u + a)] * local[2];
+        result[a] = input.read(base + 9u + a, false) * local[0] +
+                    input.read(base + 12u + a, false) * local[1] +
+                    input.read(base + 15u + a, false) * local[2];
     return result;
 }
 void apply_angular(Vec& angular, const Vec& change, const Uint& bits) {
     for (std::uint32_t a = 0; a < 3; ++a) {
-        $IF((bits & Uint(1u << (5u + a))) == Uint(0u)) { angular[a] = angular[a] + change[a]; }
+        $if((bits & (1u << (5u + a))) == 0u) { angular[a] = angular[a] + change[a]; };
     }
 }
 
 struct FloorKernel {
-    Floats inputs, velocities, candidates, metadata;
-    UInts info;
-    Uint count;
-    Float floor_y, floor_eps, restitution, gravity_y, dt, low_velocity, zero_velocity, friction, static_friction;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, UInts, Floats, Floats, Floats, std::uint32_t,
+                    float, float, float, float, float, float, float, float, float> pipeline;
+
     FloorKernel() {
-        count.as_push_constant();
-        floor_y.as_push_constant(); floor_eps.as_push_constant(); restitution.as_push_constant();
-        gravity_y.as_push_constant(); dt.as_push_constant(); low_velocity.as_push_constant();
-        zero_velocity.as_push_constant(); friction.as_push_constant(); static_friction.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint i;
-            i = dispatchThreadID()->x;
-            $IF(i < count) {
+        pipeline.compile("mechanics-floor-evaluate", [](
+            BufferVar<float> inputs, BufferVar<std::uint32_t> info, BufferVar<float> velocities,
+            BufferVar<float> candidates, BufferVar<float> metadata, Uint count,
+            Float floor_y, Float floor_eps, Float restitution, Float gravity_y, Float dt,
+            Float low_velocity, Float zero_velocity, Float friction, Float static_friction) {
+            Uint i = dispatch_id();
+            $if(i < count) {
                 Uint base, body, bits;
-                base = i * Uint(floor_words);
-                body = info.values[i * Uint(2u)];
-                bits = info.values[i * Uint(2u) + Uint(1u)];
-                auto v = load3(velocities, body * Uint(6u));
-                auto w = load3(velocities, body * Uint(6u) + Uint(3u));
+                base = i * floor_words;
+                body = info.read(i * 2u, false);
+                bits = info.read(i * 2u + 1u, false);
+                auto v = load3(velocities, body * 6u);
+                auto w = load3(velocities, body * 6u + 3u);
                 Float contact, delta_y, reset_timer, level;
                 contact = 0.0f; delta_y = 0.0f; reset_timer = 0.0f;
                 level = floor_y + floor_eps;
-                $IF(((bits & Uint(1u)) != Uint(0u)) && (inputs.values[base + Uint(19u)] < level)) {
+                $if(((bits & 1u) != 0u) && (inputs.read(base + 19u, false) < level)) {
                     contact = 1.0f;
-                    $IF((bits & Uint(8u)) == Uint(0u)) { delta_y = level - inputs.values[base + Uint(19u)]; }
+                    $if((bits & 8u) == 0u) { delta_y = level - inputs.read(base + 19u, false); };
                     Float mass, inverse_mass;
-                    mass = inputs.values[base + Uint(18u)];
+                    mass = inputs.read(base + 18u, false);
                     inverse_mass = 0.0f;
-                    $IF(mass > Float(0.001f)) { inverse_mass = Float(1.0f) / mass; }
+                    $if(mass > 0.001f) { inverse_mass = 1.0f / mass; };
                     Vec r;
-                    r[0] = 0.0f; r[1] = level - inputs.values[base + Uint(1u)]; r[2] = 0.0f;
-                    $IF((bits & Uint(2u)) != Uint(0u)) {
-                        r[0] = inputs.values[base + Uint(6u)] - inputs.values[base];
-                        r[2] = inputs.values[base + Uint(8u)] - inputs.values[base + Uint(2u)];
-                    }
+                    r[0] = 0.0f; r[1] = level - inputs.read(base + 1u, false); r[2] = 0.0f;
+                    $if((bits & 2u) != 0u) {
+                        r[0] = inputs.read(base + 6u, false) - inputs.read(base, false);
+                        r[2] = inputs.read(base + 8u, false) - inputs.read(base + 2u, false);
+                    };
                     auto rotation_velocity = cross3(w, r);
                     Vec point_velocity;
                     for (std::uint32_t a = 0; a < 3; ++a) point_velocity[a] = v[a] + rotation_velocity[a];
                     Float normal_impulse;
                     normal_impulse = 0.0f;
-                    $IF((bits & Uint(8u)) == Uint(0u)) {
+                    $if((bits & 8u) == 0u) {
                         Vec normal;
                         normal[0] = 0.0f; normal[1] = 1.0f; normal[2] = 0.0f;
                         auto rxn = cross3(r, normal);
                         Float denominator;
-                        denominator = inverse_mass + dot3(rxn, inertia_apply(inputs, base, rxn)) + Float(1e-8f);
-                        $IF(point_velocity[1] < Float(0.0f)) {
+                        denominator = inverse_mass + dot3(rxn, inertia_apply(inputs, base, rxn)) + 1e-8f;
+                        $if(point_velocity[1] < 0.0f) {
                             Float bounce;
                             bounce = 0.0f;
                             // Resting support cancels this step's gravity. It
                             // is not a new impact that should bounce or reset
                             // the sleep timer on every fixed step.
-                            $IF(point_velocity[1] < Float(0.0f) -
+                            $if(point_velocity[1] < 0.0f -
                                 (abs(gravity_y) * dt + max(low_velocity, zero_velocity))) {
                                 bounce = restitution;
                                 reset_timer = 1.0f;
-                            }
-                            normal_impulse = (Float(0.0f) - (Float(1.0f) + bounce)) * point_velocity[1] / denominator;
+                            };
+                            normal_impulse = (0.0f - (1.0f + bounce)) * point_velocity[1] / denominator;
                             v[1] = v[1] + normal_impulse * inverse_mass;
                             Vec impulse;
                             impulse[0] = 0.0f; impulse[1] = normal_impulse; impulse[2] = 0.0f;
                             apply_angular(w, inertia_apply(inputs, base, cross3(r, impulse)), bits);
-                        }
-                    }
+                        };
+                    };
                     // The original floor response uses the contact velocity
                     // captured BEFORE the normal impulse for tangential friction.
                     Float tangent_length;
                     tangent_length = sqrt(point_velocity[0] * point_velocity[0] + point_velocity[2] * point_velocity[2]);
-                    $IF(tangent_length > Float(1e-6f)) {
+                    $if(tangent_length > 1e-6f) {
                         Vec tangent;
                         tangent[0] = point_velocity[0] / tangent_length; tangent[1] = 0.0f;
                         tangent[2] = point_velocity[2] / tangent_length;
                         auto rxt = cross3(r, tangent);
                         Float denominator, free_impulse, coefficient, cap, jt;
-                        denominator = inverse_mass + dot3(rxt, inertia_apply(inputs, base, rxt)) + Float(1e-8f);
-                        free_impulse = (Float(0.0f) - tangent_length) / denominator;
+                        denominator = inverse_mass + dot3(rxt, inertia_apply(inputs, base, rxt)) + 1e-8f;
+                        free_impulse = (0.0f - tangent_length) / denominator;
                         coefficient = friction;
-                        $IF(tangent_length < Float(0.02f)) { coefficient = static_friction; }
+                        $if(tangent_length < 0.02f) { coefficient = static_friction; };
                         cap = coefficient * max(normal_impulse, mass * abs(gravity_y) * dt);
-                        jt = max(Float(0.0f) - cap, min(cap, free_impulse));
-                        $IF((bits & Uint(4u)) == Uint(0u)) { v[0] = v[0] + tangent[0] * jt * inverse_mass; }
-                        $IF((bits & Uint(16u)) == Uint(0u)) { v[2] = v[2] + tangent[2] * jt * inverse_mass; }
+                        jt = max(0.0f - cap, min(cap, free_impulse));
+                        $if((bits & 4u) == 0u) { v[0] = v[0] + tangent[0] * jt * inverse_mass; };
+                        $if((bits & 16u) == 0u) { v[2] = v[2] + tangent[2] * jt * inverse_mass; };
                         Vec impulse;
                         impulse[0] = tangent[0] * jt; impulse[1] = 0.0f; impulse[2] = tangent[2] * jt;
                         apply_angular(w, inertia_apply(inputs, base, cross3(r, impulse)), bits);
-                    }
-                }
+                    };
+                };
                 for (std::uint32_t a = 0; a < 3; ++a) {
-                    candidates.values[i * Uint(7u) + Uint(a)] = v[a];
-                    candidates.values[i * Uint(7u) + Uint(a + 3u)] = w[a];
+                    candidates.write(i * 7u + a, v[a], false);
+                    candidates.write(i * 7u + a + 3u, w[a], false);
                 }
-                candidates.values[i * Uint(7u) + Uint(6u)] = reset_timer;
-                metadata.values[i * Uint(2u)] = delta_y;
-                metadata.values[i * Uint(2u) + Uint(1u)] = contact;
-            }
-        }, ktm::uvec3(threads, 1, 1));
+                candidates.write(i * 7u + 6u, reset_timer, false);
+                metadata.write(i * 2u, delta_y, false);
+                metadata.write(i * 2u + 1u, contact, false);
+            };
+        });
     }
 };
 
 struct CommitKernel {
-    Floats velocities, candidates, metadata;
-    UInts info, accepted, resets;
-    Uint count;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats, Floats, UInts, UInts, UInts, std::uint32_t> pipeline;
+
     CommitKernel() {
-        count.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint i;
-            i = dispatchThreadID()->x;
-            $IF(i < count) {
-                $IF((accepted.values[i] != Uint(0u)) && (metadata.values[i * Uint(2u) + Uint(1u)] != Float(0.0f))) {
+        pipeline.compile("mechanics-floor-commit", [](
+            BufferVar<float> velocities, BufferVar<float> candidates, BufferVar<float> metadata,
+            BufferVar<std::uint32_t> info, BufferVar<std::uint32_t> accepted, BufferVar<std::uint32_t> resets,
+            Uint count) {
+            Uint i = dispatch_id();
+            $if(i < count) {
+                $if((accepted.read(i, false) != 0u) && (metadata.read(i * 2u + 1u, false) != 0.0f)) {
                     Uint body;
-                    body = info.values[i * Uint(2u)];
+                    body = info.read(i * 2u, false);
                     for (std::uint32_t a = 0; a < 6; ++a)
-                        velocities.values[body * Uint(6u) + Uint(a)] = candidates.values[i * Uint(7u) + Uint(a)];
-                    $IF(candidates.values[i * Uint(7u) + Uint(6u)] != Float(0.0f)) { resets.values[body] = Uint(1u); }
-                }
-            }
-        }, ktm::uvec3(threads, 1, 1));
+                        velocities.write(body * 6u + a, candidates.read(i * 7u + a, false), false);
+                    $if(candidates.read(i * 7u + 6u, false) != 0.0f) { resets.write(body, 1u, false); };
+                };
+            };
+        });
     }
 };
 
+template<bool resident>
 struct SleepKernel {
-    Floats velocities, timers, output;
-    UInts flags, resets, status;
-    Uint count;
-    Float dt, velocity_threshold, time_threshold, timer_limit;
-    ComputePipeline<> pipeline;
-    explicit SleepKernel(bool resident = false) {
-        count.as_push_constant(); dt.as_push_constant();
-        velocity_threshold.as_push_constant(); time_threshold.as_push_constant();
-        if (resident) timer_limit.as_push_constant();
-        pipeline = make_compute_pipeline([&, resident] {
-            Uint i;
-            i = dispatchThreadID()->x;
-            $IF(i < count) {
-                auto v = load3(velocities, i * Uint(6u));
-                auto w = load3(velocities, i * Uint(6u) + Uint(3u));
+    using Result = std::conditional_t<resident, std::uint32_t, float>;
+    MechanicsKernel<Floats, UInts, Floats, UInts, ocarina::Buffer<Result>,
+                    std::uint32_t, float, float, float, float> pipeline;
+
+    SleepKernel() {
+        pipeline.compile(resident ? "mechanics-sleep-resident" : "mechanics-sleep-host", [](
+            BufferVar<float> velocities, BufferVar<std::uint32_t> resets, BufferVar<float> timers,
+            BufferVar<std::uint32_t> flags, BufferVar<Result> output, Uint count,
+            Float dt, Float velocity_threshold, Float time_threshold, Float timer_limit) {
+            Uint i = dispatch_id();
+            $if(i < count) {
+                auto v = load3(velocities, i * 6u);
+                auto w = load3(velocities, i * 6u + 3u);
                 Uint bits;
-                bits = flags.values[i];
+                bits = flags.read(i, false);
                 Float timer, sleeping, was_awake;
-                timer = timers.values[i]; sleeping = 1.0f; was_awake = 0.0f;
-                $IF(resets.values[i] != Uint(0u)) { timer = 0.0f; }
-                if (resident) {
-                    $IF((bits & Uint(4u)) != Uint(0u)) { timer = 0.0f; }
+                timer = timers.read(i, false); sleeping = 1.0f; was_awake = 0.0f;
+                $if(resets.read(i, false) != 0u) { timer = 0.0f; };
+                if constexpr (resident) {
+                    $if((bits & 4u) != 0u) { timer = 0.0f; };
                 }
-                $IF((bits & Uint(1u)) == Uint(0u)) {
+                $if((bits & 1u) == 0u) {
                     sleeping = 0.0f; was_awake = 1.0f;
-                    $IF((bits & Uint(2u)) != Uint(0u)) {
-                        $IF((dot3(v, v) < velocity_threshold * velocity_threshold) &&
+                    $if((bits & 2u) != 0u) {
+                        $if((dot3(v, v) < velocity_threshold * velocity_threshold) &&
                             (dot3(w, w) < velocity_threshold * velocity_threshold)) {
                             timer = timer + dt;
-                            if (resident) { timer = min(timer, timer_limit); }
-                            $IF(timer >= time_threshold) {
+                            if constexpr (resident) { timer = min(timer, timer_limit); }
+                            $if(timer >= time_threshold) {
                                 sleeping = 1.0f;
                                 for (std::uint32_t a = 0; a < 3; ++a) { v[a] = 0.0f; w[a] = 0.0f; }
-                            }
-                        } $ELSE { timer = 0.0f; }
-                    } $ELSE { timer = 0.0f; }
-                }
+                            };
+                        } $else { timer = 0.0f; };
+                    } $else { timer = 0.0f; };
+                };
                 for (std::uint32_t a = 0; a < 3; ++a) {
-                    velocities.values[i * Uint(6u) + Uint(a)] = v[a];
-                    velocities.values[i * Uint(6u) + Uint(a + 3u)] = w[a];
-                    if (!resident) {
-                        output.values[i * Uint(9u) + Uint(a)] = v[a];
-                        output.values[i * Uint(9u) + Uint(a + 3u)] = w[a];
+                    velocities.write(i * 6u + a, v[a], false);
+                    velocities.write(i * 6u + a + 3u, w[a], false);
+                    if constexpr (!resident) {
+                        output.write(i * 9u + a, v[a], false);
+                        output.write(i * 9u + a + 3u, w[a], false);
                     }
                 }
-                if (resident) {
-                    timers.values[i] = timer;
+                if constexpr (resident) {
+                    timers.write(i, timer, false);
                     Uint result;
                     result = 0u;
-                    $IF(sleeping != Float(0.0f)) { result = result | Uint(1u); }
-                    $IF(was_awake != Float(0.0f)) { result = result | Uint(2u); }
-                    status.values[i] = result;
+                    $if(sleeping != 0.0f) { result = result | 1u; };
+                    $if(was_awake != 0.0f) { result = result | 2u; };
+                    output.write(i, result, false);
                 } else {
-                    output.values[i * Uint(9u) + Uint(6u)] = timer;
-                    output.values[i * Uint(9u) + Uint(7u)] = sleeping;
-                    output.values[i * Uint(9u) + Uint(8u)] = was_awake;
+                    output.write(i * 9u + 6u, timer, false);
+                    output.write(i * 9u + 7u, sleeping, false);
+                    output.write(i * 9u + 8u, was_awake, false);
                 }
-            }
-        }, ktm::uvec3(threads, 1, 1));
+            };
+        });
     }
 };
 
 struct RemapKernel {
-    Floats previous, previous_timers, initial, next_timers;
-    UInts indices, previous_status, next_status, resets;
-    Uint count;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats, UInts, UInts, Floats, Floats, UInts, UInts, std::uint32_t> pipeline;
+
     RemapKernel() {
-        count.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint i;
-            i = dispatchThreadID()->x;
-            $IF(i < count) {
+        pipeline.compile("mechanics-sleep-remap", [](
+            BufferVar<float> previous, BufferVar<float> previous_timers, BufferVar<std::uint32_t> previous_status,
+            BufferVar<std::uint32_t> indices, BufferVar<float> initial, BufferVar<float> next_timers,
+            BufferVar<std::uint32_t> next_status, BufferVar<std::uint32_t> resets, Uint count) {
+            Uint i = dispatch_id();
+            $if(i < count) {
                 Uint old, state;
                 Float timer;
-                old = indices.values[i]; state = 0u; timer = 0.0f;
+                old = indices.read(i, false); state = 0u; timer = 0.0f;
                 Vec v, w;
                 for (std::uint32_t a = 0; a < 3; ++a) { v[a] = 0.0f; w[a] = 0.0f; }
-                $IF(old != Uint(0xffffffffu)) {
+                $if(old != 0xffffffffu) {
                     for (std::uint32_t a = 0; a < 3; ++a) {
-                        v[a] = previous.values[old * Uint(6u) + Uint(a)];
-                        w[a] = previous.values[old * Uint(6u) + Uint(a + 3u)];
+                        v[a] = previous.read(old * 6u + a, false);
+                        w[a] = previous.read(old * 6u + a + 3u, false);
                     }
-                    timer = previous_timers.values[old]; state = previous_status.values[old];
-                }
+                    timer = previous_timers.read(old, false); state = previous_status.read(old, false);
+                };
                 for (std::uint32_t a = 0; a < 3; ++a) {
-                    initial.values[i * Uint(6u) + Uint(a)] = v[a];
-                    initial.values[i * Uint(6u) + Uint(a + 3u)] = w[a];
+                    initial.write(i * 6u + a, v[a], false);
+                    initial.write(i * 6u + a + 3u, w[a], false);
                 }
-                next_timers.values[i] = timer; next_status.values[i] = state; resets.values[i] = Uint(0u);
-            }
-        }, ktm::uvec3(threads, 1, 1));
+                next_timers.write(i, timer, false); next_status.write(i, state, false); resets.write(i, 0u, false);
+            };
+        });
     }
 };
 
@@ -329,12 +316,18 @@ void append(std::vector<float>& packed, const std::array<float, N>& values) {
 }
 }  // namespace
 
+#ifdef CORONA_MECHANICS_EMBED_SPIRV
+void precompile_floor_sleep() {
+    FloorKernel{}; CommitKernel{}; SleepKernel<false>{}; SleepKernel<true>{}; RemapKernel{};
+}
+#endif
+
 struct GpuFloorSleepPipeline::Impl {
     HardwareExecutor executor;
     FloorKernel floor;
     CommitKernel commit;
-    SleepKernel sleep;
-    SleepKernel resident_sleep{true};
+    SleepKernel<false> sleep;
+    SleepKernel<true> resident_sleep;
     RemapKernel remap;
     Workspace initial, working, resets, input, info, candidates, metadata, accepted, output;
     Workspace upload, info_upload, resets_upload, readback, resets_readback;
@@ -467,17 +460,14 @@ void GpuFloorSleepPipeline::begin_resident(std::span<const std::uint64_t> identi
         p.resident_status.ensure(1); previous_status = p.resident_status.data;
     }
     const auto staged_indices = p.stage(p.info_upload, std::span<const std::uint32_t>(indices), batch);
-    auto& kernel = p.remap;
-    kernel.previous.bind(previous); kernel.previous_timers.bind(previous_timers); kernel.previous_status.bind(previous_status);
-    kernel.initial.bind(p.initial.data); kernel.next_timers.bind(p.next_timers.data); kernel.next_status.bind(p.next_status.data);
-    kernel.indices.bind(p.remap_indices.data); kernel.resets.bind(p.resets.data); kernel.count = static_cast<std::uint32_t>(count);
     {
         Impl::Recording recording{p};
         auto& stream = batch ? batch->record(p.submission_state) : p.executor;
         GpuPerformance::record_upload(count * sizeof(std::uint32_t));
         stream << staged_indices.copyTo(p.remap_indices.data, 0, 0, count * sizeof(std::uint32_t));
-        GpuPerformance::record_dispatch();
-        stream << kernel.pipeline((count + threads - 1u) / threads, 1);
+        const auto n = static_cast<std::uint32_t>(count);
+        p.remap.pipeline.record(stream, n, previous, previous_timers, previous_status, p.remap_indices.data,
+                                p.initial.data, p.next_timers.data, p.next_status.data, p.resets.data, n);
         GpuPerformance::record_device_copy(count * 6 * sizeof(float));
         stream << p.initial.data.copyTo(p.working.data, 0, 0, count * 6 * sizeof(float));
         p.finish(stream, batch, false);
@@ -542,13 +532,6 @@ std::vector<GpuFloorSleepPipeline::FloorContact> GpuFloorSleepPipeline::evaluate
     p.candidates.ensure(inputs.size() * 7); p.metadata.ensure(inputs.size() * 2);
     p.readback.ensure(inputs.size() * 2, /*host_visible=*/true);
     p.stage(p.upload, std::span<const float>(packed)); p.stage(p.info_upload, std::span<const std::uint32_t>(info));
-    auto& kernel = p.floor;
-    kernel.inputs.bind(p.input.data); kernel.info.bind(p.info.data); kernel.velocities.bind(p.working.data);
-    kernel.candidates.bind(p.candidates.data); kernel.metadata.bind(p.metadata.data);
-    kernel.count = static_cast<std::uint32_t>(inputs.size());
-    kernel.floor_y = params.floor_y; kernel.floor_eps = params.floor_eps; kernel.restitution = params.restitution;
-    kernel.gravity_y = params.gravity_y; kernel.dt = params.dt; kernel.low_velocity = params.low_velocity;
-    kernel.zero_velocity = params.zero_velocity; kernel.friction = params.friction; kernel.static_friction = params.static_friction;
     {
         Impl::Recording recording{p};
         auto& stream = p.executor;
@@ -556,8 +539,11 @@ std::vector<GpuFloorSleepPipeline::FloorContact> GpuFloorSleepPipeline::evaluate
         stream << p.upload.data.copyTo(p.input.data, 0, 0, packed.size() * sizeof(float));
         GpuPerformance::record_upload(info.size() * sizeof(std::uint32_t));
         stream << p.info_upload.data.copyTo(p.info.data, 0, 0, info.size() * sizeof(std::uint32_t));
-        GpuPerformance::record_dispatch();
-        stream << kernel.pipeline((inputs.size() + threads - 1u) / threads, 1);
+        const auto n = static_cast<std::uint32_t>(inputs.size());
+        p.floor.pipeline.record(stream, n, p.input.data, p.info.data, p.working.data, p.candidates.data,
+                                p.metadata.data, n, params.floor_y, params.floor_eps, params.restitution,
+                                params.gravity_y, params.dt, params.low_velocity, params.zero_velocity,
+                                params.friction, params.static_friction);
         GpuPerformance::record_readback(inputs.size() * 2 * sizeof(float));
         stream << p.metadata.data.copyTo(p.readback.data, 0, 0, inputs.size() * 2 * sizeof(float));
         p.finish(stream);
@@ -585,17 +571,13 @@ void GpuFloorSleepPipeline::commit_floor(std::span<const std::uint8_t> accepted,
     std::vector<std::uint32_t> values(accepted.begin(), accepted.end());
     p.accepted.ensure(values.size());
     const auto staged_accepted = p.stage(p.upload, std::span<const std::uint32_t>(values), batch);
-    auto& kernel = p.commit;
-    kernel.velocities.bind(p.working.data); kernel.candidates.bind(p.candidates.data); kernel.metadata.bind(p.metadata.data);
-    kernel.info.bind(p.info.data); kernel.accepted.bind(p.accepted.data); kernel.resets.bind(p.resets.data);
-    kernel.count = p.pending_count;
     {
         Impl::Recording recording{p};
         auto& stream = batch ? batch->record(p.submission_state) : p.executor;
         GpuPerformance::record_upload(values.size() * sizeof(std::uint32_t));
         stream << staged_accepted.copyTo(p.accepted.data, 0, 0, values.size() * sizeof(std::uint32_t));
-        GpuPerformance::record_dispatch();
-        stream << kernel.pipeline((accepted.size() + threads - 1u) / threads, 1);
+        p.commit.pipeline.record(stream, p.pending_count, p.working.data, p.candidates.data, p.metadata.data,
+                                 p.info.data, p.accepted.data, p.resets.data, p.pending_count);
         p.finish(stream, batch, false);
     }
     p.pending = false; p.pending_count = 0;
@@ -651,11 +633,6 @@ std::vector<GpuFloorSleepPipeline::SleepResult> GpuFloorSleepPipeline::finish_sl
     p.output.ensure(inputs.size() * 9);
     p.readback.ensure(inputs.size() * 9, /*host_visible=*/true);
     p.stage(p.upload, std::span<const float>(timers)); p.stage(p.info_upload, std::span<const std::uint32_t>(flags));
-    auto& kernel = p.sleep;
-    kernel.velocities.bind(p.working.data); kernel.resets.bind(p.resets.data); kernel.timers.bind(p.input.data);
-    kernel.flags.bind(p.info.data); kernel.output.bind(p.output.data);
-    kernel.count = p.count; kernel.dt = params.dt;
-    kernel.velocity_threshold = params.velocity_threshold; kernel.time_threshold = params.time_threshold;
     {
         Impl::Recording recording{p};
         auto& stream = p.executor;
@@ -663,8 +640,9 @@ std::vector<GpuFloorSleepPipeline::SleepResult> GpuFloorSleepPipeline::finish_sl
         stream << p.upload.data.copyTo(p.input.data, 0, 0, timers.size() * sizeof(float));
         GpuPerformance::record_upload(flags.size() * sizeof(std::uint32_t));
         stream << p.info_upload.data.copyTo(p.info.data, 0, 0, flags.size() * sizeof(std::uint32_t));
-        GpuPerformance::record_dispatch();
-        stream << kernel.pipeline((inputs.size() + threads - 1u) / threads, 1);
+        p.sleep.pipeline.record(stream, p.count, p.working.data, p.resets.data, p.input.data, p.info.data,
+                                p.output.data, p.count, params.dt, params.velocity_threshold,
+                                params.time_threshold, std::numeric_limits<float>::max());
         GpuPerformance::record_readback(inputs.size() * 9 * sizeof(float));
         stream << p.output.data.copyTo(p.readback.data, 0, 0, inputs.size() * 9 * sizeof(float));
         p.finish(stream);
@@ -704,21 +682,16 @@ std::vector<GpuFloorSleepPipeline::SleepFlags> GpuFloorSleepPipeline::finish_sle
     p.info.ensure(inputs.size());
     p.readback.ensure(inputs.size(), /*host_visible=*/true);
     const auto staged_flags = p.stage(p.info_upload, std::span<const std::uint32_t>(flags), batch);
-    auto& kernel = p.resident_sleep;
-    kernel.velocities.bind(p.working.data); kernel.resets.bind(p.resets.data); kernel.timers.bind(p.resident_timers.data);
-    kernel.flags.bind(p.info.data); kernel.status.bind(p.resident_status.data);
-    kernel.count = p.count; kernel.dt = params.dt;
-    kernel.velocity_threshold = params.velocity_threshold; kernel.time_threshold = params.time_threshold;
-    // Preserve exact FLT_MAX bits: decimal shader literals can round above the
-    // representable range when the EDSL serializes nine significant digits.
-    kernel.timer_limit = std::numeric_limits<float>::max();
     {
         Impl::Recording recording{p};
         auto& stream = batch ? batch->record(p.submission_state) : p.executor;
         GpuPerformance::record_upload(flags.size() * sizeof(std::uint32_t));
         stream << staged_flags.copyTo(p.info.data, 0, 0, flags.size() * sizeof(std::uint32_t));
-        GpuPerformance::record_dispatch();
-        stream << kernel.pipeline((inputs.size() + threads - 1u) / threads, 1);
+        // Preserve the exact FLT_MAX bits for the resident timer saturation.
+        p.resident_sleep.pipeline.record(stream, p.count, p.working.data, p.resets.data, p.resident_timers.data,
+                                         p.info.data, p.resident_status.data, p.count, params.dt,
+                                         params.velocity_threshold, params.time_threshold,
+                                         std::numeric_limits<float>::max());
         GpuPerformance::record_readback(flags.size() * sizeof(std::uint32_t));
         stream << p.resident_status.data.copyTo(p.readback.data, 0, 0, flags.size() * sizeof(std::uint32_t));
         p.finish(stream, batch);

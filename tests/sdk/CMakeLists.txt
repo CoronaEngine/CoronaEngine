@@ -27,6 +27,9 @@ if(COMMAND corona_resource_copy_runtime_dlls)
 endif()
 add_test(NAME SdkCApiThreadsTests COMMAND corona_sdk_c_api_threads_tests)
 set_tests_properties(SdkCApiThreadsTests PROPERTIES TIMEOUT 120)
+# Horizon resolves its Slang builtins relative to the host executable. PATH
+# alone cannot make the runtime assets visible to an SDK client.
+corona_use_vision_test_runtime(corona_sdk_c_api_tests corona_sdk_c_api_threads_tests)
 set(_corona_c_api_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
 if(EXISTS "${_corona_c_api_model}")
     add_test(NAME SdkCApiModelTests COMMAND corona_sdk_c_api_tests "${_corona_c_api_model}")
@@ -35,6 +38,10 @@ endif()
 
 # SHARED SDK: 测试只能链接 DLL，不能再链静态 CoronaEngine（否则进程里有两份引擎状态）。
 if(CORONA_SDK_SHARED)
+    # Ninja can leave the import library unchanged when only DLL code changes.
+    # Relink the two clients in that case so their POST_BUILD copy runs again.
+    set_property(TARGET corona_sdk_c_api_tests corona_sdk_c_api_threads_tests
+                 APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:corona_sdk>")
     get_property(_corona_sdk_test_targets DIRECTORY PROPERTY TESTS)
     get_property(_corona_sdk_exes DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(_t IN LISTS _corona_sdk_exes)
@@ -89,6 +96,7 @@ if(CORONA_SDK_SHARED AND WIN32)
                  COMMAND ${CMAKE_COMMAND}
                          "-DDUMPBIN=${_corona_sdk_dumpbin}"
                          "-DDLL=$<TARGET_FILE:corona_sdk>"
+                         "-DHEADER=${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h"
                          "-DEXPECTED_COUNT=121"
                          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_shared_exports.cmake)
     endif()
@@ -274,6 +282,14 @@ target_link_libraries(corona_sdk_animation_tests PRIVATE corona::sdk CoronaEngin
 corona_resource_copy_runtime_dlls(corona_sdk_animation_tests)
 add_test(NAME SdkAnimationTests COMMAND corona_sdk_animation_tests)
 set_tests_properties(SdkAnimationTests PROPERTIES TIMEOUT 180)
+
+# Stage every scene host with the same runtime as the C ABI consumers above.
+corona_use_vision_test_runtime(
+    corona_sdk_c_api_scene_tests corona_sdk_engine_tests corona_sdk_scene_tests
+    corona_sdk_python_smoke_tests corona_sdk_editor_signal_tests corona_sdk_engine_dag_tests
+    corona_sdk_multi_scene_tests corona_sdk_model_reuse_tests corona_sdk_camera_tests
+    corona_sdk_material_tests corona_sdk_scene_threads_tests corona_sdk_environment_audio_tests
+    corona_sdk_mechanics_tests corona_sdk_physics_fall_tests corona_sdk_animation_tests)
 
 # The public headers must compile for a consumer that has ktm and nothing else.
 add_executable(corona_sdk_header_consumer consumer.cpp)

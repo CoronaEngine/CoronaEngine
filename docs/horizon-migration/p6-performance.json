@@ -1,0 +1,405 @@
+{
+  "builds": {
+    "before": {
+      "engine": "cdcb84afff040a623df7515bf29eb5d57289e341",
+      "horizon": "9ae453efe2b2e126f3d38756819adb7fa8ce4c6c",
+      "config": "Release"
+    },
+    "after": {
+      "engine": "39196b7771aa2688ff6cfbc3e014a32e4f2c240d",
+      "horizon": "63af937ff815ddebc8933dfe803271f3a3bedbeb",
+      "config": "Release"
+    }
+  },
+  "devices": {
+    "1": {
+      "gpu": "NVIDIA GeForce RTX 2080",
+      "vendor_id": 4318,
+      "driver_version": 2438201344,
+      "period_ns": 1.0,
+      "host_reset": 1
+    }
+  },
+  "rounds": 3,
+  "workload": {
+    "bodies": 130,
+    "dt": 0.01666666753590107,
+    "pairs": 65,
+    "samples": 600,
+    "vertices": 513,
+    "warmup": 120
+  },
+  "dispatches_per_submission": [
+    5,
+    3,
+    45,
+    1,
+    1,
+    24,
+    3
+  ],
+  "measured_step_totals_per_round": {
+    "commits": 4200,
+    "waits": 4200,
+    "dispatches": 49200,
+    "upload_bytes": 15470400,
+    "readback_bytes": 3480000,
+    "device_copy_bytes": 3744000
+  },
+  "metrics": {
+    "broadphase_gpu_us": {
+      "before": [
+        1080.448,
+        1107.424,
+        1113.92
+      ],
+      "after": [
+        1002.816,
+        815.52,
+        805.696
+      ],
+      "before_median": 1107.424,
+      "after_median": 815.52,
+      "change_pct": -26.358829138613572
+    },
+    "collision_gpu_us": {
+      "before": [
+        566.176,
+        565.632,
+        562.912
+      ],
+      "after": [
+        518.848,
+        514.4639999999999,
+        514.272
+      ],
+      "before_median": 565.632,
+      "after_median": 514.4639999999999,
+      "change_pct": -9.046164290563475
+    },
+    "floor_gpu_us": {
+      "before": [
+        76.864,
+        76.448,
+        77.37599999999999
+      ],
+      "after": [
+        68.288,
+        66.592,
+        65.632
+      ],
+      "before_median": 76.864,
+      "after_median": 66.592,
+      "change_pct": -13.3638634471274
+    },
+    "resident_batch_gpu_us": {
+      "before": [
+        172.416,
+        173.6,
+        173.152
+      ],
+      "after": [
+        170.432,
+        170.752,
+        167.84
+      ],
+      "before_median": 173.152,
+      "after_median": 170.432,
+      "change_pct": -1.5708741452596597
+    },
+    "rigid_gpu_us": {
+      "before": [
+        217.312,
+        200.512,
+        216.928
+      ],
+      "after": [
+        221.728,
+        210.43200000000002,
+        211.904
+      ],
+      "before_median": 216.928,
+      "after_median": 211.904,
+      "change_pct": -2.315975807641246
+    },
+    "skinning_gpu_us": {
+      "before": [
+        357.056,
+        354.656,
+        350.11199999999997
+      ],
+      "after": [
+        335.456,
+        344.64,
+        339.136
+      ],
+      "before_median": 354.656,
+      "after_median": 339.136,
+      "change_pct": -4.376071460795805
+    },
+    "solver_gpu_us": {
+      "before": [
+        245.376,
+        247.936,
+        240.992
+      ],
+      "after": [
+        191.168,
+        202.24,
+        211.36
+      ],
+      "before_median": 245.376,
+      "after_median": 202.24,
+      "change_pct": -17.579551382368287
+    },
+    "step_gpu_median_ms": {
+      "before": [
+        0.743888,
+        0.744224,
+        0.747216
+      ],
+      "after": [
+        0.694768,
+        0.6375839999999999,
+        0.634208
+      ],
+      "before_median": 0.744224,
+      "after_median": 0.6375839999999999,
+      "change_pct": -14.32901922001979
+    },
+    "step_gpu_p95_ms": {
+      "before": [
+        0.76112,
+        0.778176,
+        0.776512
+      ],
+      "after": [
+        0.725472,
+        0.708672,
+        0.693312
+      ],
+      "before_median": 0.776512,
+      "after_median": 0.708672,
+      "change_pct": -8.736503750103031
+    },
+    "step_host_median_ms": {
+      "before": [
+        2.4331,
+        1.98135,
+        2.0786499999999997
+      ],
+      "after": [
+        1.9505,
+        1.9616500000000001,
+        1.9215499999999999
+      ],
+      "before_median": 2.0786499999999997,
+      "after_median": 1.9505,
+      "change_pct": -6.165059052750577
+    },
+    "step_host_p95_ms": {
+      "before": [
+        3.7668,
+        2.1176,
+        2.5843
+      ],
+      "after": [
+        2.1591,
+        2.3987,
+        2.1603
+      ],
+      "before_median": 2.5843,
+      "after_median": 2.1603,
+      "change_pct": -16.406763920597456
+    },
+    "suite_gpu_ms": {
+      "before": [
+        2.7156480000000003,
+        2.726208,
+        2.735392
+      ],
+      "after": [
+        2.508736,
+        2.32464,
+        2.31584
+      ],
+      "before_median": 2.726208,
+      "after_median": 2.32464,
+      "change_pct": -14.729910557081494
+    },
+    "suite_host_ms": {
+      "before": [
+        5778.8748,
+        5631.5301,
+        5628.9235
+      ],
+      "after": [
+        2457.2372,
+        2451.6606,
+        2443.6655
+      ],
+      "before_median": 5631.5301,
+      "after_median": 2451.6606,
+      "change_pct": -56.465462201826824
+    }
+  },
+  "cold": {
+    "suite_host_ms": {
+      "before": [
+        6286.124,
+        6280.1854,
+        6359.0257
+      ],
+      "after": [
+        11793.7622,
+        11932.2435,
+        11791.3345
+      ],
+      "before_median": 6286.124,
+      "after_median": 11793.7622,
+      "change_pct": 87.61580586065433
+    },
+    "pipeline_compile_ms": {
+      "before": [
+        4783.8888,
+        5114.8597,
+        4885.7323
+      ],
+      "after": [
+        10683.7262,
+        10855.4326,
+        10691.1256
+      ],
+      "before_median": 4885.7323,
+      "after_median": 10691.1256,
+      "change_pct": 118.82340135582132
+    }
+  },
+  "host_crosscheck": {
+    "additional_six": {
+      "step_host_median_ms": {
+        "before": [
+          2.0031499999999998,
+          2.0186,
+          2.0064,
+          2.01885,
+          1.9985499999999998,
+          2.00655
+        ],
+        "after": [
+          1.8874,
+          1.88435,
+          1.88875,
+          1.9125,
+          1.9019,
+          1.8925
+        ],
+        "before_median": 2.006475,
+        "after_median": 1.890625,
+        "change_pct": -5.7738072988699045
+      },
+      "step_host_p95_ms": {
+        "before": [
+          2.1937,
+          2.2343,
+          2.2318,
+          2.2694,
+          2.194,
+          2.2328
+        ],
+        "after": [
+          2.0633,
+          2.0788,
+          2.1095,
+          2.1279,
+          2.124,
+          2.1107
+        ],
+        "before_median": 2.2323,
+        "after_median": 2.1101,
+        "change_pct": -5.474174618106876
+      }
+    },
+    "nine_with_original": {
+      "step_host_median_ms": {
+        "before": [
+          2.4331,
+          1.98135,
+          2.0786499999999997,
+          2.0031499999999998,
+          2.0186,
+          2.0064,
+          2.01885,
+          1.9985499999999998,
+          2.00655
+        ],
+        "after": [
+          1.9505,
+          1.9616500000000001,
+          1.9215499999999999,
+          1.8874,
+          1.88435,
+          1.88875,
+          1.9125,
+          1.9019,
+          1.8925
+        ],
+        "before_median": 2.00655,
+        "after_median": 1.9019,
+        "change_pct": -5.215419501133778
+      },
+      "step_host_p95_ms": {
+        "before": [
+          3.7668,
+          2.1176,
+          2.5843,
+          2.1937,
+          2.2343,
+          2.2318,
+          2.2694,
+          2.194,
+          2.2328
+        ],
+        "after": [
+          2.1591,
+          2.3987,
+          2.1603,
+          2.0633,
+          2.0788,
+          2.1095,
+          2.1279,
+          2.124,
+          2.1107
+        ],
+        "before_median": 2.2328,
+        "after_median": 2.124,
+        "change_pct": -4.872805446076677
+      }
+    }
+  },
+  "warm_pipeline_compile_ms": {
+    "before": [
+      4629.436199999999,
+      4525.4378,
+      4541.4595
+    ],
+    "after": [
+      1396.4743,
+      1385.5525,
+      1388.7122999999997
+    ],
+    "before_median": 4541.4595,
+    "after_median": 1388.7122999999997,
+    "change_pct": -69.4214536097922
+  },
+  "p6_spirv_per_standard_process": {
+    "cold": {
+      "hits": 17,
+      "misses": 30
+    },
+    "warm": {
+      "hits": 47,
+      "misses": 0
+    }
+  }
+}

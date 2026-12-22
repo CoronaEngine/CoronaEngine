@@ -85,7 +85,10 @@ block()
     endforeach()
 
     get_target_property(optics_links corona_optics_system LINK_LIBRARIES)
-    if(NOT "vision-all_libs" IN_LIST optics_links)
-        message(FATAL_ERROR "Optics must link the required Vision renderer")
+    get_target_property(engine_links CoronaEngine LINK_LIBRARIES)
+    get_target_property(plugin_links vision-plugins INTERFACE_LINK_LIBRARIES)
+    if(NOT "vision-main" IN_LIST optics_links OR NOT "vision-plugins" IN_LIST engine_links OR
+       NOT "vision-scene-plugins" IN_LIST plugin_links OR NOT "vision-integrator" IN_LIST plugin_links)
+        message(FATAL_ERROR "Optics requires the Vision renderer and the engine must include all scene and integrator plugins")
     endif()
 endblock()

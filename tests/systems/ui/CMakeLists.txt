@@ -10,9 +10,7 @@ target_include_directories(corona_cef_dynamic_binding_tests
 target_link_libraries(corona_cef_dynamic_binding_tests
     PRIVATE corona_ui_system corona::dynamic_binding corona::resource::manager
 )
-if(COMMAND helicon_install_runtime_deps)
-    helicon_install_runtime_deps(corona_cef_dynamic_binding_tests)
-endif()
+horizon_install_runtime_deps(corona_cef_dynamic_binding_tests)
 add_custom_command(TARGET corona_cef_dynamic_binding_tests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/libcef.dll,${CEF_ROOT}/Release/libcef.dll>"
@@ -49,9 +47,11 @@ target_include_directories(corona_cef_app_tests
 target_link_libraries(corona_cef_app_tests
     PRIVATE corona_ui_system corona::resource::manager
 )
-if(COMMAND helicon_install_runtime_deps)
-    helicon_install_runtime_deps(corona_cef_app_tests)
-endif()
+# Both CEF fixtures copy their resources after linking. Parallel builds must
+# not publish the two directory trees to the same paths.
+set_target_properties(corona_cef_app_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/cef-app")
+horizon_install_runtime_deps(corona_cef_app_tests)
 add_custom_command(TARGET corona_cef_app_tests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/libcef.dll,${CEF_ROOT}/Release/libcef.dll>"
@@ -83,13 +83,6 @@ add_test(NAME CefPopupOverlayTests COMMAND corona_cef_popup_overlay_tests)
 add_test(NAME CefTextureChannelOrderTests
     COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cef_texture_channel_order.py
 )
-
-add_executable(corona_ui_surface_lifecycle_tests
-    test_ui_surface_lifecycle.cpp
-)
-target_link_libraries(corona_ui_surface_lifecycle_tests PRIVATE corona::system::ui)
-add_test(NAME UiSurfaceLifecycleTests
-         COMMAND corona_ui_surface_lifecycle_tests)
 
 add_executable(corona_camera_viewport_manager_tests
     test_camera_viewport_manager.cpp

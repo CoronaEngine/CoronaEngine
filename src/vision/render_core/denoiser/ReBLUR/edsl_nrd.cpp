@@ -252,6 +252,14 @@ struct EdslReblur::Impl {
             default: throw std::runtime_error("EDSL REBLUR: unexpected optional resource");
         }
     }
+    // Start driver compilation while the other selected passes are recorded.
+    // Only scheduled variants are prepared. On first submission Horizon's
+    // call_once joins the work (or retries it after a failed preparation).
+    edsl::PassShader &prepared_shader(std::string_view file) {
+        auto &pass = shader(file);
+        pass.prewarm_compute();
+        return pass;
+    }
     edsl::PassShader &shader(std::string_view file) {
         if (file.find("ClassifyTiles") != file.npos) return classify;
         if (file.find("HitDistReconstruction") != file.npos) return file.find("5x5") != file.npos ? reconstruct5 : reconstruct3;
@@ -359,7 +367,7 @@ struct EdslReblur::Impl {
                     ? static_cast<const void *>(prepass_probe_initial.data()) : static_cast<const void *>(r->zeros.data()));
                 parameters.outputs.t3 = r->prepass_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << prepared_shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || common.frameIndex == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(common.frameIndex, layer, ordinal) + ".constants.bin"), std::ios::binary);
@@ -526,7 +534,7 @@ struct EdslReblur::Impl {
                 commands << r.ts_probe.texture.upload(r.zeros.data());
                 parameters.outputs.t6 = r.ts_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << prepared_shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || p.frame == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(p.frame,layer,ordinal) + ".constants.bin"), std::ios::binary);
@@ -555,10 +563,13 @@ struct EdslReblur::Impl {
                 batch.composition = *composition;
                 batch.diffuse0 = layered_batch ? r.deferred_d[0].descriptor() : r.output_d.descriptor();
                 batch.specular0 = layered_batch ? r.deferred_s[0].descriptor() : r.output_s.descriptor();
-                if (layered_batch) {
-                    batch.diffuse1 = r.deferred_d[1].descriptor(); batch.specular1 = r.deferred_s[1].descriptor();
-                    batch.diffuse2 = r.output_d.descriptor(); batch.specular2 = r.output_s.descriptor();
-                }
+                // Layer count is a runtime branch. Ocarina binds every sampled
+                // argument before dispatch, even on the single-layer DI path.
+                // Reuse the read-only output views for the inactive layers.
+                batch.diffuse1 = layered_batch ? r.deferred_d[1].descriptor() : r.output_d.descriptor();
+                batch.specular1 = layered_batch ? r.deferred_s[1].descriptor() : r.output_s.descriptor();
+                batch.diffuse2 = r.output_d.descriptor();
+                batch.specular2 = r.output_s.descriptor();
                 commands << unpack_batch(parameters, batch).dispatch(p.size);
             }
         } else if (composition) commands << unpack_compose(parameters, *composition).dispatch(p.size);

@@ -1,7 +1,7 @@
 #include "runtime.h"
+#include "gpu_kernel.h"
 #include <cstdlib>
 #include <future>
-#include <map>
 
 bool ocarina::gpu_pass_profiling_enabled() noexcept {
     const char *stage = std::getenv("VISION_STAGE_PROFILE");
@@ -11,11 +11,8 @@ bool ocarina::gpu_pass_profiling_enabled() noexcept {
 }
 
 namespace ocarina::gpu {
-struct PipelineCache {
+struct PipelineCache : Corona::Gpu::detail::KernelPipelines {
     string name;
-    std::mutex mutex;
-    std::map<string, ::ComputePipeline<>> compute;
-    std::map<string, ::RayTracePipeline<>> trace;
     // Destroy the async future before the maps. The worker borrows a stable
     // map node, never the Shader, its scene captures or the hot-reload module.
     std::future<void> preparation;
@@ -43,21 +40,11 @@ void prewarm_compute(PipelineCache &cache, const KernelVariant &variant) {
 CommandBatch dispatch(PipelineCache &cache, const KernelVariant &variant,
                       ShaderExecutionMode mode, const DispatchArguments &args, uint2 extent) {
     CommandBatch batch;
-    if (args.parts.empty()) return batch;
     const bool profile = gpu_pass_profiling_enabled();
-    std::lock_guard lock(cache.mutex);
-    auto record = [&](const auto &pipeline) {
-        for (const auto &part : args.parts) {
-            auto command = pipeline.dispatch(part.groups, part.push, args.bindings, args.uniform,
-                                             args.arguments, args.address_offset, args.pointers);
-            if (profile) batch << ProfiledDispatch{std::move(command), cache.name, extent.x, extent.y};
-            else batch << std::move(command);
-        }
-    };
-    if (mode == ShaderExecutionMode::RayTracingPipeline)
-        record(cache.trace.try_emplace(variant.key, variant.rays).first->second);
-    else
-        record(cache.compute.try_emplace(variant.key, variant.compute).first->second);
+    Corona::Gpu::detail::record_parts([&](HardwareExecutor::Command command) {
+        if (profile) batch << ProfiledDispatch{std::move(command), cache.name, extent.x, extent.y};
+        else batch << std::move(command);
+    }, cache, variant, mode, args);
     return batch;
 }
 

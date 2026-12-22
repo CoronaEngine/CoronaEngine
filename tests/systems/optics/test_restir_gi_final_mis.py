@@ -6,7 +6,7 @@ No engine build, shader compilation, rendering, or GPU work is performed.
 """
 from functools import lru_cache
 from pathlib import Path
-import shutil
+from _restir_cpu import compile_program
 import subprocess
 
 import pytest
@@ -235,14 +235,10 @@ def _binary():
                .replace('__MATERIAL_FLAGS__', flags)
                .replace('__ROUGH_EVALUATOR__', rough)
                .replace('__FINAL_COMBINATION__', source[start:end]))
-    compiler = shutil.which('g++') or shutil.which('clang++')
-    if not compiler:
-        pytest.skip('CPU production-fragment fixtures require g++ or clang++')
     TEMP.mkdir(parents=True, exist_ok=True)
     cpp, binary = TEMP / 'final_mis.cpp', TEMP / 'final_mis.exe'
     cpp.write_text(program, encoding='utf-8')
-    result = subprocess.run([compiler, '-std=c++20', '-O0', str(cpp), '-o', str(binary)], capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
+    compile_program(cpp, binary)
     return binary
 
 

@@ -16,8 +16,8 @@ add_subdirectory(tonemapper)
 add_subdirectory(denoiser)
 add_subdirectory(framebuffer)
 
-add_library(vision-plugins INTERFACE)
-target_link_libraries(vision-plugins INTERFACE
+add_library(vision-scene-plugins INTERFACE)
+target_link_libraries(vision-scene-plugins INTERFACE
         vision-shape
         vision-denoiser
         vision-lightsampler
@@ -25,8 +25,10 @@ target_link_libraries(vision-plugins INTERFACE
         vision-light
         vision-framebuffer
         vision-shadernode
-        vision-integrator
         vision-spectrum
         vision-material
         vision-medium
         vision-sampler)
+
+add_library(vision-plugins INTERFACE)
+target_link_libraries(vision-plugins INTERFACE vision-scene-plugins vision-integrator)

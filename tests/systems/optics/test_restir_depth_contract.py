@@ -142,6 +142,9 @@ int main(){
 
 
 def _json_include():
+    vendored = ROOT/'third_party/nlohmann_json/single_include'
+    if (vendored/'nlohmann/json.hpp').is_file():
+        return vendored
     commands_path = ROOT/'cmake-build-relwithdebinfo/compile_commands.json'
     if commands_path.exists():
         commands = json.loads(commands_path.read_text(encoding='utf-8'))

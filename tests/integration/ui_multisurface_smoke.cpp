@@ -9,7 +9,7 @@
 #include <systems/ui/vulk/quad_compositor.h>
 #include <systems/ui/vulk/vulkan_backend.h>
 #include <shared_data_hub.h>
-#include "../../src/systems/common/render_resource_bindings.h"
+#include <systems/common/shader_layouts.h>
 #include "../../src/systems/display/presentation_surface.h"
 
 #include <cstdlib>
@@ -26,6 +26,7 @@
 
 namespace Corona::Systems {
 struct DisplayPixelTest {
+    static auto pipeline() { return DisplaySystem::create_composite_pipeline(); }
     static auto surface(DisplaySystem& display, void* window) {
         return DisplayDetail::query_presentation_surface(window, display.displayers_.at(reinterpret_cast<uintptr_t>(window)));
     }
@@ -206,26 +207,17 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         HardwareImage output(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
         const auto ui_staging = HardwareBuffer(std::as_bytes(std::span(ui_pixels)), HardwareBuffer::Usage::StorageBuffer);
         const auto ui_receipt = upload_executor.stream() << ui_staging.copyTo(ui) << Gpu::commit();
-        ComputePipeline<composite_comp_glsl_t> pipeline;
-        pipeline.pushConsts.bgImage = scene.storeReadDescriptor();
-        pipeline.pushConsts.fgImage = ui.storeReadDescriptor();
-        pipeline.pushConsts.outputImage = output.storeWriteDescriptor();
-        pipeline.pushConsts.outputWidth = width;
-        pipeline.pushConsts.outputHeight = height;
-        pipeline.pushConsts.bgWidth = width;
-        pipeline.pushConsts.bgHeight = height;
-        pipeline.pushConsts.fgWidth = width;
-        pipeline.pushConsts.fgHeight = height;
-        pipeline.pushConsts.bgViewportX = 0;
-        pipeline.pushConsts.bgViewportY = 0;
-        pipeline.pushConsts.bgViewportWidth = width;
-        pipeline.pushConsts.bgViewportHeight = height;
-        pipeline.pushConsts.fgOpaque = 0;
-        pipeline.pushConsts.encodeOutputSrgb = shader_unorm ? 1u : 0u;
+        using namespace Corona::Gpu::Stages;
+        const auto pipeline = DisplayPixelTest::pipeline();
+        const DisplayPush params{.width = width, .height = height, .bgWidth = width, .bgHeight = height,
+                                 .fgWidth = width, .fgHeight = height, .viewportX = 0, .viewportY = 0,
+                                 .viewportWidth = width, .viewportHeight = height,
+                                 .opaque = 0, .encodeSrgb = shader_unorm ? 1u : 0u};
         upload_executor.wait(scene_receipt);
         upload_executor.wait(ui_receipt);
         const auto composite_receipt = upload_executor.stream()
-                                       << pipeline(RenderDetail::groups8(width), RenderDetail::groups8(height)) << Gpu::commit();
+                                       << pipeline.dispatch(groups8x8(width, height), parameterBytes(params),
+                                                            bindDisplay(scene, ui, output)) << Gpu::commit();
         upload_executor.wait(composite_receipt);
         HardwareDisplayer displayer(DisplayDetail::horizon_native_window(surface));
         const auto present_output = [&] {
@@ -297,7 +289,15 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 quads[0].color = frame == 4 ? ktm::fvec4(1.f, 0.f, 0.f, 1.f)
                                             : ktm::fvec4(0.f, 1.f, 0.f, 1.f);
                 backend.new_frame(surface);
-                backend.render_quads(surface, quads, width, height);
+                if (frame == 4 && test_case == "empty") {
+                    backend.render_quads(surface, {}, width, height);
+                } else if (frame == 4 && test_case == "clipped") {
+                    quads[0].has_clip = true;
+                    quads[0].clip_rect = {-9.f, -7.f, -1.f, -1.f};
+                    backend.render_quads(surface, std::span(quads).first(1), width, height);
+                } else {
+                    backend.render_quads(surface, quads, width, height);
+                }
                 backend.present_surface(surface);
             }
             display.update();
@@ -370,6 +370,12 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                expect_gray(20, 8, shader_unorm ? 0x3804 : 0x32e8, "opaque gray UI");
     }
     if (scene_only) return expect_gray(20, 8, encode_output_srgb ? 0x3800 : linear_gray, "scene without UI");
+    if (test_case == "empty" || test_case == "clipped") {
+        for (uint32_t y = 0; y < height; ++y)
+            for (uint32_t x = 0; x < width; ++x)
+                if (!expect_gray(x, y, encode_output_srgb ? 0x3800 : linear_gray, "retired UI frame")) return false;
+        return true;
+    }
     const bool scene_linear = ui_only ? expect_pixel(20, 8, {0, 0, 0, one})
                                      : expect_gray(20, 8, encode_output_srgb ? 0x3800 : linear_gray,
                                                    "scene through transparent UI");
@@ -588,7 +594,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::string(argv[1]) == "--display-pixels") return run_smoke(argv[2], false);
     if (const char* enabled = std::getenv("CORONA_RUN_GPU_SMOKE"); enabled && std::string(enabled) == "1") {
         // Isolate each window lifecycle and its renderer singleton.
-        for (const char* pixel_case : {"ui-only", "scene-only", "present-cache", "shader-srgb", "shader-unorm"}) {
+        for (const char* pixel_case : {"ui-only", "scene-only", "present-cache", "shader-srgb", "shader-unorm", "empty", "clipped"}) {
             const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--display-pixels", pixel_case, nullptr);
             if (result != 0) return result == -1 ? 1 : static_cast<int>(result);
         }

@@ -1,0 +1,27 @@
+{
+  "stage": "compute",
+  "entry": "main",
+  "profile": "spirv_1_5",
+  "local_size": [8, 8, 1],
+  "capabilities": ["RuntimeDescriptorArray", "Shader"],
+  "extensions": [],
+  "inputs": {"GlobalInvocationId": "u32x3"},
+  "outputs": {},
+  "descriptors": {
+    "images": {"binding": 0, "set": 2, "storage": "UniformConstant", "type": "storage2D<f32,Rgba16f,depth=2>[]"}
+  },
+  "push_constant": "SLANG_ParameterGroup_PushConsts_std140",
+  "blocks": {
+    "SLANG_ParameterGroup_PushConsts_std140": {
+      "inputImage": {"offset": 0, "type": "u32"},
+      "outputImage": {"offset": 4, "type": "u32"},
+      "outputWidth": {"offset": 8, "type": "u32"},
+      "outputHeight": {"offset": 12, "type": "u32"},
+      "lenticularPitch": {"offset": 16, "type": "f32"},
+      "slant": {"offset": 20, "type": "f32"},
+      "phaseOffset": {"offset": 24, "type": "f32"},
+      "parallaxScale": {"offset": 28, "type": "f32"},
+      "rgbSubpixelOffsets": {"offset": 32, "type": "f32x4"}
+    }
+  }
+}

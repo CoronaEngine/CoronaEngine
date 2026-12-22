@@ -1,29 +1,16 @@
-"""Execute production first-light support and ownership in a scalar CPU shim.
-
-Before the new helpers exist, adapters execute the existing production gate,
-target_at and prefix predicates. Red is an incorrect behavioral result, not a
-missing-symbol compilation failure. Renderer integration is checked separately.
-"""
-from functools import lru_cache
-from pathlib import Path
-import shutil
+"""Execute production first-light support and ownership in a scalar CPU shim."""
 import subprocess
+
 import pytest
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p/'src/vision').is_dir())
+from _restir_cpu import ROOT, body, compile_program
+
 RESTIR_DI = ROOT/'src/vision/render_core/integrator/restir/di'
 POLICY = ROOT/'src/vision/base/scattering/gi_ideal_glass.h'
-TEMP = ROOT/'.workspace/tmp/optics-tests/restir-first-light'
 
 
 def definition(source, signature):
-    start = source.index(signature)
-    begin = source.index('{', start)
-    depth, end = 1, begin+1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
+    return ''.join(body(source, signature))
 
 
 SHIM = r'''
@@ -62,10 +49,10 @@ void support(){
  MaterialEvaluator bsdf;
  for(float wo:{-.7f,.7f})for(float wi:{-.4f,.4f}){
   TriangleSample light{{0,0,wi}};
-  require(test_support(bsdf,{0,0,wo},light)==(wo*wi>0),"DI support must admit both reflection sides and reject transmission");
+  require(reflection_supported(bsdf,{0,0,wo},light.direction)==(wo*wi>0),"DI support must admit both reflection sides and reject transmission");
  }
  bsdf.bits=32;TriangleSample light{{0,0,1}};
- require(!test_support(bsdf,{0,0,1},light),"true discrete reflection must stay PT-owned");
+ require(!reflection_supported(bsdf,{0,0,1},light.direction),"true discrete reflection must stay PT-owned");
 }
 void targets(){
  MaterialEvaluator bsdf;
@@ -79,15 +66,15 @@ void targets(){
 void ownership(){
  for(bool t:{false,true})for(bool covered:{false,true})for(uint bounce:{0u,1u,2u,3u}){
   bool want=bounce==0||(bounce==1&&covered&&!t);
-  require(test_owned(t,covered,bounce)==want,"first transmission and uncovered reflection must remain PT-owned");
+  require(gi_camera_emission_owned_by_di(t,covered,bounce)==want,"first transmission and uncovered reflection must remain PT-owned");
   float expected=bounce==1&&!want?1.f:.375f;
-  near(test_mis(.375f,t,covered,bounce),expected,"unique first-light BSDF technique must have MIS one; later MIS unchanged");
+  near(gi_camera_emission_bsdf_weight(.375f,t,covered,bounce),expected,"unique first-light BSDF technique must have MIS one; later MIS unchanged");
  }
 }
 void prefix(){
  for(bool ideal:{false,true})for(uint depth:{1u,2u,3u,4u})for(uint branch:{5u,6u})for(bool covered:{false,true}){
   bool want=ideal&&(depth>2||(depth==2&&(branch==5||!covered)));
-  require(test_prefix(ideal,depth,branch,covered)==want,"Build must own first transmission or uncovered delta reflection");
+  require(gi_prefix_stable_emission_allowed(ideal,depth,branch,covered)==want,"Build must own first transmission or uncovered delta reflection");
  }
 }
 void corrector(){
@@ -104,50 +91,32 @@ int main(int argc,char**argv){try{std::string mode=argv[1];
 '''
 
 
-@lru_cache(None)
-def executable():
-    brdf=(RESTIR_DI/'brdf.h').read_text(encoding='utf-8-sig')
-    candidates=(RESTIR_DI/'candidates.h').read_text(encoding='utf-8-sig')
-    reuse=(RESTIR_DI/'reuse.h').read_text(encoding='utf-8-sig')
-    policy=POLICY.read_text(encoding='utf-8-sig')
-    parts=[definition(brdf,'[[nodiscard]] inline Float target_weight(')]
-    if 'inline Bool reflection_supported(' in brdf:
-        parts.append(definition(brdf,'[[nodiscard]] inline Bool reflection_supported('))
-        parts.append('bool test_support(const MaterialEvaluator&bsdf,Float3 wo,TriangleSample light){return reflection_supported(bsdf,wo,light.direction);}')
-        parts.append(definition(brdf,'[[nodiscard]] inline Float reflection_target_weight('))
-    else:
-        # Execute the exact existing candidate's support expression.
-        marker='const Bool bsdf_supported = '
-        start=candidates.index(marker)+len(marker)
-        expression=candidates[start:candidates.index(';',start)]
-        parts.append('bool test_support(const MaterialEvaluator&bsdf,Float3 wo,TriangleSample light){bool use_bsdf=!BxDFFlag::is_specular(bsdf.flag());float cosine=light.direction.z;return '+expression+';}')
-    parts.append(definition(reuse,'[[nodiscard]] inline Float target_at('))
-    for name, signature, fallback in (
-        ('owned','[[nodiscard]] inline Bool gi_camera_emission_owned_by_di(',
-         'bool gi_camera_emission_owned_by_di(bool,bool,uint bounce){return bounce<=1;}'),
-        ('mis','[[nodiscard]] inline Float gi_camera_emission_bsdf_weight(',
-         'float gi_camera_emission_bsdf_weight(float original,bool,bool,uint){return original;}')):
-        parts.append(definition(policy,signature) if signature in policy else fallback)
-    parts.extend(['bool test_owned(bool t,bool c,uint b){return gi_camera_emission_owned_by_di(t,c,b);}',
-                  'float test_mis(float original,bool t,bool c,uint b){return gi_camera_emission_bsdf_weight(original,t,c,b);}'])
-    prefix=definition(policy,'[[nodiscard]] inline Bool gi_prefix_stable_emission_allowed(')
-    parts.append(prefix)
-    argument='i,d,b,c' if 'first_reflection_covered_by_di' in prefix else 'i,d'
-    parts.append('bool test_prefix(bool i,uint d,uint b,bool c){return gi_prefix_stable_emission_allowed('+argument+');}')
+@pytest.fixture(scope="module")
+def first_light_binary(tmp_path_factory):
+    brdf = (RESTIR_DI / 'brdf.h').read_text(encoding='utf-8-sig')
+    reuse = (RESTIR_DI / 'reuse.h').read_text(encoding='utf-8-sig')
+    policy = POLICY.read_text(encoding='utf-8-sig')
+    parts = [
+        definition(brdf, '[[nodiscard]] inline Float target_weight('),
+        definition(brdf, '[[nodiscard]] inline Bool reflection_supported('),
+        definition(brdf, '[[nodiscard]] inline Float reflection_target_weight('),
+        definition(reuse, '[[nodiscard]] inline Float target_at('),
+        definition(policy, '[[nodiscard]] inline Bool gi_camera_emission_owned_by_di('),
+        definition(policy, '[[nodiscard]] inline Float gi_camera_emission_bsdf_weight('),
+        definition(policy, '[[nodiscard]] inline Bool gi_prefix_stable_emission_allowed('),
+    ]
     corrector=(ROOT/'src/vision/base/integral/integrator.h').read_text(encoding='utf-8-sig')
     program=SHIM.replace('__DEFINITIONS__','\n'.join(parts)).replace('__CORRECTOR__',
         definition(corrector,'[[nodiscard]] Float correct_bsdf_weight('))
-    compiler=shutil.which('g++')
-    if not compiler:pytest.skip('g++ required for production CPU fixture')
-    TEMP.mkdir(parents=True,exist_ok=True)
-    source=TEMP/'first_light.cpp';binary=TEMP/'first_light.exe'
-    source.write_text(program)
-    result=subprocess.run([compiler,'-std=c++20','-O2',str(source),'-o',str(binary)],text=True,capture_output=True)
-    assert result.returncode==0,result.stdout+result.stderr
+    directory = tmp_path_factory.mktemp("restir-first-light")
+    source, binary = directory / 'first_light.cpp', directory / 'first_light.exe'
+    source.write_text(program, encoding='utf-8')
+    compile_program(source, binary)
     return binary
 
 
 @pytest.mark.parametrize('mode',['support','targets','ownership','prefix','corrector'])
-def test_production_first_light(mode):
-    result=subprocess.run([str(executable()),mode],text=True,capture_output=True)
+def test_production_first_light(first_light_binary, mode):
+    result=subprocess.run([str(first_light_binary), mode],text=True,capture_output=True)
     assert result.returncode==0,result.stdout+result.stderr
+    assert result.stdout.strip() == f'PASS production {mode}'

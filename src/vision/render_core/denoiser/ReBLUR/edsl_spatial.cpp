@@ -105,7 +105,7 @@ inline void kernel_basis(Float3 D, Float3 N, Float3 &T, Float3 &B) {
     T = make_float3(ocarina::fma(c * N.x, a, -1.f), sz * b, c);
     B = make_float3(b, ocarina::fma(N.y, ya, -sz), N.y);
     $if(abs(dot(D, N)) < .999f) {
-        Float3 R = NrdArithmetic::nrd_reflect(-D, N);
+        Float3 R = nrd_reflect(-D, N);
         T = normalize(cross(N, R));
         B = cross(R, T);
     };
@@ -172,7 +172,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
             if (specular) {
                 if (stage == 0u && prepass_probe == 3u) {
                     Float factor = GetSpecularDominantFactor(abs(dot(Nv, Vv)), roughness);
-                    probe_reflection = NrdArithmetic::nrd_reflect(-Vv, Nv);
+                    probe_reflection = nrd_reflect(-Vv, Nv);
                     probe_mixed = Lerp(Nv, probe_reflection, factor);
                     Dv = make_float4(normalize(probe_mixed), factor);
                 } else if (stage == 0u) {

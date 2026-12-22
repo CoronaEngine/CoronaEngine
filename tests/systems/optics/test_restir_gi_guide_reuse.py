@@ -4,10 +4,9 @@ The production helpers compile with scalar host types. No alternate codec,
 renderer build, shader compiler or GPU is used by this test.
 """
 from pathlib import Path
-import shutil
+from _restir_cpu import compile_program
 import subprocess
 import tempfile
-from unittest import SkipTest
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "src/vision/render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
@@ -152,17 +151,12 @@ int main(){
     }catch(const std::exception&error){std::cerr<<error.what()<<'\n';return 1;}
 }
 '''.replace("PRODUCTION_HELPERS", helpers).replace("EXTRA_HELPERS", extra_helpers).replace("EXTRA_CHECKS", extra_checks)
-    compiler = shutil.which("g++") or shutil.which("clang++")
-    if not compiler:
-        raise SkipTest("A C++20 compiler is required for the real overlay codec test")
     TEMP.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TEMP) as temporary:
         directory = Path(temporary)
         cpp, exe = directory / "overlay.cpp", directory / "overlay.exe"
         cpp.write_text(program, encoding="utf-8")
-        result = subprocess.run([compiler, "-std=c++20", "-O2", str(cpp), "-o", str(exe)],
-                                capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
+        compile_program(cpp, exe)
         result = subprocess.run([str(exe)], capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert "PASS PT terminal overlay:" in result.stdout, result.stdout

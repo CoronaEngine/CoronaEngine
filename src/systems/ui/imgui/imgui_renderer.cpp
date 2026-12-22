@@ -1,4 +1,5 @@
 #include <systems/ui/imgui/imgui_renderer.h>
+#include <systems/common/shader_layouts.h>
 #include <systems/ui/vulk/vulkan_backend.h>
 
 #include "imgui_draw_packet.h"
@@ -52,7 +53,7 @@ void ImGuiRenderer::shutdown() {
 }
 
 bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& resources,
-    RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
+    const RasterPipeline<>& pipeline,
     std::uint32_t width, std::uint32_t height) {
     if (!font_image_ || width == 0 || height == 0 || data.DisplaySize.x <= 0 || data.DisplaySize.y <= 0) return false;
     auto packet = UI::build_imgui_draw_packet(data, width, height);
@@ -76,46 +77,35 @@ bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& reso
     // buffer is modified while Horizon can still read it.
     if (!upload_geometry(frame.vertices, vertices, sizeof(UI::ImGuiGpuVertex), HardwareBuffer::Usage::VertexBuffer) ||
         !upload_geometry(frame.indices, indices, sizeof(ImDrawIdx), HardwareBuffer::Usage::IndexBuffer)) return false;
-    pipeline.outColor = resources.render_target;
+    ::RasterPipeline<>::DrawInfo draw{resources.render_target, {}, frame.vertices, frame.indices};
+    draw.index32 = sizeof(ImDrawIdx) == 4;
+    draw.clear = true;
+    draw.clearColor = {0, 0, 0, 0};
     auto stream = resources.executor.stream();
-    bool load = false;
     std::unordered_set<ImTextureID> retained;
-    using Pipeline = RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>;
-    struct Float2 { float x, y; };
-    struct Float4 { float x, y, z, w; };
-    for (std::size_t i = 0; i < packet.commands.size(); ++i) {
-        const auto& command = packet.commands[i];
+    for (const auto& command : packet.commands) {
         if (command.source_command) {
             if (command.source_command->UserCallback != ImDrawCallback_ResetRenderState)
                 command.source_command->UserCallback(command.source_list, command.source_command);
-            pipeline.outColor = resources.render_target;
             continue;
         }
         const HardwareImage* texture = nullptr;
         if (command.texture == font_texture_id_) texture = &font_image_;
         else texture = UI::BrowserManager::instance().get_texture_image(command.texture);
-        if (!texture) continue;  // A retired/unknown ID must not silently become a font texture.
+        if (!texture || !*texture) continue;  // A retired/unknown ID must not silently become a font texture.
         if (retained.insert(command.texture).second && command.texture != font_texture_id_) {
             const auto ready = UI::BrowserManager::instance().get_texture_upload_receipt(command.texture);
             if (ready.serial) resources.executor.wait(ready);
         }
-        pipeline.draw.scale = packet.scale;
-        pipeline.draw.translate = packet.translate;
-        pipeline.draw.clipRect = command.clip;
-        pipeline.draw.textureIndex = texture->storeSampledDescriptor();
-        const std::array packets{::HeliconRasterPipeline<>::IndirectPacket{
-            .vertexCount=command.count,.instanceCount=1,.firstIndex=command.first_index,.baseVertex=command.vertex_offset}};
-        const auto packet_bytes = sizeof(::HeliconRasterPipeline<>::IndirectPacket);
-        auto &indirect_slots = frame.indirect;
-        if (indirect_slots.size() <= i) indirect_slots.emplace_back();
-        auto &indirect = indirect_slots[static_cast<std::size_t>(i)];
-        if (!indirect || indirect.getElementCount() * indirect.getElementSize() < packet_bytes) {
-            indirect = ::HardwareBuffer(1, packet_bytes, ::HardwareBuffer::Usage::RasterIndirect);
-        }
-        if (!indirect.copyFromData(packets.data(), packet_bytes)) return false;
-        stream << pipeline(frame.vertices, frame.indices, indirect, 1, {}, {}, {},
-                           ::RasterPipeline<>::Pass{.loadColor=load});
-        load = true;
+        const Gpu::Stages::DrawUniforms uniforms{
+            {packet.scale[0], packet.scale[1]}, {packet.translate[0], packet.translate[1]},
+            {command.clip[0], command.clip[1], command.clip[2], command.clip[3]}};
+        draw.indexCount = command.count;
+        draw.firstIndex = command.first_index;
+        draw.vertexOffset = command.vertex_offset;
+        stream << pipeline.drawIndexed(draw, {}, Gpu::Stages::sampledTexture(*texture),
+                                       Gpu::Stages::parameterBytes(uniforms));
+        draw.clear = false;
     }
     frame.receipt = stream << Gpu::commit();
     resources.last_receipt = frame.receipt;

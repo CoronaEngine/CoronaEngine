@@ -94,6 +94,18 @@ void test_two_frames_is_a_diagnostic_threshold_not_a_wait_limit() {
     CHECK(kDefaultNoProgressBudgetMs == 10'000);
     CHECK(channel.no_progress_budget() == std::chrono::milliseconds{kDefaultNoProgressBudgetMs});
 
+    const auto beat = channel.heartbeat();
+    channel.mark_view_preparation();
+    channel.mark_view_preparation();
+    CHECK(channel.heartbeat() == beat);
+    CHECK(channel.no_progress_budget() == 120s);
+    channel.set_no_progress_budget(123ms);
+    CHECK(channel.no_progress_budget() == 123ms);
+    channel.clear_no_progress_budget_override();
+    CHECK(channel.no_progress_budget() == 120s);
+    channel.publish_tick_boundary();
+    CHECK(channel.no_progress_budget() == 10s);
+
     // 帧周期只改诊断阈值，预算不动。
     channel.set_tick_period(std::chrono::microseconds{1'000'000 / 30});
     CHECK(channel.slow_wait_diagnostic_threshold() == 67ms);

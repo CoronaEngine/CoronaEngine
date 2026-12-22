@@ -139,7 +139,7 @@ function(corona_add_engine_app)
         )
     endforeach()
     # corona_add_host_program already deploys the installed Horizon Slang
-    # builtins beside the executable via helicon_install_runtime_deps().
+    # builtins beside the executable via horizon_install_runtime_deps().
     add_dependencies(corona_engine corona_engine_vision_runtime)
 
     add_custom_command(TARGET corona_engine POST_BUILD
