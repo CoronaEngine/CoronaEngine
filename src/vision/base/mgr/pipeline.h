@@ -158,7 +158,7 @@ public:
     }
     virtual void display(double dt) noexcept;
     // The external presenter consumes FrameBuffer::display_source_buffer().
-    // Only this call may leave the standalone view texture untouched.
+    // Embedded views may release their texture here. Call display() before final_picture().
     void display_linear(double dt) noexcept;
     [[nodiscard]] bool linear_display_only() const noexcept { return linear_display_only_; }
     virtual void render(double dt) noexcept = 0;

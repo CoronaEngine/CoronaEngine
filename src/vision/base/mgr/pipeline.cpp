@@ -148,7 +148,6 @@ bool Pipeline::create_view_context(uint64_t view_id, uint2 resolution, string_vi
                        view_id, output_desc_.denoise);
         renderer().prepare(scene_view_);
         upload_scene_bindless_array();
-        frame_buffer()->prepare_view_texture();
         sync_output_denoise();
         compile();
         upload_bindless_array();
@@ -493,7 +492,8 @@ void Pipeline::upload_data() noexcept {
 
 void Pipeline::commit_command() noexcept {
     activate_global_context();
-    if (!linear_display_only_ && should_gamma_correct_for_display(output_desc_, window_)) {
+    if (!linear_display_only_ && should_gamma_correct_for_display(output_desc_, window_) &&
+        frame_buffer()->view_texture().valid()) {
         integrator()->submit_display_pass(stream_, renderer().frame_buffer()->gamma_correct());
     }
     stream_ << synchronize();
@@ -509,6 +509,16 @@ void Pipeline::display_linear(double dt) noexcept {
 
 void Pipeline::display(double dt) noexcept {
     activate_global_context();
+    if (active_renderer_ != &renderer_) {
+        // The editor reads the linear buffer directly. The previous display
+        // completed in commit_command before we can retire its screenshot image.
+        auto &image = frame_buffer()->view_texture();
+        if (linear_display_only_) {
+            if (image.valid()) image = {};
+        } else if (!image.valid()) {
+            frame_buffer()->prepare_view_texture();
+        }
+    }
     delta_time_ = dt;
     total_time_ += dt;
     Clock clk;
