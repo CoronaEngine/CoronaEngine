@@ -1675,6 +1675,7 @@ void ReSTIRGI::set_compact_radiance(bool compact, bool retain_raw) noexcept {
             allocate_bypass();
             prepare_proposals();
             if (reservoirs_.has_registered()) allocate_reservoirs();
+            prepare_prefix_planes();
         }
     }
     if (!compatible_runtime()) radiance_->set_name(radiance_->name() + runtime_suffix);
@@ -1751,14 +1752,30 @@ void ReSTIRGI::prepare_proposals() noexcept {
     restir_gi_proposals_.upload_immediately(proposals.data());
 }
 
+bool ReSTIRGI::compact_prefix() const noexcept {
+    // retain_raw_ covers standalone GI and original plane readback. Non-fused
+    // guide generation also needs the full virtual position.
+    if (retain_raw_) return false;
+    auto enabled = [](const char *name) {
+        const char *value = std::getenv(name);
+        return !value || string_view(value) != "0";
+    };
+    return enabled("REBLUR_FUSE_GUIDES") && enabled("REBLUR_COMPACT_GUIDE_CACHE");
+}
+
+void ReSTIRGI::prepare_prefix_planes() noexcept {
+    const size_t stride = compact_prefix() ? sizeof(ReSTIRGICompactPrefix) : sizeof(ReSTIRGIPrefixPlane);
+    const size_t count = size_t(pipeline()->pixel_num()) * StablePlaneCount * (stride / sizeof(uint4));
+    restir_gi_prefix_planes_.super() = device().create_buffer<uint4>(count, "ReSTIR shared stable planes x3");
+    restir_gi_prefix_planes_.register_self();
+}
+
 void ReSTIRGI::prepare_restir_gi_candidate_buffers() noexcept {
     const uint pixels = pipeline()->pixel_num();
     if (path_cost::enabled()) path_work_counters_ = device().create_buffer<path_cost::PathWorkCounters>(pixels, "GI Fill work counters");
     prepare_proposals();
     allocate_bypass();
-    restir_gi_prefix_planes_.super() = device().create_buffer<ReSTIRGIPrefixPlane>(pixels * 3u,
-        "ReSTIR shared stable planes x3");
-    restir_gi_prefix_planes_.register_self();
+    prepare_prefix_planes();
     restir_gi_prefix_headers_.super() = device().create_buffer<uint2>(pixels,
         "ReSTIR shared stable plane headers");
     restir_gi_prefix_headers_.register_self();

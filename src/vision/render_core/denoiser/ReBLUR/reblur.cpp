@@ -13,6 +13,9 @@
 
 namespace vision::reblur {
 namespace {
+constexpr uint PreparedPrefix = 2u;
+constexpr uint PreparedCompactPrefix = 3u;
+
 #ifdef VISION_REBLUR_EDSL
 bool reblur_option_enabled(const char *name) {
     const char *value = std::getenv(name);
@@ -177,8 +180,8 @@ void ReBLUR::compile() noexcept {
             if constexpr (!std::is_same_v<Param, GuideParam>) edsl::emit_pack_pixel(parameters.pack, guide, repaired_hits);
 #endif
         };
-        auto publish_prefix = [&] {
-            auto guide = restir_gi::load_pt_reblur_guide(p.prepared_prefix,
+        auto publish_prefix = [&](const auto &planes) {
+            auto guide = restir_gi::load_pt_reblur_guide(planes,
                 restir_gi::PrefixHeaders{p.prepared_headers}, p.prepared_motion_y,
                 Uint2{dispatch_idx().xy()}, Uint2{p.size}, Uint{p.prepared_plane}, [&](const Uint &instance) -> Uint {
                     // Only the full diagnostic guide stores material identity.
@@ -190,11 +193,17 @@ void ReBLUR::compile() noexcept {
         // Select the fused GI kernel on the host so it contains no material
         // evaluator or guide ray queries. Standalone preparation handles all inputs.
         if (prefix_only) {
-            publish_prefix();
+            if constexpr (compact) {
+                $if(p.prepared == PreparedCompactPrefix) {
+                    publish_prefix(restir_gi::CompactTerminals{p.compact_prefix});
+                    $return();
+                };
+            }
+            publish_prefix(p.prepared_prefix);
             return;
         }
         if constexpr (std::is_same_v<Param, GuideParam>) {
-            $if(p.prepared == 2u) { publish_prefix(); $return(); };
+            $if(p.prepared == PreparedPrefix) { publish_prefix(p.prepared_prefix); $return(); };
         }
         $if(p.prepared != 0u) {
             publish_guide(p.prepared_guides.read(i));
@@ -396,8 +405,17 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     gp.output = borrow_guide ? input.reblur_guide_scratch : filter_->guides().descriptor();
     gp.diffuse = input.lobe_signals.diffuse_radiance_hitdist.descriptor();
     gp.specular = input.lobe_signals.specular_radiance_hitdist.descriptor();
-    gp.prepared = input.prepared_reblur_prefix.size() != 0u ? 2u : uint(input.prepared_reblur_guides.size() != 0u);
-    gp.prepared_prefix = input.prepared_reblur_prefix.view_as<ReSTIRGIPrefixPlane>().descriptor();
+    const auto &prefix = input.prepared_reblur_prefix;
+    gp.prepared = uint(input.prepared_reblur_guides.size() != 0u);
+    if (prefix.size() != 0u) {
+        if (prefix.size() == size_t(gp.size.x) * gp.size.y * input.layer_count * sizeof(ReSTIRGICompactPrefix)) {
+            gp.prepared = PreparedCompactPrefix;
+            gp.compact_prefix = prefix.view_as<ReSTIRGICompactPrefix>().descriptor();
+        } else {
+            gp.prepared = PreparedPrefix;
+            gp.prepared_prefix = prefix.view_as<ReSTIRGIPrefixPlane>().descriptor();
+        }
+    }
     gp.prepared_headers = input.prepared_reblur_headers.descriptor();
     gp.prepared_motion_y = input.prepared_reblur_motion_y.descriptor();
     gp.prepared_plane = input.layer_index;
@@ -442,7 +460,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         ReblurDispatcher::PackCommand prepare_and_pack;
         if (fuse_guides_) prepare_and_pack = [this, gp](const edsl::Dispatch &parameters) {
             GuidePackParam fused; fused.guide = gp; fused.pack = parameters;
-            auto &pack = gp.prepared == 2u ? pack_prefix_ : prepare_and_pack_;
+            auto &pack = gp.prepared >= PreparedPrefix ? pack_prefix_ : prepare_and_pack_;
             return pack(fused).dispatch(gp.size);
         };
         edsl::ComposeParam composition;
@@ -458,7 +476,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
             reblur_option_enabled("REBLUR_COMPOSE_IN_UNPACK") &&
             input.channel_kind == RealTimeDenoiseInput::ChannelKind::DirectIndirect;
         edsl::RestirComposeParam plane;
-        const bool restir = can_compose && gp.prepared == 2u && input.layer_count == StablePlaneCount &&
+        const bool restir = can_compose && gp.prepared >= PreparedPrefix && input.layer_count == StablePlaneCount &&
             input.prepared_reblur_bypass.size() == pixels;
         if (restir) {
             plane.bypass = input.prepared_reblur_bypass.descriptor();

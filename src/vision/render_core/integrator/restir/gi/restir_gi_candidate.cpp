@@ -111,6 +111,42 @@ Uint2 pack_motion(const Var<ReSTIRGICameraParam> &camera, const Float3 &position
 
 }// namespace
 
+void PrefixStorage::enqueue(const Uint &plane, const ReSTIRGIPrefixPlaneVar &node) const noexcept {
+    if (!compact) {
+        write(plane, node);
+        return;
+    }
+    // The two split children are queued and consumed by this same pixel.
+    // Until a child terminates, its motion Y slot stores its FP32 eta scale.
+    denoiser.write_motion_y(dispatch_id(), plane, as<float>(Uint{node.interiors_branch.x}));
+    Uint control = node.interiors_branch.z | (cast<uint>(node.direction_vertex.w) << 9u) |
+                   ((node.interiors_branch.w & PrefixDominantBit) << 4u) |
+                   (node.interiors_branch.y << 13u);
+    ReSTIRGICompactPrefixVar p;
+    p.hit_words = node.hit_words;
+    p.origin_depth = node.origin_distance;
+    p.direction_vertex = make_float4(node.direction_vertex.xyz(), cast<float>(control));
+    p.throughput_flags = node.throughput_flags;
+    p.controls = as<uint4>(Float4{node.virtual_position});
+    compact_planes.write(plane * pixel_count + dispatch_id(), p);
+}
+
+ReSTIRGIPrefixPlaneVar PrefixStorage::dequeue(const Uint &plane) const noexcept {
+    if (!compact) return read(plane);
+    Uint address = plane * pixel_count + dispatch_id();
+    auto p = compact_planes.read(address);
+    Uint control = cast<uint>(p.direction_vertex.w);
+    ReSTIRGIPrefixPlaneVar node;
+    node.hit_words = p.hit_words;
+    node.origin_distance = p.origin_depth;
+    node.direction_vertex = make_float4(p.direction_vertex.xyz(), cast<float>((control >> 9u) & 7u));
+    node.throughput_flags = p.throughput_flags;
+    node.virtual_position = as<float4>(Uint4{p.controls});
+    node.interiors_branch = make_uint4(as<uint>(denoiser.motion_y->read(address)),
+        (control >> 13u) & 1u, control & 0x1ffu, (control >> 4u) & PrefixDominantBit);
+    return node;
+}
+
 Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &di_active,
                        const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
                        ReSTIRGIPrefixAuxVar &aux, bool reuse_camera_hit) noexcept {
@@ -133,7 +169,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                                      Uint{1u}, Bool{true}, Bool{true}, Float{1.f}, identity());
     Uint limit = min(env.integrator()->runtime_suffix_depth() + 1u, PrefixVertexLimit);
     auto trace_plane = [&](const Uint &plane, bool camera_plane) {
-        auto queued = camera_plane ? first_plane : storage.read(plane);
+        auto queued = camera_plane ? first_plane : storage.dequeue(plane);
         Float4x4 matrix = unpack_transform(queued);
         Float3 beta = queued.throughput_flags.xyz();
         Float eta_scale = as<float>(queued.interiors_branch.x);
@@ -227,7 +263,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                                 auto next_matrix = transform_frame(matrix, bsdf.shading_frame().x,
                                     bsdf.shading_frame().y, bsdf.shading_frame().z,
                                     lobe.wi, ray->direction(), lobe.transmission);
-                                storage.write(Uint{k + 1u}, make_pt_plane(it.spawn_ray(lobe.wi),
+                                storage.enqueue(Uint{k + 1u}, make_pt_plane(it.spawn_ray(lobe.wi),
                                     beta * lobe.weight.vec3(), depth, travelled, (branch << 2u) | (k + 1u),
                                     Bool{k == 0u}, next_ideal_path, eta_scale * sqr(lobe.eta), next_matrix));
                                 header[k + 1u] = PrefixQueued;

@@ -87,7 +87,7 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<float4> restir_gi_bypass_{pipeline()->bindless_array()};
     SP<restir_gi::NativeLightSampler> restir_gi_lights_;
     SP<restir_gi::StandardMaterialInputs> restir_gi_materials_;
-    RegistrableBuffer<ReSTIRGIPrefixPlane> restir_gi_prefix_planes_{pipeline()->bindless_array()};
+    RegistrableBuffer<uint4> restir_gi_prefix_planes_{pipeline()->bindless_array()};
     RegistrableBuffer<uint2> restir_gi_prefix_headers_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
@@ -120,7 +120,9 @@ public:
         // Build and Fill reuse their kernels after a resize. Each dispatch
         // covers the current image, which is the stride between plane layers.
         const Uint2 extent = dispatch_dim().xy();
-        return {bindings.buffer_var<ReSTIRGIPrefixPlane>(restir_gi_prefix_planes_.index_var()),
+        const Uint slot = restir_gi_prefix_planes_.index_var();
+        return {bindings.buffer_var<ReSTIRGIPrefixPlane>(slot),
+                bindings.buffer_var<ReSTIRGICompactPrefix>(slot), compact_prefix(),
                 {bindings.buffer_var<uint2>(restir_gi_prefix_headers_.index_var())},
                 bindings.buffer_var<float4>(restir_gi_prefix_stable_.index_var()), extent.x * extent.y, native_reblur_storage()};
     }
@@ -129,6 +131,8 @@ private:
     void allocate_compact_radiance() noexcept;
     void allocate_bypass() noexcept;
     void prepare_proposals() noexcept;
+    [[nodiscard]] bool compact_prefix() const noexcept;
+    void prepare_prefix_planes() noexcept;
     void prepare_restir_gi_candidate_buffers() noexcept;
     void prepare_native_reblur_buffers() noexcept;
 

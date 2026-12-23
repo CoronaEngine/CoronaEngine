@@ -15,17 +15,27 @@ struct ReSTIRGIPrefixPlane {
     uint4 interiors_branch{}; // PT path: etaScale bits, incoming ideal-path flag, branch, flags
     float4 virtual_position{};
 };
+// The native compact guide has explicit depth motion. It needs view Z,
+// but not the terminal's distance or virtual XYZ after Build.
+struct ReSTIRGICompactPrefix {
+    uint4 hit_words{};
+    float4 origin_depth{}, direction_vertex{}, throughput_flags{};
+    uint4 controls{};
+};
 struct ReSTIRGIPrefixAux {
     array<float, 3> prefix_throughput{}; // Fill's sampled GI beta, full FP32
     uint di_throughput{}; // deterministic Build beta, R11G11B10
     uint2 packed_motion{}; // binary16 XYZ motion, then 2 plane bits and 1 DI reflection bit
 };
 static_assert(sizeof(ReSTIRGIPrefixPlane) == 96u);
+static_assert(sizeof(ReSTIRGICompactPrefix) == 80u);
 static_assert(sizeof(ReSTIRGIPrefixAux) == 24u);
 }
 VISION_GPU_PARAMS(vision, ReSTIRGICameraParam, columns) {};
 OC_STRUCT(vision, ReSTIRGIPrefixPlane, hit_words, origin_distance, direction_vertex,
           throughput_flags, interiors_branch, virtual_position) {};
+OC_STRUCT(vision, ReSTIRGICompactPrefix, hit_words, origin_depth, direction_vertex,
+          throughput_flags, controls) {};
 OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput, di_throughput, packed_motion) {};
 
 namespace vision::restir_gi {
@@ -148,17 +158,53 @@ inline void pt_prefix_store_guide(ReSTIRGIPrefixPlaneVar &node, const reblur::Gu
     return guide;
 }
 
+[[nodiscard]] inline ReSTIRGIPrefixPlaneVar unpack_terminal(const ReSTIRGICompactPrefixVar &p) noexcept {
+    ReSTIRGIPrefixPlaneVar node;
+    node.hit_words = p.hit_words;
+    node.origin_distance = p.origin_depth;
+    node.direction_vertex = p.direction_vertex;
+    node.throughput_flags = p.throughput_flags;
+    node.interiors_branch = p.controls;
+    node.virtual_position = make_float4(0.f, 0.f, 0.f, p.origin_depth.w);
+    return node;
+}
+
+template<typename Buffer>
+struct CompactTerminals {
+    const Buffer &planes;
+    [[nodiscard]] ReSTIRGIPrefixPlaneVar read(const Uint &index) const noexcept {
+        return unpack_terminal(planes.read(index));
+    }
+};
+template<typename Buffer>
+CompactTerminals(const Buffer &) -> CompactTerminals<Buffer>;
+
 struct PrefixStorage {
     mutable ocarina::BindlessArrayBuffer<ReSTIRGIPrefixPlane> planes;
+    mutable ocarina::BindlessArrayBuffer<ReSTIRGICompactPrefix> compact_planes;
+    bool compact;
     mutable PrefixHeaders<ocarina::BindlessArrayBuffer<uint2>> headers;
     mutable ocarina::BindlessArrayBuffer<float4> stable_radiance;
     Uint pixel_count;
     NativeReblurStorage denoiser;
     [[nodiscard]] ReSTIRGIPrefixPlaneVar read(const Uint &plane, const Uint &pixel = dispatch_id()) const noexcept {
+        if (compact) return unpack_terminal(compact_planes.read(plane * pixel_count + pixel));
         return planes.read(plane * pixel_count + pixel);
     }
     void write(const Uint &plane, const ReSTIRGIPrefixPlaneVar &value) const noexcept {
-        planes.write(plane * pixel_count + dispatch_id(), value);
+        if (!compact) {
+            planes.write(plane * pixel_count + dispatch_id(), value);
+            return;
+        }
+        ReSTIRGICompactPrefixVar p;
+        p.hit_words = value.hit_words;
+        p.origin_depth = make_float4(value.origin_distance.xyz(), value.virtual_position.w);
+        p.direction_vertex = value.direction_vertex;
+        p.throughput_flags = value.throughput_flags;
+        p.controls = value.interiors_branch;
+        compact_planes.write(plane * pixel_count + dispatch_id(), p);
     }
+    void enqueue(const Uint &plane, const ReSTIRGIPrefixPlaneVar &node) const noexcept;
+    [[nodiscard]] ReSTIRGIPrefixPlaneVar dequeue(const Uint &plane) const noexcept;
 };
 }

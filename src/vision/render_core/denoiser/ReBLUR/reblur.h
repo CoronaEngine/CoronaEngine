@@ -29,6 +29,7 @@ struct GuideParam {
     ocarina::Buffer<float4> diffuse, specular;
     ocarina::Buffer<Guide> prepared_guides;
     ocarina::Buffer<ReSTIRGIPrefixPlane> prepared_prefix;
+    ocarina::Buffer<ReSTIRGICompactPrefix> compact_prefix;
     ocarina::Buffer<uint2> prepared_headers;
     ocarina::Buffer<float> prepared_motion_y;
     uint prepared_plane{};
@@ -46,7 +47,7 @@ struct GuidePackParam {
 };
 #endif
 }
-VISION_GPU_PARAMS(vision::reblur, GuideParam, visibility, planes, surfaces, extensions, motion, motion_depth, has_motion_depth, output, diffuse, specular, prepared_guides, prepared_prefix, prepared_headers, prepared_motion_y, prepared_plane, size, layered, stable, frame, prepared) {};
+VISION_GPU_PARAMS(vision::reblur, GuideParam, visibility, planes, surfaces, extensions, motion, motion_depth, has_motion_depth, output, diffuse, specular, prepared_guides, prepared_prefix, compact_prefix, prepared_headers, prepared_motion_y, prepared_plane, size, layered, stable, frame, prepared) {};
 VISION_GPU_PARAMS(vision::reblur, PublishParam, diffuse, specular, bypass, direct, indirect) {};
 #ifdef VISION_REBLUR_EDSL
 VISION_GPU_PARAMS(vision::reblur, GuidePackParam, guide, pack) {};
