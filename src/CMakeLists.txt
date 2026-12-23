@@ -77,22 +77,6 @@ target_include_directories(CoronaEngine PUBLIC
         ${PROJECT_SOURCE_DIR}/src/sdk
 )
 
-# CoronaEngine's public system headers include Helicon-generated shader headers.
-# Keep those generated roots direct and early for this target so stale transitive
-# include roots cannot shadow the system-owned shaders/... paths.
-target_include_directories(CoronaEngine BEFORE PUBLIC
-        ${CMAKE_BINARY_DIR}/src/systems/display/generated_shaders
-        ${CMAKE_BINARY_DIR}/src/systems/optics/generated_shaders
-)
-
-if(TARGET corona_display_system_shaders)
-    add_dependencies(CoronaEngine corona_display_system_shaders)
-endif()
-
-if(TARGET corona_optics_system_shaders)
-    add_dependencies(CoronaEngine corona_optics_system_shaders)
-endif()
-
 # 链接依赖
 set(_corona_core_links
         corona::engine::kernel

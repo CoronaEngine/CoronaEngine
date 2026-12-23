@@ -15,18 +15,17 @@ macro(corona_add_horizon_workspace)
             "bootstrap so the pinned Horizon package is built and installed first.")
     endif()
 
-    # The parent consumes only the namespaced package targets. Horizon is
-    # built and installed as its own CMake project (see build_tools/horizon_package.py);
-    # it is no longer added to this project through add_subdirectory().
+    # A cached Horizon_DIR takes precedence over PATHS, even with NO_DEFAULT_PATH.
+    set(Horizon_DIR "${_corona_horizon_package}/lib/cmake/Horizon" CACHE PATH "CoronaEngine Horizon package" FORCE)
     find_package(Horizon CONFIG REQUIRED
         PATHS "${_corona_horizon_package}"
         NO_DEFAULT_PATH)
 
     foreach(_required_target IN ITEMS
             Horizon::Horizon
-            Horizon::Helicon
             Horizon::logging
             Horizon::ocarina
+            Horizon::ocarina_shader_header
             Horizon::ocarina-core
             Horizon::ocarina-native
             Horizon::ocarina-include
@@ -38,7 +37,7 @@ macro(corona_add_horizon_workspace)
         if(NOT TARGET "${_required_target}")
             message(FATAL_ERROR
                 "Horizon package at ${_corona_horizon_package} is missing required target "
-                "'${_required_target}'. Rebuild the package with Ocarina and tools enabled.")
+                "'${_required_target}'. Rebuild the package with Ocarina enabled.")
         endif()
     endforeach()
 

@@ -5,11 +5,6 @@
 #include <concurrency/thread_pool.h>
 #include <core/gpu.h>
 
-#include <Codegen/BuiltinVariate.h>
-#include <Codegen/ControlFlows.h>
-#include <Codegen/CustomLibrary.h>
-#include <Codegen/TypeAlias.h>
-
 #include <algorithm>
 #include <cmath>
 #include <exception>
@@ -25,7 +20,21 @@
 namespace Corona::Systems {
 namespace {
 namespace M = GpuCollisionMath;
-using namespace EmbeddedShader;
+using ocarina::abs;
+using ocarina::Bool;
+using ocarina::BufferVar;
+using ocarina::cos;
+using ocarina::dispatch_id;
+using ocarina::Float;
+using ocarina::Float4;
+using ocarina::max;
+using ocarina::min;
+using ocarina::sin;
+using ocarina::sqrt;
+using ocarina::Uint;
+using Floats = ocarina::Buffer<float>;
+using UInts = ocarina::Buffer<std::uint32_t>;
+
 constexpr std::uint32_t threads = 64, fan = 8, record_size = 12, node_size = 14, bounds_size = 7;
 constexpr std::uint32_t max_items = threads * 65535u;
 constexpr std::uint32_t contact_page_size = 65536;
@@ -49,122 +58,79 @@ HardwareBuffer upload(std::span<const T> data) {
 }
 template <class T>
 HardwareBuffer upload(const std::vector<T>& data) { return upload(std::span<const T>(data)); }
-void launch(auto& stream, ComputePipeline<>& pipeline, std::uint32_t n) {
-    if (n) {
-        GpuPerformance::record_dispatch();
-        stream << pipeline((n + threads - 1u) / threads, 1);
-    }
+
+M::Vec3 load3(const BufferVar<float>& data, const Uint& base) {
+    return {data.read(base, false), data.read(base + 1u, false), data.read(base + 2u, false)};
 }
 
-// Proxies and the HardwareBuffer objects they point at have stable addresses.
-template <class T>
-struct Binding {
-    HardwareBuffer handle;
-    EmbeddedShader::Array<T> values;
-    void bind(const HardwareBuffer& b) {
-        handle = b;
-        values = handle;
-    }
-};
-using Floats = Binding<float>;
-using UInts = Binding<std::uint32_t>;
-
-M::Vec3 load3(EmbeddedShader::Array<float>& data, const Uint& base) {
-    M::Vec3 p;
-    p.x = data[base];
-    p.y = data[base + Uint(1u)];
-    p.z = data[base + Uint(2u)];
-    return p;
+// GPU skinning, collision snapshots and point queries all use column-major
+// transforms. The fourth column translates positions but never velocities.
+ocarina::float4 column(const GpuCollisionPipeline::Matrix& matrix, std::size_t base) {
+    return ocarina::make_float4(matrix[base], matrix[base + 1], matrix[base + 2], matrix[base + 3]);
 }
-M::Vec3 subtract3(const M::Vec3& a, const M::Vec3& b) {
-    M::Vec3 p;
-    p.x = a.x - b.x;
-    p.y = a.y - b.y;
-    p.z = a.z - b.z;
-    return p;
+M::Vec3 transform_vector(const M::Vec3& p, const Float4& x, const Float4& y, const Float4& z) {
+    return {x.x * p.x + y.x * p.y + z.x * p.z,
+            x.y * p.x + y.y * p.y + z.y * p.z,
+            x.z * p.x + y.z * p.y + z.z * p.z};
 }
-Float dot3(const M::Vec3& a, const M::Vec3& b) {
-    Float v;
-    v = a.x * b.x + a.y * b.y + a.z * b.z;
-    return v;
-}
-M::Vec3 cross3(const M::Vec3& a, const M::Vec3& b) {
-    M::Vec3 p;
-    p.x = a.y * b.z - a.z * b.y;
-    p.y = a.z * b.x - a.x * b.z;
-    p.z = a.x * b.y - a.y * b.x;
-    return p;
-}
-struct MatrixUniform {
-    std::array<Float, 16> m;
-    MatrixUniform() {
-        for (auto& x : m) x.as_push_constant();
-    }
-    void bind(const GpuCollisionPipeline::Matrix& matrix) {
-        for (std::size_t i = 0; i < 16; ++i) m[i] = matrix[i];
-    }
-    M::Vec3 transform(const M::Vec3& p, bool direction = false) {
-        M::Vec3 r;
-        r.x = m[0] * p.x + m[4] * p.y + m[8] * p.z;
-        r.y = m[1] * p.x + m[5] * p.y + m[9] * p.z;
-        r.z = m[2] * p.x + m[6] * p.y + m[10] * p.z;
-        if (!direction) {
-            r.x = r.x + m[12];
-            r.y = r.y + m[13];
-            r.z = r.z + m[14];
-        }
-        return r;
-    }
-};
 
 // Both importing a skin segment and preparing world vertices use the same EDSL
 // shader. Only positions are required by collision; raster normals/UV stay in
 // the original skin output.
 struct TransformKernel {
-    Floats source, destination;
-    Uint count, base, source_stride;
-    MatrixUniform matrix;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats,
+                    std::uint32_t, std::uint32_t, std::uint32_t,
+                    ocarina::float4, ocarina::float4, ocarina::float4, ocarina::float4> pipeline;
+
     TransformKernel() {
-        count.as_push_constant();
-        base.as_push_constant();
-        source_stride.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
+        pipeline.compile("mechanics-transform", [](
+            BufferVar<float> source, BufferVar<float> destination,
+            Uint count, Uint base, Uint source_stride,
+            Float4 x, Float4 y, Float4 z, Float4 translation) {
             Uint v;
-            v = dispatchThreadID()->x;
-            $IF(v < count) {
-                auto p = load3(source.values, v * source_stride);
-                auto w = matrix.transform(p);
+            v = dispatch_id();
+            $if (v < count) {
+                auto p = load3(source, v * source_stride);
+                auto w = transform_vector(p, x, y, z);
+                w.x += translation.x;
+                w.y += translation.y;
+                w.z += translation.z;
                 Uint o;
                 // Skin input has position/normal/UV, but every collision pose
                 // stores only positions (including history and IK snapshots).
-                o = (v + base) * Uint(3u);
-                destination.values[o] = w.x;
-                destination.values[o + Uint(1u)] = w.y;
-                destination.values[o + Uint(2u)] = w.z;
+                o = (v + base) * 3u;
+                destination.write(o, w.x, false);
+                destination.write(o + 1u, w.y, false);
+                destination.write(o + 2u, w.z, false);
             }
-        },
-                                        ktm::uvec3(threads, 1, 1));
+        });
+    }
+
+    void record(auto& stream, std::uint32_t count, const HardwareBuffer& source, const HardwareBuffer& destination,
+                std::uint32_t base, std::uint32_t stride, const GpuCollisionPipeline::Matrix& matrix) {
+        pipeline.record(stream, count, source, destination, count, base, stride,
+                        column(matrix, 0), column(matrix, 4), column(matrix, 8), column(matrix, 12));
     }
 };
 
 // Metadata per node: leaf begin/count, DFS escape, first child, is_leaf,
 // child_count, eight explicit direct child indices. Refit deepest level first.
 struct RefitKernel {
-    Floats vertices, bounds;
-    UInts indices, nodes, leaves, order;
-    Uint offset, count;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats,
+                    UInts, UInts, UInts, UInts,
+                    std::uint32_t, std::uint32_t> pipeline;
+
     RefitKernel() {
-        offset.as_push_constant();
-        count.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
+        pipeline.compile("mechanics-refit", [](
+            BufferVar<float> vertices, BufferVar<float> bounds,
+            BufferVar<std::uint32_t> indices, BufferVar<std::uint32_t> nodes, BufferVar<std::uint32_t> leaves, BufferVar<std::uint32_t> order,
+            Uint offset, Uint count) {
             Uint lane;
-            lane = dispatchThreadID()->x;
-            $IF(lane < count) {
+            lane = dispatch_id();
+            $if (lane < count) {
                 Uint node, meta;
-                node = order.values[offset + lane];
-                meta = node * Uint(node_size);
+                node = order.read(offset + lane, false);
+                meta = node * node_size;
                 std::array<Float, 3> lo, hi;
                 Float ground_uncertain;
                 ground_uncertain = 0.0f;
@@ -172,21 +138,21 @@ struct RefitKernel {
                     lo[a] = huge;
                     hi[a] = -huge;
                 }
-                $IF(nodes.values[meta + Uint(4u)] == Uint(1u)) {
+                $if (nodes.read(meta + 4u, false) == 1u) {
                     Uint k, end;
-                    k = nodes.values[meta];
-                    end = k + nodes.values[meta + Uint(1u)];
-                    $WHILE(k < end) {
+                    k = nodes.read(meta, false);
+                    end = k + nodes.read(meta + 1u, false);
+                    $while (k < end) {
                         Uint tri;
-                        tri = leaves.values[k] * Uint(3u);
+                        tri = leaves.read(k, false) * 3u;
                         std::array<M::Vec3, 3> p;
                         for (std::uint32_t c = 0; c < 3; ++c) {
                             Uint v;
-                            v = indices.values[tri + Uint(c)] * Uint(3u);
-                            p[c] = load3(vertices.values, v);
+                            v = indices.read(tri + c, false) * 3u;
+                            p[c] = load3(vertices, v);
                             for (std::uint32_t a = 0; a < 3; ++a) {
                                 Float x;
-                                x = vertices.values[v + Uint(a)];
+                                x = vertices.read(v + a, false);
                                 lo[a] = min(lo[a], x);
                                 hi[a] = max(hi[a], x);
                             }
@@ -195,28 +161,28 @@ struct RefitKernel {
                         // dot-product barycentrics can accept points beyond
                         // the geometric slop for ill-conditioned XZ triangles.
                         // Those leaves (and their ancestors) must not be pruned.
-                        auto e1 = subtract3(p[1], p[0]);
-                        auto e2 = subtract3(p[2], p[0]);
+                        auto e1 = M::sub(p[1], p[0]);
+                        auto e2 = M::sub(p[2], p[0]);
                         Float d00, d01, d11, product, correlation;
                         d00 = e2.x * e2.x + e2.z * e2.z;
                         d01 = e2.x * e1.x + e2.z * e1.z;
                         d11 = e1.x * e1.x + e1.z * e1.z;
                         product = d00 * d11;
                         correlation = d01 * d01;
-                        $IF(abs(product - correlation) <= Float(.01f) * (product + correlation)) { ground_uncertain = 1.0f; }
-                        k = k + Uint(1u);
+                        $if (abs(product - correlation) <= .01f * (product + correlation)) { ground_uncertain = 1.0f; }
+                        k = k + 1u;
                     }
                 }
-                $ELSE {
+                $else {
                     for (std::uint32_t c = 0; c < 8; ++c) {
-                        $IF(Uint(c) < nodes.values[meta + Uint(5u)]) {
+                        $if (c < nodes.read(meta + 5u, false)) {
                             Uint child;
-                            child = nodes.values[meta + Uint(6u + c)] * Uint(bounds_size);
-                            ground_uncertain = max(ground_uncertain, bounds.values[child + Uint(6u)]);
+                            child = nodes.read(meta + c + 6u, false) * bounds_size;
+                            ground_uncertain = max(ground_uncertain, bounds.read(child + 6u, false));
                             for (std::uint32_t a = 0; a < 3; ++a) {
                                 Float l, h;
-                                l = bounds.values[child + Uint(a)];
-                                h = bounds.values[child + Uint(a + 3u)];
+                                l = bounds.read(child + a, false);
+                                h = bounds.read(child + a + 3u, false);
                                 lo[a] = min(lo[a], l);
                                 hi[a] = max(hi[a], h);
                             }
@@ -224,35 +190,33 @@ struct RefitKernel {
                     }
                 }
                 for (std::uint32_t a = 0; a < 3; ++a) {
-                    bounds.values[node * Uint(bounds_size) + Uint(a)] = lo[a];
-                    bounds.values[node * Uint(bounds_size) + Uint(a + 3u)] = hi[a];
+                    bounds.write(node * bounds_size + a, lo[a], false);
+                    bounds.write(node * bounds_size + a + 3u, hi[a], false);
                 }
-                bounds.values[node * Uint(bounds_size) + Uint(6u)] = ground_uncertain;
+                bounds.write(node * bounds_size + 6u, ground_uncertain, false);
             }
-        },
-                                        ktm::uvec3(threads, 1, 1));
+        });
     }
 };
 
 struct ContactKernel {
-    Floats va, vb, bounds, output;
-    UInts ia, ib, nodes, leaves;
-    Uint count, first, node_count, reverse;
-    Float threshold;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats, Floats, Floats,
+                    UInts, UInts, UInts, UInts,
+                    std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t,
+                    float> pipeline;
+
     ContactKernel() {
-        count.as_push_constant();
-        first.as_push_constant();
-        node_count.as_push_constant();
-        reverse.as_push_constant();
-        threshold.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
+        pipeline.compile("mechanics-contact", [](
+            BufferVar<float> va, BufferVar<float> vb, BufferVar<float> bounds, BufferVar<float> output,
+            BufferVar<std::uint32_t> ia, BufferVar<std::uint32_t> ib, BufferVar<std::uint32_t> nodes, BufferVar<std::uint32_t> leaves,
+            Uint count, Uint first, Uint node_count, Uint reverse,
+            Float threshold) {
             Uint lane, ta;
-            lane = dispatchThreadID()->x;
+            lane = dispatch_id();
             ta = first + lane;
-            $IF(lane < count) {
+            $if (lane < count) {
                 std::array<M::Vec3, 3> a;
-                for (std::uint32_t c = 0; c < 3; ++c) a[c] = load3(va.values, ia.values[ta * Uint(3u) + Uint(c)] * Uint(3u));
+                for (std::uint32_t c = 0; c < 3; ++c) a[c] = load3(va, ia.read(ta * 3u + c, false) * 3u);
                 std::array<Float, 3> lo, hi;
                 lo[0] = min(min(a[0].x, a[1].x), a[2].x);
                 hi[0] = max(max(a[0].x, a[1].x), a[2].x);
@@ -272,25 +236,25 @@ struct ContactKernel {
                 best_b = -1.0f;
                 Uint node;
                 node = 0u;
-                $WHILE(node < node_count) {
+                $while (node < node_count) {
                     Bool overlap;
                     overlap = true;
                     for (std::uint32_t axis = 0; axis < 3; ++axis) {
-                        $IF((lo[axis] - threshold > bounds.values[node * Uint(bounds_size) + Uint(axis + 3u)]) ||
-                            (bounds.values[node * Uint(bounds_size) + Uint(axis)] - threshold > hi[axis])) { overlap = false; }
+                        $if ((lo[axis] - threshold > bounds.read(node * bounds_size + axis + 3u, false)) ||
+                            (bounds.read(node * bounds_size + axis, false) - threshold > hi[axis])) { overlap = false; }
                     }
                     Uint meta;
-                    meta = node * Uint(node_size);
-                    $IF(overlap) {
-                        $IF(nodes.values[meta + Uint(4u)] == Uint(1u)) {
+                    meta = node * node_size;
+                    $if (overlap) {
+                        $if (nodes.read(meta + 4u, false) == 1u) {
                             Uint k, end;
-                            k = nodes.values[meta];
-                            end = k + nodes.values[meta + Uint(1u)];
-                            $WHILE(k < end) {
+                            k = nodes.read(meta, false);
+                            end = k + nodes.read(meta + 1u, false);
+                            $while (k < end) {
                                 Uint tb;
-                                tb = leaves.values[k];
+                                tb = leaves.read(k, false);
                                 std::array<M::Vec3, 3> b;
-                                for (std::uint32_t c = 0; c < 3; ++c) b[c] = load3(vb.values, ib.values[tb * Uint(3u) + Uint(c)] * Uint(3u));
+                                for (std::uint32_t c = 0; c < 3; ++c) b[c] = load3(vb, ib.read(tb * 3u + c, false) * 3u);
                                 Bool triangle_overlap;
                                 triangle_overlap =
                                     (min(min(b[0].x,b[1].x),b[2].x) <= hi[0]+threshold) &&
@@ -299,13 +263,13 @@ struct ContactKernel {
                                     (max(max(b[0].y,b[1].y),b[2].y) >= lo[1]-threshold) &&
                                     (min(min(b[0].z,b[1].z),b[2].z) <= hi[2]+threshold) &&
                                     (max(max(b[0].z,b[1].z),b[2].z) >= lo[2]-threshold);
-                                $IF(triangle_overlap) {
+                                $if (triangle_overlap) {
                                     M::Contact contact;
                                     M::triangle_contact(a, b, threshold, contact);
                                     Float contact_count, tbf;
-                                    contact_count = Float(contact.count);
-                                    tbf = Float(tb);
-                                    $IF((contact.count > Uint(0u)) && (contact.depth > Float(0.0f) - threshold) && ((best_b < Float(0.0f)) || (contact.depth > depth) || ((contact.depth == depth) && (tbf < best_b)))) {
+                                    contact_count = ocarina::cast<float>(contact.count);
+                                    tbf = ocarina::cast<float>(tb);
+                                    $if ((contact.count > 0u) && (contact.depth > 0.0f - threshold) && ((best_b < 0.0f) || (contact.depth > depth) || ((contact.depth == depth) && (tbf < best_b)))) {
                                         hits = contact_count;
                                         sx = contact.sx; sy = contact.sy; sz = contact.sz;
                                         depth = contact.depth;
@@ -315,56 +279,55 @@ struct ContactKernel {
                                         best_b = tbf;
                                     }
                                 }
-                                k = k + Uint(1u);
+                                k = k + 1u;
                             }
-                            node = nodes.values[meta + Uint(2u)];
+                            node = nodes.read(meta + 2u, false);
                         }
-                        $ELSE { node = nodes.values[meta + Uint(3u)]; }
+                        $else { node = nodes.read(meta + 3u, false); }
                     }
-                    $ELSE { node = nodes.values[meta + Uint(2u)]; }
+                    $else { node = nodes.read(meta + 2u, false); }
                 }
-                $IF(reverse != Uint(0u)) { nx = -nx; ny = -ny; nz = -nz; }
+                $if (reverse != 0u) { nx = -nx; ny = -ny; nz = -nz; }
                 Uint o;
-                o = lane * Uint(record_size);
-                output.values[o] = depth;
-                output.values[o + Uint(1u)] = nx;
-                output.values[o + Uint(2u)] = ny;
-                output.values[o + Uint(3u)] = nz;
-                output.values[o + Uint(4u)] = sx;
-                output.values[o + Uint(5u)] = sy;
-                output.values[o + Uint(6u)] = sz;
-                output.values[o + Uint(7u)] = hits;
+                o = lane * record_size;
+                output.write(o, depth, false);
+                output.write(o + 1u, nx, false);
+                output.write(o + 2u, ny, false);
+                output.write(o + 3u, nz, false);
+                output.write(o + 4u, sx, false);
+                output.write(o + 5u, sy, false);
+                output.write(o + 6u, sz, false);
+                output.write(o + 7u, hits, false);
                 Float taf;
-                taf = Float(ta);
-                output.values[o + Uint(8u)] = taf;
-                output.values[o + Uint(9u)] = best_b;
-                $IF(reverse != Uint(0u)) {
-                    output.values[o + Uint(8u)] = best_b;
-                    output.values[o + Uint(9u)] = taf;
+                taf = ocarina::cast<float>(ta);
+                output.write(o + 8u, taf, false);
+                output.write(o + 9u, best_b, false);
+                $if (reverse != 0u) {
+                    output.write(o + 8u, best_b, false);
+                    output.write(o + 9u, taf, false);
                 }
-                output.values[o + Uint(10u)] = 0.0f;
-                output.values[o + Uint(11u)] = 0.0f;
+                output.write(o + 10u, 0.0f, false);
+                output.write(o + 11u, 0.0f, false);
             }
-        },
-                                        ktm::uvec3(threads, 1, 1));
+        });
     }
 };
 
 void merge_contact_record(std::array<Float, record_size>& r, std::array<Float, record_size>& s) {
     // Average only one coherent contact patch. Points
     // with another normal/depth cannot share its impulse.
-    $IF((s[7] > Float(0.0f)) && (r[7] > Float(0.0f)) &&
+    $if ((s[7] > 0.0f) && (r[7] > 0.0f) &&
         (s[11] == r[11]) &&
-        (abs(s[0] - r[0]) < Float(1e-5f)) &&
-        (s[1] * r[1] + s[2] * r[2] + s[3] * r[3] > Float(0.999f))) {
+        (abs(s[0] - r[0]) < 1e-5f) &&
+        (s[1] * r[1] + s[2] * r[2] + s[3] * r[3] > 0.999f)) {
         for (int i = 4; i < 8; ++i) r[i] = r[i] + s[i];
-    } $ELSE {
+    } $else {
         // Equal-depth face interiors take precedence
         // over duplicated edge/vertex samples and the
         // intersection witness. Their area-weighted
         // centroid avoids artificial torque on flat supports.
-        $IF((s[7] > Float(0.0f)) && ((r[7] == Float(0.0f)) || (s[0] > r[0] + Float(1e-5f)) ||
-            ((abs(s[0] - r[0]) < Float(1e-5f)) && ((s[11] > r[11]) || ((s[11] == r[11]) &&
+        $if ((s[7] > 0.0f) && ((r[7] == 0.0f) || (s[0] > r[0] + 1e-5f) ||
+            ((abs(s[0] - r[0]) < 1e-5f) && ((s[11] > r[11]) || ((s[11] == r[11]) &&
             ((s[10] > r[10]) || ((s[10] == r[10]) && ((s[8] < r[8]) || ((s[8] == r[8]) && (s[9] < r[9])))))))))) {
             for (int i = 0; i < record_size; ++i) r[i] = s[i];
         }
@@ -375,75 +338,84 @@ void merge_contact_record(std::array<Float, record_size>& r, std::array<Float, r
 // a bind-pose SDF or an AABB proxy. The exact triangle intersection pass remains
 // active for edge crossings which do not contain a sampled surface feature.
 struct SurfaceContactKernel {
-    Floats source, target, bounds, source_bounds, output;
-    UInts source_indices, target_indices, source_nodes, source_leaves, nodes, leaves;
-    Uint count, node_count, source_node_count, closed, source_closed, reverse;
-    Float threshold, winding, source_winding;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats, Floats,
+                    Floats, Floats,
+                    UInts, UInts,
+                    UInts, UInts,
+                    UInts, UInts,
+                    std::uint32_t, std::uint32_t, std::uint32_t,
+                    std::uint32_t, std::uint32_t, std::uint32_t,
+                    float, float, float> pipeline;
+
     SurfaceContactKernel() {
-        count.as_push_constant(); node_count.as_push_constant(); source_node_count.as_push_constant();
-        closed.as_push_constant(); reverse.as_push_constant(); threshold.as_push_constant(); winding.as_push_constant();
-        source_closed.as_push_constant(); source_winding.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
+        pipeline.compile("mechanics-surface-contact", [](
+            BufferVar<float> source, BufferVar<float> target, BufferVar<float> bounds,
+            BufferVar<float> source_bounds, BufferVar<float> output,
+            BufferVar<std::uint32_t> source_indices, BufferVar<std::uint32_t> target_indices,
+            BufferVar<std::uint32_t> source_nodes, BufferVar<std::uint32_t> source_leaves,
+            BufferVar<std::uint32_t> nodes, BufferVar<std::uint32_t> leaves,
+            Uint count, Uint node_count, Uint source_node_count,
+            Uint closed, Uint source_closed, Uint reverse,
+            Float threshold, Float winding, Float source_winding) {
             Uint lane;
-            lane = dispatchThreadID()->x;
-            $IF(lane < count) {
+            lane = dispatch_id();
+            $if (lane < count) {
                 // Traverse only source leaves overlapping the target root. Each
                 // walker processes a disjoint stride of actual triangle features;
                 // there is no candidate cap and no full-map feature scratch.
                 std::array<Float, record_size> accumulated;
                 for (auto& value : accumulated) value = 0.0f;
-                accumulated[0] = Float(0.0f)-threshold;
+                accumulated[0] = 0.0f-threshold;
                 accumulated[8] = -1.0f; accumulated[9] = -1.0f;
                 Uint source_node;
                 source_node = 0u;
-                $WHILE(source_node < source_node_count) {
+                $while (source_node < source_node_count) {
                     Bool overlap;
                     overlap = true;
                     for (std::uint32_t axis=0;axis<3;++axis) {
-                        $IF((source_bounds.values[source_node*Uint(bounds_size)+Uint(axis)] > bounds.values[Uint(axis+3u)]+threshold) ||
-                            (source_bounds.values[source_node*Uint(bounds_size)+Uint(axis+3u)] < bounds.values[Uint(axis)]-threshold)) { overlap = false; }
+                        $if ((source_bounds.read(source_node*bounds_size+axis, false) > bounds.read(axis+3u, false)+threshold) ||
+                            (source_bounds.read(source_node*bounds_size+axis+3u, false) < bounds.read(axis, false)-threshold)) { overlap = false; }
                     }
                     Uint source_meta;
-                    source_meta = source_node*Uint(node_size);
-                    $IF(overlap) {
-                        $IF(source_nodes.values[source_meta+Uint(4u)] == Uint(1u)) {
+                    source_meta = source_node*node_size;
+                    $if (overlap) {
+                        $if (source_nodes.read(source_meta+4u, false) == 1u) {
                             Uint sample, sample_end, sample_begin;
-                            sample_begin = source_nodes.values[source_meta]*Uint(7u);
+                            sample_begin = source_nodes.read(source_meta, false)*7u;
                             // Keep a global lane assignment across leaves. A
                             // leaf-local stride concentrates all work in the
                             // first few warps when most leaves are small.
                             sample = sample_begin + (lane + count - sample_begin % count) % count;
-                            sample_end = (source_nodes.values[source_meta]+source_nodes.values[source_meta+Uint(1u)])*Uint(7u);
-                            $WHILE(sample < sample_end) {
+                            sample_end = (source_nodes.read(source_meta, false)+source_nodes.read(source_meta+1u, false))*7u;
+                            $while (sample < sample_end) {
                                 Uint tri, feature;
-                                tri = source_leaves.values[sample/Uint(7u)]; feature = sample%Uint(7u);
+                                tri = source_leaves.read(sample/7u, false); feature = sample%7u;
                                 std::array<M::Vec3, 3> a;
                                 for (std::uint32_t i = 0; i < 3; ++i)
-                                    a[i] = load3(source.values, source_indices.values[tri * Uint(3u) + Uint(i)] * Uint(3u));
+                                    a[i] = load3(source, source_indices.read(tri * 3u + i, false) * 3u);
                                 M::Vec3 p;
                                 p = M::mul(M::add(M::add(a[0], a[1]), a[2]), Float(1.0f / 3.0f));
                                 for (std::uint32_t i = 0; i < 3; ++i) {
-                                    $IF(feature == Uint(i)) { p = a[i]; }
-                                    $IF(feature == Uint(i + 3u)) { p = M::mul(M::add(a[i], a[(i + 1u) % 3u]), Float(0.5f)); }
+                                    $if (feature == i) { p = a[i]; }
+                                    $if (feature == i + 3u) { p = M::mul(M::add(a[i], a[(i + 1u) % 3u]), 0.5f); }
                                 }
                                 M::Vec3 center_delta;
-                                center_delta.x = (bounds.values[Uint(0u)] + bounds.values[Uint(3u)] - source_bounds.values[Uint(0u)] - source_bounds.values[Uint(3u)]) * Float(0.5f);
-                                center_delta.y = (bounds.values[Uint(1u)] + bounds.values[Uint(4u)] - source_bounds.values[Uint(1u)] - source_bounds.values[Uint(4u)]) * Float(0.5f);
-                                center_delta.z = (bounds.values[Uint(2u)] + bounds.values[Uint(5u)] - source_bounds.values[Uint(2u)] - source_bounds.values[Uint(5u)]) * Float(0.5f);
+                                center_delta.x = (bounds.read(0u, false) + bounds.read(3u, false) - source_bounds.read(0u, false) - source_bounds.read(3u, false)) * 0.5f;
+                                center_delta.y = (bounds.read(1u, false) + bounds.read(4u, false) - source_bounds.read(1u, false) - source_bounds.read(4u, false)) * 0.5f;
+                                center_delta.z = (bounds.read(2u, false) + bounds.read(5u, false) - source_bounds.read(2u, false) - source_bounds.read(5u, false)) * 0.5f;
                                 Float best, best_tri, best_preference;
                                 Bool can_be_inside;
-                                can_be_inside = closed != Uint(0u) &&
-                                    (p.x >= bounds.values[Uint(0u)]) && (p.x <= bounds.values[Uint(3u)]) &&
-                                    (p.y >= bounds.values[Uint(1u)]) && (p.y <= bounds.values[Uint(4u)]) &&
-                                    (p.z >= bounds.values[Uint(2u)]) && (p.z <= bounds.values[Uint(5u)]);
+                                can_be_inside = closed != 0u &&
+                                    (p.x >= bounds.read(0u, false)) && (p.x <= bounds.read(3u, false)) &&
+                                    (p.y >= bounds.read(1u, false)) && (p.y <= bounds.read(4u, false)) &&
+                                    (p.z >= bounds.read(2u, false)) && (p.z <= bounds.read(5u, false));
                                 best = threshold*threshold; best_tri = -1.0f; best_preference = -huge;
-                                $IF(can_be_inside) { best = huge; }
+                                $if (can_be_inside) { best = huge; }
                                 M::Vec3 closest, face;
                                 closest = p; face.x = 0.0f; face.y = 1.0f; face.z = 0.0f;
                                 Uint node, crossings;
                                 node = 0u; crossings = 0u;
-                                $WHILE(node < node_count) {
+                                $while (node < node_count) {
                                     std::array<Float, 3> pos;
                                     pos[0] = p.x; pos[1] = p.y; pos[2] = p.z;
                                     Float box_distance, enter, leave;
@@ -451,68 +423,68 @@ struct SurfaceContactKernel {
                                     constexpr std::array<float, 3> direction{1.0f, 0.37139067f, 0.52917331f};
                                     for (std::uint32_t i = 0; i < 3; ++i) {
                                         Float low, high, delta;
-                                        low = bounds.values[node * Uint(bounds_size) + Uint(i)];
-                                        high = bounds.values[node * Uint(bounds_size) + Uint(i + 3u)];
-                                        delta = max(Float(0.0f), max(low - pos[i], pos[i] - high));
+                                        low = bounds.read(node * bounds_size + i, false);
+                                        high = bounds.read(node * bounds_size + i + 3u, false);
+                                        delta = max(0.0f, max(low - pos[i], pos[i] - high));
                                         box_distance = box_distance + delta * delta;
                                         enter = max(enter, (low - pos[i]) / Float(direction[i]));
                                         leave = min(leave, (high - pos[i]) / Float(direction[i]));
                                     }
                                     Uint meta;
-                                    meta = node * Uint(node_size);
-                                    $IF((box_distance <= best) || (can_be_inside && (leave >= enter))) {
-                                        $IF(nodes.values[meta + Uint(4u)] == Uint(1u)) {
+                                    meta = node * node_size;
+                                    $if ((box_distance <= best) || (can_be_inside && (leave >= enter))) {
+                                        $if (nodes.read(meta + 4u, false) == 1u) {
                                             Uint k, end;
-                                            k = nodes.values[meta]; end = k + nodes.values[meta + Uint(1u)];
-                                            $WHILE(k < end) {
+                                            k = nodes.read(meta, false); end = k + nodes.read(meta + 1u, false);
+                                            $while (k < end) {
                                                 Uint other;
-                                                other = leaves.values[k];
+                                                other = leaves.read(k, false);
                                                 std::array<M::Vec3, 3> b;
                                                 for (std::uint32_t i = 0; i < 3; ++i)
-                                                    b[i] = load3(target.values, target_indices.values[other * Uint(3u) + Uint(i)] * Uint(3u));
+                                                    b[i] = load3(target, target_indices.read(other * 3u + i, false) * 3u);
                                                 const auto q = M::closest_triangle_point(p, b);
                                                 const auto normal = M::mul(M::normalize_safe(M::cross(M::sub(b[1], b[0]), M::sub(b[2], b[0]))), winding);
                                                 Float distance, other_float, preference;
-                                                distance = M::dot(M::sub(p, q), M::sub(p, q)); other_float = Float(other);
-                                                preference = Float(0.0f) - M::dot(normal, center_delta);
-                                                $IF((distance < best) || ((distance == best) && ((preference > best_preference) ||
+                                                distance = M::dot(M::sub(p, q), M::sub(p, q)); other_float = ocarina::cast<float>(other);
+                                                preference = 0.0f - M::dot(normal, center_delta);
+                                                $if ((distance < best) || ((distance == best) && ((preference > best_preference) ||
                                                     ((preference == best_preference) && (other_float < best_tri))))) {
                                                     best = distance; closest = q; best_tri = other_float;
                                                     face = normal; best_preference = preference;
                                                 }
-                                                $IF(can_be_inside) { crossings = crossings + M::ray_crossing(p, b); }
-                                                k = k + Uint(1u);
+                                                $if (can_be_inside) { crossings = crossings + M::ray_crossing(p, b); }
+                                                k = k + 1u;
                                             }
-                                            node = nodes.values[meta + Uint(2u)];
-                                        } $ELSE { node = nodes.values[meta + Uint(3u)]; }
-                                    } $ELSE { node = nodes.values[meta + Uint(2u)]; }
+                                            node = nodes.read(meta + 2u, false);
+                                        } $else { node = nodes.read(meta + 3u, false); }
+                                    } $else { node = nodes.read(meta + 2u, false); }
                                 }
                                 Float distance, depth, hit;
-                                distance = sqrt(best); depth = Float(0.0f) - distance; hit = 0.0f;
+                                distance = sqrt(best); depth = 0.0f - distance; hit = 0.0f;
                                 M::Vec3 normal, point;
-                                normal = M::mul(face, Float(-1.0f));
-                                point = M::mul(M::add(p, closest), Float(0.5f));
-                                $IF(distance > Float(1e-7f)) {
-                                    normal = M::mul(M::sub(closest, p), Float(1.0f) / distance);
-                                    $IF((crossings & Uint(1u)) != Uint(0u)) {
-                                        depth = distance; normal = M::mul(normal, Float(-1.0f));
+                                normal = M::mul(face, -1.0f);
+                                point = M::mul(M::add(p, closest), 0.5f);
+                                $if (distance > 1e-7f) {
+                                    normal = M::mul(M::sub(closest, p), 1.0f / distance);
+                                    $if ((crossings & 1u) != 0u) {
+                                        depth = distance; normal = M::mul(normal, -1.0f);
                                     }
                                 }
                                 // Coincident closed surfaces have zero distance everywhere.
                                 // Matching outward faces at a face-interior sample indicate
                                 // overlapping interiors; give recovery a bounded initial step.
                                 const auto source_normal = M::mul(M::normalize_safe(M::cross(M::sub(a[1], a[0]), M::sub(a[2], a[0]))), source_winding);
-                                $IF((closed != Uint(0u)) && (source_closed != Uint(0u)) && (feature == Uint(6u)) &&
-                                    (distance <= Float(1e-7f)) && (M::dot(source_normal, face) > Float(0.999f))) { depth = threshold; }
+                                $if ((closed != 0u) && (source_closed != 0u) && (feature == 6u) &&
+                                    (distance <= 1e-7f) && (M::dot(source_normal, face) > 0.999f)) { depth = threshold; }
                                 Float preference;
                                 preference = M::dot(normal, center_delta);
-                                $IF((best_tri >= Float(0.0f)) && (depth >= Float(0.0f) - threshold)) { hit = 1.0f; }
-                                $IF(reverse != Uint(0u)) { normal = M::mul(normal, Float(-1.0f)); }
+                                $if ((best_tri >= 0.0f) && (depth >= 0.0f - threshold)) { hit = 1.0f; }
+                                $if (reverse != 0u) { normal = M::mul(normal, -1.0f); }
                                 Float priority, weight;
                                 priority = 1.0f; weight = hit;
-                                $IF(feature == Uint(6u)) {
+                                $if (feature == 6u) {
                                     priority = 2.0f;
-                                    weight = hit * M::length(M::cross(M::sub(a[1], a[0]), M::sub(a[2], a[0]))) * Float(0.5f);
+                                    weight = hit * M::length(M::cross(M::sub(a[1], a[0]), M::sub(a[2], a[0]))) * 0.5f;
                                 }
                                 std::array<Float, record_size> candidate;
                                 candidate[0] = depth;
@@ -520,21 +492,21 @@ struct SurfaceContactKernel {
                                 candidate[4] = point.x * weight; candidate[5] = point.y * weight; candidate[6] = point.z * weight;
                                 candidate[7] = weight;
                                 Float ta, tb;
-                                ta = Float(tri); tb = best_tri;
-                                $IF(reverse != Uint(0u)) { ta = best_tri; tb = Float(tri); }
+                                ta = ocarina::cast<float>(tri); tb = best_tri;
+                                $if (reverse != 0u) { ta = best_tri; tb = ocarina::cast<float>(tri); }
                                 candidate[8] = ta; candidate[9] = tb;
                                 candidate[10] = preference; candidate[11] = priority;
                                 merge_contact_record(accumulated, candidate);
                                 sample = sample + count;
                             }
-                            source_node = source_nodes.values[source_meta+Uint(2u)];
-                        } $ELSE { source_node = source_nodes.values[source_meta+Uint(3u)]; }
-                    } $ELSE { source_node = source_nodes.values[source_meta+Uint(2u)]; }
+                            source_node = source_nodes.read(source_meta+2u, false);
+                        } $else { source_node = source_nodes.read(source_meta+3u, false); }
+                    } $else { source_node = source_nodes.read(source_meta+2u, false); }
                 }
                 for (std::uint32_t i=0;i<record_size;++i)
-                    output.values[lane*Uint(record_size)+Uint(i)] = accumulated[i];
+                    output.write(lane*record_size+i, accumulated[i], false);
             }
-        }, ktm::uvec3(threads, 1, 1));
+        });
     }
 };
 
@@ -542,70 +514,66 @@ struct SurfaceContactKernel {
 // vertex are reduced independently, preserving exact floor geometry and the
 // existing nearest-vertex approximation for animation surface velocity.
 struct VertexKernel {
-    Floats local, previous, world, output;
-    Uint count;
-    Float px, py, pz, inverse_dt;
-    MatrixUniform matrix;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats, Floats, Floats,
+                    std::uint32_t,
+                    float, float, float, float,
+                    ocarina::float4, ocarina::float4, ocarina::float4> pipeline;
+
     VertexKernel() {
-        count.as_push_constant();
-        px.as_push_constant();
-        py.as_push_constant();
-        pz.as_push_constant();
-        inverse_dt.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
+        pipeline.compile("mechanics-vertex", [](
+            BufferVar<float> local, BufferVar<float> previous, BufferVar<float> world, BufferVar<float> output,
+            Uint count,
+            Float px, Float py, Float pz, Float inverse_dt,
+            Float4 x, Float4 y, Float4 z) {
             Uint v;
-            v = dispatchThreadID()->x;
-            $IF(v < count) {
-                auto p = load3(local.values, v * Uint(3u));
-                auto old = load3(previous.values, v * Uint(3u));
-                auto w = load3(world.values, v * Uint(3u));
-                auto delta = subtract3(p, old);
-                auto velocity = matrix.transform(delta, true);
+            v = dispatch_id();
+            $if (v < count) {
+                auto p = load3(local, v * 3u);
+                auto old = load3(previous, v * 3u);
+                auto w = load3(world, v * 3u);
+                auto delta = M::sub(p, old);
+                auto velocity = transform_vector(delta, x, y, z);
                 Float dx, dy, dz, d2, vf;
                 dx = p.x - px;
                 dy = p.y - py;
                 dz = p.z - pz;
                 d2 = dx * dx + dy * dy + dz * dz;
-                vf = Float(v);
+                vf = ocarina::cast<float>(v);
                 Uint o;
-                o = v * Uint(record_size);
-                output.values[o] = w.y;
-                output.values[o + Uint(1u)] = w.x;
-                output.values[o + Uint(2u)] = w.z;
-                output.values[o + Uint(3u)] = vf;
-                output.values[o + Uint(4u)] = d2;
-                output.values[o + Uint(5u)] = velocity.x * inverse_dt;
-                output.values[o + Uint(6u)] = velocity.y * inverse_dt;
-                output.values[o + Uint(7u)] = velocity.z * inverse_dt;
-                output.values[o + Uint(8u)] = vf;
-                for (std::uint32_t i = 9; i < record_size; ++i) output.values[o + Uint(i)] = 0.0f;
+                o = v * record_size;
+                output.write(o, w.y, false);
+                output.write(o + 1u, w.x, false);
+                output.write(o + 2u, w.z, false);
+                output.write(o + 3u, vf, false);
+                output.write(o + 4u, d2, false);
+                output.write(o + 5u, velocity.x * inverse_dt, false);
+                output.write(o + 6u, velocity.y * inverse_dt, false);
+                output.write(o + 7u, velocity.z * inverse_dt, false);
+                output.write(o + 8u, vf, false);
+                for (std::uint32_t i = 9; i < record_size; ++i) output.write(o + i, 0.0f, false);
             }
-        },
-                                        ktm::uvec3(threads, 1, 1));
+        });
     }
 };
 
 struct GroundKernel {
-    Floats world, bounds, output;
-    UInts indices, nodes, leaves;
-    Uint node_count, walker_count;
-    Float px, py, pz, drop;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats, Floats,
+                    UInts, UInts, UInts,
+                    std::uint32_t, std::uint32_t,
+                    float, float, float, float> pipeline;
+
     GroundKernel() {
-        node_count.as_push_constant();
-        walker_count.as_push_constant();
-        px.as_push_constant();
-        py.as_push_constant();
-        pz.as_push_constant();
-        drop.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
+        pipeline.compile("mechanics-ground", [](
+            BufferVar<float> world, BufferVar<float> bounds, BufferVar<float> output,
+            BufferVar<std::uint32_t> indices, BufferVar<std::uint32_t> nodes, BufferVar<std::uint32_t> leaves,
+            Uint node_count, Uint walker_count,
+            Float px, Float py, Float pz, Float drop) {
             // Walkers take disjoint strides through each leaf, so even a large
             // unsplittable leaf is processed in parallel without a candidate
             // cap. All lanes take the same bounds-dependent DFS branches.
             Uint lane;
-            lane = dispatchThreadID()->x;
-            $IF(lane < walker_count) {
+            lane = dispatch_id();
+            $if (lane < walker_count) {
                 Float y, nx, ny, nz;
                 y = -huge;
                 nx = 0.0f;
@@ -616,8 +584,8 @@ struct GroundKernel {
                 best_tri = std::numeric_limits<std::uint32_t>::max();
                 visited = 0u;
                 tested = 0u;
-                $WHILE(node < node_count) {
-                    visited = visited + Uint(1u);
+                $while (node < node_count) {
+                    visited = visited + 1u;
                     Bool overlap;
                     overlap = true;
                     // Prune only the vertical probe column in X/Z. The old
@@ -626,42 +594,42 @@ struct GroundKernel {
                     // height/drop predicate remains authoritative below.
                     for (std::uint32_t axis = 0; axis < 3; axis += 2) {
                         Float lo, hi, margin, qlo, qhi;
-                        lo = bounds.values[node * Uint(bounds_size) + Uint(axis)];
-                        hi = bounds.values[node * Uint(bounds_size) + Uint(axis + 3u)];
+                        lo = bounds.read(node * bounds_size + axis, false);
+                        hi = bounds.read(node * bounds_size + axis + 3u, false);
                         // All three barycentric weights may be as low as
                         // -1e-4. Their accepted projection can therefore extend
                         // up to 2e-4 of a triangle's axis extent beyond its AABB.
                         // Node extent bounds every contained triangle's extent;
                         // add a coordinate-scaled float roundoff allowance too.
-                        margin = Float(2e-4f) * (hi - lo) + Float(1e-5f) +
-                                 Float(2e-6f) * max(abs(lo), abs(hi));
+                        margin = 2e-4f * (hi - lo) + 1e-5f +
+                                 2e-6f * max(abs(lo), abs(hi));
                         if (axis == 0) { qlo = px; qhi = px; }
                         else { qlo = pz; qhi = pz; }
-                        $IF((lo - margin > qhi) || (qlo > hi + margin)) { overlap = false; }
+                        $if ((lo - margin > qhi) || (qlo > hi + margin)) { overlap = false; }
                     }
-                    $IF(bounds.values[node * Uint(bounds_size) + Uint(6u)] > Float(0.0f)) { overlap = true; }
+                    $if (bounds.read(node * bounds_size + 6u, false) > 0.0f) { overlap = true; }
                     Uint meta;
-                    meta = node * Uint(node_size);
-                    $IF(overlap) {
-                        $IF(nodes.values[meta + Uint(4u)] == Uint(1u)) {
+                    meta = node * node_size;
+                    $if (overlap) {
+                        $if (nodes.read(meta + 4u, false) == 1u) {
                             Uint k, end;
-                            k = nodes.values[meta] + lane;
-                            end = nodes.values[meta] + nodes.values[meta + Uint(1u)];
-                            $WHILE(k < end) {
+                            k = nodes.read(meta, false) + lane;
+                            end = nodes.read(meta, false) + nodes.read(meta + 1u, false);
+                            $while (k < end) {
                                 Uint tri;
-                                tri = leaves.values[k];
-                                tested = tested + Uint(1u);
+                                tri = leaves.read(k, false);
+                                tested = tested + 1u;
                                 std::array<M::Vec3, 3> v;
-                                for (std::uint32_t c = 0; c < 3; ++c) v[c] = load3(world.values, indices.values[tri * Uint(3u) + Uint(c)] * Uint(3u));
-                                auto e1 = subtract3(v[1], v[0]);
-                                auto e2 = subtract3(v[2], v[0]);
-                                auto n = cross3(e1, e2);
+                                for (std::uint32_t c = 0; c < 3; ++c) v[c] = load3(world, indices.read(tri * 3u + c, false) * 3u);
+                                auto e1 = M::sub(v[1], v[0]);
+                                auto e2 = M::sub(v[2], v[0]);
+                                auto n = M::cross(e1, e2);
                                 Float len;
-                                len = sqrt(dot3(n, n));
-                                $IF((len >= Float(1e-8f)) && (n.y >= Float(0.1f) * len)) {
+                                len = sqrt(M::dot(n, n));
+                                $if ((len >= 1e-8f) && (n.y >= 0.1f * len)) {
                                     Float h;
-                                    h = (dot3(n, v[0]) - n.x * px - n.z * pz) / n.y;
-                                    $IF((h <= py + Float(0.05f)) && (h >= py - drop)) {
+                                    h = (M::dot(n, v[0]) - n.x * px - n.z * pz) / n.y;
+                                    $if ((h <= py + 0.05f) && (h >= py - drop)) {
                                         Float x, z, d00, d01, d02, d11, d12, den;
                                         x = px - v[0].x;
                                         z = pz - v[0].z;
@@ -671,11 +639,11 @@ struct GroundKernel {
                                         d11 = e1.x * e1.x + e1.z * e1.z;
                                         d12 = e1.x * x + e1.z * z;
                                         den = d00 * d11 - d01 * d01;
-                                        $IF(abs(den) >= Float(1e-10f)) {
+                                        $if (abs(den) >= 1e-10f) {
                                             Float u, t;
                                             u = (d11 * d02 - d01 * d12) / den;
                                             t = (d00 * d12 - d01 * d02) / den;
-                                            $IF((u >= Float(-1e-4f)) && (t >= Float(-1e-4f)) && (u + t <= Float(1.0001f)) &&
+                                            $if ((u >= -1e-4f) && (t >= -1e-4f) && (u + t <= 1.0001f) &&
                                                 ((h > y) || ((h == y) && (tri < best_tri)))) {
                                                 y = h;
                                                 nx = n.x / len;
@@ -688,70 +656,70 @@ struct GroundKernel {
                                 }
                                 k = k + walker_count;
                             }
-                            node = nodes.values[meta + Uint(2u)];
+                            node = nodes.read(meta + 2u, false);
                         }
-                        $ELSE { node = nodes.values[meta + Uint(3u)]; }
+                        $else { node = nodes.read(meta + 3u, false); }
                     }
-                    $ELSE { node = nodes.values[meta + Uint(2u)]; }
+                    $else { node = nodes.read(meta + 2u, false); }
                 }
                 Uint o;
-                o = lane * Uint(record_size);
-                output.values[o] = y;
-                output.values[o + Uint(1u)] = nx;
-                output.values[o + Uint(2u)] = ny;
-                output.values[o + Uint(3u)] = nz;
+                o = lane * record_size;
+                output.write(o, y, false);
+                output.write(o + 1u, nx, false);
+                output.write(o + 2u, ny, false);
+                output.write(o + 3u, nz, false);
                 Float vf, tf, best;
                 vf = 0.0f;
-                $IF(lane == Uint(0u)) { vf = Float(visited); }
-                tf = Float(tested);
-                best = Float(best_tri);
-                output.values[o + Uint(4u)] = vf;
-                output.values[o + Uint(5u)] = tf;
-                output.values[o + Uint(6u)] = best;
-                for (std::uint32_t i = 7; i < record_size; ++i) output.values[o + Uint(i)] = 0.0f;
+                $if (lane == 0u) { vf = ocarina::cast<float>(visited); }
+                tf = ocarina::cast<float>(tested);
+                best = ocarina::cast<float>(best_tri);
+                output.write(o + 4u, vf, false);
+                output.write(o + 5u, tf, false);
+                output.write(o + 6u, best, false);
+                for (std::uint32_t i = 7; i < record_size; ++i) output.write(o + i, 0.0f, false);
             }
-        },
-                                        ktm::uvec3(threads, 1, 1));
+        });
     }
 };
 
 #include "gpu_mesh_motion.h"
 
-enum class Reduction { Sweep, Contact,
-                       Vertex,
-                       Ground };
+enum class Reduction { Sweep, Contact, Vertex, Ground };
 struct ReduceKernel {
-    Floats input, output;
-    Uint count;
-    ComputePipeline<> pipeline;
+    MechanicsKernel<Floats, Floats,
+                    std::uint32_t> pipeline;
+
     explicit ReduceKernel(Reduction kind) {
-        count.as_push_constant();
-        pipeline = make_compute_pipeline([&, kind] {
+        constexpr const char* names[]{"mechanics-reduce-sweep", "mechanics-reduce-contact",
+                                      "mechanics-reduce-vertex", "mechanics-reduce-ground"};
+        pipeline.compile(names[static_cast<unsigned>(kind)], [kind](
+            BufferVar<float> input, BufferVar<float> output,
+            Uint count) {
             Uint lane, first;
-            lane = dispatchThreadID()->x;
-            first = lane * Uint(fan);
-            $IF(first < count) {
+            lane = dispatch_id();
+            first = lane * fan;
+            $if (first < count) {
                 std::array<Float, record_size> r;
-                for (std::uint32_t i = 0; i < record_size; ++i) r[i] = input.values[first * Uint(record_size) + Uint(i)];
+                for (std::uint32_t i = 0; i < record_size; ++i) r[i] = input.read(first * record_size + i, false);
                 for (std::uint32_t child = 1; child < fan; ++child) {
-                    $IF(first + Uint(child) < count) {
+                    $if (first + child < count) {
                         std::array<Float, record_size> s;
-                        for (std::uint32_t i = 0; i < record_size; ++i) s[i] = input.values[(first + Uint(child)) * Uint(record_size) + Uint(i)];
+                        for (std::uint32_t i = 0; i < record_size; ++i) s[i] = input.read((first + child) * record_size + i, false);
                         if (kind == Reduction::Sweep) {
-                            $IF(s[0] < r[0]) {
+                            $if (s[0] < r[0]) {
                                 for (int i=0;i<record_size;++i) r[i]=s[i];
                             }
                         } else if (kind == Reduction::Contact) {
                             merge_contact_record(r, s);
                         } else if (kind == Reduction::Vertex) {
-                            $IF((s[0] < r[0]) || ((s[0] == r[0]) && (s[3] < r[3]))) {
+                            $if ((s[0] < r[0]) || ((s[0] == r[0]) && (s[3] < r[3]))) {
                                 for (int i = 0; i < 4; ++i) r[i] = s[i];
                             }
-                            $IF((s[4] < r[4]) || ((s[4] == r[4]) && (s[8] < r[8]))) {
+                            $if ((s[4] < r[4]) || ((s[4] == r[4]) && (s[8] < r[8]))) {
                                 for (int i = 4; i < 9; ++i) r[i] = s[i];
                             }
                         } else {
-                            $IF((s[0] > r[0]) || ((s[0] == r[0]) && (s[6] < r[6]))) {
+                            $if ((s[0] > r[0]) || ((s[0] == r[0]) && (s[6] < r[6]))) {
                                 for (int i = 0; i < 4; ++i) r[i] = s[i];
                                 r[6] = s[6];
                             }
@@ -760,10 +728,9 @@ struct ReduceKernel {
                         }
                     }
                 }
-                for (std::uint32_t i = 0; i < record_size; ++i) output.values[lane * Uint(record_size) + Uint(i)] = r[i];
+                for (std::uint32_t i = 0; i < record_size; ++i) output.write(lane * record_size + i, r[i], false);
             }
-        },
-                                        ktm::uvec3(threads, 1, 1));
+        });
     }
 };
 
@@ -945,13 +912,7 @@ struct GpuCollisionPipeline::Impl {
             GpuPerformance::record_device_copy(bytes);
             if (m.pose_initialized) stream << m.local.copyTo(m.previous, 0, 0, bytes);
             for (const auto& s : m.sources) {
-                transform.source.bind(s.buffer);
-                transform.destination.bind(m.local);
-                transform.count = s.vertex_count;
-                transform.base = s.vertex_base;
-                transform.source_stride = 8u;
-                transform.matrix.bind(s.transform);
-                launch(stream, transform.pipeline, s.vertex_count);
+                transform.record(stream, s.vertex_count, s.buffer, m.local, s.vertex_base, 8u, s.transform);
             }
             if (!m.pose_initialized) stream << m.local.copyTo(m.previous, 0, 0, bytes);
             m.pose_initialized = true;
@@ -962,13 +923,7 @@ struct GpuCollisionPipeline::Impl {
         }
         if (!world) return;
         if (!m.world_valid || m.prepared_matrix != instance.transform) {
-            transform.source.bind(m.local);
-            transform.destination.bind(m.world);
-            transform.count = m.vertices;
-            transform.base = 0u;
-            transform.source_stride = 3u;
-            transform.matrix.bind(instance.transform);
-            launch(stream, transform.pipeline, m.vertices);
+            transform.record(stream, m.vertices, m.local, m.world, 0u, 3u, instance.transform);
             m.prepared_matrix = instance.transform;
             m.world_valid = true;
             m.tree_valid = false;
@@ -979,16 +934,8 @@ struct GpuCollisionPipeline::Impl {
         }
     }
     void refit_tree(auto& stream, const Mesh& m, const HardwareBuffer& vertices, const HardwareBuffer& bounds) {
-        refit.vertices.bind(vertices);
-        refit.bounds.bind(bounds);
-        refit.indices.bind(m.indices);
-        refit.nodes.bind(m.nodes);
-        refit.leaves.bind(m.leaves);
-        refit.order.bind(m.order);
         for (const auto& [offset, count] : m.levels) {
-            refit.offset = offset;
-            refit.count = count;
-            launch(stream, refit.pipeline, count);
+            refit.pipeline.record(stream, count, vertices, bounds, m.indices, m.nodes, m.leaves, m.order, offset, count);
         }
     }
     void prepare_ground_snapshot(auto& stream, const Instance& instance) {
@@ -996,13 +943,7 @@ struct GpuCollisionPipeline::Impl {
         // snapshot_ground already consumed bind uploads and captured the local
         // pose. Preparing a snapshot must not transform or refit the live pose.
         if (!m.ground_world_valid || m.ground_prepared_matrix != instance.transform) {
-            transform.source.bind(m.ground_snapshot);
-            transform.destination.bind(m.ground_world);
-            transform.count = m.vertices;
-            transform.base = 0u;
-            transform.source_stride = 3u;
-            transform.matrix.bind(instance.transform);
-            launch(stream, transform.pipeline, m.vertices);
+            transform.record(stream, m.vertices, m.ground_snapshot, m.ground_world, 0u, 3u, instance.transform);
             m.ground_prepared_matrix = instance.transform;
             m.ground_world_valid = true;
             m.ground_tree_valid = false;
@@ -1017,11 +958,9 @@ struct GpuCollisionPipeline::Impl {
                 const HardwareBuffer* destination = nullptr, std::uint32_t destination_record = 0) {
         unsigned source = 0;
         while (count > 1u) {
-            kernel.input.bind(s.data[source]);
-            kernel.output.bind(s.data[1u - source]);
-            kernel.count = count;
-            count = (count + fan - 1u) / fan;
-            launch(stream, kernel.pipeline, count);
+            const auto output_count = (count + fan - 1u) / fan;
+            kernel.pipeline.record(stream, output_count, s.data[source], s.data[1u - source], count);
+            count = output_count;
             source = 1u - source;
         }
         if (destination) {
@@ -1368,45 +1307,25 @@ std::vector<GpuCollisionPipeline::Contact> GpuCollisionPipeline::contacts(std::s
         const bool reverse = a.triangles > b.triangles;
         auto& from = reverse ? b : a;
         auto& to = reverse ? a : b;
-        auto& k = impl_->contact;
-        k.va.bind(from.world);
-        k.vb.bind(to.world);
-        k.ia.bind(from.indices);
-        k.ib.bind(to.indices);
-        k.bounds.bind(to.bounds);
-        k.nodes.bind(to.nodes);
-        k.leaves.bind(to.leaves);
-        k.output.bind(s.data[0]);
-        k.node_count = to.node_count;
-        k.threshold = p.threshold;
-        k.reverse = reverse ? 1u : 0u;
         for (std::uint32_t first = 0; first < from.triangles; first += contact_page_size) {
             const auto count = std::min(contact_page_size, from.triangles - first);
-            k.first = first; k.count = count;
-            launch(stream, k.pipeline, count);
+            impl_->contact.pipeline.record(stream, count, from.world, to.world, to.bounds, s.data[0],
+                                           from.indices, to.indices, to.nodes, to.leaves,
+                                           count, first, to.node_count, reverse ? 1u : 0u, p.threshold);
             impl_->reduce(stream, s, count, impl_->reduce_contact, &impl_->contact_pages.data[0], page_index++);
         }
         const auto determinant = [](const Matrix& m) {
             return m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
         };
         const auto surface_pass = [&](Mesh& from, Mesh& to, float from_det, float to_det, bool reverse) {
-            auto& kernel = impl_->surface_contact;
-            kernel.source.bind(from.world); kernel.target.bind(to.world);
-            kernel.source_indices.bind(from.indices); kernel.target_indices.bind(to.indices);
-            kernel.bounds.bind(to.bounds); kernel.nodes.bind(to.nodes); kernel.leaves.bind(to.leaves);
-            kernel.source_bounds.bind(from.bounds);
-            kernel.source_nodes.bind(from.nodes); kernel.source_leaves.bind(from.leaves);
-            kernel.source_node_count = from.node_count;
-            kernel.output.bind(s.data[0]);
-            kernel.node_count = to.node_count; kernel.reverse = reverse ? 1u : 0u;
-            kernel.closed = to.closed && std::abs(to_det) > 1e-12f ? 1u : 0u;
-            kernel.winding = to_det < 0 ? -to.winding : to.winding;
-            kernel.source_closed = from.closed && std::abs(from_det) > 1e-12f ? 1u : 0u;
-            kernel.source_winding = from_det < 0 ? -from.winding : from.winding;
-            kernel.threshold = p.threshold;
             const auto count = std::min(surface_walkers, from.triangles * 7u);
-            kernel.count = count;
-            launch(stream, kernel.pipeline, count);
+            const auto closed = to.closed && std::abs(to_det) > 1e-12f ? 1u : 0u;
+            const auto source_closed = from.closed && std::abs(from_det) > 1e-12f ? 1u : 0u;
+            impl_->surface_contact.pipeline.record(
+                stream, count, from.world, to.world, to.bounds, from.bounds, s.data[0],
+                from.indices, to.indices, from.nodes, from.leaves, to.nodes, to.leaves,
+                count, to.node_count, from.node_count, closed, source_closed, reverse ? 1u : 0u,
+                p.threshold, to_det < 0 ? -to.winding : to.winding, from_det < 0 ? -from.winding : from.winding);
             impl_->reduce(stream, s, count, impl_->reduce_contact, &impl_->contact_pages.data[0], page_index++);
         };
         surface_pass(a, b, determinant(p.a.transform), determinant(p.b.transform), false);
@@ -1457,18 +1376,11 @@ std::vector<GpuCollisionPipeline::VertexResult> GpuCollisionPipeline::sample_ver
         auto& m = impl_->mesh(q.instance.key);
         impl_->prepare(stream, q.instance, false);
         auto& s = impl_->output(i, m.vertices);
-        auto& k = impl_->vertex;
-        k.local.bind(m.local);
-        k.previous.bind(m.previous);
-        k.world.bind(m.world);
-        k.output.bind(s.data[0]);
-        k.count = m.vertices;
-        k.px = q.contact_model[0];
-        k.py = q.contact_model[1];
-        k.pz = q.contact_model[2];
-        k.inverse_dt = m.pose_dt > 1e-10f ? 1.0f / m.pose_dt : 0.0f;
-        k.matrix.bind(q.instance.transform);
-        launch(stream, k.pipeline, m.vertices);
+        const auto& matrix = q.instance.transform;
+        const float inverse_dt = m.pose_dt > 1e-10f ? 1.0f / m.pose_dt : 0.0f;
+        impl_->vertex.pipeline.record(stream, m.vertices, m.local, m.previous, m.world, s.data[0], m.vertices,
+                                      q.contact_model[0], q.contact_model[1], q.contact_model[2], inverse_dt,
+                                      column(matrix, 0), column(matrix, 4), column(matrix, 8));
         impl_->reduce(stream, s, m.vertices, impl_->reduce_vertex);
     }
     impl_->finish(stream);
@@ -1506,20 +1418,10 @@ std::vector<GpuCollisionPipeline::GroundResult> GpuCollisionPipeline::ground(std
         if (q.use_snapshot) impl_->prepare_ground_snapshot(stream, q.instance);
         else impl_->prepare(stream, q.instance, true);
         auto& s = impl_->output(i, m.ground_walkers, true);
-        auto& k = impl_->ground_query;
-        k.world.bind(q.use_snapshot ? m.ground_world : m.world);
-        k.bounds.bind(q.use_snapshot ? m.ground_bounds : m.bounds);
-        k.indices.bind(m.indices);
-        k.nodes.bind(m.nodes);
-        k.leaves.bind(m.leaves);
-        k.output.bind(s.data[0]);
-        k.node_count = m.node_count;
-        k.walker_count = m.ground_walkers;
-        k.px = q.probe[0];
-        k.py = q.probe[1];
-        k.pz = q.probe[2];
-        k.drop = q.max_drop;
-        launch(stream, k.pipeline, m.ground_walkers);
+        impl_->ground_query.pipeline.record(
+            stream, m.ground_walkers, q.use_snapshot ? m.ground_world : m.world,
+            q.use_snapshot ? m.ground_bounds : m.bounds, s.data[0], m.indices, m.nodes, m.leaves,
+            m.node_count, m.ground_walkers, q.probe[0], q.probe[1], q.probe[2], q.max_drop);
         impl_->reduce(stream, s, m.ground_walkers, impl_->reduce_ground);
     }
     if (work) {
@@ -1591,22 +1493,17 @@ std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_m
         for(std::size_t oi=0;oi<obstacles.size();++oi) {
             auto& b=impl_->mesh(obstacles[oi].key);
             auto& k=turning ? *impl_->mesh_turn : *impl_->mesh_sweep;
-            k.va.bind(a.world); k.ia.bind(a.indices); k.vb.bind(b.world); k.ib.bind(b.indices);
-            k.bounds.bind(b.bounds); k.nodes.bind(b.nodes); k.leaves.bind(b.leaves);
-            k.state.bind(impl_->motion_state); k.output.bind(s.data[0]);
-            k.node_count=b.node_count; k.obstacle=static_cast<std::uint32_t>(oi);
-            for(std::uint32_t first=0;first<a.triangles;first+=contact_page_size) {
-                const auto count=std::min(contact_page_size,a.triangles-first);
-                k.first=first; k.count=count;
-                launch(stream,k.pipeline,count);
+            for (std::uint32_t first = 0; first < a.triangles; first += contact_page_size) {
+                const auto count = std::min(contact_page_size, a.triangles - first);
+                k.pipeline.record(stream, count, a.world, b.world, b.bounds, impl_->motion_state, s.data[0],
+                                  a.indices, b.indices, b.nodes, b.leaves, count, first, b.node_count,
+                                  static_cast<std::uint32_t>(oi));
                 impl_->reduce(stream,s,count,*impl_->reduce_sweep,&impl_->contact_pages.data[0],page++);
             }
         }
         impl_->reduce(stream,impl_->contact_pages,page,*impl_->reduce_sweep,&impl_->motion_contact);
-        auto& slide=*impl_->mesh_slide;
-        slide.state.bind(impl_->motion_state); slide.contact.bind(impl_->motion_contact);
-        slide.iteration=iteration; slide.snap=turning ? 2u : iteration==6 ? 1u : 0u;
-        launch(stream,slide.pipeline,1);
+        const auto snap = turning ? 2u : iteration == 6 ? 1u : 0u;
+        impl_->mesh_slide->pipeline.record(stream, 1u, impl_->motion_state, impl_->motion_contact, iteration, snap);
     }
     // No per-contact, per-iteration, vertex, depth or image readbacks. This is
     // the single compact completion record used for the frontend callback.

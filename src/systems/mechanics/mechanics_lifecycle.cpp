@@ -223,7 +223,7 @@ bool MechanicsSystem::initialize(Kernel::ISystemContext* ctx) {
     // 因为 initialize() 在 SystemManager::initialize_all() 的锁内调用，
     // 此时 get_system() 会尝试重入同一把非递归 mutex，导致未定义行为/崩溃。
 
-    CFW_LOG_INFO("MechanicsSystem initialized (Vulkan/Helicon GPU skinning, triangle collision and resident rigid-body solver)");
+    CFW_LOG_INFO("MechanicsSystem initialized (Vulkan/Ocarina GPU skinning, triangle collision and resident rigid-body solver)");
     return true;
 }
 

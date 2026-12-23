@@ -116,8 +116,5 @@ target_include_directories(corona_ui_system PRIVATE
 
 target_compile_definitions(corona_ui_system PUBLIC CORONA_ENABLE_CEF=1)
 
-helicon_compile_shaders(corona_ui_system
-    DEPENDS "${PROJECT_SOURCE_DIR}/src/systems/common/raster_geometry.slang"
-    RASTER_PAIRS shaders/ui_quad.pipeline.hpp shaders/ui_quad_vert.slang shaders/ui_quad_frag.slang
-    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
-)
+ocarina_shader_library(corona_ui_system STAGE vertex FILES shaders/ui_quad_vert.slang)
+ocarina_shader_library(corona_ui_system STAGE fragment FILES shaders/ui_quad_frag.slang)

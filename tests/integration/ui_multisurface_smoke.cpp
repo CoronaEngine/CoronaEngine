@@ -9,7 +9,7 @@
 #include <host/ui/vulk/quad_compositor.h>
 #include <host/ui/vulk/vulkan_backend.h>
 #include <core/shared_data_hub.h>
-#include "../../src/systems/common/render_resource_bindings.h"
+#include <systems/common/shader_layouts.h>
 #include "../../src/systems/display/presentation_surface.h"
 
 #include <cstdlib>
@@ -26,6 +26,7 @@
 
 namespace Corona::Systems {
 struct DisplayPixelTest {
+    static auto pipeline() { return DisplaySystem::create_composite_pipeline(); }
     static auto surface(DisplaySystem& display, void* window) {
         return DisplayDetail::query_presentation_surface(window, display.displayers_.at(reinterpret_cast<uintptr_t>(window)));
     }
@@ -206,26 +207,17 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         HardwareImage output(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
         const auto ui_staging = HardwareBuffer(std::as_bytes(std::span(ui_pixels)), HardwareBuffer::Usage::StorageBuffer);
         const auto ui_receipt = upload_executor.stream() << ui_staging.copyTo(ui) << Gpu::commit();
-        ComputePipeline<composite_comp_glsl_t> pipeline;
-        pipeline.pushConsts.bgImage = scene.storeReadDescriptor();
-        pipeline.pushConsts.fgImage = ui.storeReadDescriptor();
-        pipeline.pushConsts.outputImage = output.storeWriteDescriptor();
-        pipeline.pushConsts.outputWidth = width;
-        pipeline.pushConsts.outputHeight = height;
-        pipeline.pushConsts.bgWidth = width;
-        pipeline.pushConsts.bgHeight = height;
-        pipeline.pushConsts.fgWidth = width;
-        pipeline.pushConsts.fgHeight = height;
-        pipeline.pushConsts.bgViewportX = 0;
-        pipeline.pushConsts.bgViewportY = 0;
-        pipeline.pushConsts.bgViewportWidth = width;
-        pipeline.pushConsts.bgViewportHeight = height;
-        pipeline.pushConsts.fgOpaque = 0;
-        pipeline.pushConsts.encodeOutputSrgb = shader_unorm ? 1u : 0u;
+        using namespace Corona::Gpu::Stages;
+        const auto pipeline = DisplayPixelTest::pipeline();
+        const DisplayPush params{.width = width, .height = height, .bgWidth = width, .bgHeight = height,
+                                 .fgWidth = width, .fgHeight = height, .viewportX = 0, .viewportY = 0,
+                                 .viewportWidth = width, .viewportHeight = height,
+                                 .opaque = 0, .encodeSrgb = shader_unorm ? 1u : 0u};
         upload_executor.wait(scene_receipt);
         upload_executor.wait(ui_receipt);
         const auto composite_receipt = upload_executor.stream()
-                                       << pipeline(RenderDetail::groups8(width), RenderDetail::groups8(height)) << Gpu::commit();
+                                       << pipeline.dispatch(groups8x8(width, height), parameterBytes(params),
+                                                            bindDisplay(scene, ui, output)) << Gpu::commit();
         upload_executor.wait(composite_receipt);
         HardwareDisplayer displayer(DisplayDetail::horizon_native_window(surface));
         const auto present_output = [&] {

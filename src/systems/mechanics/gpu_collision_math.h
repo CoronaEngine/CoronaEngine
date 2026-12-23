@@ -1,27 +1,20 @@
 #pragma once
 
-#include <Codegen/ControlFlows.h>
-#include <Codegen/CustomLibrary.h>
-#include <Codegen/TypeAlias.h>
+#include <dsl/dsl.h>
 
 #include <array>
 #include <cstdint>
 
 namespace Corona::Systems::GpuCollisionMath {
 
-using EmbeddedShader::abs;
-using EmbeddedShader::Float;
-using EmbeddedShader::GPU_ELSE_BRANCH;
-using EmbeddedShader::GPU_IF;
-using EmbeddedShader::GPU_IF_BRANCH;
-using EmbeddedShader::max;
-using EmbeddedShader::min;
-using EmbeddedShader::sqrt;
-using EmbeddedShader::Uint;
+using ocarina::abs;
+using ocarina::Float;
+using ocarina::max;
+using ocarina::min;
+using ocarina::sqrt;
+using ocarina::Uint;
 
-// Scalars deliberately avoid vector intrinsic return-type inference in Helicon.
-// Define locals before assigning their expressions: proxy copies otherwise may
-// retain expression references instead of the independent variables we need.
+// Preserve the scalar operation order used by the triangle predicates.
 struct Vec3 {
     Float x, y, z;
 };
@@ -71,16 +64,16 @@ inline Vec3 normalize_safe(const Vec3& a) {
     r.z = 0.0f;
     Float len;
     len = length(a);
-    $IF(!(len < Float(1e-8f))) {
+    $if (!(len < 1e-8f)) {
         r.x = a.x / len;
         r.y = a.y / len;
         r.z = a.z / len;
     }
     return r;
 }
-inline Float saturate(const Float& v) {
+inline Float clamp_unit(const Float& v) {
     Float r;
-    r = max(Float(0.0f), min(Float(1.0f), v));
+    r = max(0.0f, min(1.0f, v));
     return r;
 }
 
@@ -98,18 +91,18 @@ inline Vec3 closest_triangle_point(const Vec3& p, const std::array<Vec3, 3>& t) 
         const auto edge = sub(t[(i + 1) % 3], t[i]);
         Float ee;
         ee = dot(edge, edge);
-        $IF(ee > Float(1e-20f)) {
-            const auto q = add(t[i], mul(edge, saturate(dot(sub(p, t[i]), edge) / ee)));
+        $if (ee > 1e-20f) {
+            const auto q = add(t[i], mul(edge, clamp_unit(dot(sub(p, t[i]), edge) / ee)));
             Float distance;
             distance = dot(sub(p, q), sub(p, q));
-            $IF(distance < best) { best = distance; result = q; }
+            $if (distance < best) { best = distance; result = q; }
         }
     }
-    $IF(nn > Float(1e-20f)) {
+    $if (nn > 1e-20f) {
         const auto q = sub(p, mul(n, dot(sub(p, t[0]), n) / nn));
-        $IF((dot(cross(ab, sub(q, t[0])), n) >= Float(0.0f)) &&
-            (dot(cross(sub(t[2], t[1]), sub(q, t[1])), n) >= Float(0.0f)) &&
-            (dot(cross(sub(t[0], t[2]), sub(q, t[2])), n) >= Float(0.0f))) { result = q; }
+        $if ((dot(cross(ab, sub(q, t[0])), n) >= 0.0f) &&
+            (dot(cross(sub(t[2], t[1]), sub(q, t[1])), n) >= 0.0f) &&
+            (dot(cross(sub(t[0], t[2]), sub(q, t[2])), n) >= 0.0f)) { result = q; }
     }
     return result;
 }
@@ -121,29 +114,29 @@ inline Uint ray_crossing(const Vec3& p, const std::array<Vec3, 3>& t) {
     std::array<Float, 3> u, v, e;
     for (int i = 0; i < 3; ++i) {
         r[i] = sub(t[i], p);
-        u[i] = r[i].y - Float(0.37139067f) * r[i].x;
-        v[i] = r[i].z - Float(0.52917331f) * r[i].x;
+        u[i] = r[i].y - 0.37139067f * r[i].x;
+        v[i] = r[i].z - 0.52917331f * r[i].x;
     }
     for (int i = 0; i < 3; ++i) e[i] = u[(i + 1) % 3] * v[(i + 2) % 3] - v[(i + 1) % 3] * u[(i + 2) % 3];
     Float det, sign;
     det = e[0] + e[1] + e[2];
     sign = 1.0f;
-    $IF(det < Float(0.0f)) { sign = -1.0f; }
+    $if (det < 0.0f) { sign = -1.0f; }
     Uint inside;
     inside = 1u;
-    $IF(abs(det) < Float(1e-20f)) { inside = 0u; }
+    $if (abs(det) < 1e-20f) { inside = 0u; }
     for (int i = 0; i < 3; ++i) {
         Float edge, du, dv;
         edge = e[i] * sign;
         du = (u[(i + 2) % 3] - u[(i + 1) % 3]) * sign;
         dv = (v[(i + 2) % 3] - v[(i + 1) % 3]) * sign;
-        $IF((edge < Float(0.0f)) || ((edge == Float(0.0f)) &&
-            !((dv > Float(0.0f)) || ((dv == Float(0.0f)) && (du < Float(0.0f)))))) { inside = 0u; }
+        $if ((edge < 0.0f) || ((edge == 0.0f) &&
+            !((dv > 0.0f) || ((dv == 0.0f) && (du < 0.0f))))) { inside = 0u; }
     }
-    $IF(inside != Uint(0u)) {
+    $if (inside != 0u) {
         Float distance;
         distance = (e[0] * r[0].x + e[1] * r[1].x + e[2] * r[2].x) / det;
-        $IF(distance <= Float(1e-7f)) { inside = 0u; }
+        $if (distance <= 1e-7f) { inside = 0u; }
     }
     return inside;
 }
@@ -155,7 +148,7 @@ struct Contact {
 };
 
 inline void accumulate(Contact& out, const Float& depth, const Vec3& normal, const Vec3& point) {
-    $IF((out.count == Uint(0u)) || (out.depth < depth)) {
+    $if ((out.count == 0u) || (out.depth < depth)) {
         out.sx = point.x; out.sy = point.y; out.sz = point.z;
         out.count = 1u;
         out.depth = depth;
@@ -176,32 +169,32 @@ inline void segment_segment_closest(const Vec3& p, const Vec3& d,
     ee = dot(e, e);
     t = 0.0f;
     s = 0.0f;
-    $IF(!((a < Float(1e-10f)) && (ee < Float(1e-10f)))) {
-        $IF(a < Float(1e-10f)) {
-            s = saturate(f / ee);
+    $if (!((a < 1e-10f) && (ee < 1e-10f))) {
+        $if (a < 1e-10f) {
+            s = clamp_unit(f / ee);
         }
-        $ELSE {
+        $else {
             Float c;
             c = dot(d, r);
-            $IF(ee < Float(1e-10f)) {
-                t = saturate(-c / a);
+            $if (ee < 1e-10f) {
+                t = clamp_unit(-c / a);
             }
-            $ELSE {
+            $else {
                 Float b, denom;
                 b = dot(d, e);
                 denom = a * ee - b * b;
-                $IF(denom > Float(1e-10f)) {
-                    t = saturate((b * f - c * ee) / denom);
+                $if (denom > 1e-10f) {
+                    t = clamp_unit((b * f - c * ee) / denom);
                 }
                 s = (b * t + f) / ee;
-                $IF(s < Float(0.0f)) {
+                $if (s < 0.0f) {
                     s = 0.0f;
-                    t = saturate(-c / a);
+                    t = clamp_unit(-c / a);
                 }
-                $ELSE {
-                    $IF(s > Float(1.0f)) {
+                $else {
+                    $if (s > 1.0f) {
                         s = 1.0f;
-                        t = saturate((b - c) / a);
+                        t = clamp_unit((b - c) / a);
                     }
                 }
             }
@@ -225,12 +218,12 @@ inline void point_triangle_signed_dist(const Vec3& point, const std::array<Vec3,
     d12 = dot(v1, v2);
     denom = d00 * d11 - d01 * d01;
     inside = 0u;
-    $IF(!(abs(denom) < Float(1e-12f))) {
+    $if (!(abs(denom) < 1e-12f)) {
         Float inverse, u, v;
-        inverse = Float(1.0f) / denom;
+        inverse = 1.0f / denom;
         u = (d11 * d02 - d01 * d12) * inverse;
         v = (d00 * d12 - d01 * d02) * inverse;
-        $IF((u >= Float(-1e-5f)) && (v >= Float(-1e-5f)) &&
+        $if ((u >= -1e-5f) && (v >= -1e-5f) &&
             (u + v <= Float(1.0f + 1e-5f))) { inside = 1u; }
     }
 }
@@ -242,7 +235,7 @@ inline void coplanar_triangles_overlap(const std::array<Vec3, 3>& a,
     tangent.x = 1.0f;
     tangent.y = 0.0f;
     tangent.z = 0.0f;
-    $IF(abs(dot(normal, tangent)) > Float(0.9f)) {
+    $if (abs(dot(normal, tangent)) > 0.9f) {
         tangent.x = 0.0f;
         tangent.y = 1.0f;
     }
@@ -270,7 +263,7 @@ inline void coplanar_triangles_overlap(const std::array<Vec3, 3>& a,
             bmin = min(bmin, bp);
             bmax = max(bmax, bp);
         }
-        $IF((amax < bmin - Float(1e-5f)) || (bmax < amin - Float(1e-5f))) { overlap = 0u; }
+        $if ((amax < bmin - 1e-5f) || (bmax < amin - 1e-5f)) { overlap = 0u; }
     };
     for (std::size_t i = 0; i < 3; ++i) {
         const auto j = (i + 1) % 3;
@@ -304,8 +297,8 @@ inline void project_interval(const std::array<Float, 3>& source_distance,
     db = distance[1];
     pa = projection[0];
     pb = projection[1];
-    $IF(((distance[0] > Float(0.0f)) != (distance[1] > Float(0.0f))) &&
-        ((distance[0] > Float(0.0f)) != (distance[2] > Float(0.0f)))) {
+    $if (((distance[0] > 0.0f) != (distance[1] > 0.0f)) &&
+        ((distance[0] > 0.0f) != (distance[2] > 0.0f))) {
         dl = distance[0];
         pl = projection[0];
         da = distance[1];
@@ -313,9 +306,9 @@ inline void project_interval(const std::array<Float, 3>& source_distance,
         pa = projection[1];
         pb = projection[2];
     }
-    $ELSE {
-        $IF(((distance[1] > Float(0.0f)) != (distance[0] > Float(0.0f))) &&
-            ((distance[1] > Float(0.0f)) != (distance[2] > Float(0.0f)))) {
+    $else {
+        $if (((distance[1] > 0.0f) != (distance[0] > 0.0f)) &&
+            ((distance[1] > 0.0f) != (distance[2] > 0.0f))) {
             dl = distance[1];
             pl = projection[1];
             da = distance[0];
@@ -329,8 +322,8 @@ inline void project_interval(const std::array<Float, 3>& source_distance,
     tb = pl;
     denom_a = dl - da;
     denom_b = dl - db;
-    $IF(abs(denom_a) > Float(1e-10f)) { ta = pl + (pa - pl) * (dl / denom_a); }
-    $IF(abs(denom_b) > Float(1e-10f)) { tb = pl + (pb - pl) * (dl / denom_b); }
+    $if (abs(denom_a) > 1e-10f) { ta = pl + (pa - pl) * (dl / denom_a); }
+    $if (abs(denom_b) > 1e-10f) { tb = pl + (pb - pl) * (dl / denom_b); }
     out_min = min(ta, tb);
     out_max = max(ta, tb);
 }
@@ -350,10 +343,10 @@ inline void moller_triangle_triangle_intersect(const std::array<Vec3, 3>& a,
     Float la, lb;
     la = length(na_raw);
     lb = length(nb_raw);
-    $IF((la >= Float(1e-7f)) && (lb >= Float(1e-7f))) {
+    $if ((la >= 1e-7f) && (lb >= 1e-7f)) {
         Vec3 na, nb;
-        na = mul(na_raw, Float(1.0f) / la);
-        nb = mul(nb_raw, Float(1.0f) / lb);
+        na = mul(na_raw, 1.0f / la);
+        nb = mul(nb_raw, 1.0f / lb);
         Float plane_a, plane_b;
         plane_a = dot(na, a[0]);
         plane_b = dot(nb, b[0]);
@@ -364,23 +357,23 @@ inline void moller_triangle_triangle_intersect(const std::array<Vec3, 3>& a,
         }
         Uint separated;
         separated = 0u;
-        $IF((db[0] * db[1] > Float(0.0f)) && (db[0] * db[2] > Float(0.0f)) &&
-            (abs(db[0]) > Float(1e-7f)) && (abs(db[1]) > Float(1e-7f)) && (abs(db[2]) > Float(1e-7f))) {
+        $if ((db[0] * db[1] > 0.0f) && (db[0] * db[2] > 0.0f) &&
+            (abs(db[0]) > 1e-7f) && (abs(db[1]) > 1e-7f) && (abs(db[2]) > 1e-7f)) {
             separated = 1u;
         }
-        $IF((da[0] * da[1] > Float(0.0f)) && (da[0] * da[2] > Float(0.0f)) &&
-            (abs(da[0]) > Float(1e-7f)) && (abs(da[1]) > Float(1e-7f)) && (abs(da[2]) > Float(1e-7f))) {
+        $if ((da[0] * da[1] > 0.0f) && (da[0] * da[2] > 0.0f) &&
+            (abs(da[0]) > 1e-7f) && (abs(da[1]) > 1e-7f) && (abs(da[2]) > 1e-7f)) {
             separated = 1u;
         }
-        $IF(separated == Uint(0u)) {
+        $if (separated == 0u) {
             Vec3 line;
             line = cross(na, nb);
             Float line_length;
             line_length = length(line);
-            $IF(line_length < Float(1e-6f)) {
+            $if (line_length < 1e-6f) {
                 Uint overlap;
                 coplanar_triangles_overlap(a, b, na, overlap);
-                $IF(overlap != Uint(0u)) {
+                $if (overlap != 0u) {
                     hit = 1u;
                     normal = na;
                     depth = 0.0f;
@@ -390,9 +383,9 @@ inline void moller_triangle_triangle_intersect(const std::array<Vec3, 3>& a,
                         Float distance;
                         Uint inside;
                         point_triangle_signed_dist(a[i], b, nb, distance, inside);
-                        $IF((witness == Uint(0u)) && (inside != Uint(0u))) { point = a[i]; witness = 1u; }
+                        $if ((witness == 0u) && (inside != 0u)) { point = a[i]; witness = 1u; }
                         point_triangle_signed_dist(b[i], a, na, distance, inside);
-                        $IF((witness == Uint(0u)) && (inside != Uint(0u))) { point = b[i]; witness = 1u; }
+                        $if ((witness == 0u) && (inside != 0u)) { point = b[i]; witness = 1u; }
                         for (int j = 0; j < 3; ++j) {
                             const auto da = sub(a[(i + 1) % 3], a[i]);
                             const auto db = sub(b[(j + 1) % 3], b[j]);
@@ -400,31 +393,31 @@ inline void moller_triangle_triangle_intersect(const std::array<Vec3, 3>& a,
                             segment_segment_closest(a[i], da, b[j], db, t, s);
                             const auto pa = add(a[i], mul(da, t));
                             const auto pb = add(b[j], mul(db, s));
-                            $IF((witness == Uint(0u)) && (dot(sub(pa, pb), sub(pa, pb)) < Float(1e-10f))) {
-                                point = mul(add(pa, pb), Float(0.5f)); witness = 1u;
+                            $if ((witness == 0u) && (dot(sub(pa, pb), sub(pa, pb)) < 1e-10f)) {
+                                point = mul(add(pa, pb), 0.5f); witness = 1u;
                             }
                         }
                     }
-                    $IF(witness == Uint(0u)) { hit = 0u; }
+                    $if (witness == 0u) { hit = 0u; }
                 }
             }
-            $ELSE {
+            $else {
                 Vec3 axis;
-                axis = mul(line, Float(1.0f) / line_length);
+                axis = mul(line, 1.0f / line_length);
                 Float amin, amax, bmin, bmax, start, end;
                 project_interval(da, a, axis, amin, amax);
                 project_interval(db, b, axis, bmin, bmax);
                 start = max(amin, bmin);
                 end = min(amax, bmax);
-                $IF(!(end <= start - Float(1e-7f))) {
+                $if (!(end <= start - 1e-7f)) {
                     hit = 1u;
                     // Intersection length is tangential, not penetration.
                     // Interior signed distances are supplied by the mesh pass.
                     depth = 0.0f;
-                    normal = mul(nb, Float(-1.0f));
+                    normal = mul(nb, -1.0f);
                     const auto origin = mul(cross(sub(mul(nb, plane_a), mul(na, plane_b)), line),
-                                            Float(1.0f) / (line_length * line_length));
-                    point = add(origin, mul(axis, (start + end) * Float(0.5f) - dot(axis, origin)));
+                                            1.0f / (line_length * line_length));
+                    point = add(origin, mul(axis, (start + end) * 0.5f - dot(axis, origin)));
                 }
             }
         }
@@ -436,7 +429,7 @@ inline void moller_triangle_triangle_intersect(const std::array<Vec3, 3>& a,
 inline void triangle_contact(const std::array<Vec3, 3>& a,
                              const std::array<Vec3, 3>& b,
                              const Float& threshold, Contact& out) {
-    out.depth = Float(0.0f) - threshold;
+    out.depth = 0.0f - threshold;
     out.nx = 0.0f;
     out.ny = 1.0f;
     out.nz = 0.0f;
@@ -463,7 +456,7 @@ inline void triangle_contact(const std::array<Vec3, 3>& a,
         bmax.y = max(bmax.y, b[i].y);
         bmax.z = max(bmax.z, b[i].z);
     }
-    $IF(!((amin.x - threshold > bmax.x) || (bmin.x - threshold > amax.x) ||
+    $if (!((amin.x - threshold > bmax.x) || (bmin.x - threshold > amax.x) ||
           (amin.y - threshold > bmax.y) || (bmin.y - threshold > amax.y) ||
           (amin.z - threshold > bmax.z) || (bmin.z - threshold > amax.z))) {
         Vec3 na, nb, intersection_normal, intersection_point;
@@ -472,29 +465,29 @@ inline void triangle_contact(const std::array<Vec3, 3>& a,
         Float intersection_depth;
         Uint intersects;
         moller_triangle_triangle_intersect(a, b, threshold, intersects, intersection_normal, intersection_depth, intersection_point);
-        $IF(intersects != Uint(0u)) {
+        $if (intersects != 0u) {
             accumulate(out, intersection_depth, intersection_normal, intersection_point);
         }
-        $ELSE {
+        $else {
             for (std::size_t i = 0; i < 3; ++i) {
                 Float distance;
                 Uint inside;
                 point_triangle_signed_dist(b[i], a, na, distance, inside);
-                $IF((inside != Uint(0u)) && (distance >= Float(0.0f)) && (distance <= threshold)) {
+                $if ((inside != 0u) && (distance >= 0.0f) && (distance <= threshold)) {
                     Vec3 point;
                     point = sub(b[i], mul(na, distance));
-                    accumulate(out, Float(0.0f) - distance, na, point);
+                    accumulate(out, 0.0f - distance, na, point);
                 }
             }
             for (std::size_t i = 0; i < 3; ++i) {
                 Float distance;
                 Uint inside;
                 point_triangle_signed_dist(a[i], b, nb, distance, inside);
-                $IF((inside != Uint(0u)) && (distance >= Float(0.0f)) && (distance <= threshold)) {
+                $if ((inside != 0u) && (distance >= 0.0f) && (distance <= threshold)) {
                     Vec3 point, normal;
                     point = sub(a[i], mul(nb, distance));
-                    normal = mul(nb, Float(-1.0f));
-                    accumulate(out, Float(0.0f) - distance, normal, point);
+                    normal = mul(nb, -1.0f);
+                    accumulate(out, 0.0f - distance, normal, point);
                 }
             }
             for (std::size_t i = 0; i < 3; ++i) {
@@ -508,13 +501,13 @@ inline void triangle_contact(const std::array<Vec3, 3>& a,
                     pb = add(b[j], mul(db, s));
                     difference = sub(pb, pa);
                     distance_sq = dot(difference, difference);
-                    $IF((distance_sq < threshold * threshold) && (distance_sq >= Float(1e-12f))) {
+                    $if ((distance_sq < threshold * threshold) && (distance_sq >= 1e-12f)) {
                         Float distance;
                         distance = sqrt(distance_sq);
                         Vec3 normal, point;
-                        normal = mul(difference, Float(1.0f) / distance);
-                        point = mul(add(pa, pb), Float(0.5f));
-                        accumulate(out, Float(0.0f) - distance, normal, point);
+                        normal = mul(difference, 1.0f / distance);
+                        point = mul(add(pa, pb), 0.5f);
+                        accumulate(out, 0.0f - distance, normal, point);
                     }
                 }
             }

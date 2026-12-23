@@ -19,7 +19,7 @@ from build_tools.build_environment import visual_studio_environment
 from build_tools.workflow import configuration_slug, run_command
 
 
-PACKAGE_LAYOUT_VERSION = 2
+PACKAGE_LAYOUT_VERSION = 3
 
 
 def _source_state(horizon_root: Path) -> dict[str, str]:
@@ -94,7 +94,6 @@ def ensure_horizon_package(repo_root: Path, configuration: str) -> Path:
         "-DHORIZON_DEV_TARGET_FAMILY=engine",
         "-DHORIZON_BUILD_ENGINE=ON",
         "-DHORIZON_BUILD_OCARINA=ON",
-        "-DHORIZON_BUILD_TOOLS=ON",
         "-DHORIZON_BUILD_EXAMPLES=OFF",
         "-DHORIZON_BUILD_TESTS=OFF",
         "-DHORIZON_BUILD_OCARINA_TESTS=OFF",

@@ -1,7 +1,5 @@
 add_executable(corona_published_image_tests test_published_image.cpp)
 target_link_libraries(corona_published_image_tests PRIVATE corona::engine)
-if(COMMAND helicon_install_runtime_deps)
-    helicon_install_runtime_deps(corona_published_image_tests)
-endif()
+horizon_install_runtime_deps(corona_published_image_tests)
 add_test(NAME PublishedImageTests COMMAND corona_published_image_tests)
 set_tests_properties(PublishedImageTests PROPERTIES TIMEOUT 15)

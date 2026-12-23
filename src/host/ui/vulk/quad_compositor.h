@@ -1,25 +1,17 @@
 #pragma once
 
 #include <core/gpu.h>
-#include "Codegen/ControlFlows.h"  // Horizon: GLSL()/HLSL() include macros
-// clang-format off
-#include SLANG(shaders/ui_quad_vert.slang)
-#include SLANG(shaders/ui_quad_frag.slang)
-// clang-format on
 
 #include <cstddef>
 #include <cstdint>
 #include <array>
 #include <span>
-#include <vector>
 
 namespace Corona::Systems {
 
 struct UiGeometryFrame {
     HardwareBuffer vertices;
     HardwareBuffer indices;
-    // One persistent indirect buffer per draw command, reused across frames.
-    std::vector<HardwareBuffer> indirect;
     Gpu::Submission receipt;
 };
 
@@ -42,8 +34,6 @@ struct ViewportRenderResources {
     Gpu::Submission last_receipt;
     std::array<UiGeometryFrame, 3> imgui_frames;
     std::size_t imgui_frame_index = 0;
-    // One persistent indirect buffer per quad; reused instead of allocated per frame.
-    std::vector<HardwareBuffer> quad_indirect;
 };
 
 // One textured (or solid) quad to draw into the UI render target.
@@ -69,11 +59,10 @@ class QuadCompositor {
     QuadCompositor() = default;
 
     // Render `quads` into `res`'s render target (created/resized as needed) using the
-    // supplied UI quad pipeline, then submit. Returns true if any draw was recorded.
-    // Mirrors VulkanBackend's submit machinery.
+    // supplied UI quad pipeline. Empty and fully clipped frames submit a clear.
     bool composite(std::span<const QuadDraw> quads,
                    ViewportRenderResources& res,
-                   RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
+                   const RasterPipeline<>& pipeline,
                    uint32_t target_width,
                    uint32_t target_height,
                    HardwareImage::Usage render_target_usage = HardwareImage::Usage::SampledImage);
