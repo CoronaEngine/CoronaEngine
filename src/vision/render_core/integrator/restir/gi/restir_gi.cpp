@@ -1,4 +1,5 @@
 #include "restir_gi.h"
+#include "../di/common.h"
 #include "../denoiser_signals.h"
 #include "restir_gi_boiling.h"
 #include "restir_gi_candidate.h"
@@ -233,12 +234,18 @@ Int2 temporal_offset(const Int &sample) {
 }
 }// namespace
 
+Uint ReSTIRGI::reservoir_slot(uint slice) const noexcept {
+    Uint slot = reservoirs_.index_var() + slice;
+    if (slice == 0u) slot += ((frame_index() & 1u) ^ 1u) * 2u;
+    return slot;
+}
+
 ReSTIRGIReservoirVar ReSTIRGI::read(const Uint &index, uint slice) const noexcept {
-    auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoirs_.index_var() + slice);
+    auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoir_slot(slice));
     return restir_gi::unpack(buffer.read(index));
 }
 void ReSTIRGI::write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept {
-    auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoirs_.index_var() + slice);
+    auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoir_slot(slice));
     buffer.write(index, restir_gi::pack(r));
 }
 void ReSTIRGI::initialize(const Uint &frame, const Uint2 &pixel) const noexcept {
@@ -672,16 +679,31 @@ void ReSTIRGI::reset_history() noexcept {
     previous_jitter_ = InvalidUI32;
 }
 
+void ReSTIRGI::allocate_reservoirs() noexcept {
+    const size_t count = size_t(extent_.x) * extent_.y;
+    const bool registered = reservoirs_.has_registered();
+    // Layout: [position 0 | tiled DI 0 | tiled DI 1 | position 1 | GI history].
+    const bool shared = !retain_raw_;
+    const size_t region = shared ? (di_position_count() * sizeof(uint4) +
+        restir_di::reservoir_slice_size(extent_) * sizeof(restir_di::Reservoir)) / sizeof(ReSTIRGIStorage) : 0u;
+    const size_t history = shared ? 2u * region : count;
+    reservoirs_.super() = device().create_buffer<ReSTIRGIStorage>(history + count,
+        shared ? "ReSTIR DI geometry and reservoirs with GI scratch and history" : "ReSTIR GI SDK32 reservoirs x2");
+    reservoirs_.register_self(0u, count);
+    if (registered) reservoirs_.register_view_index(1u, history, count);
+    else reservoirs_.register_view(history, count);
+    // Slots 0/2 address the retired DI region for odd/even frames. Outside
+    // shared mode both resolve to the same scratch, including live switches.
+    if (registered) reservoirs_.register_view_index(2u, region, count);
+    else reservoirs_.register_view(region, count);
+    vector<ReSTIRGIStorage> empty(shared ? count : count * 2u);
+    reservoirs_.view(shared ? history : 0u).upload_immediately(empty.data());
+}
+
 void ReSTIRGI::resize_reuse_buffers(uint2 resolution) noexcept {
     extent_ = resolution;
     const uint count = resolution.x * resolution.y;
-    const bool registered = reservoirs_.has_registered();
-    reservoirs_.super() = device().create_buffer<ReSTIRGIStorage>(count * 2u, "ReSTIR GI SDK32 reservoirs x2");
-    reservoirs_.register_self(0u, count);
-    if (registered) reservoirs_.register_view_index(1u, count, count);
-    else reservoirs_.register_view(count, count);
-    vector<ReSTIRGIStorage> empty(count * 2u);
-    reservoirs_.upload_immediately(empty.data());
+    allocate_reservoirs();
     const bool surface_registered = surfaces_.has_registered();
     surfaces_.super() = device().create_buffer<ReSTIRGIPTSurface>(count * 2u, "ReSTIR GI Principled receiver96 x2");
     surfaces_.register_self(0u, count);
@@ -885,7 +907,9 @@ void ReSTIRGI::download_storage(vector<GISample> &samples, vector<GIReservoir> &
     vector<ReSTIRGIStorage> packed(count * 2u);
     pipeline()->stream() << samples_.view().download(candidates.data())
                          << restir_gi_proposals_.view().download(proposals.data())
-                         << reservoirs_.view().download(packed.data()) << synchronize() << commit();
+                         << reservoirs_.view(((previous_frame_ & 1u) ^ 1u) * di_region_size(), count).download(packed.data())
+                         << reservoirs_.view(reservoirs_.size() - count, count).download(packed.data() + count)
+                         << synchronize() << commit();
     // Preserve the GISample dump ABI, including zero position on a miss.
     for (uint i = 0; i < count; ++i) {
         auto &sample = samples[i];
@@ -1650,6 +1674,7 @@ void ReSTIRGI::set_compact_radiance(bool compact, bool retain_raw) noexcept {
         if (radiance_prepared_) {
             allocate_bypass();
             prepare_proposals();
+            if (reservoirs_.has_registered()) allocate_reservoirs();
         }
     }
     if (!compatible_runtime()) radiance_->set_name(radiance_->name() + runtime_suffix);

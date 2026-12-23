@@ -74,7 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    static constexpr auto runtime_suffix = " [restir-gi-runtime-v13]";
+    static constexpr auto runtime_suffix = " [restir-gi-runtime-v14]";
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>(string{"ReSTIRGI::radiance_"} + runtime_suffix)};
     RegistrableBuffer<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
@@ -134,6 +134,7 @@ private:
 
     [[nodiscard]] static TSampler &sampler() noexcept { return renderer().sampler(); }
     void prepare_reuse_buffers() noexcept;
+    void allocate_reservoirs() noexcept;
     void resize_reuse_buffers(uint2 resolution) noexcept;
     void reset_history() noexcept;
     void compile_denoiser_passes() noexcept;
@@ -141,6 +142,7 @@ private:
     [[nodiscard]] GIParam construct_param() const noexcept;
     [[nodiscard]] CommandBatch dispatch_reuse(uint frame, GIParam param) const noexcept;
 
+    [[nodiscard]] Uint reservoir_slot(uint slice) const noexcept;
     [[nodiscard]] ReSTIRGIReservoirVar read(const Uint &index, uint slice) const noexcept;
     void write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept;
     [[nodiscard]] ReSTIRGIReservoirVar candidate(const Uint &index,
@@ -211,9 +213,20 @@ public:
     [[nodiscard]] BufferView<float> native_reblur_motion_y() const noexcept {
         return native_reblur_motion_y_.view();
     }
-    [[nodiscard]] ocarina::ByteBuffer native_reblur_guide_scratch() const noexcept {
+    [[nodiscard]] size_t di_position_count() const noexcept {
+        // Ten uint4 positions align the next view to both 20 B DI and 32 B GI records.
+        return ((size_t(extent_.x) * extent_.y + 9u) / 10u) * 10u;
+    }
+    [[nodiscard]] size_t di_region_size() const noexcept {
+        const size_t count = size_t(extent_.x) * extent_.y;
+        return reservoirs_.size() > count * 2u ? (reservoirs_.size() - count) / 2u : 0u;
+    }
+    [[nodiscard]] auto di_storage() const noexcept {
+        return reservoirs_.view(0u, 2u * di_region_size()).view_as<uint4>();
+    }
+    [[nodiscard]] ocarina::ByteBuffer native_reblur_guide_scratch(uint frame) const noexcept {
         // Spatial has consumed all temporal neighbors. Slice 1 must survive for next frame.
-        return ocarina::ByteBuffer{reservoirs_.view(0u, pipeline()->pixel_num()).descriptor()};
+        return ocarina::ByteBuffer{reservoirs_.view(((frame & 1u) ^ 1u) * di_region_size(), pipeline()->pixel_num()).descriptor()};
     }
     [[nodiscard]] restir_gi::NativeReblurStorage native_reblur_storage() const noexcept {
         return native_reblur_enabled_ ? restir_gi::NativeReblurStorage{&native_reblur_diffuse_, &native_reblur_specular_,

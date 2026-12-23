@@ -438,6 +438,8 @@ public:
             // the standalone GI passes and must capture the new raw outputs.
             stream << synchronize() << commit();
             if (radiance_changed) {
+                // Release DI's views before replacing GI storage, even when DI is being disabled.
+                restir_di_.reset();
                 if (denoiser_ && denoiser_->requires_lobe_signals())
                     frame_buffer().prepare_denoiser_signals(retain_raw);
                 di_radiance_->set_compact_radiance(compact, retain_raw);
@@ -653,7 +655,7 @@ public:
                 gi.prepared_reblur_bypass = indirect_->native_reblur_bypass();
                 gi.prepared_reblur_headers = indirect_->native_reblur_headers();
                 gi.prepared_reblur_motion_y = indirect_->native_reblur_motion_y();
-                if (!retain_raw) gi.reblur_guide_scratch = indirect_->native_reblur_guide_scratch();
+                if (!retain_raw) gi.reblur_guide_scratch = indirect_->native_reblur_guide_scratch(frame_index_);
                 static constexpr std::array<std::string_view, StablePlaneCount> names{"Plane0", "Plane1", "Plane2"};
                 submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, names[layer]);
                 composed = gi.composed_lobe_output;

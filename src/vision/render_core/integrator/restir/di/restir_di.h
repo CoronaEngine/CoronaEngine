@@ -143,14 +143,32 @@ class ReSTIRDI final : private Toolkit {
                 name, make_uint2(block_size), size_t(block_size) * block_size * slices * sizeof(T));
             view = GpuBuffer<T>{storage.template view_as<T>()};
         };
-        bind(surfaces0_, "ReSTIR DI surface position and depth", 1u, 2u);
+        if (shared_gi_ && shared_gi_->di_region_size()) {
+            const size_t pixels = size_t(extent_.x) * extent_.y;
+            const auto storage = shared_gi_->di_storage();
+            const size_t positions = shared_gi_->di_position_count();
+            // The two position arrays surround the original contiguous DI
+            // reservoir slices. Omit any trailing alignment from the view.
+            surfaces0_ = storage.view(0u, storage.size() - positions + pixels);
+            reservoirs_ = storage.view(positions, storage.size() - 2u * positions).view_as<restir_di::Reservoir>();
+        } else if (!std::getenv("VISION_EVAL_DEBUG_DIR")) {
+            // A denoiser switch must not leave standalone buffers in the
+            // persistent screen-storage map when shared GI resumes.
+            const size_t pixels = size_t(extent_.x) * extent_.y;
+            const size_t tiled = restir_di::reservoir_slice_size(extent_);
+            surfaces0_ = device().create_buffer<uint4>(2u * pixels, "ReSTIR DI surface position and depth");
+            reservoirs_ = device().create_buffer<restir_di::Reservoir>(restir_di::reservoir_slice_count * tiled, "ReSTIR DI packed reservoir");
+        } else {
+            // The debug readback expects both named screen buffers.
+            bind(surfaces0_, "ReSTIR DI surface position and depth", 1u, 2u);
+            bind(reservoirs_, "ReSTIR DI packed reservoir", restir_di::screen_tile_size, restir_di::reservoir_slice_count);
+        }
         bind(surface_normals_, "ReSTIR DI surface normals", 1u, 2u);
         if (shared_gi_ && (settings.temporal_enabled() || settings.spatial_enabled())) {
             // Final shading replaces these only after every reuse read.
             bind(previous_hits_, "ReSTIR DI stable receiver hits", 1u, 1u);
             bind(previous_views_, "ReSTIR DI stable receiver views and branches", 1u, 1u);
         }
-        bind(reservoirs_, "ReSTIR DI packed reservoir", restir_di::screen_tile_size, restir_di::reservoir_slice_count);
         if (lobe_signals_ && !shared_shading()) {
             bind(denoiser_diffuse_, "ReSTIR DI denoiser diffuse", 1u, 1u);
             bind(denoiser_specular_, "ReSTIR DI denoiser specular", 1u, 1u);
@@ -307,7 +325,8 @@ class ReSTIRDI final : private Toolkit {
                     };
                 });
             };
-            surfaces0_.write(offset, as<uint4>(position_depth));
+            const uint position_stride = static_cast<uint>(surfaces0_.size()) - pixels;
+            surfaces0_.write((frame & 1u) * position_stride + index, as<uint4>(position_depth));
             surface_normals_.write(offset, normals);
             restir_di::store_reservoir(ctx, pixel, slice, reservoir);
             if (publish_gi_proposal_) fb.hit_bsdfs().write(index, gi_proposal);

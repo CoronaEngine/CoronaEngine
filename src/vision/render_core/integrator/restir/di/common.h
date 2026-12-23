@@ -24,6 +24,11 @@ struct Reservoir {
 
 static_assert(sizeof(Reservoir) == 20u);
 
+[[nodiscard]] inline size_t reservoir_slice_size(uint2 extent) noexcept {
+    // reservoir_index() addresses whole 16 x 16 tiles, including edge tiles.
+    return size_t((extent.x + 15u) & ~15u) * ((extent.y + 15u) & ~15u);
+}
+
 struct LightTriangleGeometry {
     // Four aligned loads per RIS draw. Preserve all 16 FP32 components.
     float4 p0_nx, p1_ny, p2_nz, emission_pdf;
@@ -239,7 +244,8 @@ struct TriangleSample {
         const Uint slot = (ctx.frame & 1u) ^ uint(previous);
         const Uint address = pixel_index(make_uint2(pixel), ctx.extent);
         const Uint index = slot * (ctx.extent.x * ctx.extent.y) + address;
-        const Float4 position_depth = as<float4>(ctx.surfaces0.read(index, false));
+        const uint position_stride = static_cast<uint>(ctx.surfaces0.size()) - ctx.extent.x * ctx.extent.y;
+        const Float4 position_depth = as<float4>(ctx.surfaces0.read(slot * position_stride + address, false));
         $if(position_depth.w >= 0.f) {
             surface.position = position_depth.xyz();
             const Uint2 normals = ctx.surface_normals.read(index, false);
