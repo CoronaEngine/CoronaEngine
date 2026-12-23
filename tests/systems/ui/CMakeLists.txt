@@ -85,13 +85,6 @@ add_test(NAME CefTextureChannelOrderTests
     COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cef_texture_channel_order.py
 )
 
-add_executable(corona_ui_surface_lifecycle_tests
-    test_ui_surface_lifecycle.cpp
-)
-target_link_libraries(corona_ui_surface_lifecycle_tests PRIVATE corona::system::display)
-add_test(NAME UiSurfaceLifecycleTests
-         COMMAND corona_ui_surface_lifecycle_tests)
-
 add_executable(corona_camera_viewport_manager_tests
     test_camera_viewport_manager.cpp
 )

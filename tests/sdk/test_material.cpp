@@ -3,6 +3,7 @@
 #include <kernel/core/kernel_context.h>
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -99,7 +100,14 @@ int main() {
     explicit_desc.materials.push_back(edit);
     auto explicit_result = scene.create_actor(explicit_desc);
     CHECK(static_cast<bool>(explicit_result));
-    engine.tick(0.0);
+    // tick() may return at the DAG boundary before Optics consumes the
+    // appearance. Wait for the handoff, then join the consumer before reading ECS.
+    auto& commands = Corona::OpticsCommandChannel::instance().commands();
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do {
+        engine.tick(0.0);
+    } while (!commands.empty() && std::chrono::steady_clock::now() < deadline);
+    CHECK(commands.empty());
     // Stop the consumer before inspecting native state/commands; never race
     // the systems thread by stealing its live queue.
     Corona::Kernel::KernelContext::instance().system_manager()->stop_all();
@@ -116,7 +124,6 @@ int main() {
     CHECK(source_preserved);
 
     // Inspect the renderer-bound command, not just the SDK's stored edit list.
-    auto& commands = Corona::OpticsCommandChannel::instance().commands();
     (void)commands.drain();
     CHECK(actor.set_material_overrides(std::span<const MaterialOverride>(&glass, 1)) == Status::Ok);
     auto pending = commands.drain();

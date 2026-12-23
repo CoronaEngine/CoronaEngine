@@ -55,9 +55,20 @@ import sys
 path = Path(sys.argv[1])
 with os.add_dll_directory(str(path.parent)):
     api = ctypes.CDLL(str(path))
-    api.ce_abi_version.restype = ctypes.c_uint32
-    api.ce_initialized.restype = ctypes.c_uint8
-    if api.ce_abi_version() != 1 or api.ce_initialized() != 0:
+    class EnginePrefix(ctypes.Structure):
+        _fields_ = [
+            ("size", ctypes.c_uint32), ("version", ctypes.c_uint32),
+            ("reflection", ctypes.c_void_p), ("status_string", ctypes.c_void_p),
+            ("last_error", ctypes.c_void_p), ("defaults", ctypes.c_void_p),
+            ("initialize", ctypes.c_void_p), ("shutdown", ctypes.c_void_p),
+            ("initialized", ctypes.CFUNCTYPE(ctypes.c_uint8)),
+        ]
+    api.get_engine_api.argtypes = [ctypes.c_uint32]
+    api.get_engine_api.restype = ctypes.POINTER(EnginePrefix)
+    table = api.get_engine_api(4)
+    if not table or table.contents.size < ctypes.sizeof(EnginePrefix):
+        raise RuntimeError("Editor bridge ABI v4 unavailable")
+    if table.contents.version != 4 or not table.contents.reflection or table.contents.initialized():
         raise RuntimeError("Unexpected editor bridge ABI or engine state")
 """
     subprocess.run([sys.executable, "-IBc", probe, dest / "corona_python_bridge.dll"],

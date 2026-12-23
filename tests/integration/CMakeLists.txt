@@ -142,15 +142,15 @@ target_include_directories(corona_vision_scene_checks PRIVATE
     ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_scene_checks PRIVATE corona_optics_system corona_geometry_system vision-main)
 add_executable(corona_vision_shared_display_tests $<TARGET_OBJECTS:corona_vision_scene_checks>
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp)
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp)
 target_link_libraries(corona_vision_shared_display_tests PRIVATE
-    corona_optics_system corona_geometry_system corona_script_system vision-main vision-scene-plugins)
+    corona_optics_system corona_geometry_system vision-main vision-scene-plugins)
 add_dependencies(corona_vision_shared_display_tests vision-integrator-pt)
 set_property(TARGET corona_vision_shared_display_tests PROPERTY CORONA_FIXED_PLUGIN_TEST TRUE)
 add_executable(corona_vision_engine_scene_tests $<TARGET_OBJECTS:corona_vision_scene_checks>
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp)
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp)
 target_link_libraries(corona_vision_engine_scene_tests PRIVATE
-    corona_optics_system corona_geometry_system corona_script_system vision-all_libs)
+    corona_optics_system corona_geometry_system vision-all_libs)
 add_dependencies(corona_vision_engine_scene_tests corona_vision_shared_display_tests)
 add_test(NAME VisionEngineSceneTests COMMAND corona_vision_engine_scene_tests)
 add_test(NAME VisionCameraSettingsTests COMMAND corona_vision_engine_scene_tests --cpu-only)

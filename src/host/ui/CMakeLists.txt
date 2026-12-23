@@ -38,9 +38,6 @@ cef/dynamic_bridge.cpp
     sdl/sdl_utils.cpp
     sdl/sdl_window_manager.cpp
 
-    # Compile the UI's ImGui into this archive so consumers that also link
-    # Vision's private ImGui bundle never pull two copies of the same symbols.
-
     ${PROJECT_SOURCE_DIR}/src/host/ui/vulk/vulkan_backend.h
     ${PROJECT_SOURCE_DIR}/src/host/ui/cef/cef_runtime.h
     ${PROJECT_SOURCE_DIR}/src/host/ui/vulk/quad_compositor.h

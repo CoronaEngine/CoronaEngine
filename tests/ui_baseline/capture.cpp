@@ -1,12 +1,12 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <kernel/core/kernel_context.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/display/display_frame_commands.h>
-#include <systems/ui/vulk/vulkan_backend.h>
-#include <systems/ui/cef/browser_manager.h>
-#include <systems/ui/cef/cef_client.h>
-#include <systems/ui/cef/cef_runtime.h>
+#include <host/ui/vulk/vulkan_backend.h>
+#include <host/ui/cef/browser_manager.h>
+#include <host/ui/cef/cef_client.h>
+#include <host/ui/cef/cef_runtime.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>

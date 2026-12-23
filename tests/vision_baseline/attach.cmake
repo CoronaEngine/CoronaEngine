@@ -9,9 +9,9 @@ function(corona_add_vision_baseline)
     # Use the production scene systems directly. Keep the original link graph
     # for P0, which predates the split of scene and integrator plugins.
     if(TARGET vision-scene-plugins)
-        target_sources(corona_vision_baseline PRIVATE "${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp")
+        target_sources(corona_vision_baseline PRIVATE "${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp")
         target_link_libraries(corona_vision_baseline PRIVATE
-            corona_optics_system corona_geometry_system corona_script_system vision-all_libs)
+            corona_optics_system corona_geometry_system vision-all_libs)
     else()
         target_link_libraries(corona_vision_baseline PRIVATE corona::engine vision-all_libs)
     endif()

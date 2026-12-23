@@ -1,5 +1,5 @@
 add_executable(corona_published_image_tests test_published_image.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp)
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp)
 target_link_libraries(corona_published_image_tests PRIVATE corona::system::display)
 horizon_install_runtime_deps(corona_published_image_tests)
 add_test(NAME PublishedImageTests COMMAND corona_published_image_tests)
