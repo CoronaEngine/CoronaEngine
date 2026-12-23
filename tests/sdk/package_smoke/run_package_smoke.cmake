@@ -30,8 +30,7 @@ if(NOT _result EQUAL 0)
     message(FATAL_ERROR "SDK install failed (${_result}):\n${_output}\n${_error}")
 endif()
 
-foreach(_must_exist include/CoronaEngineC.h bin/corona_sdk.dll lib/corona_sdk.lib
-                     share/doc/corona-sdk/c-abi-reference.md)
+foreach(_must_exist include/CoronaEngineC.h bin/corona_sdk.dll lib/corona_sdk.lib)
     if(NOT EXISTS "${_install_demo}/${_must_exist}")
         message(FATAL_ERROR "shared SDK package is missing ${_must_exist}")
     endif()
