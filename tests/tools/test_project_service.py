@@ -44,119 +44,105 @@ def _write_v2_world(root):
     return root
 
 
-class FakeEngine:
-    """The subset of the dynamic registry the service uses, with its own bookkeeping."""
+class FakeActor:
+    def __init__(self, engine, scene, handle):
+        self.engine, self.scene, self.id = engine, scene, handle
 
+    def set_matrix(self, matrix):
+        self.engine.actors[self.id]["matrix"] = matrix
+
+    @property
+    def animation(self):
+        return SimpleNamespace(load_status=self.engine.animations.get(self.id, "ready"))
+
+    def play_animation(self, clip, blend):
+        self.engine.animations_applied.append(("play", self.scene, self.id, clip, blend))
+
+    def set_animation_loop(self, loop):
+        self.engine.animations_applied.append(("loop", self.scene, self.id, loop))
+
+    def set_animation_speed(self, speed):
+        self.engine.animations_applied.append(("speed", self.scene, self.id, speed))
+
+
+class FakeScene:
+    def __init__(self, engine, name):
+        self.engine = engine
+        self.id = engine.allocate()
+        self.name = name
+        self.enabled, self.simulation_enabled = True, False
+        self.actors, self.cameras = [], []
+        self.active_camera = None
+        self.environment = {}
+        engine.scenes[self.id] = self
+
+    def destroy(self):
+        del self.engine.scenes[self.id]
+
+    def create_actor(self, desc):
+        handle = self.engine.allocate()
+        self.engine.actors[handle] = desc
+        actor = FakeActor(self.engine, self.id, handle)
+        actor.__dict__.update(desc)
+        actor.model_path = desc.get("geometry", {}).get("model", "")
+        actor.has_body = bool(desc.get("mechanics"))
+        self.actors.append(actor)
+        return actor
+
+    def create_camera(self, desc):
+        handle = self.engine.allocate()
+        self.engine.cameras[handle] = desc
+        def activate():
+            self.active_camera = camera
+        camera = SimpleNamespace(id=handle, pose=desc["pose"], view=desc.get("view", {}),
+                                 projection=desc.get("projection", {}), vision={}, activate=activate)
+        self.cameras.append(camera)
+        return camera
+
+
+class FakeEngine:
     def __init__(self):
         self.calls = []
         self.scenes = {}
         self.next_id = 1
         self.actors = {}
         self.cameras = {}
-        self.environments = {}
-        self.active = {}
         self.animations = {}
         self.animations_applied = []
+        self.engine = self
+        self.actor_desc = self.camera_desc = self.environment_desc = dict
+        self.scene = SimpleNamespace(set_environment=self.set_environment)
+        self.texture = SimpleNamespace()
 
-    def __call__(self, name, *args):
-        self.calls.append(name)
-        return getattr(self, "do_" + name.replace(".", "_"))(*args)
-
-    def _allocate(self):
+    def allocate(self):
         handle = self.next_id
         self.next_id += 1
         return handle
 
-    def do_scene_create(self, scene_name):
-        handle = self._allocate()
-        self.scenes[handle] = {"name": scene_name, "actors": [], "cameras": []}
-        return handle
+    def create_scene(self, name):
+        return FakeScene(self, name)
 
-    def do_scene_destroy(self, scene):
-        self.scenes.pop(scene, None)
+    def set_environment(self, scene, environment):
+        self.scenes[scene].environment = environment
 
-    def do_scene_set_environment(self, scene, environment):
-        self.environments[scene] = environment
-
-    def do_scene_get(self, scene):
-        record = self.scenes[scene]
-        actors = []
-        for handle in record["actors"]:
-            actor = self.actors[handle]
-            actors.append(SimpleNamespace(
-                guid=actor["guid"], name=actor["name"], visible=actor["visible"],
-                model_path=(actor.get("geometry") or {}).get("model", ""),
-                transform=actor["transform"], materials=actor["materials"],
-                has_body=bool(actor.get("mechanics")), mechanics=actor.get("mechanics")))
-        cameras = []
-        for handle in record["cameras"]:
-            camera = self.cameras[handle]
-            cameras.append(SimpleNamespace(
-                id=handle, pose=camera["pose"], view=camera.get("view", {}),
-                projection=camera.get("projection", {}), vision=camera.get("vision", {})))
-        return SimpleNamespace(
-            actors=actors, cameras=cameras, name=record["name"],
-            enabled=record.get("enabled", True), simulation_enabled=record.get("simulation", False),
-            environment=self.environments.get(scene, {}),
-            active_camera=next((c for c in cameras if c.id == self.active.get(scene)), None))
-
-    def do_scene_set_enabled(self, scene, enabled):
-        self.scenes[scene]["enabled"] = enabled
-
-    def do_scene_set_simulation_enabled(self, scene, enabled):
-        self.scenes[scene]["simulation"] = enabled
-
-    def do_actor_create(self, scene, desc):
-        handle = self._allocate()
-        self.scenes[scene]["actors"].append(handle)
-        self.actors[handle] = dict(desc, id=handle, scene=scene)
-        return handle
-
-    def do_actor_set_matrix(self, scene, actor, matrix):
-        self.actors[actor]["matrix"] = matrix
-
-    def do_camera_create(self, scene, desc):
-        handle = self._allocate()
-        self.scenes[scene]["cameras"].append(handle)
-        self.cameras[handle] = dict(desc, id=handle, scene=scene)
-        return handle
-
-    def do_camera_set_vision(self, scene, camera, vision):
-        self.cameras[camera]["vision"] = vision
-
-    def do_camera_set_active(self, scene, camera):
-        self.active[scene] = camera
-
-    def do_engine_flush(self):
-        return None
-
-    def do_actor_animation_state(self, scene, actor):
-        return {"load_status": self.animations.get(actor, "ready")}
-
-    def do_actor_play_animation(self, scene, actor, clip, blend_seconds):
-        self.animations_applied.append(("play", scene, actor, clip, blend_seconds))
-
-    def do_actor_set_animation_loop(self, scene, actor, loop):
-        self.animations_applied.append(("loop", scene, actor, loop))
-
-    def do_actor_set_animation_speed(self, scene, actor, speed):
-        self.animations_applied.append(("speed", scene, actor, speed))
+    def flush(self):
+        self.calls.append("engine.flush")
 
 
 @pytest.fixture(autouse=True)
 def reset_service():
     """The service keeps one project in module state; no test may inherit it."""
     project_service._project = None
-    project_service.bridge_call = None
     yield
     project_service._project = None
-    project_service.bridge_call = None
 
 
 @pytest.fixture
-def engine():
+def engine(monkeypatch):
     fake = FakeEngine()
-    project_service.bridge_call = fake
+    monkeypatch.setattr(project_service.native, "require", lambda: fake)
+    # The real SDK smoke test exercises native descriptor construction.
+    monkeypatch.setattr(project_service.live, "sdk_descriptor", lambda sdk, kind, data: data)
     yield fake
 
 
@@ -169,12 +155,12 @@ def project(tmp_path):
 def test_open_builds_the_scene_and_returns_the_mapping(engine, project):
     opened = project_service.open_project(str(project))
 
-    assert engine.scenes[opened["scene"]]["name"] == "World"
+    assert engine.scenes[opened["scene"]].name == "World"
     assert opened["name"] == "World"
     assert list(opened["actors"]) == ["g1"]
     assert [entry["id"] for entry in opened["cameras"]] == ["main", "second"]
     assert opened["active_camera"] == "second"
-    assert engine.active[opened["scene"]] == opened["cameras"][1]["camera"]
+    assert engine.scenes[opened["scene"]].active_camera.id == opened["cameras"][1]["camera"]
     assert opened["diagnostics"] == []
 
 
@@ -187,8 +173,11 @@ def test_open_twice_is_a_conflict(engine, project):
     assert raised.value.code == "CONFLICT"
 
 
-def test_a_failed_build_leaves_no_scene_behind(engine, project):
-    engine.do_actor_create = lambda scene, desc: (_ for _ in ()).throw(RuntimeError("boom"))
+def test_a_failed_build_leaves_no_scene_behind(engine, project, monkeypatch):
+    def fail_create(self, desc):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(FakeScene, "create_actor", fail_create)
 
     with pytest.raises(BridgeError) as raised:
         project_service.open_project(str(project))
@@ -196,6 +185,30 @@ def test_a_failed_build_leaves_no_scene_behind(engine, project):
     assert raised.value.code == "ACTOR_CREATE_FAILED"
     assert "Box" in str(raised.value)
     assert engine.scenes == {}
+
+
+def test_renderer_overrides_survive_camera_creation(engine, project):
+    parsed = project_service._parse(project)
+    settings = {"denoise": False, "restir_settings": {"enabled": True},
+                "reblur_settings": {"blur_radius": 0}}
+    parsed["scene"]["cameras"][0]["vision"] = settings
+    received = []
+    engine.camera = SimpleNamespace(set_vision=lambda *args: received.append(args))
+    built = project_service._build(parsed)
+    assert received == [(built["scene"], built["cameras"][0]["camera"], settings)]
+
+
+def test_camera_failure_rolls_back_scene_and_actors(engine, project, monkeypatch):
+    def fail_create(self, desc):
+        assert self.actors
+        raise RuntimeError("camera refused")
+
+    monkeypatch.setattr(FakeScene, "create_camera", fail_create)
+    with pytest.raises(BridgeError, match="camera refused") as raised:
+        project_service.open_project(str(project))
+    assert raised.value.code == "SERVICE_FAILED"
+    assert engine.scenes == {}
+    assert project_service.current() is None
 
 
 def test_save_without_a_project_is_refused(engine):
@@ -211,7 +224,7 @@ def test_save_flushes_before_it_reads(engine, project):
 
     written = project_service.save_project()
 
-    assert engine.calls == ["engine.flush", "scene.get"]
+    assert engine.calls == ["engine.flush"]
     assert Path(written["filepath"]).is_file()
     assert "g1" in Path(written["filepath"]).read_text(encoding="utf-8")
 
@@ -255,7 +268,7 @@ def test_import_builds_a_scene_from_a_read_only_snapshot(engine, tmp_path):
     imported = project_service.import_scene(str(snapshot))
 
     assert imported["archive_type"] == "read_only_snapshot"
-    assert engine.scenes[imported["scene"]]["name"] == "Imported"
+    assert engine.scenes[imported["scene"]].name == "Imported"
     created = engine.actors[list(imported["actors"].values())[0]]
     assert created["geometry"] == {"model": str(mesh)}
     assert created["mechanics"] == {"body": "phantom"}
@@ -312,7 +325,7 @@ def test_import_keeps_preloaded_checker_mapping(engine, tmp_path, monkeypatch):
 
     monkeypatch.setattr(geometry_cache, "cache_root", lambda: tmp_path / "geometry")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setattr(engine, "do_texture_import", lambda path: 73, raising=False)
+    monkeypatch.setattr(engine.texture, "import", lambda path: 73, raising=False)
     source = tmp_path / "checker.xml"
     source.write_text("""
         <scene version="3.0.0">
@@ -346,7 +359,7 @@ def test_material_mapping_is_per_slot_even_with_a_shared_image():
 
 
 def test_import_does_not_add_daylight_to_area_lights(engine, imported_light):
-    environment = engine.environments.get(imported_light["scene"], {})
+    environment = engine.scenes[imported_light["scene"]].environment
     assert environment.get("sun_intensity") == 0.0
     assert environment.get("sky_intensity") == 0.0
 
@@ -369,7 +382,7 @@ def test_import_forwards_rotated_environment_map(engine, tmp_path, filename):
         </scene>
     """, encoding="utf-8")
     imported = project_service.import_scene(str(source))
-    environment = engine.environments[imported["scene"]]
+    environment = engine.scenes[imported["scene"]].environment
     lighting = environment["authored_lighting"]
     assert lighting["directionals"] == []
     layer, = lighting["environments"]
@@ -396,7 +409,7 @@ def test_import_forwards_constant_and_directional_lights(engine, tmp_path):
         </scene>
     """, encoding="utf-8")
     imported = project_service.import_scene(str(source))
-    lighting = engine.environments[imported["scene"]]["authored_lighting"]
+    lighting = engine.scenes[imported["scene"]].environment["authored_lighting"]
     assert lighting["environments"][0]["color"] == [0.3, 0.3, 0.3]
     assert lighting["directionals"] == [{"color": [10, 10, 10], "direction": [0.6, 0, -0.8]}]
 
@@ -431,7 +444,7 @@ def test_poll_animations_applies_ready_defaults_once(engine):
     engine.animations[7] = "loading"
     project_service._project = {
         "pending_animations": [{
-            "scene": 3, "actor": 7, "guid": "g1",
+            "actor": FakeActor(engine, 3, 7), "guid": "g1",
             "clip": "Idle", "loop": False, "speed": 1.25,
         }]
     }
@@ -459,8 +472,9 @@ def test_open_schedules_the_authored_default_animation(engine, project):
 
     opened = project_service.open_project(str(project))
     pending = project_service._project["pending_animations"]
+    assert pending[0]["actor"].id == opened["actors"]["g1"]
     assert pending == [{
-        "scene": opened["scene"], "actor": opened["actors"]["g1"], "guid": "g1",
+        "actor": engine.scenes[opened["scene"]].actors[0], "guid": "g1",
         "clip": "Idle", "loop": False, "speed": 1.5,
     }]
 

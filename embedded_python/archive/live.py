@@ -1,7 +1,7 @@
 """The two conversions between a parsed scene and the scene SDK.
 
 Forward (`actor_desc` / `camera_desc` / `environment_desc`) turns a parsed archive into the
-argument shapes the dynamic registry takes. Backward (`save_state`) turns what the SDK reports
+records used to populate reflected SDK descriptors. Backward (`save_state`) turns what the SDK reports
 about the live scene back into the shape `archive.writer.save_scene` writes.
 
 Everything here is pure: no bridge, no engine, no files.
@@ -11,6 +11,7 @@ from __future__ import annotations
 import enum
 import math
 import os
+from typing import get_args, get_origin
 
 #: Fields of the SDK's `MaterialOverride` that a Principled import value can fill directly.
 _PRINCIPLED_KEYS = ("metallic", "roughness", "ior", "transmission", "anisotropic")
@@ -171,7 +172,7 @@ def appearance_desc(actor):
 
 
 def actor_desc(actor, project_root):
-    """`ActorDesc` JSON for one parsed actor. External scenes pass an absolute `route`."""
+    """`ActorDesc` fields for one parsed actor. External scenes pass an absolute `route`."""
     transform = actor.get("transform") or {}
     desc = {
         "name": actor.get("name", ""),
@@ -215,7 +216,7 @@ def actor_desc(actor, project_root):
 
 
 def camera_desc(camera):
-    """`CameraDesc` JSON for one parsed camera row."""
+    """`CameraDesc` fields for one parsed camera row."""
     desc = {
         "pose": {
             "position": list(camera.get("position") or [0.0, 0.0, -5.0]),
@@ -253,7 +254,7 @@ def camera_vision(camera):
 
 
 def environment_desc(scene):
-    """`EnvironmentDesc` JSON for a parsed scene; empty when the archive authored nothing."""
+    """`EnvironmentDesc` fields for a parsed scene; empty when the archive authored nothing."""
     environment = scene.get("environment") or {}
     desc = {}
     # Keep the parser's expression, absolute image path and row-major light
@@ -282,6 +283,44 @@ def _geometry(transform):
         "rotation": [transform.get("rotation", {}).get(axis, 0.0) for axis in ("pitch", "yaw", "roll")],
         "scale": list(transform.get("scale") or [1.0, 1.0, 1.0]),
     }
+
+
+def sdk_descriptor(sdk, descriptor, data):
+    """Populate a native descriptor from archive data, keeping SDK defaults for absent fields."""
+    factories = {
+        sdk.GeometryDesc: sdk.geometry_desc,
+        sdk.MechanicsDesc: sdk.mechanics_desc, sdk.Material: sdk.material,
+        sdk.PrincipledDesc: sdk.principled_desc, sdk.MaterialSlot: sdk.material_slot,
+        sdk.MaterialTexture: sdk.material_texture,
+    }
+
+    def convert(cls, value, current=None):
+        if value is None:
+            return None
+        if get_origin(cls) is list:
+            element, = get_args(cls)
+            return [convert(element, item) for item in value]
+        if type(None) in get_args(cls):
+            cls, = (item for item in get_args(cls) if item is not type(None))
+        if cls in (sdk.Vec3, sdk.Color):
+            size = 3 if cls is sdk.Vec3 else 4
+            if len(value) != size:
+                raise ValueError(f"Expected {size} components for {cls.__name__}")
+            return (sdk.vec3 if size == 3 else sdk.color)(*value)
+        if cls is sdk.BodyType:
+            return cls[value.capitalize()]
+        if not isinstance(value, dict):
+            return value
+        obj = current if current is not None else factories[cls]()
+        for key, field in value.items():
+            annotation = cls.__annotations__.get(key)
+            if annotation is None or field is None:
+                continue  # Additional archive metadata is not a descriptor field.
+            nested = getattr(obj, key) if isinstance(field, dict) else None
+            setattr(obj, key, convert(annotation, field, nested))
+        return obj
+
+    return convert(type(descriptor), data, descriptor)
 
 
 def _archive_value(value):

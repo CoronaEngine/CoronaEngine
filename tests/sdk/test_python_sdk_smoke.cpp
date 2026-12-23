@@ -261,7 +261,8 @@ desc.appearance = appearance
 assert desc.appearance.base_color.texture.uv == tex.uv
 desc.appearance = None
 child = legacy.create_actor(desc=desc)
-assert not child.visible
+ce.engine.flush()
+assert not child.visible, (desc.visible, child.visible, child.name)
 try:
     child.set_matrix([0.] * 16)
 except (ValueError, RuntimeError):
@@ -316,6 +317,34 @@ temp = world.create_actor("temp")
 ce.actor.destroy(sid, temp.id)
 expired(lambda: temp.name)
 assert world.actor_count == 1
+import project_service
+from host import native
+native.install(ce)
+payload = {"project_root": "", "scene": {
+    "name": "typed-project", "environment": {"gravity": [0, -3, 0]},
+    "actors": [{"actor_guid": "typed", "name": "Loaded",
+                "transform": {"position": [4, 5, 6], "rotation": [0, 0.5, 0]},
+                "material": {"overrides": [{"name": "*", "base_color": [1, 0.5, 0, 1],
+                                            "double_sided": False, "metallic": 0}]}}],
+    "cameras": [{"id": "a", "fov": 51}, {"id": "b", "fov": 62, "vision": {"denoise": False}}],
+    "active_camera_id": "b"}}
+built = project_service._build(payload)
+loaded = built["world"]
+ce.engine.flush()
+assert loaded.active_camera.id == built["cameras"][1]["camera"]
+assert loaded.active_camera.fov == 62 and not loaded.active_camera.vision.denoise
+assert loaded.environment.gravity.y == -3
+row = live.scene_reads(loaded)["actors"][0]
+assert row["transform"]["position"] == [4, 5, 6] and abs(row["transform"]["rotation"]["yaw"] - 0.5) < 0.001
+assert row["materials"][0]["double_sided"] is False and row["materials"][0]["metallic"] == 0
+loaded.destroy()
+nested = live.sdk_descriptor(ce, ce.actor_desc(), {
+    "geometry": {"model": "asset", "scale": 2.0},
+    "mechanics": {"body": "kinematic", "lock_linear": [True, False, True]},
+    "appearance": {"base_color": {"texture": {"resource_id": 73, "uv": [2,0,0,0,3,0,0,0,1]}}}})
+assert nested.mechanics.body is ce.BodyType.Kinematic and nested.geometry.scale == 2
+assert nested.appearance.base_color.texture.resource_id == 73
+assert nested.appearance.base_color.texture.uv[4] == 3
 doomed = ce.engine.create_scene()
 doomed_actor = doomed.create_actor()
 doomed.destroy()
