@@ -22,6 +22,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 
 namespace {
@@ -493,25 +494,42 @@ void trace_updates_rebind_the_compiled_scene() {
            "re-registering the edited geometry must preserve current hits");
 
     // Two full static BLAS batches and a partial tail must feed the same TLAS.
-    data.clear_meshes();
-    instances.clear();
-    for (uint i = 0; i < 129; ++i) {
-        const float x = 4.f * i;
-        auto triangle = data.register_mesh(vision::Mesh{
-            {vertex(x - 1.f, -1.f), vertex(x + 1.f, -1.f), vertex(x, 1.f)}, {Triangle{0, 1, 2}}});
-        instances.push_back(std::make_shared<vision::ShapeInstance>(triangle));
-    }
-    data.tidy_up_meshes();
-    for (const auto& instance : instances) {
-        instance->fill_mesh_id();
-        instance->set_o2w(transform::translation<H>(0.f, 0.f, 0.f));
-    }
-    geometry.update_instances(instances);
-    geometry.reset_device_buffer();
-    rebuild();
+    std::vector<uint> order;
+    for (uint i = 0; i < 129; ++i) order.push_back(i);
+    const auto publish_triangles = [&] {
+        data.clear_meshes();
+        instances.clear();
+        for (uint i : order) {
+            const float x = 4.f * i;
+            auto triangle = data.register_mesh(vision::Mesh{
+                {vertex(x - 1.f, -1.f), vertex(x + 1.f, -1.f), vertex(x, 1.f)}, {Triangle{0, 1, 2}}});
+            instances.push_back(std::make_shared<vision::ShapeInstance>(triangle));
+        }
+        data.tidy_up_meshes();
+        for (const auto& instance : instances) {
+            instance->fill_mesh_id();
+            instance->set_o2w(transform::translation<H>(0.f, 0.f, 0.f));
+        }
+        geometry.update_instances(instances);
+        geometry.reset_device_buffer();
+        rebuild();
+    };
+    publish_triangles();
     for (uint i : {0u, 63u, 64u, 127u, 128u}) {
         expect(trace(4.f * i) == i, "static BLAS batches must preserve instance indices across submissions");
     }
+    order.insert(order.begin(), 129u);
+    publish_triangles();
+    expect(trace(4.f * 129) == 0u && trace(0.f) == 1u && trace(4.f * 128) == 129u,
+           "inserting at the front must rebind every shifted mesh to its new instance");
+    order.erase(order.begin() + 64);
+    publish_triangles();
+    expect(trace(4.f * 63) == InvalidUI32 && trace(4.f * 62) == 63u && trace(4.f * 64) == 64u,
+           "removing a mesh must drop its hit and preserve both neighbors");
+    order[64] = 130u;
+    publish_triangles();
+    expect(trace(4.f * 64) == InvalidUI32 && trace(4.f * 130) == 64u && trace(4.f * 65) == 65u,
+           "replacing a single mesh must update its hit without disturbing adjacent meshes");
 }
 
 void two_scene_views_bind_one_real_scene_gpu_resource() {
