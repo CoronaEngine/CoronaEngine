@@ -316,6 +316,37 @@ void check_lut_boundaries(Device &device, Stream &stream) {
     std::cout << "PASS: material LUT endpoints and linear filtering\n";
 }
 
+void check_retired_buffer_slots(Device &device, Stream &stream) {
+    auto table = device.create_bindless_array();
+    auto make_input = [&](uint value) {
+        RegistrableBuffer<uint> input{table};
+        input.super() = device.create_buffer<uint>(1, "recycled input");
+        input.upload_immediately(&value);
+        input.register_single();
+        return input;
+    };
+    auto first = make_input(13u);
+    auto neighbor = make_input(37u);
+    const uint index = first.index().hv();
+    Kernel kernel = [&](BufferVar<uint> result) {
+        result.write(0u, first.read(0u));
+        result.write(1u, neighbor.read(0u));
+    };
+    auto shader = device.compile(kernel, "retired_buffer_slots");
+    auto output = device.create_buffer<uint>(2u);
+    auto pending = shader(output).dispatch(1u);
+    first = {};
+    expect(table.byte_buffer_view(index).size_in_byte() == 0, "retired buffer still occupies its slot");
+    auto replacement = make_input(71u);
+    expect(replacement.index().hv() == index && table.buffer_num() == 2u, "replacement must reuse the empty slot");
+    uint actual[2]{};
+    stream << std::move(pending) << output.download(actual) << synchronize() << commit();
+    expect(actual[0] == 13u && actual[1] == 37u, "recorded commands must retain their original buffers");
+    stream << shader(output).dispatch(1u) << output.download(actual) << synchronize() << commit();
+    expect(actual[0] == 71u && actual[1] == 37u, "the next dispatch must see only the changed slot");
+    std::cout << "PASS: recycled buffers preserve recorded commands and adjacent bindings\n";
+}
+
 void check_retired_texture_slots(Device &device, Stream &stream) {
     auto table = device.create_bindless_array();
     auto image = device.create_texture2d(make_uint2(1u), PixelStorage::FLOAT4, "live image");
@@ -492,6 +523,7 @@ int main(int argc, char **argv) {
         check_registered_views(device, stream);
         check_counted_buffer(device, stream);
         check_lut_boundaries(device, stream);
+        check_retired_buffer_slots(device, stream);
         check_retired_texture_slots(device, stream);
         check_texture_stats(device);
         return 0;

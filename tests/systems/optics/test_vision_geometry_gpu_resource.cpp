@@ -361,6 +361,7 @@ void trace_updates_rebind_the_compiled_scene() {
     }
     geometry.update_instances(instances);
     auto& data = *geometry.data();
+    auto& table = data.bindless_array();
     const auto initial_layout = data.instance_layout_revision();
     geometry.reset_device_buffer();
     expect(data.instance_layout_revision() != initial_layout,
@@ -513,23 +514,42 @@ void trace_updates_rebind_the_compiled_scene() {
         geometry.update_instances(instances);
         geometry.reset_device_buffer();
         rebuild();
+        data.for_each_mesh([&](vision::Mesh* m, uint i) {
+            const auto& handle = data.mesh_handles().host_buffer()[i];
+            expect(table.buffer_view<Vertex>(handle.vertex_buffer).native() == m->vertex_buffer().native() &&
+                       table.buffer_view<Triangle>(handle.triangle_buffer).native() == m->triangle_buffer().native(),
+                   "reused slots must reference the current mesh's shading buffers");
+        });
     };
     publish_triangles();
     for (uint i : {0u, 63u, 64u, 127u, 128u}) {
         expect(trace(4.f * i) == i, "static BLAS batches must preserve instance indices across submissions");
     }
+    const auto previous_slots = table.buffer_num();
     order.insert(order.begin(), 129u);
     publish_triangles();
+    const auto max_slots = table.buffer_num();
+    expect(max_slots <= previous_slots + 2, "one additional mesh needs at most two new buffer slots");
     expect(trace(4.f * 129) == 0u && trace(0.f) == 1u && trace(4.f * 128) == 129u,
            "inserting at the front must rebind every shifted mesh to its new instance");
     order.erase(order.begin() + 64);
     publish_triangles();
+    expect(table.buffer_num() == max_slots, "deletion must preserve the captured table extent");
     expect(trace(4.f * 63) == InvalidUI32 && trace(4.f * 62) == 63u && trace(4.f * 64) == 64u,
            "removing a mesh must drop its hit and preserve both neighbors");
     order[64] = 130u;
     publish_triangles();
     expect(trace(4.f * 64) == InvalidUI32 && trace(4.f * 130) == 64u && trace(4.f * 65) == 65u,
            "replacing a single mesh must update its hit without disturbing adjacent meshes");
+    expect(table.buffer_num() == max_slots, "replacement must reuse released mesh slots");
+    const auto handles = data.mesh_handles().host_buffer();
+    instances.clear();
+    data.clear_meshes();
+    for (const auto& handle : handles) {
+        expect(!table.byte_buffer_view(handle.vertex_buffer).size_in_byte() &&
+                   !table.byte_buffer_view(handle.triangle_buffer).size_in_byte(),
+               "clearing the registry must release unused vertex and index buffers");
+    }
 }
 
 void two_scene_views_bind_one_real_scene_gpu_resource() {
