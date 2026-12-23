@@ -109,7 +109,10 @@ void ReBLUR::update_resolution(uint2 resolution) noexcept {
         ? compact_guides_
         : reblur_option_enabled("REBLUR_FUSE_GUIDES") &&
             reblur_option_enabled("REBLUR_COMPACT_GUIDE_CACHE");
-    filter_->prepare_native(device(), resolution, compact);
+    // ReSTIR supplies scratch at dispatch. Defer the allocation decision until
+    // we know whether this frame actually uses the shared plane path.
+    const bool defer_guide = compact && pipeline()->renderer().integrator()->impl_type() == "rt";
+    filter_->prepare_native(device(), resolution, compact, defer_guide);
 #else
     filter_->prepare(device(), resolution, pipeline()->renderer().integrator()->stable_planes_enabled() ? 3u : 1u);
 #endif
@@ -360,8 +363,12 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         return ret;
     }
 #ifdef VISION_REBLUR_EDSL
-    if (dispatcher_) filter_->prepare_native(device(), input.resolution, compact_guides_);
+    const bool borrow_guide = dispatcher_ && compact_guides_ &&
+        input.reblur_guide_scratch.size() == size_t(input.resolution.x) * input.resolution.y * sizeof(CompactGuide);
+    if (dispatcher_) filter_->prepare_native(device(), input.resolution, compact_guides_, borrow_guide);
     else
+#else
+    constexpr bool borrow_guide = false;
 #endif
         filter_->prepare(device(), input.resolution, input.layer_count);
     const auto &camera = scene().sensor();
@@ -386,7 +393,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     gp.extensions = input.surface_extensions.descriptor();
     gp.size = input.resolution;
     gp.layered = input.layer_count > 1u; gp.stable = input.use_stable_planes; gp.frame = input.frame_index;
-    gp.output = filter_->guides().descriptor();
+    gp.output = borrow_guide ? input.reblur_guide_scratch : filter_->guides().descriptor();
     gp.diffuse = input.lobe_signals.diffuse_radiance_hitdist.descriptor();
     gp.specular = input.lobe_signals.specular_radiance_hitdist.descriptor();
     gp.prepared = input.prepared_reblur_prefix.size() != 0u ? 2u : uint(input.prepared_reblur_guides.size() != 0u);
@@ -430,6 +437,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     p.frame_rate_scale = frame_delta_ms > 0.0 ? std::max(33.333f / static_cast<float>(frame_delta_ms), 1.f) : 1.f;
 #ifdef VISION_REBLUR_EDSL
     if (dispatcher_) {
+        p.guide = gp.output;
         p = filter_->native_parameters(p, input.layer_index);
         ReblurDispatcher::PackCommand prepare_and_pack;
         if (fuse_guides_) prepare_and_pack = [this, gp](const edsl::Dispatch &parameters) {

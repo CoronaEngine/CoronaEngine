@@ -126,7 +126,7 @@ class ReblurFilter {
 public:
     Settings settings;
     void prepare(Device &device, uint2 size, uint layer_count = 1u);
-    void prepare_native(Device &device, uint2 size, bool compact_guide = false);
+    void prepare_native(Device &device, uint2 size, bool compact_guide = false, bool skip_guide = false);
     void compile(Device &device);
     void reset() noexcept;
     [[nodiscard]] uint2 resolution() const noexcept { return size_; }

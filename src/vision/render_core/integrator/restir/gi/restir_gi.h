@@ -210,6 +210,10 @@ public:
     [[nodiscard]] BufferView<float> native_reblur_motion_y() const noexcept {
         return native_reblur_motion_y_.view();
     }
+    [[nodiscard]] ocarina::ByteBuffer native_reblur_guide_scratch() const noexcept {
+        // Spatial has consumed all temporal neighbors. Slice 1 must survive for next frame.
+        return ocarina::ByteBuffer{reservoirs_.view(0u, pipeline()->pixel_num()).descriptor()};
+    }
     [[nodiscard]] restir_gi::NativeReblurStorage native_reblur_storage() const noexcept {
         return native_reblur_enabled_ ? restir_gi::NativeReblurStorage{&native_reblur_diffuse_, &native_reblur_specular_,
             &native_reblur_motion_y_, pipeline()->pixel_num()} : restir_gi::NativeReblurStorage{};

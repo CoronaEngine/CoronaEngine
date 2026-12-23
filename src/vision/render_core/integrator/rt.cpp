@@ -653,6 +653,7 @@ public:
                 gi.prepared_reblur_bypass = indirect_->native_reblur_bypass();
                 gi.prepared_reblur_headers = indirect_->native_reblur_headers();
                 gi.prepared_reblur_motion_y = indirect_->native_reblur_motion_y();
+                if (!retain_raw) gi.reblur_guide_scratch = indirect_->native_reblur_guide_scratch();
                 static constexpr std::array<std::string_view, StablePlaneCount> names{"Plane0", "Plane1", "Plane2"};
                 submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, names[layer]);
                 composed = gi.composed_lobe_output;

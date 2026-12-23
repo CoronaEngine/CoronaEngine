@@ -50,6 +50,8 @@ struct RealTimeDenoiseInput {
     BufferView<std::byte> prepared_reblur_prefix;
     BufferView<uint2> prepared_reblur_headers;
     BufferView<float> prepared_reblur_motion_y;
+    // Writable only during the ordered plane dispatches, shared by all layers.
+    ocarina::ByteBuffer reblur_guide_scratch;
     // The shared ReSTIR planes can add their filtered RGB to this bypass in order.
     BufferView<float4> prepared_reblur_bypass;
     bool allow_fused_composition{true};
