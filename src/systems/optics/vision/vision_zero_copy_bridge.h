@@ -1,10 +1,9 @@
 #pragma once
 
-// Vision resolves the linear framebuffer into a shared float4 buffer. The
-// engine stores these pixels in an RGBA16F image on the same Horizon device.
+// Vision resolves the linear framebuffer directly into the Horizon output image.
 #include <gpu.h>
 
-#include <cstdint>
+#include <memory>
 
 namespace vision {
 class Pipeline;
@@ -18,38 +17,27 @@ namespace Corona::Systems::Vision {
 
 class VisionZeroCopyBridge {
 public:
-    VisionZeroCopyBridge() = default;
+    VisionZeroCopyBridge();
     ~VisionZeroCopyBridge();
 
     VisionZeroCopyBridge(const VisionZeroCopyBridge&) = delete;
     VisionZeroCopyBridge& operator=(const VisionZeroCopyBridge&) = delete;
 
-    // Reallocate only on resize. A failure is latched until view recreation.
-    bool ensure(::vision::Pipeline& pipeline, uint32_t width, uint32_t height);
+    // The caller owns the RGBA16F target and must wait on ready() before
+    // consuming it. A failure is latched until view recreation.
+    bool render_display(::vision::Pipeline& pipeline, const HardwareImage& target,
+                        float exposure, const VisionDisplayProfile* profile);
 
-    // Wait on ready() on the consuming queue before reading pixels().
-    bool render_display(::vision::Pipeline& pipeline, float exposure,
-                        const VisionDisplayProfile* profile);
-
-    // Helicon's ArrayProxy binds a mutable HardwareBuffer handle.
-    [[nodiscard]] HardwareBuffer& pixels() noexcept { return pixels_; }
     [[nodiscard]] const Gpu::Submission& ready() const noexcept { return ready_; }
-    [[nodiscard]] bool valid() const noexcept { return valid_; }
+    [[nodiscard]] bool valid() const noexcept { return ready_.data != nullptr; }
     [[nodiscard]] bool failed() const noexcept { return failed_; }
-    [[nodiscard]] uint32_t width() const noexcept { return width_; }
-    [[nodiscard]] uint32_t height() const noexcept { return height_; }
 
 private:
-    void release();
     bool fail(const char* reason);
 
     struct Shared;
-    Shared* shared_ = nullptr;
-    HardwareBuffer pixels_;
+    std::unique_ptr<Shared> shared_;
     Gpu::Submission ready_;
-    uint32_t width_ = 0;
-    uint32_t height_ = 0;
-    bool valid_ = false;
     bool failed_ = false;
 };
 

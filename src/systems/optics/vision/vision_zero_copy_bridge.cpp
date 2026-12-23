@@ -1,9 +1,9 @@
 // Vision zero-copy bridge implementation. See vision_zero_copy_bridge.h.
 
 #include "vision_zero_copy_bridge.h"
-#include "vision_shared_buffer.h"
 
-#include <stdexcept>
+#include <cstdint>
+#include <exception>
 #include <shared_data_hub.h>
 #include <horizon/core/logging.h>
 
@@ -35,7 +35,7 @@ Float3 linear_to_srgb(const Float3& color) {
 
 auto make_display_resolve_kernel() {
     return ocarina::Kernel{[](BufferVar<float4> hdr, BufferVar<uint2> bloom, BufferVar<float> meter,
-                              BufferVar<float4> output, Uint2 extent, Uint2 bloom_extent, Float intensity,
+                              Texture2DVar output, Uint2 extent, Uint2 bloom_extent, Float intensity,
                               Float exposure, Uint mode) {
         configure_block(8u, 8u);
         const Uint2 pixel = dispatch_idx().xy();
@@ -52,35 +52,25 @@ auto make_display_resolve_kernel() {
             $if(mode == kHableAuto) { gain *= meter.read(0u); };
             color = linear_to_srgb(hable_uc2(color * gain * 2.f) / hable_uc2(make_float3(11.2f)));
         };
-        output.write(pixel.y * extent.x + pixel.x, make_float4(color, 1.f));
+        output.write(pixel, make_float4(color, 1.f));
     }};
 }
 
 }  // namespace
 
 struct VisionZeroCopyBridge::Shared {
-    ocarina::GpuBuffer<ocarina::float4> output;
     ocarina::GpuBuffer<ocarina::uint2> bloom_half, bloom_quarter, bloom_blur;
     ocarina::GpuBuffer<float> exposure_gain;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<uint2>, uint2, uint2, uint)> bloom_shader;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, uint2, uint2, float, float, float)> exposure_shader;
-    ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, Buffer<float4>, uint2, uint2, float, float, uint)> resolve_shader;
+    ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, Texture2D, uint2, uint2, float, float, uint)> resolve_shader;
 };
 
-VisionZeroCopyBridge::~VisionZeroCopyBridge() {
-    release();
-    delete shared_;
-}
-
-void VisionZeroCopyBridge::release() {
-    ready_ = {};
-    pixels_ = {};
-    if (shared_) shared_->output = {};
-    valid_ = false;
-}
+VisionZeroCopyBridge::VisionZeroCopyBridge() = default;
+VisionZeroCopyBridge::~VisionZeroCopyBridge() = default;
 
 bool VisionZeroCopyBridge::fail(const char* reason) {
-    valid_ = false;
+    ready_ = {};
     failed_ = true;
     CFW_LOG_ERROR(
         "Vision GPU display unavailable: {}. No new frames will be published; "
@@ -89,46 +79,13 @@ bool VisionZeroCopyBridge::fail(const char* reason) {
     return false;
 }
 
-bool VisionZeroCopyBridge::ensure(::vision::Pipeline& pipeline, uint32_t width, uint32_t height) {
+bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, const HardwareImage& target,
+                                         float exposure, const VisionDisplayProfile* profile) {
     if (failed_) {
         return false;
     }
-    if (valid_ && width == width_ && height == height_) {
-        return true;
-    }
-
-    release();
-
-    if (width == 0 || height == 0) {
-        return fail("shared buffer dimensions must be nonzero");
-    }
-
-    try {
-        ocarina::Device& device = pipeline.device();
-        const uint64_t pixel_count = static_cast<uint64_t>(width) * height;
-        if (pixel_count > UINT32_MAX) throw std::length_error("Vision display exceeds shader indexing range");
-        if (!shared_) shared_ = new Shared;
-        shared_->output = device.create_buffer<ocarina::float4>(pixel_count, "VisionZeroCopyBridge::display");
-        pixels_ = shared_vision_buffer(shared_->output);
-
-        width_ = width;
-        height_ = height;
-        valid_ = true;
-        CFW_LOG_INFO("Vision output: shared Horizon buffer {}x{}", width, height);
-        return true;
-    } catch (const std::exception& error) {
-        release();
-        return fail(error.what());
-    }
-}
-
-bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float exposure,
-                                         const VisionDisplayProfile* profile) {
-    if (failed_) {
-        return false;
-    }
-    if (!valid_) {
-        return fail("shared buffer has not been initialized");
+    if (!target) {
+        return fail("Vision display target has not been initialized");
     }
 
     auto* fb = pipeline.frame_buffer();
@@ -140,17 +97,22 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
     // accumulation/rt; lightfield framebuffers return pixel-sized encoded data.
     const auto src = fb->display_source_buffer();
 
-    const uint64_t pixel_count = static_cast<uint64_t>(width_) * static_cast<uint64_t>(height_);
-    if (fb->resolution().x != width_ || fb->resolution().y != height_ ||
-        src.size() < pixel_count) {
-        return fail("Vision display source does not match the shared buffer extent");
+    const auto extent = fb->resolution();
+    const auto info = target.viewInfo();
+    const uint64_t pixel_count = uint64_t(extent.x) * extent.y;
+    if (extent.x != info.width || extent.y != info.height || src.size() < pixel_count ||
+        pixel_count == 0 || pixel_count > UINT32_MAX || info.format != HardwareImage::Format::RGBA16_FLOAT) {
+        return fail("Vision display requires a matching RGBA16F target");
     }
 
     try {
         using namespace ocarina;
         auto& device = pipeline.device();
+        if (!shared_) {
+            shared_ = std::make_unique<Shared>();
+            CFW_LOG_INFO("Vision output: direct Horizon image {}x{}", extent.x, extent.y);
+        }
         auto& display = *shared_;
-        const uint2 extent = make_uint2(width_, height_);
         const bool auto_exposure = profile && profile->auto_exposure;
         const float intensity = profile ? profile->bloom_intensity : 0.f;
         const bool bloom = intensity > 0.f;
@@ -180,7 +142,7 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
             display.exposure_shader = device.compile(make_vision_auto_exposure_kernel(), "Corona-Vision-Exposure");
         }
         if (!display.resolve_shader.has_function()) {
-            display.resolve_shader = device.compile(make_display_resolve_kernel(), "Corona-Vision-Resolve");
+            display.resolve_shader = device.compile(make_display_resolve_kernel(), "Corona-Vision-ResolveImage");
         }
 
         auto& stream = pipeline.stream();
@@ -196,8 +158,9 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
                                               extent, bloom_extent, intensity,
                                               profile->minimum_auto_gain, profile->maximum_auto_gain).dispatch(64u);
         }
-        stream << display.resolve_shader(src, display.bloom_quarter, display.exposure_gain, display.output,
-                                         extent, bloom_extent, intensity, exposure, mode).dispatch(extent)
+        stream << display.resolve_shader(src, display.bloom_quarter, display.exposure_gain,
+                                         Texture2D{target, PixelStorage::HALF4}, extent, bloom_extent,
+                                         intensity, exposure, mode).dispatch(extent)
                << commit();
         ready_ = stream.last_submission();
         if (!ready_.data) return fail("Vision display did not submit the resolve pass");

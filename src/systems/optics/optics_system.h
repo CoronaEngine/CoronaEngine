@@ -225,18 +225,15 @@ class OpticsSystem : public Kernel::SystemBase {
     void release_surface_target(SurfaceRenderTarget& target);
     void evict_idle_offscreen_screenshot_targets(uint64_t frame_index);
 
-    /// 在 background 上渲染 follow-camera UI actor + 可选柱镜 warp + composite。
-    /// 仅在 hardware_->executor 上“记录”pass，不 commit。有 follow-camera 实例时
-    /// 就地合成至 background；调用方负责 commit + publish。
-    /// Record after the background pass on the same stream.
-    HardwareImage* compose_surface_ui_overlay(Gpu::Stream& stream,
-                                                       EntityId camera_handle,
-                                                       const CameraDevice& camera,
-                                                       const SceneDevice& scene,
-                                                       SurfaceRenderTarget& target,
-                                                       HardwareImage& background,
-                                                       const ViewportUiState& ui_state,
-                                                       uint64_t frame_index);
+    /// 在 target.final_output 上就地合成跟随相机的 UI，返回是否记录了绘制命令。
+    /// 调用方负责等待背景图像就绪、提交命令和发布结果。
+    bool compose_surface_ui_overlay(Gpu::Stream& stream,
+                                    EntityId camera_handle,
+                                    const CameraDevice& camera,
+                                    const SceneDevice& scene,
+                                    SurfaceRenderTarget& target,
+                                    const ViewportUiState& ui_state,
+                                    uint64_t frame_index);
 
     std::unordered_map<void*, SurfaceRenderTarget> surface_targets_;
     std::unordered_map<std::uintptr_t, SurfaceRenderTarget> offscreen_screenshot_targets_;

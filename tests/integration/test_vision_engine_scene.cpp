@@ -1309,14 +1309,15 @@ struct VisionEngineSceneTest {
         const auto resolution = pipeline.frame_buffer()->resolution();
         check_shared_buffer_handoff(pipeline.device());
         Vision::VisionZeroCopyBridge bridge;
-        expect(bridge.ensure(pipeline, resolution.x, resolution.y),
-               "Vision display must allocate shared GPU storage");
-        const auto shared_size = uint64_t(resolution.x) * resolution.y * sizeof(ocarina::float4);
-        expect(bridge.pixels().getElementCount() * bridge.pixels().getElementSize() == shared_size,
-               "shared display must contain one float4 per pixel");
+        using Pixel = std::array<uint16_t, 4>;
+        constexpr uint16_t one = 0x3c00;  // IEEE 754 binary16 encoding of 1.0.
+        HardwareImage target(resolution.x, resolution.y, HardwareImage::Format::RGBA16_FLOAT,
+                             HardwareImage::Usage::SampledStorageImage);
+        expect(target.transferByteSize() == uint64_t(resolution.x) * resolution.y * sizeof(Pixel),
+               "shared display must contain one RGBA16F texel per pixel");
         {
-            const auto pixels = bridge.pixels();
-            HardwareBuffer readback(1, sizeof(ocarina::float4), HardwareBuffer::Usage::StorageBuffer);
+            auto readback = HardwareBuffer::readback(target.transferByteSize());
+            uint64_t previous_serial = 0;
             // Tone mapping and gamma correction both write opaque alpha. A zero
             // sentinel catches either pass running on the external-only frame.
             const auto& view = pipeline.frame_buffer()->view_texture();
@@ -1331,19 +1332,18 @@ struct VisionEngineSceneTest {
                     expect(sentinel.front().w == (frame == 0 ? 0.f : 1.f),
                            "only the external frame may skip the standalone display texture");
                 }
-                expect(bridge.ensure(pipeline, resolution.x, resolution.y) &&
-                           bridge.render_display(pipeline, 1.f, nullptr),
-                       "consecutive Vision frames must transfer through the shared buffer");
+                expect(bridge.render_display(pipeline, target, 1.f, nullptr) &&
+                           bridge.valid() && !bridge.failed(),
+                       "consecutive Vision frames must resolve into the same presentation image");
                 HardwareExecutor consumer;
-                expect(bridge.ready().serial != 0, "display must publish a GPU dependency");
+                expect(bridge.ready().serial != 0 && bridge.ready().serial != previous_serial,
+                       "each display frame must publish a new GPU dependency");
+                previous_serial = bridge.ready().serial;
                 bridge.ready().wait_on(consumer);
-                (consumer << pixels.copyTo(readback, 0, 0, sizeof(ocarina::float4))).commit().wait();
-                ocarina::float4 pixel;
-                expect(readback.copyToData(&pixel, sizeof(pixel)) && pixel.w == 1.f,
+                (consumer << target.copyTo(readback)).commit().wait();
+                Pixel pixel{};
+                expect(readback.copyToData(pixel) && pixel[3] == one,
                        "display consumer must observe the resolved alpha");
-                expect(bridge.valid() && !bridge.failed() &&
-                           bridge.pixels() == pixels,
-                       "steady-state display must reuse its shared allocation");
             }
         }
         // Exercise the same GPU hit query as Pipeline::on_touch on the displayed scene.
@@ -1360,22 +1360,22 @@ struct VisionEngineSceneTest {
         Vision::sync_vision_camera(pipeline, camera);
         pipeline.upload_data();
         expect(pick_center().is_miss(), "picking away from the receiver must clear the previous hit");
-        expect(bridge.ensure(pipeline, resolution.x + 1, resolution.y),
-               "shared buffer resize must reallocate successfully");
-        expect(!bridge.render_display(pipeline, 1.f, nullptr) && bridge.failed() && !bridge.valid(),
+        // A target resized before its framebuffer must be rejected before dispatch.
+        HardwareImage resized(resolution.x + 1, resolution.y, HardwareImage::Format::RGBA16_FLOAT,
+                              HardwareImage::Usage::SampledStorageImage);
+        expect(!bridge.render_display(pipeline, resized, 1.f, nullptr) && bridge.failed() &&
+                   !bridge.valid() && !bridge.ready().serial,
                "mismatched framebuffer must fail instead of publishing stale pixels");
-        expect(!bridge.ensure(pipeline, resolution.x, resolution.y) &&
-                   !bridge.render_display(pipeline, 1.f, nullptr),
+        expect(!bridge.render_display(pipeline, target, 1.f, nullptr),
                "a failed bridge must remain stopped until view recreation");
 
         Vision::VisionZeroCopyBridge recreated;
-        expect(recreated.ensure(pipeline, resolution.x, resolution.y) &&
-                   recreated.render_display(pipeline, 1.f, nullptr),
+        expect(recreated.render_display(pipeline, target, 1.f, nullptr),
                "view recreation must restore shared GPU display after a failure");
         Vision::VisionZeroCopyBridge empty;
-        expect(!empty.ensure(pipeline, 0, resolution.y) && empty.failed() &&
-                   !empty.ensure(pipeline, resolution.x, resolution.y),
-               "allocation failure must latch without retrying each frame");
+        expect(!empty.render_display(pipeline, {}, 1.f, nullptr) && empty.failed() &&
+                   !empty.render_display(pipeline, target, 1.f, nullptr),
+               "a missing display target must latch failure without retrying each frame");
         std::cout << "PASS: Vulkan shared display, reuse, resize, failure latch and recreation\n";
     }
 

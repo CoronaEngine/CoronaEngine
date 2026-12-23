@@ -2,10 +2,7 @@
 
 #include <gpu.h>
 
-#include "Codegen/BuiltinVariate.h"
-#include "Codegen/ControlFlows.h"
-#include "Codegen/CustomLibrary.h"
-#include "Codegen/TypeAlias.h"
+#include "Codegen/ControlFlows.h"  // SLANG() and GLSL() include macros
 
 #include <array>
 #include <cstdint>
@@ -35,10 +32,6 @@ struct Hardware {
     std::optional<ComputePipeline<image_readback_comp_glsl_t>> screenshotReadbackPipeline;
     std::optional<ComputePipeline<optics_ui_warp_comp_glsl_t>> opticsUiWarpPipeline;
     std::optional<ComputePipeline<optics_composite_comp_glsl_t>> opticsCompositePipeline;
-    EmbeddedShader::Array<ktm::fvec4> visionDisplayPixels;
-    EmbeddedShader::Texture2D<ktm::fvec4> visionDisplayImage;
-    EmbeddedShader::Uint2 visionDisplayExtent;
-    std::optional<ComputePipeline<>> visionDisplayPipeline;
 
     struct MaterialInfo {
         bool textured;

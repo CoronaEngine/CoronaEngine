@@ -1055,7 +1055,7 @@ struct OpticsSystem::VisionPipelineRuntime {
     std::optional<Vision::VisionLightingState> engine_lighting;
     std::chrono::steady_clock::time_point next_geometry_retry{};
 
-    // Per-view shared buffers carry Vision's resolved display pixels to Vulkan.
+    // Per-view display shaders and scratch storage for bloom and exposure.
     std::unordered_map<std::uintptr_t, std::unique_ptr<Vision::VisionZeroCopyBridge>> bridges;
     std::unordered_map<std::uintptr_t, std::pair<std::string, bool>> incompatible_views;
     std::unordered_set<std::uintptr_t> retained_contexts;
@@ -1550,21 +1550,6 @@ bool OpticsSystem::initialize_render_pipelines() {
 
         hardware_->opticsUiWarpPipeline.emplace();
         hardware_->opticsCompositePipeline.emplace();
-        hardware_->visionDisplayExtent.as_push_constant();
-        const auto write_display_image = [&] {
-            using namespace EmbeddedShader;
-            Uint2 pixel;
-            pixel = dispatchThreadID()->xy();
-            auto& extent = hardware_->visionDisplayExtent;
-            $IF(pixel->x < extent->x && pixel->y < extent->y) {
-                const Uint index = pixel->y * extent->x + pixel->x;
-                hardware_->visionDisplayImage[pixel] = hardware_->visionDisplayPixels[index];
-            }
-        };
-        const ktm::uvec3 threads(8, 8, 1);
-        EmbeddedShader::CompilerOption compiler;
-        compiler.compileHLSL = false;
-        hardware_->visionDisplayPipeline.emplace(write_display_image, threads, compiler);
         hardware_->shaderHasInit = true;
     } catch (const std::exception& e) {
         CFW_LOG_CRITICAL("OpticsSystem: Failed to initialize typed pipelines: {}", e.what());
@@ -1906,13 +1891,12 @@ void OpticsSystem::optics_pipeline(uint64_t frame_index) {
     evict_idle_ui_view_resources(frame_index);
 }
 
-HardwareImage* OpticsSystem::compose_surface_ui_overlay(
+bool OpticsSystem::compose_surface_ui_overlay(
     Gpu::Stream& stream,
     EntityId camera_handle,
     const CameraDevice& camera,
     const SceneDevice& scene,
     SurfaceRenderTarget& target,
-    HardwareImage& background,
     const ViewportUiState& ui_state,
     uint64_t frame_index) {
     auto& followCamera = *hardware_->followCameraPipeline;
@@ -1965,7 +1949,7 @@ HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     }
 
     if (!has_follow_camera_instances) {
-        return &background;
+        return false;
     }
 
     ensure_ui_view_resources(camera_handle, target.width, target.height, frame_index);
@@ -2005,9 +1989,9 @@ HardwareImage* OpticsSystem::compose_surface_ui_overlay(
             0.0f));
     }
 
-    opticsComposite.pushConsts.bgImage = (background).storeReadWriteDescriptor();
+    opticsComposite.pushConsts.bgImage = target.final_output.storeReadWriteDescriptor();
     opticsComposite.pushConsts.fgImage = (stereo_ui ? target.ui_warped_overlay : target.ui_overlay).storeReadDescriptor();
-    opticsComposite.pushConsts.outputImage = (background).storeReadWriteDescriptor();
+    opticsComposite.pushConsts.outputImage = target.final_output.storeReadWriteDescriptor();
     opticsComposite.pushConsts.outputWidth = target.width;
     opticsComposite.pushConsts.outputHeight = target.height;
 
@@ -2018,7 +2002,7 @@ HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     stream << opticsComposite(RenderDetail::groups8(target.width), RenderDetail::groups8(target.height));
     // ע�⣺�˴��� commit���ɵ��÷��ں���ʱ��ͳһ�ύ��
 
-    return &background;
+    return true;
 }
 
 void OpticsSystem::drain_screenshot_commands() {
@@ -2538,7 +2522,7 @@ bool OpticsSystem::init_vision_lazy() {
 
 void OpticsSystem::run_vision_frame(uint64_t frame_index,
                                    const std::vector<RenderView>& views) {
-    if (views.empty() || !hardware_->visionDisplayPipeline) return;
+    if (views.empty()) return;
     Corona::Diagnostics::PhaseScope vision_phase{"Optics", "vision:scene_sync"};
 
     auto cleanup_runtime_contexts =
@@ -2911,21 +2895,12 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 const uint32_t w = res.x;
                 const uint32_t h = res.y;
 
-                // The preceding image-store pass must finish before Vision reuses or
-                // reallocates its shared buffer. Frame pixels never visit the CPU.
+                // Finish the preceding resolve or overlay before reusing its resources.
                 vision_phase.set("vision:interop");
                 const auto reuse_start = profile_now();
                 if (auto it = runtime.interop_submissions.find(cam_handle); it != runtime.interop_submissions.end())
                     pipeline->stream().wait(it->second);
                 const auto reuse_end = profile_now();
-                const auto& display = environment.vision_display_profile;
-                if (!bridge->ensure(*pipeline, w, h) ||
-                    !bridge->render_display(*pipeline, environment.exposure,
-                                            display ? &*display : nullptr)) {
-                    // The bridge logs and latches failures before this frame is published.
-                    return;
-                }
-                const auto display_end = profile_now();
 
                 void* surface = camera.surface;
                 auto& target = surface
@@ -2935,37 +2910,37 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                         Corona::SharedDataHub::instance().image_write(
                             target.image_handle)) {
                     if (consumed_device->consumed_receipt.serial != 0) {
-                        hardware_->executor.wait(consumed_device->consumed_receipt);
+                        pipeline->stream().wait(consumed_device->consumed_receipt);
                     }
                 }
 
                 const auto target_end = profile_now();
-                hardware_->executor.wait(bridge->ready());
+                const auto& display = environment.vision_display_profile;
+                if (!bridge->render_display(*pipeline, target.final_output, environment.exposure,
+                                            display ? &*display : nullptr)) return;
+                const auto display_end = profile_now();
                 auto stream = hardware_->executor.stream();
-                // Keep the display image in GENERAL for the overlay and compositor.
-                hardware_->visionDisplayPixels = bridge->pixels();
-                hardware_->visionDisplayImage = target.final_output;
-                hardware_->visionDisplayExtent = ktm::uvec2{w, h};
-                stream << (*hardware_->visionDisplayPipeline)(RenderDetail::groups8(w), RenderDetail::groups8(h));
-
-                const auto ui_state =
-                    SharedDataHub::instance().viewport_ui_state(cam_handle);
-                HardwareImage* presented = &target.final_output;
+                bool overlay = false;
                 if (surface) {
                     vision_phase.set("vision:overlay");
+                    const auto ui_state = SharedDataHub::instance().viewport_ui_state(cam_handle);
                     // Overlay geometry is read directly under a short scene
                     // lock. Its GPU submission keeps the resource handles alive.
                     auto scene = Corona::find_scene(view.scene_handle);
                     if (!scene || !scene->enabled) return;
-                    presented = compose_surface_ui_overlay(
-                        stream, cam_handle, camera, *scene, target, target.final_output,
-                        ui_state, frame_index);
+                    overlay = compose_surface_ui_overlay(
+                        stream, cam_handle, camera, *scene, target, ui_state, frame_index);
                 }
 
                 vision_phase.set("vision:publish");
                 const auto submit_start = profile_now();
-                const Gpu::Submission vision_submit_receipt =
-                    stream << Gpu::commit();
+                // An empty optics stream has no new timeline point. In that case
+                // the resolve itself is the producer seen by display and readback.
+                Gpu::Submission vision_submit_receipt = bridge->ready();
+                if (overlay) {
+                    hardware_->executor.wait(bridge->ready());
+                    vision_submit_receipt = stream << Gpu::commit();
+                }
                 const auto submit_end = profile_now();
                 hardware_->last_receipt = vision_submit_receipt;
                 runtime.interop_submissions.insert_or_assign(cam_handle, vision_submit_receipt);
@@ -2975,7 +2950,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     // counters immediately, so publish before resolving it.
                     publish_vision_camera_feedback(cam_handle, feedback);
                 }
-                process_pending_screenshots(cam_handle, *presented, w, h);
+                process_pending_screenshots(cam_handle, target.final_output, w, h);
                 if (!surface) return;
 
                 const ImagePixelExtent presented_extent{target.width, target.height};
@@ -2994,7 +2969,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                             camera.width,
                             camera.height);
                     }
-                    image_device->image = *presented;
+                    image_device->image = target.final_output;
                     image_device->submit_receipt = vision_submit_receipt;
                     image_device->metadata = {frame_index,
                                               presented_extent.width,
@@ -3024,8 +2999,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                         frame_index, cam_handle, w, h,
                         profile_ms(profile_start, render_start), profile_ms(render_start, render_end),
                         profile_ms(render_end, reuse_start), profile_ms(reuse_start, reuse_end),
-                        profile_ms(reuse_end, display_end), profile_ms(display_end, target_end),
-                        profile_ms(target_end, submit_start), profile_ms(submit_start, submit_end),
+                        profile_ms(target_end, display_end), profile_ms(reuse_end, target_end),
+                        profile_ms(display_end, submit_start), profile_ms(submit_start, submit_end),
                         profile_ms(submit_end, end), profile_ms(profile_start, end));
                 }
             } catch (const std::exception& error) {
