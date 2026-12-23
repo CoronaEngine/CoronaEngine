@@ -4,23 +4,23 @@
 
 ## 从这里开始
 
-在已经有 CoronaEngine 开发环境的仓库根目录打开 PowerShell。脚本使用现有的 MSVC、Ninja、Slang 和 Horizon 包。不会运行依赖引导、更新子模块或调用 Git 网络命令。
+在已经有 CoronaEngine 开发环境的仓库根目录打开 PowerShell。脚本使用现有的 MSVC、Ninja、Slang 和 Horizon 包。`run.cmd` 以当前进程的 `RemoteSigned` 策略调用同目录的 `run.ps1`，不改变持久执行策略。不会运行依赖引导、更新子模块或调用 Git 网络命令。
 
 ```powershell
 # 只构建 GPU 演示，运行自测和两篇论文的图像对照
-powershell.exe -NoProfile -File .\tools\paper_rendering\run.ps1
+.\tools\paper_rendering\run.cmd
 
 # 还要验证引擎的相机、G-buffer、ReBLUR、PT、ReSTIR、真实 SDK 截图
-powershell.exe -NoProfile -File .\tools\paper_rendering\run.ps1 -Engine -Mode Demo
+.\tools\paper_rendering\run.cmd -Engine -Mode Demo
 
 # 完整实验，增加 720p 和 1080p 序列、GPU 时间戳和 CPU 路径追踪参考
-powershell.exe -NoProfile -File .\tools\paper_rendering\run.ps1 -Engine -Mode All
+.\tools\paper_rendering\run.cmd -Engine -Mode All
 
 # 额外加入长序列和动态对照，耗时较长
-powershell.exe -NoProfile -File .\tools\paper_rendering\run.ps1 -Engine -Mode All -IncludeLong -IncludeVideo
+.\tools\paper_rendering\run.cmd -Engine -Mode All -IncludeLong -IncludeVideo
 
 # 用已有构建快速验证，无需重新编译
-powershell.exe -NoProfile -File .\tools\paper_rendering\run.ps1 -UseBinary -Mode Test
+.\tools\paper_rendering\run.cmd -UseBinary -Mode Test
 ```
 
 - 默认结果保存在 `build/paper-results`。打开 `report.html` 拖动分界线。也可以指定 `-OutputDir`，建议每次正式评估使用新目录，避免把旧测量混入新报告。

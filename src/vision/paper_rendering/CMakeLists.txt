@@ -17,6 +17,12 @@ else()
     set(_gpu corona-gpu-runtime)
 endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+if(_standalone AND MSVC)
+    # Keep Ninja header dependencies valid when Windows generates localized
+    # /showIncludes output, just as in the CoronaEngine root build.
+    set(Python_EXECUTABLE "${Python3_EXECUTABLE}")
+    include("${_repo}/build_tools/cmake/corona_msvc_dependencies.cmake")
+endif()
 find_program(PAPER_SLANGC NAMES slangc
     HINTS "${corona_slang_ROOT}/bin" "${_repo}/.workspace/cache/dependencies/slang/2026.11/windows-x86_64/bin"
     REQUIRED)

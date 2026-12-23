@@ -1,6 +1,6 @@
 # CoronaEngine
 
-[Mob-FGSR 与 Hillaire 天空渲染复现](docs/paper_rendering.md) 提供可选的 Vision 渲染路径、GPU 测试、SDK 场景和离线图像对照。已配置本机依赖时，在根目录运行 `powershell -NoProfile -File tools/paper_rendering/run.ps1` 即可生成示例。
+[Mob-FGSR 与 Hillaire 天空渲染复现](docs/paper_rendering.md) 提供可选的 Vision 渲染路径、GPU 测试、SDK 场景和离线图像对照。已配置本机依赖时，在根目录运行 `.\tools\paper_rendering\run.cmd` 即可生成示例。
 
 ## 环境要求
 
