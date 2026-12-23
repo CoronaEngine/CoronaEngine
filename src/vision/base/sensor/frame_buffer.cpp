@@ -292,6 +292,10 @@ void FrameBuffer::compile_compute_geom() noexcept {
         // Write hit to visibility buffer
         vbuffer.write(dispatch_id(), hit);
 
+        // Shared ReBLUR derives motion from the GI prefix. Specialize here
+        // while recording the kernel, keeping the full path unchanged.
+        if (omit_physical_motion_) return;
+
         Float2 motion_vec = make_float2(0.f);
         Float depth_motion = 0.f;
 
@@ -479,6 +483,32 @@ void FrameBuffer::resize(ocarina::uint2 res) noexcept {
     resolution_ = res;
 }
 
+void FrameBuffer::manage_motion_buffers(bool omit_motion) noexcept {
+    // Callbacks run inside the hit path. Skinned views also expose physical
+    // motion for readback. GI still needs the previous transforms in all modes.
+    omit_motion = omit_motion && gbuffer_callbacks_.empty() && !motion_snapshot_.has_skinning;
+    const uint motion_pixels = omit_motion ? 1u : frame_buffer_size();
+    const bool motion_changed = omit_physical_motion_ != omit_motion;
+    if (!motion_changed && motion_vectors_.size() == motion_pixels &&
+        motion_depth_.size() == motion_pixels) return;
+
+    const bool compiled = compute_geom_.has_function();
+    if (compiled) pipeline()->stream() << synchronize() << commit();
+    if (motion_vectors_.size() != motion_pixels)
+        init_buffer_impl(motion_vectors_, motion_vectors_.has_registered(), "FrameBuffer::motion_vectors", 1u, motion_pixels);
+    if (motion_depth_.size() != motion_pixels)
+        init_buffer_impl(motion_depth_, motion_depth_.has_registered(), "FrameBuffer::motion_depth", 1u, motion_pixels);
+    omit_physical_motion_ = omit_motion;
+    if (compiled) {
+        pipeline()->upload_bindless_array();
+        if (motion_changed) {
+            Global::SceneGpuContextScope scene_gpu_context{
+                scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
+            compile_compute_geom();
+        }
+    }
+}
+
 void FrameBuffer::manage_stable_plane_buffers(bool enabled, bool retain_history, bool compact_coverage_history, bool retain_raw_outputs) noexcept {
     stable_plane_buffers_enabled_ = enabled;
     stable_plane_history_retained_ = retain_history;
@@ -546,8 +576,10 @@ void FrameBuffer::update_resolution(ocarina::uint2 res) noexcept {
     if (stable_planes_.has_registered()) {
         manage_stable_plane_buffers(stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_);
     }
-    reset_motion_vectors();
-    reset_motion_depth();
+    if (!omit_physical_motion_) {
+        reset_motion_vectors();
+        reset_motion_depth();
+    }
     motion_history_valid_ = false;
     reset_hit_bsdfs();
     reset_rt_buffer();

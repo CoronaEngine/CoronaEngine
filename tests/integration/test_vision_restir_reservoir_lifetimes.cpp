@@ -66,12 +66,13 @@ inline void check_restore(Pipeline& pipeline) {
     RestoreProbe fresh, restored_empty;
     restored_empty.restore(&fresh);
     if(restored_empty.stable_planes().size()!=0u || !restored_empty.stable_raw_outputs_retained() ||
-       !restored_empty.stable_planes().name().ends_with(" [surface-motion-history-v7]"))
-        throw std::runtime_error("Compatible empty v7 framebuffer restore failed");
+       !restored_empty.stable_planes().name().ends_with(" [surface-motion-history-v8]"))
+        throw std::runtime_error("Compatible empty v8 framebuffer restore failed");
     RestoreProbe previous, restored;
     const char* negative_value=std::getenv("VISION_H2_STORAGE_RESTORE_NEGATIVE");
     const string_view negative=negative_value ? negative_value : "";
     auto legacy_name = [&]() -> const char* {
+        if(negative.starts_with("v7")) return "FrameBuffer::stable_planes [surface-motion-history-v7]";
         if(negative.starts_with("v6")) return "FrameBuffer::stable_planes [surface-motion-history-v6]";
         if(negative.starts_with("v5")) return "FrameBuffer::stable_planes [surface-motion-history-v5]";
         if(negative.starts_with("v4")) return "FrameBuffer::stable_planes [surface-motion-history-v4]";
@@ -79,7 +80,7 @@ inline void check_restore(Pipeline& pipeline) {
         if(negative.starts_with("v2")) return "FrameBuffer::stable_planes [motion-half-coverage-history-v2]";
         return negative=="empty" ? "" : "FrameBuffer::stable_planes";
     };
-    if(negative=="empty" || negative=="v2empty" || negative=="v4empty" || negative=="v5empty" || negative=="v6empty") {
+    if(negative=="empty" || negative=="v2empty" || negative=="v4empty" || negative=="v5empty" || negative=="v6empty" || negative=="v7empty") {
         previous.stable_planes().set_name(legacy_name());
         restored.restore(&previous);
         throw std::runtime_error("H2 restore wrongly accepted a legacy empty framebuffer");
@@ -99,13 +100,13 @@ inline void check_restore(Pipeline& pipeline) {
     }
     restored.restore(&previous);
     if(restored.stable_planes().native()!=handle || restored.stable_planes().size()!=count ||
-       !restored.stable_planes().name().ends_with(" [surface-motion-history-v7]"))
+       !restored.stable_planes().name().ends_with(" [surface-motion-history-v8]"))
         throw std::runtime_error("H2 compatible restore failed to move the existing SP allocation");
     if(restored.stable_raw_outputs_retained() || !restored.compact_coverage_history() || restored.stable_plane_history_retained() ||
        restored.stable_direct().native()!=direct_handle || restored.stable_indirect().native()!=indirect_handle ||
        restored.stable_direct().index().hv()!=direct_index || restored.stable_indirect().index().hv()!=indirect_index ||
        restored.stable_direct().size()!=StablePlaneCount || restored.stable_indirect().size()!=StablePlaneCount)
-        throw std::runtime_error("Compatible v7 restore must preserve suppressed raw mode and registered stubs");
+        throw std::runtime_error("Compatible v8 restore must preserve suppressed raw mode and registered stubs");
     ByteBufferView empty{};
     const uint end=pipeline.bindless_array().buffer_num();
     for(uint slot=first;slot<end;++slot) pipeline.bindless_array().set_buffer(slot,empty);

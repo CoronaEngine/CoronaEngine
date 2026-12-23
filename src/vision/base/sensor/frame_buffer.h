@@ -343,7 +343,7 @@ private:
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
-    static constexpr auto motion_history_abi = " [surface-motion-history-v7]";
+    static constexpr auto motion_history_abi = " [surface-motion-history-v8]";
     struct MotionSnapshot {
         std::weak_ptr<const GeometryGpuResource> geometry;
         uint64_t build{};
@@ -354,6 +354,7 @@ private:
         bool has_skinning{};
     } motion_snapshot_;
     bool motion_history_valid_{};
+    bool omit_physical_motion_{};
     bool generic_signals_required_{true};
 
     struct ScreenStorage {
@@ -390,7 +391,7 @@ public:
                            gbuffer_callbacks_, hit_bsdfs_,
                            stable_planes_, stable_plane_history_, stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_, coverage_history_, stable_direct_, stable_indirect_, stable_radiance_, stable_dominant_,
                            motion_vectors_, motion_depth_, previous_instances_, previous_skinning_ranges_, previous_skinning_matrices_,
-                           motion_snapshot_, motion_history_valid_, generic_signals_required_,
+                           motion_snapshot_, motion_history_valid_, omit_physical_motion_, generic_signals_required_,
                            hit_buffer_, screen_buffers_,
                            denoiser_diffuse_, denoiser_specular_, denoiser_bypass_, denoiser_di_specular_, denoiser_gi_specular_, denoiser_di_bypass_,
                            view_texture_, visualizer_, window_buffer_, rt_buffer_, direct_lighting_, indirect_lighting_,
@@ -454,6 +455,7 @@ public:
 
     [[nodiscard]] GpuBindlessArray &bindless_array() noexcept;
     void after_render() noexcept;
+    void manage_motion_buffers(bool omit_motion) noexcept;
     void prepare_motion_history() noexcept;
     [[nodiscard]] GBufferParam gbuffer_param(uint frame_index) const noexcept;
     [[nodiscard]] Float3 previous_surface_position(const Var<GBufferParam> &param, const TriangleHitVar &hit) const noexcept;
