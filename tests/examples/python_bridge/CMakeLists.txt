@@ -26,7 +26,7 @@ target_compile_features(corona_python_bridge PRIVATE cxx_std_20)
 target_link_libraries(corona_python_bridge PRIVATE corona::sdk)
 target_sources(corona_python_bridge PRIVATE $<TARGET_OBJECTS:corona_c_api_objects>)
 
-# Symbols are exported one by one with CE_API rather than through
+# Symbols are exported one by one with ABI_API rather than through
 # WINDOWS_EXPORT_ALL_SYMBOLS: the engine's static libraries drag in thousands of
 # C++ template instantiations, and exporting those would both bloat the export
 # table and expose internals that are not a contract.

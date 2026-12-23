@@ -1,7 +1,7 @@
 #pragma once
 
 // Vision resolves the linear framebuffer directly into the Horizon output image.
-#include <gpu.h>
+#include <core/gpu.h>
 
 #include <memory>
 

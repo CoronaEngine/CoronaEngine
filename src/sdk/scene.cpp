@@ -8,7 +8,7 @@
 #include <resource/types/animation_pose.h>
 #include <resource/types/animation_player.h>
 #include <resource/types/scene.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_commands.h>

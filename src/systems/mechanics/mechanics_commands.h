@@ -27,7 +27,7 @@
 #include <kernel/core/runtime_context.h>
 #include <kernel/command/snapshot_channel.h>
 #include <kernel/core/runtime_context.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
 #include <ecs/access.h>
 #include <kernel/core/runtime_context.h>

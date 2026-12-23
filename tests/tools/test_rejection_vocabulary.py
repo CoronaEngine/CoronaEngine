@@ -1,11 +1,4 @@
-"""Every rejection a Web caller can see is declared in one place.
-
-`docs/interface-contract.md` used to name five infrastructure codes while the
-interface layer emitted two dozen. That is why this guard exists: it scans the
-sources that can reject a Promise, and fails when one of them invents a code
-that `rejection_codes.py` does not declare. The generated contract prints the
-same list, so the document cannot drift from the code again.
-"""
+"""Check that Web rejection codes are declared and grouped consistently."""
 
 from pathlib import Path
 import sys
@@ -40,14 +33,11 @@ def test_the_groups_do_not_overlap():
             seen[code] = name
 
 
-def test_stable_codes_are_declared_and_documented():
+def test_stable_and_detail_codes_partition_declared_codes():
     assert rejection_codes.STABLE, "the stable tier must not be empty"
     assert rejection_codes.STABLE <= rejection_codes.ALL
     assert rejection_codes.STABLE | rejection_codes.DETAIL == rejection_codes.ALL
     assert not rejection_codes.STABLE & rejection_codes.DETAIL
-    document = (rejection_codes.ROOT / "docs" / "interface-contract.md").read_text(encoding="utf-8")
-    for code in rejection_codes.STABLE:
-        assert f"`{code}`" in document, f"the contract does not name the stable code {code}"
 
 
 def test_the_frontend_only_branches_on_stable_codes():

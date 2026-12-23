@@ -1,7 +1,7 @@
 #include <horizon/core/logging.h>
 #include <resource/resource_manager.h>
 #include <resource/types/audio.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/acoustics/acoustics_system.h>
 #include <systems/acoustics/acoustics_commands.h>
 

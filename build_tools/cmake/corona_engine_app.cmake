@@ -3,8 +3,8 @@
 #
 # Purpose:
 #   Build the CoronaEngine host application (`corona_engine`). The entry point is
-#   src/main.cpp; the startup configuration is the small, separately testable
-#   unit at src/startup_config.*, and the Windows application manifest is a build
+#   src/host/main.cpp; the startup configuration is the small, separately testable
+#   unit at src/host/startup_config.*, and the Windows application manifest is a build
 #   input under build_tools/manifests/.
 #
 #   Keeping the target definition here follows the repository convention that the
@@ -22,6 +22,55 @@
 include_guard(GLOBAL)
 include(CMakeParseArguments)
 
+# Install the Linux ELF runtime with stable, relative RUNPATHs. Windows keeps
+# its existing DLL collection paths in the install-time scripts and SDK rules.
+function(corona_install_native_engine_runtime component)
+    if(NOT UNIX OR APPLE)
+        return()
+    endif()
+    if(NOT TARGET corona_engine)
+        message(FATAL_ERROR "corona_install_native_engine_runtime requires corona_engine")
+    endif()
+
+    set_target_properties(corona_engine PROPERTIES INSTALL_RPATH "$ORIGIN")
+    install(TARGETS corona_engine RUNTIME DESTINATION . COMPONENT ${component})
+
+    get_property(_vision_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
+    set(_runtime_targets
+        corona-gpu-runtime
+        corona-hotfix-runtime
+        vision-base
+        vision-math
+        vision-window
+        vision-UI
+        vision-integrator-ReSTIR
+        ${_vision_plugins})
+    foreach(_runtime_target IN LISTS _runtime_targets)
+        if(NOT TARGET ${_runtime_target})
+            continue()
+        endif()
+        get_target_property(_runtime_type ${_runtime_target} TYPE)
+        if(NOT _runtime_type STREQUAL "SHARED_LIBRARY"
+           AND NOT _runtime_type STREQUAL "MODULE_LIBRARY")
+            continue()
+        endif()
+        set_target_properties(${_runtime_target} PROPERTIES INSTALL_RPATH "$ORIGIN")
+        install(TARGETS ${_runtime_target}
+            RUNTIME DESTINATION . LIBRARY DESTINATION . COMPONENT ${component})
+    endforeach()
+
+    # The standalone Horizon package supplies prebuilt shared libraries and the
+    # Slang runtime. Ship them beside the engine so $ORIGIN resolves everything.
+    if(CORONA_HORIZON_PACKAGE_PREFIX)
+        file(GLOB _horizon_runtime LIST_DIRECTORIES false
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+        if(_horizon_runtime)
+            install(FILES ${_horizon_runtime} DESTINATION . COMPONENT ${component})
+        endif()
+    endif()
+endfunction()
+
 function(corona_add_engine_app)
     set(oneValueArgs SOURCE_DIR)
     cmake_parse_arguments(APP "" "${oneValueArgs}" "" ${ARGN})
@@ -30,24 +79,27 @@ function(corona_add_engine_app)
         message(FATAL_ERROR "corona_add_engine_app requires SOURCE_DIR")
     endif()
 
+    if(BUILD_CORONA_EDITOR)
+        set(_corona_host_composition "${APP_SOURCE_DIR}/host/editor_modules.cpp")
+    else()
+        set(_corona_host_composition "${APP_SOURCE_DIR}/host/player_modules.cpp")
+    endif()
+
     corona_add_host_program(
         NAME corona_engine
         SOURCES
-            "${APP_SOURCE_DIR}/main.cpp"
-            "${APP_SOURCE_DIR}/startup_config.cpp"
+            "${APP_SOURCE_DIR}/host/main.cpp"
+            "${APP_SOURCE_DIR}/host/startup_config.cpp"
+            "${APP_SOURCE_DIR}/host/host_dynamic.cpp"
+            "${_corona_host_composition}"
         COPY_ASSETS
     )
+    unset(_corona_host_composition)
 
     if(MSVC)
         # longPathAware: let the Win32 file APIs accept paths beyond MAX_PATH.
         target_sources(corona_engine PRIVATE
             "${CORONA_BUILD_TOOLS_DIR}/manifests/runtime.manifest")
-    endif()
-
-    if(CORONA_ENABLE_CEF AND DEFINED CEF_INCLUDE_DIR)
-        # main() loads the CEF library before the first CEF call on macOS; the wrapper
-        # header lives in the CEF package rather than in the engine's own include tree.
-        target_include_directories(corona_engine PRIVATE ${CEF_INCLUDE_DIR})
     endif()
 
     set(CORONA_ENGINE_RUNTIME_DIR "" CACHE PATH
@@ -60,20 +112,52 @@ function(corona_add_engine_app)
     # 链接时间：宿主只走 SDK 入口（SDK 私有链接 CoronaEngine，进程级服务由它持有）。
     target_link_libraries(corona_engine PRIVATE
         corona::sdk_full
-        corona::sdk_bridge
+        corona::scene_bridge
         corona::engine
+        corona::reflection
+        corona::host::plugin_host
         nlohmann_json::nlohmann_json
     )
+    if(BUILD_CORONA_EDITOR)
+        target_link_libraries(corona_engine PRIVATE corona::host::editor)
+    endif()
+    if(CORONA_ENABLE_CEF)
+        target_link_libraries(corona_engine PRIVATE corona::system::ui)
+    endif()
+    target_compile_definitions(corona_engine PRIVATE
+        CORONA_ENABLE_CEF=$<BOOL:${CORONA_ENABLE_CEF}>
+    )
 
+    set(_corona_startup_plugin_args)
+    if(CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
+        list(APPEND _corona_startup_plugin_args
+            "-DPLUGIN_ARGS=name=python,path=plugins/python/corona_python_plugin")
+    endif()
     add_custom_target(corona_engine_startup_config
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:corona_engine>"
         COMMAND ${CMAKE_COMMAND}
             "-DSTARTUP_CONFIG_SOURCE=${PROJECT_SOURCE_DIR}/CoronaEngine.default.json"
             "-DSTARTUP_CONFIG_DESTINATION=$<TARGET_FILE_DIR:corona_engine>/CoronaEngine.json"
+            "-DPYTHON_EXECUTABLE=${Python_EXECUTABLE}"
+            ${_corona_startup_plugin_args}
             -P "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_seed_startup_config.cmake"
         VERBATIM
     )
     add_dependencies(corona_engine corona_engine_startup_config)
+
+    if(CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
+        # The plugin and its runtime are a dynamic module loaded by the host at
+        # startup; keep the host link graph free of Python/Script libraries.
+        add_dependencies(corona_engine corona_python_plugin)
+        add_custom_command(TARGET corona_engine POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory
+                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "$<TARGET_FILE_DIR:corona_python_plugin>"
+                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
+            VERBATIM
+        )
+    endif()
 
     # Dynamically loaded MODULE libraries are absent from TARGET_RUNTIME_DLLS
     # of the executable. Deploy them and their dependencies explicitly.
@@ -139,7 +223,7 @@ function(corona_add_engine_app)
         )
     endforeach()
     # corona_add_host_program already deploys the installed Horizon Slang
-    # builtins beside the executable via helicon_install_runtime_deps().
+    # builtins beside the executable via horizon_install_runtime_deps().
     add_dependencies(corona_engine corona_engine_vision_runtime)
 
     add_custom_command(TARGET corona_engine POST_BUILD

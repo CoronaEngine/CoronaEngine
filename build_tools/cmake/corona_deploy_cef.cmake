@@ -148,7 +148,7 @@ elseif(APPLE)
             file(RENAME "${_contents}/MacOS/${_exe_name}" "${_contents}/MacOS/${APP_NAME}")
         endif()
     endif()
-    foreach(_item python-runtime assets CabbageEditor CoronaEngine.json)
+    foreach(_item plugins assets CabbageEditor CoronaEngine.json)
         if(EXISTS "${DEST}/${_item}")
             file(CREATE_LINK "${DEST}/${_item}" "${_contents}/MacOS/${_item}" SYMBOLIC)
         endif()
@@ -159,6 +159,11 @@ else()
     # Resources/ directory, exactly like the Windows layout.
     set(_patterns
         "${_config_dir}/libcef.so"
+        # libcef/ANGLE resolve this loader from their own $ORIGIN first.
+        # Leaving it out makes the installed package fall back to an
+        # unrelated system or process-wide Vulkan loader, which can fail
+        # ANGLE initialization and crash Chromium's in-process GPU thread.
+        "${_config_dir}/libvulkan.so.1"
         "${_config_dir}/chrome-sandbox"
         "${_config_dir}/libEGL.so"
         "${_config_dir}/libGLESv2.so"

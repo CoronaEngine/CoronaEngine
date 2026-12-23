@@ -13,7 +13,7 @@
 #include <ecs/access.h>
 #include <ecs/actor_world.h>
 #include <ecs/structural_commands.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/geometry/scene_commands.h>
 
 #include <cstdio>

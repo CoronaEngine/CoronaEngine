@@ -1,5 +1,8 @@
 
-#include <systems/script/python/python_path_config.h>
+#include <host/script/python/python_path_config.h>
+#include <host/script/plugin_paths.h>
+#include <host/script/plugin_runtime.h>
+#include <utils/path_utils.h>
 #include <utils/runtime_paths.h>
 
 #include <cstdlib>
@@ -67,6 +70,23 @@ void make_complete_runtime(const fs::path& root, const PythonRuntimeLayout& layo
     write_file(stdlib / "os.py");
     write_file(stdlib / "encodings" / "__init__.py");
     fs::create_directories(ext_modules_path(root, layout));
+}
+
+bool install_path_environment(const fs::path& executable, const fs::path& editor,
+                              const fs::path& plugin) {
+    static plugin_host_api api{};
+    api.header = {sizeof(api), ABI_VERSION};
+    plugin_environment environment{};
+    environment.header.size = sizeof(environment);
+    environment.header.version = ABI_VERSION;
+    const std::string executable_text = Corona::Utils::path_to_utf8(executable);
+    const std::string editor_text = Corona::Utils::path_to_utf8(editor);
+    const std::string plugin_text = Corona::Utils::path_to_utf8(plugin);
+    environment.executable_directory = executable_text.c_str();
+    environment.runtime_root = executable_text.c_str();
+    environment.editor_directory = editor_text.c_str();
+    environment.plugin_directory = plugin_text.c_str();
+    return Corona::Script::Python::Plugin::install_host_api(&api, &api, &environment);
 }
 
 struct TempRoot {
@@ -245,6 +265,22 @@ void test_decision_falls_back_only_when_allowed_and_possible() {
             "strict mode takes precedence when nothing is available");
 }
 
+void test_plugin_directory_runtime() {
+    using namespace Corona::Script::Python::PathCfg;
+
+    TempRoot root("plugin_directory");
+    const fs::path plugin = root.path / "plugin";
+    make_complete_runtime(plugin / "python-runtime", platform_layout());
+    Corona::Script::Python::Plugin::uninstall_host_api();
+    require(install_path_environment(root.path / "bin", root.path / "CabbageEditor", plugin),
+            "install plugin path environment");
+    require(inspect_deployed_runtime().available(),
+            "plugin runtime is discovered under the plugin directory");
+    require(fs::u8path(python_home_dir()) == plugin / "python-runtime",
+            "python home resolves to the plugin-owned runtime");
+    Corona::Script::Python::Plugin::uninstall_host_api();
+}
+
 }  // namespace
 
 int main() {
@@ -256,6 +292,11 @@ int main() {
     require(&platform_layout() == &posix_layout(),
             "platform_layout() must be the POSIX layout on POSIX");
 #endif
+
+    const auto expected_root = Corona::Utils::executable_path().parent_path();
+    require(install_path_environment(expected_root, expected_root / "CabbageEditor",
+                                     fs::temp_directory_path() / "corona_pycfg_plugin_root"),
+            "install executable path environment");
 
     {
         TempRoot unrelated("unrelated_cwd");
@@ -281,6 +322,8 @@ int main() {
     test_packaged_runtime_required_reads_env();
     test_decision_prefers_packaged_runtime();
     test_decision_falls_back_only_when_allowed_and_possible();
+    test_plugin_directory_runtime();
+    Corona::Script::Python::Plugin::uninstall_host_api();
     std::cout << "PythonPathConfigTests passed\n";
     return 0;
 }

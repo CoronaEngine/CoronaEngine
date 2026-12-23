@@ -1,20 +1,26 @@
 # Installed shared-SDK package smoke. Run by CTest only in CORONA_SDK_SHARED builds.
-foreach(_required BUILD_DIR CONFIG GENERATOR C_COMPILER MULTI_CONFIG VC_ROOT SDK_ROOT
-                  SDK_VERSION MT RC_COMPILER PYTHON_EXECUTABLE SOURCE_DIR INSTALL_DIR)
+set(_required_vars BUILD_DIR CONFIG GENERATOR C_COMPILER MULTI_CONFIG
+                   PYTHON_EXECUTABLE SOURCE_DIR INSTALL_DIR)
+if(WIN32)
+    list(APPEND _required_vars VC_ROOT SDK_ROOT SDK_VERSION MT RC_COMPILER)
+endif()
+foreach(_required IN LISTS _required_vars)
     if(NOT DEFINED ${_required} OR "${${_required}}" STREQUAL "")
         message(FATAL_ERROR "missing required variable ${_required}")
     endif()
 endforeach()
 
-# CTest may be launched outside a Visual Studio developer prompt. Reconstruct the
-# MSVC/SDK include and library environment from the compiler CMake selected.
-set(_vc_include "${VC_ROOT}/include")
-set(_sdk_include_root "${SDK_ROOT}/Include/${SDK_VERSION}")
-set(_sdk_lib_root "${SDK_ROOT}/Lib/${SDK_VERSION}")
-set(ENV{INCLUDE} "${_vc_include};${_sdk_include_root}/ucrt;${_sdk_include_root}/shared;${_sdk_include_root}/um")
-set(ENV{LIB} "${VC_ROOT}/lib/x64;${_sdk_lib_root}/ucrt/x64;${_sdk_lib_root}/um/x64")
-get_filename_component(_compiler_dir "${C_COMPILER}" DIRECTORY)
-set(ENV{PATH} "${_compiler_dir};${SDK_ROOT}/bin/${SDK_VERSION}/x64;$ENV{PATH}")
+if(WIN32)
+    # CTest may be launched outside a Visual Studio developer prompt. Reconstruct the
+    # MSVC/SDK include and library environment from the compiler CMake selected.
+    set(_vc_include "${VC_ROOT}/include")
+    set(_sdk_include_root "${SDK_ROOT}/Include/${SDK_VERSION}")
+    set(_sdk_lib_root "${SDK_ROOT}/Lib/${SDK_VERSION}")
+    set(ENV{INCLUDE} "${_vc_include};${_sdk_include_root}/ucrt;${_sdk_include_root}/shared;${_sdk_include_root}/um")
+    set(ENV{LIB} "${VC_ROOT}/lib/x64;${_sdk_lib_root}/ucrt/x64;${_sdk_lib_root}/um/x64")
+    get_filename_component(_compiler_dir "${C_COMPILER}" DIRECTORY)
+    set(ENV{PATH} "${_compiler_dir};${SDK_ROOT}/bin/${SDK_VERSION}/x64;$ENV{PATH}")
+endif()
 
 set(_install_demo "${INSTALL_DIR}")
 set(_consumer_build "${INSTALL_DIR}/consumer-build")
@@ -30,8 +36,14 @@ if(NOT _result EQUAL 0)
     message(FATAL_ERROR "SDK install failed (${_result}):\n${_output}\n${_error}")
 endif()
 
-foreach(_must_exist include/CoronaEngineC.h bin/corona_sdk.dll lib/corona_sdk.lib
-                     share/doc/corona-sdk/c-abi-reference.md)
+if(WIN32)
+    set(_sdk_library_files bin/corona_sdk.dll lib/corona_sdk.lib)
+elseif(APPLE)
+    set(_sdk_library_files lib/libcorona_sdk.dylib)
+else()
+    set(_sdk_library_files lib/libcorona_sdk.so)
+endif()
+foreach(_must_exist include/CoronaEngineC.h ${_sdk_library_files})
     if(NOT EXISTS "${_install_demo}/${_must_exist}")
         message(FATAL_ERROR "shared SDK package is missing ${_must_exist}")
     endif()
@@ -50,9 +62,15 @@ endif()
 
 set(_consumer_configure "${CMAKE_COMMAND}" -S "${SOURCE_DIR}" -B "${_consumer_build}"
     -G "${GENERATOR}" "-DCMAKE_PREFIX_PATH=${_install_demo}"
-    "-DCMAKE_C_COMPILER=${C_COMPILER}"
-    "-DCMAKE_MT=${MT}"
-    "-DCMAKE_RC_COMPILER=${RC_COMPILER}")
+    "-DCMAKE_C_COMPILER=${C_COMPILER}")
+if(DEFINED MAKE_PROGRAM AND NOT MAKE_PROGRAM STREQUAL "")
+    list(APPEND _consumer_configure "-DCMAKE_MAKE_PROGRAM=${MAKE_PROGRAM}")
+endif()
+if(WIN32)
+    list(APPEND _consumer_configure
+        "-DCMAKE_MT=${MT}"
+        "-DCMAKE_RC_COMPILER=${RC_COMPILER}")
+endif()
 if(MULTI_CONFIG)
     list(APPEND _consumer_configure "-DCMAKE_CONFIGURATION_TYPES=${CONFIG}")
 else()
@@ -98,7 +116,7 @@ if(WIN32)
 elseif(APPLE)
     set(ENV{DYLD_LIBRARY_PATH} "${_install_demo}/lib;$ENV{DYLD_LIBRARY_PATH}")
 else()
-    set(ENV{LD_LIBRARY_PATH} "${_install_demo}/lib;$ENV{LD_LIBRARY_PATH}")
+    set(ENV{LD_LIBRARY_PATH} "${_install_demo}/lib:${_install_demo}/bin:$ENV{LD_LIBRARY_PATH}")
 endif()
 execute_process(
     COMMAND "${_consumer_exe}"

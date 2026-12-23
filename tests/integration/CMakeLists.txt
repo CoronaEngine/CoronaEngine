@@ -1,7 +1,7 @@
 
 add_executable(corona_engine_startup_config_tests
     test_engine_startup_config.cpp
-    ${PROJECT_SOURCE_DIR}/src/startup_config.cpp)
+    ${PROJECT_SOURCE_DIR}/src/host/startup_config.cpp)
 target_include_directories(corona_engine_startup_config_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_engine_startup_config_tests PRIVATE nlohmann_json::nlohmann_json)
@@ -10,6 +10,9 @@ add_test(NAME EngineStartupConfigTests
 # Inspect the actual target graph while it is available during configuration.
 include("${CMAKE_CURRENT_SOURCE_DIR}/test_vision_required.cmake")
 get_filename_component(_portable_hotfix_toolchain_directory "${CMAKE_TOOLCHAIN_FILE}" DIRECTORY)
+if(NOT EXISTS "${_portable_hotfix_toolchain_directory}/dev_build_environment.cmake")
+    set(_portable_hotfix_toolchain_directory "${PROJECT_BINARY_DIR}/generators")
+endif()
 add_test(NAME PortableHotfixRuntimeTests
     COMMAND ${CMAKE_COMMAND}
         "-DREPO_ROOT=${PROJECT_SOURCE_DIR}"
@@ -37,9 +40,7 @@ set_tests_properties(EngineStartupConfigTests EngineStartupConfigDeploymentTests
 # and could never link. Nothing references it any more.
 
 add_executable(corona_vision_reblur_tests test_vision_reblur.cpp)
-get_target_property(reblur_shader_headers vision-reblur-kernels OCARINA_SHADER_LIBRARY_INCLUDE_DIR)
-target_include_directories(corona_vision_reblur_tests PRIVATE
-    ${CMAKE_SOURCE_DIR}/src/vision "${reblur_shader_headers}")
+target_include_directories(corona_vision_reblur_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_reblur_tests PRIVATE
     corona::engine vision-all_libs vision-reblur-kernels)
 add_test(NAME VisionReblurTests COMMAND corona_vision_reblur_tests)
@@ -51,8 +52,7 @@ set_tests_properties(VisionReblurTests PROPERTIES
 
 if(TARGET vision-reblur-scheduler)
     add_executable(corona_vision_reblur_edsl_tests test_vision_reblur_edsl.cpp)
-    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE
-        ${CMAKE_SOURCE_DIR}/src/vision "${reblur_shader_headers}")
+    target_include_directories(corona_vision_reblur_edsl_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_edsl_tests PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
     add_test(NAME VisionReblurEdslTests COMMAND corona_vision_reblur_edsl_tests)
@@ -61,8 +61,7 @@ if(TARGET vision-reblur-scheduler)
         RUN_SERIAL TRUE TIMEOUT 900)
 
     add_executable(corona_vision_reblur_replay test_vision_reblur_replay.cpp)
-    target_include_directories(corona_vision_reblur_replay PRIVATE
-        ${CMAKE_SOURCE_DIR}/src/vision "${reblur_shader_headers}")
+    target_include_directories(corona_vision_reblur_replay PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
     target_link_libraries(corona_vision_reblur_replay PRIVATE
         corona::engine vision-all_libs vision-reblur-kernels)
 
@@ -200,19 +199,17 @@ if(CORONA_ENABLE_CEF)
     # The multisurface smoke probe drives the CEF UI system's surface policy.
 add_executable(corona_ui_multisurface_smoke
     ui_multisurface_smoke.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
 )
 target_include_directories(corona_ui_multisurface_smoke
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/src/systems/ui
+            ${PROJECT_SOURCE_DIR}/src/host/ui
 )
 target_link_libraries(corona_ui_multisurface_smoke
-    PRIVATE corona_ui_system corona_display_system corona_script_system corona::resource::manager
+    PRIVATE corona_ui_system corona_display_system corona::resource::manager
             EnTT::EnTT nlohmann_json::nlohmann_json Vulkan::Headers
 )
-if(COMMAND helicon_install_runtime_deps)
-    helicon_install_runtime_deps(corona_ui_multisurface_smoke)
-endif()
+horizon_install_runtime_deps(corona_ui_multisurface_smoke)
 add_test(NAME UiMultiSurfaceSmoke
          COMMAND corona_ui_multisurface_smoke)
 add_test(NAME UiSurfaceFormatPolicyTests

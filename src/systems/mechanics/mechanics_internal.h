@@ -5,7 +5,7 @@
 #include <systems/geometry/geometry_system.h>
 #include <systems/mechanics/mechanics_system.h>
 #include <resource/types/scene.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 
 #include <algorithm>
 #include <atomic>

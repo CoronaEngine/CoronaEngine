@@ -18,29 +18,18 @@ if(NOT TARGET corona::vendor::ktm)
     )
 endif()
 
-option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime linked in)" OFF)
-
 # C ABI implementation objects. They are linked into the shared scene SDK and
 # into the tree-internal C bridge/tests; the static C++ SDK does not embed them.
 add_library(corona_c_api_objects OBJECT
-    c_api/ce_internal.cpp
-    c_api/ce_types.cpp
-    c_api/ce_engine.cpp
-    c_api/ce_scene.cpp
-    c_api/ce_actor.cpp
-    c_api/ce_model.cpp
-    c_api/ce_camera.cpp
-    c_api/ce_audio.cpp
-    c_api/ce_screenshot.cpp
-    c_api/ce_material.cpp
-    c_api/ce_trigger.cpp
+    c_api/internal.cpp
+    c_api/engine.cpp
 )
 target_include_directories(corona_c_api_objects PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src/sdk)
 target_compile_features(corona_c_api_objects PRIVATE cxx_std_20)
-target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm)
-target_compile_definitions(corona_c_api_objects PRIVATE CE_API_BUILD)
+target_link_libraries(corona_c_api_objects PRIVATE corona::vendor::ktm corona::reflection)
+target_compile_definitions(corona_c_api_objects PRIVATE ABI_API_BUILD)
 set_target_properties(corona_c_api_objects PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
@@ -56,9 +45,8 @@ if(CORONA_SDK_SHARED)
         camera.cpp
         audio.cpp
         scene_state.h
-        $<TARGET_OBJECTS:corona_c_api_objects>
     )
-    # The shared SDK is a C ABI product: C++ symbols stay internal and only CE_API
+    # The shared SDK is a C ABI product: C++ symbols stay internal and only ABI_API
     # functions are exported. The C++ sources still compile into the DLL.
     set_target_properties(corona_sdk PROPERTIES
         WINDOWS_EXPORT_ALL_SYMBOLS OFF
@@ -66,8 +54,8 @@ if(CORONA_SDK_SHARED)
         VISIBILITY_INLINES_HIDDEN ON)
     # 场景专用装配：SDK 只启动场景系统，DLL 不依赖 CEF / Python。
     target_compile_definitions(corona_sdk PRIVATE CORONA_SDK_SCENE_RUNTIME=1)
-    # C ABI 头对消费者切换到 dllimport；对象库本身用 CE_API_BUILD 导出。
-    target_compile_definitions(corona_sdk PUBLIC CE_SHARED)
+    # C ABI 头对消费者切换到 dllimport；对象库本身用 ABI_API_BUILD 导出。
+    target_compile_definitions(corona_sdk PUBLIC ABI_SHARED)
 else()
     add_library(corona_sdk STATIC
         ${PROJECT_SOURCE_DIR}/src/sdk/CoronaEngine.h
@@ -80,6 +68,7 @@ else()
     )
 endif()
 
+target_link_libraries(corona_sdk PRIVATE corona_c_api_objects)
 add_library(corona::sdk ALIAS corona_sdk)
 set_target_properties(corona_sdk PROPERTIES EXPORT_NAME sdk)
 
@@ -127,6 +116,12 @@ else()
 endif()
 
 if(CORONA_SDK_SHARED)
+    if(UNIX AND NOT APPLE)
+        # Shared SDK lives in lib/ while its runtime dependencies live in bin/.
+        set_property(TARGET corona_sdk PROPERTY INSTALL_RPATH "$ORIGIN/../bin")
+    elseif(APPLE)
+        set_property(TARGET corona_sdk PROPERTY INSTALL_RPATH "@loader_path/../bin")
+    endif()
     install(TARGETS corona_sdk EXPORT corona-sdk-targets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT corona-sdk
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT corona-sdk
@@ -153,16 +148,26 @@ if(CORONA_SDK_SHARED)
     set(_sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:corona_sdk>")
     foreach(_plugin IN LISTS _sdk_plugins)
         add_dependencies(corona_sdk ${_plugin})
-        install(FILES "$<TARGET_FILE:${_plugin}>"
-                DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+        if(UNIX AND NOT APPLE)
+            set_property(TARGET ${_plugin} PROPERTY INSTALL_RPATH "$ORIGIN")
+        endif()
+        install(TARGETS ${_plugin}
+                RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+                LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
+                COMPONENT corona-sdk)
         # A plugin may link private libraries such as the ReSTIR integrator.
         list(APPEND _sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:${_plugin}>")
     endforeach()
 
     # The native backend is part of corona-gpu-runtime. Slang loads modules
     # dynamically, so the link interface alone cannot describe the deployment.
-    install(FILES "$<TARGET_FILE:corona-gpu-runtime>"
-            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    if(UNIX AND NOT APPLE)
+        set_property(TARGET corona-gpu-runtime PROPERTY INSTALL_RPATH "$ORIGIN")
+    endif()
+    install(TARGETS corona-gpu-runtime
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
+            COMPONENT corona-sdk)
     install(DIRECTORY "${Horizon_BUILTIN_SLANG_DIR}/"
             DESTINATION ${CMAKE_INSTALL_BINDIR}/slang COMPONENT corona-sdk)
     if(WIN32)
@@ -172,9 +177,51 @@ if(CORONA_SDK_SHARED)
                 PATTERN "slang-llvm.dll" EXCLUDE)
     endif()
 
+    if(UNIX AND NOT APPLE)
+        # TARGET_RUNTIME_DLLS only enumerates Windows DLLs. Install the ELF
+        # runtime closure explicitly so the SDK zip stays self-contained.
+        foreach(_runtime_target IN ITEMS
+                corona-hotfix-runtime
+                vision-base
+                vision-math
+                vision-window
+                vision-UI
+                vision-integrator-ReSTIR)
+            if(NOT TARGET ${_runtime_target})
+                continue()
+            endif()
+            get_target_property(_runtime_type ${_runtime_target} TYPE)
+            if(NOT _runtime_type STREQUAL "SHARED_LIBRARY"
+               AND NOT _runtime_type STREQUAL "MODULE_LIBRARY")
+                continue()
+            endif()
+            set_property(TARGET ${_runtime_target} PROPERTY INSTALL_RPATH "$ORIGIN")
+            install(TARGETS ${_runtime_target}
+                    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+                    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
+                    COMPONENT corona-sdk)
+        endforeach()
+
+        # Horizon/Slang are imported shared libraries. Their install RPATH is
+        # prepared by horizon_package.py; placing them beside the plugins makes
+        # every dependency relocatable via $ORIGIN.
+        if(CORONA_HORIZON_PACKAGE_PREFIX)
+            file(GLOB _sdk_horizon_runtime LIST_DIRECTORIES false
+                "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
+                "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+            if(_sdk_horizon_runtime)
+                install(FILES ${_sdk_horizon_runtime}
+                        DESTINATION ${CMAKE_INSTALL_BINDIR}
+                        COMPONENT corona-sdk)
+            endif()
+        endif()
+    endif()
+
     # Install the current link dependencies and the pinned FFmpeg binaries.
-    install(FILES "$<REMOVE_DUPLICATES:${_sdk_runtime_dlls}>" ${CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS}
-            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    if(WIN32)
+        install(FILES "$<REMOVE_DUPLICATES:${_sdk_runtime_dlls}>" ${CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS}
+                DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    endif()
 
     if(MSVC)
         install(FILES $<TARGET_PDB_FILE:corona_sdk>
@@ -187,7 +234,13 @@ endif()
 install(FILES ${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h
         DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
         COMPONENT corona-sdk)
-install(FILES ${PROJECT_SOURCE_DIR}/docs/c-abi-reference.md
+# Derive the packaged reference from the same declarations as the SDK.
+set(_abi_header "${PROJECT_SOURCE_DIR}/include/CoronaEngineC.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_abi_header}")
+file(READ "${_abi_header}" _abi_source)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/c-abi-reference.md"
+     CONTENT "# CoronaEngine C ABI\n\n```c\n${_abi_source}\n```\n")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/c-abi-reference.md"
         DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/doc/corona-sdk
         COMPONENT corona-sdk)
 configure_package_config_file(

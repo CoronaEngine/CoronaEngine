@@ -23,7 +23,7 @@
 #include <utility>        // pair, move
 #include <vector>         // mechanics_data, collision_pairs 等
 
-#include "shared_data_hub.h"  // 场景/几何/transform 集中存储
+#include <core/shared_data_hub.h>  // 场景/几何/transform 集中存储
 #include "ktm/ktm.h"                 // 向量矩阵四元数
 
 // Resource layer — 用于加载 LOD 碰撞网格
@@ -1435,7 +1435,7 @@ void MechanicsSystem::update_physics(float fixed_dt) {
 
 // ============================================================================
 // update_skinned_geometry
-// 功能：每真实帧通过 Vulkan/Helicon EDSL 做线性混合蒙皮（LBS），更新 GPU 顶点缓冲。
+// 功能：每真实帧通过 Vulkan/Ocarina EDSL 做线性混合蒙皮（LBS），更新 GPU 顶点缓冲。
 // 调用时机：MechanicsSystem::update() 的固定步进循环之前（Phase 1 调整）。
 //           先蒙皮生成本帧正确 AABB 和蒙皮顶点，物理随后消费同帧数据，消除旧版
 //           一帧延迟。蒙皮模型即使未开物理也应自动循环播放。

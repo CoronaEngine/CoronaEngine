@@ -1,14 +1,17 @@
-// SDK 接口经桥接层：install() 之后直接按名字派发，验证 49 个方法里的场景/actor 主链路。
-
-#include <dynamic_binding/dynamic_binding.h>
+#include <services/reflection/reflection.h>
+#include <host/host_dynamic.h>
 #include "sdk_json.h"
+#include <host/scene_bridge/scene_bridge.h>
 #include <CoronaEngine.h>
 #include <systems/optics/vision_settings.h>
 
 #include <cstdio>
+#include <functional>
+#include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
-#include <vector>
+#include <utility>
 
 namespace {
 
@@ -21,37 +24,49 @@ void check(bool condition, const char* what) {
     }
 }
 
-using Corona::DynamicBinding::DynamicArgs;
-using Corona::DynamicBinding::DynamicFunctionRegistry;
-using Corona::DynamicBinding::DynamicValue;
-using Corona::DynamicBinding::JsonText;
-using Corona::DynamicBinding::prepare_arguments;
+using namespace Corona::Reflection;
 using Corona::Sdk::Bridge::Json;
 
-DynamicValue call(const std::string& name, std::vector<std::optional<DynamicValue>> args = {}) {
-    const auto desc = DynamicFunctionRegistry::instance().find(name);
-    if (!desc) {
-        throw std::runtime_error("not registered: " + name);
+Value call(const std::string& name, Arguments args = {}) {
+    const auto result = runtime_registry().invoke(name, args, CallContext{Source::Script});
+    if (!result.ok()) {
+        throw std::runtime_error(result.error());
     }
-    std::string error;
-    const auto prepared = prepare_arguments(*desc, args, error);
-    if (!prepared) {
-        throw std::runtime_error(error);
-    }
-    return desc->callback(*prepared);
+    return result.value();
 }
 
-Json json_of(const DynamicValue& value) {
-    const auto* text = std::get_if<JsonText>(&value);
+void test_numeric_arguments() {
+    Registration batch;
+    batch.function("test.integer", +[](std::int64_t n) { return n; }).param("n").expose_to_scripts();
+    batch.function("test.id", +[](std::uint32_t id) { return id; }).param("id").expose_to_scripts();
+    auto& registry = runtime_registry();
+    auto owner = registry.commit(std::move(batch));
+    check(owner.ok(), "register numeric argument tests");
+    check(call("test.integer", {7.0}).get<std::int64_t>() == 7, "accept integral doubles");
+    check(call("test.integer", {std::int64_t{7}}).get<std::int64_t>() == 7, "accept integers");
+    const CallContext script{Source::Script};
+    for (double bad : {7.5, -0.25, std::numeric_limits<double>::quiet_NaN(),
+                       std::numeric_limits<double>::infinity(), 0x1p63}) {
+        check(!registry.invoke("test.integer", {bad}, script).ok(), "reject invalid integers");
+    }
+    check(!registry.invoke("test.integer", {std::string{"7"}}, script).ok(), "reject numeric strings");
+    check(call("test.id", {std::int64_t{0}}).get<std::uint32_t>() == 0, "accept zero id");
+    check(call("test.id", {std::int64_t{7}}).get<std::uint32_t>() == 7, "accept integer id");
+    check(call("test.id", {3.0}).get<std::uint32_t>() == 3, "accept integral double id");
+    for (auto bad : {std::int64_t{-1}, std::int64_t{4294967296}}) {
+        check(!registry.invoke("test.id", {bad}, script).ok(), "reject out-of-range ids");
+    }
+}
+
+Json json_of(const Value& value) {
+    const auto* text = value.get_if<Json>();
     if (text == nullptr) {
         throw std::runtime_error("expected json result");
     }
-    return Json::parse(text->text);
+    return *text;
 }
 
-std::uint32_t id_of(const DynamicValue& value) {
-    return static_cast<std::uint32_t>(std::get<std::int64_t>(value));
-}
+std::uint32_t id_of(const Value& value) { return static_cast<std::uint32_t>(value.get<std::int64_t>()); }
 
 bool throws(const std::function<void()>& action) {
     try {
@@ -67,7 +82,51 @@ bool throws(const std::function<void()>& action) {
 int main(int argc, char** argv) {
     using namespace Corona::Sdk;
 
-    Corona::Sdk::Bridge::install();
+    test_numeric_arguments();
+    auto& registry = runtime_registry();
+    auto host = Corona::Host::register_host_dynamic_functions(registry);
+    const auto ping = registry.find_function("ping");
+    const auto string_type = registry.find_type("string");
+    check(host.ok() && ping && ping->params.size() == 1 && string_type &&
+              ping->params[0].name == "message" && ping->params[0].type == string_type->id &&
+              ping->return_type == string_type->id,
+          "production ping signature");
+
+    Registration conflict;
+    conflict.function("model.release", +[] {});
+    auto existing = registry.commit(std::move(conflict));
+    check(existing.ok() && !Bridge::register_scene_bridge(registry), "reject duplicate name");
+    check(!registry.find_function("engine.info") && registry.find_function("model.release"),
+          "failed registration leaves existing entries intact");
+    existing.reset();
+    check(Bridge::register_scene_bridge(registry), "register scene functions");
+    check(!Bridge::register_scene_bridge(), "reject second scene owner");
+    const auto inspector = registry.find_type("Camera", {Source::Editor});
+    std::set<std::string> properties;
+    bool degrees = false;
+    if (inspector) {
+        for (const auto& property : inspector->properties) {
+            properties.insert(property.name);
+            if (property.name == "fov")
+                degrees = property.metadata.at("unit").get<std::string>() == "degrees";
+            if (property.name == "active") check(!property.setter, "active is read only");
+        }
+    }
+    check(inspector && inspector->methods.empty() && degrees &&
+              properties == std::set<std::string>{"active", "pose", "view", "projection",
+                                                   "vision", "position", "fov"},
+          "editor sees camera properties and units but no destructive methods");
+    const auto invalid = registry.invoke("scene.info", {std::int64_t{-1}}, {Source::Script});
+    check(invalid.code() == ErrorCode::Exception && invalid.error() == "id is out of range",
+          "out-of-range scene ID preserves the script runtime error");
+    const auto camera = registry.find_function("camera.create", CallContext{Source::Script});
+    check(camera && camera->params.size() == 2 && camera->params[0].name == "scene" &&
+              camera->params[1].name == "desc" && camera->params[1].default_value &&
+              camera->params[1].default_value->get<Json>() == Json::object(),
+          "script-visible camera signature preserves descriptor default");
+    check(!registry.find_function("editor.signal"), "scene bridge does not register editor.signal");
+    check(!registry.find_function("editor.results"),
+          "scene bridge does not register editor.results");
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
@@ -107,7 +166,7 @@ int main(int argc, char** argv) {
     {
         // Authored lighting and scalar settings travel in one environment update.
         auto set_environment = [&](const Json& desc) {
-            call("scene.set_environment", {std::int64_t{scene}, JsonText{desc.dump()}});
+            call("scene.set_environment", {std::int64_t{scene}, desc});
         };
         Json desc = Json::parse(R"({
             "sun_intensity":0, "sky_intensity":0,
@@ -144,7 +203,7 @@ int main(int argc, char** argv) {
 
     const std::uint32_t actor = id_of(call(
         "actor.create", {std::int64_t{scene},
-                         JsonText{R"({"name":"box","transform":{"position":[1,2,3]},"visible":true})"}}));
+                         Json::parse(R"({"name":"box","transform":{"position":[1,2,3]},"visible":true})")}));
     settle();
     {
         const Json info = json_of(call("actor.info", {std::int64_t{scene}, std::int64_t{actor}}));
@@ -157,7 +216,7 @@ int main(int argc, char** argv) {
         settle();
         call("actor.set_transform",
              {std::int64_t{scene}, std::int64_t{actor},
-              JsonText{R"({"position":[4,5,6]})"}});
+              Json::parse(R"({"position":[4,5,6]})")});
         const Json transform = json_of(
             call("actor.transform", {std::int64_t{scene}, std::int64_t{actor}}));
         check(transform["position"][0] == 4.0, "actor.set_transform reflected");
@@ -168,7 +227,7 @@ int main(int argc, char** argv) {
         const bool accepted = !throws([&] {
             call("actor.set_matrix",
                  {std::int64_t{scene}, std::int64_t{actor},
-                  JsonText{"[0,2,0,0, -3,0,0,0, 0.5,0,1,0, 7,8,9,1]"}});
+                  Json::parse("[0,2,0,0, -3,0,0,0, 0.5,0,1,0, 7,8,9,1]")});
         });
         check(accepted, "actor.set_matrix accepts a column-major affine transform");
         check(box.transform().position.x == 7.f, "pending matrix retains translation");
@@ -180,11 +239,11 @@ int main(int argc, char** argv) {
               "applied matrix retains translation");
         check(throws([&] {
                   call("actor.set_matrix", {std::int64_t{scene}, std::int64_t{actor},
-                                            JsonText{"[1,2,3]"}});
+                                            Json::parse("[1,2,3]")});
               }), "actor.set_matrix rejects a truncated matrix");
         check(throws([&] {
                   call("actor.set_matrix", {std::int64_t{scene}, std::int64_t{actor},
-                        JsonText{"[1,0,0,1, 0,1,0,0, 0,0,1,0, 0,0,0,1]"}});
+                        Json::parse("[1,0,0,1, 0,1,0,0, 0,0,1,0, 0,0,0,1]")});
               }), "actor.set_matrix rejects projective transforms");
     }
     {
@@ -202,13 +261,12 @@ int main(int argc, char** argv) {
     }
     {
         // Audio surface: count works without an audio device; a missing file is a hard error.
-        const auto count = std::get<std::int64_t>(
-            call("scene.sound_count", {std::int64_t{scene}}));
+        const auto count = call("scene.sound_count", {std::int64_t{scene}}).get<std::int64_t>();
         check(count == 0, "scene.sound_count starts at zero");
         check(throws([&] {
                   (void)call("scene.play_sound",
                              {std::int64_t{scene},
-                              JsonText{R"({"path":"definitely-not-audio.wav"})"}});
+                              Json::parse(R"({"path":"definitely-not-audio.wav"})")});
               }),
               "scene.play_sound fails for a missing file");
         check(throws([&] {
@@ -244,18 +302,18 @@ int main(int argc, char** argv) {
         check(throws([&] {
                   (void)call("actor.set_mechanics",
                              {std::int64_t{scene}, std::int64_t{actor},
-                              JsonText{R"({"body":"dynamic","mass":2})"}});
+                              Json::parse(R"({"body":"dynamic","mass":2})")});
               }),
               "actor.set_mechanics rejects an actor without a body");
 
         const std::uint32_t body_actor = id_of(call(
             "actor.create",
             {std::int64_t{scene},
-             JsonText{R"({"name":"body","mechanics":{"body":"dynamic","mass":2}})"}}));
+             Json::parse(R"({"name":"body","mechanics":{"body":"dynamic","mass":2}})")}));
         settle();
         call("actor.set_mechanics",
              {std::int64_t{scene}, std::int64_t{body_actor},
-              JsonText{R"({"body":"kinematic","mass":3,"restitution":0.2,"damping":0.5,"lock_linear":[false,true,false],"lock_angular":[true,false,false]})"}});
+              Json::parse(R"({"body":"kinematic","mass":3,"restitution":0.2,"damping":0.5,"lock_linear":[false,true,false],"lock_angular":[true,false,false]})")});
         settle();
         const Json updated = json_of(
             call("actor.mechanics", {std::int64_t{scene}, std::int64_t{body_actor}}));
@@ -273,7 +331,7 @@ int main(int argc, char** argv) {
         check(throws([&] {
                   (void)call("actor.move",
                              {std::int64_t{scene}, std::int64_t{actor},
-                              JsonText{R"({"velocity":[1,0,0]})"}});
+                              Json::parse(R"({"velocity":[1,0,0]})")});
               }),
               "actor.move requires an active camera");
         check(throws([&] {
@@ -307,14 +365,14 @@ int main(int argc, char** argv) {
         const std::string desc =
             R"({"name":"reuse","geometry":{"model_id":)" + std::to_string(model) + "}}";
         const bool created = !throws([&] {
-            (void)call("actor.create", {std::int64_t{scene}, JsonText{desc}});
+            (void)call("actor.create", {std::int64_t{scene}, Json::parse(desc)});
         });
         check(created, "actor.create accepts the bridge model id");
 
         check(throws([&] {
                   (void)call("actor.create",
                              {std::int64_t{scene},
-                              JsonText{R"({"name":"bad","geometry":{"model_id":99999}})"}});
+                              Json::parse(R"({"name":"bad","geometry":{"model_id":99999}})")});
               }),
               "unknown bridge model id raises instead of crashing");
     }
@@ -328,10 +386,10 @@ int main(int argc, char** argv) {
         check(defaults["render_mode"] == "path_tracing", "camera.vision defaults to PT");
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
-              JsonText{R"({"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})"}});
+              Json::parse(R"({"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})")});
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
-              JsonText{R"({"render_mode":"restir","denoiser":"reblur","denoise":true})"}});
+              Json::parse(R"({"render_mode":"restir","denoiser":"reblur","denoise":true})")});
         settle();
         const Json updated =
             json_of(call("camera.vision", {std::int64_t{scene}, std::int64_t{vision_camera}}));
@@ -345,10 +403,10 @@ int main(int argc, char** argv) {
         check(reblur == Json{{"max_history", 63}}, "camera.set_vision forwards REBLUR history");
         check(throws([&] {
                   call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
-                        JsonText{R"({"restir_settings":{"indirect":{"spatial":{"sample_num":0}}}})"}});
+                        Json::parse(R"({"restir_settings":{"indirect":{"spatial":{"sample_num":0}}}})")});
               }), "camera.set_vision rejects invalid GI settings");
         call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
-                                  JsonText{R"({"reblur_settings":{}})"}});
+                                  Json::parse(R"({"reblur_settings":{}})")});
         settle();
         check(Json::parse(Corona::API::get_requested_vision_reblur_settings()) == Json::object(),
               "an empty object restores the default REBLUR settings");
@@ -361,7 +419,7 @@ int main(int argc, char** argv) {
     // 错误路径
     check(throws([] { (void)call("scene.info", {std::int64_t{9999}}); }), "unknown scene throws");
     check(throws([&] {
-              (void)call("actor.create", {std::int64_t{scene}, JsonText{R"({"name":5})"}});
+              (void)call("actor.create", {std::int64_t{scene}, Json::parse(R"({"name":5})")});
           }),
           "wrong-typed field throws");
     check(throws([] {
@@ -373,7 +431,7 @@ int main(int argc, char** argv) {
         // 截图：参数/未知句柄同步报错；真实捕获需要渲染管线，测试只覆盖入口形状。
         check(throws([&] {
                   (void)call("scene.request_screenshot",
-                             {std::int64_t{scene}, JsonText{R"({"path":""})"}});
+                             {std::int64_t{scene}, Json::parse(R"({"path":""})")});
               }),
               "scene.request_screenshot rejects an empty path");
         check(throws([&] {
@@ -392,8 +450,17 @@ int main(int argc, char** argv) {
     call("scene.destroy", {std::int64_t{scene}});
     check(json_of(call("scene.list")).empty(), "scene.destroy removes it");
 
-    Corona::Sdk::Bridge::uninstall();
-    check(DynamicFunctionRegistry::instance().size() == 0, "uninstall clears the registry");
+    Corona::Sdk::Bridge::unregister_scene_bridge();
+    check(!registry.find_function("scene.create") && call("ping", {"hi"}).get<std::string>() == "pong: hi",
+          "uninstall removes only scene functions");
+    {
+        Registry temporary;
+        check(Bridge::register_scene_bridge(temporary), "temporary context owns scene registrations");
+    }
+    check(Bridge::register_scene_bridge(), "reinstall after registry destruction");
+    Bridge::unregister_scene_bridge();
+    host.reset();
+    check(registry.names().empty(), "uninstall clears the registry");
 
     Engine::instance().shutdown();
     if (g_failures == 0) {

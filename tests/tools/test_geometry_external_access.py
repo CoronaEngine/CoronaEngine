@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-UI = ROOT / "src" / "systems" / "ui"
+UI = ROOT / "src" / "host" / "ui"
 
 # file name -> why this read is allowed
 ALLOWED_READS = {}

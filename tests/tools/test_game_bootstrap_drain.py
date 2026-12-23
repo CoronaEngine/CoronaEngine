@@ -1,6 +1,5 @@
 """The game signal drain must not pull in editor-only Python services."""
 import builtins
-import json
 import sys
 from pathlib import Path
 
@@ -14,7 +13,7 @@ import signals  # noqa: E402
 def test_game_signal_drain_does_not_import_blueprint_service(monkeypatch):
     monkeypatch.setattr(bootstrap, "_game_runtime", object())
     settled = []
-    monkeypatch.setattr(bootstrap.native, "signal_take", lambda: (7, "game.info", ""))
+    monkeypatch.setattr(bootstrap.native, "signal_take", lambda: (7, "game.info", {}))
     monkeypatch.setattr(
         bootstrap.native, "signal_settle",
         lambda request_id, ok, payload: settled.append((request_id, ok, payload)))
@@ -36,4 +35,4 @@ def test_game_signal_drain_does_not_import_blueprint_service(monkeypatch):
     bootstrap._drain_signals()
     assert len(settled) == 1
     assert settled[0][:2] == (7, True)
-    assert json.loads(settled[0][2]) == {"state": "playing"}
+    assert settled[0][2] == {"state": "playing"}

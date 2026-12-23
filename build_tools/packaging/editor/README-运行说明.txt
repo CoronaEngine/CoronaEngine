@@ -10,7 +10,7 @@ Corona Engine 编辑器 — 运行说明
   双击安装器，选择目录（默认 我的文档/CoronaEngine），装完可直接启动。
 
 三、注意
-  - 必须把 corona_engine.exe 与同目录的 DLL、CabbageEditor/、python-runtime/、
+  - 必须把 corona_engine.exe 与同目录的 DLL、CabbageEditor/、plugins/、
     assets/、slang/、locales/ 放在一起，不能只拷 exe。
   - 不要在 Program Files 下直接免安装运行：那里默认只读，引擎需要写 logs/ 与
     浏览器缓存。

@@ -27,7 +27,7 @@ add_test(NAME PeerLivenessTests COMMAND corona_peer_liveness_tests)
 
 add_executable(corona_network_protocol_tests
     test_network_protocol.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
 )
 
 target_link_libraries(corona_network_protocol_tests
@@ -44,7 +44,7 @@ add_test(NAME NetworkProtocolTests COMMAND corona_network_protocol_tests)
 # protocol TU cannot.
 add_executable(corona_network_sync_boundary_tests
     test_network_sync_boundary.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
 )
 target_link_libraries(corona_network_sync_boundary_tests
     PRIVATE
@@ -66,7 +66,7 @@ add_test(NAME DiscoveryTests COMMAND corona_discovery_tests)
 # network thread scans it every tick, so it must synchronize its own map.
 add_executable(corona_network_identity_registry_tests
     test_network_identity_registry.cpp
-    ${PROJECT_SOURCE_DIR}/src/shared_data_hub.cpp
+    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
 )
 target_link_libraries(corona_network_identity_registry_tests
     PRIVATE

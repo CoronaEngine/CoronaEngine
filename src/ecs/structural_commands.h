@@ -53,7 +53,7 @@
 #include <ecs/components.h>
 #include <kernel/command/command_buffer.h>
 #include <kernel/command/thread_affinity.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 
 #include <horizon/core/logging.h>
 

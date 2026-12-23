@@ -2,11 +2,11 @@
 corona_add_host_program(NAME bridge_smoke SOURCES main.cpp NO_EDITOR)
 
 target_include_directories(bridge_smoke
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/systems/ui
+    PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui
 )
 
 target_link_libraries(bridge_smoke PRIVATE
-    corona::sdk_bridge
+    corona::scene_bridge
     corona_ui_system
     corona::engine
 )

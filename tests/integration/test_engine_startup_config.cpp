@@ -1,4 +1,4 @@
-#include "startup_config.h"
+#include <host/startup_config.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -61,6 +61,45 @@ int main(int argc, char* argv[]) {
             try { (void)read_startup_config(path, nullptr); }
             catch (const std::runtime_error&) { rejected = true; }
             expect(rejected, "Invalid configuration must be diagnosed");
+        }
+
+        write_config(path, R"({"plugins":[]})");
+        expect(read_startup_config(path, nullptr).plugins.empty(),
+               "Empty plugin list must be accepted");
+
+        write_config(path, R"({"plugins":[{"name":"python","path":"plugins/python/corona_python_plugin","enabled":false,"options":{"alpha":1}}]})");
+        const auto plugin_config = read_startup_config(path, nullptr);
+        expect(plugin_config.plugins.size() == 1, "Plugin entry must be parsed");
+        expect(plugin_config.plugins[0].name == "python", "Plugin name must round-trip");
+        expect(plugin_config.plugins[0].path == "plugins/python/corona_python_plugin",
+               "Plugin path must round-trip");
+        expect(!plugin_config.plugins[0].enabled, "Plugin enabled=false must round-trip");
+        expect(plugin_config.plugins[0].options == R"({"alpha":1})",
+               "Plugin options must be serialized as compact JSON");
+
+        write_config(path, R"({"plugins":[{"name":"python","path":"p"}]})");
+        const auto plugin_defaults = read_startup_config(path, nullptr);
+        expect(plugin_defaults.plugins.size() == 1 && plugin_defaults.plugins[0].enabled &&
+                   plugin_defaults.plugins[0].options == "{}",
+               "Plugin defaults must be enabled=true and options={}");
+
+        for (const auto* invalid_plugin : {
+                 R"({"plugins":{}})",
+                 R"({"plugins":[1]})",
+                 R"({"plugins":[{}]})",
+                 R"({"plugins":[{"name":"python"}]})",
+                 R"({"plugins":[{"path":"p"}]})",
+                 R"({"plugins":[{"name":"","path":"p"}]})",
+                 R"({"plugins":[{"name":"python","path":""}]})",
+                 R"({"plugins":[{"name":1,"path":"p"}]})",
+                 R"({"plugins":[{"name":"python","path":"p","enabled":"true"}]})",
+                 R"({"plugins":[{"name":"python","path":"p","options":[]}]})",
+                 R"({"plugins":[{"name":"python","path":"p","extra":true}]})"}) {
+            write_config(path, invalid_plugin);
+            bool plugin_rejected = false;
+            try { (void)read_startup_config(path, nullptr); }
+            catch (const std::runtime_error&) { plugin_rejected = true; }
+            expect(plugin_rejected, "Invalid plugin configuration must be diagnosed");
         }
         const auto original = fs::current_path();
         const auto first_directory = directory / "first-working-directory";

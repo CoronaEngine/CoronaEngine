@@ -5,8 +5,9 @@
 #include <systems/geometry/scene_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/environment_commands.h>
-#include <engine.h>
-#include <scene_runtime.h>
+#include <core/engine.h>
+#include <core/engine_extensions.h>
+#include <core/scene_runtime.h>
 #include "scene_state.h"
 
 #include <algorithm>
@@ -93,6 +94,12 @@ Status Engine::initialize(const EngineDesc& desc) {
     if ((desc.systems & ~Corona::Sdk::kSystemsScene) != 0) return Status::InvalidArgument;
     impl_->owned = std::make_unique<Corona::SceneRuntime>();
 #else
+    if (((desc.systems & kSystemScript) != 0 &&
+         !Corona::has_engine_system_provider(Corona::kEngineSystemScript)) ||
+        ((desc.systems & kSystemUi) != 0 &&
+         !Corona::has_engine_system_provider(Corona::kEngineSystemUi))) {
+        return Status::Unsupported;
+    }
     impl_->owned = std::make_unique<Corona::EngineRuntime>();
 #endif
     if (!impl_->owned->initialize(Corona::EngineOptions{

@@ -3,7 +3,7 @@
 #include <ecs/access.h>
 #include <ecs/components.h>
 #include <ecs/structural_commands.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/optics/optics_commands.h>
 
 #include <horizon/core/logging.h>

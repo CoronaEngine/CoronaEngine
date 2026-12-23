@@ -1,72 +1,26 @@
+#include <nlohmann/json.hpp>
 // CEF 侧的运行时调用能力：注册函数 → 真实浏览器上下文 → 页面脚本调用 → 校验返回值与错误。
 //
 // 页面在 DOMContentLoaded 时调用 coronaNative，结果通过 console.log 回传；测试捕获日志。
 
-#include <systems/ui/cef/dynamic_bridge.h>
-#include <systems/ui/cef/cef_runtime.h>
+#include <host/host_dynamic.h>
+#include <services/reflection/reflection.h>
+#include <host/ui/cef/cef_runtime.h>
+#include <host/ui/cef/dynamic_bridge.h>
 
-#include <include/cef_command_line.h>
+#include <include/cef_frame.h>
 
 #include "cef/cef_client.h"
 
-#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
-
-Corona::Systems::UI::DynamicFuncDesc ping_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
-    desc.name = "ping";
-    desc.params = {Corona::Systems::UI::param<std::string>("message")};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs& args)
-        -> Corona::Systems::UI::DynamicValue {
-        return Corona::Systems::UI::DynamicValue{
-            std::string{"pong: "} + std::get<std::string>(args[0])};
-    };
-    return desc;
-}
-
-Corona::Systems::UI::DynamicFuncDesc sum_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
-    desc.name = "sum";
-    desc.params = {Corona::Systems::UI::param<std::int64_t>("a"),
-                   Corona::Systems::UI::param<std::int64_t>("b", std::int64_t{10})};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs& args)
-        -> Corona::Systems::UI::DynamicValue {
-        return Corona::Systems::UI::DynamicValue{
-            std::get<std::int64_t>(args[0]) + std::get<std::int64_t>(args[1])};
-    };
-    return desc;
-}
-
-Corona::Systems::UI::DynamicFuncDesc object_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
-    desc.name = "makeObject";
-    desc.params = {};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs&)
-        -> Corona::Systems::UI::DynamicValue {
-        return Corona::Systems::UI::DynamicValue{
-            Corona::Systems::UI::JsonText{R"({"ok":true,"count":3})"}};
-    };
-    return desc;
-}
-
-Corona::Systems::UI::DynamicFuncDesc echo_object_desc() {
-    Corona::Systems::UI::DynamicFuncDesc desc;
-    desc.name = "readObject";
-    desc.params = {Corona::Systems::UI::param<Corona::Systems::UI::JsonText>("value")};
-    desc.callback = [](const Corona::Systems::UI::DynamicArgs& args)
-        -> Corona::Systems::UI::DynamicValue {
-        const auto* text = std::get_if<Corona::Systems::UI::JsonText>(&args[0]);
-        return Corona::Systems::UI::DynamicValue{text != nullptr ? text->text : ""};
-    };
-    return desc;
-}
 
 class BindingTestClient final : public Corona::Systems::UI::OffscreenCefClient {
    public:
@@ -115,10 +69,52 @@ int main(int argc, char* argv[]) {
     }
     using namespace Corona::Systems::UI;
 
-    register_dynamic_function(ping_desc());
-    register_dynamic_function(sum_desc());
-    register_dynamic_function(object_desc());
-    register_dynamic_function(echo_object_desc());
+    using namespace Corona::Reflection;
+    auto& registry = runtime_registry();
+    auto editor = register_editor_ui_functions(registry);
+    if (!editor.ok()) {
+        std::fprintf(stderr, "FAIL: editor registration: %s\n", editor.error().c_str());
+        return 1;
+    }
+    constexpr const char* tools[] = {"editor.pick_path", "editor.create_panel"};
+    for (const auto* name : tools) {
+        const auto result = registry.invoke(name, {}, {Source::Script});
+        if (result.code() != ErrorCode::Exception ||
+            result.error().find("CEF is not initialized") == std::string::npos) {
+            std::fprintf(stderr, "FAIL: %s before UI startup: %s\n", name, result.error().c_str());
+            return 1;
+        }
+    }
+    editor.reset();
+    for (const auto* name : tools) {
+        if (registry.find_function(name)) {
+            std::fprintf(stderr, "FAIL: %s still registered after reset\n", name);
+            return 1;
+        }
+    }
+
+    auto ping = Corona::Host::register_host_dynamic_functions(registry);
+    const auto signature = registry.find_function("ping", {Source::Script});
+    const auto string_type = registry.find_type("string", {Source::Script});
+    if (!ping.ok() || !signature || !string_type || signature->params.size() != 1 ||
+        signature->return_type != string_type->id || signature->params[0].type != string_type->id) {
+        std::fprintf(stderr, "FAIL: host ping signature: %s\n", ping.error().c_str());
+        return 1;
+    }
+
+    Registration batch;
+    batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
+        .param("a").param("b", std::int64_t{10}).expose_to_scripts();
+    batch.function("makeObject", +[] { return Data::parse(R"({"ok":true,"count":3})"); })
+        .expose_to_scripts();
+    batch.function("readObject", +[](const Data& value) { return value.dump(); })
+        .param("value").expose_to_scripts();
+    batch.function("internalOnly", +[] {});
+    auto fixtures = registry.commit(std::move(batch));
+    if (!fixtures.ok()) {
+        std::fprintf(stderr, "FAIL: test registration: %s\n", fixtures.error().c_str());
+        return 1;
+    }
 
     const std::string page = R"(data:text/html,<html><body><script>
 window.addEventListener('DOMContentLoaded', () => {
@@ -129,7 +125,10 @@ window.addEventListener('DOMContentLoaded', () => {
   try { coronaNative.ping(); } catch (e) { console.log('MISSING:' + e); }
   try { coronaNative.sum('x'); } catch (e) { console.log('TYPE:' + e); }
   try { console.log('F:' + coronaNative.__functions().includes('ping')); } catch (e) { console.log('E:' + e); }
-  console.log('DONE');
+  console.log('DEFAULT:' + (coronaNative.sum(5, null) === 15 && coronaNative.sum(5, undefined) === 15));
+  console.log('HIDDEN:' + (!coronaNative.__functions().includes('internalOnly') && !coronaNative.internalOnly));
+  console.log('PLAYER:' + (!coronaNative['editor.create_panel'] && !coronaNative['editor.pick_path']));
+  console.log('READY');
 });
 </script></body></html>)";
 
@@ -151,6 +150,17 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
     while (std::chrono::steady_clock::now() < deadline && !contains(client->logs(), "DONE")) {
+        if (ping.ok() && contains(client->logs(), "READY")) {
+            ping.reset();
+            const auto browser = client->GetBrowser();
+            const auto frame = browser ? browser->GetMainFrame() : nullptr;
+            if (!frame) break;
+            frame->ExecuteJavaScript(R"(
+                try { coronaNative.ping('hi'); } catch (e) { console.log('REMOVED:' + e); }
+                console.log('UNLISTED:' + !coronaNative.__functions().includes('ping'));
+                console.log('DONE');
+            )", "corona://test", 0);
+        }
         do_cef_message_loop_work();
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -170,6 +180,11 @@ window.addEventListener('DOMContentLoaded', () => {
     require(contains(logs, "MISSING:"), "missing argument throws");
     require(contains(logs, "TYPE:"), "type mismatch throws");
     require(contains(logs, "F:true"), "__functions lists the registered names");
+    require(contains(logs, "DEFAULT:true"), "null and undefined use defaults");
+    require(contains(logs, "HIDDEN:true"), "internal functions stay hidden");
+    require(contains(logs, "PLAYER:true"), "editor tools require the editor module");
+    require(contains(logs, "REMOVED:"), "unregistered function throws");
+    require(contains(logs, "UNLISTED:true"), "unregistered function disappears");
     require(contains(logs, "DONE"), "page finished");
 
     if (failures != 0) {

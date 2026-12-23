@@ -4,7 +4,9 @@
 // 这不是 ctest 用例：它启动 CEF 和引擎，耗时以秒计，适合手动或发布前跑一遍。
 
 #include <CoronaEngine.h>
-#include <systems/ui/cef/cef_runtime.h>
+#include <host/scene_bridge/scene_bridge.h>
+#include <host/ui/cef/cef_runtime.h>
+#include <host/ui/ui_host.h>
 
 #include <include/cef_command_line.h>
 
@@ -82,11 +84,12 @@ window.addEventListener('DOMContentLoaded', () => {
 int main(int argc, char* argv[]) {
     using namespace Corona::Sdk;
 
-    if (const auto exit_code = Corona::Systems::UI::execute_cef_subprocess_if_needed(argc, argv)) {
+    if (const auto exit_code =
+            Corona::Systems::UI::initialize_cef_for_process(argc, argv)) {
         return *exit_code;
     }
 
-    Bridge::install();
+    Corona::Sdk::Bridge::register_scene_bridge();
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);

@@ -27,9 +27,11 @@ set(CEF_AVAILABLE OFF)
 # configuration and the resources in Resources/, so both parts are copied here
 # instead of relying on whoever runs the build to do it by hand.
 #
-# vulkan-1.dll is deliberately not taken from CEF: the engine already deploys the
-# Vulkan loader it was built against (see horizon_install_vulkan_runtime), and
-# replacing it with CEF's copy would change that.
+# On Windows vulkan-1.dll is deliberately not taken from CEF: the engine deploys
+# the loader it was built against (see horizon_install_vulkan_runtime).
+# On Linux, libcef and its bundled ANGLE instead expect CEF's libvulkan.so.1
+# beside libcef.so, so corona_deploy_cef.cmake includes that file with the rest
+# of the Linux CEF runtime.
 # ------------------------------------------------------------------------------
 function(corona_install_cef_runtime target_name)
     if(NOT TARGET ${target_name})
@@ -65,13 +67,7 @@ function(corona_install_cef_runtime target_name)
         VERBATIM)
 endfunction()
 
-if(CORONA_ENABLE_CEF)
-    # Sources gate their CEF includes on `#if CORONA_ENABLE_CEF`. Define it in both
-    # cases so the disabled build is a compile-time constant rather than an
-    # undefined macro, and so nothing can silently include CEF by accident.
-    add_compile_definitions(CORONA_ENABLE_CEF=1)
-else()
-    add_compile_definitions(CORONA_ENABLE_CEF=0)
+if(NOT CORONA_ENABLE_CEF)
     message(STATUS "CEF: disabled")
     return()
 endif()

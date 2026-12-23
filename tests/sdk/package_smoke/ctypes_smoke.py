@@ -1,149 +1,141 @@
-"""Pure-FFI smoke for the installed shared SDK through Python ctypes."""
+"""Exercise only the installed C ABI, including descriptor and result lifetimes."""
 
-import ctypes
+import ctypes as c
 import os
-import pathlib
+from pathlib import Path
 import sys
 
+U32, U64, Size, Ptr = c.c_uint32, c.c_uint64, c.c_size_t, c.c_void_p
+Header = U32 * 2
+Id = U64 * 2
 
-class CeHeader(ctypes.Structure):
-    _fields_ = [("size", ctypes.c_uint32), ("version", ctypes.c_uint32)]
 
-
-class CeEngineDesc(ctypes.Structure):
+class Value(c.Structure):
     _fields_ = [
-        ("header", CeHeader),
-        ("systems", ctypes.c_uint32),
-        ("tick_rate", ctypes.c_uint32),
+        ("type", U32), ("reserved", U32), ("bits", U64),
+        ("text", c.c_char_p), ("text_size", Size), ("type_id", Id),
+        ("handle", U64), ("items", Ptr), ("keys", Ptr), ("count", Size),
     ]
 
 
-class CeSceneDesc(ctypes.Structure):
-    _fields_ = [("header", CeHeader), ("name", ctypes.c_char_p)]
+class Result(c.Structure):
+    _fields_ = [("value", Value), ("error", c.c_char_p)]
 
 
-class CeScene(ctypes.Structure):
-    _fields_ = [("bits", ctypes.c_uint64)]
+class Function(c.Structure):
+    pass
 
 
-class CeVec3(ctypes.Structure):
-    _fields_ = [("x", ctypes.c_float), ("y", ctypes.c_float), ("z", ctypes.c_float)]
+ResultPtr = c.POINTER(Result)
+Invoke = c.CFUNCTYPE(U32, c.POINTER(Function), U64, c.POINTER(Value), Size, c.POINTER(ResultPtr))
+Function._fields_ = [
+    ("name", c.c_char_p), ("id", Id), ("owner", Id), ("return_type", Id),
+    ("parameters", Ptr), ("parameter_count", Size), ("metadata", Ptr),
+    ("metadata_count", Size), ("variadic", U32), ("const", U32),
+    ("thread_bound", U32), ("invoke", Invoke),
+]
 
 
-class CeEuler(ctypes.Structure):
-    _fields_ = [("pitch", ctypes.c_float), ("yaw", ctypes.c_float), ("roll", ctypes.c_float)]
-
-
-class CeTransform(ctypes.Structure):
+class Snapshot(c.Structure):
     _fields_ = [
-        ("position", CeVec3),
-        ("rotation", CeEuler),
-        ("scale", CeVec3),
+        ("functions", c.POINTER(Function)), ("function_count", Size),
+        ("types", Ptr), ("type_count", Size),
     ]
 
 
-class CeModel(ctypes.Structure):
-    _fields_ = [("bits", ctypes.c_uint64)]
+View = c.POINTER(Snapshot)
 
 
-class CeGeometryDesc(ctypes.Structure):
+class Reflection(c.Structure):
     _fields_ = [
-        ("header", CeHeader),
-        ("model", ctypes.c_char_p),
-        ("model_handle", CeModel),
-        ("import_flags", ctypes.c_uint32),
-        ("scale", ctypes.c_float),
+        ("header", Header),
+        ("acquire", c.CFUNCTYPE(U32, c.POINTER(View))),
+        ("release_snapshot", c.CFUNCTYPE(None, View)),
+        ("release_result", c.CFUNCTYPE(None, ResultPtr)),
+        ("retain", Ptr), ("release", Ptr),
     ]
 
 
-# The Phase 1 ActorDesc prefix. The C ABI accepts this old shape; fields appended
-# later are absent from header.size and must be ignored.
-class CeActorDescV1(ctypes.Structure):
+class EngineDesc(c.Structure):
+    _fields_ = [("header", Header), ("systems", U32), ("tick_rate", U32)]
+
+
+class Engine(c.Structure):
     _fields_ = [
-        ("header", CeHeader),
-        ("name", ctypes.c_char_p),
-        ("guid", ctypes.c_char_p),
-        ("transform", CeTransform),
-        ("visible", ctypes.c_uint8),
-        ("has_geometry", ctypes.c_uint8),
-        ("geometry", CeGeometryDesc),
+        ("header", Header), ("reflection", c.POINTER(Reflection)),
+        ("status_string", Ptr), ("last_error", c.CFUNCTYPE(c.c_char_p)),
+        ("defaults", c.CFUNCTYPE(None, c.POINTER(EngineDesc), Size)),
+        ("initialize", c.CFUNCTYPE(U32, c.POINTER(EngineDesc))),
+        ("shutdown", c.CFUNCTYPE(U32)), ("initialized", Ptr),
+        ("tick", c.CFUNCTYPE(U32, c.c_double)), ("flush", Ptr),
+        ("request_exit", c.CFUNCTYPE(None)), ("should_exit", Ptr),
     ]
 
 
-class CeActor(ctypes.Structure):
-    _fields_ = [("bits", ctypes.c_uint64)]
+def exercise(lib):
+    lib.get_engine_api.argtypes = [U32]
+    lib.get_engine_api.restype = c.POINTER(Engine)
+    if lib.get_engine_api(4) or not lib.get_engine_api(5):
+        raise RuntimeError("version negotiation failed")
+    engine = lib.get_engine_api(5).contents
+    if tuple(engine.header) != (c.sizeof(Engine), 5):
+        raise RuntimeError("invalid engine table")
+    api = engine.reflection.contents
+    if tuple(api.header) != (c.sizeof(Reflection), 5):
+        raise RuntimeError("invalid reflection table")
 
+    desc = EngineDesc()
+    engine.defaults(c.byref(desc), c.sizeof(desc))
+    desc.systems = 3
+    if engine.initialize(c.byref(desc)):
+        raise RuntimeError(engine.last_error())
+    view = View()
+    try:
+        if api.acquire(c.byref(view)):
+            raise RuntimeError("snapshot unavailable")
+        functions = {f.name: f for f in view.contents.functions[:view.contents.function_count]}
 
-def main() -> int:
-    install_dir = pathlib.Path(sys.argv[1]).resolve()
-    bin_dir = install_dir / "bin"
-    if hasattr(os, "add_dll_directory"):
-        os.add_dll_directory(str(bin_dir))
-    lib = ctypes.CDLL(str(bin_dir / "corona_sdk.dll"))
+        def call(name, *args):
+            f = functions[name]
+            result = ResultPtr()
+            try:
+                if f.invoke(c.byref(f), 0, (Value * len(args))(*args), len(args), c.byref(result)):
+                    raise RuntimeError(result.contents.error if result else name)
+                value = result.contents.value
+                if value.type == 2 and value.bits:
+                    return Value(type=2, bits=value.bits)
+                if value.type != 7:
+                    raise RuntimeError(f"unexpected result for {name}")
+            finally:
+                api.release_result(result)
 
-    lib.ce_engine_desc_default.argtypes = [ctypes.POINTER(CeEngineDesc), ctypes.c_size_t]
-    lib.ce_scene_desc_default.argtypes = [ctypes.POINTER(CeSceneDesc), ctypes.c_size_t]
-    lib.ce_actor_desc_default.argtypes = [ctypes.POINTER(CeActorDescV1), ctypes.c_size_t]
-    lib.ce_initialize.argtypes = [ctypes.POINTER(CeEngineDesc)]
-    lib.ce_initialize.restype = ctypes.c_uint32
-    lib.ce_scene_create.argtypes = [ctypes.POINTER(CeSceneDesc), ctypes.POINTER(CeScene)]
-    lib.ce_scene_create.restype = ctypes.c_uint32
-    lib.ce_scene_destroy.argtypes = [CeScene]
-    lib.ce_scene_destroy.restype = ctypes.c_uint32
-    lib.ce_actor_create.argtypes = [
-        CeScene,
-        ctypes.POINTER(CeActorDescV1),
-        ctypes.POINTER(CeActor),
-    ]
-    lib.ce_actor_create.restype = ctypes.c_uint32
-    lib.ce_actor_destroy.argtypes = [CeScene, CeActor]
-    lib.ce_actor_destroy.restype = ctypes.c_uint32
-    lib.ce_tick.argtypes = [ctypes.c_double]
-    lib.ce_tick.restype = ctypes.c_uint32
-    lib.ce_request_exit.argtypes = []
-    lib.ce_shutdown.argtypes = []
-    lib.ce_shutdown.restype = ctypes.c_uint32
-    lib.ce_last_error.restype = ctypes.c_char_p
-
-    def check(status: int, what: str) -> None:
-        if status != 0:
-            message = lib.ce_last_error()
-            raise RuntimeError(
-                f"{what} failed with {status}: "
-                f"{message.decode('utf-8', 'replace') if message else ''}"
-            )
-
-    if ctypes.sizeof(CeEngineDesc) != 16 or ctypes.sizeof(CeActorDescV1) != 96:
-        raise RuntimeError("unexpected ctypes descriptor layout")
-
-    engine = CeEngineDesc()
-    lib.ce_engine_desc_default(ctypes.byref(engine), ctypes.sizeof(engine))
-    engine.systems = 3  # Geometry | Mechanics, no window or GPU optics
-    check(lib.ce_initialize(ctypes.byref(engine)), "ce_initialize")
-
-    scene_desc = CeSceneDesc()
-    lib.ce_scene_desc_default(ctypes.byref(scene_desc), ctypes.sizeof(scene_desc))
-    scene_desc.name = b"ctypes-smoke"
-    scene = CeScene()
-    check(lib.ce_scene_create(ctypes.byref(scene_desc), ctypes.byref(scene)), "ce_scene_create")
-
-    actor_desc = CeActorDescV1()
-    lib.ce_actor_desc_default(ctypes.byref(actor_desc), ctypes.sizeof(actor_desc))
-    actor_desc.name = b"ctypes-actor"
-    actor_desc.guid = b"ctypes-guid"
-    actor = CeActor()
-    check(
-        lib.ce_actor_create(scene, ctypes.byref(actor_desc), ctypes.byref(actor)),
-        "ce_actor_create",
-    )
-    check(lib.ce_tick(0.0), "ce_tick")
-    check(lib.ce_actor_destroy(scene, actor), "ce_actor_destroy")
-    check(lib.ce_scene_destroy(scene), "ce_scene_destroy")
-    lib.ce_request_exit()
-    check(lib.ce_shutdown(), "ce_shutdown")
+        scene = call(b"scene.create", Value(type=4, text=b"ctypes", text_size=6))
+        actor = call(b"actor.create", scene, Value(type=12))
+        if engine.tick(0.0):
+            raise RuntimeError(engine.last_error())
+        call(b"actor.destroy", scene, actor)
+        call(b"scene.destroy", scene)
+        engine.request_exit()
+    finally:
+        if view:
+            api.release_snapshot(view)
+        if engine.shutdown():
+            raise RuntimeError(engine.last_error())
     print("ctypes C ABI smoke passed")
-    return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    path = Path(sys.argv[1]).resolve()
+    if path.is_dir():
+        if sys.platform == "win32":
+            path = path / "bin" / "corona_sdk.dll"
+        elif sys.platform == "darwin":
+            path = path / "lib" / "libcorona_sdk.dylib"
+        else:
+            path = path / "lib" / "libcorona_sdk.so"
+    directory = os.add_dll_directory(str(path.parent)) if hasattr(os, "add_dll_directory") else None
+    try:
+        exercise(c.CDLL(str(path)))
+    finally:
+        if directory is not None:
+            directory.close()

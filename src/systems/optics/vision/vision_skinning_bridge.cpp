@@ -1,6 +1,6 @@
 #include "vision_skinning_bridge.h"
 #include "vision_shared_buffer.h"
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include "base/mgr/pipeline.h"
 #include <algorithm>
 #include <exception>

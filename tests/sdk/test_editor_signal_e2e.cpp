@@ -6,23 +6,20 @@
 // whole path: mailbox -> signals -> project_service -> dynamic registry -> SDK -> writer.
 
 #include <CoronaEngine.h>
-#include <systems/common/editor_signal.h>
+#include <host/editor_bridge/editor_host.h>
+#include <host/plugin_host/plugin_host.h>
+#include <host/scene_bridge/scene_bridge.h>
+#include <host/script/plugin_runtime.h>
 
 #include <Python.h>
 
-#include <chrono>
 #include <cstdio>
-#include <filesystem>
-#include <fstream>
-#include <sstream>
 #include <string>
 
 // Defined by the nanobind module (`corona_engine_module.cpp`).
 extern "C" PyObject* PyInit_CoronaEngine();
 
 namespace {
-
-namespace fs = std::filesystem;
 
 int g_failures = 0;
 
@@ -53,77 +50,87 @@ bool run_python(const std::string& source) {
     return true;
 }
 
-std::string read_file(const fs::path& path) {
-    std::ifstream stream(path, std::ios::binary);
-    std::ostringstream text;
-    text << stream.rdbuf();
-    return text.str();
-}
+struct TestPluginRuntime {
+    Corona::Host::PluginContext context{"sdk-editor-test"};
+    bool installed = false;
 
-void write_file(const fs::path& path, const std::string& text) {
-    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
-    stream << text;
-}
-
-/// A portable project with one actor and one camera, written where the runtime can find it.
-fs::path make_project() {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    // The temp directory is not writable in every host; fall back to the working directory
-    // before giving up, because the archive needs a real directory either way.
-    fs::path base = fs::temp_directory_path();
-    std::error_code probe;
-    const fs::path claim = base / ("corona-editor-signal-probe-" + std::to_string(stamp));
-    fs::create_directories(claim, probe);
-    if (probe) {
-        std::fprintf(stderr, "[e2e] temp dir is not writable (%s); using the working directory\n",
-                     probe.message().c_str());
-        base = fs::current_path();
-    } else {
-        fs::remove_all(claim, probe);
+    TestPluginRuntime() {
+        plugin_environment environment{};
+        environment.header.size = sizeof(environment);
+        environment.header.version = ABI_VERSION;
+        environment.executable_directory = "";
+        environment.runtime_root = "";
+        environment.editor_directory = "";
+        environment.plugin_directory = "";
+        installed = Corona::Script::Python::Plugin::install_host_api(
+            context.api(), context.token(), &environment);
     }
-    const fs::path root = base / ("corona-editor-signal-" + std::to_string(stamp));
-    fs::create_directories(root / "Assets");
-    write_file(root / "assets.manifest.json",
-               R"({"format":"corona_scene_assets","version":1,"bundles":[]})");
-    write_file(root / "scene.ini",
-               "[format]\n"
-               "type = corona_scene_folder\n"
-               "version = 1\n"
-               "\n"
-               "[scene]\n"
-               "name = Signal World\n"
-               "\n"
-               "[camera]\n"
-               "count = 1\n"
-               "active_id = main\n"
-               "camera0.id = main\n"
-               "camera0.fov = 60\n"
-               "\n"
-               "[actors]\n"
-               "box.name = Box\n"
-               "box.actor_guid = g1\n"
-               "box.route =\n"
-               "box.geometry.position = 1, 2, 3\n"
-               "box.visible = true\n");
-    return root;
-}
 
-/// Run one settled signal the way `host/loop.py` does, minus the nanobind pickup.
-bool dispatch(const std::string& name, const std::string& payload, const fs::path& out) {
-    const std::string source =
-        "import json\n"
-        "import project_service  # registers project.open/save/import/close\n"
-        "import signals\n"
-        "result = signals.dispatch('" + name + "', json.loads('" + payload + "'))\n"
-        "open(r'" + out.generic_string() + "', 'w', encoding='utf-8').write(\n"
-        "    json.dumps(result, ensure_ascii=False, default=str))\n";
-    return run_python(source);
+    ~TestPluginRuntime() {
+        if (installed) {
+            Corona::Script::Python::Plugin::uninstall_host_api();
+        }
+    }
+};
+
+bool make_project() {
+    return run_python(R"PY(
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+import CoronaEngine as ce
+from archive.project import create_project
+
+workspace = TemporaryDirectory(prefix="corona-editor-signal-")
+project = Path(workspace.name) / "project"
+create_project({"path": str(project), "name": "Signal World"})
+manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
+scene_entry = manifest["scenes"][0]
+scene_path = project / scene_entry["path"]
+state = {
+    "schema": "corona.scene/1",
+    "id": scene_entry["id"],
+    "name": "Signal World",
+    "enabled": True,
+    "simulation": False,
+    "actors": [{
+        "actor_guid": "g1", "name": "Box", "route": "", "visible": True, "material": {"overrides": []},
+        "geometry": {"position": [1, 2, 3], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
+    }],
+    "cameras": [{
+        "id": "main", "position": [0, 1, -5], "forward": [0, 0, 1],
+        "world_up": [0, 1, 0], "fov": 60.0,
+    }],
+    "active_camera_id": "main",
+}
+scene_path.write_text(json.dumps(state), encoding="utf-8")
+
+import project_service
+import signals
+
+def dispatch(name, payload):
+    posted = ce.editor.signal(name, payload)
+    assert isinstance(posted, int) and posted > 0, posted
+    request_id, request_name, request_payload = ce.signal_take()
+    assert (request_id, request_name) == (posted, name)
+    result = signals.dispatch(request_name, request_payload)
+    ce.signal_settle(request_id, True, result)
+    results = ce.editor.results()
+    assert len(results) == 1, results
+    assert results[0]["id"] == posted and results[0]["ok"], results
+    assert results[0]["value"] == result, results
+    assert ce.editor.results() == []
+    return result
+)PY");
 }
 
 }  // namespace
 
 int main() {
     using namespace Corona::Sdk;
+
+    TestPluginRuntime plugin_runtime;
+    CHECK(plugin_runtime.installed);
 
     EngineDesc engine_desc{};
     corona_engine_desc_default(&engine_desc);
@@ -132,21 +139,27 @@ int main() {
     step("engine initialized");
     CHECK(engine_status == Status::Ok);
     if (engine_status != Status::Ok) return 1;
-    Bridge::install();
     // Every exit path must tear the runtime down: a bare return from main leaves the engine's
     // worker threads running into process teardown.
     struct RuntimeGuard {
         ~RuntimeGuard() {
-            Corona::Sdk::Bridge::uninstall();
+            Corona::Host::Editor::unregister_editor_bridge();
+            Corona::Sdk::Bridge::unregister_scene_bridge();
             Corona::Sdk::Engine::instance().shutdown();
         }
     } guard;
+    if (!Corona::Sdk::Bridge::register_scene_bridge() ||
+        !Corona::Host::Editor::register_editor_bridge()) {
+        CHECK(false && "register scene and editor bridges");
+        return 1;
+    }
     step("bridge installed");
 
     PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine);
     step("inittab appended");
     PyConfig config;
     PyConfig_InitPythonConfig(&config);
+    config.optimization_level = 0;  // The embedded checks must run even with PYTHONOPTIMIZE set.
     config.parse_argv = 0;
     config.install_signal_handlers = 0;
     PyStatus status = PyConfig_SetBytesString(&config, &config.home, CORONA_TEST_PYTHON_HOME);
@@ -166,37 +179,16 @@ int main() {
                      std::string{CORONA_TEST_EMBEDDED_PYTHON} + "')\n"));
 
     step("running python imports");
-    fs::path project;
-    try {
-        project = make_project();
-    } catch (const std::exception& error) {
-        std::fprintf(stderr, "[e2e] make_project failed: %s\n", error.what());
-        return 1;
-    } catch (...) {
-        std::fprintf(stderr, "[e2e] make_project failed with a non-standard exception\n");
-        return 1;
-    }
+    if (!make_project()) return 1;
+    struct ProjectGuard {
+        ~ProjectGuard() { run_python("workspace.cleanup()"); }
+    } project_guard;
     step("project written");
-    const fs::path opened = project / "opened.json";
-    auto& mailbox = Corona::Editor::SignalMailbox::instance();
 
-    // ---- open: the mailbox carries only a name and a path -------------------------------
-    const std::uint64_t posted = mailbox.post(
-        "project.open", std::string(R"({"path": ")") + project.generic_string() + "\"}");
-    CHECK(posted != 0);
-
-    auto request = mailbox.take();
-    CHECK(request.has_value());
-    if (!request) return 1;
-    CHECK(request->id == posted);
-    CHECK(request->name == "project.open");
-    CHECK(dispatch(request->name, request->payload, opened));
-    CHECK(read_file(opened).find("\"scene\"") != std::string::npos);
-    mailbox.settle(request->id, true, read_file(opened));
-
-    const auto results = mailbox.drain_results();
-    CHECK(results.size() == 1);
-    CHECK(results.size() == 1 && results.front().ok);
+    if (!run_python(R"PY(
+result = dispatch("project.open", {"path": str(project)})
+assert "scene" in result, result
+)PY")) return 1;
 
     // ---- the engine really has the scene and the actor ---------------------------------
     const auto scenes = Engine::instance().scenes();
@@ -217,28 +209,18 @@ int main() {
         Engine::instance().tick(0.0);
     }
 
-    const fs::path saved = project / "saved.json";
-    mailbox.post("project.save", "{}");
-    auto save_request = mailbox.take();
-    CHECK(save_request.has_value());
-    if (!save_request) return 1;
-    CHECK(dispatch(save_request->name, save_request->payload, saved));
-    mailbox.settle(save_request->id, true, read_file(saved));
-    CHECK(mailbox.drain_results().size() == 1);
-    CHECK(read_file(project / "scene.ini").find("9, 9, 9") != std::string::npos);
+    CHECK(run_python(R"PY(
+dispatch("project.save", {})
+manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
+scene_path = project / manifest["scenes"][0]["path"]
+state = json.loads(scene_path.read_text(encoding="utf-8"))
+actor = next(actor for actor in state["actors"] if actor["actor_guid"] == "g1")
+assert actor["geometry"]["position"] == [9, 9, 9], actor
+)PY"));
 
     // ---- close: the service owns the scene it built -------------------------------------
-    const fs::path closed = project / "closed.json";
-    mailbox.post("project.close", "{}");
-    auto close_request = mailbox.take();
-    CHECK(close_request.has_value());
-    if (close_request) {
-        CHECK(dispatch(close_request->name, close_request->payload, closed));
-        mailbox.settle(close_request->id, true, read_file(closed));
-    }
+    CHECK(run_python("dispatch('project.close', {})"));
     CHECK(Engine::instance().scenes().empty());
-
-    fs::remove_all(project);
 
     if (g_failures == 0) std::printf("SdkEditorSignalTests: all checks passed\n");
     return g_failures == 0 ? 0 : 1;

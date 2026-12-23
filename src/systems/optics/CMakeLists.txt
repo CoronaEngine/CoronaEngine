@@ -5,6 +5,9 @@
 corona_add_system(optics
     SOURCES
         optics_system.cpp
+        vision_settings.cpp
+        follow_camera.cpp
+        follow_camera.h
         hardware.h
         vision/vision_material_adapter.cpp
         vision/vision_material_adapter.h
@@ -44,6 +47,12 @@ corona_add_system(optics
 # system's public headers only forward-declare Vision types, so PRIVATE linkage
 # is sufficient.
 target_link_libraries(corona_optics_system PRIVATE vision-all_libs)
+ocarina_shader_library(corona_optics_system STAGE compute FILES
+    shaders/image_readback.comp.glsl
+    shaders/optics_composite.comp.glsl
+    shaders/optics_ui_warp.comp.glsl)
+ocarina_shader_library(corona_optics_system STAGE vertex FILES shaders/follow_camera_vert.slang)
+ocarina_shader_library(corona_optics_system STAGE fragment FILES shaders/follow_camera_frag.slang)
 
 # The OpticsSystem translation unit exceeds MSVC's default COFF
 # section limit in Debug builds. Restrict /bigobj to that compiler and source
@@ -54,9 +63,3 @@ if(MSVC)
         PROPERTIES COMPILE_OPTIONS "/bigobj"
     )
 endif()
-
-helicon_compile_shaders(corona_optics_system
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../common/raster_geometry.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/follow_camera.slang"
-    RASTER_PAIRS shaders/follow_camera.pipeline.hpp shaders/follow_camera_vert.slang shaders/follow_camera_frag.slang
-    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
-)

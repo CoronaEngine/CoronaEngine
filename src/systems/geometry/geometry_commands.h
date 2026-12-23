@@ -19,7 +19,7 @@
 #include <kernel/core/runtime_context.h>
 #include <resource/types/scene.h>
 #include <kernel/core/runtime_context.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <kernel/core/runtime_context.h>
 #include <systems/geometry/model_node_geometry.h>
 #include <kernel/core/runtime_context.h>

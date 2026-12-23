@@ -588,10 +588,13 @@ struct ReblurDispatcher::Impl {
                 batch.composition = *composition;
                 batch.diffuse0 = layered_batch ? r.deferred_d[0].descriptor() : r.output_d.descriptor();
                 batch.specular0 = layered_batch ? r.deferred_s[0].descriptor() : r.output_s.descriptor();
-                if (layered_batch) {
-                    batch.diffuse1 = r.deferred_d[1].descriptor(); batch.specular1 = r.deferred_s[1].descriptor();
-                    batch.diffuse2 = r.output_d.descriptor(); batch.specular2 = r.output_s.descriptor();
-                }
+                // Layer count is a runtime branch. Ocarina binds every sampled
+                // argument before dispatch, even on the single-layer DI path.
+                // Reuse the read-only output views for the inactive layers.
+                batch.diffuse1 = layered_batch ? r.deferred_d[1].descriptor() : r.output_d.descriptor();
+                batch.specular1 = layered_batch ? r.deferred_s[1].descriptor() : r.output_s.descriptor();
+                batch.diffuse2 = r.output_d.descriptor();
+                batch.specular2 = r.output_s.descriptor();
                 commands << unpack_batch(parameters, batch).dispatch(p.size);
             }
         } else if (restir) commands << unpack_restir(parameters, *restir).dispatch(p.size);

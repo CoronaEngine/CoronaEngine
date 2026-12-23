@@ -1,6 +1,6 @@
 #pragma once
 
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <ecs/access.h>
 #include <systems/network/protocol.h>
 #include <systems/network/sync_codec.h>

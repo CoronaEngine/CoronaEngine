@@ -71,7 +71,7 @@ FORBIDDEN = {
 # Whole-file allowlist: these files either ARE the owner thread (the systems that
 # run inside SystemsThread) or hold the owner-side primitives.
 OWNER_FILES = {
-    "src/shared_data_hub.cpp":
+    "src/core/shared_data_hub.cpp":
         "storage facade: the owner-side accessors (`try_get` / `view` / `all_components`) "
         "and the destroy primitives (`Ecs::destroy`, `Ecs::destroy_image_entity`). Its "
         "`create_*` / `destroy_*` wrappers are default-valued shims for single-threaded "
@@ -218,7 +218,7 @@ def test_the_owner_files_still_exist():
 
 def test_structural_commands_are_applied_before_scene_commands_in_the_tick_boundary():
     # Scene membership commands must see the entities created in the same tick.
-    text = read(ROOT / "src" / "engine.cpp")
+    text = read(ROOT / "src" / "core" / "engine.cpp")
     structural = text.find("apply_pending_structural_commands()")
     scene = text.find("apply_pending_scene_commands()")
     assert structural != -1, "the tick boundary no longer applies structural commands"
@@ -231,7 +231,7 @@ def test_structural_commands_are_applied_before_scene_commands_in_the_tick_bound
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
     # Entity and scene membership must only change at the DAG tick boundary. GeometrySystem
     # runs inside the DAG now, so it must not drain either command queue from its update.
-    engine = read(ROOT / "src" / "engine.cpp")
+    engine = read(ROOT / "src" / "core" / "engine.cpp")
     assert "notify_tick_boundary_installed()" in engine, (
         "engine.cpp must mark the tick boundary as installed for host tick() and the SDK")
     geometry = read(ROOT / "src" / "systems" / "geometry" / "geometry_system.cpp")
@@ -242,7 +242,7 @@ def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():
 
 
 def test_the_legacy_per_system_thread_assembly_is_gone():
-    engine = read(ROOT / "src" / "engine.cpp")
+    engine = read(ROOT / "src" / "core" / "engine.cpp")
     assert 'getenv("CORONA_SYSTEMS_DAG")' not in engine, (
         "the legacy DAG on/off switch must not be read; scene systems are DAG-only")
     assert "falling back to per-system threads" not in engine, (
@@ -257,7 +257,7 @@ def test_the_create_wait_is_liveness_based_not_wall_clock():
     # The two-frame value survives only as a diagnostic threshold, and the assembly still
     # has to tell the channel the real frame period (it now only decides when a slow wait
     # logs a warning). Failures are bounded by the no-progress budget (default 10 s).
-    engine = read(ROOT / "src" / "engine.cpp")
+    engine = read(ROOT / "src" / "core" / "engine.cpp")
     assert "set_tick_period(" in engine, (
         "engine.cpp must tell the structural command channel the real frame period")
     channel = read(ROOT / "src" / "ecs" / "structural_commands.h")

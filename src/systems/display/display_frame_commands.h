@@ -12,7 +12,7 @@
 #include <kernel/command/command_buffer.h>
 #include <kernel/entity_id.h>
 #include <systems/display/published_image.h>
-#include <systems/ui/ui_surface_lifecycle.h>
+#include <systems/common/display_surface_lifecycle.h>
 
 #include <cstdint>
 #include <optional>
@@ -42,7 +42,7 @@ struct UIFrameCommand {
     std::uint64_t frame_index{0};
     std::uint32_t width{0};
     std::uint32_t height{0};
-    std::optional<Systems::UI::SurfaceCompletionTicket> first_present_ticket;
+    std::optional<Corona::Display::SurfaceCompletionTicket> first_present_ticket;
     Systems::Detail::PublishedImage published_image;
 
     static std::uintptr_t get(const UIFrameCommand& command) noexcept {

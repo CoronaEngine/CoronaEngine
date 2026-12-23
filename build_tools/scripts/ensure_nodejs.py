@@ -146,10 +146,15 @@ def extract(archive: Path, kind: str, destination: Path) -> None:
                 bundle.extractall(staging)
         else:
             archive_reader = tarfile
-            if not hasattr(tarfile, "data_filter"):
+            if sys.version_info < (3, 12) and not hasattr(tarfile, "data_filter"):
                 from backports import tarfile as archive_reader
             with archive_reader.open(archive, f"r:{'xz' if kind == 'tar.xz' else 'gz'}") as bundle:
-                bundle.extractall(staging, filter="data")
+                if sys.version_info >= (3, 12):
+                    bundle.extractall(staging, filter="data")
+                else:
+                    # Some early 3.11 releases expose data_filter without the
+                    # matching extractall(filter=...) keyword.
+                    bundle.extractall(staging)
         entries = list(staging.iterdir())
         if len(entries) != 1 or not entries[0].is_dir():
             raise RuntimeError(f"Unexpected archive layout in {archive.name}")

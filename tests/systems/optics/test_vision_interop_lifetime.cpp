@@ -1,5 +1,5 @@
 #include "vision/vision_interop_lifetime.h"
-#include <gpu.h>
+#include <core/gpu.h>
 
 #include <cstdlib>
 #include <iostream>

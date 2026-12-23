@@ -18,7 +18,7 @@
 #   - add_executable(<target> ...)
 #   - target_compile_features(<target> PRIVATE cxx_std_20)
 #   - Visual Studio debugger working directory = the target's output directory
-#   - install Helicon / engine runtime dependencies and the assimp/FFmpeg DLLs
+#   - install Horizon / engine runtime dependencies and the assimp/FFmpeg DLLs
 #   - install the editor payload unless NO_EDITOR is given
 #   - optionally copy the shared assets directory
 # ==============================================================================
@@ -61,12 +61,8 @@ function(corona_add_host_program)
     set_target_properties(${HOST_NAME} PROPERTIES
         VS_DEBUGGER_WORKING_DIRECTORY $<TARGET_FILE_DIR:${HOST_NAME}>)
 
-    if(COMMAND helicon_install_runtime_deps)
-        helicon_install_runtime_deps(${HOST_NAME})
-    else()
-        message(STATUS "[Corona:Host:${HOST_NAME}] helicon_install_runtime_deps not available; skipping Helicon runtime dependencies")
-    endif()
-
+    # Ocarina resolves its Slang modules relative to the host executable.
+    horizon_install_runtime_deps(${HOST_NAME})
     corona_install_runtime_deps(${HOST_NAME})
     corona_copy_runtime_files(corona-gpu-runtime ${HOST_NAME})
     corona_copy_runtime_files(assimp::assimp ${HOST_NAME})

@@ -13,7 +13,7 @@
 
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/network/network_identity.h>
 #include <systems/network/protocol.h>
 #include <systems/network/sync_boundary.h>

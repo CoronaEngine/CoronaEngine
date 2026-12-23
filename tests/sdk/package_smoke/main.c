@@ -3,40 +3,53 @@
 #include <stdio.h>
 #include <string.h>
 
-static int check_ok(ce_status status, const char* what) {
-    if (status == CE_OK) return 1;
-    fprintf(stderr, "%s failed: status=%u (%s)\n", what, status, ce_last_error());
-    return 0;
+#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "failed: %s\n", #expr); return 1; } } while (0)
+
+static const reflection_function* find(const reflection_snapshot* view, const char* name) {
+    for (size_t i = 0; i < view->function_count; ++i)
+        if (!strcmp(view->functions[i].name, name)) return &view->functions[i];
+    return NULL;
 }
 
 int main(void) {
-    ce_engine_desc engine;
-    memset(&engine, 0, sizeof engine);
-    ce_engine_desc_default(&engine, sizeof engine);
-    engine.systems = CE_SYSTEM_GEOMETRY | CE_SYSTEM_MECHANICS;
-    if (!check_ok(ce_initialize(&engine), "ce_initialize")) return 1;
-
-    ce_scene_desc scene_desc;
-    memset(&scene_desc, 0, sizeof scene_desc);
-    ce_scene_desc_default(&scene_desc, sizeof scene_desc);
-    scene_desc.name = "package-smoke";
-    ce_scene scene = {0};
-    if (!check_ok(ce_scene_create(&scene_desc, &scene), "ce_scene_create")) return 1;
-
-    ce_actor_desc actor_desc;
-    memset(&actor_desc, 0, sizeof actor_desc);
-    ce_actor_desc_default(&actor_desc, sizeof actor_desc);
-    actor_desc.name = "smoke-actor";
-    actor_desc.guid = "smoke-actor";
-    ce_actor actor = {0};
-    if (!check_ok(ce_actor_create(scene, &actor_desc, &actor), "ce_actor_create")) return 1;
-
-    if (!check_ok(ce_tick(0.0), "ce_tick")) return 1;
-    if (!check_ok(ce_actor_destroy(scene, actor), "ce_actor_destroy")) return 1;
-    if (!check_ok(ce_scene_destroy(scene), "ce_scene_destroy")) return 1;
-
-    ce_request_exit();
-    if (!check_ok(ce_shutdown(), "ce_shutdown")) return 1;
-    puts("corona C ABI package smoke passed");
+    const engine_api* engine = get_engine_api(ABI_VERSION);
+    CHECK(!get_engine_api(4) && engine && engine->header.version == ABI_VERSION);
+    CHECK(engine->header.size >= sizeof(*engine));
+    const reflection_api* api = engine->reflection;
+    CHECK(api && api->header.size >= sizeof(*api) && api->header.version == ABI_VERSION);
+    engine_desc desc = {0};
+    engine->desc_default(&desc, sizeof(desc));
+    desc.systems = SYSTEM_GEOMETRY | SYSTEM_MECHANICS;
+    CHECK(engine->initialize(&desc) == ABI_OK && engine->initialized());
+    const reflection_snapshot* view = NULL;
+    CHECK(api->acquire_snapshot(&view) == ABI_OK);
+    const reflection_function* create = find(view, "scene.create");
+    const reflection_function* destroy = find(view, "scene.destroy");
+    const reflection_function* add = find(view, "actor.create");
+    const reflection_function* remove_actor = find(view, "actor.destroy");
+    CHECK(create && destroy && add && remove_actor);
+    const reflection_result* result = NULL;
+    CHECK(create->invoke(create, 0, NULL, 0, &result) == ABI_OK);
+    CHECK(result->value.type == VALUE_INT && result->value.scalar.integer > 0);
+    reflection_value args[2] = {0};
+    args[0] = result->value;
+    api->release_result(result);
+    args[1].type = VALUE_MAP;
+    CHECK(add->invoke(add, 0, args, 2, &result) == ABI_OK);
+    CHECK(result->value.type == VALUE_INT && result->value.scalar.integer > 0);
+    args[1] = result->value;
+    api->release_result(result);
+    CHECK(engine->tick(0.0) == ABI_OK);
+    CHECK(remove_actor->invoke(remove_actor, 0, args, 2, &result) == ABI_OK);
+    api->release_result(result);
+    CHECK(destroy->invoke(destroy, 0, args, 1, &result) == ABI_OK);
+    api->release_result(result);
+    engine->request_exit();
+    CHECK(engine->should_exit());
+    CHECK(engine->shutdown() == ABI_OK);
+    CHECK(create->invoke(create, 0, NULL, 0, &result) == ABI_NOT_FOUND);
+    api->release_snapshot(view);
+    CHECK(result && result->error);
+    api->release_result(result);
     return 0;
 }

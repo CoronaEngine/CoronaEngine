@@ -1,7 +1,7 @@
 #include "vision_material_adapter.h"
 #include <horizon/core/logging.h>
 
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 
 #include <algorithm>
 #include <cmath>

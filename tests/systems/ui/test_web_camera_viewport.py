@@ -6,7 +6,7 @@ import subprocess
 
 def test_web_camera_display_uses_the_dom_rect_for_main_and_detached_tabs():
     root = Path(__file__).resolve().parents[3]
-    source = (root / "src/systems/ui/imgui/imgui_ui.cpp").read_text(encoding="utf-8")
+    source = (root / "src/host/ui/imgui/imgui_ui.cpp").read_text(encoding="utf-8")
     start = source.index("if (tab->web_camera_handle && tab->web_camera_width > 0) {")
     end = start
     depth = 0

@@ -1,0 +1,22 @@
+add_executable(corona_host_services_tests test_host_services.cpp)
+target_link_libraries(corona_host_services_tests PRIVATE corona::host_services)
+add_test(NAME HostServicesTests COMMAND corona_host_services_tests)
+set_tests_properties(HostServicesTests PROPERTIES TIMEOUT 120)
+
+add_executable(corona_dynamic_events_tests test_dynamic_events.cpp)
+target_link_libraries(corona_dynamic_events_tests PRIVATE corona::events)
+add_test(NAME DynamicEventsTests COMMAND corona_dynamic_events_tests)
+set_tests_properties(DynamicEventsTests PROPERTIES TIMEOUT 120)
+
+add_executable(corona_reflection_tests test_reflection.cpp)
+target_link_libraries(corona_reflection_tests PRIVATE corona::reflection)
+add_test(NAME ReflectionTests COMMAND corona_reflection_tests)
+set_tests_properties(ReflectionTests PROPERTIES TIMEOUT 60)
+
+add_executable(corona_reflection_api_tests test_reflection_api.cpp)
+target_link_libraries(corona_reflection_api_tests PRIVATE corona::reflection)
+add_test(NAME ReflectionApiTests COMMAND corona_reflection_api_tests)
+
+add_executable(corona_reflection_metadata_tests test_api_metadata.cpp)
+target_link_libraries(corona_reflection_metadata_tests PRIVATE corona::reflection)
+add_test(NAME ReflectionMetadataTests COMMAND corona_reflection_metadata_tests)

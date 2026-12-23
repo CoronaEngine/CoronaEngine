@@ -9,7 +9,7 @@
 ///
 /// TransformUpdateKey::merge makes the carrier merge field by field. This test drives the three
 /// single-field commands the editor actually issues and asserts all three land.
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 
 #include <cstdio>
 #include <cstdlib>

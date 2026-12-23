@@ -1,9 +1,9 @@
 #pragma once
 
-#include <gpu.h>
+#include <core/gpu.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
-#include <shared_data_hub.h>
+#include <core/shared_data_hub.h>
 #include <systems/display/published_image.h>
 #include <systems/optics/vision_pipeline_key.h>
 #include <systems/optics/vision_scene_resource.h>

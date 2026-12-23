@@ -23,13 +23,17 @@ class FakeModule:
     def __init__(self, results=None):
         self.results = dict(results or {})
         self.calls = []
+        self.__reflection__ = {"functions": self}
 
-    def dynamic_call(self, name, *args):
+    def __getitem__(self, name):
+        return lambda *args: self.invoke(name, *args)
+
+    def invoke(self, name, *args):
         self.calls.append((name, args))
         return self.results.get(name)
 
-    def dynamic_functions(self):
-        return list(self.results)
+    def __iter__(self):
+        return iter(self.results)
 
     def should_stop(self):
         return False

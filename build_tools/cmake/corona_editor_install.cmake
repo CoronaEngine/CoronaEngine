@@ -21,14 +21,26 @@ set(_corona_output "${CORONA_EDITOR_BUILD_OUTPUT}")
 set(_corona_dest "${CMAKE_INSTALL_PREFIX}")
 include("${CORONA_BUILD_TOOLS_DIR}/cmake/corona_runtime_common.cmake")
 
+if(NOT DEFINED CORONA_ENABLE_PYTHON)
+    set(CORONA_ENABLE_PYTHON ON)
+endif()
+
 if(NOT IS_DIRECTORY "${_corona_output}")
     message(FATAL_ERROR
         "[Corona:Package] Build output directory not found: ${_corona_output}\n"
         "Build the corona_engine target first, then run the package target.")
 endif()
-if(NOT EXISTS "${_corona_output}/corona_engine.exe")
+set(_corona_executable "corona_engine${CMAKE_EXECUTABLE_SUFFIX}")
+if(DEFINED CORONA_EDITOR_EXECUTABLE AND NOT CORONA_EDITOR_EXECUTABLE STREQUAL "")
+    set(_corona_executable "${CORONA_EDITOR_EXECUTABLE}")
+endif()
+set(_corona_platform "windows-x64")
+if(DEFINED CORONA_EDITOR_PLATFORM AND NOT CORONA_EDITOR_PLATFORM STREQUAL "")
+    set(_corona_platform "${CORONA_EDITOR_PLATFORM}")
+endif()
+if(NOT EXISTS "${_corona_output}/${_corona_executable}")
     message(FATAL_ERROR
-        "[Corona:Package] corona_engine.exe not found in ${_corona_output}; "
+        "[Corona:Package] ${_corona_executable} not found in ${_corona_output}; "
         "build the corona_engine target first.")
 endif()
 
@@ -44,9 +56,13 @@ set(_corona_candidates)
 corona_runtime_collect_root(_corona_root_files "${_corona_output}")
 list(APPEND _corona_candidates ${_corona_root_files})
 
-# Whole directories: editor payload, embedded Python runtime, shared assets,
-# Slang modules and CEF locales.
-foreach(_directory IN ITEMS CabbageEditor python-runtime assets slang locales)
+# Whole directories: editor payload, plugin modules (including the Python
+# plugin's own runtime), shared assets, Slang modules and CEF locales.
+set(_corona_runtime_dirs CabbageEditor assets slang locales)
+if(CORONA_ENABLE_PYTHON)
+    list(APPEND _corona_runtime_dirs plugins)
+endif()
+foreach(_directory IN LISTS _corona_runtime_dirs)
     if(IS_DIRECTORY "${_corona_output}/${_directory}")
         file(GLOB_RECURSE _corona_dir_files LIST_DIRECTORIES false
             RELATIVE "${_corona_output}"
@@ -68,6 +84,12 @@ foreach(_relative IN LISTS _corona_candidates)
         endif()
     endif()
 
+    # Python owns its own runtime under plugins/python/. An incremental build
+    # from the old layout can leave Python DLLs at the host root; never ship those.
+    if(_relative MATCHES "^python[^/]*\\.[dD][lL][lL]$")
+        set(_skip TRUE)
+    endif()
+
     # Frontend/node_modules is a build-time dependency only. The runtime loads
     # Frontend/dist/index.html; pnpm's junction farm (259 reparse points) must
     # not be duplicated into the distribution and cannot be installed without
@@ -86,11 +108,18 @@ endforeach()
 # found; its absence is not an error.
 set(_corona_bridge_source "")
 if(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE)
+    if(_corona_platform STREQUAL "windows-x64")
+        set(_corona_bridge_name "corona_python_bridge.dll")
+    elseif(_corona_platform MATCHES "^macos-")
+        set(_corona_bridge_name "libcorona_python_bridge.dylib")
+    else()
+        set(_corona_bridge_name "libcorona_python_bridge.so")
+    endif()
     set(_corona_bridge_candidates
-        "${CORONA_EDITOR_BINARY_DIR}/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/corona_python_bridge.dll")
+        "${CORONA_EDITOR_BINARY_DIR}/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/${_corona_bridge_name}")
     file(GLOB _corona_bridge_found LIST_DIRECTORIES false
-        "${CORONA_EDITOR_SOURCE_DIR}/build/tests/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/corona_python_bridge.dll"
-        "${CORONA_EDITOR_SOURCE_DIR}/build/examples/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/corona_python_bridge.dll")
+        "${CORONA_EDITOR_SOURCE_DIR}/build/tests/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/${_corona_bridge_name}"
+        "${CORONA_EDITOR_SOURCE_DIR}/build/examples/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/${_corona_bridge_name}")
     list(APPEND _corona_bridge_candidates ${_corona_bridge_found})
 
     set(_corona_bridge_time 0)
@@ -104,17 +133,37 @@ if(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE)
         endif()
     endforeach()
     if(_corona_bridge_source)
-        list(APPEND _corona_payload "corona_python_bridge.dll")
+        list(APPEND _corona_payload "${_corona_bridge_name}")
         message(STATUS "[Corona:Package] Python bridge: ${_corona_bridge_source}")
     else()
         message(STATUS
-            "[Corona:Package] corona_python_bridge.dll not found for config "
+            "[Corona:Package] ${_corona_bridge_name} not found for config "
             "${CORONA_EDITOR_CONFIG}; the package will not include the Python C bridge")
     endif()
 endif()
 
 list(REMOVE_DUPLICATES _corona_payload)
 list(SORT _corona_payload COMPARE STRING CASE INSENSITIVE)
+
+# Native ELF targets were installed with rewritten RUNPATH before this script.
+# Leave those files intact and hash the installed copies in the manifest.
+set(_corona_preinstalled)
+if(UNIX AND NOT APPLE)
+    # Include the CMake-installed ELF closure in the manifest even when those
+    # libraries are not present in the build output directory.
+    file(GLOB _corona_installed_native LIST_DIRECTORIES false
+        "${_corona_dest}/corona_engine"
+        "${_corona_dest}/*.so*")
+    foreach(_absolute IN LISTS _corona_installed_native)
+        get_filename_component(_relative "${_absolute}" NAME)
+        list(APPEND _corona_payload "${_relative}")
+        list(APPEND _corona_preinstalled "${_relative}")
+    endforeach()
+    if(_corona_preinstalled)
+        list(REMOVE_DUPLICATES _corona_payload)
+        list(SORT _corona_payload COMPARE STRING CASE INSENSITIVE)
+    endif()
+endif()
 
 if(NOT _corona_payload)
     message(FATAL_ERROR
@@ -141,7 +190,10 @@ foreach(_relative_dir IN LISTS _corona_dest_dirs)
     string(MD5 _key "${_relative_dir}")
     set(_absolute_files)
     foreach(_relative IN LISTS _corona_files_${_key})
-        if(_relative STREQUAL "corona_python_bridge.dll" AND _corona_bridge_source)
+        if(_relative IN_LIST _corona_preinstalled)
+            continue()
+        endif()
+        if(DEFINED _corona_bridge_name AND _relative STREQUAL _corona_bridge_name AND _corona_bridge_source)
             list(APPEND _absolute_files "${_corona_bridge_source}")
         else()
             list(APPEND _absolute_files "${_corona_output}/${_relative}")
@@ -152,8 +204,16 @@ foreach(_relative_dir IN LISTS _corona_dest_dirs)
     else()
         set(_target_dir "${_corona_dest}")
     endif()
-    file(INSTALL DESTINATION "${_target_dir}" TYPE FILE FILES ${_absolute_files})
+    if(_absolute_files)
+        file(INSTALL DESTINATION "${_target_dir}" TYPE FILE FILES ${_absolute_files})
+    endif()
 endforeach()
+
+if(UNIX AND NOT APPLE AND EXISTS "${_corona_dest}/chrome-sandbox")
+    file(CHMOD "${_corona_dest}/chrome-sandbox"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+                    GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endif()
 
 # ------------------------------------------------------------------------------
 # Manifest, version and user-facing documents.
@@ -167,7 +227,9 @@ set(_corona_json_files "")
 set(_corona_count 0)
 set(_corona_payload_bytes 0)
 foreach(_relative IN LISTS _corona_payload)
-    if(_relative STREQUAL "corona_python_bridge.dll" AND _corona_bridge_source)
+    if(_relative IN_LIST _corona_preinstalled)
+        set(_source "${_corona_dest}/${_relative}")
+    elseif(DEFINED _corona_bridge_name AND _relative STREQUAL _corona_bridge_name AND _corona_bridge_source)
         set(_source "${_corona_bridge_source}")
     else()
         set(_source "${_corona_output}/${_relative}")
@@ -194,25 +256,54 @@ file(WRITE "${_corona_dest}/VERSION.txt"
     "product: Corona Engine Editor\n"
     "version: ${CORONA_EDITOR_VERSION}\n"
     "revision: ${CORONA_EDITOR_REVISION}\n"
-    "platform: windows-x64\n"
+    "platform: ${_corona_platform}\n"
     "config: ${CORONA_EDITOR_CONFIG}\n"
     "built: ${_corona_now}\n")
 
-file(READ "${CORONA_EDITOR_TEMPLATE_DIR}/README-运行说明.txt" _corona_readme)
-file(WRITE "${_corona_dest}/README-运行说明.txt" "${_corona_readme}")
+if(_corona_platform STREQUAL "windows-x64")
+    file(READ "${CORONA_EDITOR_TEMPLATE_DIR}/README-运行说明.txt" _corona_readme)
+    file(WRITE "${_corona_dest}/README-运行说明.txt" "${_corona_readme}")
 
-file(READ "${CORONA_EDITOR_TEMPLATE_DIR}/launch.cmd" _corona_launch)
-string(REPLACE "\r\n" "\n" _corona_launch "${_corona_launch}")
-string(REPLACE "\n" "\r\n" _corona_launch "${_corona_launch}")
-string(ASCII 239 187 191 _corona_bom)
-file(WRITE "${_corona_dest}/启动 Corona Engine.cmd" "${_corona_bom}${_corona_launch}")
+    file(READ "${CORONA_EDITOR_TEMPLATE_DIR}/launch.cmd" _corona_launch)
+    string(REPLACE "\r\n" "\n" _corona_launch "${_corona_launch}")
+    string(REPLACE "\n" "\r\n" _corona_launch "${_corona_launch}")
+    string(ASCII 239 187 191 _corona_bom)
+    file(WRITE "${_corona_dest}/启动 Corona Engine.cmd" "${_corona_bom}${_corona_launch}")
+else()
+    file(WRITE "${_corona_dest}/README-运行说明.txt"
+        "Corona Engine 编辑器 — 运行说明\n"
+        "================================================================\n"
+        "\n"
+        "一、免安装使用（zip）\n"
+        "  1. 把整个目录解压到可写位置；\n"
+        "  2. 在终端运行 ./启动 Corona Engine.sh，或直接运行 ./corona_engine；\n"
+        "  3. 首次启动会在目录下生成 logs/ 与 CEF 用户数据目录，属正常现象。\n"
+        "\n"
+        "二、运行依赖与布局\n"
+        "  - 需要支持 Vulkan 1.4 的显卡驱动，以及可用的 X11/Wayland 图形环境；\n"
+        "  - 必须保留同目录的 .so 运行库、CabbageEditor/、plugins/、assets/、slang/、locales/；\n"
+        "  - 打包内的共享库使用 $ORIGIN 相对 RUNPATH，解压后无需设置 LD_LIBRARY_PATH。\n"
+        "\n"
+        "三、排查\n"
+        "  - 启动失败先查看 logs/ 下最新的 *_corona.log；\n"
+        "  - 若提示缺少 Vulkan 1.4 设备，请升级显卡驱动或使用支持 Vulkan 1.4 的软件驱动。\n")
+    file(WRITE "${_corona_dest}/启动 Corona Engine.sh"
+        "#!/usr/bin/env sh\n"
+        "set -eu\n"
+        "DIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n"
+        "cd \"$DIR\"\n"
+        "exec \"$DIR/corona_engine\" \"$@\"\n")
+    file(CHMOD "${_corona_dest}/启动 Corona Engine.sh"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+                    GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+endif()
 
 string(CONCAT _corona_manifest
     "{\n"
     "  \"product\": \"Corona Engine Editor\",\n"
     "  \"version\": \"${CORONA_EDITOR_VERSION}\",\n"
     "  \"revision\": \"${CORONA_EDITOR_REVISION}\",\n"
-    "  \"platform\": \"windows-x64\",\n"
+    "  \"platform\": \"${_corona_platform}\",\n"
     "  \"configuration\": \"${CORONA_EDITOR_CONFIG}\",\n"
     "  \"generated_at\": \"${_corona_now}\",\n"
     "  \"file_count\": ${_corona_file_count},\n"

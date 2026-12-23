@@ -15,10 +15,11 @@ import python_surface
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
-MODULE = ROOT / "src/systems/script/python/corona_engine_module.cpp"
+MODULE = ROOT / "src/host/script/python/corona_engine_module.cpp"
 LOADER = "embedded_python/host/native.py"
 MCP_DIR = ROOT / "embedded_python/mcp_server"
-SDK_BRIDGE = ROOT / "src/sdk_bridge/sdk_bridge.cpp"
+SDK_BRIDGE = ROOT / "src/host/scene_bridge/scene_bridge.cpp"
+EDITOR_BRIDGE = ROOT / "src/host/editor_bridge/editor_bridge.cpp"
 
 # A file binds into the module if it declares a module-level `m.def("name"`, a
 # `nb::class_<T>(<owner>, "Name")` or a submodule. `NB_MODULE(CoronaEngine, m)` is the only
@@ -92,8 +93,14 @@ def _called_by_python() -> set[str]:
 
 
 def _registered_by_sdk_bridge() -> set[str]:
-    text = SDK_BRIDGE.read_text(encoding="utf-8-sig")
-    return set(re.findall(r'add_typed\(\s*"([\w.]+)"', text))
+    names = set()
+    for path in (SDK_BRIDGE, EDITOR_BRIDGE):
+        text = path.read_text(encoding="utf-8-sig")
+        # Only explicitly exported functions can be reached through the script ABI.
+        for declaration in re.finditer(r'\.function\(\s*"([\w.]+)"([^;]*);', text):
+            if ".expose_to_scripts()" in declaration[2]:
+                names.add(declaration[1])
+    return names
 
 
 def test_the_binding_is_still_discoverable():
@@ -146,7 +153,7 @@ def test_the_mcp_tools_only_call_registered_dynamic_functions():
     registered = _registered_by_sdk_bridge()
 
     assert called, "the MCP tools call no dynamic function - did the wrappers change shape?"
-    assert registered, "src/sdk_bridge registers no dynamic function - did the bridge change?"
+    assert registered, "src/host/scene_bridge registers no dynamic function - did the bridge change?"
     assert called - registered == set(), (
         f"the MCP tools call names the bridge does not register: "
         f"{sorted(called - registered)}")

@@ -262,27 +262,6 @@ def import_scene(path):
         }
 
 
-def _reads(scene):
-    actors = []
-    for actor in _call("actor.list", scene):
-        info = _call("actor.info", scene, actor["id"])
-        if info.get("has_body"):
-            info["mechanics"] = _call("actor.mechanics", scene, actor["id"])
-        actors.append(info)
-    cameras = []
-    for camera in _call("camera.list", scene):
-        entry = dict(camera)
-        entry["vision"] = _call("camera.vision", scene, camera["id"])
-        cameras.append(entry)
-    return {
-        "environment": _call("scene.environment", scene),
-        "active_camera": _call("scene.info", scene).get("active_camera"),
-        "scene": _call("scene.info", scene),
-        "actors": actors,
-        "cameras": cameras,
-    }
-
-
 def persist_asset_routes(project_root, actors):
     """Copy every referenced model into the project's content-addressed asset store.
 
@@ -332,7 +311,12 @@ def save_project(*, metadata=None):
     with _lock:
         project = _require_project()
         _call("engine.flush")
-        state = live.save_state(project["parsed"], _reads(project["scene"]), project["cameras"])
+        scene = _call("scene.get", project["scene"])
+        try:
+            reads = live.scene_reads(scene)
+        except (ReferenceError, RuntimeError, ValueError) as error:
+            raise BridgeError("SERVICE_FAILED", f"reading scene for save failed: {error}") from error
+        state = live.save_state(project["parsed"], reads, project["cameras"])
         state["actors"] = persist_asset_routes(project["root"], state.get("actors") or [])
         try:
             written = save_scene({"project_path": project["root"], "scene": state,

@@ -1,4 +1,5 @@
 #include "runtime.h"
+#include "core/runtime/platform.h"
 #include <cstdlib>
 #include <future>
 #include <map>
@@ -79,6 +80,36 @@ Diagnostics &diagnostics() {
     static Diagnostics instance;
     return instance;
 }
+
+fs::path resolve_plugin_path(const fs::path &directory, const string &name) {
+    const auto candidate = directory / dynamic_module_name(name);
+    std::error_code error;
+    if (fs::exists(candidate, error) || !fs::is_directory(directory, error)) {
+        return candidate;
+    }
+    // Node descriptors normalize logical plugin names to lower case. Windows
+    // resolves mixed-case plugin targets such as vision-denoiser-ReBLUR
+    // case-insensitively; match that behaviour on case-sensitive filesystems.
+    const auto ascii_equal_ignoring_case = [](std::string_view lhs, std::string_view rhs) noexcept {
+        if (lhs.size() != rhs.size()) return false;
+        for (size_t i = 0; i < lhs.size(); ++i) {
+            auto l = lhs[i];
+            auto r = rhs[i];
+            if (l >= 'A' && l <= 'Z') l = static_cast<char>(l - 'A' + 'a');
+            if (r >= 'A' && r <= 'Z') r = static_cast<char>(r - 'A' + 'a');
+            if (l != r) return false;
+        }
+        return true;
+    };
+    const auto wanted = candidate.filename().string();
+    for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
+        const auto actual = it->path().filename().string();
+        if (ascii_equal_ignoring_case(actual, wanted)) {
+            return it->path();
+        }
+    }
+    return candidate;
+}
 } // namespace
 
 void initialize_diagnostics() { (void)diagnostics(); }
@@ -98,7 +129,9 @@ const DynamicModule *plugin(const string &name) {
     static std::map<string, DynamicModule> modules;
     static std::mutex mutex;
     std::lock_guard lock(mutex);
-    return &modules.try_emplace(name, ShaderFiles::instance().runtime_directory(), name).first->second;
+    const auto directory = ShaderFiles::instance().runtime_directory();
+    const auto module_path = resolve_plugin_path(directory, name);
+    return &modules.try_emplace(name, directory, module_path.filename().string()).first->second;
 }
 
 void clear_shader_cache() {

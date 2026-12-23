@@ -1,6 +1,6 @@
 #pragma once
 
-#include "gpu.h"
+#include <core/gpu.h>
 #include <cstdint>
 #include <functional>
 #include <string>
