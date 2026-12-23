@@ -9,14 +9,11 @@
 #include "base/sensor/frame_buffer.h"
 
 namespace vision {
-// GI-only packed RGB Principled receiver. Numeric lobe parameters36B,
-// geometry/identity/configuration48B, material-reuse guides12B. No Interaction.
+// Packed RGB Principled receiver. Scalar words keep the array stride at 88 bytes.
 struct ReSTIRGIPTSurface {
-    float4 position_depth{};
-    uint4 frame{}, encoded_view{};
-    uint4 colors{}, material{}, guides{};
+    array<uint, 22> words{};
 };
-static_assert(sizeof(ReSTIRGIPTSurface) == 96u);
+static_assert(sizeof(ReSTIRGIPTSurface) == 88u);
 // Explicit validation only, never allocated by normal rendering.
 struct ReSTIRGIPTReference {
     array<float4, 13> fields{};
@@ -24,7 +21,7 @@ struct ReSTIRGIPTReference {
 };
 static_assert(sizeof(ReSTIRGIPTReference) == 256u);
 }
-OC_STRUCT(vision, ReSTIRGIPTSurface, position_depth, frame, encoded_view, colors, material, guides) {};
+OC_STRUCT(vision, ReSTIRGIPTSurface, words) {};
 OC_STRUCT(vision, ReSTIRGIPTReference, fields, identity, metadata, hit_words) {};
 
 namespace vision::restir_gi {
@@ -113,49 +110,60 @@ struct PTSurfaceView {
     auto pack_pair = [](const Float2 &v) { return f32tof16(v.x) | (f32tof16(v.y) << 16u); };
     ReSTIRGIPTSurfaceVar p;
     $if(s.valid) {
-        p.position_depth = make_float4(s.it.pos, s.depth);
-        p.frame = make_uint4(pack_pair(standard_oct(normalize(s.it.ng))),
-            pack_pair(standard_oct(s.it.shading.z)),
-            pack_pair(standard_oct(s.it.shading.x)), s.it.material_id());
-        Float handedness = sign(dot(cross(s.it.shading.z, s.it.shading.x), s.it.shading.y));
-        Uint2 view = make_uint2(pack_pair(s.it.wo.xy()), pack_pair(make_float2(s.it.wo.z, handedness)));
-        p.encoded_view = make_uint4(view, s.plane_hash, as<uint>(s.parameters[5].w) | gi_principled::ValidBit);
-        for (uint i = 0u; i < 4u; ++i) p.colors[i] = standard_r11(s.parameters[i].xyz());
-        p.material.x = pack_pair(make_float2(s.parameters[0].w, s.parameters[1].w));
-        p.material.y = pack_pair(s.parameters[4].xy());
-        p.material.z = pack_pair(s.parameters[4].zw());
-        p.material.w = pack_pair(make_float2(s.parameters[2].w, s.parameters[5].x));
-        p.guides.x = pack_pair(make_float2(s.parameters[3].w, s.parameters[5].y));
-        p.guides.y = standard_r11(s.diffuse_guide);
-        p.guides.z = standard_r11(s.specular_guide);
-        p.guides.w = pack_pair(s.roughness);
+        const Float4 position_depth = make_float4(s.it.pos, s.depth);
+        for (uint i = 0u; i < 4u; ++i) p.words[i] = as<uint>(Float{position_depth[i]});
+        p.words[4] = pack_pair(standard_oct(normalize(s.it.ng)));
+        p.words[5] = pack_pair(standard_oct(s.it.shading.z));
+        p.words[6] = pack_pair(standard_oct(s.it.shading.x));
+        p.words[7] = s.it.material_id();
+        for (uint i = 0u; i < 4u; ++i) p.words[8u + i] = standard_r11(s.parameters[i].xyz());
+        p.words[12] = pack_pair(make_float2(s.parameters[0].w, s.parameters[1].w));
+        p.words[13] = pack_pair(s.parameters[4].xy());
+        p.words[14] = pack_pair(s.parameters[4].zw());
+        p.words[15] = pack_pair(make_float2(s.parameters[2].w, s.parameters[5].x));
+        p.words[16] = pack_pair(make_float2(s.parameters[3].w, s.parameters[5].y));
+        p.words[17] = standard_r11(s.diffuse_guide);
+        p.words[18] = standard_r11(s.specular_guide);
+        // Material similarity only uses roughness.y. BSDF roughness is in word 12.
+        p.words[19] = pack_pair(s.it.wo.xy());
+        p.words[20] = pack_pair(make_float2(s.it.wo.z, s.roughness.y));
+        // Bits 0..18 hold material flags, 19..27 the branch (at most five vertices),
+        // 28..29 the plane, and 30..31 the nonzero and sign bits of handedness.
+        const Float hand = sign(dot(cross(s.it.shading.z, s.it.shading.x), s.it.shading.y));
+        const Uint hash = s.plane_hash;
+        p.words[21] = as<uint>(s.parameters[5].w) | gi_principled::ValidBit |
+                      ((hash & 0x1ffu) << 19u) | ((hash & 0x03000000u) << 4u) |
+                      select(hand != 0.f, 0x40000000u, 0u) | (as<uint>(hand) & 0x80000000u);
     };
     return p;
 }
 [[nodiscard]] inline PTSurfaceView unpack_pt_surface(const ReSTIRGIPTSurfaceVar &p) noexcept {
     PTSurfaceView s;
-    s.it.pos = p.position_depth.xyz(); s.depth = p.position_depth.w;
-    s.it.ng = standard_unoct(unpack_storage_half2(p.frame.x));
-    s.it.shading.z = standard_unoct(unpack_storage_half2(p.frame.y));
-    s.it.shading.x = standard_unoct(unpack_storage_half2(p.frame.z));
-    Float4 view = unpack_storage_half4(p.encoded_view.xy());
-    s.it.wo = view.xyz();
-    s.it.shading.y = normalize(cross(s.it.shading.z, s.it.shading.x)) * view.w;
-    s.it.set_material(p.frame.w);
+    s.it.pos = make_float3(as<float>(p.words[0]), as<float>(p.words[1]), as<float>(p.words[2]));
+    s.depth = as<float>(p.words[3]);
+    s.it.ng = standard_unoct(unpack_storage_half2(p.words[4]));
+    s.it.shading.z = standard_unoct(unpack_storage_half2(p.words[5]));
+    s.it.shading.x = standard_unoct(unpack_storage_half2(p.words[6]));
+    s.it.set_material(p.words[7]);
+    const Uint data = p.words[21];
+    const Float hand = as<float>((data & 0x80000000u) | select((data & 0x40000000u) != 0u, 0x3f800000u, 0u));
+    s.it.shading.y = normalize(cross(s.it.shading.z, s.it.shading.x)) * hand;
     s.normal = s.it.shading.z;
-    s.plane_hash = p.encoded_view.z;
-    s.valid = (p.encoded_view.w & gi_principled::ValidBit) != 0u;
-    Float2 rm = unpack_storage_half2(p.material.x);
-    Float2 sw = unpack_storage_half2(p.material.w), cw = unpack_storage_half2(p.guides.x);
-    s.parameters[0] = make_float4(standard_unr11(p.colors.x), rm.x);
-    s.parameters[1] = make_float4(standard_unr11(p.colors.y), rm.y);
-    s.parameters[2] = make_float4(standard_unr11(p.colors.z), sw.x);
-    s.parameters[3] = make_float4(standard_unr11(p.colors.w), cw.x);
-    s.parameters[4] = make_float4(unpack_storage_half2(p.material.y), unpack_storage_half2(p.material.z));
-    s.parameters[5] = make_float4(sw.y, cw.y, 0.f, as<float>(p.encoded_view.w));
-    s.diffuse_guide = standard_unr11(p.guides.y);
-    s.specular_guide = standard_unr11(p.guides.z);
-    s.roughness = unpack_storage_half2(p.guides.w);
+    s.plane_hash = ((data >> 19u) & 0x1ffu) | ((data >> 4u) & 0x03000000u);
+    s.valid = (data & gi_principled::ValidBit) != 0u;
+    Float2 rm = unpack_storage_half2(p.words[12]);
+    Float2 sw = unpack_storage_half2(p.words[15]), cw = unpack_storage_half2(p.words[16]);
+    s.parameters[0] = make_float4(standard_unr11(p.words[8]), rm.x);
+    s.parameters[1] = make_float4(standard_unr11(p.words[9]), rm.y);
+    s.parameters[2] = make_float4(standard_unr11(p.words[10]), sw.x);
+    s.parameters[3] = make_float4(standard_unr11(p.words[11]), cw.x);
+    s.parameters[4] = make_float4(unpack_storage_half2(p.words[13]), unpack_storage_half2(p.words[14]));
+    s.parameters[5] = make_float4(sw.y, cw.y, 0.f, as<float>(data & 0x7ffffu));
+    s.diffuse_guide = standard_unr11(p.words[17]);
+    s.specular_guide = standard_unr11(p.words[18]);
+    const Float2 view_z_roughness = unpack_storage_half2(p.words[20]);
+    s.it.wo = make_float3(unpack_storage_half2(p.words[19]), view_z_roughness.x);
+    s.roughness = make_float2(0.f, view_z_roughness.y);
     return s;
 }
 

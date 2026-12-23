@@ -705,7 +705,7 @@ void ReSTIRGI::resize_reuse_buffers(uint2 resolution) noexcept {
     const uint count = resolution.x * resolution.y;
     allocate_reservoirs();
     const bool surface_registered = surfaces_.has_registered();
-    surfaces_.super() = device().create_buffer<ReSTIRGIPTSurface>(count * 2u, "ReSTIR GI Principled receiver96 x2");
+    surfaces_.super() = device().create_buffer<ReSTIRGIPTSurface>(count * 2u, "ReSTIR GI Principled receiver88 x2");
     surfaces_.register_self(0u, count);
     if (surface_registered) surfaces_.register_view_index(1u, count, count);
     else surfaces_.register_view(count, count);
@@ -988,7 +988,7 @@ void ReSTIRGI::compile(bool refresh_lighting) noexcept {
     }
     // Shared Fill and Final capture DI buffers once DI has prepared its lights.
     if (!native_reblur_enabled()) compile_initial_samples();
-    OC_INFO("GI receiver evaluation: full Principled six-lobe MaterialEvaluator, packed96B receiver,36B sampled numeric parameters");
+    OC_INFO("GI receiver evaluation: full Principled six-lobe MaterialEvaluator, packed 88B receiver, 36B sampled numeric parameters");
     compile_temporal();
     // With shared planes, DI finishes compilation once its resources are bound.
     if (!native_reblur_enabled()) compile_spatial();
