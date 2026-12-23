@@ -352,3 +352,16 @@ if(NOT CORONA_SDK_SHARED)
     add_test(NAME EngineSystemProviderTests COMMAND corona_sdk_engine_system_provider_tests)
     set_tests_properties(EngineSystemProviderTests PROPERTIES TIMEOUT 60)
 endif()
+
+# Ocarina looks for its built-in Slang modules beside the executable. Each
+# SDK test must be runnable even when it is the only target built.
+get_property(_sdk_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_target IN LISTS _sdk_targets)
+    get_target_property(_type ${_target} TYPE)
+    if(_type STREQUAL "EXECUTABLE")
+        get_target_property(_links ${_target} LINK_LIBRARIES)
+        if("corona::sdk" IN_LIST _links OR "CoronaEngine" IN_LIST _links)
+            horizon_install_runtime_deps(${_target})
+        endif()
+    endif()
+endforeach()
