@@ -126,6 +126,9 @@ struct SceneEntry {
     std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&);
     std::weak_ptr<ActorEntry> actor_by_guid(const std::string&) const;
     std::weak_ptr<CameraEntry> create_camera();
+    std::vector<std::weak_ptr<ActorEntry>> actors() const;
+    std::vector<std::weak_ptr<CameraEntry>> cameras() const;
+    std::optional<std::weak_ptr<CameraEntry>> active_camera() const;
     void destroy();
 };
 
@@ -175,15 +178,17 @@ T unwrap(Result<T>&& result, const char* what) {
     return std::move(result).value();
 }
 
-Scene scene_or_throw(std::uint32_t id) {
+std::shared_ptr<SceneEntry> scene_entry(std::uint32_t id) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     const auto found = state.scenes.find(id);
     if (found == state.scenes.end() || !found->second->scene) {
         fail("unknown scene " + std::to_string(id));
     }
-    return found->second->scene;
+    return found->second;
 }
+
+Scene scene_or_throw(std::uint32_t id) { return scene_entry(id)->scene; }
 
 // 外部（宿主直接调 SDK）创建的 actor 也需要 id：按 ActorId 做惰性登记。
 // 前端拿到的 model id 是桥接表里的小整数；SDK 要的是引擎的 64 位 ModelId。
@@ -256,8 +261,8 @@ ModelId model_or_throw(std::uint32_t id) {
     return found->second.model;
 }
 
-Json actor_json(std::uint32_t scene_id, const Actor& actor) {
-    const Json info{{"id", actor_id_for(scene_id, actor)},
+Json actor_json(std::uint32_t actor_id, const Actor& actor) {
+    const Json info{{"id", actor_id},
                     {"guid", actor.guid()},
                     {"route", actor.model_path()},
                     {"name", actor.name()},
@@ -300,20 +305,50 @@ std::int64_t do_texture_import(const std::string& path) {
     }
 }
 
+template<class Entry>
+std::weak_ptr<Entry> reference(const std::unordered_map<uint32_t, std::shared_ptr<Entry>>& entries, uint32_t id) {
+    std::lock_guard lock(tables().mutex);
+    return entries.at(id);
+}
+
+std::weak_ptr<SceneEntry> get_scene(int64_t id) { return scene_entry(checked_id(id)); }
+
+std::vector<std::weak_ptr<SceneEntry>> scenes() {
+    std::vector<std::weak_ptr<SceneEntry>> result;
+    auto& state = tables();
+    std::lock_guard lock(state.mutex);
+    result.reserve(state.scenes.size());
+    for (const auto& [id, entry] : state.scenes)
+        if (entry->scene) result.emplace_back(entry);
+    return result;
+}
+
+std::vector<std::weak_ptr<ActorEntry>> SceneEntry::actors() const {
+    std::vector<std::weak_ptr<ActorEntry>> result;
+    for (const auto& actor : scene.actors())
+        if (actor) result.push_back(reference(tables().actors, actor_id_for(id, actor)));
+    return result;
+}
+
+std::vector<std::weak_ptr<CameraEntry>> SceneEntry::cameras() const {
+    std::vector<std::weak_ptr<CameraEntry>> result;
+    for (const auto& camera : scene.cameras())
+        if (camera) result.push_back(reference(tables().cameras, camera_id_for(id, camera)));
+    return result;
+}
+
+std::optional<std::weak_ptr<CameraEntry>> SceneEntry::active_camera() const {
+    auto camera = scene.active_camera();
+    if (!camera) return std::nullopt;
+    return reference(tables().cameras, camera_id_for(id, camera));
+}
+
 Json do_scene_list() {
     Json list = Json::array();
-    auto& state = tables();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    for (const auto& [id, entry] : state.scenes) {
-        const auto& scene = entry->scene;
-        if (!scene) {
-            continue;
-        }
-        list.push_back(Json{{"id", id},
-                            {"name", scene.name()},
-                            {"enabled", scene.enabled()},
-                            {"simulation", scene.simulation_enabled()}});
-    }
+    for (const auto& ref : scenes())
+        if (auto entry = ref.lock())
+            list.push_back(Json{{"id", entry->id}, {"name", entry->name()},
+                                {"enabled", entry->enabled()}, {"simulation", entry->simulation()}});
     return list;
 }
 
@@ -563,14 +598,9 @@ Json do_scene_poll_actor_events(std::int64_t raw_scene) {
 }
 
 Json do_actor_list(std::int64_t raw_scene_id) {
-    const auto scene_id = checked_id(raw_scene_id);
-    Scene scene = scene_or_throw(scene_id);
     Json list = Json::array();
-    for (const Actor& actor : scene.actors()) {
-        if (actor) {
-            list.push_back(actor_json(scene_id, actor));
-        }
-    }
+    for (const auto& ref : scene_entry(checked_id(raw_scene_id))->actors())
+        if (auto entry = ref.lock()) list.push_back(actor_json(entry->id, entry->actor));
     return list;
 }
 
@@ -607,7 +637,7 @@ Json do_actor_info(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
     const auto scene_id = checked_id(raw_scene_id);
     const auto actor_id = checked_id(raw_actor_id);
     const Actor actor = actor_or_throw(actor_id, scene_id);
-    Json info = actor_json(scene_id, actor);
+    Json info = actor_json(actor_id, actor);
     info["bounds"] = to_json(actor.bounds());
     info["materials"] = Json::array();
     for (const MaterialOverride& material : actor.material_overrides()) {
@@ -790,27 +820,21 @@ void do_actor_set_animation_loop(std::int64_t raw_scene, std::int64_t raw_actor,
     check(actor_or_throw(actor, scene).set_animation_loop(loop), "set_animation_loop");
 }
 
-Json do_camera_list(std::int64_t raw_scene_id) {
-    const auto scene_id = checked_id(raw_scene_id);
-    Scene scene = scene_or_throw(scene_id);
-    const Camera active = scene.active_camera();
-    const std::uint32_t active_id = active ? camera_id_for(scene_id, active) : 0;
+Json camera_json(const Camera& camera) {
+    return Json{{"pose", to_json(camera.pose())}, {"view", to_json(camera.view())},
+                {"projection", to_json(camera.projection())}};
+}
 
-    // 桥接表记录了这个场景里通过桥创建的相机；Scene 没有公开枚举接口。
+Json do_camera_list(std::int64_t raw_scene_id) {
+    auto scene = scene_entry(checked_id(raw_scene_id));
+    const auto active = scene->active_camera();
     Json list = Json::array();
-    {
-        auto& state = tables();
-        std::lock_guard<std::mutex> lock(state.mutex);
-        for (const auto& [id, entry] : state.cameras) {
-            if (entry->scene != scene_id || !entry->camera) {
-                continue;
-            }
-            const Camera& camera = entry->camera;
-            list.push_back(Json{{"id", id},
-                                {"active", id == active_id},
-                                {"pose", to_json(camera.pose())},
-                                {"view", to_json(camera.view())},
-                                {"projection", to_json(camera.projection())}});
+    for (const auto& ref : scene->cameras()) {
+        if (auto entry = ref.lock()) {
+            auto row = camera_json(entry->camera);
+            row["id"] = entry->id;
+            row["active"] = active && active->lock() == entry;
+            list.push_back(std::move(row));
         }
     }
     return list;
@@ -840,10 +864,7 @@ void do_camera_destroy(std::int64_t raw_scene, std::int64_t raw_camera_id) {
 Json do_camera_info(std::int64_t raw_scene, std::int64_t raw_camera) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
-    const Camera camera_value = camera_or_throw(camera, scene);
-    return Json{{"pose", to_json(camera_value.pose())},
-                            {"view", to_json(camera_value.view())},
-                            {"projection", to_json(camera_value.projection())}};
+    return camera_json(camera_or_throw(camera, scene));
 }
 
 void do_camera_set_pose(std::int64_t raw_scene, std::int64_t raw_camera, const Json& payload) {
@@ -938,18 +959,6 @@ void do_model_release(std::int64_t raw_scene, std::int64_t raw_model_id) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.models.erase(model_id);
-}
-
-template<class Entry>
-std::weak_ptr<Entry> reference(const std::unordered_map<uint32_t, std::shared_ptr<Entry>>& entries, uint32_t id) {
-    std::lock_guard lock(tables().mutex);
-    return entries.at(id);
-}
-
-std::weak_ptr<SceneEntry> get_scene(int64_t id) {
-    auto key = checked_id(id);
-    scene_or_throw(key);
-    return reference(tables().scenes, key);
 }
 
 std::weak_ptr<SceneEntry> create_scene(const std::string& name) {
@@ -1135,12 +1144,16 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("name", &SceneEntry::name, &SceneEntry::rename).expose_to_scripts().expose_to_editor()
         .property("enabled", &SceneEntry::enabled, &SceneEntry::set_enabled).expose_to_scripts().expose_to_editor()
         .property("simulation_enabled", &SceneEntry::simulation, &SceneEntry::set_simulation).expose_to_scripts().expose_to_editor()
+        .property("actors", &SceneEntry::actors).expose_to_scripts().expose_to_editor()
+        .property("cameras", &SceneEntry::cameras).expose_to_scripts().expose_to_editor()
+        .property("active_camera", &SceneEntry::active_camera).expose_to_scripts().expose_to_editor()
         .property("actor_count", &SceneEntry::actor_count).expose_to_scripts().expose_to_editor()
         .property("camera_count", &SceneEntry::camera_count).expose_to_scripts().expose_to_editor()
         .method("create_actor", &SceneEntry::create_actor).param("name", "").param("guid", "").expose_to_scripts()
         .method("actor_by_guid", &SceneEntry::actor_by_guid).param("guid").expose_to_scripts()
         .method("create_camera", &SceneEntry::create_camera).expose_to_scripts()
         .method("destroy", &SceneEntry::destroy).expose_to_scripts();
+    batch.function("engine.scenes", &scenes).expose_to_scripts();
     batch.function("engine.create_scene", &create_scene).param("name", "").expose_to_scripts();
     batch.function("scene.get", &get_scene).param("scene").expose_to_scripts();
 }

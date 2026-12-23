@@ -124,6 +124,8 @@ assert inspect.signature(ce.camera.create).parameters["desc"].default == {}
 assert inspect.signature(ce.engine.create_scene).return_annotation is ce.Scene
 world = ce.engine.create_scene(name="initial")
 assert isinstance(world, ce.Scene)
+assert world.actors == [] and world.cameras == [] and world.active_camera is None
+assert any(s.id == world.id for s in ce.engine.scenes())
 world.name = "py-smoke"
 sid = world.id
 assert ce.scene.get(sid).name == "py-smoke"
@@ -136,6 +138,9 @@ actor.name = "py-box"
 assert world.actor_by_guid(actor.guid).name == "py-box"
 aid = actor.id
 assert world.actor_count == 1
+assert [a.id for a in world.actors] == [actor.id]
+assert ce.Scene.__annotations__["actors"] == list[ce.Actor]
+assert ce.Scene.__annotations__["active_camera"] == ce.Camera | None
 assert isinstance(actor.position, ce.Vec3)
 actor.position = ce.vec3(1, 2, 3)
 assert (actor.position.x, actor.position.y, actor.position.z) == (1, 2, 3)
@@ -170,7 +175,10 @@ assert actor.material(0).roughness is None and actor.material_count == 1
 camera = world.create_camera()
 assert isinstance(camera, ce.Camera) and world.camera_count == 1
 camera.activate()
-camera.fov = 65.0
+assert world.active_camera.id == camera.id
+eyes = world.cameras
+assert [c.id for c in eyes] == [camera.id]
+eyes[0].fov = 65.0
 assert camera.fov == 65.0
 assert ce.camera.info(sid, camera.id)["pose"]["fov"] == 65.0
 camera.destroy()
@@ -181,6 +189,8 @@ def expired(fn):
         return
     raise AssertionError("stale reference still usable")
 expired(lambda: camera.fov)
+expired(lambda: eyes[0].id)
+assert not world.cameras and world.active_camera is None
 other = ce.scene.create("other")
 legacy = ce.scene.get(other)
 child = legacy.create_actor("child")
@@ -195,7 +205,11 @@ for wrong_scene in (lambda: ce.actor.info(sid, child.id),
     else:
         raise AssertionError("cross-scene handle accepted")
 assert child.name == "child"
+assert [x.id for x in world.actors] == [actor.id] and not world.cameras
+children = legacy.actors
 ce.scene.destroy(other)
+assert all(s.id != other for s in ce.engine.scenes())
+expired(lambda: children[0].name)
 expired(lambda: child.name)
 expired(lambda: eye.fov)
 expired(lambda: legacy.name)
