@@ -465,8 +465,10 @@ struct ReblurDispatcher::Impl {
         parameters.defer_unpack = uint(defer_unpack);
         // All six Pack inputs and the compact guide are shared. Only the immediately
         // preceding, non-deferred Plane 1 can supply Plane 2's invalid texels.
-        // In shared I/O mode the denoiser has overwritten both radiance inputs.
-        const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs && !shared_io;
+        // Pack writes zero radiance and out-of-range depth for invalid guides.
+        // PrePass, HistoryFix and stabilization skip these pixels. The shared
+        // output therefore still holds both zeros when the next layer starts.
+        const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs;
         parameters.reuse_invalid_inputs = uint(compact_pack && layer == 2u && r.frames[1] == p.frame &&
                                                r.plane1_pack_range == camera.denoising_range);
         r.plane1_pack_range = compact_pack && layer == 1u ? camera.denoising_range : 0.f;
