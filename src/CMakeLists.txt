@@ -13,7 +13,6 @@ add_subdirectory(dynamic_binding) # runtime dynamic binding core
 # 资源导入 / 缓存库（头文件与实现在 src/resource/）。各 system 都链接它，
 # 所以必须在系统模块之前定义。
 add_subdirectory(resource)
-include("${CMAKE_CURRENT_SOURCE_DIR}/systems/stages.cmake")
 
 message(STATUS "[CoronaEngine] Discovering system modules...")
 
@@ -70,6 +69,27 @@ target_include_directories(CoronaEngine PUBLIC
         ${PROJECT_SOURCE_DIR}/src
         ${PROJECT_SOURCE_DIR}/src/sdk
 )
+
+# CoronaEngine's public system headers include Helicon-generated shader headers.
+# Keep those generated roots direct and early for this target so stale transitive
+# include roots cannot shadow the system-owned shaders/... paths.
+target_include_directories(CoronaEngine BEFORE PUBLIC
+        ${CMAKE_BINARY_DIR}/src/systems/display/generated_shaders
+        ${CMAKE_BINARY_DIR}/src/systems/optics/generated_shaders
+        ${CMAKE_BINARY_DIR}/src/systems/ui/generated_shaders
+)
+
+if(TARGET corona_display_system_shaders)
+    add_dependencies(CoronaEngine corona_display_system_shaders)
+endif()
+
+if(TARGET corona_optics_system_shaders)
+    add_dependencies(CoronaEngine corona_optics_system_shaders)
+endif()
+
+if(TARGET corona_ui_system_shaders)
+    add_dependencies(CoronaEngine corona_ui_system_shaders)
+endif()
 
 # 链接依赖
 set(_corona_core_links
@@ -146,7 +166,6 @@ if (BUILD_CORONA_EDITOR)
 endif ()
 
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
-target_link_libraries(CoronaEngine PRIVATE vision-plugins)
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
 add_subdirectory(sdk_bridge)       # CEF dynamic bridge over the scene SDK
 

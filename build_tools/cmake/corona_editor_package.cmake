@@ -13,9 +13,6 @@
 
 include_guard(GLOBAL)
 
-set(CORONA_EDITOR_PYTHON_BRIDGE_FILE "" CACHE FILEPATH
-    "Explicit corona_python_bridge.dll to include instead of the current build's bridge")
-
 function(corona_editor_git_revision out_var)
     set(_revision "unknown")
     find_package(Git QUIET)
@@ -59,8 +56,6 @@ function(corona_install_editor_package)
         set(CORONA_EDITOR_BINARY_DIR \"${CMAKE_BINARY_DIR}\")
         set(CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES \"${CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES}\")
         set(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE \"${CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE}\")
-        set(CORONA_EDITOR_PYTHON_BRIDGE_FILE \"${CORONA_EDITOR_PYTHON_BRIDGE_FILE}\")
-        set(CORONA_EDITOR_SDK_SHARED \"${CORONA_SDK_SHARED}\")
         set(CORONA_EDITOR_TEMPLATE_DIR \"${CORONA_BUILD_TOOLS_DIR}/packaging/editor\")
         set(CORONA_BUILD_TOOLS_DIR \"${CORONA_BUILD_TOOLS_DIR}\")
         include(\"${CORONA_BUILD_TOOLS_DIR}/cmake/corona_editor_install.cmake\")

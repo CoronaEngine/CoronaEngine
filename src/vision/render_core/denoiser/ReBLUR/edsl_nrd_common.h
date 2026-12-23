@@ -1,11 +1,16 @@
 #pragma once
 #include "edsl_nrd_params.h"
+#include "dsl/api/external.h"
+#include OCARINA_SLANG(nrd_arithmetic.slang)
 #include <array>
 namespace vision::reblur::edsl {
-Float nrd_round_mul(const Float &a, const Float &b);
-Float nrd_round_add(const Float &a, const Float &b);
-Float3 nrd_reflect(const Float3 &incident, const Float3 &normal);
-Float3 nrd_basis_mul(const Float3x3 &basis, const Float3 &ray);
+using NrdArithmetic = ocarina::shader_library::nrd_arithmetic_slang;
+inline Float nrd_round_mul(const Float &a, const Float &b) {
+    return NrdArithmetic::nrd_round_mul(a, b);
+}
+inline Float nrd_round_add(const Float &a, const Float &b) {
+    return NrdArithmetic::nrd_round_add(a, b);
+}
 
 inline constexpr float NRD_EPS = 1e-6f;
 inline constexpr float NRD_NORMAL_ENCODING_ERROR = .75f / 255.f;
@@ -102,7 +107,7 @@ inline Float GetSpecularDominantFactor(Float NoV, Float roughness) {
     Float complement = ocarina::fma(-.298475f, logarithm, 1.f);
     return saturate(ocarina::fma(pow(saturate(1.f - NoV), 10.8649f), complement, a));
 }
-inline Float3 GetSpecularDominantDirectionWithFactor(Float3 n, Float3 v, Float f) { return normalize(Lerp(n, nrd_reflect(-v, n), f)); }
+inline Float3 GetSpecularDominantDirectionWithFactor(Float3 n, Float3 v, Float f) { return normalize(Lerp(n, NrdArithmetic::nrd_reflect(-v, n), f)); }
 inline Float4 GetSpecularDominantDirection(Float3 n, Float3 v, Float roughness) { Float f = GetSpecularDominantFactor(abs(dot(n, v)), roughness); return make_float4(GetSpecularDominantDirectionWithFactor(n, v, f), f); }
 // Reuse the identical dominant direction across TA hit-distance reprojections.
 inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x, Float3 prev, Float3 n, Float3 v) {
@@ -113,7 +118,7 @@ inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x,
     Float3 ray = d.xyz() * hit;
     // Match the original mul(basis, ray) intrinsic. The generic DSL matrix
     // operator introduces a transpose and changes its floating-point lowering.
-    Float3 object = nrd_basis_mul(make_float3x3(t, binormal, n), ray);
+    Float3 object = NrdArithmetic::to_local(make_float3x3(t, binormal, n), ray);
     object.z = -object.z;
     Float mag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
@@ -134,7 +139,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
                               std::array<Float, 63> &values) {
     Float NoV = abs(dot(n, v));
     Float factor = GetSpecularDominantFactor(NoV, roughness);
-    Float3 reflection = nrd_reflect(-v, n);
+    Float3 reflection = NrdArithmetic::nrd_reflect(-v, n);
     Float3 mixed = Lerp(n, reflection, factor);
     Float3 direction = normalize(mixed);
     Float4 d = make_float4(direction, factor);
@@ -143,7 +148,7 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
     Float3 t = make_float3(ocarina::fma(nxsz * n.x, a, -1.f), sz * b, nxsz);
     Float3 binormal = make_float3(b, ocarina::fma(n.y, ya, -sz), n.y);
     Float3 ray = d.xyz() * hit;
-    Float3 object = nrd_basis_mul(make_float3x3(t, binormal, n), ray);
+    Float3 object = NrdArithmetic::to_local(make_float3x3(t, binormal, n), ray);
     object.z = -object.z;
     Float initialMag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));

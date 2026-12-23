@@ -1,19 +1,9 @@
 """Pure-FFI smoke for the installed shared SDK through Python ctypes."""
 
-from contextlib import ExitStack
+import ctypes
 import os
 import pathlib
 import sys
-
-# A relocated interpreter may need its original runtime (e.g. Conda's ffi.dll)
-# for _ctypes. Restore the normal DLL search before opening CoronaEngine.
-with ExitStack() as _deps:
-    if hasattr(os, "add_dll_directory"):
-        _home = pathlib.Path(sys.base_prefix)
-        for _dir in (_home, _home / "Library/bin"):
-            if _dir.is_dir():
-                _deps.enter_context(os.add_dll_directory(str(_dir)))
-    import ctypes
 
 
 class CeHeader(ctypes.Structure):
@@ -88,8 +78,7 @@ def main() -> int:
     install_dir = pathlib.Path(sys.argv[1]).resolve()
     bin_dir = install_dir / "bin"
     if hasattr(os, "add_dll_directory"):
-        # Keep the directory active for the lifetime of the runtime.
-        _sdk_dll_dir = os.add_dll_directory(str(bin_dir))
+        os.add_dll_directory(str(bin_dir))
     lib = ctypes.CDLL(str(bin_dir / "corona_sdk.dll"))
 
     lib.ce_engine_desc_default.argtypes = [ctypes.POINTER(CeEngineDesc), ctypes.c_size_t]

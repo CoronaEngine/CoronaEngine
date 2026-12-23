@@ -88,8 +88,9 @@ inline constexpr std::int64_t kMinSlowWaitDiagnosticMs = 17;
 
 /// 无进展预算默认值：**10s**（spec §5.1）。
 ///
-/// 预算按连续无 tick 边界的时间计算。常规 tick 使用 10s，新建视图时允许
-/// 编译着色器和驱动管线，仍受下方上限约束。
+/// 判据不是"等了多久"，而是"多久没有 tick 边界完成"。10s 远大于项目加载期实测的
+/// 最长单 tick（3989ms），所以慢 tick 一定能等到；同时又能让真正卡死的边界在
+/// 可接受的时间内把调用方结算掉。
 inline constexpr std::int64_t kDefaultNoProgressBudgetMs = 10'000;
 
 /// 显式覆盖的上限：再长也不该把一个 UI / 脚本线程挂死在一个卡住的 DAG 上。
@@ -744,19 +745,11 @@ class StructuralCommandChannel {
     }
 
     /// 无进展预算：连续这么久**没有任何 tick 边界完成**，等待方就以失败结算。
-    /// 显式覆盖优先。只有创建渲染视图的当前 tick 可以使用较长的预算。
+    /// 显式覆盖（env / `set_no_progress_budget()`）优先，否则用默认 10s。
     [[nodiscard]] std::chrono::milliseconds no_progress_budget() const noexcept {
         const auto override_ms = no_progress_override_ms_.load(std::memory_order_relaxed);
-        if (override_ms > 0) return std::chrono::milliseconds{override_ms};
-        const auto preparing = view_preparation_beat_.load(std::memory_order_acquire);
-        return std::chrono::milliseconds{preparing == heartbeat() ? kMaxNoProgressBudgetMs
-                                                                   : kDefaultNoProgressBudgetMs};
-    }
-
-    /// 新视图的着色器及驱动管线可在首次 display 时才完成编译。只标记这个
-    /// tick，不发布虚假心跳。重复标记不会重新开始计时，下一个边界自动失效。
-    void mark_view_preparation() noexcept {
-        view_preparation_beat_.store(heartbeat(), std::memory_order_release);
+        return std::chrono::milliseconds{override_ms > 0 ? override_ms
+                                                         : kDefaultNoProgressBudgetMs};
     }
 
     /// 诊断阈值 = 两帧（真实帧周期，下限 17ms）：超过它只写 WARNING，不失败。
@@ -841,7 +834,6 @@ class StructuralCommandChannel {
 
     /// DAG 线程即将开始 tick：重新接受请求，并确认"拥有者即将上线"。
     void on_dag_started() noexcept {
-        view_preparation_beat_.store(kNoUnresponsiveBeat, std::memory_order_release);
         owner_expected_.store(true, std::memory_order_release);
         stopped_.store(false, std::memory_order_release);
         // 新的一次 DAG 运行：旧的"不推进"结论作废（否则重启后的第一条请求就被拒）。
@@ -1134,8 +1126,9 @@ class StructuralCommandChannel {
     /// 1. DAG 已经停止 / 正在关停（停机判定先于重入判定，见 `submit_structural_command`）；
     /// 2. 连续 `no_progress_budget()` 内**没有任何 tick 边界完成**（心跳不前进）。
     ///
-    /// 项目加载期 Optics 的新视图准备可能持续数十秒。等待方每轮读取当前
-    /// 预算，只有真实心跳前进才把“无进展”计时器清零。
+    /// **单个慢 tick 不失败**：项目加载期 Optics 的 `render_dispatch` 会占住 DAG
+    /// 3–4s，这段时间心跳确实不前进，但预算（默认 10s）远大于它，所以等待方继续等，
+    /// 边界恢复后的第一帧就拿到句柄。心跳每前进一次就把"无进展"计时器清零。
     ///
     /// 旧的两帧预算降级为诊断阈值：第一次越过它写一条 WARNING（保留 PhaseWatchdog
     /// 给的可见性），然后继续等。
@@ -1143,9 +1136,10 @@ class StructuralCommandChannel {
     /// 无进展超时会打开 `DAG_UNRESPONSIVE` 闩锁：同一次卡死里后续的请求（以及装载
     /// 失败后的回滚销毁）不再各等一个预算，而是立即失败/立即返回。
     [[nodiscard]] WaitOutcome await(StructuralRequest& request, std::string_view what) {
+        const auto budget = no_progress_budget();
         const auto diagnostic = slow_wait_diagnostic_threshold();
         const auto slice = std::min<std::chrono::milliseconds>(
-            std::chrono::milliseconds{kLivenessPollMs}, no_progress_budget());
+            std::chrono::milliseconds{kLivenessPollMs}, budget);
         using Clock = std::chrono::steady_clock;
         const auto started = Clock::now();
         auto last_progress = started;
@@ -1214,10 +1208,7 @@ class StructuralCommandChannel {
 
             const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(
                 now - last_progress);
-            // A request can arrive before Optics starts preparing the view.
-            const auto budget = no_progress_budget();
             if (idle >= budget) {
-                if (heartbeat() != observed) continue;
                 if (!warned) {
                     record_slow_wait();  // 每条请求最多记一次，不重复计数
                 }
@@ -1309,7 +1300,6 @@ class StructuralCommandChannel {
     std::atomic<bool> stopped_{false};            ///< 停机后拒绝新请求
     /// 闩锁的时间戳 = "判定无进展时的心跳序号"（不是布尔量，见 `unresponsive()`）
     std::atomic<std::uint64_t> unresponsive_beat_{kNoUnresponsiveBeat};
-    std::atomic<std::uint64_t> view_preparation_beat_{kNoUnresponsiveBeat};
     std::atomic<bool> owner_expected_{false};     ///< 已有装配方承诺"会有人 drain"
     std::atomic<bool> boundary_installed_{false}; ///< DAG tick 边界钩子已安装
     std::atomic<std::uint64_t> request_ids_{0};

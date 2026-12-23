@@ -99,7 +99,7 @@ target_include_directories(corona_vision_interop_lifetime_tests
 )
 target_link_libraries(corona_vision_interop_lifetime_tests
     PRIVATE
-        corona-gpu-runtime
+        corona::system::optics
 )
 add_test(NAME VisionInteropLifetimeTests
          COMMAND corona_vision_interop_lifetime_tests)

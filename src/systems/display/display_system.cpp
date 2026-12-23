@@ -1,5 +1,4 @@
-#include "../common/shader_layouts.h"
-#include "corona_spirv/composite.hpp"
+#include "../common/render_resource_bindings.h"
 #include "presentation_surface.h"
 #include <systems/display/display_frame_commands.h>
 #include <kernel/engine_events.h>
@@ -877,14 +876,10 @@ void DisplaySystem::update() {
     }
 }
 
-ComputePipeline<> DisplaySystem::create_composite_pipeline() {
-    return ComputePipeline<>(Gpu::Stages::computeStage<Gpu::Stages::DisplayPush>(Spirv::composite));
-}
-
 bool DisplaySystem::ensure_composite_resources(CompositeResources& resources,
                                                uint32_t width,
                                                uint32_t height) {
-    if (!composite_pipeline_) composite_pipeline_.emplace(create_composite_pipeline());
+    if (!composite_pipeline_) composite_pipeline_.emplace();
 
     if (resources.width != width || resources.height != height || !resources.output) {
         resources.content_valid = false;
@@ -1017,6 +1012,16 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
         return Detail::PresentOutcome::Skipped;
     }
 
+    auto& composite_pipeline = *composite_pipeline_;
+    composite_pipeline.pushConsts.bgImage = optics_image.storeReadDescriptor();
+    composite_pipeline.pushConsts.fgImage = ui_image.storeReadDescriptor();
+    composite_pipeline.pushConsts.outputImage = resources.output.storeWriteDescriptor();
+    composite_pipeline.pushConsts.outputWidth = output_width;
+    composite_pipeline.pushConsts.outputHeight = output_height;
+    composite_pipeline.pushConsts.bgWidth = std::max(bg_extent.width, 1u);
+    composite_pipeline.pushConsts.bgHeight = std::max(bg_extent.height, 1u);
+    composite_pipeline.pushConsts.fgWidth = std::max(fg_extent.width, 1u);
+    composite_pipeline.pushConsts.fgHeight = std::max(fg_extent.height, 1u);
     // A camera without a viewport rect publishes its own render extent as the
     // viewport, which is how a scene presents before the Web reports its bounds.
     // Treat that "no rect" state as "fill the surface": placing the archive-sized
@@ -1038,15 +1043,14 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
         bg_viewport_width = output_width;
         bg_viewport_height = output_height;
     }
-    const Gpu::Stages::DisplayPush params{
-        .width = output_width, .height = output_height,
-        .bgWidth = std::max(bg_extent.width, 1u), .bgHeight = std::max(bg_extent.height, 1u),
-        .fgWidth = std::max(fg_extent.width, 1u), .fgHeight = std::max(fg_extent.height, 1u),
-        .viewportX = bg_viewport_x, .viewportY = bg_viewport_y,
-        .viewportWidth = bg_viewport_width, .viewportHeight = bg_viewport_height,
-        .opaque = (state.ui.image_handle != 0 && state.optics.image_handle == 0) ? 1u : 0u,
-        .encodeSrgb = encode_output_srgb};
-    const auto bindings = Gpu::Stages::bindDisplay(optics_image, ui_image, resources.output);
+    composite_pipeline.pushConsts.bgViewportX = bg_viewport_x;
+    composite_pipeline.pushConsts.bgViewportY = bg_viewport_y;
+    composite_pipeline.pushConsts.bgViewportWidth = bg_viewport_width;
+    composite_pipeline.pushConsts.bgViewportHeight = bg_viewport_height;
+    composite_pipeline.pushConsts.fgOpaque =
+        (state.ui.image_handle != 0 && state.optics.image_handle == 0) ? 1u : 0u;
+    composite_pipeline.pushConsts.encodeOutputSrgb = encode_output_srgb;
+    // Resource bindings above track all three images and their transitions.
 
     // Both layers can still be rendering on their producer queues.
     if (optics_receipt) resources.executor.wait(*optics_receipt);
@@ -1054,8 +1058,7 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     const auto submit_start = profile_now();
     resources.content_valid = false;
     resources.last_receipt = resources.executor.stream()
-        << composite_pipeline_->dispatch(Gpu::Stages::groups8x8(output_width, output_height),
-                                         Gpu::Stages::parameterBytes(params), bindings)
+        << composite_pipeline(RenderDetail::groups8(output_width), RenderDetail::groups8(output_height))
         << Gpu::commit();
     const auto submit_end = profile_now();
     release_inputs(resources.last_receipt);

@@ -21,13 +21,11 @@ class SubmoduleWorkflowTests(unittest.TestCase):
         calls = mock.Mock()
         with mock.patch.object(dev, "ensure_submodules", calls.ensure), \
                 mock.patch.object(dev, "ensure_binary_dependencies", calls.binary), \
-                mock.patch.object(dev, "ensure_horizon_package", calls.horizon), \
                 mock.patch.object(dev, "write_build_environment", calls.environment):
             dev.install("RelWithDebInfo", "examples")
         self.assertEqual(calls.mock_calls, [
             mock.call.ensure(dev.REPO_ROOT),
             mock.call.binary(dev.REPO_ROOT),
-            mock.call.horizon(dev.REPO_ROOT, "RelWithDebInfo"),
             mock.call.environment(dev.REPO_ROOT, "RelWithDebInfo", "examples"),
         ])
 
@@ -116,12 +114,10 @@ class ExecuteForwardsEveryParsedTargetTests(unittest.TestCase):
         args = dev.create_parser().parse_args(["build-fast"])
         with mock.patch.object(dev, "ensure_submodules"), \
                 mock.patch.object(dev, "ensure_binary_dependencies"), \
-                mock.patch.object(dev, "ensure_horizon_package") as package, \
                 mock.patch.object(dev, "write_build_environment"), \
                 mock.patch.object(dev, "ensure_ninja"), \
                 mock.patch.object(dev, "cmake_build") as cmake_build:
             dev.execute(args)
-        package.assert_called_once_with(dev.REPO_ROOT, cmake_build.call_args.args[1])
         forwarded = list(cmake_build.call_args.args[2])
         self.assertEqual([dev.DEFAULT_TARGET], forwarded)
 

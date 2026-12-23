@@ -1,14 +1,29 @@
 """Execute production ReSTIR DI sample/PDF helpers in a standalone CPU shim.
 
-Check the conditional light measure and the per-emitter sidedness flags.
+These fixtures verify the new importance contract. The previous uniform sampler
+with its uniform PDF is valid; it does not satisfy this new conditional-PDF input.
+No engine build, GPU, scene mutation or simulated convergence is involved.
 """
-from _restir_cpu import ROOT, body, compile_run
+from functools import lru_cache
+from pathlib import Path
+import shutil
+import subprocess
 
+import pytest
+
+ROOT = next(p for p in Path(__file__).resolve().parents if (p/'src/vision').is_dir())
 COMMON = ROOT/'src/vision/render_core/integrator/restir/di/common.h'
+TEMP = ROOT/'.workspace/tmp/gi-di-fix-20261115/production-helper-tests'
 
 
 def definition(source, signature):
-    return ''.join(body(source, signature))
+    start = source.index(signature)
+    begin = source.index('{', start)
+    depth, end = 1, begin+1
+    while depth:
+        depth += (source[end] == '{') - (source[end] == '}')
+        end += 1
+    return source[start:end]
 
 
 SHIM = r'''
@@ -38,21 +53,7 @@ float length(Float3 a){return std::sqrt(dot(a,a));}
 float uniform_sphere_PDF(){return 1.f/(4.f*3.14159265358979323846f);}
 constexpr uint InvalidUI32=0xffffffffu;
 namespace vision{float PDF_wi(float p,Float3 n,Float3 delta){return p*dot(delta,delta)/std::abs(dot(n,delta)/length(delta));}}
-struct float4 {float x,y,z,w;Float3 xyz()const{return{x,y,z};}};
-__GEOMETRY__
-static_assert(sizeof(LightTriangleGeometry)==64);
-using LightTriangleGeometryVar=LightTriangleGeometry;
-struct Uint4 {uint x,y,z,w;};
-struct Context {
-    uint environment_index{5u};
-    struct {LightTriangleGeometry value{};LightTriangleGeometry read(uint,bool)const{return value;}} light_geometry;
-    bool has_two_sided_emitters{};
-    struct {
-        Uint4 value{};
-        Uint4 read(uint,bool) const { return value; }
-    } light_primitives;
-};
-__EMITTER_FLAGS__
+struct Context{uint environment_index{5u};};
 struct LightEvalContext{Float3 pos{},ng{};float PDF_pos{};};
 struct Surface{Float3 position{};};
 struct TriangleSample{Float3 direction{};float distance{};Float3 radiance{};float pdf{};Float3 target{};bool infinite=false;bool delta=false;};
@@ -82,21 +83,6 @@ void pdf_test(){
  Surface origin;LightEvalContext area{{0,0,2},{0,0,-1},.25f};
  auto a=evaluate_light_point(ctx,2u,emission,area,origin);
  near(a.pdf,1.f,"area PDF conversion unchanged");near(a.radiance.z,3.f,"area radiance unchanged");
- // The scene flag enables per-emitter metadata reads. It must not make
- // other emitters two sided, even when their emission is uniform.
- Surface behind{{0,0,4}};
- auto back=[&]{return evaluate_light_point(ctx,2u,emission,area,behind);};
- require(back().pdf==0.f,"one-sided back face must be dark");
- ctx.has_two_sided_emitters=true;
- for(bool uniform:{false,true}){
-  ctx.light_primitives.value.w=emitter_flags(uniform,false);
-  require(back().pdf==0.f,"one-sided emitter acquired support from another light");
-  ctx.light_primitives.value.w=emitter_flags(uniform,true);
-  auto rear=back();
-  near(rear.pdf,a.pdf,"two-sided density uses the absolute projected cosine");
-  near(rear.radiance.z,a.radiance.z,"opposite receivers see the same two-sided emission");
-  near(rear.direction.z,-1.f,"back-side light direction must point at the emitter");
- }
  std::cout<<"PASS actual production conditional PDF, invalid density and area controls\n";
 }
 __CANONICAL_TEST__
@@ -104,22 +90,14 @@ int main(int argc,char**argv){try{__MAIN__return 0;}catch(const std::exception&e
 '''
 
 
-def shim(source):
-    flags = '\n'.join(line for line in source.splitlines()
-                      if line.startswith(('inline constexpr uint uniform_emission ',
-                                          'inline constexpr uint two_sided_emission ')))
-    flags += '\n' + definition(source, '[[nodiscard]] inline uint emitter_flags(')
-    geometry = definition(source, 'struct LightTriangleGeometry {') + ';'
-    return SHIM.replace('__GEOMETRY__', geometry).replace('__EMITTER_FLAGS__', flags)
-
-
-def run(canonical=False):
+@lru_cache(None)
+def executable(canonical=False):
     source = COMMON.read_text(encoding='utf-8-sig')
     evaluate = definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point(')
     # Reuse the exact production distant endpoint constant.
     start = source.index('inline constexpr float environment_ray_distance')
     constant = source[start:source.index(';',start)+1]
-    program = shim(source).replace('__EVALUATE__',constant+'\n'+evaluate)
+    program = SHIM.replace('__EVALUATE__',constant+'\n'+evaluate)
     if canonical:
         implementation = definition(source,'[[nodiscard]] inline Float2 canonical_environment_uv(')
         fixture = r'''
@@ -138,7 +116,20 @@ void canonical_test(){
         program=program.replace('__CANONICAL__',implementation).replace('__CANONICAL_TEST__',fixture).replace('__MAIN__','canonical_test();')
     else:
         program=program.replace('__CANONICAL__','').replace('__CANONICAL_TEST__','').replace('__MAIN__','pdf_test();')
-    compile_run(program, 'restir-di-canonical' if canonical else 'restir-di-pdf')
+    compiler=shutil.which('g++')
+    if not compiler: pytest.skip('g++ required for standalone CPU production-helper fixture')
+    TEMP.mkdir(parents=True,exist_ok=True)
+    suffix='canonical' if canonical else 'pdf'
+    path,binary=TEMP/f'{suffix}.cpp',TEMP/f'{suffix}.exe'
+    path.write_text(program,encoding='utf8')
+    result=subprocess.run([compiler,'-std=c++20','-O2',str(path),'-o',str(binary)],text=True,capture_output=True)
+    assert result.returncode==0,result.stdout+result.stderr
+    return binary
+
+
+def run(canonical=False):
+    result=subprocess.run([str(executable(canonical))],text=True,capture_output=True)
+    assert result.returncode==0,result.stdout+result.stderr
 
 
 def test_production_environment_sample_consumes_conditional_pdf():
@@ -146,10 +137,24 @@ def test_production_environment_sample_consumes_conditional_pdf():
 
 
 def test_resolved_light_preserves_environment_density_and_reprojects_area_pdf():
+    from _restir_cpu import compile_run
     source = COMMON.read_text(encoding='utf-8-sig')
     start = source.index('inline constexpr float environment_ray_distance')
     constant = source[start:source.index(';', start)+1]
-    program = shim(source)
+    geometry = r'''
+struct float4 {float x,y,z,w;Float3 xyz()const{return{x,y,z};}};
+__GEOMETRY__
+static_assert(sizeof(LightTriangleGeometry)==64);
+using LightTriangleGeometryVar=LightTriangleGeometry;
+struct Uint4 {uint x,y,z,w;};
+struct Context {
+    uint environment_index{5u};
+    struct {LightTriangleGeometry value{};LightTriangleGeometry read(uint,bool)const{return value;}} light_geometry;
+    struct {Uint4 read(uint,bool)const{return {};}} light_primitives;
+};
+'''
+    geometry = geometry.replace('__GEOMETRY__', definition(source, 'struct LightTriangleGeometry {')+';')
+    program = SHIM.replace('struct Context{uint environment_index{5u};};', geometry)
     mocks = r'''
 Float2 select(bool flag,Float2 a,Float2 b){return flag?a:b;}
 Float2 make_float2(float x,float y){return{x,y};}
@@ -228,9 +233,22 @@ void directional_test(){
  require(!background.delta&&background.pdf==0.f,"negative continuous environment density remains invalid");
  std::cout<<"PASS actual production directional measure, receiver invariance and continuous controls\n";
 }'''
-    program=shim(source).replace('__CANONICAL__','').replace('__EVALUATE__',constant+'\n'+definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point('))
+    program=SHIM.replace('__CANONICAL__','').replace('__EVALUATE__',constant+'\n'+definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point('))
     program=program.replace('__CANONICAL_TEST__',fixture).replace('__MAIN__','directional_test();')
-    compile_run(program, 'restir-di-directional')
+    _run_directional_fixture(program,'directional')
+
+
+def _run_directional_fixture(program,name):
+    compiler=shutil.which('g++')
+    if not compiler: pytest.skip('g++ required for standalone CPU production-helper fixture')
+    directory=ROOT/'.workspace/tmp/dragon-gi-directional-20261118/tests'
+    directory.mkdir(parents=True,exist_ok=True)
+    source,binary=directory/f'{name}.cpp',directory/f'{name}.exe'
+    source.write_text(program,encoding='utf-8')
+    compiled=subprocess.run([compiler,'-std=c++20','-O2',str(source),'-o',str(binary)],text=True,capture_output=True)
+    assert compiled.returncode==0,compiled.stdout+compiled.stderr
+    result=subprocess.run([str(binary)],text=True,capture_output=True)
+    assert result.returncode==0,result.stdout+result.stderr
 
 
 def test_directional_mis_excludes_continuous_bsdf_density():
@@ -261,7 +279,7 @@ int main(){
  }
  std::cout<<"PASS production discrete MIS estimator and continuous controls\n";
 }'''
-    compile_run(program.replace('__CONSTANTS__', constants).replace('__MIXTURE__', mixture), 'restir-di-directional-mis')
+    _run_directional_fixture(program.replace('__CONSTANTS__',constants).replace('__MIXTURE__',mixture),'directional-mis')
 
 
 def test_production_environment_uv16_is_canonical_before_target():
@@ -311,6 +329,14 @@ void delta_test(){
  require(lights.dispatches==1&&lights.env.samples==1&&lights.env.contexts==1,"one public direction-only HDR warp");
  std::cout<<"PASS actual production delta bypass and continuous HDR warp boundary\n";
 }'''
-    program=shim(source).replace('__CANONICAL__',mocks+'\n'+helper).replace('__EVALUATE__',constant+'\n'+definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point('))
+    program=SHIM.replace('__CANONICAL__',mocks+'\n'+helper).replace('__EVALUATE__',constant+'\n'+definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point('))
     program=program.replace('__CANONICAL_TEST__',fixture).replace('__MAIN__','delta_test();')
-    compile_run(program, 'restir-di-delta')
+    compiler=shutil.which('g++')
+    if not compiler:pytest.skip('g++ required for standalone CPU production-helper fixture')
+    TEMP.mkdir(parents=True,exist_ok=True)
+    path,binary=TEMP/'delta.cpp',TEMP/'delta.exe'
+    path.write_text(program,encoding='utf8')
+    compiled=subprocess.run([compiler,'-std=c++20','-O2',str(path),'-o',str(binary)],text=True,capture_output=True)
+    assert compiled.returncode==0,compiled.stdout+compiled.stderr
+    result=subprocess.run([str(binary)],text=True,capture_output=True)
+    assert result.returncode==0,result.stdout+result.stderr

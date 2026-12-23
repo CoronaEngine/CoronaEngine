@@ -50,12 +50,8 @@
 #include <utility>
 #include <vector>
 
-#include "follow_camera.h"
 #include "hardware.h"
-#include "../common/shader_layouts.h"
-#include "corona_spirv/image_readback.hpp"
-#include "corona_spirv/optics_ui_warp.hpp"
-#include "corona_spirv/optics_composite.hpp"
+#include "../common/render_resource_bindings.h"
 #include "optics_debug_labels.h"
 #include "../common/diagnostic_env.h"
 #include "../common/vision_restir_settings.h"
@@ -194,14 +190,24 @@ Hardware::MaterialInfo pack_ui_material(const Corona::Systems::GeometrySystem::M
     return result;
 }
 
-static_assert(sizeof(Corona::Resource::Vertex) == 32 && offsetof(Corona::Resource::Vertex, position) == 0 &&
-              offsetof(Corona::Resource::Vertex, tex_coords) == 24);
-
 struct OverlayDraw {
-    Corona::Systems::OpticsDetail::FollowCameraMesh mesh;
+    HardwareBuffer vertices, indices;
     ::HardwareImage texture;
     Hardware::MaterialInfo material;
     ktm::fmat4x4 model;
+    uint32_t count;
+};
+
+struct UVec2Upload {
+    uint32_t x;
+    uint32_t y;
+};
+
+struct FVec4Upload {
+    float x;
+    float y;
+    float z;
+    float w;
 };
 
 struct ImagePixelExtent {
@@ -230,6 +236,14 @@ struct OpticsEventViewport {
         static_cast<uint32_t>(std::max(camera.view_width, 1)),
         static_cast<uint32_t>(std::max(camera.view_height, 1)),
     };
+}
+
+[[nodiscard]] UVec2Upload upload_value(const ktm::uvec2& value) {
+    return {value.x, value.y};
+}
+
+[[nodiscard]] FVec4Upload upload_value(const ktm::fvec4& value) {
+    return {value.x, value.y, value.z, value.w};
 }
 
 [[nodiscard]] std::array<float, 16> upload_value(const ktm::fmat4x4& value) {
@@ -563,15 +577,7 @@ void collect_ui_instances(const Corona::SceneDevice& scene, const ktm::fmat4x4& 
             for (const auto& ms : mesh_slots) {
                 if (!diag_mesh_allowed(ms.mesh_index)) continue;
                 if (recorded_draws >= diag.draw_limit) return;
-                if (!ms.valid) continue;
-                const auto& geo = ms.geo;
-                Corona::Systems::OpticsDetail::FollowCameraMesh mesh{
-                    geo.vertex_storage, geo.index_storage, geo.index_count};
-                if (!mesh.matches(geo.vertex, geo.index, geo.vertex_count, geo.max_index)) {
-                    CFW_LOG_WARNING("Optics/follow_camera rejected mismatched mesh geometry={} mesh={} vertices={} indices={}",
-                                    optics.geometry_handle, ms.mesh_index, geo.vertex_count, geo.index_count);
-                    continue;
-                }
+                if (!ms.valid || !ms.geo.vertex || !ms.geo.index || !ms.index_count) continue;
                 auto material = pack_ui_material(ms, optics, ms.texture && !diag.disable_textures &&
                                                  !diag.force_solid_material && !diag.disable_albedo_sample);
                 if (Corona::Systems::OpticsDetail::debug_labels_enabled(diag.profile, diag.debug_labels)) {
@@ -579,8 +585,8 @@ void collect_ui_instances(const Corona::SceneDevice& scene, const ktm::fmat4x4& 
                                  recorded_draws, actor_handle, optics.geometry_handle, ms.mesh_index,
                                  ms.vertex_count, ms.index_count);
                 }
-                draws.push_back({std::move(mesh), ms.texture, material,
-                                 multiply_ktm_mat4(model_matrix, ms.instance_transform)});
+                draws.push_back({ms.geo.vertex, ms.geo.index, ms.texture, material,
+                                 multiply_ktm_mat4(model_matrix, ms.instance_transform), ms.index_count});
                 ++recorded_draws;
             }
         }
@@ -1255,7 +1261,6 @@ bool OpticsSystem::prepare_vision_camera_view(VisionPipelineRuntime& runtime,
         }
     }
     if (!pipeline->has_view_context(camera_handle)) {
-        Corona::Ecs::StructuralCommandChannel::instance().mark_view_preparation();
         // Renderer preparation must see the desired state so it allocates denoiser
         // buffers and registers the GBuffer callback before compiling kernels.
         pipeline->activate_view_context(0u);
@@ -1539,15 +1544,30 @@ bool OpticsSystem::initialize_hardware_resources() {
 
 bool OpticsSystem::initialize_render_pipelines() {
     try {
-        hardware_->followCameraPipeline.emplace(OpticsDetail::make_follow_camera_pipeline());
-        using namespace Gpu::Stages;
-        hardware_->screenshotReadbackPipeline.emplace(computeStage<ReadbackPush>(Spirv::image_readback));
-        hardware_->opticsUiWarpPipeline.emplace(computeStage<WarpPush>(Spirv::optics_ui_warp));
-        hardware_->opticsCompositePipeline.emplace(computeStage<OverlayPush>(Spirv::optics_composite));
-        hardware_->visionDisplayPipeline.emplace();
+        hardware_->followCameraPipeline.emplace(::RasterPipeline<>::State{
+            .compare = ::RasterPipeline<>::Compare::LessEqual, .blend = ::RasterPipeline<>::Blend::Opaque});
+        hardware_->screenshotReadbackPipeline.emplace();
+
+        hardware_->opticsUiWarpPipeline.emplace();
+        hardware_->opticsCompositePipeline.emplace();
+        hardware_->visionDisplayExtent.as_push_constant();
+        const auto write_display_image = [&] {
+            using namespace EmbeddedShader;
+            Uint2 pixel;
+            pixel = dispatchThreadID()->xy();
+            auto& extent = hardware_->visionDisplayExtent;
+            $IF(pixel->x < extent->x && pixel->y < extent->y) {
+                const Uint index = pixel->y * extent->x + pixel->x;
+                hardware_->visionDisplayImage[pixel] = hardware_->visionDisplayPixels[index];
+            }
+        };
+        const ktm::uvec3 threads(8, 8, 1);
+        EmbeddedShader::CompilerOption compiler;
+        compiler.compileHLSL = false;
+        hardware_->visionDisplayPipeline.emplace(write_display_image, threads, compiler);
         hardware_->shaderHasInit = true;
     } catch (const std::exception& e) {
-        CFW_LOG_CRITICAL("OpticsSystem: Failed to initialize render pipelines: {}", e.what());
+        CFW_LOG_CRITICAL("OpticsSystem: Failed to initialize typed pipelines: {}", e.what());
         return false;
     }
 
@@ -1896,6 +1916,8 @@ HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     const ViewportUiState& ui_state,
     uint64_t frame_index) {
     auto& followCamera = *hardware_->followCameraPipeline;
+    auto& opticsUiWarp = *hardware_->opticsUiWarpPipeline;
+    auto& opticsComposite = *hardware_->opticsCompositePipeline;
 
     // follow-camera UI 使用正交投影并且跟随特定 actor 的世界空间位置而源自相机。
     const ktm::fmat4x4 camera_basis = make_camera_basis_matrix(camera);
@@ -1949,37 +1971,52 @@ HardwareImage* OpticsSystem::compose_surface_ui_overlay(
     ensure_ui_view_resources(camera_handle, target.width, target.height, frame_index);
     if (!target.ui_overlay) {
         target.ui_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
+        target.ui_overlay.setClearColor(0, 0, 0, 0);
     }
     if (stereo_ui && !target.ui_warped_overlay)
         target.ui_warped_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
-    OpticsDetail::FollowCameraUniforms uniforms{};
-    uniforms.viewProjection = upload_value(view_projection);
-    uniforms.extent = {float(target.width), float(target.height)};
+    followCamera.outColor = target.ui_overlay;
+    followCamera.overlay.viewProjection = upload_value(view_projection);
+    followCamera.overlay.extent = std::array{float(target.width), float(target.height)};
     for (size_t i = 0; i < draws.size(); ++i) {
         const auto& draw = draws[i];
-        uniforms.model = upload_value(draw.model);
-        uniforms.tint = draw.material.materialColor;
-        uniforms.textured = uint32_t(draw.material.textured);
-        stream << OpticsDetail::draw_follow_camera(followCamera, target.ui_overlay, hardware_->uiDepthImage,
-                                                   i == 0, draw.mesh, uniforms, draw.texture);
+        followCamera.overlay.model = upload_value(draw.model);
+        followCamera.overlay.tint = draw.material.materialColor;
+        followCamera.overlay.textured = uint32_t(draw.material.textured);
+        if (draw.material.textured) followCamera.overlay.textureIndex = draw.texture.storeSampledDescriptor();
+        const std::array packets{::HeliconRasterPipeline<>::IndirectPacket{.vertexCount = draw.count, .instanceCount = 1}};
+        ::HardwareBuffer indirect(packets, ::HardwareBuffer::Usage::RasterIndirect);
+        stream << followCamera(draw.vertices, draw.indices, indirect, 1, {}, hardware_->uiDepthImage, {},
+                               ::RasterPipeline<>::Pass{.loadColor = i != 0, .loadDepth = i != 0});
     }
-    const auto groups = Gpu::Stages::groups8x8(target.width, target.height);
     if (stereo_ui) {
-        const auto& offsets = calibration.rgb_subpixel_offsets;
-        const Gpu::Stages::WarpPush warp{
-            .width = target.width, .height = target.height,
-            .pitch = calibration.lenticular_pitch, .slant = std::tan(calibration.slant_angle_radians),
-            .phase = calibration.phase_offset, .parallax = calibration.parallax_scale,
-            .rgb = {offsets[0], offsets[1], offsets[2], 0.f}};
-        stream << hardware_->opticsUiWarpPipeline->dispatch(
-            groups, Gpu::Stages::parameterBytes(warp),
-            Gpu::Stages::bindWarp(target.ui_overlay, target.ui_warped_overlay));
+        opticsUiWarp.pushConsts.inputImage = (target.ui_overlay).storeReadDescriptor();
+        opticsUiWarp.pushConsts.outputImage = (target.ui_warped_overlay).storeWriteDescriptor();
+        opticsUiWarp.pushConsts.outputWidth = target.width;
+        opticsUiWarp.pushConsts.outputHeight = target.height;
+        opticsUiWarp.pushConsts.lenticularPitch = calibration.lenticular_pitch;
+        opticsUiWarp.pushConsts.slant = std::tan(calibration.slant_angle_radians);
+        opticsUiWarp.pushConsts.phaseOffset = calibration.phase_offset;
+        opticsUiWarp.pushConsts.parallaxScale = calibration.parallax_scale;
+        opticsUiWarp.pushConsts.rgbSubpixelOffsets = upload_value(ktm::fvec4(
+            calibration.rgb_subpixel_offsets[0],
+            calibration.rgb_subpixel_offsets[1],
+            calibration.rgb_subpixel_offsets[2],
+            0.0f));
     }
-    const auto& foreground = stereo_ui ? target.ui_warped_overlay : target.ui_overlay;
-    const Gpu::Stages::OverlayPush overlay{.width = target.width, .height = target.height};
-    stream << hardware_->opticsCompositePipeline->dispatch(
-        groups, Gpu::Stages::parameterBytes(overlay), Gpu::Stages::bindOverlay(background, foreground));
-    // The caller submits the display copy, raster draws and overlays together.
+
+    opticsComposite.pushConsts.bgImage = (background).storeReadWriteDescriptor();
+    opticsComposite.pushConsts.fgImage = (stereo_ui ? target.ui_warped_overlay : target.ui_overlay).storeReadDescriptor();
+    opticsComposite.pushConsts.outputImage = (background).storeReadWriteDescriptor();
+    opticsComposite.pushConsts.outputWidth = target.width;
+    opticsComposite.pushConsts.outputHeight = target.height;
+
+
+    if (stereo_ui) {
+        stream << opticsUiWarp(RenderDetail::groups8(target.width), RenderDetail::groups8(target.height));
+    }
+    stream << opticsComposite(RenderDetail::groups8(target.width), RenderDetail::groups8(target.height));
+    // ע�⣺�˴��� commit���ɵ��÷��ں���ʱ��ͳһ�ύ��
 
     return &background;
 }
@@ -2166,13 +2203,13 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
         HardwareBuffer staging(static_cast<uint32_t>(pixel_count), sizeof(uint32_t), HardwareBuffer::Usage::StorageBuffer);
         // Reuse the pipeline: destroying a temporary Horizon pipeline invokes
         // vkDeviceWaitIdle while the display thread may be submitting work.
-        const Gpu::Stages::ReadbackPush params{.width = w, .height = h};
+        auto& readback = *hardware_->screenshotReadbackPipeline;
+        readback.pc.inputImage = (render_target).storeReadDescriptor();
+        readback.pc.outputBuffer = (staging).storeWriteDescriptor();
+        readback.pc.size = upload_value(ktm::uvec2{w,h});
         HardwareExecutor capture;
         hardware_->last_receipt.wait_on(capture);
-        capture << hardware_->screenshotReadbackPipeline->dispatch(
-            Gpu::Stages::groups8x8(w, h), Gpu::Stages::parameterBytes(params),
-            Gpu::Stages::bindReadback(render_target, staging));
-        capture.commit().wait();
+        (capture << readback(RenderDetail::groups8(w), RenderDetail::groups8(h))).commit().wait();
         pixels.resize(static_cast<std::size_t>(pixel_count));
         read_ok = staging.copyToData(std::span(pixels));
     } catch (const std::exception& error) {
@@ -2906,7 +2943,10 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 hardware_->executor.wait(bridge->ready());
                 auto stream = hardware_->executor.stream();
                 // Keep the display image in GENERAL for the overlay and compositor.
-                hardware_->visionDisplayPipeline->record(stream, bridge->pixels(), target.final_output, w, h);
+                hardware_->visionDisplayPixels = bridge->pixels();
+                hardware_->visionDisplayImage = target.final_output;
+                hardware_->visionDisplayExtent = ktm::uvec2{w, h};
+                stream << (*hardware_->visionDisplayPipeline)(RenderDetail::groups8(w), RenderDetail::groups8(h));
 
                 const auto ui_state =
                     SharedDataHub::instance().viewport_ui_state(cam_handle);

@@ -54,6 +54,7 @@ corona_add_system(ui
         corona::dynamic_binding
         corona-gpu-runtime
         corona::system::network
+        corona::system::mechanics
         # CEF_LINK_LIBRARIES carries platform-specific entries: the wrapper plus
         # libcef.lib on Windows, libcef.so on Linux, and the system frameworks on
         # macOS, where the framework is loaded at run time instead of linked.
@@ -108,4 +109,9 @@ endif()
 
 target_compile_definitions(corona_ui_system PUBLIC VK_NO_PROTOTYPES)
 target_link_libraries(corona_ui_system PRIVATE corona::imgui)
-corona_use_stages(corona_ui_system ui)
+
+helicon_compile_shaders(corona_ui_system
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../common/raster_geometry.slang"
+    RASTER_PAIRS shaders/ui_quad.pipeline.hpp shaders/ui_quad_vert.slang shaders/ui_quad_frag.slang
+    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
+)

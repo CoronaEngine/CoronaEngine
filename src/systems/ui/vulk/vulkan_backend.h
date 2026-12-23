@@ -1,6 +1,9 @@
 #pragma once
 
 #include <kernel/entity_id.h>
+// quad_compositor.h is the self-contained base: it owns the GLSL pipeline includes,
+// ViewportRenderResources, QuadDraw, and QuadCompositor. Include it (not the reverse) to
+// avoid a circular dependency.
 #include <systems/ui/vulk/quad_compositor.h>
 #include <systems/ui/imgui/imgui_renderer.h>
 #include <systems/ui/ui_surface_lifecycle.h>
@@ -101,7 +104,7 @@ class VulkanBackend {
     // Shared across all surfaces (single-threaded UI rendering).
     QuadCompositor compositor_;
     ImGuiRenderer imgui_renderer_;
-    std::optional<RasterPipeline<>> pipeline_;
+    std::optional<RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>> pipeline_;
 };
 
 }  // namespace Corona::Systems

@@ -1,1 +1,0 @@
-#define CORONA_CHANNEL_BITS 8

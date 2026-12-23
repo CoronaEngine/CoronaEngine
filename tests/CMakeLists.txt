@@ -43,17 +43,6 @@ endif()
 add_subdirectory(sdk)
 add_subdirectory(sdk_bridge)
 add_subdirectory(integration)
-function(corona_add_gpu_test target)
-    add_executable(${target} ${ARGN})
-    target_link_libraries(${target} PRIVATE corona-gpu-runtime)
-    if(MSVC)
-        target_compile_options(${target} PRIVATE /bigobj)
-    endif()
-    corona_use_vision_test_runtime(${target})
-endfunction()
-
-add_subdirectory(horizon_p2)
-add_subdirectory(horizon_p3)
 # Consumer programs that used to live under examples/ (bridge_smoke,
 # python_bridge, sdk_scene, shared_sdk_smoke).
 add_subdirectory(examples)

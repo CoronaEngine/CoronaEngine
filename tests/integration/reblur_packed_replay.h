@@ -1,14 +1,14 @@
 #pragma once
 
-#include "reblur_settings_layout.h"
+#include "render_core/denoiser/ReBLUR/scheduler/include/NRD.h"
 #include <nlohmann/json.hpp>
 #include "math/half.h"
 #include <cstddef>
 #include <cstring>
 #include <sstream>
 
-// Replay exact NRD inputs from RTXPT PrepareInputs or Corona's Pack boundary.
-// The replay never reconstructs guides or runs Pack/Unpack conversions.
+// This fixture consumes exact post-PrepareInputs RTXPT texture bytes. It never
+// reconstructs Corona guides or runs the Corona Pack/Unpack conversions.
 namespace reblur_packed_replay {
 using namespace ocarina;
 using namespace vision::reblur;
@@ -56,26 +56,59 @@ struct Capture {
     std::filesystem::path root;
     uint2 size{};
     uint frames{};
-    std::string source;
 };
 inline Capture open_capture(const std::filesystem::path &root) {
     const auto complete = read_json(root / "capture_complete.json");
     require(complete.at("schema") == 1 && complete.at("first_frame") == 0 &&
         complete.at("plane_execution_order") == Json::array({2, 1, 0}), "unsupported capture protocol");
-    Capture capture{root, {}, complete.at("frames").get<uint>(),
-        complete.value("source", "captured RTXPT D3D12")};
+    Capture capture{root, {}, complete.at("frames").get<uint>()};
     require(capture.frames && complete.at("last_frame").get<uint>() == capture.frames - 1u,
         "capture sequence is incomplete");
     const auto layout = read_json(root / "settings_layout.json");
-    const auto expected = settings_layout();
-    for (const auto &[key, value] : expected.items()) {
-        if (value.is_object()) {
-            for (const auto &[field, offset] : value.items())
-                require(layout.at(key).at(field) == offset, "NRD ABI offset mismatch: " + key + "." + field);
-        } else {
-            require(layout.at(key) == value, "NRD ABI size mismatch: " + key);
-        }
-    }
+    require(layout.at("common_sizeof") == sizeof(nrd::CommonSettings) &&
+        layout.at("reblur_sizeof") == sizeof(nrd::ReblurSettings), "NRD settings ABI size mismatch");
+#define REPLAY_COMMON_OFFSET(field) require(layout.at("common_offsets").at(#field) == offsetof(nrd::CommonSettings, field), "CommonSettings ABI offset mismatch: " #field)
+    REPLAY_COMMON_OFFSET(viewToClipMatrix); REPLAY_COMMON_OFFSET(viewToClipMatrixPrev);
+    REPLAY_COMMON_OFFSET(worldToViewMatrix); REPLAY_COMMON_OFFSET(worldToViewMatrixPrev);
+    REPLAY_COMMON_OFFSET(worldPrevToWorldMatrix); REPLAY_COMMON_OFFSET(motionVectorScale);
+    REPLAY_COMMON_OFFSET(cameraJitter); REPLAY_COMMON_OFFSET(cameraJitterPrev);
+    REPLAY_COMMON_OFFSET(resourceSize); REPLAY_COMMON_OFFSET(resourceSizePrev);
+    REPLAY_COMMON_OFFSET(rectSize); REPLAY_COMMON_OFFSET(rectSizePrev);
+    REPLAY_COMMON_OFFSET(viewZScale); REPLAY_COMMON_OFFSET(timeDeltaBetweenFrames);
+    REPLAY_COMMON_OFFSET(denoisingRange); REPLAY_COMMON_OFFSET(disocclusionThreshold);
+    REPLAY_COMMON_OFFSET(disocclusionThresholdAlternate); REPLAY_COMMON_OFFSET(cameraAttachedReflectionMaterialID);
+    REPLAY_COMMON_OFFSET(strandMaterialID); REPLAY_COMMON_OFFSET(strandThickness);
+    REPLAY_COMMON_OFFSET(splitScreen); REPLAY_COMMON_OFFSET(printfAt); REPLAY_COMMON_OFFSET(debug);
+    REPLAY_COMMON_OFFSET(rectOrigin); REPLAY_COMMON_OFFSET(frameIndex); REPLAY_COMMON_OFFSET(accumulationMode);
+    REPLAY_COMMON_OFFSET(isMotionVectorInWorldSpace); REPLAY_COMMON_OFFSET(isHistoryConfidenceAvailable);
+    REPLAY_COMMON_OFFSET(isDisocclusionThresholdMixAvailable); REPLAY_COMMON_OFFSET(isBaseColorMetalnessAvailable);
+    REPLAY_COMMON_OFFSET(enableValidation);
+#undef REPLAY_COMMON_OFFSET
+#define REPLAY_METHOD_OFFSET(field) require(layout.at("reblur_offsets").at(#field) == offsetof(nrd::ReblurSettings, field), "ReblurSettings ABI offset mismatch: " #field)
+    REPLAY_METHOD_OFFSET(hitDistanceParameters); REPLAY_METHOD_OFFSET(antilagSettings);
+    REPLAY_METHOD_OFFSET(maxAccumulatedFrameNum); REPLAY_METHOD_OFFSET(maxFastAccumulatedFrameNum);
+    REPLAY_METHOD_OFFSET(maxStabilizedFrameNum); REPLAY_METHOD_OFFSET(historyFixFrameNum);
+    REPLAY_METHOD_OFFSET(historyFixBasePixelStride); REPLAY_METHOD_OFFSET(diffusePrepassBlurRadius);
+    REPLAY_METHOD_OFFSET(specularPrepassBlurRadius); REPLAY_METHOD_OFFSET(minHitDistanceWeight);
+    REPLAY_METHOD_OFFSET(minBlurRadius); REPLAY_METHOD_OFFSET(maxBlurRadius);
+    REPLAY_METHOD_OFFSET(lobeAngleFraction); REPLAY_METHOD_OFFSET(roughnessFraction);
+    REPLAY_METHOD_OFFSET(responsiveAccumulationRoughnessThreshold); REPLAY_METHOD_OFFSET(planeDistanceSensitivity);
+    REPLAY_METHOD_OFFSET(specularProbabilityThresholdsForMvModification); REPLAY_METHOD_OFFSET(fireflySuppressorMinRelativeScale);
+    REPLAY_METHOD_OFFSET(checkerboardMode); REPLAY_METHOD_OFFSET(hitDistanceReconstructionMode);
+    REPLAY_METHOD_OFFSET(enableAntiFirefly); REPLAY_METHOD_OFFSET(enablePerformanceMode);
+    REPLAY_METHOD_OFFSET(minMaterialForDiffuse); REPLAY_METHOD_OFFSET(minMaterialForSpecular);
+    REPLAY_METHOD_OFFSET(usePrepassOnlyForSpecularMotionEstimation);
+#undef REPLAY_METHOD_OFFSET
+    require(layout.at("hit_distance_parameters_sizeof") == sizeof(nrd::HitDistanceParameters) &&
+        layout.at("antilag_settings_sizeof") == sizeof(nrd::ReblurAntilagSettings), "nested NRD settings ABI size mismatch");
+#define REPLAY_NESTED_OFFSET(group, type, field) require(layout.at(group).at(#field) == offsetof(type, field), "nested NRD settings ABI offset mismatch: " #field)
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, A);
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, B);
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, C);
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, D);
+    REPLAY_NESTED_OFFSET("antilag_settings_offsets", nrd::ReblurAntilagSettings, luminanceSigmaScale);
+    REPLAY_NESTED_OFFSET("antilag_settings_offsets", nrd::ReblurAntilagSettings, luminanceSensitivity);
+#undef REPLAY_NESTED_OFFSET
     const auto first = read_record<nrd::CommonSettings>(plane_path(root, 0u, 2u) / "common_settings.bin");
     capture.size = make_uint2(first.resourceSize[0], first.resourceSize[1]);
     require(capture.size.x && capture.size.y, "empty capture dimensions");
@@ -246,7 +279,7 @@ inline void run(Device &device, Stream &stream, uint warmup, uint pause_ms) {
         {"output_frame_count", validate_all_frames ? capture.frames : 1u},
         {"pacing", {{"mode", "minimum_frame_start_interval"}, {"milliseconds", pause_ms}}},
         {"timing_scope", "REBLUR-NRD only; packed uploads/readbacks and empty boundary dispatches excluded"},
-        {"reference", capture.source + " packed output decoded to linear RGB and normalized hit distance"},
+        {"reference", "captured RTXPT D3D12 packed output decoded to linear RGB and normalized hit distance"},
         {"tolerance", {{"absolute", .001}, {"relative", .002}}}, {"oracles", oracle}, {"mismatch_components", mismatches}};
     std::ofstream metadata(output / "packed_replay.json"); metadata << report.dump(2) << '\n';
     require(bool(metadata), "cannot write packed replay metadata");

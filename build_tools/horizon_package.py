@@ -16,11 +16,10 @@ import subprocess
 import sys
 
 from build_tools.build_environment import visual_studio_environment
-from build_tools.file_lock import file_lock
 from build_tools.workflow import configuration_slug, run_command
 
 
-PACKAGE_LAYOUT_VERSION = 3
+PACKAGE_LAYOUT_VERSION = 2
 
 
 def _source_state(horizon_root: Path) -> dict[str, str]:
@@ -50,38 +49,16 @@ def _stamp_path(package_root: Path) -> Path:
     return package_root / "stamp.json"
 
 
-def _required_artifacts(prefix: Path) -> tuple[Path, ...]:
-    config = prefix / "lib" / "cmake" / "Horizon"
-    generator = "ocarina_shader_header.exe" if sys.platform == "win32" else "ocarina_shader_header"
-    # The deployment helper silently skips absent builtins. Detect missing modules
-    # before the hosts inherit a broken runtime from an otherwise usable package.
-    builtins = prefix / "bin" / "slang"
-    return (
-        config / "HorizonConfig.cmake",
-        config / "HorizonTargets.cmake",
-        config / "OcarinaShaderLibrary.cmake",
-        prefix / "bin" / generator,
-        prefix / "include" / "Horizon.h",
-        builtins / "slang_device_math.slang",
-        builtins / "slang_device_resource.slang",
-        builtins / "slang_software_bvh.slang",
-        builtins / "tinybvh_cwbvh.slang",
-    )
-
-
 def _package_is_current(package_root: Path, state: dict[str, str], configuration: str) -> bool:
     stamp = _stamp_path(package_root)
-    if not stamp.is_file() or not all(p.is_file() for p in _required_artifacts(package_root / "prefix")):
+    config_file = package_root / "prefix" / "lib" / "cmake" / "Horizon" / "HorizonConfig.cmake"
+    if not stamp.is_file() or not config_file.is_file():
         return False
     try:
         recorded = json.loads(stamp.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return (
-        isinstance(recorded, dict)
-        and recorded.get("source") == state
-        and recorded.get("configuration") == configuration
-    )
+    return recorded.get("source") == state and recorded.get("configuration") == configuration
 
 
 def ensure_horizon_package(repo_root: Path, configuration: str) -> Path:
@@ -94,13 +71,6 @@ def ensure_horizon_package(repo_root: Path, configuration: str) -> Path:
             "Run 'git submodule update --init --recursive --depth 1' first."
         )
     package_root = horizon_package_root(repo_root, configuration)
-    # All target families for one configuration share the same build tree and prefix.
-    with file_lock(package_root / "install.lock", timeout=3600):
-        return _ensure_package_locked(repo_root, configuration, package_root)
-
-
-def _ensure_package_locked(repo_root: Path, configuration: str, package_root: Path) -> Path:
-    horizon_root = repo_root / "Horizon"
     prefix = package_root / "prefix"
     state = _source_state(horizon_root)
     if _package_is_current(package_root, state, configuration):
@@ -108,6 +78,7 @@ def _ensure_package_locked(repo_root: Path, configuration: str, package_root: Pa
         return prefix
 
     build_dir = package_root / "build"
+    package_root.mkdir(parents=True, exist_ok=True)
     environment = visual_studio_environment()
     cmake = shutil.which("cmake") or "cmake"
     ninja = shutil.which("ninja")
@@ -123,6 +94,7 @@ def _ensure_package_locked(repo_root: Path, configuration: str, package_root: Pa
         "-DHORIZON_DEV_TARGET_FAMILY=engine",
         "-DHORIZON_BUILD_ENGINE=ON",
         "-DHORIZON_BUILD_OCARINA=ON",
+        "-DHORIZON_BUILD_TOOLS=ON",
         "-DHORIZON_BUILD_EXAMPLES=OFF",
         "-DHORIZON_BUILD_TESTS=OFF",
         "-DHORIZON_BUILD_OCARINA_TESTS=OFF",
@@ -142,18 +114,13 @@ def _ensure_package_locked(repo_root: Path, configuration: str, package_root: Pa
          "--target", "HorizonPackageArtifacts"],
         cwd=repo_root, env=environment,
     )
-    # An interrupted installation must not be reused on the next configure.
-    stamp = _stamp_path(package_root)
-    stamp.unlink(missing_ok=True)
     if prefix.exists():
         shutil.rmtree(prefix)
     run_command(
         [cmake, "--install", str(build_dir), "--config", configuration, "--prefix", str(prefix)],
         cwd=repo_root, env=environment,
     )
-    for artifact in _required_artifacts(prefix):
-        if not artifact.is_file():
-            raise RuntimeError(f"Incomplete Horizon installation, missing {artifact}")
+    stamp = _stamp_path(package_root)
     stamp.write_text(
         json.dumps({"source": state, "configuration": configuration, "prefix": str(prefix)}, indent=2),
         encoding="utf-8",

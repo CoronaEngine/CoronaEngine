@@ -33,8 +33,8 @@ struct GpuSubmissionState {
 
 // Records dependent compute/copy work until a CPU consumer needs its result.
 // Callers must keep host upload contents immutable until flush() returns and
-// keep the state of pending producer views valid. Recorded dispatches retain
-// their pipelines and buffer resources until submission completes.
+// retain their kernel objects through recording and execution. Horizon retains
+// the buffer resources referenced by the recorded commands/submission.
 class GpuSubmissionBatch {
    public:
     GpuSubmissionBatch() = default;
