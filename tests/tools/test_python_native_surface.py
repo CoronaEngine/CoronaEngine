@@ -2,9 +2,9 @@
 
 There are two Python surfaces and no third: the host support entries the embedded runtime calls,
 and the process-wide dynamic registry, which the native module re-exports as namespaces
-(``CoronaEngine.scene.create``) and the MCP tools reach through ``bridge.call``. The archive layer
-is pure Python and never touches either.
+and reflected objects consumed by the MCP tools.
 """
+import ast
 from pathlib import Path
 import re
 import sys
@@ -18,8 +18,6 @@ SRC = ROOT / "src"
 MODULE = ROOT / "src/host/script/python/corona_engine_module.cpp"
 LOADER = "embedded_python/host/native.py"
 MCP_DIR = ROOT / "embedded_python/mcp_server"
-SDK_BRIDGE = ROOT / "src/host/scene_bridge/scene_bridge.cpp"
-EDITOR_BRIDGE = ROOT / "src/host/editor_bridge/editor_bridge.cpp"
 
 # A file binds into the module if it declares a module-level `m.def("name"`, a
 # `nb::class_<T>(<owner>, "Name")` or a submodule. `NB_MODULE(CoronaEngine, m)` is the only
@@ -84,25 +82,6 @@ def _surface() -> tuple[dict[str, int], list[str], dict[str, str]]:
     return classes, functions, submodule_vars
 
 
-def _called_by_python() -> set[str]:
-    names = set()
-    for path in sorted(MCP_DIR.glob("*.py")):
-        text = path.read_text(encoding="utf-8")
-        names.update(re.findall(r'call\(\s*"([\w.]+)"', text))
-    return names
-
-
-def _registered_by_sdk_bridge() -> set[str]:
-    names = set()
-    for path in (SDK_BRIDGE, EDITOR_BRIDGE):
-        text = path.read_text(encoding="utf-8-sig")
-        # Only explicitly exported functions can be reached through the script ABI.
-        for declaration in re.finditer(r'\.function\(\s*"([\w.]+)"([^;]*);', text):
-            if ".expose_to_scripts()" in declaration[2]:
-                names.add(declaration[1])
-    return names
-
-
 def test_the_binding_is_still_discoverable():
     # A moved or reformatted binding would make the rules below pass over nothing.
     _, functions, _ = _surface()
@@ -148,18 +127,22 @@ def test_the_python_face_does_not_bypass_the_dynamic_registry():
         assert not list(SRC.rglob(retired)), f"{retired} came back"
 
 
-def test_the_mcp_tools_only_call_registered_dynamic_functions():
-    called = _called_by_python()
-    registered = _registered_by_sdk_bridge()
-
-    assert called, "the MCP tools call no dynamic function - did the wrappers change shape?"
-    assert registered, "src/host/scene_bridge registers no dynamic function - did the bridge change?"
-    assert called - registered == set(), (
-        f"the MCP tools call names the bridge does not register: "
-        f"{sorted(called - registered)}")
-    assert {name for name in called
-            if not name.startswith(python_surface.SDK_PREFIXES)} == set(), (
-        f"the MCP tools call outside their namespaces: {sorted(called)}")
+def test_mcp_uses_reflected_objects_without_string_dispatch():
+    paths = sorted(MCP_DIR.glob("*.py"))
+    assert MCP_DIR / "tools.py" in paths
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert node.module != "bridge", path
+                if node.module == "host.native":
+                    assert not {"call", "functions"}.intersection(a.name for a in node.names), path
+            elif isinstance(node, ast.Import):
+                assert all(a.name != "bridge" for a in node.names), path
+            elif isinstance(node, ast.Call):
+                assert ast.unparse(node.func) not in {"native.call", "native.functions"}, path
+                if isinstance(node.func, ast.Attribute):
+                    assert node.func.attr not in {"dynamic_call", "dynamic_functions"}, path
 
 
 def test_the_groups_do_not_overlap():

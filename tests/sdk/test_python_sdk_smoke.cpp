@@ -1,7 +1,7 @@
 // End-to-end: the native module's generated namespaces (`CoronaEngine.scene.create(...)`) drive
 // the real scene SDK through the same dynamic-function registry the CEF bridge installs.
 //
-// The static guard only compares names between `embedded_python/mcp_server` and `scene_bridge.cpp`.
+// Exercise MCP tools against the same reflected objects used by the editor.
 // This test proves the two halves agree on the wire: arguments, JSON shapes, handles and the
 // resulting engine state. It embeds CPython, imports the `CoronaEngine` module exactly as the
 // engine's script host does, and runs the namespace calls against a live engine.
@@ -333,6 +333,52 @@ assert world.actor_count == 1
 import project_service
 from host import native
 native.install(ce)
+
+from mcp_server import tools as mcp
+from errors import BridgeError
+import json
+assert mcp.engine_info() == ce.engine.info()
+assert mcp.scene_list()["scenes"] == ce.scene.list()
+assert mcp.actor_info(sid, aid) == ce.actor.info(sid, aid)
+test_scene = mcp.scene_create("MCP")
+try:
+    assert mcp.scene_info(test_scene)["active_camera"] is None
+    obj = mcp.actor_create(test_scene, "mcp", "mcp-id", {"scale": [2, 3, 4]})
+    mcp.actor_set_transform(test_scene, obj, position=[4, 5, 6])
+    mcp.actor_set_visible(test_scene, obj, False)
+    cam = mcp.camera_create(test_scene, {"pose": {"position": [3, 2, 1], "fov": 51}})
+    mcp.camera_set_pose(test_scene, cam, fov=61)
+    mcp.camera_set_view(test_scene, cam, width=640, height=480)
+    mcp.camera_set_projection(test_scene, cam, near_plane=0.5, mirrored=True)
+    mcp.camera_set_active(test_scene, cam)
+    ce.engine.flush()
+    row = mcp.actor_info(test_scene, obj)
+    assert row["transform"]["scale"] == [2, 3, 4] and row["transform"]["position"] == [4, 5, 6], row
+    assert not row["visible"]
+    assert row == ce.actor.info(test_scene, obj)
+    assert mcp.actor_list(test_scene)["actors"] == ce.actor.list(test_scene)
+    camera_row = mcp.camera_info(test_scene, cam)
+    assert camera_row["pose"]["position"] == [3, 2, 1] and camera_row["pose"]["fov"] == 61
+    assert camera_row == ce.camera.info(test_scene, cam)
+    assert mcp.camera_list(test_scene)["cameras"] == ce.camera.list(test_scene)
+    assert mcp.scene_info(test_scene) == ce.scene.info(test_scene)
+    json.dumps([row, camera_row, mcp.scene_info(test_scene)])
+    for fn, obj_id in [(mcp.actor_destroy, obj), (mcp.camera_destroy, cam)]:
+        try:
+            fn(sid, obj_id)
+        except BridgeError as error:
+            assert error.code == "SERVICE_FAILED"
+        else:
+            raise AssertionError("MCP accepted an object from another scene")
+    mcp.camera_destroy(test_scene, cam)
+    mcp.actor_destroy(test_scene, obj)
+    assert mcp.camera_list(test_scene) == {"cameras": []}
+    assert mcp.actor_list(test_scene) == {"actors": []}
+    if wolf.is_file():
+        model_id = mcp.model_import(test_scene, str(wolf), {"scale": 1.0, "import_flags": 0})
+        ce.scene.get(test_scene).model(model_id).release()
+finally:
+    mcp.scene_destroy(test_scene)
 payload = {"project_root": "", "scene": {
     "name": "typed-project", "environment": {"gravity": [0, -3, 0]},
     "actors": [{"actor_guid": "typed", "name": "Loaded",

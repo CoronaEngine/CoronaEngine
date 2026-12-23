@@ -6,6 +6,7 @@ server, and so does a plain checkout.
 
 import asyncio
 import importlib.util
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,27 +17,6 @@ from fastmcp import Client
 
 from host import native
 from host import mcp as host_mcp
-from mcp_server import tools
-
-
-class FakeModule:
-    def __init__(self, results=None):
-        self.results = dict(results or {})
-        self.calls = []
-        self.__reflection__ = {"functions": self}
-
-    def __getitem__(self, name):
-        return lambda *args: self.invoke(name, *args)
-
-    def invoke(self, name, *args):
-        self.calls.append((name, args))
-        return self.results.get(name)
-
-    def __iter__(self):
-        return iter(self.results)
-
-    def should_stop(self):
-        return False
 
 
 @pytest.fixture(autouse=True)
@@ -54,15 +34,21 @@ def test_the_server_registers_every_tool():
     async def names():
         async with Client(server) as client:
             listed = await client.list_tools()
-            return [tool.name for tool in listed]
+            return {tool.name: tool.input_schema if hasattr(tool, "input_schema") else tool.inputSchema
+                    for tool in listed}
 
-    assert set(asyncio.run(names())) == set(TOOL_NAMES)
+    schemas = asyncio.run(names())
+    assert set(schemas) == set(TOOL_NAMES)
+    assert set(schemas["actor_set_transform"]["required"]) == {"scene", "actor"}
+    assert set(schemas["actor_set_transform"]["properties"]) == {
+        "scene", "actor", "position", "rotation", "scale"}
+    assert schemas["scene_create"]["properties"]["name"]["default"] == ""
 
 
 def test_a_tool_answers_through_the_sdk_bridge():
     from mcp_server.server import build_server
 
-    native.install(FakeModule(results={"scene.create": 5}))
+    native.install(SimpleNamespace(engine=SimpleNamespace(create_scene=lambda name: SimpleNamespace(id=5))))
     server = build_server()
 
     async def call():

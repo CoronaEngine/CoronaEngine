@@ -1,9 +1,4 @@
-"""Build the FastMCP server that fronts the scene SDK.
-
-The server is transport-agnostic; ``host/mcp.py`` runs it over stdio inside the engine's Python
-host. Tool definitions live in ``mcp_server.tools`` and call only ``sdk.*``, so the MCP face and
-the editor share one contract.
-"""
+"""Register the reflected scene tools for the HTTP and stdio MCP transports."""
 
 import logging
 
