@@ -459,7 +459,7 @@ public:
      "node_tab" : {}
  }
  */
-class PrincipledBSDF final : public Material {
+class PrincipledBSDF final : public Material, public gi_principled::ReceiverLayers {
 public:
 #define VS_MAKE_LOBE_TYPE(Type) E##Type
 #define VS_MAKE_LOBE_NAME(Type) #Type
@@ -549,6 +549,10 @@ public:
 
     explicit PrincipledBSDF(const MaterialDesc &desc)
         : Material(desc), two_sided_(desc["two_sided"].as_bool(false)) {}
+
+    [[nodiscard]] bool uses_sheen_or_coat() const noexcept override {
+        return switches_[ESheen] || switches_[ECoat];
+    }
 
     void initialize_slots(const vision::Material::Desc &desc) noexcept override {
         Material::initialize_slots(desc);

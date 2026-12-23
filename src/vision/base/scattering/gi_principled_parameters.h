@@ -3,6 +3,14 @@
 #include "base/color/spectrum.h"
 
 namespace vision::gi_principled {
+// Inspect the active lobe switches, including manual edits, without
+// assuming that a numeric zero in a material slot disabled its layer.
+struct ReceiverLayers {
+    [[nodiscard]] virtual bool uses_sheen_or_coat() const noexcept = 0;
+protected:
+    ~ReceiverLayers() = default;
+};
+
 // Lexical shader-compilation bridge, enabled only by ReSTIR GI. Env is shared
 // across material/plugin DLLs; no process/thread-local state can leak between
 // their separate copies. Ordinary PT/DI never install these keys.

@@ -14,6 +14,10 @@ struct ReSTIRGIPTSurface {
     array<uint, 22> words{};
 };
 static_assert(sizeof(ReSTIRGIPTSurface) == 88u);
+struct ReSTIRGIBaseSurface {
+    array<uint, 18> words{};
+};
+static_assert(sizeof(ReSTIRGIBaseSurface) == 72u);
 // Explicit validation only, never allocated by normal rendering.
 struct ReSTIRGIPTReference {
     array<float4, 13> fields{};
@@ -22,9 +26,27 @@ struct ReSTIRGIPTReference {
 static_assert(sizeof(ReSTIRGIPTReference) == 256u);
 }
 OC_STRUCT(vision, ReSTIRGIPTSurface, words) {};
+OC_STRUCT(vision, ReSTIRGIBaseSurface, words) {};
 OC_STRUCT(vision, ReSTIRGIPTReference, fields, identity, metadata, hit_words) {};
 
 namespace vision::restir_gi {
+// With both optional layers off, begin_material leaves their tint (10,11)
+// and weight/roughness (15,16) words zero. Keep all other encodings intact.
+inline constexpr array<uint, 18> BaseSurfaceWords{
+    0u, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 12u, 13u, 14u, 17u, 18u, 19u, 20u, 21u};
+
+[[nodiscard]] inline ReSTIRGIBaseSurfaceVar compact_surface(const ReSTIRGIPTSurfaceVar &p) noexcept {
+    ReSTIRGIBaseSurfaceVar result;
+    for (uint i = 0u; i < BaseSurfaceWords.size(); ++i) result.words[i] = p.words[BaseSurfaceWords[i]];
+    return result;
+}
+[[nodiscard]] inline ReSTIRGIPTSurfaceVar expand_surface(const ReSTIRGIBaseSurfaceVar &p) noexcept {
+    ReSTIRGIPTSurfaceVar result;
+    for (uint i : {10u, 11u, 15u, 16u}) result.words[i] = 0u;
+    for (uint i = 0u; i < BaseSurfaceWords.size(); ++i) result.words[BaseSurfaceWords[i]] = p.words[i];
+    return result;
+}
+
 [[nodiscard]] inline Float2 standard_oct(const Float3 &normal) noexcept {
     Float3 n = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
     Float2 wrapped = (1.f - abs(n.yx())) * select(n.xy().decay() >= make_float2(0.f), Float2{make_float2(1.f)}, Float2{make_float2(-1.f)});

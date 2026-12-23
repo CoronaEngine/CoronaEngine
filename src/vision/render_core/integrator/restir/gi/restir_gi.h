@@ -74,7 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    static constexpr auto runtime_suffix = " [restir-gi-runtime-v14]";
+    static constexpr auto runtime_suffix = " [restir-gi-runtime-v16]";
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>(string{"ReSTIRGI::radiance_"} + runtime_suffix)};
     RegistrableBuffer<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
@@ -101,7 +101,8 @@ class ReSTIRGI final : public ReSTIR {
 
     RegistrableBuffer<ReSTIRGIStorage> reservoirs_{pipeline()->bindless_array()};
     RegistrableBuffer<float2> neighbors_{pipeline()->bindless_array()};
-    RegistrableBuffer<ReSTIRGIPTSurface> surfaces_{pipeline()->bindless_array()};
+    RegistrableBuffer<uint> surfaces_{pipeline()->bindless_array()};
+    bool compact_receivers_{};
     RegistrableBuffer<ReSTIRGIPTReference> references_{pipeline()->bindless_array()};
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
     Shader<void(GIParam, uint, uint2)> spatial_shader_;
@@ -137,8 +138,9 @@ private:
     void prepare_native_reblur_buffers() noexcept;
 
     [[nodiscard]] static TSampler &sampler() noexcept { return renderer().sampler(); }
-    void prepare_reuse_buffers() noexcept;
+    void prepare_reuse_buffers(bool layout_changed) noexcept;
     void allocate_reservoirs() noexcept;
+    void allocate_receivers() noexcept;
     void resize_reuse_buffers(uint2 resolution) noexcept;
     void reset_history() noexcept;
     void compile_denoiser_passes() noexcept;

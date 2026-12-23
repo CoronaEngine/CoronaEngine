@@ -263,12 +263,21 @@ void ReSTIRGI::initialize(const Uint &frame, const Uint2 &pixel) const noexcept 
 restir_gi::PTSurfaceView ReSTIRGI::read_pt_surface(const Uint &index, const Uint &frame, bool previous) const noexcept {
     Uint plane = select((frame & 1u) == 0u, 1u, 0u);
     if (previous) plane = 1u - plane;
+    if (compact_receivers_) {
+        auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIBaseSurface>(surfaces_.index_var() + plane);
+        return restir_gi::unpack_pt_surface(restir_gi::expand_surface(buffer.read(index)));
+    }
     auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIPTSurface>(surfaces_.index_var() + plane);
     return restir_gi::unpack_pt_surface(buffer.read(index));
 }
 void ReSTIRGI::write_pt_surface(const Uint &index, const restir_gi::PTSurfaceView &surface) const noexcept {
     auto packed = restir_gi::pack_pt_surface(surface);
     Uint plane = select((frame_index() & 1u) == 0u, 1u, 0u);
+    if (compact_receivers_) {
+        auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIBaseSurface>(surfaces_.index_var() + plane);
+        buffer.write(index, restir_gi::compact_surface(packed));
+        return;
+    }
     auto buffer = pipeline()->bindless_array().buffer_var<ReSTIRGIPTSurface>(surfaces_.index_var() + plane);
     buffer.write(index, packed);
     if (references_.has_registered()) {
@@ -700,17 +709,24 @@ void ReSTIRGI::allocate_reservoirs() noexcept {
     reservoirs_.view(shared ? history : 0u).upload_immediately(empty.data());
 }
 
+void ReSTIRGI::allocate_receivers() noexcept {
+    const size_t stride = compact_receivers_ ? sizeof(ReSTIRGIBaseSurface) : sizeof(ReSTIRGIPTSurface);
+    const size_t count = size_t(extent_.x) * extent_.y * (stride / sizeof(uint));
+    const bool surface_registered = surfaces_.has_registered();
+    surfaces_.super() = device().create_buffer<uint>(count * 2u, compact_receivers_
+        ? "ReSTIR GI Principled receiver72 x2" : "ReSTIR GI Principled receiver88 x2");
+    surfaces_.register_self(0u, count);
+    if (surface_registered) surfaces_.register_view_index(1u, count, count);
+    else surfaces_.register_view(count, count);
+    vector<uint> empty_surfaces(count * 2u);
+    surfaces_.upload_immediately(empty_surfaces.data());
+}
+
 void ReSTIRGI::resize_reuse_buffers(uint2 resolution) noexcept {
     extent_ = resolution;
     const uint count = resolution.x * resolution.y;
     allocate_reservoirs();
-    const bool surface_registered = surfaces_.has_registered();
-    surfaces_.super() = device().create_buffer<ReSTIRGIPTSurface>(count * 2u, "ReSTIR GI Principled receiver88 x2");
-    surfaces_.register_self(0u, count);
-    if (surface_registered) surfaces_.register_view_index(1u, count, count);
-    else surfaces_.register_view(count, count);
-    vector<ReSTIRGIPTSurface> empty_surfaces(count * 2u);
-    surfaces_.upload_immediately(empty_surfaces.data());
+    allocate_receivers();
     const char *validation = std::getenv("VISION_GI_PT_VALIDATE_OUTPUT");
     if (validation && *validation) {
         references_.super() = device().create_buffer<ReSTIRGIPTReference>(count, "GI validation original Interaction only");
@@ -719,10 +735,14 @@ void ReSTIRGI::resize_reuse_buffers(uint2 resolution) noexcept {
     reset_history();
 }
 
-void ReSTIRGI::prepare_reuse_buffers() noexcept {
+void ReSTIRGI::prepare_reuse_buffers(bool layout_changed) noexcept {
     const uint2 resolution = pipeline()->resolution();
-    if (!reservoirs_.has_registered() || extent_.x != resolution.x || extent_.y != resolution.y)
+    if (!reservoirs_.has_registered() || extent_.x != resolution.x || extent_.y != resolution.y) {
         resize_reuse_buffers(resolution);
+    } else if (layout_changed) {
+        allocate_receivers();
+        reset_history();
+    }
     if (!neighbors_.has_registered()) {
         vector<float2> values;
         values.reserve(8192u);
@@ -971,9 +991,19 @@ void ReSTIRGI::compile(bool refresh_lighting) noexcept {
     if (native_reblur_enabled_) prepare_native_reblur_buffers();
     if (!restir_gi_materials_) restir_gi_materials_ = make_shared<restir_gi::StandardMaterialInputs>();
     restir_gi_materials_->prepare();
+    bool compact = !std::getenv("VISION_GI_PT_VALIDATE_OUTPUT") && !std::getenv("VISION_EVAL_DEBUG_DIR");
+    if (compact) {
+        scene().materials().for_each_instance([&](const SP<Material> &material) {
+            const auto *layers = dynamic_cast<const gi_principled::ReceiverLayers *>(material.get());
+            if (!layers || layers->uses_sheen_or_coat()) compact = false;
+        });
+    }
+    // A topology edit at the same extent can change the live lobe set.
+    const bool layout_changed = compact != compact_receivers_;
     // A whole-pipeline compile can follow light or topology replacement.
     // Revalidate lights and rebuild the diagnostic buffers after the scene is rebound.
-    if (refresh_lighting || !restir_gi_lights_) {
+    const bool refresh = refresh_lighting || !restir_gi_lights_;
+    if (refresh) {
         if (!restir_gi_lights_) restir_gi_lights_ = make_shared<restir_gi::NativeLightSampler>();
         try {
             restir_gi_lights_->prepare();
@@ -982,13 +1012,20 @@ void ReSTIRGI::compile(bool refresh_lighting) noexcept {
             restir_gi_lights_.reset();
             return;
         }
-        prepare_reuse_buffers();
+    }
+    if (refresh || layout_changed) {
+        compact_receivers_ = compact;
+        prepare_reuse_buffers(layout_changed);
         // These buffers register bindless views after the pipeline's prepare-time upload.
         pipeline()->upload_bindless_array();
     }
     // Shared Fill and Final capture DI buffers once DI has prepared its lights.
     if (!native_reblur_enabled()) compile_initial_samples();
-    OC_INFO("GI receiver evaluation: full Principled six-lobe MaterialEvaluator, packed 88B receiver, 36B sampled numeric parameters");
+    if (compact_receivers_) {
+        OC_INFO("GI receiver evaluation: inactive Sheen and Coat, packed 72B receiver, 20B sampled numeric parameters");
+    } else {
+        OC_INFO("GI receiver evaluation: full Principled six-lobe MaterialEvaluator, packed 88B receiver, 36B sampled numeric parameters");
+    }
     compile_temporal();
     // With shared planes, DI finishes compilation once its resources are bound.
     if (!native_reblur_enabled()) compile_spatial();
@@ -1654,7 +1691,7 @@ void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
                        unsupported_backend_, backend_error_, path_work_counters_, restir_gi_proposals_, restir_gi_bypass_, restir_gi_lights_, restir_gi_materials_,
                        restir_gi_prefix_planes_, restir_gi_prefix_headers_, restir_gi_prefix_stable_, restir_gi_prefix_aux_, restir_gi_prefix_build_, restir_gi_initial_samples_,
                        native_reblur_enabled_, native_reblur_diffuse_, native_reblur_specular_, native_reblur_motion_y_,
-                       reservoirs_, neighbors_, surfaces_, references_, extent_, temporal_shader_, spatial_shader_,
+                       reservoirs_, neighbors_, surfaces_, compact_receivers_, references_, extent_, temporal_shader_, spatial_shader_,
                        pt_validation_, pt_validation_output_, pt_validation_pending_, previous_frame_, previous_jitter_)
 }
 
