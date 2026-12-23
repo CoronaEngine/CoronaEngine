@@ -1,8 +1,7 @@
-"""The one native boundary: module loading, dynamic calls and the host stop flag.
+"""Native module loading, generated reflection bindings and host controls.
 
-``dynamic_call`` reads the same process-wide registry the CEF layer reads, so a function added
-to ``src/host/scene_bridge`` is reachable from Python without a second binding list. Nothing here
-caches that registry, retries a call, or invents a schema.
+Look up the module's current binding index on each call. A refresh replaces the
+index together with its namespaces and invalidates retired registrations.
 
 A missing module is not an import error: ``main`` must stay importable on a machine without the
 engine. It becomes a typed refusal at the point of use.
@@ -66,26 +65,24 @@ def require():
     return module
 
 
+def _bindings():
+    reflection = getattr(require(), "__reflection__", None)
+    if reflection is None or "functions" not in reflection:
+        raise BridgeError("NATIVE_UNAVAILABLE", "the CoronaEngine reflection bindings are unavailable")
+    return reflection["functions"]
+
+
 def call(name, *args):
-    """Invoke a registered dynamic function; native errors propagate unchanged."""
-    module = require()
-    dynamic_call = getattr(module, "dynamic_call", None)
-    if not callable(dynamic_call):
-        raise BridgeError(
-            "NATIVE_UNAVAILABLE",
-            "the CoronaEngine module has no dynamic_call; the scene SDK bridge is not installed")
-    return dynamic_call(name, *args)
+    """Use the same callable as the generated Python namespace."""
+    try:
+        binding = _bindings()[name]
+    except KeyError:
+        raise ValueError(f"unknown function: {name}") from None
+    return binding(*args)
 
 
 def functions():
-    """Names in the dynamic registry right now; never cached, ``install()`` can change it."""
-    module = require()
-    available = getattr(module, "dynamic_functions", None)
-    if not callable(available):
-        raise BridgeError(
-            "NATIVE_UNAVAILABLE",
-            "the CoronaEngine module has no dynamic_functions; the scene SDK bridge is not installed")
-    return list(available())
+    return list(_bindings())
 
 
 def should_stop():

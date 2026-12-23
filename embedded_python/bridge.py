@@ -1,6 +1,6 @@
 """The only place native exceptions become business codes.
 
-``call`` / ``available`` reach the process-wide dynamic registry from Python. Editor scripts use
+``call`` / ``available`` use the generated reflection bindings. Editor scripts use
 the namespaces the native module generates (``CoronaEngine.scene.create(...)``); this module is
 for Python code that wants the coded ``BridgeError`` instead of the raw native exception.
 """

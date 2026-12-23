@@ -212,12 +212,16 @@ def _build(module, types, functions, previous, previous_classes):
             leaf = method["name"].split(".")[-1]
             if _identifier(leaf) and leaf != "_native":
                 setattr(cls, leaf, function(method))
-    for info in functions:
-        publish(info["name"], function(info))
+    # The flat index and dotted namespaces share exactly the same callables.
+    # Keep non-identifier names available to string-based tools as well.
+    bindings = {info["name"]: function(info) for info in functions}
+    for name, binding in bindings.items():
+        publish(name, binding)
     for name, value in previous.items():
         if name not in exports and vars(module).get(name) is value:
             delattr(module, name)
     vars(module).update(exports)
+    module.__reflection__ = MappingProxyType({"functions": MappingProxyType(bindings)})
     return exports, unpack, classes
 
 

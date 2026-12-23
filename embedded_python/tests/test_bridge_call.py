@@ -14,15 +14,19 @@ class FakeModule:
         self.functions = list(functions)
         self.error = error
         self.stop = stop
+        self.__reflection__ = {"functions": self}
 
-    def dynamic_call(self, name, *args):
+    def __getitem__(self, name):
+        return lambda *args: self.invoke(name, *args)
+
+    def invoke(self, name, *args):
         self.calls.append((name, args))
         if self.error is not None:
             raise self.error
         return self.results.get(name)
 
-    def dynamic_functions(self):
-        return list(self.functions)
+    def __iter__(self):
+        return iter(self.functions)
 
     def should_stop(self):
         return bool(self.stop)
@@ -33,6 +37,23 @@ def clean_native():
     native.reset()
     yield
     native.reset()
+
+
+def test_calls_use_the_current_generated_binding_without_dynamic_dispatch():
+    class Module:
+        __reflection__ = {"functions": {"scene.create": lambda name: "created " + name}}
+
+        def dynamic_call(self, *args):
+            raise AssertionError("unexpected dynamic lookup")
+
+    module = Module()
+    native.install(module)
+    assert call("scene.create", "main") == "created main"
+    assert available() == ["scene.create"]
+    module.__reflection__ = {"functions": {"scene.create": lambda name: "new " + name}}
+    assert call("scene.create", "main") == "new main"
+    with pytest.raises(BridgeError, match="unknown function"):
+        call("actor.missing")
 
 
 def test_a_call_forwards_the_registered_name_and_arguments():
@@ -57,7 +78,7 @@ def test_a_missing_module_is_native_unavailable():
     assert error.value.code == "NATIVE_UNAVAILABLE"
 
 
-def test_a_module_without_dynamic_call_is_native_unavailable():
+def test_a_module_without_reflection_is_native_unavailable():
     native.install(object())
 
     with pytest.raises(BridgeError) as error:

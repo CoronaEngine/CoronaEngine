@@ -11,15 +11,19 @@ class FakeModule:
         self.results = dict(results or {})
         self.calls = []
         self.error = error
+        self.__reflection__ = {"functions": self}
 
-    def dynamic_call(self, name, *args):
+    def __getitem__(self, name):
+        return lambda *args: self.invoke(name, *args)
+
+    def invoke(self, name, *args):
         self.calls.append((name, args))
         if self.error is not None:
             raise self.error
         return self.results.get(name)
 
-    def dynamic_functions(self):
-        return list(self.results)
+    def __iter__(self):
+        return iter(self.results)
 
     def should_stop(self):
         return False
@@ -45,7 +49,7 @@ def module():
     return module
 
 
-def test_engine_info_forwards_the_dynamic_call(module):
+def test_engine_info_forwards_the_bound_call(module):
     assert tools.engine_info() == {
         "version": "0.5.0", "initialized": True, "should_exit": False}
     assert module.calls == [("engine.info", ())]

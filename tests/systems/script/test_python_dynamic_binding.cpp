@@ -271,6 +271,14 @@ except AttributeError:
     pass
 else:
     raise AssertionError('wrote read-only property')
+assert ce.__reflection__["functions"]["sum"] is ce.sum
+assert ce.__reflection__["functions"]["demo.point"] is ce.demo.point
+try:
+    ce.__reflection__["functions"]["sum"] = None
+except TypeError:
+    pass
+else:
+    raise AssertionError("writable reflection index")
 old_sum = ce.sum
 )py") == 0,
           "reflected Python types, methods and signatures");
@@ -310,6 +318,7 @@ else:
     Corona::Script::Python::refresh_dynamic_bindings();
     check(PyRun_SimpleString(R"py(
 assert not hasattr(ce, 'sum') and not hasattr(ce, 'demo')
+assert 'sum' not in ce.__reflection__['functions']
 assert ce.ping('ok') == 'pong: ok'
 )py") == 0,
           "remove stale globals and namespaces");
@@ -320,6 +329,7 @@ assert ce.ping('ok') == 'pong: ok'
     Corona::Script::Python::refresh_dynamic_bindings();
     check(PyRun_SimpleString(R"py(
 assert ce.sum() == 42
+assert ce.__reflection__["functions"]["sum"] is ce.sum
 assert old_sum.__reflection_id__ != ce.sum.__reflection_id__
 try:
     old_sum(1)
