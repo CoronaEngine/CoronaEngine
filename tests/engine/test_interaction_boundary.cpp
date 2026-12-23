@@ -289,7 +289,15 @@ void test_optics_command_and_snapshot() {
     }
 
     CHECK(!Corona::optics_row(handle).has_value());
+    Corona::OpticsUpdateCommand material{};
+    material.optics_handle = handle;
+    material.fields = Corona::OpticsField::MaterialOverrides;
+    channel.commands().push(material);
+    CHECK(!Corona::optics_view(handle, false)->visible);
+    CHECK(Corona::optics_view(handle, true)->visible);
+    channel.commands().clear();
     Corona::publish_optics_snapshot();
+    CHECK(Corona::optics_view(handle, false)->visible);
     CHECK(Corona::optics_row(handle).has_value());
     CHECK(Corona::optics_row(handle)->metallic == 0.25f);
     CHECK(Corona::optics_row(handle)->roughness == 0.75f);

@@ -1023,8 +1023,8 @@ bool Actor::visible() const {
     SceneGuard lock(scene_->mutex);
     const auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->optics_handle == 0) return false;
-    const auto view = Corona::optics_view(record->optics_handle);
-    return view ? view->visible : false;
+    const auto view = Corona::optics_view(record->optics_handle, record->visible);
+    return view ? view->visible : record->visible;
 }
 
 Status Actor::set_visible(bool visible) {

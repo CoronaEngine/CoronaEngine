@@ -302,7 +302,8 @@ inline void publish_optics_snapshot() {
 }
 
 /// 有效值 = 快照（已提交）+ 待处理命令（pending）
-[[nodiscard]] inline std::optional<OpticsSnapshotRow> optics_view(EntityId handle) {
+[[nodiscard]] inline std::optional<OpticsSnapshotRow> optics_view(
+    EntityId handle, bool initial_visibility = true) {
     if (handle == 0) {
         return std::nullopt;
     }
@@ -311,6 +312,8 @@ inline void publish_optics_snapshot() {
         if (!view.has_value()) {
             view.emplace();
             view->handle = handle;
+            // A pending material edit can precede the first published snapshot.
+            view->visible = initial_visibility;
         }
         const auto& f = pending->fields;
         if (has_optics_field(f, OpticsField::Visible)) view->visible = pending->visible;
