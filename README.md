@@ -2,7 +2,8 @@
 
 ## 环境要求
 
-当前工作流仅支持 **Windows x64**。
+当前支持 **Windows x64** 与 **Linux x64**：两类平台均可构建并打包 SDK、编辑器、Player Runtime 和游戏项目。
+完整引擎运行仍要求支持 Vulkan 1.4 的显卡驱动；Linux 图形会话还需要可用的 X11 或 Wayland。
 
 | 工具 | 要求 |
 | --- | --- |
@@ -12,6 +13,10 @@
 | Ninja | 工程使用 Ninja Multi-Config。由 pip 安装进 `.venv`，也可复用 PATH 中可用的 Ninja |
 | Visual Studio 或 Build Tools | 安装“使用 C++ 的桌面开发”、MSVC x64/x86 工具集与 Windows SDK |
 | Vulkan 开发组件 | Vulkan-Headers、Vulkan Loader、Volk、VMA 为 `third_party/` 下的 Git submodule，Slang 为固定版本二进制 SDK；默认构建无需安装 Vulkan SDK |
+
+Linux x64 需要 GCC 13+（或支持 C++20 的 Clang）、CMake 4.0+、Ninja，以及 X11/Wayland、
+PulseAudio/ALSA 等开发包；请使用 `-DCORONA_PYTHON=<python3>` 指定带开发头文件和共享库的
+CPython 3.10+（推荐 3.12+；也可使用 CMake 自动补全的固定版本 Python）。
 
 ## 开发工具环境
 
@@ -139,15 +144,19 @@ cmake --build --preset examples-release --parallel 12 --target package-editor-sf
 
 | 目标 | 产物（`build/examples/release/dist/`） |
 | --- | --- |
-| `package-editor` | `CoronaEngine-Editor-0.5.0-win64.zip`（内容在压缩包根目录） |
-| `package-editor-sfx` | `CoronaEngine-Editor-0.5.0-win64-Setup.exe` |
+| `package-editor` | `CoronaEngine-Editor-0.5.0-<平台>.zip`（内容在压缩包根目录；Windows `win64`，Linux `linux-x64`） |
+| `package-editor-sfx` | Windows：`CoronaEngine-Editor-0.5.0-win64-Setup.exe`（Linux 不提供 SFX 目标） |
 
 - `package-editor` 用 CPack 打包 install 组件 `corona-editor`；`package-editor-sfx` 运行
   `build_tools/cmake/corona_editor_sfx.cmake`，调用 7-Zip 生成 SFX 并自检。
-  7-Zip 默认在 `C:/Program Files/7-Zip`，可用 `-DCORONA_SEVEN_ZIP_DIR=<目录>` 指定。
+  7-Zip 默认在 `C:/Program Files/7-Zip`，可用 `-DCORONA_SEVEN_ZIP_DIR=<目录>` 指定；该目标仅 Windows。
 - 选文件规则与旧打包保持一致：白名单、CEF 语言包裁剪、PDB/ILK/导入库/日志排除，并生成
-  `VERSION.txt`、`README-运行说明.txt`、`启动 Corona Engine.cmd` 和 `manifest.json`。
+  `VERSION.txt`、`README-运行说明.txt`、启动脚本（Windows 为 `启动 Corona Engine.cmd`，Linux 为
+  `启动 Corona Engine.sh`）和 `manifest.json`。
   `CabbageEditor/Frontend/node_modules` 只用于构建前端，不进入发行包（运行时读取 `Frontend/dist`）。
+- Linux 包会把引擎、原生模块、Horizon/Slang 运行库与 CEF 运行库一起安装到包根目录，并把 RUNPATH
+  重写为 `$ORIGIN`；CEF/ANGLE 所需的 `libvulkan.so.1` 也随包发布。因此解压后无需设置
+  `LD_LIBRARY_PATH`；`manifest.json` 的 `platform` 为 `linux-x64`。
 - 选项：`CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES=ON` 保留全部 CEF 语言包；
   `CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE=ON`（默认）在找到同配置的 `corona_python_bridge.dll` 时随包发布。
 
@@ -159,7 +168,7 @@ cmake --build --preset examples-release --parallel 12 --target corona_sdk
 cmake --build --preset examples-release --parallel 12 --target package-sdk
 ```
 
-产物是 `build/examples/release/dist/corona-sdk-0.5.0-win64.zip`，解压后的目录就是一个 CMake prefix
+产物是 `build/examples/release/dist/corona-sdk-0.5.0-<平台>.zip`（Windows `win64`，Linux `linux-x64`），解压后的目录就是一个 CMake prefix
 （`bin/`、`include/`、`lib/`）。消费方只需要：
 
 ```cmake
@@ -172,6 +181,9 @@ target_link_libraries(app PRIVATE corona::sdk)
 
 - 只有 `CORONA_SDK_SHARED=ON`（推荐用于发布）的 SDK 包是自包含的：`corona_sdk.dll` 带场景运行时，
   `bin/` 带齐运行时 DLL 与 `slang/` 内建模块，部署时将 `bin/` 的全部内容复制到可执行文件所在目录，保留 `slang/` 子目录。
+- Linux 共享 SDK 在 `lib/libcorona_sdk.so`，`bin/` 带齐所有运行时 `.so` 与 `slang/` 内建模块；
+  `libcorona_sdk.so` 使用 `$ORIGIN/../bin` RUNPATH，同目录运行库使用 `$ORIGIN`，无需额外设置
+  `LD_LIBRARY_PATH`。在 ELF 平台上，`CORONA_SDK_SHARED=ON` 会自动开启 `CMAKE_POSITION_INDEPENDENT_CODE`。
 - 共享 SDK 包只安装纯 C ABI 头 `include/CoronaEngineC.h`（`ce_*` 符号）、导入库和共享库，供外部原生宿主和
   FFI 直接使用；共享 `corona_sdk.dll` 只导出 `ce_*` 符号，不安装 `CoronaEngine.h` 或 `ktm` 头。
   仓库的公开 `include/` 目录也只保留这一个 C ABI 头；C++ SDK 头位于 `src/sdk/CoronaEngine.h`，只在树内使用。
@@ -196,7 +208,9 @@ cmake --preset examples-release
 cmake --build --preset examples-release --parallel 12 --target package-player
 ```
 
-产物是 `build/examples/release/dist/CoronaEngine-Player-0.5.0-win64.zip`。运行时 Python 文件由
+产物是 `build/examples/release/dist/CoronaEngine-Player-0.5.0-<平台>.zip`（Windows `win64`，Linux `linux-x64`）。
+Linux 包使用 `corona_engine`（无 `.exe` 后缀），`runtime-manifest.json` 的 `platform` 为 `linux-x64`，
+可执行文件与共享库使用 `$ORIGIN` 相对 RUNPATH。运行时 Python 文件由
 `build_tools/packaging/player/python-files.txt` 显式列出，避免重新引入编辑器模块。
 
 游戏导出接收 Player Runtime 的 ZIP 或解压目录，以及一个 v2 工程：
@@ -213,7 +227,19 @@ cmake --build --preset examples-release --parallel 12 --target package-player
 - 导出只复制显式白名单：`project.json`、可选的 `game.json`、`scenes/`、`assets/`、`blueprints/`
   和 `ui/`。`.git`、缓存、源码和其他开发文件不会进入游戏包。
 - 导出的清单是 `game.manifest.json`，记录游戏版本、引擎版本、启动场景和工程文件哈希；包内同时
-  带 Player Runtime 的 `runtime-manifest.json`。启动脚本使用 `corona_engine.exe --game game`。
+  带 Player Runtime 的 `runtime-manifest.json`。Windows 启动脚本 `启动游戏.cmd` 使用
+  `corona_engine.exe --game game`；Linux 启动脚本 `启动游戏.sh` 使用 `corona_engine --game game`
+  并保留引擎、共享库与启动脚本的可执行权限：
+
+```bash
+.venv/bin/python build_tools/export_game.py \
+  --project tests/fixtures/wolf_demo \
+  --runtime build/examples/release/dist/CoronaEngine-Player-0.5.0-linux-x64.zip \
+  --out dist/WolfDemo-1.0.0-linux-x64 --version 1.0.0 --zip
+```
+
+  `export_game.py` 会校验 Runtime 的 `platform` 与当前主机一致：
+  Windows 期望 `windows-x64`，Linux x64 期望 `linux-x64`，macOS 期望 `macos-arm64`/`macos-x64`。
 - 游戏 UI 直接读取 `game/ui/index.html`；没有工程 UI 时回退到运行时自带的空白壳页面。游戏模式
   不会替换或修改部署目录里的编辑器页面。
 - 存档和日志写入用户数据目录，Windows 默认为

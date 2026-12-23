@@ -127,6 +127,15 @@ def exercise(lib):
 if __name__ == "__main__":
     path = Path(sys.argv[1]).resolve()
     if path.is_dir():
-        path = path / "bin" / "corona_sdk.dll"
-    with os.add_dll_directory(str(path.parent)):
+        if sys.platform == "win32":
+            path = path / "bin" / "corona_sdk.dll"
+        elif sys.platform == "darwin":
+            path = path / "lib" / "libcorona_sdk.dylib"
+        else:
+            path = path / "lib" / "libcorona_sdk.so"
+    directory = os.add_dll_directory(str(path.parent)) if hasattr(os, "add_dll_directory") else None
+    try:
         exercise(c.CDLL(str(path)))
+    finally:
+        if directory is not None:
+            directory.close()

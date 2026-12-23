@@ -1,4 +1,6 @@
 #include <host/ui/vulk/quad_compositor.h>
+#include <host/ui/ui_vertex.h>
+#include <systems/common/shader_layouts.h>
 
 #include <host/ui/vulk/vulkan_backend.h>  // VulkanBackend::ensure_render_target
 #include <horizon/core/logging.h>
@@ -10,36 +12,6 @@
 #include <vector>
 
 namespace Corona::Systems {
-
-namespace {
-
-// Matches the word offsets used by ui_quad_vert.slang.
-struct QuadVertex {
-    float pos[2]{};
-    float uv[2]{};
-    float color[4]{};
-};
-
-// Packed values for the shared overlay uniforms.
-struct FVec2Upload {
-    float x;
-    float y;
-};
-struct FVec4Upload {
-    float x;
-    float y;
-    float z;
-    float w;
-};
-
-[[nodiscard]] FVec2Upload up2(const ktm::fvec2& v) {
-    return {v.x, v.y};
-}
-[[nodiscard]] FVec4Upload up4(float x, float y, float z, float w) {
-    return {x, y, z, w};
-}
-
-}  // namespace
 
 bool QuadCompositor::ensure_white_texture() {
     if (white_ready_) {
@@ -61,11 +33,11 @@ bool QuadCompositor::ensure_white_texture() {
 bool QuadCompositor::composite(
     std::span<const QuadDraw> quads,
     ViewportRenderResources& res,
-    RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
+    const RasterPipeline<>& pipeline,
     uint32_t target_width,
     uint32_t target_height,
     HardwareImage::Usage render_target_usage) {
-    if (target_width == 0 || target_height == 0 || quads.empty()) {
+    if (target_width == 0 || target_height == 0 || quads.size() > INT32_MAX / 4u) {
         return false;
     }
 
@@ -84,10 +56,9 @@ bool QuadCompositor::composite(
     }
 
     // --- Build merged vertex/index arrays (4 verts + 6 indices per quad) ---
-    std::vector<QuadVertex> vertices;
+    std::vector<UI::DrawVertex> vertices;
     vertices.reserve(quads.size() * 4);
-    // Horizon's indexed draw path consumes 16-bit indices. Each quad uses local
-    // indices, with vertex_offset selecting its vertices in the merged buffer.
+    // Each quad uses local 16-bit indices and a base vertex in the merged buffer.
     std::vector<uint16_t> indices;
     indices.reserve(quads.size() * 6);
 
@@ -106,16 +77,7 @@ bool QuadCompositor::composite(
         const float ca = q.color.w;
 
         auto push_vertex = [&](float px, float py, float pu, float pv) {
-            QuadVertex gv{};
-            gv.pos[0] = px;
-            gv.pos[1] = py;
-            gv.uv[0] = pu;
-            gv.uv[1] = pv;
-            gv.color[0] = cr;
-            gv.color[1] = cg;
-            gv.color[2] = cb;
-            gv.color[3] = ca;
-            vertices.push_back(gv);
+            vertices.push_back({{px, py}, {pu, pv}, {cr, cg, cb, ca}});
         };
 
         push_vertex(x0, y0, u0, v0);  // top-left
@@ -127,15 +89,20 @@ bool QuadCompositor::composite(
         indices.insert(indices.end(), {0u, 1u, 2u, 0u, 2u, 3u});
     }
 
+    if (quads.empty()) {
+        vertices.resize(3);
+        indices = {0, 1, 2};
+    }
+
     // --- Ensure buffer capacity, reallocate only when needed ---
-    const size_t vtx_bytes = vertices.size() * sizeof(QuadVertex);
+    const size_t vtx_bytes = vertices.size() * sizeof(UI::DrawVertex);
     const size_t idx_bytes = indices.size() * sizeof(uint16_t);
 
     if (!res.vertex_buffer || res.vertex_buffer_capacity < vtx_bytes) {
         if (vertices.size() > UINT32_MAX - 256) return false;
         const auto count = static_cast<uint32_t>(vertices.size()) + 256;
-        res.vertex_buffer = HardwareBuffer(count, sizeof(QuadVertex), HardwareBuffer::Usage::VertexBuffer);
-        res.vertex_buffer_capacity = size_t(count) * sizeof(QuadVertex);
+        res.vertex_buffer = HardwareBuffer(count, sizeof(UI::DrawVertex), HardwareBuffer::Usage::VertexBuffer);
+        res.vertex_buffer_capacity = size_t(count) * sizeof(UI::DrawVertex);
         if (!res.vertex_buffer) {
             CFW_LOG_ERROR("QuadCompositor: failed to allocate vertex buffer ({} bytes)", res.vertex_buffer_capacity);
             return false;
@@ -162,15 +129,15 @@ bool QuadCompositor::composite(
         return false;
     }
 
-    pipeline.outColor = res.render_target;
     auto stream = res.executor.stream();
 
     const float fb_w = static_cast<float>(target_width);
     const float fb_h = static_cast<float>(target_height);
-    const ktm::fvec2 scale(2.0f / fb_w, 2.0f / fb_h);
-    const ktm::fvec2 translate(-1.0f, -1.0f);
 
-    int recorded = 0;
+    ::RasterPipeline<>::DrawInfo draw{res.render_target, {}, res.vertex_buffer, res.index_buffer, 6};
+    draw.index32 = false;
+    draw.clearColor = {0, 0, 0, 0};
+    bool recorded = false;
     for (size_t i = 0; i < quads.size(); ++i) {
         const QuadDraw& q = quads[i];
 
@@ -183,6 +150,7 @@ bool QuadCompositor::composite(
             cy1 = std::clamp(q.clip_rect.w, 0.0f, fb_h);
         }
 
+        if (!(cx1 > cx0 && cy1 > cy0) || (q.texture && !*q.texture)) continue;
         const int32_t scissor_x = static_cast<int32_t>(std::floor(cx0));
         const int32_t scissor_y = static_cast<int32_t>(std::floor(cy0));
         const int32_t scissor_w = static_cast<int32_t>(std::ceil(cx1)) - scissor_x;
@@ -191,28 +159,27 @@ bool QuadCompositor::composite(
             continue;
         }
 
-        pipeline.draw.scale = up2(scale);
-        pipeline.draw.translate = up2(translate);
-        pipeline.draw.clipRect = up4(cx0, cy0, cx1, cy1);
-        pipeline.draw.textureIndex = (q.texture ? *q.texture : white_image_).storeSampledDescriptor();
-        const std::array packets{::HeliconRasterPipeline<>::IndirectPacket{
-            .vertexCount=6, .instanceCount=1, .firstIndex=static_cast<uint32_t>(i*6),
-            .baseVertex=static_cast<int32_t>(i*4)}};
-        const auto packet_bytes = sizeof(::HeliconRasterPipeline<>::IndirectPacket);
-        if (res.quad_indirect.size() <= i) res.quad_indirect.emplace_back();
-        auto &indirect = res.quad_indirect[i];
-        if (!indirect || indirect.getElementCount() * indirect.getElementSize() < packet_bytes) {
-            indirect = ::HardwareBuffer(1, packet_bytes, ::HardwareBuffer::Usage::RasterIndirect);
-        }
-        if (!indirect.copyFromData(packets.data(), packet_bytes)) return false;
-        stream << pipeline(res.vertex_buffer, res.index_buffer, indirect, 1, {}, {},
-                           ::RasterPipeline<>::ScissorRect{scissor_x, scissor_y, uint32_t(scissor_w), uint32_t(scissor_h)},
-                           ::RasterPipeline<>::Pass{.loadColor=recorded!=0});
-        ++recorded;
+        const Gpu::Stages::DrawUniforms uniforms{
+            {2.f / fb_w, 2.f / fb_h}, {-1.f, -1.f}, {cx0, cy0, cx1, cy1}};
+        draw.clear = !recorded;
+        draw.firstIndex = static_cast<uint32_t>(i * 6);
+        draw.vertexOffset = static_cast<int32_t>(i * 4);
+        draw.scissor = ::RasterPipeline<>::ScissorRect{
+            scissor_x, scissor_y, uint32_t(scissor_w), uint32_t(scissor_h)};
+        const auto& texture = q.texture ? *q.texture : white_image_;
+        stream << pipeline.drawIndexed(draw, {}, Gpu::Stages::sampledTexture(texture),
+                                       Gpu::Stages::parameterBytes(uniforms));
+        recorded = true;
     }
 
-    if (recorded == 0) {
-        return false;
+    if (!recorded) {
+        // Empty and fully clipped frames must retire the previous overlay. The
+        // zero transform collapses the first triangle, leaving only the clear.
+        draw.clear = true;
+        draw.indexCount = 3;
+        const Gpu::Stages::DrawUniforms empty{};
+        stream << pipeline.drawIndexed(draw, {}, Gpu::Stages::sampledTexture(white_image_),
+                                       Gpu::Stages::parameterBytes(empty));
     }
 
     res.last_receipt = stream << Gpu::commit();

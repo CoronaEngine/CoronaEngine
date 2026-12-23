@@ -70,7 +70,7 @@ def test_ensure_horizon_package_builds_installable_package(tmp_path: Path, monke
     configure = calls[0][0]
     assert "-DCMAKE_POSITION_INDEPENDENT_CODE=ON" in configure
     assert "-DHORIZON_BUILD_OCARINA=ON" in configure
-    assert "-DHORIZON_BUILD_TOOLS=ON" in configure
+    assert not any(arg.startswith("-DHORIZON_BUILD_TOOLS=") for arg in configure)
     assert "-DHORIZON_INSTALL_PACKAGE=ON" in configure
     assert "--target" in calls[1][0]
     assert "HorizonPackageArtifacts" in calls[1][0]

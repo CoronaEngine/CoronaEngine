@@ -1,4 +1,5 @@
 #include "dsl/dsl.h"
+#include <core/gpu_kernel.h>
 #include "gpu_runtime/printer_counter.h"
 #include "gpu_runtime/scene_data.h"
 #ifdef _WIN32
@@ -157,6 +158,11 @@ void check_shared_submission(Device &device) {
         p.data.write(0u, p.data.read(0u) + p.increment);
     };
     auto shader = device.compile(kernel, "vision_shared_dispatch");
+    auto checked = device.create_buffer<uint>(1, "engine dispatch result");
+    Kernel verify = [](BufferVar<uint> input, BufferVar<uint> output) {
+        output.write(0u, input.read(1u) * 2u);
+    };
+    Corona::Gpu::KernelRecorder recorder{compile_kernel(verify, device.capabilities(), "engine_shared_dispatch")};
     uint initial[] = {11u, 41u, 22u};
     auto upload = buffer.upload(initial);
     initial[1] = 0;
@@ -164,27 +170,23 @@ void check_shared_submission(Device &device) {
     std::weak_ptr<int> lifetime = owner;
     vision << std::move(upload) << shader({middle.descriptor(), 1u}).dispatch(1u)
            << retain_until_complete(std::move(owner)) << commit();
-    expect(!lifetime.expired(), "submission must hold resources until completion");
-
-    // Helicon consumes the EDSL allocation directly through the engine queue.
-    HardwareBuffer checked(1u, sizeof(uint), HardwareBuffer::Usage::StorageBuffer);
-    auto allocation = buffer.native();
-    EmbeddedShader::ArrayProxy<uint32_t> input(allocation), output(checked);
-    EmbeddedShader::CompilerOption options;
-    options.compileGLSL = false;
-    options.compileHLSL = false;
-    ComputePipeline verify([&] { output[0] = input[1] + input[1]; }, ktm::uvec3(1), options);
-    Corona::Gpu::Queue engine;
     const auto produced = vision.last_submission();
+    expect(produced.data && !lifetime.expired(), "submission must hold resources until completion");
+
+    // Vision writes a slice. The engine reads the same allocation through its full descriptor.
+    Corona::Gpu::Queue engine;
     engine.wait(produced);
-    auto done = engine << verify(1u) << Corona::Gpu::commit();
+    auto stream = engine.stream();
+    expect(recorder.record(stream, 1u, buffer.descriptor(), checked.descriptor()) == 1,
+           "the engine queue must record one verification dispatch");
+    const auto done = stream << Corona::Gpu::commit();
+    expect(done.data && !lifetime.expired(), "the engine must depend on the live Vision submission");
     vision.wait(done);
     uint result[3]{}, doubled{};
-    vision << buffer.download(result) << synchronize() << commit();
+    vision << checked.download(&doubled) << buffer.download(result) << synchronize() << commit();
     Corona::Gpu::Queue::wait_completed(done);
     Corona::Gpu::Queue::wait_completed(produced);
-    expect(checked.copyToData(&doubled, sizeof(doubled)) && doubled == 84u,
-           "Helicon must wait for the Vision write to the shared buffer");
+    expect(doubled == 84u, "the engine must wait for the Vision write to the shared buffer");
     expect(result[0] == 11u && result[1] == 42u && result[2] == 22u,
            "queued upload and structured buffer arguments must preserve slice offsets");
     expect(lifetime.expired(), "completion must release retained owners");

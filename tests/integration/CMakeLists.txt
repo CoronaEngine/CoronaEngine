@@ -209,9 +209,7 @@ target_link_libraries(corona_ui_multisurface_smoke
     PRIVATE corona_ui_system corona_display_system corona::resource::manager
             EnTT::EnTT nlohmann_json::nlohmann_json Vulkan::Headers
 )
-if(COMMAND helicon_install_runtime_deps)
-    helicon_install_runtime_deps(corona_ui_multisurface_smoke)
-endif()
+horizon_install_runtime_deps(corona_ui_multisurface_smoke)
 add_test(NAME UiMultiSurfaceSmoke
          COMMAND corona_ui_multisurface_smoke)
 add_test(NAME UiSurfaceFormatPolicyTests

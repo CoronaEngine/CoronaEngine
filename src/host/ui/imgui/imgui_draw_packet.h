@@ -1,6 +1,7 @@
 #pragma once
 
 #include <imgui.h>
+#include "../ui_vertex.h"
 
 #include <array>
 #include <cstdint>
@@ -9,11 +10,7 @@
 namespace Corona::Systems::UI {
 
 // CPU translation only. No Vulkan objects or engine state are accessed here.
-struct ImGuiGpuVertex {
-    float pos[2];
-    float uv[2];
-    float color[4];
-};
+using ImGuiGpuVertex = DrawVertex;
 
 struct ImGuiGpuCommand {
     std::uint32_t count = 0;

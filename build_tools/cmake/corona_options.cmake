@@ -22,6 +22,7 @@ option(BUILD_SHARED_LIBS "Build as shared libraries (default OFF for static)" OF
 option(BUILD_CORONA_EDITOR "Build Corona editor" ON)
 option(CORONA_ENABLE_PYTHON "Build the embedded Python host module" ON)
 option(BUILD_CORONA_RUNTIME "Build Corona runtime" ON)
+option(CORONA_SDK_SHARED "Build the scene SDK as one self-contained shared library" OFF)
 option(BUILD_CORONA_TESTING "Build Corona test suite" ${PROJECT_IS_TOP_LEVEL})
 option(BUILD_CORONA_EXAMPLES "Build the CoronaEngine host application (historical option name)" ${PROJECT_IS_TOP_LEVEL})
 option(CORONA_BUILD_HARDWARE "Build Corona Hardware features" ON)

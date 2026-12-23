@@ -50,8 +50,15 @@ function(corona_configure_gpu_runtime)
     # three implementation archives private to one process-wide shared owner.
     target_link_libraries(corona-gpu-runtime
         PUBLIC Horizon::ocarina-include Horizon::ocarina-ast Horizon::ocarina-math
-               Horizon::Helicon Horizon::logging
+               Horizon::logging
         PRIVATE Horizon::ocarina-native)
+    if(UNIX AND NOT APPLE)
+        # Horizon's display wrapper calls XOpenDisplay directly. Keep the
+        # system dependency on the GPU runtime so shared SDK/engine consumers
+        # do not inherit undefined X11 symbols at link time.
+        find_package(X11 REQUIRED)
+        target_link_libraries(corona-gpu-runtime PUBLIC X11::X11)
+    endif()
     foreach(_archive IN ITEMS Horizon::Horizon Horizon::ocarina-dsl Horizon::ocarina-generator)
         if(MSVC)
             _corona_export_gpu_archive(corona-gpu-runtime ${_archive})

@@ -13,6 +13,40 @@
 
 include_guard(GLOBAL)
 
+# Platform labels shared by installers, CPack and export_game.py. Keep the
+# archive suffix and the manifest platform separate: Windows archives use
+# "win64" while runtime manifests use "windows-x64".
+if(WIN32)
+    set(CORONA_PACKAGE_PLATFORM "windows-x64")
+    set(CORONA_PACKAGE_SUFFIX "win64")
+elseif(APPLE)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+        set(CORONA_PACKAGE_PLATFORM "macos-arm64")
+    else()
+        set(CORONA_PACKAGE_PLATFORM "macos-x64")
+    endif()
+    set(CORONA_PACKAGE_SUFFIX "${CORONA_PACKAGE_PLATFORM}")
+elseif(UNIX)
+    if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+        set(CORONA_PACKAGE_PLATFORM "linux-x64")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+        set(CORONA_PACKAGE_PLATFORM "linux-arm64")
+    else()
+        set(CORONA_PACKAGE_PLATFORM "linux-${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    set(CORONA_PACKAGE_SUFFIX "${CORONA_PACKAGE_PLATFORM}")
+else()
+    message(FATAL_ERROR "Unsupported package platform: ${CMAKE_SYSTEM_NAME}")
+endif()
+
+# ELF shared objects must be position independent. Static archives that are
+# embedded in libcorona_sdk.so are normally built without PIC, so opt the whole
+# tree in whenever the self-contained shared SDK product is requested.
+if(CORONA_SDK_SHARED AND UNIX)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON CACHE BOOL
+        "Required for the shared Corona SDK package on ELF platforms" FORCE)
+endif()
+
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)

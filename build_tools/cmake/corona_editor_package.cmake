@@ -46,12 +46,15 @@ function(corona_install_editor_package)
     endif()
 
     corona_editor_git_revision(_corona_revision)
+    corona_install_native_engine_runtime(corona-editor)
 
     install(CODE "
         set(CORONA_EDITOR_BUILD_OUTPUT \"$<TARGET_FILE_DIR:corona_engine>\")
         set(CORONA_EDITOR_CONFIG \"$<CONFIG>\")
         set(CORONA_EDITOR_VERSION \"${PROJECT_VERSION}\")
         set(CORONA_EDITOR_REVISION \"${_corona_revision}\")
+        set(CORONA_EDITOR_PLATFORM \"${CORONA_PACKAGE_PLATFORM}\")
+        set(CORONA_EDITOR_EXECUTABLE \"corona_engine${CMAKE_EXECUTABLE_SUFFIX}\")
         set(CORONA_EDITOR_SOURCE_DIR \"${PROJECT_SOURCE_DIR}\")
         set(CORONA_EDITOR_BINARY_DIR \"${CMAKE_BINARY_DIR}\")
         set(CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES \"${CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES}\")

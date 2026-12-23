@@ -11,9 +11,7 @@ target_include_directories(corona_cef_dynamic_binding_tests
 target_link_libraries(corona_cef_dynamic_binding_tests
     PRIVATE corona_ui_system corona::reflection corona::resource::manager
 )
-if(COMMAND helicon_install_runtime_deps)
-    helicon_install_runtime_deps(corona_cef_dynamic_binding_tests)
-endif()
+horizon_install_runtime_deps(corona_cef_dynamic_binding_tests)
 add_custom_command(TARGET corona_cef_dynamic_binding_tests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/libcef.dll,${CEF_ROOT}/Release/libcef.dll>"
@@ -50,9 +48,7 @@ target_include_directories(corona_cef_app_tests
 target_link_libraries(corona_cef_app_tests
     PRIVATE corona_ui_system corona::resource::manager
 )
-if(COMMAND helicon_install_runtime_deps)
-    helicon_install_runtime_deps(corona_cef_app_tests)
-endif()
+horizon_install_runtime_deps(corona_cef_app_tests)
 add_custom_command(TARGET corona_cef_app_tests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
             "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/libcef.dll,${CEF_ROOT}/Release/libcef.dll>"

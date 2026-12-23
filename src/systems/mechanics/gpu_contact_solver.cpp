@@ -3,10 +3,7 @@
 #include "gpu_compute_pipeline.h"
 
 #include <Horizon.h>
-#include <Codegen/BuiltinVariate.h>
-#include <Codegen/ControlFlows.h>
-#include <Codegen/CustomLibrary.h>
-#include <Codegen/TypeAlias.h>
+#include "dsl/dsl.h"
 
 #include <algorithm>
 #include <cmath>
@@ -18,7 +15,14 @@
 
 namespace Corona::Systems {
 namespace {
-using namespace EmbeddedShader;
+using ocarina::Bool;
+using ocarina::Float;
+using ocarina::Uint;
+using ocarina::dispatch_id;
+using FloatBuffer = ocarina::Buffer<float>;
+using UIntBuffer = ocarina::Buffer<std::uint32_t>;
+using Floats = ocarina::BufferVar<float>;
+using UInts = ocarina::BufferVar<std::uint32_t>;
 using Vec = std::array<Float, 3>;
 constexpr std::uint32_t threads = 64, reduction_width = 64;
 constexpr std::uint32_t body_words = 17, contact_words = 13, result_words = 6;
@@ -27,18 +31,9 @@ static_assert(std::uint64_t(GpuContactSolverPipeline::max_bodies) * body_words *
 static_assert(sizeof(GpuContactSolverPipeline::Velocity) == 6 * sizeof(float));
 static_assert(sizeof(GpuContactSolverPipeline::ContactResult) == result_words * sizeof(float));
 
-template <class T>
-struct Binding {
-    HardwareBuffer handle;
-    EmbeddedShader::Array<T> values;
-    void bind(const HardwareBuffer& value) { handle = value; values = handle; }
-};
-using Floats = Binding<float>;
-using UInts = Binding<std::uint32_t>;
-
-Vec load3(Floats& buffer, const Uint& base) {
+Vec load3(const Floats& buffer, const Uint& base) {
     Vec result;
-    for (std::uint32_t a = 0; a < 3; ++a) result[a] = buffer.values[base + Uint(a)];
+    for (std::uint32_t a = 0; a < 3; ++a) result[a] = buffer.read(base + a, false);
     return result;
 }
 Vec add(const Vec& a, const Vec& b) {
@@ -58,7 +53,7 @@ Vec mul(const Vec& a, const Float& scale) {
 }
 Vec neg(const Vec& a) {
     Vec r;
-    for (std::uint32_t k = 0; k < 3; ++k) r[k] = Float(0.0f) - a[k];
+    for (std::uint32_t k = 0; k < 3; ++k) r[k] = 0.0f - a[k];
     return r;
 }
 Float dot3(const Vec& a, const Vec& b) {
@@ -79,25 +74,25 @@ void add_in_place(Vec& a, const Vec& b) {
 void clamp_speed(Vec& velocity, const Float& limit) {
     Float squared;
     squared = dot3(velocity, velocity);
-    $IF(squared > limit * limit) {
+    $if(squared > limit * limit) {
         Float scale;
-        scale = limit / sqrt(squared);
+        scale = limit / ocarina::sqrt(squared);
         for (auto& component : velocity) component = component * scale;
     }
 }
-Vec inertia_apply(Floats& bodies, const Uint& base, const Vec& world) {
+Vec inertia_apply(const Floats& bodies, const Uint& base, const Vec& world) {
     // R * (diag(I^-1) * (transpose(R) * world)); packed R is column-major.
     Vec local, result;
     for (std::uint32_t a = 0; a < 3; ++a) {
-        local[a] = bodies.values[base + Uint(6u + 3u * a)] * world[0] +
-                   bodies.values[base + Uint(7u + 3u * a)] * world[1] +
-                   bodies.values[base + Uint(8u + 3u * a)] * world[2];
-        local[a] = local[a] * bodies.values[base + Uint(3u + a)];
+        local[a] = bodies.read(base + 6u + 3u * a, false) * world[0] +
+                   bodies.read(base + 7u + 3u * a, false) * world[1] +
+                   bodies.read(base + 8u + 3u * a, false) * world[2];
+        local[a] = local[a] * bodies.read(base + 3u + a, false);
     }
     for (std::uint32_t a = 0; a < 3; ++a)
-        result[a] = bodies.values[base + Uint(6u + a)] * local[0] +
-                    bodies.values[base + Uint(9u + a)] * local[1] +
-                    bodies.values[base + Uint(12u + a)] * local[2];
+        result[a] = bodies.read(base + 6u + a, false) * local[0] +
+                    bodies.read(base + 9u + a, false) * local[1] +
+                    bodies.read(base + 12u + a, false) * local[2];
     return result;
 }
 
@@ -105,82 +100,64 @@ Vec project_axes(const Vec& v, const Uint& bits, unsigned shift) {
     Vec result;
     for (unsigned i = 0; i < 3; ++i) {
         result[i] = v[i];
-        $IF((bits & Uint(1u << (shift + i))) != Uint(0u)) { result[i] = 0.0f; }
+        $if((bits & (1u << (shift + i))) != 0u) { result[i] = 0.0f; }
     }
     return result;
 }
 
-Vec constrained_inertia(Floats& bodies, const Uint& base, const Vec& v, const Uint& bits) {
+Vec constrained_inertia(const Floats& bodies, const Uint& base, const Vec& v, const Uint& bits) {
     // P I^-1 P is symmetric and respects world-axis angular locks both in the
     // effective mass and in the velocity update.
     return project_axes(inertia_apply(bodies, base, project_axes(v, bits, 5)), bits, 5);
 }
 
-struct GatherKernel {
-    Floats source, velocities;
-    UInts indices;
-    Uint count;
-    ComputePipeline<> pipeline;
-    GatherKernel() {
-        count.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint body;
-            body = dispatchThreadID()->x;
-            $IF(body < count) {
-                Uint input_base, output_base;
-                input_base = indices.values[body] * Uint(6u);
-                output_base = body * Uint(6u);
-                for (std::uint32_t axis = 0; axis < 6; ++axis)
-                    velocities.values[output_base + Uint(axis)] = source.values[input_base + Uint(axis)];
-            }
-        }, ktm::uvec3(threads, 1, 1));
-    }
-};
-
-struct SolveKernel {
-    Floats bodies, contacts, velocities, results, maxima;
-    UInts flags, endpoints, order, offsets, control;
-    Uint islands, iteration;
-    Float max_linear, max_angular, max_impulse, friction, static_friction, inverse_dt, restitution_threshold;
-    ComputePipeline<> pipeline;
+// These references live only during the construction of the solve AST.
+// The compiled kernel takes fresh buffer descriptors and scalars per iteration.
+struct ContactStep {
+    const Floats &bodies, &contacts;
+    Floats &velocities, &results;
+    const UInts &flags, &endpoints;
+    const Uint& iteration;
+    const Float &max_linear, &max_angular, &max_impulse, &friction, &static_friction,
+                &inverse_dt, &restitution_threshold;
 
     void apply_impulse(Vec& va, Vec& vb, Vec& wa, Vec& wb, const Vec& impulse,
                        const Float& inv_a, const Float& inv_b, const Uint& bits_a, const Uint& bits_b,
                        const Uint& ba, const Uint& bb, const Vec& ra, const Vec& rb) {
         for (std::uint32_t axis = 0; axis < 3; ++axis) {
-            $IF((bits_a & Uint(1u << (axis + 2u))) == Uint(0u)) { va[axis] = va[axis] + impulse[axis] * inv_a; }
-            $IF((bits_b & Uint(1u << (axis + 2u))) == Uint(0u)) { vb[axis] = vb[axis] - impulse[axis] * inv_b; }
+            $if((bits_a & (1u << (axis + 2u))) == 0u) { va[axis] = va[axis] + impulse[axis] * inv_a; }
+            $if((bits_b & (1u << (axis + 2u))) == 0u) { vb[axis] = vb[axis] - impulse[axis] * inv_b; }
         }
-        $IF((bits_a & Uint(3u)) == Uint(1u)) { add_in_place(wa, constrained_inertia(bodies, ba, cross3(ra, impulse), bits_a)); }
-        $IF((bits_b & Uint(3u)) == Uint(1u)) { add_in_place(wb, constrained_inertia(bodies, bb, cross3(rb, neg(impulse)), bits_b)); }
+        $if((bits_a & 3u) == 1u) { add_in_place(wa, constrained_inertia(bodies, ba, cross3(ra, impulse), bits_a)); }
+        $if((bits_b & 3u) == 1u) { add_in_place(wb, constrained_inertia(bodies, bb, cross3(rb, neg(impulse)), bits_b)); }
     }
     void clamp_pair(Vec& va, Vec& vb, Vec& wa, Vec& wb, const Uint& bits_a, const Uint& bits_b) {
-        $IF((bits_a & Uint(3u)) == Uint(1u)) { clamp_speed(va, max_linear); clamp_speed(wa, max_angular); }
-        $IF((bits_b & Uint(3u)) == Uint(1u)) { clamp_speed(vb, max_linear); clamp_speed(wb, max_angular); }
+        $if((bits_a & 3u) == 1u) { clamp_speed(va, max_linear); clamp_speed(wa, max_angular); }
+        $if((bits_b & 3u) == 1u) { clamp_speed(vb, max_linear); clamp_speed(wb, max_angular); }
     }
     void solve_contact(const Uint& index, Float& max_delta) {
         Uint a, b, ba, bb, ca, out, bits_a, bits_b;
-        a = endpoints.values[index * Uint(2u)];
-        b = endpoints.values[index * Uint(2u) + Uint(1u)];
-        ba = a * Uint(body_words); bb = b * Uint(body_words);
-        ca = index * Uint(contact_words); out = index * Uint(result_words);
-        bits_a = flags.values[a]; bits_b = flags.values[b];
-        results.values[out + Uint(2u)] = 0.0f;
-        $IF(((bits_a & Uint(2u)) == Uint(0u)) || ((bits_b & Uint(2u)) == Uint(0u))) {
+        a = endpoints.read(index * 2u, false);
+        b = endpoints.read(index * 2u + 1u, false);
+        ba = a * body_words; bb = b * body_words;
+        ca = index * contact_words; out = index * result_words;
+        bits_a = flags.read(a, false); bits_b = flags.read(b, false);
+        results.write(out + 2u, 0.0f, false);
+        $if(((bits_a & 2u) == 0u) || ((bits_b & 2u) == 0u)) {
             Float inv_a, inv_b;
             inv_a = 0.0f; inv_b = 0.0f;
-            $IF((bits_a & Uint(3u)) == Uint(1u)) { inv_a = Float(1.0f) / bodies.values[ba + Uint(15u)]; }
-            $IF((bits_b & Uint(3u)) == Uint(1u)) { inv_b = Float(1.0f) / bodies.values[bb + Uint(15u)]; }
-            results.values[out] = inv_a;
-            results.values[out + Uint(1u)] = inv_b;
+            $if((bits_a & 3u) == 1u) { inv_a = 1.0f / bodies.read(ba + 15u, false); }
+            $if((bits_b & 3u) == 1u) { inv_b = 1.0f / bodies.read(bb + 15u, false); }
+            results.write(out, inv_a, false);
+            results.write(out + 1u, inv_b, false);
             auto n = load3(contacts, ca);
-            auto point = load3(contacts, ca + Uint(3u));
+            auto point = load3(contacts, ca + 3u);
             auto ra = sub(point, load3(bodies, ba));
             auto rb = sub(point, load3(bodies, bb));
-            auto va = load3(velocities, a * Uint(6u));
-            auto wa = load3(velocities, a * Uint(6u) + Uint(3u));
-            auto vb = load3(velocities, b * Uint(6u));
-            auto wb = load3(velocities, b * Uint(6u) + Uint(3u));
+            auto va = load3(velocities, a * 6u);
+            auto wa = load3(velocities, a * 6u + 3u);
+            auto vb = load3(velocities, b * 6u);
+            auto wb = load3(velocities, b * 6u + 3u);
             va = project_axes(va, bits_a, 2); vb = project_axes(vb, bits_b, 2);
             wa = project_axes(wa, bits_a, 5); wb = project_axes(wb, bits_b, 5);
             Vec before_wa, before_wb;
@@ -188,23 +165,23 @@ struct SolveKernel {
                 before_wa[axis] = wa[axis]; before_wb[axis] = wb[axis];
             }
             Float accumulated, accumulated_t, initial;
-            accumulated = results.values[out + Uint(3u)];
-            accumulated_t = results.values[out + Uint(4u)];
-            initial = results.values[out + Uint(5u)];
+            accumulated = results.read(out + 3u, false);
+            accumulated_t = results.read(out + 4u, false);
+            initial = results.read(out + 5u, false);
             auto pa = add(va, cross3(wa, ra));
             auto pb = add(vb, cross3(wb, rb));
-            add_in_place(pa, load3(contacts, ca + Uint(6u)));
-            add_in_place(pb, load3(contacts, ca + Uint(9u)));
-            $IF(iteration == Uint(0u)) {
+            add_in_place(pa, load3(contacts, ca + 6u));
+            add_in_place(pb, load3(contacts, ca + 9u));
+            $if(iteration == 0u) {
                 // Restitution uses the incoming speed, before warm starting.
                 initial = dot3(sub(pa, pb), n);
-                results.values[out + Uint(5u)] = initial;
-                $IF(accumulated > Float(0.0f)) {
-                    apply_impulse(va, vb, wa, wb, mul(n, Float(0.0f) - accumulated), inv_a, inv_b, bits_a, bits_b, ba, bb, ra, rb);
+                results.write(out + 5u, initial, false);
+                $if(accumulated > 0.0f) {
+                    apply_impulse(va, vb, wa, wb, mul(n, 0.0f - accumulated), inv_a, inv_b, bits_a, bits_b, ba, bb, ra, rb);
                 }
             }
-            pa = add(add(va, cross3(wa, ra)), load3(contacts, ca + Uint(6u)));
-            pb = add(add(vb, cross3(wb, rb)), load3(contacts, ca + Uint(9u)));
+            pa = add(add(va, cross3(wa, ra)), load3(contacts, ca + 6u));
+            pb = add(add(vb, cross3(wb, rb)), load3(contacts, ca + 9u));
             Float vn;
             vn = dot3(sub(pa, pb), n);
             // n points A -> B, so positive vn is approach. A positive normal
@@ -215,31 +192,31 @@ struct SolveKernel {
                 auto rbn = cross3(rb, n);
                 Float angular_a, angular_b, denominator;
                 angular_a = 0.0f; angular_b = 0.0f;
-                $IF((bits_a & Uint(3u)) == Uint(1u)) { angular_a = dot3(ran, constrained_inertia(bodies, ba, ran, bits_a)); }
-                $IF((bits_b & Uint(3u)) == Uint(1u)) { angular_b = dot3(rbn, constrained_inertia(bodies, bb, rbn, bits_b)); }
+                $if((bits_a & 3u) == 1u) { angular_a = dot3(ran, constrained_inertia(bodies, ba, ran, bits_a)); }
+                $if((bits_b & 3u) == 1u) { angular_b = dot3(rbn, constrained_inertia(bodies, bb, rbn, bits_b)); }
                 denominator = inv_a * dot3(n, project_axes(n, bits_a, 2)) +
                               inv_b * dot3(n, project_axes(n, bits_b, 2)) + angular_a + angular_b;
-                $IF(denominator > Float(1e-12f)) {
+                $if(denominator > 1e-12f) {
                     Float target, raw, next, impulse;
                     target = 0.0f;
                     Float restitution;
-                    restitution = (bodies.values[ba + Uint(16u)] + bodies.values[bb + Uint(16u)]) * Float(0.5f);
-                    $IF(initial > restitution_threshold) { target = (Float(0.0f) - restitution) * initial; }
-                    $IF(contacts.values[ca + Uint(12u)] < Float(0.0f)) {
+                    restitution = (bodies.read(ba + 16u, false) + bodies.read(bb + 16u, false)) * 0.5f;
+                    $if(initial > restitution_threshold) { target = (0.0f - restitution) * initial; }
+                    $if(contacts.read(ca + 12u, false) < 0.0f) {
                         // A contact margin is not overlap: allow approach up to
                         // the actual surface instead of stopping at the margin.
-                        target = (Float(0.0f) - contacts.values[ca + Uint(12u)]) * inverse_dt;
+                        target = (0.0f - contacts.read(ca + 12u, false)) * inverse_dt;
                     }
                     raw = (vn - target) / denominator;
-                    next = max(Float(0.0f), accumulated + raw);
-                    impulse = max(Float(0.0f) - max_impulse, min(max_impulse, next - accumulated));
+                    next = ocarina::max(0.0f, accumulated + raw);
+                    impulse = ocarina::max(0.0f - max_impulse, ocarina::min(max_impulse, next - accumulated));
                     accumulated = accumulated + impulse;
-                    results.values[out + Uint(2u)] = impulse;
-                    apply_impulse(va, vb, wa, wb, mul(n, Float(0.0f) - impulse), inv_a, inv_b, bits_a, bits_b, ba, bb, ra, rb);
+                    results.write(out + 2u, impulse, false);
+                    apply_impulse(va, vb, wa, wb, mul(n, 0.0f - impulse), inv_a, inv_b, bits_a, bits_b, ba, bb, ra, rb);
                     clamp_pair(va, vb, wa, wb, bits_a, bits_b);
                     Float dv;
-                    dv = max(abs(impulse) * inv_a, abs(impulse) * inv_b);
-                    max_delta = max(max_delta, dv * dv);
+                    dv = ocarina::max(ocarina::abs(impulse) * inv_a, ocarina::abs(impulse) * inv_b);
+                    max_delta = ocarina::max(max_delta, dv * dv);
 
                     // Tangential velocity intentionally excludes deformation
                     // surface velocity, matching the original CPU loop.
@@ -247,37 +224,37 @@ struct SolveKernel {
                     Float normal_speed, tangent_length, jt_abs;
                     normal_speed = dot3(rel, n);
                     auto tangent = sub(rel, mul(n, normal_speed));
-                    tangent_length = sqrt(dot3(tangent, tangent));
+                    tangent_length = ocarina::sqrt(dot3(tangent, tangent));
                     jt_abs = 0.0f;
-                    $IF(tangent_length > Float(1e-8f)) {
+                    $if(tangent_length > 1e-8f) {
                         Vec direction;
                         for (std::uint32_t axis = 0; axis < 3; ++axis) direction[axis] = tangent[axis] / tangent_length;
                         auto rat = cross3(ra, direction);
                         auto rbt = cross3(rb, direction);
                         Float tangent_a, tangent_b, tangent_denominator;
                         tangent_a = 0.0f; tangent_b = 0.0f;
-                        $IF((bits_a & Uint(3u)) == Uint(1u)) { tangent_a = dot3(rat, constrained_inertia(bodies, ba, rat, bits_a)); }
-                        $IF((bits_b & Uint(3u)) == Uint(1u)) { tangent_b = dot3(rbt, constrained_inertia(bodies, bb, rbt, bits_b)); }
+                        $if((bits_a & 3u) == 1u) { tangent_a = dot3(rat, constrained_inertia(bodies, ba, rat, bits_a)); }
+                        $if((bits_b & 3u) == 1u) { tangent_b = dot3(rbt, constrained_inertia(bodies, bb, rbt, bits_b)); }
                         tangent_denominator = inv_a * dot3(direction, project_axes(direction, bits_a, 2)) +
                                               inv_b * dot3(direction, project_axes(direction, bits_b, 2)) + tangent_a + tangent_b;
-                        $IF(tangent_denominator > Float(1e-12f)) {
+                        $if(tangent_denominator > 1e-12f) {
                             Float slip, free_impulse, coefficient, cap, next_t, impulse_t;
                             slip = dot3(rel, direction);
-                            free_impulse = (Float(0.0f) - slip) / tangent_denominator;
+                            free_impulse = (0.0f - slip) / tangent_denominator;
                             coefficient = friction;
-                            $IF(tangent_length < Float(0.02f)) { coefficient = static_friction; }
+                            $if(tangent_length < 0.02f) { coefficient = static_friction; }
                             cap = coefficient * accumulated;
-                            next_t = max(Float(0.0f) - cap, min(cap, accumulated_t + free_impulse));
+                            next_t = ocarina::max(0.0f - cap, ocarina::min(cap, accumulated_t + free_impulse));
                             impulse_t = next_t - accumulated_t;
                             accumulated_t = next_t;
-                            jt_abs = abs(impulse_t);
+                            jt_abs = ocarina::abs(impulse_t);
                             apply_impulse(va, vb, wa, wb, mul(direction, impulse_t), inv_a, inv_b, bits_a, bits_b, ba, bb, ra, rb);
                         }
                     }
                     clamp_pair(va, vb, wa, wb, bits_a, bits_b);
-                    $IF(jt_abs > Float(0.0f)) {
-                        dv = max(jt_abs * inv_a, jt_abs * inv_b);
-                        max_delta = max(max_delta, dv * dv);
+                    $if(jt_abs > 0.0f) {
+                        dv = ocarina::max(jt_abs * inv_a, jt_abs * inv_b);
+                        max_delta = ocarina::max(max_delta, dv * dv);
                     }
                 }
             }
@@ -285,78 +262,87 @@ struct SolveKernel {
             // inverse mass is tiny. Use contact-speed units for convergence.
             auto angular_delta_a = cross3(sub(wa, before_wa), ra);
             auto angular_delta_b = cross3(sub(wb, before_wb), rb);
-            max_delta = max(max_delta, max(dot3(angular_delta_a, angular_delta_a), dot3(angular_delta_b, angular_delta_b)));
+            max_delta = ocarina::max(max_delta, ocarina::max(dot3(angular_delta_a, angular_delta_a), dot3(angular_delta_b, angular_delta_b)));
             // Fixed/kinematic/sleeping endpoints are read-only and may be shared
             // by independent islands. Never race on their velocity records.
             for (std::uint32_t axis = 0; axis < 3; ++axis) {
-                $IF((bits_a & Uint(3u)) == Uint(1u)) {
-                    velocities.values[a * Uint(6u) + Uint(axis)] = va[axis];
-                    velocities.values[a * Uint(6u) + Uint(axis + 3u)] = wa[axis];
+                $if((bits_a & 3u) == 1u) {
+                    velocities.write(a * 6u + axis, va[axis], false);
+                    velocities.write(a * 6u + axis + 3u, wa[axis], false);
                 }
-                $IF((bits_b & Uint(3u)) == Uint(1u)) {
-                    velocities.values[b * Uint(6u) + Uint(axis)] = vb[axis];
-                    velocities.values[b * Uint(6u) + Uint(axis + 3u)] = wb[axis];
+                $if((bits_b & 3u) == 1u) {
+                    velocities.write(b * 6u + axis, vb[axis], false);
+                    velocities.write(b * 6u + axis + 3u, wb[axis], false);
                 }
             }
-            results.values[out + Uint(3u)] = accumulated;
-            results.values[out + Uint(4u)] = accumulated_t;
+            results.write(out + 3u, accumulated, false);
+            results.write(out + 4u, accumulated_t, false);
         }
-    }
-    SolveKernel() {
-        islands.as_push_constant(); iteration.as_push_constant();
-        max_linear.as_push_constant(); max_angular.as_push_constant(); max_impulse.as_push_constant();
-        friction.as_push_constant(); static_friction.as_push_constant();
-        inverse_dt.as_push_constant(); restitution_threshold.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint island;
-            island = dispatchThreadID()->x;
-            $IF((island < islands) && (control.values[Uint(0u)] != Uint(0u))) {
-                Uint k, end;
-                k = offsets.values[island]; end = offsets.values[island + Uint(1u)];
-                Float max_delta;
-                max_delta = 0.0f;
-                $WHILE(k < end) {
-                    Uint index;
-                    index = order.values[k];
-                    solve_contact(index, max_delta);
-                    k = k + Uint(1u);
-                }
-                maxima.values[island] = max_delta;
-            }
-        }, ktm::uvec3(threads, 1, 1));
     }
 };
 
-// Hierarchical reduction avoids one serial scan over every island. Only the
-// final invocation updates global continuation; all islands share this gate.
-struct ReduceKernel {
-    Floats input, output;
-    UInts control;
-    Uint count, final_level;
-    Float threshold_squared;
-    ComputePipeline<> pipeline;
-    ReduceKernel() {
-        count.as_push_constant(); final_level.as_push_constant(); threshold_squared.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint lane, begin;
-            lane = dispatchThreadID()->x; begin = lane * Uint(reduction_width);
-            $IF((begin < count) && (control.values[Uint(0u)] != Uint(0u))) {
-                Float maximum;
-                maximum = 0.0f;
-                Uint k, end;
-                k = begin; end = count;
-                $IF(begin + Uint(reduction_width) < count) { end = begin + Uint(reduction_width); }
-                $WHILE(k < end) {
-                    maximum = max(maximum, input.values[k]);
-                    k = k + Uint(1u);
+struct ContactKernels {
+    MechanicsKernel<FloatBuffer, UIntBuffer, FloatBuffer> gather;
+    MechanicsKernel<FloatBuffer, FloatBuffer, FloatBuffer, FloatBuffer, FloatBuffer,
+                    UIntBuffer, UIntBuffer, UIntBuffer, UIntBuffer, UIntBuffer,
+                    std::uint32_t, float, float, float, float, float, float, float> solve;
+    MechanicsKernel<FloatBuffer, FloatBuffer, UIntBuffer, std::uint32_t, std::uint32_t, float> reduce;
+
+    ContactKernels() {
+        gather.compile("mechanics-contact-gather", [](Floats source, UInts indices, Floats velocities) {
+            const Uint body = dispatch_id();
+            const Uint input_base = indices.read(body, false) * 6u;
+            const Uint output_base = body * 6u;
+            for (std::uint32_t axis = 0; axis < 6; ++axis)
+                velocities.write(output_base + axis, source.read(input_base + axis, false), false);
+        });
+
+        // The CPU order is authoritative within each island. Only independent
+        // islands run concurrently, and every iteration observes the same gate.
+        solve.compile("mechanics-contact-solve",
+                      [](Floats bodies, Floats contacts, Floats velocities, Floats results, Floats maxima,
+                         UInts flags, UInts endpoints, UInts order, UInts offsets, UInts control,
+                         Uint iteration, Float max_linear, Float max_angular, Float max_impulse,
+                         Float friction, Float static_friction, Float inverse_dt, Float restitution_threshold) {
+            const Uint island = dispatch_id();
+            $if(control.read(0u, false) != 0u) {
+                ContactStep step{bodies, contacts, velocities, results, flags, endpoints, iteration,
+                                 max_linear, max_angular, max_impulse, friction, static_friction,
+                                 inverse_dt, restitution_threshold};
+                Uint k = offsets.read(island, false);
+                const Uint end = offsets.read(island + 1u, false);
+                Float max_delta = 0.f;
+                $while(k < end) {
+                    const Uint index = order.read(k, false);
+                    step.solve_contact(index, max_delta);
+                    ++k;
                 }
-                output.values[lane] = maximum;
-                $IF(final_level != Uint(0u)) {
-                    control.values[Uint(1u)] = control.values[Uint(1u)] + Uint(1u);
-                    $IF(maximum < threshold_squared) { control.values[Uint(0u)] = 0u; }
+                maxima.write(island, max_delta, false);
+            }
+        });
+
+        // The dispatch size is the number of chunks, not the input length.
+        // Only the last reduction level updates the global continuation state.
+        reduce.compile("mechanics-contact-reduce",
+                       [](Floats input, Floats output, UInts control, Uint count,
+                          Uint final_level, Float threshold_squared) {
+            const Uint lane = dispatch_id();
+            const Uint begin = lane * reduction_width;
+            $if(begin < count && control.read(0u, false) != 0u) {
+                Float maximum = 0.f;
+                Uint k = begin;
+                const Uint end = ocarina::min(begin + reduction_width, count);
+                $while(k < end) {
+                    maximum = ocarina::max(maximum, input.read(k, false));
+                    ++k;
+                }
+                output.write(lane, maximum, false);
+                $if(final_level != 0u) {
+                    control.write(1u, control.read(1u, false) + 1u, false);
+                    $if(maximum < threshold_squared) { control.write(0u, 0u, false); }
                 }
             }
-        }, ktm::uvec3(threads, 1, 1));
+        });
     }
 };
 
@@ -460,9 +446,7 @@ struct Islands {
 
 struct GpuContactSolverPipeline::Impl {
     HardwareExecutor executor;
-    GatherKernel gather;
-    SolveKernel solve_kernel;
-    ReduceKernel reduce;
+    ContactKernels kernels;
     Workspace bodies, contacts, velocities, results, flags, endpoints, order, offsets, control, maxima, source_indices;
     std::array<Workspace, 2> reductions;
     Workspace upload_floats, upload_uints, readback, velocity_readback;
@@ -587,10 +571,8 @@ struct GpuContactSolverPipeline::Impl {
             };
             if (source) {
                 copy(upload_uints, source_indices, source_indices_offset, indices.size());
-                gather.source.bind(source->buffer); gather.indices.bind(source_indices.data); gather.velocities.bind(velocities.data);
-                gather.count = static_cast<std::uint32_t>(input_bodies.size());
-                GpuPerformance::record_dispatch();
-                stream << gather.pipeline((static_cast<std::uint32_t>(input_bodies.size()) + threads - 1u) / threads, 1);
+                kernels.gather.record(stream, static_cast<std::uint32_t>(input_bodies.size()),
+                                      source->buffer, source_indices.data, velocities.data);
             } else {
                 copy(upload_floats, velocities, 0, input_bodies.size() * 6u);
             }
@@ -603,28 +585,23 @@ struct GpuContactSolverPipeline::Impl {
                 copy(upload_uints, order, order_offset, input_contacts.size());
                 copy(upload_uints, offsets, offsets_offset, islands.offsets.size());
                 copy(upload_uints, control, control_offset, 2u);
-                auto& kernel = solve_kernel;
-                kernel.bodies.bind(bodies.data); kernel.contacts.bind(contacts.data); kernel.velocities.bind(velocities.data);
-                kernel.results.bind(results.data); kernel.maxima.bind(maxima.data); kernel.flags.bind(flags.data);
-                kernel.endpoints.bind(endpoints.data); kernel.order.bind(order.data); kernel.offsets.bind(offsets.data); kernel.control.bind(control.data);
-                kernel.islands = island_count;
-                kernel.max_linear = p.max_linear_speed; kernel.max_angular = p.max_angular_speed;
-                kernel.max_impulse = p.max_impulse; kernel.friction = p.friction; kernel.static_friction = p.static_friction;
-                kernel.inverse_dt = 1.0f / p.dt; kernel.restitution_threshold = p.restitution_threshold;
-                reduce.control.bind(control.data); reduce.threshold_squared = p.early_exit_velocity * p.early_exit_velocity;
+                const float threshold_squared = p.early_exit_velocity * p.early_exit_velocity;
                 for (std::uint32_t iteration = 0; iteration < p.iterations; ++iteration) {
-                    kernel.iteration = iteration;
-                    GpuPerformance::record_dispatch();
-                    stream << kernel.pipeline((island_count + threads - 1u) / threads, 1);
+                    kernels.solve.record(stream, island_count, bodies.data, contacts.data, velocities.data,
+                                         results.data, maxima.data, flags.data, endpoints.data, order.data,
+                                         offsets.data, control.data, iteration, p.max_linear_speed,
+                                         p.max_angular_speed, p.max_impulse, p.friction, p.static_friction,
+                                         1.0f / p.dt, p.restitution_threshold);
                     std::uint32_t reduction_count = island_count, destination = 0;
-                    HardwareBuffer source = maxima.data;
+                    HardwareBuffer reduction_input = maxima.data;
                     do {
                         const auto groups = (reduction_count + reduction_width - 1u) / reduction_width;
-                        reduce.input.bind(source); reduce.output.bind(reductions[destination].data);
-                        reduce.count = reduction_count; reduce.final_level = groups == 1 ? 1u : 0u;
-                        GpuPerformance::record_dispatch();
-                        stream << reduce.pipeline((groups + threads - 1u) / threads, 1);
-                        source = reductions[destination].data; destination ^= 1u; reduction_count = groups;
+                        kernels.reduce.record(stream, groups, reduction_input, reductions[destination].data,
+                                              control.data, reduction_count, groups == 1 ? 1u : 0u,
+                                              threshold_squared);
+                        reduction_input = reductions[destination].data;
+                        destination ^= 1u;
+                        reduction_count = groups;
                     } while (reduction_count > 1u);
                 }
                 GpuPerformance::record_readback((contact_result_words + velocity_result_words) * sizeof(float) + sizeof(std::uint32_t));

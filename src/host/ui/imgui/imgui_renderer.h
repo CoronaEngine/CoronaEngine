@@ -12,7 +12,7 @@ public:
     bool initialize();
     void shutdown();
     bool render(const ImDrawData& data, ViewportRenderResources& resources,
-                RasterPipeline<ui_quad_vert_slang_t, ui_quad_frag_slang_t>& pipeline,
+                const RasterPipeline<>& pipeline,
                 std::uint32_t width, std::uint32_t height);
 
 private:

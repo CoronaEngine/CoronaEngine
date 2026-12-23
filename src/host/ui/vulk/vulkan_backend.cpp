@@ -1,4 +1,9 @@
 #include <host/ui/vulk/vulkan_backend.h>
+#include <host/ui/ui_vertex.h>
+#include <systems/common/shader_layouts.h>
+#include "dsl/api/shader.h"
+#include OCARINA_SHADER(shaders/ui_quad_vert.slang)
+#include OCARINA_SHADER(shaders/ui_quad_frag.slang)
 #include <systems/display/display_frame_commands.h>
 #include <systems/display/display_surface_commands.h>
 
@@ -244,7 +249,20 @@ bool VulkanBackend::ensure_pipeline() {
         return true;
     }
 
-    pipeline_.emplace(::RasterPipeline<>::State{.depthWrite=false});
+    using Raster = ::RasterPipeline<>;
+    using Format = Raster::VertexFormat;
+    Raster::RuntimeShader shader;
+    const auto& vertex = ocarina::shader_library::ui_quad_vert_slang;
+    const auto& fragment = ocarina::shader_library::ui_quad_frag_slang;
+    shader.vertex.assign(vertex.begin(), vertex.end());
+    shader.fragment.assign(fragment.begin(), fragment.end());
+    shader.uniformBytes = sizeof(Gpu::Stages::DrawUniforms);
+    shader.vertexStride = sizeof(UI::DrawVertex);
+    shader.vertexAttributes = {{0, offsetof(UI::DrawVertex, pos), Format::Float2},
+                               {1, offsetof(UI::DrawVertex, uv), Format::Float2},
+                               {2, offsetof(UI::DrawVertex, color), Format::Float4}};
+    pipeline_.emplace(std::move(shader), Raster::State{
+        .depthWrite = false, .blend = Raster::Blend::Alpha, .depthTest = false});
     pipeline_ready_ = true;
     return pipeline_ready_;
 }

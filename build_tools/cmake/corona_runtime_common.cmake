@@ -11,9 +11,13 @@ include_guard(GLOBAL)
 function(corona_runtime_collect_root out_var build_output)
     file(GLOB _files LIST_DIRECTORIES false
         "${build_output}/corona_engine.exe"
+        "${build_output}/corona_engine"
         "${build_output}/CoronaEngine.json"
+        "${build_output}/chrome-sandbox"
         "${build_output}/vk_swiftshader_icd.json"
         "${build_output}/*.dll"
+        "${build_output}/*.so"
+        "${build_output}/*.so.*"
         "${build_output}/*.pak"
         "${build_output}/*.dat"
         "${build_output}/*.bin")

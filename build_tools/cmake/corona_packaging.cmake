@@ -6,10 +6,12 @@
 # builds the ZIP, and the SFX target invokes 7-Zip through a CMake script for
 # the self-extracting installer.
 #
-#   package-editor      -> dist/CoronaEngine-Editor-<version>-win64.zip
-#   package-editor-sfx  -> dist/CoronaEngine-Editor-<version>-win64-Setup.exe
-#   package-player      -> dist/CoronaEngine-Player-<version>-win64.zip
-#   package-sdk         -> dist/corona-sdk-<version>-win64.zip   (shared SDK only)
+#   package-editor      -> dist/CoronaEngine-Editor-<version>-<platform>.zip
+#   package-editor-sfx  -> dist/CoronaEngine-Editor-<version>-win64-Setup.exe (Windows)
+#   package-player      -> dist/CoronaEngine-Player-<version>-<platform>.zip
+#   package-sdk         -> dist/corona-sdk-<version>-<platform>.zip   (shared SDK only)
+#
+# <platform> is win64 on Windows and linux-x64 on Linux.
 #
 # The package targets depend on the artifacts they need, so a plain
 # `cmake --build <dir> --target package-editor` also builds the host.
@@ -27,7 +29,7 @@ set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Corona Engine runtime, editor payload and SDK")
 set(CPACK_PACKAGE_DIRECTORY "${CMAKE_BINARY_DIR}/dist")
 set(CPACK_PACKAGE_INSTALL_DIRECTORY "CoronaEngine")
-set(CPACK_PACKAGE_FILE_NAME "CoronaEngine-Editor-${PROJECT_VERSION}-win64")
+set(CPACK_PACKAGE_FILE_NAME "CoronaEngine-Editor-${PROJECT_VERSION}-${CORONA_PACKAGE_SUFFIX}")
 set(CPACK_COMPONENTS_ALL "corona-editor")
 # The editor package has always unpacked its files at the archive root.
 set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
@@ -46,7 +48,7 @@ if(TARGET corona_engine)
         "set(CPACK_GENERATOR \"ZIP\")\n"
         "set(CPACK_COMPONENTS_ALL \"corona-editor\")\n"
         "set(CPACK_INSTALL_CMAKE_PROJECTS \"${CMAKE_BINARY_DIR};CoronaEngine;corona-editor;/\")\n"
-        "set(CPACK_PACKAGE_FILE_NAME \"CoronaEngine-Editor-${PROJECT_VERSION}-win64\")\n"
+        "set(CPACK_PACKAGE_FILE_NAME \"CoronaEngine-Editor-${PROJECT_VERSION}-${CORONA_PACKAGE_SUFFIX}\")\n"
         "set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)\n"
         "set(CPACK_PACKAGE_DIRECTORY \"${CMAKE_BINARY_DIR}/dist\")\n")
 
@@ -58,20 +60,22 @@ if(TARGET corona_engine)
         VERBATIM
         COMMENT "Packaging CoronaEngine editor ZIP with CPack")
 
-    add_custom_target(package-editor-sfx
-        COMMAND "${CMAKE_COMMAND}"
-            "-DCORONA_SFX_BUILD_DIR=${CMAKE_BINARY_DIR}"
-            "-DCORONA_SFX_CONFIG=$<CONFIG>"
-            "-DCORONA_SFX_VERSION=${PROJECT_VERSION}"
-            "-DCORONA_SFX_OUT_DIR=${CMAKE_BINARY_DIR}/dist"
-            "-DCORONA_SFX_SEVEN_ZIP_DIR=${CORONA_SEVEN_ZIP_DIR}"
-            "-DCORONA_SFX_TEMPLATE_DIR=${CORONA_BUILD_TOOLS_DIR}/packaging/editor"
-            -P "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_editor_sfx.cmake"
-        DEPENDS corona_engine
-        WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-        USES_TERMINAL
-        VERBATIM
-        COMMENT "Building the CoronaEngine editor 7-Zip SFX installer")
+    if(WIN32)
+        add_custom_target(package-editor-sfx
+            COMMAND "${CMAKE_COMMAND}"
+                "-DCORONA_SFX_BUILD_DIR=${CMAKE_BINARY_DIR}"
+                "-DCORONA_SFX_CONFIG=$<CONFIG>"
+                "-DCORONA_SFX_VERSION=${PROJECT_VERSION}"
+                "-DCORONA_SFX_OUT_DIR=${CMAKE_BINARY_DIR}/dist"
+                "-DCORONA_SFX_SEVEN_ZIP_DIR=${CORONA_SEVEN_ZIP_DIR}"
+                "-DCORONA_SFX_TEMPLATE_DIR=${CORONA_BUILD_TOOLS_DIR}/packaging/editor"
+                -P "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_editor_sfx.cmake"
+            DEPENDS corona_engine
+            WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+            USES_TERMINAL
+            VERBATIM
+            COMMENT "Building the CoronaEngine editor 7-Zip SFX installer")
+    endif()
 
     set(_corona_cpack_player "${CMAKE_BINARY_DIR}/CPackConfig-player.cmake")
     file(WRITE "${_corona_cpack_player}"
@@ -79,7 +83,7 @@ if(TARGET corona_engine)
         "set(CPACK_GENERATOR \"ZIP\")\n"
         "set(CPACK_COMPONENTS_ALL \"corona-player\")\n"
         "set(CPACK_INSTALL_CMAKE_PROJECTS \"${CMAKE_BINARY_DIR};CoronaEngine;corona-player;/\")\n"
-        "set(CPACK_PACKAGE_FILE_NAME \"CoronaEngine-Player-${PROJECT_VERSION}-win64\")\n"
+        "set(CPACK_PACKAGE_FILE_NAME \"CoronaEngine-Player-${PROJECT_VERSION}-${CORONA_PACKAGE_SUFFIX}\")\n"
         "set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)\n"
         "set(CPACK_PACKAGE_DIRECTORY \"${CMAKE_BINARY_DIR}/dist\")\n")
 
@@ -104,7 +108,7 @@ if(CORONA_SDK_SHARED AND TARGET corona_sdk)
         "set(CPACK_GENERATOR \"ZIP\")\n"
         "set(CPACK_COMPONENTS_ALL \"corona-sdk\")\n"
         "set(CPACK_INSTALL_CMAKE_PROJECTS \"${CMAKE_BINARY_DIR};CoronaEngine;corona-sdk;/\")\n"
-        "set(CPACK_PACKAGE_FILE_NAME \"corona-sdk-${PROJECT_VERSION}-win64\")\n"
+        "set(CPACK_PACKAGE_FILE_NAME \"corona-sdk-${PROJECT_VERSION}-${CORONA_PACKAGE_SUFFIX}\")\n"
         "set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)\n"
         "set(CPACK_PACKAGE_DIRECTORY \"${CMAKE_BINARY_DIR}/dist\")\n")
 

@@ -12,6 +12,7 @@ import argparse
 import hashlib
 import json
 import os
+import platform
 import re
 import shutil
 import sys
@@ -30,8 +31,7 @@ RUNTIME_PRODUCT = "CoronaEngine Player Runtime"
 
 PROJECT_FILES = ("project.json", "game.json")
 PROJECT_DIRS = ("scenes", "assets", "blueprints", "ui")
-RUNTIME_REQUIRED = (
-    "corona_engine.exe",
+COMMON_RUNTIME_REQUIRED = (
     "runtime-manifest.json",
     "CabbageEditor/main.py",
     "CabbageEditor/game_runtime.py",
@@ -42,10 +42,40 @@ RUNTIME_REQUIRED = (
     "plugins/python",
     "web/index.html",
 )
+RUNTIME_REQUIRED = ("corona_engine.exe", *COMMON_RUNTIME_REQUIRED)
 
 
 class ExportError(RuntimeError):
     """A refusal the user can fix without a stack trace."""
+
+
+def host_platform() -> str:
+    """Return the runtime manifest platform label for the current host."""
+    machine = platform.machine().lower()
+    if machine in {"x86_64", "amd64"}:
+        architecture = "x64"
+    elif machine in {"arm64", "aarch64"}:
+        architecture = "arm64"
+    else:
+        architecture = machine or "unknown"
+    if sys.platform.startswith("win"):
+        return "windows-x64"
+    if sys.platform == "darwin":
+        return f"macos-{architecture}"
+    if sys.platform.startswith("linux"):
+        return f"linux-{architecture}"
+    raise ExportError(f"不支持的导出主机平台: {sys.platform}/{machine}")
+
+
+def runtime_executable(platform_name: str | None = None) -> str:
+    """Return the engine executable name used by a runtime platform."""
+    if (platform_name or host_platform()).startswith("windows-"):
+        return "corona_engine.exe"
+    return "corona_engine"
+
+
+def runtime_required(platform_name: str | None = None) -> tuple[str, ...]:
+    return (runtime_executable(platform_name), *COMMON_RUNTIME_REQUIRED)
 
 
 def _read_json(path: Path) -> dict:
@@ -98,20 +128,31 @@ def validate_runtime(runtime: Path) -> dict:
     runtime = runtime.resolve()
     if not runtime.is_dir():
         raise ExportError(f"Player Runtime 目录不存在: {runtime}")
-    missing = [name for name in RUNTIME_REQUIRED if not (runtime / name).exists()]
-    if missing:
+    expected_platform = host_platform()
+    manifest_path = runtime / "runtime-manifest.json"
+    if not manifest_path.is_file():
+        missing = [name for name in runtime_required(expected_platform)
+                   if not (runtime / name).exists()]
         raise ExportError(
             "Player Runtime 不完整，缺少: " + ", ".join(missing) +
             "\n请先构建 package-player 并解压运行时 ZIP。")
-    manifest = _read_json(runtime / "runtime-manifest.json")
+    manifest = _read_json(manifest_path)
     if manifest.get("schema") != RUNTIME_SCHEMA:
         raise ExportError("runtime-manifest.json 的 schema 不受支持")
     if manifest.get("product") != RUNTIME_PRODUCT:
         raise ExportError("该产物不是 CoronaEngine Player Runtime")
     if not isinstance(manifest.get("version"), str) or not manifest["version"]:
         raise ExportError("runtime-manifest.json 缺少版本号")
-    if manifest.get("platform") != "windows-x64":
-        raise ExportError(f"不支持的运行时平台: {manifest.get('platform')!r}")
+    if manifest.get("platform") != expected_platform:
+        raise ExportError(
+            f"不支持的运行时平台: {manifest.get('platform')!r}"
+            f"（当前主机为 {expected_platform!r}）")
+    missing = [name for name in runtime_required(expected_platform)
+               if not (runtime / name).exists()]
+    if missing:
+        raise ExportError(
+            "Player Runtime 不完整，缺少: " + ", ".join(missing) +
+            "\n请先构建 package-player 并解压运行时 ZIP。")
     listed = manifest.get("files")
     if not isinstance(listed, list):
         raise ExportError("runtime-manifest.json 缺少 files 列表")
@@ -278,6 +319,9 @@ def _prepare_runtime(runtime: Path, temp_parent: Path) -> tuple[Path, tempfile.T
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     with archive.open(member) as source, destination.open("wb") as output:
                         shutil.copyfileobj(source, output)
+                    mode = (member.external_attr >> 16) & 0o777
+                    if mode:
+                        destination.chmod(mode)
         except (OSError, zipfile.BadZipFile) as error:
             temporary.cleanup()
             raise ExportError(f"无法解压运行时 ZIP {runtime}: {error}") from error
@@ -297,25 +341,50 @@ def _copy_runtime(runtime: Path, destination: Path) -> None:
     )
 
 
-def _write_launcher(package: Path) -> None:
+def _write_launcher(package: Path, platform_name: str) -> None:
+    if platform_name.startswith("windows-"):
+        content = (
+            "@echo off\r\n"
+            "cd /d \"%~dp0\"\r\n"
+            "start \"\" \"corona_engine.exe\" --game \"game\"\r\n"
+        )
+        (package / "启动游戏.cmd").write_bytes(content.encode("utf-8"))
+        return
+    name = "启动游戏.command" if platform_name.startswith("macos-") else "启动游戏.sh"
     content = (
-        "@echo off\r\n"
-        "cd /d \"%~dp0\"\r\n"
-        "start \"\" \"corona_engine.exe\" --game \"game\"\r\n"
+        "#!/usr/bin/env sh\n"
+        "set -eu\n"
+        "DIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n"
+        "cd \"$DIR\"\n"
+        "exec \"$DIR/corona_engine\" --game \"$DIR/game\" \"$@\"\n"
     )
-    (package / "启动游戏.cmd").write_bytes(content.encode("utf-8"))
+    launcher = package / name
+    launcher.write_bytes(content.encode("utf-8"))
+    launcher.chmod(0o755)
 
 
-def _write_readme(package: Path, name: str, version: str) -> None:
+def _write_readme(package: Path, name: str, version: str, platform_name: str) -> None:
+    if platform_name.startswith("windows-"):
+        content = (
+            f"{name} {version}\r\n"
+            "\r\n"
+            "双击『启动游戏.cmd』启动。\r\n"
+            "游戏 UI 位于 game\\ui\\index.html；没有此文件时使用运行时自带的空白游戏壳。\r\n"
+            "存档与日志位于用户数据目录中的 CoronaEngine\\Games\\<游戏ID>。\r\n"
+            "请保留 game.manifest.json 与 runtime-manifest.json，它们用于识别游戏和运行时版本。\r\n"
+        )
+        (package / "游戏说明.txt").write_bytes(content.encode("utf-8-sig"))
+        return
+    launcher = "启动游戏.command" if platform_name.startswith("macos-") else "启动游戏.sh"
     content = (
-        f"{name} {version}\r\n"
-        "\r\n"
-        "双击『启动游戏.cmd』启动。\r\n"
-        "游戏 UI 位于 game\\ui\\index.html；没有此文件时使用运行时自带的空白游戏壳。\r\n"
-        "存档与日志位于用户数据目录中的 CoronaEngine\\Games\\<游戏ID>。\r\n"
-        "请保留 game.manifest.json 与 runtime-manifest.json，它们用于识别游戏和运行时版本。\r\n"
+        f"{name} {version}\n"
+        "\n"
+        f"在游戏包根目录运行『{launcher}』启动：./{launcher}\n"
+        "游戏 UI 位于 game/ui/index.html；没有此文件时使用运行时自带的空白游戏壳。\n"
+        "存档与日志位于用户数据目录中的 CoronaEngine/Games/<游戏ID>。\n"
+        "请保留 game.manifest.json 与 runtime-manifest.json，它们用于识别游戏和运行时版本。\n"
     )
-    (package / "游戏说明.txt").write_bytes(content.encode("utf-8-sig"))
+    (package / "游戏说明.txt").write_text(content, encoding="utf-8", newline="\n")
 
 
 def _zip_package(package: Path, archive: Path) -> None:
@@ -353,6 +422,7 @@ def export_game(
     project = Path(project).resolve()
     runtime = Path(runtime).resolve()
     out = Path(out).resolve()
+    platform_name = host_platform()
 
     project_info = _validate_project(project)
     runtime_temp = None
@@ -376,9 +446,13 @@ def export_game(
 
         staging = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=str(out.parent)))
         _copy_runtime(runtime_dir, staging)
+        if not platform_name.startswith("windows-"):
+            executable = staging / runtime_executable(platform_name)
+            if executable.is_file():
+                executable.chmod(executable.stat().st_mode | 0o111)
         project_files = _copy_project(project, staging / "game")
-        _write_launcher(staging)
-        _write_readme(staging, game_name, game_version)
+        _write_launcher(staging, platform_name)
+        _write_readme(staging, game_name, game_version, platform_name)
 
         game_manifest = {
             "schema": GAME_SCHEMA,

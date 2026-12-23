@@ -156,9 +156,18 @@ def _extract(archive: Path, destination: Path) -> None:
                         member.name = member.name.replace("/", "\\")
                         if member.linkname:
                             member.linkname = member.linkname.replace("/", "\\")
-                        bundle.extract(member, _long_path(staging), filter="fully_trusted")
+                        if sys.version_info >= (3, 12):
+                            bundle.extract(member, _long_path(staging), filter="fully_trusted")
+                        else:
+                            bundle.extract(member, _long_path(staging))
                 else:
-                    bundle.extractall(_long_path(staging), filter="fully_trusted")
+                    # Extraction filters were introduced in CPython 3.12. These
+                    # archives are pinned by SHA-256 above; older supported CPython
+                    # releases still need the plain extraction path.
+                    if sys.version_info >= (3, 12):
+                        bundle.extractall(_long_path(staging), filter="fully_trusted")
+                    else:
+                        bundle.extractall(_long_path(staging))
         entries = list(staging.iterdir())
         payload = entries[0] if len(entries) == 1 and entries[0].is_dir() else staging
         shutil.move(str(payload), str(destination))

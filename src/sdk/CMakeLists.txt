@@ -18,8 +18,6 @@ if(NOT TARGET corona::vendor::ktm)
     )
 endif()
 
-option(CORONA_SDK_SHARED "Build the scene SDK as one shared library (runtime linked in)" OFF)
-
 # C ABI implementation objects. They are linked into the shared scene SDK and
 # into the tree-internal C bridge/tests; the static C++ SDK does not embed them.
 add_library(corona_c_api_objects OBJECT
@@ -118,6 +116,12 @@ else()
 endif()
 
 if(CORONA_SDK_SHARED)
+    if(UNIX AND NOT APPLE)
+        # Shared SDK lives in lib/ while its runtime dependencies live in bin/.
+        set_property(TARGET corona_sdk PROPERTY INSTALL_RPATH "$ORIGIN/../bin")
+    elseif(APPLE)
+        set_property(TARGET corona_sdk PROPERTY INSTALL_RPATH "@loader_path/../bin")
+    endif()
     install(TARGETS corona_sdk EXPORT corona-sdk-targets
             ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT corona-sdk
             LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT corona-sdk
@@ -144,16 +148,26 @@ if(CORONA_SDK_SHARED)
     set(_sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:corona_sdk>")
     foreach(_plugin IN LISTS _sdk_plugins)
         add_dependencies(corona_sdk ${_plugin})
-        install(FILES "$<TARGET_FILE:${_plugin}>"
-                DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+        if(UNIX AND NOT APPLE)
+            set_property(TARGET ${_plugin} PROPERTY INSTALL_RPATH "$ORIGIN")
+        endif()
+        install(TARGETS ${_plugin}
+                RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+                LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
+                COMPONENT corona-sdk)
         # A plugin may link private libraries such as the ReSTIR integrator.
         list(APPEND _sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:${_plugin}>")
     endforeach()
 
     # The native backend is part of corona-gpu-runtime. Slang loads modules
     # dynamically, so the link interface alone cannot describe the deployment.
-    install(FILES "$<TARGET_FILE:corona-gpu-runtime>"
-            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    if(UNIX AND NOT APPLE)
+        set_property(TARGET corona-gpu-runtime PROPERTY INSTALL_RPATH "$ORIGIN")
+    endif()
+    install(TARGETS corona-gpu-runtime
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
+            COMPONENT corona-sdk)
     install(DIRECTORY "${Horizon_BUILTIN_SLANG_DIR}/"
             DESTINATION ${CMAKE_INSTALL_BINDIR}/slang COMPONENT corona-sdk)
     if(WIN32)
@@ -163,9 +177,51 @@ if(CORONA_SDK_SHARED)
                 PATTERN "slang-llvm.dll" EXCLUDE)
     endif()
 
+    if(UNIX AND NOT APPLE)
+        # TARGET_RUNTIME_DLLS only enumerates Windows DLLs. Install the ELF
+        # runtime closure explicitly so the SDK zip stays self-contained.
+        foreach(_runtime_target IN ITEMS
+                corona-hotfix-runtime
+                vision-base
+                vision-math
+                vision-window
+                vision-UI
+                vision-integrator-ReSTIR)
+            if(NOT TARGET ${_runtime_target})
+                continue()
+            endif()
+            get_target_property(_runtime_type ${_runtime_target} TYPE)
+            if(NOT _runtime_type STREQUAL "SHARED_LIBRARY"
+               AND NOT _runtime_type STREQUAL "MODULE_LIBRARY")
+                continue()
+            endif()
+            set_property(TARGET ${_runtime_target} PROPERTY INSTALL_RPATH "$ORIGIN")
+            install(TARGETS ${_runtime_target}
+                    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+                    LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
+                    COMPONENT corona-sdk)
+        endforeach()
+
+        # Horizon/Slang are imported shared libraries. Their install RPATH is
+        # prepared by horizon_package.py; placing them beside the plugins makes
+        # every dependency relocatable via $ORIGIN.
+        if(CORONA_HORIZON_PACKAGE_PREFIX)
+            file(GLOB _sdk_horizon_runtime LIST_DIRECTORIES false
+                "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
+                "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+            if(_sdk_horizon_runtime)
+                install(FILES ${_sdk_horizon_runtime}
+                        DESTINATION ${CMAKE_INSTALL_BINDIR}
+                        COMPONENT corona-sdk)
+            endif()
+        endif()
+    endif()
+
     # Install the current link dependencies and the pinned FFmpeg binaries.
-    install(FILES "$<REMOVE_DUPLICATES:${_sdk_runtime_dlls}>" ${CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS}
-            DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    if(WIN32)
+        install(FILES "$<REMOVE_DUPLICATES:${_sdk_runtime_dlls}>" ${CORONA_RESOURCE_FFMPEG_RUNTIME_DLLS}
+                DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT corona-sdk)
+    endif()
 
     if(MSVC)
         install(FILES $<TARGET_PDB_FILE:corona_sdk>
