@@ -24,6 +24,14 @@ uint mip_offset(uint dim, uint mip, uint faces = 1u) noexcept {
 
 }// namespace
 
+void NativeLightSampler::allocate_environment_tables() const {
+    environment_nodes_ = device().create_buffer<uint4>(env_nodes + env_dim * env_dim, "ReSTIR GI native environment quads and direction lookup");
+    const uint env_texels = mip_offset(env_dim, 11u);
+    environment_mips_ = device().create_buffer<float4>(env_texels, "ReSTIR GI native equal-area radiance/importance mips");
+    environment_cube_ = device().create_buffer<uint2>(mip_offset(cube_dim, cube_mip_count, 6u),
+                                                     "ReSTIR GI native 2048 cube half4 mip0-2");
+}
+
 void NativeLightSampler::prepare() {
     if (spectrum()->impl_type() != "srgb")
         throw std::runtime_error("ReSTIR GI native lighting currently requires the RGB spectrum");
@@ -48,11 +56,14 @@ void NativeLightSampler::prepare() {
     light_count_ = env_nodes + triangle_count_;
 
     lights_ = device().create_buffer<uint4>(size_t(light_count_) * 2u, "ReSTIR GI native PolymorphicLightInfo32");
-    environment_nodes_ = device().create_buffer<uint4>(env_nodes + env_dim * env_dim, "ReSTIR GI native environment quads and direction lookup");
-    const uint env_texels = mip_offset(env_dim, 11u);
-    environment_mips_ = device().create_buffer<float4>(env_texels, "ReSTIR GI native equal-area radiance/importance mips");
-    environment_cube_ = device().create_buffer<uint2>(mip_offset(cube_dim, cube_mip_count, 6u),
-                                                     "ReSTIR GI native 2048 cube half4 mip0-2");
+    // Ordinary GI samples the scene's lights. Only raw validation reads these tables.
+    if (std::getenv("VISION_EVAL_DEBUG_DIR")) {
+        allocate_environment_tables();
+    } else {
+        environment_nodes_.reset();
+        environment_mips_.reset();
+        environment_cube_.reset();
+    }
     const uint proxy_capacity = 8u * std::max(light_count_, native_max_lights / 20u) + light_count_;
     proxy_indices_ = device().create_buffer<uint>(proxy_capacity, "ReSTIR GI native global proxy indices");
     proxy_counts_ = device().create_buffer<uint>(light_count_, "ReSTIR GI native global proxy counts");
@@ -71,6 +82,7 @@ void NativeLightSampler::update_resolution(uint2 resolution) noexcept {
 
 void NativeLightSampler::download_validation(const fs::path &directory) const {
     fs::create_directories(directory);
+    if (!environment_cube_.size()) allocate_environment_tables();
     vector<uint> control(8u), counts(light_count_);
     vector<uint4> lights(size_t(light_count_) * 2u), nodes(env_nodes);
     vector<float4> coarse_environment(21u);
