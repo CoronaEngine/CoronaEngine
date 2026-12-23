@@ -2,6 +2,10 @@
 
 #include "base/mgr/pipeline.h"
 #include <array>
+#ifdef CORONA_PAPER_RENDERING
+#include "paper_rendering/rendering.h"
+#include "paper_rendering/settings.h"
+#endif
 
 namespace vision {
 
@@ -10,6 +14,9 @@ namespace vision {
 class AtmosphericSky {
     using BakeShader = ocarina::Shader<void(ocarina::Buffer<ocarina::float4>, ocarina::float3)>;
     BakeShader shader_;
+#ifdef CORONA_PAPER_RENDERING
+    std::unique_ptr<papers::Atmosphere> atmosphere_;
+#endif
     ocarina::float3 direction_{};
     bool baked_{false};
 
@@ -76,11 +83,30 @@ public:
         using namespace ocarina;
         Clock clock;
         const auto size = make_uint2(512u, 256u);
-        if (!shader_.has_function()) shader_ = pipeline.device().compile(make_kernel(), "Vision-AtmosphericSky");
         auto pixels = pipeline.device().create_buffer<float4>(size.x * size.y);
         auto image = Image::create_empty(PixelStorage::FLOAT4, size);
-        pipeline.stream() << shader_(pixels, sun).dispatch(size)
-                          << pixels.download(image.pixel_ptr<float4>()) << synchronize() << commit();
+#ifdef CORONA_PAPER_RENDERING
+        const auto& options = papers::settings();
+        if (options.atmosphere) {
+            // This is the incident sky for lighting. The engine's delta sun
+            // remains separate, avoiding a second sun in importance sampling.
+            if (!atmosphere_) atmosphere_ = std::make_unique<papers::Atmosphere>();
+            papers::SkyView view;
+            view.panorama = true;
+            view.sun_disk = false;
+            view.sun = {sun.x, sun.y, sun.z};
+            view.mobile = options.mobile;
+            view.multiple_scattering = !options.single_scattering;
+            papers::Commands commands;
+            atmosphere_->record(commands, {}, view, {size.x, size.y}, pixels.native());
+            for (auto& command : commands) pipeline.stream() << std::move(command);
+        } else
+#endif
+        {
+            if (!shader_.has_function()) shader_ = pipeline.device().compile(make_kernel(), "Vision-AtmosphericSky");
+            pipeline.stream() << shader_(pixels, sun).dispatch(size);
+        }
+        pipeline.stream() << pixels.download(image.pixel_ptr<float4>()) << synchronize() << commit();
         std::array<double, 3> sum{};
         const auto *data = image.pixel_ptr<float4>();
         for (size_t i = 0; i < image.pixel_num(); ++i) {

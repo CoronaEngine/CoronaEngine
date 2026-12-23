@@ -98,6 +98,8 @@ struct Pipeline {
     std::vector<Camera> observed_previous, observed_current;
     Scene& scene() { return scene_value; }
     void upload_data() { gpu_previous=host_previous; ++uploads; }
+    // The linear display path has the same history boundary as display().
+    void display_linear(double dt) { display(dt); }
     void display(double) {
         observed_previous.push_back(gpu_previous);
         observed_current.push_back(current_camera);
@@ -142,6 +144,7 @@ void execute(Pipeline* pipeline,unsigned count,bool capturing,int expire_after,c
     struct View { CameraVisionRenderMode vision_mode=CameraVisionRenderMode::ReSTIR; } view;
     std::optional<int> fallback_settings;
     auto has_pending_screenshot=[&](int) { return bool(capture); };
+    const bool screenshot_pending=has_pending_screenshot(cam_handle);
 #define CFW_LOG_WARNING(...) ((void)0)
 #define CFW_LOG_ERROR(...) ((void)0)
     COMPATIBILITY_CHECK

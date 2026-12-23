@@ -11,6 +11,9 @@
 #include "base/sensor/frame_buffer.h"
 #include "vision_auto_exposure.h"
 #include "vision_display_sampling.h"
+#ifdef CORONA_PAPER_RENDERING
+#include "vision_paper_pass.h"
+#endif
 
 namespace Corona::Systems::Vision {
 namespace {
@@ -59,6 +62,9 @@ auto make_display_resolve_kernel() {
 }  // namespace
 
 struct VisionZeroCopyBridge::Shared {
+#ifdef CORONA_PAPER_RENDERING
+    std::unique_ptr<VisionPaperPass> papers;
+#endif
     ocarina::GpuBuffer<ocarina::float4> output;
     ocarina::GpuBuffer<ocarina::uint2> bloom_half, bloom_quarter, bloom_blur;
     ocarina::GpuBuffer<float> exposure_gain;
@@ -66,6 +72,19 @@ struct VisionZeroCopyBridge::Shared {
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, uint2, uint2, float, float, float)> exposure_shader;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, Buffer<float4>, uint2, uint2, float, float, uint)> resolve_shader;
 };
+
+#ifdef CORONA_PAPER_RENDERING
+bool VisionZeroCopyBridge::advance_paper_pair(const CameraDevice& camera, uint64_t integrator_frame) {
+    return shared_ && shared_->papers && shared_->papers->advance(camera,integrator_frame);
+}
+
+void VisionZeroCopyBridge::record_paper_frame(::vision::Pipeline& pipeline, const CameraDevice& camera,
+                                              const EnvironmentDevice& environment, bool paired) {
+    if (!shared_) shared_ = new Shared;
+    if (!shared_->papers) shared_->papers = std::make_unique<VisionPaperPass>();
+    shared_->papers->record(pipeline,camera,environment,paired);
+}
+#endif
 
 VisionZeroCopyBridge::~VisionZeroCopyBridge() {
     release();
@@ -138,10 +157,18 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
 
     // Use the framebuffer-selected display source. Normal framebuffers return
     // accumulation/rt; lightfield framebuffers return pixel-sized encoded data.
-    const auto src = fb->display_source_buffer();
+    auto src = fb->display_source_buffer();
+    auto source_size = fb->resolution();
+#ifdef CORONA_PAPER_RENDERING
+    if (shared_->papers && shared_->papers->presented) {
+        const auto& pass = *shared_->papers;
+        source_size = ocarina::make_uint2(pass.size.width,pass.size.height);
+        src = ocarina::BufferView<ocarina::float4>{pass.presented};
+    }
+#endif
 
     const uint64_t pixel_count = static_cast<uint64_t>(width_) * static_cast<uint64_t>(height_);
-    if (fb->resolution().x != width_ || fb->resolution().y != height_ ||
+    if (source_size.x != width_ || source_size.y != height_ ||
         src.size() < pixel_count) {
         return fail("Vision display source does not match the shared buffer extent");
     }

@@ -138,6 +138,31 @@ target_include_directories(corona_vision_engine_scene_tests PRIVATE
 target_link_libraries(corona_vision_engine_scene_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionEngineSceneTests COMMAND corona_vision_engine_scene_tests)
+if(CORONA_PAPER_RENDERING)
+    function(vision_paper_test mode sky mob command)
+        add_test(NAME VisionPaper${mode}Tests COMMAND corona_vision_engine_scene_tests ${command})
+        set_tests_properties(VisionPaper${mode}Tests PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
+            RUN_SERIAL TRUE TIMEOUT 300
+            ENVIRONMENT "CORONA_HILLAIRE=${sky};CORONA_MOB_FGSR=${mob};CORONA_MOB_EQ2=normalized")
+    endfunction()
+    vision_paper_test(Sky pc off --paper-rendering)
+    vision_paper_test(Single single off --paper-rendering)
+    vision_paper_test(I off i --paper-rendering)
+    vision_paper_test(E off e --paper-rendering)
+    vision_paper_test(SR off sr --paper-rendering)
+    vision_paper_test(ISR pc isr --paper-rendering)
+    vision_paper_test(ESR mobile esr --paper-rendering)
+    vision_paper_test(ReSTIR pc isr --paper-restir)
+    if(TARGET corona_paper_scene)
+        add_test(NAME VisionPaperSDKTests COMMAND corona_paper_scene
+                 "${CMAKE_CURRENT_BINARY_DIR}/paper-sdk/$<CONFIG>")
+        set_tests_properties(VisionPaperSDKTests PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:corona_paper_scene>"
+            ENVIRONMENT "CORONA_HILLAIRE=pc;CORONA_MOB_FGSR=isr"
+            RUN_SERIAL TRUE TIMEOUT 300)
+    endif()
+endif()
 add_test(NAME VisionCameraSettingsTests COMMAND corona_vision_engine_scene_tests --cpu-only)
 add_test(NAME VisionSharedDisplayTests COMMAND corona_vision_engine_scene_tests --shared-display)
 add_test(NAME VisionSunDirectionTests COMMAND corona_vision_engine_scene_tests --sun-direction)

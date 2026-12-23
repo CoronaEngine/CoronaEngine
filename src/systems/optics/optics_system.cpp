@@ -81,6 +81,9 @@
 #include "vision/vision_render_mode_config.h"
 #include "vision/vision_interop_lifetime.h"
 #include "vision/vision_zero_copy_bridge.h"
+#ifdef CORONA_PAPER_RENDERING
+#include "paper_rendering/settings.h"
+#endif
 
 namespace {
 
@@ -2645,8 +2648,16 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 const bool denoise = camera.vision_denoise ||
                     Vision::vision_render_mode_uses_denoise(runtime.mode);
                 vision_phase.set("vision:view_prepare");
+                unsigned divisor = 1;
+#ifdef CORONA_PAPER_RENDERING
+                const auto& paper = ::vision::papers::settings();
+                const bool use_papers = paper.enabled() && runtime.mode != CameraVisionRenderMode::SSAT;
+                const bool paired = use_papers && paper.predicts() && camera.surface && !screenshot_pending &&
+                                    !camera.vision_accumulation;
+                if (use_papers) divisor = paper.render_divisor(camera.width,camera.height);
+#endif
                 if (!prepare_vision_camera_view(runtime, cam_handle,
-                                               camera.width, camera.height, denoise,
+                                               camera.width/divisor, camera.height/divisor, denoise,
                                                camera.vision_accumulation, camera.vision_stable_planes, camera.vision_denoiser,
                                                camera.vision_reblur_settings, camera.vision_relax_settings, camera.vision_pt_settings,
                                                camera.vision_restir_settings, &feedback, imported_media_count)) {
@@ -2688,7 +2699,12 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 }
 
                 vision_phase.set("vision:camera_sync");
-                Vision::sync_vision_camera(*pipeline, camera);
+#ifdef CORONA_PAPER_RENDERING
+                const bool second_of_pair = paired && bridge->advance_paper_pair(camera,pipeline->frame_index());
+                if (!second_of_pair && divisor==2) Vision::sync_vision_camera(*pipeline, camera, divisor);
+                else if (!second_of_pair)
+#endif
+                    Vision::sync_vision_camera(*pipeline, camera);
                 vision_phase.set("vision:display");
                 const auto render_start = profile_now();
                 std::optional<PendingScreenshot> capture;
@@ -2801,8 +2817,15 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 size_t camera_sequence_index = 0;
                 // The controlled diagnostic batch is192 frames. Its setup1 and
                 // context-primer4 batches must not consume the same schedule.
-                if (capture && render_frames == 192u) {
-                    if (const char* path = std::getenv("VISION_GI_GUIDE_REUSE_CAMERA_SEQUENCE"); path && *path) {
+                const char* sequence_path = render_frames == 192u
+                    ? std::getenv("VISION_GI_GUIDE_REUSE_CAMERA_SEQUENCE") : nullptr;
+#ifdef CORONA_PAPER_RENDERING
+                // The paper sample supplies its own schedule for short captures.
+                if (use_papers && (!sequence_path || !*sequence_path))
+                    sequence_path = std::getenv("CORONA_PAPER_CAMERA_SEQUENCE");
+#endif
+                if (capture) {
+                    if (const char* path = sequence_path; path && *path) {
                         camera_sequence = load_diagnostic_camera_sequence(path, render_frames);
                         const auto directory = std::filesystem::u8path(capture->timings_path.empty()
                             ? capture->file_path : capture->timings_path).parent_path();
@@ -2817,6 +2840,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // Only the final frame continues through the normal viewport
                 // resolve, overlays and process_pending_screenshots below.
                 for (unsigned frame = 1; frame <= render_frames; ++frame) {
+#ifdef CORONA_PAPER_RENDERING
+                    if (second_of_pair && !capture) break;
+#endif
                     if (capture && std::chrono::steady_clock::now() >= capture->expires_at) {
                         fail_pending_screenshots(cam_handle);
                         return;
@@ -2837,7 +2863,11 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                         }
                         // Pose-only synchronization preserves realtime history;
                         // projection, resolution and accumulation stay unchanged.
-                        Vision::sync_vision_camera(*pipeline, sequence_camera);
+#ifdef CORONA_PAPER_RENDERING
+                        if (divisor==2) Vision::sync_vision_camera(*pipeline, sequence_camera, divisor);
+                        else
+#endif
+                            Vision::sync_vision_camera(*pipeline, sequence_camera);
                     }
                     const auto sequence_integrator_before = pipeline->frame_index();
                     pipeline->upload_data();
@@ -2849,6 +2879,11 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     }
                     if (incompatible()) return;
                     runtime.incompatible_views.erase(cam_handle);
+#ifdef CORONA_PAPER_RENDERING
+                    if (use_papers) {
+                        bridge->record_paper_frame(*pipeline,sequence_camera,environment,paired && !capture);
+                    }
+#endif
                     const auto frame_qpc_end = stage_timings.is_open() ? capture_profile_qpc() : 0u;
                     if (camera_sequence_audit.is_open()) {
                         if (sequence_integrator_before_sync != frame - 1u ||
@@ -2908,8 +2943,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
 
                 auto* fb = pipeline->frame_buffer();
                 const auto res = fb->resolution();
-                const uint32_t w = res.x;
-                const uint32_t h = res.y;
+                const uint32_t w = res.x * divisor;
+                const uint32_t h = res.y * divisor;
 
                 // The preceding image-store pass must finish before Vision reuses or
                 // reallocates its shared buffer. Frame pixels never visit the CPU.
