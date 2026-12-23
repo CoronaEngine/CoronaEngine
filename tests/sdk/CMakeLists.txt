@@ -3,12 +3,13 @@ target_compile_features(corona_sdk_api_smoke PRIVATE c_std_11)
 set_target_properties(corona_sdk_api_smoke PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(corona_sdk_api_smoke PRIVATE corona::sdk)
 add_test(NAME SdkCApiSmoke COMMAND corona_sdk_api_smoke)
-
-if(NOT CORONA_SDK_SHARED)
-target_link_libraries(corona_sdk_api_smoke PRIVATE CoronaEngine)
+# The build-tree smoke executable needs FFmpeg for both SDK linkage modes.
 if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_api_smoke)
 endif()
+
+if(NOT CORONA_SDK_SHARED)
+target_link_libraries(corona_sdk_api_smoke PRIVATE CoronaEngine)
 # Regression adapters are linked only into tests against the native static SDK.
 add_library(corona_scene_fixture STATIC
     scene_fixture/actor.cpp
