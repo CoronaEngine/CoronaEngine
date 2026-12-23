@@ -627,9 +627,9 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
                 };
                 output.write(index, plane, restir_gi::native_reblur_half(d), restir_gi::native_reblur_half(s));
             };
-            // Camera emitters and the sky have no receiver. Keep them outside
-            // REBLUR along with deterministic emission after ideal scattering.
-            $if(shared) {
+            // Build already stored the stable emission. Only touch it again
+            // to scale GI or add a camera-visible emitter or sky contribution.
+            $if(shared && (param.denoiser_gi_factor != 1.f || any(direct.bypass.xyz() != make_float3(0.f)))) {
                 Float3 stable = restir_gi_prefix_stable_.read(index).xyz() * param.denoiser_gi_factor;
                 stable += direct.bypass.xyz() * param.denoiser_di_factor;
                 restir_gi_prefix_stable_.write(index, make_float4(stable, 0.f));

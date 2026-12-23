@@ -102,6 +102,10 @@ struct Float3 { float x, y, z; };
 struct Float4 { float x, y, z, w; Float3 xyz() const { return {x,y,z}; } };
 using float4 = Float4;
 Float3 make_float3(float x, float y, float z) { return {x,y,z}; }
+Float3 make_float3(float v) { return {v,v,v}; }
+using Bool3 = std::array<bool, 3>;
+Bool3 operator!=(Float3 a, Float3 b) { return {a.x!=b.x,a.y!=b.y,a.z!=b.z}; }
+bool any(Bool3 v) { return v[0] || v[1] || v[2]; }
 Float4 make_float4(Float3 v, float w) { return {v.x,v.y,v.z,w}; }
 Float3 operator+(Float3 a, Float3 b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
 Float3 &operator+=(Float3 &a, Float3 b) { return a = a + b; }
@@ -109,8 +113,10 @@ Float3 operator*(Float3 a, float b) { return {a.x*b,a.y*b,a.z*b}; }
 float dot(Float3 a, Float3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 template<typename T> struct GpuBuffer {
     std::array<T, 3> values{};
-    T read(Uint i) const { return values.at(i); }
-    void write(Uint i, T value) { values.at(i) = value; }
+    mutable Uint reads{};
+    Uint writes{};
+    T read(Uint i) const { ++reads; return values.at(i); }
+    void write(Uint i, T value) { ++writes; values.at(i) = value; }
 };
 namespace restir_gi {
 __CONSTANTS__
@@ -146,9 +152,9 @@ void check_composition() {
         }
     }
 }
-void check_final(Uint dominant, Bool shaded, Bool shared) {
+void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f, Float4 bypass = {2,4,6,0}) {
     const Uint index = 0;
-    struct { Uint denoiser_di_active; float denoiser_di_factor, denoiser_gi_factor; } param{shared, .5f, 2.f};
+    struct { Uint denoiser_di_active; float denoiser_di_factor, denoiser_gi_factor; } param{shared, .5f, gi_factor};
     struct Aux { Uint plane; };
     auto prefix_aux = [&](Uint) { return Aux{dominant}; };
     GpuBuffer<Float4> diffuse, specular, restir_gi_prefix_stable_;
@@ -158,9 +164,10 @@ void check_final(Uint dominant, Bool shaded, Bool shared) {
     Uint calls = 0;
     auto shade_direct = [&](Uint f, Uint p, Uint i) {
         if (f != frame || p != pixel || i != index || ++calls != 1) throw std::runtime_error("DI pixel");
-        return DirectSignals{{4,0,0,4}, {0,12,0,8}, {2,4,6,0}};
+        return DirectSignals{{4,0,0,4}, {0,12,0,8}, bypass};
     };
-    restir_gi_prefix_stable_.write(index, {1,2,3,0});
+    const Float4 stable{1,2,3,0};
+    restir_gi_prefix_stable_.values[index] = stable;
     Float3 diffuse_result{shaded ? 1.f : 0.f,0,0}, specular_result{0,shaded ? 3.f : 0.f,0};
     Float hit_distance = 2.f;
     __FINAL__
@@ -177,7 +184,11 @@ void check_final(Uint dominant, Bool shaded, Bool shared) {
         expect(diffuse.read(plane), d);
         expect(specular.read(plane), s);
     }
-    expect(restir_gi_prefix_stable_.read(index), shared ? Float4{3,6,9,0} : Float4{1,2,3,0});
+    const Uint accesses = shared && (gi_factor != 1.f || bypass.x || bypass.y || bypass.z);
+    if (restir_gi_prefix_stable_.reads != accesses || restir_gi_prefix_stable_.writes != accesses)
+        throw std::runtime_error("Unexpected stable emission buffer access");
+    expect(restir_gi_prefix_stable_.values[index],
+           shared ? make_float4(stable.xyz() * gi_factor + bypass.xyz() * .5f, 0.f) : stable);
 }
 int main() {
     using restir_gi::native_reblur_merge_direct;
@@ -197,6 +208,11 @@ int main() {
         check_final(plane, false, true); // no eligible GI reservoir, DI can still shade the receiver
         check_final(plane, true, false);
     }
+    check_final(0u, false, true, 1.f, {});
+    check_final(0u, false, true, .5f, {});
+    check_final(3u, false, true, 1.f, {2,0,0,0});
+    check_final(3u, false, true, 1.f, {0,-2,0,0});
+    check_final(3u, false, true, 1.f, {0,0,1e-30f,0});
     std::cout << "PASS shared ReBLUR plane selection, lobe factors, hit distance and bypass\n";
 }
 '''
