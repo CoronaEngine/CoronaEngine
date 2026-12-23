@@ -74,7 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    static constexpr auto runtime_suffix = " [restir-gi-runtime-v12]";
+    static constexpr auto runtime_suffix = " [restir-gi-runtime-v13]";
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>(string{"ReSTIRGI::radiance_"} + runtime_suffix)};
     RegistrableBuffer<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};

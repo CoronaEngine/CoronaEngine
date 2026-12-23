@@ -62,7 +62,7 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
     // These exact names/layouts are already registered by the active ReSTIR DI
     // instance. FrameBuffer returns their existing allocations without writes.
     const auto reservoir_storage = fb.prepare_screen_storage("ReSTIR DI packed reservoir", make_uint2(16u),
-                                                             16u * 16u * 3u * sizeof(restir_di::Reservoir));
+                                                             16u * 16u * restir_di::reservoir_slice_count * sizeof(restir_di::Reservoir));
     const auto position_storage = fb.prepare_screen_storage("ReSTIR DI surface position and depth", make_uint2(1u),
                                                             2u * sizeof(uint4));
     const auto normal_storage = fb.prepare_screen_storage("ReSTIR DI surface normals", make_uint2(1u),
@@ -75,7 +75,7 @@ inline void download_shadow_diagnostics(Device &device, Stream &stream, FrameBuf
     auto index_buffer = device.create_buffer<uint>(count);
     auto primitive_buffer = device.create_buffer<uint4>(primitives.size());
     auto output = device.create_buffer<ReSTIRGIShadowDiagnostic>(count);
-    const uint slice = 1u + (frame & 1u);
+    const uint slice = restir_di::final_reservoir_slice(frame);
     auto &geo = Toolkit::geometry();
     auto &spec = Toolkit::spectrum();
     auto &sampler = Toolkit::renderer().sampler();

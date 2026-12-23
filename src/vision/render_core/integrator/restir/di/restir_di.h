@@ -150,7 +150,7 @@ class ReSTIRDI final : private Toolkit {
             bind(previous_hits_, "ReSTIR DI stable receiver hits", 1u, 1u);
             bind(previous_views_, "ReSTIR DI stable receiver views and branches", 1u, 1u);
         }
-        bind(reservoirs_, "ReSTIR DI packed reservoir", restir_di::screen_tile_size, 3u);
+        bind(reservoirs_, "ReSTIR DI packed reservoir", restir_di::screen_tile_size, restir_di::reservoir_slice_count);
         if (lobe_signals_ && !shared_shading()) {
             bind(denoiser_diffuse_, "ReSTIR DI denoiser diffuse", 1u, 1u);
             bind(denoiser_specular_, "ReSTIR DI denoiser specular", 1u, 1u);
@@ -350,7 +350,7 @@ class ReSTIRDI final : private Toolkit {
 
         auto shade_pixel = [&](const Uint &frame, const Uint2 &pixel, const Uint &i) {
             const auto ctx = context(frame, Bool{false});
-            const Uint slice = 1u + (frame & 1u);
+            const Uint slice = restir_di::final_reservoir_slice(frame);
             const auto receiver = restir_di::load_receiver(ctx, i);
             // Only the camera's own emission and sky bypass the denoiser.
             // Emission behind delta events is already recorded by GI Build.
@@ -500,13 +500,14 @@ public:
         CommandBatch batch;
         batch << prepare_light_geometry_().dispatch(light_count_);
         batch << presample_(frame).dispatch(make_uint2(restir_di::tile_size, restir_di::tile_count));
-        batch << candidates_(frame, 0u).dispatch(extent_);
+        batch << candidates_(frame, restir_di::final_reservoir_slice(frame)).dispatch(extent_);
         return batch;
     }
 
     [[nodiscard]] CommandBatch dispatch(uint frame) {
-        const uint current = 1u + (frame & 1u);
-        const uint3 slices = make_uint3(0u, 3u - current, current);
+        // Reuse only reads the current pixel's candidate. Neighbors use the history slot.
+        const uint current = restir_di::final_reservoir_slice(frame);
+        const uint3 slices = make_uint3(current, current ^ 1u, current);
         const bool has_history = previous_frame_ != InvalidUI32 && frame > 0u && previous_frame_ + 1u == frame;
         uint history = has_history ? has_history_bit : 0u;
         if (mode_ == "pairwise") {

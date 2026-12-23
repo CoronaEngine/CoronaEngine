@@ -4,6 +4,12 @@
 
 namespace vision::restir_di {
 
+inline constexpr uint reservoir_slice_count = 2u;
+
+[[nodiscard]] inline auto final_reservoir_slice(const auto &frame) {
+    return frame & 1u;
+}
+
 [[nodiscard]] inline Bool valid_reservoir(const ReservoirVar &reservoir) {
     return reservoir.light_index != InvalidUI32 && reservoir.weight > 0.f && reservoir.target > 0.f;
 }
@@ -19,7 +25,7 @@ namespace vision::restir_di {
 
 [[nodiscard]] inline ReservoirVar load_reservoir(const Context &ctx, const Uint2 &pixel, const Uint &slice) {
     ReservoirVar reservoir;
-    $if(!any(pixel >= ctx.extent) && slice < 3u) {
+    $if(!any(pixel >= ctx.extent) && slice < reservoir_slice_count) {
         const Uint index = reservoir_index(ctx.extent, pixel, slice);
         reservoir = ctx.reservoirs.read(index, false);
     };
