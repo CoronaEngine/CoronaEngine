@@ -1,18 +1,28 @@
 #include "runtime.h"
+#include "gpu_kernel.h"
+#include <cstdlib>
 #include <future>
-#include <map>
+
+bool ocarina::gpu_pass_profiling_enabled() noexcept {
+    const char *stage = std::getenv("VISION_STAGE_PROFILE");
+    if (stage && *stage && *stage != '0') return true;
+    const char *path = std::getenv("REBLUR_GPU_PROFILE");
+    return path && *path && std::string_view{path} != "0";
+}
 
 namespace ocarina::gpu {
-struct PipelineCache {
-    std::mutex mutex;
-    std::map<string, ::ComputePipeline<>> compute;
-    std::map<string, ::RayTracePipeline<>> trace;
+struct PipelineCache : Corona::Gpu::detail::KernelPipelines {
+    string name;
     // Destroy the async future before the maps. The worker borrows a stable
     // map node, never the Shader, its scene captures or the hot-reload module.
     std::future<void> preparation;
 };
 
-std::shared_ptr<PipelineCache> make_cache() { return std::make_shared<PipelineCache>(); }
+std::shared_ptr<PipelineCache> make_cache(const string &name) {
+    auto cache = std::make_shared<PipelineCache>();
+    cache->name = name.empty() ? "unnamed" : name;
+    return cache;
+}
 
 void prewarm_compute(PipelineCache &cache, const KernelVariant &variant) {
     std::lock_guard lock(cache.mutex);
@@ -28,19 +38,13 @@ void prewarm_compute(PipelineCache &cache, const KernelVariant &variant) {
 }
 
 CommandBatch dispatch(PipelineCache &cache, const KernelVariant &variant,
-                      ShaderExecutionMode mode, const DispatchArguments &args) {
+                      ShaderExecutionMode mode, const DispatchArguments &args, uint2 extent) {
     CommandBatch batch;
-    if (args.parts.empty()) return batch;
-    std::lock_guard lock(cache.mutex);
-    auto record = [&](const auto &pipeline) {
-        for (const auto &part : args.parts)
-            batch << pipeline.dispatch(part.groups, part.push, args.bindings, args.uniform,
-                                       args.arguments, args.address_offset, args.pointers);
-    };
-    if (mode == ShaderExecutionMode::RayTracingPipeline)
-        record(cache.trace.try_emplace(variant.key, variant.rays).first->second);
-    else
-        record(cache.compute.try_emplace(variant.key, variant.compute).first->second);
+    const bool profile = gpu_pass_profiling_enabled();
+    Corona::Gpu::detail::record_parts([&](HardwareExecutor::Command command) {
+        if (profile) batch << ProfiledDispatch{std::move(command), cache.name, extent.x, extent.y};
+        else batch << std::move(command);
+    }, cache, variant, mode, args);
     return batch;
 }
 

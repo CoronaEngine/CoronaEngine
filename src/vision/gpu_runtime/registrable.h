@@ -17,7 +17,7 @@ protected:
     EncodedData<uint> length_{InvalidUI32};
     GpuBindlessArray *bindless_array_{};
 
-    [[nodiscard]] BindlessArray &table() const noexcept {
+    [[nodiscard]] GpuBindlessArray &table() const noexcept {
         OC_ASSERT(bindless_array_);
         return *bindless_array_;
     }
@@ -133,8 +133,7 @@ public:
 
     void unregister() {
         if (!has_registered()) return;
-        // remove_texture3d erases the slot and renumbers the remaining textures.
-        table().set_texture3d(index_.hv(), Texture3D{});
+        table().remove_texture3d(index_.hv());
         index_ = InvalidUI32;
     }
 

@@ -69,6 +69,8 @@ struct Resources {
 }
 
 struct EdslReblur::Impl {
+    // The compiled pass and the scheduler must agree on whether motion can be modified.
+    static constexpr bool has_base_color_metalness = false;
     Device &device;
     const bool compact_guide_cache;
     edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, prepass, temporal, history_fix, blur, post, post_no_ts, stabilization;
@@ -138,7 +140,7 @@ struct EdslReblur::Impl {
         prepass = edsl::compile_prepass(device); temporal = edsl::compile_temporal(device);
         history_fix = edsl::compile_history_fix(device); blur = edsl::compile_blur(device, false);
         post = edsl::compile_blur(device, true); post_no_ts = edsl::compile_blur(device, true, false);
-        stabilization = edsl::compile_stabilization(device);
+        stabilization = edsl::compile_stabilization(device, has_base_color_metalness);
     }
     Storage allocate(uint2 size, nrd::Format format) {
         PixelStorage storage;
@@ -250,6 +252,14 @@ struct EdslReblur::Impl {
             default: throw std::runtime_error("EDSL REBLUR: unexpected optional resource");
         }
     }
+    // Start driver compilation while the other selected passes are recorded.
+    // Only scheduled variants are prepared. On first submission Horizon's
+    // call_once joins the work (or retries it after a failed preparation).
+    edsl::PassShader &prepared_shader(std::string_view file) {
+        auto &pass = shader(file);
+        pass.prewarm_compute();
+        return pass;
+    }
     edsl::PassShader &shader(std::string_view file) {
         if (file.find("ClassifyTiles") != file.npos) return classify;
         if (file.find("HitDistReconstruction") != file.npos) return file.find("5x5") != file.npos ? reconstruct5 : reconstruct3;
@@ -357,7 +367,7 @@ struct EdslReblur::Impl {
                     ? static_cast<const void *>(prepass_probe_initial.data()) : static_cast<const void *>(r->zeros.data()));
                 parameters.outputs.t3 = r->prepass_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << prepared_shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || common.frameIndex == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(common.frameIndex, layer, ordinal) + ".constants.bin"), std::ios::binary);
@@ -426,6 +436,7 @@ struct EdslReblur::Impl {
         std::memcpy(common.cameraJitter, camera.jitter.data(), sizeof(common.cameraJitter));
         std::memcpy(common.cameraJitterPrev, camera.jitter_prev.data(), sizeof(common.cameraJitterPrev));
         common.motionVectorScale[0] = 1.f / float(p.size.x); common.motionVectorScale[1] = 1.f / float(p.size.y); common.motionVectorScale[2] = 1.f;
+        common.isBaseColorMetalnessAvailable = has_base_color_metalness;
         common.isMotionVectorInWorldSpace = false; common.isDisocclusionThresholdMixAvailable = true;
         common.timeDeltaBetweenFrames = camera.frame_delta_ms; common.denoisingRange = camera.denoising_range;
         common.disocclusionThreshold = camera.disocclusion_threshold; common.disocclusionThresholdAlternate = camera.disocclusion_threshold_alternate;
@@ -523,7 +534,7 @@ struct EdslReblur::Impl {
                 commands << r.ts_probe.texture.upload(r.zeros.data());
                 parameters.outputs.t6 = r.ts_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << prepared_shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || p.frame == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(p.frame,layer,ordinal) + ".constants.bin"), std::ios::binary);
@@ -552,10 +563,13 @@ struct EdslReblur::Impl {
                 batch.composition = *composition;
                 batch.diffuse0 = layered_batch ? r.deferred_d[0].descriptor() : r.output_d.descriptor();
                 batch.specular0 = layered_batch ? r.deferred_s[0].descriptor() : r.output_s.descriptor();
-                if (layered_batch) {
-                    batch.diffuse1 = r.deferred_d[1].descriptor(); batch.specular1 = r.deferred_s[1].descriptor();
-                    batch.diffuse2 = r.output_d.descriptor(); batch.specular2 = r.output_s.descriptor();
-                }
+                // Layer count is a runtime branch. Ocarina binds every sampled
+                // argument before dispatch, even on the single-layer DI path.
+                // Reuse the read-only output views for the inactive layers.
+                batch.diffuse1 = layered_batch ? r.deferred_d[1].descriptor() : r.output_d.descriptor();
+                batch.specular1 = layered_batch ? r.deferred_s[1].descriptor() : r.output_s.descriptor();
+                batch.diffuse2 = r.output_d.descriptor();
+                batch.specular2 = r.output_s.descriptor();
                 commands << unpack_batch(parameters, batch).dispatch(p.size);
             }
         } else if (composition) commands << unpack_compose(parameters, *composition).dispatch(p.size);

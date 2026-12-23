@@ -31,6 +31,10 @@ if(NOT _result EQUAL 0)
 endif()
 
 foreach(_must_exist include/CoronaEngineC.h bin/corona_sdk.dll lib/corona_sdk.lib
+                     bin/corona-gpu-runtime.dll bin/slang.dll
+                     bin/slang/slang_device_math.slang bin/slang/slang_device_resource.slang
+                     bin/vision-integrator-pt.dll bin/vision-integrator-rt.dll
+                     bin/vision-integrator-ReSTIR.dll bin/vision-denoiser-ReBLUR.dll
                      share/doc/corona-sdk/c-abi-reference.md)
     if(NOT EXISTS "${_install_demo}/${_must_exist}")
         message(FATAL_ERROR "shared SDK package is missing ${_must_exist}")
@@ -93,8 +97,15 @@ if(NOT EXISTS "${_consumer_exe}")
     message(FATAL_ERROR "pure C consumer executable was not produced")
 endif()
 
+set(_run_dir "${_install_demo}/empty-working-directory")
+file(MAKE_DIRECTORY "${_run_dir}")
 if(WIN32)
-    set(ENV{PATH} "${_install_demo}/bin;${_install_demo}/lib;$ENV{PATH}")
+    # Exercise the documented deployment, with neither a build tree nor the
+    # installed SDK on PATH. Slang builtins are relative to the host executable.
+    get_filename_component(_host_dir "${_consumer_exe}" DIRECTORY)
+    file(COPY "${_install_demo}/bin/" DESTINATION "${_host_dir}")
+    set(_python_path "$ENV{PATH}")
+    set(ENV{PATH} "$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
 elseif(APPLE)
     set(ENV{DYLD_LIBRARY_PATH} "${_install_demo}/lib;$ENV{DYLD_LIBRARY_PATH}")
 else()
@@ -102,7 +113,7 @@ else()
 endif()
 execute_process(
     COMMAND "${_consumer_exe}"
-    WORKING_DIRECTORY "${_install_demo}/bin"
+    WORKING_DIRECTORY "${_run_dir}"
     RESULT_VARIABLE _result
     OUTPUT_VARIABLE _output
     ERROR_VARIABLE _error
@@ -112,9 +123,25 @@ if(NOT _result EQUAL 0)
 endif()
 message(STATUS "${_output}")
 
+set(_interpreter "${PYTHON_EXECUTABLE}")
+if(WIN32)
+    # A venv launcher forwards to the original interpreter. Run a private
+    # copy of the actual host beside the same Slang assets as the C client.
+    # Leave the user's interpreter and its installation directory untouched.
+    set(ENV{PATH} "${_python_path}")
+    set(_interpreter "${_host_dir}/python.exe")
+    execute_process(
+        COMMAND "${PYTHON_EXECUTABLE}" -c
+                "import shutil, sys; shutil.copy2(sys._base_executable, sys.argv[1]); print(sys.base_prefix)"
+                "${_interpreter}"
+        OUTPUT_VARIABLE _python_home OUTPUT_STRIP_TRAILING_WHITESPACE
+        COMMAND_ERROR_IS_FATAL ANY)
+    set(ENV{PYTHONHOME} "${_python_home}")
+    set(ENV{PATH} "${_python_home};$ENV{SystemRoot}/System32;$ENV{SystemRoot}")
+endif()
 execute_process(
-    COMMAND "${PYTHON_EXECUTABLE}" "${SOURCE_DIR}/ctypes_smoke.py" "${_install_demo}"
-    WORKING_DIRECTORY "${_install_demo}/bin"
+    COMMAND "${_interpreter}" "${SOURCE_DIR}/ctypes_smoke.py" "${_install_demo}"
+    WORKING_DIRECTORY "${_run_dir}"
     RESULT_VARIABLE _result
     OUTPUT_VARIABLE _output
     ERROR_VARIABLE _error

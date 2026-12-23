@@ -196,6 +196,9 @@ public:
 
 private:
     void thread_loop(std::stop_token stop_token);
+    void notify_state_change();
+    void wait_until_tick(std::chrono::steady_clock::time_point deadline,
+                         std::uint32_t rate, std::stop_token stop_token);
     FrameTickReport tick_locked(double delta_seconds);
     void record(const FrameTickReport& report);
     /// 同一节点连续失败的上报与升级（不关引擎，但必须喊出来）
@@ -240,6 +243,11 @@ private:
     std::uint64_t failing_ticks_{0};
     std::uint64_t failing_total_{0};
     bool failing_escalated_{false};
+
+#ifdef _WIN32
+    void* tick_timer_{};
+    void* wake_event_{};
+#endif
 };
 
 }  // namespace Corona::Kernel

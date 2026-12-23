@@ -105,7 +105,7 @@ inline void kernel_basis(Float3 D, Float3 N, Float3 &T, Float3 &B) {
     T = make_float3(ocarina::fma(c * N.x, a, -1.f), sz * b, c);
     B = make_float3(b, ocarina::fma(N.y, ya, -sz), N.y);
     $if(abs(dot(D, N)) < .999f) {
-        Float3 R = call<float3>("reflect", -D, N);
+        Float3 R = nrd_reflect(-D, N);
         T = normalize(cross(N, R));
         B = cross(R, T);
     };
@@ -172,7 +172,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
             if (specular) {
                 if (stage == 0u && prepass_probe == 3u) {
                     Float factor = GetSpecularDominantFactor(abs(dot(Nv, Vv)), roughness);
-                    probe_reflection = call<float3>("reflect", -Vv, Nv);
+                    probe_reflection = nrd_reflect(-Vv, Nv);
                     probe_mixed = Lerp(Nv, probe_reflection, factor);
                     Dv = make_float4(normalize(probe_mixed), factor);
                 } else if (stage == 0u) {
@@ -491,7 +491,7 @@ PassShader compile_prepass(Device &device) {
         configure_block(8u, 16u);
         spatial_filter(p, 0u, true, prepass_probe);
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-PrePass");
+    return device.compile(kernel, "NRD-EDSL-REBLUR-PrePass", uniform_pass_options);
 }
 
 PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) {
@@ -499,6 +499,8 @@ PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) 
         configure_block(8u, 16u);
         spatial_filter(p, post ? 2u : 1u, temporal_stabilization);
     };
-    return device.compile(kernel, post ? (temporal_stabilization ? "NRD-EDSL-REBLUR-PostBlur" : "NRD-EDSL-REBLUR-PostBlurNoTS") : "NRD-EDSL-REBLUR-Blur");
+    const char *name = post ? (temporal_stabilization ? "NRD-EDSL-REBLUR-PostBlur" : "NRD-EDSL-REBLUR-PostBlurNoTS")
+                            : "NRD-EDSL-REBLUR-Blur";
+    return device.compile(kernel, name, uniform_pass_options);
 }
 } // namespace vision::reblur::edsl

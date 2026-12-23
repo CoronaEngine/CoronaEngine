@@ -344,7 +344,8 @@ void GeometrySystem::update() {
             camera_handles = scene_read->camera_handles;
         }
 
-        std::vector<typename Spatial::Octree<Impl::Payload>::Entry> octree_entries;
+        std::vector<Impl::OctreeEntry> octree_entries;
+        octree_entries.reserve(actor_handles.size());
         std::unordered_set<Impl::Payload> added_actors;
         std::unordered_set<Impl::Payload> pinned_actors;
         std::unordered_set<Impl::Payload> pinned_not_ready;
@@ -454,20 +455,39 @@ void GeometrySystem::update() {
 
         double rebuild_ms = 0.0;
         {
-            const auto rebuild_begin = std::chrono::steady_clock::now();
             std::unique_lock lock(impl_->mtx);
             auto& scene_state = impl_->get_or_create(scene_handle);
-            scene_state.tree.rebuild(root_aabb,octree_entries);
-            scene_state.actor_to_entry.clear();
-            for (const auto& entry : octree_entries) {
-                scene_state.actor_to_entry[entry.payload] = entry.bounds;
+            // An actor may contribute multiple profile bounds. Compare all
+            // ordered entries, not just the final box in actor_to_entry.
+            const auto same_entry = [](const Impl::OctreeEntry& a, const Impl::OctreeEntry& b) {
+                if (a.payload != b.payload) return false;
+                for (int i = 0; i < 3; ++i) {
+                    if (a.bounds.min[i] != b.bounds.min[i] || a.bounds.max[i] != b.bounds.max[i])
+                        return false;
+                }
+                return true;
+            };
+            if (!std::ranges::equal(scene_state.indexed_entries, octree_entries, same_entry)) {
+                const auto rebuild_begin = std::chrono::steady_clock::now();
+                scene_state.tree.rebuild(root_aabb, octree_entries);
+                scene_state.actor_to_entry.clear();
+                for (const auto& entry : octree_entries) {
+                    scene_state.actor_to_entry[entry.payload] = entry.bounds;
+                }
+                scene_state.indexed_entries = octree_entries;
+                rebuild_ms = std::chrono::duration<double, std::milli>(
+                                 std::chrono::steady_clock::now() - rebuild_begin).count();
             }
 
-            // 清理已经从场景中删除的Actor的状态
-            std::unordered_set<Impl::Payload> current_actors(actor_handles.begin(),
-                                                actor_handles.end());
+            // All actors with valid bounds were inserted above. Only the
+            // remaining entries can be absent from the scene.
+            std::unordered_set<Impl::Payload> current_actors;
+            if (scene_state.actor_load_states.size() > added_actors.size()) {
+                current_actors.insert(actor_handles.begin(), actor_handles.end());
+            }
             auto it = scene_state.actor_load_states.begin();
-            while (it != scene_state.actor_load_states.end()) {
+            while (scene_state.actor_load_states.size() > added_actors.size() &&
+                   it != scene_state.actor_load_states.end()) {
                 if (!current_actors.count(it->first)) {
                     scene_state.loading_tasks.erase(it->first);
                     scene_state.unloading_tasks.erase(it->first);
@@ -491,9 +511,6 @@ void GeometrySystem::update() {
                 }
             }
 
-            rebuild_ms = std::chrono::duration<double, std::milli>(
-                             std::chrono::steady_clock::now() - rebuild_begin)
-                             .count();
             std::lock_guard stats_lock(scene_state.stats_mutex);
             scene_state.stats.last_rebuild_ms = rebuild_ms;
         }

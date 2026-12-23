@@ -8,7 +8,7 @@
 #include <stdexcept>
 
 namespace vision::reblur::edsl {
-// Exercise the NRD opt-in and its fallback with immutable queued arguments.
+// Exercise both the NRD opt-in and default placement with queued arguments.
 // Consecutive UBO dispatches require a new dynamic offset without rebinding the
 // pipeline; the BDA interleaves exercise mixed arena alignment and set layouts.
 inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) {
@@ -59,9 +59,11 @@ inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) 
         out.write(p.gFrameIndex, make_float4(before, p.gFrustum.x, p.gFrustum.y, p.gDenoisingRange));
         out.write(p.gFrameIndex + 1u, p.gFrustum);
     };
-    auto ubo_shader = device.compile(readonly_nrd, "NRD-EDSL-REBLUR-ParameterContract-Readonly");
+    auto ubo_shader = device.compile(readonly_nrd, "NRD-EDSL-REBLUR-ParameterContract-Readonly",
+                                     {.prefer_uniform_arguments = true});
     auto bda_shader = device.compile(readonly_bda, "parameter-contract-bda-interleave");
-    auto mutable_shader = device.compile(mutated_nrd, "NRD-EDSL-REBLUR-ParameterContract-Mutated");
+    auto mutable_shader = device.compile(mutated_nrd, "NRD-EDSL-REBLUR-ParameterContract-Mutated",
+                                         {.prefer_uniform_arguments = true});
     stream << output.upload(actual.data())
            << ubo_shader(ubo_values[0], output).dispatch(1u)
            << bda_shader(bda_values[0], output).dispatch(1u)
@@ -85,11 +87,11 @@ inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) 
             if (!std::isfinite(actual[row][component]) || actual[row][component] != expected[row][component]) {
                 std::cerr << "NRD UBO parameter contract row=" << row << " component=" << component
                           << " actual=" << actual[row][component] << " expected=" << expected[row][component] << '\n';
-                throw std::runtime_error("NRD UBO/BDA argument snapshots or mutable fallback differ");
+                throw std::runtime_error("NRD UBO/BDA snapshots or local mutations differ");
             }
         }
     }
-    std::cout << "PASS: NRD UBO/BDA parameter contract 3 queued UBO snapshots / 2 BDA interleaves / mutable fallback / 48 exact components\n";
+    std::cout << "PASS: NRD UBO/BDA parameter contract 3 queued UBO snapshots / 2 BDA interleaves / mutable UBO copy / 48 exact components\n";
 }
 
 // Exercise generic parameter semantics in the already-configured ReBLUR target.

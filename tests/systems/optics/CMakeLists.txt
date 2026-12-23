@@ -2,6 +2,9 @@ add_test(NAME VisionReSTIRGIReservoirTests
     COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_restir_gi_native_math.py)
 set_tests_properties(VisionReSTIRGIReservoirTests PROPERTIES LABELS "cpu;vision;restir" SKIP_RETURN_CODE 77 TIMEOUT 60)
 
+add_test(NAME VisionReSTIRSharedReblurTests
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_shared_plane_reblur.py)
+set_tests_properties(VisionReSTIRSharedReblurTests PROPERTIES LABELS "cpu;vision;restir" SKIP_RETURN_CODE 77 TIMEOUT 60)
 
 add_executable(corona_vision_render_mode_config_tests
     test_vision_render_mode_config.cpp
@@ -96,7 +99,7 @@ target_include_directories(corona_vision_interop_lifetime_tests
 )
 target_link_libraries(corona_vision_interop_lifetime_tests
     PRIVATE
-        corona::system::optics
+        corona-gpu-runtime
 )
 add_test(NAME VisionInteropLifetimeTests
          COMMAND corona_vision_interop_lifetime_tests)

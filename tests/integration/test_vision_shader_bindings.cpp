@@ -1,25 +1,21 @@
 #include "dsl/dsl.h"
 #include "gpu_runtime/printer_counter.h"
 #include "gpu_runtime/scene_data.h"
+#include "vision_queue_interop.h"
 #ifdef _WIN32
 #include "math/ktm_bridge.h"
 #include <windows.h>
 #endif
 
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 
 void check_shader_comment_identity();
-
-namespace binding_test {
-struct WriteParams {
-    ocarina::Buffer<unsigned> data;
-    unsigned increment;
-};
-}
-VISION_GPU_PARAMS(binding_test, WriteParams, data, increment) {};
 
 namespace {
 using namespace ocarina;
@@ -79,6 +75,54 @@ int check_ray_pipeline_exit() {
 }
 #endif
 
+void check_profiled_dispatch(Device &device, Stream &stream, const auto &shader) {
+    struct StageProfiling {
+        const char *key = "VISION_STAGE_PROFILE";
+        std::optional<std::string> previous;
+        void set(const char *value) const {
+#ifdef _WIN32
+            _putenv_s(key, value ? value : "");
+#else
+            if (value) setenv(key, value, 1); else unsetenv(key);
+#endif
+        }
+        StageProfiling() {
+            if (const char *value = std::getenv(key)) previous = value;
+            set("1");
+        }
+        ~StageProfiling() { set(previous ? previous->c_str() : nullptr); }
+    } profiling;
+
+    auto output = device.create_buffer<uint>(6, "profiled output");
+    auto owner = std::make_shared<int>(1);
+    std::weak_ptr<int> lifetime = owner;
+    uint actual[6]{};
+    uint callbacks = 0, passes = 0;
+    CommandBatch batch;
+    batch << [&] {
+        expect(!lifetime.expired(), "a later dispatch must still own its resources");
+        ++callbacks;
+    } << output.upload(actual) << retain_until_complete(std::move(owner))
+      << shader(output).dispatch(make_uint2(3u, 2u)) << output.download(actual) << [&] {
+        expect(callbacks == 1 && lifetime.expired(), "readback must follow dispatch completion");
+        expect(actual[0] == 17u && actual[5] == 42u, "the callback must see both rows of GPU output");
+        ++callbacks;
+    };
+    std::move(batch).for_each_pass([&](CommandBatch part, std::string_view name, uint width, uint height) {
+        if (name.empty()) {
+            expect(!width && !height, "only dispatches have an extent");
+        } else {
+            expect(name == "vision_compute_early_return" && width == 3u && height == 2u,
+                   "profiling must retain the shader name and logical dispatch extent");
+            ++passes;
+        }
+        stream << std::move(part);
+    });
+    stream << commit();
+    expect(passes == 1 && callbacks == 2, "profiling must preserve one dispatch and both callbacks");
+    std::cout << "PASS: dispatch profiling preserves metadata and command order\n";
+}
+
 void check_compute_early_return(Device &device, Stream &stream) {
     Kernel kernel = [](BufferVar<uint> output) {
         Uint i = dispatch_id();
@@ -95,48 +139,7 @@ void check_compute_early_return(Device &device, Stream &stream) {
     expect(actual[0] == 17u && actual[1] == 42u,
            "a bare compute return must exit only the matching invocation");
     std::cout << "PASS: compute early return exits only the matching invocation\n";
-}
-
-void check_shared_submission(Device &device) {
-    auto vision = device.create_stream();
-    auto buffer = device.create_buffer<uint>(3, "shared dispatch slice");
-    auto middle = buffer.view(1, 1);
-    Kernel kernel = [](binding_test::WriteParamsVar p) {
-        p.data.write(0u, p.data.read(0u) + p.increment);
-    };
-    auto shader = device.compile(kernel, "vision_shared_dispatch");
-    uint initial[] = {11u, 41u, 22u};
-    auto upload = buffer.upload(initial);
-    initial[1] = 0;
-    auto owner = std::make_shared<int>(1);
-    std::weak_ptr<int> lifetime = owner;
-    vision << std::move(upload) << shader({middle.descriptor(), 1u}).dispatch(1u)
-           << retain_until_complete(std::move(owner)) << commit();
-    expect(!lifetime.expired(), "submission must hold resources until completion");
-
-    // Helicon consumes the EDSL allocation directly through the engine queue.
-    HardwareBuffer checked(1u, sizeof(uint), HardwareBuffer::Usage::StorageBuffer);
-    auto allocation = buffer.native();
-    EmbeddedShader::ArrayProxy<uint32_t> input(allocation), output(checked);
-    EmbeddedShader::CompilerOption options;
-    options.compileGLSL = false;
-    options.compileHLSL = false;
-    ComputePipeline verify([&] { output[0] = input[1] + input[1]; }, ktm::uvec3(1), options);
-    Corona::Gpu::Queue engine;
-    const auto produced = vision.last_submission();
-    engine.wait(produced);
-    auto done = engine << verify(1u) << Corona::Gpu::commit();
-    vision.wait(done);
-    uint result[3]{}, doubled{};
-    vision << buffer.download(result) << synchronize() << commit();
-    Corona::Gpu::Queue::wait_completed(done);
-    Corona::Gpu::Queue::wait_completed(produced);
-    expect(checked.copyToData(&doubled, sizeof(doubled)) && doubled == 84u,
-           "Helicon must wait for the Vision write to the shared buffer");
-    expect(result[0] == 11u && result[1] == 42u && result[2] == 22u,
-           "queued upload and structured buffer arguments must preserve slice offsets");
-    expect(lifetime.expired(), "completion must release retained owners");
-    std::cout << "PASS: Vision and engine exchange one GPU allocation across queues\n";
+    check_profiled_dispatch(device, stream, shader);
 }
 
 void check_printer_counter(Device &device) {
@@ -260,6 +263,44 @@ void check_lut_boundaries(Device &device, Stream &stream) {
     expect(actual[0] == 2.f && actual[1] == 4.f && actual[2] == 6.f,
            "3D LUTs must interpolate internally and mirror at both boundaries");
     std::cout << "PASS: material LUT endpoints and linear filtering\n";
+}
+
+void check_retired_texture_slots(Device &device, Stream &stream) {
+    auto table = device.create_bindless_array();
+    auto image = device.create_texture2d(make_uint2(1u), PixelStorage::FLOAT4, "live image");
+    RegistrableTexture3D lut{table};
+    lut.device_tex() = device.create_texture3d(make_uint3(1u), PixelStorage::FLOAT4, "live LUT");
+    const float4 color = make_float4(1.f, 2.f, 3.f, 4.f);
+    image.upload_immediately(&color);
+    lut.device_tex().upload_immediately(&color);
+    table.emplace(image);
+    table.emplace(image);
+    lut.register_self();
+    table.emplace(lut.device_tex());
+
+    Kernel kernel = [&](BufferVar<float4> result) {
+        Uint i = dispatch_id();
+        result.write(i, table.tex2d_var(i).sample(4u, make_float2(0.5f)).as_vec4());
+        result.write(i + 2u, table.tex3d_var(i).sample(4u, make_float3(0.5f)).as_vec4());
+    };
+    auto shader = device.compile(kernel, "retired_texture_slots");
+    auto output = device.create_buffer<float4>(4u);
+    auto check = [&](float4 first) {
+        float4 actual[4]{};
+        stream << shader(output).dispatch(2u) << output.download(actual) << synchronize() << commit();
+        for (uint c = 0; c < 4u; ++c) {
+            expect(actual[0][c] == first[c] && actual[2][c] == first[c], "incorrect retired texture sample");
+            expect(actual[1][c] == color[c] && actual[3][c] == color[c], "neighbor texture slot shifted");
+        }
+    };
+    check(color);
+    table.remove_texture2d(0u);
+    lut.unregister();
+    check(make_float4(0.f));
+    table.set_texture2d(0u, image);
+    table.set_texture3d(0u, lut.device_tex());
+    check(color);
+    std::cout << "PASS: retired 2D and 3D texture slots keep their indices and can be rebound\n";
 }
 
 void check_texture_stats(Device &device) {
@@ -393,13 +434,14 @@ int main(int argc, char **argv) {
         auto device = Device{};
         auto stream = device.create_stream();
         check_compute_early_return(device, stream);
-        check_shared_submission(device);
+        binding_test::check_shared_submission(device);
         check_printer_counter(device);
         check_uniform_capture(device, stream);
         check_registered_buffer_identity(device, stream);
         check_registered_views(device, stream);
         check_counted_buffer(device, stream);
         check_lut_boundaries(device, stream);
+        check_retired_texture_slots(device, stream);
         check_texture_stats(device);
         return 0;
     } catch (const std::exception &error) {

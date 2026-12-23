@@ -4,28 +4,19 @@ Direction/PDF and light-mass helpers run unchanged. Independent quadrature check
 the 10-light/1-BSDF estimator's measure; receiver-motion and UV16 fixtures specify
 the directional environment history contract without simulating GPU resources.
 """
-from functools import lru_cache
-from pathlib import Path
 import re
-import shutil
 import subprocess
-import tempfile
-from unittest import SkipTest
 
-ROOT = next(p for p in Path(__file__).resolve().parents if (p / 'src/vision').is_dir())
+import pytest
+
+from _restir_cpu import ROOT, body, compile_program
+
 COMMON = ROOT / 'src/vision/render_core/integrator/restir/di/common.h'
 CANDIDATES = COMMON.with_name('candidates.h')
-TEMP = ROOT / '.workspace/tmp/optics-tests/restir-di-environment'
 
 
 def _definition(source, signature):
-    start = source.index(signature)
-    opening = source.index('{', start)
-    depth, end = 1, opening + 1
-    while depth:
-        depth += (source[end] == '{') - (source[end] == '}')
-        end += 1
-    return source[start:end]
+    return ''.join(body(source, signature))
 
 
 def test_production_environment_helpers_are_available():
@@ -227,8 +218,8 @@ int main(int argc,char**argv){try{require(argc==2,"choose a fixture");std::strin
 '''
 
 
-@lru_cache(maxsize=1)
-def _executable():
+@pytest.fixture(scope="module")
+def environment_binary(tmp_path_factory):
     test_production_environment_helpers_are_available()
     common = COMMON.read_text(encoding='utf-8-sig')
     candidates = CANDIDATES.read_text(encoding='utf-8-sig')
@@ -244,7 +235,9 @@ def _executable():
     program = PROGRAM.replace('__SPHERE_IMPLEMENTATION__', sphere)
     program = program.replace('__PDF__', _definition(warp, '[[nodiscard]] constexpr float uniform_sphere_PDF('))
     program = program.replace('__CONSTANTS__', constants).replace('__HELPERS__', helpers)
-    alias = (ROOT / 'src/vision/render_core/warper/alias.h').read_text(encoding='utf-8-sig')
+    alias_header = ROOT / 'src/vision/base/alias_table.h'
+    alias = alias_header.read_text(encoding='utf-8-sig')
+    implementation = alias_header.with_suffix('.cpp').read_text(encoding='utf-8-sig')
     alias_class = r'''
 namespace vision {
 __ENTRY__;
@@ -266,42 +259,37 @@ __BUILD__
 '''
     alias_class = alias_class.replace('__ENTRY__', _definition(alias, 'struct AliasEntry {'))
     alias_class = alias_class.replace('__GETTER__', _definition(alias, '[[nodiscard]] const vector<AliasEntry> &host_table()'))
-    alias_class = alias_class.replace('__BUILD__', _definition(alias, 'void AliasTable::build(vector<float> weights)'))
+    alias_class = alias_class.replace('__BUILD__', _definition(implementation, 'void AliasTable::build(vector<float> weights)'))
     program = program.replace('__ALIAS_CLASS__', alias_class)
-    compiler = shutil.which('g++')
-    if not compiler:
-        raise SkipTest('g++ is required for the standalone ReSTIR DI environment fixture')
-    TEMP.mkdir(parents=True, exist_ok=True)
-    directory = Path(tempfile.mkdtemp(prefix='run-', dir=TEMP))
+    directory = tmp_path_factory.mktemp("restir-di-environment")
     source, binary = directory / 'restir_di_environment.cpp', directory / 'restir_di_environment.exe'
     source.write_text(program, encoding='utf-8')
-    result = subprocess.run([compiler, '-std=c++20', '-O2', str(source), '-o', str(binary)],
-                            text=True, capture_output=True, check=False)
-    assert result.returncode == 0, result.stdout + result.stderr
+    compile_program(source, binary)
     return binary
 
 
-def _run(fixture):
-    result = subprocess.run([str(_executable()), fixture], text=True, capture_output=True, check=False)
+def _run(binary, fixture):
+    result = subprocess.run([str(binary), fixture], text=True, capture_output=True, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith('PASS '), result.stdout
     print(result.stdout, end='')
 
 
-def test_environment_direction_history_roundtrip_and_uv16_bounds():
-    _run('directions')
+def test_environment_direction_history_roundtrip_and_uv16_bounds(environment_binary):
+    _run(environment_binary, 'directions')
 
 
-def test_uniform_sphere_moments_and_pdf_normalization():
-    _run('sphere')
+def test_uniform_sphere_moments_and_pdf_normalization(environment_binary):
+    _run(environment_binary, 'sphere')
 
 
-def test_area_environment_probabilities_and_invalid_light_sets():
-    _run('probabilities')
+def test_area_environment_probabilities_and_invalid_light_sets(environment_binary):
+    _run(environment_binary, 'probabilities')
 
 
-def test_initial_mixture_pdf_preserves_lambert_environment_expectation():
-    _run('mixture')
+def test_initial_mixture_pdf_preserves_lambert_environment_expectation(environment_binary):
+    _run(environment_binary, 'mixture')
 
 
-def test_actual_alias_table_recovers_area_environment_pmf_at_full_light_count():
-    _run('alias')
+def test_actual_alias_table_recovers_area_environment_pmf_at_full_light_count(environment_binary):
+    _run(environment_binary, 'alias')

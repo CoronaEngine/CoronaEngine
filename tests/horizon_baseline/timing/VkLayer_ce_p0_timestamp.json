@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.2.0",
+  "layer": {
+    "name": "VK_LAYER_CE_p0_timestamp",
+    "type": "GLOBAL",
+    "library_path": ".\\p0_timestamp.dll",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "Horizon baseline GPU timestamp queries"
+  }
+}

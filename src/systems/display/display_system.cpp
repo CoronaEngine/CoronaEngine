@@ -1,4 +1,5 @@
-#include "../common/render_resource_bindings.h"
+#include "../common/shader_layouts.h"
+#include "corona_spirv/composite.hpp"
 #include "presentation_surface.h"
 #include <systems/display/display_frame_commands.h>
 #include <kernel/engine_events.h>
@@ -876,10 +877,14 @@ void DisplaySystem::update() {
     }
 }
 
+ComputePipeline<> DisplaySystem::create_composite_pipeline() {
+    return ComputePipeline<>(Gpu::Stages::computeStage<Gpu::Stages::DisplayPush>(Spirv::composite));
+}
+
 bool DisplaySystem::ensure_composite_resources(CompositeResources& resources,
                                                uint32_t width,
                                                uint32_t height) {
-    if (!composite_pipeline_) composite_pipeline_.emplace();
+    if (!composite_pipeline_) composite_pipeline_.emplace(create_composite_pipeline());
 
     if (resources.width != width || resources.height != height || !resources.output) {
         resources.content_valid = false;
@@ -936,6 +941,8 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     const auto presentation_surface = DisplayDetail::query_presentation_surface(surface, displayer);
     const PixelExtent output_extent{presentation_surface.extent.width, presentation_surface.extent.height};
     if (!output_extent) {
+        // A hidden/minimized window may return at exactly the previous size.
+        resources.content_valid = false;
         return Detail::PresentOutcome::Skipped;
     }
 
@@ -980,24 +987,19 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
         static_cast<std::uint64_t>(ui_receipt != nullptr),
         static_cast<std::uint64_t>(presentation_format), displayer_id};
 
-    const auto present_cached_output = [&] {
-        // There is no new producer read. Keep its previous consumption fence
-        // and release CPU image locks before presentation can block.
+    // Display ticks more frequently than Optics. Re-submitting the same image
+    // consumes a FIFO refresh slot and stalls the next scene's composition.
+    // A replacement swapchain needs its own first frame even at the same size.
+    const bool can_reuse = resources.content_valid && !presentation_changed &&
+                           displayer.hasPresentedFrame();
+    if (can_reuse && resources.last_signature == signature) {
         release_inputs({});
-        resources.executor.wait(resources.last_receipt);
-        resources.last_receipt = resources.executor.stream()
-            << displayer(resources.output) << Gpu::commit();
-        return Detail::PresentOutcome::Presented;
-    };
-    if (resources.content_valid && resources.last_signature == signature) {
         ++resources.skipped_frames;
         if (std::getenv("CORONA_DISPLAY_PROFILE") &&
             (resources.skipped_frames == 1 || resources.skipped_frames % 32 == 0))
-            CFW_LOG_INFO("Display: reused unchanged composite, skipped={} extent={}x{}",
+            CFW_LOG_INFO("Display: skipped unchanged frame, skipped={} extent={}x{}",
                          resources.skipped_frames, output_width, output_height);
-        // Present the cached image again so a same-size swapchain recreation
-        // receives its contents without another full-screen composite dispatch.
-        return present_cached_output();
+        return Detail::PresentOutcome::Skipped;
     }
 
     // UI and Optics publish on independent threads. While the scene advances,
@@ -1005,25 +1007,16 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     // second full-screen composite/present between consecutive scene frames.
     // Resizes must proceed immediately; a paused scene releases UI after the
     // bounded grace interval, and every new scene receipt bypasses this gate.
-    if (resources.content_valid && !presentation_changed &&
+    if (can_reuse &&
         resources.last_signature[6] == output_width && resources.last_signature[7] == output_height &&
         resources.last_signature[20] == state.ui.first_present_boundary &&
         resources.scene_cadence.defer_ui(
             {state.optics.image_handle, receipt_serial(optics_receipt)},
             std::chrono::steady_clock::now())) {
-        return present_cached_output();
+        release_inputs({});
+        return Detail::PresentOutcome::Skipped;
     }
 
-    auto& composite_pipeline = *composite_pipeline_;
-    composite_pipeline.pushConsts.bgImage = optics_image.storeReadDescriptor();
-    composite_pipeline.pushConsts.fgImage = ui_image.storeReadDescriptor();
-    composite_pipeline.pushConsts.outputImage = resources.output.storeWriteDescriptor();
-    composite_pipeline.pushConsts.outputWidth = output_width;
-    composite_pipeline.pushConsts.outputHeight = output_height;
-    composite_pipeline.pushConsts.bgWidth = std::max(bg_extent.width, 1u);
-    composite_pipeline.pushConsts.bgHeight = std::max(bg_extent.height, 1u);
-    composite_pipeline.pushConsts.fgWidth = std::max(fg_extent.width, 1u);
-    composite_pipeline.pushConsts.fgHeight = std::max(fg_extent.height, 1u);
     // A camera without a viewport rect publishes its own render extent as the
     // viewport, which is how a scene presents before the Web reports its bounds.
     // Treat that "no rect" state as "fill the surface": placing the archive-sized
@@ -1045,21 +1038,24 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
         bg_viewport_width = output_width;
         bg_viewport_height = output_height;
     }
-    composite_pipeline.pushConsts.bgViewportX = bg_viewport_x;
-    composite_pipeline.pushConsts.bgViewportY = bg_viewport_y;
-    composite_pipeline.pushConsts.bgViewportWidth = bg_viewport_width;
-    composite_pipeline.pushConsts.bgViewportHeight = bg_viewport_height;
-    composite_pipeline.pushConsts.fgOpaque =
-        (state.ui.image_handle != 0 && state.optics.image_handle == 0) ? 1u : 0u;
-    composite_pipeline.pushConsts.encodeOutputSrgb = encode_output_srgb;
-    // Resource bindings above track all three images and their transitions.
+    const Gpu::Stages::DisplayPush params{
+        .width = output_width, .height = output_height,
+        .bgWidth = std::max(bg_extent.width, 1u), .bgHeight = std::max(bg_extent.height, 1u),
+        .fgWidth = std::max(fg_extent.width, 1u), .fgHeight = std::max(fg_extent.height, 1u),
+        .viewportX = bg_viewport_x, .viewportY = bg_viewport_y,
+        .viewportWidth = bg_viewport_width, .viewportHeight = bg_viewport_height,
+        .opaque = (state.ui.image_handle != 0 && state.optics.image_handle == 0) ? 1u : 0u,
+        .encodeSrgb = encode_output_srgb};
+    const auto bindings = Gpu::Stages::bindDisplay(optics_image, ui_image, resources.output);
 
     // Both layers can still be rendering on their producer queues.
     if (optics_receipt) resources.executor.wait(*optics_receipt);
     if (ui_receipt) resources.executor.wait(*ui_receipt);
     const auto submit_start = profile_now();
+    resources.content_valid = false;
     resources.last_receipt = resources.executor.stream()
-        << composite_pipeline(RenderDetail::groups8(output_width), RenderDetail::groups8(output_height))
+        << composite_pipeline_->dispatch(Gpu::Stages::groups8x8(output_width, output_height),
+                                         Gpu::Stages::parameterBytes(params), bindings)
         << Gpu::commit();
     const auto submit_end = profile_now();
     release_inputs(resources.last_receipt);
@@ -1085,6 +1081,7 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     resources.last_receipt = resources.executor.stream()
         << displayer(resources.output)
         << Gpu::commit();
+    if (!displayer.hasPresentedFrame()) return Detail::PresentOutcome::Skipped;
     if (profile_frame) {
         const auto end = profile_now();
         // Submission wall times include any existing backpressure; they are

@@ -8,7 +8,7 @@ namespace Corona::Systems::UI {
 ImGuiDrawPacket build_imgui_draw_packet(const ImDrawData& data,
                                        std::uint32_t pixel_width,
                                        std::uint32_t pixel_height) {
-    static_assert(sizeof(ImDrawIdx) == 2, "Horizon currently binds uint16 indices; use VtxOffset for large meshes.");
+    static_assert(sizeof(ImDrawIdx) == 2 || sizeof(ImDrawIdx) == 4);
     ImGuiDrawPacket packet;
     if (pixel_width == 0 || pixel_height == 0 ||
         !std::isfinite(data.DisplaySize.x) || !std::isfinite(data.DisplaySize.y) ||

@@ -157,6 +157,7 @@ struct GeometrySystem::Impl {
 
     struct SceneState {
         Spatial::Octree<Payload>                            tree;
+        std::vector<OctreeEntry>                            indexed_entries;
         std::unordered_map<Payload,Spatial::AABB> actor_to_entry; //Actor到AABB映射
         SceneVisibilityConfig                               cfg;
         SceneStats                                          stats;

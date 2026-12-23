@@ -1,11 +1,9 @@
 #include "gpu_broadphase.h"
 #include "gpu_performance.h"
-#include "gpu_compute_pipeline.h"
+#include "gpu_repeated_kernel.h"
 
 #include <Horizon.h>
-#include <Codegen/BuiltinVariate.h>
-#include <Codegen/ControlFlows.h>
-#include <Codegen/TypeAlias.h>
+#include "dsl/dsl.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +13,15 @@
 
 namespace Corona::Systems {
 namespace {
-using namespace EmbeddedShader;
-constexpr std::uint32_t threads = 64;
+using ocarina::Bool;
+using ocarina::Float;
+using ocarina::Uint;
+using ocarina::dispatch_dim;
+using ocarina::dispatch_id;
+using FloatBuffer = ocarina::Buffer<float>;
+using UIntBuffer = ocarina::Buffer<std::uint32_t>;
+using Floats = ocarina::BufferVar<float>;
+using UInts = ocarina::BufferVar<std::uint32_t>;
 // A padded power of two must fit the Vulkan minimum 65,535 X workgroups.
 constexpr std::uint32_t max_members = 1u << 21;
 constexpr std::uint32_t invalid = std::numeric_limits<std::uint32_t>::max();
@@ -28,179 +33,111 @@ HardwareBuffer buffer(std::size_t words, bool host_visible = false) {
     return host_visible ? HardwareBuffer(count, sizeof(uint32_t), usage)
                         : HardwareBuffer::deviceLocal(count, sizeof(uint32_t), usage);
 }
-void launch(HardwareExecutor& stream, ComputePipeline<>& pipeline, std::uint32_t n) {
-    if (n) {
-        GpuPerformance::record_dispatch();
-        stream << pipeline((n + threads - 1u) / threads, 1);
-    }
-}
-template <class T>
-struct Binding {
-    HardwareBuffer handle;
-    EmbeddedShader::Array<T> values;
-    void bind(const HardwareBuffer& value) {
-        handle = value;
-        values = handle;
-    }
-};
-using UInts = Binding<std::uint32_t>;
-using Floats = Binding<float>;
-
-// Each invocation writes its own element into a separate buffer. No read/write
-// aliasing or cross-workgroup barrier is needed for a bitonic compare stage.
-struct SortKernel {
-    UInts input, output;
-    Floats bounds;
-    Uint count, axis, level, stride;
-    ComputePipeline<> pipeline;
-    SortKernel() {
-        count.as_push_constant();
-        axis.as_push_constant();
-        level.as_push_constant();
-        stride.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint i;
-            i = dispatchThreadID()->x;
-            $IF(i < count) {
-                Uint other, scene_a, scene_b, body_a, body_b;
-                other = i ^ stride;
-                scene_a = input.values[i * Uint(2u)];
-                body_a = input.values[i * Uint(2u) + Uint(1u)];
-                scene_b = input.values[other * Uint(2u)];
-                body_b = input.values[other * Uint(2u) + Uint(1u)];
-                Bool before;
-                before = scene_a < scene_b;
-                $IF(scene_a == scene_b) {
-                    // Padding sorts after every real scene and never reads an
-                    // arbitrary body index from the padded metadata.
-                    $IF(scene_a != Uint(invalid)) {
-                        Float a, b;
-                        a = bounds.values[body_a * Uint(6u) + axis];
-                        b = bounds.values[body_b * Uint(6u) + axis];
-                        before = (a < b) || ((a == b) && (body_a < body_b));
-                    }
-                }
-                Bool ascending, lower, choose_self;
-                ascending = (i & level) == Uint(0u);
-                lower = (i & stride) == Uint(0u);
-                choose_self = (ascending == lower) == before;
-                Uint chosen;
-                chosen = other;
-                $IF(choose_self) { chosen = i; }
-                output.values[i * Uint(2u)] = input.values[chosen * Uint(2u)];
-                output.values[i * Uint(2u) + Uint(1u)] = input.values[chosen * Uint(2u) + Uint(1u)];
-            }
-        }, ktm::uvec3(threads, 1, 1));
-    }
+// Count and fill build distinct kernels from the same sweep. This page exists
+// only while recording the fill AST; count needs no prefix read or page bounds.
+struct SweepPage {
+    const UInts& prefix;
+    const Uint& begin;
+    const Uint& end;
 };
 
-// Count and fill share the exact same predicate and traversal. Sorted minima
-// let each body stop as soon as subsequent intervals cannot overlap it.
-struct SweepKernel {
-    UInts members, prefix, output;
-    Floats bounds;
-    Uint count, axis, page_begin, page_end;
-    ComputePipeline<> pipeline;
-    explicit SweepKernel(bool fill) {
-        count.as_push_constant();
-        axis.as_push_constant();
-        if (fill) {
-            page_begin.as_push_constant();
-            page_end.as_push_constant();
+void sweep(const UInts& members, const Floats& bounds, UInts& output, const Uint& axis,
+           const SweepPage* page = nullptr) {
+    const Uint i = dispatch_id();
+    const Uint count = dispatch_dim().x;
+    Uint offset = 0u;
+    if (page) {
+        $if(i > 0u) { offset = page->prefix.read(i - 1u, false); }
+        $if(offset >= page->end || page->prefix.read(i, false) <= page->begin) { $return(); }
+    }
+    const Uint scene = members.read(i * 2u, false);
+    const Uint body = members.read(i * 2u + 1u, false);
+    const Uint base = body * 6u;
+    Uint j = i + 1u;
+    Uint found = 0u;
+    $while(j < count) {
+        const Uint other = members.read(j * 2u + 1u, false);
+        const Uint other_base = other * 6u;
+        // Sorted minima allow us to stop at the first disjoint interval.
+        $if(members.read(j * 2u, false) != scene ||
+            bounds.read(other_base + axis, false) > bounds.read(base + axis + 3u, false)) { $break; }
+        Bool overlap = body != other;
+        for (std::uint32_t a = 0; a < 3; ++a) {
+            overlap = overlap &&
+                      bounds.read(base + a, false) <= bounds.read(other_base + a + 3u, false) &&
+                      bounds.read(other_base + a, false) <= bounds.read(base + a + 3u, false);
         }
-        pipeline = make_compute_pipeline([&] {
-            Uint i;
-            i = dispatchThreadID()->x;
-            $IF(i < count) {
-                Uint offset;
-                offset = Uint(0u);
-                Bool active;
-                active = true;
-                if (fill) {
-                    $IF(i > Uint(0u)) { offset = prefix.values[i - Uint(1u)]; }
-                    active = (offset < page_end) && (prefix.values[i] > page_begin);
-                }
-                $IF(active) {
-                    Uint scene, body, base, j, found;
-                    scene = members.values[i * Uint(2u)];
-                    body = members.values[i * Uint(2u) + Uint(1u)];
-                    base = body * Uint(6u);
-                    j = i + Uint(1u);
-                    found = Uint(0u);
-                    Bool more;
-                    more = true;
-                    $WHILE((j < count) && more) {
-                        Uint other, other_base;
-                        other = members.values[j * Uint(2u) + Uint(1u)];
-                        other_base = other * Uint(6u);
-                        $IF((members.values[j * Uint(2u)] != scene) ||
-                            (bounds.values[other_base + axis] > bounds.values[base + axis + Uint(3u)])) {
-                            more = false;
-                        }
-                        $ELSE {
-                            Bool overlap;
-                            overlap = body != other;
-                            for (std::uint32_t a = 0; a < 3; ++a) {
-                                overlap = overlap &&
-                                    (bounds.values[base + Uint(a)] <= bounds.values[other_base + Uint(a + 3u)]) &&
-                                    (bounds.values[other_base + Uint(a)] <= bounds.values[base + Uint(a + 3u)]);
-                            }
-                            $IF(overlap) {
-                                if (fill) {
-                                    Uint destination;
-                                    destination = offset + found;
-                                    $IF((destination >= page_begin) && (destination < page_end)) {
-                                        Uint first, second, word;
-                                        first = body;
-                                        second = other;
-                                        $IF(first > second) {
-                                            first = other;
-                                            second = body;
-                                        }
-                                        word = (destination - page_begin) * Uint(2u);
-                                        output.values[word] = first;
-                                        output.values[word + Uint(1u)] = second;
-                                    }
-                                }
-                                found = found + Uint(1u);
-                            }
-                        }
-                        j = j + Uint(1u);
-                        if (fill) {
-                            $IF(offset + found >= page_end) { more = false; }
-                        }
-                    }
-                    if (!fill) output.values[i] = found;
+        $if(overlap) {
+            if (page) {
+                const Uint destination = offset + found;
+                $if(destination >= page->begin && destination < page->end) {
+                    const Uint word = (destination - page->begin) * 2u;
+                    output.write(word, ocarina::min(body, other), false);
+                    output.write(word + 1u, ocarina::max(body, other), false);
                 }
             }
-        }, ktm::uvec3(threads, 1, 1));
+            ++found;
+        }
+        ++j;
+        if (page) {
+            $if(offset + found >= page->end) { $break; }
+        }
     }
-};
+    if (!page) output.write(i, found, false);
+}
 
-// Hillis-Steele inclusive scan. Saturating addition reserves UINT_MAX as an
-// explicit overflow sentinel; wraparound can never masquerade as a small list.
-struct ScanKernel {
-    UInts input, output;
-    Uint count, stride;
-    ComputePipeline<> pipeline;
-    ScanKernel() {
-        count.as_push_constant();
-        stride.as_push_constant();
-        pipeline = make_compute_pipeline([&] {
-            Uint i;
-            i = dispatchThreadID()->x;
-            $IF(i < count) {
-                Uint a;
-                a = input.values[i];
-                $IF(i >= stride) {
-                    Uint b;
-                    b = input.values[i - stride];
-                    $IF(b > Uint(invalid) - a) { a = Uint(invalid); }
-                    $ELSE { a = a + b; }
-                }
-                output.values[i] = a;
+struct BroadphaseKernels {
+    RepeatedMechanicsKernel<UIntBuffer, UIntBuffer, FloatBuffer, std::uint32_t, std::uint32_t, std::uint32_t> sort;
+    MechanicsKernel<UIntBuffer, FloatBuffer, UIntBuffer, std::uint32_t> count_pairs;
+    MechanicsKernel<UIntBuffer, FloatBuffer, UIntBuffer, UIntBuffer,
+                    std::uint32_t, std::uint32_t, std::uint32_t> fill_pairs;
+    RepeatedMechanicsKernel<UIntBuffer, UIntBuffer, std::uint32_t> scan;
+
+    BroadphaseKernels() {
+        // Each bitonic compare writes a separate destination, so no cross-group
+        // barrier or in-place aliasing is needed.
+        sort.compile("mechanics-broadphase-sort",
+                     [](UInts input, UInts output, Floats bounds, Uint axis, Uint level, Uint stride) {
+            const Uint i = dispatch_id();
+            const Uint other = i ^ stride;
+            const Uint scene_a = input.read(i * 2u, false);
+            const Uint body_a = input.read(i * 2u + 1u, false);
+            const Uint scene_b = input.read(other * 2u, false);
+            const Uint body_b = input.read(other * 2u + 1u, false);
+            Bool before = scene_a < scene_b;
+            // Padding sorts last and never dereferences an invalid body index.
+            $if(scene_a == scene_b && scene_a != invalid) {
+                const Float a = bounds.read(body_a * 6u + axis, false);
+                const Float b = bounds.read(body_b * 6u + axis, false);
+                before = a < b || (a == b && body_a < body_b);
             }
-        }, ktm::uvec3(threads, 1, 1));
+            const Bool ascending = (i & level) == 0u;
+            const Bool lower = (i & stride) == 0u;
+            const Bool choose_self = (ascending == lower) == before;
+            output.write(i * 2u, ocarina::select(choose_self, scene_a, scene_b), false);
+            output.write(i * 2u + 1u, ocarina::select(choose_self, body_a, body_b), false);
+        });
+        count_pairs.compile("mechanics-broadphase-count", [](UInts members, Floats bounds, UInts output, Uint axis) {
+            sweep(members, bounds, output, axis);
+        });
+        fill_pairs.compile("mechanics-broadphase-fill",
+                           [](UInts members, Floats bounds, UInts prefix, UInts output,
+                              Uint axis, Uint begin, Uint end) {
+            const SweepPage page{prefix, begin, end};
+            sweep(members, bounds, output, axis, &page);
+        });
+        // Hillis-Steele inclusive scan. Reserve UINT_MAX as an explicit overflow
+        // sentinel so wraparound can never masquerade as a small list.
+        scan.compile("mechanics-broadphase-scan", [](UInts input, UInts output, Uint stride) {
+            const Uint i = dispatch_id();
+            Uint a = input.read(i, false);
+            $if(i >= stride) {
+                const Uint b = input.read(i - stride, false);
+                $if(b > invalid - a) { a = invalid; }
+                $else { a += b; }
+            }
+            output.write(i, a, false);
+        });
     }
 };
 
@@ -216,12 +153,16 @@ struct Workspace {
 };
 }  // namespace
 
+#ifdef CORONA_MECHANICS_EMBED_SPIRV
+void precompile_broadphase() {
+    BroadphaseKernels{};
+}
+#endif
+
 struct GpuBroadphasePipeline::Impl {
     HardwareExecutor executor;
     Options options;
-    SortKernel sort;
-    SweepKernel count_pairs{false}, fill_pairs{true};
-    ScanKernel scan;
+    BroadphaseKernels kernels;
     Workspace bounds, bounds_upload, members_upload, members[2], prefix[2];
     Workspace output, readback, total;
     bool poisoned{};
@@ -333,31 +274,17 @@ std::vector<GpuBroadphasePipeline::Pair> GpuBroadphasePipeline::pairs(
         GpuPerformance::record_upload((bounds.size() + metadata.size()) * sizeof(float));
         stream << p.bounds_upload.data.copyTo(p.bounds.data, 0, 0, bounds.size() * sizeof(float));
         stream << p.members_upload.data.copyTo(p.members[0].data, 0, 0, metadata.size() * sizeof(std::uint32_t));
-        p.sort.bounds.bind(p.bounds.data);
-        p.sort.axis = axis;
-        p.sort.count = padded;
+        std::size_t sort_pass = 0, scan_pass = 0;
         for (std::uint32_t level = 2; level <= padded; level *= 2) {
             for (std::uint32_t stride = level / 2; stride; stride /= 2) {
-                p.sort.input.bind(p.members[sorted].data);
-                p.sort.output.bind(p.members[1u - sorted].data);
-                p.sort.level = level;
-                p.sort.stride = stride;
-                launch(stream, p.sort.pipeline, padded);
+                p.kernels.sort.record(stream, sort_pass++, padded, p.members[sorted].data, p.members[1u - sorted].data,
+                                      p.bounds.data, axis, level, stride);
                 sorted = 1u - sorted;
             }
         }
-        p.count_pairs.members.bind(p.members[sorted].data);
-        p.count_pairs.bounds.bind(p.bounds.data);
-        p.count_pairs.output.bind(p.prefix[0].data);
-        p.count_pairs.axis = axis;
-        p.count_pairs.count = count;
-        launch(stream, p.count_pairs.pipeline, count);
-        p.scan.count = count;
+        p.kernels.count_pairs.record(stream, count, p.members[sorted].data, p.bounds.data, p.prefix[0].data, axis);
         for (std::uint32_t stride = 1; stride < count; stride *= 2) {
-            p.scan.input.bind(p.prefix[scanned].data);
-            p.scan.output.bind(p.prefix[1u - scanned].data);
-            p.scan.stride = stride;
-            launch(stream, p.scan.pipeline, count);
+            p.kernels.scan.record(stream, scan_pass++, count, p.prefix[scanned].data, p.prefix[1u - scanned].data, stride);
             scanned = 1u - scanned;
         }
         GpuPerformance::record_readback(sizeof(std::uint32_t));
@@ -376,20 +303,13 @@ std::vector<GpuBroadphasePipeline::Pair> GpuBroadphasePipeline::pairs(
     const auto capacity = std::min(total, p.options.pair_page_capacity);
     p.output.ensure(std::size_t(capacity) * 2);
     p.readback.ensure(std::size_t(capacity) * 2, /*host_visible=*/true);
-    p.fill_pairs.members.bind(p.members[sorted].data);
-    p.fill_pairs.bounds.bind(p.bounds.data);
-    p.fill_pairs.prefix.bind(p.prefix[scanned].data);
-    p.fill_pairs.output.bind(p.output.data);
-    p.fill_pairs.axis = axis;
-    p.fill_pairs.count = count;
     for (std::uint32_t begin = 0; begin < total;) {
         const auto page_count = std::min(capacity, total - begin);
         {
             Impl::Recording recording{p};
             auto& stream = p.executor;
-            p.fill_pairs.page_begin = begin;
-            p.fill_pairs.page_end = begin + page_count;
-            launch(stream, p.fill_pairs.pipeline, count);
+            p.kernels.fill_pairs.record(stream, count, p.members[sorted].data, p.bounds.data,
+                                        p.prefix[scanned].data, p.output.data, axis, begin, begin + page_count);
             GpuPerformance::record_readback(std::size_t(page_count) * sizeof(Pair));
             stream << p.output.data.copyTo(p.readback.data, 0, 0, std::size_t(page_count) * sizeof(Pair));
             p.finish(stream);

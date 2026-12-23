@@ -109,7 +109,7 @@ jobs:
             libxcb-dri3-dev libxcb-cursor-dev libxcb-dri2-0-dev libxcb-present-dev \
             libxcb-composite0-dev libxcb-ewmh-dev libxcb-res0-dev libxcb-util-dev uuid-dev libgl-dev \
             libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libdrm-dev libgbm-dev libegl-dev \
-            mesa-vulkan-drivers
+            mesa-vulkan-drivers spirv-tools
 
       - name: Expose Horizon Slang runtime
         if: runner.os != 'Windows'
@@ -130,7 +130,18 @@ jobs:
             deps-${{ runner.os }}-
 
       - name: Configure SDK (core family)
-        run: cmake --preset core-release
+        run: cmake --preset core-release -DBUILD_TESTING=ON -DCORONA_SPIRV_VALIDATE=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
+
+      # These checks use the host tools only. GPU readbacks run on Vulkan hardware.
+      - name: Validate shader modules and incremental builds
+        if: runner.os == 'Linux'
+        run: |
+          python -B -m unittest discover -s tests/horizon_baseline
+          cmake --build --preset core-release --target corona_spirv_stages
+          # A combined pattern still matches when one test disappears.
+          for test in ShaderLibraryIncrementalTests SpirvIncrementalTests; do
+            ctest --test-dir build/core/release -C Release --no-tests=error --output-on-failure -R "^${test}$"
+          done
 
       - name: Build SDK (core family)
         run: cmake --build --preset core-release --target corona_sdk corona_sdk_full

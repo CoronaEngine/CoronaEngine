@@ -1,0 +1,40 @@
+{
+  "stage": "compute",
+  "entry": "main",
+  "profile": "spirv_1_5",
+  "local_size": [8, 8, 1],
+  "capabilities": ["RuntimeDescriptorArray", "Shader"],
+  "extensions": ["SPV_KHR_storage_buffer_storage_class"],
+  "inputs": {"GlobalInvocationId": "u32x3"},
+  "outputs": {},
+  "descriptors": {
+    "geomBuffers": {"NonWritable": true, "binding": 0, "set": 1, "storage": "StorageBuffer", "type": "SLANG_ParameterGroup_LayerGeomBuf_std430[]"},
+    "textureArrays": {"binding": 0, "set": 0, "storage": "UniformConstant", "type": "combined(sampled2DArray<f32,Unknown,depth=2>)[]"},
+    "viewBuffers": {"NonReadable": true, "binding": 0, "set": 1, "storage": "StorageBuffer", "type": "SLANG_ParameterGroup_ViewAtlasBuf_std430[]"}
+  },
+  "push_constant": "SLANG_ParameterGroup_Params_std140",
+  "blocks": {
+    "SLANG_ParameterGroup_LayerGeomBuf_std430": {
+      "entries": {"offset": 0, "type": "f32x4[] stride=16"}
+    },
+    "SLANG_ParameterGroup_Params_std140": {
+      "layerTexArray": {"offset": 0, "type": "u32"},
+      "layerGeomBuffer": {"offset": 4, "type": "u32"},
+      "viewOutBuffer": {"offset": 8, "type": "u32"},
+      "layerCount": {"offset": 12, "type": "u32"},
+      "viewCount": {"offset": 16, "type": "u32"},
+      "outputWidth": {"offset": 20, "type": "u32"},
+      "outputHeight": {"offset": 24, "type": "u32"},
+      "principalX": {"offset": 28, "type": "f32"},
+      "principalY": {"offset": 32, "type": "f32"},
+      "halfAngleRad": {"offset": 36, "type": "f32"},
+      "invTanHalfAngle": {"offset": 40, "type": "f32"},
+      "orientation": {"offset": 44, "type": "f32"},
+      "matteLinear": {"offset": 48, "type": "f32"},
+      "flags": {"offset": 52, "type": "u32"}
+    },
+    "SLANG_ParameterGroup_ViewAtlasBuf_std430": {
+      "pixels": {"offset": 0, "type": "u32x2[] stride=8"}
+    }
+  }
+}

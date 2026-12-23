@@ -95,28 +95,25 @@ foreach(_relative IN LISTS _corona_candidates)
     endif()
 endforeach()
 
-# The C ABI bridge is built by the tests family, so it may live in a sibling
-# build directory. Include it when one matching the current configuration is
-# found; its absence is not an error.
+# A newer DLL in a sibling build can have a different engine or Horizon ABI.
+# The shared SDK owns its C API directly and does not build a separate bridge.
+list(REMOVE_ITEM _corona_payload "corona_python_bridge.dll")
 set(_corona_bridge_source "")
 if(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE)
-    set(_corona_bridge_candidates
-        "${CORONA_EDITOR_BINARY_DIR}/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/corona_python_bridge.dll")
-    file(GLOB _corona_bridge_found LIST_DIRECTORIES false
-        "${CORONA_EDITOR_SOURCE_DIR}/build/tests/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/corona_python_bridge.dll"
-        "${CORONA_EDITOR_SOURCE_DIR}/build/examples/*/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/corona_python_bridge.dll")
-    list(APPEND _corona_bridge_candidates ${_corona_bridge_found})
-
-    set(_corona_bridge_time 0)
-    foreach(_candidate IN LISTS _corona_bridge_candidates)
-        if(EXISTS "${_candidate}" AND NOT IS_DIRECTORY "${_candidate}")
-            file(TIMESTAMP "${_candidate}" _candidate_time "%Y%m%d%H%M%S" UTC)
-            if(_candidate_time GREATER _corona_bridge_time)
-                set(_corona_bridge_time "${_candidate_time}")
-                set(_corona_bridge_source "${_candidate}")
-            endif()
+    if(CORONA_EDITOR_PYTHON_BRIDGE_FILE)
+        get_filename_component(_bridge_name "${CORONA_EDITOR_PYTHON_BRIDGE_FILE}" NAME)
+        if(NOT EXISTS "${CORONA_EDITOR_PYTHON_BRIDGE_FILE}"
+                OR IS_DIRECTORY "${CORONA_EDITOR_PYTHON_BRIDGE_FILE}"
+                OR NOT _bridge_name STREQUAL "corona_python_bridge.dll")
+            message(FATAL_ERROR "[Corona:Package] Invalid CORONA_EDITOR_PYTHON_BRIDGE_FILE: ${CORONA_EDITOR_PYTHON_BRIDGE_FILE}")
         endif()
-    endforeach()
+        set(_corona_bridge_source "${CORONA_EDITOR_PYTHON_BRIDGE_FILE}")
+    elseif(NOT CORONA_EDITOR_SDK_SHARED)
+        set(_candidate "${CORONA_EDITOR_BINARY_DIR}/tests/examples/python_bridge/${CORONA_EDITOR_CONFIG}/corona_python_bridge.dll")
+        if(EXISTS "${_candidate}" AND NOT IS_DIRECTORY "${_candidate}")
+            set(_corona_bridge_source "${_candidate}")
+        endif()
+    endif()
     if(_corona_bridge_source)
         list(APPEND _corona_payload "corona_python_bridge.dll")
         message(STATUS "[Corona:Package] Python bridge: ${_corona_bridge_source}")
@@ -142,6 +139,11 @@ endif()
 set(_corona_dest_dirs)
 foreach(_relative IN LISTS _corona_payload)
     get_filename_component(_relative_dir "${_relative}" DIRECTORY)
+    # CMake drops an empty first list item. Keep root-level executables and
+    # DLLs in a named group even when they sort before all subdirectories.
+    if(_relative_dir STREQUAL "")
+        set(_relative_dir ".")
+    endif()
     string(MD5 _key "${_relative_dir}")
     if(NOT DEFINED _corona_files_${_key})
         set(_corona_files_${_key} "")

@@ -1,9 +1,18 @@
 """Exercise only the installed C ABI, including descriptor and result lifetimes."""
 
-import ctypes as c
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import sys
+
+# A relocated interpreter may need its original runtime for _ctypes.
+with ExitStack() as deps:
+    if hasattr(os, "add_dll_directory"):
+        home = Path(sys.base_prefix)
+        for folder in (home, home / "Library/bin"):
+            if folder.is_dir():
+                deps.enter_context(os.add_dll_directory(str(folder)))
+    import ctypes as c
 
 U32, U64, Size, Ptr = c.c_uint32, c.c_uint64, c.c_size_t, c.c_void_p
 Header = U32 * 2

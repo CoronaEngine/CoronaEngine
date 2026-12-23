@@ -201,21 +201,30 @@ def test_actual_shared_nee_fragment_uses_base_only_exact_light_direction():
 Float3 normalize(Float3 a){return a/std::sqrt(dot(a,a));}
 struct Interaction{Float3 wo=make_float3(0,0,1),pos=make_float3(0);};
 struct TriangleHitVar{};
+struct Spectrum{SampledSpectrum zero()const{return {0.f};}};
+Spectrum *spectrum(){static Spectrum s;return &s;}
 struct MaterialEvaluator{
     mutable unsigned fraction_calls=0;mutable Float3 evaluated_wi{};
+    uint flags=BxDFFlag::Reflection;
+    uint flag()const{return flags;}
+    const MaterialEvaluator &shading_frame()const{return *this;}
+    Float3 normal()const{return make_float3(0,0,1);}
     Float3 specular_fraction_rgb(Float3,Float3 wi)const{++fraction_calls;evaluated_wi=wi;return{wi.x,wi.y,wi.z};}
 };
 struct LightSample{Float3 p_light=make_float3(0,3,4);};
 struct Capture{
     uint signal_bounce=0;bool on_signal=true,evaluate_signal_direct_fraction=true;
+    uint receiver_bounce=InvalidUI32;
+    const Uint *shared_plane_di=nullptr;
     std::function<void(const Interaction&,const TriangleHitVar&,const MaterialEvaluator&,
         const BSDFSample&,const Uint&,const SampledSpectrum&)>on_sample;
 };
 struct Context{Capture*path_capture=nullptr;};
 unsigned nee_samples=0;
+Float3 sample_direction=make_float3(1,0,0);
 SampledSpectrum direct_light_mis(Interaction,const MaterialEvaluator&,LightSample,bool,int& sampler,int,BSDFSample&ss,bool skip_blocked_eval){
     if(skip_blocked_eval)throw std::runtime_error("signal path must retain material evaluation");
-    ++nee_samples;++sampler;ss.wi=make_float3(1,0,0);return{7.f};
+    ++nee_samples;++sampler;ss.wi=sample_direction;return{7.f};
 }
 '''
     checks = r'''
@@ -226,9 +235,10 @@ int main(){try{
     SampledWavelengths wavelengths;BSDFSample bsdf_sample{wavelengths};LightSample light_sample;
     unsigned bounces=0,samples_observed=0;int sampler=0,swl=0;bool occluded=false,skip_blocked_eval=false;
     SampledSpectrum throughput{1.f};Float3 signal_direct_fraction=make_float3(0);
+    Bool *shared_di_reflection=nullptr;
     capture.on_sample=[&](const auto&,const auto&,const auto&,const auto&sample,const auto&bounce,const auto&){
         require(nee_samples==samples_observed+1,"BSDF observer did not follow exactly one NEE sample");
-        near(sample.wi.x,1,"sampled BSDF direction changed");++samples_observed;
+        near(sample.wi.x,sample_direction.x,"sampled BSDF direction changed");++samples_observed;
         // This is the newly selected receiver, discovered after BSDF sampling.
         if(bounce==2)capture.signal_bounce=bounce;
     };
@@ -246,6 +256,19 @@ int main(){try{
     bounces=3;run();require(evaluator.fraction_calls==1,"later NEE evaluated unnecessary D/S");
     capture.on_signal=false;bounces=2;run();require(evaluator.fraction_calls==1,"non-signal path evaluated D/S");
     require(nee_samples==4&&sampler==4&&samples_observed==4,"observer changed sampling");
+    Uint active=1u;Bool covered=false;
+    capture.shared_plane_di=&active;shared_di_reflection=&covered;
+    capture.receiver_bounce=2u;sample_direction=make_float3(0,0,1);
+    near(run().x,0,"shared receiver reflected NEE counted twice");
+    require(covered,"shared reflection must also exclude the sampled immediate emitter");
+    light_sample.p_light.z=-4.f;sample_direction.z=-1.f;
+    near(run().x,7,"shared receiver lost transmitted NEE");
+    require(!covered,"transmission must retain the sampled emitter");
+    light_sample.p_light.z=4.f;sample_direction.z=1.f;
+    bounces=3u;near(run().x,7,"other planes must keep their reflected NEE");
+    bounces=2u;active=0u;near(run().x,7,"disabled DI must preserve NEE");
+    active=1u;evaluator.flags=BxDFFlag::SpecRefl;
+    near(run().x,7,"ideal reflections cannot use the DI estimator");
     std::cout<<"PASS actual shared NEE fragment, exact shadow direction, base-only D/S, unchanged sampling and ordinary opt-out\n";
     return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

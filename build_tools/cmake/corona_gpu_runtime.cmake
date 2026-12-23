@@ -50,7 +50,7 @@ function(corona_configure_gpu_runtime)
     # three implementation archives private to one process-wide shared owner.
     target_link_libraries(corona-gpu-runtime
         PUBLIC Horizon::ocarina-include Horizon::ocarina-ast Horizon::ocarina-math
-               Horizon::Helicon Horizon::logging
+               Horizon::logging
         PRIVATE Horizon::ocarina-native)
     foreach(_archive IN ITEMS Horizon::Horizon Horizon::ocarina-dsl Horizon::ocarina-generator)
         if(MSVC)

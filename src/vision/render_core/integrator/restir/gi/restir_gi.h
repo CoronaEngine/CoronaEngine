@@ -74,7 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v8]")};
+    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_ [restir-gi-runtime-v9]")};
     RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
@@ -89,8 +89,8 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<uint4> restir_gi_prefix_headers_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
-    Shader<void(GBufferParam, Buffer<uint>, ReSTIRGICameraParam)> restir_gi_prefix_build_;
-    Shader<void(uint, Buffer<uint>)> restir_gi_initial_samples_;
+    Shader<void(GBufferParam, uint, ReSTIRGICameraParam)> restir_gi_prefix_build_;
+    Shader<void(uint, uint, float)> restir_gi_initial_samples_;
     ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
@@ -102,13 +102,17 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<ReSTIRGIPTSurface> surfaces_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPTReference> references_{pipeline()->bindless_array()};
     Shader<void(GIParam, uint, uint2)> temporal_shader_;
-    Shader<void(GIParam, uint, uint2)> spatial_shader_;
+    Shader<void(GIParam, uint, uint2, Buffer<float4>, Buffer<float4>, Buffer<float4>)> spatial_shader_;
     Shader<void(uint)> pt_validation_;
     GpuBuffer<float4> pt_validation_output_;
     mutable bool pt_validation_pending_{};
     uint2 extent_{};
     mutable uint previous_frame_{InvalidUI32}, previous_jitter_{InvalidUI32};
 
+public:
+    [[nodiscard]] ReSTIRGIPrefixAuxVar prefix_aux(const Uint &index) const noexcept {
+        return restir_gi_prefix_aux_.read(index);
+    }
     [[nodiscard]] restir_gi::PrefixStorage prefix_storage() const noexcept {
         auto &bindings = pipeline()->bindless_array();
         // Build and Fill reuse their kernels after a resize. Each dispatch
@@ -119,6 +123,7 @@ class ReSTIRGI final : public ReSTIR {
                 bindings.buffer_var<float4>(restir_gi_prefix_stable_.index_var()), extent.x * extent.y, native_reblur_storage()};
     }
 
+private:
     void prepare_restir_gi_candidate_buffers() noexcept;
     void prepare_native_reblur_buffers() noexcept;
 
@@ -130,7 +135,8 @@ class ReSTIRGI final : public ReSTIR {
     void compile_denoiser_passes() noexcept;
     void write_pt_surface(const Uint &index, const restir_gi::PTSurfaceView &surface) const noexcept;
     [[nodiscard]] GIParam construct_param() const noexcept;
-    [[nodiscard]] CommandBatch dispatch_reuse(uint frame, GIParam param) const noexcept;
+    [[nodiscard]] CommandBatch dispatch_reuse(uint frame, GIParam param, BufferView<float4> di_diffuse,
+                                              BufferView<float4> di_specular, BufferView<float4> di_bypass) const noexcept;
 
     [[nodiscard]] ReSTIRGIReservoirVar read(const Uint &index, uint slice) const noexcept;
     void write(const Uint &index, uint slice, const ReSTIRGIReservoirVar &r) const noexcept;
@@ -199,7 +205,9 @@ public:
     [[nodiscard]] const restir_gi::NativeLightSampler &restir_gi_lights() const noexcept { return *restir_gi_lights_; }
     [[nodiscard]] restir_gi::StandardMaterialInputs &restir_gi_materials() const noexcept { return *restir_gi_materials_; }
     void update_resolution(ocarina::uint2 res) noexcept override;
-    [[nodiscard]] CommandBatch dispatch(uint frame_index, bool precise_lobes, BufferView<uint> primary_flags,
-                                        float di_factor, float gi_factor, bool di_active) const noexcept;
+    [[nodiscard]] CommandBatch dispatch_initial(uint frame_index, bool di_active, float gi_factor) const noexcept;
+    [[nodiscard]] CommandBatch dispatch_final(uint frame_index, bool precise_lobes, float di_factor, float gi_factor,
+                                              bool di_active, BufferView<float4> di_diffuse = {},
+                                              BufferView<float4> di_specular = {}, BufferView<float4> di_bypass = {}) const noexcept;
 };
 }// namespace vision

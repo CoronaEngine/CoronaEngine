@@ -9,10 +9,6 @@
 #include "systems/display/display_surface_commands.h"
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
-#include "Codegen/ControlFlows.h"  // Horizon: GLSL()/HLSL() include macros
-// clang-format off
-#include GLSL(shaders/composite.comp.glsl)
-// clang-format on
 
 #include <atomic>
 #include <array>
@@ -105,6 +101,7 @@ class DisplaySystem : public Kernel::SystemBase {
         HardwareImage& ui_image,
         const Gpu::Submission* ui_receipt,
         const std::function<void(const Gpu::Submission&)>& release_inputs);
+    [[nodiscard]] static ComputePipeline<> create_composite_pipeline();
     bool ensure_composite_resources(CompositeResources& resources,
                                     uint32_t width,
                                     uint32_t height);
@@ -153,7 +150,7 @@ class DisplaySystem : public Kernel::SystemBase {
     Detail::SurfaceFrameCoordinator surface_frame_coordinator_;
 
     // Compositing resources
-    std::optional<ComputePipeline<composite_comp_glsl_t>> composite_pipeline_;
+    std::optional<ComputePipeline<>> composite_pipeline_;
     HardwareImage transparent_storage_;  ///< 1x1 transparent StorageImage fallback for missing layers
     std::atomic<bool> device_lost_ = false;
     std::atomic<bool> frame_submission_enabled_ = false;

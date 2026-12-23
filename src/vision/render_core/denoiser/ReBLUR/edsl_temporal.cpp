@@ -43,9 +43,10 @@ Float temporal_in_screen(Float2 uv) {
 }
 
 // D3D Gather*.wzxy: upper-left, upper-right, lower-left, lower-right.
-template<typename I>
-Float4 temporal_gather(const I &image, Float2 uv) {
-    return image.template gather<0u>(uv).wzxy();
+template<typename T, Format F>
+auto temporal_gather(const Image<T, F> &image, Float2 uv) {
+    if constexpr (std::is_same_v<T, uint>) return Uint4{image.gather_uint(uv).wzxy()};
+    else return Float4{image.template gather<0u>(uv).wzxy()};
 }
 
 Float temporal_apply(Float4 values, Float4 weights) {
@@ -104,11 +105,12 @@ auto temporal_sample_custom(const I &image, Float2 sample_uv, Float2 rect_size, 
         color = ocarina::fma(image.sample(uv23.zw()), w.w, color);
         color = ocarina::fma(image.sample(uv4), w4, color);
     } else {
-        color = image.sample(uv01.xy()) * w.x;
-        color += image.sample(uv01.zw()) * w.y;
-        color += image.sample(uv23.xy()) * w.z;
-        color += image.sample(uv23.zw()) * w.w;
-        color += image.sample(uv4) * w4;
+        // RGBA history belongs to TemporalAccumulation. Stabilization samples scalar history above.
+        color = image.sample_accumulation_history(uv01.xy()) * w.x;
+        color += image.sample_accumulation_history(uv01.zw()) * w.y;
+        color += image.sample_accumulation_history(uv23.xy()) * w.z;
+        color += image.sample_accumulation_history(uv23.zw()) * w.w;
+        color += image.sample_accumulation_history(uv4) * w4;
     }
     return select(sum < .0001f, Var<T>{T{0.f}}, color / sum);
 }
@@ -280,7 +282,7 @@ PassShader compile_temporal(Device &device) {
                 };
             }
         };
-        call("GroupMemoryBarrierWithGroupSync");
+        synchronize_block(true);
         $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float viewZ = UnpackViewZ(c, view_z.read_in_bounds(pixel));
         $if(viewZ > c.gDenoisingRange) { $return(); };
@@ -384,10 +386,10 @@ PassShader compile_temporal(Device &device) {
         Float3 smbOcclusion1 = make_float3(abs(prevViewZ1 - Xvprev.z) <= smbDisocclusionThreshold.y);
         Float3 smbOcclusion2 = make_float3(abs(prevViewZ2 - Xvprev.z) <= smbDisocclusionThreshold.z);
         Float3 smbOcclusion3 = make_float3(abs(prevViewZ3 - Xvprev.z) <= smbDisocclusionThreshold.w);
-        Uint4 internal0 = make_uint4(temporal_gather(prev_internal, cat_uv + make_float2(1.f, 1.f) * c.gResourceSizeInvPrev));
-        Uint4 internal1 = make_uint4(temporal_gather(prev_internal, cat_uv + make_float2(3.f, 1.f) * c.gResourceSizeInvPrev));
-        Uint4 internal2 = make_uint4(temporal_gather(prev_internal, cat_uv + make_float2(1.f, 3.f) * c.gResourceSizeInvPrev));
-        Uint4 internal3 = make_uint4(temporal_gather(prev_internal, cat_uv + make_float2(3.f, 3.f) * c.gResourceSizeInvPrev));
+        Uint4 internal0 = temporal_gather(prev_internal, cat_uv + make_float2(1.f, 1.f) * c.gResourceSizeInvPrev);
+        Uint4 internal1 = temporal_gather(prev_internal, cat_uv + make_float2(3.f, 1.f) * c.gResourceSizeInvPrev);
+        Uint4 internal2 = temporal_gather(prev_internal, cat_uv + make_float2(1.f, 3.f) * c.gResourceSizeInvPrev);
+        Uint4 internal3 = temporal_gather(prev_internal, cat_uv + make_float2(3.f, 3.f) * c.gResourceSizeInvPrev);
         Float3 mat0 = make_float3(UnpackInternalData(internal0.y).z, UnpackInternalData(internal0.z).z, UnpackInternalData(internal0.w).z);
         Float3 mat1 = make_float3(UnpackInternalData(internal1.x).z, UnpackInternalData(internal1.z).z, UnpackInternalData(internal1.w).z);
         Float3 mat2 = make_float3(UnpackInternalData(internal2.x).z, UnpackInternalData(internal2.y).z, UnpackInternalData(internal2.w).z);
@@ -512,7 +514,7 @@ PassShader compile_temporal(Device &device) {
         Float NoXcurr = dot(N, Xprev - c.gCameraDelta.xyz());
         Float4 NoXprev = (N.x * vmbV.x + N.y * vmbV.y) * select(c.gOrthoMode == 0.f, vmbViewZ, make_float4(c.gOrthoMode)) + N.z * vmbV.z * vmbViewZ;
         Float4 vmbOcclusion = make_float4(abs(NoXprev - NoXcurr) <= vmbOcclusionThreshold) * make_float4(roughnessWeight >= .5f);
-        Uint4 vmbInternal = make_uint4(temporal_gather(prev_internal, vmbGatherUv));
+        Uint4 vmbInternal = temporal_gather(prev_internal, vmbGatherUv);
         Float3 vi00 = UnpackInternalData(vmbInternal.x), vi10 = UnpackInternalData(vmbInternal.y);
         Float3 vi01 = UnpackInternalData(vmbInternal.z), vi11 = UnpackInternalData(vmbInternal.w);
         Float4 vmbMaterialID = make_float4(vi00.z, vi10.z, vi01.z, vi11.z);
@@ -534,7 +536,7 @@ PassShader compile_temporal(Device &device) {
         normalWeight = Lerp(temporal_smooth(1.f, 0.f, vmbPixelsTraveled), 1.f, normalWeight);
         virtualHistoryNormalBasedConfidence = min(virtualHistoryNormalBasedConfidence, normalWeight);
         Float virtualHistoryAmount = temporal_smooth(.05f, .95f, Dfactor) * virtualHistoryNormalBasedConfidence;
-        Float hitDistForTrackingPrev = prev_hit.sample(vmbPixelUv * c.gResolutionScalePrev);
+        Float hitDistForTrackingPrev = prev_hit.sample_accumulation_history(vmbPixelUv * c.gResolutionScalePrev);
         Float3 XvirtualPrev = GetXvirtual(dominantDirection, hitDistForTrackingPrev, curvature, X, Xprev, N, V);
         Float2 vmbPixelUvPrev = GetScreenUv(c.gWorldToClipPrev, XvirtualPrev);
         vmbPixelUvPrev = select(materialID == c.gCameraAttachedReflectionMaterialID, smbPixelUv, vmbPixelUvPrev);
@@ -702,10 +704,10 @@ PassShader compile_temporal(Device &device) {
             };
         }
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalAccumulation");
+    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalAccumulation", uniform_pass_options);
 }
 
-PassShader compile_stabilization(Device &device) {
+PassShader compile_stabilization(Device &device, bool has_base_color_metalness) {
     const char *probe = std::getenv("REBLUR_EDSL_EDGE_PROBE");
     const bool edge_probe = probe && std::string_view(probe) == "1";
     const bool xvirtual_chain_probe = probe && std::string_view(probe) == "4";
@@ -713,7 +715,7 @@ PassShader compile_stabilization(Device &device) {
     const bool full_replay_chain_probe = probe && std::string_view(probe) == "6";
     const bool replay_chain_probe = probe && (std::string_view(probe) == "3" || xvirtual_chain_probe || clip_chain_probe || full_replay_chain_probe);
     const bool chain_probe = probe && (std::string_view(probe) == "2" || replay_chain_probe);
-    Kernel kernel = [edge_probe, chain_probe, replay_chain_probe, xvirtual_chain_probe, clip_chain_probe, full_replay_chain_probe](Var<Dispatch> p) {
+    Kernel kernel = [has_base_color_metalness, edge_probe, chain_probe, replay_chain_probe, xvirtual_chain_probe, clip_chain_probe, full_replay_chain_probe](Var<Dispatch> p) {
         configure_block(8u, 16u);
         auto &c = p.constants;
         Image<float, Format::R8Unorm> tiles{p.inputs.t0};
@@ -744,7 +746,7 @@ PassShader compile_stabilization(Device &device) {
                 };
             }
         };
-        call("GroupMemoryBarrierWithGroupSync");
+        synchronize_block(true);
         $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float viewZ = UnpackViewZ(c, view_z.read_in_bounds(pixel));
         $if(viewZ > c.gDenoisingRange) { $return(); };
@@ -829,7 +831,9 @@ PassShader compile_stabilization(Device &device) {
         Float3 Xvirtual = GetXvirtual(c, hitDistForTracking, curvature, X, Xprev, N, V, roughness);
         Float2 vmbPixelUv = GetScreenUv(c.gWorldToClipPrev, Xvirtual);
         vmbPixelUv = select(materialID == c.gCameraAttachedReflectionMaterialID, pixelUv, vmbPixelUv);
-        $if(c.gSpecProbabilityThresholdsForMvModification.x < 1.f) {
+        // With no base color NRD disables this branch. Omit the store from the
+        // AST as well so motion and the other inputs can use sampled views.
+        if (has_base_color_metalness) $if(c.gSpecProbabilityThresholdsForMvModification.x < 1.f) {
             Float4 bc = base_color.read_in_bounds(pixel);
             Float3 albedo = bc.xyz() * saturate(1.f - bc.w);
             Float3 rf0 = Lerp(make_float3(.04f), bc.xyz(), bc.w);
@@ -915,6 +919,6 @@ PassShader compile_stabilization(Device &device) {
         }
 
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalStabilization");
+    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalStabilization", uniform_pass_options);
 }
 }

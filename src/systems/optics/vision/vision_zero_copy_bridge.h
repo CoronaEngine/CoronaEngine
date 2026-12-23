@@ -31,8 +31,7 @@ public:
     bool render_display(::vision::Pipeline& pipeline, float exposure,
                         const VisionDisplayProfile* profile);
 
-    // Helicon's ArrayProxy binds a mutable HardwareBuffer handle.
-    [[nodiscard]] HardwareBuffer& pixels() noexcept { return pixels_; }
+    [[nodiscard]] const HardwareBuffer& pixels() const noexcept { return pixels_; }
     [[nodiscard]] const Gpu::Submission& ready() const noexcept { return ready_; }
     [[nodiscard]] bool valid() const noexcept { return valid_; }
     [[nodiscard]] bool failed() const noexcept { return failed_; }

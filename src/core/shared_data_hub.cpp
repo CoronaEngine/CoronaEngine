@@ -408,9 +408,9 @@ void SharedDataHub::publish_transform_snapshot() {
 }
 
 void SharedDataHub::publish_geometry_scene_snapshot() {
+    const auto previous = geometry_scene_snapshot_.read();
     GeometrySceneSnapshot snapshot;
-    snapshot.tick = geometry_scene_snapshot_.revision() + 1;
-    std::unordered_map<EntityId, GeometrySceneCacheEntry> cache;
+    std::size_t index = 0;
     auto geometry_components = Ecs::all_components<GeometryDevice>();
     for (auto geometry_it = geometry_components.cbegin(); geometry_it != geometry_components.cend();
          ++geometry_it) {
@@ -428,35 +428,43 @@ void SharedDataHub::publish_geometry_scene_snapshot() {
                 row.model_id = resource->model_id;
             }
         }
-        const auto previous = geometry_scene_cache_.find(handle);
-        if (previous != geometry_scene_cache_.end()) {
-            const auto& cached = previous->second;
-            if (cached.nodes && cached.model_node_revision == row.model_node_revision &&
-                cached.gpu_build_state == row.gpu_build_state &&
-                cached.mesh_count == row.mesh_count &&
-                cached.renderable_mesh_count == row.renderable_mesh_count) {
-                row.nodes = cached.nodes;
+        // The immutable publication is also the cache. A different entity at
+        // the same dense index must never inherit the old entity's lists.
+        const auto* cached = previous && index < previous->rows.size()
+                                 ? &previous->rows[index] : nullptr;
+        if (cached && cached->handle == handle &&
+            cached->model_resource_handle == row.model_resource_handle && cached->model_id == row.model_id) {
+            if (cached->model_node_revision == row.model_node_revision &&
+                cached->gpu_build_state == row.gpu_build_state &&
+                cached->mesh_count == row.mesh_count &&
+                cached->renderable_mesh_count == row.renderable_mesh_count &&
+                cached->model_node_total == row.model_node_total) {
+                row.nodes = cached->nodes;
+            }
+            if (cached->ik_chains_revision == row.ik_chains_revision) {
+                row.ik_chains = cached->ik_chains;
             }
         }
-        if (!row.nodes) {
-            row.nodes = geometry_scene_nodes(device);
+        if (!row.nodes) row.nodes = geometry_scene_nodes(device);
+        if (!row.ik_chains) row.ik_chains = geometry_scene_ik_chains(device);
+        // Defer allocation and copying the unchanged prefix until the first change.
+        if (snapshot.rows.empty() && cached && row == *cached) {
+            ++index;
+            continue;
         }
-        if (previous != geometry_scene_cache_.end()) {
-            const auto& cached = previous->second;
-            if (cached.ik_chains && cached.ik_chains_revision == row.ik_chains_revision) {
-                row.ik_chains = cached.ik_chains;
-            }
+        if (snapshot.rows.empty() && previous) {
+            snapshot.rows.reserve(previous->rows.size());
+            snapshot.rows.assign(previous->rows.begin(), previous->rows.begin() + index);
         }
-        if (!row.ik_chains) {
-            row.ik_chains = geometry_scene_ik_chains(device);
-        }
-        cache[handle] = GeometrySceneCacheEntry{row.model_node_revision, row.gpu_build_state,
-                                                row.mesh_count, row.renderable_mesh_count,
-                                                row.ik_chains_revision, row.nodes,
-                                                row.ik_chains};
         snapshot.rows.push_back(std::move(row));
+        ++index;
     }
-    geometry_scene_cache_ = std::move(cache);
+    if (snapshot.rows.empty() && previous) {
+        if (index == previous->rows.size()) return;
+        // Removal of a suffix, including the last entity in the scene.
+        snapshot.rows.assign(previous->rows.begin(), previous->rows.begin() + index);
+    }
+    snapshot.tick = previous ? previous->tick + 1 : 1;
     geometry_scene_snapshot_.publish(std::move(snapshot));
 }
 

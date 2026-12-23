@@ -16,7 +16,7 @@ void render_perf_stats(Widgets *widgets, const Pipeline &pipeline) noexcept {
     widgets->text("pipeline type: %s", pipeline.impl_type().data());
     widgets->text("FPS: %.1f"
                   "\nrender time: %.3f ms"
-                  "\ndenoise time: %.3f ms"
+                  "\nGPU denoise time: %.3f ms"
                   "\nrender time average: %.3f"
                   "\ntotal time: %.3f"
                   "\ntotal time average: %.3f"
@@ -28,6 +28,11 @@ void render_perf_stats(Widgets *widgets, const Pipeline &pipeline) noexcept {
                   pipeline.frame_delta_ms(),
                   pipeline.avg_frame_delta_ms(),
                   pipeline.frame_index());
+    const auto &profile = pipeline.renderer().integrator()->cur_stage_profile();
+    if (profile.enabled) {
+        for (const auto &pass : profile.passes)
+            widgets->text("%s %s  %.3f ms", pass.context.c_str(), pass.name.c_str(), pass.ms);
+    }
 }
 
 }// namespace

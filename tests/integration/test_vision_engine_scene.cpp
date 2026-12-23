@@ -1104,7 +1104,8 @@ struct VisionEngineSceneTest {
             pipeline.stream() << fb->rt_buffer().device_buffer().download(first.data())
                               << vision::synchronize() << vision::commit();
             pipeline.upload_data();
-            pipeline.display(1.0 / 60.0);
+            // External display still needs the accumulated linear image.
+            pipeline.display_linear(1.0 / 60.0);
             pipeline.stream() << fb->rt_buffer().device_buffer().download(second.data())
                               << fb->accumulation_buffer().device_buffer().download(average.data())
                               << vision::synchronize() << vision::commit();
@@ -1316,9 +1317,20 @@ struct VisionEngineSceneTest {
         {
             const auto pixels = bridge.pixels();
             HardwareBuffer readback(1, sizeof(ocarina::float4), HardwareBuffer::Usage::StorageBuffer);
+            // Tone mapping and gamma correction both write opaque alpha. A zero
+            // sentinel catches either pass running on the external-only frame.
+            const auto& view = pipeline.frame_buffer()->view_texture();
+            std::vector<vision::float4> sentinel(pipeline.pixel_num(), ocarina::make_float4(0.f));
+            view.upload_immediately(sentinel.data());
             for (int frame = 0; frame < 3; ++frame) {
                 pipeline.upload_data();
-                pipeline.display(1.0 / 60.0);
+                if (frame == 0) pipeline.display_linear(1.0 / 60.0);
+                else pipeline.display(1.0 / 60.0);
+                if (frame < 2) {
+                    view.download_immediately(sentinel.data());
+                    expect(sentinel.front().w == (frame == 0 ? 0.f : 1.f),
+                           "only the external frame may skip the standalone display texture");
+                }
                 expect(bridge.ensure(pipeline, resolution.x, resolution.y) &&
                            bridge.render_display(pipeline, 1.f, nullptr),
                        "consecutive Vision frames must transfer through the shared buffer");
@@ -1809,7 +1821,9 @@ struct VisionEngineSceneTest {
             auto pt = vision::Global::instance().pipeline_shared();
             expect(pt->scene().groups().size() == 1, "Corona geometry must reach Vision without a file importer");
             CameraDevice camera;
-            camera.width = 16; camera.height = 16; camera.position = {0,0,-3}; camera.forward = {0,0,1}; camera.world_up = {0,1,0};
+            camera.width = shared_display_only ? 1920 : 16;
+            camera.height = shared_display_only ? 1080 : 16;
+            camera.position = {0,0,-3}; camera.forward = {0,0,1}; camera.world_up = {0,1,0};
             Vision::sync_vision_camera(*pt, camera);
             if (hotfix_only) pt->set_output_denoise(false);
             render(*pt, "Corona-PT");

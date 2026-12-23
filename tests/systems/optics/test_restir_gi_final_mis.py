@@ -6,7 +6,7 @@ No engine build, shader compilation, rendering, or GPU work is performed.
 """
 from functools import lru_cache
 from pathlib import Path
-import shutil
+from _restir_cpu import compile_program
 import subprocess
 
 import pytest
@@ -118,7 +118,6 @@ struct FinalShading{
     SampledWavelengths sampled_wavelengths()const{return{};}
     int restir_gi_materials()const{return 0;}
     Result combine_production(Surface surface,Reservoir reused,Reservoir proposed,Params param={})const{
-        float hit_distance=0;
         const Uint index=17u;
         Uint fresh_reads=0;
         const PackedReservoir packed_result{reused};
@@ -228,7 +227,7 @@ def _binary():
     pt = (BASE / 'restir_gi_pt.h').read_text(encoding='utf-8-sig')
     material = (ROOT / 'src/vision/base/scattering/gi_principled_parameters.h').read_text(encoding='utf-8-sig')
     flags = '\n'.join(line for line in material.splitlines() if line.startswith('inline constexpr uint '))
-    start = source.index('$if(surface.valid)', source.index('history.write(index, packed_result);'))
+    start = source.index('Float3 diffuse_result =', source.index('history.write(index, packed_result);'))
     end = source.index('Float3 prefix =', start)
     helpers = '\n'.join(_function(source, name) for name in ('Float luminance_legacy(', 'Float mis_initial_weight('))
     rough = _function(pt, '[[nodiscard]] Float3 f_roughness_clamp(')
@@ -236,14 +235,10 @@ def _binary():
                .replace('__MATERIAL_FLAGS__', flags)
                .replace('__ROUGH_EVALUATOR__', rough)
                .replace('__FINAL_COMBINATION__', source[start:end]))
-    compiler = shutil.which('g++') or shutil.which('clang++')
-    if not compiler:
-        pytest.skip('CPU production-fragment fixtures require g++ or clang++')
     TEMP.mkdir(parents=True, exist_ok=True)
     cpp, binary = TEMP / 'final_mis.cpp', TEMP / 'final_mis.exe'
     cpp.write_text(program, encoding='utf-8')
-    result = subprocess.run([compiler, '-std=c++20', '-O0', str(cpp), '-o', str(binary)], capture_output=True, text=True)
-    assert result.returncode == 0, result.stdout + result.stderr
+    compile_program(cpp, binary)
     return binary
 
 

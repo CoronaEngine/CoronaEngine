@@ -52,6 +52,11 @@ struct NativeReblurStorage {
     };
     return result;
 }
+[[nodiscard]] inline Float4 native_reblur_merge_direct(const Float4 &indirect, const Float4 &direct,
+                                                      const Float &di_factor, const Float &gi_factor) noexcept {
+    Float4 weighted = make_float4(indirect.xyz() * gi_factor, indirect.w);
+    return native_reblur_commit(weighted, direct.xyz() * di_factor, direct.w);
+}
 [[nodiscard]] inline Float native_reblur_half_signed(const Float &value) noexcept {
     return f16tof32(f32tof16(clamp(value, -65504.f, 65504.f)));
 }

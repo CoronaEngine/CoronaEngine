@@ -7,10 +7,9 @@ conditioning algorithm computes the expected values. GPU integration remains a
 separate check of the EDSL compiler and production Pack consumer.
 """
 from pathlib import Path
-import shutil
+from _restir_cpu import compile_program
 import subprocess
 import tempfile
-from unittest import SkipTest
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = ROOT / "src/vision/render_core/integrator/restir/gi/restir_gi_denoiser_prepare.h"
@@ -223,17 +222,12 @@ int main(){
         }
     '''
     program = program.replace("RUN_HELPER", call)
-    compiler = shutil.which("g++") or shutil.which("clang++")
-    if not compiler:
-        raise SkipTest("Private GI guide production-source regression requires g++ or clang++")
     TEMP.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=TEMP) as temporary:
         directory = Path(temporary)
         cpp, exe = directory / "guide_conditioning.cpp", directory / "guide_conditioning.exe"
         cpp.write_text(program, encoding="utf-8")
-        result = subprocess.run([compiler, "-std=c++20", "-O0", str(cpp), "-o", str(exe)],
-                                capture_output=True, text=True)
-        assert result.returncode == 0, result.stdout + result.stderr
+        compile_program(cpp, exe)
         result = subprocess.run([str(exe)], capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
         assert result.stdout.startswith("PASS native guide conditioning:"), result.stdout

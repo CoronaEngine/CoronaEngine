@@ -3,14 +3,13 @@
 Runs the real host offset implementation and Interaction two/three-argument
 wrappers. This is CPU FP32 evidence; rendering still validates GPU lowering.
 """
-from pathlib import Path
-import shutil
 import subprocess
 
-from test_restir_gi_compact_output import _definition
+from _restir_cpu import ROOT, TEMP, body, compile_program
 
 
-ROOT = Path(__file__).resolve().parents[3]
+def _definition(source, signature):
+    return ''.join(body(source, signature))
 
 
 def test_candidate_side_preserves_trace_origin():
@@ -101,15 +100,12 @@ int main(){
              <<" front / "<<backs<<" back / "<<grazing<<" grazing\n";
 }
 '''.replace('ACTUAL_OFFSET', offset).replace('ACTUAL_HALF', half).replace('ACTUAL_ORIENTED', oriented).replace('ACTUAL_TWO', two).replace('ACTUAL_THREE', three)
-    folder = ROOT/'.workspace/tmp/restirgi-final-parity-20261107/candidate-origin'
+    folder = TEMP/'candidate-origin'
     folder.mkdir(parents=True, exist_ok=True)
     cpp, exe = folder/'origin.cpp', folder/'origin.exe'
     cpp.write_text(program, encoding='utf-8')
-    compiler = shutil.which('g++') or shutil.which('clang++')
-    assert compiler, 'Candidate origin CPU check requires a C++ compiler'
     for optimization in ('-O0', '-O2'):
-        built = subprocess.run([compiler, '-std=c++20', optimization, str(cpp), '-o', str(exe)], capture_output=True, text=True)
-        assert built.returncode == 0, built.stdout+built.stderr
+        compile_program(cpp, exe, optimize=optimization == '-O2')
         checked = subprocess.run([str(exe)], capture_output=True, text=True)
         assert checked.returncode == 0, checked.stdout+checked.stderr
         print(optimization, checked.stdout, end='')

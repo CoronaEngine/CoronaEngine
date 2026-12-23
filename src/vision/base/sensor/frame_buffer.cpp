@@ -409,9 +409,9 @@ CommandBatch FrameBuffer::render_final(uint frame_index) const noexcept {
     CommandBatch ret;
     if (accumulation_.hv()) {
         ret << accumulate(rt_buffer_.view(), accumulation_buffer_.view(), frame_index);
-        ret << tone_mapping(accumulation_buffer_.view(), view_texture_);
-    } else {
-        ret << tone_mapping(rt_buffer_.view(), view_texture_);
+    }
+    if (!pipeline()->linear_display_only()) {
+        ret << tone_mapping(display_source_buffer(), view_texture_);
     }
     return ret;
 }

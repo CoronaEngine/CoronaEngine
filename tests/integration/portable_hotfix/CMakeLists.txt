@@ -8,15 +8,14 @@ if(MSVC)
     add_compile_options(/utf-8)
 endif()
 get_filename_component(CORONA_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
-set(HORIZON_SOURCE_DIR "${CORONA_SOURCE_DIR}/Horizon" CACHE PATH "Pinned Horizon sources")
-set(HORIZON_BUILD_ENGINE OFF CACHE BOOL "" FORCE)
-set(HORIZON_BUILD_OCARINA OFF CACHE BOOL "" FORCE)
-set(HORIZON_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
-set(HORIZON_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(HORIZON_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-add_subdirectory("${HORIZON_SOURCE_DIR}" horizon)
-include("${CORONA_SOURCE_DIR}/build_tools/cmake/corona_hotfix.cmake" OPTIONAL)
-corona_configure_hotfix_runtime("${HORIZON_SOURCE_DIR}")
+find_package(Horizon CONFIG REQUIRED PATHS "${Horizon_DIR}" NO_DEFAULT_PATH)
+include("${CORONA_SOURCE_DIR}/build_tools/cmake/corona_hotfix.cmake")
+corona_configure_hotfix_runtime()
+if(WIN32)
+    add_custom_command(TARGET corona-hotfix-runtime POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:Horizon::logging>"
+            "$<TARGET_FILE_DIR:corona-hotfix-runtime>" VERBATIM)
+endif()
 
 # Keep a non-ASCII watched path in the regular test, not only manual runs in
 # Unicode build directories. Narrow Windows ACP conversions lose this path.

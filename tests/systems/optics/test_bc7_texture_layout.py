@@ -283,6 +283,7 @@ def test_bindless_bc7_preserves_full_descriptor_index_and_color_space():
         '__FORMAT_INFO__': _definition(hardware, 'struct ImageFormatInfo', True),
         '__VK_FORMAT__': vk_format,
         '__PIXEL_STORAGE__': _definition(resources, 'PixelStorage pixel_storage('),
+        '__SLOT__': _definition(resources, 'const detail::ImageBinding &sampled_slot('),
         '__EMPLACE__': _definition(resources, 'size_t BindlessArray::emplace(const Texture3D &'),
         '__UPDATE__': _definition(resources, 'void BindlessArray::set_texture3d(size_t'),
         '__CHECK__': _definition(resources, 'void BindlessArray::check_capacity('),
@@ -312,7 +313,9 @@ struct BindlessArray {
     size_t emplace(const Texture3D &texture);
     void set_texture3d(size_t index, const Texture3D &texture);
 };
+namespace detail { using ImageBinding = Texture3D::Binding; }
 __CHECK__
+__SLOT__
 __EMPLACE__
 __UPDATE__
 enum class Target { Arguments };
@@ -369,7 +372,11 @@ int main() {
             assert(desc.pixel_storage == uint(PixelStorage::FLOAT4));
         }
     }
-    assert(oc_sampled_slot(UINT32_MAX).tex_index == UINT64_MAX);
+    BindlessArray empty;
+    try {
+        empty.emplace(Texture3D{{std::nullopt, PixelStorage::UNKNOWN}});
+        assert(false && "empty bindless slot was accepted");
+    } catch (const std::invalid_argument &) {}
     std::cout << "PASS BC7 Vulkan mapping, bindless updates and Slang slot decoding\n";
 }
 '''

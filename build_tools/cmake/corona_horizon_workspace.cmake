@@ -8,25 +8,26 @@ macro(corona_add_horizon_workspace)
         set(_corona_horizon_package
             "${CMAKE_SOURCE_DIR}/.workspace/horizon-package/${_corona_horizon_configuration}/prefix")
     endif()
-    if(NOT EXISTS "${_corona_horizon_package}/lib/cmake/Horizon/HorizonConfig.cmake")
+    set(_corona_horizon_config_dir "${_corona_horizon_package}/lib/cmake/Horizon")
+    if(NOT EXISTS "${_corona_horizon_config_dir}/HorizonConfig.cmake")
         message(FATAL_ERROR
             "Horizon CMake package was not prepared at ${_corona_horizon_package}. "
             "Run 'python build_tools/dev.py install' or configure through the project "
             "bootstrap so the pinned Horizon package is built and installed first.")
     endif()
 
-    # The parent consumes only the namespaced package targets. Horizon is
-    # built and installed as its own CMake project (see build_tools/horizon_package.py);
-    # it is no longer added to this project through add_subdirectory().
+    # find_package reuses a cached Horizon_DIR even with NO_DEFAULT_PATH.
+    # Keep it aligned with the prepared prefix when switching packages.
+    set(Horizon_DIR "${_corona_horizon_config_dir}" CACHE PATH "CoronaEngine Horizon package" FORCE)
     find_package(Horizon CONFIG REQUIRED
         PATHS "${_corona_horizon_package}"
         NO_DEFAULT_PATH)
 
     foreach(_required_target IN ITEMS
             Horizon::Horizon
-            Horizon::Helicon
             Horizon::logging
             Horizon::ocarina
+            Horizon::ocarina_shader_header
             Horizon::ocarina-core
             Horizon::ocarina-native
             Horizon::ocarina-include
@@ -38,7 +39,15 @@ macro(corona_add_horizon_workspace)
         if(NOT TARGET "${_required_target}")
             message(FATAL_ERROR
                 "Horizon package at ${_corona_horizon_package} is missing required target "
-                "'${_required_target}'. Rebuild the package with Ocarina and tools enabled.")
+                "'${_required_target}'. Rebuild with HORIZON_BUILD_OCARINA=ON and HORIZON_INSTALL_PACKAGE=ON.")
+        endif()
+    endforeach()
+    foreach(_required_command IN ITEMS ocarina_shader_library horizon_install_runtime_deps
+            horizon_copy_runtime_dependencies horizon_install_vulkan_runtime)
+        if(NOT COMMAND ${_required_command})
+            message(FATAL_ERROR
+                "Horizon package at ${_corona_horizon_package} is missing required command "
+                "'${_required_command}'. Rebuild the pinned Horizon package with Ocarina enabled.")
         endif()
     endforeach()
 

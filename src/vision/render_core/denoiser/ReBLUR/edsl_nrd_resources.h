@@ -22,9 +22,6 @@ template<typename T, Format F> class Image {
     [[nodiscard]] Int2 clamped(const Int2 &pixel) const {
         return clamp(pixel, make_int2(0), make_int2(size_) - 1);
     }
-    [[nodiscard]] Int2 gather_origin(const Float2 &uv) const {
-        return make_int2(floor(uv * make_float2(size_) - .5f));
-    }
 public:
     explicit Image(const Var<ImageDesc> &descriptor)
         : texture_(descriptor.texture.expression()), size_(descriptor.size) {}
@@ -49,42 +46,31 @@ public:
         $if(contains(pixel)) { write_in_bounds(pixel, value); }
     }
     [[nodiscard]] Var<T> sample(const Float2 &uv, bool linear = true) const {
-        if constexpr (!integer) {
-            if (linear) {
-                // The hardware sampler repeats. Clamp to texel centers so its
-                // bilinear footprint never crosses the opposite edge.
-                Float2 edge = .5f / make_float2(size_);
-                Float2 coords = clamp(uv, edge, 1.f - edge);
-                return narrow(texture_.sample(4u, coords).as_vec4());
-            }
+        if constexpr (integer) {
+            return nearest(make_int2(floor(uv * make_float2(size_))));
+        } else {
+            return narrow(texture_.sample(uv, linear ? ocarina::TextureSampler::LinearClamp
+                                                     : ocarina::TextureSampler::PointClamp));
         }
-        return nearest(make_int2(floor(uv * make_float2(size_))));
     }
 
-    // HLSL Gather order is bottom-left, bottom-right, top-right, top-left.
-    // Use typed loads so uint32 indices do not round through float.
+    // TemporalAccumulation uses the default linear sampler. Keep its footprint
+    // inside the image so mirrored addressing cannot change the history taps.
+    [[nodiscard]] Var<T> sample_accumulation_history(const Float2 &uv) const requires(!integer) {
+        Float2 edge = .5f / make_float2(size_);
+        Float2 coords = clamp(uv, edge, 1.f - edge);
+        return narrow(texture_.sample(4u, coords).as_vec4());
+    }
+
     [[nodiscard]] Uint4 gather_uint(const Float2 &uv) const requires(integer) {
-        Int2 p = gather_origin(uv);
-        return make_uint4(nearest(p + make_int2(0, 1)), nearest(p + make_int2(1)),
-                          nearest(p + make_int2(1, 0)), nearest(p));
+        return texture_.gather<0, uint4>(uv);
     }
-    [[nodiscard]] Float4 gather(const Float2 &uv, uint component = 0u) const {
-        if constexpr (integer) {
-            return make_float4(gather_uint(uv));
-        } else {
-            Int2 p = gather_origin(uv);
-            auto load = [&](const Int2 &q) -> Float {
-                Float4 value = texture_.read<float4>(clamped(q));
-                return value[component];
-            };
-            return make_float4(load(p + make_int2(0, 1)), load(p + make_int2(1)),
-                               load(p + make_int2(1, 0)), load(p));
-        }
-    }
-    template<uint Component>
+
+    template<uint Component = 0>
     [[nodiscard]] Float4 gather(const Float2 &uv) const {
         static_assert(Component == 0u || Component == 2u);
-        return gather(uv, Component);
+        if constexpr (integer) return make_float4(gather_uint(uv));
+        else return texture_.gather<Component>(uv);
     }
 };
 }

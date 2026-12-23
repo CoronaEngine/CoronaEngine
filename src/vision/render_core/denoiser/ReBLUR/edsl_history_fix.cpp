@@ -67,7 +67,7 @@ PassShader compile_history_fix(Device &device) {
                 }
             };
         };
-        call("GroupMemoryBarrierWithGroupSync");
+        synchronize_block(true);
         $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float z = UnpackViewZ(c, depth.read_in_bounds(pixel));
         $if(z > c.gDenoisingRange) { $return(); };
@@ -239,6 +239,6 @@ PassShader compile_history_fix(Device &device) {
         filter_lobe(false);
         filter_lobe(true);
     };
-    return device.compile(kernel, "REBLUR-EDSL-HistoryFix");
+    return device.compile(kernel, "REBLUR-EDSL-HistoryFix", uniform_pass_options);
 }
 }

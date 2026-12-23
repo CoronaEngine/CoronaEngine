@@ -1,11 +1,6 @@
 """Compare actual framework sampling and ReSTIR classification wrapper on CPU."""
-from pathlib import Path
-import shutil
-import subprocess
-import pytest
+from _restir_cpu import ROOT, compile_run
 from test_shadow_ray_endpoint import extract_function
-
-ROOT=Path(__file__).resolve().parents[3]
 
 
 def test_actual_shadow_wrapper_preserves_framework_proposal_draws_and_classifies_infinite():
@@ -60,11 +55,4 @@ int main(){try{
  std::cout<<"PASS real framework versus wrapper: exact draws/proposal/PDF, finite+two infinite categories\n";return 0;
  }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
 '''.replace('__ORIGINAL__',old).replace('__HELPERS__',helpers)
-    compiler=shutil.which('g++')
-    if not compiler:pytest.skip('g++ required for production sampling fixture')
-    temp=ROOT/'.workspace/tmp/restir-shadow-audit-20261115/production-tests';temp.mkdir(parents=True,exist_ok=True)
-    cpp=temp/'sampling.cpp';exe=temp/'sampling.exe';cpp.write_text(program)
-    built=subprocess.run([compiler,'-std=c++20','-O0',str(cpp),'-o',str(exe)],capture_output=True,text=True)
-    assert built.returncode==0,built.stdout+built.stderr
-    result=subprocess.run([str(exe)],capture_output=True,text=True)
-    assert result.returncode==0,result.stdout+result.stderr
+    compile_run(program, 'restir-shadow-sampling')

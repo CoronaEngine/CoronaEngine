@@ -26,7 +26,7 @@ void check_resources(Device &device, Stream &stream) {
         storage.push_back(device.create_texture2d(make_uint2(n, 1u), formats[slot]));
         parameters.inputs[slot] = {storage.back(), make_uint2(n, 1u)};
     }
-    auto output = device.create_buffer<float4>(n * 9u);
+    auto output = device.create_buffer<float4>(n * 10u);
     parameters.external.output_diffuse = output.descriptor();
     Kernel probe = [](Var<Dispatch> p) {
         configure_block(8u);
@@ -61,9 +61,14 @@ void check_resources(Device &device, Stream &stream) {
         out.write(48u + lane, make_float4(signal.read(make_int2(-1, 0)).x, r8.nearest(make_int2(-1, 0)), 0.f, 0.f));
         out.write(56u + lane, r32f.gather(make_float2(.5f, .5f)));
         out.write(64u + lane, normal.sample(make_float2(.5f, .5f)));
+        out.write(72u + lane, make_float4(
+            signal.sample_accumulation_history(make_float2(-.25f, .5f)).x,
+            signal.sample_accumulation_history(make_float2(1.25f, .5f)).x,
+            signal.sample_accumulation_history(make_float2(.5f)).x,
+            r16f.sample_accumulation_history(make_float2(.5f))));
     };
     auto shader = device.compile(probe, "REBLUR-EDSL-resource-contract");
-    std::vector<float4> actual(n * 9u);
+    std::vector<float4> actual(n * 10u);
     stream << shader(parameters).dispatch(n) << output.download(actual.data()) << synchronize() << commit();
     for (uint i = 0; i != n; ++i) {
         const float f = float(i) / 7.f;
@@ -78,6 +83,10 @@ void check_resources(Device &device, Stream &stream) {
         expect(actual[56u+i].x == actual[43].x && actual[56u+i].y == actual[44].x &&
                actual[56u+i].z == actual[44].x && actual[56u+i].w == actual[43].x, "HLSL gather order");
         expect(std::abs(actual[64u+i].x - .5f) < .001f, "linear clamp sampling");
+        const auto &history = actual[72u+i];
+        expect(history.x == 0.f && history.y == 1.f &&
+                   std::abs(history.z - .5f) < .001f && std::abs(history.w - .5f) < .001f,
+               "accumulation history clamps both edges and interpolates color and hit distance");
     }
     // Each x coordinate selects one R16 texel even when the shader uses uint.
     // The NRD view handles border reads before accessing the texture.

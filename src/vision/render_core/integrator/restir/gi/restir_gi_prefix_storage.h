@@ -16,9 +16,10 @@ struct ReSTIRGIPrefixPlane {
     float4 virtual_position{};
 };
 struct alignas(16) ReSTIRGIPrefixAux {
-    float4 prefix_throughput{};
+    float4 prefix_throughput{}; // sampled GI beta, camera reflection ownership in w
     uint2 packed_motion{}; // binary16 XY pixel motion, Z depth motion, W zero
     uint plane{};
+    uint di_throughput{}; // deterministic Build beta, R11G11B10, independent of Fill's sampled branch
 };
 static_assert(sizeof(ReSTIRGIPrefixPlane) == 96u);
 static_assert(sizeof(ReSTIRGIPrefixAux) == 32u);
@@ -26,7 +27,7 @@ static_assert(sizeof(ReSTIRGIPrefixAux) == 32u);
 VISION_GPU_PARAMS(vision, ReSTIRGICameraParam, columns) {};
 OC_STRUCT(vision, ReSTIRGIPrefixPlane, hit_words, origin_distance, direction_vertex,
           throughput_flags, interiors_branch, virtual_position) {};
-OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput, packed_motion, plane) {};
+OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput, packed_motion, plane, di_throughput) {};
 
 namespace vision::restir_gi {
 constexpr uint PrefixInvalid = 0xffffffffu, PrefixQueued = 0xfffffffeu;

@@ -555,7 +555,7 @@ struct TransformSnapshot {
 // 几何场景状态快照（外部读者：CEF 编辑器 / 脚本）
 //
 // GeometrySystem 是 GeometryStorage 的写者。外部线程不再对槽位加读锁：编辑所需的
-// 场景状态（节点元数据、构建状态、计数）由 Geometry 每 tick 发布一份不可变快照。
+// 场景状态（节点元数据、构建状态、计数）由 Geometry 在内容变化时发布不可变快照。
 // GPU 数据（mesh 句柄/实例/缓冲）不进入这个类型——那是渲染侧的私有数据。
 // ---------------------------------------------------------------------------
 struct GeometrySceneRow {
@@ -579,6 +579,8 @@ struct GeometrySceneRow {
     bool skinned_aabb_valid{false};
     /// 未变化时发布方复用上一 tick 的列表，避免每 tick 复制节点状态。
     std::shared_ptr<const std::vector<API::ModelNodeState>> nodes;
+
+    bool operator==(const GeometrySceneRow&) const = default;
 };
 
 struct GeometrySceneSnapshot {
@@ -1010,9 +1012,8 @@ class SharedDataHub {
     void clear_transform_updates(EntityId transform_handle);
 
     // ---- 几何场景状态快照：外部读者不再对 GeometryStorage 加读锁 ----
-    /// 从几何槽位重建整份快照（Geometry，DAG 线程；每 tick 末尾调用）
+    /// 每 tick 末尾检查几何槽位，状态未变时沿用上次发布的快照。
     void publish_geometry_scene_snapshot();
-    /// 当前快照（任意线程，可为 nullptr）
     /// 某个几何句柄的当前快照行
     [[nodiscard]] std::optional<GeometrySceneRow> geometry_scene_row(EntityId geometry_handle) const;
 
@@ -1060,17 +1061,6 @@ class SharedDataHub {
     Kernel::SnapshotChannel<TransformSnapshot> transform_snapshot_;
 
     Kernel::SnapshotChannel<GeometrySceneSnapshot> geometry_scene_snapshot_;
-    struct GeometrySceneCacheEntry {
-        std::uint64_t model_node_revision{0};
-        GeometryDevice::GpuBuildState gpu_build_state{GeometryDevice::GpuBuildState::Ready};
-        std::size_t mesh_count{0};
-        std::size_t renderable_mesh_count{0};
-        std::uint64_t ik_chains_revision{0};
-        std::shared_ptr<const std::vector<API::ModelNodeState>> nodes;
-        std::shared_ptr<const std::vector<Resource::IkChain>> ik_chains;
-    };
-    /// 仅发布方（Geometry，DAG 线程）访问，用来复用未变化的节点列表。
-    std::unordered_map<EntityId, GeometrySceneCacheEntry> geometry_scene_cache_;
     // 图像按句柄分锁：同一张图互斥，不同图可并行。用全局单锁会让
     // 同时持有 optics / ui 两张图写租约的 Display 线程自死锁。
     [[nodiscard]] std::shared_ptr<std::shared_mutex> image_lock_for(EntityId handle) const;

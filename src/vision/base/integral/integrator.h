@@ -14,7 +14,7 @@
 #include "base/sampler.h"
 #include "math/warp.h"
 #include "base/using.h"
-#include <chrono>
+#include <string_view>
 
 namespace vision {
 
@@ -25,6 +25,12 @@ class Sampler;
 class RenderEnv;
 
 struct IntegratorStageProfile {
+    struct Pass {
+        std::string name, context;
+        uint32_t width{}, height{};
+        double ms{};
+    };
+    std::vector<Pass> passes;
     bool enabled{false};
     double gbuffer_ms{0.0};
     double sampling_mask_ms{0.0};
@@ -54,18 +60,25 @@ public:
     using signature = void(uint);
 
 protected:
-    struct DenoiseTiming {
-        std::chrono::steady_clock::time_point started_at{};
-        double elapsed_ms{};
-    };
-    mutable SP<DenoiseTiming> denoise_timing_{make_shared<DenoiseTiming>()};
+    struct GpuTiming;
+    mutable SP<GpuTiming> gpu_timing_;
+    mutable double denoise_ms_{};
     mutable uint frame_index_{};
     mutable double render_time_{};
     mutable double cur_render_time_{};
     mutable IntegratorStageProfile cur_stage_profile_{};
     ocarina::Shader<signature> shader_;
 
-    void reset_denoise_timing() const noexcept;
+    using Stage = double IntegratorStageProfile::*;
+    void reset_gpu_timing() const noexcept;
+    void submit_passes(ocarina::Stream &stream, ocarina::CommandBatch commands, Stage stage,
+                       std::string_view context) const;
+    auto stage_submitter(ocarina::Stream &stream) const {
+        return [this, &stream](ocarina::CommandBatch commands, Stage stage, std::string_view context = {}) {
+            if (cur_stage_profile_.enabled) submit_passes(stream, std::move(commands), stage, context);
+            else stream << std::move(commands);
+        };
+    }
     void begin_denoise_timing(ocarina::Stream &stream) const noexcept;
     void end_denoise_timing(ocarina::Stream &stream) const noexcept;
 
@@ -75,7 +88,7 @@ public:
         : Node(desc) {}
     void restore(RuntimeObject *old_obj) noexcept override {
         Node::restore(old_obj);
-        VS_HOTFIX_MOVE_ATTRS(frame_index_, render_time_, cur_render_time_, cur_stage_profile_, denoise_timing_, shader_, datas_)
+        VS_HOTFIX_MOVE_ATTRS(frame_index_, render_time_, cur_render_time_, cur_stage_profile_, gpu_timing_, denoise_ms_, shader_, datas_)
         if (old_obj_) restore_owner(*old_obj_);
     }
     virtual void compile() noexcept = 0;
@@ -106,7 +119,9 @@ public:
     virtual void update_resolution(uint2 res) noexcept {}
     OC_MAKE_MEMBER_GETTER(frame_index, )
     OC_MAKE_MEMBER_GETTER(render_time, )
-    // Stream-ordered host elapsed time, available after the frame's existing sync.
+    void submit_display_pass(ocarina::Stream &stream, ocarina::CommandBatch commands) const;
+    // Device time, available after the frame's existing completion wait.
+    void resolve_gpu_timing() const noexcept;
     [[nodiscard]] double cur_denoise_time() const noexcept;
     OC_MAKE_MEMBER_GETTER(cur_render_time, )
     OC_MAKE_MEMBER_GETTER(cur_stage_profile, &)

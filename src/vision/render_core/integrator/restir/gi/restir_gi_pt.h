@@ -202,7 +202,7 @@ struct PTSurfaceView {
     return s;
 }
 
-[[nodiscard]] Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &primary_flag,
+[[nodiscard]] Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &di_active,
                                      const Var<GBufferParam> &gbuffer, const Var<ReSTIRGICameraParam> *motion_camera,
                                      ReSTIRGIPrefixAuxVar &aux, bool reuse_camera_hit) noexcept;
 }
