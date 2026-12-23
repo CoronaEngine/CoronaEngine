@@ -491,6 +491,27 @@ void trace_updates_rebind_the_compiled_scene() {
     publish_instance(0.f);
     expect(trace(7.f) == 0u && trace(3.f) == InvalidUI32,
            "re-registering the edited geometry must preserve current hits");
+
+    // Two full static BLAS batches and a partial tail must feed the same TLAS.
+    data.clear_meshes();
+    instances.clear();
+    for (uint i = 0; i < 129; ++i) {
+        const float x = 4.f * i;
+        auto triangle = data.register_mesh(vision::Mesh{
+            {vertex(x - 1.f, -1.f), vertex(x + 1.f, -1.f), vertex(x, 1.f)}, {Triangle{0, 1, 2}}});
+        instances.push_back(std::make_shared<vision::ShapeInstance>(triangle));
+    }
+    data.tidy_up_meshes();
+    for (const auto& instance : instances) {
+        instance->fill_mesh_id();
+        instance->set_o2w(transform::translation<H>(0.f, 0.f, 0.f));
+    }
+    geometry.update_instances(instances);
+    geometry.reset_device_buffer();
+    rebuild();
+    for (uint i : {0u, 63u, 64u, 127u, 128u}) {
+        expect(trace(4.f * i) == i, "static BLAS batches must preserve instance indices across submissions");
+    }
 }
 
 void two_scene_views_bind_one_real_scene_gpu_resource() {
