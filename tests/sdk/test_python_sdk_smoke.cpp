@@ -161,6 +161,16 @@ assert isinstance(actor.move_state, ce.MoveState)
 assert isinstance(actor.move_state.status, ce.Status)
 assert actor.guid == "py-smoke-box" and not actor.has_body
 assert world.poll_triggers(actor.id) == []
+motion = ce.move_input()
+assert isinstance(motion, ce.MoveInput) and motion.dt > 0
+motion.velocity = ce.vec3(3, 0, 4)
+assert motion.velocity.z == 4 and inspect.signature(actor.move).parameters["input"].annotation is ce.MoveInput
+sound = ce.sound_desc()
+assert isinstance(sound, ce.SoundDesc) and sound.volume == 1 and not sound.loop
+trigger = world.create_trigger(actor.id, 1.0, "test")
+assert trigger > 0
+world.destroy_trigger(trigger)
+assert world.actor_by_guid("missing-guid") is None
 assert isinstance(world.poll_actor_events(), list)
 assert world.actor_count == 1
 assert [a.id for a in world.actors] == [actor.id]
@@ -276,7 +286,10 @@ pose.fov = 57.0
 cam.pose = pose
 eye = legacy.create_camera(cam)
 assert eye.fov == 57.0
-for wrong_scene in (lambda: ce.actor.info(sid, child.id),
+sound.path = "no.wav"
+for wrong_scene in (lambda: world.create_trigger(child.id, 1.0, "bad"),
+                    lambda: world.play_sound(sound, child.id),
+                    lambda: ce.actor.info(sid, child.id),
                     lambda: ce.actor.set_name(sid, child.id, "wrong"),
                     lambda: ce.camera.info(sid, eye.id)):
     try:

@@ -102,6 +102,7 @@ struct ActorEntry {
     MechanicsState mechanics() const { return actor.mechanics(); }
     void set_mechanics(const MechanicsState&);
     bool has_body() const { return actor.has_body(); }
+    void submit_move(const MoveInput&);
     MoveState move_state() const { return actor.move_state(); }
     void set_rotation(Rotation);
     uint32_t material_count() const { return actor.material_count(); }
@@ -154,6 +155,9 @@ struct SceneEntry {
     EnvironmentState environment() const { return scene.environment(); }
     void set_environment(const EnvironmentState&);
     ScreenshotState screenshot_state(uint64_t) const;
+    TriggerId create_trigger(uint32_t target, double radius, const std::string& name);
+    void destroy_trigger(TriggerId trigger);
+    uint64_t play_sound(SoundDesc sound, uint32_t source);
     std::vector<TriggerEvent> poll_triggers(uint32_t);
     std::vector<ActorEvent> poll_actor_events() const;
     std::vector<std::weak_ptr<ModelEntry>> models() const;
@@ -163,7 +167,7 @@ struct SceneEntry {
     void set_enabled(bool);
     void set_simulation(bool);
     std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&, ActorDesc);
-    std::weak_ptr<ActorEntry> actor_by_guid(const std::string&) const;
+    std::optional<std::weak_ptr<ActorEntry>> actor_by_guid(const std::string&) const;
     std::weak_ptr<CameraEntry> create_camera(const CameraDesc&);
     std::vector<std::weak_ptr<ActorEntry>> actors() const;
     std::vector<std::weak_ptr<CameraEntry>> cameras() const;
@@ -442,20 +446,23 @@ void do_scene_destroy(std::int64_t raw_id) {
     emit_scene_changed(id);
 }
 
+TriggerId SceneEntry::create_trigger(uint32_t target, double radius, const std::string& name) {
+    return unwrap(scene.create_trigger(actor_or_throw(target, id), component(radius), name), "create_trigger");
+}
+
+void SceneEntry::destroy_trigger(TriggerId trigger) {
+    check(scene.destroy_trigger(trigger), "destroy_trigger");
+}
+
 std::int64_t do_scene_create_trigger(std::int64_t raw_scene_id, std::int64_t raw_actor, double radius,
                                      const std::string& name) {
-    const auto scene_id = checked_id(raw_scene_id);
-    const auto actor = checked_id(raw_actor);
-    Scene scene = scene_or_throw(scene_id);
-    Actor target = actor_or_throw(actor, scene_id);
-    const auto id =
-        unwrap(scene.create_trigger(target, static_cast<float>(radius), name), "create_trigger");
-    return static_cast<std::int64_t>(id);
+    const auto id = checked_id(raw_scene_id);
+    return SceneEntry{id, scene_or_throw(id)}.create_trigger(checked_id(raw_actor), radius, name);
 }
 
 void do_scene_destroy_trigger(std::int64_t raw_scene_id, std::int64_t id) {
-    const auto scene_id = checked_id(raw_scene_id);
-    check(scene_or_throw(scene_id).destroy_trigger(static_cast<TriggerId>(id)), "destroy_trigger");
+    const auto scene = checked_id(raw_scene_id);
+    SceneEntry{scene, scene_or_throw(scene)}.destroy_trigger(static_cast<TriggerId>(id));
 }
 
 std::vector<TriggerEvent> SceneEntry::poll_triggers(uint32_t observer) {
@@ -524,38 +531,28 @@ Json do_scene_environment(std::int64_t raw_scene) {
     return to_json(scene_or_throw(scene).environment());
 }
 
-// Audio: the JSON desc mirrors SoundDesc, but `source` is a bridge actor id that must be
-// translated to the SDK's ActorId before playback.
-std::int64_t do_scene_play_sound(std::int64_t raw_scene_id, const Json& payload) {
-    const auto scene_id = checked_id(raw_scene_id);
-    const auto& desc = payload;
-    Scene scene = scene_or_throw(scene_id);
-    if (!desc.is_object()) fail("sound desc must be an object");
-
+SoundDesc make_sound_desc() {
     SoundDesc sound{};
     corona_sound_desc_default(&sound);
-    if (const auto it = desc.find("path"); it != desc.end()) {
-        sound.path = it->get<std::string>();
-    }
-    if (sound.path.empty()) fail("sound.path is required");
-    if (const auto it = desc.find("volume"); it != desc.end()) {
-        sound.volume = it->get<float>();
-    }
-    if (const auto it = desc.find("loop"); it != desc.end()) {
-        sound.loop = it->get<bool>();
-    }
-    if (const auto it = desc.find("source"); it != desc.end() && !it->is_null()) {
-        const std::int64_t source = it->get<std::int64_t>();
-        if (source < 0 || static_cast<std::uint64_t>(source) > 0xFFFFFFFFull) {
-            fail("sound.source is out of range");
-        }
-        if (source != 0) {
-            sound.source = actor_or_throw(static_cast<std::uint32_t>(source), scene_id).id();
-        }
-    }
+    return sound;
+}
 
-    const SoundId id = unwrap(scene.play_sound(sound), "play_sound");
-    return static_cast<std::int64_t>(id.bits);
+uint64_t SceneEntry::play_sound(SoundDesc sound, uint32_t source) {
+    if (sound.path.empty()) fail("sound.path is required");
+    if (source) sound.source = actor_or_throw(source, id).id();
+    return unwrap(scene.play_sound(sound), "play_sound").bits;
+}
+
+std::int64_t do_scene_play_sound(std::int64_t raw_scene_id, const Json& payload) {
+    const auto id = checked_id(raw_scene_id);
+    if (!payload.is_object()) fail("sound desc must be an object");
+    auto sound = make_sound_desc();
+    sound.path = payload.value("path", sound.path);
+    sound.volume = payload.value("volume", sound.volume);
+    sound.loop = payload.value("loop", sound.loop);
+    const auto source = payload.find("source");
+    const auto actor = source == payload.end() || source->is_null() ? 0 : source->get<std::int64_t>();
+    return SceneEntry{id, scene_or_throw(id)}.play_sound(sound, actor ? checked_id(actor) : 0);
 }
 
 void do_scene_stop_sound(std::int64_t raw_scene_id, std::int64_t sound_bits) {
@@ -794,6 +791,10 @@ void do_actor_set_mechanics(std::int64_t raw_scene, std::int64_t raw_actor, cons
     check(actor_or_throw(actor, scene).set_mechanics(state), "set_mechanics");
 }
 
+void ActorEntry::submit_move(const MoveInput& input) {
+    check(actor.move(input), "move");
+}
+
 void do_actor_move(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
@@ -808,7 +809,7 @@ void do_actor_move(std::int64_t raw_scene, std::int64_t raw_actor, const Json& p
     if (const auto it = input.find("jump"); it != input.end()) move.jump = it->get<bool>();
     if (const auto it = input.find("turn"); it != input.end()) move.turn = it->get<bool>();
     if (const auto it = input.find("facing"); it != input.end()) move.facing = it->get<float>();
-    check(actor_or_throw(actor, scene).move(move), "move");
+    actor_entry_or_throw(actor, scene)->submit_move(move);
 }
 
 Json do_actor_move_state(std::int64_t raw_scene, std::int64_t raw_actor) {
@@ -1066,9 +1067,9 @@ std::weak_ptr<ActorEntry> SceneEntry::create_actor(const std::string& name, cons
     return reference(tables().actors, create_actor_entry(id, std::move(desc)));
 }
 
-std::weak_ptr<ActorEntry> SceneEntry::actor_by_guid(const std::string& guid) const {
+std::optional<std::weak_ptr<ActorEntry>> SceneEntry::actor_by_guid(const std::string& guid) const {
     auto actor = scene.actor_by_guid(guid);
-    if (!actor) fail("unknown actor guid " + guid);
+    if (!actor) return std::nullopt;
     return reference(tables().actors, actor_id_for(id, actor));
 }
 
@@ -1259,6 +1260,18 @@ void register_sdk_values(Reflection::Registration& batch) {
     register_field(batch, field("version", &EngineState::version));
     register_field(batch, field("initialized", &EngineState::initialized));
     register_field(batch, field("should_exit", &EngineState::should_exit));
+    batch.value_type<MoveInput>("MoveInput").expose_to_scripts().expose_to_editor();
+    register_field(batch, field("velocity", &MoveInput::velocity));
+    register_field(batch, field("dt", &MoveInput::dt));
+    register_field(batch, field("jump", &MoveInput::jump));
+    register_field(batch, field("turn", &MoveInput::turn));
+    register_field(batch, field("facing", &MoveInput::facing));
+    batch.function("move_input", +[] { return MoveInput{}; }).expose_to_scripts();
+    batch.value_type<SoundDesc>("SoundDesc").expose_to_scripts().expose_to_editor();
+    register_field(batch, field("path", &SoundDesc::path));
+    register_field(batch, field("volume", &SoundDesc::volume));
+    register_field(batch, field("loop", &SoundDesc::loop));
+    batch.function("sound_desc", &make_sound_desc).expose_to_scripts();
     batch.value_type<MoveState>("MoveState").expose_to_scripts().expose_to_editor();
     register_field(batch, field("valid", &MoveState::valid));
     register_field(batch, field("in_flight", &MoveState::in_flight));
@@ -1347,6 +1360,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("has_body", &ActorEntry::has_body).expose_to_scripts().expose_to_editor()
         .property("materials", &ActorEntry::materials).expose_to_scripts().expose_to_editor()
         .property("material_count", &ActorEntry::material_count).expose_to_scripts().expose_to_editor()
+        .method("move", &ActorEntry::submit_move).param("input").expose_to_scripts()
         .method("set_matrix", &ActorEntry::set_matrix).param("matrix").expose_to_scripts()
         .method("play_animation", &ActorEntry::play_animation).param("clip").param("blend_seconds", 0.2).expose_to_scripts()
         .method("pause_animation", &ActorEntry::pause_animation).param("paused").expose_to_scripts()
@@ -1391,6 +1405,10 @@ void register_scene_objects(Reflection::Registration& batch) {
         .method("import_model", &SceneEntry::import_model)
             .param("path").param("scale", 1.).param("import_flags", 0u).expose_to_scripts()
         .method("screenshot_state", &SceneEntry::screenshot_state).param("id").expose_to_scripts()
+        .method("create_trigger", &SceneEntry::create_trigger)
+            .param("target").param("radius").param("name", "").expose_to_scripts()
+        .method("destroy_trigger", &SceneEntry::destroy_trigger).param("trigger").expose_to_scripts()
+        .method("play_sound", &SceneEntry::play_sound).param("desc").param("source", 0u).expose_to_scripts()
         .method("poll_actor_events", &SceneEntry::poll_actor_events).expose_to_scripts()
         .method("poll_triggers", &SceneEntry::poll_triggers).param("observer").expose_to_scripts()
         .method("create_actor", &SceneEntry::create_actor).param("name", "").param("guid", "")
