@@ -8,6 +8,7 @@ Everything here is pure: no bridge, no engine, no files.
 """
 from __future__ import annotations
 
+import enum
 import math
 import os
 
@@ -280,6 +281,48 @@ def _geometry(transform):
         "position": list(transform.get("position") or [0.0, 0.0, 0.0]),
         "rotation": [transform.get("rotation", {}).get(axis, 0.0) for axis in ("pitch", "yaw", "roll")],
         "scale": list(transform.get("scale") or [1.0, 1.0, 1.0]),
+    }
+
+
+def _archive_value(value):
+    """Project a reflected value into the archive's scalar, array and record types."""
+    if isinstance(value, enum.Enum):
+        return value.name.lower()
+    if isinstance(value, list):
+        return [_archive_value(item) for item in value]
+    cls = type(value)
+    info = getattr(cls, "__reflection__", None)
+    if not info or info["kind"] != "structure":
+        return value
+    if info["name"] == "Vec3":
+        return [value.x, value.y, value.z]
+    if info["name"] == "Color":
+        return [value.r, value.g, value.b, value.a]
+    # Null material overrides inherit from the asset. Preserve zero and false.
+    return {name: _archive_value(item) for name in cls.__annotations__
+            if (item := getattr(value, name)) is not None}
+
+
+def scene_reads(scene):
+    """Read only the object properties needed by the archive writer."""
+    actors = []
+    for actor in scene.actors:
+        row = {"guid": actor.guid, "name": actor.name, "route": actor.model_path,
+               "visible": actor.visible, "transform": _archive_value(actor.transform),
+               "materials": _archive_value(actor.materials)}
+        if actor.has_body:
+            row["mechanics"] = _archive_value(actor.mechanics)
+        actors.append(row)
+    cameras = [{"id": camera.id, "pose": _archive_value(camera.pose),
+                "view": _archive_value(camera.view), "projection": _archive_value(camera.projection),
+                "vision": _archive_value(camera.vision)} for camera in scene.cameras]
+    active = scene.active_camera
+    return {
+        "environment": _archive_value(scene.environment),
+        "active_camera": active.id if active is not None else None,
+        "scene": {"name": scene.name, "enabled": scene.enabled, "simulation": scene.simulation_enabled},
+        "actors": actors,
+        "cameras": cameras,
     }
 
 

@@ -217,6 +217,16 @@ assert camera.fov == 51.5 and camera.position.y == 4
 camera.fov = 65.0
 assert camera.active
 assert ce.camera.info(sid, camera.id)["pose"]["fov"] == 65.0
+from archive import live
+snapshot = live.scene_reads(world)
+row = next(r for r in snapshot["actors"] if r["guid"] == actor.guid)
+assert row["transform"]["position"] == [2, 3, 4]
+material = row["materials"][0]
+assert material["base_color"] == [1, 0.5, 0, 1]
+assert material["double_sided"] is False and material["metallic"] == 0
+assert "roughness" not in material
+assert snapshot["active_camera"] == camera.id
+assert snapshot["cameras"][0]["pose"]["position"] == [3, 4, 5]
 camera.destroy()
 def expired(fn):
     try:

@@ -1,6 +1,7 @@
 """The project service orchestrates archive I/O and SDK calls; the engine is a fake here."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 
 import pytest
@@ -77,12 +78,27 @@ class FakeEngine:
     def do_scene_set_environment(self, scene, environment):
         self.environments[scene] = environment
 
-    def do_scene_environment(self, scene):
-        return self.environments.get(scene, {})
-
-    def do_scene_info(self, scene):
-        return {"active_camera": self.active.get(scene), "name": self.scenes[scene]["name"],
-                "enabled": True, "simulation": False}
+    def do_scene_get(self, scene):
+        record = self.scenes[scene]
+        actors = []
+        for handle in record["actors"]:
+            actor = self.actors[handle]
+            actors.append(SimpleNamespace(
+                guid=actor["guid"], name=actor["name"], visible=actor["visible"],
+                model_path=(actor.get("geometry") or {}).get("model", ""),
+                transform=actor["transform"], materials=actor["materials"],
+                has_body=bool(actor.get("mechanics")), mechanics=actor.get("mechanics")))
+        cameras = []
+        for handle in record["cameras"]:
+            camera = self.cameras[handle]
+            cameras.append(SimpleNamespace(
+                id=handle, pose=camera["pose"], view=camera.get("view", {}),
+                projection=camera.get("projection", {}), vision=camera.get("vision", {})))
+        return SimpleNamespace(
+            actors=actors, cameras=cameras, name=record["name"],
+            enabled=record.get("enabled", True), simulation_enabled=record.get("simulation", False),
+            environment=self.environments.get(scene, {}),
+            active_camera=next((c for c in cameras if c.id == self.active.get(scene)), None))
 
     def do_scene_set_enabled(self, scene, enabled):
         self.scenes[scene]["enabled"] = enabled
@@ -96,44 +112,14 @@ class FakeEngine:
         self.actors[handle] = dict(desc, id=handle, scene=scene)
         return handle
 
-    def do_actor_list(self, scene):
-        return [{"id": handle, "guid": self.actors[handle]["guid"]}
-                for handle in self.scenes[scene]["actors"]]
-
     def do_actor_set_matrix(self, scene, actor, matrix):
         self.actors[actor]["matrix"] = matrix
-
-    def do_actor_info(self, scene, actor):
-        record = self.actors[actor]
-        return {"id": actor, "guid": record["guid"], "name": record["name"],
-                "visible": record["visible"], "transform": record["transform"],
-                "has_body": bool(record.get("mechanics")),
-                "mechanics": record.get("mechanics"),
-                "materials": record["materials"]}
-
-    def do_actor_mechanics(self, scene, actor):
-        return self.actors[actor].get("mechanics") or {
-            "body": "dynamic", "mass": 1.0, "restitution": 0.8, "damping": 0.99,
-            "lock_linear": [False, False, False], "lock_angular": [False, False, False],
-        }
 
     def do_camera_create(self, scene, desc):
         handle = self._allocate()
         self.scenes[scene]["cameras"].append(handle)
         self.cameras[handle] = dict(desc, id=handle, scene=scene)
         return handle
-
-    def do_camera_list(self, scene):
-        return [{"id": handle, "active": self.active.get(scene) == handle,
-                 "pose": self.cameras[handle]["pose"],
-                 "view": self.cameras[handle].get("view", {}),
-                 "projection": self.cameras[handle].get("projection", {})}
-                for handle in self.scenes[scene]["cameras"]]
-
-    def do_camera_vision(self, scene, camera):
-        return self.cameras[camera].get("vision") or {
-            "render_mode": "path_tracing", "denoiser": "scene", "denoise": False,
-        }
 
     def do_camera_set_vision(self, scene, camera, vision):
         self.cameras[camera]["vision"] = vision
@@ -225,7 +211,7 @@ def test_save_flushes_before_it_reads(engine, project):
 
     written = project_service.save_project()
 
-    assert engine.calls.index("engine.flush") < engine.calls.index("actor.list")
+    assert engine.calls == ["engine.flush", "scene.get"]
     assert Path(written["filepath"]).is_file()
     assert "g1" in Path(written["filepath"]).read_text(encoding="utf-8")
 
