@@ -111,6 +111,27 @@ if(CORONA_SDK_SHARED AND MSVC)
     set_tests_properties(SdkInstalledPackageSmoke PROPERTIES TIMEOUT 300)
 endif()
 
+if(CORONA_SDK_SHARED AND UNIX AND NOT APPLE)
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(_corona_sdk_multi_config 1)
+    else()
+        set(_corona_sdk_multi_config 0)
+    endif()
+    add_test(NAME SdkInstalledPackageSmoke
+             COMMAND ${CMAKE_COMMAND}
+                     -DBUILD_DIR=${CMAKE_BINARY_DIR}
+                     -DCONFIG=$<CONFIG>
+                     "-DGENERATOR=${CMAKE_GENERATOR}"
+                     "-DC_COMPILER=${CMAKE_C_COMPILER}"
+                     "-DMAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+                     -DMULTI_CONFIG=${_corona_sdk_multi_config}
+                     "-DPYTHON_EXECUTABLE=${Python_EXECUTABLE}"
+                     "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/package_smoke"
+                     "-DINSTALL_DIR=${CMAKE_BINARY_DIR}/sdk-package-smoke"
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/package_smoke/run_package_smoke.cmake)
+    set_tests_properties(SdkInstalledPackageSmoke PROPERTIES TIMEOUT 300)
+endif()
+
 if(CORONA_SDK_SHARED AND WIN32)
     get_filename_component(_corona_sdk_linker_dir "${CMAKE_LINKER}" DIRECTORY)
     find_program(_corona_sdk_dumpbin NAMES dumpbin HINTS "${_corona_sdk_linker_dir}")

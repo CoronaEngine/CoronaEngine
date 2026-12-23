@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -100,6 +101,16 @@ def ensure_horizon_package(repo_root: Path, configuration: str) -> Path:
         "-DHORIZON_INSTALL_PACKAGE=ON",
         f"-DCMAKE_INSTALL_PREFIX={prefix}",
     ]
+    # Horizon installs shared libraries and helper executables into different
+    # prefix directories. Give ELF/Mach-O artifacts relative install paths so
+    # the installed SDK and build-time tools work after relocation without a
+    # process-wide LD_LIBRARY_PATH/DYLD_LIBRARY_PATH.
+    if os.name != "nt":
+        if sys.platform == "darwin":
+            rpaths = "@loader_path;@loader_path/../lib;@loader_path/../lib/horizon/slang/lib"
+        else:
+            rpaths = "$ORIGIN;$ORIGIN/../lib;$ORIGIN/../lib/horizon/slang/lib"
+        configure.append(f"-DCMAKE_INSTALL_RPATH={rpaths}")
     parent_venv = repo_root / ".venv"
     if (parent_venv / "pyvenv.cfg").is_file():
         configure.append(f"-DHORIZON_VENV={parent_venv}")

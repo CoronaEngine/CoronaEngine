@@ -22,6 +22,55 @@
 include_guard(GLOBAL)
 include(CMakeParseArguments)
 
+# Install the Linux ELF runtime with stable, relative RUNPATHs. Windows keeps
+# its existing DLL collection paths in the install-time scripts and SDK rules.
+function(corona_install_native_engine_runtime component)
+    if(NOT UNIX OR APPLE)
+        return()
+    endif()
+    if(NOT TARGET corona_engine)
+        message(FATAL_ERROR "corona_install_native_engine_runtime requires corona_engine")
+    endif()
+
+    set_target_properties(corona_engine PROPERTIES INSTALL_RPATH "$ORIGIN")
+    install(TARGETS corona_engine RUNTIME DESTINATION . COMPONENT ${component})
+
+    get_property(_vision_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
+    set(_runtime_targets
+        corona-gpu-runtime
+        corona-hotfix-runtime
+        vision-base
+        vision-math
+        vision-window
+        vision-UI
+        vision-integrator-ReSTIR
+        ${_vision_plugins})
+    foreach(_runtime_target IN LISTS _runtime_targets)
+        if(NOT TARGET ${_runtime_target})
+            continue()
+        endif()
+        get_target_property(_runtime_type ${_runtime_target} TYPE)
+        if(NOT _runtime_type STREQUAL "SHARED_LIBRARY"
+           AND NOT _runtime_type STREQUAL "MODULE_LIBRARY")
+            continue()
+        endif()
+        set_target_properties(${_runtime_target} PROPERTIES INSTALL_RPATH "$ORIGIN")
+        install(TARGETS ${_runtime_target}
+            RUNTIME DESTINATION . LIBRARY DESTINATION . COMPONENT ${component})
+    endforeach()
+
+    # The standalone Horizon package supplies prebuilt shared libraries and the
+    # Slang runtime. Ship them beside the engine so $ORIGIN resolves everything.
+    if(CORONA_HORIZON_PACKAGE_PREFIX)
+        file(GLOB _horizon_runtime LIST_DIRECTORIES false
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+        if(_horizon_runtime)
+            install(FILES ${_horizon_runtime} DESTINATION . COMPONENT ${component})
+        endif()
+    endif()
+endfunction()
+
 function(corona_add_engine_app)
     set(oneValueArgs SOURCE_DIR)
     cmake_parse_arguments(APP "" "${oneValueArgs}" "" ${ARGN})

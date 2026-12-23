@@ -343,6 +343,20 @@ bool PythonAPI::initializeInterpreterLocked() {
     config.use_environment = 0;
     config.module_search_paths_set = 1;
 
+#ifdef _WIN32
+    const auto host_executable = PathCfg::executable_dir() / "corona_engine.exe";
+#else
+    const auto host_executable = PathCfg::executable_dir() / "corona_engine";
+#endif
+    // Embedded CPython otherwise reports its build prefix (for example
+    // /usr/bin/python3) as sys.executable. Runtime helpers such as the
+    // watchdog log must resolve beside the packaged engine on every platform.
+    if (!check_status(PyConfig_SetString(&config, &config.executable,
+                                         str2wstr(Paths::to_utf8(host_executable)).c_str()),
+                      "set host executable")) {
+        return false;
+    }
+
     const auto bundled_home = PathCfg::python_home_dir();
     const auto bundled_stdlib = PathCfg::python_stdlib_zip();
     const auto bundled_ext_modules = PathCfg::python_ext_modules_dir();

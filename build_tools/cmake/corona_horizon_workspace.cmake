@@ -14,6 +14,8 @@ macro(corona_add_horizon_workspace)
             "Run 'python build_tools/dev.py install' or configure through the project "
             "bootstrap so the pinned Horizon package is built and installed first.")
     endif()
+    set(CORONA_HORIZON_PACKAGE_PREFIX "${_corona_horizon_package}" CACHE INTERNAL
+        "Prepared standalone Horizon package prefix consumed by CoronaEngine")
 
     # A cached Horizon_DIR takes precedence over PATHS, even with NO_DEFAULT_PATH.
     set(Horizon_DIR "${_corona_horizon_package}/lib/cmake/Horizon" CACHE PATH "CoronaEngine Horizon package" FORCE)

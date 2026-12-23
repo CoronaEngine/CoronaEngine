@@ -87,3 +87,17 @@ set_target_properties(corona_python_plugin PROPERTIES
 # packaging/build deployment.
 corona_configure_runtime_deps(corona_python_plugin)
 corona_install_runtime_deps(corona_python_plugin)
+
+if(BUILD_CORONA_EXAMPLES)
+    # The host deploys this whole directory at startup. Keep the build-tree
+    # copy fresh whenever the plugin relinks, otherwise an incremental build
+    # can leave an older plugin/runtime pair beside corona_engine.
+    add_custom_command(TARGET corona_python_plugin POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory
+                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "$<TARGET_FILE_DIR:corona_python_plugin>"
+                "$<TARGET_FILE_DIR:corona_engine>/plugins/python"
+        COMMENT "[Corona:Python] Syncing plugin runtime beside corona_engine"
+        VERBATIM)
+endif()
