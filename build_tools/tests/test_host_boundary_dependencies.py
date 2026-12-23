@@ -32,7 +32,6 @@ CORE_FORBIDDEN_INCLUDES = (
     "host/ui",
     "host/script",
     "host/scene_bridge",
-    "host/editor_bridge",
     "host/plugin_host",
     "cef/",
     "nanobind",
@@ -123,7 +122,6 @@ def test_script_plugin_is_engine_independent():
         "corona::dynamic_binding",
         "corona::reflection",
         "corona_reflection",
-        "corona::host::editor",
         "corona::system::ui",
         "corona::system::geometry",
         "corona::system::optics",
@@ -214,12 +212,12 @@ def test_plugin_runtime_is_packaged_under_plugins():
 def test_scene_bridge_is_sdk_only():
     found = _violations(
         REPO_ROOT / "src/host/scene_bridge",
-        ("host/ui", "host/script", "host/editor_bridge"),
+        ("host/ui", "host/script"),
     )
     assert not found, "the scene bridge includes host UI/script/editor code:\n" + "\n".join(found)
 
     cmake = _text(REPO_ROOT / "src/host/scene_bridge/CMakeLists.txt")
-    for token in ("CoronaEngine", "corona::system::ui", "corona::system::script", "corona::host::editor"):
+    for token in ("CoronaEngine", "corona::system::ui", "corona::system::script"):
         assert token not in cmake, f"the scene bridge links {token}"
 
 
@@ -249,7 +247,6 @@ def test_moved_host_paths_do_not_survive():
         r"src/engine\.(?:cpp|h)",
         r"src/(?:scene_runtime|runtime_support|shared_data_hub|startup_config|game_launch)\.",
         r"src/main\.cpp",
-        r"Corona::Editor::SignalMailbox",
         r"Corona::Systems::UI::Dynamic",
     )
     compiled = [re.compile(pattern) for pattern in patterns]

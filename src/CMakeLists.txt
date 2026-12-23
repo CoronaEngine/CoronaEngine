@@ -10,7 +10,7 @@
 add_subdirectory(kernel)
 add_subdirectory(services/reflection)
 add_subdirectory(services/events)
-add_subdirectory(services/host_services) # signal mailbox, input queue, host commands
+add_subdirectory(services/host_services) # input queue and host commands
 
 # 资源导入 / 缓存库（头文件与实现在 src/resource/）。各 system 都链接它，
 # 所以必须在系统模块之前定义。
@@ -122,7 +122,6 @@ add_subdirectory(host/plugin_host)  # Host-side plugin loader and C ABI services
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
 add_subdirectory(host/scene_bridge)       # dynamic bridge over the scene SDK
-add_subdirectory(host/editor_bridge)      # editor-only dynamic operations
 
 # ==============================================================================
 # CoronaEngine 主程序（原 examples/engine）：入口在 src/host/main.cpp，启动配置在

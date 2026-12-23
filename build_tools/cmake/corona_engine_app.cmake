@@ -69,9 +69,6 @@ function(corona_add_engine_app)
         corona::host::plugin_host
         nlohmann_json::nlohmann_json
     )
-    if(BUILD_CORONA_EDITOR)
-        target_link_libraries(corona_engine PRIVATE corona::host::editor)
-    endif()
     if(CORONA_ENABLE_CEF)
         target_link_libraries(corona_engine PRIVATE corona::system::ui)
     endif()

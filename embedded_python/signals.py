@@ -1,7 +1,6 @@
 """Names the shell may ask the runtime to handle.
 
-The transport (one C++ mailbox, phase two) carries an opaque name; this module decides what a
-name means. An unknown name is a caller bug, not a quiet no-op.
+Both runtime modes dispatch UI RPC methods here. Only explicitly registered handlers run.
 """
 from __future__ import annotations
 

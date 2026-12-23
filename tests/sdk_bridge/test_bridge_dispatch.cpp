@@ -124,9 +124,6 @@ int main(int argc, char** argv) {
               camera->params[1].name == "desc" && camera->params[1].default_value &&
               camera->params[1].default_value->get<Json>() == Json::object(),
           "script-visible camera signature preserves descriptor default");
-    check(!registry.find_function("editor.signal"), "scene bridge does not register editor.signal");
-    check(!registry.find_function("editor.results"),
-          "scene bridge does not register editor.results");
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);

@@ -35,6 +35,9 @@ def make_runtime(root: Path, version: str = "0.5.0") -> Path:
         "CabbageEditor/main.py",
         "CabbageEditor/game_runtime.py",
         "CabbageEditor/host/bootstrap.py",
+        "CabbageEditor/host/ui_rpc.py",
+        "CabbageEditor/blueprint_codegen.py",
+        "CabbageEditor/blueprint_nodes.json",
         "plugins/python/corona_python_plugin.dll",
         "plugins/python/python-runtime/Lib/site.py",
         "web/index.html",
@@ -143,3 +146,71 @@ def test_export_rejects_incomplete_runtime(tmp_path):
     (runtime / "web" / "index.html").unlink()
     with pytest.raises(export_game.ExportError, match="web/index.html"):
         export_game.export_game(make_project(tmp_path), runtime, tmp_path / "package")
+
+
+def test_export_upgrades_only_unmodified_generated_ui(tmp_path):
+    source = make_project(tmp_path)
+    page = source / "ui/index.html"
+    old = page.read_bytes()
+    document = {
+        "format": "corona.ui/1",
+        "resolution": {"width": 1280, "height": 720},
+        "screens": [{"id": "hud", "name": "HUD", "visibleWhen": "always", "widgets": []}],
+        "generated": {"file": "index.html", "sha256": export_game._sha256(page)},
+    }
+    (source / "ui/ui.json").write_text(json.dumps(document), encoding="utf-8")
+    destination = tmp_path / "game"
+    entries = export_game._copy_project(source, destination)
+    output = destination / "ui/index.html"
+    assert "__rpcEndpoint" in output.read_text(encoding="utf-8")
+    digest = export_game._sha256(output)
+    assert next(e for e in entries if e["path"] == "ui/index.html")["sha256"] == digest
+    assert json.loads((destination / "ui/ui.json").read_text())["generated"]["sha256"] == digest
+    assert page.read_bytes() == old
+
+    page.write_bytes(b"custom game")
+    export_game._copy_project(source, tmp_path / "custom")
+    assert (tmp_path / "custom/ui/index.html").read_bytes() == b"custom game"
+
+
+def test_runtime_requires_ui_rpc(tmp_path):
+    runtime = make_runtime(tmp_path)
+    (runtime / "CabbageEditor/host/ui_rpc.py").unlink()
+    with pytest.raises(export_game.ExportError, match="ui_rpc"):
+        export_game.validate_runtime(runtime)
+
+
+def test_packaged_game_can_import_without_editor_tree(tmp_path):
+    import shutil
+    import subprocess
+
+    source = export_game.EMBEDDED_PYTHON
+    manifest = source.parent / "build_tools/packaging/player/python-files.txt"
+    for entry in manifest.read_text(encoding="utf-8").splitlines():
+        if not entry or entry.startswith("#"):
+            continue
+        paths = (source / entry).rglob("*.py") if entry.endswith("/") else [source / entry]
+        for path in paths:
+            target = tmp_path / path.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+    check = "import sys; sys.path.insert(0, sys.argv[1]); import game_runtime, host.ui_rpc"
+    subprocess.run([sys.executable, "-I", "-B", "-c", check, str(tmp_path)], check=True)
+
+
+def test_publish_tolerates_windows_lock_after_large_copy(tmp_path, monkeypatch):
+    staging = tmp_path / "staged"
+    staging.mkdir()
+    target = tmp_path / "final"
+    replace = export_game.os.replace
+    delays = []
+
+    def locked(source, destination):
+        if sum(delays) < 12:
+            raise PermissionError("still busy")
+        replace(source, destination)
+
+    monkeypatch.setattr(export_game.os, "replace", locked)
+    monkeypatch.setattr(export_game.time, "sleep", delays.append)
+    export_game._replace_with_retry(staging, target)
+    assert target.is_dir() and not staging.exists()

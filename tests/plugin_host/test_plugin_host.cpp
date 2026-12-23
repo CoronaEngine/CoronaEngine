@@ -8,7 +8,6 @@
 #include <host/host_dynamic.h>
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
-#include <services/host_services/signal_mailbox.h>
 
 #include <nlohmann/json.hpp>
 
@@ -212,22 +211,6 @@ abi_status call_dynamic(const plugin_host_api* api, void* token, const char* nam
     return status;
 }
 
-struct SignalObservation {
-    uint64_t id = 0;
-    std::string name;
-    std::string payload;
-    int taken = 0;
-};
-
-extern "C" void ABI_CALL collect_signal(void* user, uint64_t id, const char* name,
-                                       const reflection_value* payload) {
-    auto* observation = static_cast<SignalObservation*>(user);
-    observation->id = id;
-    observation->name = name == nullptr ? "" : name;
-    observation->payload = Corona::Abi::read(*payload).dump();
-    ++observation->taken;
-}
-
 struct InputObservation {
     int count = 0;
     std::string kind;
@@ -314,7 +297,6 @@ int main() {
             check(api->header.version == ABI_VERSION, "host API version");
             check(api->log != nullptr && api->register_system_provider != nullptr &&
                       api->get_reflection_api != nullptr &&
-                      api->signal_take != nullptr && api->signal_settle != nullptr &&
                       api->input_drain != nullptr && api->set_game_input_mode != nullptr &&
                       api->game_input_mode != nullptr && api->request_show_window != nullptr,
                   "host API table is complete");
@@ -485,36 +467,10 @@ int main() {
             check(!api->get_reflection_api(&foreign_token, ABI_VERSION), "foreign token is rejected");
             check(!api->get_reflection_api(context.token(), 1), "v1 reflection ABI is rejected");
             api->log(&foreign_token, LOG_LEVEL_INFO, "foreign token log");
-            SignalObservation foreign_signal;
-            check(api->signal_take(&foreign_token, &collect_signal, &foreign_signal) == 0 &&
-                      foreign_signal.taken == 0,
-                  "foreign token service call is rejected");
+            InputObservation observation;
+            check(api->input_drain(&foreign_token, &collect_input, &observation) == 0 &&
+                      observation.count == 0, "foreign token service call is rejected");
         }
-
-        auto& mailbox = Corona::Host::SignalMailbox::instance();
-        while (mailbox.take().has_value()) {
-        }
-        (void)mailbox.drain_results();
-        (void)Corona::Host::drain_input_events();
-
-        const std::uint64_t signal_id = mailbox.post("editor.save", {{"x", 1}});
-        check(signal_id != 0, "signal mailbox accepts a request");
-        SignalObservation signal;
-        check(api->signal_take(context.token(), &collect_signal, &signal) == 1,
-              "signal_take consumes a request");
-        check(signal.taken == 1 && signal.id == signal_id && signal.name == "editor.save" &&
-                  signal.payload == R"({"x":1})",
-              "signal callback receives borrowed fields");
-        check(api->signal_take(context.token(), &collect_signal, &signal) == 0,
-              "empty signal mailbox reports no request");
-        Corona::Abi::Views views;
-        const auto settled = Corona::Abi::Data::parse(R"({"ok":true})");
-        auto result_view = views.encode(settled);
-        api->signal_settle(context.token(), signal_id, 1, &result_view);
-        const auto results = mailbox.drain_results();
-        check(results.size() == 1 && results[0].id == signal_id && results[0].ok &&
-                  results[0].value == settled,
-              "signal_settle records the result");
 
         Corona::Host::InputEvent input_event;
         input_event.kind = "keyDown";

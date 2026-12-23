@@ -10,6 +10,7 @@ There are exactly two entrypoints, because C++ resolves exactly two names: ``run
 
 import atexit
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -57,8 +58,8 @@ _play = None
 def _shutdown_on_exit():
     # Importing this module must not shut anything down: only a runtime that was actually
     # started has state worth settling.
-    if _game_runtime is not None:
-        _game_runtime.stop()
+    if _game_runtime is not None and not _game_runtime.exiting:
+        _game_runtime.stop(scene_alive=False)
     if _play is not None:
         _play.shutdown()
     if editor._runtime_initialized:
@@ -135,12 +136,20 @@ class _GameSession:
 
     @staticmethod
     def update_runtime():
-        _game_runtime.update()
-        _poll_project_animations()
+        if _game_runtime.exiting or native.require().engine.state().should_exit:
+            return
+        try:
+            _game_runtime.update()
+            _poll_project_animations()
+        except ReferenceError:
+            # A window close can invalidate weak scene handles during this frame.
+            if not native.require().engine.state().should_exit:
+                raise
 
     @staticmethod
     def shutdown_runtime():
-        _game_runtime.stop()
+        if not _game_runtime.exiting:
+            _game_runtime.stop(scene_alive=False)
         return {
             "runtime_state": "stopped",
             "python_threads": [
@@ -173,53 +182,45 @@ class _EditorSession:
         return editor.shutdown_runtime()
 
 
-def _drain_signals():
-    """Take one editor signal, run its handler and settle the result.
+def _dispatch_editor(method, params):
+    # Service imports register their methods on the runtime thread.
+    import project_service  # noqa: F401
+    import blueprint_service  # noqa: F401
+    import ui_service  # noqa: F401
+    import signals
 
-    This is the composition root for editor signals: `project_service` registers the names on
-    import, and `signals` decides what they mean. Kept here so the runtime's own modules never
-    import the archive or the bridge.
-    """
-    import logging
-
-    request = native.signal_take()
-    if request is None:
-        return
-    request_id, name, payload = request
-    logging.getLogger(__name__).info(
-        "event=editor.signal.taken name=%s request=%s", name, request_id)
-    try:
-        import project_service  # noqa: F401  (registers project.open/save/import/close)
-        if _game_runtime is None:
-            # Player Runtime intentionally has no editor blueprint service. In a
-            # game launch project_service and GameRuntime already registered the
-            # only signals a drain can receive.
-            import blueprint_service  # noqa: F401  (registers blueprint.list/get/save/delete)
-            import ui_service  # noqa: F401  (registers ui.load/render/save)
-        import signals as editor_signals
-
-        result = editor_signals.dispatch(name, payload if payload is not None else {})
-        native.signal_settle(request_id, True, result)
-    except Exception as error:
-        code = getattr(error, "code", "SERVICE_FAILED")
-        logging.getLogger(__name__).error(
-            "event=editor.signal.failed name=%s code=%s request=%s detail=%s",
-            name, code, request_id, error, exc_info=True)
-        import signals as editor_signals
-
-        native.signal_settle(request_id, False, editor_signals.failure_payload(error))
+    return signals.dispatch(method, params)
 
 
 def loop():
-    """Own the loop until the host asks it to stop; returns the shutdown snapshot."""
+    """Run exactly one UI transport for the lifetime of this runtime."""
+    from host.ui_rpc import UiRpc
 
-    if _game_runtime is not None:
-        return host_loop.run_loop(
-            _Host, _GameSession,
-            phase=lambda name: None,
-            drain=_drain_signals)
+    reflection_factory = None
+    game = _game_runtime is not None
+    if game:
+        # The player payload excludes editor-only service modules.
+        import signals
 
-    return host_loop.run_loop(
-        _Host, _EditorSession,
-        phase=editor._set_native_runtime_phase,
-        drain=_drain_signals)
+        def dispatch(name, params):
+            if _game_runtime.exiting or native.require().engine.state().should_exit:
+                raise RuntimeError("Game is shutting down")
+            return signals.dispatch(name, params)
+
+        session = _GameSession
+        phase = lambda name: None
+    else:
+        from host.reflection_rpc import ReflectionSession
+
+        reflection_factory = ReflectionSession
+        dispatch = _dispatch_editor
+        session = _EditorSession
+        phase = editor._set_native_runtime_phase
+
+    with UiRpc(dispatch, game=game, reflection_factory=reflection_factory) as rpc:
+        # Only bootstrap information crosses the native boundary.
+        os.environ["CORONA_UI_RPC"] = f"{rpc.port}:{rpc.token}"
+        try:
+            return host_loop.run_loop(_Host, session, phase=phase, drain=rpc.drain)
+        finally:
+            os.environ.pop("CORONA_UI_RPC", None)

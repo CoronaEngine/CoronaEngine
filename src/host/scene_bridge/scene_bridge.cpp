@@ -1456,18 +1456,6 @@ bool register_scene_bridge(Reflection::Registry& registry) {
         .param("scene")
         .param("observer")
         .expose_to_scripts();
-    batch.function("scene.set_name", &do_scene_set_name)
-        .param("scene")
-        .param("name")
-        .expose_to_scripts();
-    batch.function("scene.set_enabled", &do_scene_set_enabled)
-        .param("scene")
-        .param("enabled")
-        .expose_to_scripts();
-    batch.function("scene.set_simulation_enabled", &do_scene_set_simulation_enabled)
-        .param("scene")
-        .param("enabled")
-        .expose_to_scripts();
     batch.function("scene.assets", &do_scene_assets).param("scene").expose_to_scripts();
     batch.function("scene.set_environment", &do_scene_set_environment)
         .param("scene")

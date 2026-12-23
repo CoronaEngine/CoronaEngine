@@ -602,6 +602,17 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     }
     record->model_resource_handle = handles.model_resource;
     record->transform_handle = handles.transform;
+    record->initial_transform = desc.transform;
+    if (desc.mechanics) {
+        const auto& body = *desc.mechanics;
+        auto& initial = record->initial_mechanics.emplace();
+        initial.body = body.body;
+        initial.mass = body.mass;
+        initial.restitution = body.restitution;
+        initial.damping = body.damping;
+        std::copy_n(body.lock_linear, 3, initial.lock_linear);
+        std::copy_n(body.lock_angular, 3, initial.lock_angular);
+    }
     record->geometry_handle = handles.geometry;
     record->mechanics_handle = handles.mechanics;
     record->optics_handle = handles.optics;
@@ -964,11 +975,12 @@ std::string Actor::guid() const {
 Transform Actor::transform() const {
     if (!scene_) return Transform{};
     SceneGuard lock(scene_->mutex);
-    const auto* record = live_record(*scene_, id_);
+    auto* record = live_record(*scene_, id_);
     if (record == nullptr || record->transform_handle == 0) return Transform{};
 
     const auto view = Corona::SharedDataHub::instance().transform_view(record->transform_handle);
-    if (!view) return Transform{};
+    if (!view) return record->initial_transform.value_or(Transform{});
+    record->initial_transform.reset();
     Transform result;
     result.position = view->position;
     result.rotation = EulerRadians{view->euler_rotation.x, view->euler_rotation.y,
@@ -1272,15 +1284,13 @@ bool Actor::has_body() const {
 
 MechanicsState Actor::mechanics() const {
     MechanicsState state;
-    if (!scene_) return state;    Corona::EntityId handle = 0;
-    {
-        SceneGuard lock(scene_->mutex);
-        const auto* record = live_record(*scene_, id_);
-        if (record == nullptr || record->mechanics_handle == 0) return state;
-        handle = record->mechanics_handle;
-    }
-    const auto row = Corona::mechanics_view(handle);
-    if (!row) return state;
+    if (!scene_) return state;
+    SceneGuard lock(scene_->mutex);
+    auto* record = live_record(*scene_, id_);
+    if (record == nullptr || record->mechanics_handle == 0) return state;
+    const auto row = Corona::mechanics_view(record->mechanics_handle);
+    if (!row) return record->initial_mechanics.value_or(state);
+    record->initial_mechanics.reset();
     state.body = to_sdk_body_type(row->body_type);
     state.mass = row->mass;
     state.restitution = row->restitution;

@@ -1,6 +1,5 @@
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
-#include <services/host_services/signal_mailbox.h>
 
 #include <atomic>
 #include <cstdio>
@@ -27,27 +26,6 @@ void check(bool condition, const char* what, int line) {
 
 int main() {
     using namespace Corona::Host;
-
-    // Signal mailbox: FIFO drain and one-shot settled results.
-    auto& mailbox = SignalMailbox::instance();
-    const auto first_id = mailbox.post("alpha", nlohmann::json::object());
-    const auto second_id = mailbox.post("beta", nlohmann::json::array());
-    CHECK(first_id != 0);
-    CHECK(second_id != 0);
-    CHECK(mailbox.pending() >= 2);
-    const auto first = mailbox.take();
-    CHECK(first.has_value());
-    CHECK(first && first->id == first_id);
-    CHECK(first && first->name == "alpha");
-    const auto second = mailbox.take();
-    CHECK(second.has_value());
-    CHECK(second && second->id == second_id);
-    CHECK(second && second->payload.is_array());
-    mailbox.settle(first_id, true, {{"ok", true}});
-    const auto results = mailbox.drain_results();
-    CHECK(results.size() == 1);
-    CHECK(!results.empty() && results.front().id == first_id && results.front().ok);
-    CHECK(mailbox.drain_results().empty());
 
     // Input queue: concurrent producers and one consumer must preserve every event once.
     constexpr int kProducers = 4;

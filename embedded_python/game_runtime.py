@@ -72,6 +72,7 @@ class GameRuntime:
                  take_input=None, set_input_mode=None, config_loader=None,
                  controller_factory=None, scan_interval=0.5, reload_debounce=0.3,
                  watch_blueprints=True, gameplay_mode=GAMEPLAY, user_data_dir=None):
+        self.exiting = False
         self._request_exit = request_exit or (lambda: native.require().engine.exit())
         self._open_project = open_project or project_service.open_project
         self._close_project = close_project or project_service.close_project
@@ -212,10 +213,14 @@ class GameRuntime:
             return None
         return f"按 E 与 {self.target['name']} 交互"
 
-    def stop(self):
+    def stop(self, *, scene_alive=True):
         if self.runtime is not None:
             self.runtime.clear()
-        self._clear_triggers()
+        if scene_alive:
+            self._clear_triggers()
+        else:
+            # Native window shutdown already owns scene and trigger teardown.
+            self.trigger_ids = []
         self.runtime = None
         self.controller = None
         self.target = None
@@ -226,6 +231,8 @@ class GameRuntime:
     # ---- frame ---------------------------------------------------------
     def update(self):
         """Start on the first frame if needed, drain input, then advance one frame."""
+        if self.exiting:
+            return
         if self.runtime is None and self.project_path is not None and self._attempts < 60:
             self._attempts += 1
             previous_error = self.error
@@ -575,9 +582,17 @@ class GameRuntime:
         return self.info()
 
     def quit(self, payload=None):
+        if self.exiting:
+            return {}
         logger.info("event=game.quit project=%s", self.project_path)
+        # Engine shutdown invalidates weak scene handles. Release triggers first,
+        # then keep the frame loop idle until the native stop flag arrives.
+        self.exiting = True
         try:
+            self.stop()
             self._request_exit()
         except Exception:
+            self.exiting = False
             logger.exception("event=game.quit_failed")
+            raise
         return {}

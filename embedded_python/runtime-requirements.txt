@@ -5,3 +5,4 @@
 # dependency ships with the runtime: the deploy reconciles the runtime to this list on the
 # next build, including FastMCP's transitive dependencies.
 fastmcp
+websockets>=15

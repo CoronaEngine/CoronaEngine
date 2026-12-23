@@ -163,7 +163,19 @@ def test_frame_ticks_the_executor(tmp_path):
 def test_quit_requests_engine_exit(tmp_path):
     runtime, context, engine, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
 
+    released = []
+    exit_engine = runtime._request_exit
+
+    def on_exit():
+        released.append(runtime.runtime is None and not runtime.trigger_ids)
+        exit_engine()
+
+    runtime._request_exit = on_exit
     runtime.quit()
+    runtime.update()
+    runtime.quit()
+    assert released == [True]
+    assert runtime.runtime is None
     assert ("engine.exit", ()) in engine.calls
 
 

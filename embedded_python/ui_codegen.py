@@ -441,53 +441,69 @@ _RUNTIME_JS = """
   window.addEventListener("resize", fit);
   fit();
 
-  function native() {
-    var value = window.coronaNative;
-    if (value && typeof value["editor.signal"] === "function" &&
-        typeof value["editor.results"] === "function") {
-      return value;
-    }
-    return null;
+  var socket = null;
+  var pending = new Map();
+  var sequence = 0;
+
+  function disconnect(ws, error) {
+    if (socket !== ws) return;
+    socket = null;
+    pending.forEach(function (item) {
+      clearTimeout(item.timer);
+      item.reject(error);
+    });
+    pending.clear();
+    ws.close();
   }
 
-  var pending = new Map();
+  function connect(endpoint) {
+    var parts = endpoint.split(":");
+    var ws = new WebSocket("ws://127.0.0.1:" + Number(parts[0]));
+    socket = ws;
+    ws.onopen = function () {
+      if (socket !== ws) return;
+      ws.send(parts[1]);
+      pending.forEach(function (item) { ws.send(item.frame); });
+    };
+    ws.onclose = ws.onerror = function () {
+      disconnect(ws, new Error("Game RPC connection closed"));
+    };
+    ws.onmessage = function (event) {
+      if (socket !== ws) return;
+      var reply;
+      try {
+        reply = JSON.parse(event.data);
+      } catch (error) {
+        disconnect(ws, new Error("Could not parse game RPC reply"));
+        return;
+      }
+      var item = pending.get(reply.id);
+      if (!item) return;
+      pending.delete(reply.id);
+      clearTimeout(item.timer);
+      if (reply.error) item.reject(new Error(reply.error.message));
+      else item.resolve(reply.result);
+    };
+  }
+
   function request(name, payload) {
-    var api = native();
-    if (!api) return Promise.reject(new Error("coronaNative is unavailable"));
-    var id = api["editor.signal"](name, JSON.stringify(payload || {}));
-    if (!id) return Promise.reject(new Error("signal queue is full"));
+    if (window.__previewRequest) return window.__previewRequest(name, payload || {});
     return new Promise(function (resolve, reject) {
-      pending.set(id, { resolve: resolve, reject: reject });
+      if (!socket) {
+        var endpoint = window.coronaNative && window.coronaNative.__rpcEndpoint();
+        if (!endpoint) return reject(new Error("Game runtime is starting"));
+        connect(endpoint);
+      }
+      var id = ++sequence;
+      var frame = JSON.stringify({ jsonrpc: "2.0", id: id, method: name, params: payload || {} });
+      var timer = setTimeout(function () {
+        pending.delete(id);
+        reject(new Error(name + " timed out"));
+      }, 30000);
+      pending.set(id, { resolve: resolve, reject: reject, timer: timer, frame: frame });
+      if (socket.readyState === 1) socket.send(frame);
     });
   }
-
-  setInterval(function () {
-    var api = native();
-    if (!api) return;
-    var results;
-    try {
-      results = api["editor.results"]() || [];
-    } catch (error) {
-      console.warn("[corona-ui] results failed", error);
-      return;
-    }
-    for (var index = 0; index < results.length; index += 1) {
-      var hit = results[index];
-      var waiter = pending.get(hit.id);
-      if (!waiter) continue;
-      pending.delete(hit.id);
-      if (hit.ok) {
-        try {
-          waiter.resolve(hit.json ? JSON.parse(hit.json) : null);
-        } catch (error) {
-          console.warn("[corona-ui] result parse failed", error);
-          waiter.reject(error);
-        }
-      } else {
-        waiter.reject(new Error(hit.json || "request failed"));
-      }
-    }
-  }, 50);
 
   function visible(when, info) {
     var state = info.state;
@@ -528,17 +544,21 @@ _RUNTIME_JS = """
     }
   }
 
+  var refreshing = false;
   function refresh() {
-    if (!native()) {
+    if (refreshing) return;
+    if (!window.__previewRequest && !(window.coronaNative && window.coronaNative.__rpcEndpoint)) {
       if (!bridgeWarned) {
         bridgeWarned = true;
         console.warn("[corona-ui] coronaNative is unavailable; showing literal content only");
       }
       return;
     }
+    if (!window.__previewRequest && !socket && !window.coronaNative.__rpcEndpoint()) return;
+    refreshing = true;
     request("game.info").then(apply).catch(function (error) {
       console.warn("[corona-ui] game.info failed", error);
-    });
+    }).finally(function () { refreshing = false; });
   }
   setInterval(refresh, 250);
   refresh();
@@ -570,8 +590,6 @@ _PREVIEW_MOCK_JS = """
 (function () {
   "use strict";
   var info = $info;
-  var pending = [];
-  var sequence = 0;
 
   function notify() {
     if (window.parent && window.parent !== window) {
@@ -587,43 +605,26 @@ _PREVIEW_MOCK_JS = """
     }
   }
 
-  function settle(result) {
-    sequence += 1;
-    pending.push({
-      id: sequence,
-      ok: true,
-      json: JSON.stringify(result === undefined ? {} : result)
-    });
-    return sequence;
-  }
-
-  window.coronaNative = {
-    "editor.signal": function (name, payload) {
-      var data = {};
-      try { data = JSON.parse(payload || "{}") || {}; } catch (error) { data = {}; }
-      if (name === "game.info") return settle(info);
-      var result = {};
-      if (name === "game.menu") {
-        info.ui = data.open === undefined ? true : !!data.open;
-        info.paused = info.ui;
-      } else if (name === "game.save") {
-        result = { saved: true };
-      } else if (name === "game.load") {
-        result = { loaded: true, state: info.state };
-      } else if (name === "game.restart") {
-        info.ui = false;
-        info.paused = false;
-        info.state = "playing";
-        result = info;
-      } else if (name === "game.quit") {
-        result = {};
-      }
-      notify();
-      return settle(result);
-    },
-    "editor.results": function () {
-      return pending.splice(0, pending.length);
+  window.__previewRequest = async function (name, data) {
+    if (name === "game.info") return info;
+    var result = {};
+    if (name === "game.menu") {
+      info.ui = data.open === undefined ? true : !!data.open;
+      info.paused = info.ui;
+    } else if (name === "game.save") {
+      result = { saved: true };
+    } else if (name === "game.load") {
+      result = { loaded: true, state: info.state };
+    } else if (name === "game.restart") {
+      info.ui = false;
+      info.paused = false;
+      info.state = "playing";
+      result = info;
+    } else if (name === "game.quit") {
+      result = {};
     }
+    notify();
+    return result;
   };
 
   window.addEventListener("message", function (event) {
