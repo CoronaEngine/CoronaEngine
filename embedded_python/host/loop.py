@@ -1,9 +1,7 @@
 """The embedded Python host loop.
 
 C++ enters the runtime once (``PythonAPI::enter_runtime``); this loop owns the frame until the
-host asks it to stop, then runs the one shutdown path. There is no request queue today: the
-transport that fed one went with the Web layer. The insertion point stays visible - a request
-drain belongs before ``update()`` once a transport lands.
+host asks it to stop, then runs the one shutdown path. UI requests run on the runtime thread before each update.
 """
 
 import logging
@@ -25,13 +23,13 @@ def _report(phase, name):
 
 
 def _run_drain(drain):
-    """Run the signal drain; a failing handler must not abort the frame."""
+    """Run the request drain; a failing handler must not abort the frame."""
     if drain is None:
         return
     try:
         drain()
     except Exception:
-        logger.warning("event=runtime.signal.failed", exc_info=True)
+        logger.warning("event=runtime.rpc.failed", exc_info=True)
 
 
 def run_loop(engine, editor, *, phase=lambda name: None, poll_interval=0.004,
@@ -42,7 +40,7 @@ def run_loop(engine, editor, *, phase=lambda name: None, poll_interval=0.004,
     ``engine`` is injected rather than imported so the loop stays testable without an
     interpreter. ``phase`` names what the loop is about to do; it is diagnostics only, and
     ``_report`` keeps a raising reporter from changing the loop's behaviour. ``drain`` is the
-    editor-signal pickup; it runs once per update, before the editor sees the frame.
+    UI request drain; it runs once per update, before the editor sees the frame.
     """
     next_update = clock()
     snapshot = None

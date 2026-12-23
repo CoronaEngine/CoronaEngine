@@ -4,7 +4,6 @@
 
 #include <CoronaEngine.h>
 #include <core/engine_extensions.h>
-#include <host/editor_bridge/editor_host.h>
 #include <host/scene_bridge/scene_bridge.h>
 #if CORONA_ENABLE_CEF
 #include <host/ui/ui_host.h>
@@ -51,16 +50,10 @@ bool register_modules(std::string* error) {
         if (error) *error = "scene bridge registration failed";
         return false;
     }
-    if (!Editor::register_editor_bridge(registry)) {
-        Corona::Sdk::Bridge::unregister_scene_bridge();
-        if (error) *error = "editor bridge registration failed";
-        return false;
-    }
 #if CORONA_ENABLE_CEF
     auto tools = Corona::Systems::UI::register_editor_ui_functions(registry);
     if (!tools.ok() || !Corona::Systems::UI::register_engine_module()) {
         if (error) *error = tools.ok() ? "UI host module registration failed" : tools.error();
-        Editor::unregister_editor_bridge();
         Corona::Sdk::Bridge::unregister_scene_bridge();
         return false;
     }
@@ -80,7 +73,6 @@ void shutdown_plugins() {
 #if CORONA_ENABLE_CEF
     editor_ui.reset();
 #endif
-    Editor::unregister_editor_bridge();
     Corona::Sdk::Bridge::unregister_scene_bridge();
     host_functions.reset();
 }

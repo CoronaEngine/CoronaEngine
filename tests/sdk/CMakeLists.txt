@@ -215,43 +215,42 @@ endif()
 add_test(NAME SdkPythonBridgeTests COMMAND corona_sdk_python_smoke_tests)
 set_tests_properties(SdkPythonBridgeTests PROPERTIES TIMEOUT 120)
 
-# End-to-end: an editor signal opens a project archive, the engine builds the scene, and a live
+# End-to-end: the project service opens a project archive, the engine builds the scene, and a live
 # edit travels back through project.save into the same archive.
 if(NOT Python_BASE_PREFIX)
     message(FATAL_ERROR
-        "[tests/sdk] SdkEditorSignalTests needs Python_BASE_PREFIX (corona_python.cmake) to point "
+        "[tests/sdk] SdkProjectServiceTests needs Python_BASE_PREFIX (corona_python.cmake) to point "
         "the embedded interpreter at its standard library")
 endif()
-add_executable(corona_sdk_editor_signal_tests test_editor_signal_e2e.cpp)
-target_include_directories(corona_sdk_editor_signal_tests PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
-target_link_libraries(corona_sdk_editor_signal_tests PRIVATE
+add_executable(corona_sdk_project_service_tests test_project_service_e2e.cpp)
+target_include_directories(corona_sdk_project_service_tests PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(corona_sdk_project_service_tests PRIVATE
     corona::scene_bridge
-    corona::host::editor
     corona::sdk_full
     CoronaEngine
     Python::Python
     corona_python_plugin_core
     corona::host::plugin_host
 )
-target_compile_definitions(corona_sdk_editor_signal_tests PRIVATE
+target_compile_definitions(corona_sdk_project_service_tests PRIVATE
     CORONA_TEST_PYTHON_HOME="${Python_BASE_PREFIX}"
     CORONA_TEST_PYTHON_EXE="${Python_EXECUTABLE}"
     CORONA_TEST_EMBEDDED_PYTHON="${PROJECT_SOURCE_DIR}/embedded_python"
 )
 if(COMMAND corona_resource_copy_runtime_dlls)
-    corona_resource_copy_runtime_dlls(corona_sdk_editor_signal_tests)
+    corona_resource_copy_runtime_dlls(corona_sdk_project_service_tests)
 endif()
 if(WIN32)
     file(GLOB _corona_signal_python_dlls "${Python_BASE_PREFIX}/python3*.dll")
     if(_corona_signal_python_dlls)
-        add_custom_command(TARGET corona_sdk_editor_signal_tests POST_BUILD
+        add_custom_command(TARGET corona_sdk_project_service_tests POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_corona_signal_python_dlls}
-                    "$<TARGET_FILE_DIR:corona_sdk_editor_signal_tests>"
+                    "$<TARGET_FILE_DIR:corona_sdk_project_service_tests>"
         )
     endif()
 endif()
-add_test(NAME SdkEditorSignalTests COMMAND corona_sdk_editor_signal_tests)
-set_tests_properties(SdkEditorSignalTests PROPERTIES TIMEOUT 120)
+add_test(NAME SdkProjectServiceTests COMMAND corona_sdk_project_service_tests)
+set_tests_properties(SdkProjectServiceTests PROPERTIES TIMEOUT 120)
 endif()  # CORONA_ENABLE_PYTHON
 
 # Scene systems are DAG-only: the removed CORONA_SYSTEMS_DAG=0 switch must not select a
@@ -353,3 +352,16 @@ if(NOT CORONA_SDK_SHARED)
     add_test(NAME EngineSystemProviderTests COMMAND corona_sdk_engine_system_provider_tests)
     set_tests_properties(EngineSystemProviderTests PROPERTIES TIMEOUT 60)
 endif()
+
+# Ocarina looks for its built-in Slang modules beside the executable. Each
+# SDK test must be runnable even when it is the only target built.
+get_property(_sdk_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_target IN LISTS _sdk_targets)
+    get_target_property(_type ${_target} TYPE)
+    if(_type STREQUAL "EXECUTABLE")
+        get_target_property(_links ${_target} LINK_LIBRARIES)
+        if("corona::sdk" IN_LIST _links OR "CoronaEngine" IN_LIST _links)
+            horizon_install_runtime_deps(${_target})
+        endif()
+    endif()
+endforeach()

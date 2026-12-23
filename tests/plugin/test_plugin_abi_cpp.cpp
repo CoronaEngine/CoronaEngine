@@ -8,6 +8,7 @@ static_assert(std::is_trivially_copyable_v<struct_header>);
 static_assert(std::is_standard_layout_v<reflection_value>);
 static_assert(std::is_trivially_copyable_v<reflection_value>);
 // The SDK targets 64-bit consumers. Keep descriptor strides in sync with FFI clients.
+static_assert(sizeof(plugin_host_api) == 64 && offsetof(plugin_host_api, input_drain) == 32);
 static_assert(sizeof(engine_api) == 96 && offsetof(engine_api, reflection) == 8);
 static_assert(sizeof(reflection_api) == 48 && offsetof(reflection_api, acquire_snapshot) == 8);
 static_assert(sizeof(reflection_snapshot) == 32);

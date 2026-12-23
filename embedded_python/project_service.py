@@ -1,7 +1,7 @@
 """Open, save and import scenes through the scene SDK.
 
 Python owns the files; the engine owns the scene. Every call parses or writes the archive
-format, then asks the SDK for the live objects through the dynamic registry. A refusal is a
+format, then asks the SDK for the live objects through reflection. A refusal is a
 `BridgeError` with a code from the shared vocabulary; a missing resource is a diagnostic.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import threading
 from pathlib import Path
 
 import signals
+from host import native
 from archive import assets as asset_store
 from archive import live
 from archive.errors import ArchiveParseError
@@ -21,18 +22,8 @@ from errors import BridgeError
 
 _log = logging.getLogger(__name__)
 
-#: Tests replace this with a fake registry; ``None`` means "use the real bridge".
-bridge_call = None
-
 _lock = threading.RLock()
 _project = None
-
-
-def _call(name, *args):
-    if bridge_call is not None:
-        return bridge_call(name, *args)
-    from bridge import call
-    return call(name, *args)
 
 
 def _require_project():
@@ -53,7 +44,7 @@ def _parse(path):
     return parsed
 
 
-def _preload_textures(actors):
+def _preload_textures(sdk, actors):
     """Import every material image before any actor exists.
 
     The render frame builds materials from the appearance graph; if a texture arrives as a path
@@ -78,7 +69,7 @@ def _preload_textures(actors):
     for path in sorted(paths):
         logging.getLogger(__name__).info("event=project.texture.begin path=%s", path)
         try:
-            loaded[path] = _call("texture.import", path)
+            loaded[path] = getattr(sdk.texture, "import")(path)
         except Exception as error:  # a failed image must not abort the whole import
             logging.getLogger(__name__).warning(
                 "event=project.texture.failed path=%s detail=%s", path, error)
@@ -107,17 +98,26 @@ def _build(parsed):
     scene_data = parsed["scene"]
     _log.info("event=project.build.begin actors=%d cameras=%d",
               len(scene_data.get("actors") or []), len(scene_data.get("cameras") or []))
-    scene = _call("scene.create", scene_data["name"])
+    sdk = native.require()
+    try:
+        world = sdk.engine.create_scene(scene_data["name"])
+    except Exception as error:
+        raise BridgeError("SERVICE_FAILED", f"creating scene failed: {error}") from error
+    scene = world.id
     _log.info("event=project.build.scene.created scene=%s", scene)
     try:
         environment = live.environment_desc(scene_data)
         if environment:
             _log.info("event=project.build.environment keys=%s", ",".join(sorted(environment)))
-            _call("scene.set_environment", scene, environment)
+            if "authored_lighting" in environment:
+                # Renderer-specific light graphs still need the archive adapter.
+                sdk.scene.set_environment(scene, environment)
+            else:
+                world.environment = live.sdk_descriptor(sdk, sdk.environment_desc(), environment)
         actors = {}
         pending_animations = []
         _log.info("event=project.build.textures.begin")
-        loaded = _preload_textures(scene_data["actors"])
+        loaded = _preload_textures(sdk, scene_data["actors"])
         _log.info("event=project.build.actors.begin count=%d", len(scene_data["actors"]))
         for index, actor in enumerate(scene_data["actors"]):
             if index < 3 or index % 100 == 0:
@@ -125,15 +125,16 @@ def _build(parsed):
             desc = live.actor_desc(actor, parsed["project_root"])
             _attach_preloaded(desc, loaded)
             try:
-                handle = _call("actor.create", scene, desc)
+                handle = world.create_actor(desc=live.sdk_descriptor(sdk, sdk.actor_desc(), desc))
                 matrix = (actor.get("transform") or {}).get("matrix")
                 if matrix is not None:
-                    _call("actor.set_matrix", scene, handle, matrix)
-                actors[actor["actor_guid"]] = handle
+                    if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in matrix):
+                        raise ValueError("matrix entries must be numbers")
+                    handle.set_matrix([float(value) for value in matrix])
+                actors[actor["actor_guid"]] = handle.id
                 animation = actor.get("animation") or {}
                 if actor.get("route") and isinstance(animation, dict) and animation.get("clip"):
                     pending_animations.append({
-                        "scene": scene,
                         "actor": handle,
                         "guid": actor["actor_guid"],
                         "clip": str(animation["clip"]),
@@ -147,28 +148,33 @@ def _build(parsed):
                     f"{actor.get('name', '?')!r} [{model}]: {error}",
                 ) from error
         cameras = []
+        active_id = scene_data.get("active_camera_id")
+        active = None
         for camera in scene_data["cameras"]:
-            handle = _call("camera.create", scene, live.camera_desc(camera))
+            desc = live.sdk_descriptor(sdk, sdk.camera_desc(), live.camera_desc(camera))
+            handle = world.create_camera(desc)
             vision = live.camera_vision(camera)
             if vision:
-                _call("camera.set_vision", scene, handle, vision)
-            cameras.append({"id": camera["id"], "camera": handle})
-        # External scenes carry no active camera id; an imported scene still needs one.
-        active_id = scene_data.get("active_camera_id")
-        active = next((entry["camera"] for entry in cameras if entry["id"] == active_id), None)
-        if active is None and cameras:
-            active_id = cameras[0]["id"]
-            active = cameras[0]["camera"]
+                if "restir_settings" in vision or "reblur_settings" in vision:
+                    sdk.camera.set_vision(scene, handle.id, vision)
+                else:
+                    handle.vision = live.sdk_descriptor(sdk, handle.vision, vision)
+            cameras.append({"id": camera["id"], "camera": handle.id})
+            if active is None or camera["id"] == active_id:
+                active = (camera["id"], handle)
         if active is not None:
-            _call("camera.set_active", scene, active)
+            active_id, camera_handle = active
+            camera_handle.activate()
         if not bool(scene_data.get("enabled", True)):
-            _call("scene.set_enabled", scene, False)
+            world.enabled = False
         if bool(scene_data.get("simulation", False)):
-            _call("scene.set_simulation_enabled", scene, True)
-    except Exception:
-        _call("scene.destroy", scene)
-        raise
-    return {"scene": scene, "actors": actors, "cameras": cameras, "active": active_id,
+            world.simulation_enabled = True
+    except Exception as error:
+        world.destroy()
+        if isinstance(error, BridgeError):
+            raise
+        raise BridgeError("SERVICE_FAILED", f"building scene failed: {error}") from error
+    return {"world": world, "scene": scene, "actors": actors, "cameras": cameras, "active": active_id,
             "pending_animations": pending_animations}
 
 
@@ -310,10 +316,9 @@ def save_project(*, metadata=None):
     """Write the live scene back into the project that is open."""
     with _lock:
         project = _require_project()
-        _call("engine.flush")
-        scene = _call("scene.get", project["scene"])
         try:
-            reads = live.scene_reads(scene)
+            native.require().engine.flush()
+            reads = live.scene_reads(project["world"])
         except (ReferenceError, RuntimeError, ValueError) as error:
             raise BridgeError("SERVICE_FAILED", f"reading scene for save failed: {error}") from error
         state = live.save_state(project["parsed"], reads, project["cameras"])
@@ -333,7 +338,10 @@ def close_project():
         global _project
         if _project is None:
             return
-        _call("scene.destroy", _project["scene"])
+        try:
+            _project["world"].destroy()
+        except (ReferenceError, RuntimeError, ValueError) as error:
+            raise BridgeError("SERVICE_FAILED", f"closing scene failed: {error}") from error
         _project = None
 
 
@@ -393,13 +401,12 @@ def poll_animations():
             return
         remaining = []
         for item in pending:
-            scene, actor = item["scene"], item["actor"]
+            actor = item["actor"]
             try:
-                state = _call("actor.animation_state", scene, actor) or {}
+                status = actor.animation.load_status
             except Exception:
                 # The actor or scene was removed while the asset was still loading.
                 continue
-            status = str(state.get("load_status") or "")
             if status in ("", "none", "loading"):
                 remaining.append(item)
                 continue
@@ -408,9 +415,9 @@ def poll_animations():
                              item.get("guid", ""), status)
                 continue
             try:
-                _call("actor.play_animation", scene, actor, item["clip"], 0.2)
-                _call("actor.set_animation_loop", scene, actor, bool(item["loop"]))
-                _call("actor.set_animation_speed", scene, actor, float(item["speed"]))
+                actor.play_animation(item["clip"], 0.2)
+                actor.set_animation_loop(bool(item["loop"]))
+                actor.set_animation_speed(float(item["speed"]))
             except Exception as error:
                 _log.warning("event=project.animation_apply_failed actor=%s clip=%s detail=%s",
                              item.get("guid", ""), item["clip"], error)

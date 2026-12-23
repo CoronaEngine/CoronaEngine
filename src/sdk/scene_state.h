@@ -11,6 +11,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -25,6 +26,9 @@ struct MoveStateCell {
 };
 
 struct ActorRecord {
+    // Bundle creation can finish before the first component snapshots are published.
+    std::optional<Transform> initial_transform;
+    std::optional<MechanicsState> initial_mechanics;
     std::uintptr_t model_resource_handle = 0;
     std::uint64_t model_uid = 0;   ///< 复用的模型句柄（0 = 走路径导入）
     std::string model_path;        ///< 创建时的模型路径（供编辑器保存工程）

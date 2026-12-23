@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "cef_process.h"
+#include "cef_paths.h"
 #include "cef_client.h"
 #include "browser_manager.h"
 #include <utils/runtime_paths.h>
@@ -35,6 +36,7 @@ using namespace Corona::Reflection;
 constexpr CallContext kScript{Source::Script};
 
 constexpr const char* kBridgeObjectName = "coronaNative";
+constexpr const char* kRpcEndpoint = "__rpcEndpoint";
 constexpr const char* kListFunctionName = "__functions";
 
 /// 已经创建、尚未释放的上下文。只在 renderer 线程读写。
@@ -160,6 +162,18 @@ CefRefPtr<CefV8Value> to_v8(const Value& value) {
     throw std::runtime_error("unsupported script return type");
 }
 
+// Only the selected local entry page can obtain the per-launch loopback session.
+// Check at invocation too: a V8 function may be passed to a different frame.
+bool is_runtime_page(const CefRefPtr<CefV8Context>& context) {
+    if (!context) return false;
+    auto frame = context->GetFrame();
+    if (!frame || !frame->IsMain()) return false;
+    auto url = frame->GetURL().ToString();
+    url = url.substr(0, url.find_first_of("?#"));
+    const auto index = GameLaunch::frontend_index_path();
+    return url == local_path_to_url(Utils::path_to_utf8(index));
+}
+
 class DynamicV8Handler final : public CefV8Handler {
    public:
     bool Execute(const CefString& name,
@@ -172,6 +186,14 @@ class DynamicV8Handler final : public CefV8Handler {
         const std::string function_name = name.ToString();
         const auto& registry = runtime_registry();
 
+        if (function_name == kRpcEndpoint) {
+            if (!is_runtime_page(CefV8Context::GetCurrentContext())) {
+                exception = "UI endpoint unavailable";
+                return true;
+            }
+            retval = CefV8Value::CreateString(GameLaunch::environment("CORONA_UI_RPC"));
+            return true;
+        }
         if (function_name == kListFunctionName) {
             retval = CefV8Value::CreateString(join_names(registry.names(kScript)));
             return true;
@@ -194,27 +216,12 @@ class DynamicV8Handler final : public CefV8Handler {
         }
 
         try {
-            // The existing editor web client serializes its mailbox envelope.
-            // Keep that protocol local to CEF, outside the reflection table.
-            if (function_name == "editor.signal" && raw.size() == 2 && raw[1]) {
-                if (auto* text = raw[1]->get_if<std::string>())
-                    raw[1] = text->empty() ? Data::object() : Data::parse(*text);
-            }
             const auto result = registry.invoke(function_name, raw, kScript);
             if (!result.ok()) {
                 exception = CefString(result.error());
                 return true;
             }
-            if (function_name == "editor.results" && result.value().get_if<Data>()) {
-                auto rows = result.value().get<Data>();
-                for (auto& row : rows) {
-                    row["json"] = row.at("value").dump();
-                    row.erase("value");
-                }
-                retval = to_v8(Value(std::move(rows)));
-            } else {
-                retval = to_v8(result.value());
-            }
+            retval = to_v8(result.value());
         } catch (const std::exception& error) {
             std::fprintf(stderr, "[Bridge] callback failed: %s (method=%s)\n", error.what(),
                          function_name.c_str());
@@ -252,6 +259,7 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
 
     std::set<std::string> wanted{kListFunctionName};
     wanted.insert(functions.begin(), functions.end());
+    if (is_runtime_page(context)) wanted.insert(kRpcEndpoint);
 
     std::vector<CefString> existing;
     bridge->GetKeys(existing);
@@ -264,6 +272,10 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
     CefRefPtr<CefV8Handler> handler = new DynamicV8Handler();
     for (const auto& function : functions) {
         bridge->SetValue(function, CefV8Value::CreateFunction(function, handler),
+                         V8_PROPERTY_ATTRIBUTE_NONE);
+    }
+    if (wanted.contains(kRpcEndpoint)) {
+        bridge->SetValue(kRpcEndpoint, CefV8Value::CreateFunction(kRpcEndpoint, handler),
                          V8_PROPERTY_ATTRIBUTE_NONE);
     }
     bridge->SetValue(kListFunctionName, CefV8Value::CreateFunction(kListFunctionName, handler),

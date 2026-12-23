@@ -18,7 +18,6 @@ import time
 from pathlib import Path
 
 import blueprint_runtime
-import bridge
 import game_controller
 import game_paths
 import project_service
@@ -68,17 +67,18 @@ def _is_saveable(name, value):
 
 
 class GameRuntime:
-    def __init__(self, *, call=None, open_project=None, close_project=None,
+    def __init__(self, *, request_exit=None, open_project=None, close_project=None,
                  context_factory=None, runtime_factory=None, clock=None,
                  take_input=None, set_input_mode=None, config_loader=None,
                  controller_factory=None, scan_interval=0.5, reload_debounce=0.3,
                  watch_blueprints=True, gameplay_mode=GAMEPLAY, user_data_dir=None):
-        self._call = call or bridge.call
+        self.exiting = False
+        self._request_exit = request_exit or (lambda: native.require().engine.exit())
         self._open_project = open_project or project_service.open_project
         self._close_project = close_project or project_service.close_project
         self._make_context = context_factory or (
-            lambda scene: blueprint_runtime.BridgeContext(
-                scene, call=self._call, on_game_state=self._set_game_state,
+            lambda scene: blueprint_runtime.BlueprintContext(
+                native.require().scene.get(scene), on_game_state=self._set_game_state,
                 on_hud=self._set_hud, on_broadcast=self._broadcast))
         self._make_runtime = runtime_factory or (
             lambda ctx: blueprint_runtime.BlueprintRuntime(ctx))
@@ -169,8 +169,10 @@ class GameRuntime:
             self.trigger_ids = []
             for trigger in self.triggers:
                 try:
-                    self.trigger_ids.append(self.ctx.create_trigger(
-                        trigger["actor"], trigger["radius"], trigger["name"]))
+                    target = self.ctx.actor(trigger["actor"])
+                    if target is not None:
+                        self.trigger_ids.append(self.ctx.scene.create_trigger(
+                            target.id, trigger["radius"], trigger["name"]))
                 except Exception:
                     logger.exception("event=game.trigger_create_failed actor=%s",
                                      trigger["actor"])
@@ -211,10 +213,14 @@ class GameRuntime:
             return None
         return f"按 E 与 {self.target['name']} 交互"
 
-    def stop(self):
+    def stop(self, *, scene_alive=True):
         if self.runtime is not None:
             self.runtime.clear()
-        self._clear_triggers()
+        if scene_alive:
+            self._clear_triggers()
+        else:
+            # Native window shutdown already owns scene and trigger teardown.
+            self.trigger_ids = []
         self.runtime = None
         self.controller = None
         self.target = None
@@ -225,6 +231,8 @@ class GameRuntime:
     # ---- frame ---------------------------------------------------------
     def update(self):
         """Start on the first frame if needed, drain input, then advance one frame."""
+        if self.exiting:
+            return
         if self.runtime is None and self.project_path is not None and self._attempts < 60:
             self._attempts += 1
             previous_error = self.error
@@ -355,18 +363,12 @@ class GameRuntime:
         radius = float(self.controller.config.get("interact_radius", 3.0))
         forward = self.controller.forward()
         best = None
-        for actor in self.ctx.actors():
-            if not isinstance(actor, dict):
-                continue
-            guid = str(actor.get("guid") or "")
+        for actor in self.ctx.scene.actors:
+            guid = actor.guid
             if not guid or guid == self.controller.player:
                 continue
-            transform = actor.get("transform") or {}
-            position = transform.get("position") or [0.0, 0.0, 0.0]
-            try:
-                x, y, z = float(position[0]), float(position[1]), float(position[2])
-            except (TypeError, ValueError, IndexError):
-                continue
+            position = actor.position
+            x, z = position.x, position.z
             dx, dz = x - player["x"], z - player["z"]
             distance = math.hypot(dx, dz)
             if distance > radius:
@@ -377,7 +379,7 @@ class GameRuntime:
                     continue
             if best is None or distance < best[0]:
                 best = (distance, {"guid": guid,
-                                   "name": str(actor.get("name") or guid)})
+                                   "name": actor.name or guid})
         if best is not None:
             self.target = best[1]
 
@@ -398,18 +400,11 @@ class GameRuntime:
         wants_end = self.runtime.has_handlers("animation_end")
         if not wants_ready and not wants_end:
             return
-        for event in self.ctx.poll_actor_events():
-            if not isinstance(event, dict):
-                continue
-            kind = event.get("kind")
-            target = event.get("target")
-            if kind == "asset_ready" and wants_ready:
-                self.runtime.asset_ready({"target": target})
-            elif kind == "animation_end" and wants_end:
-                self.runtime.animation_end({
-                    "target": target,
-                    "clip": event.get("clip"),
-                })
+        for event in self.ctx.scene.poll_actor_events():
+            if event.kind == "asset_ready" and wants_ready:
+                self.runtime.asset_ready({"target": event.target})
+            elif event.kind == "animation_end" and wants_end:
+                self.runtime.animation_end({"target": event.target, "clip": event.clip})
 
     # ---- triggers ------------------------------------------------------
     def _poll_trigger_events(self):
@@ -419,11 +414,12 @@ class GameRuntime:
         if not (self.runtime.has_handlers("trigger_enter") or
                 self.runtime.has_handlers("trigger_exit")):
             return
-        for event in self.ctx.poll_triggers(self.controller.player):
-            if not isinstance(event, dict):
-                continue
-            payload = {"target": event.get("target"), "name": event.get("name")}
-            if event.get("entered"):
+        observer = self.ctx.actor(self.controller.player)
+        if observer is None:
+            return
+        for event in self.ctx.scene.poll_triggers(observer.id):
+            payload = {"target": event.target, "name": event.name}
+            if event.entered:
                 self.runtime.trigger_enter(payload)
             else:
                 self.runtime.trigger_exit(payload)
@@ -431,7 +427,7 @@ class GameRuntime:
     def _clear_triggers(self):
         for trigger_id in getattr(self, "trigger_ids", []):
             try:
-                self.ctx.destroy_trigger(trigger_id)
+                self.ctx.scene.destroy_trigger(trigger_id)
             except Exception:
                 logger.exception("event=game.trigger_destroy_failed id=%s", trigger_id)
         self.trigger_ids = []
@@ -586,9 +582,17 @@ class GameRuntime:
         return self.info()
 
     def quit(self, payload=None):
+        if self.exiting:
+            return {}
         logger.info("event=game.quit project=%s", self.project_path)
+        # Engine shutdown invalidates weak scene handles. Release triggers first,
+        # then keep the frame loop idle until the native stop flag arrives.
+        self.exiting = True
         try:
-            self._call("engine.exit")
+            self.stop()
+            self._request_exit()
         except Exception:
+            self.exiting = False
             logger.exception("event=game.quit_failed")
+            raise
         return {}

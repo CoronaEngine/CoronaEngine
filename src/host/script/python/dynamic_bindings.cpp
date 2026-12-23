@@ -126,7 +126,6 @@ nb::object convert(const reflection_value& v) {
 // Borrow UTF-8 from the live Python arguments. Array storage is stable through
 // recursion and lasts until the synchronous host invocation returns.
 struct Arguments {
-    bool allow_handles = true;
     std::deque<std::vector<reflection_value>> arrays;
 
     reflection_value encode(nb::handle argument, unsigned depth = 0) {
@@ -175,7 +174,6 @@ struct Arguments {
             value.items = items.data();
             value.count = items.size();
         } else {
-            if (!allow_handles) throw nb::type_error("cannot embed reflected handles in signal data");
             value = native_value(nb::getattr(argument, "_native", nb::none()));
         }
         return value;
@@ -310,15 +308,6 @@ void refresh(nb::handle module) {
     state["classes"] = result[2];
 }
 }  // namespace
-
-nb::object read_signal_value(const reflection_value& value) { return convert(value); }
-
-void settle_signal(const plugin_host_api& host, void* token, uint64_t id, bool ok, nb::handle result) {
-    Arguments storage;
-    storage.allow_handles = false;
-    auto value = storage.encode(result, 1);
-    host.signal_settle(token, id, ok ? 1 : 0, &value);
-}
 
 nb::object call_dynamic(const std::string& name, nb::tuple arguments) {
     auto view = snapshot();

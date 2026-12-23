@@ -1,12 +1,6 @@
-// End-to-end: the page posts an editor signal, `embedded_python` opens a project archive and the
-// engine builds the scene; a live edit then travels back through `save_project` into the archive.
-//
-// The mailbox is driven the way the host loop drives it (take, run the handler, settle), but the
-// dispatch itself is the real `embedded_python` code - this is the only test that covers the
-// whole path: mailbox -> signals -> project_service -> dynamic registry -> SDK -> writer.
+// Project service -> reflected objects -> SDK -> archive round trip.
 
 #include <CoronaEngine.h>
-#include <host/editor_bridge/editor_host.h>
 #include <host/plugin_host/plugin_host.h>
 #include <host/scene_bridge/scene_bridge.h>
 #include <host/script/plugin_runtime.h>
@@ -81,7 +75,7 @@ import json
 import CoronaEngine as ce
 from archive.project import create_project
 
-workspace = TemporaryDirectory(prefix="corona-editor-signal-")
+workspace = TemporaryDirectory(prefix="corona-project-service-")
 project = Path(workspace.name) / "project"
 create_project({"path": str(project), "name": "Signal World"})
 manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
@@ -109,18 +103,7 @@ import project_service
 import signals
 
 def dispatch(name, payload):
-    posted = ce.editor.signal(name, payload)
-    assert isinstance(posted, int) and posted > 0, posted
-    request_id, request_name, request_payload = ce.signal_take()
-    assert (request_id, request_name) == (posted, name)
-    result = signals.dispatch(request_name, request_payload)
-    ce.signal_settle(request_id, True, result)
-    results = ce.editor.results()
-    assert len(results) == 1, results
-    assert results[0]["id"] == posted and results[0]["ok"], results
-    assert results[0]["value"] == result, results
-    assert ce.editor.results() == []
-    return result
+    return signals.dispatch(name, payload)
 )PY");
 }
 
@@ -143,14 +126,12 @@ int main() {
     // worker threads running into process teardown.
     struct RuntimeGuard {
         ~RuntimeGuard() {
-            Corona::Host::Editor::unregister_editor_bridge();
             Corona::Sdk::Bridge::unregister_scene_bridge();
             Corona::Sdk::Engine::instance().shutdown();
         }
     } guard;
-    if (!Corona::Sdk::Bridge::register_scene_bridge() ||
-        !Corona::Host::Editor::register_editor_bridge()) {
-        CHECK(false && "register scene and editor bridges");
+    if (!Corona::Sdk::Bridge::register_scene_bridge()) {
+        CHECK(false && "register scene bridge");
         return 1;
     }
     step("bridge installed");
@@ -188,6 +169,49 @@ int main() {
     if (!run_python(R"PY(
 result = dispatch("project.open", {"path": str(project)})
 assert "scene" in result, result
+from host.reflection_rpc import ReflectionSession
+from errors import BridgeError
+
+session = ReflectionSession()
+def rpc(op, **params):
+    return session.call("reflection." + op, params)
+
+schema = rpc("describe")
+assert "engine.scenes" in schema["functions"] and "engine.exit" not in schema["functions"]
+assert schema["types"]["Actor"]["properties"]["name"]["writable"]
+assert "position" in schema["structures"]["Transform"]
+assert "kinematic" in schema["enums"]["BodyType"]
+try:
+    rpc("invoke", name="engine.create_scene", args=["Invalid"], fields=["_native"])
+    raise AssertionError("invalid field accepted")
+except BridgeError as exc:
+    assert exc.code == "PERMISSION_DENIED"
+assert "cameras" not in schema["types"]["Scene"]["properties"]
+assert rpc("invoke", name="engine.scenes", fields=["name"]) == [{"name":"Signal World"}]
+scene_ref = rpc("invoke", name="scene.get", args=[result["scene"]])
+actor_ref, = rpc("get", target=scene_ref, name="actors")
+assert rpc("get", target=actor_ref, name="guid") == "g1"
+rows = rpc("get", target=scene_ref, name="actors", fields=["id","guid","transform","asset_state"])
+assert rows[0]["guid"] == "g1" and len(rows[0]["transform"]["position"]) == 3
+actor_key = {"scene": result["scene"], "actor": rows[0]["id"]}
+assert rpc("get", target=actor_key, name="guid") == "g1"
+assert rpc("batch", calls=[{"op":"get","target":actor_ref,"name":k} for k in ["id","guid"]]) == [rows[0]["id"], "g1"]
+assert rpc("invoke",name="scene.sound_count",args=[result["scene"]]) == 0
+for denied in (lambda: rpc("invoke", name="engine.exit"),
+               lambda: rpc("get",target=scene_ref,name="_native"),
+               lambda: rpc("set",target=actor_ref,name="id",value=42),
+               lambda: ReflectionSession().call("reflection.get", {"target":actor_ref,"name":"id"})):
+    try:
+        denied()
+        raise AssertionError("unexpected capability")
+    except BridgeError:
+        pass
+rpc("release", target=scene_ref)
+try:
+    rpc("get", target=scene_ref, name="id")
+    raise AssertionError("released reference accepted")
+except BridgeError:
+    pass
 )PY")) return 1;
 
     // ---- the engine really has the scene and the actor ---------------------------------
@@ -201,10 +225,9 @@ assert "scene" in result, result
     CHECK(static_cast<bool>(actor));
 
     // ---- a live edit, then save: the archive must carry the new value -------------------
-    Transform moved{};
-    moved.position = {9.0f, 9.0f, 9.0f};
-    moved.scale = {1.0f, 1.0f, 1.0f};
-    CHECK(actor.set_transform(moved) == Status::Ok);
+    CHECK(run_python(R"PY(
+rpc("set", target=actor_ref, name="transform", value={"position":[9,9,9]})
+)PY"));
     for (int frame = 0; frame < 5; ++frame) {
         Engine::instance().tick(0.0);
     }
@@ -221,8 +244,32 @@ assert actor["geometry"]["position"] == [9, 9, 9], actor
     // ---- close: the service owns the scene it built -------------------------------------
     CHECK(run_python("dispatch('project.close', {})"));
     CHECK(Engine::instance().scenes().empty());
+    CHECK(run_python(R"PY(
+try:
+    rpc("get", target=actor_ref, name="id")
+    raise AssertionError("expired actor accepted")
+except BridgeError as exc:
+    assert exc.code == "CONTEXT_CHANGED", exc.code
 
-    if (g_failures == 0) std::printf("SdkEditorSignalTests: all checks passed\n");
+created = rpc("invoke", name="engine.create_scene", args=["Reflection"], fields=["id"])
+scene = {"scene":created["id"]}
+rpc("set", target=scene, name="enabled", value=False)
+assert not rpc("get", target=scene, name="enabled")
+rpc("set", target=scene, name="enabled", value=True)
+item = rpc("invoke", target=scene, name="create_actor", kwargs={"desc":{"name":"Test","mechanics":{"body":"kinematic"}}},
+           fields=["id","name","has_body"])
+assert item["name"] == "Test", item
+target = dict(scene, actor=item["id"])
+assert item["has_body"], item
+mechanics = rpc("get", target=target, name="mechanics")
+assert mechanics["body"] == "kinematic", mechanics
+rpc("set", target=target, name="mechanics", value=mechanics)
+rpc("invoke", target=target, name="destroy")
+rpc("invoke", target=scene, name="destroy")
+assert not {"scene.set_name","scene.set_enabled","scene.set_simulation_enabled"}.intersection(ce.__reflection__["functions"])
+)PY"));
+
+    if (g_failures == 0) std::printf("SdkProjectServiceTests: all checks passed\n");
     return g_failures == 0 ? 0 : 1;
 }
 

@@ -38,9 +38,7 @@ async function runtime() {
     addEventListener() {},
   }))
   const stage = { style: {} }
-  let nextId = 0
   let requestCount = 0
-  let inbox = []
   let hud = [{ slot: slots[0].slot, text: '运行时文本' }]
   const sandbox = {
     console: malformedFirst
@@ -68,25 +66,29 @@ async function runtime() {
         return selector === '[data-slot]' ? slotNodes : []
       },
     },
-    coronaNative: {
-      'editor.signal'(name, _payload) {
-        nextId += 1
+    setTimeout, clearTimeout,
+    coronaNative: { __rpcEndpoint: () => '23456:test-token' },
+    WebSocket: class {
+      constructor(url) {
+        if (url !== 'ws://127.0.0.1:23456') throw new Error('wrong endpoint')
+        this.readyState = 0
+        queueMicrotask(() => { this.readyState = 1; this.onopen() })
+      }
+      send(frame) {
+        if (!this.authenticated) {
+          if (frame !== 'test-token') throw new Error('missing authentication')
+          this.authenticated = true
+          return
+        }
+        const { jsonrpc, id, method } = JSON.parse(frame)
+        if (jsonrpc !== '2.0' || method !== 'game.info') throw new Error('invalid request')
         requestCount += 1
         const result = { state: 'playing', ui: false, hud }
-        inbox.push({
-          id: nextId,
-          ok: true,
-          json: malformedFirst && requestCount === 1
-            ? '{bad json'
-            : JSON.stringify(result),
-        })
-        return nextId
-      },
-      'editor.results'() {
-        const results = inbox
-        inbox = []
-        return results
-      },
+        const data = malformedFirst && requestCount === 1
+          ? '{bad json' : JSON.stringify({ jsonrpc, id, result })
+        queueMicrotask(() => this.onmessage({ data }))
+      }
+      close() { this.readyState = 3 }
     },
   }
   sandbox.window = sandbox
@@ -99,12 +101,11 @@ async function runtime() {
     await tick()
   }
 
-  await runTimer(50)
+  await tick()
   const afterPresent = slotNodes[0].textContent
   if (malformedFirst) {
     hud = [{ slot: slots[0].slot, text: '恢复文本' }]
     await runTimer(250)
-    await runTimer(50)
     return {
       warnings,
       beforeRecovery: afterPresent,
@@ -113,12 +114,11 @@ async function runtime() {
   }
   hud = []
   await runTimer(250)
-  await runTimer(50)
   const afterAbsent = slotNodes[0].textContent
   return { afterPresent, afterAbsent }
 }
 
-function mock() {
+async function mock() {
   const messages = []
   const listeners = []
   const sandbox = {
@@ -134,14 +134,12 @@ function mock() {
   }
   sandbox.window = sandbox
   vm.runInNewContext(scriptById('corona-ui-preview-mock'), sandbox)
-  const id = sandbox.coronaNative['editor.signal'](
-    'game.menu', JSON.stringify({ open: true }),
-  )
-  return { id, messages, results: sandbox.coronaNative['editor.results']() }
+  const result = await sandbox.__previewRequest('game.menu', { open: true })
+  return { messages, result }
 }
 
 let output
 if (mode === 'runtime') output = await runtime()
-else if (mode === 'mock') output = mock()
+else if (mode === 'mock') output = await mock()
 else throw new Error(`unknown mode: ${mode}`)
 console.log(JSON.stringify(output))

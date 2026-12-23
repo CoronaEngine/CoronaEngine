@@ -8,7 +8,7 @@ available for harnesses that own the process's stdio (``CORONA_MCP_TRANSPORT=std
 The server runs on a daemon thread, so the host loop keeps running and the engine keeps ticking;
 a missing ``fastmcp`` installation logs one line and leaves the engine working.
 
-The tools reach the registry through ``bridge.call`` from that thread. The scene bridge accepts
+The tools use generated reflection objects from that thread. The scene bridge accepts
 calls from any thread (writes land on the next frame, reads come from published snapshots), and
 the GIL serialises the Python side, so this does not need a second contract.
 """

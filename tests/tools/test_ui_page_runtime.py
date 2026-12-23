@@ -102,5 +102,4 @@ def test_preview_mock_notifies_its_parent_on_menu_action():
         "ui": True,
         "state": "playing",
     } in result["messages"]
-    assert result["results"][0]["id"] == 1
-    assert result["results"][0]["ok"] is True
+    assert result["result"] == {}

@@ -3,7 +3,6 @@ add_library(corona_host_services STATIC
     host_commands.h
     input_queue.cpp
     input_queue.h
-    signal_mailbox.h
 )
 
 add_library(corona::host_services ALIAS corona_host_services)
