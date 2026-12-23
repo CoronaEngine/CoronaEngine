@@ -302,9 +302,21 @@ public:                                                                     \
     VS_MAKE_BUFFER(RegistrableBuffer<float4>, denoiser_di_specular, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<float4>, denoiser_gi_specular, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<float4>, denoiser_di_bypass, 1)
-    void prepare_denoiser_signals() noexcept {
-        prepare_denoiser_diffuse(); prepare_denoiser_specular(); prepare_denoiser_bypass();
-        prepare_denoiser_di_specular(); prepare_denoiser_gi_specular(); prepare_denoiser_di_bypass();
+    void prepare_denoiser_signals(bool required = true) noexcept {
+        // Shared ReBLUR supplies its own lobe views. Keep the generic slots
+        // registered so switching back can rebind the same descriptors.
+        generic_signals_required_ = required;
+        const uint pixels = required ? frame_buffer_size() : 1u;
+        auto prepare = [&](RegistrableBuffer<float4> &buffer, uint count, const char *name) {
+            if (buffer.size() != count * pixels)
+                init_buffer_impl(buffer, buffer.has_registered(), name, count, pixels);
+        };
+        prepare(denoiser_diffuse_, 3u, "FrameBuffer::denoiser_diffuse");
+        prepare(denoiser_specular_, 3u, "FrameBuffer::denoiser_specular");
+        prepare(denoiser_bypass_, 3u, "FrameBuffer::denoiser_bypass");
+        prepare(denoiser_di_specular_, 1u, "FrameBuffer::denoiser_di_specular");
+        prepare(denoiser_gi_specular_, 1u, "FrameBuffer::denoiser_gi_specular");
+        prepare(denoiser_di_bypass_, 1u, "FrameBuffer::denoiser_di_bypass");
     }
     [[nodiscard]] BufferView<float4> denoiser_layer_view(const RegistrableBuffer<float4> &buffer, uint layer) const noexcept {
         return buffer.view(layer * frame_buffer_size(), frame_buffer_size());
@@ -331,7 +343,7 @@ private:
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
-    static constexpr auto motion_history_abi = " [surface-motion-history-v6]";
+    static constexpr auto motion_history_abi = " [surface-motion-history-v7]";
     struct MotionSnapshot {
         std::weak_ptr<const GeometryGpuResource> geometry;
         uint64_t build{};
@@ -342,6 +354,7 @@ private:
         bool has_skinning{};
     } motion_snapshot_;
     bool motion_history_valid_{};
+    bool generic_signals_required_{true};
 
     struct ScreenStorage {
         uint2 block_extent{};
@@ -377,7 +390,8 @@ public:
                            gbuffer_callbacks_, hit_bsdfs_,
                            stable_planes_, stable_plane_history_, stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_, coverage_history_, stable_direct_, stable_indirect_, stable_radiance_, stable_dominant_,
                            motion_vectors_, motion_depth_, previous_instances_, previous_skinning_ranges_, previous_skinning_matrices_,
-                           motion_snapshot_, motion_history_valid_, hit_buffer_, screen_buffers_,
+                           motion_snapshot_, motion_history_valid_, generic_signals_required_,
+                           hit_buffer_, screen_buffers_,
                            denoiser_diffuse_, denoiser_specular_, denoiser_bypass_, denoiser_di_specular_, denoiser_gi_specular_, denoiser_di_bypass_,
                            view_texture_, visualizer_, window_buffer_, rt_buffer_, direct_lighting_, indirect_lighting_,
                            accumulation_buffer_, rays_, visibility_buffer_,

@@ -242,7 +242,8 @@ public:
         }
         frame_buffer().prepare_visibility_buffer();
         frame_buffer().prepare_motion_vectors();
-        if (denoiser_ && denoiser_->requires_lobe_signals()) frame_buffer().prepare_denoiser_signals();
+        if (denoiser_ && denoiser_->requires_lobe_signals())
+            frame_buffer().prepare_denoiser_signals(retain_raw);
     }
 
     [[nodiscard]] bool stable_planes_enabled() const noexcept override {
@@ -388,7 +389,7 @@ public:
         }
     }
 
-    RealTimeDenoiseInput denoise_input() const noexcept {
+    RealTimeDenoiseInput denoise_input(bool shared_planes = false) const noexcept {
         RealTimeDenoiseInput ret;
         TSensor &camera = scene().sensor();
         ret.frame_index = frame_index_;
@@ -408,6 +409,7 @@ public:
         ret.channel_kind = RealTimeDenoiseInput::ChannelKind::DirectIndirect;
         if (denoiser_ && denoiser_->requires_lobe_signals()) {
             ret.has_lobe_signals = true;
+            if (shared_planes) return ret;
             auto &fb = frame_buffer();
             auto d = fb.denoiser_layer_view(fb.denoiser_diffuse(), 0u);
             auto s = fb.denoiser_layer_view(fb.denoiser_specular(), 0u);
@@ -437,6 +439,8 @@ public:
             // the standalone GI passes and must capture the new raw outputs.
             stream << synchronize() << commit();
             if (radiance_changed) {
+                if (denoiser_ && denoiser_->requires_lobe_signals())
+                    frame_buffer().prepare_denoiser_signals(retain_raw);
                 di_radiance_->set_compact_radiance(compact, retain_raw);
                 indirect_->set_compact_radiance(compact, retain_raw);
                 pipeline()->upload_bindless_array();
@@ -640,7 +644,7 @@ public:
             const bool compose = !raw_lobes_requested(precise_lobes);
             bool composed = false;
             for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
-                auto gi = denoise_input();
+                auto gi = denoise_input(true);
                 gi.use_stable_planes = true; gi.layer_count = StablePlaneCount; gi.layer_index = layer;
                 gi.allow_fused_composition = compose;
                 auto d = indirect_->native_reblur_diffuse(layer), sp = indirect_->native_reblur_specular(layer);
