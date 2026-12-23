@@ -206,6 +206,10 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     } else {
         for (size_t i = 0; i < mesh_count; ++i) {
             if (reuse_blas || !rebuild[i]) continue;
+            // Submit static BLAS in batches so the GPU can start while the CPU
+            // prepares the next batch. The stream orders the TLAS after all BLAS.
+            constexpr size_t batch_size = 64;
+            if (!keys.empty() && i && i % batch_size == 0) stream << commit();
             const auto &mesh = *meshes[i];
             State::Native::TriangleRange range{};
             range.vertexOffset = Vertex::pos_offset();
