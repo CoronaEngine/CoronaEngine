@@ -355,7 +355,7 @@ int main(int argc, char** argv) {
     g_self_path = argv[0];
     test_defaults();
 
-    CHECK(ABI_VERSION == 4u && !get_engine_api(3u) && !get_engine_api(ABI_VERSION + 1));
+    CHECK(ABI_VERSION == 5u && !get_engine_api(4u) && !get_engine_api(ABI_VERSION + 1));
     const engine_api* engine_table = get_engine_api(ABI_VERSION);
     CHECK(engine_table && engine_table->header.size == sizeof(engine_api));
     const reflection_api* api = engine_table->reflection;

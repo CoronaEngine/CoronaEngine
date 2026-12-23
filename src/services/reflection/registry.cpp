@@ -35,27 +35,56 @@ struct Resolver {
     // Their original batch can then release all executable callbacks immediately.
     void retain(const detail::Batch& source, std::type_index key, const std::shared_ptr<const TypeInfo>& type) {
         if (!batch.dependencies.emplace(key, type).second) return;
-        for (const auto& field : type->fields) {
-            for (auto index : {&source.types, &source.dependencies}) {
+        auto retain_child = [&](TypeId id) {
+            if (!id.serial) return;
+            for (auto index : {&source.types, &source.dependencies})
                 for (const auto& [child, info] : *index)
-                    if (info->id == field.type) retain(source, child, info);
+                    if (info->id == id) retain(source, child, info);
+        };
+        retain_child(type->underlying_type);
+        for (const auto& field : type->fields) retain_child(field.type);
+    }
+
+    const TypeInfo* lookup(std::type_index key) {
+        if (auto it = batch.types.find(key); it != batch.types.end()) return it->second.get();
+        if (auto it = batch.dependencies.find(key); it != batch.dependencies.end()) return it->second.get();
+        for (auto& [id, existing] : state.batches) {
+            for (auto index : {&existing->types, &existing->dependencies}) {
+                auto found = index->find(key);
+                if (found == index->end()) continue;
+                if (id) retain(*existing, key, found->second);
+                return found->second.get();
             }
         }
+        return nullptr;
+    }
+
+    void container(detail::ContainerDraft& draft, std::set<std::string>& names) {
+        auto& info = draft.info;
+        if (auto existing = lookup(info.native)) {
+            if (existing->kind != info.kind) throw std::invalid_argument("conflicting container type");
+            return;
+        }
+        auto child = lookup(draft.element);
+        if (!child || child->kind == TypeKind::Object || child->native == typeid(Value) ||
+            child->native == typeid(ObjectRef) || child->native == typeid(Data))
+            throw std::invalid_argument("container requires a concrete value type");
+        if (info.kind == TypeKind::Optional && child->kind == TypeKind::Optional)
+            throw std::invalid_argument("nested optional has ambiguous null semantics");
+        auto prefix = info.kind == TypeKind::List ? "list<" :
+                      info.kind == TypeKind::Map ? "map<string," : "optional<";
+        info.name = prefix + child->name + ">";
+        unique_name(names, info.name, "container");
+        info.id = {state.instance, ++state.next};
+        info.underlying_type = child->id;
+        info.scripts = child->scripts;
+        info.editor = child->editor;
+        auto key = info.native;
+        batch.types.emplace(key, std::make_shared<TypeInfo>(std::move(info)));
     }
 
     TypeId resolve(std::type_index key, const Declaration& decl, std::string where, bool object = false) {
-        const TypeInfo* type = nullptr;
-        if (auto it = batch.types.find(key); it != batch.types.end()) {
-            type = it->second.get();
-        } else {
-            for (auto& [id, existing] : state.batches) {
-                auto found = existing->types.find(key);
-                if (found == existing->types.end()) continue;
-                type = found->second.get();
-                if (id) retain(*existing, key, found->second);
-                break;
-            }
-        }
+        const auto* type = lookup(key);
         if (!type || (type->kind == TypeKind::Object) != object)
             throw std::invalid_argument(where + (object ? ": unknown or non-object type" : ": unknown or non-value type"));
         if ((decl.scripts && !type->scripts) || (decl.editor && !type->editor))
@@ -209,6 +238,7 @@ RegistrationResult Registry::commit(Registration&& input) {
             candidate->types.emplace(t.type, std::make_shared<TypeInfo>(t.info));
         }
         Resolver resolver{*state_, *candidate};
+        for (auto& container : batch.containers_) resolver.container(container, names);
         for (auto& t : batch.types_) {
             resolver.members(t);
             candidate->types.at(t.type) = std::make_shared<TypeInfo>(std::move(t.info));

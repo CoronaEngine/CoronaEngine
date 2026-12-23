@@ -29,6 +29,10 @@ struct Counter {
 struct Point {
     int x;
 };
+using Groups = std::map<std::string, std::vector<std::optional<Point>>>;
+struct Drawing {
+    Groups groups;
+};
 enum class Mode : int32_t { Back = -1,
                             Forward = 1 };
 std::shared_ptr<Counter> counter = std::make_shared<Counter>();
@@ -75,7 +79,19 @@ int main() {
     batch.function("echo_unsigned", +[](std::uint64_t n) { return n; }).param("n").expose_to_scripts();
     batch.enumeration<Mode>("demo.Mode").expose_to_scripts().value("Back", Mode::Back).value("Forward", Mode::Forward);
     batch.value_type<Point>("demo.Point").expose_to_scripts().field("x", &Point::x).expose_to_scripts().meta("unit", "px");
-    batch.object_type<Counter>("demo.Counter").expose_to_scripts().property("value", &Counter::read, &Counter::write).expose_to_scripts().property("current", &Counter::read).expose_to_scripts().method("add", &Counter::add).param("n", 1).expose_to_scripts().method("hidden", &Counter::read);
+    batch.value_type<Drawing>("demo.Drawing").expose_to_scripts()
+        .field("groups", &Drawing::groups).expose_to_scripts();
+    batch.function("demo.drawing", +[](const Groups& groups) { return Drawing{groups}; })
+        .param("groups").expose_to_scripts();
+    batch.function("demo.maybe", +[](std::optional<int> n) { return n; })
+        .param("n", Value(std::optional<int>{7})).expose_to_scripts();
+    batch.object_type<Counter>("demo.Counter")
+        .expose_to_scripts()
+        .property("value", &Counter::read, &Counter::write).expose_to_scripts()
+        .property("current", &Counter::read).expose_to_scripts()
+        .method("add", &Counter::add).param("n", 1).expose_to_scripts()
+        .method("read", &Counter::read).on_current_thread().expose_to_scripts()
+        .method("hidden", &Counter::read);
     batch.function("demo.counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); }).expose_to_scripts();
     batch.function("demo.point", +[](int x) { return Point{x}; }).param("x").expose_to_scripts();
     batch.function("demo.copy", +[](Point p) { return p; }).param("p").expose_to_scripts();
@@ -162,9 +178,68 @@ f = ce.demo.nested.mode
 assert f.__metadata__['group'] == 'test'
 assert inspect.signature(f).parameters['mode'].default is ce.demo.Mode.Back
 assert ce.demo.Mode.Back.value == -1
+assert ce.demo.Mode.__reflection__["underlying_type"] == "int32"
+assert ce.demo.Point.__reflection__["kind"] == "structure"
+assert ce.demo.Counter.__reflection__["kind"] == "object"
+assert ce.sum.__reflection__["parameter_types"] == ("int64", "int64")
+assert ce.echo_unsigned.__reflection__["return_type"] == "uint64"
+assert ce.sum.__reflection__["owner"] is None
+assert not ce.sum.__reflection__["is_variadic"]
+assert f.__reflection__["return_type"] == "demo.Mode"
+assert ce.demo.Counter.read.__reflection__["is_const"]
+assert ce.demo.Counter.read.__reflection__["thread_bound"]
+assert not ce.demo.Counter.add.__reflection__["is_const"]
+assert not ce.demo.Counter.add.__reflection__["thread_bound"]
+assert ce.demo.Counter.add.__reflection__["owner"] == "demo.Counter"
+field = ce.demo.Point.x
+assert field.__reflection__["kind"] == "field" and field.__reflection__["type"] == "int32"
+assert field.__reflection__["writable"] and field.__metadata__["unit"] == "px"
+assert ce.demo.Counter.current.__reflection__["kind"] == "property"
+assert not ce.demo.Counter.current.__reflection__["writable"]
+assert ce.demo.Counter.value.__reflection__["owner"] == "demo.Counter"
+assert inspect.signature(ce.demo.Counter.value.fset).parameters["value"].annotation is int
+try:
+    ce.sum.__reflection__["is_const"] = True
+except TypeError:
+    pass
+else:
+    raise AssertionError("mutable reflection descriptor")
 assert f() is ce.demo.Mode.Back and f(mode=ce.demo.Mode.Forward) is ce.demo.Mode.Forward
 p = ce.demo.point(x=4)
 assert isinstance(p, ce.demo.Point) and p.x == 4
+registry_id, point_id = ce.demo.Point.__reflection_id__
+assert registry_id and point_id
+assert ce.demo.copy.__reflection_id__[0] == registry_id
+assert ce.demo.Counter.add.__reflection_id__[0] == registry_id
+assert ce._reflection["classes"][(registry_id, point_id)] is type(p)
+# A foreign registration with the same serial must not inherit Point's identity.
+from types import ModuleType
+foreign_id = (registry_id + 1, point_id)
+foreign = ModuleType("foreign")
+ce._reflection["_build"](foreign, [
+    dict(id=foreign_id, name="Point", kind="structure", metadata={}, members=[], methods=[])
+], [], {}, ce._reflection["classes"])
+assert foreign.Point is not type(p) and foreign.Point.__reflection_id__ == foreign_id
+assert ce.demo.maybe() == 7 and ce.demo.maybe(None) is None and ce.demo.maybe(0) == 0
+assert inspect.signature(ce.demo.maybe).parameters["n"].default == 7
+assert inspect.signature(ce.demo.maybe).return_annotation == int | None
+shape = dict[str, list[ce.demo.Point | None]]
+assert ce.demo.Drawing.__annotations__["groups"] == shape
+assert inspect.signature(ce.demo.drawing).parameters["groups"].annotation == shape
+drawing = ce.demo.drawing({"a": [p, None], "empty": []})
+assert drawing.groups["a"][0].x == 4 and drawing.groups["a"][1] is None
+assert drawing.groups["empty"] == []
+drawing.groups = {"b": [None, p]}
+assert drawing.groups["b"][1].x == 4
+assert ce.dynamic_call("demo.drawing", {"k": [p]}).groups["k"][0].x == 4
+for bad in ({"a": [42]}, {"a": [ce.demo.Mode.Back]}, {"a": None}, [], {"a": [None, "wrong"]}):
+    try:
+        drawing.groups = bad
+    except (TypeError, ValueError):
+        pass
+    else:
+        raise AssertionError("invalid nested value accepted")
+    assert drawing.groups["b"][1].x == 4
 q = ce.demo.copy(p)
 p.x = 7
 assert q.x == 4 and ce.dynamic_call('demo.copy', p).x == 7
@@ -186,6 +261,8 @@ old_sum = ce.sum
 assert isinstance(obj, ce.demo.Counter) and isinstance(p, ce.demo.Point)
 assert f() is ce.demo.Mode.Back
 assert ce.demo.Point.x.fget.__metadata__["unit"] == "px"
+assert field.__reflection__ == ce.demo.Point.x.__reflection__
+assert obj.read() == 12
 assert ce.demo.copy(p).x == 7
 )py") == 0,
           "preserve registered type identity on refresh");
@@ -213,6 +290,7 @@ assert ce.ping('ok') == 'pong: ok'
     Corona::Script::Python::refresh_dynamic_bindings();
     check(PyRun_SimpleString(R"py(
 assert ce.sum() == 42
+assert old_sum.__reflection_id__ != ce.sum.__reflection_id__
 try:
     old_sum(1)
 except ValueError:

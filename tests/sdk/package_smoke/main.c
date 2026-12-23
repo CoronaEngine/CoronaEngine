@@ -13,7 +13,7 @@ static const reflection_function* find(const reflection_snapshot* view, const ch
 
 int main(void) {
     const engine_api* engine = get_engine_api(ABI_VERSION);
-    CHECK(!get_engine_api(3) && engine && engine->header.version == ABI_VERSION);
+    CHECK(!get_engine_api(4) && engine && engine->header.version == ABI_VERSION);
     CHECK(engine->header.size >= sizeof(*engine));
     const reflection_api* api = engine->reflection;
     CHECK(api && api->header.size >= sizeof(*api) && api->header.version == ABI_VERSION);

@@ -4,6 +4,7 @@
 #include <ranges>
 
 #include "detail/invoker.h"
+#include "detail/container.h"
 
 namespace Corona::Reflection {
 
@@ -84,6 +85,7 @@ class Registration {
             return *this;
         }
         auto& type = types_.back();
+        detail::collect_containers<std::remove_cv_t<T>>(containers_);
         type.field_types.emplace_back(typeid(T));
         auto& field = type.info.fields.emplace_back();
         field.name = std::move(name);
@@ -109,19 +111,21 @@ class Registration {
             return *this;
         }
         auto& type = types_.back();
-        type.field_types.emplace_back(typeid(Wire));
+        using Payload = std::optional<Wire>;
+        detail::collect_containers<Payload>(containers_);
+        type.field_types.emplace_back(typeid(Payload));
         auto& field = type.info.fields.emplace_back();
         field.name = std::move(name);
-        field.nullable = true;
         field.metadata.emplace("nullable", true);
         field.read = [member, encode](const Value& v) {
             const auto& x = v.get<C>().*member;
-            return x ? Value(encode(*x)) : Value{};
+            return Value(x ? Payload(encode(*x)) : Payload{});
         };
         field.write = [member, decode](Value& v, const Value& x) {
             C copy = v.get<C>();
-            if (x.is_null()) (copy.*member).reset();
-            else copy.*member = decode(x.get<Wire>());
+            const auto& payload = x.get<Payload>();
+            if (payload) copy.*member = decode(*payload);
+            else (copy.*member).reset();
             v = std::move(copy);
         };
         return select(field);
@@ -129,7 +133,7 @@ class Registration {
 
     template <class F>
     Registration& function(std::string name, F fn) {
-        auto& f = functions_.emplace_back(detail::bind_function(std::move(name), fn));
+        auto& f = functions_.emplace_back(bind(std::move(name), fn));
         return select(f.info, &f);
     }
 
@@ -152,7 +156,7 @@ class Registration {
             error_ = "invalid method " + name;
             return *this;
         }
-        auto& f = types_.back().methods.emplace_back(detail::bind_function(std::move(name), fn));
+        auto& f = types_.back().methods.emplace_back(bind(std::move(name), fn));
         return select(f.info, &f);
     }
 
@@ -164,9 +168,9 @@ class Registration {
         }
         auto& p = types_.back().properties.emplace_back();
         p.info.name = std::move(name);
-        p.getter = detail::bind_function(p.info.name, getter);
+        p.getter = bind(p.info.name, getter);
         if constexpr (!std::is_same_v<S, std::nullptr_t>) {
-            p.setter = detail::bind_function(p.info.name, setter);
+            p.setter = bind(p.info.name, setter);
             if (p.setter->params.size() == 1) p.setter->params[0].name = "value";
         }
         return select(p.info);
@@ -217,12 +221,21 @@ class Registration {
     friend class Registry;
 
     void swap(Registration& other) {
+        containers_.swap(other.containers_);
         types_.swap(other.types_);
         functions_.swap(other.functions_);
         std::swap(current_, other.current_);
         std::swap(function_, other.function_);
         error_.swap(other.error_);
     }
+    template <class F>
+    detail::FunctionDraft bind(std::string name, F fn) {
+        using Traits = detail::Traits<F>;
+        detail::collect_signature<typename Traits::Result>(containers_, std::type_identity<typename Traits::Args>{});
+        return detail::bind_function(std::move(name), fn);
+    }
+
+    std::vector<detail::ContainerDraft> containers_;
     std::deque<detail::TypeDraft> types_;
     std::deque<detail::FunctionDraft> functions_;
     Declaration* current_{};

@@ -3,11 +3,15 @@
 import enum
 import inspect
 import keyword
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 
 
 def _identifier(name):
     return name.isidentifier() and not name.startswith("__") and not keyword.iskeyword(name)
+
+
+class _Member(property):
+    """A reflected field or property, inspectable without reading an instance."""
 
 
 class _Proxy:
@@ -46,7 +50,10 @@ def _build(module, types, functions, previous, previous_classes):
             return bits - (1 << 64)
         return bits
 
+    containers = {"list", "map", "optional"}
     for t in types:
+        if t["kind"] in containers:
+            continue
         name = t["name"]
         leaf = name.split(".")[-1]
         if t["kind"] == "builtin":
@@ -64,10 +71,38 @@ def _build(module, types, functions, previous, previous_classes):
         else:
             cls = type(leaf, (_Proxy,), {"__slots__": (), "__module__": module.__name__,
                                          "__qualname__": name})
+        cls.__reflection_id__ = t["id"]
+        cls.__reflection__ = MappingProxyType({
+            "name": name, "kind": t["kind"],
+            "underlying_type": names[t["underlying"]] if t["kind"] == "enum" else None,
+        })
         classes[t["id"]] = cls
         publish(name, cls)
 
+    # Resolve wrappers after declaring all nominal types. Snapshot order does
+    # not imply dependency order, and a struct may contain a list of itself.
+    by_id = {t["id"]: t for t in types}
+
+    def annotation(type_id):
+        if type_id not in classes:
+            t = by_id[type_id]
+            child = annotation(t["underlying"])
+            if t["kind"] == "list":
+                classes[type_id] = list[child]
+            elif t["kind"] == "map":
+                classes[type_id] = dict[str, child]
+            else:
+                classes[type_id] = child | None
+        return classes[type_id]
+
+    for t in types:
+        annotation(t["id"])
+
     def unpack(raw):
+        if isinstance(raw, list):
+            return [unpack(item) for item in raw]
+        if isinstance(raw, dict):
+            return {key: unpack(item) for key, item in raw.items()}
         # Only native handles are encoded as tuples. ABI lists arrive as lists.
         if not isinstance(raw, tuple):
             return raw
@@ -82,7 +117,9 @@ def _build(module, types, functions, previous, previous_classes):
     def metadata(items):
         return {key: unpack(value) for key, value in items.items()}
 
-    def function(info, method=False):
+    def function(info):
+        owner = names.get(info["owner"])
+        method = owner is not None
         params = []
         if method:
             params.append(inspect.Parameter("self", inspect.Parameter.POSITIONAL_ONLY))
@@ -114,7 +151,7 @@ def _build(module, types, functions, previous, previous_classes):
 
         def invoke(*args, **kwargs):
             bound = signature.bind(*args, **kwargs).arguments
-            values = [bound.get(p.name) for p in params if p.kind != p.VAR_POSITIONAL]
+            values = [bound.get(p.name, ...) for p in params if p.kind != p.VAR_POSITIONAL]
             if info["variadic"]:
                 values.extend(bound.get(tail, ()))
             if method:
@@ -124,6 +161,14 @@ def _build(module, types, functions, previous, previous_classes):
         invoke.__name__ = leaf
         invoke.__qualname__ = info["name"]
         invoke.__module__ = module.__name__
+        invoke.__reflection_id__ = info["id"]
+        # Python annotations alone lose distinctions such as int64 vs uint64.
+        invoke.__reflection__ = MappingProxyType({
+            "name": info["name"], "kind": "method" if method else "function", "owner": owner,
+            "parameter_types": tuple(names[p[1]] for p in info["params"]),
+            "return_type": names[info["return"]], "is_variadic": info["variadic"],
+            "is_const": info["is_const"], "thread_bound": info["thread_bound"],
+        })
         invoke.__signature__ = signature
         invoke.__annotations__ = {p.name: p.annotation for p in params if p.annotation is not p.empty}
         invoke.__annotations__["return"] = signature.return_annotation
@@ -131,7 +176,7 @@ def _build(module, types, functions, previous, previous_classes):
         invoke.__doc__ = invoke.__metadata__.get("doc")
         return invoke
 
-    def member(name, type_id, writable, annotations, access):
+    def member(name, kind, owner_id, type_id, writable, annotations, access):
         def read(self):
             return unpack(access(self._native, ()))
 
@@ -141,22 +186,32 @@ def _build(module, types, functions, previous, previous_classes):
                 self._native = replacement[1]
 
         read.__annotations__ = {"return": classes[type_id]}
+        write.__annotations__ = {"value": classes[type_id], "return": None}
         read.__metadata__ = metadata(annotations)
-        return property(read, write if writable else None, doc=read.__metadata__.get("doc"))
+        read.__doc__ = read.__metadata__.get("doc")
+        descriptor = _Member(read, write if writable else None)
+        descriptor.__metadata__ = read.__metadata__
+        descriptor.__reflection__ = MappingProxyType({
+            "name": name, "kind": kind, "owner": names[owner_id],
+            "type": names[type_id], "writable": writable,
+        })
+        return descriptor
 
-    by_id = {t["id"]: t for t in types}
     for t in types:
-        if t["kind"] == "builtin":
+        if t["kind"] == "builtin" or t["kind"] in containers:
             continue
         cls = classes[t["id"]]
         cls.__metadata__ = metadata(t["metadata"])
+        cls.__annotations__ = {}
         for item in t["members"]:
             if _identifier(item[0]) and item[0] != "_native":
-                setattr(cls, item[0], member(*item))
+                descriptor = member(*item)
+                setattr(cls, item[0], descriptor)
+                cls.__annotations__[item[0]] = descriptor.fget.__annotations__["return"]
         for method in t["methods"]:
             leaf = method["name"].split(".")[-1]
             if _identifier(leaf) and leaf != "_native":
-                setattr(cls, leaf, function(method, True))
+                setattr(cls, leaf, function(method))
     for info in functions:
         publish(info["name"], function(info))
     for name, value in previous.items():

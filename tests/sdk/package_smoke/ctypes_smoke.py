@@ -75,13 +75,13 @@ class Engine(c.Structure):
 def exercise(lib):
     lib.get_engine_api.argtypes = [U32]
     lib.get_engine_api.restype = c.POINTER(Engine)
-    if lib.get_engine_api(3) or not lib.get_engine_api(4):
+    if lib.get_engine_api(4) or not lib.get_engine_api(5):
         raise RuntimeError("version negotiation failed")
-    engine = lib.get_engine_api(4).contents
-    if tuple(engine.header) != (c.sizeof(Engine), 4):
+    engine = lib.get_engine_api(5).contents
+    if tuple(engine.header) != (c.sizeof(Engine), 5):
         raise RuntimeError("invalid engine table")
     api = engine.reflection.contents
-    if tuple(api.header) != (c.sizeof(Reflection), 4):
+    if tuple(api.header) != (c.sizeof(Reflection), 5):
         raise RuntimeError("invalid reflection table")
 
     desc = EngineDesc()

@@ -18,6 +18,10 @@ namespace {
 
 namespace nb = nanobind;
 
+nb::tuple reflection_key(reflection_id id) {
+    return nb::make_tuple(id.registry, id.serial);
+}
+
 constexpr char capsule_name[] = "CoronaEngine.reflection_value";
 constexpr char factory_source[] =
 #include "reflection_bindings.inc"
@@ -112,7 +116,7 @@ nb::object convert(const reflection_value& v) {
                 delete static_cast<OwnedValue*>(ptr);
             });
             owner.release();
-            return nb::make_tuple(v.type_id.serial, capsule, v.type == VALUE_ENUM ? v.scalar.unsigned_integer : 0);
+            return nb::make_tuple(reflection_key(v.type_id), capsule, v.type == VALUE_ENUM ? v.scalar.unsigned_integer : 0);
         }
         default:
             throw std::runtime_error("unknown reflection value");
@@ -122,6 +126,7 @@ nb::object convert(const reflection_value& v) {
 // Borrow UTF-8 from the live Python arguments. Array storage is stable through
 // recursion and lasts until the synchronous host invocation returns.
 struct Arguments {
+    bool allow_handles = true;
     std::deque<std::vector<reflection_value>> arrays;
 
     reflection_value encode(nb::handle argument, unsigned depth = 0) {
@@ -170,7 +175,7 @@ struct Arguments {
             value.items = items.data();
             value.count = items.size();
         } else {
-            if (depth) throw nb::type_error("cannot embed reflected handles in a data container");
+            if (!allow_handles) throw nb::type_error("cannot embed reflected handles in signal data");
             value = native_value(nb::getattr(argument, "_native", nb::none()));
         }
         return value;
@@ -193,11 +198,31 @@ nb::object dispatch(Operation operation) {
     return convert(out->value);
 }
 
-nb::object invoke(const reflection_function& f, uint64_t instance, nb::tuple arguments) {
+nb::object invoke(const reflection_snapshot& view, const reflection_function& f,
+                  uint64_t instance, nb::tuple arguments) {
     Arguments storage;
     std::vector<reflection_value> values;
     values.reserve(arguments.size());
-    for (auto arg : arguments) values.push_back(storage.encode(arg));
+    for (auto arg : arguments) {
+        reflection_value value{};
+        if (arg.ptr() == Py_Ellipsis) {
+            value.type = VALUE_MISSING;
+        } else {
+            value = storage.encode(arg);
+            // Legacy non-optional arguments treat None as an omitted default.
+            if (arg.is_none() && values.size() < f.parameter_count) {
+                const auto id = f.parameters[values.size()].type;
+                for (size_t i = 0; i < view.type_count; ++i) {
+                    const auto& type = view.types[i];
+                    if (type.id.registry == id.registry && type.id.serial == id.serial) {
+                        if (type.kind == REFLECTION_OPTIONAL) value.type = VALUE_NULL;
+                        break;
+                    }
+                }
+            }
+        }
+        values.push_back(value);
+    }
     return dispatch([&](auto out) { return f.invoke(&f, instance, values.data(), values.size(), out); });
 }
 
@@ -212,17 +237,20 @@ nb::dict describe(const Snapshot& view, const reflection_function& f) {
     nb::list params;
     for (size_t i = 0; i < f.parameter_count; ++i) {
         const auto& p = f.parameters[i];
-        params.append(nb::make_tuple(p.name, p.type.serial, p.default_value.type == VALUE_MISSING,
+        params.append(nb::make_tuple(p.name, reflection_key(p.type), p.default_value.type == VALUE_MISSING,
                                      convert(p.default_value)));
     }
     info["invoke"] = nb::cpp_function([view, fn = &f](nb::handle obj, nb::tuple args) {
-        return invoke(*fn, obj.is_none() ? 0 : native_value(obj).handle, args);
+        return invoke(*view, *fn, obj.is_none() ? 0 : native_value(obj).handle, args);
     }, nb::arg("instance").none(), nb::arg("args"));
     info["params"] = params;
     info["name"] = nb::str(f.name);
-    info["id"] = nb::make_tuple(f.id.registry, f.id.serial);
-    info["return"] = f.return_type.serial;
+    info["id"] = reflection_key(f.id);
+    info["owner"] = reflection_key(f.owner);
+    info["return"] = reflection_key(f.return_type);
     info["variadic"] = bool(f.is_variadic);
+    info["is_const"] = bool(f.is_const);
+    info["thread_bound"] = bool(f.thread_bound);
     info["metadata"] = metadata(f.metadata, f.metadata_count);
     return info;
 }
@@ -230,7 +258,7 @@ nb::dict describe(const Snapshot& view, const reflection_function& f) {
 nb::dict describe(const Snapshot& view, const reflection_type& t) {
     nb::dict info;
     nb::list members, methods;
-    auto append = [&](const reflection_member* list, size_t count) {
+    auto append = [&](const reflection_member* list, size_t count, const char* kind) {
         for (size_t i = 0; i < count; ++i) {
             const auto& m = list[i];
             auto access = nb::cpp_function([view, field = &m](nb::handle obj, nb::tuple args) {
@@ -243,20 +271,28 @@ nb::dict describe(const Snapshot& view, const reflection_type& t) {
                 if (args[0].is_none()) value.type = VALUE_NULL;
                 return dispatch([&](auto out) { return field->set(field, instance, &value, out); });
             });
-            members.append(nb::make_tuple(m.name, m.type.serial, bool(m.set),
+            members.append(nb::make_tuple(m.name, kind, reflection_key(m.owner), reflection_key(m.type), bool(m.set),
                                           metadata(m.metadata, m.metadata_count), access));
         }
     };
-    append(t.fields, t.field_count);
-    append(t.properties, t.property_count);
+    append(t.fields, t.field_count, "field");
+    append(t.properties, t.property_count, "property");
     for (size_t i = 0; i < t.method_count; ++i) methods.append(describe(view, t.methods[i]));
     info["members"] = members;
     info["methods"] = methods;
-    info["id"] = t.id.serial;
+    info["id"] = reflection_key(t.id);
     info["name"] = nb::str(t.name);
-    info["kind"] = nb::str(t.kind == REFLECTION_BUILTIN ? "builtin" : t.kind == REFLECTION_ENUMERATION ? "enum"
-                                                                                                       : "proxy");
-    info["underlying"] = t.underlying_type.serial;
+    switch (t.kind) {
+        case REFLECTION_BUILTIN: info["kind"] = nb::str("builtin"); break;
+        case REFLECTION_ENUMERATION: info["kind"] = nb::str("enum"); break;
+        case REFLECTION_STRUCTURE: info["kind"] = nb::str("structure"); break;
+        case REFLECTION_OBJECT: info["kind"] = nb::str("object"); break;
+        case REFLECTION_LIST: info["kind"] = nb::str("list"); break;
+        case REFLECTION_MAP: info["kind"] = nb::str("map"); break;
+        case REFLECTION_OPTIONAL: info["kind"] = nb::str("optional"); break;
+        default: throw std::runtime_error("unknown reflection type kind");
+    }
+    info["underlying"] = reflection_key(t.underlying_type);
     info["metadata"] = metadata(t.metadata, t.metadata_count);
     info["values"] = metadata(t.values, t.value_count);
     return info;
@@ -279,6 +315,7 @@ nb::object read_signal_value(const reflection_value& value) { return convert(val
 
 void settle_signal(const plugin_host_api& host, void* token, uint64_t id, bool ok, nb::handle result) {
     Arguments storage;
+    storage.allow_handles = false;
     auto value = storage.encode(result, 1);
     host.signal_settle(token, id, ok ? 1 : 0, &value);
 }
@@ -292,8 +329,9 @@ nb::object call_dynamic(const std::string& name, nb::tuple arguments) {
             break;
         }
     if (!fn) throw std::invalid_argument("unknown function: " + name);
-    auto result = invoke(*fn, 0, arguments);
-    if (!nb::isinstance<nb::tuple>(result)) return result;
+    auto result = invoke(*view, *fn, 0, arguments);
+    if (!nb::isinstance<nb::tuple>(result) && !nb::isinstance<nb::list>(result) &&
+        !nb::isinstance<nb::dict>(result)) return result;
     return nb::module_::import_("CoronaEngine").attr("_reflection")["unpack"](result);
 }
 

@@ -77,6 +77,67 @@ void dynamic_field() {
     check(field.read(box).is_null());
 }
 
+void container_fields() {
+    struct Box { std::optional<int> item; };
+    Registry registry;
+    Registration batch;
+    batch.value_type<Box>("Box").optional_field("item", &Box::item);
+    auto owner = registry.commit(std::move(batch));
+    check(owner.ok());
+    auto type = registry.find_type("Box");
+    const auto& field = type->fields.front();
+    Value box = Box{};
+    auto payload = registry.find_type(field.type);
+    check(payload && payload->kind == TypeKind::Optional);
+    check(registry.find_type(payload->underlying_type)->name == "int32");
+    field.write(box, Value(std::optional<int>{42}));
+    check(field.read(box).get<std::optional<int>>() == 42);
+    field.write(box, Value(std::optional<int>{}));
+    check(!field.read(box).get<std::optional<int>>());
+}
+
+void container_dependencies() {
+    Registry registry;
+    using Rows = std::vector<std::optional<Vec3>>;
+    struct Scene { Rows rows; };
+    Registration types;
+    types.value_type<Scene>("Scene").expose_to_scripts()
+        .field("rows", &Scene::rows).expose_to_scripts();
+    types.value_type<Vec3>("Vector").expose_to_scripts()
+        .field("x", &Vec3::x).expose_to_scripts();
+    auto owner = registry.commit(std::move(types));
+    check(owner.ok());
+    const CallContext script{Source::Script};
+    auto rows = registry.find_type("list<optional<Vector>>", script);
+    check(rows && rows->kind == TypeKind::List);
+    check(!registry.find_type(rows->id, {Source::Editor}));
+    Registration functions;
+    functions.function("rows", +[](const Scene& scene) { return scene.rows; })
+        .param("scene").expose_to_scripts();
+    auto consumer = registry.commit(std::move(functions));
+    check(consumer.ok());
+    owner.reset();
+    auto fn = registry.find_function("rows", script);
+    check(fn && fn->return_type == rows->id);
+    auto element = registry.find_type(rows->underlying_type, script);
+    check(element && element->kind == TypeKind::Optional);
+    check(registry.find_type(element->underlying_type, script)->name == "Vector");
+    auto result = registry.invoke(fn->id, {Value(Scene{{Vec3{1, 2, 3}, std::nullopt}})}, script);
+    check(result.ok() && result.value().get<Rows>().front()->y == 2);
+    consumer.reset();
+    check(!registry.find_type(rows->id) && !registry.find_type("Vector"));
+
+    Registration hidden;
+    hidden.value_type<Vec3>("Hidden");
+    hidden.function("leak", +[] { return Rows{}; }).expose_to_scripts();
+    check(!registry.commit(std::move(hidden)).ok());
+    check(!registry.find_type("Hidden") && !registry.find_type("list<optional<Hidden>>"));
+    Registration ambiguous;
+    ambiguous.function("nested_null", +[] { return std::optional<std::optional<int>>{}; });
+    check(!registry.commit(std::move(ambiguous)).ok());
+    check(!registry.find_type("optional<int32>"));
+}
+
 void registration() {
     check(std::any_cast<int>(Value(std::any{42}).get<std::any>()) == 42);
     Registry registry;
@@ -365,6 +426,8 @@ int main() try {
     registration_lifetime();
     typed_references();
     dynamic_field();
+    container_fields();
+    container_dependencies();
     registration();
     invocation();
     objects();

@@ -154,6 +154,12 @@ paint.double_sided = False
 paint.base_color = ce.color(1, 0.5, 0, 1)
 actor.set_material(paint)
 assert actor.material_count == 1
+assert ce.Actor.materials.fget.__annotations__["return"] == list[ce.Material]
+assert ce.Material.__annotations__["base_color"] == ce.Color | None
+assert ce.Material.__annotations__["roughness"] == float | None
+assert ce.Transform.__annotations__["position"] is ce.Vec3
+assert ce.Actor.__annotations__["transform"] is ce.Transform
+assert actor.materials[0].base_color.g == 0.5
 stored = actor.material(0)
 assert stored.name == "paint" and stored.roughness == 0.25
 assert stored.metallic == 0 and stored.double_sided is False

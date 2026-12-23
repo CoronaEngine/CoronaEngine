@@ -85,6 +85,7 @@ struct ActorEntry {
     Rotation rotation() const { return transform().rotation; }
     void set_rotation(Rotation);
     uint32_t material_count() const { return actor.material_count(); }
+    std::vector<MaterialOverride> materials() const { return actor.material_overrides(); }
     MaterialOverride material(uint32_t index) const;
     void set_material(const MaterialOverride&);
     void rename(const std::string&);
@@ -1112,6 +1113,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("position", &ActorEntry::position, &ActorEntry::move).expose_to_scripts().expose_to_editor()
         .property("rotation", &ActorEntry::rotation, &ActorEntry::set_rotation).expose_to_scripts().expose_to_editor()
         .property("transform", &ActorEntry::transform, &ActorEntry::set_transform).expose_to_scripts().expose_to_editor()
+        .property("materials", &ActorEntry::materials).expose_to_scripts().expose_to_editor()
         .property("material_count", &ActorEntry::material_count).expose_to_scripts().expose_to_editor()
         .method("material", &ActorEntry::material).param("index").expose_to_scripts()
         .method("set_material", &ActorEntry::set_material).param("material").expose_to_scripts()

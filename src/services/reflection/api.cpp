@@ -1,4 +1,5 @@
 #include <stdexcept>
+#include <set>
 
 #include "api_internal.h"
 #include "detail/state.h"
@@ -111,11 +112,66 @@ Value decode(const reflection_value& v) {
     }
 }
 
-Arguments arguments(const reflection_value* args, size_t count) {
+// Resolve the chain once per argument instead of looking up each element.
+struct InputShape {
+    std::vector<std::shared_ptr<const TypeInfo>> chain;
+
+    explicit InputShape(reflection_id id) {
+        TypeId key{id.registry, id.serial};
+        for (;;) {
+            auto type = runtime_registry().find_type(key, script);
+            if (!type) throw Failure{ABI_STALE_HANDLE, "input type expired"};
+            chain.push_back(type);
+            if (!type->pack) break;
+            if (chain.size() > 64) throw Failure{ABI_INVALID_ARGUMENT, "value nesting exceeds 64"};
+            key = type->underlying_type;
+        }
+    }
+
+    Value read(const reflection_value& v, size_t level = 0) const {
+        const auto& type = *chain[level];
+        if (!type.pack) {
+            auto converted = detail::convert(decode(v), type.native, script);
+            if (!converted) throw Failure{ABI_INVALID_ARGUMENT, "element type mismatch"};
+            return *converted;
+        }
+        Elements elements;
+        if (type.kind == TypeKind::Optional) {
+            if (v.type != VALUE_NULL) elements.items.push_back(read(v, level + 1));
+        } else {
+            bool map = type.kind == TypeKind::Map;
+            if (v.type != (map ? VALUE_MAP : VALUE_LIST) ||
+                (v.count && (!v.items || (map && !v.keys))))
+                throw Failure{ABI_INVALID_ARGUMENT, "invalid collection"};
+            std::set<std::string> seen;
+            for (size_t i = 0; i < v.count; ++i) {
+                if (map) {
+                    auto key = Abi::string_value(v.keys[i]);
+                    if (!seen.insert(key).second) throw Failure{ABI_INVALID_ARGUMENT, "duplicate map key"};
+                    elements.keys.push_back(std::move(key));
+                }
+                elements.items.push_back(read(v.items[i], level + 1));
+            }
+        }
+        return type.pack(elements);
+    }
+};
+
+Arguments arguments(const reflection_function& fn, const reflection_value* args, size_t count) {
     if (count && !args) throw Failure{ABI_INVALID_ARGUMENT, "missing arguments"};
     Arguments result(count);
-    for (size_t i = 0; i < count; ++i)
-        if (args[i].type != VALUE_MISSING) result[i] = decode(args[i]);
+    for (size_t i = 0; i < count; ++i) {
+        const auto& v = args[i];
+        if (v.type == VALUE_MISSING) continue;
+        if (i < fn.parameter_count) {
+            InputShape shape(fn.parameters[i].type);
+            if (shape.chain.front()->pack) {
+                result[i] = shape.read(v);
+                continue;
+            }
+        }
+        result[i] = decode(v);
+    }
     return result;
 }
 
@@ -195,19 +251,13 @@ CallResult member(Registry& registry, const reflection_member* self, uint64_t ha
         const auto& prop = type->properties[self->index];
         if (!input) return registry.invoke(*obj, prop.getter, {}, script);
         if (!prop.setter) throw Failure{ABI_UNSUPPORTED, "read-only property"};
-        return registry.invoke(*obj, *prop.setter, {decode(*input)}, script);
+        return registry.invoke(*obj, *prop.setter, {InputShape(self->type).read(*input)}, script);
     }
     if (self->index < type->fields.size()) {
         const auto& field = type->fields[self->index];
         if (!input) return field.read(entry.value);
         if (!field.write) throw Failure{ABI_UNSUPPORTED, "read-only field"};
-        auto target = registry.find_type(field.type, script);
-        if (!target) throw Failure{ABI_STALE_HANDLE, "field type expired"};
-        auto value = field.nullable && input->type == VALUE_NULL
-                         ? std::optional<Value>{Value{}}
-                         : detail::convert(decode(*input), target->native, script);
-        if (!value) throw Failure{ABI_INVALID_ARGUMENT, "field type mismatch"};
-        field.write(entry.value, *value);
+        field.write(entry.value, InputShape(self->type).read(*input));
         return entry.value;
     }
     throw Failure{ABI_NOT_FOUND, "unknown field"};
@@ -221,10 +271,10 @@ abi_status ABI_CALL detail::invoke(const reflection_function* self, uint64_t ins
     return call(out, [&](Registry& registry) {
         if (!self) throw Failure{ABI_INVALID_ARGUMENT, "missing function"};
         FunctionId id{self->id.registry, self->id.serial};
-        if (!instance) return registry.invoke(id, arguments(args, count), script);
+        if (!instance) return registry.invoke(id, arguments(*self, args, count), script);
         auto entry = handles().read(instance);
         if (entry.kind != VALUE_OBJECT) throw Failure{ABI_INVALID_ARGUMENT, "expected object"};
-        return registry.invoke(entry.value.get<ObjectRef>(), id, arguments(args, count), script);
+        return registry.invoke(entry.value.get<ObjectRef>(), id, arguments(*self, args, count), script);
     });
 }
 
@@ -245,7 +295,8 @@ detail::ValueViews::~ValueViews() {
     for (auto id : borrowed_) handles().remove(id, false);
 }
 
-reflection_value detail::ValueViews::encode(const Value& v) {
+reflection_value detail::ValueViews::encode(const Value& v, unsigned depth) {
+    if (depth > 64) throw Failure{ABI_INVALID_ARGUMENT, "value nesting exceeds 64"};
     reflection_value out{};
     if (v.is_null()) return out;
     if (v.is_void()) {
@@ -274,6 +325,28 @@ reflection_value detail::ValueViews::encode(const Value& v) {
         auto info = runtime_registry().type_of(v, script);
         if (!info) throw Failure{ABI_UNSUPPORTED, "unsupported script return type"};
         out.type_id = {info->id.registry, info->id.serial};
+        if (info->unpack) {
+            // Retain child values and string storage until the result is released.
+            const auto& elements = elements_.emplace_back(info->unpack(v));
+            if (info->kind == TypeKind::Optional)
+                return elements.items.empty() ? reflection_value{} : encode(elements.items.front(), depth + 1);
+            bool map = info->kind == TypeKind::Map;
+            out.type = map ? VALUE_MAP : VALUE_LIST;
+            out.count = elements.items.size();
+            auto& items = arrays_.emplace_back(out.count);
+            auto* keys = map ? arrays_.emplace_back(out.count).data() : nullptr;
+            for (size_t i = 0; i < out.count; ++i) {
+                if (map) {
+                    keys[i].type = VALUE_STRING;
+                    keys[i].text = elements.keys[i].data();
+                    keys[i].text_size = elements.keys[i].size();
+                }
+                items[i] = encode(elements.items[i], depth + 1);
+            }
+            out.items = items.data();
+            out.keys = keys;
+            return out;
+        }
         switch (info->kind) {
             case TypeKind::Enumeration:
                 out.type = VALUE_ENUM;

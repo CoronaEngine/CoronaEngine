@@ -27,7 +27,7 @@ std::shared_ptr<Counter> counter;
 }  // namespace
 
 int main() {
-    CHECK(!api(1) && !api(2) && !api(3));
+    CHECK(!api(1) && !api(2) && !api(3) && !api(4));
     auto* a = api(ABI_VERSION);
     CHECK(a && a->header.size == sizeof(*a) && a->header.version == ABI_VERSION);
     auto& registry = runtime_registry();
@@ -35,13 +35,15 @@ int main() {
     r.function("echo", +[](Value x) { return x; }).param("x", 5).expose_to_scripts();
     r.function("private", +[] { return 7; });
     r.value_type<Point>("Point").expose_to_scripts().field("x", &Point::x).expose_to_scripts();
+    using Points = std::map<std::string, std::vector<std::optional<Point>>>;
+    r.function("points", +[](const Points& groups) { return groups; }).param("groups").expose_to_scripts();
     r.function("point", +[] { return Point{4}; }).expose_to_scripts();
     r.object_type<Counter>("Counter").expose_to_scripts().property("n", &Counter::read, &Counter::write).expose_to_scripts().property("readonly", &Counter::read).expose_to_scripts().method("next", &Counter::next).expose_to_scripts();
     r.function("counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); }).expose_to_scripts();
     auto owner = registry.commit(std::move(r));
     CHECK(owner.ok());
     const reflection_snapshot* view = nullptr;
-    CHECK(a->acquire_snapshot(&view) == ABI_OK && view->function_count == 3);
+    CHECK(a->acquire_snapshot(&view) == ABI_OK && view->function_count == 4);
     auto find = [](const auto* entries, size_t count, std::string_view name) {
         for (size_t i = 0; i < count; ++i)
             if (entries[i].name == name) return entries + i;
@@ -85,6 +87,42 @@ int main() {
     CHECK(a->release(borrowed) == ABI_STALE_HANDLE && a->retain(borrowed, &original) == ABI_OK);
     a->release_result(out);
     CHECK(a->retain(borrowed, &expired) == ABI_STALE_HANDLE && !expired);
+    auto points = find(view->functions, view->function_count, "points");
+    auto groups = find(view->types, view->type_count, "map<string,list<optional<Point>>>");
+    CHECK(groups->kind == REFLECTION_MAP && groups->id.serial == points->return_type.serial);
+    auto list = find(view->types, view->type_count, "list<optional<Point>>");
+    auto optional = find(view->types, view->type_count, "optional<Point>");
+    CHECK(list->kind == REFLECTION_LIST && groups->underlying_type.serial == list->id.serial);
+    CHECK(optional->kind == REFLECTION_OPTIONAL && list->underlying_type.serial == optional->id.serial);
+    CHECK(optional->underlying_type.serial == x->owner.serial);
+    reflection_value rows[2]{}, children[2]{}, group{};
+    children[0].type = VALUE_STRUCT;
+    children[0].handle = original;
+    children[0].type_id = x->owner;
+    children[1].type = VALUE_NULL;
+    rows[0].type = VALUE_LIST;
+    rows[0].count = 2;
+    rows[0].items = children;
+    rows[1] = rows[0];
+    group.type = VALUE_MAP;
+    group.keys = keys;
+    group.items = rows;
+    group.count = 2;
+    CHECK(points->invoke(points, 0, &group, 1, &out) == ABI_INVALID_ARGUMENT);
+    a->release_result(out);
+    group.count = 1;
+    CHECK(points->invoke(points, 0, &group, 1, &out) == ABI_OK);
+    CHECK(out->value.count == 1 && out->value.items[0].count == 2);
+    const auto* values = out->value.items[0].items;
+    CHECK(values[0].type == VALUE_STRUCT && values[1].type == VALUE_NULL);
+    uint64_t kept{};
+    const auto nested = values[0].handle;
+    CHECK(a->retain(nested, &kept) == ABI_OK);
+    a->release_result(out);
+    CHECK(a->retain(nested, &expired) == ABI_STALE_HANDLE);
+    CHECK(x->get(x, kept, &out) == ABI_OK && out->value.scalar.integer == 4);
+    a->release_result(out);
+    CHECK(a->release(kept) == ABI_OK);
     v.type = VALUE_INT;
     v.scalar.integer = 42;
     const reflection_result* changed = nullptr;

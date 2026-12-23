@@ -3,7 +3,7 @@
 #ifndef CORONA_ENGINE_C_H
 #define CORONA_ENGINE_C_H
 
-/* CoronaEngine C ABI v4. Rebuild clients and plugins together. */
+/* CoronaEngine C ABI v5. Rebuild clients and plugins together. */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,7 +38,7 @@ extern "C" {
 #endif
 
 /* base_types */
-#define ABI_VERSION 4u
+#define ABI_VERSION 5u
 #define STRUCT_VERSION 1u
 
 typedef uint32_t abi_status;
@@ -164,9 +164,12 @@ typedef struct reflection_member {
         const reflection_value* value, const reflection_result** out);
 } reflection_member;
 
-enum { REFLECTION_BUILTIN, REFLECTION_STRUCTURE, REFLECTION_ENUMERATION, REFLECTION_OBJECT };
+enum { REFLECTION_BUILTIN, REFLECTION_STRUCTURE, REFLECTION_ENUMERATION, REFLECTION_OBJECT,
+       REFLECTION_LIST, REFLECTION_MAP, REFLECTION_OPTIONAL };
 typedef struct reflection_type {
     const char* name;
+    /* Follow underlying_type for enum bases, list elements, UTF-8 map values
+     * and optional payloads. Optional null is VALUE_NULL, not VALUE_MISSING. */
     reflection_id id, underlying_type;
     uint32_t kind;
     const reflection_member* fields;

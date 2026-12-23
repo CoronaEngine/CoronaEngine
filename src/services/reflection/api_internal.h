@@ -11,10 +11,12 @@ class ValueViews {
     ValueViews() = default;
     ValueViews(const ValueViews&) = delete;
     ~ValueViews();
-    reflection_value encode(const Value& value);
+    reflection_value encode(const Value& value, unsigned depth = 0);
 
    private:
     Abi::Views views_;
+    std::deque<Elements> elements_;
+    std::deque<std::vector<reflection_value>> arrays_;
     std::vector<uint64_t> borrowed_;
 };
 abi_status ABI_CALL acquire_snapshot(const reflection_snapshot**) noexcept;

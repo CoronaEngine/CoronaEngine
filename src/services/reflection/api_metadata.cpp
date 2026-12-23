@@ -22,6 +22,12 @@ uint32_t kind(TypeKind value) {
             return REFLECTION_ENUMERATION;
         case TypeKind::Object:
             return REFLECTION_OBJECT;
+        case TypeKind::List:
+            return REFLECTION_LIST;
+        case TypeKind::Map:
+            return REFLECTION_MAP;
+        case TypeKind::Optional:
+            return REFLECTION_OPTIONAL;
     }
     throw std::logic_error("unknown reflection type");
 }
