@@ -240,8 +240,7 @@ public:
         if (!denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled()) {
             denoiser_->prepare();
         }
-        frame_buffer().prepare_visibility_buffer();
-        frame_buffer().manage_motion_buffers(!retain_raw);
+        frame_buffer().manage_gbuffer_storage(!retain_raw);
         if (denoiser_ && denoiser_->requires_lobe_signals())
             frame_buffer().prepare_denoiser_signals(retain_raw);
     }
@@ -452,7 +451,7 @@ public:
             else indirect_->compile();
             if (radiance_changed) const_cast<RealTimeIntegrator *>(this)->compile_composition();
         }
-        frame_buffer().manage_motion_buffers(!retain_raw);
+        frame_buffer().manage_gbuffer_storage(!retain_raw);
         auto submit = stage_submitter(stream);
         submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
         const char *di_mode = restir_di_mode();

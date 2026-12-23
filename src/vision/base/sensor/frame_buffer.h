@@ -218,7 +218,7 @@ public:                                                                     \
     }
 
     // Horizon encodes the offset in both bindless and parameter descriptors.
-    // Keep each view bounded to one frame so writes cannot alias previous data.
+    // Bound each view to one frame. Without history both parities use slot zero.
 #define VS_MAKE_DOUBLE_BUFFER(Type, buffer_name)                                                                              \
     VS_MAKE_BUFFER(Type, buffer_name, 2)                                                                                      \
     template<typename T>                                                                                                      \
@@ -240,10 +240,12 @@ public:                                                                     \
         }                                                                                                                   \
     }                                                                                                                         \
     [[nodiscard]] auto prev_##buffer_name##_view(uint frame_index) const noexcept {                                           \
-        return buffer_name##_.view(prev_index(frame_index) * frame_buffer_size(), frame_buffer_size());                     \
+        const uint slot = buffer_name##_.size() == frame_buffer_size() ? 0u : prev_index(frame_index);                       \
+        return buffer_name##_.view(slot * frame_buffer_size(), frame_buffer_size());                                         \
     }                                                                                                                         \
     [[nodiscard]] auto cur_##buffer_name##_view(uint frame_index) const noexcept {                                            \
-        return buffer_name##_.view(cur_index(frame_index) * frame_buffer_size(), frame_buffer_size());                      \
+        const uint slot = buffer_name##_.size() == frame_buffer_size() ? 0u : cur_index(frame_index);                        \
+        return buffer_name##_.view(slot * frame_buffer_size(), frame_buffer_size());                                         \
     }                                                                                                                         \
     [[nodiscard]] auto prev_##buffer_name##_var(const Uint &frame_index) const noexcept {                                     \
         return bindless_array().buffer_var<decltype(buffer_name##_)::element_type>(prev_##buffer_name##_index(frame_index));  \
@@ -455,7 +457,7 @@ public:
 
     [[nodiscard]] GpuBindlessArray &bindless_array() noexcept;
     void after_render() noexcept;
-    void manage_motion_buffers(bool omit_motion) noexcept;
+    void manage_gbuffer_storage(bool shared_planes) noexcept;
     void prepare_motion_history() noexcept;
     [[nodiscard]] GBufferParam gbuffer_param(uint frame_index) const noexcept;
     [[nodiscard]] Float3 previous_surface_position(const Var<GBufferParam> &param, const TriangleHitVar &hit) const noexcept;

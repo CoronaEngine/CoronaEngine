@@ -483,17 +483,31 @@ void FrameBuffer::resize(ocarina::uint2 res) noexcept {
     resolution_ = res;
 }
 
-void FrameBuffer::manage_motion_buffers(bool omit_motion) noexcept {
+void FrameBuffer::manage_gbuffer_storage(bool shared_planes) noexcept {
     // Callbacks run inside the hit path. Skinned views also expose physical
     // motion for readback. GI still needs the previous transforms in all modes.
-    omit_motion = omit_motion && gbuffer_callbacks_.empty() && !motion_snapshot_.has_skinning;
-    const uint motion_pixels = omit_motion ? 1u : frame_buffer_size();
+    const bool single_visibility = shared_planes && gbuffer_callbacks_.empty();
+    const bool omit_motion = single_visibility && !motion_snapshot_.has_skinning;
+    const uint pixels = frame_buffer_size();
+    const uint motion_pixels = omit_motion ? 1u : pixels;
+    const uint frames = single_visibility ? 1u : 2u;
+    const bool resize_visibility = visibility_buffer_.size() != frames * pixels;
     const bool motion_changed = omit_physical_motion_ != omit_motion;
-    if (!motion_changed && motion_vectors_.size() == motion_pixels &&
+    if (!resize_visibility && !motion_changed && motion_vectors_.size() == motion_pixels &&
         motion_depth_.size() == motion_pixels) return;
 
     const bool compiled = compute_geom_.has_function();
     if (compiled) pipeline()->stream() << synchronize() << commit();
+    if (resize_visibility) {
+        const bool registered = visibility_buffer_.has_registered();
+        init_buffer_impl(visibility_buffer_, registered, "FrameBuffer::visibility_buffer", frames, pixels);
+        // Keep both bindless indices for cached kernels. Only the current hit
+        // is consumed in shared mode, whichever parity this frame selects.
+        if (single_visibility) {
+            if (registered) visibility_buffer_.register_view_index(1u, 0u, pixels);
+            else visibility_buffer_.register_view(0u, pixels);
+        }
+    }
     if (motion_vectors_.size() != motion_pixels)
         init_buffer_impl(motion_vectors_, motion_vectors_.has_registered(), "FrameBuffer::motion_vectors", 1u, motion_pixels);
     if (motion_depth_.size() != motion_pixels)
@@ -572,6 +586,9 @@ void FrameBuffer::update_resolution(ocarina::uint2 res) noexcept {
     OC_INFO_FORMAT("FrameBuffer::update_resolution input=({}, {}), prev=({}, {}), rt_before=({}, {})",
                    res.x, res.y, resolution_.x, resolution_.y,
                    raytracing_resolution().x, raytracing_resolution().y);
+    // Light-field views may already report the new ray count. The existing
+    // ray allocation still identifies the size of one previous view.
+    const bool single_visibility = visibility_buffer_.size() != 0u && visibility_buffer_.size() == rays_.size();
     resize(res);
     if (stable_planes_.has_registered()) {
         manage_stable_plane_buffers(stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_);
@@ -588,7 +605,8 @@ void FrameBuffer::update_resolution(ocarina::uint2 res) noexcept {
     if (denoiser_diffuse_.has_registered()) prepare_denoiser_signals(generic_signals_required_);
     reset_accumulation_buffer();
     reset_rays();
-    reset_visibility_buffer();
+    if (single_visibility) manage_gbuffer_storage(true);
+    else reset_visibility_buffer();
     for (auto &entry : screen_storage_) {
         entry.second.buffer.reset();
     }
