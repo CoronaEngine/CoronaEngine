@@ -47,6 +47,15 @@ void FrameBuffer::prepare() noexcept {
     prepare(true);
 }
 
+RayDataVar PrimaryRayBuffer::read(const Uint &index) const noexcept {
+    if (!compact.size()) return RegistrableBuffer<RayData>::read(index);
+    RayDataVar value;
+    value->from_ray(compact.read(index));
+    value->set_ior(1.f);
+    value->set_medium(Toolkit::scene().sensor()->primary_medium());
+    return value;
+}
+
 void FrameBuffer::prepare(bool allocate_pixel_buffers) noexcept {
     motion_history_valid_ = false;
     encode_data();
@@ -57,7 +66,21 @@ void FrameBuffer::prepare(bool allocate_pixel_buffers) noexcept {
     if (!allocate_pixel_buffers) { return; }
     auto_manage_accumulation_buffer(accumulation_.hv());
     prepare_rt_buffer();
-    prepare_rays();
+    if (impl_type() == "normal" && renderer().integrator()->impl_type() == "rt" &&
+        scene().sensor()->impl_type() == "thin_lens") {
+        // Sensor::generate_ray fixes IOR and medium per view. Ray retains
+        // both per-pixel clip distances in its two full-precision float4s.
+        static_assert(sizeof(Ray) == 32u);
+        init_buffer(rays_.compact, "FrameBuffer::primary_rays");
+        // GBufferParam still carries a valid legacy descriptor.
+        rays_.super() = device().create_buffer<RayData>(1u, "FrameBuffer::unused_ray");
+    } else {
+        if (rays_.compact.size()) {
+            bindless_array().set_buffer(rays_.compact.index().hv(), ByteBufferView{});
+            rays_.compact.super().reset();
+        }
+        prepare_rays();
+    }
     prepare_motion_depth();
 }
 
@@ -285,9 +308,13 @@ void FrameBuffer::compile_compute_geom() noexcept {
 
         RayState rs = custom_generate_ray(camera.get(), ss);
         TriangleHitVar hit = pipeline()->geometry().trace_closest(rs.ray);
-        RayDataVar ray_data;
-        ray_data->from_ray_state(rs);
-        rays.write(dispatch_id(), ray_data);
+        if (rays_.compact.size()) {
+            rays_.compact.write(dispatch_id(), rs.ray);
+        } else {
+            RayDataVar ray_data;
+            ray_data->from_ray_state(rs);
+            rays.write(dispatch_id(), ray_data);
+        }
 
         // Write hit to visibility buffer
         vbuffer.write(dispatch_id(), hit);
@@ -604,7 +631,8 @@ void FrameBuffer::update_resolution(ocarina::uint2 res) noexcept {
     reset_indirect_lighting();
     if (denoiser_diffuse_.has_registered()) prepare_denoiser_signals(generic_signals_required_);
     reset_accumulation_buffer();
-    reset_rays();
+    if (rays_.compact.size()) reset_buffer(rays_.compact, "FrameBuffer::primary_rays");
+    else reset_rays();
     if (single_visibility) manage_gbuffer_storage(true);
     else reset_visibility_buffer();
     for (auto &entry : screen_storage_) {

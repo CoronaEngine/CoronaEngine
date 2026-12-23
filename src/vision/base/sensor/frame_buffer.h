@@ -106,6 +106,17 @@ OC_STRUCT(vision, RayData, org_ior,dir_medium,clip_range) {
 // clang-format on
 
 namespace vision {
+// ReSTIR reads through this accessor. PT and light-field kernels use the
+// original RayData parameter directly and keep their full representation.
+class PrimaryRayBuffer final : public RegistrableBuffer<RayData> {
+public:
+    RegistrableBuffer<Ray> compact;
+    [[nodiscard]] size_t size() const noexcept {
+        return compact.size() ? compact.size() : RegistrableBuffer<RayData>::size();
+    }
+    [[nodiscard]] RayDataVar read(const Uint &index) const noexcept;
+};
+
 struct GBufferParam {
     uint frame_index{};
     uint camera_jitter{1u};
@@ -147,6 +158,10 @@ public:
     static constexpr auto final_result = "FrameBuffer::final_result";
 
 protected:
+    [[nodiscard]] static size_t device_size(const PrimaryRayBuffer &buffer) {
+        return buffer.size();
+    }
+
     template<typename T>
     [[nodiscard]] static size_t device_size(const RegistrableBuffer<T> &buffer) {
         return buffer.size();
@@ -324,7 +339,7 @@ public:                                                                     \
         return buffer.view(layer * frame_buffer_size(), frame_buffer_size());
     }
     VS_MAKE_BUFFER(RegistrableManaged<float4>, accumulation_buffer, 1)
-    VS_MAKE_BUFFER(RegistrableBuffer<RayData>, rays, 1)
+    VS_MAKE_BUFFER(PrimaryRayBuffer, rays, 1)
     VS_MAKE_DOUBLE_BUFFER(RegistrableBuffer<TriangleHit>, visibility_buffer)
     /// used for editor
     /// Display in full screen on the screen
@@ -345,7 +360,7 @@ private:
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
-    static constexpr auto motion_history_abi = " [surface-motion-history-v8]";
+    static constexpr auto motion_history_abi = " [surface-motion-history-v9]";
     struct MotionSnapshot {
         std::weak_ptr<const GeometryGpuResource> geometry;
         uint64_t build{};

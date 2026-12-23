@@ -142,6 +142,7 @@ public:
     [[nodiscard]] float3 forward() const noexcept;
     [[nodiscard]] float3 up() const noexcept;
     [[nodiscard]] float3 right() const noexcept;
+    [[nodiscard]] Uint primary_medium() const noexcept { return *medium_id_; }
     [[nodiscard]] RayState generate_ray(const SensorSample &ss) const noexcept override;
 };
 
