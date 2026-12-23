@@ -9,6 +9,7 @@
 #include "scene.h"
 #include "base/scattering/medium.h"
 #include "pipeline.h"
+#include <algorithm>
 #include <stdexcept>
 
 namespace vision {
@@ -46,11 +47,28 @@ bool can_update_tlas(const GeometryData &data, const vector<uint> &accel_mesh_id
     return true;
 }
 
+std::vector<uint64_t> static_blas_keys(const std::vector<Mesh *> &meshes, const std::vector<bool> &used) {
+    // Mesh::hash() is a cached registry key. In-place edits can change the
+    // uploaded bytes without invalidating it, even when both counts match.
+    std::vector<uint64_t> keys;
+    keys.reserve(meshes.size());
+    for (size_t i = 0; i < meshes.size(); ++i) {
+        const auto *mesh = meshes[i];
+        if (!used[i] || mesh->deformable() || mesh->deformed_bounds()) return {};
+        const auto &vertices = mesh->vertices();
+        const auto &triangles = mesh->triangles();
+        const auto seed = xxh3_hash64(vertices.data(), vertices.size() * sizeof(Vertex), Hash64::default_seed);
+        keys.push_back(xxh3_hash64(triangles.data(), triangles.size() * sizeof(Triangle), seed));
+    }
+    return keys;
+}
+
 }// namespace
 
 struct GeometryAccel::State {
     using Native = ::RayTracePipeline<>::AccelerationStructure;
     std::vector<Native> hardware_meshes;
+    std::vector<uint64_t> static_mesh_keys;
     Native tlas;
     std::vector<SoftwareMeshData> software_meshes;
     std::vector<HardwareBuffer> software_buffers;
@@ -95,6 +113,7 @@ void GeometryAccel::clear() {
     *s.current = ocarina::Accel{};
     s.tlas = {};
     s.hardware_meshes.clear();
+    s.static_mesh_keys.clear();
     s.software_meshes.clear();
     s.software_buffers.clear();
     s.instances = s.vertices = s.triangles = 0;
@@ -111,15 +130,6 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     const auto mesh_count = data.mesh_handles().host_buffer().size();
     const bool refit = dirty_meshes && s.instances == instances.size() &&
         mesh_count == (software ? s.software_meshes.size() : s.hardware_meshes.size());
-    if (!refit) {
-        clear();
-        if (software) {
-            s.software_meshes.resize(mesh_count);
-            s.software_buffers.resize(mesh_count);
-        } else {
-            s.hardware_meshes.resize(mesh_count);
-        }
-    }
 
     // Multiple instances of the same geometry share one BLAS. Mesh indices
     // address the registry, while traversal returns the instance table index.
@@ -137,6 +147,22 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
         triangles += mesh->triangles().size();
         rebuild[inst.mesh_id] = !refit || (!dirty_meshes->empty() && dirty_meshes->at(inst.mesh_id));
     }
+
+    // A full scene refresh can republish identical meshes with new instances.
+    // Keep the BLAS only when every static slot matches. Always rebuild the TLAS.
+    std::vector<uint64_t> keys;
+    if (!software && !dirty_meshes) keys = static_blas_keys(meshes, rebuild);
+    const bool reuse_blas = !keys.empty() && keys == s.static_mesh_keys;
+    if (!refit && !reuse_blas) {
+        clear();
+        if (software) {
+            s.software_meshes.resize(mesh_count);
+            s.software_buffers.resize(mesh_count);
+        } else {
+            s.hardware_meshes.resize(mesh_count);
+        }
+    }
+    if (dirty_meshes && !dirty_meshes->empty()) s.static_mesh_keys.clear();
 
     ocarina::Accel next;
     if (software) {
@@ -179,7 +205,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
         next = ocarina::Accel(layout, HardwareBuffer(layout.bytes, storage), s.software_buffers);
     } else {
         for (size_t i = 0; i < mesh_count; ++i) {
-            if (!rebuild[i]) continue;
+            if (reuse_blas || !rebuild[i]) continue;
             const auto &mesh = *meshes[i];
             State::Native::TriangleRange range{};
             range.vertexOffset = Vertex::pos_offset();
@@ -200,6 +226,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
         next = ocarina::Accel(s.tlas);
     }
     stream << synchronize() << commit();
+    if (!refit && !reuse_blas) s.static_mesh_keys = std::move(keys);
     *s.current = std::move(next);
     s.instances = instances.size();
     s.vertices = vertices;
