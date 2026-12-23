@@ -1647,7 +1647,10 @@ void ReSTIRGI::set_compact_radiance(bool compact, bool retain_raw) noexcept {
     if (radiance_prepared_ && compact == compact_radiance_ && retain_raw == retain_raw_) return;
     if (retain_raw != retain_raw_) {
         retain_raw_ = retain_raw;
-        if (radiance_prepared_) allocate_bypass();
+        if (radiance_prepared_) {
+            allocate_bypass();
+            prepare_proposals();
+        }
     }
     if (!compatible_runtime()) radiance_->set_name(radiance_->name() + runtime_suffix);
     ByteBufferView empty{};
@@ -1708,14 +1711,25 @@ void ReSTIRGI::allocate_bypass() noexcept {
     restir_gi_bypass_.upload_immediately(bypass.data());
 }
 
-void ReSTIRGI::prepare_restir_gi_candidate_buffers() noexcept {
+void ReSTIRGI::prepare_proposals() noexcept {
     const uint pixels = pipeline()->pixel_num();
-    if (path_cost::enabled()) path_work_counters_ = device().create_buffer<path_cost::PathWorkCounters>(pixels, "GI Fill work counters");
+    // Fill overwrites every proposal. Final MIS is its last reader, before
+    // shared ReBLUR starts writing the resolved image on the same stream.
+    if (!retain_raw_ && frame_buffer().rt_buffer_size() == pixels) {
+        restir_gi_proposals_.update_buffer(GpuBuffer<float4>{frame_buffer().rt_buffer().view()});
+        return;
+    }
     restir_gi_proposals_.super() = device().create_buffer<float4>(pixels,
         "ReSTIRGI::restir_gi_proposals_ [position-or-wi-pdf]");
     restir_gi_proposals_.register_self();
     vector<float4> proposals(pixels, make_float4(0.f, 0.f, 0.f, -1.f));
     restir_gi_proposals_.upload_immediately(proposals.data());
+}
+
+void ReSTIRGI::prepare_restir_gi_candidate_buffers() noexcept {
+    const uint pixels = pipeline()->pixel_num();
+    if (path_cost::enabled()) path_work_counters_ = device().create_buffer<path_cost::PathWorkCounters>(pixels, "GI Fill work counters");
+    prepare_proposals();
     allocate_bypass();
     restir_gi_prefix_planes_.super() = device().create_buffer<ReSTIRGIPrefixPlane>(pixels * 3u,
         "ReSTIR shared stable planes x3");

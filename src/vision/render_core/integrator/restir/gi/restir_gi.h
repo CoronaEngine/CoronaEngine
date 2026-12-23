@@ -128,6 +128,7 @@ public:
 private:
     void allocate_compact_radiance() noexcept;
     void allocate_bypass() noexcept;
+    void prepare_proposals() noexcept;
     void prepare_restir_gi_candidate_buffers() noexcept;
     void prepare_native_reblur_buffers() noexcept;
 
