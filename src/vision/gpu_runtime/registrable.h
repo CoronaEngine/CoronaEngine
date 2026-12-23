@@ -16,6 +16,7 @@ protected:
     EncodedData<uint> index_{InvalidUI32};
     EncodedData<uint> length_{InvalidUI32};
     GpuBindlessArray *bindless_array_{};
+    std::shared_ptr<GpuBindlessArray::BufferSlot> buffer_slot_;
 
     [[nodiscard]] GpuBindlessArray &table() const noexcept {
         OC_ASSERT(bindless_array_);
@@ -37,6 +38,7 @@ public:
     void set_bindless_array(GpuBindlessArray &array) noexcept {
         if (bindless_array_ != &array) {
             // A compiled kernel may still own the original table and index.
+            buffer_slot_.reset();
             index_ = EncodedData<uint>{InvalidUI32};
             bindless_array_ = &array;
         }
@@ -62,6 +64,15 @@ public:
     void register_self(size_t offset = 0, size_t size = 0) {
         const auto view = super().view(offset, size);
         bind_buffer(view, static_cast<uint>(view.size()));
+    }
+
+    // Multi-view buffers still append contiguous ranges via register_self.
+    void register_single() {
+        if (!buffer_slot_ || buffer_slot_->owner.expired()) {
+            buffer_slot_ = table().acquire_buffer_slot();
+            index_ = buffer_slot_->index;
+        }
+        register_self();
     }
 
     uint register_view(size_t offset, size_t size = 0) {

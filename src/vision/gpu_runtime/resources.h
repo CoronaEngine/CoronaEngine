@@ -162,7 +162,21 @@ using GpuTexture3D = GpuTexture<Texture3D>;
 // subsequent indices or shrink the captured layout.
 class GpuBindlessArray : public BindlessArray {
     HardwareImage black_2d_, black_3d_;
+    // The base handle shares Horizon's slot storage, including the table
+    // captured by existing kernels. Only standalone registrations recycle.
+    struct BufferSlots {
+        BindlessArray table;
+        std::vector<uint> available;
+        explicit BufferSlots(const BindlessArray &array) : table(array) {}
+    };
+    std::shared_ptr<BufferSlots> buffer_slots_ = std::make_shared<BufferSlots>(*this);
 public:
+    struct BufferSlot : concepts::Noncopyable {
+        std::weak_ptr<BufferSlots> owner;
+        uint index{};
+        CORONA_GPU_API ~BufferSlot();
+    };
+    [[nodiscard]] CORONA_GPU_API std::shared_ptr<BufferSlot> acquire_buffer_slot();
     void remove_buffer(size_t i) { set_buffer(i, HardwareBuffer{}); }
     CORONA_GPU_API void remove_texture2d(size_t i);
     CORONA_GPU_API void remove_texture3d(size_t i);

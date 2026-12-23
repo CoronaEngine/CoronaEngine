@@ -25,8 +25,8 @@ void AliasTable::clear() noexcept {
 void AliasTable::allocate(uint num) noexcept {
     table_.device_buffer() = pipeline()->device().create_buffer<AliasEntry>(num, "AliasTable::table_");
     func_.device_buffer() = pipeline()->device().create_buffer<float>(num, "AliasTable::func_");
-    table_.register_self();
-    func_.register_self();
+    table_.register_single();
+    func_.register_single();
 }
 
 void AliasTable::upload_immediately() noexcept {
@@ -40,8 +40,8 @@ void AliasTable::prepare() noexcept {
     table_.upload_immediately();
     func_.upload_immediately();
 
-    table_.register_self();
-    func_.register_self();
+    table_.register_single();
+    func_.register_single();
 }
 
 void AliasTable::build(vector<float> weights) noexcept {
@@ -217,8 +217,8 @@ void AliasTable2D::allocate(uint2 res) noexcept {
     marginal_.allocate(res.y);
     conditional_v_tables_.device_buffer() = pipeline()->device().create_buffer<AliasEntry>(num, "AliasTable2D::conditional_v_tables_");
     conditional_v_weights_.device_buffer() = pipeline()->device().create_buffer<float>(num, "AliasTable2D::conditional_v_weights_");
-    conditional_v_tables_.register_self();
-    conditional_v_weights_.register_self();
+    conditional_v_tables_.register_single();
+    conditional_v_weights_.register_single();
 }
 
 void AliasTable2D::prepare() noexcept {
@@ -230,8 +230,8 @@ void AliasTable2D::prepare() noexcept {
     conditional_v_tables_.upload_immediately();
     conditional_v_weights_.upload_immediately();
 
-    conditional_v_weights_.register_self();
-    conditional_v_tables_.register_self();
+    conditional_v_weights_.register_single();
+    conditional_v_tables_.register_single();
 }
 
 Float AliasTable2D::func_at(Uint2 coord) const noexcept {

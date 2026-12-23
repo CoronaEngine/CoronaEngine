@@ -110,8 +110,10 @@ void GPUMesh::update_data(Device &device, GpuBindlessArray &bindless,
     auto t_buffer = device.create_buffer<Triangle>(tri_num, "GPUMesh::triangle_buffer_");
     vertex_buffer_.set_bindless_array(bindless);
     triangle_buffer_.set_bindless_array(bindless);
-    vertex_buffer_.update_buffer(std::move(v_buffer));
-    triangle_buffer_.update_buffer(std::move(t_buffer));
+    vertex_buffer_.super() = std::move(v_buffer);
+    triangle_buffer_.super() = std::move(t_buffer);
+    vertex_buffer_.register_single();
+    triangle_buffer_.register_single();
 }
 
 void GPUMesh::upload_vertices_immediately(const vector<vision::Vertex> &vertices) noexcept {

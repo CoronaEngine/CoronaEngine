@@ -116,6 +116,28 @@ HardwareImage black_texel(bool volume) {
 }
 } // namespace
 
+GpuBindlessArray::BufferSlot::~BufferSlot() {
+    // A mesh or light can outlive its original table. Previously encoded
+    // commands keep their own descriptors when we clear the live slot.
+    if (auto slots = owner.lock()) {
+        slots->table.set_buffer(index, HardwareBuffer{});
+        slots->available.push_back(index);
+    }
+}
+
+std::shared_ptr<GpuBindlessArray::BufferSlot> GpuBindlessArray::acquire_buffer_slot() {
+    auto &available = buffer_slots_->available;
+    auto slot = std::make_shared<BufferSlot>();
+    if (available.empty()) {
+        slot->index = static_cast<uint>(emplace(HardwareBuffer{}));
+    } else {
+        slot->index = available.back();
+        available.pop_back();
+    }
+    slot->owner = buffer_slots_;
+    return slot;
+}
+
 void GpuBindlessArray::remove_texture2d(size_t i) {
     if (!black_2d_) black_2d_ = black_texel(false);
     set_texture2d(i, Texture2D{black_2d_});

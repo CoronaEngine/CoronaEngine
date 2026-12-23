@@ -438,7 +438,7 @@ public:
                     }
                     auto desc = ocarina::format("polymorphic: {}::type_buffer", group_data.class_name.c_str());
                     group_data.data_set.reset_device_buffer_immediately(device, desc);
-                    group_data.data_set.register_self();
+                    group_data.data_set.register_single();
                     if (!group_data.data_set.empty()) {
                         group_data.data_set.upload_immediately();
                     }
