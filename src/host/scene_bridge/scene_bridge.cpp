@@ -85,6 +85,12 @@ struct ActorEntry {
     }
     Transform transform() const { return actor.transform(); }
     void set_transform(const Transform&);
+    void set_matrix(const std::vector<double>&);
+    void play_animation(const std::string&, double);
+    void pause_animation(bool);
+    void stop_animation();
+    void set_animation_speed(double);
+    void set_animation_loop(bool);
     Rotation rotation() const {
         const auto r = actor.transform().rotation;
         return {r.pitch, r.yaw, r.roll};
@@ -156,9 +162,9 @@ struct SceneEntry {
     void rename(const std::string&);
     void set_enabled(bool);
     void set_simulation(bool);
-    std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&);
+    std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&, ActorDesc);
     std::weak_ptr<ActorEntry> actor_by_guid(const std::string&) const;
-    std::weak_ptr<CameraEntry> create_camera();
+    std::weak_ptr<CameraEntry> create_camera(const CameraDesc&);
     std::vector<std::weak_ptr<ActorEntry>> actors() const;
     std::vector<std::weak_ptr<CameraEntry>> cameras() const;
     std::optional<std::weak_ptr<CameraEntry>> active_camera() const;
@@ -269,7 +275,7 @@ std::uint32_t camera_id_for(std::uint32_t scene_id, const Camera& camera) {
     return id;
 }
 
-Actor actor_or_throw(std::uint32_t id, std::uint32_t scene) {
+std::shared_ptr<ActorEntry> actor_entry_or_throw(std::uint32_t id, std::uint32_t scene) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     const auto found = state.actors.find(id);
@@ -277,7 +283,11 @@ Actor actor_or_throw(std::uint32_t id, std::uint32_t scene) {
         found->second->scene != scene) {
         fail("unknown actor " + std::to_string(id));
     }
-    return found->second->actor;
+    return found->second;
+}
+
+Actor actor_or_throw(std::uint32_t id, std::uint32_t scene) {
+    return actor_entry_or_throw(id, scene)->actor;
 }
 
 Camera camera_or_throw(std::uint32_t id, std::uint32_t scene) {
@@ -696,24 +706,28 @@ void do_actor_set_transform(std::int64_t raw_scene, std::int64_t raw_actor, cons
     check(actor_or_throw(actor, scene).set_transform(transform), "set_transform");
 }
 
-void do_actor_set_matrix(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
-    const auto scene = checked_id(raw_scene);
-    const auto actor = checked_id(raw_actor);
-    const auto& values = payload;
-    if (!values.is_array() || values.size() != 16) {
-        fail("expected a 16-element column-major matrix");
-    }
+void apply_matrix(Actor actor, const std::vector<double>& values) {
+    if (values.size() != 16) fail("expected a 16-element column-major matrix");
     ktm::fmat4x4 matrix;
     for (int i = 0; i < 16; ++i) {
-        if (!values[i].is_number() || !std::isfinite(values[i].get<float>())) {
-            fail("matrix entries must be finite numbers");
-        }
-        matrix[i / 4][i % 4] = values[i].get<float>();
+        matrix[i / 4][i % 4] = component(values[i]);
     }
     if (matrix[0][3] != 0.f || matrix[1][3] != 0.f || matrix[2][3] != 0.f || matrix[3][3] != 1.f) {
         fail("expected an affine matrix");
     }
-    check(actor_or_throw(actor, scene).set_matrix(matrix), "set_matrix");
+    check(actor.set_matrix(matrix), "set_matrix");
+}
+
+void ActorEntry::set_matrix(const std::vector<double>& values) { apply_matrix(actor, values); }
+
+void do_actor_set_matrix(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
+    if (!payload.is_array() || payload.size() != 16) fail("expected a 16-element column-major matrix");
+    std::vector<double> values;
+    for (const auto& item : payload) {
+        if (!item.is_number()) fail("matrix entries must be finite numbers");
+        values.push_back(item.get<double>());
+    }
+    apply_matrix(actor_or_throw(checked_id(raw_actor), checked_id(raw_scene)), values);
 }
 
 Json do_actor_transform(std::int64_t raw_scene, std::int64_t raw_actor) {
@@ -831,36 +845,45 @@ void do_actor_clear_foot_plant(std::int64_t raw_scene, std::int64_t raw_actor, c
     check(actor_or_throw(actor, scene).clear_foot_plant(bone), "clear_foot_plant");
 }
 
+void ActorEntry::play_animation(const std::string& clip, double blend) {
+    check(actor.play_animation(clip, component(blend)), "play_animation");
+}
+void ActorEntry::pause_animation(bool paused) { check(actor.pause_animation(paused), "pause_animation"); }
+void ActorEntry::stop_animation() { check(actor.stop_animation(), "stop_animation"); }
+void ActorEntry::set_animation_speed(double speed) {
+    check(actor.set_animation_speed(component(speed)), "set_animation_speed");
+}
+void ActorEntry::set_animation_loop(bool loop) { check(actor.set_animation_loop(loop), "set_animation_loop"); }
+
 void do_actor_play_animation(std::int64_t raw_scene, std::int64_t raw_actor, const std::string& clip,
                              double blend_seconds) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    check(actor_or_throw(actor, scene).play_animation(clip, static_cast<float>(blend_seconds)),
-          "play_animation");
+    actor_entry_or_throw(actor, scene)->play_animation(clip, blend_seconds);
 }
 
 void do_actor_pause_animation(std::int64_t raw_scene, std::int64_t raw_actor, bool paused) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    check(actor_or_throw(actor, scene).pause_animation(paused), "pause_animation");
+    actor_entry_or_throw(actor, scene)->pause_animation(paused);
 }
 
 void do_actor_stop_animation(std::int64_t raw_scene, std::int64_t raw_actor) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    check(actor_or_throw(actor, scene).stop_animation(), "stop_animation");
+    actor_entry_or_throw(actor, scene)->stop_animation();
 }
 
 void do_actor_set_animation_speed(std::int64_t raw_scene, std::int64_t raw_actor, double speed) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    check(actor_or_throw(actor, scene).set_animation_speed(static_cast<float>(speed)), "set_animation_speed");
+    actor_entry_or_throw(actor, scene)->set_animation_speed(speed);
 }
 
 void do_actor_set_animation_loop(std::int64_t raw_scene, std::int64_t raw_actor, bool loop) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
-    check(actor_or_throw(actor, scene).set_animation_loop(loop), "set_animation_loop");
+    actor_entry_or_throw(actor, scene)->set_animation_loop(loop);
 }
 
 Json camera_json(const Camera& camera) {
@@ -1036,11 +1059,10 @@ void SceneEntry::set_enabled(bool value) { do_scene_set_enabled(id, value); }
 void SceneEntry::set_simulation(bool value) { do_scene_set_simulation_enabled(id, value); }
 void SceneEntry::destroy() { do_scene_destroy(id); }
 
-std::weak_ptr<ActorEntry> SceneEntry::create_actor(const std::string& name, const std::string& guid) {
-    ActorDesc desc{};
-    corona_actor_desc_default(&desc);
-    desc.name = name;
-    desc.guid = guid;
+std::weak_ptr<ActorEntry> SceneEntry::create_actor(const std::string& name, const std::string& guid,
+                                                    ActorDesc desc) {
+    if (!name.empty()) desc.name = name;
+    if (!guid.empty()) desc.guid = guid;
     return reference(tables().actors, create_actor_entry(id, std::move(desc)));
 }
 
@@ -1050,9 +1072,7 @@ std::weak_ptr<ActorEntry> SceneEntry::actor_by_guid(const std::string& guid) con
     return reference(tables().actors, actor_id_for(id, actor));
 }
 
-std::weak_ptr<CameraEntry> SceneEntry::create_camera() {
-    CameraDesc desc{};
-    corona_camera_desc_default(&desc);
+std::weak_ptr<CameraEntry> SceneEntry::create_camera(const CameraDesc& desc) {
     return reference(tables().cameras, create_camera_entry(id, desc));
 }
 
@@ -1131,7 +1151,16 @@ bool scene_alive(uint32_t id) {
 // Reuse the SDK field declarations for both legacy payloads and native reflection.
 template <class C, class T>
 void register_field(Reflection::Registration& batch, field_descriptor<C, T> f) {
-    if constexpr (std::is_same_v<T, ktm::fvec3>) {
+    if constexpr (std::is_same_v<T, std::array<float, 9>>) {
+        batch.mapped_field(f.name, f.member,
+            [](const T& uv) { return std::vector<double>(uv.begin(), uv.end()); },
+            [](T& uv, const std::vector<double>& values) {
+                if (values.size() != uv.size()) throw std::invalid_argument("expected nine UV coefficients");
+                T result{};
+                std::transform(values.begin(), values.end(), result.begin(), component);
+                uv = result;
+            });
+    } else if constexpr (std::is_same_v<T, ktm::fvec3>) {
         batch.mapped_field(f.name, f.member, vector_from,
             [](ktm::fvec3& v, const Vec3& value) { v = value.native(); });
     } else if constexpr (std::is_same_v<T, EulerRadians>) {
@@ -1170,6 +1199,13 @@ void register_value(Reflection::Registration& batch, const char* name) {
     std::apply([&](auto... fields) { (register_field(batch, fields), ...); }, schema<T>::fields);
 }
 
+template <class T>
+T make_desc() {
+    T value{};
+    if constexpr (requires { schema<T>::defaults(value); }) schema<T>::defaults(value);
+    return value;
+}
+
 void register_sdk_values(Reflection::Registration& batch) {
     batch.enumeration<AssetState>("AssetState").expose_to_scripts().expose_to_editor()
         .value("Queued", AssetState::Queued)
@@ -1204,6 +1240,21 @@ void register_sdk_values(Reflection::Registration& batch) {
     register_value<AnimationClipInfo>(batch, "AnimationClipInfo");
     register_value<AnimationState>(batch, "AnimationState");
     register_value<MaterialOverride>(batch, "Material");
+    register_value<GeometryDesc>(batch, "GeometryDesc");
+    batch.function("geometry_desc", &make_desc<GeometryDesc>).expose_to_scripts();
+    register_value<MechanicsDesc>(batch, "MechanicsDesc");
+    batch.function("mechanics_desc", &make_desc<MechanicsDesc>).expose_to_scripts();
+    register_value<MaterialTexture>(batch, "MaterialTexture");
+    batch.function("material_texture", &make_desc<MaterialTexture>).expose_to_scripts();
+    register_value<MaterialSlot>(batch, "MaterialSlot");
+    batch.function("material_slot", &make_desc<MaterialSlot>).expose_to_scripts();
+    register_value<PrincipledDesc>(batch, "PrincipledDesc");
+    batch.function("principled_desc", &make_desc<PrincipledDesc>).expose_to_scripts();
+    register_value<ActorDesc>(batch, "ActorDesc");
+    batch.function("actor_desc", &make_desc<ActorDesc>).expose_to_scripts();
+    register_value<CameraDesc>(batch, "CameraDesc");
+    batch.function("camera_desc", &make_desc<CameraDesc>).expose_to_scripts();
+    batch.function("environment_desc", &make_desc<EnvironmentDesc>).expose_to_scripts();
     batch.value_type<EngineState>("EngineState").expose_to_scripts().expose_to_editor();
     register_field(batch, field("version", &EngineState::version));
     register_field(batch, field("initialized", &EngineState::initialized));
@@ -1296,6 +1347,12 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("has_body", &ActorEntry::has_body).expose_to_scripts().expose_to_editor()
         .property("materials", &ActorEntry::materials).expose_to_scripts().expose_to_editor()
         .property("material_count", &ActorEntry::material_count).expose_to_scripts().expose_to_editor()
+        .method("set_matrix", &ActorEntry::set_matrix).param("matrix").expose_to_scripts()
+        .method("play_animation", &ActorEntry::play_animation).param("clip").param("blend_seconds", 0.2).expose_to_scripts()
+        .method("pause_animation", &ActorEntry::pause_animation).param("paused").expose_to_scripts()
+        .method("stop_animation", &ActorEntry::stop_animation).expose_to_scripts()
+        .method("set_animation_speed", &ActorEntry::set_animation_speed).param("speed").expose_to_scripts()
+        .method("set_animation_loop", &ActorEntry::set_animation_loop).param("loop").expose_to_scripts()
         .method("material", &ActorEntry::material).param("index").expose_to_scripts()
         .method("set_material", &ActorEntry::set_material).param("material").expose_to_scripts()
         .method("destroy", &ActorEntry::destroy).expose_to_scripts();
@@ -1336,9 +1393,10 @@ void register_scene_objects(Reflection::Registration& batch) {
         .method("screenshot_state", &SceneEntry::screenshot_state).param("id").expose_to_scripts()
         .method("poll_actor_events", &SceneEntry::poll_actor_events).expose_to_scripts()
         .method("poll_triggers", &SceneEntry::poll_triggers).param("observer").expose_to_scripts()
-        .method("create_actor", &SceneEntry::create_actor).param("name", "").param("guid", "").expose_to_scripts()
+        .method("create_actor", &SceneEntry::create_actor).param("name", "").param("guid", "")
+            .param("desc", make_desc<ActorDesc>()).expose_to_scripts()
         .method("actor_by_guid", &SceneEntry::actor_by_guid).param("guid").expose_to_scripts()
-        .method("create_camera", &SceneEntry::create_camera).expose_to_scripts()
+        .method("create_camera", &SceneEntry::create_camera).param("desc", make_desc<CameraDesc>()).expose_to_scripts()
         .method("destroy", &SceneEntry::destroy).expose_to_scripts();
     batch.function("engine.scenes", &scenes).expose_to_scripts();
     batch.function("engine.create_scene", &create_scene).param("name", "").expose_to_scripts();

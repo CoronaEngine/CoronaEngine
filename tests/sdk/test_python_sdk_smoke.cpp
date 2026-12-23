@@ -239,8 +239,42 @@ expired(lambda: eyes[0].id)
 assert not world.cameras and world.active_camera is None
 other = ce.scene.create("other")
 legacy = ce.scene.get(other)
-child = legacy.create_actor("child")
-eye = legacy.create_camera()
+desc = ce.actor_desc()
+assert isinstance(desc, ce.ActorDesc) and desc.visible and desc.geometry is None
+desc.name = "child"
+desc.visible = False
+desc.materials = [paint]
+assert desc.materials[0].metallic == 0
+tex = ce.material_texture()
+assert tex.uv == [1,0,0,0,1,0,0,0,1]
+try:
+    tex.uv = [1,2]
+except (ValueError, RuntimeError):
+    pass
+else:
+    raise AssertionError("invalid UV accepted")
+slot = ce.material_slot()
+slot.texture = tex
+appearance = ce.principled_desc()
+appearance.base_color = slot
+desc.appearance = appearance
+assert desc.appearance.base_color.texture.uv == tex.uv
+desc.appearance = None
+child = legacy.create_actor(desc=desc)
+assert not child.visible
+try:
+    child.set_matrix([0.] * 16)
+except (ValueError, RuntimeError):
+    pass
+else:
+    raise AssertionError("non-affine matrix accepted")
+child.set_matrix([1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 7.,8.,9.,1.])
+cam = ce.camera_desc()
+pose = cam.pose
+pose.fov = 57.0
+cam.pose = pose
+eye = legacy.create_camera(cam)
+assert eye.fov == 57.0
 for wrong_scene in (lambda: ce.actor.info(sid, child.id),
                     lambda: ce.actor.set_name(sid, child.id, "wrong"),
                     lambda: ce.camera.info(sid, eye.id)):
