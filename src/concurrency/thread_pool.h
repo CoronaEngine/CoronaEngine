@@ -240,7 +240,6 @@ private:
     bool enqueue(TaskClass cls, detail::TaskFn fn);
     void worker_main(std::uint32_t index);
     [[nodiscard]] int select_class_locked(bool realtime_lane);
-    [[nodiscard]] bool queues_empty_locked() const;
     void stop_workers();
 
     PoolConfig config_{};
@@ -414,13 +413,6 @@ inline bool ThreadPool::enqueue(TaskClass cls, detail::TaskFn fn) {
     return true;
 }
 
-inline bool ThreadPool::queues_empty_locked() const {
-    for (const auto& queue : queues_) {
-        if (!queue.empty()) return false;
-    }
-    return true;
-}
-
 inline int ThreadPool::select_class_locked(bool realtime_lane) {
     const auto realtime_index = static_cast<std::size_t>(TaskClass::Realtime);
     const auto compute_index = static_cast<std::size_t>(TaskClass::Compute);
@@ -463,9 +455,6 @@ inline void ThreadPool::worker_main(std::uint32_t index) {
         {
             std::unique_lock lock(mutex_);
             for (;;) {
-                if (stopping_.load(std::memory_order_acquire) && queues_empty_locked()) {
-                    return;
-                }
                 const int selected = select_class_locked(realtime_lane);
                 if (selected >= 0) {
                     auto& queue = queues_[static_cast<std::size_t>(selected)];
@@ -474,6 +463,8 @@ inline void ThreadPool::worker_main(std::uint32_t index) {
                     ++dispatched_[static_cast<std::size_t>(selected)];
                     break;
                 }
+                // 停止后不再接收新任务。专用线程无需等待普通线程排空后台队列。
+                if (stopping_.load(std::memory_order_acquire)) return;
                 cv_.wait(lock);
             }
         }

@@ -1,3 +1,8 @@
+add_executable(corona_thread_pool_shutdown_tests test_thread_pool_shutdown.cpp)
+target_include_directories(corona_thread_pool_shutdown_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+add_test(NAME ThreadPoolShutdownTests COMMAND corona_thread_pool_shutdown_tests)
+set_tests_properties(ThreadPoolShutdownTests PROPERTIES TIMEOUT 10)
+
 # EnTT 世界骨架：创建/附加/查询/视图/销毁，以及句柄宽度契约。
 # 只依赖 entt 与引擎 include 根，不需要链接整个 Kernel。
 add_executable(corona_entity_world_tests
