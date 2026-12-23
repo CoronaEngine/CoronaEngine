@@ -20,6 +20,8 @@ struct Elements {
 struct TypeInfo : Declaration {
     TypeId id;
     std::type_index native{typeid(void)};
+    Value (*wrap_element)(const Value&, TypeId){};
+    std::function<Value(const ObjectRef&)> borrow_object;
     uint64_t (*enum_bits)(const Value&){};
     TypeKind kind{};
     std::vector<FieldInfo> fields;

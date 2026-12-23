@@ -53,6 +53,12 @@ class Registration {
     template <class T>
     Registration& object_type(std::string name, bool (*alive)(const T&) = nullptr) {
         declare<T>(std::move(name), TypeKind::Object);
+        // Only invoked after the handle's full TypeId has been matched by the decoder.
+        types_.back().info.borrow_object = [alive](const ObjectRef& ref) -> Value {
+            auto ptr = std::static_pointer_cast<T>(ref.object_.lock());
+            if (!ptr || (alive && !alive(*ptr))) return {};
+            return std::weak_ptr<T>(ptr);
+        };
         // SDK handles can become invalid before their owning C++ wrapper expires.
         if (alive) {
             types_.back().alive = [alive](const void* ptr) { return alive(*static_cast<const T*>(ptr)); };

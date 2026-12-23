@@ -23,6 +23,7 @@ class ObjectRef {
 
    private:
     friend class Registry;
+    friend class Registration;
     friend struct detail::FunctionDraft;
     TypeId type_;
     std::weak_ptr<void> object_;

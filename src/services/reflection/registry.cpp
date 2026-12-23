@@ -66,9 +66,10 @@ struct Resolver {
             return;
         }
         auto child = lookup(draft.element);
-        if (!child || child->kind == TypeKind::Object || child->native == typeid(Value) ||
+        if (!child || (child->kind == TypeKind::Object) != bool(info.wrap_element) ||
+            child->native == typeid(Value) ||
             child->native == typeid(ObjectRef) || child->native == typeid(Data))
-            throw std::invalid_argument("container requires a concrete value type");
+            throw std::invalid_argument("container requires a concrete value type or a weak object reference");
         if (info.kind == TypeKind::Optional && child->kind == TypeKind::Optional)
             throw std::invalid_argument("nested optional has ambiguous null semantics");
         auto prefix = info.kind == TypeKind::List ? "list<" :
@@ -276,7 +277,9 @@ void visit_visible_types(detail::State& state, CallContext ctx, Visitor visitor)
 }
 
 std::shared_ptr<const TypeInfo> filter_type(std::shared_ptr<const TypeInfo> snapshot, CallContext ctx) {
-    if (!snapshot || ctx.source == Source::Internal) return snapshot;
+    if (!snapshot || ctx.source == Source::Internal ||
+        (snapshot->fields.empty() && snapshot->properties.empty() && snapshot->methods.empty()))
+        return snapshot;
     auto filtered = std::make_shared<TypeInfo>(*snapshot);
     auto hidden = [ctx](const Declaration& d) { return !d.visible(ctx); };
     std::erase_if(filtered->methods, hidden);

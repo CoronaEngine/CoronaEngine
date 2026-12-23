@@ -130,6 +130,15 @@ struct InputShape {
 
     Value read(const reflection_value& v, size_t level = 0) const {
         const auto& type = *chain[level];
+        if (type.kind == TypeKind::Object) {
+            const auto value = decode(v);
+            const auto* ref = value.get_if<ObjectRef>();
+            if (!ref || ref->type_id() != type.id)
+                throw Failure{ABI_INVALID_ARGUMENT, "wrong object element type"};
+            auto weak = type.borrow_object(*ref);
+            if (weak.is_null()) throw Failure{ABI_STALE_HANDLE, "expired object element"};
+            return weak;
+        }
         if (!type.pack) {
             auto converted = detail::convert(decode(v), type.native, script);
             if (!converted) throw Failure{ABI_INVALID_ARGUMENT, "element type mismatch"};
@@ -327,7 +336,11 @@ reflection_value detail::ValueViews::encode(const Value& v, unsigned depth) {
         out.type_id = {info->id.registry, info->id.serial};
         if (info->unpack) {
             // Retain child values and string storage until the result is released.
-            const auto& elements = elements_.emplace_back(info->unpack(v));
+            auto& elements = elements_.emplace_back(info->unpack(v));
+            if (info->wrap_element) {
+                for (auto& item : elements.items)
+                    item = info->wrap_element(item, info->underlying_type);
+            }
             if (info->kind == TypeKind::Optional)
                 return elements.items.empty() ? reflection_value{} : encode(elements.items.front(), depth + 1);
             bool map = info->kind == TypeKind::Map;

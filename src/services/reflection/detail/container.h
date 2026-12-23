@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../type_info.h"
+#include "invoker.h"
 
 namespace Corona::Reflection::detail {
 
@@ -40,6 +40,12 @@ void collect_containers(std::vector<ContainerDraft>& drafts) {
             if (draft.info.native == typeid(C)) return;
         collect_containers<T>(drafts);
         auto& info = drafts.emplace_back(ContainerDraft{typeid(T), {}}).info;
+        if constexpr (requires { typename WeakResult<T>::Target; }) {
+            using Object = typename WeakResult<T>::Target;
+            static_assert(!std::is_const_v<Object>, "reflected objects must be mutable");
+            drafts.back().element = typeid(Object);
+            info.wrap_element = &FunctionDraft::wrap<Object>;
+        }
         info.native = typeid(C);
         info.kind = Shape::kind;
         info.pack = [](const Elements& elements) -> Value {

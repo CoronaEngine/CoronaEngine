@@ -92,6 +92,12 @@ int main() {
         .method("add", &Counter::add).param("n", 1).expose_to_scripts()
         .method("read", &Counter::read).on_current_thread().expose_to_scripts()
         .method("hidden", &Counter::read);
+    using Counters = std::vector<std::weak_ptr<Counter>>;
+    batch.function("demo.counters", +[] { return Counters{counter}; }).expose_to_scripts();
+    batch.function("demo.first", +[](const Counters& rows) -> std::optional<std::weak_ptr<Counter>> {
+        if (rows.empty()) return std::nullopt;
+        return rows.front();
+    }).param("rows").expose_to_scripts();
     batch.function("demo.counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); }).expose_to_scripts();
     batch.function("demo.point", +[](int x) { return Point{x}; }).param("x").expose_to_scripts();
     batch.function("demo.copy", +[](Point p) { return p; }).param("p").expose_to_scripts();
@@ -100,6 +106,7 @@ int main() {
     batch.function("demo.data", +[](Data value) { return value; }).param("value").expose_to_scripts();
     auto functions = registry.commit(std::move(batch));
     check(functions.ok(), "register sum");
+    if (!functions.ok()) return 1;
 
     check(PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine) == 0, "register module");
     Py_Initialize();
@@ -245,7 +252,18 @@ p.x = 7
 assert q.x == 4 and ce.dynamic_call('demo.copy', p).x == 7
 obj = ce.demo.counter()
 assert isinstance(obj, ce.demo.Counter) and not hasattr(obj, 'hidden')
-obj.value = 8
+assert inspect.signature(ce.demo.first).return_annotation == ce.demo.Counter | None
+assert ce.demo.first([]) is None
+refs = ce.demo.counters()
+assert len(refs) == 1 and isinstance(refs[0], ce.demo.Counter)
+try:
+    ce.demo.first([p])
+except (TypeError, ValueError):
+    pass
+else:
+    raise AssertionError("struct accepted as object")
+ce.demo.first(refs).value = 8
+assert obj.value == 8
 assert obj.add() == 9 and obj.add(n=3) == 12 and obj.current == 12
 try:
     obj.current = 0
@@ -268,6 +286,18 @@ assert ce.demo.copy(p).x == 7
           "preserve registered type identity on refresh");
     counter.reset();
     check(PyRun_SimpleString(R"py(
+try:
+    ce.demo.first(refs)
+except ReferenceError:
+    pass
+else:
+    raise AssertionError("expired collection input")
+try:
+    refs[0].value
+except ReferenceError:
+    pass
+else:
+    raise AssertionError("collection kept object alive")
 try:
     obj.value
 except ReferenceError:
