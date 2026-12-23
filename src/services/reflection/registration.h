@@ -106,35 +106,45 @@ class Registration {
         return select(field);
     }
 
-    // Optional fields keep their concrete type in the schema. Null clears an
-    // override, while zero and false remain explicit overrides.
+    // Keep the SDK storage private while exposing a different, registered value type.
+    template <class C, class T, class Read, class Write>
+    Registration& mapped_field(std::string name, T C::* member, Read read, Write write) {
+        using Wire = std::remove_cvref_t<std::invoke_result_t<Read, const T&>>;
+        if (!matches<C>(TypeKind::Structure) || !member) {
+            error_ = "invalid mapped field " + name;
+            return *this;
+        }
+        auto& type = types_.back();
+        detail::collect_containers<Wire>(containers_);
+        type.field_types.emplace_back(typeid(Wire));
+        auto& field = type.info.fields.emplace_back();
+        field.name = std::move(name);
+        field.read = [member, read](const Value& v) -> Value { return read(v.get<C>().*member); };
+        field.write = [member, write](Value& v, const Value& x) {
+            C copy = v.get<C>();
+            write(copy.*member, x.get<Wire>());
+            v = std::move(copy);
+        };
+        return select(field);
+    }
+
     template <class C, class T, class Wire = T>
     Registration& optional_field(std::string name, std::optional<T> C::* member,
                                  Wire (*encode)(const T&) = [](const T& x) { return x; },
                                  T (*decode)(const Wire&) = [](const Wire& x) { return x; }) {
-        if (!matches<C>(TypeKind::Structure) || !member || !encode || !decode) {
+        if (!encode || !decode) {
             error_ = "invalid optional field " + name;
             return *this;
         }
-        auto& type = types_.back();
-        using Payload = std::optional<Wire>;
-        detail::collect_containers<Payload>(containers_);
-        type.field_types.emplace_back(typeid(Payload));
-        auto& field = type.info.fields.emplace_back();
-        field.name = std::move(name);
-        field.metadata.emplace("nullable", true);
-        field.read = [member, encode](const Value& v) {
-            const auto& x = v.get<C>().*member;
-            return Value(x ? Payload(encode(*x)) : Payload{});
-        };
-        field.write = [member, decode](Value& v, const Value& x) {
-            C copy = v.get<C>();
-            const auto& payload = x.get<Payload>();
-            if (payload) copy.*member = decode(*payload);
-            else (copy.*member).reset();
-            v = std::move(copy);
-        };
-        return select(field);
+        return mapped_field(std::move(name), member,
+            [encode](const std::optional<T>& x) -> std::optional<Wire> {
+                if (x) return encode(*x);
+                return std::nullopt;
+            },
+            [decode](std::optional<T>& dest, const std::optional<Wire>& value) {
+                if (value) dest = decode(*value);
+                else dest.reset();
+            }).meta("nullable", true);
     }
 
     template <class F>

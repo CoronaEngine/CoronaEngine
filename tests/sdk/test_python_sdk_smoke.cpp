@@ -124,6 +124,12 @@ assert inspect.signature(ce.camera.create).parameters["desc"].default == {}
 assert inspect.signature(ce.engine.create_scene).return_annotation is ce.Scene
 world = ce.engine.create_scene(name="initial")
 assert isinstance(world, ce.Scene)
+assert isinstance(ce.engine.state(), ce.EngineState) and ce.engine.state().initialized
+assert isinstance(world.environment, ce.Environment)
+assert isinstance(world.environment.gravity, ce.Vec3)
+assert isinstance(world.assets, ce.AssetSummary)
+assert isinstance(world.bounds, ce.Bounds)
+assert world.models == [] and world.model(1234) is None
 assert world.actors == [] and world.cameras == [] and world.active_camera is None
 assert any(s.id == world.id for s in ce.engine.scenes())
 world.name = "py-smoke"
@@ -137,6 +143,25 @@ actor = world.create_actor(name="box", guid="py-smoke-box")
 actor.name = "py-box"
 assert world.actor_by_guid(actor.guid).name == "py-box"
 aid = actor.id
+assert isinstance(actor.asset_state, ce.AssetState)
+assert isinstance(actor.bounds.min, ce.Vec3)
+animation = actor.animation
+assert animation.clips == [] and animation.load_status in ("none", "loading", "ready"), animation.load_status
+assert ce.AnimationState.__annotations__["clips"] == list[ce.AnimationClipInfo]
+assert isinstance(actor.mechanics, ce.MechanicsState)
+mechanics = actor.mechanics
+assert len(mechanics.lock_linear) == 3
+try:
+    mechanics.lock_linear = [True]
+except (ValueError, TypeError):
+    pass
+else:
+    raise AssertionError("wrong axis count accepted")
+assert isinstance(actor.move_state, ce.MoveState)
+assert isinstance(actor.move_state.status, ce.Status)
+assert actor.guid == "py-smoke-box" and not actor.has_body
+assert world.poll_triggers(actor.id) == []
+assert isinstance(world.poll_actor_events(), list)
 assert world.actor_count == 1
 assert [a.id for a in world.actors] == [actor.id]
 assert ce.Scene.__annotations__["actors"] == list[ce.Actor]
@@ -180,6 +205,17 @@ eyes = world.cameras
 assert [c.id for c in eyes] == [camera.id]
 eyes[0].fov = 65.0
 assert camera.fov == 65.0
+assert isinstance(camera.vision, ce.VisionSettings)
+assert isinstance(camera.projection, ce.Projection)
+assert isinstance(camera.view, ce.View)
+pose = camera.pose
+assert isinstance(pose, ce.Pose) and isinstance(pose.position, ce.Vec3)
+pose.fov = 51.5
+pose.position = ce.vec3(3, 4, 5)
+camera.pose = pose
+assert camera.fov == 51.5 and camera.position.y == 4
+camera.fov = 65.0
+assert camera.active
 assert ce.camera.info(sid, camera.id)["pose"]["fov"] == 65.0
 camera.destroy()
 def expired(fn):
@@ -205,6 +241,25 @@ for wrong_scene in (lambda: ce.actor.info(sid, child.id),
     else:
         raise AssertionError("cross-scene handle accepted")
 assert child.name == "child"
+from pathlib import Path
+wolf = Path(sys.path[0]).parent / "CoronaEditor/assets/wolf/fbx/Wolf.fbx"
+if wolf.is_file():
+    model = world.import_model(str(wolf))
+    mid = model.id
+    assert isinstance(model.state, ce.AssetState)
+    assert [m.id for m in world.models] == [mid]
+    assert legacy.model(mid) is None
+    for operation in (ce.model.state, ce.model.release):
+        try:
+            operation(other, mid)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("cross-scene model accepted")
+    borrowed = world.model(mid)
+    model.release()
+    assert world.model(mid) is None and world.models == []
+    expired(lambda: borrowed.state)
 assert [x.id for x in world.actors] == [actor.id] and not world.cameras
 children = legacy.actors
 ce.scene.destroy(other)

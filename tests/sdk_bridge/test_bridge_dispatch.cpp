@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -101,9 +102,19 @@ int main(int argc, char** argv) {
     check(Bridge::register_scene_bridge(registry), "register scene functions");
     check(!Bridge::register_scene_bridge(), "reject second scene owner");
     const auto inspector = registry.find_type("Camera", {Source::Editor});
-    check(inspector && inspector->methods.empty() && inspector->properties.size() == 2 &&
-              inspector->properties[1].name == "fov" &&
-              inspector->properties[1].metadata.at("unit").get<std::string>() == "degrees",
+    std::set<std::string> properties;
+    bool degrees = false;
+    if (inspector) {
+        for (const auto& property : inspector->properties) {
+            properties.insert(property.name);
+            if (property.name == "fov")
+                degrees = property.metadata.at("unit").get<std::string>() == "degrees";
+            if (property.name == "active") check(!property.setter, "active is read only");
+        }
+    }
+    check(inspector && inspector->methods.empty() && degrees &&
+              properties == std::set<std::string>{"active", "pose", "view", "projection",
+                                                   "vision", "position", "fov"},
           "editor sees camera properties and units but no destructive methods");
     const auto invalid = registry.invoke("scene.info", {std::int64_t{-1}}, {Source::Script});
     check(invalid.code() == ErrorCode::Exception && invalid.error() == "id is out of range",
