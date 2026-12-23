@@ -415,6 +415,82 @@ void trace_updates_rebind_the_compiled_scene() {
            "mesh deformation must remain visible without an instance upload");
     expect(trace(8.f) == InvalidUI32 && trace(9.25f) == 0u && trace(5.25f) == 1u,
            "the original kernel must see deformed vertices in both instances");
+
+    Box3f bounds;
+    for (const auto& v : moved) bounds.extend(v.position());
+    mesh->set_deformed_bounds(bounds);
+    const auto rebuild = [&] {
+        geometry.upload(stream);
+        geometry.build_accel(stream);
+    };
+    rebuild();
+    expect(trace(8.f) == InvalidUI32 && trace(9.25f) == 0u,
+           "a full rebuild must preserve the GPU deformation");
+    stream << mesh->upload_vertices(mesh->vertices());
+    geometry.update_dynamic_geometry(stream, {true}, false);
+    mesh->set_deformed_bounds({});
+    expect(trace(8.f) == 0u && trace(9.25f) == InvalidUI32,
+           "restoring the bind pose must replace the deformed BLAS");
+
+    // Republish slot zero without clearing the previous acceleration structure.
+    const auto publish_instance = [&](float translation) {
+        data.tidy_up_meshes();
+        auto instance = std::make_shared<vision::ShapeInstance>(mesh);
+        instance->fill_mesh_id();
+        instance->set_o2w(transform::translation<H>(translation, 0.f, 0.f));
+        geometry.update_instances({instance});
+        geometry.reset_device_buffer();
+        rebuild();
+    };
+    const auto publish_static = [&](float x, float translation) {
+        data.clear_meshes();
+        mesh = data.register_mesh(vision::Mesh{
+            {vertex(x - 1.f, -1.f), vertex(x + 1.f, -1.f), vertex(x, 1.f),
+             vertex(5.f, -1.f), vertex(7.f, -1.f), vertex(6.f, 1.f)}, {Triangle{0, 1, 2}}});
+        publish_instance(translation);
+    };
+    publish_static(0.f, 0.f);
+    expect(trace(0.f) == 0u, "the static mesh must replace the deformed scene");
+    publish_static(0.f, 1.f);
+    expect(trace(0.f) == InvalidUI32 && trace(1.f) == 0u,
+           "reusing identical geometry must still apply the new instance transform");
+    publish_static(2.f, 0.f);
+    expect(trace(1.f) == InvalidUI32 && trace(2.f) == 0u,
+           "the same mesh slot with different geometry must replace the BLAS");
+
+    // Keep the same object, sizes and GPU buffers after caching the content hash.
+    const auto initial_hash = mesh->hash();
+    expect(data.get_mesh(initial_hash) == mesh, "the initial mesh hash must identify this slot");
+    for (auto& v : mesh->vertices()) v.pos[0] += 1.f;
+    rebuild();
+    expect(trace(2.f) == InvalidUI32 && trace(3.f) == 0u,
+           "an in-place vertex edit must invalidate static BLAS reuse");
+    mesh->triangles()[0] = Triangle{3, 4, 5};
+    rebuild();
+    expect(trace(3.f) == InvalidUI32 && trace(7.f) == 0u,
+           "an index-only edit must invalidate static BLAS reuse");
+
+    // A dirty update must discard the prior static key even if a subsequent
+    // full upload restores the exact original indices.
+    mesh->triangles()[0] = Triangle{0, 1, 2};
+    stream << mesh->upload_triangles(mesh->triangles());
+    geometry.update_dynamic_geometry(stream, {true}, false);
+    expect(trace(3.f) == 0u && trace(7.f) == InvalidUI32, "dirty mesh updates must replace the BLAS");
+    mesh->triangles()[0] = Triangle{3, 4, 5};
+    rebuild();
+    expect(trace(3.f) == InvalidUI32 && trace(7.f) == 0u,
+           "a full build after a dirty update must not hit the previous static key");
+
+    // Invalidate the registry hash only after detaching from the old key.
+    expect(data.get_mesh(initial_hash) == mesh, "BLAS refresh must not rekey the mesh registry");
+    data.clear_meshes();
+    mesh->reset_hash();
+    expect(mesh->hash() != initial_hash, "the refreshed mesh hash must reflect edited geometry");
+    expect(data.register_mesh(mesh) == mesh && data.get_mesh(mesh->hash()) == mesh,
+           "a detached edited mesh must register under its new hash");
+    publish_instance(0.f);
+    expect(trace(7.f) == 0u && trace(3.f) == InvalidUI32,
+           "re-registering the edited geometry must preserve current hits");
 }
 
 void two_scene_views_bind_one_real_scene_gpu_resource() {
