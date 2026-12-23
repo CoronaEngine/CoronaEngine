@@ -26,7 +26,7 @@ namespace vision {
 struct NativeReblurComposeParam {
     Buffer<float4> bypass, output;
     Buffer<float4> diffuse0, specular0, diffuse1, specular1, diffuse2, specular2;
-    Buffer<uint4> headers;
+    Buffer<uint2> headers;
 };
 struct ReSTIRDILobeStageParam {
     Buffer<float4> diffuse, specular, bypass;
@@ -56,6 +56,12 @@ namespace {
     return !precise_lobes || std::getenv("VISION_EVAL_DEBUG_DIR") ||
         std::getenv("VISION_EVAL_DEBUG_FRAME") || std::getenv("VISION_EVAL_DEBUG_FRAMES") ||
         std::getenv("VISION_EVAL_GI_STORAGE_DEBUG");
+}
+
+// Shared ReBLUR resolves the image from its own three planes. Only raw
+// readback and the transport diagnostics still need separate DI/GI images.
+[[nodiscard]] bool retain_raw_radiance(bool native_reblur, bool precise_lobes) noexcept {
+    return !native_reblur || raw_lobes_requested(precise_lobes) || std::getenv("VISION_GI_EXPORT_COST");
 }
 }
 
@@ -226,9 +232,11 @@ public:
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
         const bool compact = !denoiser_enabled || precise_lobes;
-        di_radiance_->prepare(compact);
-        indirect_->set_native_reblur_enabled(native_reblur_requested());
-        indirect_->prepare(compact);
+        const bool native = native_reblur_requested();
+        const bool retain_raw = retain_raw_radiance(native, precise_lobes);
+        di_radiance_->prepare(compact, retain_raw);
+        indirect_->set_native_reblur_enabled(native);
+        indirect_->prepare(compact, retain_raw);
         if (!denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled()) {
             denoiser_->prepare();
         }
@@ -363,7 +371,7 @@ public:
                 radiance += p.diffuse0.read(i).xyz() + p.specular0.read(i).xyz();
                 // Only absent branches are guaranteed zero. A miss can have
                 // an invalid denoising guide but still carry raw radiance.
-                Uint4 headers = p.headers.read(i);
+                Uint4 headers = restir_gi::unpack_prefix_header(p.headers.read(i));
                 $if(headers.y != restir_gi::PrefixInvalid && headers.y != restir_gi::PrefixQueued) {
                     radiance += p.diffuse1.read(i).xyz() + p.specular1.read(i).xyz();
                 };
@@ -419,25 +427,26 @@ public:
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
         const bool native_denoising = native_reblur_requested();
-        if (indirect_->native_reblur_enabled() != native_denoising) {
-            stream << synchronize() << commit();
-            Global::SceneGpuContextScope context{scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
-            indirect_->set_native_reblur_enabled(native_denoising);
-            restir_di_needs_compile_ = true;
-        }
         const bool compact = !denoiser_enabled || precise_lobes;
-        if (di_radiance_->compact_radiance() != compact || indirect_->compact_radiance() != compact) {
-            // Finish the old representation before changing bindings captured by
-            // the DI/GI producers and their raw/denoised composition kernels.
+        const bool retain_raw = retain_raw_radiance(native_denoising, precise_lobes);
+        const bool native_changed = indirect_->native_reblur_enabled() != native_denoising;
+        const bool radiance_changed = di_radiance_->compact_radiance() != compact ||
+            indirect_->compact_radiance() != compact || indirect_->retain_raw() != retain_raw;
+        if (native_changed || radiance_changed) {
+            // Rebind before switching modes. Leaving shared ReBLUR compiles
+            // the standalone GI passes and must capture the new raw outputs.
             stream << synchronize() << commit();
-            di_radiance_->set_compact_radiance(compact);
-            indirect_->set_compact_radiance(compact);
+            if (radiance_changed) {
+                di_radiance_->set_compact_radiance(compact, retain_raw);
+                indirect_->set_compact_radiance(compact, retain_raw);
+                pipeline()->upload_bindless_array();
+            }
             restir_di_needs_compile_ = true;
-            pipeline()->upload_bindless_array();
             Global::SceneGpuContextScope scene_gpu_context{
                 scene().geometry().bindless_array(), scene().geometry().gpu_resource()->device()};
-            indirect_->compile();
-            const_cast<RealTimeIntegrator *>(this)->compile_composition();
+            if (native_changed) indirect_->set_native_reblur_enabled(native_denoising);
+            else indirect_->compile();
+            if (radiance_changed) const_cast<RealTimeIntegrator *>(this)->compile_composition();
         }
         auto submit = stage_submitter(stream);
         submit(frame_buffer().compute_GBuffer(frame_index_), &IntegratorStageProfile::gbuffer_ms);
@@ -534,9 +543,13 @@ public:
                     auto prefix_view = indirect_->native_reblur_prefix().view_as<ReSTIRGIPrefixPlane>();
                     auto header_view = indirect_->native_reblur_headers();
                     vector<ReSTIRGIPrefixPlane> prefix(prefix_view.size());
-                    vector<uint4> headers(header_view.size());
-                    stream << prefix_view.download(prefix.data()) << header_view.download(headers.data())
+                    vector<uint2> packed(header_view.size());
+                    stream << prefix_view.download(prefix.data()) << header_view.download(packed.data())
                            << synchronize() << commit();
+                    // Keep the diagnostic format identical to the logical four-word header.
+                    vector<uint4> headers(packed.size());
+                    for (size_t i = 0; i < packed.size(); ++i)
+                        headers[i] = restir_gi::unpack_prefix_header(packed[i]);
                     auto write = [&](const char *name, const auto &values) {
                         std::ofstream file(directory / name, std::ios::binary);
                         file.write(reinterpret_cast<const char *>(values.data()), values.size() * sizeof(values[0]));
@@ -550,12 +563,13 @@ public:
                 auto prefixes = indirect_->native_reblur_prefix().view_as<ReSTIRGIPrefixPlane>();
                 auto headers = indirect_->native_reblur_headers();
                 auto motion_y = indirect_->native_reblur_motion_y();
-                Kernel decode = [&](BufferVar<ReSTIRGIPrefixPlane> prefix_records, BufferVar<uint4> prefix_headers,
+                Kernel decode = [&](BufferVar<ReSTIRGIPrefixPlane> prefix_records, BufferVar<uint2> prefix_headers,
                                     BufferVar<float> prefix_motion_y, BufferVar<reblur::Guide> output, Uint2 resolution) {
                     Uint2 pixel = dispatch_idx().xy();
                     $if(any(pixel >= resolution)) { $return(); };
                     for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
-                        auto guide = restir_gi::load_pt_reblur_guide(prefix_records, prefix_headers, prefix_motion_y, pixel, resolution, Uint{layer},
+                        auto guide = restir_gi::load_pt_reblur_guide(prefix_records, restir_gi::PrefixHeaders{prefix_headers},
+                            prefix_motion_y, pixel, resolution, Uint{layer},
                             [&](const Uint &instance) { return pipeline()->geometry().data()->instances().read(instance).mat_id; });
                         output.write(layer * resolution.x * resolution.y + pixel.y * resolution.x + pixel.x, guide);
                     }

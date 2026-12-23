@@ -304,20 +304,21 @@ inline void check(Device &device, Stream &stream) {
                 // The reference above unpacked each distinct layer to FP32.
                 // Accumulate its RGB once per present branch and add the bypass once.
                 using namespace vision::restir_gi;
-                std::vector<uint4> branches(n);
+                std::vector<uint2> branches(n);
                 for (uint i = 0u; i < n; ++i) {
                     const auto y = i % 3u == 0u ? PrefixInvalid : (i % 3u == 1u ? PrefixQueued : 7u);
                     const auto z = i % 2u == 0u ? PrefixInvalid : 11u;
-                    branches[i] = make_uint4(1u, y, z, 0u);
+                    const auto header = make_uint4(1u, y, z, 0u);
+                    branches[i] = pack_prefix_header(header);
                     float3 rgb = bypass_values[i].xyz() + (expected_d[i].xyz() + expected_s[i].xyz());
                     for (uint layer = 1u; layer < 3u; ++layer) {
-                        if (branches[i][layer] == PrefixInvalid || branches[i][layer] == PrefixQueued) continue;
+                        if (header[layer] == PrefixInvalid || header[layer] == PrefixQueued) continue;
                         const auto j = layer * n + i;
                         rgb += expected_d[j].xyz() + expected_s[j].xyz();
                     }
                     expected_total[i] = make_float4(rgb, 1.f);
                 }
-                auto headers = device.create_buffer<uint4>(n, "compose probe ReSTIR prefix headers");
+                auto headers = device.create_buffer<uint2>(n, "compose probe ReSTIR prefix headers");
                 RestirComposeParam planes;
                 planes.headers = headers.descriptor(); planes.bypass = bypass.view(0u, n).descriptor();
                 planes.output = actual_total.descriptor();

@@ -15,23 +15,74 @@ struct ReSTIRGIPrefixPlane {
     uint4 interiors_branch{}; // PT path: etaScale bits, incoming ideal-path flag, branch, flags
     float4 virtual_position{};
 };
-struct alignas(16) ReSTIRGIPrefixAux {
-    float4 prefix_throughput{}; // sampled GI beta, camera reflection ownership in w
-    uint2 packed_motion{}; // binary16 XY pixel motion, Z depth motion, W zero
-    uint plane{};
-    uint di_throughput{}; // deterministic Build beta, R11G11B10, independent of Fill's sampled branch
+struct ReSTIRGIPrefixAux {
+    array<float, 3> prefix_throughput{}; // Fill's sampled GI beta, full FP32
+    uint di_throughput{}; // deterministic Build beta, R11G11B10
+    uint2 packed_motion{}; // binary16 XYZ motion, then 2 plane bits and 1 DI reflection bit
 };
 static_assert(sizeof(ReSTIRGIPrefixPlane) == 96u);
-static_assert(sizeof(ReSTIRGIPrefixAux) == 32u);
+static_assert(sizeof(ReSTIRGIPrefixAux) == 24u);
 }
 VISION_GPU_PARAMS(vision, ReSTIRGICameraParam, columns) {};
 OC_STRUCT(vision, ReSTIRGIPrefixPlane, hit_words, origin_distance, direction_vertex,
           throughput_flags, interiors_branch, virtual_position) {};
-OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput, packed_motion, plane, di_throughput) {};
+OC_STRUCT(vision, ReSTIRGIPrefixAux, prefix_throughput, di_throughput, packed_motion) {};
 
 namespace vision::restir_gi {
 constexpr uint PrefixInvalid = 0xffffffffu, PrefixQueued = 0xfffffffeu;
 constexpr uint PrefixDominantBit = 1u << 8u;
+
+// Build starts at branch 1 and appends a two-bit lobe (1 or 2) per
+// continuation. At five vertices its largest code is 0x1aa, leaving
+// 0x1fe/0x1ff for queued/invalid. Keep every bit of distance and plane in w.
+constexpr uint PrefixVertexLimit = 5u;
+static_assert(PrefixVertexLimit <= 5u, "Widen the stable branch encoding for deeper prefixes");
+
+template<typename Header>
+[[nodiscard]] inline auto pack_prefix_header(const Header &header) noexcept {
+    return make_uint2((header.x & 0x1ffu) | ((header.y & 0x1ffu) << 9u) |
+                      ((header.z & 0x1ffu) << 18u), header.w);
+}
+
+template<typename Packed>
+[[nodiscard]] inline auto unpack_prefix_header(const Packed &packed) noexcept {
+    auto branch = [&](uint shift) {
+        const auto code = (packed.x >> shift) & 0x1ffu;
+        return ocarina::select(code >= 0x1feu, code | ~0x1ffu, code);
+    };
+    return make_uint4(branch(0u), branch(9u), branch(18u), packed.y);
+}
+
+template<typename Buffer>
+struct PrefixHeaders {
+    Buffer packed;
+    [[nodiscard]] Uint4 read(const Uint &index) const noexcept {
+        return unpack_prefix_header(packed.read(index));
+    }
+    void write(const Uint &index, const Uint4 &header) {
+        packed.write(index, pack_prefix_header(header));
+    }
+};
+template<typename Buffer>
+PrefixHeaders(const Buffer &) -> PrefixHeaders<const Buffer &>;
+
+inline void pt_prefix_aux_init(ReSTIRGIPrefixAuxVar &aux) noexcept {
+    aux.prefix_throughput.set(Float3{make_float3(1.f)});
+    aux.di_throughput = 0u;
+    aux.packed_motion = make_uint2(0u);
+}
+inline void pt_prefix_aux_store_controls(ReSTIRGIPrefixAuxVar &aux, const Uint &plane,
+                                         const Bool &di_reflection) noexcept {
+    // Build always finalizes the controls, including plane 3 (no receiver).
+    aux.packed_motion.y = (aux.packed_motion.y & 0xffffu) | ((plane & 3u) << 16u) |
+                          ocarina::select(di_reflection, 1u << 18u, 0u);
+}
+[[nodiscard]] inline Uint pt_prefix_aux_plane(const ReSTIRGIPrefixAuxVar &aux) noexcept {
+    return (aux.packed_motion.y >> 16u) & 3u;
+}
+[[nodiscard]] inline Bool pt_prefix_aux_di_reflection(const ReSTIRGIPrefixAuxVar &aux) noexcept {
+    return (aux.packed_motion.y & (1u << 18u)) != 0u;
+}
 
 // PT Build retains the queue representation above until a plane terminates.
 // Terminal records reuse dead queue fields for exact FP32 guide data.
@@ -99,7 +150,7 @@ inline void pt_prefix_store_guide(ReSTIRGIPrefixPlaneVar &node, const reblur::Gu
 
 struct PrefixStorage {
     mutable ocarina::BindlessArrayBuffer<ReSTIRGIPrefixPlane> planes;
-    mutable ocarina::BindlessArrayBuffer<uint4> headers;
+    mutable PrefixHeaders<ocarina::BindlessArrayBuffer<uint2>> headers;
     mutable ocarina::BindlessArrayBuffer<float4> stable_radiance;
     Uint pixel_count;
     NativeReblurStorage denoiser;

@@ -48,7 +48,7 @@ struct RealTimeDenoiseInput {
     BufferView<std::byte> prepared_reblur_guides;
     // Immutable ReSTIR GI terminals decoded into a register Guide by REBLUR.
     BufferView<std::byte> prepared_reblur_prefix;
-    BufferView<uint4> prepared_reblur_headers;
+    BufferView<uint2> prepared_reblur_headers;
     BufferView<float> prepared_reblur_motion_y;
     // The shared ReSTIR planes can add their filtered RGB to this bypass in order.
     BufferView<float4> prepared_reblur_bypass;

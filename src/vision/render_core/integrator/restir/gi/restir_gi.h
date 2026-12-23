@@ -74,20 +74,21 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    static constexpr auto runtime_suffix = " [restir-gi-runtime-v11]";
+    static constexpr auto runtime_suffix = " [restir-gi-runtime-v12]";
     SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>(string{"ReSTIRGI::radiance_"} + runtime_suffix)};
-    RegistrableBuffer<GISample> samples_{pipeline()->bindless_array()};
+    RegistrableBuffer<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
     bool radiance_prepared_{};
+    bool retain_raw_{true};
     std::string unsupported_backend_;
-    // Only direction and PDF cross the Fill / resampling boundary.
+    // Endpoint position or miss direction in xyz, proposal PDF in w.
     RegistrableBuffer<float4> restir_gi_proposals_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_bypass_{pipeline()->bindless_array()};
     SP<restir_gi::NativeLightSampler> restir_gi_lights_;
     SP<restir_gi::StandardMaterialInputs> restir_gi_materials_;
     RegistrableBuffer<ReSTIRGIPrefixPlane> restir_gi_prefix_planes_{pipeline()->bindless_array()};
-    RegistrableBuffer<uint4> restir_gi_prefix_headers_{pipeline()->bindless_array()};
+    RegistrableBuffer<uint2> restir_gi_prefix_headers_{pipeline()->bindless_array()};
     RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
     Shader<void(GBufferParam, uint, ReSTIRGICameraParam)> restir_gi_prefix_build_;
@@ -120,11 +121,13 @@ public:
         // covers the current image, which is the stride between plane layers.
         const Uint2 extent = dispatch_dim().xy();
         return {bindings.buffer_var<ReSTIRGIPrefixPlane>(restir_gi_prefix_planes_.index_var()),
-                bindings.buffer_var<uint4>(restir_gi_prefix_headers_.index_var()),
+                {bindings.buffer_var<uint2>(restir_gi_prefix_headers_.index_var())},
                 bindings.buffer_var<float4>(restir_gi_prefix_stable_.index_var()), extent.x * extent.y, native_reblur_storage()};
     }
 
 private:
+    void allocate_compact_radiance() noexcept;
+    void allocate_bypass() noexcept;
     void prepare_restir_gi_candidate_buffers() noexcept;
     void prepare_native_reblur_buffers() noexcept;
 
@@ -165,14 +168,17 @@ public:
     void restore(RuntimeObject *old_obj) noexcept override;
     OC_MAKE_MEMBER_GETTER(radiance, &)
     [[nodiscard]] float factor() const noexcept { return open() ? factor_ : 0.f; }
-    void prepare(bool compact_radiance = false) noexcept;
-    void set_compact_radiance(bool compact) noexcept;
+    void prepare(bool compact_radiance = false, bool retain_raw = true) noexcept;
+    void set_compact_radiance(bool compact, bool retain_raw = true) noexcept;
+    OC_MAKE_MEMBER_GETTER(retain_raw, )
     OC_MAKE_MEMBER_GETTER(compact_radiance, )
     OC_MAKE_MEMBER_GETTER(raw_radiance, &)
     [[nodiscard]] Float4 read_radiance(const Uint &index) const noexcept {
+        if (!retain_raw_) return make_float4(0.f);
         return compact_radiance_ ? unpack_restir_radiance(raw_radiance_.read(index)) : radiance_->read(index);
     }
     void write_radiance(const Uint &index, const Float4 &value) const noexcept {
+        if (!retain_raw_) return;
         if (compact_radiance_) raw_radiance_.write(index, pack_restir_radiance(value));
         else radiance_->write(index, value);
     }
@@ -198,7 +204,7 @@ public:
     [[nodiscard]] BufferView<std::byte> native_reblur_prefix() const noexcept {
         return restir_gi_prefix_planes_.view().view_as<std::byte>();
     }
-    [[nodiscard]] BufferView<uint4> native_reblur_headers() const noexcept {
+    [[nodiscard]] BufferView<uint2> native_reblur_headers() const noexcept {
         return restir_gi_prefix_headers_.view();
     }
     [[nodiscard]] BufferView<float> native_reblur_motion_y() const noexcept {

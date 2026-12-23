@@ -135,7 +135,7 @@ struct OutputImages {
 };
 struct RestirComposeParam {
     ocarina::Buffer<float4> bypass, output;
-    ocarina::Buffer<uint4> headers;
+    ocarina::Buffer<uint2> headers;
     uint layer{};
 };
 struct ComposeParam {

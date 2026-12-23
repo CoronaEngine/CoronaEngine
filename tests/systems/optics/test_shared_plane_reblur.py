@@ -6,6 +6,33 @@ from _restir_cpu import ROOT, body, compile_run
 INTEGRATOR = ROOT / 'src/vision/render_core/integrator'
 
 
+def test_shared_raw_radiance_policy():
+    source = (INTEGRATOR / 'rt.cpp').read_text(encoding='utf-8-sig')
+    policy = ''.join(body(source, 'bool retain_raw_radiance('))
+    requests = ''.join(body(source, 'bool raw_lobes_requested('))
+    program = r'''
+#include <iostream>
+#include <string>
+std::string enabled;
+const char *env(const char *key) { return enabled == key ? "1" : nullptr; }
+__REQUESTS__
+__POLICY__
+int main() {
+    if (retain_raw_radiance(true, true)) return 1;
+    if (!retain_raw_radiance(false, true) || !retain_raw_radiance(true, false) ||
+        !retain_raw_radiance(false, false)) return 2;
+    for (auto key : {"VISION_EVAL_DEBUG_DIR", "VISION_EVAL_DEBUG_FRAME", "VISION_EVAL_DEBUG_FRAMES",
+                     "VISION_EVAL_GI_STORAGE_DEBUG", "VISION_GI_EXPORT_COST"}) {
+        enabled = key;
+        if (!retain_raw_radiance(true, true)) return 3;
+    }
+    std::cout << "PASS shared raw radiance policy\n";
+}
+'''
+    program = program.replace('__REQUESTS__', requests).replace('__POLICY__', policy)
+    compile_run(program.replace('std::getenv', 'env'), 'shared-raw-radiance')
+
+
 def test_shared_reblur_settings():
     source = (INTEGRATOR / 'rt.cpp').read_text(encoding='utf-8-sig')
     constants = (ROOT / 'src/vision/base/scattering/interaction.h').read_text(encoding='utf-8-sig')
@@ -78,9 +105,16 @@ def test_shared_reblur_signals():
     rt = (INTEGRATOR / 'rt.cpp').read_text(encoding='utf-8-sig')
     prefix = (INTEGRATOR / 'restir/gi/restir_gi_prefix_storage.h').read_text(encoding='utf-8-sig')
     constants = next(line for line in prefix.splitlines() if 'constexpr uint PrefixInvalid =' in line)
+    codec = prefix[prefix.index('constexpr uint PrefixVertexLimit ='):prefix.index('inline void pt_prefix_aux_init(')]
     compose_params = ''.join(body(rt, 'struct NativeReblurComposeParam'))
     compose = body(rt, 'Kernel compose_native =')[1]
     final = body(body(gi, 'void ReSTIRGI::compile_spatial(')[1], 'if (native_reblur)')[1]
+    aux = ''.join(body(prefix, 'struct ReSTIRGIPrefixAux'))
+    aux_helpers = '\n'.join(''.join(body(prefix, token)) for token in (
+        'inline void pt_prefix_aux_init(', 'inline void pt_prefix_aux_store_controls(',
+        'inline Uint pt_prefix_aux_plane(', 'inline Bool pt_prefix_aux_di_reflection(',
+    ))
+    fill = body(body(gi, 'auto export_receiver =')[1], '$if(bounce != 0u)')[1]
     storage = ''.join(body(source, 'struct NativeReblurStorage'))
     helpers = '\n'.join(''.join(body(source, token)) for token in (
         'inline Float native_reblur_combine_hit(',
@@ -89,6 +123,7 @@ def test_shared_reblur_signals():
     ))
     program = r'''
 #include <array>
+#include <bit>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -118,8 +153,27 @@ template<typename T> struct GpuBuffer {
     T read(Uint i) const { ++reads; return values.at(i); }
     void write(Uint i, T value) { ++writes; values.at(i) = value; }
 };
+struct alignas(8) uint2 { uint x, y; };
+struct uint4 { Uint x, y, z, w; };
+using Uint4 = uint4;
+uint2 make_uint2(uint x, uint y) { return {x,y}; }
+uint4 make_uint4(uint x, uint y, uint z, uint w) { return {x,y,z,w}; }
+namespace ocarina {
+uint select(bool take, uint yes, uint no) { return take ? yes : no; }
+}
+uint2 make_uint2(uint v) { return {v, v}; }
+template<class T, std::size_t N> struct array {
+    T values[N];
+    void set(Float3 v) { values[0] = v.x; values[1] = v.y; values[2] = v.z; }
+    Float3 as_vec3() const { return {values[0], values[1], values[2]}; }
+};
+__AUX__;
+using ReSTIRGIPrefixAuxVar = ReSTIRGIPrefixAux;
+static_assert(sizeof(ReSTIRGIPrefixAux) == 24u);
 namespace restir_gi {
+__AUX_HELPERS__
 __CONSTANTS__
+__CODEC__
 __STORAGE__;
 __HELPERS__
 // The routing cases below use only exactly representable half values.
@@ -131,12 +185,33 @@ void expect(Float4 actual, Float4 expected) {
         !near(actual.z, expected.z) || !near(actual.w, expected.w))
         throw std::runtime_error("Incorrect lobe radiance or hit distance");
 }
-struct uint4 { Uint x, y, z, w; };
-using Uint4 = uint4;
 template<typename T> using Buffer = GpuBuffer<T>;
 Uint dispatch_id() { return 0; }
 __COMPOSE_PARAMS__;
 void compose_pixel(NativeReblurComposeParam &p) __COMPOSE__
+void check_prefix_headers() {
+    using namespace restir_gi;
+    static_assert(sizeof(uint2) == 8u);
+    PrefixHeaders<GpuBuffer<uint2>> build{};
+    const PrefixHeaders guide{build.packed};
+    // Exhaust the nine-bit lanes, including both absent states and high branches.
+    for (uint i = 0u; i < 512u; ++i) {
+        uint branch = i == 511u ? PrefixInvalid : i == 510u ? PrefixQueued : i;
+        for (uint w : {0u, 0x3f800001u, 0x80000002u, 0xffffffffu}) {
+            for (uint p = 0u; p < 3u; ++p) {
+                uint4 expected{p == 0 ? branch : 1u, p == 1 ? branch : 0x155u,
+                               p == 2 ? branch : 0x1aau, w};
+                build.write(p, expected);
+                const auto raw = build.packed.values[p];
+                if (((raw.x >> (p * 9u)) & 511u) != i || raw.y != w)
+                    throw std::runtime_error("Incorrect packed branch lane or distance bits");
+                const auto actual = guide.read(p);
+                if (actual.x != expected.x || actual.y != expected.y || actual.z != expected.z || actual.w != w)
+                    throw std::runtime_error("Prefix branch, sentinel or raw w changed");
+            }
+        }
+    }
+}
 void check_composition() {
     NativeReblurComposeParam p;
     p.bypass.write(0, {1,1,1,0});
@@ -146,17 +221,57 @@ void check_composition() {
     // Invalid and queued slots can still contain radiance from an earlier frame.
     for (auto absent : {restir_gi::PrefixInvalid, restir_gi::PrefixQueued}) {
         for (Uint mask = 0; mask < 4; ++mask) {
-            p.headers.write(0, {5u, (mask & 1u) ? 7u : absent, (mask & 2u) ? 9u : absent, 0u});
+            p.headers.write(0, restir_gi::pack_prefix_header(
+                uint4{5u, (mask & 1u) ? 7u : absent, (mask & 2u) ? 9u : absent, 0u}));
             compose_pixel(p);
             expect(p.output.read(0), {7, (mask & 1u) ? 25.f : 1.f, (mask & 2u) ? 97.f : 1.f, 1});
+        }
+    }
+}
+void check_aux() {
+    using namespace restir_gi;
+    GpuBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_;
+    const Uint index = 0;
+    struct Spectrum { Float3 linear_srgb(Float3 v, Uint) { return v; } } rgb;
+    auto spectrum = [&] { return &rgb; };
+    auto sampled_wavelengths = [] { return 0u; };
+    const Float3 throughput{std::bit_cast<float>(0x3f800001u), -0.f, std::bit_cast<float>(1u)};
+    Float3 fresh_scale{};
+    ReSTIRGIPrefixAux source;
+    source.packed_motion = {~0u, ~0u};
+    source.di_throughput = ~0u;
+    source.prefix_throughput.set(throughput);
+    pt_prefix_aux_init(source);
+    pt_prefix_aux_store_controls(source, 3u, false);
+    const Float3 unit = source.prefix_throughput.as_vec3();
+    if (source.packed_motion.x || source.packed_motion.y != (3u << 16u) || source.di_throughput ||
+        unit.x != 1.f || unit.y != 1.f || unit.z != 1.f)
+        throw std::runtime_error("Uninitialized miss or receiver without motion");
+    for (uint plane = 0; plane < 4; ++plane) for (bool di : {false, true}) {
+        for (uint depth = 0; depth < 65536u; ++depth) {
+            source.packed_motion = {0x80003c01u, 0xffff0000u | depth};
+            source.di_throughput = 0xabcde123u;
+            pt_prefix_aux_store_controls(source, plane, di);
+            restir_gi_prefix_aux_.write(index, source);
+            __FILL__
+            const auto result = restir_gi_prefix_aux_.read(index);
+            const auto beta = result.prefix_throughput.as_vec3();
+            if (pt_prefix_aux_plane(result) != plane || pt_prefix_aux_di_reflection(result) != di ||
+                result.packed_motion.x != 0x80003c01u || (result.packed_motion.y & 0xffffu) != depth ||
+                result.di_throughput != 0xabcde123u || std::bit_cast<uint>(beta.x) != 0x3f800001u ||
+                std::bit_cast<uint>(beta.y) != 0x80000000u || std::bit_cast<uint>(beta.z) != 1u)
+                throw std::runtime_error("Fill changed prefix controls, motion or throughput bits");
         }
     }
 }
 void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f, Float4 bypass = {2,4,6,0}) {
     const Uint index = 0;
     struct { Uint denoiser_di_active; float denoiser_di_factor, denoiser_gi_factor; } param{shared, .5f, gi_factor};
-    struct Aux { Uint plane; };
-    auto prefix_aux = [&](Uint) { return Aux{dominant}; };
+    auto prefix_aux = [&](Uint) {
+        ReSTIRGIPrefixAux aux;
+        restir_gi::pt_prefix_aux_store_controls(aux, dominant, true);
+        return aux;
+    };
     GpuBuffer<Float4> diffuse, specular, restir_gi_prefix_stable_;
     auto native_reblur_storage = [&] { return restir_gi::NativeReblurStorage{&diffuse, &specular, nullptr, 1}; };
     struct DirectSignals { Float4 diffuse, specular, bypass; };
@@ -192,7 +307,9 @@ void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f,
 }
 int main() {
     using restir_gi::native_reblur_merge_direct;
+    check_prefix_headers();
     check_composition();
+    check_aux();
     const Float4 gi{2,2,2,10}, di{6,6,6,3};
     // The weighted radiances are 4 and 3. Distances must not be scaled by the user factors.
     expect(native_reblur_merge_direct(gi, di, .5f, 2.f), {7,7,7,7});
@@ -217,13 +334,15 @@ int main() {
 }
 '''
     compile_run(program.replace('__HELPERS__', helpers).replace('__STORAGE__', storage)
-                .replace('__FINAL__', final).replace('__CONSTANTS__', constants)
+                .replace('__AUX__', aux).replace('__AUX_HELPERS__', aux_helpers).replace('__FILL__', fill)
+                .replace('__FINAL__', final).replace('__CONSTANTS__', constants).replace('__CODEC__', codec)
                 .replace('__COMPOSE_PARAMS__', compose_params).replace('__COMPOSE__', compose),
                 'shared-reblur-signals')
 
 
 if __name__ == '__main__':
     try:
+        test_shared_raw_radiance_policy()
         test_shared_reblur_settings()
         test_shared_reblur_signals()
     except SkipTest as reason:

@@ -82,6 +82,7 @@ struct Values3 {
 struct SurfacePoint {
     Values3 pos,ng;
     SurfacePoint*operator->(){return this;}const SurfacePoint*operator->()const{return this;}
+    Float3 position()const{return pos.as_vec3();}
     Float3 normal()const{return ng.as_vec3();}void set_normal(Float3 n){ng.set(n);}
     bool valid()const{return dot(normal(),normal())!=0;}void set_position(Float3 p){pos.set(p);}
 };
@@ -163,26 +164,45 @@ void jacobian_test(){
 namespace proposal_test {
 struct Float4 {Float3 wi;float w;Float3 xyz()const{return wi;}};
 Float4 make_float4(float x,float y,float z,float w){return{{x,y,z},w};}
+Float4 make_float4(Float3 xyz,float w){return{xyz,w};}
 using GISampleVar=GISample;
+__CANDIDATE_STORAGE__
+struct ReSTIRGICandidateVar {Values3 ng,Lo;};
+static_assert(sizeof(ReSTIRGICandidate)+sizeof(Float4)==40,"fresh candidate + proposal ABI");
 __CANDIDATE_RESULT__
 template<class T>struct Buffer {T value;int reads{};T read(uint){++reads;return value;}};
 void check(){
     CandidateTraceResult empty;
     Buffer<Float4> restir_gi_proposals_{empty.proposal};
-    Buffer<GISample> samples_{empty.sample};
+    Buffer<ReSTIRGICandidateVar> samples_{empty.sample};
     struct {Float3 pos;} receiver{{1,2,3}};
     auto candidate=[&](uint index) __CANDIDATE_LOAD__;
     require(candidate(0).M==1 && !samples_.reads,"a rejected draw still counts");
     restir_gi_proposals_.value.w=0;
     require(candidate(0).M==0 && !samples_.reads,"a skipped pixel must not read stale samples");
-    restir_gi_proposals_.value={{0,1,0},.25f};
+    GISample raw;
+    raw.Lo.set({.1234567f,123456.75f,1.e-8f});
+    auto publish=[&](){
+        CandidateTraceResult output;
+        output.set(raw,make_float4(0,1,0,.25f));
+        restir_gi_proposals_.value=output.proposal;
+        samples_.value=output.sample;
+    };
+    publish();
     auto miss=candidate(0);
     require(miss.weight==4 && miss.sample.sp.pos[1]==50002 && miss.sample.sp.normal().y==-1,
             "a miss must reconstruct the endpoint from direction and retain inverse PDF");
-    samples_.value.sp.set_normal({1,0,0});
-    samples_.value.sp.set_position({4,5,6});
+    require(miss.sample.Lo.values==raw.Lo.values,"miss radiance must retain full precision before reuse");
+    raw.sp.set_normal({.1234567f,-.9876543f,.1f});
+    raw.sp.set_position({-0.f,5.000001f,600000.25f});
+    publish();
     auto hit=candidate(0);
-    require(hit.sample.sp.pos[1]==5 && hit.sample.sp.normal().x==1,"keep a real endpoint");
+    require(hit.weight==4 && hit.M==1 && hit.age==0 && hit.sample.age==0,"fresh hit mass, PDF and age");
+    for(uint i=0;i<3;++i){
+        require(bits(hit.sample.sp.pos[i])==bits(raw.sp.pos[i]),"keep the exact endpoint, not the direction");
+        require(bits(hit.sample.sp.ng[i])==bits(raw.sp.ng[i]),"preserve normal before reuse quantization");
+        require(bits(hit.sample.Lo[i])==bits(raw.Lo[i]),"preserve incident radiance before reuse quantization");
+    }
     std::cout<<"PASS ReSTIR GI proposal mass, inverse PDF and endpoint selection\n";
 }
 }
@@ -423,6 +443,7 @@ def _binary():
     header = HEADER.read_text(encoding='utf-8-sig')
     program = SHIM.replace('__PRODUCTION_HELPERS__', helpers)
     result = HEADER.with_name('restir_gi_candidate.h').read_text(encoding='utf-8-sig')
+    program = program.replace('__CANDIDATE_STORAGE__', _struct(result, 'ReSTIRGICandidate'))
     program = program.replace('__CANDIDATE_RESULT__', _struct(result, 'CandidateTraceResult'))
     candidate = body(source, 'ReSTIRGIReservoirVar ReSTIRGI::candidate(')[1]
     # Exercise the actual proposal and endpoint logic before normal / radiance quantization.

@@ -126,13 +126,12 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     Uint dominant_plane = 3u;
     // Camera receivers have unit throughput. Fill supplies the sampled
     // throughput only for receivers reached through a delta prefix.
-    aux.prefix_throughput = make_float4(1.f);
-    aux.plane = 3u;
+    pt_prefix_aux_init(aux);
     Float3 stable = make_float3(0.f);
     // Plane zero is consumed immediately. Only a split needs the queue.
     auto first_plane = make_pt_plane(camera, Float3{make_float3(1.f)}, Uint{0u}, Float{0.f},
                                      Uint{1u}, Bool{true}, Bool{true}, Float{1.f}, identity());
-    Uint limit = min(env.integrator()->runtime_suffix_depth() + 1u, 5u);
+    Uint limit = min(env.integrator()->runtime_suffix_depth() + 1u, PrefixVertexLimit);
     auto trace_plane = [&](const Uint &plane, bool camera_plane) {
         auto queued = camera_plane ? first_plane : storage.read(plane);
         Float4x4 matrix = unpack_transform(queued);
@@ -282,7 +281,6 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
             header[plane] = branch;
             $if(gi_prefix_receiver_eligible(hit->is_hit(), consumed, has_remainder) && (dominant_plane == 3u || dominant)) {
                 dominant_plane = plane;
-                aux.plane = plane;
                 aux.di_throughput = standard_r11(beta);
                 if (motion_camera) {
                     aux.packed_motion = pack_motion(*motion_camera, virtual_point, previous_virtual_point);
@@ -318,7 +316,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
         $for(Uint child = 0u; child < 2u; ++child) { trace_plane(child + 1u, false); };
     };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
-    aux.prefix_throughput.w = cast<float>(first_reflection_covered_by_di);
+    pt_prefix_aux_store_controls(aux, dominant_plane, first_reflection_covered_by_di);
     storage.headers.write(dispatch_id(), header);
     return make_float4(zero_if_nan_inf(stable), 0.f);
 }

@@ -175,7 +175,8 @@ void ReBLUR::compile() noexcept {
 #endif
         };
         auto publish_prefix = [&] {
-            auto guide = restir_gi::load_pt_reblur_guide(p.prepared_prefix, p.prepared_headers, p.prepared_motion_y,
+            auto guide = restir_gi::load_pt_reblur_guide(p.prepared_prefix,
+                restir_gi::PrefixHeaders{p.prepared_headers}, p.prepared_motion_y,
                 Uint2{dispatch_idx().xy()}, Uint2{p.size}, Uint{p.prepared_plane}, [&](const Uint &instance) -> Uint {
                     // Only the full diagnostic guide stores material identity.
                     if constexpr (compact) return Uint{0u};

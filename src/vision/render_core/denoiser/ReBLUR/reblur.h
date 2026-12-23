@@ -29,7 +29,7 @@ struct GuideParam {
     ocarina::Buffer<float4> diffuse, specular;
     ocarina::Buffer<Guide> prepared_guides;
     ocarina::Buffer<ReSTIRGIPrefixPlane> prepared_prefix;
-    ocarina::Buffer<uint4> prepared_headers;
+    ocarina::Buffer<uint2> prepared_headers;
     ocarina::Buffer<float> prepared_motion_y;
     uint prepared_plane{};
     uint2 size{};
