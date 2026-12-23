@@ -1,7 +1,7 @@
 // A real GPU regression for separating direct and indirect transport in ReSTIR.
 // A lone diffuse triangle in a constant environment has no indirect paths:
 // every BSDF continuation leaves the triangle and immediately hits the sky.
-#include "vision_restir_scene.h"
+#include "../support/vision_test_scene.h"
 #include "base/integral/integrator.h"
 #include "base/mgr/global.h"
 #include "base/mgr/pipeline.h"
@@ -244,6 +244,56 @@ void write_file(const fs::path& path, const std::string& contents) {
     expect(bool(output), "could not write the ReSTIR estimator fixture");
 }
 
+vision::DataWrap scene_description(bool direct, bool reuse = false) {
+    auto scene = vision::DataWrap::parse(R"({
+      "scene": {
+        "camera": {"type":"thin_lens", "param": {
+          "fov_y":45, "lens_radius":0,
+          "filter":{"type":"box"},
+          "transform":{"type":"look_at", "param": {
+            "position":[0,0,0], "target_pos":[0,0,-1], "up":[0,1,0]
+          }}
+        }},
+        "materials":[{"type":"principled_bsdf","name":"receiver","param":{"color":[0.8,0.8,0.8],"subsurface_weight":0,"roughness":1,"spec_tint":[0,0,0]}}],
+        "shapes":[{"type":"model", "param": {
+          "fn":"receiver.obj", "material":"receiver", "normalize_to_unit_bounds":false
+        }}],
+        "lights":[{"type":"spherical", "param": {
+          "color":{"channels":"xyz", "node":{"type":"number", "param":{"value":[1,1,1]}}},
+          "scale":1
+        }}]
+      },
+      "render": {
+        "sampler":{"type":"independent", "param":{"spp":1}},
+        "light_sampler":{"type":"uniform"},
+        "integrator":{"type":"rt", "param": {
+          "max_depth":3, "min_depth":3,
+          "direct": {
+            "M_light":8, "M_bsdf":1,
+            "temporal":{"open":false}, "spatial":{"open":false}
+          },
+          "indirect": {
+            "temporal":{"open":false}, "spatial":{"open":false}
+          }
+        }}
+      },
+      "pipeline":{"type":"fixed", "param": {
+        "frame_buffer":{"type":"normal", "param":{"resolution":[16,16]}}
+      }},
+      "output":{"spp":0, "save_exit":false, "denoise":false, "fn":"unused.exr"}
+    })");
+    // The rt integrator owns its DI/GI ScreenBuffers, rather than publishing
+    // them in FrameBuffer::direct_lighting()/indirect_lighting(). Its public
+    // scene switches select exactly one channel in the production combine pass.
+    auto& parameters = scene["render"]["integrator"]["param"];
+    parameters["direct"]["open"] = direct;
+    parameters["direct"]["max_recursion"] = 1u;
+    parameters["indirect"]["open"] = !direct;
+    parameters["indirect"]["temporal"]["open"] = reuse;
+    parameters["indirect"]["spatial"]["open"] = reuse;
+    return scene;
+}
+
 struct ChannelStats {
     double sum{};
     float max_abs{};
@@ -369,7 +419,7 @@ int main(int argc, char **argv) {
         static auto device = ocarina::Device{};
         vision::Global::instance().set_device(&device);
         vision::Global::instance().set_scene_path(fixture);
-        const auto direct_pipeline = Corona::Tests::make_vision_test_pipeline(Corona::Tests::restir_test_scene(true), fixture);
+        const auto direct_pipeline = Corona::Tests::make_vision_test_pipeline(scene_description(true), fixture);
         expect(bool(direct_pipeline), "could not import direct-channel fixture");
         if (std::getenv("VISION_TEST_STORAGE_RESTORE_ONLY")) {
             direct_pipeline->prepare();
@@ -398,7 +448,7 @@ int main(int argc, char **argv) {
                "stabilizing the raw primary ray must not freeze stochastic lighting samples");
         expect(direct.mean() > 0.05, "DI must illuminate the receiver under the white environment");
 
-        const auto indirect_pipeline = Corona::Tests::make_vision_test_pipeline(Corona::Tests::restir_test_scene(false), fixture);
+        const auto indirect_pipeline = Corona::Tests::make_vision_test_pipeline(scene_description(false), fixture);
         expect(bool(indirect_pipeline), "could not import indirect-channel fixture");
         const auto indirect = render_channel(*indirect_pipeline);
         std::cout << "indirect_mean=" << indirect.mean() << " indirect_max=" << indirect.max_abs
@@ -406,7 +456,7 @@ int main(int argc, char **argv) {
         expect(indirect.max_abs <= 1e-6f,
                "GI must exclude an initial BSDF miss to the environment: this scene has zero indirect transport");
         check_primary_sampling_modes(*indirect_pipeline);
-        const auto reused_pipeline = Corona::Tests::make_vision_test_pipeline(Corona::Tests::restir_test_scene(false, true), fixture);
+        const auto reused_pipeline = Corona::Tests::make_vision_test_pipeline(scene_description(false, true), fixture);
         expect(bool(reused_pipeline), "could not import the GI null-history fixture");
         const auto reused = render_channel(*reused_pipeline);
         std::cout << "reused_indirect_mean=" << reused.mean() << " reused_indirect_max=" << reused.max_abs << '\n';
@@ -420,7 +470,7 @@ int main(int argc, char **argv) {
         // The rear triangle is behind the camera, so it contributes only through GI.
         write_file(fixture / "bounce.obj",
                    "v -4 -4 1\nv 0 4 1\nv 4 -4 1\nvn 0 0 -1\nf 1//1 2//1 3//1\n");
-        auto bounce_scene = Corona::Tests::restir_test_scene(false, true);
+        auto bounce_scene = scene_description(false, true);
         bounce_scene["render"]["integrator"]["param"]["indirect"]["backend"] = "restir_gi";
         auto bounce = bounce_scene["scene"]["shapes"][0];
         bounce["param"]["fn"] = "bounce.obj";

@@ -6,9 +6,9 @@ spawn_ray_to template, so red reports geometry/range errors, not missing symbols
 from functools import lru_cache
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import pytest
-from _restir_cpu import compile_program
 from test_shadow_ray_endpoint import extract_function
 
 ROOT=Path(__file__).resolve().parents[3]
@@ -53,13 +53,7 @@ RayVar make_ray(Float3 p,Float3 w,float t){return{make_float4(p,0),make_float4(w
 __OFFSET__
 struct Interaction{Float3 pos,ng;
  static Float3 custom_offset_ray_origin(Float3 p,Float3 n,Float3 w){return offset_ray_origin(p,n*select(dot(n,w)>0,1.f,-1.f));}};
-struct LightPrimitives {
-    struct Primitive { uint w{}; };
-    Primitive entries[3]{};
-    Primitive read(uint index, bool) const { return entries[index]; }
-};
-struct Context{uint environment_index=2;bool has_two_sided_emitters=false;LightPrimitives light_primitives;};
-struct Surface{Float3 position;};
+struct Context{uint environment_index=2;};struct Surface{Float3 position;};
 struct LightEvalContext{Float3 pos,ng;float PDF_pos;};
 struct TriangleSample{Float3 direction{};float distance{};Float3 radiance{};float pdf{};Float3 target{};bool infinite=false;bool delta=false;};
 constexpr float environment_ray_distance=1e16f;
@@ -93,13 +87,6 @@ void payload(){Context c;Surface s{{-9358.03125f,6908.1474609375f,4564.739257812
  require(!sample.infinite,"area point must stay finite");
  auto reconstructed=s.position+sample.direction*sample.distance;
  require(std::abs(reconstructed.x-point.pos.x)>.0001f,"float32 witness must expose a roundtrip error larger than endpoint epsilon");
- point.ng=-point.ng;
- c.has_two_sided_emitters=true;
- require(evaluate_light_point(c,1u,{1,2,3},point,s).pdf==0.f,"one-sided light emitted from the back");
- c.light_primitives.entries[1].w=two_sided_emission;
- auto back=evaluate_light_point(c,1u,{1,2,3},point,s);
- require(back.pdf==sample.pdf&&back.target.x==point.pos.x&&back.target.y==point.pos.y&&back.target.z==point.pos.z,
-         "two-sided emitter changed the finite endpoint or conditional PDF");
  auto env=evaluate_light_point(c,2u,{1,2,3},{{.6f,.8f,0},{},.25f},s);
  require(env.infinite,"environment identity must be explicit in local payload");}
 int main(int argc,char**argv){try{std::string mode=argv[1];if(mode=="late")late_blocker();else if(mode=="offset")offset_target();else if(mode=="env")environment();else if(mode=="near")near_segment();else if(mode=="zero")zero_segment();else payload();std::cout<<"PASS production shadow "<<mode<<'\n';return 0;}catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}
@@ -112,8 +99,7 @@ def executable():
     horizon=(ROOT/'Horizon/src/dsl/types/rtx.h').read_text(encoding='utf-8-sig')
     common=(ROOT/'src/vision/render_core/integrator/restir/di/common.h').read_text(encoding='utf-8-sig')
     offset=extract_function(horizon,'inline float3 offset_ray_origin(')
-    sidedness=next(line for line in common.splitlines() if line.startswith('inline constexpr uint two_sided_emission '))
-    evaluate=sidedness+'\n'+extract_function(common,'[[nodiscard]] inline TriangleSample evaluate_light_point(')
+    evaluate=extract_function(common,'[[nodiscard]] inline TriangleSample evaluate_light_point(')
     if HEADER.exists():
         header=HEADER.read_text(encoding='utf-8-sig')
         parts=re.findall(r'inline constexpr float \w+\s*=\s*[^;]+;',header)
@@ -127,10 +113,11 @@ def executable():
                'RayVar test_finite(Float3 p,Float3 q){return spawn_ray_to(p,Float3{},q);}',
                'RayVar test_visibility(const Interaction&it,Float3 target,bool){return spawn_ray_to(it.pos,it.ng,target);}']
     program=SHIM.replace('__OFFSET__',offset).replace('__EVALUATE_POINT__',evaluate).replace('__BUILDERS__','\n'.join(parts))
-    TEMP.mkdir(parents=True,exist_ok=True)
-    cpp,exe=TEMP/'shadow.cpp',TEMP/'shadow.exe'
-    cpp.write_text(program,encoding='utf-8')
-    compile_program(cpp,exe)
+    compiler=shutil.which('g++')
+    if not compiler:pytest.skip('g++ required for production geometry fixture')
+    TEMP.mkdir(parents=True,exist_ok=True);cpp=TEMP/'shadow.cpp';exe=TEMP/'shadow.exe';cpp.write_text(program)
+    built=subprocess.run([compiler,'-std=c++20','-O0',str(cpp),'-o',str(exe)],capture_output=True,text=True)
+    assert built.returncode==0,built.stdout+built.stderr
     return exe
 
 

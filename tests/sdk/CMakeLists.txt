@@ -3,8 +3,6 @@ target_compile_features(corona_sdk_api_smoke PRIVATE c_std_11)
 set_target_properties(corona_sdk_api_smoke PROPERTIES LINKER_LANGUAGE CXX)
 target_link_libraries(corona_sdk_api_smoke PRIVATE corona::sdk)
 add_test(NAME SdkCApiSmoke COMMAND corona_sdk_api_smoke)
-# Horizon locates Slang builtins beside the process executable.
-corona_use_vision_test_runtime(corona_sdk_api_smoke)
 
 if(NOT CORONA_SDK_SHARED)
 target_link_libraries(corona_sdk_api_smoke PRIVATE CoronaEngine)
@@ -57,9 +55,6 @@ if(COMMAND corona_resource_copy_runtime_dlls)
 endif()
 add_test(NAME SdkCApiThreadsTests COMMAND corona_sdk_c_api_threads_tests)
 set_tests_properties(SdkCApiThreadsTests PROPERTIES TIMEOUT 120)
-# Horizon resolves its Slang builtins relative to the host executable. PATH
-# alone cannot make the runtime assets visible to an SDK client.
-corona_use_vision_test_runtime(corona_sdk_c_api_tests corona_sdk_c_api_threads_tests)
 set(_corona_c_api_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
 if(EXISTS "${_corona_c_api_model}")
     add_test(NAME SdkCApiModelTests COMMAND corona_sdk_c_api_tests "${_corona_c_api_model}")
@@ -70,12 +65,19 @@ endif()
 
 # SHARED SDK: 测试只能链接 DLL，不能再链静态 CoronaEngine（否则进程里有两份引擎状态）。
 if(CORONA_SDK_SHARED)
-    # Ninja can leave the import library unchanged when only DLL code changes.
-    set_property(TARGET corona_sdk_api_smoke
-                 APPEND PROPERTY LINK_DEPENDS "$<TARGET_FILE:corona_sdk>")
-    add_custom_command(TARGET corona_sdk_api_smoke POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                "$<TARGET_FILE:corona_sdk>" "$<TARGET_FILE_DIR:corona_sdk_api_smoke>")
+    get_property(_corona_sdk_test_targets DIRECTORY PROPERTY TESTS)
+    get_property(_corona_sdk_exes DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(_t IN LISTS _corona_sdk_exes)
+        get_target_property(_libs ${_t} LINK_LIBRARIES)
+        if(_libs)
+            list(REMOVE_ITEM _libs CoronaEngine)
+            set_target_properties(${_t} PROPERTIES LINK_LIBRARIES "${_libs}")
+        endif()
+        add_custom_command(TARGET ${_t} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:corona_sdk>" "$<TARGET_FILE_DIR:${_t}>"
+        )
+    endforeach()
 endif()
 
 if(CORONA_SDK_SHARED AND MSVC)
@@ -308,14 +310,6 @@ target_link_libraries(corona_sdk_animation_tests PRIVATE corona::sdk CoronaEngin
 corona_resource_copy_runtime_dlls(corona_sdk_animation_tests)
 add_test(NAME SdkAnimationTests COMMAND corona_sdk_animation_tests)
 set_tests_properties(SdkAnimationTests PROPERTIES TIMEOUT 180)
-
-# Stage every scene host with the same runtime as the C ABI consumers above.
-corona_use_vision_test_runtime(
-    corona_sdk_c_api_scene_tests corona_sdk_engine_tests corona_sdk_scene_tests
-    corona_sdk_python_smoke_tests corona_sdk_editor_signal_tests corona_sdk_engine_dag_tests
-    corona_sdk_multi_scene_tests corona_sdk_model_reuse_tests corona_sdk_camera_tests
-    corona_sdk_material_tests corona_sdk_scene_threads_tests corona_sdk_environment_audio_tests
-    corona_sdk_mechanics_tests corona_sdk_physics_fall_tests corona_sdk_animation_tests)
 
 # The public headers must compile for a consumer that has ktm and nothing else.
 add_executable(corona_sdk_header_consumer consumer.cpp)

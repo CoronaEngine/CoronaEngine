@@ -132,11 +132,6 @@ list(SORT _corona_payload COMPARE STRING CASE INSENSITIVE)
 set(_corona_dest_dirs)
 foreach(_relative IN LISTS _corona_payload)
     get_filename_component(_relative_dir "${_relative}" DIRECTORY)
-    # CMake drops an empty first list item. Keep root-level executables and
-    # DLLs in a named group even when they sort before all subdirectories.
-    if(_relative_dir STREQUAL "")
-        set(_relative_dir ".")
-    endif()
     string(MD5 _key "${_relative_dir}")
     if(NOT DEFINED _corona_files_${_key})
         set(_corona_files_${_key} "")

@@ -1,7 +1,6 @@
 #include "dsl/dsl.h"
 #include "gpu_runtime/printer_counter.h"
 #include "gpu_runtime/scene_data.h"
-#include "vision_queue_interop.h"
 #ifdef _WIN32
 #include "math/ktm_bridge.h"
 #include <windows.h>
@@ -16,6 +15,14 @@
 #include <string_view>
 
 void check_shader_comment_identity();
+
+namespace binding_test {
+struct WriteParams {
+    ocarina::Buffer<unsigned> data;
+    unsigned increment;
+};
+}
+VISION_GPU_PARAMS(binding_test, WriteParams, data, increment) {};
 
 namespace {
 using namespace ocarina;
@@ -140,6 +147,48 @@ void check_compute_early_return(Device &device, Stream &stream) {
            "a bare compute return must exit only the matching invocation");
     std::cout << "PASS: compute early return exits only the matching invocation\n";
     check_profiled_dispatch(device, stream, shader);
+}
+
+void check_shared_submission(Device &device) {
+    auto vision = device.create_stream();
+    auto buffer = device.create_buffer<uint>(3, "shared dispatch slice");
+    auto middle = buffer.view(1, 1);
+    Kernel kernel = [](binding_test::WriteParamsVar p) {
+        p.data.write(0u, p.data.read(0u) + p.increment);
+    };
+    auto shader = device.compile(kernel, "vision_shared_dispatch");
+    uint initial[] = {11u, 41u, 22u};
+    auto upload = buffer.upload(initial);
+    initial[1] = 0;
+    auto owner = std::make_shared<int>(1);
+    std::weak_ptr<int> lifetime = owner;
+    vision << std::move(upload) << shader({middle.descriptor(), 1u}).dispatch(1u)
+           << retain_until_complete(std::move(owner)) << commit();
+    expect(!lifetime.expired(), "submission must hold resources until completion");
+
+    // Helicon consumes the EDSL allocation directly through the engine queue.
+    HardwareBuffer checked(1u, sizeof(uint), HardwareBuffer::Usage::StorageBuffer);
+    auto allocation = buffer.native();
+    EmbeddedShader::ArrayProxy<uint32_t> input(allocation), output(checked);
+    EmbeddedShader::CompilerOption options;
+    options.compileGLSL = false;
+    options.compileHLSL = false;
+    ComputePipeline verify([&] { output[0] = input[1] + input[1]; }, ktm::uvec3(1), options);
+    Corona::Gpu::Queue engine;
+    const auto produced = vision.last_submission();
+    engine.wait(produced);
+    auto done = engine << verify(1u) << Corona::Gpu::commit();
+    vision.wait(done);
+    uint result[3]{}, doubled{};
+    vision << buffer.download(result) << synchronize() << commit();
+    Corona::Gpu::Queue::wait_completed(done);
+    Corona::Gpu::Queue::wait_completed(produced);
+    expect(checked.copyToData(&doubled, sizeof(doubled)) && doubled == 84u,
+           "Helicon must wait for the Vision write to the shared buffer");
+    expect(result[0] == 11u && result[1] == 42u && result[2] == 22u,
+           "queued upload and structured buffer arguments must preserve slice offsets");
+    expect(lifetime.expired(), "completion must release retained owners");
+    std::cout << "PASS: Vision and engine exchange one GPU allocation across queues\n";
 }
 
 void check_printer_counter(Device &device) {
@@ -434,7 +483,7 @@ int main(int argc, char **argv) {
         auto device = Device{};
         auto stream = device.create_stream();
         check_compute_early_return(device, stream);
-        binding_test::check_shared_submission(device);
+        check_shared_submission(device);
         check_printer_counter(device);
         check_uniform_capture(device, stream);
         check_registered_buffer_identity(device, stream);

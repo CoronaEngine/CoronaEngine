@@ -7,19 +7,18 @@ float edge(float2 a, float2 b, float2 p) {
 }
 
 [shader("fragment")]
-void main(float4 pixel : SV_Position, nointerpolation uint triangle : TEXCOORD0,
-          out float4 outColor : SV_Target0) {
+void main(float4 pixel : SV_Position, uint primitive : SV_PrimitiveID, out float4 outColor : SV_Target0) {
     // Overlay coverage uses the model transform. Its texture projection uses the
     // camera's orthographic view, as in the original follow-camera resolve.
     float2 screen[3], uv[3];
     float3 inverseW;
     [unroll] for (uint i = 0; i < 3; ++i) {
-        uint vertex = vertexWord(3 * triangle + i);
-        float3 world = mul(overlay.model, float4(positionAt(vertex), 1)).xyz;
+        uint* vertex = pullVertex(3 * primitive + i, 0);
+        float3 world = mul(overlay.model, float4(*(float3*)vertex, 1)).xyz;
         float4 clip = mul(overlay.viewProjection, float4(world, 1));
         inverseW[i] = 1 / clip.w;
         screen[i] = (clip.xy / clip.w * 0.5 + 0.5) * overlay.extent;
-        uv[i] = uvAt(vertex);
+        uv[i] = *(float2*)(vertex + 6);
     }
     float area = edge(screen[0], screen[1], screen[2]);
     outColor = 0;

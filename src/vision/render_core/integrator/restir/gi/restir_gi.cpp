@@ -1,6 +1,5 @@
 #include "restir_gi.h"
 #include "../denoiser_signals.h"
-#include "../reuse_math.h"
 #include "restir_gi_boiling.h"
 #include "restir_gi_candidate.h"
 #include "restir_gi_lights.h"
@@ -503,7 +502,11 @@ void ReSTIRGI::compile_spatial() noexcept {
                 });
                 if (bias_correction >= 1u) {
                     Float pi = selected_target, sum = selected_target * cast<float>(input.M);
-                    restir_gi::visit_accepted_neighbors(mask, [&](const Uint &i) {
+                    // Visit the accepted neighbors in the original ascending order.
+                    $loop {
+                        $if(mask == 0u) { $break; };
+                        Uint i = ocarina::firstbitlow(mask);
+                        mask &= mask - 1u;
                         Int2 p = neighbor_pixel(i);
                         Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
                         auto neighbor_surface = read_pt_surface(n, frame);
@@ -517,7 +520,7 @@ void ReSTIRGI::compile_spatial() noexcept {
                         }
                         pi = select(selected == cast<int>(i), p_hat, pi);
                         sum += p_hat * cast<float>(neighbor.M);
-                    });
+                    };
                     restir_gi::finalize(result, pi, sum * selected_target);
                 } else {
                     restir_gi::finalize(result, 1.f, selected_target * cast<float>(result.M));

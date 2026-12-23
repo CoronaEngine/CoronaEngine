@@ -6,8 +6,6 @@ corona_add_system(optics
     SOURCES
         optics_system.cpp
         vision_settings.cpp
-        follow_camera.cpp
-        follow_camera.h
         hardware.h
         vision/vision_material_adapter.cpp
         vision/vision_material_adapter.h
@@ -38,9 +36,7 @@ corona_add_system(optics
         ${CMAKE_SOURCE_DIR}/src/vision
 )
 
-# Only link the Vision runtime here. The engine assembles the full set of
-# dynamically loaded plugins, while standalone consumers select their plugins.
-# Keep vision-main private: Vision bundles its own
+# vision-all_libs is linked PRIVATEly here on purpose: vision bundles its own
 # copy of Dear ImGui v1.80 under src/vision/ext/window/imgui and exposes it via
 # PUBLIC include directories on vision-window-imgui. If propagated transitively
 # to CoronaEngine, that include path is searched before build/_deps/imgui-src
@@ -48,8 +44,7 @@ corona_add_system(optics
 # headers that depend on newer types such as ImGuiViewport (C2061). The optics
 # system's public headers only forward-declare Vision types, so PRIVATE linkage
 # is sufficient.
-target_link_libraries(corona_optics_system PRIVATE vision-main)
-corona_use_stages(corona_optics_system optics follow)
+target_link_libraries(corona_optics_system PRIVATE vision-all_libs)
 
 # The OpticsSystem translation unit exceeds MSVC's default COFF
 # section limit in Debug builds. Restrict /bigobj to that compiler and source
@@ -60,3 +55,9 @@ if(MSVC)
         PROPERTIES COMPILE_OPTIONS "/bigobj"
     )
 endif()
+
+helicon_compile_shaders(corona_optics_system
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../common/raster_geometry.slang" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/follow_camera.slang"
+    RASTER_PAIRS shaders/follow_camera.pipeline.hpp shaders/follow_camera_vert.slang shaders/follow_camera_frag.slang
+    OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated_shaders"
+)

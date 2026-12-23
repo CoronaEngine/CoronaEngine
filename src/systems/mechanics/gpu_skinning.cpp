@@ -2,6 +2,11 @@
 #include "gpu_performance.h"
 #include "gpu_compute_pipeline.h"
 
+#include <Codegen/BuiltinVariate.h>
+#include <Codegen/ControlFlows.h>
+#include <Codegen/CustomLibrary.h>
+#include <Codegen/TypeAlias.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -15,8 +20,9 @@
 namespace Corona::Systems {
 namespace {
 
-using namespace ocarina;
+using namespace EmbeddedShader;
 
+constexpr std::uint32_t kThreads = 64;
 constexpr std::uint32_t kVertexFloats = 8;
 constexpr std::uint32_t kBoundsFloats = 6;
 constexpr std::uint32_t kBoundsFanIn = 8;
@@ -42,145 +48,194 @@ void write_buffer(const HardwareBuffer& buffer, std::span<const std::byte> bytes
     }
 }
 
-// Column-major affine palette, four influences per vertex. Preserve the
-// eight-float vertex layout so the output is also a render/collision input.
+// These proxies hold back-pointers used by auto-binding. Keep this object at a
+// stable address, and keep its HardwareBuffer members alive through recording.
 struct SkinKernel {
-    MechanicsKernel<Buffer<float>, Buffer<uint>, Buffer<float>, Buffer<float>,
-                    Buffer<float>, uint, uint> pipeline;
+    HardwareBuffer bind_buffer, id_buffer, weight_buffer, palette_buffer;
+    HardwareBuffer output_buffer;
+    EmbeddedShader::Array<float> bind_vertices;
+    EmbeddedShader::Array<std::uint32_t> bone_ids;
+    EmbeddedShader::Array<float> bone_weights;
+    EmbeddedShader::Array<float> palette;
+    EmbeddedShader::Array<float> output;
+    Uint vertex_count;
+    Uint bone_count;
+    Uint palette_base;
+    ComputePipeline<> pipeline;
 
     SkinKernel() {
-        pipeline.compile("mechanics-skin", [](BufferVar<float> bind_vertices, BufferVar<uint> bone_ids,
-                                             BufferVar<float> bone_weights, BufferVar<float> palette,
-                                             BufferVar<float> output, Uint bone_count, Uint palette_base) {
-            Uint vertex = dispatch_id();
-            Uint vbase;
-            vbase = vertex * Uint(kVertexFloats);
-            Float bx, by, bz, bnx, bny, bnz;
-            bx = bind_vertices.read(vbase, false);
-            by = bind_vertices.read(vbase + 1u, false);
-            bz = bind_vertices.read(vbase + 2u, false);
-            bnx = bind_vertices.read(vbase + 3u, false);
-            bny = bind_vertices.read(vbase + 4u, false);
-            bnz = bind_vertices.read(vbase + 5u, false);
-            Float px, py, pz, total;
-            px = 0.0f; py = 0.0f; pz = 0.0f;
-            total = 0.0f;
-            std::array<Float, 9> linear;
-            for (auto& component : linear) component = 0.0f;
+        vertex_count.as_push_constant();
+        bone_count.as_push_constant();
+        palette_base.as_push_constant();
+        auto shader = [&] {
+            Uint vertex;
+            vertex = dispatchThreadID()->x;
+            $IF(vertex < vertex_count) {
+                Uint vbase;
+                vbase = vertex * Uint(kVertexFloats);
+                Float bx, by, bz, bnx, bny, bnz;
+                bx = bind_vertices[vbase];
+                by = bind_vertices[vbase + Uint(1u)];
+                bz = bind_vertices[vbase + Uint(2u)];
+                bnx = bind_vertices[vbase + Uint(3u)];
+                bny = bind_vertices[vbase + Uint(4u)];
+                bnz = bind_vertices[vbase + Uint(5u)];
+                Float px, py, pz, total;
+                px = 0.0f; py = 0.0f; pz = 0.0f;
+                total = 0.0f;
+                std::array<Float, 9> linear;
+                for (auto& component : linear) component = 0.0f;
 
-            // A C++ loop intentionally emits four independent AST blocks.
-            for (std::uint32_t influence = 0; influence < 4; ++influence) {
-                Uint wi, id;
-                wi = vertex * 4u + Uint(influence);
-                id = bone_ids.read(wi, false);
-                Float weight;
-                weight = bone_weights.read(wi, false);
-                // Negative CPU IDs are stored as UINT_MAX (or another
-                // out-of-range uint), so this also rejects negative IDs.
-                $if((id < bone_count) && (weight > 0.0f)) {
-                    Uint m;
-                    m = (palette_base + id) * 16u;
-                    Float m0, m1, m2, m4, m5, m6, m8, m9, m10;
-                    Float m12, m13, m14;
-                    m0 = palette.read(m, false); m1 = palette.read(m + 1u, false);
-                    m2 = palette.read(m + 2u, false); m4 = palette.read(m + 4u, false);
-                    m5 = palette.read(m + 5u, false); m6 = palette.read(m + 6u, false);
-                    m8 = palette.read(m + 8u, false); m9 = palette.read(m + 9u, false);
-                    m10 = palette.read(m + 10u, false);
-                    m12 = palette.read(m + 12u, false);
-                    m13 = palette.read(m + 13u, false);
-                    m14 = palette.read(m + 14u, false);
-                    px = px + weight * m12;
-                    py = py + weight * m13;
-                    pz = pz + weight * m14;
-                    linear[0] = linear[0] + weight * m0;
-                    linear[1] = linear[1] + weight * m1;
-                    linear[2] = linear[2] + weight * m2;
-                    linear[3] = linear[3] + weight * m4;
-                    linear[4] = linear[4] + weight * m5;
-                    linear[5] = linear[5] + weight * m6;
-                    linear[6] = linear[6] + weight * m8;
-                    linear[7] = linear[7] + weight * m9;
-                    linear[8] = linear[8] + weight * m10;
-                    total = total + weight;
+                // A C++ loop intentionally emits four independent AST blocks.
+                // Helicon's unfinished runtime-loop macros are not used.
+                for (std::uint32_t influence = 0; influence < 4; ++influence) {
+                    Uint wi, id;
+                    wi = vertex * Uint(4u) + Uint(influence);
+                    id = bone_ids[wi];
+                    Float weight;
+                    weight = bone_weights[wi];
+                    // Negative CPU IDs are stored as UINT_MAX (or another
+                    // out-of-range uint), so this also rejects negative IDs.
+                    $IF((id < bone_count) && (weight > Float(0.0f))) {
+                        Uint m;
+                        m = (palette_base + id) * Uint(16u);
+                        Float m0, m1, m2, m4, m5, m6, m8, m9, m10;
+                        Float m12, m13, m14;
+                        m0 = palette[m]; m1 = palette[m + Uint(1u)];
+                        m2 = palette[m + Uint(2u)]; m4 = palette[m + Uint(4u)];
+                        m5 = palette[m + Uint(5u)]; m6 = palette[m + Uint(6u)];
+                        m8 = palette[m + Uint(8u)]; m9 = palette[m + Uint(9u)];
+                        m10 = palette[m + Uint(10u)];
+                        m12 = palette[m + Uint(12u)];
+                        m13 = palette[m + Uint(13u)];
+                        m14 = palette[m + Uint(14u)];
+                        px = px + weight * m12;
+                        py = py + weight * m13;
+                        pz = pz + weight * m14;
+                        linear[0] = linear[0] + weight * m0;
+                        linear[1] = linear[1] + weight * m1;
+                        linear[2] = linear[2] + weight * m2;
+                        linear[3] = linear[3] + weight * m4;
+                        linear[4] = linear[4] + weight * m5;
+                        linear[5] = linear[5] + weight * m6;
+                        linear[6] = linear[6] + weight * m8;
+                        linear[7] = linear[7] + weight * m9;
+                        linear[8] = linear[8] + weight * m10;
+                        total = total + weight;
+                    }
                 }
-            }
-            Float ox, oy, oz, onx, ony, onz;
-            ox = bx; oy = by; oz = bz;
-            onx = bnx; ony = bny; onz = bnz;
-            $if(total > 0.0f) {
-                // Reuse the blended linear transform already needed by
-                // normals instead of transforming the position four times.
-                ox = (linear[0]*bx + linear[3]*by + linear[6]*bz + px) / total;
-                oy = (linear[1]*bx + linear[4]*by + linear[7]*bz + py) / total;
-                oz = (linear[2]*bx + linear[5]*by + linear[8]*bz + pz) / total;
-                // The inverse transpose of the blended affine transform
-                // preserves perpendicular normals under nonuniform scaling
-                // and shear. Normalization cancels the determinant magnitude.
-                Float c0, c1, c2, c3, c4, c5, c6, c7, c8, determinant;
-                c0 = linear[4]*linear[8]-linear[5]*linear[7];
-                c1 = linear[5]*linear[6]-linear[3]*linear[8];
-                c2 = linear[3]*linear[7]-linear[4]*linear[6];
-                c3 = linear[7]*linear[2]-linear[8]*linear[1];
-                c4 = linear[8]*linear[0]-linear[6]*linear[2];
-                c5 = linear[6]*linear[1]-linear[7]*linear[0];
-                c6 = linear[1]*linear[5]-linear[2]*linear[4];
-                c7 = linear[2]*linear[3]-linear[0]*linear[5];
-                c8 = linear[0]*linear[4]-linear[1]*linear[3];
-                determinant = linear[0]*c0 + linear[1]*c1 + linear[2]*c2;
-                Float nx, ny, nz;
-                nx = c0*bnx+c3*bny+c6*bnz;
-                ny = c1*bnx+c4*bny+c7*bnz;
-                nz = c2*bnx+c5*bny+c8*bnz;
-                $if(determinant < 0.0f) { nx = -nx; ny = -ny; nz = -nz; }
-                Float length;
-                length = sqrt(nx * nx + ny * ny + nz * nz);
-                $if(length > 1.0e-8f) {
-                    Float inverse;
-                    inverse = 1.0f / length;
-                    onx = nx * inverse; ony = ny * inverse; onz = nz * inverse;
+                Float ox, oy, oz, onx, ony, onz;
+                ox = bx; oy = by; oz = bz;
+                onx = bnx; ony = bny; onz = bnz;
+                $IF(total > Float(0.0f)) {
+                    // Reuse the blended linear transform already needed by
+                    // normals instead of transforming the position four times.
+                    ox = (linear[0]*bx + linear[3]*by + linear[6]*bz + px) / total;
+                    oy = (linear[1]*bx + linear[4]*by + linear[7]*bz + py) / total;
+                    oz = (linear[2]*bx + linear[5]*by + linear[8]*bz + pz) / total;
+                    // The inverse transpose of the blended affine transform
+                    // preserves perpendicular normals under nonuniform scaling
+                    // and shear. Normalization cancels the determinant magnitude.
+                    Float c0, c1, c2, c3, c4, c5, c6, c7, c8, determinant;
+                    c0 = linear[4]*linear[8]-linear[5]*linear[7];
+                    c1 = linear[5]*linear[6]-linear[3]*linear[8];
+                    c2 = linear[3]*linear[7]-linear[4]*linear[6];
+                    c3 = linear[7]*linear[2]-linear[8]*linear[1];
+                    c4 = linear[8]*linear[0]-linear[6]*linear[2];
+                    c5 = linear[6]*linear[1]-linear[7]*linear[0];
+                    c6 = linear[1]*linear[5]-linear[2]*linear[4];
+                    c7 = linear[2]*linear[3]-linear[0]*linear[5];
+                    c8 = linear[0]*linear[4]-linear[1]*linear[3];
+                    determinant = linear[0]*c0 + linear[1]*c1 + linear[2]*c2;
+                    Float nx, ny, nz;
+                    nx = c0*bnx+c3*bny+c6*bnz;
+                    ny = c1*bnx+c4*bny+c7*bnz;
+                    nz = c2*bnx+c5*bny+c8*bnz;
+                    $IF(determinant < Float(0.0f)) { nx = -nx; ny = -ny; nz = -nz; }
+                    Float length;
+                    length = sqrt(nx * nx + ny * ny + nz * nz);
+                    $IF(length > Float(1.0e-8f)) {
+                        Float inverse;
+                        inverse = Float(1.0f) / length;
+                        onx = nx * inverse; ony = ny * inverse; onz = nz * inverse;
+                    }
                 }
+                output[vbase] = ox;
+                output[vbase + Uint(1u)] = oy;
+                output[vbase + Uint(2u)] = oz;
+                output[vbase + Uint(3u)] = onx;
+                output[vbase + Uint(4u)] = ony;
+                output[vbase + Uint(5u)] = onz;
+                output[vbase + Uint(6u)] = bind_vertices[vbase + Uint(6u)];
+                output[vbase + Uint(7u)] = bind_vertices[vbase + Uint(7u)];
             }
-            output.write(vbase, ox, false);
-            output.write(vbase + 1u, oy, false);
-            output.write(vbase + 2u, oz, false);
-            output.write(vbase + 3u, onx, false);
-            output.write(vbase + 4u, ony, false);
-            output.write(vbase + 5u, onz, false);
-            output.write(vbase + 6u, bind_vertices.read(vbase + 6u, false), false);
-            output.write(vbase + 7u, bind_vertices.read(vbase + 7u, false), false);
-        });
+        };
+        pipeline = make_compute_pipeline(shader, ktm::uvec3(kThreads, 1, 1));
+    }
+
+    void bind(const HardwareBuffer& vertices, const HardwareBuffer& ids,
+              const HardwareBuffer& weights, const HardwareBuffer& matrices,
+              const HardwareBuffer& destination,
+              std::uint32_t vertices_size, std::uint32_t matrices_size,
+              std::uint32_t matrices_base) {
+        bind_buffer = vertices; id_buffer = ids; weight_buffer = weights;
+        palette_buffer = matrices; output_buffer = destination;
+        bind_vertices = bind_buffer; bone_ids = id_buffer; bone_weights = weight_buffer;
+        palette = palette_buffer; output = output_buffer;
+        vertex_count = vertices_size; bone_count = matrices_size;
+        palette_base = matrices_base;
     }
 };
 
-// Each invocation reduces up to eight records, first from vertices and then
-// from alternating bounds buffers. Only the final six floats are read back.
+// Fixed eight-way multi-dispatch reduction avoids shared-memory/barrier/atomic
+// features missing from this EDSL, while reducing both launch count and scratch
+// traffic compared with a binary reduction. The host loop only generates AST.
 struct BoundsKernel {
-    MechanicsKernel<Buffer<float>, Buffer<float>, uint> pipeline;
+    HardwareBuffer source_buffer, destination_buffer;
+    EmbeddedShader::Array<float> source;
+    EmbeddedShader::Array<float> destination;
+    Uint count;
+    ComputePipeline<> pipeline;
 
     explicit BoundsKernel(bool vertices = false) {
-        pipeline.compile(vertices ? "mechanics-vertex-bounds" : "mechanics-reduce-bounds",
-                         [vertices](BufferVar<float> source, BufferVar<float> destination, Uint count) {
-            Uint index = dispatch_id();
-            Uint first = index * kBoundsFanIn;
-            const auto stride = vertices ? kVertexFloats : kBoundsFloats;
-            Uint a = first * stride;
-            Uint out = index * kBoundsFloats;
-            for (std::uint32_t axis = 0; axis < 3; ++axis) {
-                const auto upper = axis + (vertices ? 0u : 3u);
-                Float low = source.read(a + axis, false);
-                Float high = source.read(a + upper, false);
-                for (std::uint32_t lane = 1; lane < kBoundsFanIn; ++lane) {
-                    $if(first + lane < count) {
-                        Uint b = a + lane * stride;
-                        low = min(low, source.read(b + axis, false));
-                        high = max(high, source.read(b + upper, false));
+        count.as_push_constant();
+        auto shader = [&] {
+            Uint index;
+            index = dispatchThreadID()->x;
+            Uint first;
+            first = index * Uint(kBoundsFanIn);
+            $IF(first < count) {
+                Uint a, out;
+                const auto stride = vertices ? 8u : kBoundsFloats;
+                a = first * Uint(stride);
+                out = index * Uint(kBoundsFloats);
+                for (std::uint32_t axis = 0; axis < 3; ++axis) {
+                    Float low, high;
+                    low = source[a + Uint(axis)];
+                    high = source[a + Uint(axis + (vertices ? 0u : 3u))];
+                    for (std::uint32_t lane = 1; lane < kBoundsFanIn; ++lane) {
+                        $IF(first + Uint(lane) < count) {
+                            Uint b;
+                            b = a + Uint(lane * stride);
+                            Float other_low, other_high;
+                            other_low = source[b + Uint(axis)];
+                            other_high = source[b + Uint(axis + (vertices ? 0u : 3u))];
+                            low = min(low, other_low);
+                            high = max(high, other_high);
+                        }
                     }
+                    destination[out + Uint(axis)] = low;
+                    destination[out + Uint(axis + 3u)] = high;
                 }
-                destination.write(out + axis, low, false);
-                destination.write(out + axis + 3u, high, false);
             }
-        });
+        };
+        pipeline = make_compute_pipeline(shader, ktm::uvec3(kThreads, 1, 1));
+    }
+
+    void bind(const HardwareBuffer& input, const HardwareBuffer& output,
+              std::uint32_t input_count) {
+        source_buffer = input; destination_buffer = output;
+        source = source_buffer; destination = destination_buffer; count = input_count;
     }
 };
 
@@ -255,12 +310,6 @@ struct MeshCache {
 
 }  // namespace
 
-#ifdef CORONA_MECHANICS_EMBED_SPIRV
-void precompile_skinning() {
-    SkinKernel{}; BoundsKernel{true}; BoundsKernel{};
-}
-#endif
-
 struct GpuSkinningPipeline::Impl {
     SkinKernel skin;
     BoundsKernel vertex_bounds{true};
@@ -333,8 +382,8 @@ std::vector<GpuSkinningPipeline::Result> GpuSkinningPipeline::update_batch(
             if (request.vertices.size() != request.weights.size()) {
                 throw std::invalid_argument("GPU skinning weights must match vertex count");
             }
-            if (request.vertices.size() > UINT32_MAX / kVertexFloats) {
-                throw std::invalid_argument("GPU skinning vertices exceed uint32 buffer indexing");
+            if (request.vertices.size() > std::size_t(kThreads) * 65535u) {
+                throw std::invalid_argument("GPU skinning vertex count exceeds one-dimensional dispatch limit");
             }
             if (request.output_target && request.output_target.getElementCount() * request.output_target.getElementSize() != request.vertices.size_bytes())
                 throw std::invalid_argument("GPU skinning output size differs from the mesh");
@@ -407,18 +456,22 @@ std::vector<GpuSkinningPipeline::Result> GpuSkinningPipeline::update_batch(
                     stream << cached.upload_ids.copyTo(cached.ids, 0, 0, id_bytes);
                     stream << cached.upload_weights.copyTo(cached.weights, 0, 0, weight_bytes);
                 }
-                impl_->skin.pipeline.record(stream, cached.vertex_count, cached.bind, cached.ids,
-                                            cached.weights, impl_->palette, cached.output,
-                                            item.bone_count, item.palette_base);
+                impl_->skin.bind(cached.bind, cached.ids, cached.weights, impl_->palette,
+                                 cached.output, cached.vertex_count,
+                                 item.bone_count, item.palette_base);
+                GpuPerformance::record_dispatch();
+                stream << impl_->skin.pipeline((cached.vertex_count + kThreads - 1u) / kThreads, 1);
 
+                impl_->vertex_bounds.bind(cached.output, cached.bounds[0], cached.vertex_count);
                 std::uint32_t count = (cached.vertex_count + kBoundsFanIn - 1u) / kBoundsFanIn;
-                impl_->vertex_bounds.pipeline.record(stream, count, cached.output, cached.bounds[0],
-                                                     cached.vertex_count);
+                GpuPerformance::record_dispatch();
+                stream << impl_->vertex_bounds.pipeline((count + kThreads - 1u) / kThreads, 1);
                 unsigned source = 0;
                 while (count > 1u) {
+                    impl_->reduce.bind(cached.bounds[source], cached.bounds[1u - source], count);
                     const std::uint32_t output_count = (count + kBoundsFanIn - 1u) / kBoundsFanIn;
-                    impl_->reduce.pipeline.record(stream, output_count, cached.bounds[source],
-                                                  cached.bounds[1u - source], count);
+                    GpuPerformance::record_dispatch();
+                    stream << impl_->reduce.pipeline((output_count + kThreads - 1u) / kThreads, 1);
                     source = 1u - source;
                     count = output_count;
                 }

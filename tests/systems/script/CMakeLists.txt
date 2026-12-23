@@ -51,15 +51,5 @@ target_include_directories(corona_python_path_config_tests PRIVATE
 target_link_libraries(corona_python_path_config_tests PRIVATE nlohmann_json::nlohmann_json)
 add_test(NAME PythonPathConfigTests COMMAND corona_python_path_config_tests)
 
-# These fixtures initialize CPython directly. Unlike the packaged hosts
-# they don't deploy a private stdlib. Resolve it from the matching interpreter
-# rather than from the current working directory or an unrelated system Python.
-include(corona_python_layout)
-corona_python_layout(_test_python_home _test_stdlib _test_ext)
-if(EXISTS "${_test_python_home}/${_test_stdlib}/encodings/__init__.py")
-    set_tests_properties(PythonDynamicBindingTests PythonValueTests PROPERTIES
-        ENVIRONMENT "PYTHONHOME=${_test_python_home}")
-endif()
-
 # 夹具写在 TEMP 时会被本机策略拒绝，统一指到构建目录。
 corona_tests_use_local_temp()

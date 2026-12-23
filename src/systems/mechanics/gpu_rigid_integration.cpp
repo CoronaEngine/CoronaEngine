@@ -3,6 +3,10 @@
 #include "gpu_compute_pipeline.h"
 
 #include <Horizon.h>
+#include <Codegen/BuiltinVariate.h>
+#include <Codegen/ControlFlows.h>
+#include <Codegen/CustomLibrary.h>
+#include <Codegen/TypeAlias.h>
 
 #include <algorithm>
 #include <cmath>
@@ -10,15 +14,11 @@
 #include <limits>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 
 namespace Corona::Systems {
 namespace {
-using ocarina::BufferVar;
-using ocarina::Float;
-using ocarina::Uint;
-using ocarina::dispatch_id;
-using Floats = ocarina::Buffer<float>;
-using UInts = ocarina::Buffer<std::uint32_t>;
+using namespace EmbeddedShader;
 constexpr std::uint32_t threads = 64;
 constexpr std::uint32_t velocity_words = 7, pose_words = 16, resident_pose_words = 10;
 static_assert(GpuRigidIntegrationPipeline::max_bodies <= threads * 65535u);
@@ -28,210 +28,186 @@ static_assert(sizeof(GpuRigidIntegrationPipeline::VelocityResult) == 6 * sizeof(
 static_assert(sizeof(GpuRigidIntegrationPipeline::PoseResult) == 7 * sizeof(float));
 static_assert(sizeof(GpuRigidIntegrationPipeline::PoseVelocityResult) == 13 * sizeof(float));
 
+template <class T>
+struct Binding {
+    HardwareBuffer handle;
+    EmbeddedShader::Array<T> values;
+    void bind(const HardwareBuffer& value) {
+        handle = value;
+        values = handle;
+    }
+};
+using Floats = Binding<float>;
+using UInts = Binding<std::uint32_t>;
+
 void clamp_velocity(std::array<Float, 3>& velocity, const Float& limit) {
     Float squared;
     squared = velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2];
-    $if(squared > limit * limit) {
+    $IF(squared > limit * limit) {
         Float scale;
         scale = limit / sqrt(squared);
         for (auto& component : velocity) component = component * scale;
-    };
+    }
 }
 
 struct VelocityKernel {
-    template<class... Source>
-    using Program = MechanicsKernel<Floats, UInts, Floats, std::uint32_t,
-                                    float, float, float, float, float, float, float, Source...>;
-    Program<> host;
-    Program<Floats> resident;
-
-    VelocityKernel() {
-        host.compile("mechanics-velocity-host", [](
-            BufferVar<float> input, BufferVar<std::uint32_t> flags, BufferVar<float> output,
-            Uint count, Float dt, Float gx, Float gy, Float gz, Float rotation, Float linear, Float angular) {
-            emit(input, flags, output, count, dt, gx, gy, gz, rotation, linear, angular);
-        });
-        resident.compile("mechanics-velocity-resident", [](
-            BufferVar<float> input, BufferVar<std::uint32_t> flags, BufferVar<float> output,
-            Uint count, Float dt, Float gx, Float gy, Float gz, Float rotation, Float linear, Float angular,
-            BufferVar<float> velocities) {
-            emit(input, flags, output, count, dt, gx, gy, gz, rotation, linear, angular, &velocities);
-        });
-    }
-
-    // Only the resident specialization takes a separate velocity buffer.
-    static void emit(const BufferVar<float>& input, const BufferVar<std::uint32_t>& flags,
-                     BufferVar<float>& output, const Uint& count, const Float& dt,
-                     const Float& gravity_x, const Float& gravity_y, const Float& gravity_z,
-                     const Float& rot_factor, const Float& max_linear, const Float& max_angular,
-                     const BufferVar<float>* resident_velocities = nullptr) {
-        const bool resident = resident_velocities != nullptr;
-        Uint i = dispatch_id();
-        $if(i < count) {
-            Uint base, bits;
-            base = i * (resident ? 1u : velocity_words);
-            bits = flags.read(i, false);
-            std::array<Float, 3> v, w;
-            for (std::uint32_t a = 0; a < 3; ++a) {
-                if (resident) {
-                    v[a] = resident_velocities->read(i * 6u + a, false);
-                    w[a] = resident_velocities->read(i * 6u + a + 3u, false);
-                } else {
-                    v[a] = input.read(base + a, false);
-                    w[a] = input.read(base + a + 3u, false);
-                }
-            }
-            $if((bits & 256u) != 0u) {
-                for (std::uint32_t a = 0; a < 3; ++a) { v[a] = 0.0f; w[a] = 0.0f; }
-            };
-            $if((bits & 2u) == 0u) {
-                $if((bits & 1u) != 0u) {
-                    Float exponent, damping, linear_scale, angular_base, angular_scale;
-                    exponent = dt * 60.0f;
-                    damping = input.read(base + (resident ? 0u : 6u), false);
-                    linear_scale = 1.0f;
-                    angular_scale = 1.0f;
-                    // Vulkan pow(0,0) is undefined. CPU std::pow returns 1;
-                    // retain that behavior explicitly for a zero timestep.
-                    $if(dt > 0.0f) {
-                        linear_scale = 0.0f;
-                        $if(damping > 0.0f) { linear_scale = pow(damping, exponent); };
-                        angular_base = max(damping * rot_factor, 0.9f);
-                        angular_scale = pow(angular_base, exponent);
-                    };
-                    for (auto& component : v) component = component * linear_scale;
-                    v[0] = v[0] + gravity_x * dt;
-                    v[1] = v[1] + gravity_y * dt;
-                    v[2] = v[2] + gravity_z * dt;
-                    for (auto& component : w) component = component * angular_scale;
-                    // Axis locks follow the original speed clamp, so a
-                    // locked component still contributes to its magnitude.
-                    clamp_velocity(v, max_linear);
-                    clamp_velocity(w, max_angular);
-                };
+    Floats input, output, resident_velocities;
+    UInts flags;
+    Uint count;
+    Float dt, gravity_x, gravity_y, gravity_z, rot_factor, max_linear, max_angular;
+    ComputePipeline<> pipeline;
+    explicit VelocityKernel(bool resident = false) {
+        count.as_push_constant();
+        dt.as_push_constant();
+        gravity_x.as_push_constant();
+        gravity_y.as_push_constant();
+        gravity_z.as_push_constant();
+        rot_factor.as_push_constant();
+        max_linear.as_push_constant();
+        max_angular.as_push_constant();
+        pipeline = make_compute_pipeline([&, resident] {
+            Uint i;
+            i = dispatchThreadID()->x;
+            $IF(i < count) {
+                Uint base, bits;
+                base = i * Uint(resident ? 1u : velocity_words);
+                bits = flags.values[i];
+                std::array<Float, 3> v, w;
                 for (std::uint32_t a = 0; a < 3; ++a) {
-                    $if((bits & (1u << (a + 2u))) != 0u) { v[a] = 0.0f; };
-                    $if((bits & (1u << (a + 5u))) != 0u) { w[a] = 0.0f; };
+                    if (resident) {
+                        v[a] = resident_velocities.values[i * Uint(6u) + Uint(a)];
+                        w[a] = resident_velocities.values[i * Uint(6u) + Uint(a + 3u)];
+                    } else {
+                        v[a] = input.values[base + Uint(a)];
+                        w[a] = input.values[base + Uint(a + 3u)];
+                    }
                 }
-            };
-            for (std::uint32_t a = 0; a < 3; ++a) {
-                output.write(i * 6u + a, v[a], false);
-                output.write(i * 6u + a + 3u, w[a], false);
+                $IF((bits & Uint(256u)) != Uint(0u)) {
+                    for (std::uint32_t a = 0; a < 3; ++a) { v[a] = 0.0f; w[a] = 0.0f; }
+                }
+                $IF((bits & Uint(2u)) == Uint(0u)) {
+                    $IF((bits & Uint(1u)) != Uint(0u)) {
+                        Float exponent, damping, linear_scale, angular_base, angular_scale;
+                        exponent = dt * Float(60.0f);
+                        damping = input.values[base + Uint(resident ? 0u : 6u)];
+                        linear_scale = 1.0f;
+                        angular_scale = 1.0f;
+                        // Vulkan pow(0,0) is undefined. CPU std::pow returns 1;
+                        // retain that behavior explicitly for a zero timestep.
+                        $IF(dt > Float(0.0f)) {
+                            linear_scale = 0.0f;
+                            $IF(damping > Float(0.0f)) { linear_scale = pow(damping, exponent); }
+                            angular_base = max(damping * rot_factor, Float(0.9f));
+                            angular_scale = pow(angular_base, exponent);
+                        }
+                        for (auto& component : v) component = component * linear_scale;
+                        v[0] = v[0] + gravity_x * dt;
+                        v[1] = v[1] + gravity_y * dt;
+                        v[2] = v[2] + gravity_z * dt;
+                        for (auto& component : w) component = component * angular_scale;
+                        // Axis locks follow the original speed clamp, so a
+                        // locked component still contributes to its magnitude.
+                        clamp_velocity(v, max_linear);
+                        clamp_velocity(w, max_angular);
+                    }
+                    for (std::uint32_t a = 0; a < 3; ++a) {
+                        $IF((bits & Uint(1u << (a + 2u))) != Uint(0u)) { v[a] = 0.0f; }
+                        $IF((bits & Uint(1u << (a + 5u))) != Uint(0u)) { w[a] = 0.0f; }
+                    }
+                }
+                for (std::uint32_t a = 0; a < 3; ++a) {
+                    output.values[i * Uint(6u) + Uint(a)] = v[a];
+                    output.values[i * Uint(6u) + Uint(a + 3u)] = w[a];
+                }
             }
-        };
+        }, ktm::uvec3(threads, 1, 1));
     }
 };
 
 struct PoseKernel {
-    template<class... Extra>
-    using Program = MechanicsKernel<Floats, UInts, Floats, std::uint32_t, float, Extra...>;
-    Program<> host;
-    Program<Floats, UInts> resident, prediction;
-    Program<Floats, UInts, Floats, UInts> scatter;
-
-    PoseKernel() {
-        host.compile("mechanics-pose-host", [](BufferVar<float> input, BufferVar<std::uint32_t> flags,
-                                                BufferVar<float> output, Uint count, Float dt) {
-            emit(input, flags, output, count, dt, true);
-        });
-        auto compile_resident = [](auto& program, const char* name, bool pose_only) {
-            program.compile(name, [pose_only](
-                BufferVar<float> input, BufferVar<std::uint32_t> flags, BufferVar<float> output,
-                Uint count, Float dt, BufferVar<float> velocities, BufferVar<std::uint32_t> indices) {
-                emit(input, flags, output, count, dt, pose_only, &velocities, &indices);
-            });
-        };
-        compile_resident(resident, "mechanics-pose-resident", false);
-        compile_resident(prediction, "mechanics-pose-predict", true);
-        scatter.compile("mechanics-pose-scatter", [](
-            BufferVar<float> input, BufferVar<std::uint32_t> flags, BufferVar<float> output,
-            Uint count, Float dt, BufferVar<float> velocities, BufferVar<std::uint32_t> indices,
-            BufferVar<float> projected, BufferVar<std::uint32_t> destinations) {
-            emit(input, flags, output, count, dt, true, &velocities, &indices, &projected, &destinations);
-        });
-    }
-
-    // Optional pointers exist only while building the AST. Each kernel exposes
-    // exactly the buffers it consumes and never binds a placeholder descriptor.
-    static void emit(const BufferVar<float>& input, const BufferVar<std::uint32_t>& flags,
-                     BufferVar<float>& output, const Uint& count, const Float& dt, bool pose_only,
-                     const BufferVar<float>* resident_velocities = nullptr,
-                     const BufferVar<std::uint32_t>* velocity_indices = nullptr,
-                     BufferVar<float>* projected_velocities = nullptr,
-                     const BufferVar<std::uint32_t>* destination_indices = nullptr) {
-        const bool resident = resident_velocities != nullptr;
-        const bool scatter = projected_velocities != nullptr;
-        Uint i = dispatch_id();
-        $if(i < count) {
-            Uint base, bits;
-            base = i * (resident ? resident_pose_words : pose_words);
-            bits = flags.read(i, false);
-            std::array<Float, 3> position;
-            std::array<Float, 4> q;
-            for (std::uint32_t a = 0; a < 3; ++a) position[a] = input.read(base + a, false);
-            for (std::uint32_t a = 0; a < 4; ++a) q[a] = input.read(base + a + 3u, false);
-            std::array<Float, 3> linear, angular;
-            if (resident) {
-                Uint velocity_base;
-                velocity_base = velocity_indices->read(i, false) * 6u;
-                for (std::uint32_t a = 0; a < 3; ++a) {
-                    linear[a] = resident_velocities->read(velocity_base + a, false);
-                    angular[a] = resident_velocities->read(velocity_base + a + 3u, false);
-                    $if((bits & 128u) != 0u) {
-                        $if((bits & (1u << (a + 1u))) != 0u) { linear[a] = 0.0f; };
-                        $if((bits & (1u << (a + 4u))) != 0u) { angular[a] = 0.0f; };
-                    };
+    Floats input, output;
+    Floats resident_velocities, projected_velocities;
+    UInts flags, velocity_indices, destination_indices;
+    Uint count;
+    Float dt;
+    ComputePipeline<> pipeline;
+    explicit PoseKernel(bool resident = false, bool scatter = false, bool pose_only = false) {
+        count.as_push_constant();
+        dt.as_push_constant();
+        pipeline = make_compute_pipeline([&, resident, scatter, pose_only] {
+            Uint i;
+            i = dispatchThreadID()->x;
+            $IF(i < count) {
+                Uint base, bits;
+                base = i * Uint(resident ? resident_pose_words : pose_words);
+                bits = flags.values[i];
+                std::array<Float, 3> position;
+                std::array<Float, 4> q;
+                for (std::uint32_t a = 0; a < 3; ++a) position[a] = input.values[base + Uint(a)];
+                for (std::uint32_t a = 0; a < 4; ++a) q[a] = input.values[base + Uint(a + 3u)];
+                std::array<Float, 3> linear, angular;
+                if (resident) {
+                    Uint velocity_base;
+                    velocity_base = velocity_indices.values[i] * Uint(6u);
+                    for (std::uint32_t a = 0; a < 3; ++a) {
+                        linear[a] = resident_velocities.values[velocity_base + Uint(a)];
+                        angular[a] = resident_velocities.values[velocity_base + Uint(a + 3u)];
+                        $IF((bits & Uint(128u)) != Uint(0u)) {
+                            $IF((bits & Uint(1u << (a + 1u))) != Uint(0u)) { linear[a] = 0.0f; }
+                            $IF((bits & Uint(1u << (a + 4u))) != Uint(0u)) { angular[a] = 0.0f; }
+                        }
+                    }
+                } else {
+                    for (std::uint32_t a = 0; a < 3; ++a) {
+                        linear[a] = input.values[base + Uint(a + 7u)];
+                        angular[a] = input.values[base + Uint(a + 10u)];
+                    }
                 }
-            } else {
-                for (std::uint32_t a = 0; a < 3; ++a) {
-                    linear[a] = input.read(base + a + 7u, false);
-                    angular[a] = input.read(base + a + 10u, false);
+                $IF((bits & Uint(1u)) != Uint(0u)) {
+                    std::array<Float, 3> omega;
+                    for (std::uint32_t a = 0; a < 3; ++a) {
+                        Float velocity, correction;
+                        velocity = linear[a];
+                        omega[a] = angular[a];
+                        correction = input.values[base + Uint(a + (resident ? 7u : 13u))];
+                        $IF((bits & Uint(1u << (a + 1u))) != Uint(0u)) {
+                            velocity = 0.0f;
+                            correction = 0.0f;
+                        }
+                        $IF((bits & Uint(1u << (a + 4u))) != Uint(0u)) { omega[a] = 0.0f; }
+                        position[a] = position[a] + velocity * dt;
+                        position[a] = position[a] + correction;
+                    }
+                    // KTM quat_mul: (0,omega_world) * q in xyzw storage order.
+                    // Compute every derivative before changing any component.
+                    std::array<Float, 4> dq;
+                    dq[0] = q[3] * omega[0] + omega[1] * q[2] - omega[2] * q[1];
+                    dq[1] = q[3] * omega[1] + omega[2] * q[0] - omega[0] * q[2];
+                    dq[2] = q[3] * omega[2] + omega[0] * q[1] - omega[1] * q[0];
+                    dq[3] = Float(0.0f) - omega[0] * q[0] - omega[1] * q[1] - omega[2] * q[2];
+                    for (std::uint32_t a = 0; a < 4; ++a) q[a] = q[a] + Float(0.5f) * dt * dq[a];
+                    Float inverse;
+                    inverse = Float(1.0f) / sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+                    for (auto& component : q) component = component * inverse;
                 }
-            }
-            $if((bits & 1u) != 0u) {
-                std::array<Float, 3> omega;
-                for (std::uint32_t a = 0; a < 3; ++a) {
-                    Float velocity, correction;
-                    velocity = linear[a];
-                    omega[a] = angular[a];
-                    correction = input.read(base + a + (resident ? 7u : 13u), false);
-                    $if((bits & (1u << (a + 1u))) != 0u) {
-                        velocity = 0.0f;
-                        correction = 0.0f;
-                    };
-                    $if((bits & (1u << (a + 4u))) != 0u) { omega[a] = 0.0f; };
-                    position[a] = position[a] + velocity * dt;
-                    position[a] = position[a] + correction;
-                }
-                // KTM quat_mul: (0,omega_world) * q in xyzw storage order.
-                // Compute every derivative before changing any component.
-                std::array<Float, 4> dq;
-                dq[0] = q[3] * omega[0] + omega[1] * q[2] - omega[2] * q[1];
-                dq[1] = q[3] * omega[1] + omega[2] * q[0] - omega[0] * q[2];
-                dq[2] = q[3] * omega[2] + omega[0] * q[1] - omega[1] * q[0];
-                dq[3] = 0.0f - omega[0] * q[0] - omega[1] * q[1] - omega[2] * q[2];
-                for (std::uint32_t a = 0; a < 4; ++a) q[a] = q[a] + 0.5f * dt * dq[a];
-                Float inverse;
-                inverse = 1.0f / sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-                for (auto& component : q) component = component * inverse;
-            };
-            const std::uint32_t output_words = resident && !scatter && !pose_only ? 13u : 7u;
-            for (std::uint32_t a = 0; a < 3; ++a) output.write(i * output_words + a, position[a], false);
-            for (std::uint32_t a = 0; a < 4; ++a) output.write(i * output_words + a + 3u, q[a], false);
-            if (scatter) {
-                Uint destination;
-                destination = destination_indices->read(i, false) * 6u;
-                for (std::uint32_t a = 0; a < 3; ++a) {
-                    projected_velocities->write(destination + a, linear[a], false);
-                    projected_velocities->write(destination + a + 3u, angular[a], false);
-                }
-            } else if (resident && !pose_only) {
-                for (std::uint32_t a = 0; a < 3; ++a) {
-                    output.write(i * output_words + a + 7u, linear[a], false);
-                    output.write(i * output_words + a + 10u, angular[a], false);
+                const std::uint32_t output_words = resident && !scatter && !pose_only ? 13u : 7u;
+                for (std::uint32_t a = 0; a < 3; ++a) output.values[i * Uint(output_words) + Uint(a)] = position[a];
+                for (std::uint32_t a = 0; a < 4; ++a) output.values[i * Uint(output_words) + Uint(a + 3u)] = q[a];
+                if (scatter) {
+                    Uint destination;
+                    destination = destination_indices.values[i] * Uint(6u);
+                    for (std::uint32_t a = 0; a < 3; ++a) {
+                        projected_velocities.values[destination + Uint(a)] = linear[a];
+                        projected_velocities.values[destination + Uint(a + 3u)] = angular[a];
+                    }
+                } else if (resident && !pose_only) {
+                    for (std::uint32_t a = 0; a < 3; ++a) {
+                        output.values[i * Uint(output_words) + Uint(a + 7u)] = linear[a];
+                        output.values[i * Uint(output_words) + Uint(a + 10u)] = angular[a];
+                    }
                 }
             }
-        };
+        }, ktm::uvec3(threads, 1, 1));
     }
 };
 
@@ -292,18 +268,25 @@ std::uint32_t velocity_flags(const GpuRigidIntegrationPipeline::VelocityInput& v
            (std::uint32_t(value.linear_lock & 7u) << 2u) | (std::uint32_t(value.angular_lock & 7u) << 5u) |
            (std::uint32_t(value.reset_velocity) << 8u);
 }
-}  // namespace
-
-#ifdef CORONA_MECHANICS_EMBED_SPIRV
-void precompile_rigid_integration() {
-    VelocityKernel{}; PoseKernel{};
+void set_velocity_params(VelocityKernel& kernel, const GpuRigidIntegrationPipeline::VelocityParams& params) {
+    kernel.dt = params.dt;
+    kernel.gravity_x = params.gravity[0];
+    kernel.gravity_y = params.gravity[1];
+    kernel.gravity_z = params.gravity[2];
+    kernel.rot_factor = params.rot_damping_factor;
+    kernel.max_linear = params.max_linear_speed;
+    kernel.max_angular = params.max_angular_speed;
 }
-#endif
+}  // namespace
 
 struct GpuRigidIntegrationPipeline::Impl {
     HardwareExecutor executor;
     VelocityKernel velocity;
+    VelocityKernel resident_velocity{true};
     PoseKernel pose;
+    PoseKernel resident_pose{true};
+    PoseKernel scatter_pose{true, true};
+    PoseKernel prediction_pose{true, false, true};
     Workspace input, flags, output, input_upload, flags_upload, readback;
     Workspace indices, indices_upload;
     Workspace destinations, destinations_upload;
@@ -351,8 +334,8 @@ struct GpuRigidIntegrationPipeline::Impl {
             throw std::runtime_error("GPU rigid integration upload failed");
         return staging.data;
     }
-    template<class Result, class Record>
-    std::vector<Result> run(const std::vector<float>& packed, const std::vector<std::uint32_t>& bits, Record&& record,
+    template <class Kernel, class Result>
+    std::vector<Result> run(Kernel& kernel, const std::vector<float>& packed, const std::vector<std::uint32_t>& bits,
                             std::span<const std::uint32_t> source_indices = {},
                             std::span<const std::uint32_t> destination_indices = {}, GpuSubmissionBatch* batch = nullptr) {
         Recording mutation{*this};
@@ -371,10 +354,12 @@ struct GpuRigidIntegrationPipeline::Impl {
         if (!source_indices.empty()) {
             indices.ensure(source_indices.size());
             staged_indices = stage(indices_upload, source_indices, batch);
+            if constexpr (std::is_same_v<Kernel, PoseKernel>) kernel.velocity_indices.bind(indices.data);
         }
         if (!destination_indices.empty()) {
             destinations.ensure(destination_indices.size());
             staged_destinations = stage(destinations_upload, destination_indices, batch);
+            scatter_pose.destination_indices.bind(destinations.data);
         }
         {
             Recording recording{*this};
@@ -391,7 +376,12 @@ struct GpuRigidIntegrationPipeline::Impl {
                 GpuPerformance::record_upload(destination_indices.size_bytes());
                 stream << staged_destinations.copyTo(destinations.data, 0, 0, destination_indices.size_bytes());
             }
-            record(stream, static_cast<std::uint32_t>(bits.size()));
+            kernel.input.bind(input.data);
+            kernel.flags.bind(flags.data);
+            kernel.output.bind(output.data);
+            kernel.count = static_cast<std::uint32_t>(bits.size());
+            GpuPerformance::record_dispatch();
+            stream << kernel.pipeline((bits.size() + threads - 1u) / threads, 1);
             GpuPerformance::record_readback(result_bytes);
             stream << output.data.copyTo(readback.data, 0, 0, result_bytes);
             finish(stream, batch);
@@ -402,8 +392,7 @@ struct GpuRigidIntegrationPipeline::Impl {
     }
     GpuRigidVelocityView run_resident_velocity(const std::vector<float>& damping,
                                               const std::vector<std::uint32_t>& bits,
-                                              const GpuRigidVelocityView& source, const VelocityParams& params,
-                                              GpuSubmissionBatch* batch) {
+                                              const GpuRigidVelocityView& source, GpuSubmissionBatch* batch) {
         Recording mutation{*this};
         if (batch) (void)batch->record(submission_state);
         if (batch && source.readiness) (void)batch->record(source.readiness);
@@ -420,10 +409,13 @@ struct GpuRigidIntegrationPipeline::Impl {
             stream << staged_input.copyTo(input.data, 0, 0, damping.size() * sizeof(float));
             GpuPerformance::record_upload(bits.size() * sizeof(std::uint32_t));
             stream << staged_flags.copyTo(flags.data, 0, 0, bits.size() * sizeof(std::uint32_t));
-            const auto n = static_cast<std::uint32_t>(bits.size());
-            velocity.resident.record(stream, n, input.data, flags.data, target.data, n, params.dt,
-                                     params.gravity[0], params.gravity[1], params.gravity[2], params.rot_damping_factor,
-                                     params.max_linear_speed, params.max_angular_speed, source.buffer);
+            resident_velocity.input.bind(input.data);
+            resident_velocity.flags.bind(flags.data);
+            resident_velocity.output.bind(target.data);
+            resident_velocity.resident_velocities.bind(source.buffer);
+            resident_velocity.count = static_cast<std::uint32_t>(bits.size());
+            GpuPerformance::record_dispatch();
+            stream << resident_velocity.pipeline((bits.size() + threads - 1u) / threads, 1);
             finish(stream, batch, false);
         }
         return {target.data, static_cast<std::uint32_t>(bits.size()), submission_state};
@@ -457,12 +449,9 @@ std::vector<GpuRigidIntegrationPipeline::VelocityResult> GpuRigidIntegrationPipe
         packed.push_back(value.damping);
         bits.push_back(velocity_flags(value));
     }
-    auto& p = *impl_;
-    return p.run<VelocityResult>(packed, bits, [&](HardwareExecutor& stream, std::uint32_t n) {
-        p.velocity.host.record(stream, n, p.input.data, p.flags.data, p.output.data, n, params.dt,
-                               params.gravity[0], params.gravity[1], params.gravity[2], params.rot_damping_factor,
-                               params.max_linear_speed, params.max_angular_speed);
-    });
+    auto& kernel = impl_->velocity;
+    set_velocity_params(kernel, params);
+    return impl_->run<VelocityKernel, VelocityResult>(kernel, packed, bits);
 }
 
 GpuRigidVelocityView GpuRigidIntegrationPipeline::update_velocities_device(
@@ -489,7 +478,8 @@ GpuRigidVelocityView GpuRigidIntegrationPipeline::update_velocities_device(
         damping.push_back(value.damping);
         bits.push_back(velocity_flags(value));
     }
-    return impl_->run_resident_velocity(damping, bits, source, params, batch);
+    set_velocity_params(impl_->resident_velocity, params);
+    return impl_->run_resident_velocity(damping, bits, source, batch);
 }
 
 std::vector<GpuRigidIntegrationPipeline::PoseResult> GpuRigidIntegrationPipeline::integrate_poses(
@@ -526,10 +516,8 @@ std::vector<GpuRigidIntegrationPipeline::PoseResult> GpuRigidIntegrationPipeline
         bits.push_back(std::uint32_t(value.advance) | (std::uint32_t(value.linear_lock & 7u) << 1u) |
                        (std::uint32_t(value.angular_lock & 7u) << 4u));
     }
-    auto& p = *impl_;
-    return p.run<PoseResult>(packed, bits, [&](HardwareExecutor& stream, std::uint32_t n) {
-        p.pose.host.record(stream, n, p.input.data, p.flags.data, p.output.data, n, dt);
-    });
+    impl_->pose.dt = dt;
+    return impl_->run<PoseKernel, PoseResult>(impl_->pose, packed, bits);
 }
 
 namespace {
@@ -588,11 +576,9 @@ std::vector<GpuRigidIntegrationPipeline::PoseVelocityResult> GpuRigidIntegration
     impl_->usable();
     const auto data = pack_resident_poses(inputs, velocities, dt);
     if (inputs.empty()) return {};
-    auto& p = *impl_;
-    return p.run<PoseVelocityResult>(data.packed, data.bits, [&](HardwareExecutor& stream, std::uint32_t n) {
-        p.pose.resident.record(stream, n, p.input.data, p.flags.data, p.output.data, n, dt,
-                               velocities.buffer, p.indices.data);
-    }, data.indices);
+    impl_->resident_pose.dt = dt;
+    impl_->resident_pose.resident_velocities.bind(velocities.buffer);
+    return impl_->run<PoseKernel, PoseVelocityResult>(impl_->resident_pose, data.packed, data.bits, data.indices);
 }
 
 std::vector<GpuRigidIntegrationPipeline::PoseResult> GpuRigidIntegrationPipeline::predict_poses_from_velocities(
@@ -602,12 +588,10 @@ std::vector<GpuRigidIntegrationPipeline::PoseResult> GpuRigidIntegrationPipeline
     impl_->usable(batch);
     const auto data = pack_resident_poses(inputs, velocities, dt, batch);
     if (inputs.empty()) return {};
-    auto& p = *impl_;
+    impl_->prediction_pose.dt = dt;
+    impl_->prediction_pose.resident_velocities.bind(velocities.buffer);
     if (batch && velocities.readiness) (void)batch->record(velocities.readiness);
-    return p.run<PoseResult>(data.packed, data.bits, [&](HardwareExecutor& stream, std::uint32_t n) {
-        p.pose.prediction.record(stream, n, p.input.data, p.flags.data, p.output.data, n, dt,
-                                 velocities.buffer, p.indices.data);
-    }, data.indices, {}, batch);
+    return impl_->run<PoseKernel, PoseResult>(impl_->prediction_pose, data.packed, data.bits, data.indices, {}, batch);
 }
 
 std::vector<GpuRigidIntegrationPipeline::PoseResult> GpuRigidIntegrationPipeline::integrate_poses_to_velocities(
@@ -644,10 +628,9 @@ std::vector<GpuRigidIntegrationPipeline::PoseResult> GpuRigidIntegrationPipeline
     } mutation{destination.readiness};
     if (batch && source.readiness) (void)batch->record(source.readiness);
     if (batch && destination.readiness) (void)batch->record(destination.readiness);
-    auto& p = *impl_;
-    return p.run<PoseResult>(data.packed, data.bits, [&](HardwareExecutor& stream, std::uint32_t n) {
-        p.pose.scatter.record(stream, n, p.input.data, p.flags.data, p.output.data, n, dt,
-                              source.buffer, p.indices.data, destination.buffer, p.destinations.data);
-    }, data.indices, destination_indices, batch);
+    impl_->scatter_pose.dt = dt;
+    impl_->scatter_pose.resident_velocities.bind(source.buffer);
+    impl_->scatter_pose.projected_velocities.bind(destination.buffer);
+    return impl_->run<PoseKernel, PoseResult>(impl_->scatter_pose, data.packed, data.bits, data.indices, destination_indices, batch);
 }
 }  // namespace Corona::Systems

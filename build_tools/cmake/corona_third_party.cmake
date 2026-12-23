@@ -212,9 +212,7 @@ set(SDL_INSTALL_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CORONA_THIRD_PARTY_DIR}/sdl"
     "${CMAKE_BINARY_DIR}/third_party/sdl" EXCLUDE_FROM_ALL)
 
-# Embed the SDL ImGui objects in the host UI archive. A separate static
-# library can resolve symbols from Vision's private ImGui first on MSVC.
-add_library(corona-imgui OBJECT
+add_library(corona-imgui STATIC
     "${CORONA_THIRD_PARTY_DIR}/imgui/imgui.cpp"
     "${CORONA_THIRD_PARTY_DIR}/imgui/imgui_draw.cpp"
     "${CORONA_THIRD_PARTY_DIR}/imgui/imgui_tables.cpp"

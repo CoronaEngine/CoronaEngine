@@ -1,8 +1,4 @@
 #include <host/ui/vulk/vulkan_backend.h>
-#include <host/ui/ui_vertex.h>
-#include <systems/common/shader_layouts.h>
-#include "corona_spirv/ui_quad_vert.hpp"
-#include "corona_spirv/ui_quad_frag.hpp"
 #include <systems/display/display_frame_commands.h>
 #include <systems/display/display_surface_commands.h>
 
@@ -248,18 +244,7 @@ bool VulkanBackend::ensure_pipeline() {
         return true;
     }
 
-    using Raster = ::RasterPipeline<>;
-    using Format = Raster::VertexFormat;
-    Raster::RuntimeShader shader;
-    shader.vertex.assign(Spirv::ui_quad_vert.begin(), Spirv::ui_quad_vert.end());
-    shader.fragment.assign(Spirv::ui_quad_frag.begin(), Spirv::ui_quad_frag.end());
-    shader.uniformBytes = sizeof(Gpu::Stages::DrawUniforms);
-    shader.vertexStride = sizeof(UI::DrawVertex);
-    shader.vertexAttributes = {{0, offsetof(UI::DrawVertex, pos), Format::Float2},
-                               {1, offsetof(UI::DrawVertex, uv), Format::Float2},
-                               {2, offsetof(UI::DrawVertex, color), Format::Float4}};
-    pipeline_.emplace(std::move(shader), Raster::State{
-        .depthWrite = false, .blend = Raster::Blend::Alpha, .depthTest = false});
+    pipeline_.emplace(::RasterPipeline<>::State{.depthWrite=false});
     pipeline_ready_ = true;
     return pipeline_ready_;
 }

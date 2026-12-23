@@ -3,9 +3,10 @@
 Runs the real host offset implementation and Interaction two/three-argument
 wrappers. This is CPU FP32 evidence; rendering still validates GPU lowering.
 """
+import shutil
 import subprocess
 
-from _restir_cpu import ROOT, TEMP, body, compile_program
+from _restir_cpu import ROOT, TEMP, body
 
 
 def _definition(source, signature):
@@ -104,8 +105,11 @@ int main(){
     folder.mkdir(parents=True, exist_ok=True)
     cpp, exe = folder/'origin.cpp', folder/'origin.exe'
     cpp.write_text(program, encoding='utf-8')
+    compiler = shutil.which('g++') or shutil.which('clang++')
+    assert compiler, 'Candidate origin CPU check requires a C++ compiler'
     for optimization in ('-O0', '-O2'):
-        compile_program(cpp, exe, optimize=optimization == '-O2')
+        built = subprocess.run([compiler, '-std=c++20', optimization, str(cpp), '-o', str(exe)], capture_output=True, text=True)
+        assert built.returncode == 0, built.stdout+built.stderr
         checked = subprocess.run([str(exe)], capture_output=True, text=True)
         assert checked.returncode == 0, checked.stdout+checked.stderr
         print(optimization, checked.stdout, end='')

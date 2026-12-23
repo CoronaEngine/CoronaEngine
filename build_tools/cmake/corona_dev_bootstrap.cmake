@@ -37,7 +37,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/corona_venv.cmake")
 function(corona_dev_bootstrap)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
         "${CORONA_BUILD_TOOLS_DIR}/git_submodules.py"
-        "${CORONA_BUILD_TOOLS_DIR}/horizon_package.py"
         "${CORONA_BUILD_TOOLS_DIR}/binary_dependencies.py"
         "${CORONA_BUILD_TOOLS_DIR}/build_environment.py"
         "${CORONA_BUILD_TOOLS_DIR}/cmake/corona_third_party.cmake"
@@ -130,7 +129,6 @@ function(corona_dev_bootstrap)
         message(FATAL_ERROR "CoronaEngine build environment was not generated: ${_corona_build_environment}")
     endif()
     include("${_corona_build_environment}")
-    set(CORONA_DEV_BUILD_ENVIRONMENT "${_corona_build_environment}" PARENT_SCOPE)
     # Bootstrap (or dev.py before invoking CMake) has initialized and updated the
     # submodules to their gitlinked commits, leaving local changes to Git's
     # checkout protection. Register the superproject and submodule Git paths

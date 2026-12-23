@@ -14,7 +14,6 @@ target_link_libraries(corona_sdk_bridge_dispatch_tests
 if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_bridge_dispatch_tests)
 endif()
-corona_use_vision_test_runtime(corona_sdk_bridge_dispatch_tests)
 corona_tests_use_local_temp()
 set(_corona_bridge_model "${PROJECT_SOURCE_DIR}/CoronaEditor/assets/wolf/fbx/Wolf.fbx")
 if(EXISTS "${_corona_bridge_model}")
