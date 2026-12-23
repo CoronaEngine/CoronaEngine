@@ -62,6 +62,7 @@ struct Resources {
     float plane1_pack_range{};
     std::vector<Storage> permanent, transient;
     Storage motion, normal, view_z, disocclusion, input_d, input_s, output_d, output_s;
+    bool shared_io{};
     std::array<Storage, 2> deferred_d, deferred_s;
     Storage ta_probe, ts_probe, hf_probe, hrd_probe, prepass_probe;
     std::vector<std::byte> zeros;
@@ -187,7 +188,7 @@ struct ReblurDispatcher::Impl {
                  << ',' << prepass_probe_pixel.y << "],\"probeCoordinateSlot\":23,\"probeMarkerSlot\":22";
         meta << "}\n";
     }
-    std::shared_ptr<Resources> allocate_resources(uint2 size, bool independent = false) {
+    std::shared_ptr<Resources> allocate_resources(uint2 size, bool independent = false, bool shared_io = false) {
         auto r = std::make_shared<Resources>(); r->size = size;
         r->zeros.resize(size_t(size.x)*size.y*8u);
         const nrd::DenoiserDesc denoisers[]{{0u, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR},
@@ -206,7 +207,11 @@ struct ReblurDispatcher::Impl {
         r->motion = allocate(size, nrd::Format::RGBA16_SFLOAT); r->normal = allocate(size, nrd::Format::R10_G10_B10_A2_UNORM);
         r->view_z = allocate(size, nrd::Format::R32_SFLOAT); r->disocclusion = allocate(size, nrd::Format::R8_UNORM);
         r->input_d = allocate(size, nrd::Format::RGBA16_SFLOAT); r->input_s = allocate(size, nrd::Format::RGBA16_SFLOAT);
-        r->output_d = allocate(size, nrd::Format::RGBA16_SFLOAT); r->output_s = allocate(size, nrd::Format::RGBA16_SFLOAT);
+        r->shared_io = shared_io;
+        if (!shared_io) {
+            r->output_d = allocate(size, nrd::Format::RGBA16_SFLOAT);
+            r->output_s = allocate(size, nrd::Format::RGBA16_SFLOAT);
+        }
         if (hrd_probe_enabled) {
             r->hrd_probe = allocate(make_uint2(4u, 1u), nrd::Format::RGBA16_SFLOAT);
             r->zeros.resize(std::max(r->zeros.size(), size_t(4u * 8u)));
@@ -229,9 +234,9 @@ struct ReblurDispatcher::Impl {
         }
         return r;
     }
-    Resources &prepare(uint2 size) {
-        if (!resources || resources->size.x != size.x || resources->size.y != size.y)
-            resources = allocate_resources(size);
+    Resources &prepare(uint2 size, bool shared_io) {
+        if (!resources || resources->size.x != size.x || resources->size.y != size.y || resources->shared_io != shared_io)
+            resources = allocate_resources(size, false, shared_io);
         return *resources;
     }
     std::shared_ptr<Resources> prepare_replay(uint2 size, uint layer) {
@@ -249,8 +254,8 @@ struct ReblurDispatcher::Impl {
             case nrd::ResourceType::IN_DISOCCLUSION_THRESHOLD_MIX: return r.disocclusion;
             case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: return r.input_d;
             case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return r.input_s;
-            case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return deferred_layer < 2u ? r.deferred_d[deferred_layer] : r.output_d;
-            case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return deferred_layer < 2u ? r.deferred_s[deferred_layer] : r.output_s;
+            case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return r.shared_io ? r.input_d : deferred_layer < 2u ? r.deferred_d[deferred_layer] : r.output_d;
+            case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return r.shared_io ? r.input_s : deferred_layer < 2u ? r.deferred_s[deferred_layer] : r.output_s;
             case nrd::ResourceType::PERMANENT_POOL: return r.permanent.at(resource.indexInPool);
             case nrd::ResourceType::TRANSIENT_POOL: return r.transient.at(resource.indexInPool);
             default: throw std::runtime_error("ReBLUR: unexpected optional resource");
@@ -415,7 +420,17 @@ struct ReblurDispatcher::Impl {
         }
         require_edsl(layer < 3u && p.size.x && p.size.y && p.size.x <= UINT16_MAX && p.size.y <= UINT16_MAX, "invalid layer/resolution");
         require_edsl(std::isfinite(camera.denoising_range) && camera.denoising_range > 0.f, "invalid denoising range");
-        auto &r = prepare(p.size);
+        // Reconstruction consumes IN and writes TMP2. PrePass can then store
+        // TEMP1 (OUT) in the retired IN images. Without specular PrePass,
+        // TemporalAccumulation reads neighboring hit distances from TEMP1,
+        // including pixels skipped by PrePass. Keep those images separate.
+        auto method = method_settings(settings);
+        const bool shared_io = restir && !defer_unpack && preserve_inputs &&
+            method.hitDistanceReconstructionMode != nrd::HitDistanceReconstructionMode::OFF &&
+            method.specularPrepassBlurRadius > 0.f &&
+            snapshot_directory.empty() && !ta_probe_enabled && !ts_probe_enabled &&
+            !hf_probe_enabled && !hrd_probe_enabled && !prepass_probe_enabled;
+        auto &r = prepare(p.size, shared_io);
         const bool layered_batch = defer_unpack && composition->layer_count == 3u;
         const uint deferred_layer = layered_batch ? layer : 2u;
         if (layered_batch && r.deferred_d[0].size.x == 0u) {
@@ -424,7 +439,6 @@ struct ReblurDispatcher::Impl {
                 r.deferred_s[i] = allocate(p.size, nrd::Format::RGBA16_SFLOAT);
             }
         }
-        auto method = method_settings(settings);
         check_edsl(nrd::SetDenoiserSettings(*r.instance, layer, &method), "SetDenoiserSettings");
         nrd::CommonSettings common{};
         std::memcpy(common.worldToViewMatrix, camera.world_to_view.data(), sizeof(common.worldToViewMatrix));
@@ -451,7 +465,8 @@ struct ReblurDispatcher::Impl {
         parameters.defer_unpack = uint(defer_unpack);
         // All six Pack inputs and the compact guide are shared. Only the immediately
         // preceding, non-deferred Plane 1 can supply Plane 2's invalid texels.
-        const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs;
+        // In shared I/O mode the denoiser has overwritten both radiance inputs.
+        const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs && !shared_io;
         parameters.reuse_invalid_inputs = uint(compact_pack && layer == 2u && r.frames[1] == p.frame &&
                                                r.plane1_pack_range == camera.denoising_range);
         r.plane1_pack_range = compact_pack && layer == 1u ? camera.denoising_range : 0.f;
@@ -485,6 +500,10 @@ struct ReblurDispatcher::Impl {
             if (file.find("Clear") != file.npos) {
                 for (uint slot = 0; slot != dispatch.resourcesNum; ++slot) {
                     require_edsl(dispatch.resources[slot].descriptorType == nrd::DescriptorType::STORAGE_TEXTURE, "clear bound a read-only resource");
+                    // Pack has initialized every texel, including invalid pixels.
+                    const auto type = dispatch.resources[slot].type;
+                    if (shared_io && (type == nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST ||
+                                      type == nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST)) continue;
                     commands << resolve(r, dispatch.resources[slot], deferred_layer).texture.upload(r.zeros.data());
                 }
                 continue;
@@ -559,7 +578,8 @@ struct ReblurDispatcher::Impl {
             if (capture_ts) snapshot(commands, r.ts_probe, p.frame, layer, ordinal, 6u, file);
             if (capture_prepass) snapshot(commands, r.prepass_probe, p.frame, layer, ordinal, 3u, file);
         }
-        parameters.inputs[0] = r.output_d.descriptor(); parameters.inputs[1] = r.output_s.descriptor();
+        parameters.inputs[0] = (shared_io ? r.input_d : r.output_d).descriptor();
+        parameters.inputs[1] = (shared_io ? r.input_s : r.output_s).descriptor();
         if (defer_unpack) {
             if (layer + 1u == composition->layer_count) {
                 edsl::BatchUnpackParam batch;
