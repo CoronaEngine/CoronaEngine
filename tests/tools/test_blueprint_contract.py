@@ -62,8 +62,13 @@ class FakeContext:
     def wait(self, seconds):
         yield
 
-    def set_visible(self, guid, value):
-        self.visible.append((guid, value))
+    def actor(self, guid):
+        class Actor:
+            def set_visible(_, value):
+                self.visible.append((guid, value))
+
+            visible = property(fset=set_visible)
+        return Actor()
 
 
 @pytest.fixture

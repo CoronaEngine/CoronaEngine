@@ -23,8 +23,8 @@ class FakeEngine:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, name, *args):
-        self.calls.append((name, args))
+    def exit(self):
+        self.calls.append(("engine.exit", ()))
         return None
 
 
@@ -65,7 +65,7 @@ def make_runtime(project, clock, opens):
         return {"scene": 9, "project_path": str(path)}
 
     runtime = game_runtime.GameRuntime(
-        call=FakeEngine(), open_project=open_project,
+        request_exit=FakeEngine().exit, open_project=open_project,
         context_factory=lambda _scene: context, take_input=feed.take,
         set_input_mode=feed.set_mode, clock=clock, scan_interval=0.1,
         reload_debounce=0.05)

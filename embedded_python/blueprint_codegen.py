@@ -146,6 +146,9 @@ class _Generator:
     def __init__(self, graph, variables, blueprint_id, blueprint_name):
         self.graph = graph if isinstance(graph, dict) else {}
         self.variables = [item for item in (variables or ()) if isinstance(item, dict)]
+        self._prefix = "_bp_"
+        while any(str(v.get("name")).startswith(self._prefix) for v in self.variables):
+            self._prefix += "_"
         self.blueprint_id = blueprint_id
         self.blueprint_name = blueprint_name
         self.nodes = {}
@@ -322,8 +325,9 @@ class _Generator:
                                  f"「{definition.get('label')}」还没有选择对象（当前是占位值 0）",
                                  node.get("id"))
                 return _fallback_for_output(node, port_id)
-            index = {"Y": 1, "Z": 2}.get(port_id, 0)
-            return f"ctx.position({py_string(actor)})[{index}]"
+            axis = {"Y": "y", "Z": "z"}.get(port_id, "x")
+            return (f"({self._prefix}source.position.{axis} if "
+                    f"({self._prefix}source := ctx.actor({py_string(actor)})) is not None else 0.0)")
         self.report_once(f'not-a-value:{node.get("id")}', "error",
                          f"「{definition.get('label')}」没有可作为数据输出的值", node.get("id"))
         return _fallback_for_output(node, port_id)
@@ -354,40 +358,70 @@ class _Generator:
 
         node_type = node.get("type")
         node_id = node.get("id")
-        if node_type == "move_actor":
-            self.push(f'{pad}ctx.move_actor({actor()}, {read("DX")}, {read("DY")}, {read("DZ")})', node_id)
-        elif node_type == "set_position":
-            self.push(f'{pad}ctx.set_position({actor()}, {read("X")}, {read("Y")}, {read("Z")})', node_id)
-        elif node_type == "set_rotation":
-            self.push(f'{pad}ctx.set_rotation({actor()}, {read("PITCH")}, {read("YAW")}, {read("ROLL")})',
-                      node_id)
-        elif node_type == "set_scale":
-            self.push(f'{pad}ctx.set_scale({actor()}, {read("SX")}, {read("SY")}, {read("SZ")})', node_id)
-        elif node_type == "set_visible":
-            self.push(f'{pad}ctx.set_visible({actor()}, {py_bool(fields.get("VISIBLE"))})', node_id)
+
+        def emit(statement):
+            self.push(pad + statement, node_id)
+
+        def vector(x, y, z):
+            return f"ctx.sdk.vec3({read(x)}, {read(y)}, {read(z)})"
+
+        if node_type in {"move_actor", "set_position", "set_rotation", "set_scale",
+                         "set_visible", "destroy_actor", "play_animation", "pause_animation",
+                         "stop_animation", "set_animation_speed", "set_animation_loop"}:
+            emit(f"{self._prefix}actor = ctx.actor({actor()})")
+            emit(f"if {self._prefix}actor is not None:")
+            pad += "    "
+            if node_type == "move_actor":
+                emit(f"{self._prefix}pos = {self._prefix}actor.position")
+                emit(f'{self._prefix}actor.position = ctx.sdk.vec3({self._prefix}pos.x + ({read("DX")}), '
+                     f'{self._prefix}pos.y + ({read("DY")}), {self._prefix}pos.z + ({read("DZ")}))')
+            elif node_type == "set_position":
+                emit(f'{self._prefix}actor.position = ' + vector("X", "Y", "Z"))
+            elif node_type == "set_rotation":
+                emit(f'{self._prefix}actor.rotation = ctx.sdk.rotation({read("PITCH")}, {read("YAW")}, {read("ROLL")})')
+            elif node_type == "set_scale":
+                emit(f"{self._prefix}transform = {self._prefix}actor.transform")
+                emit(f"{self._prefix}transform.scale = " + vector("SX", "SY", "SZ"))
+                emit(f"{self._prefix}actor.transform = {self._prefix}transform")
+            elif node_type == "set_visible":
+                emit(f'{self._prefix}actor.visible = {py_bool(fields.get("VISIBLE"))}')
+            elif node_type == "destroy_actor":
+                emit(f"{self._prefix}actor.destroy()")
+            elif node_type == "play_animation":
+                emit(f'{self._prefix}actor.play_animation({py_string(fields.get("CLIP", ""))}, {read("BLEND")})')
+            elif node_type == "pause_animation":
+                emit(f'{self._prefix}actor.pause_animation({py_bool(fields.get("PAUSED"))})')
+            elif node_type == "stop_animation":
+                emit(f"{self._prefix}actor.stop_animation()")
+            elif node_type == "set_animation_speed":
+                emit(f'{self._prefix}actor.set_animation_speed({read("SPEED")})')
+            elif node_type == "set_animation_loop":
+                emit(f'{self._prefix}actor.set_animation_loop({py_bool(fields.get("LOOP"))})')
         elif node_type == "create_actor":
-            self.push(f'{pad}ctx.create_actor({py_string(fields.get("MODEL"))}, '
-                      f'{read("X")}, {read("Y")}, {read("Z")})', node_id)
-        elif node_type == "destroy_actor":
-            self.push(f"{pad}ctx.destroy_actor({actor()})", node_id)
+            emit(f"{self._prefix}desc = ctx.sdk.actor_desc()")
+            emit(f'{self._prefix}desc.name = {py_string(fields.get("MODEL"))}')
+            emit(f"{self._prefix}geometry = ctx.sdk.geometry_desc()")
+            emit(f"{self._prefix}geometry.model = {self._prefix}desc.name")
+            emit(f"{self._prefix}desc.geometry = {self._prefix}geometry")
+            emit(f"{self._prefix}desc.transform = ctx.sdk.transform(position=" + vector("X", "Y", "Z") + ")")
+            emit(f"ctx.scene.create_actor(desc={self._prefix}desc)")
         elif node_type == "switch_camera":
-            self.push(f'{pad}ctx.switch_camera({py_number(fields.get("CAMERA_INDEX"), 0)})', node_id)
-        elif node_type == "play_animation":
-            self.push(f'{pad}ctx.play_animation({actor()}, {py_string(fields.get("CLIP", ""))}, '
-                      f'{read("BLEND")})', node_id)
-        elif node_type == "pause_animation":
-            self.push(f'{pad}ctx.pause_animation({actor()}, {py_bool(fields.get("PAUSED"))})', node_id)
-        elif node_type == "stop_animation":
-            self.push(f"{pad}ctx.stop_animation({actor()})", node_id)
-        elif node_type == "set_animation_speed":
-            self.push(f'{pad}ctx.set_animation_speed({actor()}, {read("SPEED")})', node_id)
-        elif node_type == "set_animation_loop":
-            self.push(f'{pad}ctx.set_animation_loop({actor()}, {py_bool(fields.get("LOOP"))})', node_id)
+            emit(f'{self._prefix}camera = ctx.camera({py_number(fields.get("CAMERA_INDEX"), 0)})')
+            emit(f"if {self._prefix}camera is not None:")
+            emit(f"    {self._prefix}camera.activate()")
         elif node_type == "play_sound":
-            source = str(fields.get("SOURCE", ""))
-            source_expr = py_string(source) if source and source != "0" else '""'
-            self.push(f'{pad}ctx.play_sound({py_string(fields.get("PATH", ""))}, {source_expr}, '
-                      f'{py_bool(fields.get("LOOP"))}, {read("VOLUME")})', node_id)
+            source = str(fields.get("SOURCE") or "")
+            spatial = source and source != "0"
+            if spatial:
+                emit(f"{self._prefix}source_actor = ctx.actor({py_string(source)})")
+                emit(f"if {self._prefix}source_actor is not None:")
+                pad += "    "
+            emit(f"{self._prefix}sound = ctx.sdk.sound_desc()")
+            emit(f'{self._prefix}sound.path = {py_string(fields.get("PATH", ""))}')
+            emit(f'{self._prefix}sound.loop = {py_bool(fields.get("LOOP"))}')
+            emit(f'{self._prefix}sound.volume = {read("VOLUME")}')
+            emit(f"ctx.scene.play_sound({self._prefix}sound, {self._prefix}source_actor.id)" if spatial
+                 else f"ctx.scene.play_sound({self._prefix}sound)")
         elif node_type == "log":
             self.push(f'{pad}ctx.log({read("TEXT")})', node_id)
         elif node_type == "win":
@@ -615,7 +649,7 @@ class _Generator:
             for line, node_id in line_map.items()
         )
         header = [
-            "# Generated by the Corona editor blueprint compiler (v2).",
+            "# Generated by the Corona editor blueprint compiler (v3).",
             f"# Blueprint: {self.blueprint_name} · {self.blueprint_id}",
             "# 在编辑器里改图；保存会重写本文件，手改内容会被覆盖。",
             "",

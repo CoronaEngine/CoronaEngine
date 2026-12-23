@@ -1,11 +1,10 @@
 """The executor that runs generated blueprint modules.
 
-The runtime is the other half of the generator: it loads ``blueprints/*.py``, dispatches the
-four handler kinds, drives generators one frame at a time, isolates failures and maps them
-back to nodes through ``__line_map__``. ``BridgeContext`` is the only ``ctx`` surface and it
-speaks the existing bridge calls.
+Generated handlers operate on reflected objects and map exceptions back to graph nodes.
 """
+import json
 import logging
+from types import SimpleNamespace as NS
 import sys
 from pathlib import Path
 
@@ -164,118 +163,131 @@ def test_load_skips_a_module_without_handlers(tmp_path):
     assert blueprint_runtime.BlueprintRuntime(FakeContext()).load(tmp_path / "missing") == 0
 
 
-class FakeBridge:
-    def __init__(self):
-        self.calls = []
-        self.actors = [{"id": 3, "guid": "g-1"}]
-        self.transforms = {3: {"position": [1.0, 2.0, 3.0],
-                               "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0},
-                               "scale": [1.0, 1.0, 1.0]}}
-        self.cameras = [{"id": 7}, {"id": 8}]
+def reflected_context():
+    def vec3(x, y, z):
+        return NS(x=x, y=y, z=z)
 
-    def __call__(self, name, *args):
-        self.calls.append((name, args))
-        if name == "actor.list":
-            return list(self.actors)
-        if name == "actor.transform":
-            return dict(self.transforms[args[1]])
-        if name == "actor.set_transform":
-            self.transforms[args[1]] = args[2]
-            return None
-        if name == "actor.set_visible":
-            return None
-        if name == "actor.create":
-            self.actors.append({"id": 9, "guid": "g-9"})
-            self.transforms[9] = {"position": [0.0, 0.0, 0.0],
-                                  "rotation": {"pitch": 0.0, "yaw": 0.0, "roll": 0.0},
-                                  "scale": [1.0, 1.0, 1.0]}
-            return 9
-        if name == "actor.info":
-            return {"id": args[1], "guid": "g-9"}
-        if name == "actor.destroy":
-            return None
-        if name == "actor.play_animation":
-            return None
-        if name == "camera.list":
-            return list(self.cameras)
-        if name == "camera.info":
-            return {"pose": {"position": [0.0, 1.5, -4.0], "forward": [0.0, 0.0, 1.0],
-                             "world_up": [0.0, 1.0, 0.0], "fov": 45.0}}
-        if name == "camera.set_pose":
-            return None
-        if name == "camera.set_active":
-            return None
-        if name == "scene.play_sound":
-            return 42
-        raise AssertionError(f"unexpected call {name}")
+    actor = NS(id=3, guid="g-1", name="Box", visible=True, position=vec3(1, 2, 3),
+               transform=NS(), bounds=NS(min=vec3(0, 0, 2), max=vec3(2, 2, 4)))
+    scene = NS(id=5, actors=[actor], cameras=[NS(id=7), NS(id=8)])
+    scene.actor_by_guid = lambda guid: next((a for a in scene.actors if a.guid == guid), None)
+    sdk = NS(vec3=vec3, actor_desc=NS, geometry_desc=NS, transform=NS, sound_desc=NS,
+             rotation=lambda pitch, yaw, roll: NS(pitch=pitch, yaw=yaw, roll=roll))
+    return blueprint_runtime.BlueprintContext(scene, sdk=sdk)
 
 
-def test_bridge_context_resolves_guids_and_calls_the_bridge():
-    fake = FakeBridge()
-    ctx = blueprint_runtime.BridgeContext(5, call=fake)
-
-    assert ctx.position("g-1") == (1.0, 2.0, 3.0)
-    ctx.move_actor("g-1", 0.0, 1.0, 0.0)
-    assert fake.transforms[3]["position"] == [1.0, 3.0, 3.0]
-
-    ctx.set_visible("g-1", False)
-    ctx.play_sound("a.wav", "g-1", False, 1.0)
-    ctx.switch_camera(1)
-    sound = [args for name, args in fake.calls if name == "scene.play_sound"][0]
-    assert sound[1]["source"] == 3
-    assert ("camera.set_active", (5, 8)) in fake.calls
+def run_actions(directory, ctx, actions):
+    nodes = [node("on_start", "start")] + [node(kind, str(i), fields)
+                                           for i, (kind, fields) in enumerate(actions)]
+    edges = [edge(str(i), a["id"], "then", b["id"], "exec")
+             for i, (a, b) in enumerate(zip(nodes, nodes[1:]))]
+    write_module(directory, nodes, edges)
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    assert runtime.load(directory) == 1
+    runtime.start()
+    return runtime
 
 
-def test_bridge_context_ignores_an_unknown_guid(caplog):
-    fake = FakeBridge()
-    ctx = blueprint_runtime.BridgeContext(5, call=fake)
-    with caplog.at_level(logging.WARNING, logger="blueprint"):
-        ctx.move_actor("g-missing", 1.0, 0.0, 0.0)
-        ctx.set_visible("g-missing", True)
-    assert not [name for name, _ in fake.calls if name == "actor.set_transform"]
-    assert "event=blueprint.actor_missing" in caplog.text
+def test_generated_actions_use_reflected_objects(tmp_path):
+    ctx = reflected_context()
+    actor = ctx.actor("g-1")
+    calls = []
+    actor.play_animation = lambda *args: calls.append(args)
+    ctx.scene.play_sound = lambda sound, source: calls.append((sound.path, source))
+    ctx.scene.cameras[1].activate = lambda: calls.append("active")
+    run_actions(tmp_path, ctx, [
+        ("move_actor", {"ACTOR": "g-1", "DY": 3}),
+        ("set_rotation", {"ACTOR": "g-1", "YAW": 0.5}),
+        ("set_scale", {"ACTOR": "g-1", "SX": 2, "SY": 2, "SZ": 2}),
+        ("set_visible", {"ACTOR": "g-1", "VISIBLE": "false"}),
+        ("play_animation", {"ACTOR": "g-1", "CLIP": "Run", "BLEND": 0.2}),
+        ("play_sound", {"PATH": "a.wav", "SOURCE": "g-1"}),
+        ("switch_camera", {"CAMERA_INDEX": 1})])
+    assert actor.position.y == 5 and actor.rotation.yaw == 0.5
+    assert actor.transform.scale.x == 2 and actor.visible is False
+    assert calls == [("Run", 0.2), ("a.wav", 3), "active"]
 
 
-def test_bridge_context_writes_rotation_scale_and_animation():
-    fake = FakeBridge()
-    ctx = blueprint_runtime.BridgeContext(5, call=fake)
+def test_action_exception_maps_to_node(tmp_path, caplog):
+    ctx = reflected_context()
 
-    ctx.set_rotation("g-1", 0.1, 0.2, 0.3)
-    assert fake.transforms[3]["rotation"] == {"pitch": 0.1, "yaw": 0.2, "roll": 0.3}
+    def fail():
+        raise RuntimeError("destroy failed")
 
-    ctx.set_scale("g-1", 2.0, 2.0, 2.0)
-    assert fake.transforms[3]["scale"] == [2.0, 2.0, 2.0]
-
-    ctx.play_animation("g-1", "Run", 0.2)
-    assert ("actor.play_animation", (5, 3, "Run", 0.2)) in fake.calls
+    ctx.actor("g-1").destroy = fail
+    run_actions(tmp_path, ctx, [("destroy_actor", {"ACTOR": "g-1"})])
+    assert "node=0 detail=destroy failed" in caplog.text
 
 
-def test_bridge_context_creates_and_destroys_an_actor():
-    fake = FakeBridge()
-    ctx = blueprint_runtime.BridgeContext(5, call=fake)
+def test_graph_variables_do_not_conflict_with_generated_locals(tmp_path):
+    ctx = reflected_context()
+    write_module(tmp_path, [node("on_start", "start"),
+                            node("set_visible", "a", {"ACTOR": "g-1", "VISIBLE": "false"}),
+                            node("log", "b"), node("get_var", "v", {"VAR": "_bp_actor"})],
+                 [edge("e1", "start", "then", "a", "exec"), edge("e2", "a", "then", "b", "exec"),
+                  edge("e3", "v", "value", "b", "TEXT")],
+                 variables=[{"name": "_bp_actor", "type": "number", "value": 7}])
+    messages = []
+    ctx.log = messages.append
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    assert runtime.load(tmp_path) == 1
+    runtime.start()
+    assert messages == [7]
 
-    guid = ctx.create_actor("wolf.fbx", 1.0, 2.0, 3.0)
-    assert guid == "g-9"
-    created = [args for name, args in fake.calls if name == "actor.create"][0]
-    assert created[1]["geometry"]["model"] == "wolf.fbx"
 
-    ctx.destroy_actor("g-9")
-    assert ("actor.destroy", (5, 9)) in fake.calls
+def test_missing_guid_skips_only_that_node(tmp_path, caplog):
+    ctx = reflected_context()
+    run_actions(tmp_path, ctx, [
+        ("destroy_actor", {"ACTOR": "missing"}),
+        ("set_visible", {"ACTOR": "g-1", "VISIBLE": "false"})])
+    assert "blueprint.actor_missing" in caplog.text
+    assert ctx.actor("g-1").visible is False
 
-def test_bridge_context_drives_the_camera():
-    fake = FakeBridge()
-    ctx = blueprint_runtime.BridgeContext(5, call=fake)
 
-    assert ctx.cameras() == [{"id": 7}, {"id": 8}]
-    assert ctx.camera_pose(7)["forward"] == [0.0, 0.0, 1.0]
+def test_create_and_destroy_use_descriptors(tmp_path):
+    ctx = reflected_context()
+    calls = []
+    ctx.scene.create_actor = lambda desc: calls.append(desc)
+    ctx.actor("g-1").destroy = lambda: calls.append("destroy")
+    run_actions(tmp_path, ctx, [
+        ("create_actor", {"MODEL": "wolf.fbx", "X": 1, "Y": 2, "Z": 3}),
+        ("destroy_actor", {"ACTOR": "g-1"})])
+    assert calls[0].geometry.model == "wolf.fbx" and calls[0].transform.position.z == 3
+    assert calls[1] == "destroy"
 
-    ctx.set_camera_pose(7, (1.0, 2.0, 3.0), (0.0, 0.0, 1.0), fov=60.0)
-    assert ("camera.set_pose", (5, 7, {
-        "position": [1.0, 2.0, 3.0],
-        "forward": [0.0, 0.0, 1.0],
-        "world_up": [0.0, 1.0, 0.0],
-        "fov": 60.0,
-    })) in fake.calls
+
+def test_wait_resolves_replaced_actor(tmp_path):
+    ctx = reflected_context()
+    old = ctx.actor("g-1")
+    runtime = run_actions(tmp_path, ctx, [
+        ("set_visible", {"ACTOR": "g-1", "VISIBLE": "true"}),
+        ("wait", {"SECONDS": 0.1}),
+        ("set_visible", {"ACTOR": "g-1", "VISIBLE": "false"})])
+    ctx.scene.actors = [NS(guid="g-1", visible=True)]
+    runtime.tick(0.2)
+    assert old.visible and not ctx.actor("g-1").visible
+
+
+def test_v2_recompiles_in_memory_and_reloads_graph(tmp_path):
+    ctx = reflected_context()
+    file = tmp_path / "bp-test-000001.py"
+    file.write_text("# Generated by the Corona editor blueprint compiler (v2).\nraise AssertionError()")
+    original = file.read_bytes()
+    graph = {"version": 1, "nodes": [node("on_start", "a"), node("set_visible", "b",
+             {"ACTOR": "g-1", "VISIBLE": "false"})], "edges": [edge("e", "a", "then", "b", "exec")]}
+    doc = {"id": file.stem, "format": "corona.blueprint/1", "graph": graph}
+    sidecar = file.with_suffix(".json")
+    sidecar.write_text(json.dumps(doc))
+    runtime = blueprint_runtime.BlueprintRuntime(ctx)
+    assert runtime.load(tmp_path) == 1
+    runtime.start()
+    assert not ctx.actor("g-1").visible
+    graph["nodes"][1]["fields"]["VISIBLE"] = "true"
+    sidecar.write_text(json.dumps(doc))
+    assert runtime.reload_changed() == 1
+    runtime.start()
+    assert ctx.actor("g-1").visible and file.read_bytes() == original
+
 
 def test_interact_dispatches_to_the_interact_handler(tmp_path):
     write_module(
@@ -295,16 +307,17 @@ def test_interact_dispatches_to_the_interact_handler(tmp_path):
 
 def test_win_and_lose_report_the_game_state():
     states = []
-    ctx = blueprint_runtime.BridgeContext(5, call=FakeBridge(),
+    ctx = blueprint_runtime.BlueprintContext(NS(id=5), sdk=NS(),
                                           on_game_state=states.append)
     ctx.win()
     ctx.lose()
     assert states == ["won", "lost"]
 
 
-def test_bridge_context_lists_scene_actors():
-    ctx = blueprint_runtime.BridgeContext(5, call=FakeBridge())
-    assert ctx.actors() == [{"id": 3, "guid": "g-1"}]
+def test_spatial_queries_use_reflected_bounds():
+    ctx = reflected_context()
+    assert ctx.raycast((1, 1, 0), (0, 0, 1)) == {"hit": True, "distance": 2, "target": "g-1"}
+    assert ctx.overlap_sphere((1, 1, 3), 1) == [{"guid": "g-1", "name": "Box"}]
 
 
 def test_broadcast_dispatches_to_message_handlers(tmp_path):
@@ -343,8 +356,8 @@ def test_mouse_events_dispatch_to_handlers(tmp_path):
 
 def test_hud_and_broadcast_callbacks_reach_the_game():
     calls = []
-    ctx = blueprint_runtime.BridgeContext(
-        5, call=FakeBridge(),
+    ctx = blueprint_runtime.BlueprintContext(
+        NS(id=5), sdk=NS(),
         on_hud=lambda slot, text: calls.append(("hud", slot, text)),
         on_broadcast=lambda message: calls.append(("message", message)))
     ctx.set_hud("分数", "1")

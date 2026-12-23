@@ -15,7 +15,10 @@ sys.path.insert(0, str(ROOT / "embedded_python"))
 import game_controller  # noqa: E402
 
 
-class FakeContext:
+from blueprint_fakes import ReflectedContext
+
+
+class FakeContext(ReflectedContext):
     def __init__(self, position=(0.0, 0.0, 0.0), cameras=None):
         self.position_value = list(position)
         self.cameras_value = cameras if cameras is not None else [{"id": 7, "active": True}]
@@ -26,32 +29,6 @@ class FakeContext:
             "valid": False, "in_flight": False, "grounded": False,
             "position": list(position),
         }
-
-    def position(self, guid):
-        return tuple(self.position_value)
-
-    def set_position(self, guid, x, y, z):
-        self.position_value = [x, y, z]
-        self.moved.append((x, y, z))
-
-    def move(self, guid, velocity, dt, jump=False, turn=False, facing=0.0):
-        self.move_calls.append({"velocity": tuple(velocity), "dt": dt, "jump": jump})
-        self.position_value[0] += velocity[0] * dt
-        self.position_value[2] += velocity[2] * dt
-        self.move_state_value = {
-            "valid": True, "in_flight": False, "grounded": True,
-            "position": list(self.position_value),
-        }
-
-    def move_state(self, guid):
-        return dict(self.move_state_value)
-
-    def cameras(self):
-        return self.cameras_value
-
-    def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
-        self.poses.append({"camera": camera, "position": list(position),
-                           "forward": list(forward), "world_up": list(world_up), "fov": fov})
 
 
 CONFIG = {

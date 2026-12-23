@@ -350,7 +350,32 @@ assert loaded.environment.gravity.y == -3
 row = live.scene_reads(loaded)["actors"][0]
 assert row["transform"]["position"] == [4, 5, 6] and abs(row["transform"]["rotation"]["yaw"] - 0.5) < 0.001
 assert row["materials"][0]["double_sided"] is False and row["materials"][0]["metallic"] == 0
+# Execute generated Blueprint code against real proxies with no string dispatcher.
+import blueprint_codegen, blueprint_runtime
+nodes = [
+    ("on_start", {}),
+    ("set_position", {"ACTOR": "typed", "X": 8, "Y": 2, "Z": 7}),
+    ("set_scale", {"ACTOR": "typed", "SX": 2, "SY": 3, "SZ": 4}),
+    ("switch_camera", {"CAMERA_INDEX": 0}),
+]
+graph = {"version": 1,
+         "nodes": [{"type": kind, "id": str(i), "fields": fields}
+                   for i, (kind, fields) in enumerate(nodes)],
+         "edges": [{"id": "e" + str(i), "source": str(i), "sourcePort": "then",
+                    "target": str(i + 1), "targetPort": "exec"} for i in range(len(nodes) - 1)]}
+module = blueprint_codegen.compile_graph(graph, blueprint_id="bp-load-000001", blueprint_name="Load")
+assert module["ok"], module["diagnostics"]
+namespace = {}
+exec(module["source"], namespace)
+context = blueprint_runtime.BlueprintContext(loaded)
+namespace["HANDLERS"]["start"][0](context)
+ce.engine.flush()
+assert context.actor("typed").transform.scale.y == 3
+assert context.actor("typed").position.x == 8
+assert loaded.active_camera.id == built["cameras"][0]["camera"]
+assert context.actor("absent") is None
 loaded.destroy()
+expired(lambda: context.actor("typed"))
 nested = live.sdk_descriptor(ce, ce.actor_desc(), {
     "geometry": {"model": "asset", "scale": 2.0},
     "mechanics": {"body": "kinematic", "lock_linear": [True, False, True]},
