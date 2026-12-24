@@ -2654,10 +2654,10 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 const bool use_papers = paper.enabled() && runtime.mode != CameraVisionRenderMode::SSAT;
                 const bool paired = use_papers && paper.predicts() && camera.surface && !screenshot_pending &&
                                     !camera.vision_accumulation;
-                if (use_papers) divisor = paper.render_divisor(camera.width,camera.height);
+                if (use_papers) divisor = paper.render_divisor(camera.width, camera.height);
 #endif
                 if (!prepare_vision_camera_view(runtime, cam_handle,
-                                               camera.width/divisor, camera.height/divisor, denoise,
+                                               camera.width / divisor, camera.height / divisor, denoise,
                                                camera.vision_accumulation, camera.vision_stable_planes, camera.vision_denoiser,
                                                camera.vision_reblur_settings, camera.vision_relax_settings, camera.vision_pt_settings,
                                                camera.vision_restir_settings, &feedback, imported_media_count)) {
@@ -2700,8 +2700,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
 
                 vision_phase.set("vision:camera_sync");
 #ifdef CORONA_PAPER_RENDERING
-                const bool second_of_pair = paired && bridge->advance_paper_pair(camera,pipeline->frame_index());
-                if (!second_of_pair && divisor==2) Vision::sync_vision_camera(*pipeline, camera, divisor);
+                const bool second_of_pair = paired && bridge->advance_paper_pair(camera, pipeline->frame_index());
+                if (!second_of_pair && divisor == 2) Vision::sync_vision_camera(*pipeline, camera, divisor);
                 else if (!second_of_pair)
 #endif
                     Vision::sync_vision_camera(*pipeline, camera);
@@ -2817,15 +2817,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 size_t camera_sequence_index = 0;
                 // The controlled diagnostic batch is192 frames. Its setup1 and
                 // context-primer4 batches must not consume the same schedule.
-                const char* sequence_path = render_frames == 192u
-                    ? std::getenv("VISION_GI_GUIDE_REUSE_CAMERA_SEQUENCE") : nullptr;
-#ifdef CORONA_PAPER_RENDERING
-                // The paper sample supplies its own schedule for short captures.
-                if (use_papers && (!sequence_path || !*sequence_path))
-                    sequence_path = std::getenv("CORONA_PAPER_CAMERA_SEQUENCE");
-#endif
-                if (capture) {
-                    if (const char* path = sequence_path; path && *path) {
+                if (capture && render_frames == 192u) {
+                    if (const char* path = std::getenv("VISION_GI_GUIDE_REUSE_CAMERA_SEQUENCE"); path && *path) {
                         camera_sequence = load_diagnostic_camera_sequence(path, render_frames);
                         const auto directory = std::filesystem::u8path(capture->timings_path.empty()
                             ? capture->file_path : capture->timings_path).parent_path();
@@ -2864,10 +2857,10 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                         // Pose-only synchronization preserves realtime history;
                         // projection, resolution and accumulation stay unchanged.
 #ifdef CORONA_PAPER_RENDERING
-                        if (divisor==2) Vision::sync_vision_camera(*pipeline, sequence_camera, divisor);
-                        else
+                        Vision::sync_vision_camera(*pipeline, sequence_camera, divisor);
+#else
+                        Vision::sync_vision_camera(*pipeline, sequence_camera);
 #endif
-                            Vision::sync_vision_camera(*pipeline, sequence_camera);
                     }
                     const auto sequence_integrator_before = pipeline->frame_index();
                     pipeline->upload_data();
@@ -2881,7 +2874,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     runtime.incompatible_views.erase(cam_handle);
 #ifdef CORONA_PAPER_RENDERING
                     if (use_papers) {
-                        bridge->record_paper_frame(*pipeline,sequence_camera,environment,paired && !capture);
+                        bridge->record_paper_frame(*pipeline, sequence_camera, environment, paired && !capture);
                     }
 #endif
                     const auto frame_qpc_end = stage_timings.is_open() ? capture_profile_qpc() : 0u;

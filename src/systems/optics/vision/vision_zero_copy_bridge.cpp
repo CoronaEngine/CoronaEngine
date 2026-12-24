@@ -75,14 +75,14 @@ struct VisionZeroCopyBridge::Shared {
 
 #ifdef CORONA_PAPER_RENDERING
 bool VisionZeroCopyBridge::advance_paper_pair(const CameraDevice& camera, uint64_t integrator_frame) {
-    return shared_ && shared_->papers && shared_->papers->advance(camera,integrator_frame);
+    return shared_ && shared_->papers && shared_->papers->advance(camera, integrator_frame);
 }
 
 void VisionZeroCopyBridge::record_paper_frame(::vision::Pipeline& pipeline, const CameraDevice& camera,
                                               const EnvironmentDevice& environment, bool paired) {
     if (!shared_) shared_ = new Shared;
     if (!shared_->papers) shared_->papers = std::make_unique<VisionPaperPass>();
-    shared_->papers->record(pipeline,camera,environment,paired);
+    shared_->papers->record(pipeline, camera, environment, paired);
 }
 #endif
 
@@ -162,7 +162,7 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
 #ifdef CORONA_PAPER_RENDERING
     if (shared_->papers && shared_->papers->presented) {
         const auto& pass = *shared_->papers;
-        source_size = ocarina::make_uint2(pass.size.width,pass.size.height);
+        source_size = ocarina::make_uint2(pass.size.width, pass.size.height);
         src = ocarina::BufferView<ocarina::float4>{pass.presented};
     }
 #endif

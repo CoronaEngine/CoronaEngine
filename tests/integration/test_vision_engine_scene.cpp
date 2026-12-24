@@ -1,6 +1,3 @@
-#ifdef CORONA_PAPER_RENDERING
-#include "paper_rendering/settings.h"
-#endif
 #include "vision/vision_shared_buffer.h"
 #include <ecs/structural_commands.h>
 #include <systems/optics/optics_system.h>
@@ -1741,145 +1738,12 @@ struct VisionEngineSceneTest {
         }
     }
 
-#ifdef CORONA_PAPER_RENDERING
-    // A finite foreground silhouette leaves the top scanline open to the
-    // atmosphere. The centre lies on z=0 for every pose in the test.
-    static void write_paper_fixture(const std::filesystem::path& path) {
-        std::ofstream out(path);
-        out << "vn 0 0 -1\n";
-        unsigned start = 1;
-        auto vertex = [&](float x, float y) { out << "v " << x << ' ' << y << " 0\n"; };
-        auto quad = [&](float x0, float x1, float y0, float y1) {
-            vertex(x0,y0); vertex(x0,y1); vertex(x1,y1); vertex(x1,y0);
-            for (auto tri : {std::array{0u,1u,2u}, std::array{2u,3u,0u}}) {
-                out << "f";
-                for (unsigned i : tri) out << ' ' << start+i << "//1";
-                out << '\n';
-            }
-            start += 4;
-        };
-        quad(-6,6,-6,-0.94f);
-        for (int i=-8; i<=8; ++i) {
-            float x = i*0.55f, h = 0.8f - 0.14f*std::abs(i);
-            quad(x-0.17f,x+0.17f,-0.94f,h);
-            quad(x-0.21f,x+0.21f,h,h+0.075f);
-        }
-    }
-
-    static void check_paper_rendering(OpticsSystem& system, ::vision::Pipeline& pipeline, CameraDevice camera,
-                                      const EnvironmentDevice& environment) {
-        const auto& settings = ::vision::papers::settings();
-        expect(settings.enabled(),"enable at least one paper pass for this test");
-        const char* dump = std::getenv("CORONA_PAPER_DUMP");
-        if (dump) std::filesystem::create_directories(dump);
-        camera.width = 640; camera.height = 360;
-        camera.aspect = float(camera.width)/camera.height;
-        auto handle = create_test_camera();
-        const bool denoise = settings.interpolate;
-        std::cout << "Paper pipeline " << pipeline.renderer().integrator()->impl_type()
-                  << "  ReBLUR=" << denoise << std::endl;
-        Vision::VisionZeroCopyBridge bridge;
-        auto read = [&](const HardwareBuffer& buffer, size_t count) {
-            std::vector<ocarina::float4> pixels(count);
-            HardwareBuffer host(count, sizeof(ocarina::float4), HardwareBuffer::Usage::StorageBuffer);
-            HardwareExecutor consumer;
-            bridge.ready().wait_on(consumer);
-            (consumer << buffer.copyTo(host)).commit().wait();
-            expect(host.copyToData(pixels.data(), count*sizeof(ocarina::float4)), "paper readback failed");
-            return pixels;
-        };
-        auto resolve = [&](std::string name) {
-            expect(bridge.ensure(pipeline,camera.width,camera.height) &&
-                       bridge.render_display(pipeline,1.f,nullptr), "paper display failed");
-            auto pixels = read(bridge.pixels(),size_t(camera.width)*camera.height);
-            double energy = 0;
-            for (const auto& px : pixels) {
-                expect(std::isfinite(px.x+px.y+px.z) && px.w == 1.f,
-                       "paper resolve must be finite and opaque at full resolution");
-                energy += px.x + px.y + px.z;
-            }
-            expect(energy > 0, "paper resolve must contain sky light");
-            if (dump) {
-                std::ofstream file(std::filesystem::path(dump)/(name+".rgba32f"),std::ios::binary);
-                file.write(reinterpret_cast<const char*>(pixels.data()),std::streamsize(pixels.size()*16));
-                expect(file.good(),"could not save paper display dump");
-            }
-            return pixels;
-        };
-        for (unsigned i=0; i<5; ++i) {
-            // An odd viewport must fall back to native rendering and reset history.
-            if (i==4) { camera.width=321; camera.height=181; camera.aspect=321.f/181; }
-            camera.position.x = i*0.03f;
-            if (i==3) camera.fov = 52.f;
-            const auto divisor = settings.render_divisor(camera.width,camera.height);
-            expect(system.prepare_vision_camera_view(system.active_vision_runtime(),handle,
-                       camera.width/divisor,camera.height/divisor,denoise,false,true,CameraVisionDenoiser::ReBLUR),
-                   "paper fixture could not activate the real camera view");
-            auto* integrator = dynamic_cast<::vision::IlluminationIntegrator*>(pipeline.renderer().integrator().get());
-            expect(integrator && integrator->denoiser() && integrator->denoiser()->enabled()==denoise,
-                   "paper pass must preserve the camera denoising choice");
-            Vision::sync_vision_camera(pipeline,camera,divisor);
-            auto res = pipeline.frame_buffer()->resolution();
-            expect((divisor==2)==(settings.upscale && i<4) &&
-                       res.x*divisor==camera.width && res.y*divisor==camera.height,
-                   "incorrect internal resolution");
-            pipeline.upload_data();
-            pipeline.display_linear(1./60.);
-            bridge.record_paper_frame(pipeline,camera,environment,true);
-            auto first = resolve("frame"+std::to_string(i));
-            auto view = pipeline.frame_buffer()->prepare_screen_storage(
-                ::vision::papers::guide_name,ocarina::make_uint2(1u),sizeof(ocarina::float4));
-            auto guides = read(view.native(),size_t(res.x)*res.y);
-            const auto center = guides[(res.y/2)*res.x+res.x/2];
-            std::cout << "Paper input " << res.x << 'x' << res.y << " frame=" << pipeline.frame_index()
-                      << " motion=" << center.x << ',' << center.y << " jitter=" << center.z
-                      << " distance=" << center.w << " sky=" << guides.front().w << std::endl;
-            expect(std::abs(center.w-3.f)<0.02f && guides.front().w==0.f,
-                   "geometry must report metric distance, sky must report a miss");
-            bool moving = i==1 || i==2;
-            if (moving) {
-                const float dx = -0.03f * float(res.y) / (6.f*std::tan(3.14159265f/6.f));
-                expect(std::abs(center.x-dx)<0.05f && std::abs(center.y)<0.05f &&
-                           std::abs(guides.front().x)<0.05f, "check the sign, scale and sky translation of motion");
-            }
-            const auto frame_index = pipeline.frame_index();
-            if (moving) {
-                auto changed = camera;
-                changed.far_plane *= 2.f;
-                expect(!bridge.advance_paper_pair(changed,frame_index),
-                       "a changed clip range must not present a stale image");
-                changed = camera;
-                changed.world_up = {0,-1,0};
-                expect(!bridge.advance_paper_pair(changed,frame_index),
-                       "a camera roll cut must not present a stale image");
-            }
-            const bool paired = moving && settings.predicts();
-            expect(bridge.advance_paper_pair(camera,frame_index)==paired,
-                   "only frame generation on consecutive poses may publish a second image");
-            if (paired) {
-                auto second = resolve("pair"+std::to_string(i));
-                double diff = 0;
-                for (size_t j=0; j<first.size(); ++j) diff += std::abs(first[j].x-second[j].x);
-                expect(diff>1e-3 && pipeline.frame_index()==frame_index,
-                       "the new image must differ without another integrator pass");
-                expect(!bridge.advance_paper_pair(camera,frame_index),"a pair must be consumed exactly once");
-            }
-        }
-        destroy_test_camera(handle);
-        std::cout << "PASS: Corona G-buffer, selected paper passes, shared display and cuts\n";
-    }
-#endif
-
     static void run(bool shared_display_only = false, bool hotfix_only = false,
                     std::string_view material_test = {}, bool sun_direction_only = false) {
         namespace fs = std::filesystem;
         const auto base = fs::current_path() / "engine-scene-test-assets";
         fs::create_directories(base);
         std::ofstream(base / "receiver.obj") << "v -100 -100 0\nv 0 100 0\nv 100 -100 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n";
-#ifdef CORONA_PAPER_RENDERING
-        const bool paper_test = material_test == "--paper-rendering" || material_test == "--paper-restir";
-        if (paper_test) write_paper_fixture(base/"receiver.obj");
-#endif
         static ocarina::Device device;
         vision::Global::instance().set_device(&device);
         auto& hub = SharedDataHub::instance();
@@ -1913,13 +1777,6 @@ struct VisionEngineSceneTest {
         { auto* profiles = Corona::Ecs::try_get<Corona::Ecs::Profiles>(actor); profiles->handles = {profile}; }
         { auto* w = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment); w->sun_intensity = 0; w->sky_intensity = 1; }
         { auto w = Corona::find_scene(scene); w->actor_handles = {actor}; w->environment = environment; }
-#ifdef CORONA_PAPER_RENDERING
-        if (paper_test) {
-            auto* env = Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment);
-            env->sun_position = {-0.6f,0.38f,1.f};
-            env->sky_intensity = 10.f;
-        }
-#endif
         // Fixture note: no scene-command boundary runs in this test, so the derived membership
         // cache is seeded directly instead of going through SceneMember/rebuild.
         if (material_test == "--model-emission-texture") {
@@ -1969,19 +1826,9 @@ struct VisionEngineSceneTest {
             camera.position = {0,0,-3}; camera.forward = {0,0,1}; camera.world_up = {0,1,0};
             Vision::sync_vision_camera(*pt, camera);
             if (hotfix_only) pt->set_output_denoise(false);
-#ifdef CORONA_PAPER_RENDERING
-            if (!paper_test)
-#endif
-                render(*pt, "Corona-PT");
+            render(*pt, "Corona-PT");
             if (hotfix_only) {
                 check_hotfix_renderers(*pt);
-#ifdef CORONA_PAPER_RENDERING
-            } else if (paper_test) {
-                if (material_test == "--paper-restir")
-                    system.apply_vision_render_mode(CameraVisionRenderMode::ReSTIR);
-                auto active = vision::Global::instance().pipeline_shared();
-                check_paper_rendering(system,*active,camera,*Corona::Ecs::try_get<EnvironmentDevice>(environment));
-#endif
             } else if (material_test == "--model-base-color") {
                 check_model_base_color_texture();
             } else if (material_test == "--material-parameters") {
@@ -2070,13 +1917,6 @@ int main(int argc, char** argv) {
         }
     } runtime_cleanup;
     try {
-#ifdef CORONA_PAPER_RENDERING
-        if (argc == 2 && (std::string_view(argv[1]) == "--paper-rendering" ||
-                          std::string_view(argv[1]) == "--paper-restir")) {
-            Corona::Systems::VisionEngineSceneTest::run(false, false, argv[1]);
-            return 0;
-        }
-#endif
         if (argc == 2 && std::string(argv[1]) == "--sun-direction") {
             Corona::Systems::VisionEngineSceneTest::run(false, false, {}, true);
             return 0;

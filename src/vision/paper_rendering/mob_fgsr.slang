@@ -1,10 +1,9 @@
-// Yang et al. SIGGRAPH 2024. Integer coordinates refer to pixel centers.
+// Mob-FGSR (doi:10.1145/3641519.3657424). Integer coordinates denote pixel centers.
 // Vectors are current minus previous, always in low-resolution pixels.
 #include "common.slang"
 
 static const uint UPSCALE = 1, PREDICT = 2, HAS_HISTORY = 4, LITERAL_EQ2 = 8;
-static const uint LINEAR_FILTER = 16, UNIFORM_SPEED = 32, NO_REFINEMENT = 64;
-static const uint CUBIC_FILTER = 128, NO_PRIOR_MOTION = 256, DISABLE_GUARD = 512;
+static const uint NO_PRIOR_MOTION = 16;
 static const uint EMPTY = 0xffffffffu;
 bool flag(uint bits) { return (pc.dims.z & bits) != 0; }
 uint2 inputSize() { return pc.dims.xy; }
@@ -33,7 +32,7 @@ float4 projectedMotions(uint index, bool linear) {
     float2 m1 = g.xy;
     float2 prev = p1-m1;
     float2 m0 = m1;
-    if (!linear && !flag(UNIFORM_SPEED) && inside(prev)) {
+    if (!linear && !flag(NO_PRIOR_MOTION) && inside(prev)) {
         float4 g0 = previousGuide(nearest(prev));
         if (abs(depth(g)-depth(g0)) <= pc.a.y) m0 = g0.xy;
     }
@@ -70,7 +69,7 @@ void refineMotion(uint3 id : SV_DispatchThreadID) {
     uint winner = heap[pc.tex1.y].Load(i*4);
     // Uncovered regions (including P-frame disocclusions) reuse I1 motion.
     float4 motion = (winner==EMPTY) ? projectedMotions(i,true) : projectedMotions(winner,false);
-    if (winner==EMPTY && !flag(PREDICT) && !flag(DISABLE_GUARD)) {
+    if (winner==EMPTY && !flag(PREDICT)) {
         // The I1 splat leaves holes where the approaching foreground covers
         // the background. Estimate a constant-velocity background motion from
         // the farther of the two visible surfaces, before the 3x3 repair.
@@ -79,46 +78,39 @@ void refineMotion(uint3 id : SV_DispatchThreadID) {
             motion = float4(pc.a.x*g0.xy, (pc.a.x-1.0)*g0.xy);
         }
     }
-    if (!flag(NO_REFINEMENT)) {
-        float center = winner == EMPTY ? 2.0 : asfloat(heap[pc.tex1.x].Load(4*i));
-        uint similar = 0;
-        float best = 2.0;
-        uint owners[9];
-        float depths[9];
-        [unroll] for (int j=0; j<9; ++j) {
-            int2 q = int2(id.xy)+int2(j%3-1,j/3-1);
-            uint k = clampedIndex(q,inputSize());
-            uint owner = heap[pc.tex1.y].Load(4*k);
-            float z = owner == EMPTY ? 2.0 : asfloat(heap[pc.tex1.x].Load(4*k));
-            owners[j] = owner;
-            depths[j] = z;
-            if (center-z <= pc.a.y) similar |= 1u<<j;
-            else best = min(best,z);
-        }
-        // A 2x2 block in the 3x3 neighborhood means this is not a thin gap.
-        bool block = ((similar&27u)==27u || (similar&54u)==54u ||
-                      (similar&216u)==216u || (similar&432u)==432u);
-        if (!block && best <= 1.0) {
-            float4 sum = 0;
-            uint n = 0;
-            for (int j=0; j<9; ++j) {
-                if (owners[j]!=EMPTY && abs(depths[j]-best)<=pc.a.y) {
-                    sum += projectedMotions(owners[j],false);
-                    ++n;
-                }
+    float center = winner == EMPTY ? 2.0 : asfloat(heap[pc.tex1.x].Load(4*i));
+    uint similar = 0;
+    float best = 2.0;
+    uint owners[9];
+    float depths[9];
+    [unroll] for (int j=0; j<9; ++j) {
+        int2 q = int2(id.xy)+int2(j%3-1,j/3-1);
+        uint k = clampedIndex(q,inputSize());
+        uint owner = heap[pc.tex1.y].Load(4*k);
+        float z = owner == EMPTY ? 2.0 : asfloat(heap[pc.tex1.x].Load(4*k));
+        owners[j] = owner;
+        depths[j] = z;
+        if (center-z <= pc.a.y) similar |= 1u<<j;
+        else best = min(best,z);
+    }
+    // A 2x2 block in the 3x3 neighborhood means this is not a thin gap.
+    bool block = ((similar&27u)==27u || (similar&54u)==54u ||
+                  (similar&216u)==216u || (similar&432u)==432u);
+    if (!block && best <= 1.0) {
+        float4 sum = 0;
+        uint n = 0;
+        for (int j=0; j<9; ++j) {
+            if (owners[j]!=EMPTY && abs(depths[j]-best)<=pc.a.y) {
+                sum += projectedMotions(owners[j],false);
+                ++n;
             }
-            if (n>0) motion = sum / float(n);
         }
+        if (n>0) motion = sum / float(n);
     }
     write4(pc.tex1.z,i,motion);
 }
 
-float cubic(float x) {
-    x = abs(x);
-    return x < 1 ? (1.5*x-2.5)*x*x+1 : ((-0.5*x+2.5)*x-4)*x+2;
-}
 float3 resample(uint slot, float2 pos, uint2 size) {
-    if (flag(LINEAR_FILTER)) return bilinear(slot,pos,size).xyz;
     int2 base = int2(floor(pos));
     float2 d = frac(pos);
     uint2 offset = uint2(floor(d*31.0+0.5));
@@ -129,10 +121,9 @@ float3 resample(uint slot, float2 pos, uint2 size) {
         float4 weights = asfloat(heap[pc.tex2.x].Load4((lut+4*j)*4));
         [unroll] for (uint i=0; i<4; ++i) {
             int2 o = int2(i,j)-1;
-            float w = flag(CUBIC_FILTER) ? cubic(d.x-o.x)*cubic(d.y-o.y) : weights[i];
             float3 tap = read4(slot,clampedIndex(base+o,size)).xyz;
             peak = max(peak, tap.y);
-            color += tap*w;
+            color += tap*weights[i];
         }
     }
     // Keep signed lobes of the learned filter off the HDR solar disk. Without
@@ -164,7 +155,7 @@ void reconstruct(uint3 id : SV_DispatchThreadID) {
         // P-frames do not sample future color. ESR uses only SR(I1).
         // A disocclusion can straddle the foreground silhouette. Keep a
         // known farther I1 pixel if the fallback would drag foreground into it.
-        if (!flag(DISABLE_GUARD) && heap[pc.tex1.y].Load(4*nearest(p)) == EMPTY &&
+        if (heap[pc.tex1.y].Load(4*nearest(p)) == EMPTY &&
             depth(currentGuide(nearest(p))) > depth(currentGuide(nearest(p1))) + pc.a.y) p1 = p;
         result = flag(UPSCALE) ? resample(pc.tex2.z,toHR(p1),size)
                                : resample(pc.tex0.z,p1-jitter(currentGuide(nearest(p1))),size);
@@ -204,8 +195,7 @@ void superResolve(uint3 id : SV_DispatchThreadID) {
             count += 1.0;
         }
     }
-    // Literal Eq. 2 divides by sample count. Normalized mode preserves DC
-    // energy for constant inputs with any jitter (see the flat-field test).
+    // Normalize the current sample to preserve constant radiance under jitter.
     float3 current = total>0 ? weighted/total : read4(pc.tex0.z,nearest(p)).xyz;
     float3 result = current;
     if (flag(HAS_HISTORY) && inside(prev)) {

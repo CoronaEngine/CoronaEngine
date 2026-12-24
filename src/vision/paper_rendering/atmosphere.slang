@@ -1,4 +1,4 @@
-// Hillaire 2020, sections 4 and 5. Kilometres, inverse kilometres, Y up.
+// Hillaire (doi:10.1111/cgf.14050). Kilometres, inverse kilometres, Y up.
 // All LUTs store the response to unit solar illuminance, with no tone mapping.
 #include "common.slang"
 
@@ -7,7 +7,7 @@ static const uint2 TRANSMIT = uint2(256, 64);
 static const uint2 MULTI = uint2(32, 32);
 static const uint AP_XY = 32;
 static const uint MOBILE = 1, USE_MS = 2, SUN_DISK = 4, PANORAMA = 8;
-static const uint RAY_MARCH = 16, GEOMETRY = 32, KEEP_MISSES = 64, SHADOW = 128;
+static const uint RAY_MARCH = 16, GEOMETRY = 32, SHADOW = 64;
 bool active(uint flag) { return (pc.dims.z & flag) != 0; }
 uint2 skyExtent() { return active(MOBILE) ? uint2(96, 50) : uint2(200, 100); }
 uint apSlices() { return active(MOBILE) ? 16 : 32; }
@@ -300,7 +300,7 @@ void compositeSky(uint3 id : SV_DispatchThreadID) {
             float4 air = lookupAP(uv,dist);
             color = color * air.a + pc.d.y * air.rgb;
         }
-    } else if (!active(KEEP_MISSES)) {
+    } else {
         float3 T = 1.0;
         bool ground = view.y < horizonCos(p,p.ground+pc.a.w);
         if (perPixel) {
