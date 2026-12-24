@@ -71,6 +71,7 @@
 #include "hotfix_runtime/engine_hotfix.h"
 #include "base/mgr/pipeline.h"
 #include "core/util/switch_profile.h"
+#include "generator/slang/slang_compiler.h"
 #include "base/mgr/scene.h"
 #include "base/scattering/material.h"
 #include "base/sensor/frame_buffer.h"
@@ -1876,6 +1877,8 @@ void OpticsSystem::optics_pipeline(uint64_t frame_index) {
         CFW_LOG_INFO("OpticsFrameRoutes frame={} vision_views={}", frame_index, plan.views.size());
     }
     if (!plan.views.empty()) {
+        // Scene synchronization and lazy first-frame passes compile together.
+        ocarina::ShaderCompilationBatch shader_batch;
         if (!vision_initialized_ && std::chrono::steady_clock::now() >= next_vision_init_attempt_ &&
             !init_vision_lazy()) {
             next_vision_init_attempt_ = std::chrono::steady_clock::now() + std::chrono::seconds(1);
