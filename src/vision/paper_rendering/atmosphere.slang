@@ -180,7 +180,11 @@ Result integrate(Planet p, float3 view, float limit, uint count, bool drawGround
     float3 origin = float3(0,r,0), sun = pc.a.xyz;
     Segment s = clipRay(p, r, view.y, limit);
     Result result = {float3(0), float3(1), s.ground};
-    if (s.end <= s.begin) return result;
+    if (s.end <= s.begin) {
+        if (s.ground && drawGround)
+            result.L = lambert(p,origin,sun) * localVisibility(float3(0));
+        return result;
+    }
     float mu = clamp(dot(view,sun),-1.0,1.0), gg = p.g*p.g;
     float pr = 3.0*(1.0+mu*mu)/(16.0*PI);
     float pm = 2.0*pr*(1.0-gg) / ((2.0+gg)*pow(max(1e-6,1.0+gg-2.0*p.g*mu),1.5));
@@ -242,20 +246,38 @@ float3 cameraRay(float2 uv) {
 [numthreads(8,8,1)]
 void aerialPerspective(uint3 id : SV_DispatchThreadID) {
     float3 view = cameraRay((float2(id.xy)+0.5)/AP_XY);
-    float distance = pc.d.x * (id.z+1) / apSlices();
-    Result r = integrate(planet(),view,distance,viewSteps(),false);
+    // Concentrate samples near the camera while retaining the full depth range.
+    float slice = float(id.z+1) / apSlices();
+    float distance = pc.d.x * slice * slice;
+    // Extend the last valid direction into cells below the planet. Otherwise
+    // bilinear filtering mixes metre-long ground hits into kilometre-long
+    // paths along the horizon. The surface composite still clips actual hits.
+    Planet p = planet();
+    float radius = p.ground + pc.a.w;
+    float rho2 = (radius-p.ground)*(radius+p.ground);
+    float tangent = safeSqrt(rho2);
+    float minY = distance >= tangent ? -tangent/radius :
+                 -(rho2+distance*distance)/(2.0*radius*distance);
+    if (view.y <= minY) {
+        float2 h = view.xz;
+        float2 azimuth = dot(h,h)>1e-8 ? normalize(h) : float2(1,0);
+        view.y = minY + 1e-6;
+        view.xz = azimuth*safeSqrt(1.0-view.y*view.y);
+    }
+    Result r = integrate(p,view,distance,viewSteps(),false);
     write4(pc.tex0.w,id.z*AP_XY*AP_XY+pixel(id.xy,AP_XY),float4(r.L,dot(r.T,float3(1.0/3.0))));
 }
 
 float4 lookupAP(float2 uv, float distance) {
-    float z = saturate(distance/pc.d.x)*apSlices();
+    float z = sqrt(saturate(distance/pc.d.x))*apSlices();
     uint hi = min(uint(z)+1,apSlices());
     uint lo = hi-1;
     float2 pixelXY = uv*AP_XY-0.5;
     float4 a = lo == 0 ? float4(0,0,0,1) :
         bilinear(pc.tex0.w,pixelXY,uint2(AP_XY),(lo-1)*AP_XY*AP_XY);
     float4 b = bilinear(pc.tex0.w,pixelXY,uint2(AP_XY),(hi-1)*AP_XY*AP_XY);
-    return lerp(a,b,z-lo);
+    // Linear interpolation in physical distance between the two squared depths.
+    return lerp(a,b,saturate((z*z-float(lo*lo))/float(hi*hi-lo*lo)));
 }
 
 float3 lookupSky(Planet p, float3 view) {
@@ -293,8 +315,15 @@ void compositeSky(uint3 id : SV_DispatchThreadID) {
     }
     bool perPixel = active(RAY_MARCH) || active(SHADOW) || pc.a.w >= p.top-p.ground;
     if (dist > 0) {
-        if (perPixel || dist>pc.d.x) {
-            Result r = integrate(p,view,dist,pc.dims.w,false);
+        float sliceKm = pc.d.x / float(apSlices()*apSlices());
+        float upper = floor(sqrt(dist/sliceKm))+1.0;
+        // A froxel beyond the ground stores an already clipped integral.
+        // Interpolating it as a full interval would attenuate the air twice.
+        bool clipped = view.y < 0 && clipRay(p,p.ground+pc.a.w,view.y,upper*upper*sliceKm).ground;
+        if (perPixel || dist>pc.d.x || clipped || dist<sliceKm) {
+            uint steps = perPixel || dist>pc.d.x ? pc.dims.w :
+                         min(viewSteps(), max(2u, 2u*uint(upper)));
+            Result r = integrate(p,view,dist,steps,false);
             color = color * r.T + pc.d.y * r.L;
         } else {
             float4 air = lookupAP(uv,dist);
@@ -312,15 +341,15 @@ void compositeSky(uint3 id : SV_DispatchThreadID) {
             color = lookupSky(p,view);
             if (active(SUN_DISK)) T = solarT(p,p.ground+pc.a.w,view.y);
         }
-        // The high-frequency disk is composited after the low-res sky pass.
+        color *= pc.d.y;
+        // The high-frequency disk uses the directional light, not the sky gain.
         if (active(SUN_DISK) && !ground) {
             const float radius = 0.004675;
             float angularDistance = length(view-pc.a.xyz);
             float halfPixel = min(radius*0.95, pc.b.w/size.y);
             float coverage = 1.0-smoothstep(radius-halfPixel,radius+halfPixel,angularDistance);
-            color += T*coverage/(PI*radius*radius);
+            color += read4(pc.tex1.w,8).xyz*T*coverage/(PI*radius*radius);
         }
-        color *= pc.d.y;
     }
     write4(pc.tex1.x,i,float4(color,1));
 }

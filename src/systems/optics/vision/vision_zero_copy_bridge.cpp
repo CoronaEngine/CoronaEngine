@@ -13,6 +13,8 @@
 #include "vision_display_sampling.h"
 #ifdef CORONA_PAPER_RENDERING
 #include "vision_paper_pass.h"
+#include <cstdlib>
+#include <string_view>
 #endif
 
 namespace Corona::Systems::Vision {
@@ -186,7 +188,12 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
         const uint2 extent = make_uint2(width_, height_);
         uint mode = profile ? (profile->auto_exposure ? kHableAuto : kHableManual) : kLegacy;
 #ifdef CORONA_PAPER_RENDERING
-        if (!profile && display.papers && display.papers->has_atmosphere) mode = kLegacyAuto;
+        // Fixed-exposure captures can compare lighting without changing the display curve.
+        static const bool fixed = [] {
+            const auto* value = std::getenv("CORONA_HILLAIRE_EXPOSURE");
+            return value && std::string_view(value) == "fixed";
+        }();
+        if (!fixed && !profile && display.papers && display.papers->has_atmosphere) mode = kLegacyAuto;
 #endif
         const bool auto_exposure = mode == kHableAuto || mode == kLegacyAuto;
         const float intensity = profile ? profile->bloom_intensity : 0.f;

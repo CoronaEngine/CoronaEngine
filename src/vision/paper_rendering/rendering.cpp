@@ -96,7 +96,8 @@ void validate(const AtmosphereParameters& p, const SkyView& v) {
                 std::ranges::all_of(p.ozone, valid),
             "Invalid atmosphere material");
     require(valid(v.altitude_km) && positive(v.tan_half_fov_y) && valid(v.illuminance) && positive(v.aerial_km) &&
-                positive(v.km_per_unit) && v.march_steps >= 1 && v.march_steps <= 1024,
+                positive(v.km_per_unit) && v.march_steps >= 1 && v.march_steps <= 1024 &&
+                (!v.solar_irradiance || std::ranges::all_of(*v.solar_irradiance, valid)),
             "Invalid atmosphere view");
 }
 
@@ -120,7 +121,8 @@ struct Atmosphere::State {
     Program trans = program(shader::transmittance), multi = program(shader::multipleScattering);
     Program sky = program(shader::skyView), aerial = program(shader::aerialPerspective);
     Program composite = program(shader::compositeSky);
-    Buffer params = allocate(8);
+    Buffer params = allocate(9);
+    Vec3 disk{};
     AtmosphereTables tables;
     AtmosphereParameters material;
     Root prior;
@@ -162,8 +164,9 @@ void Atmosphere::record(Commands& cmds, const AtmosphereParameters& p, const Sky
     root.d = {view.aerial_km, view.illuminance, view.km_per_unit, 0};
 
     const bool changed = !s.material_valid || p != s.material;
-    if (changed || shadow) {
-        std::array<Vec4, 8> data{{{p.ground_km, p.top_km, p.rayleigh_height_km, p.mie_height_km},
+    const Vec3 disk = view.solar_irradiance.value_or(Vec3{view.illuminance, view.illuminance, view.illuminance});
+    if (changed || shadow || disk != s.disk) {
+        std::array<Vec4, 9> data{{{p.ground_km, p.top_km, p.rayleigh_height_km, p.mie_height_km},
                                   vec4(p.rayleigh, p.mie),
                                   vec4(p.ozone, p.mie_absorption),
                                   {p.anisotropy, p.ground_albedo, 0, 0}}};
@@ -171,7 +174,9 @@ void Atmosphere::record(Commands& cmds, const AtmosphereParameters& p, const Sky
             std::copy(shadow->projection.begin(), shadow->projection.end(), data.begin() + 4);
             data[7] = {float(shadow->size.width), float(shadow->size.height), shadow->bias, 0};
         }
+        data[8] = vec4(disk, 0);
         cmds.push_back(Buffer::upload(sizeof(data), data.data()).copyTo(s.params));
+        s.disk = disk;
     }
     if (!t.transmittance) {
         t.transmittance = allocate(256 * 64);

@@ -109,6 +109,9 @@ class VisionPaperPass {
             v.altitude_km = std::max(0.001f, (camera.position.y - environment.floor_y) * v.km_per_unit);
             v.illuminance = light.sky_intensity;
             v.sun_disk = light.sun_intensity > 0;
+            v.solar_irradiance = Vec3{light.sun_color[0] * light.sun_intensity,
+                                      light.sun_color[1] * light.sun_intensity,
+                                      light.sun_color[2] * light.sun_intensity};
             v.mobile = cfg.mobile;
             v.multiple_scattering = !cfg.single_scattering;
             atmosphere_->record(commands, {}, v, input, aerial_, &frame);

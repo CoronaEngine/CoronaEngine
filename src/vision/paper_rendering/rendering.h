@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace vision::papers {
@@ -58,6 +59,9 @@ struct SkyView {
     uint32_t march_steps = 64;
     bool mobile = false, multiple_scattering = true, sun_disk = true;
     bool panorama = false, ray_march = false;
+    // Direct solar irradiance before atmospheric attenuation. Defaults to the
+    // same white source as the scattered light for a standalone sky.
+    std::optional<Vec3> solar_irradiance;
 };
 
 class Atmosphere {
