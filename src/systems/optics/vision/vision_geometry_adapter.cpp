@@ -13,6 +13,7 @@
 #include <limits>
 #include <map>
 #include <span>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -125,6 +126,7 @@ struct CpuMeshData {
 struct PreparedMesh {
     std::vector<Resource::BoneWeights> weights;
     std::shared_ptr<::vision::Mesh> mesh;
+    std::shared_ptr<::vision::Material> previous_material;
     std::array<float, 4> color{1.f, 1.f, 1.f, 1.f};
     std::shared_ptr<const MeshMaterialDevice> material;
     uint32_t material_index{};
@@ -136,6 +138,7 @@ struct PreparedInstance {
     ::vision::float4x4 local;
     ::vision::float4x4 o2w{::vision::make_float4x4(1.f)};
     std::shared_ptr<::vision::Material> previous_mask;
+    std::optional<::vision::Box3f> previous_bounds;
 };
 
 struct PreparedGeometry {
@@ -424,26 +427,73 @@ std::vector<PreparedGroup> stage_scene_geometry(VisionBuildResult& result) {
 
 using Palettes = std::map<std::pair<EntityId, std::uint64_t>, std::shared_ptr<::vision::SkinningPalette>>;
 
+bool same_transform(const ::vision::ShapeInstance& instance, const PreparedInstance& draw) {
+    const auto transform = instance.o2w();
+    for (int col = 0; col < 4; ++col) {
+        if (ocarina::any(transform[col] != draw.o2w[col])) return false;
+    }
+    return true;
+}
+
 // Compare once per staged mesh before retiring any live bindings. A cached
 // registry key alone cannot detect edits to the original vertices or indices.
-auto match_static_meshes(::vision::Scene& scene, std::vector<PreparedGroup>& groups) {
+auto match_static_meshes(::vision::Scene& scene, std::vector<PreparedGroup>& groups,
+                         const VisionMaterialBindings* published) {
     std::unordered_set<const ::vision::Mesh*> keep;
     if (scene.process_mediums()) return keep;
     const auto same = [](const auto& a, const auto& b) {
         return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(a.front())) == 0;
     };
     auto& data = *scene.geometry().data();
+    const auto& instances = scene.instances();
     for (auto& group : groups) {
         for (auto& prepared : group) {
-            for (auto& [index, source] : prepared.meshes) {
+            const VisionMaterialBinding* binding = nullptr;
+            if (published) {
+                auto it = published->find(prepared.optics_handle);
+                if (it != published->end()) binding = &it->second;
+            }
+            for (std::size_t i = 0; i < prepared.instances.size(); ++i) {
+                auto& draw = prepared.instances[i];
+                auto& source = prepared.meshes.at(draw.mesh_index);
                 auto& staged = source.mesh;
                 if (staged->deformable()) continue;
-                auto current = data.get_mesh(staged->hash());
-                if (!current || current->deformed_bounds() ||
-                    !same(current->vertices(), staged->vertices()) ||
-                    !same(current->triangles(), staged->triangles())) continue;
-                keep.insert(current.get());
-                staged = std::move(current);
+                // A surface index is only a hint. Edits can reorder draws or replace
+                // geometry in place without changing vertex or triangle counts.
+                const ::vision::ShapeInstance* prior = nullptr;
+                if (binding && i < binding->surfaces.size()) {
+                    const auto index = binding->surfaces[i].instance;
+                    if (index < instances.size()) prior = instances[index].get();
+                }
+                if (!keep.contains(staged.get())) {
+                    const auto matches = [&](const auto& current) {
+                        return current && !current->deformable() && !current->deformed_bounds() &&
+                               same(current->vertices(), staged->vertices()) &&
+                               same(current->triangles(), staged->triangles());
+                    };
+                    auto current = prior ? prior->mesh() : nullptr;
+                    if (!matches(current)) {
+                        current = data.get_mesh(staged->hash());
+                        if (!matches(current)) continue;
+                    }
+                    keep.insert(current.get());
+                    staged = std::move(current);
+                }
+                if (!prior || prior->mesh() != staged) continue;
+                if (same_transform(*prior, draw)) draw.previous_bounds = prior->aabb;
+                // An authored graph and its overrides are immutable. Override
+                // selection also depends on the imported material name and index.
+                const auto& optics = prepared.optics;
+                const auto& surface = binding->surfaces[i];
+                const auto material_name = [](const auto& material) -> std::string_view {
+                    return material ? std::string_view{material->source.name} : std::string_view{};
+                };
+                if (optics.principled && optics.principled->expressions &&
+                    binding->principled == optics.principled &&
+                    binding->overrides == optics.material_overrides &&
+                    surface.material_index == source.material_index &&
+                    material_name(surface.material) == material_name(source.material))
+                    source.previous_material = prior->material();
             }
         }
     }
@@ -462,10 +512,7 @@ bool can_reuse_geometry(::vision::Scene& scene, std::vector<PreparedGroup>& grou
                 const auto& staged = prepared.meshes.at(draw.mesh_index).mesh;
                 if (!instance->visible() || !instance->has_material() || staged != instance->mesh()) return false;
                 if (instance->material()->parameters().alpha_masked) draw.previous_mask = instance->material();
-                const auto transform = instance->o2w();
-                for (int col = 0; col < 4; ++col) {
-                    if (ocarina::any(transform[col] != draw.o2w[col])) return false;
-                }
+                if (!same_transform(*instance, draw)) return false;
             }
         }
     }
@@ -510,7 +557,8 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
             material_source.materialColor = source.color;
             material_source.material=source.material;
             material_source.materialIndex=source.material_index;
-            auto material = create_vision_material(prepared.optics, material_source);
+            auto material = source.previous_material ? source.previous_material
+                                                     : create_vision_material(prepared.optics, material_source);
             if (!material) material = scene.obtain_black_body();
             material=scene.material_registry().register_(std::move(material));
             materials.emplace(mesh_index, std::move(material));
@@ -535,7 +583,8 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
             attach_vision_emission(scene, *instance, prepared.optics, material_source, instance_index);
             if (instance->has_emission()) maskable = false;
             result.transforms.push_back({prepared.transform_handle, instance_index, source.local});
-            instance->init_aabb();
+            if (source.previous_bounds) instance->aabb = *source.previous_bounds;
+            else instance->init_aabb();
             group->aabb.extend(instance->aabb);
             group->add_instance(*instance);
             ++instance_index;
@@ -545,6 +594,7 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
         if (maskable) {
             auto& binding = result.material_bindings[prepared.optics_handle];
             binding.overrides = prepared.optics.material_overrides;
+            binding.principled = prepared.optics.principled;
             for (auto i = first_binding; i < result.transforms.size(); ++i) {
                 result.transforms[i].optics = prepared.optics_handle;
                 const auto& mesh = prepared.meshes.at(prepared.instances[i - first_binding].mesh_index);
@@ -684,7 +734,8 @@ VisionBuildResult inspect_vision_geometry() {
     return result;
 }
 
-VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::json* media) {
+VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::json* media,
+                                        const VisionMaterialBindings* published) {
     VisionBuildResult result;
     auto groups = stage_scene_geometry(result);
     if (!result.complete()) {
@@ -692,7 +743,7 @@ VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::
         return result;
     }
 
-    const auto retained = match_static_meshes(scene, groups);
+    const auto retained = match_static_meshes(scene, groups, published);
     result.materials_only = can_reuse_geometry(scene, groups, result.instance_count);
     scene.clear_shapes();
     if (!result.materials_only) scene.geometry().data()->retain_static_meshes(retained);

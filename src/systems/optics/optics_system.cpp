@@ -2362,7 +2362,8 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         runtime.wait_for_geometry_users();
         pipeline->activate_view_context(0u);
         auto& scene = pipeline->scene();
-        result = Vision::build_vision_geometry(scene, runtime.authored_media.get());
+        result = Vision::build_vision_geometry(scene, runtime.authored_media.get(),
+                                               runtime.engine_geometry_available ? &runtime.material_bindings : nullptr);
         if (!result.complete()) return result;
         if (runtime.scene_resource && !result.materials_only) {
             sync_logical_instances_from_pipeline_scene(*runtime.scene_resource, scene);

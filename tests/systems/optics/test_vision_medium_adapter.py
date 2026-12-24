@@ -71,7 +71,8 @@ std::vector<int> stage_scene_geometry(VisionBuildResult& result) {
     return {1};
 }
 using Palettes = int;
-int match_static_meshes(vision::Scene&, const std::vector<int>&) { return 0; }
+using VisionMaterialBindings = int;
+int match_static_meshes(vision::Scene&, const std::vector<int>&, const VisionMaterialBindings*) { return 0; }
 bool can_reuse_geometry(vision::Scene&, const std::vector<int>&, int) { return false; }
 void append_prepared_group(vision::Scene& scene, int group, VisionBuildResult&, Palettes&) {
     scene.instances.push_back(group);
@@ -87,7 +88,7 @@ int main() {
     const nlohmann::json media = {{"boundaries", {2}}};
     vision::Scene scene;
     for (int rebuild = 0; rebuild < 2; ++rebuild) {
-        const auto result = build_vision_geometry(scene, &media);
+        const auto result = build_vision_geometry(scene, &media, nullptr);
         require(result.complete() && result.instance_count == 1,
                 "surface readiness telemetry changed when adding a null boundary");
         require(scene.instances == std::vector<int>{1,2} && scene.uploaded == scene.instances,
@@ -96,7 +97,7 @@ int main() {
                 "complete rebuild did not refresh ordinary geometry once");
     }
     source_ready = false;
-    const auto incomplete = build_vision_geometry(scene, &media);
+    const auto incomplete = build_vision_geometry(scene, &media, nullptr);
     require(!incomplete.complete() && incomplete.instance_count == 0 &&
             scene.instances == std::vector<int>{1,2} && scene.uploaded == scene.instances &&
             scene.fills == 2 && scene.updates == 2,
@@ -104,11 +105,11 @@ int main() {
     source_ready = true;
     vision::Scene disabled;
     disabled.enabled = false;
-    build_vision_geometry(disabled, &media);
+    build_vision_geometry(disabled, &media, nullptr);
     require(disabled.instances == std::vector<int>{1} && disabled.uploaded == disabled.instances,
             "disabled media added a null boundary during geometry build");
     vision::Scene no_media;
-    build_vision_geometry(no_media, nullptr);
+    build_vision_geometry(no_media, nullptr, nullptr);
     require(no_media.instances == std::vector<int>{1}, "missing media changed surface-only geometry");
     std::cout << "PASS topology rebuild retains null shapes and incomplete staging retains accepted geometry\n";
 }

@@ -1576,7 +1576,7 @@ struct VisionEngineSceneTest {
     }
 
     static void check_material_republication(OpticsSystem& system, vision::Pipeline& pipeline,
-                                            EntityId optics, EntityId transform) {
+                                            EntityId optics, EntityId transform, std::uint64_t model_id) {
         auto& runtime = system.active_vision_runtime();
         auto resource = pipeline.geometry().gpu_resource();
         const auto mesh = pipeline.scene().instances().front()->mesh();
@@ -1682,6 +1682,11 @@ struct VisionEngineSceneTest {
         expect(pipeline.scene().instances().front()->mesh() == mesh &&
                    original.vertex_buffer().native() == vertices && original.triangle_buffer().native() == indices,
                "republishing the same static surface must retain both GPU bindings");
+        const auto& moved = *pipeline.scene().instances().front();
+        const auto expected_bounds = moved.compute_aabb();
+        expect(ocarina::all(moved.aabb.lower == expected_bounds.lower) &&
+                   ocarina::all(moved.aabb.upper == expected_bounds.upper),
+               "a reused mesh must recompute bounds after a transform edit");
         Corona::find_transform(transform)->position.x = 0.f;
         expect(system.rebuild_vision_scene(runtime).complete(), "restore material fixture");
         if (!resource->device().software_trace()) {
@@ -1717,7 +1722,36 @@ struct VisionEngineSceneTest {
             const auto opaque = system.rebuild_vision_scene(runtime);
             expect(opaque.complete() && !opaque.materials_only, "restoring opacity must refresh intersection state");
         }
-        std::cout << "PASS: material edits preserve acceleration and refresh emission and visibility\n";
+        // Keep the actor, resource ID and both element counts fixed. The previous
+        // binding must not hide a change to either of the source arrays.
+        auto& resources = Resource::ResourceManager::get_instance();
+        {
+            auto source = resources.acquire_write<Resource::Scene>(model_id);
+            source->data.meshes.front().vertices.front().position[0] += 1.f;
+        }
+        expect(system.rebuild_vision_scene(runtime).complete(), "publish edited vertices");
+        const auto edited = pipeline.scene().instances().front()->mesh();
+        expect(edited != mesh && edited->vertices().front().pos[0] == mesh->vertices().front().pos[0] + 1.f,
+               "an in-place vertex edit must invalidate the previous binding");
+        {
+            auto source = resources.acquire_write<Resource::Scene>(model_id);
+            auto& indices = source->data.meshes.front().indices;
+            std::swap(indices[1], indices[2]);
+        }
+        expect(system.rebuild_vision_scene(runtime).complete(), "publish edited indices");
+        const auto reversed = pipeline.scene().instances().front()->mesh();
+        expect(reversed != edited && reversed->triangles().front().j == edited->triangles().front().k,
+               "an in-place winding edit must invalidate the previous binding");
+        {
+            auto source = resources.acquire_write<Resource::Scene>(model_id);
+            auto& receiver = source->data.meshes.front();
+            receiver.vertices.front().position[0] = mesh->vertices().front().pos[0];
+            std::swap(receiver.indices[1], receiver.indices[2]);
+        }
+        expect(system.rebuild_vision_scene(runtime).complete() &&
+                   pipeline.scene().instances().front()->mesh()->hash() == mesh->hash(),
+               "restore the original receiver for material ray queries");
+        std::cout << "PASS: material edits, transform bounds and same-size mesh changes\n";
     }
 
     static void check_material_transmission(vision::Pipeline& pipeline) {
@@ -1980,7 +2014,7 @@ struct VisionEngineSceneTest {
             } else if (material_test == "--model-base-color") {
                 check_model_base_color_texture();
             } else if (material_test == "--geometry-only" || material_test == "--material-parameters") {
-                check_material_republication(system, *pt, optics, transform);
+                check_material_republication(system, *pt, optics, transform, id);
                 check_material_transmission(*pt);
             } else if (material_test == "--model-emission-texture") {
                 const auto& instance = pt->scene().instances().front();

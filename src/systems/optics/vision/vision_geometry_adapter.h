@@ -54,6 +54,7 @@ struct VisionMaterialBinding {
         std::uint32_t material_index;
     };
     std::shared_ptr<const Materials::Overrides> overrides;
+    std::shared_ptr<const Materials::Principled> principled;
     std::vector<Surface> surfaces;
 };
 using VisionMaterialBindings = std::unordered_map<std::uintptr_t, VisionMaterialBinding>;
@@ -98,7 +99,8 @@ struct VisionBuildResult {
 // whether any candidate objects were skipped due to missing mesh data.
 // An incomplete result leaves existing Vision geometry unchanged. Callers must
 // not advance their accepted scene revision until complete() is true.
-VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::json* media = nullptr);
+VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::json* media = nullptr,
+                                        const VisionMaterialBindings* published = nullptr);
 
 // Readiness/diagnostics pass using the same CPU staging path as the build. Does
 // not create a device or mutate a Vision scene. instance_count is the number of
