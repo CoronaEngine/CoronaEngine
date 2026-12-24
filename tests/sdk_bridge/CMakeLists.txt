@@ -33,6 +33,7 @@ if(NOT CORONA_SDK_SHARED)
     )
     target_link_libraries(corona_sdk_bridge_json_tests
         PRIVATE corona::sdk
+                pfr::pfr
                 nlohmann_json::nlohmann_json
     )
     corona_tests_use_local_temp()

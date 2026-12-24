@@ -20,7 +20,7 @@ PROPERTIES = {
               "asset_state", "has_body", "mechanics", "move_state"},
 }
 METHODS = {
-    "Scene": {"create_actor", "actor_by_guid", "play_sound", "destroy"},
+    "Scene": {"create_actor", "actor_by_id", "actor_by_guid", "play_sound", "destroy"},
     "Actor": {"move", "destroy"},
 }
 FACTORIES = {"ActorDesc": "actor_desc", "SoundDesc": "sound_desc", "MoveInput": "move_input"}
@@ -131,11 +131,11 @@ class ReflectionSession:
         if "actor" not in target:
             resolved[key] = scene
             return scene
-        for actor in scene.actors:
-            if actor.id == target["actor"]:
-                resolved[key] = actor
-                return actor
-        raise BridgeError("CONTEXT_CHANGED", "Actor no longer belongs to this scene")
+        actor = scene.actor_by_id(target["actor"])
+        if actor is None:
+            raise BridgeError("CONTEXT_CHANGED", "Actor no longer belongs to this scene")
+        resolved[key] = actor
+        return actor
 
     def _get(self, obj, name):
         permitted(name, PROPERTIES[kind_of(obj)])

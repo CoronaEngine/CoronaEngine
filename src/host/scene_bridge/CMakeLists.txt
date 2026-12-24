@@ -18,7 +18,6 @@ target_link_libraries(corona_scene_reflection
     PRIVATE ktm::ktm
             Horizon::ocarina-include
             corona::reflection
-            corona::events
             nlohmann_json::nlohmann_json
 )
 set_target_properties(corona_scene_reflection PROPERTIES

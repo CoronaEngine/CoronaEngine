@@ -32,7 +32,10 @@ def _resolve(objects, key, kind):
 
 
 def _actor(scene, actor):
-    return _resolve(_scene(scene).actors, actor, "actor")
+    obj = _scene(scene).actor_by_id(actor)
+    if obj is None:
+        raise BridgeError("SERVICE_FAILED", f"unknown actor {actor}")
+    return obj
 
 
 def _camera(scene, camera):

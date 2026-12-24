@@ -28,6 +28,8 @@ def world():
     scene = NS(id=1, name="main", enabled=True, simulation_enabled=False, actors=[actor],
                cameras=[camera], active_camera=camera, actor_count=1, camera_count=1,
                assets=NS(ready=1, loading=0, failed=0), bounds=actor.bounds)
+    scene.actor_by_id = lambda key: next((item for item in scene.actors if item.id == key), None)
+
     def get(key):
         if key != 1:
             raise ValueError("unknown scene")

@@ -8,8 +8,8 @@
 #include <host/html/cef/cef_client.h>
 #include <host/html/html_host.h>
 #include <host/html/html_service.h>
-#include <services/events/dynamic_events.h>
 #include <host/html/dynamic_bridge.h>
+#include "../../html_test_page.h"
 
 #include <include/cef_frame.h>
 
@@ -67,40 +67,29 @@ bool contains(const std::vector<std::string>& logs, const std::string& needle) {
 int test_panel_bridge() {
     using namespace Corona::Html;
     using namespace std::chrono_literals;
-    install_dynamic_event_sink();
     auto service = create_html_service();
     if (!service->start()) return 1;
 
     ViewDesc desc;
     desc.width = desc.height = 64;
-    desc.url = R"(data:text/html,<body><script>
-window.__coronaEmit = (name, data) => {
-    if (name === 'open') coronaNative['editor.create_panel'](data.kind);
-};
-coronaNative['editor.create_panel']('actor');
-</script></body>)";
+    desc.url = html_test_page(R"(<body><script>
+if (!coronaNative.ping && !coronaNative.__rpcEndpoint) coronaNative['editor.create_panel']('actor');
+</script></body>)");
+    configure_page_bridge(desc.url, {"editor.create_panel"});
     const auto view = service->create_view(desc);
-    bool initial = false, broadcast = false;
+    bool opened = false;
     const auto deadline = std::chrono::steady_clock::now() + 10s;
-    while (!broadcast && std::chrono::steady_clock::now() < deadline) {
+    while (!opened && std::chrono::steady_clock::now() < deadline) {
         service->pump();
         for (const auto& event : service->drain_events()) {
-            if (event.kind != Event::Kind::OpenPanel || event.view != view) continue;
-            if (event.panel_kind == "actor" && !initial) {
-                initial = true;
-                std::thread([] {
-                    Corona::Events::publish_dynamic_event("open", R"({"kind":"assets"})");
-                }).join();
-            } else if (initial && event.panel_kind == "assets") {
-                broadcast = true;
-            }
+            if (event.kind == Event::Kind::OpenPanel && event.view == view &&
+                event.panel_kind == "actor") opened = true;
         }
         std::this_thread::sleep_for(1ms);
     }
     service->shutdown();
-    Corona::Events::set_dynamic_event_sink({});
-    if (!broadcast) std::fprintf(stderr, "HTML panel bridge timed out (initial=%d)\n", int(initial));
-    return broadcast ? 0 : 1;
+    if (!opened) std::fprintf(stderr, "HTML panel bridge timed out\n");
+    return opened ? 0 : 1;
 }
 
 }  // namespace
@@ -113,53 +102,36 @@ int main(int argc, char* argv[]) {
 
     using namespace Corona::Reflection;
     auto& registry = runtime_registry();
-    auto editor = register_editor_ui_functions(registry);
-    if (!editor.ok()) {
-        std::fprintf(stderr, "FAIL: editor registration: %s\n", editor.error().c_str());
+    if (registry.find_function("editor.create_panel") || registry.find_function("editor.pick_path")) {
+        std::fprintf(stderr, "Editor window operations leaked into the script registry\n");
         return 1;
     }
     if (argc == 2 && std::string(argv[1]) == "--panel-bridge") return test_panel_bridge();
-    constexpr const char* tools[] = {"editor.pick_path", "editor.create_panel"};
-    for (const auto* name : tools) {
-        const auto result = registry.invoke(name, {}, {Source::Script});
-        if (result.code() != ErrorCode::Exception ||
-            result.error().find("CEF is not initialized") == std::string::npos) {
-            std::fprintf(stderr, "FAIL: %s before UI startup: %s\n", name, result.error().c_str());
-            return 1;
-        }
-    }
-    editor.reset();
-    for (const auto* name : tools) {
-        if (registry.find_function(name)) {
-            std::fprintf(stderr, "FAIL: %s still registered after reset\n", name);
-            return 1;
-        }
-    }
 
     auto ping = Corona::Host::register_host_dynamic_functions(registry);
-    const auto signature = registry.find_function("ping", {Source::Script});
-    const auto string_type = registry.find_type("string", {Source::Script});
+    const auto signature = registry.find_function("ping", {Access::Api});
+    const auto string_type = registry.find_type("string", {Access::Api});
     if (!ping.ok() || !signature || !string_type || signature->params.size() != 1 ||
         signature->return_type != string_type->id || signature->params[0].type != string_type->id) {
         std::fprintf(stderr, "FAIL: host ping signature: %s\n", ping.error().c_str());
         return 1;
     }
 
-    Registration batch;
+    Registration batch{Access::Api};
     batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
-        .param("a").param("b", std::int64_t{10}).expose_to_scripts();
-    batch.function("makeObject", +[] { return Data::parse(R"({"ok":true,"count":3})"); })
-        .expose_to_scripts();
+        .param("a").param("b", std::int64_t{10});
+    batch.function("makeObject", +[] { return Data::parse(R"({"ok":true,"count":3})"); });
     batch.function("readObject", +[](const Data& value) { return value.dump(); })
-        .param("value").expose_to_scripts();
-    batch.function("internalOnly", +[] {});
+        .param("value");
+    batch.function("internalOnly", +[] {}).internal();
+    batch.function("scriptOnly", +[] {});
     auto fixtures = registry.commit(std::move(batch));
     if (!fixtures.ok()) {
         std::fprintf(stderr, "FAIL: test registration: %s\n", fixtures.error().c_str());
         return 1;
     }
 
-    const std::string page = R"(data:text/html,<html><body><script>
+    const std::string page = html_test_page(R"(<html><body><script>
 window.addEventListener('DOMContentLoaded', () => {
   try { console.log('R:' + coronaNative.ping('hi')); } catch (e) { console.log('E:' + e); }
   try { console.log('S:' + coronaNative.sum(5)); } catch (e) { console.log('E:' + e); }
@@ -171,10 +143,17 @@ window.addEventListener('DOMContentLoaded', () => {
   console.log('DEFAULT:' + (coronaNative.sum(5, null) === 15 && coronaNative.sum(5, undefined) === 15));
   console.log('HIDDEN:' + (!coronaNative.__functions().includes('internalOnly') && !coronaNative.internalOnly));
   console.log('PLAYER:' + (!coronaNative['editor.create_panel'] && !coronaNative['editor.pick_path']));
-  console.log('READY');
+  console.log('LIMITED:' + (!coronaNative.scriptOnly && !coronaNative.__functions().includes('scriptOnly') && !coronaNative.__rpcEndpoint));
+  const frame = document.createElement('iframe');
+  frame.onload = () => {
+    console.log('FRAME:' + !frame.contentWindow.coronaNative);
+    console.log('READY');
+  };
+  document.body.appendChild(frame);
 });
-</script></body></html>)";
+</script></body></html>)");
 
+    configure_page_bridge(page, {"ping", "sum", "makeObject", "readObject", "internalOnly"});
     if (!initialize_cef()) {
         std::fprintf(stderr, "FAIL: CEF initialization failed\n");
         return 1;
@@ -220,6 +199,8 @@ window.addEventListener('DOMContentLoaded', () => {
             ++failures;
         }
     };
+    require(contains(logs, "LIMITED:true"), "script visibility alone does not grant access");
+    require(contains(logs, "FRAME:true"), "child frames receive no native bridge");
     require(contains(logs, "R:pong: hi"), "string argument and return value");
     require(contains(logs, "S:15"), "optional argument default");
     require(contains(logs, "J:3"), "JSON object return value");

@@ -3,6 +3,8 @@
 #include <core/engine.h>
 #include <ecs/structural_commands.h>
 #include <host/html/html_host.h>
+#include <host/html/dynamic_bridge.h>
+#include "../../html_test_page.h"
 #include <host/html/html_service.h>
 #include <host/html/html_system.h>
 #include <host/scene_bridge/scene_bridge.h>
@@ -117,7 +119,7 @@ void exercise_camera(HtmlService& service) {
     ViewDesc page;
     page.width = 120;
     page.height = 80;
-    page.url = R"JS(data:text/html,<body style="margin:0;background:black"><script>
+    page.url = html_test_page(R"JS(<body style="margin:0;background:black"><script>
         const api = window.coronaNative;
         const scene = api['scene.create']('camera-test');
         let pending = false, released = false;
@@ -150,7 +152,8 @@ void exercise_camera(HtmlService& service) {
             else document.body.style.background = 'magenta';
         };
         document.body.style.background = 'red';
-    </script></body>)JS";
+    </script></body>)JS");
+    configure_page_bridge(page.url, {"scene.create", "camera.create", "camera.set_active", "camera.list"});
     const auto id = service.create_view(page);
     check(bool(id), "camera view rejected");
     wait_for_color(service, id, Color::Red);

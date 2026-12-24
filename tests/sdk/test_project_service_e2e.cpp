@@ -195,6 +195,9 @@ rows = rpc("get", target=scene_ref, name="actors", fields=["id","guid","transfor
 assert rows[0]["guid"] == "g1" and len(rows[0]["transform"]["position"]) == 3
 actor_key = {"scene": result["scene"], "actor": rows[0]["id"]}
 assert rpc("get", target=actor_key, name="guid") == "g1"
+other = rpc("invoke", name="engine.create_scene", args=["Other"])
+assert rpc("invoke", target=other, name="actor_by_id", args=[actor_key["actor"]]) is None
+rpc("invoke", target=other, name="destroy")
 assert rpc("batch", calls=[{"op":"get","target":actor_ref,"name":k} for k in ["id","guid"]]) == [rows[0]["id"], "g1"]
 assert rpc("invoke",name="scene.sound_count",args=[result["scene"]]) == 0
 for denied in (lambda: rpc("invoke", name="engine.exit"),
@@ -251,6 +254,7 @@ try:
 except BridgeError as exc:
     assert exc.code == "CONTEXT_CHANGED", exc.code
 
+before = ce.scene.revision()
 created = rpc("invoke", name="engine.create_scene", args=["Reflection"], fields=["id"])
 scene = {"scene":created["id"]}
 rpc("set", target=scene, name="enabled", value=False)
@@ -264,7 +268,10 @@ assert item["has_body"], item
 mechanics = rpc("get", target=target, name="mechanics")
 assert mechanics["body"] == "kinematic", mechanics
 rpc("set", target=target, name="mechanics", value=mechanics)
+assert ce.scene.revision() > before
+before = ce.scene.revision()
 rpc("invoke", target=target, name="destroy")
+assert ce.scene.revision() > before
 rpc("invoke", target=scene, name="destroy")
 assert not {"scene.set_name","scene.set_enabled","scene.set_simulation_enabled"}.intersection(ce.__reflection__["functions"])
 )PY"));

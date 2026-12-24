@@ -7,7 +7,7 @@
 
 namespace Corona::Reflection {
 namespace {
-constexpr CallContext script{Source::Script};
+constexpr CallContext script{Access::Api};
 
 struct Failure {
     abi_status status;

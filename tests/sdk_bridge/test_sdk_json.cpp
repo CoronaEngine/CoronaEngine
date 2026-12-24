@@ -1,11 +1,19 @@
 // SDK 结构体与 JSON 的互转：默认值继承、可选字段、枚举校验。
 
-#include "sdk_json.h"
+#include "sdk_schema.h"
 
 #include <CoronaEngine.h>
 
 #include <cstdio>
 #include <string>
+
+namespace fixtures {
+struct Payload {
+    Corona::Sdk::CoronaHeader header;
+    std::optional<std::string> label;
+    std::vector<Corona::Sdk::Transform> poses;
+};
+}  // namespace fixtures
 
 namespace {
 
@@ -116,6 +124,37 @@ void test_material_texture_mapping() {
     }
 }
 
+void test_inferred_payload() {
+    // This type has no registration, custom serializer or field list.
+    const auto input = Json::parse(R"({"label":"walk","poses":[{"rotation":{"yaw":1.25}}]})");
+    auto value = Corona::Sdk::Bridge::decode_json<fixtures::Payload>(input);
+    CHECK(value.label == "walk");
+    CHECK(value.poses.size() == 1 && value.poses[0].rotation.yaw == 1.25f);
+    value.label.reset();
+    const auto encoded = Corona::Sdk::Bridge::encode_json(value);
+    CHECK(encoded.size() == 1 && encoded.contains("poses"));
+    CHECK(encoded.at("poses").at(0).at("rotation").at("yaw") == 1.25f);
+}
+
+void test_aggregate_fields() {
+    const auto input = Json::parse(R"({
+        "header":{"size":1}, "mechanics":{"lock_linear":[true,false,true],
+        "lock_angular":[false,true]}, "geometry":{"model":"sample"}
+    })");
+    const auto desc = actor_desc_from(input);
+    Corona::Sdk::ActorDesc baseline{};
+    corona_actor_desc_default(&baseline);
+    CHECK(desc.header.size == baseline.header.size);
+    CHECK(desc.mechanics && desc.mechanics->lock_linear[2]);
+    CHECK(desc.mechanics && desc.mechanics->lock_angular[1] && !desc.mechanics->lock_angular[2]);
+    const auto encoded = to_json(desc);
+    CHECK(!encoded.contains("header"));
+    CHECK(!encoded.at("geometry").contains("header"));
+    CHECK(!encoded.at("mechanics").contains("header"));
+    CHECK(encoded.at("mechanics").at("lock_linear") == Json::array({true, false, true}));
+    CHECK(!encoded.contains("appearance"));
+}
+
 void test_invalid_body() {
     bool threw = false;
     try {
@@ -143,6 +182,8 @@ int main() {
     test_actor_desc_defaults();
     test_actor_desc_nested();
     test_material_texture_mapping();
+    test_inferred_payload();
+    test_aggregate_fields();
     test_invalid_body();
     test_material_partial();
 

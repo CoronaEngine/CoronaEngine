@@ -18,7 +18,7 @@ std::optional<int> bootstrap_process(int argc, char* argv[]);
 bool register_modules(std::string* error);
 
 /// Editor and Player share the same independent HTML and UI providers.
-bool register_presentation_modules(std::string* error);
+bool register_presentation_modules(std::string* error, bool editor = false);
 
 /// Load configured plugin modules after host modules are registered and before
 /// engine.initialize(). A listed enabled plugin that fails to load fails startup.

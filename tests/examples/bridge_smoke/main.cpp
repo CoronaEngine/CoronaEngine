@@ -7,6 +7,8 @@
 #include <host/html/cef/cef_client.h>
 #include <host/html/html_host.h>
 #include <host/scene_bridge/scene_bridge.h>
+#include <host/html/dynamic_bridge.h>
+#include "../../html_test_page.h"
 
 #include <include/cef_command_line.h>
 
@@ -58,7 +60,7 @@ bool has(const std::vector<std::string>& logs, const std::string& needle) {
     return false;
 }
 
-const char* kPage = R"(data:text/html,<html><body><script>
+const std::string kPage = html_test_page(R"(<html><body><script>
 window.addEventListener('DOMContentLoaded', () => {
   try {
     const scene = coronaNative['scene.create']('smoke');
@@ -75,7 +77,7 @@ window.addEventListener('DOMContentLoaded', () => {
   }
   console.log('DONE');
 });
-</script></body></html>)";
+</script></body></html>)");
 
 }  // namespace
 
@@ -97,6 +99,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    Corona::Html::configure_page_bridge(kPage, {"scene.create", "actor.create", "actor.info",
+                                               "scene.list", "scene.assets"});
     if (!Corona::Html::initialize_cef()) {
         std::fprintf(stderr, "FAIL: CEF initialize\n");
         Engine::instance().shutdown();

@@ -46,7 +46,6 @@ corona_add_system(ui
     SOURCES ${UI_SYSTEM_SOURCES}
     DEPENDENCIES
         corona::reflection
-        corona::events
         corona::host_services
         corona-gpu-runtime
         corona::system::display

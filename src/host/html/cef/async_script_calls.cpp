@@ -79,39 +79,56 @@ void drain() {
             requests.pop_front();
         }
 
-        auto result = runtime_registry().invoke(request.function, request.arguments, {Source::Script});
+        auto result = runtime_registry().invoke(request.function, request.arguments, {Access::Api});
 
-        // Serialize posting with context release and shutdown. Do not retain
-        // the runner across invoke(), which may outlive the entire browser.
-        std::lock_guard lock(mutex);
-        auto it = pending.find(request.id);
-        if (stopped || it == pending.end()) continue;
-        auto task = CefCreateClosureTask(base::BindOnce(&settle, request.id, std::move(result)));
-        if (!it->second.runner->PostTask(task)) {
-            // A closing runner may reject tasks. OnContextReleased owns the
-            // remaining V8 references and will clear them on the correct thread.
-            it->second.runner->PostDelayedTask(task, 1);
-        }
+        post_script_result(request.id, std::move(result));
     }
 }
 }  // namespace
 
-void dispatch_async_script_call(FunctionId function, Arguments args, CefRefPtr<CefV8Value> promise) {
+void post_script_result(std::uint64_t id, CallResult result) {
+    // Serialize posting with context release and shutdown. Do not retain
+    // the runner across invoke(), which may outlive the entire browser.
+    std::lock_guard lock(mutex);
+    auto it = pending.find(id);
+    if (stopped || it == pending.end()) return;
+    auto task = CefCreateClosureTask(base::BindOnce(&settle, id, std::move(result)));
+    if (!it->second.runner->PostTask(task)) {
+        // A closing runner may reject tasks. OnContextReleased owns the
+        // remaining V8 references and will clear them on the correct thread.
+        it->second.runner->PostDelayedTask(task, 1);
+    }
+}
+
+std::uint64_t reserve_script_reply(CefRefPtr<CefV8Value> promise) {
     auto context = CefV8Context::GetCurrentContext();
     auto runner = context ? context->GetTaskRunner() : nullptr;
     if (!runner) {
         promise->RejectPromise("JavaScript context unavailable");
-        return;
+        return 0;
     }
     std::unique_lock lock(mutex);
     if (stopped || pending.size() >= max_pending) {
         const char* error = stopped ? "HTML service is stopping" : "too many pending script calls";
         lock.unlock();
         promise->RejectPromise(error);
-        return;
+        return 0;
     }
     const auto id = ++next_id;
     pending.emplace(id, Reply{context, promise, runner});
+    return id;
+}
+
+void dispatch_async_script_call(FunctionId function, Arguments args, CefRefPtr<CefV8Value> promise) {
+    const auto id = reserve_script_reply(promise);
+    if (!id) return;
+    std::unique_lock lock(mutex);
+    if (stopped) {
+        pending.erase(id);
+        lock.unlock();
+        promise->RejectPromise("HTML service is stopping");
+        return;
+    }
     try {
         requests.push_back({id, function, std::move(args)});
         if (running) return;

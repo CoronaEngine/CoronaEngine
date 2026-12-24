@@ -359,18 +359,18 @@ int main() {
         auto& registry = runtime_registry();
         auto ping = Corona::Host::register_host_dynamic_functions(registry);
         check(ping.ok(), "register host ping");
-        Registration batch;
+        Registration batch{Access::Api};
         batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
-            .param("a").param("b", std::int64_t{10}).expose_to_scripts();
+            .param("a").param("b", std::int64_t{10});
         batch.function("echo_data", +[](Data value) { return value; })
-            .param("value").expose_to_scripts();
+            .param("value");
         batch.function("flip", +[](bool value) { return !value; })
-            .param("value").expose_to_scripts();
+            .param("value");
         batch.function("half", +[](double value) { return value / 2.0; })
-            .param("value").expose_to_scripts();
-        batch.function("boom", +[] { throw std::runtime_error("boom"); }).expose_to_scripts();
-        batch.function("internal", +[] { return true; });
-        batch.function("small", +[] { return std::uint32_t{42}; }).expose_to_scripts();
+            .param("value");
+        batch.function("boom", +[] { throw std::runtime_error("boom"); });
+        batch.function("internal", +[] { return true; }).internal();
+        batch.function("small", +[] { return std::uint32_t{42}; });
         auto functions = registry.commit(std::move(batch));
         check(functions.ok(), "register test functions");
         auto info = registry.find_function("ping");

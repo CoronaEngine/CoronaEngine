@@ -9,7 +9,6 @@
 # ------------------------------------------------------------------------------
 add_subdirectory(kernel)
 add_subdirectory(services/reflection)
-add_subdirectory(services/events)
 add_subdirectory(services/host_services) # input queue and host commands
 
 # 资源导入 / 缓存库（头文件与实现在 src/resource/）。各 system 都链接它，

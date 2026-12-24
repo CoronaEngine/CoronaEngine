@@ -1,8 +1,8 @@
 #include <nlohmann/json.hpp>
 #include <host/html/dynamic_bridge.h>
 
-#include <services/events/dynamic_events.h>
 #include <services/reflection/numbers.h>
+#include <services/reflection/registry.h>
 #include <include/base/cef_callback.h>
 #include <include/cef_browser.h>
 #include <include/cef_dialog_handler.h>
@@ -13,7 +13,7 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -27,16 +27,12 @@
 #include "cef_paths.h"
 #include "cef_client.h"
 #include "cef_view.h"
-#include <utils/runtime_paths.h>
-#include <host/game_launch.h>
-
-#include <horizon/core/logging.h>
 
 namespace Corona::Html {
 namespace {
 using namespace Corona::Reflection;
 
-constexpr CallContext kScript{Source::Script};
+constexpr CallContext kScript{Access::Api};
 
 constexpr const char* kBridgeObjectName = "coronaNative";
 constexpr const char* kRpcEndpoint = "__rpcEndpoint";
@@ -175,17 +171,38 @@ CefRefPtr<CefV8Value> to_v8(const Reflection::Value& value) {
 }
 
 namespace {
-// Only the selected local entry page can obtain the per-launch loopback session.
-// Check at invocation too: a V8 function may be passed to a different frame.
-bool is_runtime_page(const CefRefPtr<CefV8Context>& context) {
-    if (!context) return false;
+struct PageBridge {
+    std::string url;
+    std::set<std::string> functions;
+    RpcEndpoint rpc = nullptr;
+};
+
+std::mutex bridge_mutex;
+std::shared_ptr<const PageBridge> policy;
+
+std::shared_ptr<const PageBridge> page_bridge(const CefRefPtr<CefV8Context>& context) {
+    if (!context) return {};
     auto frame = context->GetFrame();
-    if (!frame || !frame->IsMain()) return false;
+    if (!frame || !frame->IsMain()) return {};
     auto url = frame->GetURL().ToString();
-    url = url.substr(0, url.find_first_of("?#"));
-    const auto index = GameLaunch::frontend_index_path();
-    return url == local_path_to_url(Utils::path_to_utf8(index));
+    if (url.starts_with("file:")) url = url.substr(0, url.find_first_of("?#"));
+    std::lock_guard lock(bridge_mutex);
+    if (!policy || policy->url.empty() || policy->url != url) return {};
+    return policy;
 }
+
+std::vector<std::string> available_functions(const PageBridge& page) {
+    std::vector<std::string> names;
+    for (const auto& name : page.functions) {
+        if (name == "editor.pick_path" || name == "editor.create_panel" ||
+            runtime_registry().find_function(name, kScript))
+            names.push_back(name);
+    }
+    return names;
+}
+
+void pick_path(int browser_id, std::uint64_t reply, const std::string& title,
+               const std::string& filter_list, bool folder);
 
 class DynamicV8Handler final : public CefV8Handler {
    public:
@@ -197,21 +214,56 @@ class DynamicV8Handler final : public CefV8Handler {
         (void)object;
 
         const std::string function_name = name.ToString();
-        const auto& registry = runtime_registry();
-
-        if (function_name == kRpcEndpoint) {
-            if (!is_runtime_page(CefV8Context::GetCurrentContext())) {
-                exception = "UI endpoint unavailable";
+        // A function reference can outlive a navigation or be passed to a frame.
+        const auto context = CefV8Context::GetCurrentContext();
+        const auto page = page_bridge(context);
+        const auto caller = CefV8Context::GetEnteredContext();
+        if (!page || (caller && !caller->IsSame(context))) {
+            exception = "Native bridge unavailable";
+            return true;
+        }
+        if (function_name == kRpcEndpoint && page->rpc) {
+            retval = CefV8Value::CreateString(page->rpc());
+            return true;
+        }
+        if (function_name == kListFunctionName && !page->functions.empty()) {
+            retval = CefV8Value::CreateString(join_names(available_functions(*page)));
+            return true;
+        }
+        if (!page->functions.contains(function_name)) {
+            exception = "Native function unavailable";
+            return true;
+        }
+        if (function_name == "editor.create_panel") {
+            const auto browser = context->GetBrowser();
+            if (!browser || arguments.size() != 1 || !arguments[0]->IsString()) {
+                exception = "Expected panel kind";
                 return true;
             }
-            retval = CefV8Value::CreateString(GameLaunch::environment("CORONA_UI_RPC"));
+            auto task = CefCreateClosureTask(base::BindOnce(&request_editor_panel,
+                arguments[0]->GetStringValue().ToString(), browser->GetIdentifier()));
+            if (!CefPostTask(TID_UI, task)) exception = "Panel service unavailable";
+            else retval = CefV8Value::CreateUndefined();
             return true;
         }
-        if (function_name == kListFunctionName) {
-            retval = CefV8Value::CreateString(join_names(registry.names(kScript)));
+        if (function_name == "editor.pick_path") {
+            if (arguments.size() != 3 || !arguments[0]->IsString() || !arguments[1]->IsString() ||
+                !arguments[2]->IsBool() || !context->GetBrowser()) {
+                exception = "Expected title, filters and folder flag";
+                return true;
+            }
+            retval = CefV8Value::CreatePromise();
+            if (!retval) {
+                exception = "Cannot create file dialog promise";
+                return true;
+            }
+            const auto reply = reserve_script_reply(retval);
+            if (reply) pick_path(context->GetBrowser()->GetIdentifier(), reply,
+                                 arguments[0]->GetStringValue().ToString(),
+                                 arguments[1]->GetStringValue().ToString(), arguments[2]->GetBoolValue());
             return true;
         }
-
+        const auto& registry = runtime_registry();
         const auto function = registry.find_function(function_name, kScript);
         if (!function) {
             exception = "unknown function: " + function_name;
@@ -285,6 +337,11 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
         return;
     }
 
+    const auto page = page_bridge(context);
+    if (!page) {
+        context->Exit();
+        return;
+    }
     auto window = context->GetGlobal();
     auto bridge = window->GetValue(kBridgeObjectName);
     if (!bridge || !bridge->IsObject()) {
@@ -292,11 +349,10 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
         window->SetValue(kBridgeObjectName, bridge, V8_PROPERTY_ATTRIBUTE_NONE);
     }
 
-    const auto functions = runtime_registry().names(kScript);
-
-    std::set<std::string> wanted{kListFunctionName};
-    wanted.insert(functions.begin(), functions.end());
-    if (is_runtime_page(context)) wanted.insert(kRpcEndpoint);
+    const auto functions = available_functions(*page);
+    std::set<std::string> wanted(functions.begin(), functions.end());
+    if (!page->functions.empty()) wanted.insert(kListFunctionName);
+    if (page->rpc) wanted.insert(kRpcEndpoint);
 
     std::vector<CefString> existing;
     bridge->GetKeys(existing);
@@ -307,17 +363,10 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
     }
 
     CefRefPtr<CefV8Handler> handler = new DynamicV8Handler();
-    for (const auto& function : functions) {
+    for (const auto& function : wanted) {
         bridge->SetValue(function, CefV8Value::CreateFunction(function, handler),
                          V8_PROPERTY_ATTRIBUTE_NONE);
     }
-    if (wanted.contains(kRpcEndpoint)) {
-        bridge->SetValue(kRpcEndpoint, CefV8Value::CreateFunction(kRpcEndpoint, handler),
-                         V8_PROPERTY_ATTRIBUTE_NONE);
-    }
-    bridge->SetValue(kListFunctionName, CefV8Value::CreateFunction(kListFunctionName, handler),
-                     V8_PROPERTY_ATTRIBUTE_NONE);
-
     context->Exit();
 }
 
@@ -332,90 +381,22 @@ void sync_all_contexts() {
     }
 }
 
-// 事件推送：直接取每个标签页当前的 browser 主 frame 执行 JS。OnContextCreated 里记住的
-// frame 在页面重导航后会变成过期对象，ExecuteJavaScript 静默不生效——这是事件丢在
-// about:blank 上的原因，所以这里每次都从 HtmlService 取活着的 browser。
-std::string quote_js(const std::string& text) {
-    std::string out = "\"";
-    for (char c : text) {
-        if (c == '\\' || c == '"') {
-            out += '\\';
-            out += c;
-        } else if (c == '\n') {
-            out += "\\n";
-        } else {
-            out += c;
-        }
-    }
-    out += '"';
-    return out;
-}
-
-void run_event_on_ui_thread(const std::string& name, const std::string& payload) {
-    const std::string code = "window.__coronaEmit&&window.__coronaEmit(" + quote_js(name) + "," +
-                             (payload.empty() ? std::string{"null"} : payload) + ");";
-    std::size_t dispatched = 0;
-    for (const auto& browser : live_browsers()) {
-        const auto frame = browser->GetMainFrame();
-        if (!frame || !frame->IsValid()) {
-            continue;
-        }
-        frame->ExecuteJavaScript(code, "corona://event", 0);
-        ++dispatched;
-    }
-    CFW_LOG_DEBUG("[Bridge] event '{}' -> {} page(s)", name, dispatched);
-}
-
-class EventTask final : public CefTask {
-   public:
-    EventTask(std::string name, std::string payload)
-        : name_(std::move(name)), payload_(std::move(payload)) {}
-
-    void Execute() override { run_event_on_ui_thread(name_, payload_); }
-
-   private:
-    std::string name_;
-    std::string payload_;
-    IMPLEMENT_REFCOUNTING(EventTask);
-};
-
-// ---------------------------------------------------------------------------
-// 文件对话框：用 CEF 自带的系统对话框。返回的绝对路径经 `editor.path` 事件回到页面；页面
-// 侧不需要第二个通道，也不用在 C++ 里认识"项目"或"场景"这两个词。
-// ---------------------------------------------------------------------------
-std::string escape_json(const std::string& text) {
-    std::string out;
-    out.reserve(text.size());
-    for (char c : text) {
-        if (c == '\\' || c == '"') {
-            out += '\\';
-            out += c;
-        } else if (static_cast<unsigned char>(c) < 0x20) {
-            continue;
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
-
+// File selections belong to the requesting document, including across same-URL reloads.
 class PickPathCallback final : public CefRunFileDialogCallback {
    public:
-    void OnFileDialogDismissed(const std::vector<CefString>& file_paths) override {
-        std::string payload = R"({"path": null})";
-        if (!file_paths.empty() && !file_paths.front().empty()) {
-            payload = R"({"path": ")" + escape_json(file_paths.front().ToString()) + R"("})";
-        }
-        // Documented to arrive on the browser UI thread already.
-        run_event_on_ui_thread("editor.path", payload);
+    explicit PickPathCallback(std::uint64_t reply) : reply_(reply) {}
+    void OnFileDialogDismissed(const std::vector<CefString>& paths) override {
+        post_script_result(reply_, paths.empty() || paths.front().empty()
+                                       ? Value(nullptr) : Value(paths.front().ToString()));
     }
 
    private:
+    std::uint64_t reply_;
     IMPLEMENT_REFCOUNTING(PickPathCallback);
 };
 
-void run_pick_path_on_ui_thread(const std::string& title, const std::string& filter_list,
-                                bool folder) {
+void run_pick_path_on_ui_thread(int browser_id, std::uint64_t reply, std::string title,
+                                std::string filter_list, bool folder) {
     std::vector<CefString> filters;
     if (!folder) {
         std::size_t start = 0;
@@ -433,71 +414,23 @@ void run_pick_path_on_ui_thread(const std::string& title, const std::string& fil
         }
     }
     for (const auto& browser : live_browsers()) {
+        if (browser->GetIdentifier() != browser_id) continue;
         const auto host = browser->GetHost();
         if (!host) {
             continue;
         }
         host->RunFileDialog(folder ? FILE_DIALOG_OPEN_FOLDER : FILE_DIALOG_OPEN, title,
-                            CefString(), filters, new PickPathCallback());
-        return;  // one dialog at a time; the first live browser is the editor
+                            CefString(), filters, new PickPathCallback(reply));
+        return;
     }
-    CFW_LOG_WARNING("[Bridge] editor.pick_path found no live browser");
+    post_script_result(reply, Value(nullptr));
 }
 
-class PickPathTask final : public CefTask {
-   public:
-    PickPathTask(std::string title, std::string filters, bool folder)
-        : title_(std::move(title)), filters_(std::move(filters)), folder_(folder) {}
-
-    void Execute() override { run_pick_path_on_ui_thread(title_, filters_, folder_); }
-
-   private:
-    std::string title_;
-    std::string filters_;
-    bool folder_{false};
-    IMPLEMENT_REFCOUNTING(PickPathTask);
-};
-
-void pick_path(const std::string& title, const std::string& filters, bool folder) {
-    if (!cef_runtime_initialized()) {
-        throw std::runtime_error("editor.pick_path: CEF is not initialized");
-    }
-    if (CefCurrentlyOn(TID_UI)) {
-        run_pick_path_on_ui_thread(title, filters, folder);
-    } else {
-        CefPostTask(TID_UI, new PickPathTask(title, filters, folder));
-    }
-}
-
-class CreatePanelTask final : public CefTask {
-   public:
-    CreatePanelTask(std::string kind, int source) : kind_(std::move(kind)), source_(source) {}
-    void Execute() override { request_editor_panel(std::move(kind_), source_); }
-
-   private:
-    std::string kind_;
-    int source_;
-    IMPLEMENT_REFCOUNTING(CreatePanelTask);
-};
-
-void create_editor_panel(const std::string& kind) {
-    if (!cef_runtime_initialized()) {
-        throw std::runtime_error("editor.create_panel: CEF is not initialized");
-    }
-    if (CefCurrentlyOn(TID_UI)) {
-        request_editor_panel(kind, 0);
-    } else {
-        // Preserve the originating browser across the renderer -> UI hop.
-        // Native registry invocations have no current V8 context.
-        int source = 0;
-        if (CefCurrentlyOn(TID_RENDERER) && CefV8Context::InContext()) {
-            const auto context = CefV8Context::GetCurrentContext();
-            const auto browser = context ? context->GetBrowser() : nullptr;
-            if (!browser) return;
-            source = browser->GetIdentifier();
-        }
-        CefPostTask(TID_UI, new CreatePanelTask(kind, source));
-    }
+void pick_path(int browser_id, std::uint64_t reply, const std::string& title,
+               const std::string& filter_list, bool folder) {
+    auto task = CefCreateClosureTask(base::BindOnce(&run_pick_path_on_ui_thread, browser_id,
+                                                   reply, title, filter_list, folder));
+    if (!CefPostTask(TID_UI, task)) post_script_result(reply, Value(nullptr));
 }
 
 class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
@@ -550,33 +483,10 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 
 }  // namespace
 
-Reflection::RegistrationResult register_editor_ui_functions(Reflection::Registry& registry) {
-    Reflection::Registration batch;
-    batch.function("editor.pick_path", &pick_path)
-        .param("title", std::string{})
-        .param("filters", std::string{})
-        .param("folder", false)
-        .expose_to_scripts();
-    batch.function("editor.create_panel", &create_editor_panel)
-        .param("kind", std::string{})
-        .expose_to_scripts();
-    return registry.commit(std::move(batch));
-}
-
-void install_dynamic_event_sink() {
-    Corona::Events::set_dynamic_event_sink(
-        [](const std::string& name, const std::string& json_payload) {
-            // 未初始化 CEF 的进程（scene-only 测试、无 UI 宿主）没有渲染进程，调用 CEF API 会直接
-            // 以 "invalid version" FATAL 退出，因此事件在这里丢弃。
-            if (!cef_runtime_initialized()) {
-                return;
-            }
-            if (CefCurrentlyOn(TID_UI)) {
-                run_event_on_ui_thread(name, json_payload);
-                return;
-            }
-            CefPostTask(TID_UI, new EventTask(name, json_payload));
-        });
+void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc) {
+    auto url = local_path_to_url(entry);
+    std::lock_guard lock(bridge_mutex);
+    policy = std::make_shared<const PageBridge>(PageBridge{std::move(url), std::move(functions), rpc});
 }
 
 void refresh_dynamic_functions_now() {

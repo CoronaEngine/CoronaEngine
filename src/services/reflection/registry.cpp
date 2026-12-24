@@ -16,7 +16,7 @@ void builtin(detail::State& state, detail::Batch& batch, const char* name) {
     type->id = {state.instance, ++state.next};
     type->native = typeid(T);
     type->name = name;
-    type->scripts = type->editor = true;
+    type->access = Access::All;
     batch.types.emplace(typeid(T), std::move(type));
 }
 
@@ -78,8 +78,7 @@ struct Resolver {
         unique_name(names, info.name, "container");
         info.id = {state.instance, ++state.next};
         info.underlying_type = child->id;
-        info.scripts = child->scripts;
-        info.editor = child->editor;
+        info.access = child->access;
         auto key = info.native;
         batch.types.emplace(key, std::make_shared<TypeInfo>(std::move(info)));
     }
@@ -88,7 +87,7 @@ struct Resolver {
         const auto* type = lookup(key);
         if (!type || (type->kind == TypeKind::Object) != object)
             throw std::invalid_argument(where + (object ? ": unknown or non-object type" : ": unknown or non-value type"));
-        if ((decl.scripts && !type->scripts) || (decl.editor && !type->editor))
+        if (!type->visible({decl.access}))
             throw std::invalid_argument(where + ": hidden type " + type->name);
         return type->id;
     }
@@ -97,8 +96,7 @@ struct Resolver {
         auto& info = f.info;
         if (owner) {
             info.owner = owner->info.id;
-            if ((info.scripts && !owner->info.scripts) || (info.editor && !owner->info.editor))
-                throw std::invalid_argument(owner->info.name + ": hidden owner of " + info.name);
+            info.restrict_to(owner->info);
             info.name = owner->info.name + "." + info.name;
         }
         if (!f.invoke || f.owner != (owner ? owner->type : std::type_index(typeid(void))))
@@ -140,8 +138,7 @@ struct Resolver {
         for (size_t i = 0; i < type.fields.size(); ++i) {
             auto& field = type.fields[i];
             unique_name(names, field.name, type.name);
-            if ((field.scripts && !type.scripts) || (field.editor && !type.editor))
-                throw std::invalid_argument(type.name + ": hidden owner of " + field.name);
+            field.restrict_to(type);
             field.type = resolve(t.field_types[i], field, type.name + "." + field.name);
         }
         for (auto& f : t.methods) {
@@ -150,14 +147,14 @@ struct Resolver {
         }
         for (auto& p : t.properties) {
             auto& info = p.info;
+            info.restrict_to(type);
             unique_name(names, info.name, type.name);
             if (!p.getter.params.empty() || p.getter.result == typeid(void) ||
                 (p.setter && (p.setter->params.size() != 1 || p.setter->result != typeid(void) ||
                               p.setter->params.front().type != p.getter.result)))
                 throw std::invalid_argument(type.name + "." + info.name + ": invalid accessors");
             auto accessor = [&](detail::FunctionDraft& f) {
-                f.info.scripts = info.scripts;
-                f.info.editor = info.editor;
+                f.info.access = info.access;
                 return bind(f, &t);
             };
             auto getter = accessor(p.getter);
@@ -213,6 +210,23 @@ Registry::~Registry() { close(); }
 
 RegistrationResult Registry::commit(Registration&& input) {
     Registration batch(std::move(input));
+    // Respect explicit aliases, mapped fields and previously published types. Run
+    // user policies outside the lock. Publication below revalidates dependencies.
+    if (!batch.pending_.empty()) {
+        std::set<std::type_index> known;
+        {
+            std::lock_guard lock(state_->mutex);
+            for (const auto& [id, b] : state_->batches)
+                for (const auto* index : {&b->types, &b->dependencies})
+                    for (const auto& [key, info] : *index) known.insert(key);
+        }
+        for (const auto& t : batch.types_) known.insert(t.type);
+        while (!batch.pending_.empty()) {
+            auto [key, reflect] = batch.pending_.front();
+            batch.pending_.pop_front();
+            if (known.insert(key).second) reflect(batch);
+        }
+    }
     RegistrationResult result;
     auto candidate = std::make_shared<detail::Batch>();
     std::lock_guard lock(state_->mutex);
@@ -277,7 +291,7 @@ void visit_visible_types(detail::State& state, CallContext ctx, Visitor visitor)
 }
 
 std::shared_ptr<const TypeInfo> filter_type(std::shared_ptr<const TypeInfo> snapshot, CallContext ctx) {
-    if (!snapshot || ctx.source == Source::Internal ||
+    if (!snapshot || ctx.access == Access::Internal ||
         (snapshot->fields.empty() && snapshot->properties.empty() && snapshot->methods.empty()))
         return snapshot;
     auto filtered = std::make_shared<TypeInfo>(*snapshot);

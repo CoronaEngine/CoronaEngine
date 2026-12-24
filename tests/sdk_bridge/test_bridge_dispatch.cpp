@@ -28,7 +28,7 @@ using namespace Corona::Reflection;
 using Corona::Sdk::Bridge::Json;
 
 Value call(const std::string& name, Arguments args = {}) {
-    const auto result = runtime_registry().invoke(name, args, CallContext{Source::Script});
+    const auto result = runtime_registry().invoke(name, args, CallContext{Access::Api});
     if (!result.ok()) {
         throw std::runtime_error(result.error());
     }
@@ -36,15 +36,15 @@ Value call(const std::string& name, Arguments args = {}) {
 }
 
 void test_numeric_arguments() {
-    Registration batch;
-    batch.function("test.integer", +[](std::int64_t n) { return n; }).param("n").expose_to_scripts();
-    batch.function("test.id", +[](std::uint32_t id) { return id; }).param("id").expose_to_scripts();
+    Registration batch{Access::Api};
+    batch.function("test.integer", +[](std::int64_t n) { return n; }).param("n");
+    batch.function("test.id", +[](std::uint32_t id) { return id; }).param("id");
     auto& registry = runtime_registry();
     auto owner = registry.commit(std::move(batch));
     check(owner.ok(), "register numeric argument tests");
     check(call("test.integer", {7.0}).get<std::int64_t>() == 7, "accept integral doubles");
     check(call("test.integer", {std::int64_t{7}}).get<std::int64_t>() == 7, "accept integers");
-    const CallContext script{Source::Script};
+    const CallContext script{Access::Api};
     for (double bad : {7.5, -0.25, std::numeric_limits<double>::quiet_NaN(),
                        std::numeric_limits<double>::infinity(), 0x1p63}) {
         check(!registry.invoke("test.integer", {bad}, script).ok(), "reject invalid integers");
@@ -101,7 +101,25 @@ int main(int argc, char** argv) {
     existing.reset();
     check(Bridge::register_scene_bridge(registry), "register scene functions");
     check(!Bridge::register_scene_bridge(), "reject second scene owner");
-    const auto inspector = registry.find_type("Camera", {Source::Editor});
+    const auto rotation = registry.find_type("Rotation", {Access::Api});
+    check(rotation && rotation->fields.size() == 3 && rotation->fields[1].name == "yaw",
+          "inferred rotation keeps the SDK field names");
+    if (rotation) {
+        for (const auto& field : rotation->fields)
+            check(field.metadata.at("unit").get<std::string>() == "radians", "rotation units");
+    }
+    const auto description = registry.find_type("ActorDesc", {Access::Api});
+    check(description && description->fields.size() == 8 && description->fields[0].name == "name" &&
+              description->fields[5].name == "mechanics" && description->fields[6].name == "materials",
+          "PFR preserves actor descriptor order and skips the SDK header");
+    const auto axis = registry.find_type("MechanicsDesc", {Access::Api});
+    check(axis && axis->fields.size() == 6 && axis->fields[4].name == "lock_linear" &&
+              axis->fields[5].name == "lock_angular", "fixed arrays stay grouped by axis");
+    const auto sound = registry.find_type("SoundDesc", {Access::Api});
+    check(sound && sound->fields.size() == 3 && sound->fields[0].name == "path" &&
+              sound->fields[1].name == "volume" && sound->fields[2].name == "loop",
+          "mapped sound descriptor excludes native header and source");
+    const auto inspector = registry.find_type("Camera", {Access::Inspector});
     std::set<std::string> properties;
     bool degrees = false;
     if (inspector) {
@@ -116,10 +134,10 @@ int main(int argc, char** argv) {
               properties == std::set<std::string>{"active", "pose", "view", "projection",
                                                    "vision", "position", "fov"},
           "editor sees camera properties and units but no destructive methods");
-    const auto invalid = registry.invoke("scene.info", {std::int64_t{-1}}, {Source::Script});
+    const auto invalid = registry.invoke("scene.info", {std::int64_t{-1}}, {Access::Api});
     check(invalid.code() == ErrorCode::Exception && invalid.error() == "id is out of range",
           "out-of-range scene ID preserves the script runtime error");
-    const auto camera = registry.find_function("camera.create", CallContext{Source::Script});
+    const auto camera = registry.find_function("camera.create", CallContext{Access::Api});
     check(camera && camera->metadata.contains("js.async") && camera->metadata.at("js.async").get<bool>(),
           "camera creation opts into asynchronous JavaScript dispatch");
     check(camera && camera->params.size() == 2 && camera->params[0].name == "scene" &&

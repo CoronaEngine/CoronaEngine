@@ -17,7 +17,7 @@ std::optional<Value> number(From x, CallContext ctx) {
         if (!std::isfinite(x) || std::trunc(x) != x ||
             x < (std::is_signed_v<To> ? -limit : 0.0) || x >= limit) return {};
     } else if constexpr (std::is_integral_v<From>) {
-        if (ctx.source != Source::Script || !std::is_same_v<To, double>) {
+        if (ctx.access != Access::Api || !std::is_same_v<To, double>) {
             auto restored = number<From>(static_cast<To>(x), ctx);
             if (!restored || restored->template get<From>() != x) return {};
         }

@@ -19,6 +19,7 @@
 
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -34,7 +35,7 @@ std::optional<int> bootstrap_process(int argc, char* argv[]) {
 #endif
 }
 
-bool register_presentation_modules(std::string* error) {
+bool register_presentation_modules(std::string* error, [[maybe_unused]] bool editor) {
 #if CORONA_ENABLE_CEF
     auto html = Html::create_html_service();
     if (!Html::register_engine_module(html)) {
@@ -45,7 +46,23 @@ bool register_presentation_modules(std::string* error) {
 #if CORONA_ENABLE_UI
     std::unique_ptr<Panels::PanelContent> content;
 #if CORONA_ENABLE_CEF
-    content = Html::create_panel_content(std::move(html), Utils::path_to_utf8(GameLaunch::frontend_index_path()));
+    const auto entry = Utils::path_to_utf8(GameLaunch::frontend_index_path());
+    std::set<std::string> native;
+    if (editor && GameLaunch::game_project_directory().empty()) {
+        native = {
+            "editor.create_panel", "editor.pick_path",
+            "actor.info", "actor.set_materials", "actor.animation_state", "actor.play_animation",
+            "actor.pause_animation", "actor.stop_animation", "actor.set_animation_speed",
+            "actor.set_animation_loop", "camera.list", "camera.create", "camera.destroy",
+            "camera.set_pose", "camera.set_view", "camera.set_active", "camera.vision",
+            "camera.set_vision", "scene.request_screenshot", "scene.screenshot_state",
+            "model.import", "model.state", "model.release",
+        };
+    }
+    Html::configure_page_bridge(entry, std::move(native), [] {
+        return GameLaunch::environment("CORONA_UI_RPC");
+    });
+    content = Html::create_panel_content(std::move(html), entry);
 #endif
     if (!Systems::UI::register_engine_module(std::move(content))) {
 #if CORONA_ENABLE_CEF
@@ -54,9 +71,6 @@ bool register_presentation_modules(std::string* error) {
         if (error) *error = "UI host module registration failed";
         return false;
     }
-#endif
-#if CORONA_ENABLE_CEF
-    Html::install_dynamic_event_sink();
 #endif
     return true;
 }

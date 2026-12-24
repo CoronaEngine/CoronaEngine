@@ -6,7 +6,7 @@
 
 #include <horizon/core/logging.h>
 
-#include <services/events/dynamic_events.h>
+#include <atomic>
 #include <services/reflection/reflection.h>
 
 #include <algorithm>
@@ -26,9 +26,6 @@
 
 namespace Corona::Sdk::Bridge {
 namespace {
-
-
-
 struct ActorEventState {
     bool asset_ready{false};
     bool animation_finished{false};
@@ -40,12 +37,13 @@ float component(const double& v) {
     return static_cast<float>(v);
 }
 
+}  // namespace
+
+// Field name deduction requires types with external linkage on MSVC.
 struct Vec3 {
     double x, y, z;
     ktm::fvec3 native() const { return {component(x), component(y), component(z)}; }
 };
-
-Vec3 vector_from(const ktm::fvec3& v) { return {v.x, v.y, v.z}; }
 
 struct Rotation {
     double pitch{}, yaw{}, roll{};
@@ -62,11 +60,13 @@ struct ActorEvent {
     std::optional<std::string> clip;
 };
 
-struct ModelEntry;
-
 struct Color {
     double r, g, b, a;
 };
+
+namespace {
+Vec3 vector_from(const ktm::fvec3& v) { return {v.x, v.y, v.z}; }
+struct ModelEntry;
 
 // The bridge table owns each object. All languages refer to the same entry,
 // and erasing an entry expires every outstanding reflected weak reference.
@@ -167,6 +167,7 @@ struct SceneEntry {
     void set_enabled(bool);
     void set_simulation(bool);
     std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&, ActorDesc);
+    std::optional<std::weak_ptr<ActorEntry>> actor_by_id(std::int64_t) const;
     std::optional<std::weak_ptr<ActorEntry>> actor_by_guid(const std::string&) const;
     std::weak_ptr<CameraEntry> create_camera(const CameraDesc&);
     std::vector<std::weak_ptr<ActorEntry>> actors() const;
@@ -202,11 +203,8 @@ Tables& tables() {
 
 Reflection::RegistrationResult g_owner;
 
-
-
-void emit_scene_changed(std::uint32_t scene_id) {
-    Corona::Events::publish_dynamic_event("scene.changed", Json{{"scene", scene_id}}.dump());
-}
+// A revision coalesces bursts of structural edits without retaining per-page queues.
+std::atomic<std::uint64_t> scene_revision{0};
 
 [[noreturn]] void fail(const std::string& message) { throw std::runtime_error(message); }
 
@@ -283,15 +281,18 @@ std::uint32_t camera_id_for(std::uint32_t scene_id, const Camera& camera) {
     return id;
 }
 
-std::shared_ptr<ActorEntry> actor_entry_or_throw(std::uint32_t id, std::uint32_t scene) {
+std::shared_ptr<ActorEntry> find_actor_entry(std::uint32_t id, std::uint32_t scene) {
     auto& state = tables();
-    std::lock_guard<std::mutex> lock(state.mutex);
-    const auto found = state.actors.find(id);
-    if (found == state.actors.end() || !found->second->actor ||
-        found->second->scene != scene) {
-        fail("unknown actor " + std::to_string(id));
-    }
-    return found->second;
+    std::lock_guard lock(state.mutex);
+    const auto it = state.actors.find(id);
+    if (it == state.actors.end() || it->second->scene != scene || !it->second->actor) return {};
+    return it->second;
+}
+
+std::shared_ptr<ActorEntry> actor_entry_or_throw(std::uint32_t id, std::uint32_t scene) {
+    auto actor = find_actor_entry(id, scene);
+    if (!actor) fail("unknown actor " + std::to_string(id));
+    return actor;
 }
 
 Actor actor_or_throw(std::uint32_t id, std::uint32_t scene) {
@@ -417,9 +418,7 @@ std::int64_t do_scene_create(const std::string& name) {
         id = state.allocate();
         state.scenes.emplace(id, std::make_shared<SceneEntry>(id, scene));
     }
-    // The editor keeps its own scene list; tell it a scene exists now instead of making the user
-    // hit refresh.
-    emit_scene_changed(id);
+    ++scene_revision;
     return static_cast<std::int64_t>(id);
 }
 
@@ -447,7 +446,7 @@ void do_scene_destroy(std::int64_t raw_id) {
         state.scenes.erase(found);
     }
     check(Engine::instance().destroy_scene(scene), "destroy_scene");
-    emit_scene_changed(id);
+    ++scene_revision;
 }
 
 TriggerId SceneEntry::create_trigger(uint32_t target, double radius, const std::string& name) {
@@ -504,16 +503,19 @@ Json do_scene_info(std::int64_t raw_id) {
 void do_scene_set_name(std::int64_t raw_scene, const std::string& name) {
     const auto scene = checked_id(raw_scene);
     check(scene_or_throw(scene).set_name(name), "set_name");
+    ++scene_revision;
 }
 
 void do_scene_set_enabled(std::int64_t raw_scene, bool enabled) {
     const auto scene = checked_id(raw_scene);
     check(scene_or_throw(scene).set_enabled(enabled), "set_enabled");
+    ++scene_revision;
 }
 
 void do_scene_set_simulation_enabled(std::int64_t raw_scene, bool enabled) {
     const auto scene = checked_id(raw_scene);
     check(scene_or_throw(scene).set_simulation_enabled(enabled), "set_simulation_enabled");
+    ++scene_revision;
 }
 
 Json do_scene_assets(std::int64_t raw_scene) {
@@ -535,12 +537,6 @@ Json do_scene_environment(std::int64_t raw_scene) {
     return to_json(scene_or_throw(scene).environment());
 }
 
-SoundDesc make_sound_desc() {
-    SoundDesc sound{};
-    corona_sound_desc_default(&sound);
-    return sound;
-}
-
 uint64_t SceneEntry::play_sound(SoundDesc sound, uint32_t source) {
     if (sound.path.empty()) fail("sound.path is required");
     if (source) sound.source = actor_or_throw(source, id).id();
@@ -550,7 +546,7 @@ uint64_t SceneEntry::play_sound(SoundDesc sound, uint32_t source) {
 std::int64_t do_scene_play_sound(std::int64_t raw_scene_id, const Json& payload) {
     const auto id = checked_id(raw_scene_id);
     if (!payload.is_object()) fail("sound desc must be an object");
-    auto sound = make_sound_desc();
+    auto sound = make_desc<SoundDesc>();
     sound.path = payload.value("path", sound.path);
     sound.volume = payload.value("volume", sound.volume);
     sound.loop = payload.value("loop", sound.loop);
@@ -667,8 +663,9 @@ uint32_t create_actor_entry(uint32_t scene_id, ActorDesc desc) {
             model_or_throw(scene_id, checked_id(desc.geometry->model_id))->model.bits;
     }
     Actor actor = unwrap(scene.create_actor(desc), "create_actor");
-    emit_scene_changed(scene_id);
-    return actor_id_for(scene_id, actor);
+    const auto id = actor_id_for(scene_id, actor);
+    ++scene_revision;
+    return id;
 }
 
 std::int64_t do_actor_create(std::int64_t raw_scene_id, const Json& payload) {
@@ -685,6 +682,7 @@ void do_actor_destroy(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
     state.actors.erase(actor_id);
+    ++scene_revision;
 }
 
 Json do_actor_info(std::int64_t raw_scene_id, std::int64_t raw_actor_id) {
@@ -741,12 +739,14 @@ void do_actor_set_visible(std::int64_t raw_scene, std::int64_t raw_actor, bool v
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
     check(actor_or_throw(actor, scene).set_visible(visible), "set_visible");
+    ++scene_revision;
 }
 
 void do_actor_set_name(std::int64_t raw_scene, std::int64_t raw_actor, const std::string& name) {
     const auto scene = checked_id(raw_scene);
     const auto actor = checked_id(raw_actor);
     check(actor_or_throw(actor, scene).set_name(name), "set_name");
+    ++scene_revision;
 }
 
 void do_actor_set_materials(std::int64_t raw_scene, std::int64_t raw_actor, const Json& payload) {
@@ -1071,6 +1071,12 @@ std::weak_ptr<ActorEntry> SceneEntry::create_actor(const std::string& name, cons
     return reference(tables().actors, create_actor_entry(id, std::move(desc)));
 }
 
+std::optional<std::weak_ptr<ActorEntry>> SceneEntry::actor_by_id(std::int64_t raw) const {
+    auto actor = find_actor_entry(checked_id(raw), id);
+    if (!actor) return std::nullopt;
+    return std::weak_ptr<ActorEntry>{actor};
+}
+
 std::optional<std::weak_ptr<ActorEntry>> SceneEntry::actor_by_guid(const std::string& guid) const {
     auto actor = scene.actor_by_guid(guid);
     if (!actor) return std::nullopt;
@@ -1153,76 +1159,61 @@ bool scene_alive(uint32_t id) {
     return it != state.scenes.end() && it->second->scene;
 }
 
-// Reuse the SDK field declarations for both legacy payloads and native reflection.
-template <class C, class T>
-void register_field(Reflection::Registration& batch, field_descriptor<C, T> f) {
-    if constexpr (std::is_same_v<T, std::array<float, 9>>) {
-        batch.mapped_field(f.name, f.member,
-            [](const T& uv) { return std::vector<double>(uv.begin(), uv.end()); },
-            [](T& uv, const std::vector<double>& values) {
-                if (values.size() != uv.size()) throw std::invalid_argument("expected nine UV coefficients");
-                T result{};
-                std::transform(values.begin(), values.end(), result.begin(), component);
-                uv = result;
-            });
-    } else if constexpr (std::is_same_v<T, ktm::fvec3>) {
-        batch.mapped_field(f.name, f.member, vector_from,
-            [](ktm::fvec3& v, const Vec3& value) { v = value.native(); });
-    } else if constexpr (std::is_same_v<T, EulerRadians>) {
-        batch.mapped_field(f.name, f.member,
-            [](const EulerRadians& r) { return Rotation{r.pitch, r.yaw, r.roll}; },
-            [](EulerRadians& r, const Rotation& value) { r = value.native(); });
-    } else if constexpr (std::is_same_v<T, float>) {
-        batch.mapped_field(f.name, f.member, [](float x) { return double(x); },
-            [](float& x, double value) { x = component(value); });
-    } else if constexpr (std::is_same_v<T, bool[3]>) {
-        batch.mapped_field(f.name, f.member,
-            [](const bool (&v)[3]) { return std::vector<bool>(v, v + 3); },
-            [](bool (&v)[3], const std::vector<bool>& value) {
-                if (value.size() != 3) throw std::invalid_argument("expected three axis flags");
-                std::copy(value.begin(), value.end(), v);
-            });
-    } else if constexpr (std::is_same_v<T, std::optional<float>>) {
-        batch.optional_field(f.name, f.member, +[](const float& x) { return double(x); }, component);
-    } else if constexpr (std::is_same_v<T, std::optional<ktm::fvec3>>) {
-        batch.optional_field(f.name, f.member, vector_from, +[](const Vec3& v) { return v.native(); });
-    } else if constexpr (std::is_same_v<T, std::optional<Color4>>) {
-        batch.optional_field(f.name, f.member,
-            +[](const Color4& c) { return Color{c.r, c.g, c.b, c.a}; },
-            +[](const Color& c) { return Color4{component(c.r), component(c.g), component(c.b), component(c.a)}; });
-    } else if constexpr (requires(T t) { t.has_value(); }) {
-        batch.optional_field(f.name, f.member);
-    } else {
-        batch.field(f.name, f.member);
+// Apply conversions by storage type. No per-structure field lists are needed.
+struct SdkReflection : SdkFields {
+    using AggregateFields::read;
+    using AggregateFields::write;
+
+    static double read(float v) { return v; }
+    static void write(float& dest, double v) { dest = component(v); }
+    static Vec3 read(const ktm::fvec3& v) { return vector_from(v); }
+    static void write(ktm::fvec3& dest, const Vec3& v) { dest = v.native(); }
+    static Rotation read(const EulerRadians& r) { return {r.pitch, r.yaw, r.roll}; }
+    static void write(EulerRadians& dest, const Rotation& r) { dest = r.native(); }
+    static Color read(const Color4& c) { return {c.r, c.g, c.b, c.a}; }
+    static void write(Color4& dest, const Color& c) {
+        dest = {component(c.r), component(c.g), component(c.b), component(c.a)};
     }
-    batch.expose_to_scripts().expose_to_editor();
-}
-
-template <class T>
-void register_value(Reflection::Registration& batch, const char* name) {
-    batch.value_type<T>(name).expose_to_scripts().expose_to_editor();
-    std::apply([&](auto... fields) { (register_field(batch, fields), ...); }, schema<T>::fields);
-}
-
-template <class T>
-T make_desc() {
-    T value{};
-    if constexpr (requires { schema<T>::defaults(value); }) schema<T>::defaults(value);
-    return value;
-}
+    static std::vector<double> read(const std::array<float, 9>& uv) {
+        return {uv.begin(), uv.end()};
+    }
+    static void write(std::array<float, 9>& uv, const std::vector<double>& values) {
+        if (values.size() != uv.size()) throw std::invalid_argument("expected nine UV coefficients");
+        std::transform(values.begin(), values.end(), uv.begin(), component);
+    }
+    static std::vector<bool> read(const std::array<bool, 3>& axes) {
+        return std::vector<bool>(axes.begin(), axes.end());
+    }
+    static void write(std::array<bool, 3>& axes, const std::vector<bool>& values) {
+        if (values.size() != axes.size()) throw std::invalid_argument("expected three axis flags");
+        std::copy(values.begin(), values.end(), axes.begin());
+    }
+    template <class T>
+    static auto read(const std::optional<T>& value) {
+        std::optional<std::remove_cvref_t<decltype(read(*value))>> result;
+        if (value) result.emplace(read(*value));
+        return result;
+    }
+    template <class T, class Wire>
+        requires (!std::is_same_v<T, Wire>)
+    static void write(std::optional<T>& dest, const std::optional<Wire>& value) {
+        if (value) write(dest.emplace(), *value);
+        else dest.reset();
+    }
+};
 
 void register_sdk_values(Reflection::Registration& batch) {
-    batch.enumeration<AssetState>("AssetState").expose_to_scripts().expose_to_editor()
+    batch.enumeration<AssetState>("AssetState")
         .value("Queued", AssetState::Queued)
         .value("Loading", AssetState::Loading)
         .value("Ready", AssetState::Ready)
         .value("Failed", AssetState::Failed);
-    batch.enumeration<BodyType>("BodyType").expose_to_scripts().expose_to_editor()
+    batch.enumeration<BodyType>("BodyType")
         .value("Static", BodyType::Static)
         .value("Dynamic", BodyType::Dynamic)
         .value("Phantom", BodyType::Phantom)
         .value("Kinematic", BodyType::Kinematic);
-    batch.enumeration<Status>("Status").expose_to_scripts().expose_to_editor()
+    batch.enumeration<Status>("Status")
         .value("Ok", Status::Ok)
         .value("InvalidArgument", Status::InvalidArgument)
         .value("WrongThread", Status::WrongThread)
@@ -1234,195 +1225,152 @@ void register_sdk_values(Reflection::Registration& batch) {
         .value("ShuttingDown", Status::ShuttingDown)
         .value("Internal", Status::Internal)
         .value("NotReady", Status::NotReady);
-    register_value<Transform>(batch, "Transform");
-    register_value<Aabb>(batch, "Bounds");
-    register_value<AssetSummary>(batch, "AssetSummary");
-    register_value<Pose>(batch, "Pose");
-    register_value<View>(batch, "View");
-    register_value<Projection>(batch, "Projection");
-    register_value<EnvironmentDesc>(batch, "Environment");
-    register_value<MechanicsState>(batch, "MechanicsState");
-    register_value<AnimationClipInfo>(batch, "AnimationClipInfo");
-    register_value<AnimationState>(batch, "AnimationState");
-    register_value<MaterialOverride>(batch, "Material");
-    register_value<GeometryDesc>(batch, "GeometryDesc");
-    batch.function("geometry_desc", &make_desc<GeometryDesc>).expose_to_scripts();
-    register_value<MechanicsDesc>(batch, "MechanicsDesc");
-    batch.function("mechanics_desc", &make_desc<MechanicsDesc>).expose_to_scripts();
-    register_value<MaterialTexture>(batch, "MaterialTexture");
-    batch.function("material_texture", &make_desc<MaterialTexture>).expose_to_scripts();
-    register_value<MaterialSlot>(batch, "MaterialSlot");
-    batch.function("material_slot", &make_desc<MaterialSlot>).expose_to_scripts();
-    register_value<PrincipledDesc>(batch, "PrincipledDesc");
-    batch.function("principled_desc", &make_desc<PrincipledDesc>).expose_to_scripts();
-    register_value<ActorDesc>(batch, "ActorDesc");
-    batch.function("actor_desc", &make_desc<ActorDesc>).expose_to_scripts();
-    register_value<CameraDesc>(batch, "CameraDesc");
-    batch.function("camera_desc", &make_desc<CameraDesc>).expose_to_scripts();
-    batch.function("environment_desc", &make_desc<EnvironmentDesc>).expose_to_scripts();
-    batch.value_type<EngineState>("EngineState").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("version", &EngineState::version));
-    register_field(batch, field("initialized", &EngineState::initialized));
-    register_field(batch, field("should_exit", &EngineState::should_exit));
-    batch.value_type<MoveInput>("MoveInput").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("velocity", &MoveInput::velocity));
-    register_field(batch, field("dt", &MoveInput::dt));
-    register_field(batch, field("jump", &MoveInput::jump));
-    register_field(batch, field("turn", &MoveInput::turn));
-    register_field(batch, field("facing", &MoveInput::facing));
-    batch.function("move_input", +[] { return MoveInput{}; }).expose_to_scripts();
-    batch.value_type<SoundDesc>("SoundDesc").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("path", &SoundDesc::path));
-    register_field(batch, field("volume", &SoundDesc::volume));
-    register_field(batch, field("loop", &SoundDesc::loop));
-    batch.function("sound_desc", &make_sound_desc).expose_to_scripts();
-    batch.value_type<MoveState>("MoveState").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("valid", &MoveState::valid));
-    register_field(batch, field("in_flight", &MoveState::in_flight));
-    register_field(batch, field("status", &MoveState::status));
-    register_field(batch, field("position", &MoveState::position));
-    register_field(batch, field("normal", &MoveState::normal));
-    register_field(batch, field("rotation", &MoveState::rotation));
-    register_field(batch, field("grounded", &MoveState::grounded));
-    register_field(batch, field("ceiling", &MoveState::ceiling));
-    register_field(batch, field("collided", &MoveState::collided));
-    batch.value_type<VisionSettings>("VisionSettings").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("render_mode", &VisionSettings::render_mode));
-    register_field(batch, field("denoiser", &VisionSettings::denoiser));
-    register_field(batch, field("denoise", &VisionSettings::denoise));
-    batch.value_type<ScreenshotState>("ScreenshotState").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("done", &ScreenshotState::done));
-    register_field(batch, field("ok", &ScreenshotState::ok));
-    register_field(batch, field("status", &ScreenshotState::status));
-    register_field(batch, field("path", &ScreenshotState::path));
-    batch.value_type<TriggerEvent>("TriggerEvent").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("id", &TriggerEvent::id));
-    register_field(batch, field("name", &TriggerEvent::name));
-    register_field(batch, field("target", &TriggerEvent::target));
-    register_field(batch, field("entered", &TriggerEvent::entered));
-    batch.value_type<ActorEvent>("ActorEvent").expose_to_scripts().expose_to_editor();
-    register_field(batch, field("target", &ActorEvent::target));
-    register_field(batch, field("kind", &ActorEvent::kind));
-    register_field(batch, field("clip", &ActorEvent::clip));
-    batch.function("engine.state", &engine_state).expose_to_scripts();
+    batch.reflect<Transform, SdkReflection>();
+    batch.reflect<Aabb, SdkReflection>("Bounds");
+    batch.reflect<AssetSummary, SdkReflection>();
+    batch.reflect<Pose, SdkReflection>();
+    batch.reflect<View, SdkReflection>();
+    batch.reflect<Projection, SdkReflection>();
+    batch.reflect<EnvironmentDesc, SdkReflection>("Environment");
+    batch.reflect<MechanicsState, SdkReflection>();
+    batch.reflect<AnimationClipInfo, SdkReflection>();
+    batch.reflect<AnimationState, SdkReflection>();
+    batch.reflect<MaterialOverride, SdkReflection>("Material");
+    batch.reflect<GeometryDesc, SdkReflection>();
+    batch.function("geometry_desc", &make_desc<GeometryDesc>);
+    batch.reflect<MechanicsDesc, SdkReflection>();
+    batch.function("mechanics_desc", &make_desc<MechanicsDesc>);
+    batch.reflect<MaterialTexture, SdkReflection>();
+    batch.function("material_texture", &make_desc<MaterialTexture>);
+    batch.reflect<MaterialSlot, SdkReflection>();
+    batch.function("material_slot", &make_desc<MaterialSlot>);
+    batch.reflect<PrincipledDesc, SdkReflection>();
+    batch.function("principled_desc", &make_desc<PrincipledDesc>);
+    batch.reflect<ActorDesc, SdkReflection>();
+    batch.function("actor_desc", &make_desc<ActorDesc>);
+    batch.reflect<CameraDesc, SdkReflection>();
+    batch.function("camera_desc", &make_desc<CameraDesc>);
+    batch.function("environment_desc", &make_desc<EnvironmentDesc>);
+    batch.reflect<EngineState>();
+    batch.reflect<MoveInput, SdkReflection>();
+    batch.function("move_input", +[] { return MoveInput{}; });
+    batch.reflect<SoundDesc, SdkReflection>();
+    batch.function("sound_desc", &make_desc<SoundDesc>);
+    batch.reflect<MoveState, SdkReflection>();
+    batch.reflect<VisionSettings>();
+    batch.reflect<ScreenshotState>();
+    batch.reflect<TriggerEvent>();
+    batch.reflect<ActorEvent>();
+    batch.function("engine.state", &engine_state);
     batch.object_type<ModelEntry>("Model", [](const ModelEntry& item) {
         return scene_alive(item.scene) && lookup_model(item.scene, item.id).get() == &item;
-    }).expose_to_scripts().expose_to_editor()
-        .property("id", &ModelEntry::identity).expose_to_scripts()
-        .property("state", &ModelEntry::state).expose_to_scripts().expose_to_editor()
-        .method("release", &ModelEntry::release).expose_to_scripts();
+    })
+        .property("id", &ModelEntry::identity)
+        .property("state", &ModelEntry::state)
+        .method("release", &ModelEntry::release);
 }
 
 void register_scene_objects(Reflection::Registration& batch) {
-    batch.value_type<Vec3>("Vec3").expose_to_scripts().expose_to_editor()
-        .field("x", &Vec3::x).expose_to_scripts().expose_to_editor()
-        .field("y", &Vec3::y).expose_to_scripts().expose_to_editor()
-        .field("z", &Vec3::z).expose_to_scripts().expose_to_editor();
+    batch.reflect<Vec3>();
     batch.function("vec3", +[](double x, double y, double z) { return Vec3{x, y, z}; })
-        .param("x", 0.).param("y", 0.).param("z", 0.).expose_to_scripts();
+        .param("x", 0.).param("y", 0.).param("z", 0.);
 
-    batch.value_type<Rotation>("Rotation").expose_to_scripts().expose_to_editor()
-        .field("pitch", &Rotation::pitch).meta("unit", "radians").expose_to_scripts().expose_to_editor()
-        .field("yaw", &Rotation::yaw).meta("unit", "radians").expose_to_scripts().expose_to_editor()
-        .field("roll", &Rotation::roll).meta("unit", "radians").expose_to_scripts().expose_to_editor();
+    batch.reflect<Rotation>("Rotation", {{"unit", "radians"}});
     batch.function("rotation", +[](double pitch, double yaw, double roll) { return Rotation{pitch, yaw, roll}; })
-        .param("pitch", 0.).param("yaw", 0.).param("roll", 0.).expose_to_scripts();
+        .param("pitch", 0.).param("yaw", 0.).param("roll", 0.);
     batch.function("transform", +[](Vec3 position, Rotation rotation, Vec3 scale) {
         return Transform{position.native(), rotation.native(), scale.native()};
-    }).param("position", Vec3{}).param("rotation", Rotation{}).param("scale", Vec3{1, 1, 1}).expose_to_scripts();
+    }).param("position", Vec3{}).param("rotation", Rotation{}).param("scale", Vec3{1, 1, 1});
 
-    batch.value_type<Color>("Color").expose_to_scripts().expose_to_editor()
-        .field("r", &Color::r).expose_to_scripts().expose_to_editor()
-        .field("g", &Color::g).expose_to_scripts().expose_to_editor()
-        .field("b", &Color::b).expose_to_scripts().expose_to_editor()
-        .field("a", &Color::a).expose_to_scripts().expose_to_editor();
+    batch.reflect<Color>();
     batch.function("color", +[](double r, double g, double b, double a) { return Color{r, g, b, a}; })
-        .param("r", 1.).param("g", 1.).param("b", 1.).param("a", 1.).expose_to_scripts();
+        .param("r", 1.).param("g", 1.).param("b", 1.).param("a", 1.);
     register_sdk_values(batch);
     batch.function("material", +[](const std::string& name) {
         MaterialOverride value;
         value.name = name;
         return value;
-    }).param("name", "*").expose_to_scripts();
+    }).param("name", "*");
 
     batch.object_type<ActorEntry>("Actor", [](const ActorEntry& item) {
         return scene_alive(item.scene) && item.actor;
-    }).expose_to_scripts().expose_to_editor()
-        .property("id", &ActorEntry::identity).expose_to_scripts()
-        .property("guid", &ActorEntry::guid).expose_to_scripts().expose_to_editor()
-        .property("name", &ActorEntry::name, &ActorEntry::rename).expose_to_scripts().expose_to_editor()
-        .property("visible", &ActorEntry::visible, &ActorEntry::show).expose_to_scripts().expose_to_editor()
-        .property("position", &ActorEntry::position, &ActorEntry::move).expose_to_scripts().expose_to_editor()
-        .property("rotation", &ActorEntry::rotation, &ActorEntry::set_rotation).expose_to_scripts().expose_to_editor()
-        .property("transform", &ActorEntry::transform, &ActorEntry::set_transform).expose_to_scripts().expose_to_editor()
-        .property("model_path", &ActorEntry::model_path).expose_to_scripts().expose_to_editor()
-        .property("bounds", &ActorEntry::bounds).expose_to_scripts().expose_to_editor()
-        .property("asset_state", &ActorEntry::asset_state).expose_to_scripts().expose_to_editor()
-        .property("animation", &ActorEntry::animation).expose_to_scripts().expose_to_editor()
-        .property("mechanics", &ActorEntry::mechanics, &ActorEntry::set_mechanics).expose_to_scripts().expose_to_editor()
-        .property("move_state", &ActorEntry::move_state).expose_to_scripts().expose_to_editor()
-        .property("has_body", &ActorEntry::has_body).expose_to_scripts().expose_to_editor()
-        .property("materials", &ActorEntry::materials).expose_to_scripts().expose_to_editor()
-        .property("material_count", &ActorEntry::material_count).expose_to_scripts().expose_to_editor()
-        .method("move", &ActorEntry::submit_move).param("input").expose_to_scripts()
-        .method("set_matrix", &ActorEntry::set_matrix).param("matrix").expose_to_scripts()
-        .method("play_animation", &ActorEntry::play_animation).param("clip").param("blend_seconds", 0.2).expose_to_scripts()
-        .method("pause_animation", &ActorEntry::pause_animation).param("paused").expose_to_scripts()
-        .method("stop_animation", &ActorEntry::stop_animation).expose_to_scripts()
-        .method("set_animation_speed", &ActorEntry::set_animation_speed).param("speed").expose_to_scripts()
-        .method("set_animation_loop", &ActorEntry::set_animation_loop).param("loop").expose_to_scripts()
-        .method("material", &ActorEntry::material).param("index").expose_to_scripts()
-        .method("set_material", &ActorEntry::set_material).param("material").expose_to_scripts()
-        .method("destroy", &ActorEntry::destroy).expose_to_scripts();
+    })
+        .property("id", &ActorEntry::identity)
+        .property("guid", &ActorEntry::guid)
+        .property("name", &ActorEntry::name, &ActorEntry::rename)
+        .property("visible", &ActorEntry::visible, &ActorEntry::show)
+        .property("position", &ActorEntry::position, &ActorEntry::move)
+        .property("rotation", &ActorEntry::rotation, &ActorEntry::set_rotation)
+        .property("transform", &ActorEntry::transform, &ActorEntry::set_transform)
+        .property("model_path", &ActorEntry::model_path)
+        .property("bounds", &ActorEntry::bounds)
+        .property("asset_state", &ActorEntry::asset_state)
+        .property("animation", &ActorEntry::animation)
+        .property("mechanics", &ActorEntry::mechanics, &ActorEntry::set_mechanics)
+        .property("move_state", &ActorEntry::move_state)
+        .property("has_body", &ActorEntry::has_body)
+        .property("materials", &ActorEntry::materials)
+        .property("material_count", &ActorEntry::material_count)
+        .method("move", &ActorEntry::submit_move).param("input")
+        .method("set_matrix", &ActorEntry::set_matrix).param("matrix")
+        .method("play_animation", &ActorEntry::play_animation).param("clip").param("blend_seconds", 0.2)
+        .method("pause_animation", &ActorEntry::pause_animation).param("paused")
+        .method("stop_animation", &ActorEntry::stop_animation)
+        .method("set_animation_speed", &ActorEntry::set_animation_speed).param("speed")
+        .method("set_animation_loop", &ActorEntry::set_animation_loop).param("loop")
+        .method("material", &ActorEntry::material).param("index")
+        .method("set_material", &ActorEntry::set_material).param("material")
+        .method("destroy", &ActorEntry::destroy);
 
     batch.object_type<CameraEntry>("Camera", [](const CameraEntry& item) {
         return scene_alive(item.scene) && item.camera;
-    }).expose_to_scripts().expose_to_editor()
-        .property("id", &CameraEntry::identity).expose_to_scripts()
-        .property("active", &CameraEntry::active).expose_to_scripts().expose_to_editor()
-        .property("pose", &CameraEntry::pose, &CameraEntry::set_pose).expose_to_scripts().expose_to_editor()
-        .property("view", &CameraEntry::view, &CameraEntry::set_view).expose_to_scripts().expose_to_editor()
-        .property("projection", &CameraEntry::projection, &CameraEntry::set_projection).expose_to_scripts().expose_to_editor()
-        .property("vision", &CameraEntry::vision, &CameraEntry::set_vision).expose_to_scripts().expose_to_editor()
-        .property("position", &CameraEntry::position, &CameraEntry::move).expose_to_scripts().expose_to_editor()
-        .property("fov", &CameraEntry::fov, &CameraEntry::set_fov).meta("unit", "degrees").expose_to_scripts().expose_to_editor()
-        .method("activate", &CameraEntry::activate).expose_to_scripts()
-        .method("destroy", &CameraEntry::destroy).expose_to_scripts();
+    })
+        .property("id", &CameraEntry::identity)
+        .property("active", &CameraEntry::active)
+        .property("pose", &CameraEntry::pose, &CameraEntry::set_pose)
+        .property("view", &CameraEntry::view, &CameraEntry::set_view)
+        .property("projection", &CameraEntry::projection, &CameraEntry::set_projection)
+        .property("vision", &CameraEntry::vision, &CameraEntry::set_vision)
+        .property("position", &CameraEntry::position, &CameraEntry::move)
+        .property("fov", &CameraEntry::fov, &CameraEntry::set_fov).meta("unit", "degrees")
+        .method("activate", &CameraEntry::activate)
+        .method("destroy", &CameraEntry::destroy);
 
     batch.object_type<SceneEntry>("Scene", [](const SceneEntry& item) {
         return static_cast<bool>(item.scene);
-    }).expose_to_scripts().expose_to_editor()
-        .property("id", &SceneEntry::identity).expose_to_scripts()
-        .property("name", &SceneEntry::name, &SceneEntry::rename).expose_to_scripts().expose_to_editor()
-        .property("enabled", &SceneEntry::enabled, &SceneEntry::set_enabled).expose_to_scripts().expose_to_editor()
-        .property("simulation_enabled", &SceneEntry::simulation, &SceneEntry::set_simulation).expose_to_scripts().expose_to_editor()
-        .property("assets", &SceneEntry::assets).expose_to_scripts().expose_to_editor()
-        .property("environment", &SceneEntry::environment, &SceneEntry::set_environment).expose_to_scripts().expose_to_editor()
-        .property("bounds", &SceneEntry::bounds).expose_to_scripts().expose_to_editor()
-        .property("models", &SceneEntry::models).expose_to_scripts().expose_to_editor()
-        .property("actors", &SceneEntry::actors).expose_to_scripts().expose_to_editor()
-        .property("cameras", &SceneEntry::cameras).expose_to_scripts().expose_to_editor()
-        .property("active_camera", &SceneEntry::active_camera).expose_to_scripts().expose_to_editor()
-        .property("actor_count", &SceneEntry::actor_count).expose_to_scripts().expose_to_editor()
-        .property("camera_count", &SceneEntry::camera_count).expose_to_scripts().expose_to_editor()
-        .method("model", &SceneEntry::find_model).param("id").expose_to_scripts()
+    })
+        .property("id", &SceneEntry::identity)
+        .property("name", &SceneEntry::name, &SceneEntry::rename)
+        .property("enabled", &SceneEntry::enabled, &SceneEntry::set_enabled)
+        .property("simulation_enabled", &SceneEntry::simulation, &SceneEntry::set_simulation)
+        .property("assets", &SceneEntry::assets)
+        .property("environment", &SceneEntry::environment, &SceneEntry::set_environment)
+        .property("bounds", &SceneEntry::bounds)
+        .property("models", &SceneEntry::models)
+        .property("actors", &SceneEntry::actors)
+        .property("cameras", &SceneEntry::cameras)
+        .property("active_camera", &SceneEntry::active_camera)
+        .property("actor_count", &SceneEntry::actor_count)
+        .property("camera_count", &SceneEntry::camera_count)
+        .method("model", &SceneEntry::find_model).param("id")
         .method("import_model", &SceneEntry::import_model)
-            .param("path").param("scale", 1.).param("import_flags", 0u).expose_to_scripts()
-        .method("screenshot_state", &SceneEntry::screenshot_state).param("id").expose_to_scripts()
+            .param("path").param("scale", 1.).param("import_flags", 0u)
+        .method("screenshot_state", &SceneEntry::screenshot_state).param("id")
         .method("create_trigger", &SceneEntry::create_trigger)
-            .param("target").param("radius").param("name", "").expose_to_scripts()
-        .method("destroy_trigger", &SceneEntry::destroy_trigger).param("trigger").expose_to_scripts()
-        .method("play_sound", &SceneEntry::play_sound).param("desc").param("source", 0u).expose_to_scripts()
-        .method("poll_actor_events", &SceneEntry::poll_actor_events).expose_to_scripts()
-        .method("poll_triggers", &SceneEntry::poll_triggers).param("observer").expose_to_scripts()
+            .param("target").param("radius").param("name", "")
+        .method("destroy_trigger", &SceneEntry::destroy_trigger).param("trigger")
+        .method("play_sound", &SceneEntry::play_sound).param("desc").param("source", 0u)
+        .method("poll_actor_events", &SceneEntry::poll_actor_events)
+        .method("poll_triggers", &SceneEntry::poll_triggers).param("observer")
         .method("create_actor", &SceneEntry::create_actor).param("name", "").param("guid", "")
-            .param("desc", make_desc<ActorDesc>()).expose_to_scripts()
-        .method("actor_by_guid", &SceneEntry::actor_by_guid).param("guid").expose_to_scripts()
-        .method("create_camera", &SceneEntry::create_camera).param("desc", make_desc<CameraDesc>()).expose_to_scripts()
-        .method("destroy", &SceneEntry::destroy).expose_to_scripts();
-    batch.function("engine.scenes", &scenes).expose_to_scripts();
-    batch.function("engine.create_scene", &create_scene).param("name", "").expose_to_scripts();
-    batch.function("scene.get", &get_scene).param("scene").expose_to_scripts();
+            .param("desc", make_desc<ActorDesc>())
+        .method("actor_by_id", &SceneEntry::actor_by_id).param("id")
+        .method("actor_by_guid", &SceneEntry::actor_by_guid).param("guid")
+        .method("create_camera", &SceneEntry::create_camera).param("desc", make_desc<CameraDesc>())
+        .method("destroy", &SceneEntry::destroy);
+    batch.function("engine.scenes", &scenes);
+    batch.function("engine.create_scene", &create_scene).param("name", "");
+    batch.function("scene.get", &get_scene).param("scene");
 }
 
 }  // namespace
@@ -1433,209 +1381,179 @@ bool register_scene_bridge(Reflection::Registry& registry) {
     if (g_owner.ok()) {
         return false;
     }
-    Reflection::Registration batch;
+    // The inspector sees data, not operations or runtime identity handles.
+    Reflection::Registration batch{[](Reflection::DeclarationKind kind, std::string_view, std::string_view name) {
+        using enum Reflection::DeclarationKind;
+        if (kind == Function || kind == Method || (kind == Property && name == "id"))
+            return Reflection::Access::Api;
+        return Reflection::Access::All;
+    }};
     register_scene_objects(batch);
     // ---- engine ---------------------------------------------------------------
-    batch.function("engine.info", &do_engine_info).expose_to_scripts();
-    batch.function("engine.exit", &do_engine_exit).expose_to_scripts();
-    batch.function("engine.flush", &do_engine_flush).expose_to_scripts();
-    batch.function("texture.import", &do_texture_import).param("path").expose_to_scripts();
+    batch.function("engine.info", &do_engine_info);
+    batch.function("engine.exit", &do_engine_exit);
+    batch.function("engine.flush", &do_engine_flush);
+    batch.function("texture.import", &do_texture_import).param("path");
 
     // ---- scene ----------------------------------------------------------------
-    batch.function("scene.list", &do_scene_list).expose_to_scripts();
-    batch.function("scene.create", &do_scene_create).param("name", std::string{}).expose_to_scripts();
-    batch.function("scene.destroy", &do_scene_destroy).param("scene").expose_to_scripts();
-    batch.function("scene.info", &do_scene_info).param("scene").expose_to_scripts();
+    batch.function("scene.revision", +[] { return scene_revision.load(); });
+    batch.function("scene.list", &do_scene_list);
+    batch.function("scene.create", &do_scene_create).param("name", std::string{});
+    batch.function("scene.destroy", &do_scene_destroy).param("scene");
+    batch.function("scene.info", &do_scene_info).param("scene");
     batch.function("scene.create_trigger", &do_scene_create_trigger)
         .param("scene")
         .param("actor")
         .param("radius")
-        .param("name")
-        .expose_to_scripts();
+        .param("name");
     batch.function("scene.destroy_trigger", &do_scene_destroy_trigger)
         .param("scene")
-        .param("id")
-        .expose_to_scripts();
+        .param("id");
     batch.function("scene.poll_triggers", &do_scene_poll_triggers)
         .param("scene")
-        .param("observer")
-        .expose_to_scripts();
-    batch.function("scene.assets", &do_scene_assets).param("scene").expose_to_scripts();
+        .param("observer");
+    batch.function("scene.assets", &do_scene_assets).param("scene");
     batch.function("scene.set_environment", &do_scene_set_environment)
         .param("scene")
-        .param("environment")
-        .expose_to_scripts();
-    batch.function("scene.environment", &do_scene_environment).param("scene").expose_to_scripts();
+        .param("environment");
+    batch.function("scene.environment", &do_scene_environment).param("scene");
     batch.function("scene.play_sound", &do_scene_play_sound)
         .param("scene")
-        .param("desc")
-        .expose_to_scripts();
+        .param("desc");
     batch.function("scene.stop_sound", &do_scene_stop_sound)
         .param("scene")
-        .param("sound")
-        .expose_to_scripts();
-    batch.function("scene.sound_count", &do_scene_sound_count).param("scene").expose_to_scripts();
+        .param("sound");
+    batch.function("scene.sound_count", &do_scene_sound_count).param("scene");
     batch.function("scene.request_screenshot", &do_scene_request_screenshot)
         .param("scene")
-        .param("desc")
-        .expose_to_scripts();
+        .param("desc");
     batch.function("scene.screenshot_state", &do_scene_screenshot_state)
         .param("scene")
-        .param("screenshot")
-        .expose_to_scripts();
+        .param("screenshot");
 
     // ---- actor ----------------------------------------------------------------
     batch.function("scene.poll_actor_events", &do_scene_poll_actor_events)
-        .param("scene")
-        .expose_to_scripts();
-    batch.function("actor.list", &do_actor_list).param("scene").expose_to_scripts();
-    batch.function("actor.create", &do_actor_create).param("scene").param("desc").expose_to_scripts();
-    batch.function("actor.destroy", &do_actor_destroy).param("scene").param("actor").expose_to_scripts();
-    batch.function("actor.info", &do_actor_info).param("scene").param("actor").expose_to_scripts();
+        .param("scene");
+    batch.function("actor.list", &do_actor_list).param("scene");
+    batch.function("actor.create", &do_actor_create).param("scene").param("desc");
+    batch.function("actor.destroy", &do_actor_destroy).param("scene").param("actor");
+    batch.function("actor.info", &do_actor_info).param("scene").param("actor");
     batch.function("actor.set_transform", &do_actor_set_transform)
         .param("scene")
         .param("actor")
-        .param("transform")
-        .expose_to_scripts();
+        .param("transform");
     batch.function("actor.set_matrix", &do_actor_set_matrix)
         .param("scene")
         .param("actor")
-        .param("matrix")
-        .expose_to_scripts();
+        .param("matrix");
     batch.function("actor.transform", &do_actor_transform)
         .param("scene")
-        .param("actor")
-        .expose_to_scripts();
+        .param("actor");
     batch.function("actor.set_visible", &do_actor_set_visible)
         .param("scene")
         .param("actor")
-        .param("visible")
-        .expose_to_scripts();
+        .param("visible");
     batch.function("actor.set_name", &do_actor_set_name)
         .param("scene")
         .param("actor")
-        .param("name")
-        .expose_to_scripts();
+        .param("name");
     batch.function("actor.set_materials", &do_actor_set_materials)
         .param("scene")
         .param("actor")
-        .param("materials")
-        .expose_to_scripts();
-    batch.function("actor.bounds", &do_actor_bounds).param("scene").param("actor").expose_to_scripts();
+        .param("materials");
+    batch.function("actor.bounds", &do_actor_bounds).param("scene").param("actor");
     batch.function("actor.asset_state", &do_actor_asset_state)
         .param("scene")
-        .param("actor")
-        .expose_to_scripts();
+        .param("actor");
     batch.function("actor.animation_state", &do_actor_animation_state)
         .param("scene")
-        .param("actor")
-        .expose_to_scripts();
+        .param("actor");
     batch.function("actor.mechanics", &do_actor_mechanics)
         .param("scene")
-        .param("actor")
-        .expose_to_scripts();
+        .param("actor");
     batch.function("actor.set_mechanics", &do_actor_set_mechanics)
         .param("scene")
         .param("actor")
-        .param("state")
-        .expose_to_scripts();
+        .param("state");
     batch.function("actor.move", &do_actor_move)
         .param("scene")
         .param("actor")
-        .param("input")
-        .expose_to_scripts();
+        .param("input");
     batch.function("actor.move_state", &do_actor_move_state)
         .param("scene")
-        .param("actor")
-        .expose_to_scripts();
+        .param("actor");
     batch.function("actor.set_foot_plant", &do_actor_set_foot_plant)
         .param("scene")
         .param("actor")
         .param("bone")
         .param("chain_length", std::int64_t{3})
         .param("damping", 0.88)
-        .param("weight_decay", 0.8)
-        .expose_to_scripts();
+        .param("weight_decay", 0.8);
     batch.function("actor.clear_foot_plant", &do_actor_clear_foot_plant)
         .param("scene")
         .param("actor")
-        .param("bone")
-        .expose_to_scripts();
+        .param("bone");
     batch.function("actor.play_animation", &do_actor_play_animation)
         .param("scene")
         .param("actor")
         .param("clip")
-        .param("blend_seconds", 0.2)
-        .expose_to_scripts();
+        .param("blend_seconds", 0.2);
     batch.function("actor.pause_animation", &do_actor_pause_animation)
         .param("scene")
         .param("actor")
-        .param("paused")
-        .expose_to_scripts();
+        .param("paused");
     batch.function("actor.stop_animation", &do_actor_stop_animation)
         .param("scene")
-        .param("actor")
-        .expose_to_scripts();
+        .param("actor");
     batch.function("actor.set_animation_speed", &do_actor_set_animation_speed)
         .param("scene")
         .param("actor")
-        .param("speed")
-        .expose_to_scripts();
+        .param("speed");
     batch.function("actor.set_animation_loop", &do_actor_set_animation_loop)
         .param("scene")
         .param("actor")
-        .param("loop")
-        .expose_to_scripts();
+        .param("loop");
 
     // ---- camera ---------------------------------------------------------------
-    batch.function("camera.list", &do_camera_list).param("scene").expose_to_scripts();
+    batch.function("camera.list", &do_camera_list).param("scene");
     batch.function("camera.create", &do_camera_create)
         .param("scene")
         .param("desc", Json::object())
-        .meta("js.async", true)
-        .expose_to_scripts();
+        .meta("js.async", true);
     batch.function("camera.destroy", &do_camera_destroy)
         .param("scene")
-        .param("camera")
-        .expose_to_scripts();
-    batch.function("camera.info", &do_camera_info).param("scene").param("camera").expose_to_scripts();
+        .param("camera");
+    batch.function("camera.info", &do_camera_info).param("scene").param("camera");
     batch.function("camera.set_pose", &do_camera_set_pose)
         .param("scene")
         .param("camera")
-        .param("pose")
-        .expose_to_scripts();
+        .param("pose");
     batch.function("camera.set_view", &do_camera_set_view)
         .param("scene")
         .param("camera")
-        .param("view")
-        .expose_to_scripts();
+        .param("view");
     batch.function("camera.set_projection", &do_camera_set_projection)
         .param("scene")
         .param("camera")
-        .param("projection")
-        .expose_to_scripts();
+        .param("projection");
     batch.function("camera.vision", &do_camera_vision)
         .param("scene")
-        .param("camera")
-        .expose_to_scripts();
+        .param("camera");
     batch.function("camera.set_vision", &do_camera_set_vision)
         .param("scene")
         .param("camera")
-        .param("settings")
-        .expose_to_scripts();
+        .param("settings");
     batch.function("camera.set_active", &do_camera_set_active)
         .param("scene")
-        .param("camera")
-        .expose_to_scripts();
+        .param("camera");
 
     // ---- model ----------------------------------------------------------------
     batch.function("model.import", &do_model_import)
         .param("scene")
         .param("path")
-        .param("desc", Json::object())
-        .expose_to_scripts();
-    batch.function("model.state", &do_model_state).param("scene").param("model").expose_to_scripts();
-    batch.function("model.release", &do_model_release).param("scene").param("model").expose_to_scripts();
+        .param("desc", Json::object());
+    batch.function("model.state", &do_model_state).param("scene").param("model");
+    batch.function("model.release", &do_model_release).param("scene").param("model");
 
     g_owner = registry.commit(std::move(batch));
     return g_owner.ok();

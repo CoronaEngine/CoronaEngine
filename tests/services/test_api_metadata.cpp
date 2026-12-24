@@ -43,31 +43,25 @@ int main() {
     auto* table = Corona::Reflection::api(ABI_VERSION);
     CHECK(table);
     CHECK(table->acquire_snapshot(nullptr) == ABI_INVALID_ARGUMENT);
-    Registration batch;
-    batch.function("hidden", +[] {}).expose_to_editor();
+    Registration batch{Access::Api};
+    batch.function("hidden", +[] {}).internal();
     batch.function(
              "echo", +[](int, std::string value) { return value; })
         .param("index")
         .param("value", "default")
-        .meta("group", "tests\0here"sv)
-        .expose_to_scripts();
+        .meta("group", "tests\0here"sv);
     batch.value_type<Point>("Point")
-        .expose_to_scripts()
         .field("x", &Point::x)
         .meta("unit", "px")
-        .expose_to_scripts()
-        .field("hidden", &Point::hidden);
+        .field("hidden", &Point::hidden).internal();
     batch.object_type<Counter>("Counter")
-        .expose_to_scripts()
         .method("read", &Counter::read)
-        .expose_to_scripts()
-        .method("hidden", &Counter::read)
+        .method("hidden", &Counter::read).internal()
         .property("current", &Counter::read, &Counter::write)
-        .expose_to_scripts()
-        .property("hiddenValue", &Counter::read);
-    batch.enumeration<Mode>("Mode").expose_to_scripts().value("Orbit", Mode::Orbit);
+        .property("hiddenValue", &Counter::read).internal();
+    batch.enumeration<Mode>("Mode").value("Orbit", Mode::Orbit);
     struct Hidden {};
-    batch.value_type<Hidden>("Hidden").expose_to_editor();
+    batch.value_type<Hidden>("Hidden").internal();
 
     Observed result{runtime_registry().commit(std::move(batch))};
     CHECK(result.owner.ok());
