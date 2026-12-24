@@ -2,7 +2,6 @@
 
 #include "base/mgr/pipeline.h"
 #include "paper_rendering/rendering.h"
-#include "paper_rendering/settings.h"
 
 #include <array>
 #include <utility>
@@ -29,13 +28,8 @@ public:
         auto image = Image::create_empty(PixelStorage::FLOAT4, size);
 
         // Keep the delta sun separate from the importance-sampled sky.
-        const auto& options = papers::settings();
         papers::SkyView view;
-        view.panorama = true;
-        view.sun_disk = false;
         view.sun = {sun.x, sun.y, sun.z};
-        view.mobile = options.mobile;
-        view.multiple_scattering = !options.single_scattering;
         papers::Commands commands;
         atmosphere_.record(commands, {}, view, {size.x, size.y}, pixels.native());
         for (auto& command : commands) pipeline.stream() << std::move(command);

@@ -133,8 +133,6 @@ add_subdirectory(window)
 add_subdirectory(UI)
 #add_subdirectory(hotfix)
 add_subdirectory(paper_rendering)
-# Vision plugins and hosts must share the geometry guide buffer ABI.
-target_compile_definitions(corona-gpu-runtime INTERFACE CORONA_PAPER_RENDERING=1)
 add_subdirectory(base)
 target_link_libraries(vision-base PRIVATE corona-paper-rendering)
 if(TARGET corona_optics_system)

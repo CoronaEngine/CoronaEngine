@@ -11,11 +11,7 @@
 #include "base/sensor/frame_buffer.h"
 #include "vision_auto_exposure.h"
 #include "vision_display_sampling.h"
-#ifdef CORONA_PAPER_RENDERING
 #include "vision_paper_pass.h"
-#include <cstdlib>
-#include <string_view>
-#endif
 
 namespace Corona::Systems::Vision {
 namespace {
@@ -70,9 +66,7 @@ auto make_display_resolve_kernel() {
 }  // namespace
 
 struct VisionZeroCopyBridge::Shared {
-#ifdef CORONA_PAPER_RENDERING
     std::unique_ptr<VisionPaperPass> papers;
-#endif
     ocarina::GpuBuffer<ocarina::float4> output;
     ocarina::GpuBuffer<ocarina::uint2> bloom_half, bloom_quarter, bloom_blur;
     ocarina::GpuBuffer<float> exposure_gain;
@@ -81,7 +75,6 @@ struct VisionZeroCopyBridge::Shared {
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, Buffer<float4>, uint2, uint2, float, float, uint)> resolve_shader;
 };
 
-#ifdef CORONA_PAPER_RENDERING
 bool VisionZeroCopyBridge::advance_paper_pair(const CameraDevice& camera, uint64_t integrator_frame) {
     return shared_ && shared_->papers && shared_->papers->advance(camera, integrator_frame);
 }
@@ -92,7 +85,6 @@ void VisionZeroCopyBridge::record_paper_frame(::vision::Pipeline& pipeline, cons
     if (!shared_->papers) shared_->papers = std::make_unique<VisionPaperPass>();
     shared_->papers->record(pipeline, camera, environment, paired);
 }
-#endif
 
 VisionZeroCopyBridge::~VisionZeroCopyBridge() {
     release();
@@ -167,13 +159,11 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
     // accumulation/rt; lightfield framebuffers return pixel-sized encoded data.
     auto src = fb->display_source_buffer();
     auto source_size = fb->resolution();
-#ifdef CORONA_PAPER_RENDERING
     if (shared_->papers && shared_->papers->presented) {
         const auto& pass = *shared_->papers;
         source_size = ocarina::make_uint2(pass.size.width, pass.size.height);
         src = ocarina::BufferView<ocarina::float4>{pass.presented};
     }
-#endif
 
     const uint64_t pixel_count = static_cast<uint64_t>(width_) * static_cast<uint64_t>(height_);
     if (source_size.x != width_ || source_size.y != height_ ||
@@ -187,14 +177,7 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
         auto& display = *shared_;
         const uint2 extent = make_uint2(width_, height_);
         uint mode = profile ? (profile->auto_exposure ? kHableAuto : kHableManual) : kLegacy;
-#ifdef CORONA_PAPER_RENDERING
-        // Fixed-exposure captures can compare lighting without changing the display curve.
-        static const bool fixed = [] {
-            const auto* value = std::getenv("CORONA_HILLAIRE_EXPOSURE");
-            return value && std::string_view(value) == "fixed";
-        }();
-        if (!fixed && !profile && display.papers && display.papers->has_atmosphere) mode = kLegacyAuto;
-#endif
+        if (!profile && display.papers && display.papers->has_atmosphere) mode = kLegacyAuto;
         const bool auto_exposure = mode == kHableAuto || mode == kLegacyAuto;
         const float intensity = profile ? profile->bloom_intensity : 0.f;
         const bool bloom = intensity > 0.f;

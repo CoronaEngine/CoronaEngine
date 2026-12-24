@@ -6,15 +6,15 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY)
 find_program(PAPER_SLANGC NAMES slangc HINTS "${_slang_root}/bin" REQUIRED)
 
-set(CORONA_MOB_LUT "${CMAKE_CURRENT_SOURCE_DIR}/mob_2x.f32" CACHE FILEPATH "Mob-FGSR 32x32x16 kernel weights")
+set(_weights "${CMAKE_CURRENT_SOURCE_DIR}/mob_2x.f32")
 set(_embedded "${CMAKE_CURRENT_BINARY_DIR}/paper_shaders.inl")
 add_custom_command(OUTPUT "${_embedded}"
     COMMAND "${Python_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/embed.py"
-            "${PAPER_SLANGC}" "${CORONA_MOB_LUT}" "${_embedded}"
-    DEPENDS embed.py "${CORONA_MOB_LUT}" common.slang atmosphere.slang mob_fgsr.slang "${PAPER_SLANGC}"
+            "${PAPER_SLANGC}" "${_weights}" "${_embedded}"
+    DEPENDS embed.py "${_weights}" common.slang atmosphere.slang mob_fgsr.slang "${PAPER_SLANGC}"
     VERBATIM COMMENT "Compiling Hillaire and Mob-FGSR shaders")
 
-add_library(corona-paper-rendering STATIC rendering.cpp rendering.h settings.h "${_embedded}")
+add_library(corona-paper-rendering STATIC rendering.cpp rendering.h "${_embedded}")
 set_property(SOURCE rendering.cpp APPEND PROPERTY OBJECT_DEPENDS "${_embedded}")
 set_target_properties(corona-paper-rendering PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_compile_features(corona-paper-rendering PUBLIC cxx_std_20)
