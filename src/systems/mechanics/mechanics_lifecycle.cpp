@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <string_view>
@@ -328,6 +329,11 @@ void MechanicsSystem::update() {
         update_physics(fixed_dt);
         impl_->time_accumulator -= fixed_dt;
         ++catch_up_steps;
+    }
+    // After a long stall such as shader compilation, discard whole steps
+    // beyond the catch-up budget and retain the sub-step remainder.
+    if (impl_->time_accumulator >= fixed_dt) {
+        impl_->time_accumulator = std::fmod(impl_->time_accumulator, fixed_dt);
     }
 }
 
