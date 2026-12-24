@@ -144,6 +144,7 @@ public:
 
 class FrameBuffer : public Node, public GUIRenderable, public EncodedObject, public Observer {
 public:
+    static constexpr auto motion_guides = "Vision motion, jitter, distance";
     static constexpr auto final_result = "FrameBuffer::final_result";
 
 protected:
@@ -158,7 +159,7 @@ protected:
     }
 
 protected:
-    Shader<void(GBufferParam)> compute_geom_;
+    Shader<void(GBufferParam, Buffer<float4>)> compute_geom_;
     Shader<void(Buffer<TriangleHit>, uint2, uint)> compute_hit_;
     Shader<void(Buffer<float4>, Buffer<float4>, uint)> accumulate_;
     Shader<void(Buffer<float4>, Texture2D, float)> tone_mapping_;
@@ -331,7 +332,7 @@ private:
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
-    static constexpr auto motion_history_abi = " [surface-motion-history-v6]";
+    static constexpr auto motion_history_abi = " [surface-motion-history-v6-papers]";
     struct MotionSnapshot {
         std::weak_ptr<const GeometryGpuResource> geometry;
         uint64_t build{};

@@ -11,13 +11,14 @@
 #include "base/sensor/frame_buffer.h"
 #include "vision_auto_exposure.h"
 #include "vision_display_sampling.h"
+#include "vision_paper_pass.h"
 
 namespace Corona::Systems::Vision {
 namespace {
 
 using namespace ocarina;
 
-constexpr uint kLegacy = 0u, kHableManual = 1u, kHableAuto = 2u;
+constexpr uint kLegacy = 0u, kHableManual = 1u, kHableAuto = 2u, kLegacyAuto = 3u;
 
 Float3 aces_filmic(const Float3& x) {
     return clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.f, 1.f);
@@ -41,8 +42,14 @@ auto make_display_resolve_kernel() {
         const Uint2 pixel = dispatch_idx().xy();
         $if(any(pixel >= extent)) { $return(); };
         Float3 color = display_detail::load_hdr(hdr, extent, pixel);
-        $if(mode == kLegacy) {
-            color = linear_to_srgb(aces_filmic(1.f - exp(-color * exposure)));
+        $if((mode == kLegacy) || (mode == kLegacyAuto)) {
+            Float gain = exposure;
+            $if(mode == kLegacyAuto) {
+                // Convert the Hable meter's 0.042 target to middle grey before
+                // the legacy curve. Keep dim scenes and exposure compensation.
+                gain *= min(1.f, meter.read(0u) * (0.18f / 0.042f));
+            };
+            color = linear_to_srgb(aces_filmic(1.f - exp(-color * gain)));
         }
         $else {
             $if(intensity > 0.f) {
@@ -59,6 +66,7 @@ auto make_display_resolve_kernel() {
 }  // namespace
 
 struct VisionZeroCopyBridge::Shared {
+    std::unique_ptr<VisionPaperPass> papers;
     ocarina::GpuBuffer<ocarina::float4> output;
     ocarina::GpuBuffer<ocarina::uint2> bloom_half, bloom_quarter, bloom_blur;
     ocarina::GpuBuffer<float> exposure_gain;
@@ -66,6 +74,17 @@ struct VisionZeroCopyBridge::Shared {
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, uint2, uint2, float, float, float)> exposure_shader;
     ocarina::Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float>, Buffer<float4>, uint2, uint2, float, float, uint)> resolve_shader;
 };
+
+bool VisionZeroCopyBridge::advance_paper_pair(const CameraDevice& camera, uint64_t integrator_frame) {
+    return shared_ && shared_->papers && shared_->papers->advance(camera, integrator_frame);
+}
+
+void VisionZeroCopyBridge::record_paper_frame(::vision::Pipeline& pipeline, const CameraDevice& camera,
+                                              const EnvironmentDevice& environment, bool paired) {
+    if (!shared_) shared_ = new Shared;
+    if (!shared_->papers) shared_->papers = std::make_unique<VisionPaperPass>();
+    shared_->papers->record(pipeline, camera, environment, paired);
+}
 
 VisionZeroCopyBridge::~VisionZeroCopyBridge() {
     release();
@@ -138,10 +157,16 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
 
     // Use the framebuffer-selected display source. Normal framebuffers return
     // accumulation/rt; lightfield framebuffers return pixel-sized encoded data.
-    const auto src = fb->display_source_buffer();
+    auto src = fb->display_source_buffer();
+    auto source_size = fb->resolution();
+    if (shared_->papers && shared_->papers->presented) {
+        const auto& pass = *shared_->papers;
+        source_size = ocarina::make_uint2(pass.size.width, pass.size.height);
+        src = ocarina::BufferView<ocarina::float4>{pass.presented};
+    }
 
     const uint64_t pixel_count = static_cast<uint64_t>(width_) * static_cast<uint64_t>(height_);
-    if (fb->resolution().x != width_ || fb->resolution().y != height_ ||
+    if (source_size.x != width_ || source_size.y != height_ ||
         src.size() < pixel_count) {
         return fail("Vision display source does not match the shared buffer extent");
     }
@@ -151,10 +176,11 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
         auto& device = pipeline.device();
         auto& display = *shared_;
         const uint2 extent = make_uint2(width_, height_);
-        const bool auto_exposure = profile && profile->auto_exposure;
+        uint mode = profile ? (profile->auto_exposure ? kHableAuto : kHableManual) : kLegacy;
+        if (!profile && display.papers && display.papers->has_atmosphere) mode = kLegacyAuto;
+        const bool auto_exposure = mode == kHableAuto || mode == kLegacyAuto;
         const float intensity = profile ? profile->bloom_intensity : 0.f;
         const bool bloom = intensity > 0.f;
-        const uint mode = auto_exposure ? kHableAuto : profile ? kHableManual : kLegacy;
         if (profile) exposure = profile->exposure_gain;
 
         const uint2 half_extent = (extent + 1u) / 2u;
@@ -194,7 +220,8 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
         if (auto_exposure) {
             stream << display.exposure_shader(src, display.bloom_quarter, display.exposure_gain,
                                               extent, bloom_extent, intensity,
-                                              profile->minimum_auto_gain, profile->maximum_auto_gain).dispatch(64u);
+                                              profile ? profile->minimum_auto_gain : 0.f,
+                                              profile ? profile->maximum_auto_gain : 1.f).dispatch(64u);
         }
         stream << display.resolve_shader(src, display.bloom_quarter, display.exposure_gain, display.output,
                                          extent, bloom_extent, intensity, exposure, mode).dispatch(extent)
