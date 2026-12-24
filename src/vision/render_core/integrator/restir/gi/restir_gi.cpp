@@ -460,6 +460,7 @@ void ReSTIRGI::compile_temporal() noexcept {
     };
     kernel.function()->set_block_dim(8u, 8u, 1u);
     temporal_shader_ = device().compile(kernel, "ReSTIR GI temporal resampling");
+    temporal_shader_.prewarm_compute();
 }
 
 void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
@@ -681,6 +682,7 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
     kernel.function()->set_block_dim(8u, 8u, 1u);
     spatial_shader_ = device().compile(kernel, native_reblur ? "ReSTIR GI spatial resampling and DI + GI final shading"
                                                             : "ReSTIR GI spatial resampling and final shading");
+    spatial_shader_.prewarm_compute();
 }
 
 void ReSTIRGI::reset_history() noexcept {
@@ -1206,6 +1208,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     };
     build.function()->set_block_dim(32u, 1u, 1u);
     restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build");
+    restir_gi_prefix_build_.prewarm_compute();
     Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor) {
         gi_principled::CompilationScope parameters{false, !no_parameter_bridge};
         Uint index = dispatch_id();
@@ -1603,6 +1606,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     };
     kernel.function()->set_block_dim(32u, 1u, 1u);
     restir_gi_initial_samples_ = device().compile(kernel, "ReSTIR GI shared PT initial candidates");
+    restir_gi_initial_samples_.prewarm_compute();
 }
 
 GIParam ReSTIRGI::construct_param() const noexcept {

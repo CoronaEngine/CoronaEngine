@@ -333,6 +333,7 @@ class ReSTIRDI final : private Toolkit {
         };
         candidates.function()->set_block_dim(32u, 1u);
         candidates_ = device().compile(candidates, "ReSTIR DI initial candidates");
+        candidates_.prewarm_compute();
 
         const bool use_temporal = settings.temporal_enabled();
         const bool use_spatial = settings.spatial_enabled();
@@ -366,6 +367,7 @@ class ReSTIRDI final : private Toolkit {
         };
         reuse.function()->set_block_dim(32u, 1u);
         reuse_ = device().compile(reuse, "ReSTIR DI visibility and spatiotemporal reuse");
+        reuse_.prewarm_compute();
 
         auto shade_pixel = [&](const Uint &frame, const Uint2 &pixel, const Uint &i) {
             const auto ctx = context(frame, Bool{false});

@@ -2,6 +2,7 @@
 #include "core/runtime/platform.h"
 #include <cstdlib>
 #include <future>
+#include <list>
 #include <map>
 
 bool ocarina::gpu_pass_profiling_enabled() noexcept {
@@ -22,10 +23,55 @@ struct PipelineCache {
     std::future<void> preparation;
 };
 
-std::shared_ptr<PipelineCache> make_cache(const string &name) {
-    auto cache = std::make_shared<PipelineCache>();
-    cache->name = name.empty() ? "unnamed" : name;
-    return cache;
+// A topology refresh replaces Shader objects, even when it emits the same
+// SPIR-V. Keep recent native pipelines on the device without retaining the
+// old KernelProgram, its scene resources or its uniform values.
+struct ComputeCache {
+    struct Entry {
+        ::ComputePipeline<>::RuntimeShader shader;
+        std::shared_ptr<PipelineCache> cache;
+    };
+    std::mutex mutex;
+    std::list<Entry> recent;
+    size_t bytes{};
+};
+
+std::shared_ptr<ComputeCache> make_compute_cache() {
+    return std::make_shared<ComputeCache>();
+}
+
+std::shared_ptr<PipelineCache> make_cache(const string &name, ComputeCache *device, const KernelVariant *variant) {
+    auto create = [&] {
+        auto cache = std::make_shared<PipelineCache>();
+        cache->name = name.empty() ? "unnamed" : name;
+        return cache;
+    };
+    // Host-pruned branches and native ray pipelines keep per-program caches.
+    if (!device || !variant || variant->compute.spirv.empty() || name.empty()) return create();
+    const auto &shader = variant->compute;
+    const auto bytes = shader.spirv.size() * sizeof(uint32_t);
+    constexpr size_t max_bytes = 32u << 20;
+    if (bytes > max_bytes) return create();
+    std::lock_guard lock(device->mutex);
+    auto &recent = device->recent;
+    for (auto it = recent.begin(); it != recent.end(); ++it) {
+        const auto &old = it->shader;
+        if (it->cache->name == name && old.pushBytes == shader.pushBytes &&
+            old.uniformBytes == shader.uniformBytes && old.entryPoint == shader.entryPoint &&
+            old.spirv == shader.spirv) {
+            recent.splice(recent.begin(), recent, it);
+            return recent.front().cache;
+        }
+    }
+    // Bound both the number of native objects and the SPIR-V comparison data.
+    // Live shaders and recorded dispatches hold their own references.
+    recent.push_front({shader, create()});
+    device->bytes += bytes;
+    while (recent.size() > 64 || device->bytes > max_bytes) {
+        device->bytes -= recent.back().shader.spirv.size() * sizeof(uint32_t);
+        recent.pop_back();
+    }
+    return recent.front().cache;
 }
 
 void prewarm_compute(PipelineCache &cache, const KernelVariant &variant) {

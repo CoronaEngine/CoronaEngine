@@ -471,6 +471,39 @@ void check_uniform_capture(Device &device, Stream &stream) {
     std::cout << "PASS: captured uniform refreshes at dispatch\n";
 }
 
+void check_compute_cache() {
+    // Lookup only. No synthetic bytecode is submitted to the driver.
+    auto device = gpu::make_compute_cache();
+    KernelVariant variant;
+    variant.compute.spirv = {1u, 2u};
+    auto lookup = [&] { return gpu::make_cache("rebind", device.get(), &variant); };
+    auto original = lookup();
+    variant.compute.spirv.back() = 3u;
+    expect(lookup() != original, "a changed compute module must miss even under the same pass name");
+    variant.compute.spirv.back() = 2u;
+    expect(lookup() == original, "restoring the original topology must find its compute pipeline");
+    variant.compute.pushBytes = 4u;
+    expect(lookup() != original, "push layout is part of the compute pipeline");
+    variant.compute.pushBytes = 0u;
+    variant.compute.uniformBytes = 16u;
+    expect(lookup() != original, "uniform layout is part of the compute pipeline");
+    variant.compute.uniformBytes = 0u;
+    variant.compute.entryPoint = "alternate";
+    expect(lookup() != original, "compute entry points cannot share a pipeline");
+    variant.compute.entryPoint = "main";
+    auto other = gpu::make_compute_cache();
+    expect(gpu::make_cache("rebind", other.get(), &variant) != original, "devices cannot share a pipeline");
+    expect(gpu::make_cache("rebind", device.get(), nullptr) != gpu::make_cache("rebind", device.get(), nullptr),
+           "runtime branch selection must keep separate program caches");
+    for (uint i = 0; i < 128u; ++i) {
+        variant.compute.spirv.back() = i + 4u;
+        (void)lookup();
+    }
+    variant.compute.spirv.back() = 2u;
+    expect(lookup() != original, "the device must evict old compute pipelines");
+    std::cout << "PASS: compute pipeline identity, device isolation and eviction\n";
+}
+
 void check_registered_buffer_identity(Device &device, Stream &stream) {
     auto table = device.create_bindless_array();
     RegistrableBuffer<uint> first{table};
@@ -494,7 +527,9 @@ void check_registered_buffer_identity(Device &device, Stream &stream) {
     expect(a.function()->hash() == b.function()->hash(),
            "same shader must have the same identity when bindless allocation history changes");
     auto shader_a = device.compile(a, "registered_binding_cache");
+    shader_a.prewarm_compute();
     auto shader_b = device.compile(b, "registered_binding_cache");
+    shader_b.prewarm_compute();
     auto output = device.create_buffer<uint>(1, "registered binding result");
     uint actual{};
     stream << shader_a(output).dispatch(1u) << output.download(&actual) << synchronize() << commit();
@@ -519,6 +554,7 @@ int main(int argc, char **argv) {
         check_shared_submission(device);
         check_printer_counter(device);
         check_uniform_capture(device, stream);
+        check_compute_cache();
         check_registered_buffer_identity(device, stream);
         check_registered_views(device, stream);
         check_counted_buffer(device, stream);

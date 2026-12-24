@@ -7,7 +7,10 @@
 namespace ocarina {
 namespace gpu {
 struct PipelineCache;
-CORONA_GPU_API std::shared_ptr<PipelineCache> make_cache(const string &name);
+struct ComputeCache;
+CORONA_GPU_API std::shared_ptr<ComputeCache> make_compute_cache();
+CORONA_GPU_API std::shared_ptr<PipelineCache> make_cache(const string &name, ComputeCache *device,
+                                                       const KernelVariant *variant);
 CORONA_GPU_API void prewarm_compute(PipelineCache &cache, const KernelVariant &variant);
 CORONA_GPU_API CommandBatch dispatch(PipelineCache &cache, const KernelVariant &variant,
                                      ShaderExecutionMode mode, const DispatchArguments &args, uint2 extent);
@@ -24,8 +27,8 @@ struct ShaderBase {
 
 template<class Signature> class Shader;
 
-// The cache belongs to the compiled program. Two unrelated kernels can
-// legitimately produce the same branch key but must never share a pipeline.
+// Resource captures and argument encoding always belong to this program.
+// Only fully resolved compute pipelines can be shared across recompiles.
 template<class... Args>
 class Shader<void(Args...)> final : public ShaderBase {
     using Program = KernelProgram<void(Args...)>;
@@ -47,7 +50,8 @@ class Shader<void(Args...)> final : public ShaderBase {
     };
 public:
     Shader() = default;
-    explicit Shader(Program code, const string &name = {}) : code_(std::move(code)), cache_(gpu::make_cache(name)) {}
+    explicit Shader(Program code, const string &name = {}, gpu::ComputeCache *device = nullptr)
+        : code_(std::move(code)), cache_(gpu::make_cache(name, device, code_.static_variant())) {}
     void prewarm_compute() const {
         if (!cache_ || code_.execution_mode() == ShaderExecutionMode::RayTracingPipeline) return;
         if (const auto *variant = code_.static_variant()) gpu::prewarm_compute(*cache_, *variant);
@@ -63,6 +67,7 @@ public:
 // Lightweight Vision allocation and compilation policy. Horizon owns the device.
 class Device {
     TargetCapabilities caps_{::ComputePipeline<>::capabilities()};
+    std::shared_ptr<gpu::ComputeCache> compute_cache_ = gpu::make_compute_cache();
 public:
     Device() = default;
     explicit Device(TargetCapabilities caps) : caps_(caps) {}
@@ -99,7 +104,7 @@ public:
         // Vision allocates sampleable texture inputs. In-place kernels still
         // read their own writes through Horizon's storage view.
         options.sampled_texture_inputs = true;
-        return Shader<Signature>{compile_kernel(kernel, caps_, name, options), name};
+        return Shader<Signature>{compile_kernel(kernel, caps_, name, options), name, compute_cache_.get()};
     }
 };
 } // namespace ocarina
