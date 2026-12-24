@@ -449,10 +449,12 @@ def test_poll_animations_applies_ready_defaults_once(engine):
     assert "pending_animations" not in project_service._project
 
 
-def test_open_schedules_the_authored_default_animation(engine, project):
+@pytest.mark.parametrize("simulation", [False, True])
+def test_open_schedules_the_authored_default_animation(engine, project, simulation):
     manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
     scene_path = project / manifest["scenes"][0]["path"]
     scene = json.loads(scene_path.read_text(encoding="utf-8"))
+    scene["simulation"] = simulation
     scene["actors"][0]["route"] = "assets/objects/Models/x/wolf.fbx"
     scene["actors"][0]["animation"] = {"clip": "Idle", "loop": False, "speed": 1.5}
     scene_path.write_text(json.dumps(scene), encoding="utf-8")
@@ -463,6 +465,9 @@ def test_open_schedules_the_authored_default_animation(engine, project):
         "scene": opened["scene"], "actor": opened["actors"]["g1"], "guid": "g1",
         "clip": "Idle", "loop": False, "speed": 1.5,
     }]
+    project_service.poll_animations()
+    assert engine.animations_applied[0] == ("play", opened["scene"], opened["actors"]["g1"], "Idle", 0.2)
+    assert engine.do_scene_get(opened["scene"]).simulation_enabled is simulation
 
 
 def test_signals_route_to_the_service(engine, project):
