@@ -5,9 +5,11 @@
 // and adds them to the Vision scene.
 
 #include "math/basic_types.h"
+#include "../material_source.h"
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 #include <nlohmann/json_fwd.hpp>
 
@@ -16,6 +18,10 @@ namespace vision {
 class Scene;
 class Mesh;
 }  // namespace vision
+
+namespace Corona {
+struct MeshMaterialDevice;
+}
 
 namespace Corona::Systems::Vision {
 
@@ -38,11 +44,28 @@ struct VisionSkinnedMesh {
     std::shared_ptr<::vision::Mesh> mesh;
 };
 
+// Retain the same material inputs used at import, including meshes without
+// a native raster buffer. The immutable overrides identify the published edit.
+struct VisionMaterialBinding {
+    struct Surface {
+        std::uint32_t instance;
+        std::array<float, 4> color;
+        std::shared_ptr<const MeshMaterialDevice> material;
+        std::uint32_t material_index;
+    };
+    std::shared_ptr<const Materials::Overrides> overrides;
+    std::vector<Surface> surfaces;
+};
+using VisionMaterialBindings = std::unordered_map<std::uintptr_t, VisionMaterialBinding>;
+
+bool try_update_vision_materials(::vision::Scene& scene, VisionMaterialBindings& bindings);
+
 // Structured outcome of a geometry build pass. Lets callers distinguish a
 // genuinely empty scene (no candidate objects at all) from a transient
 // "data-not-ready" state (candidates existed but their CPU/GPU mesh data could
 // not be loaded yet), so dynamic-scene rebuilds can retry only when warranted.
 struct VisionBuildResult {
+    VisionMaterialBindings material_bindings;
     std::vector<VisionSkinnedMesh> skinned_meshes;
     std::vector<VisionInstanceTransform> transforms;
     int instance_count = 0;   ///< ShapeInstances successfully added.

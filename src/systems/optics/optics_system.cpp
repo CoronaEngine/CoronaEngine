@@ -1037,12 +1037,14 @@ struct OpticsSystem::VisionPipelineRuntime {
     Vision::VisionGeometrySyncDebounce geometry_debounce;
     std::unique_ptr<Vision::VisionSkinningBridge> skinning;
     std::vector<Vision::VisionInstanceTransform> instance_transforms;
+    Vision::VisionMaterialBindings material_bindings;
     std::unordered_set<EntityId> maskable_optics;
     bool transforms_pending{};
     bool visibility_pending{};
     bool skinning_ready{true};
 
     void bind_dynamic_geometry(Vision::VisionBuildResult& result) {
+        material_bindings = std::move(result.material_bindings);
         instance_transforms = std::move(result.transforms);
         maskable_optics.clear();
         if (!pipeline->device().software_trace()) {
@@ -2222,7 +2224,8 @@ void OpticsSystem::shutdown() {
 }
 
 std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* locked_scene,
-                                                        const VisionPipelineRuntime* runtime) const {
+                                                        const VisionPipelineRuntime* runtime,
+                                                        bool use_bound_materials) const {
     // Lightweight per-frame change detector. Traverses the same hierarchy as
     // build_vision_geometry (enabled scene �� actor �� profile �� optics �� geometry)
     // and folds the topology/transform/material-relevant fields into one hash.
@@ -2273,7 +2276,12 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                 // SDK materials are immutable snapshots and can share revision 0.
                 mix(reinterpret_cast<std::size_t>(optics->principled.get()));
                 mix(optics->principled ? optics->principled->revision : 0u);
-                mix(reinterpret_cast<std::size_t>(optics->material_overrides.get()));
+                auto* overrides = optics->material_overrides.get();
+                if (use_bound_materials && runtime) {
+                    const auto it = runtime->material_bindings.find(profile->optics_handle);
+                    if (it != runtime->material_bindings.end()) overrides = it->second.overrides.get();
+                }
+                mix(reinterpret_cast<std::size_t>(overrides));
                 mix(reinterpret_cast<std::size_t>(optics->medium_interface.get()));
                 mix_float(optics->metallic);
                 mix_float(optics->roughness);
@@ -2416,6 +2424,30 @@ void OpticsSystem::sync_vision_scene_topology(VisionPipelineRuntime& runtime) {
     const std::size_t sig = compute_vision_scene_signature(nullptr, &runtime);
     const bool revision_changed = sig != runtime.pending_signature;
     if (revision_changed) {
+        // Substitute the published overrides only on a dirty frame. A simultaneous
+        // geometry, medium or material graph edit must still take the rebuild path.
+        if (runtime.engine_geometry_available && sig != runtime.applied_signature &&
+            compute_vision_scene_signature(nullptr, &runtime, true) == runtime.applied_signature) {
+            try {
+                auto& pipeline = *runtime.pipeline;
+                runtime.wait_for_geometry_users();
+                pipeline.activate_view_context(0u);
+                if (Vision::try_update_vision_materials(pipeline.scene(), runtime.material_bindings)) {
+                    pipeline.invalidate();
+                    pipeline.invalidate_all_view_contexts();
+                    runtime.applied_signature = runtime.pending_signature = sig;
+                    runtime.engine_geometry_ready = compute_vision_scene_signature(nullptr, &runtime) == sig;
+                    runtime.geometry_debounce.reset();
+                    runtime.rebuild_retries = 0;
+                    runtime.next_geometry_retry = {};
+                    CFW_LOG_INFO("Vision bridge synchronized: material parameters updated");
+                    return;
+                }
+            } catch (const std::exception& e) {
+                runtime.engine_geometry_available = false;
+                CFW_LOG_ERROR("Vision material update failed, rebuilding scene: {}", e.what());
+            }
+        }
         runtime.pending_signature = sig;
         runtime.rebuild_retries = 0;
         runtime.engine_geometry_ready = false;

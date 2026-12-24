@@ -1584,6 +1584,74 @@ struct VisionEngineSceneTest {
         const auto uploaded = resource->data().instance_upload_revision();
         const auto builds = resource->build_count();
         const auto visibility = resource->visibility_revision();
+        {
+            // Fixed material values, independent of the renderer under test. A
+            // single sync must publish the edit, without waiting out debounce.
+            // This fixture loads the pipeline directly, bypassing init_vision_lazy().
+            const auto initialized = system.vision_initialized_;
+            system.vision_initialized_ = true;
+            const auto instance = pipeline.scene().instances().front();
+            auto& materials = pipeline.scene().materials();
+            const auto initial_hash = instance->material()->hash();
+            const auto index = instance->material()->index();
+            const auto original = materials.get_datas(instance->material().get()).host_buffer();
+            expect(!original.empty(), "material fixture must use encoded topology data");
+            auto previous = original;
+            auto publish = [&](std::shared_ptr<const Materials::Overrides> rows) {
+                Corona::find_optics(optics)->material_overrides = std::move(rows);
+                system.sync_vision_scene_topology(runtime);
+                const auto current = instance->material();
+                expect(pipeline.scene().instances().front() == instance && current->index() == index &&
+                           materials[index] == current && resource->build_count() == builds &&
+                           resource->data().instance_layout_revision() == layout &&
+                           resource->data().instance_upload_revision() == uploaded,
+                       "numeric edits must keep the instance, material ID, instance buffer and AS");
+                auto& data = materials.get_datas(current.get());
+                auto gpu = data.host_buffer();
+                data.device_buffer().download_immediately(gpu.data());
+                expect(gpu != previous && gpu == data.host_buffer(),
+                       "the new encoded parameters must be on the GPU after one sync");
+                previous = std::move(gpu);
+            };
+            constexpr std::array blue{0.12f, 0.38f, 0.80f, 1.f};
+            constexpr std::array red{0.85f, 0.12f, 0.06f, 1.f};
+            for (const auto& [expected, roughness] : {std::pair{blue, 0.52f}, std::pair{red, 0.52f},
+                                                       std::pair{red, 0.32f}, std::pair{blue, 0.52f}}) {
+                auto rows = std::make_shared<Materials::Overrides>(1);
+                rows->front().base_color = expected;
+                rows->front().roughness = roughness;
+                publish(rows);
+                const auto color = instance->material()->input_slot("color")->average();
+                expect(color.size() >= 3 && std::equal(expected.begin(), expected.begin() + 3, color.begin()) &&
+                           instance->material()->input_slot("roughness")->average().at(0) == roughness,
+                       "color and roughness must follow the immutable override");
+            }
+            publish(nullptr);
+            expect(previous == original && instance->material()->hash() == initial_hash,
+                   "clearing overrides must restore the original GPU parameters and registry key");
+            // The same material can be interned across actors. Editing just
+            // one owner requires a split, so preflight must leave both intact.
+            auto other = std::make_shared<vision::ShapeInstance>(mesh);
+            other->set_material(instance->material());
+            pipeline.scene().instances().push_back(other);
+            Vision::VisionMaterialBindings bindings;
+            bindings[optics].surfaces.push_back({0u, blue, {}, 0u});
+            auto override_color = std::make_shared<Materials::Overrides>(1);
+            override_color->front().base_color = red;
+            Corona::find_optics(optics)->material_overrides = override_color;
+            expect(!Vision::try_update_vision_materials(pipeline.scene(), bindings) &&
+                       other->material() == instance->material() && instance->material()->hash() == initial_hash,
+                   "a shared material split must not recolor the other owner");
+            pipeline.scene().instances().pop_back();
+            auto emissive = std::make_shared<Materials::Overrides>(*override_color);
+            emissive->front().emissive = std::array{1.f, 2.f, 3.f};
+            Corona::find_optics(optics)->material_overrides = emissive;
+            expect(!Vision::try_update_vision_materials(pipeline.scene(), bindings) &&
+                       !instance->has_emission() && instance->material()->hash() == initial_hash,
+                   "an emission change must wait for the full lighting refresh");
+            Corona::find_optics(optics)->material_overrides.reset();
+            system.vision_initialized_ = initialized;
+        }
         auto edit = std::make_shared<Materials::Overrides>(1);
         edit->front().base_color = std::array{0.3f, 0.7f, 0.1f, 1.f};
         edit->front().emissive = std::array{1.f, 2.f, 3.f};

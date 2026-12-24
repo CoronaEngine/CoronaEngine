@@ -526,14 +526,107 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
         // Visibility belongs to the whole actor. A single emissive submesh
         // requires rebuilding the light sampler when the actor disappears.
         if (maskable) {
-            for (auto i = first_binding; i < result.transforms.size(); ++i)
+            auto& binding = result.material_bindings[prepared.optics_handle];
+            binding.overrides = prepared.optics.material_overrides;
+            for (auto i = first_binding; i < result.transforms.size(); ++i) {
                 result.transforms[i].optics = prepared.optics_handle;
+                const auto& mesh = prepared.meshes.at(prepared.instances[i - first_binding].mesh_index);
+                binding.surfaces.push_back({result.transforms[i].instance_index, mesh.color,
+                                            mesh.material, mesh.material_index});
+            }
         }
     }
     scene.add_shape(group);
 }
 
 }  // namespace
+
+bool try_update_vision_materials(::vision::Scene& scene, VisionMaterialBindings& bindings) {
+    auto& materials = scene.materials();
+    if (scene.process_mediums() || materials.mode() != ocarina::ETopology) return false;
+
+    // Only numeric overrides can reuse the encoded parameters. In particular
+    // an emission edit must also update the area light and sampling tables.
+    const auto numeric = [](const auto& rows) {
+        return !rows || std::all_of(rows->begin(), rows->end(), [](const auto& row) {
+            return !row.emissive && !row.specular_color && !row.ior && !row.specular_factor &&
+                   !row.transmission && !row.anisotropic && !row.normal_scale && !row.occlusion_strength &&
+                   !row.clearcoat && !row.clearcoat_roughness && !row.unlit && !row.double_sided;
+        });
+    };
+    std::vector<std::pair<VisionMaterialBinding*, std::shared_ptr<const Materials::Overrides>>> edits;
+    std::unordered_map<unsigned, std::shared_ptr<::vision::Material>> replacements;
+    std::unordered_set<uint64_t> new_hashes;
+    std::unordered_set<unsigned> changed_instances;
+    for (auto& [handle, binding] : bindings) {
+        const auto* optics = Corona::find_optics(handle);
+        if (!optics) return false;
+        if (binding.overrides == optics->material_overrides) continue;
+        if (!numeric(binding.overrides) || !numeric(optics->material_overrides)) return false;
+        edits.emplace_back(&binding, optics->material_overrides);
+        for (const auto& surface : binding.surfaces) {
+            const auto& instance = scene.instances().at(surface.instance);
+            const auto& old = instance->material();
+            if (!old || old->parameters().alpha_masked || instance->has_emission()) return false;
+            MeshDevice source;
+            source.materialColor = surface.color;
+            source.material = surface.material;
+            source.materialIndex = surface.material_index;
+            auto next = create_vision_material(*optics, source);
+            if (!next || next->topology_hash() != old->topology_hash() ||
+                next->parameters().hash() != old->parameters().hash() ||
+                next->aligned_size() != old->aligned_size()) return false;
+            if (next->hash() == old->hash()) continue;
+            // ReSTIR can bake (1 - roughness) into separate gloss metadata.
+            // A legacy specular tint may implicitly select that workflow.
+            if (old->input_slot("roughness")->hash() != next->input_slot("roughness")->hash()) {
+                const auto& workflow = old->parameters().workflow;
+                if (workflow.empty()) {
+                    const auto* tint = old->input_slot("spec_tint");
+                    if (!tint || !tint->valid() || tint->node()->impl_type() != "number") return false;
+                    const auto values = tint->average();
+                    if (!std::all_of(values.begin(), values.end(), [](float v) { return v == 1.f; })) return false;
+                } else if (workflow != "metallic_roughness") {
+                    return false;
+                }
+            }
+            // A change of lobe set, a shared material split or a merge requires
+            // rebuilding the registry and instance IDs together.
+            if (materials.get_datas(old.get()).empty() || scene.material_registry().get_element(next->hash()))
+                return false;
+            const auto [it, inserted] = replacements.try_emplace(old->index(), next);
+            if (inserted && !new_hashes.insert(next->hash()).second) return false;
+            if (!inserted && it->second->hash() != next->hash()) return false;
+            changed_instances.insert(surface.instance);
+        }
+    }
+    if (edits.empty()) return false;
+    const auto& instances = scene.instances();
+    for (unsigned i = 0; i < instances.size(); ++i) {
+        if (!changed_instances.contains(i) && instances[i]->has_material() &&
+            replacements.contains(instances[i]->material()->index())) return false;
+    }
+
+    // All checks precede publication. Preserve the registry index, topology
+    // order and GPU allocation captured by the existing shaders.
+    std::unordered_set<uint64_t> uploaded;
+    for (auto& [index, next] : replacements) {
+        next->set_index(index);
+        (void)next->cal_offset(materials.data_index(materials[index].get()) * next->aligned_size());
+        materials.replace(index, next);
+        next->encode(materials.get_datas(next.get()));
+    }
+    for (auto i : changed_instances) {
+        auto& instance = instances[i];
+        instance->set_material(replacements.at(instance->material()->index()));
+    }
+    for (const auto& [index, next] : replacements) {
+        if (uploaded.insert(next->topology_hash()).second)
+            materials.get_datas(next.get()).upload_immediately();
+    }
+    for (auto& [binding, overrides] : edits) binding->overrides = std::move(overrides);
+    return true;
+}
 
 ocarina::float4x4 skinning_matrix_to_vision(const std::array<float, 16>& matrix) {
     return matrix_to_vision(ModelNodes::ktm_matrix(matrix));

@@ -166,7 +166,8 @@ class OpticsSystem : public Kernel::SystemBase {
     /// （几何拓扑 / transform / 材质参数 / materialColor / visible）。
     // A caller holding a scene lock must pass that scene to avoid locking it again.
     std::size_t compute_vision_scene_signature(const SceneDevice* locked_scene = nullptr,
-                                               const VisionPipelineRuntime* runtime = nullptr) const;
+                                               const VisionPipelineRuntime* runtime = nullptr,
+                                               bool use_bound_materials = false) const;
 
     /// 同步场景并刷新各视图的着色数据和光源。
     /// 仅静态材质参数变化时复用几何和加速结构，其余情况重新准备几何。
