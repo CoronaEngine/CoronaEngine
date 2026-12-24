@@ -172,6 +172,11 @@ void check_shared_submission(Device &device) {
            << retain_until_complete(std::move(owner)) << commit();
     const auto produced = vision.last_submission();
     expect(produced.data && !lifetime.expired(), "submission must hold resources until completion");
+    auto extra = std::make_shared<int>(2);
+    std::weak_ptr<int> extraLifetime = extra;
+    vision << retain_until_complete(std::move(extra)) << commit();
+    expect(vision.last_submission().data == produced.data && !extraLifetime.expired(),
+           "a host-only flush must extend the previous GPU submission");
 
     // Vision writes a slice. The engine reads the same allocation through its full descriptor.
     Corona::Gpu::Queue engine;
@@ -189,7 +194,7 @@ void check_shared_submission(Device &device) {
     expect(doubled == 84u, "the engine must wait for the Vision write to the shared buffer");
     expect(result[0] == 11u && result[1] == 42u && result[2] == 22u,
            "queued upload and structured buffer arguments must preserve slice offsets");
-    expect(lifetime.expired(), "completion must release retained owners");
+    expect(lifetime.expired() && extraLifetime.expired(), "completion must release retained owners");
     std::cout << "PASS: Vision and engine exchange one GPU allocation across queues\n";
 }
 

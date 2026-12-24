@@ -9,22 +9,24 @@
 #include <vector>
 
 namespace Corona::Gpu {
+using Owners = std::vector<std::shared_ptr<const void>>;
 struct Completion {
     ::HardwareExecutor executor;
     std::mutex mutex;
     bool completed{};
-    std::vector<std::shared_ptr<const void>> retained;
-    ~Completion() { finish(); }
-    void retain(std::shared_ptr<const void> owner) {
+    // Host-only entries can also extend the latest submission on an empty flush.
+    std::shared_ptr<Owners> retained;
+    void retain(Owners owners) {
         std::lock_guard lock(mutex);
-        if (!completed) retained.emplace_back(std::move(owner));
+        if (!completed)
+            for (auto& owner : owners) retained->push_back(std::move(owner));
     }
     void finish() {
         std::lock_guard lock(mutex);
         if (!completed) {
             executor.wait();
             completed = true;
-            retained.clear();
+            retained.reset();
         }
     }
 };
@@ -39,8 +41,8 @@ struct Submission {
     }
 };
 class Queue;
-struct Commit {};
-inline Commit commit() { return {}; }
+struct Commit { Owners retained; };
+inline Commit commit(Owners retained = {}) { return {std::move(retained)}; }
 class Stream {
     Queue& queue_;
     std::vector<::HardwareExecutor::Command> commands_;
@@ -73,19 +75,25 @@ class Queue {
         return s;
     }
 };
-inline Submission Stream::operator<<(Commit) {
+inline Submission Stream::operator<<(Commit batch) {
     static std::atomic_uint64_t serial{};
     if (commands_.empty()) {
         // An empty native executor has no timeline point to pass to another queue.
         for (const auto& wait : queue_.waits_) Queue::wait_completed(wait);
         queue_.waits_.clear();
-        return queue_.in_flight_.empty() ? Submission{} : queue_.in_flight_.back();
+        if (queue_.in_flight_.empty()) return {};
+        auto& previous = queue_.in_flight_.back();
+        if (!batch.retained.empty()) previous.data->retain(std::move(batch.retained));
+        return previous;
     }
     auto state = std::make_shared<Completion>();
     if (!queue_.in_flight_.empty()) queue_.in_flight_.back().wait_on(state->executor);
     for (const auto& s : queue_.waits_) s.wait_on(state->executor);
     for (auto& c : commands_) state->executor << std::move(c);
-    state->executor.commit();
+    // Hand off before the first native submit. A later queue operation or
+    // wait can fail while the new batch is already executing.
+    state->retained = std::make_shared<Owners>(std::move(batch.retained));
+    state->executor.commit(state->retained);
     Submission result{++serial, state};
     queue_.in_flight_.push_back(result);
     queue_.waits_.clear();
