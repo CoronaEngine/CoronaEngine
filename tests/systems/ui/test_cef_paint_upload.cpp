@@ -7,7 +7,7 @@
 // 修复的方向是**推迟纹理重建**：resize 只更新请求尺寸，纹理等"尺寸匹配的绘制"到达时才重建，
 // 这样旧纹理在等待期间继续显示（不会出现空纹理帧）。本文件把该决策钉死。
 
-#include <host/ui/cef/cef_paint_upload.h>
+#include <host/ui/vulk/paint_upload.h>
 
 #include <cstdlib>
 #include <iostream>

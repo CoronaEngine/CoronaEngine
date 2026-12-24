@@ -110,6 +110,7 @@ typedef struct reflection_value {
 #define SYSTEM_SCRIPT    (1u << 5)
 #define SYSTEM_NETWORK   (1u << 6)
 #define SYSTEM_UI        (1u << 7)
+#define SYSTEM_HTML      (1u << 8)
 #define SYSTEMS_SCENE \
     (SYSTEM_GEOMETRY | SYSTEM_MECHANICS | SYSTEM_OPTICS | SYSTEM_ACOUSTICS)
 

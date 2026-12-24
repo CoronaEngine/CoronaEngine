@@ -1,25 +1,27 @@
 #pragma once
 #include <SDL3/SDL.h>
+#include <host/panels/panel_input.h>
 #include <memory>
-#include "cef/browser_ui.h"
 namespace Corona::Systems { class VulkanBackend; }
 namespace Corona::Systems::UI {
+class PanelManager;
 bool initialize_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& backend);
 void shutdown_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& backend);
 struct UiFrameContext {
     SDL_Window* window = nullptr;
     VulkanBackend* vulkan_backend = nullptr;
-    int* active_tab_id = nullptr;
     bool* running = nullptr;
-    bool* window_size_changed = nullptr;
+    PanelManager* panels = nullptr;
 };
 class UiFrameRunner {
  public:
-    void run_frame(UiFrameContext& context);
+    void run_frame(UiFrameContext& context, bool present);
  private:
-    BrowserInputHandler input_handler_;
-    int captured_tab_ = -1;
-    int hovered_tab_ = -1;
+    void render_frame(UiFrameContext& context, bool game_ui);
+    void sync_platform_input(PanelManager& panels);
+    bool mouse_captured_ = false;
+    SDL_WindowID text_window_ = 0;
+    Panels::ViewId text_view_{};
     unsigned int dockspace_ = 0;
 };
 }

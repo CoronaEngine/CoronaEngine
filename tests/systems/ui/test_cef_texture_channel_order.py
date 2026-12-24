@@ -1,26 +1,13 @@
-"""CEF 位图的通道序必须在三处保持一致：纹理格式声明、view 侧转换、popup 侧转换。
+"""The HTML view, popup overlay and UI upload must preserve BGRA byte order."""
 
-背景：CEF 在 Windows 上给的是 BGRA。当前管线逐像素把 BGRA→RGBA 转掉，再把纹理声明为
-`SRGBA8_UNORM`（`src/host/ui/cef/cef_client.cpp` 与 `src/host/ui/vulk/browser_manager_vulkan.cpp`）。
-
-陷阱：`PopupOverlay::composite_over()` 是把 popup 像素 **memcpy 到同一块 view 缓冲**上
-（参数名就叫 `view_rgba`），所以 view 侧与 popup 侧**必须处于同一通道序**。
-只改一边（例如"按 P1-1 把纹理换成 SBGRA8_UNORM 并删掉 view 侧转换"，却忘了 popup 侧也会转换）
-不会让任何现有测试变红——`CefPopupOverlayTests`
-（`tests/systems/ui/test_cef_popup_overlay.cpp` 的 `test_update_pixels_converts_bgra_to_rgba_and_keeps_alpha`）
-只验证 popup 自身契约，看的是"它转换了"，而不是"它与 view 一致"。
-
-这条棘轮就是让这种"只改一边"无法静默通过。
-"""
-
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-UI_ROOT = REPO_ROOT / "src" / "host" / "ui"
-
-VIEW_SOURCE = UI_ROOT / "cef" / "cef_client.cpp"
-POPUP_SOURCE = UI_ROOT / "cef" / "popup_overlay.cpp"
-TEXTURE_SOURCE = UI_ROOT / "vulk" / "browser_manager_vulkan.cpp"
+HOST_ROOT = REPO_ROOT / "src" / "host"
+VIEW_SOURCE = HOST_ROOT / "html" / "cef" / "cef_client.cpp"
+POPUP_SOURCE = HOST_ROOT / "html" / "cef" / "popup_overlay.cpp"
+TEXTURE_SOURCE = HOST_ROOT / "ui" / "vulk" / "ui_texture_registry.cpp"
 
 # view 侧转换：PET_VIEW 分支里逐像素交换 R/B。
 VIEW_CONVERSION = "std::swap(pixels[i], pixels[i + 2]);"
@@ -30,8 +17,8 @@ POPUP_CONVERSION = "pixels_[i * kChannels + 0] = src[i * kChannels + 2];"
 RGBA_FORMAT = "HardwareImage::Format::RGBA8_SRGB"
 BGRA_FORMAT = "HardwareImage::Format::BGRA8_SRGB"
 
-# 只检查 CEF 浏览器纹理那一处声明，避免被同文件里其它纹理格式干扰。
-BROWSER_TEXTURE_MARKER = "owned.image = HardwareImage("
+# Only check the registry's own pixel upload, independent of native texture registration.
+BROWSER_TEXTURE_MARKER = "UiTextureRegistry::upload_new("
 
 
 def _read(path: Path) -> str:
@@ -43,7 +30,7 @@ def _browser_texture_declaration(text: str) -> str:
     """截取浏览器纹理的原生构造表达式。"""
     index = text.find(BROWSER_TEXTURE_MARKER)
     assert index != -1, f"未找到 CEF 浏览器纹理的创建点（{BROWSER_TEXTURE_MARKER}）"
-    return text[index : text.index(";", index)]
+    return text[index : text.index("\n}", index)]
 
 
 def test_browser_texture_declares_exactly_one_channel_order():
@@ -75,6 +62,18 @@ def test_texture_format_agrees_with_the_cpu_conversion():
         f"未转换的是 BGRA（需 SBGRA8_UNORM）。实际：declares_rgba={declares_rgba}, "
         f"view_converts={view_converts}"
     )
+
+
+def test_html_frame_is_consumed_as_bgra():
+    view = _read(VIEW_SOURCE)
+    popup = _read(POPUP_SOURCE)
+    # Check the direct copies, too. The absence of a particular swap loop does
+    # not by itself prove that these are still the paths producing pixels.
+    assert re.search(r"memcpy\(\s*(?:\w+->)?pixel_buffer\.data\(\)\s*,\s*buffer\s*,", view)
+    assert re.search(r"memcpy\(\s*pixels_\.data\(\)\s*,", popup)
+    assert BGRA_FORMAT in _browser_texture_declaration(_read(TEXTURE_SOURCE))
+    assert VIEW_CONVERSION not in view
+    assert POPUP_CONVERSION not in popup
 
 
 if __name__ == "__main__":

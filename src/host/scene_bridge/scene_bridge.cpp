@@ -268,6 +268,10 @@ std::uint32_t actor_id_for(std::uint32_t scene_id, const Actor& actor) {
 std::uint32_t camera_id_for(std::uint32_t scene_id, const Camera& camera) {
     auto& state = tables();
     std::lock_guard<std::mutex> lock(state.mutex);
+    // A create may have waited for the DAG while do_scene_destroy retired
+    // this scene. Never put a late handle back into the bridge's tables.
+    if (!state.scenes.contains(scene_id) || !camera)
+        fail("camera or scene expired during creation");
     for (const auto& [id, entry] : state.cameras) {
         if (entry->scene == scene_id && entry->camera && camera &&
             entry->camera.id().bits == camera.id().bits) {
@@ -1588,6 +1592,7 @@ bool register_scene_bridge(Reflection::Registry& registry) {
     batch.function("camera.create", &do_camera_create)
         .param("scene")
         .param("desc", Json::object())
+        .meta("js.async", true)
         .expose_to_scripts();
     batch.function("camera.destroy", &do_camera_destroy)
         .param("scene")

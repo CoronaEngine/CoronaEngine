@@ -30,6 +30,8 @@ CORE_DIRECTORIES = (
 )
 CORE_FORBIDDEN_INCLUDES = (
     "host/ui",
+    "host/html",
+    "host/panels",
     "host/script",
     "host/scene_bridge",
     "host/plugin_host",
@@ -47,6 +49,8 @@ PLUGIN_FORBIDDEN_INCLUDES = (
     "vision/",
     "horizon/",
     "host/ui",
+    "host/html",
+    "host/panels",
     "host/editor",
     "host/plugin_host",
     "cef/",
@@ -88,13 +92,24 @@ def test_core_sources_do_not_reach_host_modules():
     assert not found, "core/service sources include optional host modules:\n" + "\n".join(found)
 
 
-def test_ui_module_does_not_reach_script_or_cef_entry_ownership():
-    found = _violations(REPO_ROOT / "src/host/ui", ("host/script",))
-    assert not found, "the UI module includes script code:\n" + "\n".join(found)
+def test_ui_module_does_not_reach_script_or_html():
+    ui = REPO_ROOT / "src/host/ui"
+    found = _violations(
+        ui,
+        ("host/script", "cef/", "cef_", "html/", "html_", "game_launch.h"),
+    )
+    assert not found, "the UI module includes script or HTML code:\n" + "\n".join(found)
+    for path in _files(ui):
+        assert not re.search(r"\bHtmlService\b|\bHtml::", _text(path)), path
 
     cmake = _text(REPO_ROOT / "src/host/ui/CMakeLists.txt")
     for token in (
         "corona_engine_module.cpp",
+        "corona::html",
+        "corona_html_service",
+        "CEF_",
+        "CORONA_ENABLE_CEF",
+        "libcef",
         "corona::system::script",
         "Python::Python",
         "nanobind-static",
@@ -103,8 +118,55 @@ def test_ui_module_does_not_reach_script_or_cef_entry_ownership():
         assert token not in cmake, f"the UI module still owns {token}"
 
 
+def test_panel_contract_is_independent_of_both_backends():
+    panels = REPO_ROOT / "src/host/panels"
+    assert (panels / "panel_input.h").is_file()
+    assert (panels / "panel_content.h").is_file()
+    found = _violations(
+        panels,
+        ("ui/", "html/", "html_", "cef/", "cef_", "SDL", "imgui", "vulkan/", "game_launch.h"),
+    )
+    assert not found, "panel contract includes backend code:\n" + "\n".join(found)
+
+
+def test_sdl_input_router_is_independent_of_presentation():
+    ui = REPO_ROOT / "src/host/ui"
+    for name in ("input_router.h", "input_router.cpp", "sdl/sdl_utils.h", "sdl/sdl_utils.cpp"):
+        for include in _includes(ui / name):
+            for token in ("imgui", "panel_manager", "panel_content", "vulk/", "vulkan/", "html/"):
+                assert token not in include.lower(), (name, include)
+
+
+def test_html_service_is_independent_of_native_ui():
+    root = REPO_ROOT / "src/host/html"
+    found = _violations(
+        root,
+        ("host/ui", "SDL", "imgui", "vulkan/", "core/gpu.h", "systems/display"),
+    )
+    assert not found, "HTML service includes presentation code:\n" + "\n".join(found)
+
+    # Public headers are also consumed in builds without the CEF SDK.
+    for path in root.glob("*.h"):
+        for include in _includes(path):
+            assert "cef/" not in include and "cef_" not in include, (path, include)
+
+    cmake = _text(root / "CMakeLists.txt")
+    for token in (
+        "corona_add_system(",
+        "corona::system::",
+        "corona::engine",
+        "corona_ui_system",
+        "corona-gpu-runtime",
+        "corona::imgui",
+        "SDL3::",
+        "Vulkan::",
+        "Horizon::Horizon",
+    ):
+        assert token not in cmake, f"the HTML service links {token}"
+
+
 def test_script_module_does_not_reach_ui_or_cef():
-    found = _violations(REPO_ROOT / "src/host/script", ("host/ui", "cef/"))
+    found = _violations(REPO_ROOT / "src/host/script", ("host/ui", "host/html", "cef/"))
     assert not found, "the script module includes UI/CEF code:\n" + "\n".join(found)
 
 
@@ -148,6 +210,7 @@ def test_host_composition_has_no_python_link_path():
         "src/host/player_modules.cpp",
         "src/host/editor_modules.cpp",
         "src/host/host_modules.h",
+        "src/host/host_modules.cpp",
         "src/host/main.cpp",
     ):
         text = _text(REPO_ROOT / relative)
@@ -212,12 +275,12 @@ def test_plugin_runtime_is_packaged_under_plugins():
 def test_scene_bridge_is_sdk_only():
     found = _violations(
         REPO_ROOT / "src/host/scene_bridge",
-        ("host/ui", "host/script"),
+        ("host/ui", "host/html", "host/script"),
     )
     assert not found, "the scene bridge includes host UI/script/editor code:\n" + "\n".join(found)
 
     cmake = _text(REPO_ROOT / "src/host/scene_bridge/CMakeLists.txt")
-    for token in ("CoronaEngine", "corona::system::ui", "corona::system::script"):
+    for token in ("CoronaEngine", "corona::system::ui", "corona::html", "corona::system::script"):
         assert token not in cmake, f"the scene bridge links {token}"
 
 
@@ -230,6 +293,7 @@ def test_core_library_does_not_link_optional_host_modules():
     cmake = _text(REPO_ROOT / "src/CMakeLists.txt")
     for token in (
         "corona::system::ui",
+        "corona::html",
         "corona::system::script",
         "nanobind-static",
         "Python::Python",
@@ -244,6 +308,7 @@ def test_moved_host_paths_do_not_survive():
         r"src/systems/ui",
         r"src/systems/script",
         r"src/sdk_bridge",
+        r"host/ui/cef/",
         r"src/engine\.(?:cpp|h)",
         r"src/(?:scene_runtime|runtime_support|shared_data_hub|startup_config|game_launch)\.",
         r"src/main\.cpp",

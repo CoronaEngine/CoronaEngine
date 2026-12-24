@@ -1,18 +1,11 @@
 #include "sdl_utils.h"
 
-#include <horizon/core/logging.h>
-
-#include <cmath>
-
-#include "../input_mode.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace Corona::Systems::UI {
-
-// ============================================================================
-// KeyUtils 实现
-// ============================================================================
-
-namespace KeyUtils {
+namespace {
 
 int convert_sdl_key_code_to_windows(int sdl_key) {
     if (sdl_key >= SDLK_A && sdl_key <= SDLK_Z) {
@@ -157,198 +150,94 @@ int convert_sdl_key_code_to_windows(int sdl_key) {
     }
 }
 
-bool is_modifier_key(int key) {
-    return key == SDLK_LCTRL || key == SDLK_RCTRL ||
-           key == SDLK_LSHIFT || key == SDLK_RSHIFT ||
-           key == SDLK_LALT || key == SDLK_RALT ||
-           key == SDLK_LGUI || key == SDLK_RGUI;
-}
-
-bool should_send_char_event(int key, int modifiers) {
-    if (is_modifier_key(key)) return false;
-    if (key >= SDLK_F1 && key <= SDLK_F12) return false;
-    if (key == SDLK_RETURN || key == SDLK_KP_ENTER) return true;
-    if (modifiers & EVENTFLAG_CONTROL_DOWN) {
-        if ((key >= SDLK_A && key <= SDLK_Z) || (key >= SDLK_0 && key <= SDLK_9)) {
+#ifdef _WIN32
+bool is_extended_windows_key(int windows_key_code) {
+    switch (windows_key_code) {
+        case VK_LEFT:
+        case VK_UP:
+        case VK_RIGHT:
+        case VK_DOWN:
+        case VK_PRIOR:
+        case VK_NEXT:
+        case VK_END:
+        case VK_HOME:
+        case VK_INSERT:
+        case VK_DELETE:
+        case VK_DIVIDE:
+        case VK_RCONTROL:
+        case VK_RMENU:
             return true;
-        }
-    }
-    return false;
-}
-
-}  // namespace KeyUtils
-
-// ============================================================================
-// MouseUtils 实现
-// ============================================================================
-
-namespace MouseUtils {
-
-CefBrowserHost::MouseButtonType convert_mouse_button(Uint8 sdl_button) {
-    switch (sdl_button) {
-        case SDL_BUTTON_LEFT:
-            return MBT_LEFT;
-        case SDL_BUTTON_MIDDLE:
-            return MBT_MIDDLE;
-        case SDL_BUTTON_RIGHT:
-            return MBT_RIGHT;
         default:
-            return MBT_LEFT;
+            return false;
     }
 }
 
-// ----------------------------------------------------------------------------
-// Phase 5: ImGui-free explicit-modifier overloads. These mirror the CEF event
-// construction of the functions above exactly, but take all state explicitly.
-// ----------------------------------------------------------------------------
-
-uint32_t make_modifiers(bool left_down, bool right_down, bool shift, bool ctrl, bool alt) {
-    uint32_t modifiers = 0;
-    if (left_down) modifiers |= EVENTFLAG_LEFT_MOUSE_BUTTON;
-    if (right_down) modifiers |= EVENTFLAG_RIGHT_MOUSE_BUTTON;
-    if (shift) modifiers |= EVENTFLAG_SHIFT_DOWN;
-    if (ctrl) modifiers |= EVENTFLAG_CONTROL_DOWN;
-    if (alt) modifiers |= EVENTFLAG_ALT_DOWN;
-    return modifiers;
-}
-
-CefMouseEvent create_mouse_event_ex(float mouse_x, float mouse_y, float item_x, float item_y,
-                                    uint32_t modifiers) {
-    CefMouseEvent mouse_event;
-    mouse_event.x = static_cast<int>(mouse_x - item_x);
-    mouse_event.y = static_cast<int>(mouse_y - item_y);
-    mouse_event.modifiers = modifiers;
-    return mouse_event;
-}
-
-void send_mouse_click_ex(CefRefPtr<CefBrowser> browser, float mouse_x, float mouse_y,
-                         float item_x, float item_y, CefBrowserHost::MouseButtonType button,
-                         bool mouse_up, int click_count, bool shift, bool ctrl, bool alt) {
-    if (!browser) return;
-
-    const bool is_left = (button == MBT_LEFT);
-    const bool is_right = (button == MBT_RIGHT);
-    const uint32_t modifiers =
-        make_modifiers(!mouse_up && is_left, !mouse_up && is_right, shift, ctrl, alt);
-
-    CefMouseEvent mouse_event = create_mouse_event_ex(mouse_x, mouse_y, item_x, item_y, modifiers);
-    browser->GetHost()->SendMouseClickEvent(mouse_event, button, mouse_up, click_count);
-}
-
-void send_mouse_move_ex(CefRefPtr<CefBrowser> browser, float mouse_x, float mouse_y,
-                        float item_x, float item_y, bool left_down, bool right_down,
-                        bool shift, bool ctrl, bool alt, bool mouse_leave) {
-    if (!browser) return;
-
-    const uint32_t modifiers = make_modifiers(left_down, right_down, shift, ctrl, alt);
-    CefMouseEvent mouse_event = create_mouse_event_ex(mouse_x, mouse_y, item_x, item_y, modifiers);
-    browser->GetHost()->SendMouseMoveEvent(mouse_event, mouse_leave);
-}
-
-void send_mouse_wheel_ex(CefRefPtr<CefBrowser> browser, float mouse_x, float mouse_y,
-                         float item_x, float item_y, float wheel_delta, bool left_down,
-                         bool right_down, bool shift, bool ctrl, bool alt) {
-    if (!browser) return;
-
-    const uint32_t modifiers = make_modifiers(left_down, right_down, shift, ctrl, alt);
-    CefMouseEvent mouse_event = create_mouse_event_ex(mouse_x, mouse_y, item_x, item_y, modifiers);
-
-    // Windows 标准滚轮增量通常是 120
-    browser->GetHost()->SendMouseWheelEvent(mouse_event, 0, static_cast<int>(wheel_delta * 120));
-}
-
-}  // namespace MouseUtils
-
-// ============================================================================
-// SDLEventHandler 实现
-// ============================================================================
-
-bool SDLEventHandler::is_input_method_switch(const SDL_Event& event) {
-    if (event.type != SDL_EVENT_KEY_DOWN && event.type != SDL_EVENT_KEY_UP) {
-        return false;
+int make_windows_native_key_code(int windows_key_code, bool pressed, bool repeat) {
+    const UINT scan_code = MapVirtualKeyW(
+        static_cast<UINT>(windows_key_code), MAPVK_VK_TO_VSC);
+    int native_key_code = 1 | (static_cast<int>(scan_code) << 16);
+    if (is_extended_windows_key(windows_key_code)) {
+        native_key_code |= 1 << 24;
     }
+    if (repeat || !pressed) native_key_code |= 1 << 30;  // Was down before this message.
+    if (!pressed) native_key_code |= static_cast<int>(0x80000000u);
+    return native_key_code;
+}
+#endif
 
-    int key = static_cast<int>(event.key.key);
-    bool ctrl = (event.key.mod & SDL_KMOD_CTRL) != 0;
-    bool shift = (event.key.mod & SDL_KMOD_SHIFT) != 0;
-    bool alt = (event.key.mod & SDL_KMOD_ALT) != 0;
-
-    return ((ctrl && shift) || (alt && shift) ||
-            (ctrl && key == SDLK_SPACE) ||
-            (event.key.mod & SDL_KMOD_GUI && key == SDLK_SPACE));
+Panels::Key translate_key(const SDL_Event& event) {
+    const bool pressed = event.type == SDL_EVENT_KEY_DOWN;
+    const bool repeat = pressed && event.key.repeat;
+    const int key = convert_sdl_key_code_to_windows(static_cast<int>(event.key.key));
+#ifdef _WIN32
+    const int native_code = make_windows_native_key_code(key, pressed, repeat);
+    constexpr char16_t character = 0;
+#else
+    const int native_code = static_cast<int>(event.key.scancode);
+    const auto character = static_cast<char16_t>(event.key.key);
+#endif
+    return {key, native_code, character, translate_modifiers(event.key.mod), pressed, repeat};
 }
 
-EventProcessResult SDLEventHandler::process_events(
-    SDL_Window* window,
-    int current_url_input_active_tab,
-    KeyEventCallback on_key_event,
-    KeyEventCallback on_text_event,
-    KeyEventCallback on_ime_event,
-    KeyEventCallback on_mouse_event) {
-    EventProcessResult result;
-    result.url_input_active_tab = current_url_input_active_tab;
+}  // namespace
 
-    SDL_Event event;
-    while (SDL_PollEvent(&event)) {
-        // Input-method switch shortcuts used to be fed to ImGui; with ImGui gone they are
-        // simply not treated as text-affecting key events here (SDL/OS handles IME switch).
-        if (is_input_method_switch(event)) {
-            continue;
-        }
+Panels::Modifiers translate_modifiers(SDL_Keymod mod, SDL_MouseButtonFlags buttons) {
+    return {
+        .shift = (mod & SDL_KMOD_SHIFT) != 0,
+        .control = (mod & SDL_KMOD_CTRL) != 0,
+        .alt = (mod & SDL_KMOD_ALT) != 0,
+        .command = (mod & SDL_KMOD_GUI) != 0,
+        .caps_lock = (mod & SDL_KMOD_CAPS) != 0,
+        .num_lock = (mod & SDL_KMOD_NUM) != 0,
+        .left = (buttons & SDL_BUTTON_LMASK) != 0,
+        .right = (buttons & SDL_BUTTON_RMASK) != 0,
+        .middle = (buttons & SDL_BUTTON_MMASK) != 0,
+    };
+}
 
-        if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP) {
-            if (on_key_event) on_key_event(event);
-        } else if (event.type == SDL_EVENT_TEXT_INPUT) {
-            if (on_text_event) on_text_event(event);
-        } else if (event.type == SDL_EVENT_TEXT_EDITING) {
-            if (on_ime_event) on_ime_event(event);
-        } else if (event.type == SDL_EVENT_MOUSE_MOTION ||
-                   event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-                   event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
-                   event.type == SDL_EVENT_MOUSE_WHEEL) {
-            if (on_mouse_event) on_mouse_event(event);
-        }
-
-        switch (event.type) {
-            case SDL_EVENT_QUIT:
-                CFW_LOG_INFO("[SDL] quit event received");
-                result.should_quit = true;
-                break;
-
-            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-                CFW_LOG_INFO("[SDL] close requested window={} main={}",
-                             event.window.windowID,
-                             window ? SDL_GetWindowID(window) : 0);
-                if (event.window.windowID == SDL_GetWindowID(window)) {
-                    result.should_quit = true;
-                } else {
-                    // A secondary (detached) window's close button: report its id so the frame
-                    // runner can redock that panel (promise-synced teardown). Never destroy the
-                    // window here — destruction is the UI thread's reconcile job.
-                    result.closed_window_ids.push_back(event.window.windowID);
-                }
-                break;
-
-            case SDL_EVENT_WINDOW_FOCUS_GAINED:
-                if (SDL_Window* focused_window = SDL_GetWindowFromID(event.window.windowID);
-                    focused_window && !game_mode_enabled() &&
-                    !SDL_TextInputActive(focused_window)) {
-                    SDL_StartTextInput(focused_window);
-                }
-                break;
-
-            case SDL_EVENT_WINDOW_RESIZED:
-                if (event.window.windowID == SDL_GetWindowID(window)) {
-                    result.window_resized = true;
-                }
-                break;
-
-            default:
-                break;
-        }
+std::optional<Panels::Input> translate_sdl_input(const SDL_Event& event, SDL_WindowID window) {
+    switch (event.type) {
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+            if (event.key.windowID == window) return translate_key(event);
+            break;
+        case SDL_EVENT_TEXT_INPUT:
+            if (event.text.windowID == window && event.text.text && *event.text.text) {
+                return Panels::Text{event.text.text};
+            }
+            break;
+        case SDL_EVENT_TEXT_EDITING:
+            if (event.edit.windowID == window) {
+                Panels::Composition edit{event.edit.text ? event.edit.text : "", event.edit.start, event.edit.length};
+#ifdef _WIN32
+                // The bundled Windows backend forwards the native UTF-16 cursor offset.
+                edit.utf16_offsets = true;
+#endif
+                return edit;
+            }
+            break;
     }
-
-    return result;
+    return std::nullopt;
 }
 
 }  // namespace Corona::Systems::UI

@@ -6,11 +6,9 @@
 
 #include <chrono>
 #include <cstdint>
-#include <future>
 #include <memory>
 #include <mutex>
 
-#include "cef/browser_manager.h"
 
 namespace Corona::Systems::UI {
 
@@ -149,33 +147,30 @@ bool SdlWindowManager::request_remove_surface(void* surface, std::chrono::millis
         CFW_LOG_WARNING("SdlWindowManager: destroy_secondary_window: surface {} not found", surface);
         return false;
     }
-    if (windows_[window_id].removal_acknowledged) return true;
+    auto& managed = windows_.at(window_id);
+    if (managed.removal_acknowledged) return true;
 
-    // DisplaySystem owns the swapchain + VkSurfaceKHR for this surface. It must tear that down
-    // (GPU idle + destroy) BEFORE we destroy the OS window, or the Display thread could present
-    // to a dead window. The command channel only buffers the request; the actual teardown +
-    // promise fulfillment happens on the Display thread's update(). Block on the promise so
-    // destruction is ordered. Bounded wait avoids a hang if the Display thread has already
-    // stopped (e.g. during shutdown).
-    {
-        auto done = std::make_shared<std::promise<void>>();
-        auto fut = done->get_future();
-        Corona::DisplaySurfaceCommand surface_command{};
-        surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
-        surface_command.surface = surface;
-        surface_command.done = done;
-        Corona::DisplaySurfaceCommandChannel::instance().commands().push(std::move(surface_command));
-        if (fut.wait_for(timeout) != std::future_status::ready) {
-            CFW_LOG_WARNING(
-                "SdlWindowManager: surface {} teardown timed out; keeping window hidden",
-                surface);
-            SDL_HideWindow(window);
+    // A slow DAG may finish the original removal after this call returns.
+    // Retries observe that same acknowledgement, even after Display has stopped.
+    if (!managed.removal) {
+        Corona::DisplaySurfaceCommand command{};
+        command.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
+        command.surface = surface;
+        command.removal_ticket.emplace();
+        const auto ticket = *command.removal_ticket;
+        if (!Corona::DisplaySurfaceCommandChannel::instance().commands().push(std::move(command))) {
+            CFW_LOG_ERROR("SdlWindowManager: cannot queue removal for {}", surface);
             return false;
         }
+        managed.removal = ticket;
+        SDL_HideWindow(window);
     }
 
-    SDL_HideWindow(window);
-    windows_[window_id].removal_acknowledged = true;
+    if (timeout.count() > 0 && !managed.removal->wait_until(std::chrono::steady_clock::now() + timeout))
+        return false;
+    const auto result = managed.removal->result();
+    if (!result || result->status != Display::DisplaySurfaceResult::Status::Succeeded) return false;
+    managed.removal_acknowledged = true;
     return true;
 }
 

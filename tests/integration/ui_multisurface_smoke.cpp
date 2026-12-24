@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 #include <ecs/structural_commands.h>
-#include <process.h>
+#include <host/ui/sdl/sdl_window_manager.h>
+#include <host/single_process.h>
 
 #include <systems/display/display_system.h>
 #include <systems/display/display_frame_commands.h>
@@ -563,11 +564,23 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
     // Retire unrendered surfaces both explicitly and through backend shutdown.
     if (!live_surfaces.empty()) backend.unregister_surface(live_surfaces.back());
 
+    // No more Display updates. The first request cannot complete yet.
+    // stop() must drain it, and a retry must observe the same ticket.
+    auto& manager = Corona::Systems::UI::SdlWindowManager::instance();
+    const bool queued = manager.adopt_main_window(main_window) &&
+        !manager.request_remove_surface(backend.main_surface(), std::chrono::milliseconds(0));
+    display.stop();
+    const bool retired = queued &&
+        manager.request_remove_surface(backend.main_surface(), std::chrono::milliseconds(0));
     display.shutdown();
     backend.shutdown();
     kernel.shutdown();
     destroy_windows(windows);
     SDL_Quit();
+    if (!retired) {
+        std::cerr << "Display stop did not complete the outstanding removal\n";
+        return 1;
+    }
     std::cout << "UiMultiSurfaceSmoke passed: 1/3/16, burst, resize/minimize/restore, 100 cycles, shutdown drain\n";
     return 0;
 }
@@ -575,15 +588,8 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (!verify_surface_format_policy()) return 1;
+    if (!Corona::Host::enforce_single_process() || !verify_surface_format_policy()) return 1;
     if (argc == 2 && std::string(argv[1]) == "--surface-format-policy") return 0;
     if (argc == 3 && std::string(argv[1]) == "--display-pixels") return run_smoke(argv[2], false);
-    if (const char* enabled = std::getenv("CORONA_RUN_GPU_SMOKE"); enabled && std::string(enabled) == "1") {
-        // Isolate each window lifecycle and its renderer singleton.
-        for (const char* pixel_case : {"ui-only", "scene-only", "present-cache", "shader-srgb", "shader-unorm"}) {
-            const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--display-pixels", pixel_case, nullptr);
-            if (result != 0) return result == -1 ? 1 : static_cast<int>(result);
-        }
-    }
     return run_smoke();
 }

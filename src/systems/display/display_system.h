@@ -146,6 +146,7 @@ class DisplaySystem : public Kernel::SystemBase {
         Detail::SurfaceFrameCoordinator::Retirement retirement;
         std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
     };
+    void retire_surfaces(std::vector<PendingRemoval>& removals);
     std::vector<PendingRemoval> pending_removals_;
     Detail::SurfaceFrameCoordinator surface_frame_coordinator_;
 

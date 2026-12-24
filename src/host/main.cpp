@@ -1,5 +1,11 @@
 #include <CoronaEngine.h>
 #include <host/host_modules.h>
+#include <host/single_process.h>
+#if defined(CORONA_HAS_HOTFIX_RUNTIME)
+#include <vision/hotfix_runtime/engine_hotfix.h>
+#endif
+#include <chrono>
+#include <thread>
 #include <horizon/core/logging.h>
 #include <utils/path_utils.h>
 #include <host/game_launch.h>
@@ -105,6 +111,10 @@ void signal_handler(int signal) {
  * 4. 优雅关闭引擎
  */
 int main(int argc, char* argv[]) {
+    if (!Corona::Host::enforce_single_process()) return EXIT_FAILURE;
+#if defined(CORONA_HAS_HOTFIX_RUNTIME)
+    Corona::Hotfix::disable_external_builds();
+#endif
     std::string launch_error;
     if (!Corona::GameLaunch::apply_command_line(argc, argv, launch_error)) {
         std::fprintf(stderr, "CoronaEngine: %s\n", launch_error.c_str());
@@ -232,16 +242,14 @@ int main(int argc, char* argv[]) {
     // ========================================
     // 2. 启动主循环（在主线程中运行）
     // ========================================
-    // 注意：SDL/ImGui/CEF 必须在创建窗口的同一线程中处理事件。UI 泵与帧步进是分开的：
-    // `pump_ui()` 只能在 initialize() 的线程上调用（`engine` 装配了 UI 系统），`tick()` 负责
-    // DAG 步进与节流，可以从别的单线程驱动。这个示例两者都放在主线程上，每帧先泵 UI。
-    CFW_LOG_INFO("[Main] Starting engine main loop...");
-    CFW_LOG_INFO("[Main] Press Ctrl+C to exit");
-
-    constexpr double frame_seconds = 1.0 / 60.0;
+    // SystemsThread advances the scene independently. The window pump owns
+    // event-driven wakeups and presentation pacing. A headless host still
+    // needs to yield and observe shutdown events.
+    CFW_LOG_INFO("[Main] Starting single-process host loop");
     while (!engine.should_exit()) {
-        engine.pump_ui();
-        engine.tick(frame_seconds);
+        engine.poll_host();
+        if (engine.should_exit()) break;
+        if (!engine.pump_ui()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
 
     // ========================================

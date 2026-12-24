@@ -9,13 +9,16 @@
 namespace Corona::Host {
 
 /// Perform the process-level bootstrap the selected host composition needs
-/// (currently the CEF library load / helper subprocess dispatch). Returns an
+/// (CEF library load and rejection of helper process arguments). Returns an
 /// exit code when the process must stop here, otherwise nullopt.
 std::optional<int> bootstrap_process(int argc, char* argv[]);
 
 /// Register the dynamic functions and engine system providers of the host.
 /// Must be called before engine.initialize().
 bool register_modules(std::string* error);
+
+/// Editor and Player share the same independent HTML and UI providers.
+bool register_presentation_modules(std::string* error);
 
 /// Load configured plugin modules after host modules are registered and before
 /// engine.initialize(). A listed enabled plugin that fails to load fails startup.

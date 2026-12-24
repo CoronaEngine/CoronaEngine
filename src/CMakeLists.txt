@@ -37,9 +37,11 @@ unset(_CORONA_SYSTEM_DIRS)
 unset(_system_dir)
 unset(_system_name)
 
-# Host modules are not core systems: UI is built only with CEF, and the script
-# module is built by the host with Python enabled.
+# Optional host modules are composed by the application, outside the core.
 if(CORONA_ENABLE_CEF)
+    add_subdirectory(host/html)
+endif()
+if(CORONA_ENABLE_UI)
     add_subdirectory(host/ui)
 endif()
 if(CORONA_ENABLE_PYTHON)

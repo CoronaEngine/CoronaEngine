@@ -12,6 +12,9 @@
 #endif
 
 namespace Corona::Hotfix {
+// One-way startup policy. Standalone build tools can still use the backend.
+CORONA_HOTFIX_API void disable_external_builds() noexcept;
+[[nodiscard]] CORONA_HOTFIX_API bool external_builds_enabled() noexcept;
 // Initialization, callback delivery and shutdown belong to the renderer thread.
 [[nodiscard]] CORONA_HOTFIX_API bool initialize();
 CORONA_HOTFIX_API void pump();

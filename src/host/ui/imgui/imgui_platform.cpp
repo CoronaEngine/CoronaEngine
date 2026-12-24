@@ -21,7 +21,7 @@ bool retire(ImGuiViewport* viewport) {
     if (!window) return true;
     const auto surface = native_surface_from_sdl_window(window);
     if (surface == manager.main_surface()) return true;
-    if (!manager.request_remove_secondary_window(surface, std::chrono::milliseconds(50))) return false;
+    if (!manager.request_remove_secondary_window(surface, std::chrono::milliseconds(0))) return false;
     renderer->unregister_surface(surface);
     manager.forget_platform_window(SDL_GetWindowID(window));
     return true;

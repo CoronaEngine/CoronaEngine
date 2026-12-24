@@ -1,6 +1,10 @@
-# The Web interface and the editor services are gone; the CEF layer itself stays, because the
-# frontend and its interface are going to be redesigned on top of it. What remains here is the
-# browser/OSR/paint plumbing, the ImGui shell, and the Vulkan presentation path.
+# Reusable by a headless SDL event source. No concrete HTML backend or renderer.
+add_library(corona_input_router STATIC input_router.cpp sdl/sdl_utils.cpp)
+target_compile_features(corona_input_router PUBLIC cxx_std_20)
+target_include_directories(corona_input_router PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(corona_input_router PUBLIC SDL3::SDL3-static)
+
+# Native shell, panel layout, input routing and presentation.
 set(UI_SYSTEM_SOURCES
     ui_system.cpp
     ui_host.h
@@ -8,24 +12,11 @@ set(UI_SYSTEM_SOURCES
     ui_frame_runner.cpp
     display_config.cpp
     camera_viewport_manager.cpp
+    panel_manager.cpp
     panel_resize_policy.cpp
 
-    # CEF plumbing kept for the redesigned interface: process/OSR lifecycle, browser tabs,
-    # paint upload and the shared-texture probe.
-    cef/browser_manager.h
-    cef/browser_manager.cpp
-    cef/browser_ui.cpp
-    cef/cef_app.cpp
-cef/dynamic_bridge.h
-cef/dynamic_bridge.cpp
-    cef/cef_client.cpp
-    cef/cef_osr_mode.cpp
-    cef/cef_paint_upload.cpp
-    cef/cef_runtime.cpp
-    cef/cef_shared_texture_probe.cpp
-    cef/popup_overlay.cpp
-
     imgui/imgui_draw_packet.cpp
+    imgui/imgui_input_layout.cpp
     imgui/imgui_platform.cpp
     imgui/imgui_renderer.cpp
     imgui/imgui_ui.cpp
@@ -33,9 +24,9 @@ cef/dynamic_bridge.cpp
 
     vulk/vulkan_backend.cpp
     vulk/quad_compositor.cpp
-    vulk/browser_manager_vulkan.cpp
+    vulk/ui_texture_registry.cpp
+    vulk/paint_upload.cpp
 
-    sdl/sdl_utils.cpp
     sdl/sdl_window_manager.cpp
 
     # Compile the UI's ImGui into this archive so consumers that also link
@@ -47,7 +38,6 @@ cef/dynamic_bridge.cpp
     ${PROJECT_SOURCE_DIR}/third_party/imgui/backends/imgui_impl_sdl3.cpp
 
     ${PROJECT_SOURCE_DIR}/src/host/ui/vulk/vulkan_backend.h
-    ${PROJECT_SOURCE_DIR}/src/host/ui/cef/cef_runtime.h
     ${PROJECT_SOURCE_DIR}/src/host/ui/vulk/quad_compositor.h
 )
 
@@ -62,19 +52,12 @@ corona_add_system(ui
         corona::system::display
         corona::system::network
         corona::system::mechanics
-        # CEF_LINK_LIBRARIES carries platform-specific entries: the wrapper plus
-        # libcef.lib on Windows, libcef.so on Linux, and the system frameworks on
-        # macOS, where the framework is loaded at run time instead of linked.
-        ${CEF_LINK_LIBRARIES}
-        SDL3::SDL3-static
+        corona_input_router
         corona::resource::manager
         assimp::assimp
         nlohmann_json::nlohmann_json
     INCLUDE_DIRS
         ${CMAKE_CURRENT_SOURCE_DIR}
-        ${CMAKE_CURRENT_SOURCE_DIR}/cef
-        ${CEF_INCLUDE_DIR}
-        ${CEF_ROOT}
 )
 
 # The UI system sits on top of the platform windowing and graphics APIs, so the
@@ -91,8 +74,6 @@ if(WIN32)
         version
         winmm
         bcrypt
-        d3d11
-        dxgi
     )
 else()
     find_package(Threads REQUIRED)
@@ -101,11 +82,9 @@ else()
         Threads::Threads
     )
     if(APPLE)
-        # The CEF compositor reads IOSurface-backed textures on macOS.
         target_link_libraries(corona_ui_system PUBLIC
             "-framework Cocoa"
             "-framework Metal"
-            "-framework IOSurface"
         )
     endif()
 endif()
@@ -113,8 +92,6 @@ endif()
 target_compile_definitions(corona_ui_system PUBLIC VK_NO_PROTOTYPES)
 target_include_directories(corona_ui_system PRIVATE
     ${PROJECT_SOURCE_DIR}/third_party/imgui)
-
-target_compile_definitions(corona_ui_system PUBLIC CORONA_ENABLE_CEF=1)
 
 ocarina_shader_library(corona_ui_system STAGE vertex FILES shaders/ui_quad_vert.slang)
 ocarina_shader_library(corona_ui_system STAGE fragment FILES shaders/ui_quad_frag.slang)

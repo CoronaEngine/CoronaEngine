@@ -376,9 +376,42 @@ bool DisplaySystem::initialize(Kernel::ISystemContext* ctx) {
 
 void DisplaySystem::stop() {
     CFW_LOG_INFO("DisplaySystem: stop requested");
-    frame_submission_enabled_.store(false, std::memory_order_release);
+    const bool active = frame_submission_enabled_.exchange(false, std::memory_order_acq_rel);
     Kernel::SystemBase::stop();
+    // A stalled Optics update can prevent the final Display tick. The update
+    // owner has joined now. Finish queued retirements before UI shutdown checks
+    // the tickets, without creating or presenting another surface.
+    if (active) {
+        apply_pending_surface_commands();
+        std::vector<PendingRemoval> removals;
+        {
+            std::lock_guard lock(frame_mutex_);
+            removals.swap(pending_removals_);
+        }
+        retire_surfaces(removals);
+    }
     CFW_LOG_INFO("DisplaySystem: all frame leases retired");
+}
+
+void DisplaySystem::retire_surfaces(std::vector<PendingRemoval>& removals) {
+    // Destroy displayers OUTSIDE the lock (displayers_ is touched only on this thread).
+    // ~HardwareDisplayer → cleanUpDisplayManager() runs vkDeviceWaitIdle before destroying
+    // the swapchain + VkSurfaceKHR, so no present is in flight and the surface is gone
+    // before the main thread destroys the OS window. Fulfilling the promise unblocks the
+    // main thread (the publisher of DisplaySurfaceRemovedEvent) to proceed with that.
+    for (auto& r : removals) {
+        const auto surface_id = reinterpret_cast<uint64_t>(r.surface);
+        surface_frame_coordinator_.teardown(
+            surface_id,
+            r.retirement,
+            [&]() { displayers_.erase(surface_id); },
+            [&]() { composite_resources_.erase(surface_id); },
+            [&]() {
+                if (r.acknowledgements) {
+                    r.acknowledgements->removal_succeeded();
+                }
+            });
+    }
 }
 
 void DisplaySystem::on_thread_stopped() {
@@ -536,24 +569,7 @@ void DisplaySystem::update() {
         }
     }
 
-    // Destroy displayers OUTSIDE the lock (displayers_ is touched only on this thread).
-    // ~HardwareDisplayer → cleanUpDisplayManager() runs vkDeviceWaitIdle before destroying
-    // the swapchain + VkSurfaceKHR, so no present is in flight and the surface is gone
-    // before the main thread destroys the OS window. Fulfilling the promise unblocks the
-    // main thread (the publisher of DisplaySurfaceRemovedEvent) to proceed with that.
-    for (auto& r : removals) {
-        const auto surface_id = reinterpret_cast<uint64_t>(r.surface);
-        surface_frame_coordinator_.teardown(
-            surface_id,
-            r.retirement,
-            [&]() { displayers_.erase(surface_id); },
-            [&]() { composite_resources_.erase(surface_id); },
-            [&]() {
-                if (r.acknowledgements) {
-                    r.acknowledgements->removal_succeeded();
-                }
-            });
-    }
+    retire_surfaces(removals);
 
     if (device_lost_.load(std::memory_order_acquire)) {
         return;

@@ -5,6 +5,8 @@
 // creates one itself.
 
 #include <SDL3/SDL.h>
+#include <systems/common/display_surface_lifecycle.h>
+#include <optional>
 
 #include <chrono>
 #include <functional>
@@ -20,6 +22,7 @@ struct ManagedWindow {
     void* surface = nullptr;  // native handle (HWND/NSWindow*); DisplaySystem surface key
     bool is_main = false;
     bool removal_acknowledged = false;
+    std::optional<Display::SurfaceCompletionTicket> removal;
 };
 
 // Extract the native window handle (HWND/NSWindow*) from an SDL window, mirroring the
@@ -31,7 +34,7 @@ class SdlWindowManager {
    public:
     // Process-wide instance. The UI runs single-threaded on the main thread, so the window
     // set is shared (the frame runner reads it; adoption and retirement mutate it) via this
-    // singleton, mirroring BrowserManager / CameraViewportManager.
+    // singleton, mirroring CameraViewportManager.
     static SdlWindowManager& instance();
 
     SdlWindowManager() = default;

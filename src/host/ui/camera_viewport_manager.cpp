@@ -1,7 +1,7 @@
 #include <core/shared_data_hub.h>
 #include <horizon/core/logging.h>
 #include <host/ui/camera_viewport_manager.h>
-#include "cef/camera_window_lifetime.h"
+#include "camera_window_lifetime.h"
 
 #include <algorithm>
 

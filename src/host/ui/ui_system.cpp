@@ -8,88 +8,37 @@
 #include <host/ui/sdl/sdl_window_manager.h>
 #include <host/ui/ui_commands.h>
 #include <host/ui/ui_system.h>
-#include <utils/runtime_paths.h>
-#include <host/game_launch.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <filesystem>
-#include <system_error>
 #include <thread>
 #include <vector>
 
-#include <host/ui/ui_frame_runner.h>
-
-#include "cef/browser_manager.h"
-#include "cef/cef_client.h"
-
 namespace Corona::Systems {
-
-namespace {
-
-std::filesystem::path find_frontend_index_path() {
-    return GameLaunch::frontend_index_path();
-}
-
-void create_initial_frontend_tab(SDL_Window* window) {
-    const auto frontend_index = find_frontend_index_path();
-    if (frontend_index.empty()) {
-        CFW_LOG_WARNING("UiSystem: Initial frontend tab skipped; frontend path is empty");
-        return;
-    }
-
-    if (!std::filesystem::exists(frontend_index)) {
-        CFW_LOG_WARNING("UiSystem: Initial frontend file not found: {}",
-                        Utils::path_to_utf8(frontend_index));
-    }
-
-    // The tab must start at the live window size, otherwise CEF paints once at its
-    // default size and the texture is rebuilt on the first resize (a second or more
-    // of main-thread upload work during startup).
-    int width = 0;
-    int height = 0;
-    if (window != nullptr) {
-        SDL_GetWindowSize(window, &width, &height);
-    }
-    if (width <= 0 || height <= 0) {
-        const auto fallback = UI::read_display_settings(0, 0);
-        width = fallback.width;
-        height = fallback.height;
-    }
-
-    const int tab_id = UI::BrowserManager::instance().create_tab(
-        Utils::path_to_utf8(frontend_index), "/MainPage", UI::TabKind::MainWorkspace,
-        width, height);
-    CFW_LOG_INFO("UiSystem: Initial Vue/CEF tab created: ID={} size={}x{}", tab_id, width,
-                 height);
-}
-
-}  // namespace
 
 bool UiSystem::initialize(Kernel::ISystemContext* ctx) {
     CFW_LOG_NOTICE("UiSystem: Initializing...");
 
-    // 1. 初始化 CEF (必须在主线程)
-    if (!UI::initialize_cef()) {
-        CFW_LOG_ERROR("CEF initialization failed.");
-        return false;
-    }
-
-    // 2. 初始化 SDL 和 UI 后端 (必须在主线程，不再创建 ImGui 上下文)
     CFW_LOG_NOTICE("UiSystem: Initializing SDL and UI backend in main thread...");
     if (!UI::initialize_sdl_ui(window_, vulkan_backend_)) {
         CFW_LOG_ERROR("SDL/UI initialization failed.");
-        UI::shutdown_cef();
+        panels_.shutdown();
         return false;
     }
 
     sdl_initialized_ = true;
     running_ = true;
-    active_tab_id_ = -1;
 
     SDL_ShowWindow(window_);
-    create_initial_frontend_tab(window_);
+    int width = 0, height = 0;
+    if (!SDL_GetWindowSize(window_, &width, &height) || width <= 0 || height <= 0) {
+        const auto fallback = UI::read_display_settings(0, 0);
+        width = fallback.width;
+        height = fallback.height;
+    }
+    panels_.create_main(width, height,
+        reinterpret_cast<std::uintptr_t>(UI::native_surface_from_sdl_window(window_)));
 
     CFW_LOG_NOTICE("UiSystem: Initialized successfully (main thread mode)");
     state_ = Kernel::SystemState::running;
@@ -97,8 +46,7 @@ bool UiSystem::initialize(Kernel::ISystemContext* ctx) {
 }
 
 void UiSystem::start() {
-    // 主线程系统不需要启动独立线程
-    // UiSystem 由 Engine::tick() 在主线程中调用 update()
+    // The host calls pump_ui() on the main thread.
     state_ = Kernel::SystemState::running;
 }
 
@@ -107,51 +55,33 @@ void UiSystem::stop() {
     CFW_LOG_INFO("UiSystem: Stop called (main thread mode)");
     running_ = false;
 
-    // Drain every secondary surface while Display is still alive. A single deadline applies
-    // to the complete set so one stalled surface cannot trigger a cascade of per-window
-    // timeouts or premature SDL destruction.
+    // Submit all removals before waiting on any one of them. If the scene is
+    // stalled, Display::stop() retires outstanding surfaces after the DAG joins.
+    // shutdown_sdl_ui checks the same tickets before releasing native windows.
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    std::vector<void*> secondary_surfaces;
-    UI::SdlWindowManager::instance().for_each_window([&](const UI::ManagedWindow& managed) {
-        if (!managed.is_main && managed.surface != nullptr) {
-            secondary_surfaces.push_back(managed.surface);
-        }
+    auto& manager = UI::SdlWindowManager::instance();
+    std::vector<void*> surfaces;
+    manager.for_each_window([&](const UI::ManagedWindow& managed) {
+        if (managed.surface) surfaces.push_back(managed.surface);
     });
-    for (void* surface : secondary_surfaces) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            break;
-        }
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        if (remaining.count() > 0 && UI::SdlWindowManager::instance().request_remove_secondary_window(surface, remaining)) {
-            // Keep the hidden SDL window tracked until DisplaySystem has stopped.
-            // Vulkan unregister and HWND destruction are performed by shutdown_sdl_ui
-            // after SystemManager has joined the Display worker.
-        }
-    }
-    if (UI::SdlWindowManager::instance().main_surface() != nullptr) {
-        void* main_surface = UI::SdlWindowManager::instance().main_surface();
+    for (void* surface : surfaces)
+        manager.request_remove_surface(surface, std::chrono::milliseconds(0));
+    for (void* surface : surfaces) {
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - std::chrono::steady_clock::now());
-        if (remaining.count() > 0 &&
-            !UI::SdlWindowManager::instance().request_remove_surface(main_surface,
-                                                                       remaining)) {
-            CFW_LOG_ERROR("UiSystem: main surface removal did not acknowledge before Display stop");
-        }
+        if (!manager.request_remove_surface(surface, remaining))
+            CFW_LOG_WARNING("UiSystem: surface {} retirement deferred until Display stop", surface);
     }
 
-    auto& browser_manager = UI::BrowserManager::instance();
     std::vector<std::uintptr_t> camera_handles;
-    for (const auto& tab_entry : browser_manager.tabs_snapshot()) {
-        const int tab_id = tab_entry.tab_id;
-        auto* tab = tab_entry.tab;
-        if (tab == nullptr) continue;
-        if (tab->camera_view) {
+    for (const auto& [tab_id, panel] : panels_.panels()) {
+        if (panel.camera_view) {
             if (auto record = UI::CameraViewportManager::instance().find_by_tab(tab_id)) {
                 camera_handles.push_back(record->camera_handle);
             }
         }
     }
-    browser_manager.close_all_tabs();
+    panels_.shutdown();
 
     while (!camera_handles.empty() && std::chrono::steady_clock::now() < deadline) {
         std::erase_if(camera_handles, [](const EntityId camera_handle) {
@@ -167,8 +97,6 @@ void UiSystem::stop() {
         CFW_LOG_ERROR("UiSystem: camera shutdown deadline expired; remaining handles={}",
                       camera_handles.size());
     }
-    // Phase 6: no ImGui platform windows to destroy (multi-viewport removed).
-    // Secondary windows (detach) are owned by the SDL window manager in Phase 7.
     state_ = Kernel::SystemState::stopped;
 }
 
@@ -177,33 +105,30 @@ void UiSystem::update() {
         return;
     }
 
-    // 脚本线程只 push；主窗口在这里（UI 线程）显示。
+    using Clock = std::chrono::steady_clock;
+    using namespace std::chrono;
+    const auto now = Clock::now();
+    if (next_frame_ > now) panels_.wait_for_work(ceil<milliseconds>(next_frame_ - now));
+
     if (!Corona::UiCommandChannel::instance().commands().drain().empty()) {
         SDL_ShowWindow(window_);
     }
 
-    const auto frame_start = std::chrono::steady_clock::now();
+    const auto frame_start = Clock::now();
+    const bool present = frame_start >= next_frame_;
+    if (present) {
+        const auto interval = duration_cast<Clock::duration>(seconds(1)) / get_target_fps();
+        // Carry sub-millisecond overshoot forward without rendering a burst
+        // of catch-up frames when a GPU submission or window move ran late.
+        if (next_frame_ == Clock::time_point{} || frame_start - next_frame_ >= interval)
+            next_frame_ = frame_start;
+        next_frame_ += interval;
+        Corona::Diagnostics::report_stuck_thread_phases();
+    }
 
-    // CEF uses the engine main thread's message loop in our single-process policy.
-    UI::do_cef_message_loop_work();
-
-    // CEF editor API callbacks share this thread. The watchdog can report a stall
-    // only after the blocking callback returns.
-    // System threads have the same failure mode one level down: a blocking storage
-    // or resource lock inside update() freezes that system with no log line at all.
-    // This main loop is the only thread guaranteed to keep ticking, so it is also
-    // the watchdog for "which system is stuck in which stage".
-    Corona::Diagnostics::report_stuck_thread_phases();
-
-    static UI::UiFrameRunner frame_runner;
-    UI::UiFrameContext context{
-        window_,
-        vulkan_backend_.get(),
-        &active_tab_id_,
-        &running_,
-        &window_size_changed_};
-
-    frame_runner.run_frame(context);
+    UI::UiFrameContext context{window_, vulkan_backend_.get(), &running_, &panels_};
+    frame_runner_.run_frame(context, present);
+    if (!present || !running_) return;
 
     // Frame accounting. UiSystem runs on the main thread, so SystemBase's thread loop never
     // times it; without this the UI row of the [UI/Frame] diagnostics reads avg=0.00ms, which
@@ -274,9 +199,7 @@ void UiSystem::shutdown() {
     CFW_LOG_NOTICE("UiSystem: Shutting down...");
     running_ = false;
 
-    // 关闭所有浏览器标签页
-    CFW_LOG_INFO("UiSystem: Closing all browser tabs...");
-    UI::BrowserManager::instance().close_all_tabs();
+    panels_.shutdown();
 
     // 清理 SDL 和 UI 后端 (必须在主线程)
     if (sdl_initialized_) {
@@ -285,9 +208,6 @@ void UiSystem::shutdown() {
         sdl_initialized_ = false;
     }
 
-    // 清理 CEF
-    CFW_LOG_INFO("UiSystem: Shutting down CEF...");
-    UI::shutdown_cef();
     CFW_LOG_INFO("UiSystem: Shutdown complete");
 }
 

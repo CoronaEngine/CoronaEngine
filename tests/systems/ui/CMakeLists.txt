@@ -1,85 +1,144 @@
-# CEF 侧运行时调用能力：真实浏览器上下文里调 coronaNative。
-add_executable(corona_cef_dynamic_binding_tests
-    test_cef_dynamic_binding.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
-    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
-)
-target_include_directories(corona_cef_dynamic_binding_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/src/host/ui
-)
-target_link_libraries(corona_cef_dynamic_binding_tests
-    PRIVATE corona_ui_system corona::reflection corona::resource::manager
-)
-horizon_install_runtime_deps(corona_cef_dynamic_binding_tests)
-add_custom_command(TARGET corona_cef_dynamic_binding_tests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/libcef.dll,${CEF_ROOT}/Release/libcef.dll>"
-            "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>/libcef.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/chrome_elf.dll,${CEF_ROOT}/Release/chrome_elf.dll>"
-            "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>/chrome_elf.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/v8_context_snapshot.bin,${CEF_ROOT}/Release/v8_context_snapshot.bin>"
-            "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>/v8_context_snapshot.bin"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CEF_RES_DIR}" "$<TARGET_FILE_DIR:corona_cef_dynamic_binding_tests>"
-    VERBATIM
-)
-add_test(NAME CefDynamicBindingTests COMMAND corona_cef_dynamic_binding_tests)
-add_executable(corona_dynamic_value_tests
-    test_dynamic_value.cpp
-)
-target_link_libraries(corona_dynamic_value_tests PRIVATE corona::reflection)
-target_include_directories(corona_dynamic_value_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-)
-add_test(NAME DynamicValueTests COMMAND corona_dynamic_value_tests)
+if(TARGET corona_html_service)
+    function(corona_add_html_test target name)
+        add_executable(${target} ${ARGN})
+        target_link_libraries(${target} PRIVATE corona::html)
+        corona_install_cef_runtime(${target} STANDALONE)
+        corona_copy_target_runtime_dlls(${target})
+        if(APPLE)
+            # The framework loader resolves CEF relative to the deployed bundle.
+            add_test(NAME ${name}
+                COMMAND "$<TARGET_FILE_DIR:${target}>/${target}.app/Contents/MacOS/${target}")
+        else()
+            add_test(NAME ${name} COMMAND ${target})
+        endif()
+        set_tests_properties(${name} PROPERTIES RUN_SERIAL TRUE TIMEOUT 90)
+    endfunction()
 
-add_executable(corona_cef_app_tests
-    test_cef_app.cpp
-    test_cef_lifecycle.cpp
-    ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
-)
-target_include_directories(corona_cef_app_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-            ${PROJECT_SOURCE_DIR}/src/host/ui
-)
-target_link_libraries(corona_cef_app_tests
-    PRIVATE corona_ui_system corona::resource::manager
-)
-horizon_install_runtime_deps(corona_cef_app_tests)
-add_custom_command(TARGET corona_cef_app_tests POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/libcef.dll,${CEF_ROOT}/Release/libcef.dll>"
-            "$<TARGET_FILE_DIR:corona_cef_app_tests>/libcef.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/chrome_elf.dll,${CEF_ROOT}/Release/chrome_elf.dll>"
-            "$<TARGET_FILE_DIR:corona_cef_app_tests>/chrome_elf.dll"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<IF:$<CONFIG:Debug>,${CEF_ROOT}/Debug/v8_context_snapshot.bin,${CEF_ROOT}/Release/v8_context_snapshot.bin>"
-            "$<TARGET_FILE_DIR:corona_cef_app_tests>/v8_context_snapshot.bin"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${CEF_RES_DIR}" "$<TARGET_FILE_DIR:corona_cef_app_tests>"
-    VERBATIM
-)
-add_test(NAME CefAppTests COMMAND corona_cef_app_tests)
+    # The adapter accepts a fake service and needs no installed runtime or window.
+    add_executable(corona_html_panel_content_tests test_html_panel_content.cpp)
+    target_link_libraries(corona_html_panel_content_tests PRIVATE corona::html)
+    add_test(NAME HtmlPanelContentTests COMMAND corona_html_panel_content_tests)
 
-add_executable(corona_cef_popup_overlay_tests
-    test_cef_popup_overlay.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/ui/cef/popup_overlay.cpp
-)
-target_include_directories(corona_cef_popup_overlay_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui
-)
-add_test(NAME CefPopupOverlayTests COMMAND corona_cef_popup_overlay_tests)
+    corona_add_html_test(corona_html_service_tests HtmlServiceTests test_html_service.cpp)
+    if(WIN32)
+        # Pause the actual CEF UI worker for the deterministic mailbox saturation test.
+        target_include_directories(corona_html_service_tests PRIVATE ${CEF_INCLUDE_DIR} ${CEF_ROOT})
+    endif()
+    if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        # CEF can only initialize once per process. Give each scenario its own invocation.
+        corona_add_html_test(corona_html_single_process_tests HtmlSingleProcessTests test_html_single_process.cpp)
+        add_test(NAME HtmlSingleProcessStopTests COMMAND corona_html_single_process_tests --stop-on-start)
+        add_test(NAME HtmlCpuOutputPolicyTests COMMAND corona_html_single_process_tests --reject-shared-texture)
+        set(single_process_test_dir "${CMAKE_CURRENT_BINARY_DIR}/html-single-process")
+        file(MAKE_DIRECTORY "${single_process_test_dir}")
+        set(single_process_tests HtmlSingleProcessTests HtmlSingleProcessStopTests HtmlCpuOutputPolicyTests)
+        if(WIN32)
+            add_test(NAME HtmlDedicatedThreadTests COMMAND corona_html_single_process_tests --idle-host)
+            list(APPEND single_process_tests HtmlDedicatedThreadTests)
+        endif()
+        set_tests_properties(${single_process_tests} PROPERTIES
+            RUN_SERIAL TRUE TIMEOUT 45
+            WORKING_DIRECTORY "${single_process_test_dir}"
+            ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${single_process_test_dir}/cef_root;CORONA_CEF_REMOTE_DEBUG_PORT=0;CORONA_CEF_FRAME_RATE=60")
+        set_property(TEST HtmlCpuOutputPolicyTests APPEND PROPERTY ENVIRONMENT CORONA_CEF_ACCELERATED_OSR=1)
 
-# 源码级棘轮：CEF 位图的通道序必须在「纹理格式声明 / view 侧转换 / popup 侧转换」三处保持一致，
-# 否则只改一边（例如换 SBGRA8_UNORM 却忘了 popup 也会转换）会让浮层颜色错乱而无测试变红。
-# 本仓环境没有 pytest，因此该文件带 __main__ 入口，可直接被 ctest 执行。
-add_test(NAME CefTextureChannelOrderTests
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cef_texture_channel_order.py
-)
+        add_test(NAME HtmlRejectChildTests COMMAND corona_html_single_process_tests --type=renderer)
+        set_tests_properties(HtmlRejectChildTests PROPERTIES WILL_FAIL TRUE TIMEOUT 5)
+
+        # Real SystemManager + HTML provider, without any UI provider or scene DAG.
+        if(TARGET CoronaEngine)
+            corona_add_html_test(corona_html_system_tests HtmlSystemTests test_html_system.cpp)
+            target_link_libraries(corona_html_system_tests PRIVATE CoronaEngine)
+            corona_use_vision_test_runtime(corona_html_system_tests)
+            if(COMMAND corona_resource_copy_runtime_dlls)
+                corona_resource_copy_runtime_dlls(corona_html_system_tests)
+            endif()
+            add_test(NAME HtmlSystemRollbackTests COMMAND corona_html_system_tests --fail-ui)
+            set_tests_properties(HtmlSystemTests HtmlSystemRollbackTests PROPERTIES
+                RUN_SERIAL TRUE TIMEOUT 90
+                ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/html-system-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0")
+        endif()
+
+        # Exercise the SDL event queue and browser without a native window or ImGui.
+        if(TARGET corona_input_router)
+            corona_add_html_test(corona_html_sdl_input_tests HtmlSdlInputTests test_html_sdl_input.cpp)
+            target_compile_definitions(corona_html_sdl_input_tests PRIVATE
+                PANEL_INPUT_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/panel_input.html")
+            target_link_libraries(corona_html_sdl_input_tests PRIVATE corona_input_router)
+            if(TARGET corona_sdk_full AND TARGET CoronaEngine)
+                corona_add_html_test(corona_html_scene_wait_tests HtmlSceneWaitTests test_html_scene_wait.cpp)
+                target_link_libraries(corona_html_scene_wait_tests PRIVATE
+                    corona_input_router corona::scene_bridge corona::sdk_full CoronaEngine)
+                corona_use_vision_test_runtime(corona_html_scene_wait_tests)
+                if(COMMAND corona_resource_copy_runtime_dlls)
+                    corona_resource_copy_runtime_dlls(corona_html_scene_wait_tests)
+                endif()
+                set_tests_properties(HtmlSceneWaitTests PROPERTIES
+                    ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/scene-wait-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0")
+            endif()
+            set(sdl_input_test_dir "${CMAKE_CURRENT_BINARY_DIR}/html-sdl-input")
+            file(MAKE_DIRECTORY "${sdl_input_test_dir}")
+            set_tests_properties(HtmlSdlInputTests PROPERTIES
+                WORKING_DIRECTORY "${sdl_input_test_dir}"
+                ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${sdl_input_test_dir}/cef_root;CORONA_CEF_REMOTE_DEBUG_PORT=0;CORONA_CEF_FRAME_RATE=60")
+        endif()
+    endif()
+
+    # Exercise the SDK bindings and low-level CEF lifecycle.
+    corona_add_html_test(corona_cef_async_script_tests CefAsyncScriptTests test_cef_async_script.cpp)
+    target_compile_definitions(corona_cef_async_script_tests PRIVATE
+        ASYNC_SCRIPT_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/async_script.html")
+    target_link_libraries(corona_cef_async_script_tests PRIVATE corona::reflection)
+    corona_add_html_test(corona_cef_dynamic_binding_tests CefDynamicBindingTests
+        test_cef_dynamic_binding.cpp
+        ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
+    )
+    corona_add_html_test(corona_cef_app_tests CefAppTests
+        test_cef_app.cpp
+        test_cef_lifecycle.cpp
+    )
+    if(WIN32)
+        add_test(NAME CefLifecycleTests COMMAND corona_cef_app_tests --cef-lifecycle-test)
+        add_test(NAME CefEarlyCloseTests COMMAND corona_cef_app_tests --cef-lifecycle-test --close-before-created)
+        set_tests_properties(CefLifecycleTests CefEarlyCloseTests PROPERTIES
+            RUN_SERIAL TRUE TIMEOUT 45
+            WORKING_DIRECTORY "${single_process_test_dir}"
+            ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${single_process_test_dir}/cef_root;CORONA_CEF_REMOTE_DEBUG_PORT=0")
+    endif()
+    add_test(NAME HtmlPanelBridgeTests COMMAND corona_cef_dynamic_binding_tests --panel-bridge)
+    set_tests_properties(HtmlPanelBridgeTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 45)
+    foreach(target IN ITEMS corona_cef_dynamic_binding_tests corona_cef_app_tests)
+        target_include_directories(${target} PRIVATE
+            ${PROJECT_SOURCE_DIR}/src/host/html ${CEF_INCLUDE_DIR} ${CEF_ROOT})
+        target_link_libraries(${target} PRIVATE corona::reflection Horizon::logging)
+    endforeach()
+
+    add_executable(corona_dynamic_value_tests test_dynamic_value.cpp)
+    target_link_libraries(corona_dynamic_value_tests PRIVATE corona::reflection)
+    add_test(NAME DynamicValueTests COMMAND corona_dynamic_value_tests)
+
+    add_executable(corona_cef_popup_overlay_tests
+        test_cef_popup_overlay.cpp
+        ${PROJECT_SOURCE_DIR}/src/host/html/cef/popup_overlay.cpp
+    )
+    target_include_directories(corona_cef_popup_overlay_tests
+        PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/host/html
+    )
+    add_test(NAME CefPopupOverlayTests COMMAND corona_cef_popup_overlay_tests)
+
+    add_test(NAME CefTextureChannelOrderTests
+        COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cef_texture_channel_order.py
+    )
+endif()
+
+if(NOT TARGET corona_ui_system)
+    corona_tests_use_local_temp()
+    return()
+endif()
+
+add_executable(corona_input_router_tests test_input_router.cpp)
+target_link_libraries(corona_input_router_tests PRIVATE corona_input_router)
+add_test(NAME InputRouterTests COMMAND corona_input_router_tests)
 
 add_executable(corona_ui_surface_lifecycle_tests
     test_ui_surface_lifecycle.cpp
@@ -117,7 +176,7 @@ add_test(NAME MouseMoveDispatchTests COMMAND corona_mouse_move_dispatch_tests)
 # CEF 绘制缓冲上传决策：同样是纯函数，钉住"推迟纹理重建"的语义（避免行错位斜切与空纹理帧）。
 add_executable(corona_cef_paint_upload_tests
     test_cef_paint_upload.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/ui/cef/cef_paint_upload.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/ui/vulk/paint_upload.cpp
 )
 target_include_directories(corona_cef_paint_upload_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
@@ -129,9 +188,6 @@ add_executable(corona_resource_cache_nowait_tests test_resource_cache_nowait.cpp
 target_link_libraries(corona_resource_cache_nowait_tests PRIVATE corona::resource::manager)
 add_test(NAME ResourceCacheNowaitTests COMMAND corona_resource_cache_nowait_tests)
 
-# 编辑器状态派发契约：所有 handler 只在 owner（CEF UI）线程执行，跨线程调用必须
-# marshal 且有界等待；唯一的两条例外是 owner 正阻塞等 Python（就地执行，交接协议）
-# 和还没有 owner 线程（CEF 未起，加锁就地执行）。纯头文件实现，不需要 CEF 运行时。
 add_executable(corona_imgui_draw_packet_tests
     test_imgui_draw_packet.cpp
     ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_draw_packet.cpp)
@@ -141,9 +197,10 @@ add_test(NAME ImGuiDrawPacketTests COMMAND corona_imgui_draw_packet_tests)
 
 add_executable(corona_imgui_workspace_tests
     test_imgui_workspace.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_input_layout.cpp
     ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_workspace.cpp)
 target_include_directories(corona_imgui_workspace_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui)
-target_link_libraries(corona_imgui_workspace_tests PRIVATE corona::imgui)
+target_link_libraries(corona_imgui_workspace_tests PRIVATE corona::imgui corona_input_router)
 add_test(NAME ImGuiWorkspaceTests COMMAND corona_imgui_workspace_tests)
 
 

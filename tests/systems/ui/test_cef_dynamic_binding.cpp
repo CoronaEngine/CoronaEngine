@@ -5,12 +5,13 @@
 
 #include <host/host_dynamic.h>
 #include <services/reflection/reflection.h>
-#include <host/ui/cef/cef_runtime.h>
-#include <host/ui/cef/dynamic_bridge.h>
+#include <host/html/cef/cef_client.h>
+#include <host/html/html_host.h>
+#include <host/html/html_service.h>
+#include <services/events/dynamic_events.h>
+#include <host/html/dynamic_bridge.h>
 
 #include <include/cef_frame.h>
-
-#include "cef/cef_client.h"
 
 #include <chrono>
 #include <cstdio>
@@ -22,7 +23,7 @@
 
 namespace {
 
-class BindingTestClient final : public Corona::Systems::UI::OffscreenCefClient {
+class BindingTestClient final : public Corona::Html::OffscreenCefClient {
    public:
     CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
 
@@ -61,13 +62,54 @@ bool contains(const std::vector<std::string>& logs, const std::string& needle) {
     return false;
 }
 
+// The real JS bridge must only send an intent to the originating view. No
+// window, SDL event loop or native panel factory is available in this process.
+int test_panel_bridge() {
+    using namespace Corona::Html;
+    using namespace std::chrono_literals;
+    install_dynamic_event_sink();
+    auto service = create_html_service();
+    if (!service->start()) return 1;
+
+    ViewDesc desc;
+    desc.width = desc.height = 64;
+    desc.url = R"(data:text/html,<body><script>
+window.__coronaEmit = (name, data) => {
+    if (name === 'open') coronaNative['editor.create_panel'](data.kind);
+};
+coronaNative['editor.create_panel']('actor');
+</script></body>)";
+    const auto view = service->create_view(desc);
+    bool initial = false, broadcast = false;
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!broadcast && std::chrono::steady_clock::now() < deadline) {
+        service->pump();
+        for (const auto& event : service->drain_events()) {
+            if (event.kind != Event::Kind::OpenPanel || event.view != view) continue;
+            if (event.panel_kind == "actor" && !initial) {
+                initial = true;
+                std::thread([] {
+                    Corona::Events::publish_dynamic_event("open", R"({"kind":"assets"})");
+                }).join();
+            } else if (initial && event.panel_kind == "assets") {
+                broadcast = true;
+            }
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+    service->shutdown();
+    Corona::Events::set_dynamic_event_sink({});
+    if (!broadcast) std::fprintf(stderr, "HTML panel bridge timed out (initial=%d)\n", int(initial));
+    return broadcast ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
-    if (const auto exit_code = Corona::Systems::UI::execute_cef_subprocess_if_needed(argc, argv)) {
+    if (const auto exit_code = Corona::Html::initialize_for_process(argc, argv)) {
         return *exit_code;
     }
-    using namespace Corona::Systems::UI;
+    using namespace Corona::Html;
 
     using namespace Corona::Reflection;
     auto& registry = runtime_registry();
@@ -76,6 +118,7 @@ int main(int argc, char* argv[]) {
         std::fprintf(stderr, "FAIL: editor registration: %s\n", editor.error().c_str());
         return 1;
     }
+    if (argc == 2 && std::string(argv[1]) == "--panel-bridge") return test_panel_bridge();
     constexpr const char* tools[] = {"editor.pick_path", "editor.create_panel"};
     for (const auto* name : tools) {
         const auto result = registry.invoke(name, {}, {Source::Script});
@@ -138,7 +181,11 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 
     CefWindowInfo window;
+#ifdef _WIN32
     window.SetAsWindowless(GetDesktopWindow());
+#else
+    window.SetAsWindowless(0);
+#endif
     CefBrowserSettings settings;
     settings.windowless_frame_rate = 10;
     CefRefPtr<BindingTestClient> client = new BindingTestClient;

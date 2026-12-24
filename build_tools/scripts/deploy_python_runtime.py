@@ -36,6 +36,7 @@ from importlib import metadata
 from pathlib import Path
 import shutil
 import sys
+import sysconfig
 import tempfile
 
 MANIFEST_NAME = ".deploy-manifest.json"
@@ -146,6 +147,25 @@ def dependency_closure(requirements: set[str],
     return {name for name, _extras in resolved}
 
 
+def runtime_roots(roots: list[tuple[Path, str]]) -> list[tuple[Path, str]]:
+    """Use the validated virtual environment for the embedded runtime's packages.
+
+    The standard library comes from the base interpreter. Its own site-packages
+    can be unrelated to the environment running the build (e.g. no websockets).
+    Leave explicit package roots and deployments of other interpreters alone.
+    """
+    if sys.prefix == sys.base_prefix:
+        return roots
+    stdlib = Path(sysconfig.get_path("stdlib")).resolve()
+    packages = Path(sysconfig.get_path("purelib"))
+    destinations = {name for _, name in roots}
+    for source, name in roots:
+        nested = f"{name}/site-packages"
+        if source.resolve() == stdlib and nested not in destinations and packages.is_dir():
+            return [*roots, (packages, nested)]
+    return roots
+
+
 def root_metadata(roots: list[tuple[Path, str]]
                   ) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
     """Dependencies and top-level entries declared by the deploy roots' own site-packages.
@@ -157,8 +177,11 @@ def root_metadata(roots: list[tuple[Path, str]]
     """
     requires: dict[str, list[str]] = {}
     heads: dict[str, set[str]] = {}
-    for source, _destination in roots:
-        site_packages = source / "site-packages"
+    destinations = {name for _, name in roots}
+    for source, destination in roots:
+        if f"{destination}/site-packages" in destinations:
+            continue
+        site_packages = source if destination.endswith("/site-packages") else source / "site-packages"
         if not site_packages.is_dir():
             continue
         for dist_info in site_packages.glob("*.dist-info"):
@@ -248,9 +271,14 @@ def collect(roots: list[tuple[Path, str]],
             requirements: set[str] | None = None) -> dict[str, list]:
     """Map "<root>/<relative path>" -> [size, mtime_ns] for every managed file."""
     entries: dict[str, list] = {}
+    destinations = {name for _, name in roots}
     for source, destination in roots:
+        nested = f"{destination}/site-packages" in destinations
+        packages = destination.endswith("/site-packages")
         for relative, (size, mtime) in scan(source).items():
-            if not allowed(relative, requirements):
+            if nested and relative.startswith("site-packages/"):
+                continue
+            if not allowed(f"site-packages/{relative}" if packages else relative, requirements):
                 continue
             entries[f"{destination}/{relative}"] = [size, mtime]
     return entries
@@ -371,6 +399,7 @@ def main() -> int:
         return 2
 
     if args.requirements:
+        roots = runtime_roots(roots)
         root_requires, root_heads = root_metadata(roots)
         closure = dependency_closure(read_requirements(args.requirements), root_requires)
         requirements = expand(closure)

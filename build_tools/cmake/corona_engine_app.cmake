@@ -91,10 +91,15 @@ function(corona_add_engine_app)
             "${APP_SOURCE_DIR}/host/main.cpp"
             "${APP_SOURCE_DIR}/host/startup_config.cpp"
             "${APP_SOURCE_DIR}/host/host_dynamic.cpp"
+            "${APP_SOURCE_DIR}/host/host_modules.cpp"
             "${_corona_host_composition}"
         COPY_ASSETS
     )
     unset(_corona_host_composition)
+    if(TARGET corona-hotfix-runtime)
+        target_link_libraries(corona_engine PRIVATE corona-hotfix-runtime)
+        target_compile_definitions(corona_engine PRIVATE CORONA_HAS_HOTFIX_RUNTIME=1)
+    endif()
 
     if(MSVC)
         # longPathAware: let the Win32 file APIs accept paths beyond MAX_PATH.
@@ -118,10 +123,15 @@ function(corona_add_engine_app)
         corona::host::plugin_host
         nlohmann_json::nlohmann_json
     )
-    if(CORONA_ENABLE_CEF)
+    if(CORONA_ENABLE_UI)
         target_link_libraries(corona_engine PRIVATE corona::system::ui)
     endif()
+    if(CORONA_ENABLE_CEF)
+        target_link_libraries(corona_engine PRIVATE corona::html)
+        corona_install_cef_runtime(corona_engine)
+    endif()
     target_compile_definitions(corona_engine PRIVATE
+        CORONA_ENABLE_UI=$<BOOL:${CORONA_ENABLE_UI}>
         CORONA_ENABLE_CEF=$<BOOL:${CORONA_ENABLE_CEF}>
     )
 
@@ -229,10 +239,6 @@ function(corona_add_engine_app)
         VERBATIM
     )
 
-    # corona_add_host_program() already installs the CEF payload through
-    # corona_install_runtime_deps(), so calling corona_install_cef_runtime() here as
-    # well put the same copy in this target's post-build script twice.
-    #
     # FFmpeg still needs the explicit call: its ABI-versioned DLLs are UNKNOWN
     # IMPORTED targets reached through a private link chain, which
     # corona_copy_runtime_files cannot resolve, so $<TARGET_RUNTIME_DLLS> is the only

@@ -2,21 +2,16 @@
 
 #include <horizon/core/logging.h>
 #include <memory/gpu_mem_ledger.h>
-#include <host/ui/camera_viewport_manager.h>
-#include <host/ui/panel_resize_policy.h>
-#include <host/ui/vulk/quad_compositor.h>
+#include <host/ui/panel_manager.h>
+#include <services/host_services/input_queue.h>
 #include <host/ui/sdl/sdl_window_manager.h>
 #include <host/ui/vulk/vulkan_backend.h>
 
 #include <algorithm>
-#include <array>
-#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "cef/browser_manager.h"
-#include "cef/cef_client.h"
 #include "imgui/imgui_platform.h"
 #include "input_mode.h"
 #include <imgui.h>
@@ -35,6 +30,8 @@ namespace Corona::Systems::UI {
 // ============================================================================
 
 bool initialize_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& vulkan_backend) {
+    // Panel content draws the preedit string. The OS still owns the candidate list.
+    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         CFW_LOG_ERROR("Failed to initialize SDL: {}", SDL_GetError());
         return false;
@@ -63,7 +60,7 @@ bool initialize_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& vulk
     }
 
     // One source of truth: CoronaEngine.json display / env / 80% of the desktop.
-    // The CEF tab is created from the live window size, so nothing resizes on frame one.
+    // The main panel is created from the live window size, so nothing resizes on frame one.
     const auto display = read_display_settings(desktop_width, desktop_height);
     const int initial_width = display.width;
     const int initial_height = display.height;
@@ -86,8 +83,6 @@ bool initialize_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& vulk
     if (!game_mode_enabled()) {
         SDL_StartTextInput(window);
     }
-    SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "1");
-    BrowserManager::instance().set_main_window(window);
 
     // 记录系统物理内存总量（MiB→字节），供 GeometrySystem 作为 RAM 预算分母。
     // 在此处获取：UI 本就链接 SDL，避免让 geometry 依赖 SDL，且保持跨平台。
@@ -187,5 +182,184 @@ void shutdown_sdl_ui(SDL_Window*& window, std::unique_ptr<VulkanBackend>& vulkan
     SDL_Quit();
 }
 
+
+namespace {
+std::string game_key_code(SDL_Keycode key) {
+    if (key >= SDLK_A && key <= SDLK_Z) {
+        return std::string("Key") + static_cast<char>('A' + (key - SDLK_A));
+    }
+    if (key >= SDLK_0 && key <= SDLK_9) {
+        return std::string("Digit") + static_cast<char>('0' + (key - SDLK_0));
+    }
+    switch (key) {
+        case SDLK_ESCAPE: return "Escape";
+        case SDLK_SPACE: return "Space";
+        case SDLK_RETURN: return "Enter";
+        case SDLK_TAB: return "Tab";
+        case SDLK_BACKSPACE: return "Backspace";
+        case SDLK_DELETE: return "Delete";
+        case SDLK_LEFT: return "ArrowLeft";
+        case SDLK_RIGHT: return "ArrowRight";
+        case SDLK_UP: return "ArrowUp";
+        case SDLK_DOWN: return "ArrowDown";
+        case SDLK_LSHIFT: return "ShiftLeft";
+        case SDLK_RSHIFT: return "ShiftRight";
+        case SDLK_LCTRL: return "ControlLeft";
+        case SDLK_RCTRL: return "ControlRight";
+        case SDLK_LALT: return "AltLeft";
+        case SDLK_RALT: return "AltRight";
+        default: return {};
+    }
+}
+
+void enqueue_game_key(const SDL_Event& event) {
+    auto code = game_key_code(event.key.key);
+    if (code.empty()) return;
+    Corona::Host::InputEvent input;
+    input.kind = event.type == SDL_EVENT_KEY_DOWN ? "keyDown" : "keyUp";
+    input.code = std::move(code);
+    Corona::Host::enqueue_input_event(std::move(input));
+}
+
+void enqueue_game_mouse(const SDL_Event& event) {
+    Corona::Host::InputEvent input;
+    input.kind = "mouse";
+    switch (event.type) {
+        case SDL_EVENT_MOUSE_MOTION:
+            input.event = "move";
+            input.x = event.motion.x;
+            input.y = event.motion.y;
+            input.dx = event.motion.xrel;
+            input.dy = event.motion.yrel;
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            input.event = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? "down" : "up";
+            input.x = event.button.x;
+            input.y = event.button.y;
+            switch (event.button.button) {
+                case SDL_BUTTON_LEFT: input.button = "left"; break;
+                case SDL_BUTTON_RIGHT: input.button = "right"; break;
+                case SDL_BUTTON_MIDDLE: input.button = "middle"; break;
+                case SDL_BUTTON_X1: input.button = "x1"; break;
+                case SDL_BUTTON_X2: input.button = "x2"; break;
+                default: input.button = "unknown"; break;
+            }
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            input.event = "wheel";
+            input.dx = event.wheel.x;
+            input.dy = event.wheel.y;
+            break;
+        default:
+            return;
+    }
+    Corona::Host::enqueue_input_event(std::move(input));
+}
+
+// Apply the side effects of the game input mode once per change: the Web page owns input
+// in UI mode (cursor free, text input/IME on); gameplay locks the cursor and keeps SDL
+// text input off so keys reach the queue unfiltered.
+void apply_game_input_mode(SDL_Window* window, bool game, bool ui) {
+    static bool applied = false;
+    static bool applied_game = false;
+    static bool applied_ui = false;
+    if (applied && applied_game == game && applied_ui == ui) return;
+    applied = true;
+    applied_game = game;
+    applied_ui = ui;
+    if (!game || window == nullptr) return;
+    if (ui) {
+        SDL_SetWindowRelativeMouseMode(window, false);
+        SDL_StartTextInput(window);
+    } else {
+        SDL_SetWindowRelativeMouseMode(window, true);
+        SDL_StopTextInput(window);
+    }
+}
+
+}  // namespace
+
+void UiFrameRunner::sync_platform_input(PanelManager& panels) {
+    // ImGui disables SDL auto-capture for native drag-and-drop. Enable it only
+    // for panel presses, even before a drag reaches ImGui's movement threshold.
+    if (mouse_captured_ != panels.input().has_capture()) {
+        mouse_captured_ = panels.input().has_capture();
+        SDL_SetHint(SDL_HINT_MOUSE_AUTO_CAPTURE, mouse_captured_ ? "1" : "0");
+    }
+    const auto* target = panels.input().focused_region();
+    const auto next_window = target ? target->window : 0;
+    const auto next_view = target ? target->view : Panels::ViewId{};
+    if (text_window_ && (text_view_ != next_view || text_window_ != next_window)) {
+        if (auto* previous = SDL_GetWindowFromID(text_window_)) {
+            SDL_ClearComposition(previous);
+            if (text_window_ != next_window) SDL_StopTextInput(previous);
+        }
+    }
+    text_window_ = next_window;
+    text_view_ = next_view;
+    if (!target) return;
+
+    auto* window = SDL_GetWindowFromID(text_window_);
+    if (!window) return;
+    if (!SDL_TextInputActive(window)) SDL_StartTextInput(window);
+    for (const auto& [id, panel] : panels.panels()) {
+        if (panel.view != text_view_) continue;
+        const auto& caret = panel.ime_caret;
+        SDL_Rect area{static_cast<int>(target->content.x) + caret.x,
+                      static_cast<int>(target->content.y) + caret.y,
+                      std::max(1, caret.width), std::max(1, caret.height)};
+        SDL_SetTextInputArea(window, &area, 0);
+        break;
+    }
+}
+
+void UiFrameRunner::run_frame(UiFrameContext& context, bool present) {
+    if (!context.running || !context.vulkan_backend || !context.panels) return;
+    auto& panels = *context.panels;
+    auto& input = panels.input();
+    const bool game = game_mode_enabled();
+    const int mode = Corona::Host::game_input_mode();
+    const bool game_ui = game && mode != 0;
+    const bool gameplay = game && !game_ui;
+    const bool editor_play = !game && mode == 2;
+    input.set_enabled(!gameplay);
+    apply_game_input_mode(context.window, game, game_ui);
+    if (gameplay) sync_platform_input(panels);
+
+    SDL_Event event;
+    // Leave the rest queued so a continuous input stream cannot starve presentation.
+    constexpr int max_events = 256;
+    for (int n = 0; n < max_events && SDL_PollEvent(&event); ++n) {
+        if (event.type == SDL_EVENT_QUIT ||
+            (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
+             event.window.windowID == SDL_GetWindowID(context.window))) {
+            *context.running = false;
+        }
+        if (gameplay || editor_play) {
+            if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
+                enqueue_game_key(event);
+            else
+                enqueue_game_mouse(event);
+            // In editor Play the Stop button on the page must remain reachable.
+            if (gameplay) continue;
+        }
+
+        // Route raw input before ImGui accumulates events for the next frame.
+        const auto prior_focus = input.focused();
+        input.route(event);
+        if (prior_focus != input.focused() || mouse_captured_ != input.has_capture())
+            sync_platform_input(panels);
+        ImGui_ImplSDL3_ProcessEvent(&event);
+    }
+
+    // Consume notifications even when no frame is due yet.
+    panels.poll_events();
+    if (present && *context.running) {
+        UiTextureRegistry::instance().collect();
+        render_frame(context, game_ui);
+    }
+    sync_platform_input(panels);
+}
 
 }  // namespace Corona::Systems::UI

@@ -45,6 +45,30 @@ def test_allowed_keeps_site_packages_by_import_or_dist_name():
     assert deploy.allowed("Lib/os.py", allowed)  # outside site-packages
 
 
+def test_embedded_runtime_uses_venv_packages_without_mixing_base(tmp_path, monkeypatch):
+    deploy = _module()
+    stdlib = tmp_path / "base" / "Lib"
+    packages = tmp_path / "venv" / "Lib" / "site-packages"
+    (stdlib / "site-packages").mkdir(parents=True)
+    (stdlib / "os.py").write_text("stdlib")
+    (stdlib / "site-packages" / "old.py").write_text("base only")
+    packages.mkdir(parents=True)
+    (packages / "websockets.py").write_text("in-process UI")
+    (packages / "unrequested.py").write_text("tooling")
+    monkeypatch.setattr(deploy.sys, "prefix", str(tmp_path / "venv"))
+    paths = {"stdlib": str(stdlib), "purelib": str(packages)}
+    monkeypatch.setattr(deploy.sysconfig, "get_path", paths.__getitem__)
+    roots = deploy.runtime_roots([(stdlib, "Lib")])
+    target = tmp_path / "runtime"
+    target.mkdir()
+    assert deploy.deploy(roots, target, {"websockets", "old"}) == 0
+    assert (target / "Lib" / "os.py").read_text() == "stdlib"
+    site = target / "Lib" / "site-packages"
+    assert (site / "websockets.py").read_text() == "in-process UI"
+    assert not (site / "old.py").exists()
+    assert not (site / "unrequested.py").exists()
+
+
 def test_requirements_ignore_comments_and_find_the_name():
     deploy = _module()
     requirements = deploy.read_requirements(

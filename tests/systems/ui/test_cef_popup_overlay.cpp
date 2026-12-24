@@ -1,5 +1,5 @@
 
-#include "cef/popup_overlay.h"
+#include <host/html/cef/popup_overlay.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -17,8 +17,8 @@ void require(bool condition, std::string_view message) {
     std::exit(1);
 }
 
-using Corona::Systems::UI::PopupOverlay;
-using Corona::Systems::UI::compose_pending_popup_frame;
+using Corona::Html::PopupOverlay;
+using Corona::Html::compose_pending_popup_frame;
 
 std::vector<std::uint8_t> make_view(int width, int height) {
     return std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4u, 0xAB);

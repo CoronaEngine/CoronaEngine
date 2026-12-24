@@ -4,8 +4,11 @@
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/i_system.h>
 #include <host/ui/vulk/vulkan_backend.h>
+#include <host/ui/panel_manager.h>
+#include <host/ui/ui_frame_runner.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -13,19 +16,11 @@ namespace Corona::Systems {
 
 class VulkanBackend;
 
-/**
- * @brief UI系统
- *
- * 负责启动和管理基于 SDL3 + CEF + Vulkan quad compositor 的 UI 界面。
- * （ImGui 已移除；类名沿用历史，实现已无 ImGui 依赖。）
- * 运行在主线程（不使用独立线程），因为 SDL/CEF 都要求在主线程中运行。
- *
- * 注意：此系统直接实现 ISystem 接口，而不是继承 SystemBase，
- * 因为它不需要独立线程和 SystemBase 提供的线程管理功能。
- */
+// Main-thread owner of native windows, ImGui layout and presentation.
+// The host can supply offscreen panel content without exposing its backend.
 class UiSystem : public Kernel::ISystem {
    public:
-    UiSystem() = default;
+    explicit UiSystem(std::unique_ptr<Panels::PanelContent> content = {}) : panels_(std::move(content)) {}
     ~UiSystem() override = default;
 
     // ========================================
@@ -71,18 +66,15 @@ class UiSystem : public Kernel::ISystem {
    private:
     Kernel::SystemState state_ = Kernel::SystemState::idle;
 
-    SDL_Event event_{};
-    bool show_demo_window_ = false;
+    UI::PanelManager panels_;
+    UI::UiFrameRunner frame_runner_;
+    std::chrono::steady_clock::time_point next_frame_{};
     bool running_ = false;
     SDL_Window* window_ = nullptr;
 
-    bool window_size_changed_ = false;
     bool sdl_initialized_ = false;
 
     std::unique_ptr<VulkanBackend> vulkan_backend_;
-
-    int active_tab_id_ = -1;
-
 
     // 帧统计（由 update() 在 UI 主线程写入，可能被其它线程读取，故用原子量）。
     std::atomic<std::uint64_t> frame_count_{0};

@@ -10,7 +10,7 @@
 #      `INTERFACE_CORONA_RUNTIME_DEPS` property. The Python plugin owns this list.
 #   2. Build-time (`corona_install_runtime_deps`): copy the collected files next
 #      to the target. A target marked CORONA_DEPLOYS_PYTHON_RUNTIME also receives
-#      the Python standard library; ordinary hosts only deploy CEF/Vulkan.
+#      the Python standard library. Ordinary hosts deploy the Vulkan loader.
 #
 # Design highlights:
 #   - Decouple collection from installation so the list can be reused.
@@ -206,6 +206,10 @@ function(corona_install_runtime_deps target_name)
 
                 set(_CORONA_PY_DEPLOY_SCRIPT "${CORONA_BUILD_SCRIPTS_DIR}/deploy_python_runtime.py")
                 if(EXISTS "${_CORONA_PY_DEPLOY_SCRIPT}")
+                    set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS "${_CORONA_PY_DEPLOY_SCRIPT}")
+                    if(EXISTS "${_CORONA_PY_REQUIREMENTS}")
+                        set_property(TARGET ${target_name} APPEND PROPERTY LINK_DEPENDS "${_CORONA_PY_REQUIREMENTS}")
+                    endif()
                     # The standard library is ~2 GB / 53k files, and
                     # copy_directory_if_different compares file contents on every
                     # build. The script keeps a size+mtime manifest and only
@@ -260,13 +264,6 @@ function(corona_install_runtime_deps target_name)
     endif()
 
     if(NOT _CORONA_DEPLOY_PYTHON_RUNTIME)
-        # CEF payload: binaries plus the pruned locale set. One implementation, shared
-        # with directly configured targets such as the CoronaEngine host, which used to
-        # deploy a different file set than hosts built through corona_add_host_program().
-        corona_install_cef_runtime(${target_name})
-
-        # CEF also ships vulkan-1.dll. Deploy our Vulkan loader last so the final
-        # runtime matches the package linked by Ocarina and used by Horizon/Volk.
         horizon_install_vulkan_runtime(${target_name})
     endif()
 

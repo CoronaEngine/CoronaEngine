@@ -39,9 +39,7 @@ add_subdirectory(systems/optics)
 if(CORONA_ENABLE_PYTHON)
     add_subdirectory(systems/script)
 endif()
-if(CORONA_ENABLE_CEF)
-    # The UI tests exercise CEF transport and app lifecycle, so they only exist
-    # where the CEF integration is built.
+if(TARGET corona_html_service OR TARGET corona_ui_system)
     add_subdirectory(systems/ui)
 endif()
 add_subdirectory(sdk)

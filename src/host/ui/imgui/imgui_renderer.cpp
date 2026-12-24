@@ -1,13 +1,11 @@
 #include <host/ui/imgui/imgui_renderer.h>
+#include <host/ui/vulk/ui_texture_registry.h>
 #include <systems/common/shader_layouts.h>
-#include <host/ui/vulk/vulkan_backend.h>
 
 #include "imgui_draw_packet.h"
-#include "cef/browser_manager.h"
-#include <horizon/core/logging.h>
 
 #include <span>
-#include <unordered_set>
+#include <unordered_map>
 
 namespace Corona::Systems {
 namespace {
@@ -82,20 +80,22 @@ bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& reso
     draw.clear = true;
     draw.clearColor = {0, 0, 0, 0};
     auto stream = resources.executor.stream();
-    std::unordered_set<ImTextureID> retained;
+    auto& textures = UI::UiTextureRegistry::instance();
+    std::unordered_map<ImTextureID, UI::UiTextureRegistry::Lease> sampled;
     for (const auto& command : packet.commands) {
         if (command.source_command) {
             if (command.source_command->UserCallback != ImDrawCallback_ResetRenderState)
                 command.source_command->UserCallback(command.source_list, command.source_command);
             continue;
         }
-        const HardwareImage* texture = nullptr;
-        if (command.texture == font_texture_id_) texture = &font_image_;
-        else texture = UI::BrowserManager::instance().get_texture_image(command.texture);
-        if (!texture || !*texture) continue;  // A retired/unknown ID must not silently become a font texture.
-        if (retained.insert(command.texture).second && command.texture != font_texture_id_) {
-            const auto ready = UI::BrowserManager::instance().get_texture_upload_receipt(command.texture);
-            if (ready.serial) resources.executor.wait(ready);
+        const HardwareImage* texture = &font_image_;
+        if (command.texture != font_texture_id_) {
+            auto [it, first] = sampled.try_emplace(command.texture);
+            auto& lease = it->second;
+            if (first) lease = textures.acquire(command.texture);
+            if (!lease) continue;
+            if (first) resources.executor.wait(lease->last_use());
+            texture = &lease->image();
         }
         const Gpu::Stages::DrawUniforms uniforms{
             {packet.scale[0], packet.scale[1]}, {packet.translate[0], packet.translate[1]},
@@ -108,6 +108,9 @@ bool ImGuiRenderer::render(const ImDrawData& data, ViewportRenderResources& reso
         draw.clear = false;
     }
     frame.receipt = stream << Gpu::commit();
+    for (const auto& [id, lease] : sampled) {
+        if (lease) lease->mark_sampled(frame.receipt);
+    }
     resources.last_receipt = frame.receipt;
     return true;
 }
