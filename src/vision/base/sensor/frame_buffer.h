@@ -158,7 +158,11 @@ protected:
     }
 
 protected:
+#ifdef CORONA_PAPER_RENDERING
+    Shader<void(GBufferParam, Buffer<float4>)> compute_geom_;
+#else
     Shader<void(GBufferParam)> compute_geom_;
+#endif
     Shader<void(Buffer<TriangleHit>, uint2, uint)> compute_hit_;
     Shader<void(Buffer<float4>, Buffer<float4>, uint)> accumulate_;
     Shader<void(Buffer<float4>, Texture2D, float)> tone_mapping_;
@@ -331,7 +335,11 @@ private:
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
+#ifdef CORONA_PAPER_RENDERING
+    static constexpr auto motion_history_abi = " [surface-motion-history-v6-papers]";
+#else
     static constexpr auto motion_history_abi = " [surface-motion-history-v6]";
+#endif
     struct MotionSnapshot {
         std::weak_ptr<const GeometryGpuResource> geometry;
         uint64_t build{};

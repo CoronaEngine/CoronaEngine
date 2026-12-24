@@ -8,9 +8,10 @@
 
 namespace Corona::Systems::Vision {
 
-void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera) {
+void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera, unsigned render_divisor) {
     auto& sensor = pipeline.scene().sensor();
-    const auto state = make_vision_camera_state(camera);
+    auto state = make_vision_camera_state(camera);
+    if (render_divisor == 2) state.resolution = state.resolution / 2u;
     bool invalidate = false;
     if (ocarina::any(pipeline.resolution() != state.resolution)) {
         pipeline.change_resolution(state.resolution);
