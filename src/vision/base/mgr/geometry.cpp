@@ -48,7 +48,7 @@ bool can_update_tlas(const GeometryData &data, const vector<uint> &accel_mesh_id
     return true;
 }
 
-uint64_t static_blas_key(const Mesh &mesh) {
+uint64_t static_mesh_key(const Mesh &mesh) {
     // Mesh::hash() is a cached registry key. In-place edits can change the
     // uploaded bytes without invalidating it, even when both counts match.
     const auto &vertices = mesh.vertices();
@@ -133,6 +133,8 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     std::vector<Mesh *> meshes(mesh_count);
     data.for_each_mesh([&](Mesh *mesh, uint i) {
         if (i < meshes.size()) meshes[i] = mesh;
+        // A compute writer can bypass GPUMesh's upload helpers.
+        if (dirty_meshes && i < dirty_meshes->size() && (*dirty_meshes)[i]) mesh->uploaded_key_.reset();
     });
     std::vector<bool> rebuild(mesh_count);
     size_t vertices = 0, triangles = 0;
@@ -155,7 +157,10 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
             static_slots.reserve(mesh_count);
             for (size_t i = 0; i < mesh_count; ++i) {
                 if (!rebuild[i] || meshes[i]->deformable() || meshes[i]->deformed_bounds()) continue;
-                const auto key = static_blas_key(*meshes[i]);
+                // A direct buffer write can leave CPU and GPU data different.
+                // Only a completed full upload provides a reliable key.
+                if (!meshes[i]->uploaded_key_) continue;
+                const auto key = *meshes[i]->uploaded_key_;
                 static_slots.try_emplace(key, i);
                 const auto old = s.static_mesh_slots.find(key);
                 if (old == s.static_mesh_slots.end()) continue;
@@ -375,17 +380,26 @@ bool GeometryData::remove_mesh(uint64_t hash) noexcept {
     return false;
 }
 
-CommandBatch GeometryData::upload_meshes() noexcept {
+void GeometryData::upload(Stream &stream) noexcept {
     CommandBatch ret;
+    std::vector<std::pair<Mesh *, uint64_t>> pending;
     for_each_mesh([&](Mesh *mesh, uint i) {
+        if (!mesh->deformable() && !mesh->deformed_bounds()) {
+            const auto key = static_mesh_key(*mesh);
+            if (mesh->uploaded_key_ == key) return;
+            pending.emplace_back(mesh, key);
+        }
         ret << mesh->upload();
         if (upload_skinning_vertices_ && mesh->skinning_palette()) {
             const auto &vertices = mesh->skinning_vertices();
             ret << skinning_vertices_.view(skinning_vertex_offsets_.at(i), vertices.size()).upload(vertices.data());
         }
     });
+    stream << std::move(ret) << mesh_handles_.upload();
+    upload_instances(stream);
+    stream << synchronize() << commit();
+    for (const auto &[mesh, key] : pending) mesh->uploaded_key_ = key;
     upload_skinning_vertices_ = false;
-    return ret;
 }
 
 void GeometryData::for_each_mesh(const std::function<void(Mesh *, uint)> &func) noexcept {
@@ -407,13 +421,19 @@ void GeometryData::tidy_up_meshes() noexcept {
 }
 
 void GeometryData::clear_meshes() noexcept {
+    retain_static_meshes({});
+}
+
+void GeometryData::retain_static_meshes(const std::unordered_set<const Mesh *> &keep) noexcept {
     ++instance_layout_revision_;
     skinning_vertices_ = {};
     skinning_vertex_offsets_.clear();
     upload_skinning_vertices_ = false;
-    mesh_map_.clear();
+    // Remove obsolete bindings before registering additions. The instance and
+    // mesh tables are regenerated, so surviving meshes can keep their GPU slots.
+    std::erase_if(meshes_, [&](const Mesh *mesh) { return mesh->deformable() || !keep.contains(mesh); });
+    std::erase_if(mesh_map_, [&](const auto &entry) { return !keep.contains(entry.second.get()); });
     deformable_meshes_.clear();
-    meshes_.clear();
 }
 
 Geometry::Geometry() = default;
@@ -516,10 +536,7 @@ void Geometry::reset_device_buffer() {
 }
 
 void Geometry::upload(Stream &stream) {
-    auto &geometry_data = gpu_resource_->data();
-    stream << geometry_data.upload_meshes() << geometry_data.mesh_handles().upload();
-    geometry_data.upload_instances(stream);
-    stream << synchronize() << commit();
+    gpu_resource_->data().upload(stream);
 }
 
 void Geometry::upload_bindless_array(Stream &stream) {

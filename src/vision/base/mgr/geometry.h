@@ -10,6 +10,7 @@
 #include "base/scattering/interaction.h"
 #include "base/sampler.h"
 #include "base/using.h"
+#include <unordered_set>
 
 namespace vision {
 
@@ -92,10 +93,11 @@ public:
     [[nodiscard]] SP<Mesh> get_mesh(uint64_t hash) noexcept;
     [[nodiscard]] bool contain_mesh(uint64_t hash) noexcept;
     bool remove_mesh(uint64_t hash) noexcept;
-    [[nodiscard]] CommandBatch upload_meshes() noexcept;
+    void upload(Stream &stream) noexcept;
     void for_each_mesh(const std::function<void(Mesh *, uint)> &func) noexcept;
     void for_each_mesh(const std::function<void(const Mesh *, uint)> &func) const noexcept;
     void tidy_up_meshes() noexcept;
+    void retain_static_meshes(const std::unordered_set<const Mesh *> &keep) noexcept;
     void clear_meshes() noexcept;
 };
 

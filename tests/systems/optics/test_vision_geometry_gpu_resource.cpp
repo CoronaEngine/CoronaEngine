@@ -483,6 +483,29 @@ void trace_updates_rebind_the_compiled_scene() {
     expect(trace(3.f) == InvalidUI32 && trace(7.f) == 0u,
            "a full build after a dirty update must not hit the previous static key");
 
+    // An explicit write can change just the index buffer without changing
+    // either the CPU mesh or its cached registry key.
+    auto alternate = mesh->triangles();
+    alternate[0] = Triangle{0, 1, 2};
+    mesh->upload_triangles_immediately(alternate);
+    if (!device->software_trace()) {
+        geometry.build_accel(stream);
+        expect(trace(3.f) == 0u && trace(7.f) == InvalidUI32,
+               "an independently uploaded index buffer must not reuse the old static BLAS");
+    }
+    rebuild();
+    auto restored = alternate;
+    std::as_const(*mesh).triangle_buffer().download_immediately(restored.data());
+    expect(restored[0].i == 3 && restored[0].j == 4 && restored[0].k == 5,
+           "a direct buffer write must invalidate the static upload fingerprint");
+    expect(trace(7.f) == 0u && trace(3.f) == InvalidUI32,
+           "restoring the CPU indices must restore the original BLAS");
+    mesh->triangle_buffer().upload_immediately(alternate.data());
+    rebuild();
+    std::as_const(*mesh).triangle_buffer().download_immediately(restored.data());
+    expect(restored[0].i == 3 && restored[0].j == 4 && restored[0].k == 5,
+           "a writable view must invalidate the previous upload");
+
     // Invalidate the registry hash only after detaching from the old key.
     expect(data.get_mesh(initial_hash) == mesh, "BLAS refresh must not rekey the mesh registry");
     data.clear_meshes();

@@ -63,10 +63,14 @@ struct MeshHandle {
 };
 
 class GPUMesh : public concepts::Noncopyable {
+    friend class GeometryData;
+    friend class GeometryAccel;
+
 protected:
     RegistrableBuffer<Vertex> vertex_buffer_;
     RegistrableBuffer<Triangle> triangle_buffer_;
-    bool dirty_{};
+    // Only a completed full upload establishes the contents of both buffers.
+    optional<uint64_t> uploaded_key_;
     uint index_{InvalidUI32};
 
 public:
@@ -82,8 +86,20 @@ public:
     [[nodiscard]] CommandBatch upload_vertices(const vector<Vertex> &vertices) noexcept;
     [[nodiscard]] CommandBatch upload_triangles(const vector<Triangle> &triangles) noexcept;
     OC_MAKE_MEMBER_GETTER_SETTER(index, )
-    OC_MAKE_MEMBER_GETTER_SETTER(vertex_buffer, &)
-    OC_MAKE_MEMBER_GETTER_SETTER(triangle_buffer, &)
+    // Writable views can bypass the upload helpers. Read bindings through a
+    // const Mesh and report any later compute writes via dirty_meshes.
+    [[nodiscard]] const auto &vertex_buffer() const noexcept { return vertex_buffer_; }
+    [[nodiscard]] const auto &triangle_buffer() const noexcept { return triangle_buffer_; }
+    [[nodiscard]] auto &vertex_buffer() noexcept {
+        uploaded_key_.reset();
+        return vertex_buffer_;
+    }
+    [[nodiscard]] auto &triangle_buffer() noexcept {
+        uploaded_key_.reset();
+        return triangle_buffer_;
+    }
+    void set_vertex_buffer(decltype(vertex_buffer_) buffer) noexcept { vertex_buffer() = std::move(buffer); }
+    void set_triangle_buffer(decltype(triangle_buffer_) buffer) noexcept { triangle_buffer() = std::move(buffer); }
 };
 
 class Mesh : public Hashable, public GPUMesh {

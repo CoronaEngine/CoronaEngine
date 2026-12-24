@@ -43,7 +43,7 @@ class VisionMediumAdapterTests(unittest.TestCase):
 #include <stdexcept>
 #include <vector>
 namespace vision {
-struct GeometryData { void clear_meshes() {} };
+struct GeometryData { void retain_static_meshes(int) {} };
 struct Geometry { GeometryData shared; auto* data() { return &shared; } };
 struct Materials { void remove_unused_elements() {} };
 struct Scene {
@@ -71,6 +71,7 @@ std::vector<int> stage_scene_geometry(VisionBuildResult& result) {
     return {1};
 }
 using Palettes = int;
+int match_static_meshes(vision::Scene&, const std::vector<int>&) { return 0; }
 bool can_reuse_geometry(vision::Scene&, const std::vector<int>&, int) { return false; }
 void append_prepared_group(vision::Scene& scene, int group, VisionBuildResult&, Palettes&) {
     scene.instances.push_back(group);

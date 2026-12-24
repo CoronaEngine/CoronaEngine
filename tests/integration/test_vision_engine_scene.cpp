@@ -1673,9 +1673,15 @@ struct VisionEngineSceneTest {
                    !pipeline.scene().instances().front()->has_emission() &&
                    resource->data().instances().host_buffer().front().light_id == vision::InvalidUI32,
                "removing emission must drop its light binding without rebuilding geometry");
+        const auto &original = *mesh;
+        const auto vertices = original.vertex_buffer().native();
+        const auto indices = original.triangle_buffer().native();
         Corona::find_transform(transform)->position.x = 0.25f;
         expect(!system.rebuild_vision_scene(runtime).materials_only && resource->visibility_revision() != visibility,
                "a simultaneous transform change must invalidate the material-only path");
+        expect(pipeline.scene().instances().front()->mesh() == mesh &&
+                   original.vertex_buffer().native() == vertices && original.triangle_buffer().native() == indices,
+               "republishing the same static surface must retain both GPU bindings");
         Corona::find_transform(transform)->position.x = 0.f;
         expect(system.rebuild_vision_scene(runtime).complete(), "restore material fixture");
         if (!resource->device().software_trace()) {

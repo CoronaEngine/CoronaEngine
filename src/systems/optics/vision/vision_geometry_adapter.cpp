@@ -424,26 +424,43 @@ std::vector<PreparedGroup> stage_scene_geometry(VisionBuildResult& result) {
 
 using Palettes = std::map<std::pair<EntityId, std::uint64_t>, std::shared_ptr<::vision::SkinningPalette>>;
 
-// Compare the staged inputs before touching the live registry. A cached mesh
-// key alone cannot detect edits made in place to its vertices or indices.
+// Compare once per staged mesh before retiring any live bindings. A cached
+// registry key alone cannot detect edits to the original vertices or indices.
+auto match_static_meshes(::vision::Scene& scene, std::vector<PreparedGroup>& groups) {
+    std::unordered_set<const ::vision::Mesh*> keep;
+    if (scene.process_mediums()) return keep;
+    const auto same = [](const auto& a, const auto& b) {
+        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(a.front())) == 0;
+    };
+    auto& data = *scene.geometry().data();
+    for (auto& group : groups) {
+        for (auto& prepared : group) {
+            for (auto& [index, source] : prepared.meshes) {
+                auto& staged = source.mesh;
+                if (staged->deformable()) continue;
+                auto current = data.get_mesh(staged->hash());
+                if (!current || current->deformed_bounds() ||
+                    !same(current->vertices(), staged->vertices()) ||
+                    !same(current->triangles(), staged->triangles())) continue;
+                keep.insert(current.get());
+                staged = std::move(current);
+            }
+        }
+    }
+    return keep;
+}
+
 bool can_reuse_geometry(::vision::Scene& scene, std::vector<PreparedGroup>& groups, int count) {
     const auto& instances = scene.instances();
     if (scene.process_mediums() || instances.empty() || instances.size() != static_cast<std::size_t>(count) ||
         scene.geometry().accel().mesh_num() != instances.size()) return false;
-    const auto same = [](const auto& a, const auto& b) {
-        return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(a.front())) == 0;
-    };
     std::size_t index = 0;
     for (auto& group : groups) {
         for (auto& prepared : group) {
             for (auto& draw : prepared.instances) {
                 const auto& instance = instances[index++];
                 const auto& staged = prepared.meshes.at(draw.mesh_index).mesh;
-                const auto& current = instance->mesh();
-                if (!instance->visible() || !instance->has_material() ||
-                    staged->deformable() || current->deformable() || current->deformed_bounds() ||
-                    scene.geometry().data()->get_mesh(staged->hash()) != current ||
-                    !same(current->vertices(), staged->vertices()) || !same(current->triangles(), staged->triangles())) return false;
+                if (!instance->visible() || !instance->has_material() || staged != instance->mesh()) return false;
                 if (instance->material()->parameters().alpha_masked) draw.previous_mask = instance->material();
                 const auto transform = instance->o2w();
                 for (int col = 0; col < 4; ++col) {
@@ -675,9 +692,10 @@ VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::
         return result;
     }
 
+    const auto retained = match_static_meshes(scene, groups);
     result.materials_only = can_reuse_geometry(scene, groups, result.instance_count);
     scene.clear_shapes();
-    if (!result.materials_only) scene.geometry().data()->clear_meshes();
+    if (!result.materials_only) scene.geometry().data()->retain_static_meshes(retained);
     Palettes palettes;
     for (auto& group : groups) append_prepared_group(scene, group, result, palettes);
     append_vision_medium_shapes(scene, media);

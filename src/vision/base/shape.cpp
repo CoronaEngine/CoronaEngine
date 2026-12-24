@@ -94,6 +94,7 @@ GPUMesh::GPUMesh(vision::GPUMesh &&other) noexcept
       index_(other.index_) {}
 
 GPUMesh &GPUMesh::operator=(vision::GPUMesh &&other) noexcept {
+    uploaded_key_.reset();
     vertex_buffer_ = std::move(other.vertex_buffer_);
     triangle_buffer_ = std::move(other.triangle_buffer_);
     index_ = other.index_;
@@ -106,6 +107,7 @@ GPUMesh::GPUMesh(const vector<Vertex> &,
 
 void GPUMesh::update_data(Device &device, GpuBindlessArray &bindless,
                           ocarina::uint vert_num, ocarina::uint tri_num) noexcept {
+    uploaded_key_.reset();
     auto v_buffer = device.create_buffer<Vertex>(vert_num, "GPUMesh::vertex_buffer_");
     auto t_buffer = device.create_buffer<Triangle>(tri_num, "GPUMesh::triangle_buffer_");
     vertex_buffer_.set_bindless_array(bindless);
@@ -117,18 +119,22 @@ void GPUMesh::update_data(Device &device, GpuBindlessArray &bindless,
 }
 
 void GPUMesh::upload_vertices_immediately(const vector<vision::Vertex> &vertices) noexcept {
+    uploaded_key_.reset();
     vertex_buffer_.upload_immediately(vertices.data());
 }
 
 void GPUMesh::upload_triangles_immediately(const vector<vision::Triangle> &triangles) noexcept {
+    uploaded_key_.reset();
     triangle_buffer_.upload_immediately(triangles.data());
 }
 
 CommandBatch GPUMesh::upload_triangles(const vector<vision::Triangle> &triangles) noexcept {
+    uploaded_key_.reset();
     return triangle_buffer_.upload(triangles.data());
 }
 
 CommandBatch GPUMesh::upload_vertices(const vector<vision::Vertex> &vertices) noexcept {
+    uploaded_key_.reset();
     return vertex_buffer_.upload(vertices.data());
 }
 
