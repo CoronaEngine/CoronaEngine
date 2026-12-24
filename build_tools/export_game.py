@@ -15,6 +15,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -69,8 +70,13 @@ def host_platform() -> str:
 
 def runtime_executable(platform_name: str | None = None) -> str:
     """Return the engine executable name used by a runtime platform."""
-    if (platform_name or host_platform()).startswith("windows-"):
+    platform = platform_name or host_platform()
+    if platform.startswith("windows-"):
         return "corona_engine.exe"
+    if platform.startswith("macos-"):
+        # CEF's macOS library loader requires the Mach-O executable to live
+        # inside an application bundle; the raw root-level host is not usable.
+        return "corona_engine.app/Contents/MacOS/corona_engine"
     return "corona_engine"
 
 
@@ -317,11 +323,23 @@ def _prepare_runtime(runtime: Path, temp_parent: Path) -> tuple[Path, tempfile.T
                     if not destination.is_relative_to(target.resolve()):
                         raise ExportError(f"运行时 ZIP 包含不安全路径: {member.filename}")
                     destination.parent.mkdir(parents=True, exist_ok=True)
+                    file_type = (member.external_attr >> 16) & 0o170000
+                    permissions = (member.external_attr >> 16) & 0o777
+                    if stat.S_ISLNK(file_type):
+                        link_target = archive.read(member).decode("utf-8")
+                        if not link_target or Path(link_target).is_absolute():
+                            raise ExportError(
+                                f"运行时 ZIP 包含不支持的符号链接: {member.filename}")
+                        resolved_link = (destination.parent / link_target).resolve()
+                        if not resolved_link.is_relative_to(target.resolve()):
+                            raise ExportError(
+                                f"运行时 ZIP 的符号链接逃逸出运行目录: {member.filename}")
+                        destination.symlink_to(link_target)
+                        continue
                     with archive.open(member) as source, destination.open("wb") as output:
                         shutil.copyfileobj(source, output)
-                    mode = (member.external_attr >> 16) & 0o777
-                    if mode:
-                        destination.chmod(mode)
+                    if permissions:
+                        destination.chmod(permissions)
         except (OSError, zipfile.BadZipFile) as error:
             temporary.cleanup()
             raise ExportError(f"无法解压运行时 ZIP {runtime}: {error}") from error
@@ -351,12 +369,13 @@ def _write_launcher(package: Path, platform_name: str) -> None:
         (package / "启动游戏.cmd").write_bytes(content.encode("utf-8"))
         return
     name = "启动游戏.command" if platform_name.startswith("macos-") else "启动游戏.sh"
+    executable = runtime_executable(platform_name)
     content = (
         "#!/usr/bin/env sh\n"
         "set -eu\n"
         "DIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n"
         "cd \"$DIR\"\n"
-        "exec \"$DIR/corona_engine\" --game \"$DIR/game\" \"$@\"\n"
+        f"exec \"$DIR/{executable}\" --game \"$DIR/game\" \"$@\"\n"
     )
     launcher = package / name
     launcher.write_bytes(content.encode("utf-8"))

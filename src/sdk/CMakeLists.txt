@@ -148,7 +148,9 @@ if(CORONA_SDK_SHARED)
     set(_sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:corona_sdk>")
     foreach(_plugin IN LISTS _sdk_plugins)
         add_dependencies(corona_sdk ${_plugin})
-        if(UNIX AND NOT APPLE)
+        if(APPLE)
+            set_property(TARGET ${_plugin} PROPERTY INSTALL_RPATH "@loader_path")
+        elseif(UNIX)
             set_property(TARGET ${_plugin} PROPERTY INSTALL_RPATH "$ORIGIN")
         endif()
         install(TARGETS ${_plugin}
@@ -161,7 +163,9 @@ if(CORONA_SDK_SHARED)
 
     # The native backend is part of corona-gpu-runtime. Slang loads modules
     # dynamically, so the link interface alone cannot describe the deployment.
-    if(UNIX AND NOT APPLE)
+    if(APPLE)
+        set_property(TARGET corona-gpu-runtime PROPERTY INSTALL_RPATH "@loader_path")
+    elseif(UNIX)
         set_property(TARGET corona-gpu-runtime PROPERTY INSTALL_RPATH "$ORIGIN")
     endif()
     install(TARGETS corona-gpu-runtime
@@ -177,9 +181,9 @@ if(CORONA_SDK_SHARED)
                 PATTERN "slang-llvm.dll" EXCLUDE)
     endif()
 
-    if(UNIX AND NOT APPLE)
-        # TARGET_RUNTIME_DLLS only enumerates Windows DLLs. Install the ELF
-        # runtime closure explicitly so the SDK zip stays self-contained.
+    if(UNIX)
+        # TARGET_RUNTIME_DLLS only enumerates Windows DLLs. Install the ELF or
+        # Mach-O runtime closure explicitly so the SDK zip stays self-contained.
         foreach(_runtime_target IN ITEMS
                 corona-hotfix-runtime
                 vision-base
@@ -194,7 +198,11 @@ if(CORONA_SDK_SHARED)
                AND NOT _runtime_type STREQUAL "MODULE_LIBRARY")
                 continue()
             endif()
-            set_property(TARGET ${_runtime_target} PROPERTY INSTALL_RPATH "$ORIGIN")
+            if(APPLE)
+                set_property(TARGET ${_runtime_target} PROPERTY INSTALL_RPATH "@loader_path")
+            else()
+                set_property(TARGET ${_runtime_target} PROPERTY INSTALL_RPATH "$ORIGIN")
+            endif()
             install(TARGETS ${_runtime_target}
                     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
                     LIBRARY DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -203,16 +211,30 @@ if(CORONA_SDK_SHARED)
 
         # Horizon/Slang are imported shared libraries. Their install RPATH is
         # prepared by horizon_package.py; placing them beside the plugins makes
-        # every dependency relocatable via $ORIGIN.
+        # every dependency relocatable via $ORIGIN or @loader_path.
         if(CORONA_HORIZON_PACKAGE_PREFIX)
-            file(GLOB _sdk_horizon_runtime LIST_DIRECTORIES false
-                "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
-                "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+            if(APPLE)
+                file(GLOB _sdk_horizon_runtime LIST_DIRECTORIES false
+                    "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.dylib"
+                    "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.dylib")
+            else()
+                file(GLOB _sdk_horizon_runtime LIST_DIRECTORIES false
+                    "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
+                    "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+            endif()
             if(_sdk_horizon_runtime)
                 install(FILES ${_sdk_horizon_runtime}
                         DESTINATION ${CMAKE_INSTALL_BINDIR}
                         COMPONENT corona-sdk)
             endif()
+        endif()
+        if(APPLE AND TARGET Vulkan::Loader)
+            # Consumers link @rpath/libvulkan.1.dylib; ship the in-tree loader
+            # under that install name beside the other SDK runtime libraries.
+            install(FILES "$<TARGET_FILE:Vulkan::Loader>"
+                    DESTINATION ${CMAKE_INSTALL_BINDIR}
+                    RENAME "libvulkan.1.dylib"
+                    COMPONENT corona-sdk)
         endif()
     endif()
 

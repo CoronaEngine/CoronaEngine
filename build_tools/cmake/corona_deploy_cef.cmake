@@ -120,9 +120,25 @@ elseif(APPLE)
             file(RENAME "${_contents}/MacOS/${_exe_name}" "${_contents}/MacOS/${APP_NAME}")
         endif()
     endif()
-    foreach(_item plugins assets CabbageEditor CoronaEngine.json)
+    # Store the targets relative to Contents/MacOS so the bundle stays
+    # relocatable. Vision dictionaries are loaded from the executable
+    # directory too, so link every deployed module beside them.
+    set(_bundle_links plugins assets CabbageEditor CoronaEngine.json slang)
+    file(GLOB _bundle_modules "${DEST}/*.so")
+    foreach(_module IN LISTS _bundle_modules)
+        get_filename_component(_module_name "${_module}" NAME)
+        list(APPEND _bundle_links "${_module_name}")
+    endforeach()
+    foreach(_item IN LISTS _bundle_links)
         if(EXISTS "${DEST}/${_item}")
-            file(CREATE_LINK "${DEST}/${_item}" "${_contents}/MacOS/${_item}" SYMBOLIC)
+            set(_link "${_contents}/MacOS/${_item}")
+            file(REMOVE "${_link}")
+            execute_process(
+                COMMAND "${CMAKE_COMMAND}" -E create_symlink "../../../${_item}" "${_link}"
+                RESULT_VARIABLE _link_result)
+            if(NOT _link_result EQUAL 0)
+                message(FATAL_ERROR "[Corona:CEF] failed to link ${_item} into the app bundle")
+            endif()
         endif()
     endforeach()
 else()

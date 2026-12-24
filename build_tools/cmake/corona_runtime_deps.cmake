@@ -167,7 +167,11 @@ function(corona_install_runtime_deps target_name)
             # POSIX build find the interpreter at all.
             set(_CORONA_PY_SHARED_COMMANDS)
             if(NOT WIN32)
-                file(GLOB _CORONA_PY_SHARED_LIBS "${_CORONA_PY_ENV_DIR}/lib/libpython*.so*")
+                if(APPLE)
+                    file(GLOB _CORONA_PY_SHARED_LIBS "${_CORONA_PY_ENV_DIR}/lib/libpython*.dylib")
+                else()
+                    file(GLOB _CORONA_PY_SHARED_LIBS "${_CORONA_PY_ENV_DIR}/lib/libpython*.so*")
+                endif()
                 if(_CORONA_PY_SHARED_LIBS)
                     list(APPEND _CORONA_PY_SHARED_COMMANDS
                         COMMAND ${CMAKE_COMMAND} -E make_directory "${_CORONA_PY_RUNTIME_DIR}/lib"

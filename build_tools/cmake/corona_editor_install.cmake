@@ -89,6 +89,11 @@ foreach(_relative IN LISTS _corona_candidates)
     if(_relative MATCHES "^python[^/]*\\.[dD][lL][lL]$")
         set(_skip TRUE)
     endif()
+    if(_corona_platform MATCHES "^macos-" AND _relative STREQUAL "corona_engine")
+        # macOS launches the host from corona_engine.app/Contents/MacOS. The
+        # raw build-tree executable is neither bundle-aware nor needed.
+        set(_skip TRUE)
+    endif()
 
     # Frontend/node_modules is a build-time dependency only. The runtime loads
     # Frontend/dist/index.html; pnpm's junction farm (259 reparse points) must
@@ -145,15 +150,20 @@ endif()
 list(REMOVE_DUPLICATES _corona_payload)
 list(SORT _corona_payload COMPARE STRING CASE INSENSITIVE)
 
-# Native ELF targets were installed with rewritten RUNPATH before this script.
+# Native targets were installed with rewritten search paths before this script.
 # Leave those files intact and hash the installed copies in the manifest.
 set(_corona_preinstalled)
-if(UNIX AND NOT APPLE)
-    # Include the CMake-installed ELF closure in the manifest even when those
+if(UNIX)
+    # Include the CMake-installed native closure in the manifest even when those
     # libraries are not present in the build output directory.
+    set(_corona_installed_patterns "${_corona_dest}/*.so*")
+    if(APPLE)
+        list(APPEND _corona_installed_patterns "${_corona_dest}/*.dylib")
+    else()
+        list(APPEND _corona_installed_patterns "${_corona_dest}/corona_engine")
+    endif()
     file(GLOB _corona_installed_native LIST_DIRECTORIES false
-        "${_corona_dest}/corona_engine"
-        "${_corona_dest}/*.so*")
+        ${_corona_installed_patterns})
     foreach(_absolute IN LISTS _corona_installed_native)
         get_filename_component(_relative "${_absolute}" NAME)
         list(APPEND _corona_payload "${_relative}")
@@ -215,6 +225,17 @@ if(UNIX AND NOT APPLE AND EXISTS "${_corona_dest}/chrome-sandbox")
                     GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endif()
 
+if(_corona_platform MATCHES "^macos-")
+    corona_runtime_prepare_macos_app("${_corona_dest}" "${_corona_output}")
+    corona_runtime_collect_macos_app(_corona_app_payload "${_corona_dest}")
+    foreach(_relative IN LISTS _corona_app_payload)
+        list(APPEND _corona_payload "${_relative}")
+        list(APPEND _corona_preinstalled "${_relative}")
+    endforeach()
+    list(REMOVE_DUPLICATES _corona_payload)
+    list(SORT _corona_payload COMPARE STRING CASE INSENSITIVE)
+endif()
+
 # ------------------------------------------------------------------------------
 # Manifest, version and user-facing documents.
 # ------------------------------------------------------------------------------
@@ -269,6 +290,33 @@ if(_corona_platform STREQUAL "windows-x64")
     string(REPLACE "\n" "\r\n" _corona_launch "${_corona_launch}")
     string(ASCII 239 187 191 _corona_bom)
     file(WRITE "${_corona_dest}/启动 Corona Engine.cmd" "${_corona_bom}${_corona_launch}")
+elseif(_corona_platform MATCHES "^macos-")
+    file(WRITE "${_corona_dest}/README-运行说明.txt"
+        "Corona Engine 编辑器 — macOS 运行说明\n"
+        "================================================================\n"
+        "\n"
+        "一、免安装使用（zip）\n"
+        "  1. 把整个目录解压到可写位置，保持 corona_engine.app 与同目录运行库的相对位置；\n"
+        "  2. 运行 ./启动 Corona Engine.command（或双击），不要在应用包外直接启动裸二进制；\n"
+        "  3. .app 通过相对符号链接访问同目录的 CabbageEditor/、plugins/、assets/、slang/，请保留这些链接。\n"
+        "\n"
+        "二、运行依赖与布局\n"
+        "  - 需要 macOS 12 或更新版本、Apple Silicon，以及支持 Vulkan/MoltenVK 的显卡配置；\n"
+        "  - 必须保留同目录的 .dylib 运行库、.so 插件目录、CabbageEditor/、plugins/、assets/、slang/、locales/；\n"
+        "  - 共享库使用 @loader_path/@rpath 相对查找，应用包可从任意路径解压启动。\n"
+        "\n"
+        "三、排查\n"
+        "  - 启动失败先查看 logs/ 下最新的 *_corona.log；\n"
+        "  - 若提示缺少 Vulkan 设备或 MoltenVK，请安装并配置可用的 Vulkan/MoltenVK 运行库。\n")
+    file(WRITE "${_corona_dest}/启动 Corona Engine.command"
+        "#!/usr/bin/env sh\n"
+        "set -eu\n"
+        "DIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n"
+        "cd \"$DIR\"\n"
+        "exec \"$DIR/corona_engine.app/Contents/MacOS/corona_engine\" \"$@\"\n")
+    file(CHMOD "${_corona_dest}/启动 Corona Engine.command"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+                    GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 else()
     file(WRITE "${_corona_dest}/README-运行说明.txt"
         "Corona Engine 编辑器 — 运行说明\n"

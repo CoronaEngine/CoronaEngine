@@ -277,3 +277,51 @@ def test_export_linux_layout_and_platform_validation(tmp_path, monkeypatch):
     with pytest.raises(export_game.ExportError, match="不支持的运行时平台"):
         export_game.export_game(
             tmp_path / "project", windows_runtime, tmp_path / "rejected")
+
+
+def test_export_macos_uses_app_bundle_executable_and_command_launcher(tmp_path, monkeypatch):
+    monkeypatch.setattr(export_game, "host_platform", lambda: "macos-arm64")
+    runtime = make_runtime(tmp_path, platform_name="macos-arm64")
+    executable = "corona_engine.app/Contents/MacOS/corona_engine"
+    assert export_game.runtime_executable("macos-arm64") == executable
+    assert executable in export_game.runtime_required("macos-arm64")
+
+    out = tmp_path / "WolfDemo-macos-arm64"
+    summary = export_game.export_game(
+        make_project(tmp_path), runtime, out, make_zip=True)
+    assert (out / executable).read_bytes() == f"stub {executable}".encode()
+    launcher = out / "启动游戏.command"
+    assert launcher.is_file()
+    content = launcher.read_text(encoding="utf-8")
+    assert f'exec "$DIR/{executable}" --game "$DIR/game" "$@"' in content
+    assert not (out / "启动游戏.sh").exists()
+    assert not (out / "启动游戏.cmd").exists()
+    if os.name != "nt":
+        assert (out / executable).stat().st_mode & stat.S_IXUSR
+        assert launcher.stat().st_mode & stat.S_IXUSR
+    manifest = json.loads((out / "game.manifest.json").read_text(encoding="utf-8"))
+    assert manifest["engine"]["platform"] == "macos-arm64"
+    with zipfile.ZipFile(summary["archive"]) as bundle:
+        assert f"WolfDemo-macos-arm64/{executable}" in bundle.namelist()
+        assert "WolfDemo-macos-arm64/启动游戏.command" in bundle.namelist()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlinks are not generally available on Windows")
+def test_prepare_runtime_restores_relative_symlinks_from_zip(tmp_path):
+    archive = tmp_path / "runtime.zip"
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("target.txt", "payload")
+        link = zipfile.ZipInfo("app/link.txt")
+        link.create_system = 3  # Unix mode bits are meaningful.
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        output.writestr(link, "../target.txt")
+
+    runtime, cleanup = export_game._prepare_runtime(archive, tmp_path)
+    try:
+        restored = runtime / "app" / "link.txt"
+        assert restored.is_symlink()
+        assert os.readlink(restored) == "../target.txt"
+        assert restored.read_text(encoding="utf-8") == "payload"
+    finally:
+        if cleanup is not None:
+            cleanup.cleanup()
