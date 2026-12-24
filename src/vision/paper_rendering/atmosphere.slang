@@ -6,12 +6,10 @@ static const float PI = 3.141592653589793;
 static const uint2 TRANSMIT = uint2(256, 64);
 static const uint2 MULTI = uint2(32, 32);
 static const uint AP_XY = 32;
-static const uint MOBILE = 1, USE_MS = 2, SUN_DISK = 4, PANORAMA = 8;
-static const uint RAY_MARCH = 16, GEOMETRY = 32, SHADOW = 64;
+static const uint2 SKY_SIZE = uint2(200, 100);
+static const uint AP_SLICES = 32, VIEW_STEPS = 30;
+static const uint GEOMETRY = 32, SHADOW = 64;
 bool active(uint flag) { return (pc.dims.z & flag) != 0; }
-uint2 skyExtent() { return active(MOBILE) ? uint2(96, 50) : uint2(200, 100); }
-uint apSlices() { return active(MOBILE) ? 16 : 32; }
-uint viewSteps() { return active(MOBILE) ? 8 : 30; }
 
 struct Planet {
     float ground, top, hr, hm;
@@ -201,11 +199,8 @@ Result integrate(Planet p, float3 view, float limit, uint count, bool drawGround
         Medium m = sampleMedium(p,h);
         float3 tau = m.extinction*ds, tr = exp(-tau);
         float3 single = (m.rayleigh*pr + m.mie*pm)*solarT(p,radius,muS)*localVisibility(t*view);
-        float3 multi = 0;
-        if (active(USE_MS)) {
-            float2 uv = saturate(float2(0.5+0.5*muS,h/(p.top-p.ground)));
-            multi = (m.rayleigh+m.mie)*bilinear(pc.tex0.y,uv*float2(MULTI-1),MULTI).xyz;
-        }
+        float2 uv = saturate(float2(0.5+0.5*muS,h/(p.top-p.ground)));
+        float3 multi = (m.rayleigh+m.mie)*bilinear(pc.tex0.y,uv*float2(MULTI-1),MULTI).xyz;
         result.L += result.T * (single+multi) * weight(tau,tr,ds);
         result.T *= tr;
     }
@@ -221,7 +216,7 @@ float3 horizontalSun() {
 float horizonAngle(Planet p) { return acos(horizonCos(p, p.ground+pc.a.w)); }
 [numthreads(8,8,1)]
 void skyView(uint3 id : SV_DispatchThreadID) {
-    uint2 size = skyExtent();
+    uint2 size = SKY_SIZE;
     if (any(id.xy >= size)) return;
     Planet p = planet();
     // Both sides of the true, altitude-dependent horizon get a separate half
@@ -233,7 +228,7 @@ void skyView(uint3 id : SV_DispatchThreadID) {
     float3 h = horizontalSun();
     float3 azimuth = cos(phi)*h + sin(phi)*float3(-h.z,0,h.x);
     float3 view = azimuth*sin(zenith) + float3(0,cos(zenith),0);
-    Result r = integrate(p,view,1e8,viewSteps(),true);
+    Result r = integrate(p,view,1e8,VIEW_STEPS,true);
     write4(pc.tex0.z,pixel(id.xy,size.x),float4(r.L,1.0));
 }
 
@@ -247,7 +242,7 @@ float3 cameraRay(float2 uv) {
 void aerialPerspective(uint3 id : SV_DispatchThreadID) {
     float3 view = cameraRay((float2(id.xy)+0.5)/AP_XY);
     // Concentrate samples near the camera while retaining the full depth range.
-    float slice = float(id.z+1) / apSlices();
+    float slice = float(id.z+1) / AP_SLICES;
     float distance = pc.d.x * slice * slice;
     // Extend the last valid direction into cells below the planet. Otherwise
     // bilinear filtering mixes metre-long ground hits into kilometre-long
@@ -264,13 +259,13 @@ void aerialPerspective(uint3 id : SV_DispatchThreadID) {
         view.y = minY + 1e-6;
         view.xz = azimuth*safeSqrt(1.0-view.y*view.y);
     }
-    Result r = integrate(p,view,distance,viewSteps(),false);
+    Result r = integrate(p,view,distance,VIEW_STEPS,false);
     write4(pc.tex0.w,id.z*AP_XY*AP_XY+pixel(id.xy,AP_XY),float4(r.L,dot(r.T,float3(1.0/3.0))));
 }
 
 float4 lookupAP(float2 uv, float distance) {
-    float z = sqrt(saturate(distance/pc.d.x))*apSlices();
-    uint hi = min(uint(z)+1,apSlices());
+    float z = sqrt(saturate(distance/pc.d.x))*AP_SLICES;
+    uint hi = min(uint(z)+1,AP_SLICES);
     uint lo = hi-1;
     float2 pixelXY = uv*AP_XY-0.5;
     float4 a = lo == 0 ? float4(0,0,0,1) :
@@ -281,7 +276,7 @@ float4 lookupAP(float2 uv, float distance) {
 }
 
 float3 lookupSky(Planet p, float3 view) {
-    uint2 size = skyExtent();
+    uint2 size = SKY_SIZE;
     float hz = horizonAngle(p);
     float offset = acos(clamp(view.y,-1.0,1.0))-hz;
     float v = sign(offset)*sqrt(abs(offset)/(offset<0 ? hz : PI-hz));
@@ -302,7 +297,7 @@ void compositeSky(uint3 id : SV_DispatchThreadID) {
     // Match the actual primary sample position before temporal reconstruction.
     if (active(GEOMETRY)) uv += jitter(read4(pc.tex1.z,i))/float2(size);
     float3 view = cameraRay(uv);
-    if (active(PANORAMA)) {
+    if (!active(GEOMETRY)) {
         float phi = 2.0*PI*uv.x, theta = PI*uv.y;
         view = float3(cos(phi)*sin(theta),cos(theta),sin(phi)*sin(theta));
     }
@@ -313,16 +308,16 @@ void compositeSky(uint3 id : SV_DispatchThreadID) {
         color = read4(pc.tex1.y,i).xyz;
         dist = read4(pc.tex1.z,i).w * pc.d.z;
     }
-    bool perPixel = active(RAY_MARCH) || active(SHADOW) || pc.a.w >= p.top-p.ground;
+    bool perPixel = active(SHADOW) || pc.a.w >= p.top-p.ground;
     if (dist > 0) {
-        float sliceKm = pc.d.x / float(apSlices()*apSlices());
+        float sliceKm = pc.d.x / float(AP_SLICES*AP_SLICES);
         float upper = floor(sqrt(dist/sliceKm))+1.0;
         // A froxel beyond the ground stores an already clipped integral.
         // Interpolating it as a full interval would attenuate the air twice.
         bool clipped = view.y < 0 && clipRay(p,p.ground+pc.a.w,view.y,upper*upper*sliceKm).ground;
         if (perPixel || dist>pc.d.x || clipped || dist<sliceKm) {
             uint steps = perPixel || dist>pc.d.x ? pc.dims.w :
-                         min(viewSteps(), max(2u, 2u*uint(upper)));
+                         min(VIEW_STEPS, max(2u, 2u*uint(upper)));
             Result r = integrate(p,view,dist,steps,false);
             color = color * r.T + pc.d.y * r.L;
         } else {
@@ -339,11 +334,11 @@ void compositeSky(uint3 id : SV_DispatchThreadID) {
             ground = r.ground;
         } else {
             color = lookupSky(p,view);
-            if (active(SUN_DISK)) T = solarT(p,p.ground+pc.a.w,view.y);
+            if (active(GEOMETRY)) T = solarT(p,p.ground+pc.a.w,view.y);
         }
         color *= pc.d.y;
         // The high-frequency disk uses the directional light, not the sky gain.
-        if (active(SUN_DISK) && !ground) {
+        if (active(GEOMETRY) && !ground) {
             const float radius = 0.004675;
             float angularDistance = length(view-pc.a.xyz);
             float halfPixel = min(radius*0.95, pc.b.w/size.y);

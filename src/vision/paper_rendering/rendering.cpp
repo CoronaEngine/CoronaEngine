@@ -25,8 +25,6 @@ static_assert(sizeof(Root) == 128 && offsetof(Root, a) == 64);
 
 struct AtmosphereTables {
     HardwareBuffer transmittance, multiple_scattering, sky_view, aerial_perspective;
-    Extent sky_size;
-    uint32_t slices{};
 };
 
 struct Bind {
@@ -97,7 +95,7 @@ void validate(const AtmosphereParameters& p, const SkyView& v) {
             "Invalid atmosphere material");
     require(valid(v.altitude_km) && positive(v.tan_half_fov_y) && valid(v.illuminance) && positive(v.aerial_km) &&
                 positive(v.km_per_unit) && v.march_steps >= 1 && v.march_steps <= 1024 &&
-                (!v.solar_irradiance || std::ranges::all_of(*v.solar_irradiance, valid)),
+                std::ranges::all_of(v.solar_irradiance, valid),
             "Invalid atmosphere view");
 }
 
@@ -108,13 +106,6 @@ uint32_t Extent::pixels() const {
                 height <= 65535u * 8,
             "Invalid rendering extent");
     return width * height;
-}
-Extent Extent::scaled(uint32_t factor) const {
-    require(factor > 0 && factor <= 2, "Supported scales are 1 and 2");
-    (void)pixels();
-    Extent s{width * factor, height * factor};
-    (void)s.pixels();
-    return s;
 }
 
 struct Atmosphere::State {
@@ -137,21 +128,19 @@ void Atmosphere::record(Commands& cmds, const AtmosphereParameters& p, const Sky
     check(output, size.pixels());
     if (surface) {
         checkFrame(*surface);
-        require(surface->size == size && !view.panorama && output != surface->color && output != surface->guides,
+        require(surface->size == size && output != surface->color && output != surface->guides,
                 "Invalid aerial perspective surface");
     }
     if (shadow) {
         check(shadow->depth, shadow->size.pixels(), 4);
-        require(!view.panorama && valid(shadow->bias), "Invalid shadow view");
+        require(surface && valid(shadow->bias), "Invalid shadow view");
     }
     auto& s = *state_;
     auto& t = s.tables;
     Root root;
     root.width = size.width;
     root.height = size.height;
-    root.flags = uint32_t(view.mobile) | (view.multiple_scattering ? 2u : 0u) | (view.sun_disk ? 4u : 0u) |
-                 (view.panorama ? 8u : 0u) | (view.ray_march ? 16u : 0u) | (surface ? 32u : 0u) |
-                 (shadow ? 64u : 0u);
+    root.flags = (surface ? 32u : 0u) | (shadow ? 64u : 0u);
     root.steps = view.march_steps;
     root.a = vec4(unit(view.sun), view.altitude_km);
     const auto f = unit(view.forward);
@@ -164,7 +153,7 @@ void Atmosphere::record(Commands& cmds, const AtmosphereParameters& p, const Sky
     root.d = {view.aerial_km, view.illuminance, view.km_per_unit, 0};
 
     const bool changed = !s.material_valid || p != s.material;
-    const Vec3 disk = view.solar_irradiance.value_or(Vec3{view.illuminance, view.illuminance, view.illuminance});
+    const auto& disk = view.solar_irradiance;
     if (changed || shadow || disk != s.disk) {
         std::array<Vec4, 9> data{{{p.ground_km, p.top_km, p.rayleigh_height_km, p.mie_height_km},
                                   vec4(p.rayleigh, p.mie),
@@ -189,27 +178,21 @@ void Atmosphere::record(Commands& cmds, const AtmosphereParameters& p, const Sky
         s.material = p;
         s.material_valid = true;
     }
-    const bool per_pixel = view.ray_march || shadow || view.altitude_km >= p.top_km - p.ground_km;
-    const bool sun_changed = changed || s.prior.a != root.a || ((s.prior.flags ^ root.flags) & 3u);
+    const bool per_pixel = shadow || view.altitude_km >= p.top_km - p.ground_km;
+    const bool sun_changed = changed || s.prior.a != root.a;
     if (sun_changed) s.sky_valid = s.ap_valid = false;
     if (s.prior.b != root.b || s.prior.c != root.c || s.prior.d[0] != root.d[0]) s.ap_valid = false;
 
     if (!per_pixel && !s.sky_valid) {
-        const Extent sky = view.mobile ? Extent{96, 50} : Extent{200, 100};
-        if (sky != t.sky_size) {
-            t.sky_view = allocate(sky.pixels());
-            t.sky_size = sky;
-        }
+        constexpr Extent sky{200, 100};
+        if (!t.sky_view) t.sky_view = allocate(sky.pixels());
         append(cmds, s.sky, root, groups(sky),
                {{0, t.transmittance}, {1, t.multiple_scattering}, {2, t.sky_view, Use::Write}, {7, s.params}});
         s.sky_valid = true;
     }
     if (!per_pixel && surface && !s.ap_valid) {
-        uint32_t slices = view.mobile ? 16u : 32u;
-        if (t.slices != slices) {
-            t.aerial_perspective = allocate(32 * 32 * slices);
-            t.slices = slices;
-        }
+        constexpr uint32_t slices = 32;
+        if (!t.aerial_perspective) t.aerial_perspective = allocate(32 * 32 * slices);
         append(cmds, s.aerial, root, groups({32, 32}, slices),
                {{0, t.transmittance},
                 {1, t.multiple_scattering},
@@ -238,20 +221,19 @@ struct MobFGSR::State {
     Frame frames[2]{};
     Buffer sr_frames[2];
     Buffer lut, z_buffer, winners, motion;
-    MobOptions options;
-    Extent input{};
+    Extent input{}, output{};
     uint32_t current{}, count{};
     bool velocity_valid[2]{};
 
     Root parameters() const {
-        const auto& opt = options;
         Root root;
         root.width = input.width;
         root.height = input.height;
-        root.flags = uint32_t(opt.upscale) | (count > 1 ? 4u : 0u) | (opt.literal_eq2 ? 8u : 0u) |
-                     (!velocity_valid[current ^ 1] ? 16u : 0u);
-        root.a = {0, opt.td, opt.tb, opt.b};
-        root.b = {opt.depth_scale, opt.a, 0, 0};
+        root.flags = (count > 1 ? 4u : 0u) | (!velocity_valid[current ^ 1] ? 16u : 0u);
+        // Midpoint, depth and luminance thresholds, reconstruction weight.
+        root.a = {0.5f, 0.0028f, 0.13f, 0.81f};
+        root.b = {1.f, 0.34f, 0, 0};
+        root.c = {float(output.width), float(output.height), 0, 0};
         return root;
     }
 };
@@ -259,29 +241,23 @@ struct MobFGSR::State {
 MobFGSR::MobFGSR() : state_(std::make_unique<State>()) {}
 MobFGSR::~MobFGSR() = default;
 
-void MobFGSR::reset() {
-    state_->count = 0;
-}
 bool MobFGSR::ready() const {
     return state_->count >= 2;
 }
-Extent MobFGSR::output_size() const {
-    return state_->count ? state_->input.scaled(state_->options.upscale ? 2u : 1u) : Extent{};
-}
-Buffer MobFGSR::push(Commands& cmds, const Frame& frame, const MobOptions& opt, bool cut) {
+Buffer MobFGSR::push(Commands& cmds, const Frame& frame, Extent output, bool cut) {
     checkFrame(frame);
-    require(valid(opt.a) && opt.a <= 1 && valid(opt.b) && opt.b <= 1 && valid(opt.td) && valid(opt.tb) &&
-                positive(opt.depth_scale),
-            "Invalid Mob-FGSR parameters");
-    auto& s = *state_;
     const auto n = frame.size.pixels();
-    const bool resize = s.input != frame.size || s.options.upscale != opt.upscale;
-    if (cut || resize || opt != s.options) reset();
+    const auto pixels = output.pixels();
+    require(frame.size == Extent{(output.width + 1) / 2, (output.height + 1) / 2},
+            "Mob-FGSR expects a half-resolution input");
+    auto& s = *state_;
+    const bool resize = s.input != frame.size || s.output != output;
+    if (cut || resize) s.count = 0;
     if (resize) {
-        auto output = frame.size.scaled(opt.upscale ? 2 : 1);
+        s.output = output;
         for (int i = 0; i < 2; ++i) {
             s.frames[i] = {frame.size, allocate(n), allocate(n)};
-            s.sr_frames[i] = opt.upscale ? allocate(output.pixels()) : Buffer{};
+            s.sr_frames[i] = allocate(pixels);
         }
         s.z_buffer = {};
         s.winners = {};
@@ -292,7 +268,6 @@ Buffer MobFGSR::push(Commands& cmds, const Frame& frame, const MobOptions& opt, 
         s.lut = allocate(32 * 32 * 16, 4);
         cmds.push_back(Buffer::upload(sizeof(shader::mobWeights), shader::mobWeights).copyTo(s.lut));
     }
-    s.options = opt;
     s.current ^= 1;
     s.count = std::min(s.count + 1, 2u);
     const auto k = s.current;
@@ -303,8 +278,7 @@ Buffer MobFGSR::push(Commands& cmds, const Frame& frame, const MobOptions& opt, 
     // on the same GPU queue, including depth and motion from the same I-frame.
     cmds.push_back(frame.color.copyTo(cur.color, 0, 0, n * 16u));
     cmds.push_back(frame.guides.copyTo(cur.guides, 0, 0, n * 16u));
-    if (!opt.upscale) return cur.color;
-    append(cmds, s.sr, s.parameters(), groups(output_size()),
+    append(cmds, s.sr, s.parameters(), groups(output),
            {{1, prev.guides},
             {2, cur.color},
             {3, cur.guides},
@@ -314,31 +288,22 @@ Buffer MobFGSR::push(Commands& cmds, const Frame& frame, const MobOptions& opt, 
     return s.sr_frames[k];
 }
 
-bool MobFGSR::generate(Commands& cmds, Prediction prediction, float alpha, const Buffer& output) {
-    require(state_->count > 0, "Push an I-frame before requesting a prediction");
-    require(alpha > 0 && alpha < 1, "Prediction alpha must lie in (0,1)");
-    const auto size = output_size();
-    check(output, size.pixels());
+void MobFGSR::interpolate(Commands& cmds, const Buffer& output) {
+    require(ready(), "Interpolation requires two real frames");
     auto& s = *state_;
+    check(output, s.output.pixels());
     const auto k = s.current;
     const auto& cur = s.frames[k];
     const auto& prev = s.frames[k ^ 1];
-    require(
-        output != cur.color && output != prev.color && output != s.sr_frames[k] && output != s.sr_frames[k ^ 1],
-        "Never overwrite an I-frame with a prediction");
-    if (!ready()) {
-        cmds.push_back((s.options.upscale ? s.sr_frames[k] : cur.color).copyTo(output));
-        return false;
-    }
+    require(output != cur.color && output != prev.color && output != s.sr_frames[k] && output != s.sr_frames[k ^ 1],
+            "Never overwrite an I-frame with a prediction");
     if (!s.z_buffer) {
         const auto n = s.input.pixels();
         s.z_buffer = allocate(n, 4);
         s.winners = allocate(n, 4);
         s.motion = allocate(n);
     }
-    Root root = s.parameters();
-    root.a[0] = alpha;
-    if (prediction == Prediction::Extrapolate) root.flags |= 2u;
+    const Root root = s.parameters();
     const auto lr = groups(s.input);
     cmds.push_back(s.z_buffer.fill(0xff));
     cmds.push_back(s.winners.fill(0xff));
@@ -347,18 +312,14 @@ bool MobFGSR::generate(Commands& cmds, Prediction prediction, float alpha, const
            {{1, prev.guides}, {3, cur.guides}, {4, s.z_buffer}, {5, s.winners, Use::ReadWrite}});
     append(cmds, s.refine, root, lr,
            {{1, prev.guides}, {3, cur.guides}, {4, s.z_buffer}, {5, s.winners}, {6, s.motion, Use::Write}});
-    append(cmds, s.warp, root, groups(size),
-           {{0, prev.color},
-            {1, prev.guides},
+    append(cmds, s.warp, root, groups(s.output),
+           {{1, prev.guides},
             {2, cur.color},
             {3, cur.guides},
-            {5, s.winners},
             {6, s.motion},
             {7, output, Use::Write},
             {8, s.lut},
-            {9, s.sr_frames[k ^ 1]},
-            {10, s.sr_frames[k]}});
-    return true;
+            {9, s.sr_frames[k ^ 1]}});
 }
 
 }  // namespace vision::papers

@@ -8,10 +8,14 @@
 
 namespace Corona::Systems::Vision {
 
-void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera, unsigned render_divisor) {
+void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera) {
+    sync_vision_camera(pipeline, camera, camera.width, camera.height);
+}
+
+void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera, unsigned width, unsigned height) {
     auto& sensor = pipeline.scene().sensor();
     auto state = make_vision_camera_state(camera);
-    if (render_divisor == 2) state.resolution = state.resolution / 2u;
+    state.resolution = ocarina::make_uint2(std::max(width, 1u), std::max(height, 1u));
     bool invalidate = false;
     if (ocarina::any(pipeline.resolution() != state.resolution)) {
         pipeline.change_resolution(state.resolution);

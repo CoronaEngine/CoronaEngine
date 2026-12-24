@@ -4,7 +4,6 @@
 #include <array>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <vector>
 
 namespace vision::papers {
@@ -17,7 +16,6 @@ struct Extent {
     uint32_t width{}, height{};
     bool operator==(const Extent&) const = default;
     [[nodiscard]] uint32_t pixels() const;
-    [[nodiscard]] Extent scaled(uint32_t factor) const;
 };
 
 // Unpremultiplied linear RGB, alpha ignored. Guide layout is shared by both
@@ -57,18 +55,14 @@ struct SkyView {
     float illuminance = 1;
     float aerial_km = 32, km_per_unit = 0.001f;
     uint32_t march_steps = 64;
-    bool mobile = false, multiple_scattering = true, sun_disk = true;
-    bool panorama = false, ray_march = false;
-    // Direct solar irradiance before atmospheric attenuation. Defaults to the
-    // same white source as the scattered light for a standalone sky.
-    std::optional<Vec3> solar_irradiance;
+    Vec3 solar_irradiance{};
 };
 
 class Atmosphere {
    public:
     Atmosphere();
     ~Atmosphere();
-    // Omit surface for a sky-only render. The output must not alias the input.
+    // Omit surface to bake a panorama without the directional sun. The output must not alias the input.
     void record(Commands&, const AtmosphereParameters&, const SkyView&, Extent, const HardwareBuffer& output,
                 const Frame* surface = nullptr, const SunShadow* shadow = nullptr);
 
@@ -77,29 +71,16 @@ class Atmosphere {
     std::unique_ptr<State> state_;
 };
 
-enum class Prediction { Interpolate, Extrapolate };
-struct MobOptions {
-    bool upscale = true, literal_eq2 = false;
-    float td = 0.0028f, tb = 0.13f, a = 0.34f, b = 0.81f;
-    float depth_scale = 1;  // D = distance / (distance + depth_scale)
-    bool operator==(const MobOptions&) const = default;
-};
-
 class MobFGSR {
    public:
     MobFGSR();
     ~MobFGSR();
-    // Retain two I-frames. Resizing, a new option set, or a camera cut starts
-    // new history. Returned buffer is valid until the next push/reset.
-    [[nodiscard]] HardwareBuffer push(Commands&, const Frame&, const MobOptions&, bool cut = false);
-    // Output must be caller-owned. Supports multiple alpha values between pushes.
-    // False on the first frame: a copy of the current I-frame is emitted instead.
-    bool generate(Commands&, Prediction, float alpha, const HardwareBuffer& output);
+    // Retain two real frames. Rebuild history on a camera cut or size change.
+    [[nodiscard]] HardwareBuffer push(Commands&, const Frame&, Extent output, bool cut);
+    void interpolate(Commands&, const HardwareBuffer& output);
     [[nodiscard]] bool ready() const;
 
    private:
-    [[nodiscard]] Extent output_size() const;
-    void reset();
     struct State;
     std::unique_ptr<State> state_;
 };

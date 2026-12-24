@@ -9,7 +9,6 @@
 #include "base/illumination/directional_light.h"
 #include "base/import/node_desc.h"
 #include "base/mgr/pipeline.h"
-#include "paper_rendering/settings.h"
 #include "vision_environment_adapter.h"
 
 namespace Corona::Systems::Vision {
@@ -30,7 +29,6 @@ namespace {
 
 VisionLightingMode vision_lighting_mode(const EnvironmentDevice& env) noexcept {
     if (env.authored_lighting) return VisionLightingMode::Authored;
-    if (!::vision::papers::settings().atmosphere) return VisionLightingMode::None;
     return std::isfinite(env.sky_intensity) && env.sky_intensity > 0.f
                ? VisionLightingMode::Atmosphere
                : VisionLightingMode::None;

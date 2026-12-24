@@ -3,9 +3,6 @@
 //
 
 #include "frame_buffer.h"
-#ifdef CORONA_PAPER_RENDERING
-#include "paper_rendering/settings.h"
-#endif
 #include "base/mgr/pipeline.h"
 #include "core/util/switch_profile.h"
 #include <unordered_map>
@@ -267,12 +264,8 @@ void FrameBuffer::compile_compute_geom() noexcept {
     TSensor &camera = scene().sensor();
     TSampler &sampler = renderer().sampler();
     TLightSampler &light_sampler = renderer().light_sampler();
-#ifdef CORONA_PAPER_RENDERING
-    const bool write_guides = papers::settings().enabled() && impl_type() == "normal";
+    const bool write_guides = impl_type() == "normal";
     Kernel kernel = [&](Var<GBufferParam> param, BufferVar<float4> guides) {
-#else
-    Kernel kernel = [&](Var<GBufferParam> param) {
-#endif
         auto &frame_index = param.frame_index;
         auto &vbuffer = param.visibility_buffer;
         auto &motion_vectors = param.motion_vectors;
@@ -282,14 +275,11 @@ void FrameBuffer::compile_compute_geom() noexcept {
         RenderEnv render_env;
         render_env.initial(sampler, frame_index, spectrum());
         Uint2 pixel = dispatch_idx().xy();
-        // Independent subpixel phases break the regular lattice that aliases
-        // fine geometry into coherent bands. This ray also owns the guides.
         sampler->set_seed(pixel, frame_index, Dimension::Camera);
         camera->load_data();
 
         SensorSample ss = sampler->sensor_sample(pixel, camera->filter(), param.camera_jitter != 0u);
-#ifdef CORONA_PAPER_RENDERING
-        if (write_guides && papers::settings().upscale) {
+        if (write_guides) {
             // The 4x4 resampler looks up a single offset for the footprint.
             // Keep a coherent lattice across pixels and visit all four HR
             // phases. Respect integrators that require center primary rays.
@@ -299,7 +289,6 @@ void FrameBuffer::compile_compute_geom() noexcept {
                         select(param.camera_jitter != 0u, make_float2(dx,dy), make_float2(0.f));
             ss.filter_weight = 1.f;
         }
-#endif
 
         sampler->set_seed(pixel, frame_index, 0);
 
@@ -314,15 +303,11 @@ void FrameBuffer::compile_compute_geom() noexcept {
 
         Float2 motion_vec = make_float2(0.f);
         Float depth_motion = 0.f;
-#ifdef CORONA_PAPER_RENDERING
         Float distance = 0.f;
-#endif
 
         $if(hit->is_hit()) {
             Interaction it = pipeline()->geometry().compute_surface_interaction(hit, rs.ray, true);
-#ifdef CORONA_PAPER_RENDERING
             if (write_guides) distance = length(it.pos - ray_data->origin());
-#endif
             for (auto &cb : gbuffer_callbacks_) {
                 cb.lock()->compute_GBuffer(rs, it);
             }
@@ -334,7 +319,6 @@ void FrameBuffer::compile_compute_geom() noexcept {
         };
         motion_vectors.write(dispatch_id(), motion_vec);
         param.motion_depth.write(dispatch_id(), depth_motion);
-#ifdef CORONA_PAPER_RENDERING
         if (write_guides) {
             // Preserve the denoiser's own motion/depth-difference buffers.
             // Sky rotation uses the previous eye, so translation contributes zero.
@@ -350,7 +334,6 @@ void FrameBuffer::compile_compute_geom() noexcept {
             Float packed = select(param.camera_jitter != 0u, 1.f + bits.x + 2048.f * bits.y, 0.f);
             guides.write(dispatch_id(), make_float4(mv, packed, distance));
         }
-#endif
     };
     compute_geom_ = device().compile(kernel, "rt_geom");
     compute_geom_.prewarm_compute();
@@ -387,14 +370,10 @@ CommandBatch FrameBuffer::compute_hit(uint frame_index, uint2 pixel) const noexc
 
 CommandBatch FrameBuffer::compute_geom(const vision::GBufferParam &param) const noexcept {
     CommandBatch ret;
-#ifdef CORONA_PAPER_RENDERING
-    const auto storage = screen_storage_.find(papers::guide_name);
+    const auto storage = screen_storage_.find(motion_guides);
     const auto guides = storage == screen_storage_.end()
         ? rt_buffer().descriptor() : storage->second.buffer.view_as<float4>().descriptor();
     ret << compute_geom_(param, guides).dispatch(resolution());
-#else
-    ret << compute_geom_(param).dispatch(resolution());
-#endif
     return ret;
 }
 
@@ -640,11 +619,9 @@ void FrameBuffer::prepare_motion_history() noexcept {
     // GBuffer overwrites every pixel. Reuse the allocation made by prepare()
     // or update_resolution(), including when invalidating geometry history.
     auto_manage_motion_depth(true);
-#ifdef CORONA_PAPER_RENDERING
-    if (papers::settings().enabled() && impl_type() == "normal") {
-        (void)prepare_screen_storage(papers::guide_name, make_uint2(1u), sizeof(float4));
+    if (impl_type() == "normal") {
+        (void)prepare_screen_storage(motion_guides, make_uint2(1u), sizeof(float4));
     }
-#endif
     auto resource = pipeline()->geometry().gpu_resource();
     auto &data = resource->data();
     auto &snapshot = motion_snapshot_;
