@@ -7,7 +7,7 @@
 #include "interactive_runtime_switches.h"
 #include "base/sensor/photosensory.h"
 #include "base/color/spectrum.h"
-#include "window/window.h"
+#include "window/GUI/window.h"
 #include "hotfix_runtime/engine_hotfix.h"
 #include <memory>
 

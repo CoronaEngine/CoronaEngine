@@ -184,7 +184,6 @@ if(CORONA_SDK_SHARED)
                 corona-hotfix-runtime
                 vision-base
                 vision-math
-                vision-window
                 vision-UI
                 vision-integrator-ReSTIR)
             if(NOT TARGET ${_runtime_target})

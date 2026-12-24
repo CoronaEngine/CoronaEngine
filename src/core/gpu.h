@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Horizon.h>
+#include <core/gpu_audit.h>
 
 #include <atomic>
 #include <deque>
@@ -69,6 +70,12 @@ class Queue {
         if (s.data) s.data->finish();
     }
     static void wait_idle(const Submission& s) { wait_completed(s); }
+    // A producer can still hold our read receipt after this queue retires.
+    // Release deferred command resources here, on the owning thread.
+    void drain() {
+        for (const auto& submission : in_flight_) wait_completed(submission);
+        in_flight_.clear();
+    }
     Stream operator<<(::HardwareExecutor::Command c) {
         auto s = stream();
         s << std::move(c);
@@ -93,6 +100,7 @@ inline Submission Stream::operator<<(Commit batch) {
     // Hand off before the first native submit. A later queue operation or
     // wait can fail while the new batch is already executing.
     state->retained = std::make_shared<Owners>(std::move(batch.retained));
+    Audit::record_commit();
     state->executor.commit(state->retained);
     Submission result{++serial, state};
     queue_.in_flight_.push_back(result);

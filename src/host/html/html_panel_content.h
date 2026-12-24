@@ -2,6 +2,9 @@
 
 #include <host/panels/panel_content.h>
 
+#include <memory>
+#include <string>
+
 namespace Corona::Html {
 
 class HtmlService;

@@ -1,19 +1,14 @@
 #pragma once
 
-#include <compare>
+#include <systems/common/cpu_ui_frame.h>
+
 #include <cstdint>
 #include <string>
 #include <variant>
 
 namespace Corona::Panels {
 
-// Slots can be reused. Always match both fields, including for late events.
-struct ViewId {
-    std::uint32_t slot = 0;
-    std::uint64_t generation = 0;
-    auto operator<=>(const ViewId&) const = default;
-    explicit operator bool() const { return generation != 0; }
-};
+using ViewId = UiViewId;
 
 // Value payloads only. No borrowed text, device handles or provider-specific flags.
 struct Modifiers {

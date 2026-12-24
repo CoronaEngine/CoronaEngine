@@ -24,6 +24,5 @@
     update()
   })
   // Make the route observable in the CPU frame before testing input.
-  if (location.hash === '#/MainPage') document.body.style.background = 'red'
-  if (location.hash === '#/Panel/camera') document.body.style.background = 'blue'
+  if (location.hash === '#/MainPage') document.body.style.background = innerHeight === 81 ? 'blue' : 'red'
 </script>

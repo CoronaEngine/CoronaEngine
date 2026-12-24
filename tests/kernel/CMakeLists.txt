@@ -59,6 +59,13 @@ add_test(NAME SystemsThreadTests
 # 时间敏感：单跑稳定，全量并发时偶发超时，CI 可排除。
 set_tests_properties(SystemsThreadTests PROPERTIES LABELS "flaky")
 
+add_executable(corona_gpu_audit_tests test_gpu_audit.cpp)
+target_link_libraries(corona_gpu_audit_tests PRIVATE CoronaEngineKernel)
+add_test(NAME GpuAuditTests COMMAND corona_gpu_audit_tests)
+set_tests_properties(GpuAuditTests PROPERTIES ENVIRONMENT "CORONA_GPU_AUDIT=1" TIMEOUT 30)
+add_test(NAME GpuAuditDisabledTests COMMAND corona_gpu_audit_tests --disabled)
+set_tests_properties(GpuAuditDisabledTests PROPERTIES ENVIRONMENT "CORONA_GPU_AUDIT=0" TIMEOUT 30)
+
 # 跨线程交互原语：入站命令队列（P0）
 add_executable(corona_command_buffer_tests
     test_command_buffer.cpp

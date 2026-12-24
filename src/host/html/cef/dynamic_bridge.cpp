@@ -469,37 +469,6 @@ void pick_path(const std::string& title, const std::string& filters, bool folder
     }
 }
 
-class CreatePanelTask final : public CefTask {
-   public:
-    CreatePanelTask(std::string kind, int source) : kind_(std::move(kind)), source_(source) {}
-    void Execute() override { request_editor_panel(std::move(kind_), source_); }
-
-   private:
-    std::string kind_;
-    int source_;
-    IMPLEMENT_REFCOUNTING(CreatePanelTask);
-};
-
-void create_editor_panel(const std::string& kind) {
-    if (!cef_runtime_initialized()) {
-        throw std::runtime_error("editor.create_panel: CEF is not initialized");
-    }
-    if (CefCurrentlyOn(TID_UI)) {
-        request_editor_panel(kind, 0);
-    } else {
-        // Preserve the originating browser across the renderer -> UI hop.
-        // Native registry invocations have no current V8 context.
-        int source = 0;
-        if (CefCurrentlyOn(TID_RENDERER) && CefV8Context::InContext()) {
-            const auto context = CefV8Context::GetCurrentContext();
-            const auto browser = context ? context->GetBrowser() : nullptr;
-            if (!browser) return;
-            source = browser->GetIdentifier();
-        }
-        CefPostTask(TID_UI, new CreatePanelTask(kind, source));
-    }
-}
-
 class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
    public:
     void OnBrowserCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefDictionaryValue>) override {
@@ -556,9 +525,6 @@ Reflection::RegistrationResult register_editor_ui_functions(Reflection::Registry
         .param("title", std::string{})
         .param("filters", std::string{})
         .param("folder", false)
-        .expose_to_scripts();
-    batch.function("editor.create_panel", &create_editor_panel)
-        .param("kind", std::string{})
         .expose_to_scripts();
     return registry.commit(std::move(batch));
 }

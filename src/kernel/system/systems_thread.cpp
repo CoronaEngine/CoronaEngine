@@ -4,6 +4,7 @@
  */
 
 #include <kernel/system/systems_thread.h>
+#include <future>
 
 #include <algorithm>
 #include <chrono>
@@ -23,6 +24,8 @@ namespace Corona::Kernel {
 namespace {
 
 using Clock = std::chrono::steady_clock;
+
+thread_local DagObserver current_observer{};
 
 /// 每这么多 tick 打一次逐节点统计：120Hz 下约 5s，与 UiSystem 的 [UI/Frame] 节奏对齐
 constexpr std::uint64_t kStatsReportTicks = 600;
@@ -81,6 +84,7 @@ bool SystemsThread::prepare(std::string* error) {
         ISystem* system = spec.system;
         desc.access = system->component_access();
         desc.body = [system](const FrameTick& tick) {
+            if (current_observer) current_observer(DagActivity::Node, system->get_name(), 0);
             system->feed_frame_time(static_cast<float>(tick.delta_seconds), tick.tick);
             system->update();
             return FrameNodeStatus::ran;
@@ -145,7 +149,49 @@ bool SystemsThread::start() {
         paused_ = false;
         next_tick_ = 0;
     }
-    thread_ = std::jthread{[this](std::stop_token token) { thread_loop(token); }};
+    std::promise<bool> ready;
+    auto result = ready.get_future();
+    std::promise<void> start_ticks;
+    thread_ = std::jthread{[this, ready = std::move(ready), gate = start_ticks.get_future()]
+                           (std::stop_token token) mutable {
+        current_observer = config_.observer;
+        if (current_observer) current_observer(DagActivity::ThreadStart, {}, 0);
+        auto fail = [&](std::string message) {
+            std::lock_guard lock(stats_mutex_);
+            last_error_ = std::move(message);
+            CFW_LOG_ERROR("[SystemsThread] {}", last_error_);
+        };
+        bool initialized = false;
+        try {
+            initialized = !config_.tail || config_.tail->dag_enter();
+            if (!initialized) fail("DAG tail initialization failed");
+        } catch (const std::exception& error) {
+            fail(error.what());
+        } catch (...) {
+            fail("unknown DAG tail initialization failure");
+        }
+        ready.set_value(initialized);
+        if (initialized) {
+            // ECS ownership is published on the calling thread before tick 0.
+            gate.wait();
+            thread_loop(token);
+        }
+        if (config_.tail) {
+            try {
+                config_.tail->dag_leave();
+            } catch (const std::exception& error) {
+                fail(error.what());
+            } catch (...) {
+                fail("unknown DAG tail shutdown failure");
+            }
+        }
+        if (current_observer) current_observer(DagActivity::ThreadStop, {}, 0);
+        current_observer = nullptr;
+    }};
+    if (!result.get()) {
+        thread_.join();
+        return false;
+    }
 
     // 启动钩子：在调用方线程上执行（此时 DAG 线程已经存在，下一 tick 会走到边界阶段）。
     if (start_hook_) {
@@ -157,6 +203,7 @@ bool SystemsThread::start() {
             CFW_LOG_ERROR("[SystemsThread] start hook failed: unknown exception");
         }
     }
+    start_ticks.set_value();
     return true;
 }
 
@@ -220,10 +267,10 @@ void SystemsThread::notify_state_change() {
     wake_cv_.notify_all();
 }
 
-void SystemsThread::wait_until_tick(Clock::time_point deadline, std::uint32_t rate,
+void SystemsThread::wait_until_tick(Clock::time_point deadline, std::uint32_t rate, bool paused,
                                     std::stop_token stop_token) {
     std::unique_lock lock{state_mutex_};
-    const auto interrupted = [&] { return stop_token.stop_requested() || paused_ || tick_rate() != rate; };
+    const auto interrupted = [&] { return stop_token.stop_requested() || paused_ != paused || tick_rate() != rate; };
 #ifdef _WIN32
     // MSVC rounds condition-variable timeouts up to whole milliseconds.
     // Use one interruptible, relative timer without changing the system timer period.
@@ -252,6 +299,8 @@ double SystemsThread::period_ms() const {
 }
 
 FrameTickReport SystemsThread::run_once(double delta_seconds) {
+    if (config_.tail)
+        throw std::logic_error("run_once cannot drive a thread-owned presentation stage");
     FrameTickReport report = tick_locked(delta_seconds);
     record(report);
     return report;
@@ -311,8 +360,39 @@ FrameTickReport SystemsThread::tick_locked(double delta_seconds) {
     return report;
 }
 
-void SystemsThread::record(const FrameTickReport& report) {
-    const std::uint64_t tick = ticks_.fetch_add(1, std::memory_order_relaxed);
+void SystemsThread::run_tail(FrameTickReport& report, bool paused) {
+    if (!config_.tail) return;
+    const auto name = config_.tail->get_name();
+    if (current_observer) current_observer(DagActivity::Node, name, 0);
+    const auto begin = Clock::now();
+    auto& stats = tail_stats_;
+    auto failed = [&](const char* reason) {
+        ++stats.failures;
+        ++stats.consecutive_failures;
+        report.completed = false;
+        if (!report.error.empty()) report.error += " | ";
+        report.error += std::string(name) + ": " + reason;
+        CFW_LOG_ERROR("[SystemsThread/Tail] {}: {}", name, reason);
+    };
+    try {
+        config_.tail->dag_step(paused ? DagSceneState::Paused :
+                               report.completed ? DagSceneState::Complete : DagSceneState::Failed);
+        stats.consecutive_failures = 0;
+    } catch (const std::exception& error) {
+        failed(error.what());
+    } catch (...) {
+        failed("unknown exception");
+    }
+    stats.last_ms = std::chrono::duration<double, std::milli>(Clock::now() - begin).count();
+    ++stats.invocations;
+    stats.average_ms += (stats.last_ms - stats.average_ms) / static_cast<double>(stats.invocations);
+    stats.max_ms = std::max(stats.max_ms, stats.last_ms);
+    report.total_ms += stats.last_ms;
+}
+
+void SystemsThread::record(const FrameTickReport& report, bool paused) {
+    const auto tick = cycles_.fetch_add(1, std::memory_order_relaxed);
+    if (!paused) ticks_.fetch_add(1, std::memory_order_relaxed);
     last_tick_ms_.store(report.total_ms, std::memory_order_relaxed);
     if (!report.completed) {
         failures_.fetch_add(1, std::memory_order_relaxed);
@@ -328,6 +408,8 @@ void SystemsThread::record(const FrameTickReport& report) {
 
     // 统计快照与最后一帧错误：运行期读取方（编辑器/诊断）随时可能来取
     FrameGraphStats snapshot = graph_.snapshot_stats();
+    if (config_.tail)
+        snapshot.nodes.push_back({kInvalidFrameNodeId, config_.tail->get_name(), tail_stats_});
     std::lock_guard lock{stats_mutex_};
     stats_snapshot_ = std::move(snapshot);
     if (!report.error.empty()) {
@@ -381,17 +463,19 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
     Clock::duration previous_period{};
     while (!stop_token.stop_requested()) {
         std::uint32_t rate;
+        bool paused;
         {
             std::unique_lock lock{state_mutex_};
-            if (paused_ || tick_rate() == 0) {
+            if ((paused_ && !config_.tail) || tick_rate() == 0) {
                 wake_cv_.wait(lock, [&] {
-                    return stop_token.stop_requested() || (!paused_ && tick_rate() != 0);
+                    return stop_token.stop_requested() || ((!paused_ || config_.tail) && tick_rate() != 0);
                 });
                 last = Clock::now();
                 previous_period = {};
             }
             if (stop_token.stop_requested()) break;
             rate = tick_rate();
+            paused = paused_;
         }
 
         const auto period_ns = std::chrono::nanoseconds{1'000'000'000 / rate};
@@ -406,13 +490,16 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
         last = now;
 
         const auto begin = Clock::now();
-        const FrameTickReport report = tick_locked(dt);
-        record(report);
+        auto report = paused ? FrameTickReport{} : tick_locked(dt);
+        run_tail(report, paused);
+        record(report, paused);
         const auto cost = Clock::now() - begin;
+        if (current_observer)
+            current_observer(DagActivity::TickEnd, {}, std::chrono::duration_cast<std::chrono::nanoseconds>(cost).count());
         note_tick_cost(std::chrono::duration<double, std::milli>(cost).count(),
                        static_cast<double>(period_ns.count()) / 1e6);
 
-        const std::uint64_t tick_index = ticks_.load(std::memory_order_relaxed);
+        const std::uint64_t tick_index = cycles_.load(std::memory_order_relaxed);
         if (tick_index != 0 && tick_index % kStatsReportTicks == 0) {
             log_stats(tick_index);
         }
@@ -423,7 +510,7 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
         if (previous_period != period) deadline = begin;
         deadline = std::max(deadline + period, begin);
         previous_period = period;
-        wait_until_tick(deadline, rate, stop_token);
+        wait_until_tick(deadline, rate, paused, stop_token);
         if (stop_token.stop_requested()) break;
 
         // 落后太多（例如一次长阻塞）就重新对齐，不做逐帧补跑
@@ -479,6 +566,7 @@ void SystemsThread::log_stats(std::uint64_t tick_index) const {
 
 std::string SystemsThread::dump() const {
     std::string text = graph_.dump();
+    if (config_.tail) text += "\n# tail: " + std::string(config_.tail->get_name());
     text += "\n# systems_thread\n";
     text += "  tick_rate=" + std::to_string(tick_rate_.load(std::memory_order_relaxed)) + "Hz";
     text += "  ticks=" + std::to_string(ticks_.load(std::memory_order_relaxed));

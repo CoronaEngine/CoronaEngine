@@ -7,6 +7,7 @@
 #include "cef/cef_osr_mode.h"
 #include "cef/cef_paths.h"
 #include "cef/cef_view.h"
+#include <diagnostics/ui_frame_trace.h>
 
 #include <algorithm>
 #include <array>
@@ -21,7 +22,8 @@ namespace Corona::Html {
 namespace {
 
 struct Endpoint {
-    std::shared_ptr<const Frame> latest;
+    explicit Endpoint(ViewId id) : frames(id) {}
+    CpuFrameMailbox frames;
     std::size_t queued = 0;  // Includes commands waiting for OnAfterCreated.
 };
 
@@ -61,6 +63,7 @@ struct FrameSignal {
 struct Snapshot final : Frame {
     std::weak_ptr<FrameSignal> signal;
     ~Snapshot() {
+        if (sequence) Diagnostics::trace_ui_frame("release", view, sequence, width, height);
         if (auto s = signal.lock(); s && s->blocked.exchange(false)) {
             if (auto scheduler = s->scheduler.lock()) scheduler->wake();
         }
@@ -73,6 +76,7 @@ struct Browser {
     bool created = false;
     bool closing = false;
     std::deque<Command> pending;
+    std::chrono::steady_clock::time_point resize_check{};
     std::uint64_t sequence = 0;
     std::array<std::weak_ptr<const Frame>, 3> leases;
     std::shared_ptr<FrameSignal> signal;
@@ -132,7 +136,7 @@ class CefHtmlService final : public HtmlService {
         const auto slot = free_slots_.empty() ? ++next_slot_ : free_slots_.back();
         if (!free_slots_.empty()) free_slots_.pop_back();
         ViewId id{slot, ++generation_};
-        endpoints_.try_emplace(id);
+        endpoints_.try_emplace(id, id);
         requests_.push_back({id, std::move(desc)});
         lock.unlock();
         scheduler_->wake();
@@ -140,6 +144,7 @@ class CefHtmlService final : public HtmlService {
     }
 
     bool post(ViewId id, Command command) override {
+        const bool input_event = std::holds_alternative<Input>(command);
         if (auto* g = std::get_if<Geometry>(&command)) {
             if (g->width <= 0 || g->height <= 0 || g->scale_x <= 0 || g->scale_y <= 0) return false;
         }
@@ -173,6 +178,7 @@ class CefHtmlService final : public HtmlService {
             requests_.push_back({id, std::move(command)});
         }
         lock.unlock();
+        if (input_event) Diagnostics::trace_ui_frame("input", id);
         scheduler_->wake();
         return true;
     }
@@ -191,10 +197,16 @@ class CefHtmlService final : public HtmlService {
         return std::exchange(events_, {});
     }
 
+    CpuFrameReader acquire_frame_reader(ViewId id) override {
+        std::lock_guard lock(mutex_);
+        auto it = endpoints_.find(id);
+        return it == endpoints_.end() ? CpuFrameReader{} : it->second.frames.acquire_reader();
+    }
+
     std::shared_ptr<const Frame> take_latest_frame(ViewId id) override {
         std::lock_guard lock(mutex_);
         auto it = endpoints_.find(id);
-        return it == endpoints_.end() ? nullptr : std::move(it->second.latest);
+        return it == endpoints_.end() ? nullptr : it->second.frames.take_unbound();
     }
 
     std::chrono::milliseconds prepare_wait(std::chrono::milliseconds limit,
@@ -320,7 +332,7 @@ class CefHtmlService final : public HtmlService {
                 if (record.created && record.pending.empty()) {
                     // Deliver live input in queue order, including focus transfers
                     // between views whose slot order differs from the event order.
-                    if (auto browser = record.client->GetBrowser()) apply(*record.view, browser, *cmd);
+                    if (auto browser = record.client->GetBrowser()) apply(record, browser, *cmd);
                     consumed(id, 1);
                 } else {
                     record.pending.push_back(std::move(*cmd));
@@ -349,23 +361,6 @@ class CefHtmlService final : public HtmlService {
             }
         }
         return result;
-    }
-
-    void open_panel(std::string kind, int source_browser) {
-        ViewId source{};
-        if (source_browser) {
-            for (auto& [id, record] : browsers_) {
-                auto browser = record.client->GetBrowser();
-                if (browser && browser->GetIdentifier() == source_browser) {
-                    source = id;
-                    break;
-                }
-            }
-            if (!source) return;
-        }
-        std::lock_guard lock(mutex_);
-        if (accepting_ && !kind.empty() && (!source || endpoints_.contains(source)))
-            push_event({Event::Kind::OpenPanel, source, {}, std::move(kind)});
     }
 
    private:
@@ -424,7 +419,8 @@ class CefHtmlService final : public HtmlService {
         }
     }
 
-    static void apply(CefView& view, CefRefPtr<CefBrowser> browser, const Command& cmd) {
+    static void apply(Browser& record, CefRefPtr<CefBrowser> browser, const Command& cmd) {
+        auto& view = *record.view;
         auto host = browser->GetHost();
         if (const auto* g = std::get_if<Geometry>(&cmd)) {
             const bool resized = view.width != g->width || view.height != g->height;
@@ -436,6 +432,10 @@ class CefHtmlService final : public HtmlService {
             view.scale_y = g->scale_y;
             host->NotifyScreenInfoChanged();
             if (resized) {
+                // A burst of WasResized calls can finish with a paint for the
+                // previous extent. Recheck once after the burst settles, even
+                // if all leases are held and there is no UI upload to retry.
+                record.resize_check = std::chrono::steady_clock::now() + std::chrono::milliseconds(100);
                 // Popup coordinates belong to the old layout. Restore the
                 // clean base while waiting for a paint at the requested size.
                 if (view.popup.visible()) view.buffer_dirty = true;
@@ -480,7 +480,7 @@ class CefHtmlService final : public HtmlService {
             if (!record.pending.empty()) {
                 const auto count = std::min(batch_limit, record.pending.size());
                 for (std::size_t i = 0; i < count; ++i) {
-                    apply(*record.view, browser, record.pending.front());
+                    apply(record, browser, record.pending.front());
                     record.pending.pop_front();
                 }
                 consumed(id, count);
@@ -491,6 +491,17 @@ class CefHtmlService final : public HtmlService {
 
     void publish(Browser& record) {
         auto& view = *record.view;
+        if (view.visible && record.resize_check != std::chrono::steady_clock::time_point{} &&
+            std::chrono::steady_clock::now() >= record.resize_check) {
+            record.resize_check = {};
+            if (view.paint_width != view.width || view.paint_height != view.height) {
+                if (auto browser = record.client->GetBrowser()) {
+                    Diagnostics::trace_ui_frame("resize_retry", view.id, 0, view.width, view.height);
+                    browser->GetHost()->WasResized();
+                    browser->GetHost()->Invalidate(PET_VIEW);
+                }
+            }
+        }
         if (view.caret_dirty) {
             view.caret_dirty = false;
             std::lock_guard lock(mutex_);
@@ -508,7 +519,7 @@ class CefHtmlService final : public HtmlService {
             std::lock_guard lock(mutex_);
             auto it = endpoints_.find(view.id);
             if (it == endpoints_.end()) return;
-            it->second.latest.reset();
+            it->second.frames.discard_latest();
             if (record.signal) record.signal->blocked.exchange(true);
             slot = std::find_if(leases.begin(), leases.end(), vacant);
             if (slot == leases.end()) return;
@@ -525,10 +536,9 @@ class CefHtmlService final : public HtmlService {
         *slot = frame;
         std::lock_guard lock(mutex_);
         auto it = endpoints_.find(view.id);
-        if (it != endpoints_.end()) {
-            it->second.latest = std::move(frame);
-            output_ready_ = true;
-        }
+        if (it == endpoints_.end()) return;
+        Diagnostics::trace_ui_frame("publish", frame->view, frame->sequence, frame->width, frame->height);
+        if (it->second.frames.publish(std::move(frame))) output_ready_ = true;
     }
 
     // The host controls start/stop. Browser state belongs exclusively to TID_UI.
@@ -563,10 +573,6 @@ std::shared_ptr<HtmlService> create_html_service() {
 std::vector<CefRefPtr<CefBrowser>> live_browsers() {
     if (host_bridge) return host_bridge->browsers();
     return {};
-}
-
-void request_editor_panel(std::string kind, int source_browser) {
-    if (host_bridge) host_bridge->open_panel(std::move(kind), source_browser);
 }
 
 }  // namespace Corona::Html

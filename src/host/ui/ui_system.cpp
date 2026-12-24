@@ -2,8 +2,6 @@
 #include <kernel/core/kernel_context.h>
 #include <kernel/system/i_system_manager.h>
 #include <horizon/core/logging.h>
-#include <core/shared_data_hub.h>
-#include <host/ui/camera_viewport_manager.h>
 #include <host/ui/display_config.h>
 #include <host/ui/sdl/sdl_window_manager.h>
 #include <host/ui/ui_commands.h>
@@ -12,23 +10,20 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <thread>
-#include <vector>
 
 namespace Corona::Systems {
 
 bool UiSystem::initialize(Kernel::ISystemContext* ctx) {
     CFW_LOG_NOTICE("UiSystem: Initializing...");
 
-    CFW_LOG_NOTICE("UiSystem: Initializing SDL and UI backend in main thread...");
-    if (!UI::initialize_sdl_ui(window_, vulkan_backend_)) {
+    CFW_LOG_NOTICE("UiSystem: Initializing SDL on the main thread...");
+    if (!UI::initialize_sdl_ui(window_)) {
         CFW_LOG_ERROR("SDL/UI initialization failed.");
         panels_.shutdown();
         return false;
     }
 
     sdl_initialized_ = true;
-    running_ = true;
 
     SDL_ShowWindow(window_);
     int width = 0, height = 0;
@@ -37,16 +32,21 @@ bool UiSystem::initialize(Kernel::ISystemContext* ctx) {
         width = fallback.width;
         height = fallback.height;
     }
-    panels_.create_main(width, height,
-        reinterpret_cast<std::uintptr_t>(UI::native_surface_from_sdl_window(window_)));
+    if (!panels_.create_main(width, height, UI::SdlWindowManager::instance().main_surface())) {
+        CFW_LOG_ERROR("Cannot bind the HTML workspace to Display");
+        UI::SdlWindowManager::instance().cancel_startup(window_);
+        sdl_initialized_ = false;
+        return false;
+    }
 
     CFW_LOG_NOTICE("UiSystem: Initialized successfully (main thread mode)");
-    state_ = Kernel::SystemState::running;
     return true;
 }
 
 void UiSystem::start() {
-    // The host calls pump_ui() on the main thread.
+    // The DAG owner has acknowledged initialization. The host calls
+    // pump_ui() on the main thread only after this point.
+    running_ = true;
     state_ = Kernel::SystemState::running;
 }
 
@@ -55,48 +55,15 @@ void UiSystem::stop() {
     CFW_LOG_INFO("UiSystem: Stop called (main thread mode)");
     running_ = false;
 
-    // Submit all removals before waiting on any one of them. If the scene is
-    // stalled, Display::stop() retires outstanding surfaces after the DAG joins.
-    // shutdown_sdl_ui checks the same tickets before releasing native windows.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    // Before startup there is no DAG owner to wait for. The final SDL
+    // shutdown checks the same ticket after Display closes the channel.
     auto& manager = UI::SdlWindowManager::instance();
-    std::vector<void*> surfaces;
-    manager.for_each_window([&](const UI::ManagedWindow& managed) {
-        if (managed.surface) surfaces.push_back(managed.surface);
-    });
-    for (void* surface : surfaces)
-        manager.request_remove_surface(surface, std::chrono::milliseconds(0));
-    for (void* surface : surfaces) {
-        const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(
-            deadline - std::chrono::steady_clock::now());
-        if (!manager.request_remove_surface(surface, remaining))
-            CFW_LOG_WARNING("UiSystem: surface {} retirement deferred until Display stop", surface);
-    }
-
-    std::vector<std::uintptr_t> camera_handles;
-    for (const auto& [tab_id, panel] : panels_.panels()) {
-        if (panel.camera_view) {
-            if (auto record = UI::CameraViewportManager::instance().find_by_tab(tab_id)) {
-                camera_handles.push_back(record->camera_handle);
-            }
-        }
+    if (auto* surface = manager.main_surface()) {
+        const auto timeout = std::chrono::seconds(state_ == Kernel::SystemState::running ? 10 : 0);
+        if (!manager.request_remove_surface(surface, timeout) && timeout.count())
+            CFW_LOG_WARNING("Surface retirement deferred to DAG shutdown");
     }
     panels_.shutdown();
-
-    while (!camera_handles.empty() && std::chrono::steady_clock::now() < deadline) {
-        std::erase_if(camera_handles, [](const EntityId camera_handle) {
-            auto camera =
-                Corona::find_camera(camera_handle);
-            return !camera || camera->surface == nullptr;
-        });
-        if (!camera_handles.empty()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-    }
-    if (!camera_handles.empty()) {
-        CFW_LOG_ERROR("UiSystem: camera shutdown deadline expired; remaining handles={}",
-                      camera_handles.size());
-    }
     state_ = Kernel::SystemState::stopped;
 }
 
@@ -115,20 +82,18 @@ void UiSystem::update() {
     }
 
     const auto frame_start = Clock::now();
-    const bool present = frame_start >= next_frame_;
-    if (present) {
+    if (frame_start >= next_frame_) {
         const auto interval = duration_cast<Clock::duration>(seconds(1)) / get_target_fps();
-        // Carry sub-millisecond overshoot forward without rendering a burst
-        // of catch-up frames when a GPU submission or window move ran late.
+        // Keep the host responsive even when the page emits no events.
         if (next_frame_ == Clock::time_point{} || frame_start - next_frame_ >= interval)
             next_frame_ = frame_start;
         next_frame_ += interval;
         Corona::Diagnostics::report_stuck_thread_phases();
     }
 
-    UI::UiFrameContext context{window_, vulkan_backend_.get(), &running_, &panels_};
-    frame_runner_.run_frame(context, present);
-    if (!present || !running_) return;
+    UI::UiFrameContext context{window_, &running_, &panels_};
+    frame_runner_.run_frame(context);
+    if (!running_) return;
 
     // Frame accounting. UiSystem runs on the main thread, so SystemBase's thread loop never
     // times it; without this the UI row of the [UI/Frame] diagnostics reads avg=0.00ms, which
@@ -145,10 +110,7 @@ void UiSystem::update() {
                                                 std::memory_order_relaxed)) {
     }
 
-    // Periodic per-system frame times. The engine already samples these (SystemBase::get_average_frame_time
-    // / get_max_frame_time -> SystemStats) but nothing ever consumed them, so a report like "the editor
-    // feels laggy" had no way to be attributed to a layer. One line per system per 600 frames (~10 s at
-    // 60 fps) is cheap and answers "which system is eating the frame?" without a profiler.
+    // These counters track host polls. Present counts come from Display.
     if (frame_count_.load(std::memory_order_relaxed) % 600 == 0) {
         if (auto* manager = Kernel::KernelContext::instance().system_manager()) {
             for (const auto& stats : manager->get_all_stats()) {
@@ -201,10 +163,10 @@ void UiSystem::shutdown() {
 
     panels_.shutdown();
 
-    // 清理 SDL 和 UI 后端 (必须在主线程)
+    // 在主线程销毁已完成回收的 SDL 窗口。
     if (sdl_initialized_) {
-        CFW_LOG_INFO("UiSystem: Shutting down SDL and UI backend...");
-        UI::shutdown_sdl_ui(window_, vulkan_backend_);
+        CFW_LOG_INFO("UiSystem: Shutting down SDL...");
+        UI::shutdown_sdl_ui(window_);
         sdl_initialized_ = false;
     }
 

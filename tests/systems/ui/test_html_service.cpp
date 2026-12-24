@@ -1,6 +1,7 @@
 #include <host/html/html_host.h>
 #include <host/html/html_service.h>
 
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <stdexcept>
@@ -52,6 +53,9 @@ void exercise(HtmlService& service) {
                "onmousedown=\"this.style.background='lime'\"></body>";
     const auto id = service.create_view(desc);
     check(bool(id), "create failed");
+    auto reader = service.acquire_frame_reader(id);
+    check(reader && reader.view() == id && !service.acquire_frame_reader(id),
+          "reader was not bound exclusively");
     bool created = false;
     auto wait_for_paint = [&](int width, int height, int channel) {
         std::shared_ptr<const Frame> frame;
@@ -61,7 +65,8 @@ void exercise(HtmlService& service) {
         pump_until(service, [&] {
             for (const auto& event : service.drain_events())
                 if (event.view == id && event.kind == Event::Kind::Created) created = true;
-            frame = service.take_latest_frame(id);
+            check(!service.take_latest_frame(id), "unbound API consumed a bound view");
+            frame = reader.take_latest();
             if (!frame) return false;
             check(frame->view == id && frame->bgra.size() == frame->width * frame->height * 4,
                   "invalid frame metadata");
@@ -76,7 +81,7 @@ void exercise(HtmlService& service) {
     };
     auto red = wait_for_paint(80, 60, 2);
     check(created, "missing Created");
-    if (auto next = service.take_latest_frame(id))
+    if (auto next = reader.take_latest())
         check(next->sequence > red->sequence, "duplicate frame");
 
     bool posted = false;
@@ -97,14 +102,31 @@ void exercise(HtmlService& service) {
     check(service.post(id, Geometry{120, 80, 0, 0, 1, 1}), "second resize rejected");
     for (int i = 0; i < 50; ++i) {
         service.pump();
-        check(!service.take_latest_frame(id), "exceeded three leased frames");
+        check(!reader.take_latest(), "exceeded three leased frames");
         std::this_thread::sleep_for(2ms);
     }
     green.reset();
     auto resumed = wait_for_paint(120, 80, 1);
     check(resumed->sequence > resized->sequence, "publication did not resume");
 
+    // Keep two old snapshots in flight. With the reader stalled, publication
+    // must reclaim the pending slot and publish the newest geometry.
+    resized.reset();
+    for (const int width : {130, 140}) {
+        check(service.post(id, Geometry{width, 80, 0, 0, 1, 1}), "resize rejected");
+        pump_until(service, [&] {
+            auto image = reader.peek_latest();
+            return image && image->width == width && image->height == 80;
+        }, "paint stopped while reader was stalled");
+    }
+    Corona::CpuFrameRef newest;
+    pump_until(service, [&] {
+        newest = reader.take_latest();
+        return newest && newest->width == 140 && newest->height == 80 && newest->bgra[1] == 255;
+    }, "reader did not coalesce pending paints");
     check(service.close_view(id), "close rejected");
+    check(reader.closed() && !reader.take_latest() &&
+          !service.acquire_frame_reader(id) && newest->bgra[1] == 255, "retirement invalidated a lease");
 #if defined(_WIN32)
     CefRefPtr<PauseBrowser> pause = new PauseBrowser;
     struct Release {
@@ -151,19 +173,29 @@ void exercise(HtmlService& service) {
     release.release();
     pause = nullptr;
 #endif
-    bool closed_first = false, closed_early = false, painted = false;
+    bool closed_first = false, closed_early = false;
+    std::atomic<bool> painted = false;
+    auto replacement_reader = service.acquire_frame_reader(replacement);
+    check(bool(replacement_reader), "reader unavailable after slot reuse");
+    std::jthread consumer([&](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            auto image = replacement_reader.take_latest();
+            if (image && image->view == replacement && image->bgra[2] == 255 && image->bgra[1] == 0) {
+                painted = true;
+                return;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+    });
     pump_until(service, [&] {
         for (const auto& event : service.drain_events()) {
             if (event.kind != Event::Kind::Closed) continue;
             if (event.view == id) closed_first = true;
             if (event.view == early) closed_early = true;
         }
-        if (auto frame = service.take_latest_frame(replacement)) {
-            check(frame->view == replacement, "frame from a retired generation");
-            painted = painted || (frame->bgra[2] == 255 && frame->bgra[1] == 0);
-        }
         return closed_first && closed_early && painted;
     }, "close or replacement timed out");
+    consumer.join();
     // A second independent document receives focus, pre-edit and UTF-8 commit.
     // Use a visible pixel to observe the DOM through the public frame API.
     desc.url = "data:text/html;charset=utf-8,<body style='margin:0;background:blue'>"
@@ -186,8 +218,28 @@ void exercise(HtmlService& service) {
     service.post(editor, Input{Composition{"zhong", 0, 5}});
     service.post(editor, Input{Text{"中"}});
     wait_for_background(1);
-    service.shutdown();  // Leave both views open to exercise shutdown.
-    check(red->bgra[2] == 255 && !service.post(replacement, Invalidate{}) &&
+    // Pin the CPU colour contract to real CEF bytes. The half-intensity
+    // green differentiates premultiplication in encoded and linear space.
+    desc.transparent = true;
+    desc.url = "data:text/html,<body style='margin:0'>"
+               "<div style='height:20px;background:rgba(255,0,0,0.5)'></div>"
+               "<div style='height:20px;background:rgba(0,128,0,0.5)'></div>";
+    const auto colours = service.create_view(desc);
+    pump_until(service, [&] {
+        const auto frame = service.take_latest_frame(colours);
+        if (!frame || frame->width != 80 || frame->height != 60) return false;
+        const auto* r = frame->bgra.data() + 4 * (10 * 80 + 10);
+        const auto* g = r + 4 * 20 * 80;
+        if (!r[2] || !g[1]) return false;
+        std::cout << "CEF red R/A=" << int(r[2]) << '/' << int(r[3])
+                  << " green G/A=" << int(g[1]) << '/' << int(g[3]) << '\n';
+        return r[0] == 0 && r[1] == 0 && r[2] == r[3] && r[3] >= 127 && r[3] <= 128 &&
+               g[0] == 0 && g[2] == 0 && g[1] >= 63 && g[1] <= 65 &&
+               g[3] == r[3] && (g + 4 * 20 * 80)[3] == 0;
+    }, "unexpected CEF premultiplied BGRA8 colours");
+    service.shutdown();  // Leave views open to exercise shutdown.
+    check(replacement_reader.closed() && !replacement_reader.take_latest() &&
+          red->bgra[2] == 255 && !service.post(replacement, Invalidate{}) &&
           !service.create_view(desc), "invalid state after shutdown");
 }
 }  // namespace

@@ -1,4 +1,4 @@
-// Exercise the real V8 promise bridge without SDL, ImGui, Python or a scene.
+// Exercise the real V8 promise bridge without SDL, Python or a scene.
 #include <concurrency/thread_pool.h>
 #include <host/html/html_host.h>
 #include <host/html/html_service.h>

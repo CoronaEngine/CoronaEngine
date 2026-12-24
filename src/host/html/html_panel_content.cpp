@@ -22,15 +22,14 @@ class HtmlPanelContent final : public Panels::PanelContent {
             CFW_LOG_WARNING("UI frontend missing at {}", frontend_path_);
             return {};
         }
-        const bool main = panel.kind.empty();
         ViewDesc desc;
         desc.url = frontend_path_;
-        desc.route = main ? "/MainPage" : "/Panel/" + panel.kind;
+        desc.route = "/MainPage";
         desc.width = panel.width;
         desc.height = panel.height;
         desc.parent_window = panel.parent_window;
-        desc.transparent = main;
-        if (main) desc.transparent_routes = {"/", "/MainPage"};
+        desc.transparent = true;
+        desc.transparent_routes = {"/", "/MainPage"};
         return service_->create_view(std::move(desc));
     }
 
@@ -48,8 +47,6 @@ class HtmlPanelContent final : public Panels::PanelContent {
         return service_->post(view, Visibility{visible});
     }
 
-    void request_redraw(ViewId view) override { service_->post(view, Invalidate{}); }
-
     std::chrono::milliseconds prepare_wait(std::chrono::milliseconds limit,
                                            std::function<void()> notify) override {
 #if !defined(_WIN32)
@@ -66,8 +63,8 @@ class HtmlPanelContent final : public Panels::PanelContent {
         return service_->drain_events();
     }
 
-    std::shared_ptr<const Frame> take_latest_frame(ViewId view) override {
-        return service_->take_latest_frame(view);
+    CpuFrameReader acquire_frame_reader(ViewId view) override {
+        return service_->acquire_frame_reader(view);
     }
 
    private:
@@ -80,6 +77,9 @@ class HtmlPanelContent final : public Panels::PanelContent {
 std::unique_ptr<Panels::PanelContent> create_panel_content(std::shared_ptr<HtmlService> service,
                                                          std::string frontend_path) {
     if (!service || frontend_path.empty()) return {};
+    // A scene-only Player may not ship a web frontend.
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(Utils::utf8_to_path(frontend_path), ec)) return {};
     return std::make_unique<HtmlPanelContent>(std::move(service), std::move(frontend_path));
 }
 

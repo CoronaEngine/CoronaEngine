@@ -32,7 +32,7 @@ struct FakeService final : HtmlService {
     Command command{};
     bool accept = true;
     std::function<void()> wake;
-    std::shared_ptr<const Frame> frame;
+    Corona::CpuFrameMailbox frames{camera};
 
     bool start() override { ++lifecycle_calls; return true; }
     void activate() override { ++lifecycle_calls; }
@@ -60,11 +60,15 @@ struct FakeService final : HtmlService {
     }
     std::vector<Event> drain_events() override {
         check(pumps == 1, "expected a host notification acknowledgement before draining");
-        return {{Event::Kind::OpenPanel, home, {}, "camera"}};
+        return {{Event::Kind::CaretChanged, home, {3, 8, 1, 17}}};
+    }
+    Corona::CpuFrameReader acquire_frame_reader(ViewId id) override {
+        check(id == camera, "reader requested for wrong view");
+        return frames.acquire_reader();
     }
     std::shared_ptr<const Frame> take_latest_frame(ViewId id) override {
         check(id == camera, "frame requested for wrong view");
-        return std::move(frame);
+        return frames.take_unbound();
     }
 };
 }  // namespace
@@ -73,24 +77,24 @@ int main() {
     auto service = std::make_shared<FakeService>();
     const std::string path = __FILE__;
     auto content = create_panel_content(service, path);
-    check(content && content->open({"", 800, 600, 123}) == home, "home handle lost");
+    check(content && content->open({800, 600, 123}) == home, "home handle lost");
     bool notified = false;
     check(content->prepare_wait(16ms, [&] { notified = true; }) == 5ms && service->wake,
           "wait or wake callback lost");
     service->wake();
     check(notified && service->pumps == 0, "host wake must only signal");
     const auto events = content->poll_events();
-    check(events.size() == 1 && events.front().kind == Panels::Event::Kind::OpenPanel &&
-          events.front().view == home && events.front().panel_kind == "camera", "panel request lost");
-    check(content->open({"camera", 420, 520, 456}) == camera && service->opened.size() == 2,
-          "camera handle lost");
+    check(events.size() == 1 && events.front().kind == Panels::Event::Kind::CaretChanged &&
+          events.front().view == home && events.front().caret.x == 3, "caret update lost");
+    check(content->open({420, 520, 456}) == camera && service->opened.size() == 2,
+          "second workspace handle lost");
     const auto& page = service->opened[0];
     const auto& panel = service->opened[1];
     check(page.url == path && page.route == "/MainPage" && page.width == 800 && page.height == 600 &&
           page.parent_window == 123 && page.transparent &&
           page.transparent_routes == std::vector<std::string>{"/", "/MainPage"}, "invalid home view");
-    check(panel.url == path && panel.route == "/Panel/camera" && panel.width == 420 && panel.height == 520 &&
-          panel.parent_window == 456 && !panel.transparent && panel.transparent_routes.empty(),
+    check(panel.url == path && panel.route == "/MainPage" && panel.width == 420 && panel.height == 520 &&
+          panel.parent_window == 456 && panel.transparent && panel.transparent_routes == page.transparent_routes,
           "invalid camera view");
 
     const Panels::Geometry geometry{480, 360, 10, 20, 2, 2};
@@ -100,16 +104,18 @@ int main() {
           !std::get<Visibility>(service->command).visible, "visibility lost");
     check(content->post_input(camera, Panels::Text{"abc"}) && service->target == camera &&
           std::get<Panels::Text>(std::get<Input>(service->command)).utf8 == "abc", "input lost");
-    content->request_redraw(home);
-    check(service->target == home && std::holds_alternative<Invalidate>(service->command), "redraw lost");
     service->accept = false;
     check(!content->post_input(home, Panels::Focus{true}) && !content->set_visible(camera, false) &&
           !content->set_geometry(home, geometry), "queue rejection hidden");
 
     const auto lease = std::make_shared<Frame>(Frame{camera, 5, 1, 1, {1, 2, 3, 255}});
-    service->frame = lease;
-    check(content->take_latest_frame(camera) == lease && !content->take_latest_frame(camera),
-          "frame lease copied or replayed");
+    check(service->frames.publish(lease), "publication failed");
+    auto reader = content->acquire_frame_reader(camera);
+    check(reader.take_latest() == lease && !reader.take_latest(), "frame lease copied or replayed");
+    const auto next = std::make_shared<Frame>(Frame{camera, 6, 1, 1, {4, 5, 6, 255}});
+    check(reader && reader.view() == camera && service->frames.publish(next) &&
+          !content->acquire_frame_reader(camera) && !service->take_latest_frame(camera) &&
+          reader.take_latest() == next, "bound reader lost its exclusive frame lease");
     content->close(camera);
     content->close(home);
     content.reset();

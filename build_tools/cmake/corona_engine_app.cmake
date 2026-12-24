@@ -41,7 +41,6 @@ function(corona_install_native_engine_runtime component)
         corona-hotfix-runtime
         vision-base
         vision-math
-        vision-window
         vision-UI
         vision-integrator-ReSTIR
         ${_vision_plugins})

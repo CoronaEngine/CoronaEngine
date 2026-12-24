@@ -32,18 +32,18 @@ bool file_dialog_common(const FileDialogFilterVec &filters, ocarina::fs::path &p
     }
 
     dialog->SetOptions(options | FOS_FORCEFILESYSTEM);
-    if (dialog->Show(nullptr) == S_OK) {
-        if (IShellItem *item; dialog->GetResult(&item) == S_OK) {
-            item->Release();
-            PWSTR path_str;
-            if (item->GetDisplayName(SIGDN_FILESYSPATH, &path_str) == S_OK) {
-                path = path_str;
-                CoTaskMemFree(path_str);
-                return true;
-            }
-        }
-    }
-    return false;
+    IShellItem *item = nullptr;
+    if (dialog->Show(nullptr) == S_OK) dialog->GetResult(&item);
+    dialog->Release();
+    if (!item) return false;
+
+    PWSTR path_str = nullptr;
+    const auto result = item->GetDisplayName(SIGDN_FILESYSPATH, &path_str);
+    item->Release();
+    if (FAILED(result) || !path_str) return false;
+    path = path_str;
+    CoTaskMemFree(path_str);
+    return true;
 }
 #endif  // _WIN32
 }// namespace
@@ -52,9 +52,7 @@ bool Widgets::open_file_dialog(std::filesystem::path &path, const FileDialogFilt
 #ifdef _WIN32
     return file_dialog_common<IFileOpenDialog>(filters, path, FOS_FILEMUSTEXIST, CLSID_FileOpenDialog);
 #else
-    // The native picker is a Win32 COM dialog. Vision's viewer runs its own
-    // portable widgets through ImGui elsewhere, so report "not available" instead
-    // of failing to build the whole library.
+    // The standalone native picker is only implemented for Win32.
     (void)path;
     (void)filters;
     return false;

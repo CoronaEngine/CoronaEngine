@@ -2,6 +2,8 @@
 
 #include <host/panels/panel_content.h>
 
+#include <memory>
+
 namespace Corona::Systems::UI {
 
 /// Register the UI system provider and its main-thread presentation pump with

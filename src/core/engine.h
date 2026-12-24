@@ -100,7 +100,7 @@ class EngineRuntime {
     bool initialize();
 
     /// Assemble only the systems this option set names. The set must pass
-    /// `engine_systems_valid()`: Optics needs Geometry, Display needs Optics, and both Geometry
+    /// `engine_systems_valid()`: Optics needs Geometry, Display needs Optics or UI, and both Geometry
     /// and Acoustics need Mechanics. An inconsistent set is refused with a log, not assembled.
     bool initialize(const EngineOptions& options);
 
@@ -245,7 +245,7 @@ class EngineRuntime {
 [[nodiscard]] std::uint64_t tick_boundary_count() noexcept;
 
 /// True when the requested system set is self-consistent: Optics needs Geometry, Display needs
-/// Optics, and both Geometry and Acoustics need Mechanics. `initialize()` refuses a set that
+/// Optics or UI, and both Geometry and Acoustics need Mechanics. `initialize()` refuses a set that
 /// fails this instead of assembling half a stack.
 [[nodiscard]] bool engine_systems_valid(std::uint32_t systems) noexcept;
 

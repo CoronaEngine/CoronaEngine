@@ -121,6 +121,7 @@ def test_ui_module_does_not_reach_script_or_html():
 def test_panel_contract_is_independent_of_both_backends():
     panels = REPO_ROOT / "src/host/panels"
     assert (panels / "panel_input.h").is_file()
+    assert (panels / "panel_geometry.h").is_file()
     assert (panels / "panel_content.h").is_file()
     found = _violations(
         panels,
@@ -131,10 +132,45 @@ def test_panel_contract_is_independent_of_both_backends():
 
 def test_sdl_input_router_is_independent_of_presentation():
     ui = REPO_ROOT / "src/host/ui"
-    for name in ("input_router.h", "input_router.cpp", "sdl/sdl_utils.h", "sdl/sdl_utils.cpp"):
+    for name in (
+        "input_router.h", "input_router.cpp", "sdl/sdl_utils.h", "sdl/sdl_utils.cpp",
+        "sdl/sdl_window_geometry.h", "sdl/sdl_window_geometry.cpp",
+    ):
         for include in _includes(ui / name):
             for token in ("imgui", "panel_manager", "panel_content", "vulk/", "vulkan/", "html/"):
                 assert token not in include.lower(), (name, include)
+
+
+def test_window_lifecycle_stays_in_sdl():
+    ui = REPO_ROOT / "src/host/ui"
+    found = _violations(ui / "sdl", ("imgui", "vulk/", "vulkan/", "host/html", "cef/"))
+    assert not found, "SDL window management includes presentation code:\n" + "\n".join(found)
+
+
+def test_sdl_shell_does_not_render():
+    ui = REPO_ROOT / "src/host/ui"
+    found = _violations(ui, (
+        "imgui", "vulk/", "vulkan/", "core/gpu.h", "horizon/gfx/",
+        "systems/display/display_system", "systems/display/display_frame_commands",
+    ))
+    assert not found, "SDL UI includes renderer code:\n" + "\n".join(found)
+    for name in ("imgui", "vulk", "shaders"):
+        assert not (ui / name).exists(), f"obsolete UI backend {name} reintroduced"
+    panel_contract = _text(REPO_ROOT / "src/host/panels/panel_content.h")
+    assert "acquire_frame_reader" in panel_contract and "take_latest_frame" not in panel_contract
+    for path in _files(ui):
+        assert "take_latest(" not in _text(path), f"{path} consumes frames on the main thread"
+    cmake = _text(ui / "CMakeLists.txt").lower()
+    for token in ("imgui", "vulkan", "corona-gpu-runtime", "corona::system::display", "horizon::horizon"):
+        assert token not in cmake, f"SDL UI links {token}"
+
+
+def test_build_has_no_legacy_gui_dependency():
+    for name in (".gitmodules", "CMakeLists.txt", "build_tools/cmake/corona_third_party.cmake",
+                 "build_tools/cmake/corona_engine_app.cmake", "src/vision/CMakeLists.txt",
+                 "src/sdk/CMakeLists.txt"):
+        for token in ("imgui", "glfw", "vision-window", "ui_quad"):
+            assert token not in _text(REPO_ROOT / name).lower(), (name, token)
 
 
 def test_html_service_is_independent_of_native_ui():

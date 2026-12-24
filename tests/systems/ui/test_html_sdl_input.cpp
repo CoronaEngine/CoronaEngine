@@ -17,20 +17,20 @@ using Corona::Systems::UI::InputRouter;
 // Two panels in one synthetic SDL window, with different content origins.
 constexpr SDL_WindowID window = 72;
 constexpr SDL_FRect left{12, 24, 160, 80};
-constexpr SDL_FRect right{180, 40, 160, 80};
+constexpr SDL_FRect right{180, 40, 160, 81};
 
 enum class Color { Red, Blue, Green };
 
-void wait_for_color(PanelContent& content, ViewId view, Color color) {
+void wait_for_color(PanelContent& content, Corona::CpuFrameReader& reader, Color color) {
     const auto deadline = std::chrono::steady_clock::now() + 10s;
     do {
         for (const auto& event : content.poll_events()) {
             if (event.kind == Event::Kind::Failed || event.kind == Event::Kind::Closed)
                 throw std::runtime_error("page failed or closed before input completed");
         }
-        if (auto frame = content.take_latest_frame(view)) {
-            if (frame->view != view || frame->width != 160 || frame->height != 80 ||
-                frame->bgra.size() != 160 * 80 * 4)
+        if (auto frame = reader.take_latest()) {
+            if (frame->view != reader.view() || frame->width != 160 || (frame->height != 80 && frame->height != 81) ||
+                !frame->valid())
                 throw std::runtime_error("unexpected CPU frame");
             // Sample the background below the text box, away from the caret.
             const auto* pixel = frame->bgra.data() + 4 * (60 * frame->width + 140);
@@ -109,19 +109,22 @@ void click_and_type(InputRouter& router, SDL_FRect content, ViewId target, bool 
 }
 
 void exercise(PanelContent& content) {
-    const auto a = content.open({"", 160, 80, 0});
-    const auto b = content.open({"camera", 160, 80, 0});
+    const auto a = content.open({160, 80, 0});
+    const auto b = content.open({160, 81, 0});
     if (!a || !b) throw std::runtime_error("view creation rejected");
-    wait_for_color(content, a, Color::Red);
-    wait_for_color(content, b, Color::Blue);
+    auto first = content.acquire_frame_reader(a);
+    auto second = content.acquire_frame_reader(b);
+    if (!first || !second) throw std::runtime_error("frame reader binding failed");
+    wait_for_color(content, first, Color::Red);
+    wait_for_color(content, second, Color::Blue);
 
     InputRouter router(&content);
     router.set_layout({{a, window, left}, {b, window, right}});
     router.focus(a);
     click_and_type(router, right, b, true);
-    wait_for_color(content, b, Color::Green);
+    wait_for_color(content, second, Color::Green);
     click_and_type(router, left, a, false);
-    wait_for_color(content, a, Color::Green);
+    wait_for_color(content, first, Color::Green);
     router.reset();
     content.close(b);
     content.close(a);

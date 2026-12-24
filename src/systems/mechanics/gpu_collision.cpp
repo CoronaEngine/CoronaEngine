@@ -1518,6 +1518,7 @@ std::future<GpuCollisionPipeline::MeshMotionResult> GpuCollisionPipeline::move_m
         Corona::Concurrency::TaskClass::Realtime,
         [receipt=impl_->last_receipt,buffer=impl_->motion_callback,
         uploads=std::move(impl_->in_flight_uploads)]() -> MeshMotionResult {
+        Gpu::Audit::Scope audit{"Mechanics", "motion_readback"};
         Gpu::Queue::wait_completed(receipt);
         std::array<float,24> r{};
         if(!buffer.copyToData(std::span(r)))throw std::runtime_error("Mesh motion callback transfer failed");

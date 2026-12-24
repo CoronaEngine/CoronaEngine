@@ -12,6 +12,7 @@ const InputRegion* InputRouter::region(Panels::ViewId view) const {
     if (view) {
         for (const auto& item : regions_)
             if (item.view == view) return &item;
+        if (workspace_ && workspace_->view == view) return &*workspace_;
     }
     return nullptr;
 }
@@ -35,6 +36,8 @@ const InputRegion* InputRouter::hit(SDL_WindowID window, SDL_FPoint position) co
         if (item.window == window && contains(item.content) && !contains(item.passthrough))
             return item.view ? &item : nullptr;
     }
+    if (workspace_ && workspace_->window == window && contains(workspace_->content))
+        return &*workspace_;
     return nullptr;
 }
 
@@ -69,10 +72,20 @@ void InputRouter::focus(Panels::ViewId view) {
     if (view && send(view, Panels::Focus{true})) focused_ = view;
 }
 
+void InputRouter::set_workspace(std::optional<InputRegion> next) {
+    if (workspace_ && (!next || next->view != workspace_->view || next->window != workspace_->window)) {
+        if (hovered_ == workspace_->view) leave();
+        if (captured_ == workspace_->view) cancel_capture();
+        if (focused_ == workspace_->view) focus({});
+    }
+    workspace_ = next;
+}
+
 void InputRouter::set_layout(std::vector<InputRegion> regions) {
     // Do not transfer a gesture or an IME composition to a reused slot, a
     // different platform window, or the next tab in a dock.
     auto retired = [&](Panels::ViewId view) {
+        if (workspace_ && workspace_->view == view) return false;
         const auto* old = region(view);
         return old && std::none_of(regions.begin(), regions.end(), [&](const auto& item) {
             return item.view == view && item.window == old->window;
@@ -90,6 +103,7 @@ void InputRouter::reset() {
     focus({});
     modifiers_.clear();
     regions_.clear();
+    workspace_.reset();
 }
 
 void InputRouter::set_enabled(bool enabled) {
@@ -132,9 +146,11 @@ void InputRouter::pointer(const SDL_Event& event, SDL_WindowID window, SDL_FPoin
 
     if (window != target->window) {
         // An SDL capture may cross a detached window or a negative screen origin.
-        const auto source = std::find_if(regions_.begin(), regions_.end(),
-                                         [&](const auto& item) { return item.window == window; });
-        if (source == regions_.end()) {
+        const auto overlay = std::find_if(regions_.begin(), regions_.end(),
+                                          [&](const auto& item) { return item.window == window; });
+        const auto* source = workspace_ && workspace_->window == window ? &*workspace_ :
+                             (overlay != regions_.end() ? &*overlay : nullptr);
+        if (!source) {
             if (up) cancel_capture();
             return;
         }
@@ -195,6 +211,8 @@ void InputRouter::route(const SDL_Event& event) {
             }
             break;
         case SDL_EVENT_WINDOW_MOVED:
+            if (workspace_ && workspace_->window == event.window.windowID)
+                workspace_->window_origin = {float(event.window.data1), float(event.window.data2)};
             for (auto& item : regions_) {
                 if (item.window == event.window.windowID)
                     item.window_origin = {float(event.window.data1), float(event.window.data2)};
@@ -207,6 +225,7 @@ void InputRouter::route(const SDL_Event& event) {
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
         case SDL_EVENT_WINDOW_HIDDEN:
+        case SDL_EVENT_WINDOW_MINIMIZED:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
         case SDL_EVENT_WINDOW_DESTROYED: {
             const auto window = event.window.windowID;
@@ -214,8 +233,10 @@ void InputRouter::route(const SDL_Event& event) {
             if (const auto* item = region(hovered_); item && item->window == window) leave();
             if (const auto* item = focused_region(); item && item->window == window) focus({});
             modifiers_.erase(window);
-            if (event.type != SDL_EVENT_WINDOW_FOCUS_LOST)
+            if (event.type != SDL_EVENT_WINDOW_FOCUS_LOST) {
+                if (workspace_ && workspace_->window == window) workspace_.reset();
                 std::erase_if(regions_, [window](const auto& item) { return item.window == window; });
+            }
             break;
         }
     }

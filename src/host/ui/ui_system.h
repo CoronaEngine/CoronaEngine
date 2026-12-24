@@ -3,7 +3,6 @@
 #include <SDL3/SDL.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/i_system.h>
-#include <host/ui/vulk/vulkan_backend.h>
 #include <host/ui/panel_manager.h>
 #include <host/ui/ui_frame_runner.h>
 
@@ -14,9 +13,8 @@
 
 namespace Corona::Systems {
 
-class VulkanBackend;
-
-// Main-thread owner of native windows, ImGui layout and presentation.
+// Main-thread owner of native windows, input and workspace geometry.
+// Display owns workspace upload, composition and presentation on the DAG.
 // The host can supply offscreen panel content without exposing its backend.
 class UiSystem : public Kernel::ISystem {
    public:
@@ -73,8 +71,6 @@ class UiSystem : public Kernel::ISystem {
     SDL_Window* window_ = nullptr;
 
     bool sdl_initialized_ = false;
-
-    std::unique_ptr<VulkanBackend> vulkan_backend_;
 
     // 帧统计（由 update() 在 UI 主线程写入，可能被其它线程读取，故用原子量）。
     std::atomic<std::uint64_t> frame_count_{0};

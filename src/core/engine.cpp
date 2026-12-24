@@ -1,4 +1,5 @@
 #include <core/engine.h>
+#include <core/gpu_audit.h>
 #include <core/runtime_support.h>
 
 #include <concurrency/thread_pool.h>
@@ -110,6 +111,7 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
     const bool with_geometry = has(kEngineSystemGeometry);
 
     Kernel::SystemDagConfig config;
+    config.observer = Gpu::Audit::dag_observer();
     config.tick_rate = tick_rate;
     if (with_mechanics) {
         config.nodes.push_back({"Mechanics", {}, 2, 0});
@@ -129,13 +131,9 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
         if (with_geometry) node.after = {"Geometry"};
         config.nodes.push_back(std::move(node));
     }
-    if (has(kEngineSystemDisplay)) {
-        Kernel::SystemDagNode node{"Display", {}, 1, 0};
-        if (has(kEngineSystemOptics)) node.after = {"Optics"};
-        config.nodes.push_back(std::move(node));
-    }
+    if (has(kEngineSystemDisplay)) config.tail = "Display";
 
-    if (config.nodes.empty()) {
+    if (config.nodes.empty() && config.tail.empty()) {
         CFW_LOG_NOTICE("No systems-DAG nodes requested; only non-DAG systems are active");
         return true;
     }
@@ -179,8 +177,7 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
         if (!order.empty()) order += " -> ";
         order += node.system;
     }
-    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, {} node(s): {}", tick_rate,
-                   config.nodes.size(), order);
+    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, scene=[{}] tail=[{}]", tick_rate, order, config.tail);
     return true;
 }
 
@@ -216,7 +213,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     if (!engine_systems_valid(options.systems)) {
         CFW_LOG_CRITICAL(
             "Requested system set 0x{:x} is inconsistent: Optics needs Geometry, Display needs "
-            "Optics, and Geometry/Acoustics need Mechanics",
+            "Optics or UI, and Geometry/Acoustics need Mechanics",
             options.systems);
         return false;
     }
@@ -342,8 +339,10 @@ void EngineRuntime::run() {
 
     // 启动所有系统线程
     auto* sys_mgr = kernel_->system_manager();
-    if (sys_mgr) {
-        sys_mgr->start_all();
+    if (!sys_mgr || !sys_mgr->start_all()) {
+        running_.store(false);
+        shutdown();
+        return;
     }
 
     // 主循环
@@ -576,7 +575,11 @@ bool EngineRuntime::start() {
     }
     running_.store(true);
     exit_requested_.store(false);
-    sys_mgr->start_all();
+    if (!sys_mgr->start_all()) {
+        running_.store(false);
+        shutdown();
+        return false;
+    }
     return true;
 }
 

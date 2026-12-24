@@ -62,8 +62,7 @@ bool contains(const std::vector<std::string>& logs, const std::string& needle) {
     return false;
 }
 
-// The real JS bridge must only send an intent to the originating view. No
-// window, SDL event loop or native panel factory is available in this process.
+// Exercise the editor API and event delivery on a real HTML view without SDL.
 int test_panel_bridge() {
     using namespace Corona::Html;
     using namespace std::chrono_literals;
@@ -74,24 +73,25 @@ int test_panel_bridge() {
     ViewDesc desc;
     desc.width = desc.height = 64;
     desc.url = R"(data:text/html,<body><script>
-window.__coronaEmit = (name, data) => {
-    if (name === 'open') coronaNative['editor.create_panel'](data.kind);
-};
-coronaNative['editor.create_panel']('actor');
+if (typeof coronaNative['editor.pick_path'] === 'function' && !coronaNative['editor.create_panel']) {
+  document.body.style.background = 'red';
+  window.__coronaEmit = (name, data) => {
+    if (name === 'selection' && data.id === 7) document.body.style.background = 'lime';
+  };
+}
 </script></body>)";
     const auto view = service->create_view(desc);
     bool initial = false, broadcast = false;
     const auto deadline = std::chrono::steady_clock::now() + 10s;
     while (!broadcast && std::chrono::steady_clock::now() < deadline) {
         service->pump();
-        for (const auto& event : service->drain_events()) {
-            if (event.kind != Event::Kind::OpenPanel || event.view != view) continue;
-            if (event.panel_kind == "actor" && !initial) {
+        if (auto frame = service->take_latest_frame(view); frame && frame->valid()) {
+            if (!initial && frame->bgra[2] == 255 && frame->bgra[1] == 0) {
                 initial = true;
                 std::thread([] {
-                    Corona::Events::publish_dynamic_event("open", R"({"kind":"assets"})");
+                    Corona::Events::publish_dynamic_event("selection", R"({"id":7})");
                 }).join();
-            } else if (initial && event.panel_kind == "assets") {
+            } else if (initial && frame->bgra[1] == 255 && frame->bgra[2] == 0) {
                 broadcast = true;
             }
         }
@@ -119,7 +119,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
     if (argc == 2 && std::string(argv[1]) == "--panel-bridge") return test_panel_bridge();
-    constexpr const char* tools[] = {"editor.pick_path", "editor.create_panel"};
+    if (registry.find_function("editor.create_panel")) return 1;
+    constexpr const char* tools[] = {"editor.pick_path"};
     for (const auto* name : tools) {
         const auto result = registry.invoke(name, {}, {Source::Script});
         if (result.code() != ErrorCode::Exception ||

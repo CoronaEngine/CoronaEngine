@@ -1,51 +1,51 @@
 #pragma once
 
-// Tracks native windows and coordinates Display surface registration/retirement.
-// ImGui's SDL backend owns every platform window; this manager adopts them and never
-// creates one itself.
+// Tracks adopted SDL windows and coordinates Display registration and retirement.
 
-#include <SDL3/SDL.h>
+#include "sdl_window_geometry.h"
 #include <systems/common/display_surface_lifecycle.h>
 #include <optional>
 
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <unordered_map>
 
 namespace Corona::Systems::UI {
 
-// A window tracked by the manager. All of them are adopted: the main window from the UI
-// bootstrap, secondary windows from ImGui's platform backend.
 struct ManagedWindow {
     SDL_Window* window = nullptr;
     SDL_WindowID window_id = 0;
     void* surface = nullptr;  // native handle (HWND/NSWindow*); DisplaySystem surface key
+    std::uint64_t generation = 0;
     bool is_main = false;
     bool removal_acknowledged = false;
     std::optional<Display::SurfaceCompletionTicket> removal;
 };
 
-// Extract the native window handle (HWND/NSWindow*) from an SDL window, mirroring the
-// existing extraction in vulkan_backend.cpp. Returns nullptr on unsupported platforms or
-// failure.
+// Returns nullptr on unsupported platforms or failure.
 [[nodiscard]] void* native_surface_from_sdl_window(SDL_Window* window);
 
 class SdlWindowManager {
    public:
-    // Process-wide instance. The UI runs single-threaded on the main thread, so the window
-    // set is shared (the frame runner reads it; adoption and retirement mutate it) via this
-    // singleton, mirroring CameraViewportManager.
+    // The SDL main thread owns the window set and processes all lifecycle changes.
     static SdlWindowManager& instance();
 
     SdlWindowManager() = default;
 
-    // Adopt the already-created main window (today: imgui_ui.cpp's SDL_CreateWindow). The
-    // window's native surface is resolved and stored. Returns false if the handle is null
-    // or the surface cannot be resolved.
+    // Creating the host client and publishing its surface are separate so
+    // failed startup can unwind before the Display thread has started.
+    [[nodiscard]] SDL_Window* create_main_window();
+    void destroy_main_window(SDL_Window*& window);
+    void cancel_startup(SDL_Window*& window);
+
+    // Register exactly once per window lifetime. Neither call waits for Display.
     bool adopt_main_window(SDL_Window* window);
-    // ImGui's SDL backend owns these windows; this manager owns only Display registration.
     bool adopt_platform_window(SDL_Window* window);
     void forget_platform_window(SDL_WindowID id);
+    bool forget_main_window();
+    // Publish physical camera dimensions independently of rendering and paint.
+    [[nodiscard]] SdlWindowGeometry refresh_main_geometry();
 
     // Lookups.
     [[nodiscard]] SDL_Window* main_window() const { return main_window_; }
@@ -66,8 +66,10 @@ class SdlWindowManager {
 
 
    private:
+    bool adopt_window(SDL_Window* window, bool main);
     SDL_Window* main_window_ = nullptr;
     SDL_WindowID main_window_id_ = 0;
+    SDL_Point main_pixels_{};
     std::unordered_map<SDL_WindowID, ManagedWindow> windows_;
 };
 

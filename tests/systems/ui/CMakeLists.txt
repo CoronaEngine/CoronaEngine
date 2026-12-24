@@ -1,3 +1,13 @@
+find_package(Threads REQUIRED)
+foreach(_cpu_test IN ITEMS cpu_frame_mailbox cpu_surface_input)
+    add_executable(corona_${_cpu_test}_tests test_${_cpu_test}.cpp)
+    target_include_directories(corona_${_cpu_test}_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+    target_compile_features(corona_${_cpu_test}_tests PRIVATE cxx_std_20)
+    target_link_libraries(corona_${_cpu_test}_tests PRIVATE Threads::Threads)
+endforeach()
+add_test(NAME CpuFrameMailboxTests COMMAND corona_cpu_frame_mailbox_tests)
+add_test(NAME CpuSurfaceInputTests COMMAND corona_cpu_surface_input_tests)
+
 if(TARGET corona_html_service)
     function(corona_add_html_test target name)
         add_executable(${target} ${ARGN})
@@ -57,9 +67,24 @@ if(TARGET corona_html_service)
             set_tests_properties(HtmlSystemTests HtmlSystemRollbackTests PROPERTIES
                 RUN_SERIAL TRUE TIMEOUT 90
                 ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/html-system-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0")
+            if(WIN32 AND TARGET corona_ui_system)
+                corona_add_html_test(corona_html_dag_frame_tests HtmlDagFrameTests test_html_dag_frame.cpp)
+                target_compile_definitions(corona_html_dag_frame_tests PRIVATE
+                    HTML_DAG_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/html_dag_frame.html")
+                target_link_libraries(corona_html_dag_frame_tests PRIVATE corona_ui_system CoronaEngine)
+                corona_use_vision_test_runtime(corona_html_dag_frame_tests)
+                if(COMMAND corona_resource_copy_runtime_dlls)
+                    corona_resource_copy_runtime_dlls(corona_html_dag_frame_tests)
+                endif()
+                add_test(NAME HtmlDagSceneTests COMMAND corona_html_dag_frame_tests --with-scene)
+                add_test(NAME HtmlDagCancelStartTests COMMAND corona_html_dag_frame_tests --cancel-start)
+                set_tests_properties(HtmlDagFrameTests HtmlDagSceneTests HtmlDagCancelStartTests PROPERTIES
+                    SKIP_RETURN_CODE 77 TIMEOUT 90 RUN_SERIAL TRUE
+                    ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/html-dag-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0;CORONA_DISPLAY_WIDTH=640;CORONA_DISPLAY_HEIGHT=480;CORONA_GPU_AUDIT=1")
+            endif()
         endif()
 
-        # Exercise the SDL event queue and browser without a native window or ImGui.
+        # Exercise the SDL event queue and browser without a native window.
         if(TARGET corona_input_router)
             corona_add_html_test(corona_html_sdl_input_tests HtmlSdlInputTests test_html_sdl_input.cpp)
             target_compile_definitions(corona_html_sdl_input_tests PRIVATE
@@ -139,6 +164,9 @@ endif()
 add_executable(corona_input_router_tests test_input_router.cpp)
 target_link_libraries(corona_input_router_tests PRIVATE corona_input_router)
 add_test(NAME InputRouterTests COMMAND corona_input_router_tests)
+add_executable(corona_sdl_window_geometry_tests test_sdl_window_geometry.cpp)
+target_link_libraries(corona_sdl_window_geometry_tests PRIVATE corona_input_router)
+add_test(NAME SdlWindowGeometryTests COMMAND corona_sdl_window_geometry_tests)
 
 add_executable(corona_ui_surface_lifecycle_tests
     test_ui_surface_lifecycle.cpp
@@ -147,62 +175,15 @@ target_link_libraries(corona_ui_surface_lifecycle_tests PRIVATE corona::system::
 add_test(NAME UiSurfaceLifecycleTests
          COMMAND corona_ui_surface_lifecycle_tests)
 
-add_executable(corona_camera_viewport_manager_tests
-    test_camera_viewport_manager.cpp
-)
-target_include_directories(corona_camera_viewport_manager_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-)
-add_test(NAME CameraViewportManagerTests
-         COMMAND corona_camera_viewport_manager_tests)
-
-# 面板缩放「合并应用」策略：纯函数（无 SDL/CEF 依赖），因此不需要注入任何运行时。
-add_executable(corona_panel_resize_policy_tests
-    test_panel_resize_policy.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/ui/panel_resize_policy.cpp
-)
-target_include_directories(corona_panel_resize_policy_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-)
-add_test(NAME PanelResizePolicyTests
-         COMMAND corona_panel_resize_policy_tests)
-
 add_executable(corona_mouse_move_dispatch_tests test_mouse_move_dispatch.cpp)
 target_include_directories(corona_mouse_move_dispatch_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
 )
 add_test(NAME MouseMoveDispatchTests COMMAND corona_mouse_move_dispatch_tests)
 
-# CEF 绘制缓冲上传决策：同样是纯函数，钉住"推迟纹理重建"的语义（避免行错位斜切与空纹理帧）。
-add_executable(corona_cef_paint_upload_tests
-    test_cef_paint_upload.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/ui/vulk/paint_upload.cpp
-)
-target_include_directories(corona_cef_paint_upload_tests
-    PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
-)
-add_test(NAME CefPaintUploadTests
-         COMMAND corona_cef_paint_upload_tests)
-
 add_executable(corona_resource_cache_nowait_tests test_resource_cache_nowait.cpp)
 target_link_libraries(corona_resource_cache_nowait_tests PRIVATE corona::resource::manager)
 add_test(NAME ResourceCacheNowaitTests COMMAND corona_resource_cache_nowait_tests)
-
-add_executable(corona_imgui_draw_packet_tests
-    test_imgui_draw_packet.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_draw_packet.cpp)
-target_include_directories(corona_imgui_draw_packet_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui)
-target_link_libraries(corona_imgui_draw_packet_tests PRIVATE corona::imgui)
-add_test(NAME ImGuiDrawPacketTests COMMAND corona_imgui_draw_packet_tests)
-
-add_executable(corona_imgui_workspace_tests
-    test_imgui_workspace.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_input_layout.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/ui/imgui/imgui_workspace.cpp)
-target_include_directories(corona_imgui_workspace_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/host/ui)
-target_link_libraries(corona_imgui_workspace_tests PRIVATE corona::imgui corona_input_router)
-add_test(NAME ImGuiWorkspaceTests COMMAND corona_imgui_workspace_tests)
-
 
 # 变换命令合并：LatestWins 只保留同 key 的最后一条命令，若调用方把 position/rotation/scale
 # 分三次入队（编辑器的 transform patch 正是如此），只剩最后一个字段生效。这个测试驱动偏离

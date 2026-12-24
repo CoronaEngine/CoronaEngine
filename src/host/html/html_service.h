@@ -19,7 +19,7 @@ using Panels::ViewId;
 using Panels::Geometry;
 using Panels::Rect;
 using Panels::Event;
-using Panels::Frame;
+using Frame = CpuUiFrame;
 
 struct ViewDesc {
     std::string url;  // Absolute local path or URL.
@@ -70,6 +70,9 @@ class HtmlService : public Panels::InputSink {
     bool post_input(ViewId view, Input input) final { return post(view, std::move(input)); }
     virtual bool close_view(ViewId view) = 0;
     virtual std::vector<Event> drain_events() = 0;
+    // A bound view can only be drained through its movable reader.
+    // Standalone take_latest_frame calls return empty until it is released.
+    [[nodiscard]] virtual CpuFrameReader acquire_frame_reader(ViewId view) = 0;
     // Single consumer. If three frames are leased, publication waits for a
     // release and resumes with the newest complete image.
     virtual std::shared_ptr<const Frame> take_latest_frame(ViewId view) = 0;

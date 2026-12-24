@@ -15,8 +15,8 @@ EXPECTED_THIRD_PARTY = {
     "ktm", "pfr", "spirv-cross", "spirv-tools", "spirv-headers", "volk",
     "vulkan-headers", "vulkan-loader", "vulkan-memory-allocator", "quill",
     "tinybvh", "tracy", "fmt", "xxhash", "assimp", "stb", "nanobind", "sdl",
-    "imgui", "enet", "miniaudio", "nlohmann_json", "tinyexr", "meshoptimizer",
-    "astc-encoder", "entt", "cxxopts", "glfw",
+    "enet", "miniaudio", "nlohmann_json", "tinyexr", "meshoptimizer",
+    "astc-encoder", "entt", "cxxopts",
 }
 
 

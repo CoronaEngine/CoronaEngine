@@ -98,8 +98,15 @@ class SystemManager : public ISystemManager {
         return true;
     }
 
-    void start_all() override {
+    bool start_all() override {
         auto systems = snapshot_systems();
+        for (const auto& system : systems) {
+            if (dynamic_cast<IDagTail*>(system.get()) &&
+                (!dag_ || !dag_system_names_.contains(std::string(system->get_name())))) {
+                CFW_LOG_ERROR("Missing DAG owner for {}", system->get_name());
+                return false;
+            }
+        }
 
         if (dag_) {
             // DAG 里的系统不再各自建线程：状态照旧切到 running，update() 交给 DAG 线程
@@ -110,10 +117,14 @@ class SystemManager : public ISystemManager {
                 }
             }
             if (dag_->start()) {
-                CFW_LOG_INFO("Started systems thread: {} system(s) at {}Hz", dag_->graph().node_count(),
+                CFW_LOG_INFO("Started systems thread: {} system(s) at {}Hz", dag_system_names_.size(),
                              dag_->tick_rate());
             } else {
-                CFW_LOG_ERROR("Failed to start systems thread");
+                CFW_LOG_ERROR("Failed to start systems thread: {}", dag_->last_error());
+                for (auto it = systems.rbegin(); it != systems.rend(); ++it) {
+                    if (dag_system_names_.contains(std::string((*it)->get_name()))) (*it)->stop();
+                }
+                return false;
             }
         }
 
@@ -124,6 +135,7 @@ class SystemManager : public ISystemManager {
             system->start();
             CFW_LOG_INFO("Started system: {}", system->get_name());
         }
+        return true;
     }
 
     void pause_all() override {
@@ -162,9 +174,8 @@ class SystemManager : public ISystemManager {
             CFW_LOG_INFO("Stopped systems thread");
         }
 
-        // UI produces frames consumed by Display. Stop that producer first, then
-        // stop Display immediately so it cannot continue presenting while the
-        // remaining systems are draining.
+        // The DAG owner has already released its GPU resources. The host
+        // stops UI first in normal shutdown. These calls also cover rollback.
         auto stop_named = [&](std::string_view name) {
             for (const auto& system : systems) {
                 if (system->get_name() == name) {
@@ -257,13 +268,14 @@ class SystemManager : public ISystemManager {
         dag_config_ = config;
         dag_system_names_.clear();
 
-        if (config.nodes.empty()) {
+        if (config.nodes.empty() && config.tail.empty()) {
             if (error) *error = "system dag: empty node list";
             return false;
         }
 
         SystemsThreadConfig thread_config;
         thread_config.tick_rate = config.tick_rate;
+        thread_config.observer = config.observer;
         thread_config.nodes.reserve(config.nodes.size());
 
         for (const auto& node : config.nodes) {
@@ -272,6 +284,10 @@ class SystemManager : public ISystemManager {
                 if (error) {
                     *error = "system dag: unknown system '" + std::string(node.system) + "'";
                 }
+                return false;
+            }
+            if (dynamic_cast<IDagTail*>(it->second.get())) {
+                if (error) *error = "system dag: tail cannot be a scene node '" + std::string(node.system) + "'";
                 return false;
             }
             SystemsThreadNode spec;
@@ -283,6 +299,16 @@ class SystemManager : public ISystemManager {
             dag_system_names_.insert(std::string(node.system));
         }
 
+        if (!config.tail.empty()) {
+            const auto name = std::string(config.tail);
+            const auto it = systems_by_name_.find(name);
+            if (it == systems_by_name_.end() || dag_system_names_.contains(name) ||
+                !(thread_config.tail = dynamic_cast<IDagTail*>(it->second.get()))) {
+                if (error) *error = "system dag: invalid or duplicate tail '" + name + "'";
+                return false;
+            }
+            dag_system_names_.insert(name);
+        }
         auto dag = std::make_unique<SystemsThread>(std::move(thread_config));
         if (!dag->prepare(error)) {
             return false;
@@ -366,7 +392,7 @@ class SystemManager : public ISystemManager {
             out.average_frame_time_ms = static_cast<float>(node.stats.average_ms);
             out.max_frame_time_ms = static_cast<float>(node.stats.max_ms);
 
-            const std::uint64_t ticks = dag_->ticks();
+            const std::uint64_t ticks = dag_->cycles();
             if (ticks != 0) {
                 out.actual_fps = static_cast<float>(
                     static_cast<double>(node.stats.invocations) * dag_->tick_rate() /

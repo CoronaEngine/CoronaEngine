@@ -29,6 +29,7 @@
 #include "cef_process.h"
 #include "cef_osr_mode.h"
 #include "cef_shared_texture_probe.h"
+#include <diagnostics/ui_frame_trace.h>
 
 namespace Corona::Html {
 
@@ -95,6 +96,7 @@ void OffscreenRenderHandler::OnPaint(CefRefPtr<CefBrowser> browser, PaintElement
     }
 
     if (type == PET_VIEW && buffer && width > 0 && height > 0) {
+        Diagnostics::trace_ui_frame("paint", t->id, 0, width, height);
         const bool preserve_alpha = should_preserve_alpha(t, browser);
         size_t bufferSize = static_cast<size_t>(width) * height * 4;
         t->pixel_buffer.resize(bufferSize);

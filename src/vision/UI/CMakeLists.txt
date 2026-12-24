@@ -1,7 +1,14 @@
 file(GLOB_RECURSE HEADER_FILES *.h*)
 file(GLOB_RECURSE SOURCE_FILES *.c*)
 
-add_library(vision-UI SHARED ${SOURCE_FILES})
+# Keep the renderer's abstract widget and window contracts in one library.
+# Native windows and presentation are owned by the engine host and Display.
+add_library(vision-UI SHARED ${SOURCE_FILES}
+        ../window/GUI/window.cpp
+        ../window/GUI/widgets.cpp)
+if(WIN32)
+    target_link_libraries(vision-UI PRIVATE ole32 shell32)
+endif()
 target_link_libraries(vision-UI PUBLIC
         vision-math
         Horizon::ocarina-include

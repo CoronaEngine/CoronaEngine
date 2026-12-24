@@ -1,21 +1,14 @@
 #pragma once
 
-/// 帧就绪的入站命令通道（P5：彻底移除跨线程同步回调）。
-///
-/// `OpticsFrameCommand` 由 Optics 在 DAG 线程 push；`UIFrameCommand` 由
-/// VulkanBackend 在**主线程** push。发布方只 push，Display 在自己的 update()
-/// 里 drain 并处理。
-///
-/// 帧命令是"最新覆盖"语义（同 surface 只保留最后一帧），被覆盖帧的
-/// PublishedImage 令牌随命令析构自然释放。
+/// Optics 在 DAG 线程发布 GPU 场景图像。同一窗口仅保留最新一帧。
+/// HTML 走独占 CPU 帧读取端，像素不进入命令队列。
 
 #include <kernel/command/command_buffer.h>
 #include <kernel/entity_id.h>
 #include <systems/display/published_image.h>
-#include <systems/common/display_surface_lifecycle.h>
 
 #include <cstdint>
-#include <optional>
+#include <utility>
 
 namespace Corona {
 
@@ -36,32 +29,6 @@ struct OpticsFrameCommand {
     }
 };
 
-struct UIFrameCommand {
-    void* surface{nullptr};
-    EntityId image_handle{0};
-    std::uint64_t frame_index{0};
-    std::uint32_t width{0};
-    std::uint32_t height{0};
-    std::optional<Corona::Display::SurfaceCompletionTicket> first_present_ticket;
-    Systems::Detail::PublishedImage published_image;
-
-    static std::uintptr_t get(const UIFrameCommand& command) noexcept {
-        return reinterpret_cast<std::uintptr_t>(command.surface);
-    }
-
-    static void merge(UIFrameCommand& pending, const UIFrameCommand& next) {
-        // The producer attaches its first-present receipt only once. Keep it
-        // when newer frames replace the image before Display drains this queue.
-        // A replacement image allocation owns a separate surface lifetime.
-        auto first_present = pending.image_handle == next.image_handle
-            ? pending.first_present_ticket : std::nullopt;
-        pending = next;
-        if (!pending.first_present_ticket) {
-            pending.first_present_ticket = std::move(first_present);
-        }
-    }
-};
-
 class OpticsFrameCommandChannel {
    public:
     using Buffer = Kernel::CommandBuffer<OpticsFrameCommand, OpticsFrameCommand,
@@ -76,34 +43,12 @@ class OpticsFrameCommandChannel {
     Buffer commands_;
 };
 
-class UIFrameCommandChannel {
-   public:
-    using Buffer = Kernel::CommandBuffer<UIFrameCommand, UIFrameCommand,
-                                         Kernel::CoalescePolicy::LatestWins>;
-    static UIFrameCommandChannel& instance() {
-        static UIFrameCommandChannel channel;
-        return channel;
-    }
-    [[nodiscard]] Buffer& commands() { return commands_; }
-
-   private:
-    Buffer commands_;
-};
-
-/// 允许发布点写成 `push_optics_frame({...});`（花括号实参无需显式类型）
 struct OpticsFramePusher {
     void operator()(OpticsFrameCommand command) const {
         OpticsFrameCommandChannel::instance().commands().push(std::move(command));
     }
 };
 
-struct UIFramePusher {
-    void operator()(UIFrameCommand command) const {
-        UIFrameCommandChannel::instance().commands().push(std::move(command));
-    }
-};
-
 inline const OpticsFramePusher push_optics_frame{};
-inline const UIFramePusher push_ui_frame{};
 
 }  // namespace Corona

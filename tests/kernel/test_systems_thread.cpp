@@ -311,6 +311,56 @@ void test_deadline_can_be_interrupted() {
     CHECK(Clock::now() - before_stop < 500ms);
 }
 
+void test_tail_keeps_running_without_scene_ticks() {
+    using namespace Corona::Kernel;
+    using namespace std::chrono_literals;
+    struct Tail final : IDagTail {
+        std::thread::id owner, released;
+        std::atomic<int> normal{}, paused{}, failed{};
+        bool wrong_thread = false;
+        std::string_view get_name() const override { return "Presenter"; }
+        bool dag_enter() override {
+            owner = std::this_thread::get_id();
+            return true;
+        }
+        void dag_step(DagSceneState scene) override {
+            wrong_thread |= owner != std::this_thread::get_id();
+            if (scene == DagSceneState::Paused) ++paused;
+            else if (scene == DagSceneState::Failed) ++failed;
+            else if (++normal == 1) throw std::runtime_error("tail failure");
+        }
+        void dag_leave() override { released = std::this_thread::get_id(); }
+    } tail;
+    FakeSystem system("Scene", nullptr);
+    SystemsThread thread({.nodes = {node_of(system)}, .tick_rate = 200, .tail = &tail});
+    int boundary = 0;
+    thread.set_tick_boundary_hook([&] {
+        if (++boundary == 1) throw std::runtime_error("bad scene boundary");
+    });
+    auto wait = [](auto predicate) {
+        auto until = std::chrono::steady_clock::now() + 2s;
+        while (!predicate() && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(1ms);
+        return predicate();
+    };
+    CHECK(thread.start());
+    CHECK(wait([&] { return tail.normal.load() >= 2; }));
+    thread.pause();
+    CHECK(wait([&] { return tail.paused.load() > 0; }));
+    const auto frozen = thread.ticks();
+    CHECK(wait([&] { return tail.paused.load() > 3; }));
+    CHECK(thread.ticks() == frozen);
+    thread.stop();
+    thread.stop();
+    CHECK(!tail.wrong_thread && tail.owner != std::this_thread::get_id() && tail.released == tail.owner);
+    CHECK(tail.failed == 1 && thread.failures() == 2);
+    CHECK(thread.stats().nodes.size() == 2 && thread.stats().nodes.back().stats.failures == 1);
+    CHECK(thread.node_average_ms("Presenter") >= 0);
+    bool rejected = false;
+    try { thread.run_once(0.1); } catch (const std::logic_error&) { rejected = true; }
+    CHECK(rejected);
+}
+
 }  // namespace
 
 int main() {
@@ -324,6 +374,7 @@ int main() {
     test_thread_lifecycle_and_pause();
     test_start_requires_prepare_and_rate();
     test_deadline_can_be_interrupted();
+    test_tail_keeps_running_without_scene_ticks();
 
     if (g_failures == 0) {
         std::printf("OK: %d checks passed\n", g_checks);

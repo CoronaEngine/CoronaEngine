@@ -31,6 +31,5 @@ struct CefView {
 
 // Internal entry points for the existing single-process JS bridge, CEF UI thread only.
 std::vector<CefRefPtr<CefBrowser>> live_browsers();
-void request_editor_panel(std::string kind, int source_browser);
 
 }  // namespace Corona::Html

@@ -3,6 +3,7 @@
 #include <host/panels/panel_input.h>
 #include <SDL3/SDL.h>
 
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -24,6 +25,9 @@ class InputRouter {
    public:
     explicit InputRouter(Panels::InputSink* sink) : sink_(sink) {}
 
+    // The full SDL client receives input below optional native overlays.
+    // Replacing overlays never changes the lifetime of the SDL workspace.
+    void set_workspace(std::optional<InputRegion> region);
     void set_layout(std::vector<InputRegion> regions);
     void set_enabled(bool enabled);
     void route(const SDL_Event& event);
@@ -44,6 +48,7 @@ class InputRouter {
     void pointer(const SDL_Event& event, SDL_WindowID window, SDL_FPoint position);
 
     Panels::InputSink* sink_;
+    std::optional<InputRegion> workspace_;
     std::vector<InputRegion> regions_;
     Panels::ViewId focused_{}, captured_{}, hovered_{};
     Panels::Mouse last_mouse_{};

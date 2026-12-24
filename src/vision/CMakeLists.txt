@@ -5,7 +5,7 @@
 # This file is meant to be included via `add_subdirectory(vision)` from the
 # CoronaEngine src directory as a required renderer module. It does not issue its own
 # `project()` call or override global output directories. Third-party
-# dependencies (glfw, Horizon) are resolved at the root level
+# dependencies (Horizon) are resolved at the root level
 # through third-party targets (see build_tools/cmake/corona_third_party.cmake) and reused here.
 # ==============================================================================
 
@@ -13,7 +13,7 @@
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-# Vision links static libraries (vision-window-base, the ReBLUR kernels) into its
+# Vision links static libraries (including the ReBLUR kernels) into its
 # shared modules. Position-independent code is required for that on ELF targets and
 # MSVC neither needs it nor complains, so the omission only showed up when the Linux
 # link failed with "recompile with -fPIC".
@@ -109,7 +109,6 @@ function(vision_add_builtin_nodes)
     target_link_libraries(${ARG_TARGET} PRIVATE
             corona-gpu-runtime
             Horizon::ocarina-include
-            vision-window
             vision-UI
             vision-ext
             vision-math
@@ -129,7 +128,6 @@ endfunction()
 # (see build_tools/cmake/corona_third_party.cmake). Do not re-declare here.
 
 add_subdirectory(ext)
-add_subdirectory(window)
 add_subdirectory(UI)
 #add_subdirectory(hotfix)
 add_subdirectory(paper_rendering)
@@ -150,7 +148,6 @@ endif ()
 add_library(vision-main INTERFACE)
 target_link_libraries(vision-main INTERFACE
         vision-base
-        vision-window
         vision-pipeline
         vision-math)
 

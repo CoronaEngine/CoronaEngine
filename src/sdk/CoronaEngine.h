@@ -443,7 +443,7 @@ inline constexpr std::uint32_t kSystemDisplay = 1u << 3;
 inline constexpr std::uint32_t kSystemAcoustics = 1u << 4;
 inline constexpr std::uint32_t kSystemScript = 1u << 5;  ///< embedded Python (main.run / loop)
 inline constexpr std::uint32_t kSystemNetwork = 1u << 6;
-inline constexpr std::uint32_t kSystemUi = 1u << 7;    ///< SDL window and ImGui shell
+inline constexpr std::uint32_t kSystemUi = 1u << 7;    ///< SDL window and input routing
 inline constexpr std::uint32_t kSystemHtml = 1u << 8;  ///< Offscreen HTML service
 
 inline constexpr std::uint32_t kSystemsScene =

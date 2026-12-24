@@ -15,6 +15,7 @@
 #include <resource/types/scene.h>
 #include <ecs/structural_commands.h>
 #include <core/shared_data_hub.h>
+#include <core/gpu_audit.h>
 #include <systems/geometry/geometry_system.h>
 #include <systems/optics/optics_system.h>
 
@@ -2200,6 +2201,7 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
 }
 
 void OpticsSystem::shutdown() {
+    Gpu::Audit::Scope audit{"Optics", "shutdown"};
     fail_pending_screenshots(0);
 
     // Retire per-surface publications before releasing their storage and GPU images.
