@@ -135,15 +135,10 @@ void ReBLUR::render_sub_UI(Widgets *widgets) noexcept {
     bool on = enabled_;
     if (widgets->check_box("turn on", &on)) { set_enabled(on); changed_ = true; }
 }
-void ReBLUR::compile() noexcept {
-#ifdef VISION_REBLUR_EDSL
-    dispatcher_.reset();
-    fuse_guides_ = reblur_option_enabled("REBLUR_FUSE_GUIDES");
-    compact_guides_ = fuse_guides_ && reblur_option_enabled("REBLUR_COMPACT_GUIDE_CACHE");
-    dispatcher_ = make_shared<ReblurDispatcher>(device(), compact_guides_);
-#endif
+template<typename Param, bool compact>
+Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
+    Global::SceneGpuContextScope scene_gpu_context{scene().geometry().bindless_array(), device()};
     auto &camera = scene().sensor(); auto &sampler = renderer().sampler();
-    auto compile_guides = [&]<typename Param, bool compact = false>(bool prefix_only = false) {
     Kernel guides = [&](Var<Param> parameters) {
         auto &p = [&]() -> auto & {
             if constexpr (std::is_same_v<Param, GuideParam>) return parameters;
@@ -338,24 +333,32 @@ void ReBLUR::compile() noexcept {
         else if (std::strcmp(block, "64x1") == 0) guides.function()->set_block_dim(64u, 1u, 1u);
     }
     return device().compile(guides, std::is_same_v<Param, GuideParam> ? "REBLUR-PrepareGuides" : "NRD-EDSL-REBLUR-Pack");
-    };
-    prepare_guides_ = compile_guides.operator()<GuideParam>();
+}
+
+void ReBLUR::compile() noexcept {
+    // Both material-evaluating variants must recapture the current scene on first use.
+    prepare_guides_ = {};
 #ifdef VISION_REBLUR_EDSL
-    if (dispatcher_ && fuse_guides_) {
-        auto compile_pack = [&](bool prefix_only) {
-            return compact_guides_ ? compile_guides.operator()<GuidePackParam, true>(prefix_only)
-                                   : compile_guides.operator()<GuidePackParam, false>(prefix_only);
-        };
-        prepare_and_pack_ = compile_pack(false);
-        pack_prefix_ = compile_pack(true);
-    }
+    prepare_and_pack_ = {};
+    fuse_guides_ = reblur_option_enabled("REBLUR_FUSE_GUIDES");
+    compact_guides_ = fuse_guides_ && reblur_option_enabled("REBLUR_COMPACT_GUIDE_CACHE");
+    const bool reuse_programs = dispatcher_ && dispatcher_->matches(device(), compact_guides_);
+    // Only the compact prefix kernel gets every resource from its dispatch arguments.
+    // The full guide also reads material IDs from the scene's instance buffer.
+    if (!reuse_programs || !compact_guides_) pack_prefix_ = {};
+    if (reuse_programs) dispatcher_->reset_history();
+    else dispatcher_ = make_shared<ReblurDispatcher>(device(), compact_guides_);
+#else
+    constexpr bool reuse_programs = false;
 #endif
-    Kernel publish = [](Var<PublishParam> p) {
-        Uint i = dispatch_id();
-        p.direct.write(i, make_RadType4(p.diffuse.read(i).xyz() + p.bypass.read(i).xyz(), 1.f));
-        p.indirect.write(i, make_RadType4(p.specular.read(i).xyz(), 1.f));
-    };
-    publish_ = device().compile(publish, "REBLUR-PublishPT");
+    if (!reuse_programs) {
+        Kernel publish = [](Var<PublishParam> p) {
+            Uint i = dispatch_id();
+            p.direct.write(i, make_RadType4(p.diffuse.read(i).xyz() + p.bypass.read(i).xyz(), 1.f));
+            p.indirect.write(i, make_RadType4(p.specular.read(i).xyz(), 1.f));
+        };
+        publish_ = device().compile(publish, "REBLUR-PublishPT");
+    }
 #ifdef VISION_REBLUR_EDSL
     if (!dispatcher_)
 #endif
@@ -423,7 +426,10 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
 #ifdef VISION_REBLUR_EDSL
     if (!dispatcher_ || !fuse_guides_)
 #endif
+    {
+        if (!prepare_guides_) prepare_guides_ = compile_guides<GuideParam>(false);
         ret << prepare_guides_(gp).dispatch(input.resolution);
+    }
 #ifdef VISION_REBLUR_EDSL
     const auto guide_debug_directory = evaluation_debug::directory(input.frame_index);
     if (!fuse_guides_ && !guide_debug_directory.empty()) {
@@ -460,7 +466,12 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         ReblurDispatcher::PackCommand prepare_and_pack;
         if (fuse_guides_) prepare_and_pack = [this, gp](const edsl::Dispatch &parameters) {
             GuidePackParam fused; fused.guide = gp; fused.pack = parameters;
-            auto &pack = gp.prepared >= PreparedPrefix ? pack_prefix_ : prepare_and_pack_;
+            const bool prefix = gp.prepared >= PreparedPrefix;
+            auto &pack = prefix ? pack_prefix_ : prepare_and_pack_;
+            if (!pack) {
+                pack = compact_guides_ ? compile_guides<GuidePackParam, true>(prefix)
+                                       : compile_guides<GuidePackParam>(prefix);
+            }
             return pack(fused).dispatch(gp.size);
         };
         edsl::ComposeParam composition;

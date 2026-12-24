@@ -73,6 +73,8 @@ class ReBLUR : public Denoiser {
     float4x4 current_raster_{make_float4x4(1.f)}, previous_raster_{make_float4x4(1.f)};
     Shader<void(struct GuideParam)> prepare_guides_;
     Shader<void(struct PublishParam)> publish_;
+    template<typename Param, bool compact = false>
+    Shader<void(Param)> compile_guides(bool prefix_only) noexcept;
 public:
     ReBLUR() = default;
     explicit ReBLUR(const DenoiserDesc &desc);
@@ -88,9 +90,10 @@ public:
     [[nodiscard]] CommandBatch dispatch(RealTimeDenoiseInput &input) noexcept override;
     void render_sub_UI(Widgets *widgets) noexcept override;
 #ifdef VISION_REBLUR_EDSL
-    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, dispatcher_, native_camera_, prepare_and_pack_, pack_prefix_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
+    // Rebuild the dispatcher and its programs in the new module after a hot reload.
+    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, native_camera_, fuse_guides_, compact_guides_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_)
 #else
-    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_, prepare_guides_, publish_)
+    VS_HOTFIX_MAKE_RESTORE(Denoiser, filter_, scene_settings_, settings_override_, enabled_, frame_, fov_, camera_revision_, projection_revision_, current_raster_, previous_raster_)
 #endif
     [[nodiscard]] string_view impl_type() const noexcept override { return "ReBLUR"; }
     [[nodiscard]] string_view category() const noexcept override { return "denoiser"; }

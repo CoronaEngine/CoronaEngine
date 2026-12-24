@@ -17,6 +17,8 @@ public:
     using PackCommand = std::function<CommandBatch(const edsl::Dispatch &)>;
     explicit ReblurDispatcher(Device &device, bool compact_guide = false);
     ~ReblurDispatcher();
+    [[nodiscard]] bool matches(const Device &device, bool compact_guide) const noexcept;
+    void reset_history() noexcept;
     ReblurDispatcher(const ReblurDispatcher &) = delete;
     ReblurDispatcher &operator=(const ReblurDispatcher &) = delete;
     [[nodiscard]] CommandBatch dispatch(FilterParam parameters, const NativeCameraParams &camera,
