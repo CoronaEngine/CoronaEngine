@@ -2651,7 +2651,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 unsigned divisor = 1;
 #ifdef CORONA_PAPER_RENDERING
                 const auto& paper = ::vision::papers::settings();
-                const bool use_papers = paper.enabled() && runtime.mode != CameraVisionRenderMode::SSAT;
+                const auto* input_buffer = pipeline->frame_buffer();
+                const bool use_papers = paper.enabled() && runtime.mode != CameraVisionRenderMode::SSAT &&
+                                        input_buffer && input_buffer->impl_type() == "normal";
                 const bool paired = use_papers && paper.predicts() && camera.surface && !screenshot_pending &&
                                     !camera.vision_accumulation;
                 if (use_papers) divisor = paper.render_divisor(camera.width, camera.height);

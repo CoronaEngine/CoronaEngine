@@ -132,7 +132,7 @@ add_subdirectory(ext)
 add_subdirectory(window)
 add_subdirectory(UI)
 #add_subdirectory(hotfix)
-option(CORONA_PAPER_RENDERING "Enable Mob-FGSR and Hillaire atmosphere rendering" OFF)
+option(CORONA_PAPER_RENDERING "Enable Mob-FGSR and Hillaire atmosphere rendering" ON)
 if(CORONA_PAPER_RENDERING)
     add_subdirectory(paper_rendering)
     # The optional geometry shader argument must match in Vision plugins and hosts.

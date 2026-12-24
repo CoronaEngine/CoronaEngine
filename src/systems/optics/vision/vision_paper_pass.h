@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <horizon/core/logging.h>
 #include <numbers>
 #include <utility>
 
@@ -44,6 +45,7 @@ class VisionPaperPass {
    public:
     Extent size{};
     HardwareBuffer presented;
+    bool has_atmosphere{};
 
     // E/ESR order: I1 then P. I/ISR order: B then I1, incurring interpolation
     // latency. An intervening tick publishes the second image with no new PT.
@@ -86,8 +88,13 @@ class VisionPaperPass {
         auto guides = fb->prepare_screen_storage(guide_name, ocarina::make_uint2(1u), sizeof(ocarina::float4));
         Frame frame{input, shared_vision_buffer(source), guides.native()};
         Commands commands;
-        if (cfg.atmosphere && vision_lighting_mode(environment) == VisionLightingMode::Atmosphere) {
-            if (!atmosphere_) atmosphere_ = std::make_unique<Atmosphere>();
+        has_atmosphere = cfg.atmosphere && vision_lighting_mode(environment) == VisionLightingMode::Atmosphere;
+        if (has_atmosphere) {
+            if (!atmosphere_) {
+                atmosphere_ = std::make_unique<Atmosphere>();
+                CFW_LOG_INFO("Vision Hillaire atmosphere: {}",
+                             cfg.mobile ? "mobile" : cfg.single_scattering ? "single scattering" : "PC");
+            }
             if (!aerial_) aerial_ = pixels(input);
             auto light = make_vision_lighting_state(environment);
             // Compose in Corona world coordinates. Undo the Z flip and emitted
@@ -115,14 +122,18 @@ class VisionPaperPass {
             options.literal_eq2 = cfg.literal_eq2;
             const auto real = mob_->push(commands, frame, options, cut);
             presented = real;
-            if (cfg.predicts() && mob_->ready()) {
-                if (!generated_) generated_ = pixels(size);
+            // Captures and accumulation keep the requested real frame.
+            if (paired && cfg.predicts() && mob_->ready()) {
+                const bool first_prediction = !generated_;
+                if (first_prediction) generated_ = pixels(size);
                 auto mode = cfg.interpolate ? Prediction::Interpolate : Prediction::Extrapolate;
                 mob_->generate(commands, mode, 0.5f, generated_);
-                if (!paired) {
-                    // Explicit capture returns the requested generated frame.
-                    presented = generated_;
-                } else if (cfg.interpolate) {
+                if (first_prediction) {
+                    CFW_LOG_INFO("Vision Mob-FGSR: {} {}x{} -> {}x{}",
+                                 cfg.interpolate ? "interpolation" : "extrapolation", input.width, input.height,
+                                 size.width, size.height);
+                }
+                if (cfg.interpolate) {
                     presented = generated_;
                     pending_ = real;
                 } else {

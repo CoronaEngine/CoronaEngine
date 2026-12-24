@@ -20,7 +20,7 @@ namespace {
 
 using namespace ocarina;
 
-constexpr uint kLegacy = 0u, kHableManual = 1u, kHableAuto = 2u;
+constexpr uint kLegacy = 0u, kHableManual = 1u, kHableAuto = 2u, kLegacyAuto = 3u;
 
 Float3 aces_filmic(const Float3& x) {
     return clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.f, 1.f);
@@ -44,8 +44,14 @@ auto make_display_resolve_kernel() {
         const Uint2 pixel = dispatch_idx().xy();
         $if(any(pixel >= extent)) { $return(); };
         Float3 color = display_detail::load_hdr(hdr, extent, pixel);
-        $if(mode == kLegacy) {
-            color = linear_to_srgb(aces_filmic(1.f - exp(-color * exposure)));
+        $if((mode == kLegacy) || (mode == kLegacyAuto)) {
+            Float gain = exposure;
+            $if(mode == kLegacyAuto) {
+                // Convert the Hable meter's 0.042 target to middle grey before
+                // the legacy curve. Keep dim scenes and exposure compensation.
+                gain *= min(1.f, meter.read(0u) * (0.18f / 0.042f));
+            };
+            color = linear_to_srgb(aces_filmic(1.f - exp(-color * gain)));
         }
         $else {
             $if(intensity > 0.f) {
@@ -178,10 +184,13 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
         auto& device = pipeline.device();
         auto& display = *shared_;
         const uint2 extent = make_uint2(width_, height_);
-        const bool auto_exposure = profile && profile->auto_exposure;
+        uint mode = profile ? (profile->auto_exposure ? kHableAuto : kHableManual) : kLegacy;
+#ifdef CORONA_PAPER_RENDERING
+        if (!profile && display.papers && display.papers->has_atmosphere) mode = kLegacyAuto;
+#endif
+        const bool auto_exposure = mode == kHableAuto || mode == kLegacyAuto;
         const float intensity = profile ? profile->bloom_intensity : 0.f;
         const bool bloom = intensity > 0.f;
-        const uint mode = auto_exposure ? kHableAuto : profile ? kHableManual : kLegacy;
         if (profile) exposure = profile->exposure_gain;
 
         const uint2 half_extent = (extent + 1u) / 2u;
@@ -221,7 +230,8 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, float ex
         if (auto_exposure) {
             stream << display.exposure_shader(src, display.bloom_quarter, display.exposure_gain,
                                               extent, bloom_extent, intensity,
-                                              profile->minimum_auto_gain, profile->maximum_auto_gain).dispatch(64u);
+                                              profile ? profile->minimum_auto_gain : 0.f,
+                                              profile ? profile->maximum_auto_gain : 1.f).dispatch(64u);
         }
         stream << display.resolve_shader(src, display.bloom_quarter, display.exposure_gain, display.output,
                                          extent, bloom_extent, intensity, exposure, mode).dispatch(extent)

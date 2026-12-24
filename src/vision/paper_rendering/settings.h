@@ -5,8 +5,7 @@
 
 namespace vision::papers {
 
-// Read once, before frame-buffer kernels are compiled. The unconfigured engine
-// allocates no guide, history or LUT storage and keeps its original sky.
+// Read once before compiling frame-buffer kernels. Use "off" to disable either pass.
 struct Settings {
     bool atmosphere{}, mobile{}, single_scattering{};
     bool mob{}, upscale{}, interpolate{}, extrapolate{}, literal_eq2{};
@@ -20,6 +19,8 @@ struct Settings {
 };
 
 inline Settings parse_settings(std::string_view sky, std::string_view mob, std::string_view eq2) {
+    if (sky.empty()) sky = "pc";
+    if (mob.empty()) mob = "isr";
     Settings s;
     s.mobile = sky == "mobile";
     s.single_scattering = sky == "single";
