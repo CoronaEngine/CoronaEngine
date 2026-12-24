@@ -121,6 +121,9 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     }
     auto &s = *state_;
     const bool software = data.device().software_trace();
+    // All native scene builds allow update and bind a valid BLAS per slot.
+    // Replacing a BLAS is legal as long as the instance count stays fixed.
+    const bool update_tlas = s.instances == instances.size() && !s.hardware_meshes.empty();
     const auto mesh_count = data.mesh_handles().host_buffer().size();
     const bool refit = dirty_meshes && s.instances == instances.size() &&
         mesh_count == (software ? s.software_meshes.size() : s.hardware_meshes.size());
@@ -142,8 +145,8 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
         rebuild[inst.mesh_id] = !refit || (!dirty_meshes->empty() && dirty_meshes->at(inst.mesh_id));
     }
 
-    // A scene refresh can renumber meshes. Keep only BLAS still referenced
-    // by the new scene and release removed geometry before building additions.
+    // A scene refresh can renumber meshes. Match BLAS by content, independently
+    // of whether the previous TLAS can be used as an update source.
     decltype(s.static_mesh_slots) static_slots;
     if (!refit) {
         std::vector<State::Native> hardware;
@@ -160,11 +163,12 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
                 rebuild[i] = false;
             }
         }
-        clear();
         if (software) {
+            clear();
             s.software_meshes.resize(mesh_count);
             s.software_buffers.resize(mesh_count);
         } else {
+            s.static_mesh_slots.clear();
             s.hardware_meshes = std::move(hardware);
         }
     } else if (!dirty_meshes->empty()) {
@@ -172,6 +176,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     }
 
     ocarina::Accel next;
+    auto next_tlas = s.tlas;
     if (software) {
         // TinyBVH is built on the host. Static meshes keep their CPU positions,
         // but the latest skinning result can exist only on the GPU. Batch those
@@ -235,14 +240,18 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
         }
         std::vector<::RayTracePipeline<>::Instance> items;
         items.reserve(instances.size());
-        for (const auto &inst : instances)
-            items.push_back({s.hardware_meshes[inst.mesh_id], ocarina::bridge::as_ktm(inst.o2w())});
-        if (refit) stream << s.tlas.update(items, s.tlas);
-        else stream << s.tlas.build(items, true);
-        next = ocarina::Accel(s.tlas);
+        for (size_t i = 0; i < instances.size(); ++i) {
+            const auto &inst = instances[i];
+            items.push_back({s.hardware_meshes[inst.mesh_id], ocarina::bridge::as_ktm(inst.o2w()),
+                             static_cast<uint>(i), data.instance_mask(i)});
+        }
+        if (update_tlas) stream << next_tlas.update(items, s.tlas);
+        else stream << next_tlas.build(items, true);
+        next = ocarina::Accel(next_tlas);
     }
     stream << synchronize() << commit();
     if (!refit) s.static_mesh_slots = std::move(static_slots);
+    s.tlas = std::move(next_tlas);
     *s.current = std::move(next);
     s.instances = instances.size();
     s.vertices = vertices;
@@ -252,8 +261,9 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
 GeometryData::GeometryData(Device &device, GpuBindlessArray &bindless) noexcept
     : device_(&device), bindless_array_(&bindless), instances_(bindless), mesh_handles_(bindless) {}
 
-void GeometryData::add_instance(InstanceData instance) noexcept {
+void GeometryData::add_instance(InstanceData instance, bool visible) noexcept {
     instances_.push_back(std::move(instance));
+    instance_masks_.push_back(visible ? 0xff : 0);
 }
 
 void GeometryData::add_mesh_handle(MeshHandle handle) noexcept {
@@ -286,12 +296,14 @@ void GeometryData::upload_instances(Stream &stream) noexcept {
 
 void GeometryData::clear_host() noexcept {
     instances_.host_buffer().clear();
+    instance_masks_.clear();
     mesh_handles_.host_buffer().clear();
 }
 
 void GeometryData::clear_all() noexcept {
     ++instance_layout_revision_;
     instances_.clear_all();
+    instance_masks_.clear();
     mesh_handles_.clear_all();
     skinning_vertices_ = {};
     skinning_vertex_offsets_.clear();
@@ -452,7 +464,7 @@ void Geometry::update_instances(const vector<SP<ShapeInstance>> &instances) {
     });
 
     std::for_each(instances.begin(), instances.end(), [&](SP<const ShapeInstance> instance) {
-        geometry_data.add_instance(instance->handle());
+        geometry_data.add_instance(instance->handle(), instance->visible());
     });
 }
 

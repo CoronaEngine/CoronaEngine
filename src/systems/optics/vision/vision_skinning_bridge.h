@@ -15,7 +15,7 @@ public:
 
     // Consume the latest completed poses once before tracing any cameras.
     // Returns true if the runtime's GPU geometry changed.
-    bool update(::vision::Pipeline& pipeline, bool transforms_changed);
+    bool update(::vision::Pipeline& pipeline, bool transforms_changed, bool visibility_changed = false);
 
 private:
     struct State;

@@ -1037,12 +1037,22 @@ struct OpticsSystem::VisionPipelineRuntime {
     Vision::VisionGeometrySyncDebounce geometry_debounce;
     std::unique_ptr<Vision::VisionSkinningBridge> skinning;
     std::vector<Vision::VisionInstanceTransform> instance_transforms;
+    std::unordered_set<EntityId> maskable_optics;
     bool transforms_pending{};
+    bool visibility_pending{};
     bool skinning_ready{true};
 
     void bind_dynamic_geometry(Vision::VisionBuildResult& result) {
         instance_transforms = std::move(result.transforms);
+        maskable_optics.clear();
+        if (!pipeline->device().software_trace()) {
+            for (const auto& binding : instance_transforms)
+                if (binding.optics) maskable_optics.insert(binding.optics);
+        } else {
+            for (auto& binding : instance_transforms) binding.optics = 0;
+        }
         transforms_pending = false;
+        visibility_pending = false;
         auto& meshes = result.skinned_meshes;
         skinning = meshes.empty() && instance_transforms.empty() ? nullptr : std::make_unique<Vision::VisionSkinningBridge>(pipeline->device(), std::move(meshes));
         skinning_ready = true;
@@ -2211,7 +2221,8 @@ void OpticsSystem::shutdown() {
 
 }
 
-std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* locked_scene) const {
+std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* locked_scene,
+                                                        const VisionPipelineRuntime* runtime) const {
     // Lightweight per-frame change detector. Traverses the same hierarchy as
     // build_vision_geometry (enabled scene �� actor �� profile �� optics �� geometry)
     // and folds the topology/transform/material-relevant fields into one hash.
@@ -2249,15 +2260,18 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                 auto optics = Corona::find_optics(profile->optics_handle);
                 if (!optics) continue;
 
-                // visible toggle changes topology of the Vision scene.
+                // A published, maskable actor keeps its instance slots even when hidden.
+                // Initially hidden actors still need a complete build on first show.
+                mix(profile->optics_handle);
                 const auto* optics_visibility =
                     Corona::find_visibility(profile->optics_handle);
-                const bool optics_visible =
-                    optics_visibility != nullptr && optics_visibility->visible;
-                mix(optics_visible ? 0x1u : 0x2u);
-                if (!optics_visible) continue;
+                const bool published = optics_visibility && (optics_visibility->visible ||
+                    (runtime && runtime->maskable_optics.contains(profile->optics_handle)));
+                mix(published ? 0x1u : 0x2u);
+                if (!published) continue;
 
-                // Material parameters bridged into the Vision principled BSDF.
+                // SDK materials are immutable snapshots and can share revision 0.
+                mix(reinterpret_cast<std::size_t>(optics->principled.get()));
                 mix(optics->principled ? optics->principled->revision : 0u);
                 mix(reinterpret_cast<std::size_t>(optics->material_overrides.get()));
                 mix(reinterpret_cast<std::size_t>(optics->medium_interface.get()));
@@ -2342,7 +2356,7 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         auto& scene = pipeline->scene();
         result = Vision::build_vision_geometry(scene, runtime.authored_media.get());
         if (!result.complete()) return result;
-        if (runtime.scene_resource) {
+        if (runtime.scene_resource && !result.materials_only) {
             sync_logical_instances_from_pipeline_scene(*runtime.scene_resource, scene);
         }
 
@@ -2356,12 +2370,18 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         // Forcing geometry_changed refreshes every view's light tables, uploads
         // both bindless arrays, then recompiles all consumers of the final data.
         scene.prepare();
-        if (runtime.scene_resource) {
-            runtime.scene_resource->mark_transforms_changed();
+        if (result.materials_only) {
+            // Material and light indices are finalized by prepare(). Refresh
+            // their instance bindings without replacing any mesh or AS storage.
+            scene.update_geometry_instances();
+            scene.geometry().data()->upload_instances(pipeline->stream());
+            pipeline->refresh_world_bounds_dependents(true);
+        } else {
+            if (runtime.scene_resource) runtime.scene_resource->mark_transforms_changed();
+            pipeline->prepare_geometry(true);
         }
-        pipeline->prepare_geometry(true);
         runtime.bind_dynamic_geometry(result);
-        if (runtime.scene_resource) {
+        if (runtime.scene_resource && !result.materials_only) {
             runtime.scene_resource->mark_scene_gpu_transforms_uploaded();
             runtime.scene_gpu_transform_version =
                 runtime.scene_resource->logical_transform_version;
@@ -2379,9 +2399,11 @@ void OpticsSystem::sync_vision_dynamic_scene(VisionPipelineRuntime& runtime) {
     if (!runtime.skinning || !runtime.engine_geometry_available) return;
     try {
         runtime.transforms_pending |= Vision::apply_vision_instance_transforms(runtime.pipeline->scene(),
-                                                                               runtime.instance_transforms);
-        runtime.skinning->update(*runtime.pipeline, runtime.transforms_pending);
+                                                                               runtime.instance_transforms,
+                                                                               runtime.visibility_pending);
+        runtime.skinning->update(*runtime.pipeline, runtime.transforms_pending, runtime.visibility_pending);
         runtime.transforms_pending = false;
+        runtime.visibility_pending = false;
         runtime.skinning_ready = true;
     } catch (const std::exception& e) {
         if (runtime.skinning_ready) CFW_LOG_ERROR("Vision skinned geometry update failed: {}", e.what());
@@ -2391,7 +2413,7 @@ void OpticsSystem::sync_vision_dynamic_scene(VisionPipelineRuntime& runtime) {
 
 void OpticsSystem::sync_vision_scene_topology(VisionPipelineRuntime& runtime) {
     if (!vision_initialized_) return;
-    const std::size_t sig = compute_vision_scene_signature();
+    const std::size_t sig = compute_vision_scene_signature(nullptr, &runtime);
     const bool revision_changed = sig != runtime.pending_signature;
     if (revision_changed) {
         runtime.pending_signature = sig;
@@ -2406,14 +2428,18 @@ void OpticsSystem::sync_vision_scene_topology(VisionPipelineRuntime& runtime) {
     const auto now = std::chrono::steady_clock::now();
     if (now < runtime.next_geometry_retry || !runtime.geometry_debounce.poll(revision_changed, now)) return;
     runtime.geometry_debounce.reset();
+    // Staging drops hidden actors. Snapshot the membership it will actually
+    // publish, even if the previous runtime retained hidden slots.
+    const auto build_signature = compute_vision_scene_signature();
     const auto result = rebuild_vision_scene(runtime);
     if (result.complete()) {
-        runtime.applied_signature = sig;
+        runtime.applied_signature = build_signature;
+        runtime.pending_signature = build_signature;
         runtime.rebuild_retries = 0;
         runtime.engine_geometry_available = true;
         // Edits during CPU staging/GPU compilation still need a later snapshot.
         // Interactive views may display this complete snapshot; captures wait.
-        runtime.engine_geometry_ready = compute_vision_scene_signature() == sig;
+        runtime.engine_geometry_ready = compute_vision_scene_signature() == build_signature;
         CFW_LOG_INFO("Vision bridge synchronized: candidates={}, instances={}",
                      result.candidate_count, result.instance_count);
     } else {

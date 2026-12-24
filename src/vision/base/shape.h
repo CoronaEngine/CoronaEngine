@@ -160,6 +160,7 @@ protected:
     InstanceData handle_;
     float factor_{};
     uint index_{};
+    bool visible_{true};
     TObject<IAreaLight> emission_{};
     TObject<Material> material_{};
     TObject<Medium> inside_{};
@@ -175,6 +176,7 @@ public:
     explicit ShapeInstance(SP<Mesh> mesh);
     explicit ShapeInstance(Mesh mesh);
     OC_MAKE_MEMBER_GETTER_SETTER(index, )
+    OC_MAKE_MEMBER_GETTER_SETTER(visible, )
     OC_MAKE_MEMBER_GETTER_SETTER(mesh, )
     OC_MAKE_MEMBER_GETTER_SETTER(name, )
     OC_MAKE_MEMBER_GETTER_SETTER(handle, &)

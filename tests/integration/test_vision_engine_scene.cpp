@@ -10,6 +10,7 @@
 #include "base/sensor/sensor.h"
 #include "hotfix/module_interface.h"
 #include "vision/vision_camera_adapter.h"
+#include "vision/vision_geometry_adapter.h"
 #include "vision/vision_light_adapter.h"
 #include "vision/vision_material_adapter.h"
 #include <resource/resource_manager.h>
@@ -1574,6 +1575,77 @@ struct VisionEngineSceneTest {
         resources.remove_cache(image->get_uid());
     }
 
+    static void check_material_republication(OpticsSystem& system, vision::Pipeline& pipeline,
+                                            EntityId optics, EntityId transform) {
+        auto& runtime = system.active_vision_runtime();
+        auto resource = pipeline.geometry().gpu_resource();
+        const auto mesh = pipeline.scene().instances().front()->mesh();
+        const auto layout = resource->data().instance_layout_revision();
+        const auto uploaded = resource->data().instance_upload_revision();
+        const auto builds = resource->build_count();
+        const auto visibility = resource->visibility_revision();
+        auto edit = std::make_shared<Materials::Overrides>(1);
+        edit->front().base_color = std::array{0.3f, 0.7f, 0.1f, 1.f};
+        edit->front().emissive = std::array{1.f, 2.f, 3.f};
+        Corona::find_optics(optics)->material_overrides = edit;
+        const auto changed = system.rebuild_vision_scene(runtime);
+        expect(changed.complete() && changed.materials_only && resource->build_count() == builds &&
+                   resource->visibility_revision() == visibility &&
+                   resource->data().instance_layout_revision() == layout &&
+                   resource->data().instance_upload_revision() > uploaded &&
+                   pipeline.scene().instances().front()->mesh() == mesh,
+               "material changes must upload shading handles while preserving geometry and AS");
+        const auto color = pipeline.scene().instances().front()->material()->input_slot("color")->average();
+        expect(color.size() >= 3 && std::abs(color[1] - 0.7f) < 1e-5f &&
+                   pipeline.scene().instances().front()->has_emission() &&
+                   resource->data().instances().host_buffer().front().light_id != vision::InvalidUI32,
+               "incremental material changes must refresh both the BSDF and area light");
+        Corona::find_optics(optics)->material_overrides.reset();
+        expect(system.rebuild_vision_scene(runtime).materials_only &&
+                   !pipeline.scene().instances().front()->has_emission() &&
+                   resource->data().instances().host_buffer().front().light_id == vision::InvalidUI32,
+               "removing emission must drop its light binding without rebuilding geometry");
+        Corona::find_transform(transform)->position.x = 0.25f;
+        expect(!system.rebuild_vision_scene(runtime).materials_only && resource->visibility_revision() != visibility,
+               "a simultaneous transform change must invalidate the material-only path");
+        Corona::find_transform(transform)->position.x = 0.f;
+        expect(system.rebuild_vision_scene(runtime).complete(), "restore material fixture");
+        if (!resource->device().software_trace()) {
+            auto* visible = Corona::find_visibility(optics);
+            const auto original = system.compute_vision_scene_signature(nullptr, &runtime);
+            visible->visible = false;
+            system.sync_vision_dynamic_scene(runtime);
+            expect(!pipeline.scene().instances().front()->visible() &&
+                       system.compute_vision_scene_signature(nullptr, &runtime) == original,
+                   "a hidden opaque object must keep its topology");
+            auto source = std::make_shared<Materials::Principled>();
+            source->surface.emissive = {1.f, 2.f, 3.f};
+            source->expressions = std::make_shared<const nlohmann::json>(nlohmann::json{
+                {"base_color", {0.3f, 0.7f, 0.1f}}, {"emission", {1.f, 2.f, 3.f}}});
+            Corona::find_optics(optics)->principled = source;
+            expect(system.compute_vision_scene_signature(nullptr, &runtime) != original,
+                   "publishing a revision-zero material while masked must invalidate shading");
+            visible->visible = true;
+            expect(system.rebuild_vision_scene(runtime).complete() &&
+                       pipeline.scene().instances().front()->visible() &&
+                       pipeline.scene().instances().front()->has_emission(),
+                   "showing a newly emissive instance must restore its light");
+            auto masked = std::make_shared<Materials::Principled>();
+            masked->expressions = std::make_shared<const nlohmann::json>(nlohmann::json{
+                {"base_color", {0.3f, 0.7f, 0.1f}}, {"alpha_mode", "MASK"}, {"alpha_cutoff", 0.3f}});
+            Corona::find_optics(optics)->principled = masked;
+            const auto cutout = system.rebuild_vision_scene(runtime);
+            expect(cutout.complete() && !cutout.materials_only &&
+                       pipeline.scene().instances().front()->material()->parameters().alpha_masked &&
+                       !pipeline.scene().instances().front()->has_emission(),
+                   "enabling alpha testing must refresh intersection state and remove the old light");
+            Corona::find_optics(optics)->principled.reset();
+            const auto opaque = system.rebuild_vision_scene(runtime);
+            expect(opaque.complete() && !opaque.materials_only, "restoring opacity must refresh intersection state");
+        }
+        std::cout << "PASS: material edits preserve acceleration and refresh emission and visibility\n";
+    }
+
     static void check_material_transmission(vision::Pipeline& pipeline) {
         using namespace vision;
         pipeline.activate_global_context();
@@ -1821,17 +1893,20 @@ struct VisionEngineSceneTest {
             auto pt = vision::Global::instance().pipeline_shared();
             expect(pt->scene().groups().size() == 1, "Corona geometry must reach Vision without a file importer");
             CameraDevice camera;
-            camera.width = shared_display_only ? 1920 : 16;
-            camera.height = shared_display_only ? 1080 : 16;
-            camera.position = {0,0,-3}; camera.forward = {0,0,1}; camera.world_up = {0,1,0};
-            Vision::sync_vision_camera(*pt, camera);
-            if (hotfix_only) pt->set_output_denoise(false);
-            render(*pt, "Corona-PT");
+            if (material_test != "--geometry-only") {
+                camera.width = shared_display_only ? 1920 : 16;
+                camera.height = shared_display_only ? 1080 : 16;
+                camera.position = {0,0,-3}; camera.forward = {0,0,1}; camera.world_up = {0,1,0};
+                Vision::sync_vision_camera(*pt, camera);
+                if (hotfix_only) pt->set_output_denoise(false);
+                render(*pt, "Corona-PT");
+            }
             if (hotfix_only) {
                 check_hotfix_renderers(*pt);
             } else if (material_test == "--model-base-color") {
                 check_model_base_color_texture();
-            } else if (material_test == "--material-parameters") {
+            } else if (material_test == "--geometry-only" || material_test == "--material-parameters") {
+                check_material_republication(system, *pt, optics, transform);
                 check_material_transmission(*pt);
             } else if (material_test == "--model-emission-texture") {
                 const auto& instance = pt->scene().instances().front();
@@ -1928,6 +2003,7 @@ int main(int argc, char** argv) {
         // Keep the imported-material regression independent of the camera API
         // contract suite; its fixture supplies the camera directly.
         if (argc == 2 && (std::string_view(argv[1]) == "--imported-emission" ||
+                          std::string_view(argv[1]) == "--geometry-only" ||
                           std::string_view(argv[1]) == "--model-base-color" ||
                           std::string_view(argv[1]) == "--material-parameters" ||
                           std::string_view(argv[1]) == "--model-emission-texture")) {

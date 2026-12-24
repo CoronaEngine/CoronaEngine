@@ -25,9 +25,11 @@ struct VisionInstanceTransform {
     std::uintptr_t transform{};
     std::uint32_t instance_index{};
     ocarina::float4x4 local;
+    std::uintptr_t optics{};
 };
 
-bool apply_vision_instance_transforms(::vision::Scene& scene, const std::vector<VisionInstanceTransform>& bindings);
+bool apply_vision_instance_transforms(::vision::Scene& scene, const std::vector<VisionInstanceTransform>& bindings,
+                                      bool& visibility_changed);
 
 struct VisionSkinnedMesh {
     std::uintptr_t geometry{};
@@ -47,6 +49,7 @@ struct VisionBuildResult {
     int candidate_count = 0;  ///< Explicitly enabled objects with geometry (not raster visibility).
     int skipped_no_data = 0;  ///< Candidates skipped because mesh data was unavailable.
     int invalid_data = 0;     ///< Failed imports or malformed meshes; not a readiness delay.
+    bool materials_only = false; ///< Existing mesh bindings and acceleration structures remain valid.
 
     [[nodiscard]] bool complete() const noexcept {
         return skipped_no_data == 0 && invalid_data == 0;
@@ -65,8 +68,8 @@ struct VisionBuildResult {
 //     a PrincipledBSDF material mapped from the corresponding OpticsDevice.
 //   - Adds it to the Vision scene via a ShapeGroup.
 //
-// After this call, caller must invoke Pipeline::prepare_geometry(), which
-// uploads the shared scene GPU buffers and builds the acceleration structure.
+// After scene.prepare(), refresh instance bindings and lighting for a
+// materials_only result. Otherwise use Pipeline::prepare_geometry().
 //
 // Returns a VisionBuildResult describing how many instances were added and
 // whether any candidate objects were skipped due to missing mesh data.

@@ -190,18 +190,17 @@ void attach_vision_emission(::vision::Scene& scene, ::vision::ShapeInstance& ins
     AppearanceJson color=AppearanceJson::array({0.,0.,0.});
     auto emission_texture=Resource::InvalidTextureId;
     bool two_sided=false;
-    if (optics.principled) {
+    if (optics.principled && optics.principled->expressions) {
         color=optics.principled->expressions->value("emission",color);
         two_sided=optics.principled->emission_two_sided;
-        visit_material_overrides(optics, mesh, [&](const auto& row) {
-            if (row.emissive) color = *row.emissive;
-        });
     } else if (mesh.material) {
-        auto value=static_cast<Resource::MaterialParameters>(mesh.material->source);
-        visit_material_overrides(optics, mesh, [&](const auto& row) { row.apply(value); });
-        color=value.emissive;
+        color=mesh.material->source.emissive;
         emission_texture=mesh.material->source.emissive_texture;
     }
+    // An actor can supply emission even when its OBJ has no material library.
+    visit_material_overrides(optics, mesh, [&](const auto& row) {
+        if (row.emissive) color = *row.emissive;
+    });
     if (color.is_number() && color.get<float>()<=0.f) return;
     if (color.is_array() && std::none_of(color.begin(),color.end(),[](const auto& v){return v.template get<float>()>0.f;})) return;
     if (emission_texture!=Resource::InvalidTextureId) {

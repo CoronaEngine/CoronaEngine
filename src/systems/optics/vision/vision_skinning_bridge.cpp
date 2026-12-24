@@ -110,7 +110,7 @@ VisionSkinningBridge::~VisionSkinningBridge() {
     state_->bindings.clear();
 }
 
-bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_changed) {
+bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_changed, bool visibility_changed) {
     using namespace ocarina;
     auto& state = *state_;
     std::vector<PoseUpdate> updates;
@@ -153,7 +153,8 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
         }
     }
     if (updates.empty() && lock.owns_lock()) lock.unlock();
-    if (updates.empty() && restore_bind_pose.empty() && !transforms_changed) return false;
+    const bool instances_changed = transforms_changed || visibility_changed;
+    if (updates.empty() && restore_bind_pose.empty() && !instances_changed) return false;
     pipeline.activate_global_context();
     auto& stream = pipeline.stream();
     // Finish trace users before overwriting instance/vertex buffers or replacing a BLAS.
@@ -187,8 +188,8 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
         stream << mesh.upload_vertices(mesh.vertices());
         dirty_meshes.at(mesh.index()) = true;
     }
-    if (transforms_changed) scene.update_geometry_instances();
-    scene.geometry().update_dynamic_geometry(stream, dirty_meshes, transforms_changed);
+    if (instances_changed) scene.update_geometry_instances();
+    scene.geometry().update_dynamic_geometry(stream, dirty_meshes, instances_changed);
     for (const auto& update : updates) {
         const auto& lo = update.pose.min_xyz;
         const auto& hi = update.pose.max_xyz;
@@ -202,12 +203,14 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
         Box3f bounds;
         group->for_each([&](SP<::vision::ShapeInstance> instance, uint) {
             if (!dirty_meshes.empty() && dirty_meshes.at(instance->mesh()->index())) instance->init_aabb();
-            bounds.extend(instance->aabb);
+            if (instance->visible()) bounds.extend(instance->aabb);
         });
         // Infinite-light kernels capture the scene bounds. A loose group bound
         // keeps those kernels valid across small movements. BLAS and TLAS still
         // use the current vertices and transforms for every changed pose.
-        if (!bounds.empty() && !group->aabb.contains(bounds)) {
+        if (visibility_changed) {
+            group->aabb = bounds;
+        } else if (!bounds.empty() && !group->aabb.contains(bounds)) {
             const float margin = bounds.radius() * 0.125f;
             group->aabb = bounds;
             group->aabb.lower -= make_float3(margin);
@@ -215,7 +218,14 @@ bool VisionSkinningBridge::update(::vision::Pipeline& pipeline, bool transforms_
         }
     }
     pipeline.refresh_world_bounds_dependents();
-    pipeline.invalidate_dynamic_geometry();
+    if (visibility_changed) {
+        // Reprojection cannot recover shadows and indirect lighting from an
+        // object that vanished while keeping the same instance index.
+        pipeline.invalidate_view_context(0u);
+        pipeline.invalidate_all_view_contexts();
+    } else {
+        pipeline.invalidate_dynamic_geometry();
+    }
     for (auto& [palette, group] : groups) {
         if (!group.changed) continue;
         std::transform(group.matrices->begin(), group.matrices->end(), palette->matrices.begin(),

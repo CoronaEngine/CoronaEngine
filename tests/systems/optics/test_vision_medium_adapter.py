@@ -61,6 +61,7 @@ struct Scene {
 }
 struct VisionBuildResult {
     int instance_count{}, skipped_no_data{};
+    bool materials_only{};
     bool complete() const { return skipped_no_data == 0; }
 };
 bool source_ready = true;
@@ -69,7 +70,9 @@ std::vector<int> stage_scene_geometry(VisionBuildResult& result) {
     result.skipped_no_data = source_ready ? 0 : 1;
     return {1};
 }
-void append_prepared_group(vision::Scene& scene, int group, VisionBuildResult&) {
+using Palettes = int;
+bool can_reuse_geometry(vision::Scene&, const std::vector<int>&, int) { return false; }
+void append_prepared_group(vision::Scene& scene, int group, VisionBuildResult&, Palettes&) {
     scene.instances.push_back(group);
 }
 std::size_t append_vision_medium_shapes(vision::Scene& scene, const nlohmann::json* media) {

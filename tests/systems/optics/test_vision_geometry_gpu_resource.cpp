@@ -537,11 +537,34 @@ void trace_updates_rebind_the_compiled_scene() {
     expect(table.buffer_num() == max_slots, "deletion must preserve the captured table extent");
     expect(trace(4.f * 63) == InvalidUI32 && trace(4.f * 62) == 63u && trace(4.f * 64) == 64u,
            "removing a mesh must drop its hit and preserve both neighbors");
+    auto pending = shader(4.f * 64, output).dispatch(1u);
     order[64] = 130u;
     publish_triangles();
+    TriangleHit old_hit{};
+    stream << std::move(pending) << output.download(&old_hit) << synchronize() << commit();
+    expect(old_hit.inst_id == 64u, "a recorded dispatch must retain the TLAS before mesh replacement");
     expect(trace(4.f * 64) == InvalidUI32 && trace(4.f * 130) == 64u && trace(4.f * 65) == 65u,
            "replacing a single mesh must update its hit without disturbing adjacent meshes");
     expect(table.buffer_num() == max_slots, "replacement must reuse released mesh slots");
+    if (!device->software_trace()) {
+        instances[0]->set_visible(false);
+        geometry.update_instances(instances);
+        geometry.update_dynamic_geometry(stream, {}, true);
+        expect(trace(4.f * 129) == InvalidUI32 && trace(0.f) == 1u,
+               "masked instances must not contribute hits or renumber adjacent instances");
+        instances[0]->set_visible(true);
+        geometry.update_instances(instances);
+        geometry.update_dynamic_geometry(stream, {}, true);
+        expect(trace(4.f * 129) == 0u, "restoring visibility must preserve the instance index");
+    }
+    for (uint i = 131; i <= 162; ++i) order.push_back(i);
+    publish_triangles();
+    expect(trace(4.f * 162) == 160u && trace(4.f * 130) == 64u,
+           "growing the TLAS must preserve existing hits and expose its last new instance");
+    order.resize(129);
+    publish_triangles();
+    expect(trace(4.f * 162) == InvalidUI32 && trace(4.f * 128) == 128u,
+           "removed slots must not keep hits from a previous larger scene");
     const auto handles = data.mesh_handles().host_buffer();
     instances.clear();
     data.clear_meshes();

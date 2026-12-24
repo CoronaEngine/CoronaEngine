@@ -50,6 +50,7 @@ private:
     Device *device_{};
     GpuBindlessArray *bindless_array_{};
     RegistrableManaged<InstanceData> instances_;
+    vector<uint8_t> instance_masks_;
     RegistrableManaged<MeshHandle> mesh_handles_;
     ocarina::GpuBuffer<SkinningVertex> skinning_vertices_;
     vector<uint> skinning_vertex_offsets_;
@@ -64,7 +65,8 @@ private:
 
 public:
     GeometryData(Device &device, GpuBindlessArray &bindless) noexcept;
-    void add_instance(InstanceData instance) noexcept;
+    void add_instance(InstanceData instance, bool visible = true) noexcept;
+    [[nodiscard]] uint8_t instance_mask(size_t i) const noexcept { return instance_masks_[i]; }
     void add_mesh_handle(MeshHandle handle) noexcept;
     void reset_gpu_buffers() noexcept;
     void clear_host() noexcept;

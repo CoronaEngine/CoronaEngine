@@ -531,7 +531,7 @@ struct VisionEngineSceneTest {
         Corona::Ecs::destroy(model);
     }
 
-    static void run(bool restir) {
+    static void run(std::string_view mode) {
         using namespace ocarina;
         auto& hub = SharedDataHub::instance();
         const auto file = std::filesystem::current_path() / "engine-scene-test-assets" / "skinned-triangle.obj";
@@ -539,7 +539,7 @@ struct VisionEngineSceneTest {
         std::ofstream(file) << "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n";
         Resource::ModelImportOptions options;
         options.scene_geometry = true;
-        if (restir) {
+        if (mode == "--restir-motion") {
             const auto scene = Corona::Ecs::create_scene_entity(Corona::Ecs::CreateScenePayload{});
             const auto environment = Corona::Ecs::create_environment_entity(Corona::Ecs::CreateEnvironmentPayload{});
             Corona::Ecs::try_get<Corona::SceneDevice>(scene)->environment = environment;
@@ -592,7 +592,7 @@ struct VisionEngineSceneTest {
         Corona::Ecs::try_get<Corona::SceneDevice>(scene)->environment = environment;
         // Fixture note: no scene-command boundary runs in this test, so the derived membership
         // cache is seeded directly instead of going through SceneMember/rebuild.
-        {
+        auto run_fixture = [&] {
             OpticsSystem system;
             system.vision_device_ = std::make_unique<Device>();
             struct Cleanup {
@@ -678,11 +678,11 @@ struct VisionEngineSceneTest {
             auto probe = gpu->device().compile(ocarina::Kernel{[&](BufferVar<float4> out, Float x) {
                 const auto ray = make_ray(make_float3(x, 0.f, -4.f), make_float3(0.f, 0.f, 1.f));
                 auto hit = geometry.trace_closest(ray);
-                Var<float4> sample = make_float4(-1.f, 0.f, 0.f, 0.f);
+                const auto shadow = cast<float>(geometry.trace_occlusion(ray));
+                Var<float4> sample = make_float4(-1.f, 0.f, 0.f, shadow);
                 $if(hit->is_hit()) {
                     auto surface = geometry.compute_surface_interaction(hit, false);
-                    sample = make_float4(cast<float>(hit.inst_id), surface.pos.x, surface.pos.z,
-                                         cast<float>(geometry.trace_occlusion(ray)));
+                    sample = make_float4(cast<float>(hit.inst_id), surface.pos.x, surface.pos.z, shadow);
                 };
                 out.write(0u, sample);
             }}, "Vision-Skinned-Hit");
@@ -745,6 +745,24 @@ struct VisionEngineSceneTest {
             const auto version = gpu->visibility_revision();
             pose(3.f, 1.f);
             check(gpu->visibility_revision() == version, "unchanged poses must skip acceleration updates");
+            if (!gpu->device().software_trace()) {
+                auto* visibility = Corona::find_visibility(stationary.optics);
+                check(visibility && visibility->visible, "expected a visible instance");
+                visibility->visible = false;
+                system.sync_vision_dynamic_scene(system.active_vision_runtime());
+                const auto hidden = sample(-4.f);
+                check(hidden.x < 0 && hidden.w == 0.f && sample(3.f).x == initial.x,
+                      "hidden instances must miss both closest-hit and shadow rays without shifting their neighbors");
+                check(actors.size() == 3 && gpu->build_count() == builds && gpu->visibility_revision() != version,
+                      "hiding must update the TLAS and preserve the instance table");
+                check_emitter("hidden neighbor");
+                visibility->visible = true;
+                system.sync_vision_dynamic_scene(system.active_vision_runtime());
+                const auto shown = sample(-4.f);
+                check(shown.x == other.x && shown.w == 1.f && gpu->build_count() == builds,
+                      "showing must restore the same instance and shadow without a full build");
+                std::cout << "PASS: visibility masks preserve hit IDs, shadows and neighboring emitters\n";
+            }
             const auto topology = system.compute_vision_scene_signature();
             Corona::Ecs::try_get<Corona::ModelTransform>(stationary.transform)->position.x = -6.f;
             check(system.compute_vision_scene_signature() == topology, "root motion must preserve the scene topology");
@@ -773,6 +791,7 @@ struct VisionEngineSceneTest {
                   sample(0.f).x < 0 && sample(-6.f).x < 0,
                   "two dirty actors must use independent shared skinning outputs");
 
+            if (mode == "--geometry-only") return;
             // Check the actual PT primary-ray motion buffers against independently
             // projected surface points. The one-bone fixture has a known affine pose.
             check(pipeline->renderer().integrator()->impl_type() == "pt", "motion fixture must use PT");
@@ -973,7 +992,8 @@ struct VisionEngineSceneTest {
             check(native_pose.output != shared_writer && native_pose.pose_changed,
                   "Mechanics must resume writing private storage after Vision closes");
             check_blended_motion(system, scene, file, options);
-        }
+        };
+        run_fixture();
         Corona::Ecs::destroy(scene);
         Corona::Ecs::destroy(environment);
         Corona::Ecs::destroy(model);
@@ -984,7 +1004,7 @@ struct VisionEngineSceneTest {
 
 int main(int argc, char** argv) {
     try {
-        Corona::Systems::VisionEngineSceneTest::run(argc == 2 && std::string_view(argv[1]) == "--restir-motion");
+        Corona::Systems::VisionEngineSceneTest::run(argc == 2 ? std::string_view(argv[1]) : std::string_view{});
         std::cout << "PASS: direct shared GPU skinning, BLAS/TLAS and ray queries\n";
         return 0;
     } catch (const std::exception& e) {

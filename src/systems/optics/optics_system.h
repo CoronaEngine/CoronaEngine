@@ -165,12 +165,11 @@ class OpticsSystem : public Kernel::SystemBase {
     /// 计算当前 SharedDataHub 场景的轻量签名，用于检测动态变化
     /// （几何拓扑 / transform / 材质参数 / materialColor / visible）。
     // A caller holding a scene lock must pass that scene to avoid locking it again.
-    std::size_t compute_vision_scene_signature(const SceneDevice* locked_scene = nullptr) const;
+    std::size_t compute_vision_scene_signature(const SceneDevice* locked_scene = nullptr,
+                                               const VisionPipelineRuntime* runtime = nullptr) const;
 
-    /// 以"全量重建"方式把当前场景数据重新同步到 Vision：
-    /// build_vision_geometry → scene.prepare → prepare_geometry → invalidate。
-    /// 复用现有 pipeline（材质类型固定，无需重编译着色器），并通过
-    /// scene.prepare() 内部的 remove_unused_elements() 回收旧材质，避免累积泄漏。
+    /// 同步场景并刷新各视图的着色数据和光源。
+    /// 仅静态材质参数变化时复用几何和加速结构，其余情况重新准备几何。
     /// 返回本次重建的统计结果，供去抖/重试逻辑区分"空场景"与"数据未就绪"。
     Vision::VisionBuildResult rebuild_vision_scene(VisionPipelineRuntime& runtime);
 
