@@ -88,7 +88,7 @@ class VisionPaperPass {
         auto guides = fb->prepare_screen_storage(guide_name, ocarina::make_uint2(1u), sizeof(ocarina::float4));
         Frame frame{input, shared_vision_buffer(source), guides.native()};
         Commands commands;
-        has_atmosphere = cfg.atmosphere && vision_lighting_mode(environment) == VisionLightingMode::Atmosphere;
+        has_atmosphere = vision_lighting_mode(environment) == VisionLightingMode::Atmosphere;
         if (has_atmosphere) {
             if (!atmosphere_) {
                 atmosphere_ = std::make_unique<Atmosphere>();

@@ -5,9 +5,10 @@
 
 namespace vision::papers {
 
-// Read once before compiling frame-buffer kernels. Use "off" to disable either pass.
+// "off" disables procedural sky lighting and composition together.
+// Authored environments and Mob-FGSR are independent.
 struct Settings {
-    bool atmosphere{}, mobile{}, single_scattering{};
+    bool atmosphere{true}, mobile{}, single_scattering{};
     bool mob{}, upscale{}, interpolate{}, extrapolate{}, literal_eq2{};
 
     [[nodiscard]] bool enabled() const { return atmosphere || mob; }
@@ -19,12 +20,11 @@ struct Settings {
 };
 
 inline Settings parse_settings(std::string_view sky, std::string_view mob, std::string_view eq2) {
-    if (sky.empty()) sky = "pc";
     if (mob.empty()) mob = "isr";
     Settings s;
     s.mobile = sky == "mobile";
     s.single_scattering = sky == "single";
-    s.atmosphere = s.mobile || s.single_scattering || sky == "1" || sky == "pc";
+    s.atmosphere = sky != "off" && sky != "0";
     s.interpolate = mob == "i" || mob == "isr";
     s.extrapolate = mob == "e" || mob == "esr";
     s.upscale = mob == "sr" || mob == "isr" || mob == "esr";
