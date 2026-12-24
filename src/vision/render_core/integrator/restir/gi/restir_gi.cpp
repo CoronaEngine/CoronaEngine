@@ -459,7 +459,7 @@ void ReSTIRGI::compile_temporal() noexcept {
         $if(inside) { write(index, 0u, result); };
     };
     kernel.function()->set_block_dim(8u, 8u, 1u);
-    temporal_shader_ = device().compile(kernel, "ReSTIR GI temporal resampling");
+    temporal_shader_ = device().compile(kernel, "ReSTIR GI temporal resampling", {.reuse_static_program = true});
     temporal_shader_.prewarm_compute();
 }
 
@@ -681,7 +681,7 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
     };
     kernel.function()->set_block_dim(8u, 8u, 1u);
     spatial_shader_ = device().compile(kernel, native_reblur ? "ReSTIR GI spatial resampling and DI + GI final shading"
-                                                            : "ReSTIR GI spatial resampling and final shading");
+                                                            : "ReSTIR GI spatial resampling and final shading", {.reuse_static_program = true});
     spatial_shader_.prewarm_compute();
 }
 
@@ -1207,7 +1207,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         restir_gi_prefix_aux_.write(dispatch_id(), aux);
     };
     build.function()->set_block_dim(32u, 1u, 1u);
-    restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build");
+    restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build", {.reuse_static_program = true});
     restir_gi_prefix_build_.prewarm_compute();
     Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor) {
         gi_principled::CompilationScope parameters{false, !no_parameter_bridge};
@@ -1605,7 +1605,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         }
     };
     kernel.function()->set_block_dim(32u, 1u, 1u);
-    restir_gi_initial_samples_ = device().compile(kernel, "ReSTIR GI shared PT initial candidates");
+    restir_gi_initial_samples_ = device().compile(kernel, "ReSTIR GI shared PT initial candidates", {.reuse_static_program = true});
     restir_gi_initial_samples_.prewarm_compute();
 }
 

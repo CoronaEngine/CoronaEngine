@@ -332,7 +332,7 @@ class ReSTIRDI final : private Toolkit {
             if (publish_gi_proposal_) fb.hit_bsdfs().write(index, gi_proposal);
         };
         candidates.function()->set_block_dim(32u, 1u);
-        candidates_ = device().compile(candidates, "ReSTIR DI initial candidates");
+        candidates_ = device().compile(candidates, "ReSTIR DI initial candidates", {.reuse_static_program = true});
         candidates_.prewarm_compute();
 
         const bool use_temporal = settings.temporal_enabled();
@@ -366,7 +366,7 @@ class ReSTIRDI final : private Toolkit {
             restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
         };
         reuse.function()->set_block_dim(32u, 1u);
-        reuse_ = device().compile(reuse, "ReSTIR DI visibility and spatiotemporal reuse");
+        reuse_ = device().compile(reuse, "ReSTIR DI visibility and spatiotemporal reuse", {.reuse_static_program = true});
         reuse_.prewarm_compute();
 
         auto shade_pixel = [&](const Uint &frame, const Uint2 &pixel, const Uint &i) {

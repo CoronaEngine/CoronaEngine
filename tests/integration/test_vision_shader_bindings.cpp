@@ -526,9 +526,10 @@ void check_registered_buffer_identity(Device &device, Stream &stream) {
     auto b = make_kernel(second);
     expect(a.function()->hash() == b.function()->hash(),
            "same shader must have the same identity when bindless allocation history changes");
-    auto shader_a = device.compile(a, "registered_binding_cache");
+    const ShaderCompileOptions options{.reuse_static_program = true};
+    auto shader_a = device.compile(a, "registered_binding_cache", options);
     shader_a.prewarm_compute();
-    auto shader_b = device.compile(b, "registered_binding_cache");
+    auto shader_b = device.compile(b, "registered_binding_cache", options);
     shader_b.prewarm_compute();
     auto output = device.create_buffer<uint>(1, "registered binding result");
     uint actual{};
@@ -536,6 +537,23 @@ void check_registered_buffer_identity(Device &device, Stream &stream) {
     expect(actual == 13u, "first cached shader must use its own binding");
     stream << shader_b(output).dispatch(1u) << output.download(&actual) << synchronize() << commit();
     expect(actual == 71u, "cache reuse must bind the second buffer rather than the first one");
+    stream << shader_a(output).dispatch(1u) << output.download(&actual) << synchronize() << commit();
+    expect(actual == 13u, "rebinding a shared program must leave earlier captures intact");
+    Kernel changed = [&](BufferVar<uint> result) { result.write(0u, second.read(0u) + 1u); };
+    auto specialized = device.compile(changed, "registered_binding_cache", options);
+    stream << specialized(output).dispatch(1u) << output.download(&actual) << synchronize() << commit();
+    expect(actual == 72u, "a changed expression must invalidate the static program");
+    bool use_first = true;
+    Kernel dynamic = [&](BufferVar<uint> result) {
+        $if(use_first) { result.write(0u, first.read(0u)); }
+        $else { result.write(0u, second.read(0u)); };
+    };
+    auto selected = device.compile(dynamic, "registered_binding_cache", options);
+    stream << selected(output).dispatch(1u) << output.download(&actual) << synchronize() << commit();
+    expect(actual == 13u, "host-selected shader must use its current branch");
+    use_first = false;
+    stream << selected(output).dispatch(1u) << output.download(&actual) << synchronize() << commit();
+    expect(actual == 71u, "static program reuse must not freeze a host branch");
     std::cout << "PASS: registered buffers share shader identity and retain independent bindings\n";
 }
 }
