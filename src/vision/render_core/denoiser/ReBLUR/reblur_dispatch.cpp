@@ -314,8 +314,8 @@ struct ReblurDispatcher::Impl {
             Kernel end_boundary = [](Var<edsl::Dispatch>) { ocarina::configure_block(16u, 8u); };
             // Existing profiler recognizes these two names. In packed replay
             // they are empty boundary dispatches, never format conversions.
-            replay_begin = device.compile(begin_boundary, "NRD-EDSL-REBLUR-Pack");
-            replay_end = device.compile(end_boundary, "NRD-EDSL-REBLUR-Unpack");
+            replay_begin = device.compile(begin_boundary, "REBLUR-EDSL-Pack");
+            replay_end = device.compile(end_boundary, "REBLUR-EDSL-Unpack");
             replay_boundaries_ready = true;
         }
         edsl::Dispatch parameters{}; parameters.external.size = size;

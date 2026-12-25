@@ -59,10 +59,10 @@ inline void check_reblur_ubo_parameter_contract(Device &device, Stream &stream) 
         out.write(p.gFrameIndex, make_float4(before, p.gFrustum.x, p.gFrustum.y, p.gDenoisingRange));
         out.write(p.gFrameIndex + 1u, p.gFrustum);
     };
-    auto ubo_shader = device.compile(readonly_reblur, "NRD-EDSL-REBLUR-ParameterContract-Readonly",
+    auto ubo_shader = device.compile(readonly_reblur, "REBLUR-EDSL-ParameterContract-Readonly",
                                      {.prefer_uniform_arguments = true});
     auto bda_shader = device.compile(readonly_bda, "parameter-contract-bda-interleave");
-    auto mutable_shader = device.compile(mutated_reblur, "NRD-EDSL-REBLUR-ParameterContract-Mutated",
+    auto mutable_shader = device.compile(mutated_reblur, "REBLUR-EDSL-ParameterContract-Mutated",
                                          {.prefer_uniform_arguments = true});
     stream << output.upload(actual.data())
            << ubo_shader(ubo_values[0], output).dispatch(1u)

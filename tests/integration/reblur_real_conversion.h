@@ -89,7 +89,7 @@ inline PassShader compile_frontend(Device &device) {
         Float specular_hit = saturate(specular.w / HitDistanceNormalization(motion_view_z.w, p.constants.gHitDistParams, normal_roughness.w));
         specular_output.write_in_bounds(position, PackRadiance(specular.xyz(), specular_hit));
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-Pack");
+    return device.compile(kernel, "REBLUR-EDSL-Pack");
 }
 
 namespace detail {
@@ -186,8 +186,8 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
     Kernel empty = [](Var<Dispatch>) { configure_block(16u, 8u); };
     // Empty dispatches close the shared-point profiler state machine. Their
     // filter/Unpack rows are not conversion measurements.
-    auto endpoint = device.compile(empty, "NRD-EDSL-REBLUR-TemporalStabilization");
-    auto unpack = full ? compile_common_backend(device) : device.compile(empty, "NRD-EDSL-REBLUR-Unpack");
+    auto endpoint = device.compile(empty, "REBLUR-EDSL-TemporalStabilization");
+    auto unpack = full ? compile_common_backend(device) : device.compile(empty, "REBLUR-EDSL-Unpack");
     const std::array<PixelStorage, 6> storage{PixelStorage::HALF4, PixelStorage::RGB10A2, PixelStorage::FLOAT1,
         PixelStorage::HALF4, PixelStorage::HALF4, PixelStorage::UNORM1};
     auto zeros = std::make_shared<PackedReblurInputs>();
@@ -294,7 +294,7 @@ inline void run(Device &device, Stream &stream, uint warmup, uint measured_frame
         {"canonical_bytes_per_pixel", 96}, {"canonical_and_constants_fnv64", input_hash}, {"clamp_max", constants.clamp_max},
         {"conversion_scopes", full ? Json::array({"Pack", "Unpack"}) : Json::array({"Pack"})},
         {"timing_scope", "Pack and enabled common Unpack each include output visibility; transfers and endpoint markers excluded"},
-        {"ignored_profile_scopes", {"REBLUR-NRD", "REBLUR-Epilogue", "REBLUR-Filter"}},
+        {"ignored_profile_scopes", {"REBLUR-EDSL", "REBLUR-Epilogue", "REBLUR-Filter"}},
         {"backend_semantics", "fixed same-capture ReBLUR outputs; real factors, world-hit restoration; zero sky; extends original RGB-only RTXPT Merge"},
         {"comparison", "Original RTXPT prepared native storage; sky ignored except depth; no inverse or fabricated inputs"},
         {"byte_equal_on_compared_pixels", byte_equal}, {"nonfinite_components", nonfinite}, {"comparisons", comparisons}};

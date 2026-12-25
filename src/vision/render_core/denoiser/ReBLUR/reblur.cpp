@@ -328,7 +328,7 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
         if (std::strcmp(block, "16x8") == 0) guides.function()->set_block_dim(16u, 8u, 1u);
         else if (std::strcmp(block, "64x1") == 0) guides.function()->set_block_dim(64u, 1u, 1u);
     }
-    return device().compile(guides, std::is_same_v<Param, GuideParam> ? "REBLUR-PrepareGuides" : "NRD-EDSL-REBLUR-Pack");
+    return device().compile(guides, std::is_same_v<Param, GuideParam> ? "REBLUR-PrepareGuides" : "REBLUR-EDSL-Pack");
 }
 
 void ReBLUR::compile() noexcept {

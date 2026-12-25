@@ -278,7 +278,7 @@ inline void run(Device &device, Stream &stream, uint warmup, uint pause_ms) {
         {"validation_mode", validate_all_frames ? "all_frames" : "final_frame_only"},
         {"output_frame_count", validate_all_frames ? capture.frames : 1u},
         {"pacing", {{"mode", "minimum_frame_start_interval"}, {"milliseconds", pause_ms}}},
-        {"timing_scope", "REBLUR-NRD only; packed uploads/readbacks and empty boundary dispatches excluded"},
+        {"timing_scope", "REBLUR-EDSL only; packed uploads/readbacks and empty boundary dispatches excluded"},
         {"reference", "captured RTXPT D3D12 packed output decoded to linear RGB and normalized hit distance"},
         {"tolerance", {{"absolute", .001}, {"relative", .002}}}, {"oracles", oracle}, {"mismatch_components", mismatches}};
     std::ofstream metadata(output / "packed_replay.json"); metadata << report.dump(2) << '\n';
