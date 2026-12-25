@@ -5,6 +5,10 @@ target_link_libraries(corona_geometry_storage_snapshot_tests PRIVATE corona::eng
 add_test(NAME GeometryStorageSnapshotTests
          COMMAND corona_geometry_storage_snapshot_tests)
 
+add_executable(corona_actor_streaming_tests test_actor_streaming.cpp)
+target_link_libraries(corona_actor_streaming_tests PRIVATE corona::engine)
+add_test(NAME ActorStreamingTests COMMAND corona_actor_streaming_tests)
+
 add_executable(corona_geometry_scene_snapshot_tests test_geometry_scene_snapshot.cpp)
 target_include_directories(corona_geometry_scene_snapshot_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)

@@ -10,7 +10,6 @@
 
 #include <sstream>
 #include <cstdlib>
-#include <cmath>
 
 namespace Corona::Cache {
 
@@ -80,21 +79,6 @@ std::string ActorStreamingRecord::to_json() const {
     for (auto rid : resource_ids)
         j_rids.push_back(rid_to_hex(rid));
 
-    // ModelTransform（沿用现有扁平键名，与 v1 兼容）
-    j["pos_x"] = transform.position.x;
-    j["pos_y"] = transform.position.y;
-    j["pos_z"] = transform.position.z;
-    j["rot_x"] = transform.euler_rotation.x;
-    j["rot_y"] = transform.euler_rotation.y;
-    j["rot_z"] = transform.euler_rotation.z;
-    j["scl_x"] = transform.scale.x;
-    j["scl_y"] = transform.scale.y;
-    j["scl_z"] = transform.scale.z;
-    auto& basis = (j["affine_basis"] = nlohmann::json::array());
-    for (int column = 0; column < 4; ++column)
-        for (int row = 0; row < 4; ++row)
-            basis.push_back(transform.affine_basis[column][row]);
-
     // 布尔标志
     j["body_type"] = std::string(body_type_to_string(body_type));
     j["optics_visible"]  = optics_visible;
@@ -129,34 +113,8 @@ std::optional<ActorStreamingRecord> ActorStreamingRecord::from_json(const std::s
                 rec.resource_ids.push_back(parse_hex_u64(v.get<std::string>()));
         }
 
-        // Transform
-        rec.transform.position.x        = j.value("pos_x", 0.0f);
-        rec.transform.position.y        = j.value("pos_y", 0.0f);
-        rec.transform.position.z        = j.value("pos_z", 0.0f);
-        rec.transform.euler_rotation.x  = j.value("rot_x", 0.0f);
-        rec.transform.euler_rotation.y  = j.value("rot_y", 0.0f);
-        rec.transform.euler_rotation.z  = j.value("rot_z", 0.0f);
-        rec.transform.scale.x           = j.value("scl_x", 1.0f);
-        rec.transform.scale.y           = j.value("scl_y", 1.0f);
-        rec.transform.scale.z           = j.value("scl_z", 1.0f);
-        // ActorCache serializes even memory entries. Omitting the authored basis
-        // would therefore lose scale/shear/reflection on every evict/restore.
-        if (const auto basis = j.find("affine_basis"); basis != j.end()) {
-            if (!basis->is_array() || basis->size() != 16) return std::nullopt;
-            for (int column = 0; column < 4; ++column) {
-                for (int row = 0; row < 4; ++row) {
-                    const auto& value = (*basis)[column * 4 + row];
-                    if (!value.is_number()) return std::nullopt;
-                    const float coefficient = value.get<float>();
-                    if (!std::isfinite(coefficient)) return std::nullopt;
-                    rec.transform.affine_basis[column][row] = coefficient;
-                }
-            }
-            if (rec.transform.affine_basis[0][3] != 0 ||
-                rec.transform.affine_basis[1][3] != 0 ||
-                rec.transform.affine_basis[2][3] != 0 ||
-                rec.transform.affine_basis[3][3] != 1) return std::nullopt;
-        }
+        // Legacy records can contain TRS and affine_basis. Resource streaming never
+        // recreates a transform, so those fields have no bearing on the live pose.
 
         // body_type：优先读新字段；旧存档只有 physics_enabled bool 时做迁移
         if (j.contains("body_type") && j["body_type"].is_string()) {

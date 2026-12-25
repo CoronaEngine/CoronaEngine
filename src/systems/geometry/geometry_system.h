@@ -252,7 +252,7 @@ class GeometrySystem : public Kernel::SystemBase {
     // ========================================
     //
     // 内存压力淘汰（on_evict_requested）时，GeometrySystem 自动：
-    //   1. 创建 ActorStreamingRecord（scene/actor + model_path + transform + handles + flags）
+    //   1. 创建 ActorStreamingRecord（scene/actor + model_path + handles + flags）
     //   2. 存入 ActorCache（两级 LRU：内存 64MB + 磁盘 256MB）
     //   3. 标记 actor 为 offline，状态置为 Unloaded
     //
