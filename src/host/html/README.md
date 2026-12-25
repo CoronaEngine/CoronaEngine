@@ -49,17 +49,17 @@
 - [合成着色器](../../systems/display/shaders/composite.comp.glsl) 从 RGBA8_UNORM 纹理读取原始 BGRA 字节。CEF 在 sRGB 编码值上预乘，着色器交换红蓝通道，解预乘并转到线性空间，再重新预乘。透明像素直接返回零，缩放在预乘线性空间内插值。场景和前景在计算着色器中合成，sRGB 交换链由硬件编码，UNORM 交换链由着色器编码。
 - 主线程先排队移除窗口，等待时继续处理系统窗口消息。Display 在 DAG 上释放呈现资源后完成移除回执，退出前排空剩余命令。尚未启动时取消初始化也能回收窗口。
 
-## GPU 调度审计
+## UI 帧追踪
 
-启动程序前设置 `CORONA_GPU_AUDIT=1`，把标准错误保存到文件。默认关闭。可在仓库根目录离线汇总单次运行的记录。
+启动程序前设置 `CORONA_UI_FRAME_TRACE=1`，把标准错误保存到文件。默认关闭。可在仓库根目录汇总单次运行的记录。
 
 ```powershell
-python build_tools/scripts/summarize_gpu_audit.py gpu-audit.log
+python build_tools/scripts/summarize_ui_frames.py ui-frames.log
 ```
 
-- `[GpuAudit]` 区分引擎逻辑提交和 Horizon 的 Vulkan 提交、呈现、获取交换链图像与主机等待。按线程、系统和阶段统计。`dag=1` 表示当次调用发生在实际运行的 SystemsThread 上。主工作区的 `initialize`、`image_upload`、`composite`、`present` 和资源回收应属于同一条 DAG 线程。Mechanics 预热仍可能出现在 `off_dag` 统计中。
 - `[UiFrame]` 记录输入入队、绘制、发布、DAG 领取、上传、成功呈现和 CPU 快照释放的时间点。使用视图、代次和序号关联发布后的事件。输入可能合并，呈现可能复用已有图像，两者都不能与单张快照强行一一对应。
-- 汇总提供主机耗时分位数、上传字节数以及存活快照峰值。`publish_to_present` 只统计同一快照第一次成功呈现，即使 CPU 快照已提前释放。同步写日志会影响耗时。审计范围是引擎和 Horizon，无法据此推断 Chromium 内部的 GPU 行为或屏幕实际显示时间。
+- 汇总提供各阶段的事件次数、主机耗时分位数和存活快照峰值。`publish_to_present` 只统计同一快照第一次成功呈现，即使 CPU 快照已提前释放。同步写日志会影响耗时，数据无法反映实际屏幕显示时间。
+- 需要按帧查看 Display 的准备、合成提交和呈现提交耗时时，可单独设置 `CORONA_DISPLAY_PROFILE=1`。这些耗时在 CPU 侧测量。
 
 ## 单进程运行
 
@@ -135,7 +135,9 @@ api['camera.set_active'](scene, camera)
 
 `VisionWindowRoutingTests` 验证主窗默认路由、副窗显式路由、视口和窗口代次。`VisionWindowOutputTests` 用模拟的窗口事件驱动真实 Vision 和 GPU 读取，检查相机截图与发布图像的像素一致性、调整尺寸时绑定不变，以及解绑后的离屏截图。
 
-`UiMultiSurfaceSmoke-layer-matrix` 在两种输出编码下检查 CPU 与 GPU 两层的四种组合。`UiMultiSurfaceSmoke-layer-lifecycle` 覆盖绑定替换、清空和首帧回执。[基线工具](../../../tests/integration/display_baseline.py) 可以重复采集纯场景、纯页面、混合与呈现缓存四个场景，使用 `--reference` 对照像素、上传、合成与呈现次数。
+`UiMultiSurfaceSmoke-layer-matrix` 在两种输出编码下检查 CPU 与 GPU 两层的四种组合。`UiMultiSurfaceSmoke-layer-lifecycle` 覆盖绑定替换、清空和首帧回执。
+
+[基线工具](../../../tests/integration/display_baseline.py) 可重复采集纯场景、纯页面、混合与呈现缓存四个场景。用 `--reference` 对照像素、CPU 图像上传次数、产生新输出回执的合成步数和成功呈现次数。工具按窗口选取一个图层统计呈现，在该步结束时记录主机时间。旧基线统计 Vulkan 呈现尝试次数，需要先省略 `--reference` 重新采集。
 
 `HtmlSystemTests` 仅向真实引擎注册 HTML，检查没有 UI 和 DAG 时的页面输入、暂停模拟期间的 CPU 帧、引擎退出时仍存活的视图。在 Windows 上还会读取进程策略，确认系统启动后仍禁止创建子进程。
 

@@ -16,7 +16,7 @@ ALLOWED_PREFIXES += ("tests/fixtures/",)
 
 def tracked_web_sources() -> list[str]:
     output = subprocess.check_output(
-        ["git", "ls-files", "-z"], cwd=REPO_ROOT, text=True
+        ["git", "ls-files", "-z"], cwd=REPO_ROOT, encoding="utf-8"
     )
     return [path for path in output.split("\0")
             if path and (REPO_ROOT / path).is_file()]

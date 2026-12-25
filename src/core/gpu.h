@@ -1,9 +1,9 @@
 #pragma once
 
 #include <Horizon.h>
-#include <core/gpu_audit.h>
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <mutex>
 #include <memory>
@@ -100,7 +100,6 @@ inline Submission Stream::operator<<(Commit batch) {
     // Hand off before the first native submit. A later queue operation or
     // wait can fail while the new batch is already executing.
     state->retained = std::make_shared<Owners>(std::move(batch.retained));
-    Audit::record_commit();
     state->executor.commit(state->retained);
     Submission result{++serial, state};
     queue_.in_flight_.push_back(result);

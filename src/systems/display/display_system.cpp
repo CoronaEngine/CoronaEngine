@@ -4,7 +4,6 @@
 #include OCARINA_SHADER(shaders/composite.comp.glsl)
 #include "presentation_surface.h"
 
-#include <core/gpu_audit.h>
 #include <horizon/core/logging.h>
 #include <kernel/engine_events.h>
 #include <kernel/event/i_event_stream.h>
@@ -67,7 +66,6 @@ bool DisplaySystem::initialize(Kernel::ISystemContext*) {
 bool DisplaySystem::dag_enter() {
     if (!initialized_ || owner_ != std::thread::id{}) return false;
     owner_ = std::this_thread::get_id();
-    Gpu::Audit::Scope audit{"Display", "initialize"};
     // Startup must not require the native event pump.
     transparent_storage_ = HardwareImage(1, 1, HardwareImage::Format::RGBA16_FLOAT,
                                          HardwareImage::Usage::SampledStorageImage);
@@ -87,7 +85,6 @@ void DisplaySystem::dag_step(Kernel::DagSceneState scene) {
 
 void DisplaySystem::dag_leave() {
     if (owner_ != std::this_thread::get_id()) return;
-    Gpu::Audit::Scope audit{"Display", "shutdown"};
     while (!windows_.empty()) retire(windows_.begin()->first);
     bindings_.clear();
     composite_pipeline_.reset();
@@ -217,7 +214,6 @@ void DisplaySystem::register_pending() {
 void DisplaySystem::retire(WindowKey key) {
     bindings_.retire(key);
     if (auto it = windows_.find(key); it != windows_.end()) {
-        Gpu::Audit::Scope audit{"Display", "retire"};
         auto& window = it->second;
         for (const auto& ticket : window.registrations) ticket.cancel("Window retired");
         for (auto& layer : window.layers) layer.cancel();
@@ -279,14 +275,11 @@ void DisplaySystem::submit_composite(Window& window, Inputs& inputs, std::uint32
     const Gpu::Stages::DisplayPush params{describe(lower), describe(upper), 0, width, height, encode_srgb ? 1u : 0u};
     const auto descriptors = Gpu::Stages::bindDisplay(image(lower), image(upper), window.output);
 
-    {
-        Gpu::Audit::Scope audit{"Display", "composite"};
-        for (const auto& input : inputs) if (input) window.queue.wait(input->ready());
-        window.last_receipt = window.queue.stream()
-            << composite_pipeline_->dispatch(Gpu::Stages::groups8x8(width, height),
-                                             Gpu::Stages::parameterBytes(params), descriptors)
-            << Gpu::commit();
-    }
+    for (const auto& input : inputs) if (input) window.queue.wait(input->ready());
+    window.last_receipt = window.queue.stream()
+        << composite_pipeline_->dispatch(Gpu::Stages::groups8x8(width, height),
+                                         Gpu::Stages::parameterBytes(params), descriptors)
+        << Gpu::commit();
     // The compositor is the final reader of each source. The swapchain only
     // reads the window-owned output, so release inputs before presentation.
     for (auto& input : inputs) if (input) input->consumed(window.last_receipt);
@@ -368,10 +361,7 @@ void DisplaySystem::compose_and_present(Window& window) {
     submit_composite(window, inputs, width, height,
                      !DisplayDetail::presentation_surface_encodes_srgb(surface.format.format));
     const auto present = Clock::now();
-    {
-        Gpu::Audit::Scope audit{"Display", "present"};
-        window.last_receipt = window.queue.stream() << displayer(window.output) << Gpu::commit();
-    }
+    window.last_receipt = window.queue.stream() << displayer(window.output) << Gpu::commit();
     if (!displayer.hasPresentedFrame()) return;
     const auto end = Clock::now();
     for (unsigned i = 0; i < layer_count; ++i) {

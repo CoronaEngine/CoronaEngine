@@ -31,7 +31,7 @@ function(corona_configure_gpu_runtime)
     endif()
     get_filename_component(_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
     file(GLOB _sources CONFIGURE_DEPENDS "${_root}/src/vision/gpu_runtime/*.cpp")
-    add_library(corona-gpu-runtime SHARED ${_sources} "${_root}/src/core/gpu_audit.cpp")
+    add_library(corona-gpu-runtime SHARED ${_sources})
     set_target_properties(corona-gpu-runtime PROPERTIES
         LINKER_LANGUAGE CXX WINDOWS_EXPORT_ALL_SYMBOLS ON
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"

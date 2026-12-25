@@ -13,7 +13,6 @@
 #include <resource/types/scene.h>
 #include <ecs/structural_commands.h>
 #include <core/shared_data_hub.h>
-#include <core/gpu_audit.h>
 #include <systems/optics/optics_system.h>
 
 #include <array>
@@ -1759,7 +1758,6 @@ void OpticsSystem::shutdown() {
     unsubscribe_windows();
     for (const auto& [key, _] : active_windows_) SharedDataHub::instance().clear_default_surface(key);
     active_windows_.clear();
-    Gpu::Audit::Scope audit{"Optics", "shutdown"};
     fail_pending_screenshots(0);
 
     // Retire per-surface publications before releasing their storage and GPU images.

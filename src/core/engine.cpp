@@ -1,5 +1,4 @@
 #include <core/engine.h>
-#include <core/gpu_audit.h>
 #include <core/runtime_support.h>
 
 #include <concurrency/thread_pool.h>
@@ -112,7 +111,6 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
 
     Kernel::SystemDagConfig config;
     config.publish_tick = &Corona::publish_tick_snapshots;
-    config.observer = Gpu::Audit::dag_observer();
     config.tick_rate = tick_rate;
     if (with_mechanics) {
         config.nodes.push_back({"Mechanics", {}, 2, 0});

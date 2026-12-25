@@ -1,9 +1,10 @@
 """Capture and compare deterministic Display regressions on a GPU test machine.
 
 python tests/integration/display_baseline.py BUILD_DIR OUT_DIR [--reference OTHER_DIR]
-The trace reports host time to the first present and inter-present intervals
-for the scripted scenarios, including deliberate pauses, resizes and retries.
-These are diagnostics, not GPU timings or a continuous rendering benchmark.
+Each case tracks CPU image uploads, Display steps that produced a new output
+receipt, and successful presentations of one layer per window. Host timestamps
+mark the end of those steps and include scripted pauses, resizes and retries.
+Recreate older references that counted individual Vulkan presentation attempts.
 """
 import argparse
 import json
@@ -14,33 +15,35 @@ import statistics
 import struct
 import subprocess
 
+MEASUREMENT = "display-steps-v1"
+
 
 def capture(build, output, config, case, run):
     raw = output / f"{case}-{run}.rgba16f"
     result = subprocess.run(
         ["ctest", "--test-dir", str(build), "-C", config, "-V", "--no-tests=error",
          "-R", f"^UiMultiSurfaceSmoke-{case}$"],
-        env=dict(os.environ, CORONA_RUN_GPU_SMOKE="1", CORONA_GPU_AUDIT="1",
-                 CORONA_DISPLAY_CAPTURE=str(raw)),
+        env=dict(os.environ, CORONA_RUN_GPU_SMOKE="1", CORONA_DISPLAY_CAPTURE=str(raw)),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=210,
     )
     log = output / f"{case}-{run}.log"
     log.write_bytes(result.stdout)
     text = result.stdout.decode(errors="replace")
-    header = re.search(r"DisplayCapture start_ns=(\d+) width=(\d+) height=(\d+) encoded=(\d+)", text)
+    header = re.search(
+        r"DisplayCapture start_ns=(\d+) width=(\d+) height=(\d+) encoded=([01]) "
+        r"uploads=(\d+) composites=(\d+) presents=(\d+)", text,
+    )
     if result.returncode or not header:
         raise RuntimeError(f"Failed or skipped {case}, see {log}")
-    start, width, height, encoded = map(int, header.groups())
-    events = [dict(re.findall(r"(\w+)=(\S+)", line))
-              for line in text.splitlines() if "[GpuAudit]" in line]
-    presents = [int(e["ts_ns"]) for e in events if e.get("op") == "present"]
-    if not presents or raw.stat().st_size != width * height * 8:
-        raise RuntimeError(f"Incomplete GPU audit or capture in {log}")
+    start, width, height, encoded, uploads, composites, count = map(int, header.groups())
+    presents = [int(ts) for ts in re.findall(r"DisplayPresent end_ns=(\d+)", text)]
+    if (not 0 < count <= composites or len(presents) != count or
+            any(b < a for a, b in zip([start, *presents], presents)) or
+            not width or not height or not raw.is_file() or raw.stat().st_size != width * height * 8):
+        raise RuntimeError(f"Incomplete or inconsistent Display capture in {log}")
     return {
         "width": width, "height": height, "encoded": encoded,
-        "uploads": sum(e.get("op") == "ui_upload" for e in events),
-        "composites": sum(e.get("phase") == "composite" and e.get("op") == "commit" for e in events),
-        "presents": len(presents),
+        "uploads": uploads, "composites": composites, "presents": count,
         "first_ms": (presents[0] - start) / 1e6,
         "intervals_ms": [(b - a) / 1e6 for a, b in zip(presents, presents[1:])],
     }
@@ -74,7 +77,9 @@ def main():
         args.error("Use at least one repeat and separate reference/output directories")
     out.mkdir(parents=True, exist_ok=True)
     baseline = json.loads((ref / "summary.json").read_text()) if ref else {}
-    results = {}
+    if ref and baseline.get("measurement") != MEASUREMENT:
+        args.error("Incompatible Display reference. Capture a new baseline without --reference.")
+    results = {"measurement": MEASUREMENT}
     for case in ("scene-only", "ui-only", "cpu-html", "present-cache"):
         rows = results[case] = []
         for run in range(options.repeat):

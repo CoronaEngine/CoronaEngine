@@ -8,12 +8,11 @@
 
 namespace Corona::Diagnostics {
 
-// Share the steady-clock timebase of GpuAudit without linking a CPU-only
-// producer to the GPU runtime. Never log input contents or pixels.
+// Correlate producer and display events on one clock without logging input or pixels.
 inline void trace_ui_frame(const char* stage, UiViewId view, std::uint64_t sequence = 0,
                            int width = 0, int height = 0) noexcept {
     static const bool enabled = [] {
-        const char* value = std::getenv("CORONA_GPU_AUDIT");
+        const char* value = std::getenv("CORONA_UI_FRAME_TRACE");
         return value && std::string_view(value) == "1";
     }();
     if (!enabled) return;

@@ -7,7 +7,6 @@
 #include <systems/common/image/presentation_events.h>
 #include <kernel/core/kernel_context.h>
 #include <core/shared_data_hub.h>
-#include <core/gpu_audit.h>
 #include <kernel/system/systems_thread.h>
 #include <functional>
 #include <future>
@@ -120,7 +119,7 @@ bool verify_surface_format_policy() {
 class DisplayDriver final : public Corona::Kernel::IDagTail {
 public:
     explicit DisplayDriver(Corona::Systems::DisplaySystem& display)
-        : display_(display), thread_({.tick_rate = 480, .observer = Corona::Gpu::Audit::dag_observer(), .tail = this}) {}
+        : display_(display), thread_({.tick_rate = 480, .tail = this}) {}
     ~DisplayDriver() override { stop(); }
     bool start() { return thread_.prepare() && thread_.start(); }
     void stop() { thread_.stop(); }
@@ -241,8 +240,7 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
     const bool direct_shader = shader_srgb || shader_unorm;
     bool encode_output_srgb = shader_unorm;
     std::pair<HardwareImage, Gpu::Submission> capture;
-    // Optional differential capture. Measure from native window creation, using
-    // the same steady clock as the GPU audit. No extra readback or queue wait.
+    // Optional differential capture. Measure from native window creation.
     const auto* capture_path = std::getenv("CORONA_DISPLAY_CAPTURE");
     const auto start = std::chrono::steady_clock::now();
     const auto window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>(
@@ -398,6 +396,29 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         if (!events.submit(std::move(bind))) return false;
     }
 
+    // Each scripted step can composite at most once for this window. A new
+    // output receipt counts the step even if presentation subsequently fails.
+    // Sample just one continuously bound layer to count successful presents.
+    uint64_t last_serial = 0, composites = 0, uploads = 0;
+    std::vector<std::chrono::steady_clock::time_point> presents;
+    using State = Corona::Kernel::DagSceneState;
+    const auto update = [&](State state = State::Complete) {
+        driver.invoke([&] {
+            display.dag_step(state);
+            if (!present_cache && (!capture_path || !*capture_path)) return;
+            const auto end = std::chrono::steady_clock::now();
+            const auto& target = DisplayPixelTest::state(display, key);
+            if (target.last_receipt.serial != last_serial) {
+                last_serial = target.last_receipt.serial;
+                ++composites;
+            }
+            const auto layer = cpu_html ? Corona::LayerId::Second : Corona::LayerId::First;
+            const auto receipt = target.layers[static_cast<unsigned>(layer)].reader.receipt();
+            uploads = receipt.uploads;
+            if (receipt.presents == presents.size() + 1) presents.push_back(end);
+            if (receipt.presents != presents.size()) throw std::runtime_error("Discontinuous presentation count");
+        });
+    };
     Corona::CpuFrameMailbox mailbox({7, 9});
     if (cpu_html) {
         Corona::LayerBindingChanged bind{key, Corona::LayerId::Second, 1, mailbox.source(), 1};
@@ -421,28 +442,27 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         }
         const std::weak_ptr<const Corona::CpuUiFrame> lease = frame;
         if (!SDL_HideWindow(window.get()) || !mailbox.publish(std::move(frame))) return false;
-        driver.update();
+        update();
         const auto receipt = [&] { return display.try_layer_receipt(key, Corona::LayerId::Second).value(); };
         if (ticket.is_ready() || receipt().uploads || lease.expired()) return false;
         if (!SDL_ShowWindow(window.get())) return false;
         const auto present = [&](Corona::Kernel::DagSceneState state, uint64_t count) {
             for (int attempt = 0; attempt < 100; ++attempt) {
                 SDL_PumpEvents();
-                driver.update(state);
+                update(state);
                 if (receipt().presents >= count) return true;
             }
             return false;
         };
-        using State = Corona::Kernel::DagSceneState;
         if (!present(State::Complete, 1) || !ticket.result() ||
             ticket.result()->status != Corona::WindowResult::Status::Succeeded ||
             !lease.expired() || receipt().presented != 1 || receipt().uploads != 1) return false;
-        driver.update(State::Paused);
+        update(State::Paused);
         if (receipt().presents != 1 || receipt().uploads != 1) return false;
         if (!ui_only) {
             // Drop a failed scene and restore it without a new HTML paint.
             if (!present(State::Failed, 2)) return false;
-            driver.update(State::Complete);
+            update(State::Complete);
             if (receipt().presents != 2) return false; // interrupted publication stays invalid
             {
                 auto writing = scene_publication.begin_overwrite(image_storage);
@@ -480,7 +500,6 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
             return std::pair{output, done};
         });
     } else {
-        uint64_t previous_serial = 0;
         for (int frame = 0; frame < 5; ++frame) {
             if (present_cache && frame == 2) driver.invoke([&] { DisplayPixelTest::replace_displayer(display, key); });
             if (test_case == "scene-only" && frame == 2) SDL_SetWindowSize(window.get(), width + 16, height + 16);
@@ -512,17 +531,16 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
                 }
             }
             // Resize and same-size replacement must invalidate the present cache.
-            driver.update();
+            update();
             if (present_cache) {
-                const auto serial = driver.invoke([&] { return DisplayPixelTest::output(display, key); }).second.serial;
-                // First frame, replacement and new scene must present. The two
-                // intervening ticks must keep the last actual submission.
-                const bool expected_present = frame == 0 || frame == 2 || frame == 4;
-                if (!serial || (serial != previous_serial) != expected_present) {
-                    std::cerr << "Unexpected display submission at tick " << frame << '\n';
+                // Only the first frame, replacement and new scene (steps 0, 2, 4)
+                // should produce new output. Each must also reach the swapchain.
+                const auto expected = static_cast<uint64_t>(frame / 2 + 1);
+                if (!last_serial || composites != expected || presents.size() != expected) {
+                    std::cerr << "Unexpected display work at tick " << frame << ": "
+                              << composites << " composites, " << presents.size() << " presents\n";
                     return false;
                 }
-                previous_serial = serial;
             }
         }
     }
@@ -551,7 +569,11 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         if (!file) throw std::runtime_error("Cannot save display capture");
         std::cout << "DisplayCapture start_ns="
                   << std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count()
-                  << " width=" << width << " height=" << height << " encoded=" << encode_output_srgb << '\n';
+                  << " width=" << width << " height=" << height << " encoded=" << encode_output_srgb
+                  << " uploads=" << uploads << " composites=" << composites << " presents=" << presents.size() << '\n';
+        for (const auto end : presents)
+            std::cout << "DisplayPresent end_ns="
+                      << std::chrono::duration_cast<std::chrono::nanoseconds>(end.time_since_epoch()).count() << '\n';
     }
     const auto expect_pixel = [&](uint32_t x, uint32_t y, Pixel expected) {
         const auto& actual = pixels[y * width + x];
