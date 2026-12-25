@@ -8,6 +8,7 @@
 #include "reuse.h"
 #include "denoiser_signals.h"
 #include "base/alias_table.h"
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
@@ -47,7 +48,9 @@ class ReSTIRDI final : private Toolkit {
     GpuBuffer<float> probabilities_;
     GpuBuffer<uint> light_bases_;
     GpuBuffer<uint2> light_alias_;
-    vector<float> lit_environment_probabilities_;
+    // Keep unnormalized powers so editing the sun can update the distribution
+    // without recreating the buffers captured by the compiled DI kernels.
+    vector<float> emitter_powers_;
     bool environment_lit_{};
     Shader<void()> prepare_light_geometry_;
     Shader<void(uint)> presample_;
@@ -61,8 +64,12 @@ class ReSTIRDI final : private Toolkit {
         return result;
     }
 
-    void upload_environment_selection(bool lit) {
-        auto probabilities = lit_environment_probabilities_;
+    void upload_light_selection(bool lit) {
+        auto probabilities = restir_di::light_selection_probabilities(emitter_powers_, environment_index_ != InvalidUI32);
+        if (environment_index_ == InvalidUI32) {
+            probabilities_.upload_immediately(probabilities.data());
+            return;
+        }
         if (!lit && probabilities.back() < 1.f) {
             const float emitter_mass = 1.f - probabilities.back();
             probabilities.back() = 0.f;
@@ -82,13 +89,10 @@ class ReSTIRDI final : private Toolkit {
         const auto &instances = scene().instances();
         vector<uint> bases(instances.size(), InvalidUI32);
         vector<uint4> primitives;
-        vector<float> probabilities;
+        auto &powers = emitter_powers_;
         const auto *environment = scene().light_manager().env_light();
         const bool eligible = environment && !environment->match(LightType::DeltaDirection);
         const bool lit = eligible && any(environment->average() != make_float3(0.f));
-        // A textured sky can become entirely dark and brighten again in the same binding.
-        const bool has_environment = lit || (eligible && environment->scale_.hv() > 0.f &&
-                                              !environment->color_->is_uniform());
         for (uint i = 0; i < instances.size(); ++i) {
             const auto &shape = instances[i];
             if (!shape->has_emission()) continue;
@@ -102,10 +106,10 @@ class ReSTIRDI final : private Toolkit {
             const uint flags = restir_di::emitter_flags(light->color_->is_uniform(), two_sided);
             const auto areas = shape->surface_areas();
             const auto emission_luminance = luminance(light->average()) * (two_sided ? 2.f : 1.f);
-            bases[i] = static_cast<uint>(probabilities.size());
+            bases[i] = static_cast<uint>(powers.size());
             for (uint prim_id = 0; prim_id < areas.size(); ++prim_id) {
                 primitives.push_back(make_uint4(i, prim_id, shape->handle().light_id, flags));
-                probabilities.push_back(areas[prim_id] * emission_luminance);
+                powers.push_back(areas[prim_id] * emission_luminance);
             }
         }
         area_light_count_ = static_cast<uint>(primitives.size());
@@ -114,21 +118,22 @@ class ReSTIRDI final : private Toolkit {
         for (const auto &light : scene().light_manager().lights()) {
             if (!light->match(LightType::DeltaDirection)) continue;
             primitives.push_back(make_uint4(InvalidUI32, 0u, light->index(), 0u));
-            probabilities.push_back(luminance(light->power()));
+            powers.push_back(luminance(light->power()));
             ++directional_light_count_;
         }
-        probabilities = restir_di::light_selection_probabilities(probabilities, has_environment);
-        light_count_ = static_cast<uint>(probabilities.size());
+        // A textured sky can brighten again in the same binding. With all lights
+        // off, sample the black environment alone to keep DI valid at zero radiance.
+        const bool has_environment = eligible && (lit ||
+            (environment->scale_.hv() > 0.f && !environment->color_->is_uniform()) ||
+            std::none_of(powers.begin(), powers.end(), [](float power) { return power > 0.f; }));
+        light_count_ = static_cast<uint>(powers.size()) + uint(has_environment);
         if (has_environment) {
             environment_index_ = static_cast<uint>(primitives.size());
             primitives.push_back(make_uint4(InvalidUI32));
-            lit_environment_probabilities_ = std::move(probabilities);
             light_alias_ = device().create_buffer<uint2>(light_count_, "ReSTIR DI light selection alias");
-            probabilities_ = device().create_buffer<float>(light_count_, "ReSTIR DI light probabilities");
-            upload_environment_selection(lit);
-        } else {
-            probabilities_ = uploaded(probabilities, "ReSTIR DI light probabilities");
         }
+        probabilities_ = device().create_buffer<float>(light_count_, "ReSTIR DI light probabilities");
+        upload_light_selection(lit);
         light_primitives_ = uploaded(primitives, "ReSTIR DI emitter primitive IDs");
         light_geometry_ = device().create_buffer<restir_di::LightTriangleGeometry>(
             light_count_, "ReSTIR DI emitter geometry cache");
@@ -467,9 +472,24 @@ public:
     }
 
     [[nodiscard]] CommandBatch dispatch(uint frame) {
-        if (frame == 0u && environment_index_ != InvalidUI32) {
-            const bool lit = any(scene().light_manager().env_light()->average() != make_float3(0.f));
-            if (lit != environment_lit_) upload_environment_selection(lit);
+        if (frame == 0u) {
+            const auto &manager = scene().light_manager();
+            const bool lit = environment_index_ != InvalidUI32 && any(manager.env_light()->average() != make_float3(0.f));
+            bool changed = lit != environment_lit_;
+            // A procedural sun follows the area primitives in prepare_lights().
+            // Its relative selection weight changes only if it competes with them.
+            if (directional_light_count_ == 1u && area_light_count_ != 0u) {
+                for (const auto &light : manager.lights()) {
+                    if (!light->match(LightType::DeltaDirection)) continue;
+                    const float power = luminance(light->power());
+                    if (power > 0.f && std::isfinite(power) && power != emitter_powers_.back()) {
+                        emitter_powers_.back() = power;
+                        changed = true;
+                    }
+                    break;
+                }
+            }
+            if (changed) upload_light_selection(lit);
         }
         const uint current = 1u + (frame & 1u);
         const uint3 slices = make_uint3(0u, 3u - current, current);

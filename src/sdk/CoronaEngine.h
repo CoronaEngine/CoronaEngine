@@ -545,6 +545,8 @@ class Scene {
     /// Empty text preserves the current lights. Empty arrays restore the editor lighting.
     Status set_environment(const EnvironmentDesc& environment, const std::string& authored_lighting);
     [[nodiscard]] EnvironmentState environment() const;
+    /// Imported environment layers or directional lights override procedural sun/sky controls.
+    [[nodiscard]] bool has_authored_lighting() const;
 
     /// 暂停/恢复该场景（渲染与模拟一起）。写入在下一次 tick() 落地。
     Status set_enabled(bool enabled);

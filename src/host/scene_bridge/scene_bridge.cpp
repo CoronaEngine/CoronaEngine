@@ -153,6 +153,7 @@ struct SceneEntry {
     Aabb bounds() const { return scene.bounds(); }
     AssetSummary assets() const { return scene.assets(); }
     EnvironmentState environment() const { return scene.environment(); }
+    bool has_authored_lighting() const { return scene.has_authored_lighting(); }
     void set_environment(const EnvironmentState&);
     ScreenshotState screenshot_state(uint64_t) const;
     TriggerId create_trigger(uint32_t target, double radius, const std::string& name);
@@ -1398,6 +1399,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("simulation_enabled", &SceneEntry::simulation, &SceneEntry::set_simulation).expose_to_scripts().expose_to_editor()
         .property("assets", &SceneEntry::assets).expose_to_scripts().expose_to_editor()
         .property("environment", &SceneEntry::environment, &SceneEntry::set_environment).expose_to_scripts().expose_to_editor()
+        .property("has_authored_lighting", &SceneEntry::has_authored_lighting).expose_to_scripts()
         .property("bounds", &SceneEntry::bounds).expose_to_scripts().expose_to_editor()
         .property("models", &SceneEntry::models).expose_to_scripts().expose_to_editor()
         .property("actors", &SceneEntry::actors).expose_to_scripts().expose_to_editor()

@@ -66,18 +66,24 @@ const char* vision_lighting_mode_name(VisionLightingMode mode) noexcept {
     return mode == VisionLightingMode::Atmosphere ? "atmosphere" : "none";
 }
 
-bool try_update_vision_sun_direction(::vision::Pipeline& pipeline, VisionLightingState previous,
-                                     const VisionLightingState& current) {
-    previous.sun_direction = current.sun_direction;
+bool try_update_vision_lighting(::vision::Pipeline& pipeline, const VisionLightingState& previous,
+                                const VisionLightingState& current) {
     auto& manager = pipeline.scene().light_manager();
     auto& lights = manager.lights();
     // Topology dispatch decodes the light parameters at runtime. The uniform
     // proposal depends only on light count, so its per-view probabilities stay valid.
-    if (previous != current || current.mode == VisionLightingMode::Authored ||
+    if (previous.mode != current.mode || current.mode == VisionLightingMode::Authored ||
+        previous.authored_revision != current.authored_revision || previous.sun_color != current.sun_color ||
+        (previous.sun_intensity > 0.f) != (current.sun_intensity > 0.f) ||
         lights.mode() != ocarina::ETopology || pipeline.renderer().light_sampler()->impl_type() != "uniform") return false;
 
+    const bool rotated = previous.sun_direction != current.sun_direction;
+    const bool sun_scaled = previous.sun_intensity != current.sun_intensity;
+    const bool sky_scaled = previous.sky_intensity != current.sky_intensity;
+    // Light::initialize_slots folds HDR color normalization into its scale.
+    if (sun_scaled && *std::max_element(current.sun_color.begin(), current.sun_color.end()) > 1.f) return false;
     ::vision::IDirectionalLight* sun = nullptr;
-    if (current.sun_intensity > 0.f) {
+    if (current.sun_intensity > 0.f && (rotated || sun_scaled)) {
         for (auto& light : lights) {
             if (light->match(::vision::LightType::DeltaDirection)) {
                 sun = dynamic_cast<::vision::IDirectionalLight*>(light.get());
@@ -97,12 +103,17 @@ bool try_update_vision_sun_direction(::vision::Pipeline& pipeline, VisionLightin
     const auto& d = current.sun_direction;
     const auto outgoing = ocarina::make_float3(d[0], d[1], d[2]);
     if (sun) {
-        sun->set_direction(outgoing);
+        if (rotated) sun->set_direction(outgoing);
+        if (sun_scaled) sun->set_scale(current.sun_intensity);
         upload(*sun);
     }
-    if (current.mode == VisionLightingMode::Atmosphere) {
-        (void)pipeline.image_pool().atmospheric_sky_slot(pipeline, -outgoing);
-        sky->prepare();
+    if (current.mode == VisionLightingMode::Atmosphere && (rotated || sky_scaled)) {
+        if (sky_scaled) sky->set_scale(current.sky_intensity);
+        // The panorama and its importance distribution use unit irradiance.
+        if (rotated) {
+            (void)pipeline.image_pool().atmospheric_sky_slot(pipeline, -outgoing);
+            sky->prepare();
+        }
         upload(*sky); // includes the new integral used to normalize the environment PDF
     }
     return true;

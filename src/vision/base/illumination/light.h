@@ -187,6 +187,7 @@ public:
 class Environment : public Light {
 public:
     using Light::Light;
+    void set_scale(float value) noexcept { scale_ = value; }
     [[nodiscard]] virtual Float2 convert_to_bary(const Float3 &world_dir) const noexcept;
 };
 

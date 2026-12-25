@@ -87,6 +87,7 @@ state = {
     "name": "Signal World",
     "enabled": True,
     "simulation": False,
+    "environment": {"gravity": [0, -3, 0], "floor_y": -2},
     "actors": [{
         "actor_guid": "g1", "name": "Box", "route": "", "visible": True, "material": {"overrides": []},
         "geometry": {"position": [1, 2, 3], "rotation": [0, 0, 0], "scale": [1, 1, 1]},
@@ -169,6 +170,14 @@ int main() {
     if (!run_python(R"PY(
 result = dispatch("project.open", {"path": str(project)})
 assert "scene" in result, result
+selection = {"scene": result["scene"]}
+initial = dispatch("editor.environment.get", selection)
+assert not initial["authored_lighting"]
+dispatch("editor.environment.set", dict(selection, patch={"sun_intensity": 0}))
+updated = dispatch("editor.environment.set", dict(selection, patch={
+    "sun_direction": [1, 0.5, 0], "sky_intensity": 175.5}))
+assert updated["sun_intensity"] == 0
+assert updated == dispatch("editor.environment.get", selection)
 from host.reflection_rpc import ReflectionSession
 from errors import BridgeError
 
@@ -239,6 +248,9 @@ scene_path = project / manifest["scenes"][0]["path"]
 state = json.loads(scene_path.read_text(encoding="utf-8"))
 actor = next(actor for actor in state["actors"] if actor["actor_guid"] == "g1")
 assert actor["geometry"]["position"] == [9, 9, 9], actor
+env = state["environment"]
+assert env["sun_direction"] == [1, 0.5, 0] and env["sun_intensity"] == 0 and env["sky_intensity"] == 175.5, env
+assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env
 )PY"));
 
     // ---- close: the service owns the scene it built -------------------------------------

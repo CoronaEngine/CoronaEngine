@@ -73,7 +73,8 @@ class FakeScene:
         self.enabled, self.simulation_enabled = True, False
         self.actors, self.cameras = [], []
         self.active_camera = None
-        self.environment = {}
+        self.environment = engine.environment_desc()
+        self.has_authored_lighting = False
         engine.scenes[self.id] = self
 
     def destroy(self):
@@ -110,8 +111,8 @@ class FakeEngine:
         self.animations = {}
         self.animations_applied = []
         self.engine = self
-        self.actor_desc = self.camera_desc = self.environment_desc = dict
-        self.scene = SimpleNamespace(set_environment=self.set_environment)
+        self.actor_desc = self.camera_desc = dict
+        self.scene = SimpleNamespace(get=self.get_scene, set_environment=self.set_environment)
         self.texture = SimpleNamespace()
 
     def allocate(self):
@@ -122,8 +123,17 @@ class FakeEngine:
     def create_scene(self, name):
         return FakeScene(self, name)
 
+    def get_scene(self, scene):
+        if scene not in self.scenes:
+            raise RuntimeError("unknown scene")
+        return self.scenes[scene]
+
+    def environment_desc(self):
+        return {"sun_direction": [0, 1, 0], "sun_intensity": 200.0, "sky_intensity": 300.0}
+
     def set_environment(self, scene, environment):
-        self.scenes[scene].environment = environment
+        self.scenes[scene].has_authored_lighting = bool(environment.get("authored_lighting"))
+        self.scenes[scene].environment = self.environment_desc() | environment
 
     def flush(self):
         self.calls.append("engine.flush")
@@ -142,7 +152,7 @@ def engine(monkeypatch):
     fake = FakeEngine()
     monkeypatch.setattr(project_service.native, "require", lambda: fake)
     # The real SDK smoke test exercises native descriptor construction.
-    monkeypatch.setattr(project_service.live, "sdk_descriptor", lambda sdk, kind, data: data)
+    monkeypatch.setattr(project_service.live, "sdk_descriptor", lambda sdk, kind, data: kind | data)
     yield fake
 
 
@@ -422,6 +432,74 @@ def test_project_projection_and_explicit_intensities_take_precedence():
     assert live.environment_desc({"environment": environment}) == {"sun_intensity": 5, "sky_intensity": 7}
 
 
+def test_environment_edits_preserve_physics_and_roundtrip_through_project(engine, project):
+    scene = project_service.open_project(str(project))["scene"]
+    world = engine.scenes[scene]
+    physics = {"gravity": [1, -8, 2], "floor_y": 2, "floor_restitution": 0.25, "fixed_dt": 0.01}
+    world.environment.update(physics)
+    assert signals.dispatch("editor.environment.get", {"scene": scene}) == {
+        "sun_direction": [0, 1, 0], "sun_intensity": 200, "sky_intensity": 300,
+        "authored_lighting": False,
+    }
+    first = signals.dispatch("editor.environment.set", {
+        "scene": scene, "patch": {"sun_intensity": 0, "sky_intensity": 48},
+    })
+    assert first["sun_intensity"] == 0 and first["sky_intensity"] == 48
+    sky_only = signals.dispatch("editor.environment.set", {
+        "scene": scene, "patch": {"sun_direction": [0.6, 0.8, 0]},
+    })
+    assert sky_only == {**first, "sun_direction": [0.6, 0.8, 0]}
+    sun_only = signals.dispatch("editor.environment.set", {
+        "scene": scene, "patch": {"sun_intensity": 117.5, "sky_intensity": 0},
+    })
+    assert sun_only == {**sky_only, "sun_intensity": 117.5, "sky_intensity": 0}
+    assert signals.dispatch("editor.environment.get", {"scene": scene}) == sun_only
+    assert not engine.calls  # Dragging the controls does not block on engine.flush().
+    project_service.save_project()
+    project_service.close_project()
+    reopened = project_service.open_project(str(project))["scene"]
+    assert signals.dispatch("editor.environment.get", {"scene": reopened}) == sun_only
+    assert physics.items() <= engine.scenes[reopened].environment.items()
+    with pytest.raises(BridgeError) as expired:
+        signals.dispatch("editor.environment.set", {"scene": scene, "patch": {"sky_intensity": 1}})
+    assert expired.value.code == "CONTEXT_CHANGED"
+
+
+def test_environment_allows_daylight_in_area_only_import(engine, imported_light):
+    target = {"scene": imported_light["scene"]}
+    before = signals.dispatch("editor.environment.get", target)
+    assert not before["authored_lighting"]
+    assert before["sun_intensity"] == before["sky_intensity"] == 0
+    changed = signals.dispatch("editor.environment.set", {**target, "patch": {"sky_intensity": 10}})
+    assert changed == {**before, "sky_intensity": 10}
+
+
+def test_environment_does_not_override_imported_lighting(engine, tmp_path):
+    source = tmp_path / "constant.xml"
+    source.write_text('<scene version="3.0.0"><emitter type="constant"/></scene>', encoding="utf-8")
+    scene = project_service.import_scene(str(source))["scene"]
+    original = engine.scenes[scene].environment
+    assert signals.dispatch("editor.environment.get", {"scene": scene})["authored_lighting"]
+    with pytest.raises(BridgeError) as refused:
+        signals.dispatch("editor.environment.set", {"scene": scene, "patch": {"sun_intensity": 90}})
+    assert refused.value.code == "READ_ONLY"
+    assert engine.scenes[scene].environment is original
+
+
+@pytest.mark.parametrize("patch", [
+    None, {}, {"gravity": [1, 2, 3]}, {"sky_intensity": -1}, {"sun_intensity": True},
+    {"sun_intensity": 1e40}, {"sky_intensity": float("nan")}, {"sun_direction": [0, 0, 0]},
+    {"sun_direction": [1, 2]}, {"sun_direction": [0, 1, float("inf")]},
+    {"sun_intensity": 42, "sun_direction": [1, "x", 3]},
+])
+def test_invalid_lighting_patch_does_not_change_scene(engine, patch):
+    scene = engine.create_scene("Standalone")
+    with pytest.raises(BridgeError) as invalid:
+        signals.dispatch("editor.environment.set", {"scene": scene.id, "patch": patch})
+    assert invalid.value.code == "INVALID_ARGUMENT"
+    assert scene.environment == engine.environment_desc()
+
+
 def test_actor_animation_default_roundtrips_through_save(engine, project):
     from archive.parser import parse_archive
 
@@ -502,6 +580,7 @@ def test_the_registered_signal_names_are_stable():
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
         "project.actor_animation_get", "project.actor_animation_set",
+        "editor.environment.get", "editor.environment.set",
         "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
         "blueprint.save", "ui.load", "ui.render", "ui.save",
     }

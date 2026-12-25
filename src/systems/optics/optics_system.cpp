@@ -2443,11 +2443,11 @@ bool OpticsSystem::sync_engine_vision_lighting(VisionPipelineRuntime& runtime, c
         runtime.wait_for_geometry_users();
         pipeline.activate_view_context(0u);
         auto& scene = pipeline.scene();
-        const bool supports_sun_update = runtime.mode == CameraVisionRenderMode::PathTracing ||
-                                         runtime.mode == CameraVisionRenderMode::ProgressivePathTracing ||
-                                         runtime.mode == CameraVisionRenderMode::ReSTIR;
-        if (supports_sun_update && runtime.engine_lighting &&
-            Vision::try_update_vision_sun_direction(pipeline, *runtime.engine_lighting, lighting)) {
+        const bool supports_light_update = runtime.mode == CameraVisionRenderMode::PathTracing ||
+                                           runtime.mode == CameraVisionRenderMode::ProgressivePathTracing ||
+                                           runtime.mode == CameraVisionRenderMode::ReSTIR;
+        if (supports_light_update && runtime.engine_lighting &&
+            Vision::try_update_vision_lighting(pipeline, *runtime.engine_lighting, lighting)) {
             pipeline.invalidate();
             pipeline.invalidate_all_view_contexts();
         } else {

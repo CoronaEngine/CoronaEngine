@@ -1497,7 +1497,7 @@ struct VisionEngineSceneTest {
                 auto miss = sampler->evaluate_miss_wi(ref, normalize(make_float3(1.f, .4f, 0.f)), swl);
                 out.write(0u, make_float4(normalize(sun.p_light - ref.pos), miss.pdf));
                 out.write(1u, make_float4(miss.L.vec3(), sample.eval.pdf));
-                out.write(2u, make_float4(normalize(sample.p_light - ref.pos), 1.f));
+                out.write(2u, make_float4(normalize(sample.p_light - ref.pos), sun.eval.L.vec3().x));
             };
             return pipeline.device().compile(kernel, "sun-direction-probe");
         };
@@ -1527,10 +1527,22 @@ struct VisionEngineSceneTest {
             pipeline.activate_view_context(0u);
             return pixels;
         };
+        const auto rotated = read(shader);
+        expect(before[0].x > .9f && rotated[0].x < -.9f && before[0].w > rotated[0].w &&
+                   before[1].x > rotated[1].x, "compiled shader must see the rotated sun, radiance and sky PDF");
+        env.sun_intensity *= 2.f;
+        sync();
+        const auto brighter = read(shader);
+        expect(rotated[2].w > 0.f && brighter[2].w == 2.f * rotated[2].w && brighter[1].x == rotated[1].x,
+               "direct intensity must change the sun alone");
+        env.sky_intensity *= 2.f;
+        sync();
+        expect(pipeline.scene().light_manager().env_light() == original_sky, "intensity edits must preserve the sky");
+        const auto after = read(shader);
+        expect(after[2].w == brighter[2].w && brighter[1].x > 0.f && after[1].x == 2.f * brighter[1].x &&
+                   after[0].w == brighter[0].w && after[1].w == brighter[1].w,
+               "sky intensity must scale radiance without changing the sun or sampling distribution");
         const auto live_pixels = first_frame();
-        auto after = read(shader);
-        expect(before[0].x > .9f && after[0].x < -.9f && before[0].w > after[0].w &&
-                   before[1].x > after[1].x, "compiled shader must see the rotated sun, radiance and sky PDF");
         // Force a topology change and compare against fresh tables, including sampling at a fixed random variate.
         const float sky_scale = env.sky_intensity;
         env.sky_intensity = 0.f;
@@ -1547,7 +1559,18 @@ struct VisionEngineSceneTest {
             for (size_t c = 0; c < 3; ++c)
                 expect(std::abs(live_pixels[i][c] - rebuilt_pixels[i][c]) < 1e-5f,
                        "first frame after the edit must match fully rebuilt lighting");
-        std::cout << "PASS: " << pipeline.renderer().integrator()->impl_type() << " sun direction, sampling/PDF and view histories\n";
+        env.sun_intensity = 0.f;
+        env.sky_intensity = 0.f;
+        sync();
+        expect(pipeline.activate_view_context(701u), "select dark view");
+        render(pipeline, "all-lights-off", false);
+        expect(!pipeline.renderer().integrator()->render_incompatibility(), "dark scene must remain renderable");
+        env.sky_intensity = sky_scale;
+        sync();
+        expect(pipeline.activate_view_context(701u), "select sky-only view");
+        render(pipeline, "sky-only");
+        pipeline.activate_view_context(0u);
+        std::cout << "PASS: " << pipeline.renderer().integrator()->impl_type() << " sun direction, intensities, sampling/PDF and view histories\n";
     }
 
     static void check_model_base_color_texture() {
@@ -1851,6 +1874,21 @@ struct VisionEngineSceneTest {
                 Vision::sync_vision_camera(*restir, camera);
                 render(*restir, "Imported-emission-ReSTIR");
                 std::cout << "PASS: imported emission survives visibility and lights PT/ReSTIR without a sky\n";
+                // Pure area-light imports can turn on the procedural sun. Its
+                // power can then change without rebinding the emitter table.
+                auto lighting = *Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment);
+                lighting.authored_lighting.reset();
+                lighting.sun_intensity = 10.f;
+                auto& runtime = system.active_vision_runtime();
+                expect(system.sync_engine_vision_lighting(runtime, lighting), "enable sun beside area light");
+                render(*restir, "area-and-sun");
+                const auto* sky = restir->scene().light_manager().env_light();
+                lighting.sun_intensity = 30.f;
+                expect(system.sync_engine_vision_lighting(runtime, lighting), "scale sun beside area light");
+                expect(restir->scene().light_manager().env_light() == sky && restir->frame_index() == 0u,
+                       "mixed-light edits must reset history without rebuilding the light bindings");
+                render(*restir, "area-and-brighter-sun");
+                expect(!restir->renderer().integrator()->render_incompatibility(), "mixed lights must stay renderable");
             } else if (sun_direction_only) {
                 check_sun_direction_update(system, *pt, *Corona::Ecs::try_get<Corona::EnvironmentDevice>(environment));
                 system.apply_vision_render_mode(CameraVisionRenderMode::ReSTIR);

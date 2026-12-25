@@ -345,6 +345,52 @@ def close_project():
         _project = None
 
 
+_LIGHTING_FIELDS = {"sun_direction", "sun_intensity", "sky_intensity"}
+
+
+def _validate_lighting_patch(patch):
+    def finite_float(value):
+        # EnvironmentDesc stores float32. Reject booleans and conversion overflow.
+        return type(value) in (int, float) and abs(value) <= 3.4028234663852886e38
+
+    if not isinstance(patch, dict) or not patch or patch.keys() - _LIGHTING_FIELDS:
+        raise BridgeError("INVALID_ARGUMENT", "Expected a patch of sun or sky parameters")
+    for name, value in patch.items():
+        if name == "sun_direction":
+            # Vision falls back to the default direction below this length.
+            if (not isinstance(value, list) or len(value) != 3
+                    or not all(map(finite_float, value)) or math.hypot(*value) < 1e-5):
+                raise BridgeError("INVALID_ARGUMENT", "Expected a finite nonzero sun direction")
+        elif not finite_float(value) or value < 0:
+            raise BridgeError("INVALID_ARGUMENT", f"Expected a finite non-negative {name}")
+
+
+def _editor_environment(payload, *, write):
+    """Read or update just the lighting controls of the selected live scene."""
+    scene = payload.get("scene")
+    if type(scene) is not int or not 0 < scene <= 0xffffffff:
+        raise BridgeError("INVALID_ARGUMENT", "Expected a scene handle")
+    if write:
+        _validate_lighting_patch(payload.get("patch"))
+    with _lock:
+        sdk = native.require()
+        try:
+            world = sdk.scene.get(scene)
+        except (ReferenceError, RuntimeError, ValueError) as error:
+            raise BridgeError("CONTEXT_CHANGED", "The scene is no longer available") from error
+        authored = world.has_authored_lighting
+        environment = world.environment
+        if write:
+            if authored:
+                raise BridgeError("READ_ONLY", "The imported scene supplies its own lighting")
+            # Start from the SDK's effective state (including queued edits) so a
+            # single assignment preserves physics and updates sun and sky together.
+            environment = live.sdk_descriptor(sdk, environment, payload["patch"])
+            world.environment = environment
+        state = live.reflected_value(environment)
+        return {key: state[key] for key in _LIGHTING_FIELDS} | {"authored_lighting": authored}
+
+
 def _animation_default(actor):
     animation = actor.get("animation") or {}
     return {
@@ -468,3 +514,5 @@ signals.register("project.import", lambda payload: import_scene(payload["path"])
 signals.register("project.close", lambda payload: (close_project(), {"closed": True})[1])
 signals.register("project.actor_animation_get", actor_animation_get)
 signals.register("project.actor_animation_set", actor_animation_set)
+signals.register("editor.environment.get", lambda payload: _editor_environment(payload, write=False))
+signals.register("editor.environment.set", lambda payload: _editor_environment(payload, write=True))

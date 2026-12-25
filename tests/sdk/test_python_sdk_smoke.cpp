@@ -137,6 +137,14 @@ sid = world.id
 assert ce.scene.get(sid).name == "py-smoke"
 assert ce.scene.info(sid)["name"] == world.name
 assert isinstance(sid, int) and sid > 0, sid
+assert not world.has_authored_lighting
+ce.scene.set_environment(sid, {"authored_lighting": {
+    "directionals": [{"direction": [0, -1, 0], "color": [1, 1, 1]}], "environments": []}})
+assert world.has_authored_lighting
+world.environment = world.environment
+assert world.has_authored_lighting
+ce.scene.set_environment(sid, {"authored_lighting": {"directionals": [], "environments": []}})
+assert not world.has_authored_lighting
 
 assert inspect.signature(world.create_actor).return_annotation is ce.Actor
 actor = world.create_actor(name="box", guid="py-smoke-box")
