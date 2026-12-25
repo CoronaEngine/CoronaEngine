@@ -33,7 +33,6 @@ CORE_FORBIDDEN_INCLUDES = (
     "host/html",
     "host/panels",
     "host/script",
-    "host/scene_bridge",
     "host/plugin_host",
     "cef/",
     "nanobind",
@@ -219,7 +218,6 @@ def test_script_plugin_is_engine_independent():
         "CoronaEngine",
         "corona::engine",
         "corona::sdk",
-        "corona::scene_bridge",
         "corona::host_services",
         "corona::dynamic_binding",
         "corona::reflection",
@@ -254,7 +252,7 @@ def test_host_composition_has_no_python_link_path():
         "src/host/main.cpp",
     ):
         text = _text(REPO_ROOT / relative)
-        for token in ("CORONA_ENABLE_PYTHON", "host/script"):
+        for token in ("CORONA_ENABLE_PYTHON", "host/script/"):
             assert token not in text, f"{relative} still contains {token}"
 
     assert not (REPO_ROOT / "src/host/script/script_host.cpp").exists()
@@ -312,16 +310,16 @@ def test_plugin_runtime_is_packaged_under_plugins():
     assert "plugins/python" in _text(REPO_ROOT / "build_tools/export_game.py")
 
 
-def test_scene_bridge_is_sdk_only():
+def test_sdk_reflection_is_host_independent():
     found = _violations(
-        REPO_ROOT / "src/host/scene_bridge",
+        REPO_ROOT / "src/sdk/reflection",
         ("host/ui", "host/html", "host/script"),
     )
-    assert not found, "the scene bridge includes host UI/script/editor code:\n" + "\n".join(found)
+    assert not found, "SDK reflection includes host UI/script/editor code:\n" + "\n".join(found)
 
-    cmake = _text(REPO_ROOT / "src/host/scene_bridge/CMakeLists.txt")
+    cmake = _text(REPO_ROOT / "src/sdk/reflection/CMakeLists.txt")
     for token in ("CoronaEngine", "corona::system::ui", "corona::html", "corona::system::script"):
-        assert token not in cmake, f"the scene bridge links {token}"
+        assert token not in cmake, f"SDK reflection links {token}"
 
 
 def test_display_and_image_producers_are_independent():

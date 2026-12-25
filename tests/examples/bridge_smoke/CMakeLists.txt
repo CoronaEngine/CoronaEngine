@@ -7,7 +7,8 @@ target_include_directories(bridge_smoke PRIVATE
 )
 
 target_link_libraries(bridge_smoke PRIVATE
-    corona::scene_bridge
+    corona::editor_reflection
+    corona::sdk_full
     corona::html
     corona::engine
     Horizon::logging

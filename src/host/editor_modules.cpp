@@ -3,7 +3,7 @@
 #include <host/host_modules.h>
 #include <host/plugin_host/plugin_host.h>
 
-#include <host/scene_bridge/scene_bridge.h>
+#include <reflection/registration.h>
 
 #include <string>
 #include <utility>
@@ -27,8 +27,8 @@ bool register_modules(std::string* error) {
         if (error) *error = functions.error();
         return false;
     }
-    if (!Corona::Sdk::Bridge::register_scene_bridge(registry)) {
-        if (error) *error = "scene bridge registration failed";
+    if (!Corona::Sdk::SceneReflection::install(registry)) {
+        if (error) *error = "scene reflection registration failed";
         return false;
     }
     PageBindings page;
@@ -37,7 +37,7 @@ bool register_modules(std::string* error) {
     page.reflection = &editor_reflection;
 #endif
     if (!register_presentation_modules(error, std::move(page))) {
-        Corona::Sdk::Bridge::unregister_scene_bridge();
+        Corona::Sdk::SceneReflection::uninstall();
         return false;
     }
     host_functions = std::move(functions);
@@ -51,7 +51,7 @@ bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* err
 void shutdown_plugins() {
     process_plugin_host().shutdown();
     Reflection::runtime_registry().close();
-    Corona::Sdk::Bridge::unregister_scene_bridge();
+    Corona::Sdk::SceneReflection::uninstall();
     host_functions.reset();
 }
 

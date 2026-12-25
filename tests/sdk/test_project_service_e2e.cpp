@@ -5,7 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <host/plugin_host/plugin_host.h>
-#include <host/scene_bridge/scene_bridge.h>
+#include <reflection/registration.h>
 #include <host/script/plugin_runtime.h>
 
 #include <Python.h>
@@ -130,12 +130,12 @@ int main() {
     // worker threads running into process teardown.
     struct RuntimeGuard {
         ~RuntimeGuard() {
-            Corona::Sdk::Bridge::unregister_scene_bridge();
+            Corona::Sdk::SceneReflection::uninstall();
             Corona::Sdk::Engine::instance().shutdown();
         }
     } guard;
-    if (!Corona::Sdk::Bridge::register_scene_bridge()) {
-        CHECK(false && "register scene bridge");
+    if (!Corona::Sdk::SceneReflection::install()) {
+        CHECK(false && "register scene reflection");
         return 1;
     }
     step("bridge installed");
@@ -229,7 +229,7 @@ assert "scene" in result, result
         auto id = js("get", {{"target", owner}, {"name", "id"}});
         Data key = {{"scene", id}, {"actor", rows.at(0)["id"]}};
         CHECK(js("get", {{"target", key}, {"name", "guid"}}) == "g1");
-        CHECK(js("invoke", {{"name", "scene.sound_count"}, {"args", {id}}}) == 0);
+        CHECK(js("get", {{"target", owner}, {"name", "sound_count"}}) == 0);
         Data read = {{"op", "get"}, {"target", ref}, {"name", "id"}};
         Data guid = {{"op", "get"}, {"target", ref}, {"name", "guid"}};
         CHECK(js("batch", {{"calls", {read, guid}}}) == Data::array({key["actor"], "g1"}));

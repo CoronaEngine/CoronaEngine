@@ -41,40 +41,40 @@ def clean_native():
 
 def test_calls_use_the_current_generated_binding_without_dynamic_dispatch():
     class Module:
-        __reflection__ = {"functions": {"scene.create": lambda name: "created " + name}}
+        __reflection__ = {"functions": {"engine.create_scene": lambda name: "created " + name}}
 
         def dynamic_call(self, *args):
             raise AssertionError("unexpected dynamic lookup")
 
     module = Module()
     native.install(module)
-    assert call("scene.create", "main") == "created main"
-    assert available() == ["scene.create"]
-    module.__reflection__ = {"functions": {"scene.create": lambda name: "new " + name}}
-    assert call("scene.create", "main") == "new main"
+    assert call("engine.create_scene", "main") == "created main"
+    assert available() == ["engine.create_scene"]
+    module.__reflection__ = {"functions": {"engine.create_scene": lambda name: "new " + name}}
+    assert call("engine.create_scene", "main") == "new main"
     with pytest.raises(BridgeError, match="unknown function"):
         call("actor.missing")
 
 
 def test_a_call_forwards_the_registered_name_and_arguments():
-    module = FakeModule(results={"scene.create": 7})
+    module = FakeModule(results={"engine.create_scene": 7})
     native.install(module)
 
-    assert call("scene.create", "main") == 7
-    assert module.calls == [("scene.create", ("main",))]
+    assert call("engine.create_scene", "main") == 7
+    assert module.calls == [("engine.create_scene", ("main",))]
 
 
 def test_a_description_is_passed_through_unchanged():
-    module = FakeModule(results={"actor.create": 3})
+    module = FakeModule(results={"example.create": 3})
     native.install(module)
 
-    assert call("actor.create", 1, {"name": "box"}) == 3
-    assert module.calls == [("actor.create", (1, {"name": "box"}))]
+    assert call("example.create", 1, {"name": "box"}) == 3
+    assert module.calls == [("example.create", (1, {"name": "box"}))]
 
 
 def test_a_missing_module_is_native_unavailable():
     with pytest.raises(BridgeError) as error:
-        call("scene.create")
+        call("engine.create_scene")
     assert error.value.code == "NATIVE_UNAVAILABLE"
 
 
@@ -82,26 +82,26 @@ def test_a_module_without_reflection_is_native_unavailable():
     native.install(object())
 
     with pytest.raises(BridgeError) as error:
-        call("scene.create")
+        call("engine.create_scene")
     assert error.value.code == "NATIVE_UNAVAILABLE"
 
 
 def test_a_native_error_becomes_service_failed():
-    native.install(FakeModule(error=ValueError("unknown function: scene.create")))
+    native.install(FakeModule(error=ValueError("unknown function: engine.create_scene")))
 
     with pytest.raises(BridgeError) as error:
-        call("scene.create")
+        call("engine.create_scene")
     assert error.value.code == "SERVICE_FAILED"
     assert "unknown function" in error.value.message
 
 
 def test_available_queries_the_registry_every_time():
-    module = FakeModule(functions=["scene.create"])
+    module = FakeModule(functions=["engine.create_scene"])
     native.install(module)
 
-    assert available() == ["scene.create"]
-    module.functions = ["scene.create", "actor.create"]
-    assert available() == ["scene.create", "actor.create"]
+    assert available() == ["engine.create_scene"]
+    module.functions = ["engine.create_scene", "example.create"]
+    assert available() == ["engine.create_scene", "example.create"]
 
 
 def test_should_stop_reports_the_host_flag():

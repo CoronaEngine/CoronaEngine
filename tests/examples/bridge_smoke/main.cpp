@@ -1,12 +1,9 @@
-// 端到端冒烟：真实浏览器 + 真实引擎 + 桥接层。页面脚本调用 scene.create / actor.create /
-// actor.info，控制台回传结果；宿主同时驱动 CEF 消息循环和引擎 tick。
-//
-// 这不是 ctest 用例：它启动 CEF 和引擎，耗时以秒计，适合手动或发布前跑一遍。
-
+// Exercise the same asynchronous reflection binding used by the editor.
 #include <CoronaEngine.h>
 #include <host/html/cef/cef_client.h>
 #include <host/html/html_host.h>
-#include <host/scene_bridge/scene_bridge.h>
+#include <reflection/registration.h>
+#include <host/editor_reflection.h>
 #include <host/html/dynamic_bridge.h>
 #include "../../html_test_page.h"
 
@@ -61,17 +58,16 @@ bool has(const std::vector<std::string>& logs, const std::string& needle) {
 }
 
 const std::string kPage = html_test_page(R"(<html><body><script>
-window.addEventListener('DOMContentLoaded', () => {
+window.addEventListener('DOMContentLoaded', async () => {
   try {
-    const scene = coronaNative['scene.create']('smoke');
-    const actor = coronaNative['actor.create'](scene, {
-      name: 'box',
-      transform: { position: [1, 2, 3] }
-    });
-    const info = coronaNative['actor.info'](scene, actor);
+    const api = coronaNative.__reflection;
+    const scene = await api('invoke', {name:'engine.create_scene', args:['smoke']});
+    const info = await api('invoke', {target:scene, name:'create_actor', kwargs:{desc:{
+      name: 'box', transform: { position: [1, 2, 3] }
+    }}, fields:['name','transform']});
     console.log('INFO:' + info.name + '|' + info.transform.position.join(','));
-    console.log('SCENES:' + coronaNative['scene.list']().length);
-    console.log('ASSETS:' + JSON.stringify(coronaNative['scene.assets'](scene)));
+    console.log('SCENES:' + (await api('invoke', {name:'engine.scenes', fields:['id']})).length);
+    console.log('ACTORS:' + (await api('get', {target:scene, name:'actors', fields:['id']})).length);
   } catch (e) {
     console.log('ERROR:' + e);
   }
@@ -88,7 +84,7 @@ int main(int argc, char* argv[]) {
         return *exit_code;
     }
 
-    Corona::Sdk::Bridge::register_scene_bridge();
+    Corona::Sdk::SceneReflection::install();
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);
@@ -99,8 +95,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    Corona::Html::configure_page_bridge(kPage, {"scene.create", "actor.create", "actor.info",
-                                               "scene.list", "scene.assets"});
+    Corona::Html::configure_page_bridge(kPage, {}, nullptr, {.reflection = &Corona::Host::editor_reflection});
     if (!Corona::Html::initialize_cef()) {
         std::fprintf(stderr, "FAIL: CEF initialize\n");
         Engine::instance().shutdown();
@@ -133,7 +128,7 @@ int main(int argc, char* argv[]) {
     bool ok = !has(logs, "ERROR:");
     ok = ok && has(logs, "INFO:box|1,2,3");
     ok = ok && has(logs, "SCENES:1");
-    ok = ok && has(logs, "ASSETS:");
+    ok = ok && has(logs, "ACTORS:1");
     ok = ok && has(logs, "DONE");
 
     std::printf("--- page console ---\n");
@@ -148,6 +143,7 @@ int main(int argc, char* argv[]) {
     client->WaitForClose(std::chrono::seconds(5));
     client = nullptr;
     Corona::Html::shutdown_cef();
+    Corona::Sdk::SceneReflection::uninstall();
     Engine::instance().shutdown();
 
     if (ok) {

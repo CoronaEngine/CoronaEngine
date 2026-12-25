@@ -101,7 +101,7 @@ if(TARGET corona_html_service)
         if(TARGET corona_sdk_full AND TARGET CoronaEngine)
             corona_add_html_test(corona_html_scene_wait_tests HtmlSceneWaitTests ENGINE_RUNTIME test_html_scene_wait.cpp)
             target_link_libraries(corona_html_scene_wait_tests PRIVATE
-                corona::scene_bridge corona::sdk_full CoronaEngine)
+                corona::editor_reflection corona::sdk_full CoronaEngine)
             set_tests_properties(HtmlSceneWaitTests PROPERTIES
                 ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/scene-wait-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0")
         endif()

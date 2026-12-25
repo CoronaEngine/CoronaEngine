@@ -43,7 +43,7 @@ endif()
 add_subdirectory(systems/ui)
 add_subdirectory(sdk)
 add_subdirectory(services)
-add_subdirectory(sdk_bridge)
+add_subdirectory(sdk/reflection)
 add_subdirectory(integration)
 # Consumer programs that used to live under examples/ (bridge_smoke,
 # python_bridge, sdk_scene, shared_sdk_smoke).

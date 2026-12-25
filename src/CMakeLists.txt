@@ -111,7 +111,6 @@ endif ()
 add_subdirectory(host/plugin_host)  # Host-side plugin loader and C ABI services
 add_subdirectory(vision)            # Register runtime plugins before SDK packaging
 add_subdirectory(sdk)               # Scene SDK (public header: include/CoronaEngineC.h)
-add_subdirectory(host/scene_bridge)       # dynamic bridge over the scene SDK
 
 # ==============================================================================
 # CoronaEngine 主程序（原 examples/engine）：入口在 src/host/main.cpp，启动配置在

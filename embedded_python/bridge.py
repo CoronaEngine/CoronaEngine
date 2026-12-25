@@ -1,7 +1,7 @@
 """The only place native exceptions become business codes.
 
 ``call`` / ``available`` use the generated reflection bindings. Editor scripts use
-the namespaces the native module generates (``CoronaEngine.scene.create(...)``); this module is
+the namespaces the native module generates (``CoronaEngine.engine.create_scene(...)``); this module is
 for Python code that wants the coded ``BridgeError`` instead of the raw native exception.
 """
 

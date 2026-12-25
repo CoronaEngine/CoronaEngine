@@ -8,6 +8,11 @@
 static const reflection_function* find(const reflection_snapshot* view, const char* name) {
     for (size_t i = 0; i < view->function_count; ++i)
         if (!strcmp(view->functions[i].name, name)) return &view->functions[i];
+    for (size_t i = 0; i < view->type_count; ++i) {
+        const reflection_type* type = &view->types[i];
+        for (size_t j = 0; j < type->method_count; ++j)
+            if (!strcmp(type->methods[j].name, name)) return &type->methods[j];
+    }
     return NULL;
 }
 
@@ -23,27 +28,26 @@ int main(void) {
     CHECK(engine->initialize(&desc) == ABI_OK && engine->initialized());
     const reflection_snapshot* view = NULL;
     CHECK(api->acquire_snapshot(&view) == ABI_OK);
-    const reflection_function* create = find(view, "scene.create");
-    const reflection_function* destroy = find(view, "scene.destroy");
-    const reflection_function* add = find(view, "actor.create");
-    const reflection_function* remove_actor = find(view, "actor.destroy");
+    const reflection_function* create = find(view, "engine.create_scene");
+    const reflection_function* destroy = find(view, "Scene.destroy");
+    const reflection_function* add = find(view, "Scene.create_actor");
+    const reflection_function* remove_actor = find(view, "Actor.destroy");
     CHECK(create && destroy && add && remove_actor);
     const reflection_result* result = NULL;
     CHECK(create->invoke(create, 0, NULL, 0, &result) == ABI_OK);
-    CHECK(result->value.type == VALUE_INT && result->value.scalar.integer > 0);
-    reflection_value args[2] = {0};
-    args[0] = result->value;
+    uint64_t scene = 0, actor = 0;
+    CHECK(result->value.type == VALUE_OBJECT && api->retain(result->value.handle, &scene) == ABI_OK);
     api->release_result(result);
-    args[1].type = VALUE_MAP;
-    CHECK(add->invoke(add, 0, args, 2, &result) == ABI_OK);
-    CHECK(result->value.type == VALUE_INT && result->value.scalar.integer > 0);
-    args[1] = result->value;
+    CHECK(add->invoke(add, scene, NULL, 0, &result) == ABI_OK);
+    CHECK(result->value.type == VALUE_OBJECT && api->retain(result->value.handle, &actor) == ABI_OK);
     api->release_result(result);
     CHECK(engine->tick(0.0) == ABI_OK);
-    CHECK(remove_actor->invoke(remove_actor, 0, args, 2, &result) == ABI_OK);
+    CHECK(remove_actor->invoke(remove_actor, actor, NULL, 0, &result) == ABI_OK);
     api->release_result(result);
-    CHECK(destroy->invoke(destroy, 0, args, 1, &result) == ABI_OK);
+    CHECK(api->release(actor) == ABI_OK);
+    CHECK(destroy->invoke(destroy, scene, NULL, 0, &result) == ABI_OK);
     api->release_result(result);
+    CHECK(api->release(scene) == ABI_OK);
     engine->request_exit();
     CHECK(engine->should_exit());
     CHECK(engine->shutdown() == ABI_OK);

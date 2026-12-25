@@ -109,11 +109,12 @@ def _build(parsed):
         environment = live.environment_desc(scene_data)
         if environment:
             _log.info("event=project.build.environment keys=%s", ",".join(sorted(environment)))
-            if "authored_lighting" in environment:
-                # Renderer-specific light graphs still need the archive adapter.
-                sdk.scene.set_environment(scene, environment)
+            lighting = environment.pop("authored_lighting", None)
+            desc = live.sdk_descriptor(sdk, sdk.environment_desc(), environment)
+            if lighting is None:
+                world.environment = desc
             else:
-                world.environment = live.sdk_descriptor(sdk, sdk.environment_desc(), environment)
+                world.apply_lighting(desc, lighting)
         actors = {}
         pending_animations = []
         _log.info("event=project.build.textures.begin")
@@ -155,10 +156,12 @@ def _build(parsed):
             handle = world.create_camera(desc)
             vision = live.camera_vision(camera)
             if vision:
-                if "restir_settings" in vision or "reblur_settings" in vision:
-                    sdk.camera.set_vision(scene, handle.id, vision)
+                overrides = {k: vision.pop(k) for k in ("restir_settings", "reblur_settings") if k in vision}
+                settings = live.sdk_descriptor(sdk, handle.vision, vision)
+                if overrides:
+                    handle.apply_vision(settings, overrides)
                 else:
-                    handle.vision = live.sdk_descriptor(sdk, handle.vision, vision)
+                    handle.vision = settings
             cameras.append({"id": camera["id"], "camera": handle.id})
             if active is None or camera["id"] == active_id:
                 active = (camera["id"], handle)

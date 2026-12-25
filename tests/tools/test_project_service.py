@@ -80,6 +80,10 @@ class FakeScene:
     def destroy(self):
         del self.engine.scenes[self.id]
 
+    def apply_lighting(self, environment, lighting):
+        self.environment = environment | {"authored_lighting": lighting}
+        self.has_authored_lighting = bool(lighting)
+
     def create_actor(self, desc):
         handle = self.engine.allocate()
         self.engine.actors[handle] = desc
@@ -97,6 +101,9 @@ class FakeScene:
             self.active_camera = camera
         camera = SimpleNamespace(id=handle, pose=desc["pose"], view=desc.get("view", {}),
                                  projection=desc.get("projection", {}), vision={}, activate=activate)
+        def apply_vision(settings, overrides):
+            camera.vision = settings | overrides
+        camera.apply_vision = apply_vision
         self.cameras.append(camera)
         return camera
 
@@ -112,7 +119,7 @@ class FakeEngine:
         self.animations_applied = []
         self.engine = self
         self.actor_desc = self.camera_desc = dict
-        self.scene = SimpleNamespace(get=self.get_scene, set_environment=self.set_environment)
+        self.scene = SimpleNamespace(get=self.get_scene)
         self.texture = SimpleNamespace()
 
     def allocate(self):
@@ -130,10 +137,6 @@ class FakeEngine:
 
     def environment_desc(self):
         return {"sun_direction": [0, 1, 0], "sun_intensity": 200.0, "sky_intensity": 300.0}
-
-    def set_environment(self, scene, environment):
-        self.scenes[scene].has_authored_lighting = bool(environment.get("authored_lighting"))
-        self.scenes[scene].environment = self.environment_desc() | environment
 
     def flush(self):
         self.calls.append("engine.flush")
@@ -202,10 +205,8 @@ def test_renderer_overrides_survive_camera_creation(engine, project):
     settings = {"denoise": False, "restir_settings": {"enabled": True},
                 "reblur_settings": {"blur_radius": 0}}
     parsed["scene"]["cameras"][0]["vision"] = settings
-    received = []
-    engine.camera = SimpleNamespace(set_vision=lambda *args: received.append(args))
     built = project_service._build(parsed)
-    assert received == [(built["scene"], built["cameras"][0]["camera"], settings)]
+    assert built["world"].cameras[0].vision == settings
 
 
 def test_camera_failure_rolls_back_scene_and_actors(engine, project, monkeypatch):

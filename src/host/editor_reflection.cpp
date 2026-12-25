@@ -58,16 +58,15 @@ void validate_write(std::string_view type, std::string_view property,
 ScriptBinding editor_reflection() {
     // Grant capabilities here. Signatures, defaults and mutability come from the SDK.
     JavaScript::Policy policy;
-    policy.globals = {"engine.scenes", "engine.create_scene", "scene.get", "scene.revision",
-                        "scene.stop_sound", "scene.sound_count", "actor.set_foot_plant", "actor.clear_foot_plant"};
+    policy.globals = {"engine.scenes", "engine.create_scene", "scene.get", "scene.revision"};
     policy.objects = {
         {"Scene", {{"id", "name", "enabled", "simulation_enabled", "actor_count", "actors",
-                   "cameras", "active_camera", "camera_count", "models", "environment", "has_authored_lighting"},
-                   {"create_actor", "actor_by_id", "actor_by_guid", "play_sound", "destroy",
+                   "cameras", "active_camera", "camera_count", "sound_count", "models", "environment", "has_authored_lighting"},
+                   {"create_actor", "actor_by_id", "actor_by_guid", "play_sound", "stop_sound", "destroy",
                    "camera_by_id", "create_camera", "model", "import_model", "request_screenshot", "screenshot_state"}}},
         {"Actor", {{"id", "guid", "name", "visible", "transform", "position", "rotation",
                     "asset_state", "has_body", "mechanics", "move_state", "materials", "animation", "bounds"},
-                   {"move", "destroy", "play_animation", "pause_animation", "stop_animation",
+                   {"move", "set_foot_plant", "clear_foot_plant", "destroy", "play_animation", "pause_animation", "stop_animation",
                     "set_animation_speed", "set_animation_loop"}}},
         {"Camera", {{"id", "active", "pose", "view", "projection", "vision"}, {"activate", "destroy"}}},
         {"Model", {{"id", "state"}, {"release"}}}
