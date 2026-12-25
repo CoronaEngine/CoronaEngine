@@ -2,8 +2,7 @@ file(GLOB_RECURSE SOURCE_FILES *.c*)
 file(GLOB_RECURSE HEADER_FILES *.h*)
 
 add_library(vision-integrator-ReSTIR SHARED ${SOURCE_FILES})
-target_link_libraries(vision-integrator-ReSTIR PUBLIC
-        vision-base vision-math)
+target_link_libraries(vision-integrator-ReSTIR PUBLIC vision-base)
 
 set_target_properties(vision-integrator-ReSTIR PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}

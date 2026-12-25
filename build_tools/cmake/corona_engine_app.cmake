@@ -59,7 +59,6 @@ function(corona_install_native_engine_runtime component)
     set(_runtime_targets
         corona-gpu-runtime
         vision-base
-        vision-math
         vision-integrator-ReSTIR
         ${_vision_plugins})
     foreach(_runtime_target IN LISTS _runtime_targets)

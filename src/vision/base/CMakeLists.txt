@@ -5,7 +5,6 @@ file(GLOB_RECURSE SOURCE_FILES *.c*)
 add_library(vision-base SHARED ${SOURCE_FILES})
 target_link_libraries(vision-base PUBLIC
         corona-gpu-runtime
-        vision-math
         nlohmann_json::nlohmann_json
         Horizon::ocarina-include)
 

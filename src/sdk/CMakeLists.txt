@@ -186,7 +186,6 @@ if(CORONA_SDK_SHARED)
         # Mach-O runtime closure explicitly so the SDK zip stays self-contained.
         foreach(_runtime_target IN ITEMS
                 vision-base
-                vision-math
                 vision-integrator-ReSTIR)
             if(NOT TARGET ${_runtime_target})
                 continue()

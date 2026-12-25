@@ -62,7 +62,6 @@ function(vision_add_plugin name)
     set_property(GLOBAL APPEND PROPERTY CORONA_VISION_PLUGIN_TARGETS ${lib_name})
     target_link_libraries(${lib_name} PRIVATE
             vision-base
-            vision-math
             ${PLUGIN_DEPENDENCE})
 
     target_compile_definitions(${lib_name} PRIVATE
@@ -95,7 +94,6 @@ function(vision_add_builtin_nodes)
             corona-gpu-runtime
             Horizon::ocarina-include
             nlohmann_json::nlohmann_json
-            vision-math
             ${ARG_DEPENDENCE})
 
     target_link_libraries(${ARG_HOST} PRIVATE ${ARG_TARGET})
@@ -110,7 +108,6 @@ target_link_libraries(vision-base PRIVATE corona-paper-rendering)
 if(TARGET corona_optics_system)
     target_link_libraries(corona_optics_system PRIVATE corona-paper-rendering)
 endif()
-add_subdirectory(math)
 add_subdirectory(pipelines)
 add_subdirectory(render_core)
 
@@ -129,8 +126,7 @@ endif ()
 add_library(vision-main INTERFACE)
 target_link_libraries(vision-main INTERFACE
         vision-base
-        vision-pipeline
-        vision-math)
+        vision-pipeline)
 
 add_library(vision-all_libs INTERFACE)
 target_link_libraries(vision-all_libs INTERFACE
