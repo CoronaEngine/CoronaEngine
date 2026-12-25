@@ -53,13 +53,6 @@
       "adapted": true
     },
     {
-      "path": "LICENSE-NRD.txt",
-      "upstream": "NRD/LICENSE.txt",
-      "upstream_sha256": "85201d19c2dc5041d9a2029e9fda9d78105fe41ce21ce9701d4aa7e56184b6e7",
-      "sha256": "85201d19c2dc5041d9a2029e9fda9d78105fe41ce21ce9701d4aa7e56184b6e7",
-      "adapted": false
-    },
-    {
       "path": "math/ml.h",
       "upstream": "MathLib/ml.h",
       "upstream_sha256": "a8222ad2620f8f8afd7caa235e1fac5ca7d8389e7092d82994acf5b7de4ff48c",

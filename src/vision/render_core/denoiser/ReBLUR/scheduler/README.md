@@ -34,8 +34,5 @@ replace shader include paths with the CPU declarations here, and limit the
 supported-method list. The common settings, resource allocation, and ReBLUR
 constant calculations otherwise retain their upstream expressions and order.
 
-NRD's license is in `LICENSE-NRD.txt`; the MathLib license is in
-`math/LICENSE.txt`. File-level notice comments are omitted from the local ReBLUR implementation
-sources. The bundled MathLib headers omit the upstream ARM compatibility branches.
-Complete license texts and upstream provenance are retained; this cleanup does
-not change the upstream license obligations.
+The bundled MathLib headers omit the upstream ARM compatibility branches.
+See the [MathLib license](math/LICENSE.txt).

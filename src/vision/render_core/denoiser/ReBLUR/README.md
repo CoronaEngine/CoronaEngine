@@ -333,9 +333,8 @@ history. The screen-space spatial sampling variant is used.
 
 The algorithm reference is NVIDIA NRD 4.14.3 at
 `16a64cd4daebfb153590623f0348b36007284ba3`, as included by RTXPT at
-`21ef566cb37ef832438375fb3b5bd0b170e52f7c`. The upstream license in
-[LICENSE-NRD.txt](LICENSE-NRD.txt) accompanies the translation. This is an engine
-shader implementation, not binary or bitwise compatibility with the NRD SDK.
+`21ef566cb37ef832438375fb3b5bd0b170e52f7c`. The engine implements these shaders
+without assuming binary or bitwise compatibility with the NRD SDK.
 
 ## Settings
 

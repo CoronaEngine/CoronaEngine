@@ -6,9 +6,8 @@
 
 算法固定参考 NVIDIA NRD **4.14.3**
 `16a64cd4daebfb153590623f0348b36007284ba3`，对应 RTXPT
-`21ef566cb37ef832438375fb3b5bd0b170e52f7c`；MathLib 使用 NRD 固定的 **v1.3**。
-没有混入本机另一份 NRD 4.15.1。来源声明见 [LICENSE-NRD.txt](LICENSE-NRD.txt)
-和 [LICENSE-MathLib.txt](LICENSE-MathLib.txt)。运行时无需 NRD SDK。
+`21ef566cb37ef832438375fb3b5bd0b170e52f7c`；MathLib 使用对应的 **v1.3**。
+[MathLib 许可证](../ReBLUR/scheduler/math/LICENSE.txt) 与 ReBLUR 共用。运行时无需外部降噪 SDK。
 
 ## 使用
 
@@ -18,7 +17,7 @@
 更改数值会清除该相机的历史；再次应用相同有效数值会保留历史。
 选择算法和降噪开关相互独立，PT、ReSTIR 均可使用，SSAT 仍使用自身算法。
 
-当前固定版本的 NRD 将镜面亮度放宽映射到 `roughness_relaxation`，面板将其标为
+参考实现将镜面亮度放宽映射到 `roughness_relaxation`，面板将其标为
 「亮度与粗糙度放宽」。保留兼容字段 `luminance_relaxation` 的读写，但不提供
 无独立滤波效果的控件，以保持已有算法和默认画质。
 
@@ -43,7 +42,7 @@
 
 设置 `output.denoise=true`、framebuffer `accumulation=false`。`reconstruction`
 取 0/1/2，分别为关闭、3×3、5×5；À-trous 支持 2–8 轮。其余默认值位于
-[config.h](config.h)，遵循上述 NRD 版本。history 参数统计历史帧，所以 30
+[config.h](config.h)，遵循上述参考版本。history 参数统计历史帧，所以 30
 允许含当前帧共 31 帧。未配置仍使用 SVGF，SSAT 保持原规则。
 
 ReSTIR 沿用现有 stable planes 开关，最多三层。DI/GI 的 `open` 控制开关，
@@ -78,7 +77,7 @@ buffer 跨层顺序复用。illumination history 发布发生在空间滤波之�
 当前和上一相机的深度均由该 anchor 计算，避免折射后与 virtual position 混用。
 virtual position/normal 用于虚拟运动。motion 为 current−previous raster pixels。
 Ocarina 插值顺序是 `lerp(t,a,b)`；同类型 swizzle 赋值可能覆盖 w，因此保留矩的
-RGB 写入使用显式 float4。12-tap Catmull-Rom 按 NRD 省略四角并重新归一化。
+RGB 写入使用显式 float4。12-tap Catmull-Rom 按参考实现省略四角并重新归一化。
 
 ## 验证与复现
 
@@ -127,11 +126,11 @@ shader generator 未清理路径里的 `-`，在含连字符的 worktree 中首�
   Ocarina 后端、SH、checkerboard、透明材质物理精确虚拟运动或无限层。
 - 平面镜面使用现有展开坐标，折射及曲面仍遵循 stable planes 的近似。近薄透镜
   奇点的分母作 1e-6 限制，避免非有限重投影，代价是可能丢失该处历史。
-- 保留 NRD 的默认值和 4.14.3 host 参数接线，包括 luminance relaxation 来自
+- 保留参考实现的默认值和 4.14.3 host 参数接线，包括 luminance relaxation 来自
   roughness relaxation。后续若调整，应另作参数/画质变更。
-- 在 NRD 原本标为 TODO 的短历史空间方差中加入平面深度和 branch gate，防止
+- 在参考实现中标为 TODO 的短历史空间方差中加入平面深度和 branch gate，防止
   初次显露时跨边界复用；代价是尖锐边界处复用更少。重投影还要求精确 receiver/
-  prefix identity，可能比原 NRD 更早拒绝历史。
+  prefix identity，可能比参考实现更早拒绝历史。
 - 采用完整精度和缓存 world geometry，未为降低显存引入 packed format。实际
   1080p 三层容量及性能结果单列，不能以低分辨率通过替代。
 - ReLAX 并非在所有场景优于 SVGF。材质、玻璃和镜面边缘的退化与参考噪声均须
@@ -247,7 +246,7 @@ buffer 账本：Filter 为共享 scratch 256 bytes/pixel + 每层 history/geomet
 | Combine | 24.852 | 2.042 |
 | RELAX + guides + coverage | 61.157 | 47.393 |
 
-实现参考 RTXPT 固定版本的紧凑 stable-plane 记录，以及 NRD 4.14.3 的紧凑永久池/临时池原则。首先移除我们记录中的 float3 padding：Ocarina 的 float3 占 16 字节，三元素 FP32 array 占 12 字节；读取后用 `.as_vec3()` 恢复向量运算，写入用 `.set()`。没有删除字段或改成 FP16。
+实现参考 RTXPT 固定版本的紧凑 stable-plane 记录，以及参考版本的紧凑永久池/临时池原则。首先移除我们记录中的 float3 padding：Ocarina 的 float3 占 16 字节，三元素 FP32 array 占 12 字节；读取后用 `.as_vec3()` 恢复向量运算，写入用 `.set()`。没有删除字段或改成 FP16。
 
 | 记录 | 原字节 | 当前字节 | 每像素份数 |
 |---|---:|---:|---:|
