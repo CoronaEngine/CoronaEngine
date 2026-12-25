@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <host/plugin_host/plugin_host.h>
 #include <reflection/registration.h>
+#include <services/reflection/reflection.h>
 #include <host/script/plugin_runtime.h>
 
 #include <Python.h>
@@ -45,6 +46,42 @@ bool run_python(const std::string& source) {
     }
     Py_DECREF(result);
     return true;
+}
+
+// Compare both script bindings to the registered SDK, independently of the ABI conversion.
+bool audit_bindings(const nlohmann::json& editor) {
+    using namespace Corona::Reflection;
+    using Json = nlohmann::json;
+    auto& registry = runtime_registry();
+    const auto api = registry.snapshot({Access::Api});
+    auto type_name = [&](TypeId id) {
+        auto type = registry.find_type(id, {Access::Api});
+        if (!type) throw std::runtime_error("Unresolved SDK type");
+        return type->name;
+    };
+    auto signature = [&](const FunctionInfo& fn) {
+        auto params = Json::array();
+        for (const auto& p : fn.params)
+            params.push_back({{"type", type_name(p.type)}, {"name", p.name}, {"required", !p.default_value}});
+        return Json{{"parameters", params}, {"returnType", type_name(fn.return_type)}};
+    };
+    Json table = {{"functions", Json::object()}, {"types", Json::object()}};
+    for (const auto& [name, fn] : api.functions) table["functions"][name] = signature(*fn);
+    for (const auto& [name, t] : api.types) {
+        if (t->kind != TypeKind::Structure && t->kind != TypeKind::Enumeration && t->kind != TypeKind::Object)
+            continue;
+        auto& row = table["types"][name] = Json::object();
+        for (const auto& m : t->methods)
+            row["methods"][m.name.substr(m.name.rfind('.') + 1)] = signature(m);
+        for (const auto& p : t->properties)
+            row["properties"][p.name] = {{"type", type_name(p.type)}, {"writable", p.setter.has_value()}};
+        for (const auto& f : t->fields) row["fields"][f.name] = type_name(f.type);
+        for (const auto& [key, value] : t->values) row["values"][key] = t->enum_bits(value);
+    }
+    // Quote the JSON payloads as strings before embedding them in Python source.
+    return run_python("import runpy\n"
+                      "audit = runpy.run_path(r'" CORONA_TEST_EMBEDDED_PYTHON "/../tests/sdk/audit_bindings.py')['audit']\n"
+                      "audit(json.loads(" + Json(table.dump()).dump() + "), json.loads(" + Json(editor.dump()).dump() + "))");
 }
 
 struct TestPluginRuntime {
@@ -196,6 +233,7 @@ assert "scene" in result, result
     };
     try {
         auto schema = js("describe", Data::object());
+        CHECK(audit_bindings(schema));
         CHECK(schema["functions"].contains("engine.scenes"));
         CHECK(!schema["functions"].contains("engine.exit"));
         CHECK(schema["types"]["Actor"]["properties"]["name"]["writable"] == true);
@@ -304,6 +342,8 @@ assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env
         return 1;
     }
     CHECK(run_python(R"PY(
+ce.engine.exit()
+assert ce.engine.state().should_exit
 assert not {"scene.set_name","scene.set_enabled","scene.set_simulation_enabled"}.intersection(ce.__reflection__["functions"])
 )PY"));
 

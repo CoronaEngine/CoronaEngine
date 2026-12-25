@@ -1,0 +1,44 @@
+"""Compare the runtime SDK registry with both language bindings in the embedded test."""
+import inspect
+
+import CoronaEngine as ce
+
+
+def audit(api, js):
+    def check_call(fn, sig, method=False):
+        meta = fn.__reflection__
+        args = list(inspect.signature(fn).parameters.values())[int(method):]
+        assert [(p.name, p.default is p.empty) for p in args] == [
+            (p["name"], p["required"]) for p in sig["parameters"]], fn
+        assert list(meta["parameter_types"]) == [p["type"] for p in sig["parameters"]], fn
+        assert meta["return_type"] == sig["returnType"], fn
+
+    index = ce.__reflection__["functions"]
+    assert index.keys() == api["functions"].keys()
+    for name, sig in api["functions"].items():
+        value = ce
+        for part in name.split("."):
+            value = getattr(value, part)
+        assert value is index[name]
+        check_call(value, sig)
+    for name, row in api["types"].items():
+        cls = getattr(ce, name)
+        for key, bits in row.get("values", {}).items():
+            assert cls[key].value % (1 << 64) == bits, (name, key)
+        for key, sig in row.get("methods", {}).items():
+            check_call(getattr(cls, key), sig, True)
+        for key, typ in row.get("fields", {}).items():
+            assert getattr(cls, key).__reflection__["type"] == typ, (name, key)
+        for key, prop in row.get("properties", {}).items():
+            meta = getattr(cls, key).__reflection__
+            assert all(meta[k] == v for k, v in prop.items()), (name, key)
+    for name, sig in js["functions"].items():
+        assert api["functions"][name] == sig, name
+    for name, obj in js["types"].items():
+        for group in ("properties", "methods"):
+            for key, sig in obj[group].items():
+                assert api["types"][name][group][key] == sig, (name, key)
+    for name, fields in js["structures"].items():
+        assert api["types"][name].get("fields", {}) == fields, name
+    for name, values in js["enums"].items():
+        assert sorted(k.lower() for k in api["types"][name]["values"]) == sorted(values), name
