@@ -118,6 +118,13 @@ add_subdirectory(math)
 add_subdirectory(pipelines)
 add_subdirectory(render_core)
 
+# Offline developer tool. Keep it out of the engine and its runtime package.
+add_executable(vision-precompute EXCLUDE_FROM_ALL precompute.cpp)
+target_link_libraries(vision-precompute PRIVATE vision-base)
+add_dependencies(vision-precompute vision-material-principled_bsdf vision-sampler-independent vision-spectrum-srgb)
+horizon_install_runtime_deps(vision-precompute)
+corona_copy_target_runtime_dlls(vision-precompute)
+
 if (VISION_BUILD_TESTS)
     add_subdirectory(tests)
 endif ()

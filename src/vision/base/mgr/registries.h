@@ -46,7 +46,7 @@ public:
     OC_MAKE_INSTANCE_FUNC_DECL(MaterialRegistry)
     OC_MAKE_MEMBER_GETTER(flatten_lobes, &)
     OC_MAKE_MEMBER_GETTER(individual_ns, &)
-    void precompute_albedo() noexcept;
+    [[nodiscard]] vector<PrecomputedLobeTable> precompute_albedo();
     [[nodiscard]] bool has_dispersive() const noexcept;
 };
 

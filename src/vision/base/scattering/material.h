@@ -195,17 +195,22 @@ protected:
 
         GpuBuffer<data_type> buffer = device.create_buffer<data_type>(res.x * res.y * res.z);
 
-        Kernel kernel = [&](Uint sample_num) {
+        // Vision dispatches a 2D extent. Supply Z explicitly and store slices in row-major order.
+        const uint layer_size = res.x * res.y;
+        Kernel kernel = [&](Uint sample_num, Uint layer) {
             sampler->load_data();
             sampler->set_seed(dispatch_idx().xy(), 0, 0);
             SampledWavelengths swl = spectrum()->sample_wavelength(sampler);
-            Float3 ratio = make_float3(dispatch_idx()) / make_float3(dispatch_dim() - 1);
+            Uint3 coord = dispatch_idx();
+            coord.z = layer;
+            Float3 ratio = make_float3(coord) / make_float3(res.x - 1u, res.y - 1u, std::max(1u, res.z - 1u));
+            Uint index = layer * layer_size + dispatch_id();
             UP<TLobe> lobe = TLobe::create_for_precompute(swl);
             SampledSpectrum result = lobe->precompute_with_radio(ratio, sampler, sample_num);
             if constexpr (N == 1) {
-                buffer.write(dispatch_id(), result[0]);
+                buffer.write(index, result[0]);
             } else {
-                buffer.write(dispatch_id(), result.values().as_vec<N>());
+                buffer.write(index, result.values().as_vec<N>());
             }
         };
 
@@ -218,8 +223,10 @@ protected:
         clk.start();
         OC_INFO_FORMAT("start precompute albedo of {}", ret.name);
         auto shader = device.compile(kernel);
-        stream << shader(precompute_sample_num).dispatch(res)
-               << buffer.download(ret.data.data())
+        for (uint layer = 0; layer < res.z; ++layer) {
+            stream << shader(precompute_sample_num, layer).dispatch(make_uint2(res.x, res.y)) << ocarina::commit();
+        }
+        stream << buffer.download(ret.data.data())
                << ocarina::gpu::retrieve_prints()
                << synchronize() << ocarina::commit();
         clk.end();
