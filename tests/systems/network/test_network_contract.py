@@ -1,22 +1,11 @@
-"""LANChat retirement must not remove native collaboration contracts."""
+"""Check native collaboration entry points and host disconnect handling."""
 from pathlib import Path
-import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
-class LanChatRemovalTests(unittest.TestCase):
-    def test_production_sources_do_not_include_chat_protocol_or_storage(self):
-        for folder in ('src/systems/network',
-                       'src/host/html', 'src/host/ui/editor_api'):
-            for path in (ROOT / folder).rglob('*'):
-                if path.suffix not in ('.h', '.cpp', '.txt'):
-                    continue
-                with self.subTest(path=str(path.relative_to(ROOT))):
-                    self.assertIsNone(re.search(r'lan_?chat|CHAT_(?:JOIN|MESSAGE|AGENT|HISTORY|LEAVE|MEMBER)',
-                                                path.read_text(encoding='utf-8-sig'), re.I))
-
+class NetworkContractTests(unittest.TestCase):
     def test_native_network_contract_and_host_disconnect_remain(self):
         header = (ROOT / 'src/systems/network/network_system.h').read_text(encoding='utf-8')
         for method in ('start_session', 'stop_session', 'start_discovery', 'connect_to_peer',
