@@ -228,41 +228,6 @@ void apply_pending_camera_moves() {
     }
 }
 
-void apply_pending_transform_updates() {
-    auto& hub = Corona::SharedDataHub::instance();
-    auto updates = hub.drain_transform_updates();
-    if (updates.empty()) {
-        return;
-    }
-
-    for (const auto& update : updates) {
-        if (auto transform = Corona::find_transform(update.transform_handle)) {
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Position)) {
-                transform->position = update.position;
-            }
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Rotation)) {
-                transform->euler_rotation = update.euler_rotation;
-            }
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Scale)) {
-                transform->scale = update.scale;
-            }
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Matrix)) {
-                // 列主序仿射矩阵：与 API::Geometry::set_matrix 的写入口径一致，
-                // TRS 归一化为单位（矩阵本身已经含平移/旋转/缩放/剪切）。
-                for (int c = 0; c < 4; ++c) {
-                    for (int r = 0; r < 4; ++r) {
-                        transform->affine_basis[c][r] = update.matrix[c * 4 + r];
-                    }
-                }
-                transform->affine_basis[3] = ktm::fvec4{0.0f, 0.0f, 0.0f, 1.0f};
-                transform->position = update.position;
-                transform->euler_rotation = ktm::fvec3{0.0f, 0.0f, 0.0f};
-                transform->scale = ktm::fvec3{1.0f, 1.0f, 1.0f};
-            }
-        }
-    }
-}
-
 void apply_pending_camera_releases() {
     auto& hub = Corona::SharedDataHub::instance();
     for (const auto& release : hub.drain_camera_releases()) {
@@ -1427,7 +1392,7 @@ void apply_pending_optics_updates() {
     }
 }
 
-void OpticsSystem::apply_camera_and_transform_updates() {
+void OpticsSystem::apply_camera_updates() {
     // Explicit viewport/state commands take precedence over default surface size.
     apply_pending_default_surface_camera_update();
     const auto state_updates = apply_pending_camera_state_updates();
@@ -1449,12 +1414,8 @@ void OpticsSystem::apply_camera_and_transform_updates() {
             }
     }
     apply_pending_camera_moves();
-    apply_pending_transform_updates();
     apply_pending_camera_releases();
     SharedDataHub::instance().publish_camera_snapshot();
-    // 变换快照：外部读者（get_position/get_matrix/面板）只读这一份投影，
-    // 不再对 slot 加锁。必须在 transform 命令应用之后重建，才是"本 tick 的最终值"。
-    SharedDataHub::instance().publish_transform_snapshot();
     acknowledge_camera_state_updates(state_updates);
 }
 
@@ -1482,7 +1443,7 @@ void OpticsSystem::update() {
     // Promote requests first, then drain those changes. Requests arriving later
     // must wait for the next frame instead of capturing this frame's old state.
     begin_screenshot_frame();
-    apply_camera_and_transform_updates();
+    apply_camera_updates();
 
     static uint64_t frame_index = 0;
 

@@ -358,6 +358,22 @@ FrameTickReport SystemsThread::tick_locked(double delta_seconds) {
         report = graph_.run_tick(FrameTick{tick, dt});
     }
     report.total_ms += boundary_ms;
+    // Publish once per successful tick, including ticks on which rate-gated
+    // systems were idle. The boundary can still have applied external edits.
+    if (report.completed && config_.publish_tick) {
+        const auto started = Clock::now();
+        try {
+            config_.publish_tick();
+        } catch (const std::exception& error) {
+            report.completed = false;
+            report.error = std::string("tick publication: ") + error.what();
+        } catch (...) {
+            report.completed = false;
+            report.error = "tick publication: unknown exception";
+        }
+        if (!report.completed) CFW_LOG_ERROR("[SystemsThread] tick={} {}", tick, report.error);
+        report.total_ms += to_ms(Clock::now() - started);
+    }
     return report;
 }
 

@@ -276,6 +276,7 @@ class SystemManager : public ISystemManager {
         SystemsThreadConfig thread_config;
         thread_config.tick_rate = config.tick_rate;
         thread_config.observer = config.observer;
+        thread_config.publish_tick = config.publish_tick;
         thread_config.nodes.reserve(config.nodes.size());
 
         for (const auto& node : config.nodes) {

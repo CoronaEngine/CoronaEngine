@@ -218,7 +218,11 @@ def test_the_owner_files_still_exist():
 
 def test_structural_commands_are_applied_before_scene_commands_in_the_tick_boundary():
     # Scene membership commands must see the entities created in the same tick.
-    text = read(ROOT / "src" / "core" / "engine.cpp")
+    for runtime in ("engine.cpp", "scene_runtime.cpp"):
+        entry = read(ROOT / "src" / "core" / runtime)
+        assert "set_tick_boundary_hook(&Corona::run_tick_boundary_work)" in entry
+        assert "config.publish_tick = &Corona::publish_tick_snapshots" in entry
+    text = read(ROOT / "src" / "core" / "runtime_support.cpp")
     structural = text.find("apply_pending_structural_commands()")
     scene = text.find("apply_pending_scene_commands()")
     assert structural != -1, "the tick boundary no longer applies structural commands"
@@ -226,6 +230,11 @@ def test_structural_commands_are_applied_before_scene_commands_in_the_tick_bound
     assert structural < scene, (
         "apply_pending_structural_commands() must run before "
         "apply_pending_scene_commands() in the tick boundary")
+    assert scene < text.find("apply_pending_transform_updates()")
+    optics = read(ROOT / "src" / "systems" / "optics" / "optics_system.cpp")
+    assert "drain_transform_updates(" not in optics
+    assert "apply_pending_transform_updates(" not in optics
+    assert "publish_transform_snapshot(" not in optics
 
 
 def test_geometry_leaves_entity_and_scene_membership_to_the_tick_boundary():

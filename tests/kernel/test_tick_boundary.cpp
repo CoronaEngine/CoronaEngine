@@ -146,6 +146,33 @@ void test_hook_runs_once_per_tick() {
     CHECK(system.updates == 3);
 }
 
+void test_publication_follows_successful_ticks() {
+    std::vector<std::string> journal;
+    FakeSystem system{"physics", &journal};
+    auto node = node_of(system);
+    node.period_ticks = 2;
+    bool fail_publication = false;
+    Corona::Kernel::SystemsThread thread{{.nodes = {node}, .tick_rate = 0, .publish_tick = [&] {
+        if (fail_publication) throw std::runtime_error("publication failed");
+        journal.push_back("publish");
+    }}};
+    CHECK(thread.prepare());
+    thread.set_tick_boundary_hook([&] { journal.push_back("apply"); });
+    CHECK(thread.run_once(0.01).completed);
+    CHECK(thread.run_once(0.01).completed);
+    CHECK((journal == std::vector<std::string>{"apply", "physics", "publish", "apply", "publish"}));
+
+    thread.set_tick_boundary_hook([] { throw std::runtime_error("no partial state"); });
+    CHECK(!thread.run_once(0.01).completed);
+    CHECK(journal.size() == 5);
+    thread.set_tick_boundary_hook({});
+    fail_publication = true;
+    CHECK(!thread.run_once(0.01).completed);
+    fail_publication = false;
+    CHECK(thread.run_once(0.01).completed);
+    CHECK(journal.back() == "publish");
+}
+
 void test_hook_exception_aborts_tick_only() {
     std::atomic<bool> armed{true};
     std::vector<std::string> journal;
@@ -228,6 +255,7 @@ int main() {
     std::printf("== SystemsThread tick boundary tests ==\n");
     test_hook_runs_before_all_nodes();
     test_hook_runs_once_per_tick();
+    test_publication_follows_successful_ticks();
     test_hook_exception_aborts_tick_only();
     test_boundary_time_is_counted();
     test_no_hook_keeps_behavior();

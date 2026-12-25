@@ -92,8 +92,8 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     std::map<WindowKey, WindowGeometry> active_windows_;
     friend struct VisionEngineSceneTest;
     friend struct VisionDeviceLifetimeTest;
-    /// Apply a frame's camera/transform commands and publish committed camera state.
-    void apply_camera_and_transform_updates();
+    /// Apply camera commands and publish committed camera state.
+    void apply_camera_updates();
     struct RenderView {
         EntityId scene_handle{};
         EntityId camera_handle{};

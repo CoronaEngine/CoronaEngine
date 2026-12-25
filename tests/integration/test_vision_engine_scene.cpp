@@ -90,14 +90,14 @@ struct VisionEngineSceneTest {
         optics.window_opened(main);
         optics.window_opened(other);
         expect(optics.set_camera_window(second, other.key), "secondary camera assignment failed");
-        optics.apply_camera_and_transform_updates();
+        optics.apply_camera_updates();
         auto& hub = SharedDataHub::instance();
         expect(hub.camera_row(first)->window == main.key && hub.camera_row(first)->width == 1280 &&
                hub.camera_row(second)->window == other.key && hub.camera_row(second)->width == 800,
                "camera did not follow its own physical extent");
         other.geometry.pixel_width = 900;
         optics.window_changed(other);
-        optics.apply_camera_and_transform_updates();
+        optics.apply_camera_updates();
         expect(hub.camera_row(first)->width == 1280 && hub.camera_row(second)->width == 900,
                "secondary resize replaced the default camera route");
         WindowClose close;
@@ -106,15 +106,15 @@ struct VisionEngineSceneTest {
         optics.window_closing(old, close);
         ++other.key.generation;
         optics.window_opened(other);
-        optics.apply_camera_and_transform_updates();
+        optics.apply_camera_updates();
         expect(!hub.camera_row(second)->window && !optics.set_camera_window(second, old) &&
                hub.default_surface()->window == main.key, "old generation claimed a recycled window");
         expect(optics.set_camera_window(second, other.key), "new generation refused");
-        optics.apply_camera_and_transform_updates();
+        optics.apply_camera_updates();
         expect(hub.camera_row(second)->window == other.key, "replacement route did not apply");
         optics.window_closing(other.key, close);
         optics.window_closing(main.key, close);
-        optics.apply_camera_and_transform_updates();
+        optics.apply_camera_updates();
         expect(!hub.default_surface() && !hub.camera_row(first)->window && !hub.camera_row(second)->window,
                "camera retained a retired window");
         Corona::Ecs::destroy(scene);
@@ -145,7 +145,7 @@ struct VisionEngineSceneTest {
 
         // Exercise the production command/publication boundary without a GPU.
         OpticsSystem system;
-        system.apply_camera_and_transform_updates();
+        system.apply_camera_updates();
         const auto committed = hub.camera_row(camera);
         expect(committed && committed->vision_render_mode == CameraVisionRenderMode::ReSTIR &&
                    !committed->vision_denoise && committed->vision_denoiser == CameraVisionDenoiser::ReLAX &&
@@ -168,7 +168,7 @@ struct VisionEngineSceneTest {
                    hub.camera_row(other)->vision_render_mode == CameraVisionRenderMode::PathTracing,
                "publication must preserve previous snapshot values and unrelated cameras");
         hub.enqueue_camera_release({camera});
-        system.apply_camera_and_transform_updates();
+        system.apply_camera_updates();
         expect(!hub.camera_row(camera) && hub.camera_row(other).has_value(),
                "the next published snapshot must remove released cameras");
         destroy_test_camera(other);

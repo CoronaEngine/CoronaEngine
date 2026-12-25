@@ -42,6 +42,7 @@ struct SystemDagConfig {
     std::uint32_t tick_rate{120};  ///< 本线程 tick 频率（Hz）
     DagObserver observer{};
     std::string_view tail{};  ///< 注册的 IDagTail 系统名，不能重复加入 nodes。
+    std::function<void()> publish_tick{};  ///< 成功完成 DAG 更新后、呈现之前发布只读状态。
 };
 
 /**

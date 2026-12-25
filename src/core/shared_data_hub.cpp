@@ -1,6 +1,7 @@
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
+#include <systems/geometry/transform_commands.h>
 #include <utils/scene_path_key.h>
 
 #include <algorithm>
@@ -512,27 +513,7 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
             view.emplace();
             view->handle = transform_handle;
         }
-        if (has_transform_field(pending->fields, TransformField::Position)) {
-            view->position = pending->position;
-        }
-        if (has_transform_field(pending->fields, TransformField::Rotation)) {
-            view->euler_rotation = pending->euler_rotation;
-        }
-        if (has_transform_field(pending->fields, TransformField::Scale)) {
-            view->scale = pending->scale;
-        }
-        if (has_transform_field(pending->fields, TransformField::Matrix)) {
-            // 与 set_matrix() 的应用语义一致：矩阵已含平移，TRS 被归一化。
-            for (int c = 0; c < 4; ++c) {
-                for (int r = 0; r < 4; ++r) {
-                    view->affine_basis[c][r] = pending->matrix[c * 4 + r];
-                }
-            }
-            view->affine_basis[3] = ktm::fvec4{0.0f, 0.0f, 0.0f, 1.0f};
-            view->position = pending->position;
-            view->euler_rotation = ktm::fvec3{0.0f, 0.0f, 0.0f};
-            view->scale = ktm::fvec3{1.0f, 1.0f, 1.0f};
-        }
+        apply_transform_fields(*view, *pending);
     }
     return view;
 }

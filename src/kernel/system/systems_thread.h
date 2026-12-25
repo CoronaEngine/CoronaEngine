@@ -48,6 +48,7 @@ struct SystemsThreadConfig {
     std::uint32_t tick_rate{120};  ///< 本线程的 tick 频率（Hz）；0 表示不自动跑，只允许 run_once()
     DagObserver observer{};
     IDagTail* tail{};
+    std::function<void()> publish_tick{};
 };
 
 /**

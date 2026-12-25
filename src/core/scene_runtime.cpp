@@ -59,6 +59,7 @@ bool configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
     const bool with_geometry = has(kEngineSystemGeometry);
 
     Kernel::SystemDagConfig config;
+    config.publish_tick = &Corona::publish_tick_snapshots;
     config.observer = Gpu::Audit::dag_observer();
     config.tick_rate = tick_rate == 0 ? 120u : tick_rate;
     if (with_mechanics) config.nodes.push_back({"Mechanics", {}, 2, 0});
@@ -91,9 +92,7 @@ bool configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
         return false;
     }
 
-    // 边界工作：计数 + 应用四条命令队列（结构/场景/力学结构/环境）。缺少它，SDK 的 tick()
-    // 永远等不到边界，结构命令也不会落地。
-    manager->set_tick_boundary_hook([]() { Corona::run_tick_boundary_work(); });
+    manager->set_tick_boundary_hook(&Corona::run_tick_boundary_work);
     Corona::Ecs::StructuralCommandChannel::instance().notify_tick_boundary_installed();
 
     manager->set_dag_lifecycle_hooks(&Corona::Ecs::on_dag_thread_started,
