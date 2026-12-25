@@ -472,7 +472,7 @@ check. Performance runs are in `performance-720p`, `performance-compact` and
 The existing Ocarina `half`/`Half` types now store REBLUR's normalized radiance,
 fast/stabilized histories and frame counts. Filtering and moment calculations
 remain Float. Geometry, motion, curvature, world-space tracking and the producer
-interfaces remain FP32; the global `VS_HALF_RADIANCE` setting is not changed.
+interfaces remain FP32.
 
 The three-layer filter allocates 408 bytes/pixel plus tile flags, down from 556.
 The allocation regression measures 94,006,880 versus 128,106,080 bytes at 640x360.

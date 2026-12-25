@@ -374,30 +374,6 @@ public:
     [[nodiscard]] Float3 robust_position(const Float3 &w) const noexcept;
 };
 
-#define VS_HALF_RADIANCE 0
-
-#if VS_HALF_RADIANCE
-
-using RadType = half;
-using RadTypeVar = Var<RadType>;
-
-using RadType4 = Vector<RadType, 4>;
-using RadType4Var = Var<RadType4>;
-
-using RadType3 = Vector<RadType, 3>;
-using RadType3Var = Var<RadType3>;
-
-template<typename... Args>
-auto make_RadType4(Args &&...args) noexcept {
-    return make_half4(std::forward<Args>(args)...);
-}
-
-template<typename... Args>
-auto make_RadType3(Args &&...args) noexcept {
-    return make_half3(std::forward<Args>(args)...);
-}
-
-#else
 using RadType = float;
 using RadTypeVar = Var<RadType>;
 
@@ -416,8 +392,6 @@ template<typename... Args>
 auto make_RadType3(Args &&...args) noexcept {
     return make_float3(std::forward<Args>(args)...);
 }
-
-#endif
 
 class MaterialEvaluator;
 struct LightEvalContext;
