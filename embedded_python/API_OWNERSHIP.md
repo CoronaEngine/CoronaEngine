@@ -22,10 +22,10 @@
    禁止在 Python 里定义第二套 desc/transform 校验。
 2. **只调已注册的名字**：`mcp_server/` 里的每个 `call("...")` 都必须能在 `src/sdk_bridge`
    里找到；`CoronaEngine` 命名空间本身就是从注册表生成的。守卫测试
-   `tests/tools/test_python_native_surface.py` 会比对两张表。
+   `tests/embedded_python/test_python_native_surface.py` 会比对两张表。
 3. **错误只有一个出口**：`bridge.py` 把缺绑定翻成 `NATIVE_UNAVAILABLE`、把原生异常翻成
    `SERVICE_FAILED`；`BridgeError` 原样上抛。码表在
-   [`tests/tools/rejection_codes.py`](../tests/tools/rejection_codes.py)。
+   [`tests/embedded_python/rejection_codes.py`](../tests/embedded_python/rejection_codes.py)。
 4. **archive 不依赖原生模块**：它不 import `host/`，也不 import `bridge.py`；解析失败抛
    `ArchiveParseError`（自带 code），数据级问题进 `diagnostics`。
 5. **不把场景事实搬进 Python**：缓存只能是任务状态。读值永远来自 `dynamic_call`。

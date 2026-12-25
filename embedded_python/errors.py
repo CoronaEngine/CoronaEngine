@@ -1,7 +1,7 @@
 """Typed refusals shared by the archive and SDK layers.
 
 A refusal names the business code the caller branches on, never a message to parse. The
-vocabulary lives in ``tests/tools/rejection_codes.py`` so the guard and the contract agree.
+vocabulary lives in ``tests/embedded_python/rejection_codes.py`` so the guard and the contract agree.
 """
 
 

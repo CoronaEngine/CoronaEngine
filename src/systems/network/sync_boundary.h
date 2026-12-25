@@ -31,7 +31,7 @@
 ///
 /// **例外（独立跟踪，不在本边界内）**：`NetworkIdentityRegistry::register_actor()`
 /// 仍会在网络线程上读组件（身份注册命令的 drain），见
-/// `tests/tools/test_ecs_single_writer.py` 的 `KNOWN_HEADER_VIOLATIONS`。本边界收口的是
+/// `tests/kernel/test_ecs_single_writer.py` 的 `KNOWN_HEADER_VIOLATIONS`。本边界收口的是
 /// **每帧同步路径**的读写，不是那条遗留注册路径。
 
 #include <systems/network/protocol.h>

@@ -48,5 +48,5 @@ on Windows), not into the package.
 ## Test
 
 ```powershell
-python -m pytest tests/tools/test_wolf_demo.py -q
+python -m pytest tests/embedded_python/test_wolf_demo.py -q
 ```

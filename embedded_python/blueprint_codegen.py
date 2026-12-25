@@ -3,7 +3,7 @@
 The generator lives next to the runtime it targets: the editor sends a graph and never
 generated source, so the canvas cannot drift from the `ctx` API the game runtime exposes.
 The node catalog is a JSON mirror of the editor's canvas catalog; the parity test
-``tests/tools/test_blueprint_node_parity.py`` keeps the two in step.
+``tests/embedded_python/test_blueprint_node_parity.py`` keeps the two in step.
 """
 from __future__ import annotations
 

@@ -9,7 +9,7 @@ control surface that used to be the one exception lived in the deleted editor la
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 UI = ROOT / "src" / "host" / "ui"
 
 # file name -> why this read is allowed
