@@ -20,6 +20,18 @@ struct SampledLight {
     Float PMF;
 };
 
+// An already selected light, evaluated at one receiver. Radiance is divided
+// by the conditional PDF. The selector PMF belongs to the caller.
+struct ConditionalLightSample {
+    Float3 direction{make_float3(0.f)};
+    Float distance{0.f};
+    Float3 radiance{make_float3(0.f)};
+    Float pdf{0.f};
+    Float3 target{make_float3(0.f)};
+    Bool infinite{false};
+    Bool delta{false};
+};
+
 class Sampler;
 class LightManager;
 
@@ -62,16 +74,14 @@ public:
     [[nodiscard]] SampledLight select_light(const LightSampleContext &lsc, Float u) const noexcept;
     [[nodiscard]] LightEval evaluate_hit_wi(const LightSampleContext &p_ref, const Interaction &it,
                                             const SampledWavelengths &swl, LightEvalMode mode = LightEvalMode::All) const noexcept;
-    [[nodiscard]] LightEval evaluate_hit_point(const LightSampleContext &p_ref, const Interaction &it,
-                                               const Float &pdf_wi,
-                                               const SampledWavelengths &swl,
-                                               Float *light_pdf_point = nullptr, LightEvalMode mode = LightEvalMode::All) const noexcept;
     [[nodiscard]] LightEval evaluate_miss_wi(const LightSampleContext &p_ref, const Float3 &wi,
                                              const SampledWavelengths &swl, LightEvalMode mode = LightEvalMode::All) const noexcept;
-    [[nodiscard]] LightEval evaluate_miss_point(const LightSampleContext &p_ref, const Float3 &wi,
-                                                const Float &pdf_wi,
-                                                const SampledWavelengths &swl,
-                                                Float *light_pdf_point = nullptr, LightEvalMode mode = LightEvalMode::All) const noexcept;
+    // Area points carry an area density. Environment points carry a direction
+    // in pos and its solid-angle density in PDF_pos. Neither includes light selection.
+    [[nodiscard]] static ConditionalLightSample evaluate_hit_point(const Float3 &receiver, const LightEvalContext &point,
+                                                                  const Float3 &emission, const Bool &two_sided) noexcept;
+    [[nodiscard]] static ConditionalLightSample evaluate_miss_point(const LightEvalContext &point, const Float3 &emission,
+                                                                   float ray_distance) noexcept;
     [[nodiscard]] pair<Uint, Uint> extract_light_id(const Uint &index) const noexcept;
     [[nodiscard]] Uint combine_to_light_index(const Uint &type_id, const Uint &inst_id) const noexcept;
     [[nodiscard]] Uint extract_light_index(const Interaction &it) const noexcept;

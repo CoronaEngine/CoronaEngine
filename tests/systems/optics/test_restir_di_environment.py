@@ -244,7 +244,8 @@ def _executable():
     program = PROGRAM.replace('__SPHERE_IMPLEMENTATION__', sphere)
     program = program.replace('__PDF__', _definition(warp, '[[nodiscard]] constexpr float uniform_sphere_PDF('))
     program = program.replace('__CONSTANTS__', constants).replace('__HELPERS__', helpers)
-    alias = (ROOT / 'src/vision/render_core/warper/alias.h').read_text(encoding='utf-8-sig')
+    alias = (ROOT / 'src/vision/base/alias_table.h').read_text(encoding='utf-8-sig')
+    alias_impl = (ROOT / 'src/vision/base/alias_table.cpp').read_text(encoding='utf-8-sig')
     alias_class = r'''
 namespace vision {
 __ENTRY__;
@@ -266,7 +267,7 @@ __BUILD__
 '''
     alias_class = alias_class.replace('__ENTRY__', _definition(alias, 'struct AliasEntry {'))
     alias_class = alias_class.replace('__GETTER__', _definition(alias, '[[nodiscard]] const vector<AliasEntry> &host_table()'))
-    alias_class = alias_class.replace('__BUILD__', _definition(alias, 'void AliasTable::build(vector<float> weights)'))
+    alias_class = alias_class.replace('__BUILD__', _definition(alias_impl, 'void AliasTable::build(vector<float> weights)'))
     program = program.replace('__ALIAS_CLASS__', alias_class)
     compiler = shutil.which('g++')
     if not compiler:

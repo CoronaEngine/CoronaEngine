@@ -25,6 +25,26 @@ def body(source, token):
     return source[start:opening], source[opening:balanced(source, start)]
 
 
+def light_point_evaluation(common):
+    """Compile DI with the actual conditional LightSampler methods, without a scene selector."""
+    base = ROOT / 'src/vision/base/illumination'
+    header = (base / 'lightsampler.h').read_text(encoding='utf-8-sig')
+    source = (base / 'lightsampler.cpp').read_text(encoding='utf-8-sig')
+    parts = ['namespace ocarina { using std::isnan; using std::isinf; }',
+             ''.join(body(header, 'struct ConditionalLightSample {')) + ';',
+             'using TriangleSample = ConditionalLightSample;',
+             'struct LightSampler {']
+    methods = ('evaluate_hit_point', 'evaluate_miss_point')
+    for name in methods:
+        start = header.index('static ConditionalLightSample ' + name + '(')
+        parts.append(header[start:header.index(';', start) + 1])
+    parts.append('};')
+    for name in methods:
+        parts.extend(body(source, 'ConditionalLightSample LightSampler::' + name + '('))
+    parts.extend(body(common, '[[nodiscard]] inline TriangleSample evaluate_light_point('))
+    return '\n'.join(parts)
+
+
 def compile_run(program, name, include_dirs=()):
     compiler = shutil.which('g++') or shutil.which('clang++')
     if not compiler:

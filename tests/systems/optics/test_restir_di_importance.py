@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 import pytest
+from _restir_cpu import light_point_evaluation
 
 ROOT = next(p for p in Path(__file__).resolve().parents if (p/'src/vision').is_dir())
 COMMON = ROOT/'src/vision/render_core/integrator/restir/di/common.h'
@@ -63,7 +64,6 @@ struct LightContext {
 struct Context : LightContext {};
 struct LightEvalContext{Float3 pos{},ng{};float PDF_pos{};};
 struct Surface{Float3 position{};};
-struct TriangleSample{Float3 direction{};float distance{};Float3 radiance{};float pdf{};Float3 target{};bool infinite=false;bool delta=false;};
 bool finite(float x){return std::isfinite(x);}
 __CANONICAL__
 __EVALUATE__
@@ -90,6 +90,14 @@ void pdf_test(){
  Surface origin;LightEvalContext area{{0,0,2},{0,0,-1},.25f};
  auto a=evaluate_light_point(ctx,2u,emission,area,origin);
  near(a.pdf,1.f,"area PDF conversion unchanged");near(a.radiance.z,3.f,"area radiance unchanged");
+ // Verify the two-stage path for a non-unit area density and an invalid sample.
+ area.PDF_pos=.125f;
+ auto dim=evaluate_light_point(ctx,2u,emission,area,origin);
+ near(dim.pdf,.5f,"area density converted once without selector probability");
+ near(dim.radiance.z,6.f,"area contribution divided by conditional PDF once");
+ area.PDF_pos=0.f;
+ auto invalid=evaluate_light_point(ctx,2u,emission,area,origin);
+ require(invalid.pdf==0.f&&invalid.distance==0.f&&invalid.radiance.x==0.f,"zero area density must not contribute");
  std::cout<<"PASS actual production conditional PDF, invalid density and area controls\n";
 }
 __CANONICAL_TEST__
@@ -100,7 +108,7 @@ int main(int argc,char**argv){try{__MAIN__return 0;}catch(const std::exception&e
 @lru_cache(None)
 def executable(canonical=False):
     source = COMMON.read_text(encoding='utf-8-sig')
-    evaluate = definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point(')
+    evaluate = light_point_evaluation(source)
     # Reuse the exact production distant endpoint constant.
     start = source.index('inline constexpr float environment_ray_distance')
     constant = source[start:source.index(';',start)+1]
@@ -208,7 +216,7 @@ void resolved_test(){
                definition(source,'[[nodiscard]] inline LightEvalContext cached_area_point('),
                definition(source,'[[nodiscard]] inline LightEvalContext load_light_point('),
                definition(source,'[[nodiscard]] inline ResolvedLight resolve_light('),
-               definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point(')]
+               light_point_evaluation(source)]
     program = program.replace('__CANONICAL__',mocks).replace('__EVALUATE__',constant+'\n'+'\n'.join(helpers))
     compile_run(program.replace('__CANONICAL_TEST__',fixture).replace('__MAIN__','resolved_test();'),
                 'restir-di-resolved-light')
@@ -238,7 +246,7 @@ void directional_test(){
  require(!background.delta&&background.pdf==0.f,"negative continuous environment density remains invalid");
  std::cout<<"PASS actual production directional measure, receiver invariance and continuous controls\n";
 }'''
-    program=SHIM.replace('__CANONICAL__','').replace('__EVALUATE__',constant+'\n'+definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point('))
+    program=SHIM.replace('__CANONICAL__','').replace('__EVALUATE__',constant+'\n'+light_point_evaluation(source))
     program=program.replace('__CANONICAL_TEST__',fixture).replace('__MAIN__','directional_test();')
     _run_directional_fixture(program,'directional')
 
@@ -313,12 +321,12 @@ struct Environment{
  Float2 sample_only(Float2 u)const{++samples;if(delta)throw std::runtime_error("delta entered HDR CDF");return u;}
  LightEvalContext compute_light_eval_context(const LightSampleContext&,Float2)const{++contexts;return{{1,0,0},{},0};}
 };
-struct LightSampler{
+struct MockLightSampler{
  Environment env;uint dispatches{};
  const Environment*env_light()const{return &env;}
  template<class F>void dispatch_environment(F f){++dispatches;f(&env);}
 };
-struct Renderer{LightSampler lights;LightSampler*light_sampler(){return &lights;}};
+struct Renderer{MockLightSampler lights;MockLightSampler*light_sampler(){return &lights;}};
 struct Toolkit{static Renderer&renderer(){static Renderer value;return value;}};
 '''
     fixture=r'''
@@ -334,7 +342,7 @@ void delta_test(){
  require(lights.dispatches==1&&lights.env.samples==1&&lights.env.contexts==1,"one public direction-only HDR warp");
  std::cout<<"PASS actual production delta bypass and continuous HDR warp boundary\n";
 }'''
-    program=SHIM.replace('__CANONICAL__',mocks+'\n'+helper).replace('__EVALUATE__',constant+'\n'+definition(source,'[[nodiscard]] inline TriangleSample evaluate_light_point('))
+    program=SHIM.replace('__CANONICAL__',mocks+'\n'+helper).replace('__EVALUATE__',constant+'\n'+light_point_evaluation(source))
     program=program.replace('__CANONICAL_TEST__',fixture).replace('__MAIN__','delta_test();')
     compiler=shutil.which('g++')
     if not compiler:pytest.skip('g++ required for standalone CPU production-helper fixture')

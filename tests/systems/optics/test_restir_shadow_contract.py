@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import pytest
+from _restir_cpu import light_point_evaluation
 from test_shadow_ray_endpoint import extract_function
 
 ROOT=Path(__file__).resolve().parents[3]
@@ -64,7 +65,6 @@ struct Context{
 };
 struct Surface{Float3 position;};
 struct LightEvalContext{Float3 pos,ng;float PDF_pos;};
-struct TriangleSample{Float3 direction{};float distance{};Float3 radiance{};float pdf{};Float3 target{};bool infinite=false;bool delta=false;};
 constexpr float environment_ray_distance=1e16f;
 namespace vision{float PDF_wi(float pdf,Float3 normal,Float3 delta){return pdf*dot(delta,delta)/(std::abs(dot(normal,delta))/length(delta));}}
 __EVALUATE_POINT__
@@ -113,7 +113,7 @@ def executable():
     horizon=(ROOT/'Horizon/src/dsl/types/rtx.h').read_text(encoding='utf-8-sig')
     common=(ROOT/'src/vision/render_core/integrator/restir/di/common.h').read_text(encoding='utf-8-sig')
     offset=extract_function(horizon,'inline float3 offset_ray_origin(')
-    evaluate=extract_function(common,'[[nodiscard]] inline TriangleSample evaluate_light_point(')
+    evaluate=light_point_evaluation(common)
     if HEADER.exists():
         header=HEADER.read_text(encoding='utf-8-sig')
         parts=re.findall(r'inline constexpr float \w+\s*=\s*[^;]+;',header)
