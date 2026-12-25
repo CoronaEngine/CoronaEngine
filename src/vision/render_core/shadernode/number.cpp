@@ -11,7 +11,6 @@ private:
     EncodedData<vector<float>> value_;
     float min_{0.f};
     float max_{1.f};
-    bool sync_{false};
 
 protected:
     [[nodiscard]] uint64_t compute_hash() const noexcept override { return hash64_list(value_.hv()); }

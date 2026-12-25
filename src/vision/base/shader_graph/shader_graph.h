@@ -44,9 +44,7 @@ public:
     void add_node(const string &name, SP<ShaderNode> node);
     void clear() noexcept;
     void set_graph_blueprint(const map<string, ShaderNodeDesc> &tab) noexcept;
-    void build_graph_blueprint(const map<string, ShaderNodeDesc> &tab) noexcept;
     void ensure_graph_ready() noexcept;
-    void resolve_graph() noexcept;
     void initialize_root_graph() noexcept;
     void initialize_attached_graph(const SP<ShaderGraph> &graph) noexcept;
     [[nodiscard]] ShaderNodeSlot construct_slot(const ParameterSet &ps, AttrTag tag) const noexcept;
@@ -66,9 +64,6 @@ public:
     [[nodiscard]] bool has_graph() const noexcept;
     OC_MAKE_MEMBER_GETTER_SETTER(is_root, )
     void attach_graph(SP<ShaderGraph> graph) noexcept;
-    void set_graph(SP<ShaderGraph> graph) noexcept;
-    void attach_graph_and_resolve(const SP<ShaderGraph> &graph) noexcept;
-    void set_graph_and_resolve(const SP<ShaderGraph> &graph) noexcept;
     [[nodiscard]] SP<ShaderNode> get_node(const string &name) const noexcept {
         return node_map_.at(name);
     }
