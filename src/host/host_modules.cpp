@@ -45,15 +45,7 @@ bool register_presentation_modules(std::string* error, [[maybe_unused]] bool edi
     std::set<std::string> native;
     const bool editor_page = editor && GameLaunch::game_project_directory().empty();
     if (editor_page) {
-        native = {
-            "editor.pick_path",
-            "actor.info", "actor.set_materials", "actor.animation_state", "actor.play_animation",
-            "actor.pause_animation", "actor.stop_animation", "actor.set_animation_speed",
-            "actor.set_animation_loop", "camera.list", "camera.create", "camera.destroy",
-            "camera.set_pose", "camera.set_view", "camera.set_active", "camera.vision",
-            "camera.set_vision", "scene.request_screenshot", "scene.screenshot_state",
-            "model.import", "model.state", "model.release",
-        };
+        native = {"editor.pick_path"};
     }
     Html::configure_page_bridge(entry, std::move(native), [] {
         return GameLaunch::environment("CORONA_UI_RPC");

@@ -173,14 +173,6 @@ int main() {
     if (!run_python(R"PY(
 result = dispatch("project.open", {"path": str(project)})
 assert "scene" in result, result
-selection = {"scene": result["scene"]}
-initial = dispatch("editor.environment.get", selection)
-assert not initial["authored_lighting"]
-dispatch("editor.environment.set", dict(selection, patch={"sun_intensity": 0}))
-updated = dispatch("editor.environment.set", dict(selection, patch={
-    "sun_direction": [1, 0.5, 0], "sky_intensity": 175.5}))
-assert updated["sun_intensity"] == 0
-assert updated == dispatch("editor.environment.get", selection)
 )PY")) return 1;
 
     // ---- the engine really has the scene and the actor ---------------------------------
@@ -207,7 +199,8 @@ assert updated == dispatch("editor.environment.get", selection)
         CHECK(schema["functions"].contains("engine.scenes"));
         CHECK(!schema["functions"].contains("engine.exit"));
         CHECK(schema["types"]["Actor"]["properties"]["name"]["writable"] == true);
-        CHECK(!schema["types"]["Scene"]["properties"].contains("cameras"));
+        CHECK(schema["types"]["Scene"]["properties"].contains("cameras"));
+        CHECK(!schema["types"]["Scene"]["methods"].contains("create_trigger"));
         CHECK(schema["structures"]["Transform"].contains("position"));
         auto& bodies = schema["enums"]["BodyType"];
         CHECK(std::find(bodies.begin(), bodies.end(), "kinematic") != bodies.end());
@@ -216,6 +209,16 @@ assert updated == dispatch("editor.environment.get", selection)
         auto list = js("invoke", {{"name", "engine.scenes"}});
         CHECK(list.size() == 1);
         auto owner = list.at(0);
+        auto light = [&](Data patch) {
+            js("set", {{"target", owner}, {"name", "environment"}, {"value", patch}});
+        };
+        for (const auto& patch : std::vector<Data>{Data::object(), {{"gravity", {0, 0, 0}}},
+                 {{"sun_intensity", -1}}, {{"sky_intensity", true}}, {{"sky_intensity", 1e39}},
+                 {{"sun_direction", {0, 0, 0}}}, {{"sun_direction", {0, 1}}}})
+            denied([&] { light(patch); });
+        light({{"sun_intensity", 0}});
+        light({{"sun_direction", {1, 0.5, 0}}, {"sky_intensity", 175.5}});
+        CHECK(js("get", {{"target", owner}, {"name", "environment"}})["sun_intensity"] == 0);
         auto ref = js("get", {{"target", owner}, {"name", "actors"}}).at(0);
         auto rows = js("get", {{"target", owner}, {"name", "actors"},
                                {"fields", {"id", "guid", "transform", "asset_state"}}});
@@ -272,6 +275,20 @@ assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env
         CHECK(item["name"] == "Test");
         CHECK(item["has_body"] == true);
         Data target = {{"scene", created.at("id")}, {"actor", item.at("id")}};
+        CHECK(js("get", {{"target", target}, {"name", "animation"}})["clips"].is_array());
+        Data paint = {{"name", "*"}, {"base_color", {1, 0.25, 0, 1}}, {"metallic", 0.0}};
+        js("set", {{"target", target}, {"name", "materials"}, {"value", Data::array({paint})}});
+        CHECK(js("get", {{"target", target}, {"name", "materials"}}).at(0)["base_color"][1] == 0.25);
+        js("set", {{"target", target}, {"name", "materials"}, {"value", Data::array()}});
+        auto camera = js("invoke", {{"target", selected}, {"name", "create_camera"},
+                                    {"args", Data::array({Data{{"pose", {{"fov", 50}}}}})}, {"fields", {"id"}}});
+        Data cam = {{"scene", selected["scene"]}, {"camera", camera.at("id")}};
+        js("invoke", {{"target", cam}, {"name", "activate"}});
+        js("set", {{"target", cam}, {"name", "pose"}, {"value", {{"position", {2, 1, 3}}}}});
+        CHECK(js("get", {{"target", cam}, {"name", "pose"}})["fov"] == 50);
+        CHECK(js("get", {{"target", cam}, {"name", "vision"}}).contains("denoise"));
+        js("invoke", {{"target", cam}, {"name", "destroy"}});
+        denied([&] { js("get", {{"target", cam}, {"name", "pose"}}); });
         auto mechanics = js("get", {{"target", target}, {"name", "mechanics"}});
         CHECK(mechanics["body"] == "kinematic");
         js("set", {{"target", target}, {"name", "mechanics"}, {"value", mechanics}});

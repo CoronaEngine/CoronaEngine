@@ -109,6 +109,7 @@ struct ActorEntry {
     std::vector<MaterialOverride> materials() const { return actor.material_overrides(); }
     MaterialOverride material(uint32_t index) const;
     void set_material(const MaterialOverride&);
+    void set_materials(const std::vector<MaterialOverride>&);
     void rename(const std::string&);
     void show(bool);
     void move(Vec3);
@@ -155,7 +156,10 @@ struct SceneEntry {
     EnvironmentState environment() const { return scene.environment(); }
     bool has_authored_lighting() const { return scene.has_authored_lighting(); }
     void set_environment(const EnvironmentState&);
+    uint64_t request_screenshot(const std::string& path, uint32_t camera, uint32_t render_frames,
+                                uint32_t warmup_frames, const std::string& timings_path);
     ScreenshotState screenshot_state(uint64_t) const;
+    std::optional<std::weak_ptr<CameraEntry>> camera_by_id(uint32_t camera) const;
     TriggerId create_trigger(uint32_t target, double radius, const std::string& name);
     void destroy_trigger(TriggerId trigger);
     uint64_t play_sound(SoundDesc sound, uint32_t source);
@@ -567,36 +571,25 @@ std::int64_t do_scene_sound_count(std::int64_t raw_scene_id) {
     return static_cast<std::int64_t>(scene_or_throw(scene_id).sound_count());
 }
 
-std::int64_t do_scene_request_screenshot(std::int64_t raw_scene_id, const Json& payload) {
-    const auto scene_id = checked_id(raw_scene_id);
-    const auto& desc = payload;
-    Scene scene = scene_or_throw(scene_id);
-    if (!desc.is_object()) fail("screenshot desc must be an object");
-
+uint64_t SceneEntry::request_screenshot(const std::string& path, uint32_t camera, uint32_t render_frames,
+                                        uint32_t warmup_frames, const std::string& timings_path) {
     ScreenshotDesc shot{};
     corona_screenshot_desc_default(&shot);
-    if (const auto it = desc.find("path"); it != desc.end()) shot.path = it->get<std::string>();
-    if (const auto it = desc.find("camera"); it != desc.end() && !it->is_null()) {
-        const std::int64_t camera = it->get<std::int64_t>();
-        if (camera < 0 || static_cast<std::uint64_t>(camera) > 0xFFFFFFFFull) {
-            fail("screenshot.camera is out of range");
-        }
-        if (camera != 0) {
-            shot.camera = camera_or_throw(static_cast<std::uint32_t>(camera), scene_id).id();
-        }
-    }
-    if (const auto it = desc.find("render_frames"); it != desc.end()) {
-        shot.render_frames = it->get<unsigned>();
-    }
-    if (const auto it = desc.find("warmup_frames"); it != desc.end()) {
-        shot.warmup_frames = it->get<unsigned>();
-    }
-    if (const auto it = desc.find("timings_path"); it != desc.end()) {
-        shot.timings_path = it->get<std::string>();
-    }
+    shot.path = path;
+    if (camera) shot.camera = camera_or_throw(camera, id).id();
+    shot.render_frames = render_frames;
+    shot.warmup_frames = warmup_frames;
+    shot.timings_path = timings_path;
+    return unwrap(scene.request_screenshot(shot), "request_screenshot").bits;
+}
 
-    const ScreenshotId id = unwrap(scene.request_screenshot(shot), "request_screenshot");
-    return static_cast<std::int64_t>(id.bits);
+std::int64_t do_scene_request_screenshot(std::int64_t raw_scene_id, const Json& desc) {
+    if (!desc.is_object()) fail("screenshot desc must be an object");
+    const auto camera = desc.contains("camera") && !desc.at("camera").is_null() && desc.at("camera") != 0
+                            ? checked_id(desc.at("camera").get<int64_t>()) : 0u;
+    return static_cast<int64_t>(scene_entry(checked_id(raw_scene_id))->request_screenshot(
+        desc.value("path", ""), camera, desc.value("render_frames", 0u),
+        desc.value("warmup_frames", 0u), desc.value("timings_path", "")));
 }
 
 ScreenshotState SceneEntry::screenshot_state(uint64_t bits) const {
@@ -762,7 +755,7 @@ void do_actor_set_materials(std::int64_t raw_scene, std::int64_t raw_actor, cons
     for (const Json& entry : materials) {
         overrides.push_back(material_from(entry));
     }
-    check(actor_or_throw(actor, scene).set_material_overrides(overrides), "set_material_overrides");
+    actor_entry_or_throw(actor, scene)->set_materials(overrides);
 }
 
 Json do_actor_bounds(std::int64_t raw_scene, std::int64_t raw_actor) {
@@ -1084,6 +1077,14 @@ std::optional<std::weak_ptr<ActorEntry>> SceneEntry::actor_by_guid(const std::st
     return reference(tables().actors, actor_id_for(id, actor));
 }
 
+std::optional<std::weak_ptr<CameraEntry>> SceneEntry::camera_by_id(uint32_t camera) const {
+    auto& state = tables();
+    std::lock_guard lock(state.mutex);
+    const auto it = state.cameras.find(camera);
+    if (it == state.cameras.end() || it->second->scene != id || !it->second->camera) return std::nullopt;
+    return it->second;
+}
+
 std::weak_ptr<CameraEntry> SceneEntry::create_camera(const CameraDesc& desc) {
     return reference(tables().cameras, create_camera_entry(id, desc));
 }
@@ -1112,6 +1113,10 @@ void ActorEntry::set_material(const MaterialOverride& material) {
     });
     if (found == rows.end()) rows.push_back(material);
     else *found = material;
+    set_materials(rows);
+}
+
+void ActorEntry::set_materials(const std::vector<MaterialOverride>& rows) {
     check(actor.set_material_overrides(rows), "set_material_overrides");
 }
 
@@ -1310,7 +1315,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("mechanics", &ActorEntry::mechanics, &ActorEntry::set_mechanics)
         .property("move_state", &ActorEntry::move_state)
         .property("has_body", &ActorEntry::has_body)
-        .property("materials", &ActorEntry::materials)
+        .property("materials", &ActorEntry::materials, &ActorEntry::set_materials)
         .property("material_count", &ActorEntry::material_count)
         .method("move", &ActorEntry::submit_move).param("input")
         .method("set_matrix", &ActorEntry::set_matrix).param("matrix")
@@ -1357,6 +1362,10 @@ void register_scene_objects(Reflection::Registration& batch) {
         .method("model", &SceneEntry::find_model).param("id")
         .method("import_model", &SceneEntry::import_model)
             .param("path").param("scale", 1.).param("import_flags", 0u)
+        .method("camera_by_id", &SceneEntry::camera_by_id).param("id")
+        .method("request_screenshot", &SceneEntry::request_screenshot)
+            .param("path").param("camera", 0u).param("render_frames", 0u)
+            .param("warmup_frames", 0u).param("timings_path", "")
         .method("screenshot_state", &SceneEntry::screenshot_state).param("id")
         .method("create_trigger", &SceneEntry::create_trigger)
             .param("target").param("radius").param("name", "")

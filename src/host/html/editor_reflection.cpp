@@ -7,7 +7,9 @@
 #include <charconv>
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <map>
+#include <tuple>
 #include <memory>
 #include <set>
 #include <span>
@@ -26,13 +28,19 @@ const Names globals{"engine.scenes", "engine.create_scene", "scene.get", "scene.
                     "scene.stop_sound", "scene.sound_count", "actor.set_foot_plant", "actor.clear_foot_plant"};
 struct Policy { Names properties, methods; };
 const std::map<std::string_view, Policy> objects{
-    {"Scene", {{"id", "name", "enabled", "simulation_enabled", "actor_count", "actors"},
-               {"create_actor", "actor_by_id", "actor_by_guid", "play_sound", "destroy"}}},
+    {"Scene", {{"id", "name", "enabled", "simulation_enabled", "actor_count", "actors",
+               "cameras", "active_camera", "camera_count", "models", "environment", "has_authored_lighting"},
+               {"create_actor", "actor_by_id", "actor_by_guid", "play_sound", "destroy",
+               "camera_by_id", "create_camera", "model", "import_model", "request_screenshot", "screenshot_state"}}},
     {"Actor", {{"id", "guid", "name", "visible", "transform", "position", "rotation",
-                "asset_state", "has_body", "mechanics", "move_state"}, {"move", "destroy"}}}
+                "asset_state", "has_body", "mechanics", "move_state", "materials", "animation", "bounds"},
+               {"move", "destroy", "play_animation", "pause_animation", "stop_animation",
+                "set_animation_speed", "set_animation_loop"}}},
+    {"Camera", {{"id", "active", "pose", "view", "projection", "vision"}, {"activate", "destroy"}}},
+    {"Model", {{"id", "state"}, {"release"}}}
 };
 const std::map<std::string_view, std::string_view> factories{
-    {"ActorDesc", "actor_desc"}, {"SoundDesc", "sound_desc"}, {"MoveInput", "move_input"},
+    {"CameraDesc", "camera_desc"}, {"ActorDesc", "actor_desc"}, {"SoundDesc", "sound_desc"}, {"MoveInput", "move_input"},
     {"GeometryDesc", "geometry_desc"}, {"MechanicsDesc", "mechanics_desc"},
     {"Material", "material"}, {"PrincipledDesc", "principled_desc"},
     {"MaterialSlot", "material_slot"}, {"MaterialTexture", "material_texture"},
@@ -169,7 +177,7 @@ struct Call {
     using Result = std::unique_ptr<const reflection_result, decltype(abi.release_result)>;
     std::vector<Result> results;
     std::deque<std::vector<reflection_value>> buffers;
-    std::map<std::pair<int64_t, int64_t>, reflection_value> resolved;
+    std::map<std::tuple<int64_t, std::string_view, int64_t>, reflection_value> resolved;
 
     reflection_value run(auto operation) {
         const reflection_result* raw = nullptr;
@@ -358,19 +366,52 @@ struct Call {
             return value.get<int64_t>();
         };
         auto scene = id("scene");
-        auto actor = data.contains("actor") ? id("actor") : 0;
-        require(data.size() == (actor ? 2 : 1));
-        auto& obj = resolved[{scene, actor}];
+        std::string_view lookup;
+        int64_t child = 0;
+        if (data.contains("actor")) {
+            lookup = "actor_by_id";
+            child = id("actor");
+        } else if (data.contains("camera")) {
+            lookup = "camera_by_id";
+            child = id("camera");
+        } else if (data.contains("model")) {
+            lookup = "model";
+            child = id("model");
+        }
+        require(data.size() == (child ? 2 : 1));
+        auto& obj = resolved[{scene, lookup, child}];
         if (obj.type == VALUE_OBJECT) return obj;
         reflection_value arg{VALUE_INT};
         arg.scalar.integer = scene;
         auto owner = invoke(session.global("scene.get"), 0, {&arg, 1});
-        if (!actor) return obj = owner;
+        if (!child) return obj = owner;
         const auto& t = session.type(owner.type_id);
-        arg.scalar.integer = actor;
-        obj = invoke(method(t, "actor_by_id"), owner.handle, {&arg, 1});
-        require(obj.type == VALUE_OBJECT, "Actor no longer belongs to this scene");
+        arg.scalar.integer = child;
+        obj = invoke(method(t, lookup), owner.handle, {&arg, 1});
+        require(obj.type == VALUE_OBJECT, "Object no longer belongs to this scene");
         return obj;
+    }
+
+    void check_lighting(reflection_value scene, const Data& patch) {
+        const auto& t = session.type(scene.type_id);
+        require(!get(property(t, "has_authored_lighting"), scene).scalar.boolean,
+                "The imported scene supplies its own lighting");
+        require(patch.is_object() && !patch.empty(), "Expected sun or sky parameters");
+        auto number = [](const Data& value) {
+            require(value.is_number() && std::abs(value.get<double>()) <= std::numeric_limits<float>::max(),
+                    "Expected a finite float");
+            return value.get<double>();
+        };
+        for (const auto& [key, value] : patch.items()) {
+            if (key == "sun_direction") {
+                require(value.is_array() && value.size() == 3 &&
+                        std::hypot(number(value[0]), number(value[1]), number(value[2])) >= 1e-5,
+                        "Expected a nonzero sun direction");
+            } else {
+                require((key == "sun_intensity" || key == "sky_intensity") && number(value) >= 0,
+                        "Expected a non-negative sun or sky intensity");
+            }
+        }
     }
 
     Data single(std::string_view op, const Data& params) {
@@ -415,6 +456,7 @@ struct Call {
         }
         require(op == "set" && prop.set, "Invalid operation or read-only property");
         const auto& data = params.at("value");
+        if (name == "environment") check_lighting(obj, data);
         auto current = session.type(prop.type).kind == REFLECTION_STRUCTURE ? get(prop, obj) : reflection_value{};
         set(prop, obj, input(prop.type, data, current));
         return nullptr;
