@@ -25,7 +25,6 @@ private:
 
     // ========== Shaders ==========
     // Shader declaration uses host types: Buffer<T>, host structs, float4x4
-    Shader<void(Buffer<RayData>, LenticularParams, LightFieldGeometry, float4x4)> generate_rays_;
     Shader<void(Buffer<float4>, Buffer<float4>, LenticularParams)> encode_;
     // compute_geom_lf_ now takes both current and previous l2w for motion vector computation
     Shader<void(GBufferParam, LenticularParams, LightFieldGeometry, float4x4, float4x4)> compute_geom_lf_;
@@ -115,7 +114,6 @@ public:
         compile_accumulation();
         compile_tone_mapping();
         compile_compute_geom_lf();
-        compile_generate_rays();
         compile_encode();
         compile_hit_lf();
     }
@@ -149,7 +147,7 @@ public:
             Uint k = dx % 3u;
             Uint y = dy;
 
-            // ----- Lenticular view selection (same as generate_rays) -----
+            // ----- Lenticular view selection -----
             Float D = 3.f * cast<float>(x) +
                       3.f * cast<float>(y) * tan(lent.angle) +
                       cast<float>(k) + lent.offset;
@@ -247,7 +245,7 @@ public:
             Uint y = pixel.y;
             Uint k = 1u;
 
-            // View ID (same as generate_rays)
+            // View ID (same as compute_geom_lf_)
             Float D = 3.f * cast<float>(x) +
                       3.f * cast<float>(y) * tan(lent.angle) +
                       cast<float>(k) + lent.offset;
@@ -284,96 +282,6 @@ public:
             hit_buffer.write(0, hit);
         };
         compute_hit_lf_ = device().compile(kernel, "lightfield_compute_hit");
-    }
-
-    void compile_generate_rays() noexcept {
-        // Kernel lambda uses DSL types: BufferVar<T>, Var<Struct>, Float4x4
-        // TODO : move this logic to custom_generate_ray
-        Kernel kernel = [&](BufferVar<RayData> rays,
-                            Var<LenticularParams> lent,
-                            Var<LightFieldGeometry> geom,
-                            Float4x4 l2w) {
-            Uint2 didx = dispatch_idx().xy();
-            Uint dx = didx.x;
-            Uint dy = didx.y;
-
-            // ===== 1. Decode subpixel index =====
-            Uint x = dx / 3u;
-            Uint k = dx % 3u;
-            Uint y = dy;
-
-            // ===== 2. Compute view ID (lenticular interlacing) =====
-            // From JS: getViewId(x, y, k)
-            // D = 3*x + 3*y*tan(angle) + k + offset
-            Float D = 3.f * cast<float>(x) +
-                      3.f * cast<float>(y) * tan(lent.angle) +
-                      cast<float>(k) + lent.offset;
-            // Use A = D - floor(D / pe) * pe to compute a positive modulus in [0, pe).
-            Float pe_val = lent.pe;
-            Float A = D - floor(D / pe_val) * pe_val;
-            Float num_views_f = lent.num_views;
-            Uint view_id = cast<uint>(floor(A / (pe_val / num_views_f)));
-            // Flip view ID: 0 -> N-1, 1 -> N-2, ..., N-1 -> 0
-            view_id = cast<uint>(num_views_f - 1.f) - view_id;
-
-            // ===== 3. Compute subpixel position on focal plane (local coords) =====
-            // From JS: getSubPixelPosition(x, y, k)
-            Float res_w_f = lent.res_w;
-            Float res_h_f = lent.res_h;
-            Float W_f = geom.W_f;
-            Float H_f = geom.H_f;
-
-            Float pw = W_f / res_w_f;// Pixel width
-            Float ph = H_f / res_h_f;// Pixel height
-
-            // Subpixel X offset (3 subpixels per pixel: R=0, G=1, B=2)
-            Float subpixel_offset = (cast<float>(k) + 0.5f) * (pw / 3.f);
-
-            // Local coordinates (focal plane at z=d_f, camera array plane at z=0)
-            // X: left to right, [-W_f/2, W_f/2]
-            // Y: top to bottom, [H_f/2, -H_f/2] (pixel y=0 at top)
-            Float focal_x = -W_f / 2.f + cast<float>(x) * pw + subpixel_offset;
-            Float focal_y = H_f / 2.f - (cast<float>(y) + 0.5f) * ph;
-            Float focal_z = geom.d_f;
-            Float3 focal_local = make_float3(focal_x, focal_y, focal_z);
-
-            // ===== 4. Compute camera position (local coords) =====
-            // From JS: camera array generation logic
-            Float array_angle_rad = radians(geom.array_angle_deg);
-            Float d_f = geom.d_f;
-
-            // Normalized position u in [0, 1]
-            Float u = select(num_views_f > 1.f,
-                             cast<float>(view_id) / (num_views_f - 1.f),
-                             0.5f);
-
-            // Angular offset: (u - 0.5) * array_angle
-            Float angle_i = (u - 0.5f) * array_angle_rad;
-
-            // Camera position (on z = d_f plane)
-            Float cam_x = d_f * tan(angle_i);
-            Float cam_y = 0.f;
-            Float cam_z = 0.f;
-            Float3 cam_local = make_float3(cam_x, cam_y, cam_z);
-
-            // ===== 5. Transform to world coordinates =====
-            Float3 focal_world = transform_point(l2w, focal_local);
-            Float3 cam_world = transform_point(l2w, cam_local);
-
-            // ===== 6. Compute ray =====
-            Float3 direction = normalize(focal_world - cam_world);
-
-            // ===== 7. Write to rays buffer =====
-            RayDataVar ray_data;
-            ray_data->set_origin(cam_world);
-            ray_data->set_direction(direction);
-            ray_data->set_ior(1.f);
-            ray_data->set_medium(InvalidUI32);
-
-            rays.write(dispatch_id(), ray_data);
-        };
-
-        generate_rays_ = device().compile(kernel, "lightfield_generate_rays");
     }
 
     void compile_encode() noexcept {
