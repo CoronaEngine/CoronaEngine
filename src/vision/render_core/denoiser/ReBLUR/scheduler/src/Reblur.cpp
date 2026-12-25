@@ -31,15 +31,15 @@
 
 #define REBLUR_FORMAT_TILES                                         Format::R8_UNORM
 
-#if (NRD_NORMAL_ENCODING == 0)
+#if (REBLUR_NORMAL_ENCODING == 0)
     #define REBLUR_FORMAT_PREV_NORMAL_ROUGHNESS                     Format::RGBA8_UNORM
-#elif (NRD_NORMAL_ENCODING == 1)
+#elif (REBLUR_NORMAL_ENCODING == 1)
     #define REBLUR_FORMAT_PREV_NORMAL_ROUGHNESS                     Format::RGBA8_SNORM
-#elif (NRD_NORMAL_ENCODING == 2)
+#elif (REBLUR_NORMAL_ENCODING == 2)
     #define REBLUR_FORMAT_PREV_NORMAL_ROUGHNESS                     Format::R10_G10_B10_A2_UNORM
-#elif (NRD_NORMAL_ENCODING == 3)
+#elif (REBLUR_NORMAL_ENCODING == 3)
     #define REBLUR_FORMAT_PREV_NORMAL_ROUGHNESS                     Format::RGBA16_UNORM
-#elif (NRD_NORMAL_ENCODING == 4)
+#elif (REBLUR_NORMAL_ENCODING == 4)
     #define REBLUR_FORMAT_PREV_NORMAL_ROUGHNESS                     Format::RGBA16_SFLOAT
 #endif
 
@@ -83,7 +83,7 @@ constexpr std::array<ReblurProps, 10> g_ReblurProps =
     {true, false},      // REBLUR_DIFFUSE_DIRECTIONAL_OCCLUSION
 }};
 
-void nrd::InstanceImpl::Update_Reblur(const DenoiserData& denoiserData)
+void reblur_cpu::InstanceImpl::Update_Reblur(const DenoiserData& denoiserData)
 {
     enum class Dispatch
     {
@@ -99,7 +99,7 @@ void nrd::InstanceImpl::Update_Reblur(const DenoiserData& denoiserData)
         VALIDATION              = SPLIT_SCREEN + REBLUR_NO_PERMUTATIONS * 1, // SPLIT_SCREEN doesn't have perf mode
     };
 
-    NRD_DECLARE_DIMS;
+    REBLUR_DECLARE_DIMS;
 
     const ReblurSettings& settings = denoiserData.settings.reblur;
     const ReblurProps& props = g_ReblurProps[ size_t(denoiserData.desc.denoiser) - size_t(Denoiser::REBLUR_DIFFUSE) ];
@@ -191,14 +191,14 @@ void nrd::InstanceImpl::Update_Reblur(const DenoiserData& denoiserData)
     }
 }
 
-void nrd::InstanceImpl::AddSharedConstants_Reblur(const ReblurSettings& settings, void* data)
+void reblur_cpu::InstanceImpl::AddSharedConstants_Reblur(const ReblurSettings& settings, void* data)
 {
     struct SharedConstants
     {
         REBLUR_SHARED_CONSTANTS
     };
 
-    NRD_DECLARE_DIMS;
+    REBLUR_DECLARE_DIMS;
 
     bool isRectChanged = rectW != rectWprev || rectH != rectHprev;
     bool isHistoryReset = m_CommonSettings.accumulationMode != AccumulationMode::CONTINUE;

@@ -1,4 +1,4 @@
-void nrd::InstanceImpl::Add_ReblurDiffuseSpecular(DenoiserData& denoiserData)
+void reblur_cpu::InstanceImpl::Add_ReblurDiffuseSpecular(DenoiserData& denoiserData)
 {
     #define DENOISER_NAME REBLUR_DiffuseSpecular
     #define DIFF_TEMP1 AsUint(ResourceType::OUT_DIFF_RADIANCE_HITDIST)

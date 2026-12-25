@@ -31,7 +31,7 @@ inline uint64_t _GetTicks()
 #endif
 }
 
-nrd::Timer::Timer()
+reblur_cpu::Timer::Timer()
 {
 #if defined(_WIN32)
     uint64_t ticksPerSecond = 1;
@@ -45,12 +45,12 @@ nrd::Timer::Timer()
     SaveCurrentTime();
 }
 
-double nrd::Timer::GetTimeStamp()
+double reblur_cpu::Timer::GetTimeStamp()
 {
     return _GetTicks() * m_InvTicksPerMs;
 }
 
-void nrd::Timer::UpdateElapsedTimeSinceLastSave()
+void reblur_cpu::Timer::UpdateElapsedTimeSinceLastSave()
 {
     double ms = (_GetTicks() - m_Time) * m_InvTicksPerMs;
     m_Delta = float(ms);
@@ -62,7 +62,7 @@ void nrd::Timer::UpdateElapsedTimeSinceLastSave()
     m_VerySmoothedDelta = m_VerySmoothedDelta + (m_Delta - m_VerySmoothedDelta) * MY_MAX(f, 1.0f / 64.0f);
 }
 
-void nrd::Timer::SaveCurrentTime()
+void reblur_cpu::Timer::SaveCurrentTime()
 {
     m_Time = _GetTicks();
 }

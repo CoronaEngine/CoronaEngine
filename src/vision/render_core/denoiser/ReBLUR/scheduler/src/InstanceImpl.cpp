@@ -4,13 +4,13 @@
 #include <assert.h> // assert
 #include <array>
 
-constexpr std::array<nrd::Sampler, (size_t)nrd::Sampler::MAX_NUM> g_Samplers =
+constexpr std::array<reblur_cpu::Sampler, (size_t)reblur_cpu::Sampler::MAX_NUM> g_Samplers =
 {
-    nrd::Sampler::NEAREST_CLAMP,
-    nrd::Sampler::LINEAR_CLAMP,
+    reblur_cpu::Sampler::NEAREST_CLAMP,
+    reblur_cpu::Sampler::LINEAR_CLAMP,
 };
 
-constexpr std::array<bool, (size_t)nrd::Format::MAX_NUM> g_IsIntegerFormat =
+constexpr std::array<bool, (size_t)reblur_cpu::Format::MAX_NUM> g_IsIntegerFormat =
 {
     false,        // R8_UNORM
     false,        // R8_SNORM
@@ -60,7 +60,7 @@ constexpr std::array<bool, (size_t)nrd::Format::MAX_NUM> g_IsIntegerFormat =
 
 #include "CpuResourceLayouts.h"
 
-inline bool IsInList(nrd::Identifier identifier, const nrd::Identifier* identifiers, uint32_t identifiersNum)
+inline bool IsInList(reblur_cpu::Identifier identifier, const reblur_cpu::Identifier* identifiers, uint32_t identifiersNum)
 {
     for (uint32_t i = 0; i < identifiersNum; i++)
     {
@@ -71,7 +71,7 @@ inline bool IsInList(nrd::Identifier identifier, const nrd::Identifier* identifi
     return false;
 }
 
-nrd::Result nrd::InstanceImpl::Create(const InstanceCreationDesc& instanceCreationDesc)
+reblur_cpu::Result reblur_cpu::InstanceImpl::Create(const InstanceCreationDesc& instanceCreationDesc)
 {
     const LibraryDesc& libraryDesc = GetLibraryDesc();
 
@@ -204,7 +204,7 @@ nrd::Result nrd::InstanceImpl::Create(const InstanceCreationDesc& instanceCreati
     return Result::SUCCESS;
 }
 
-nrd::Result nrd::InstanceImpl::SetCommonSettings(const CommonSettings& commonSettings)
+reblur_cpu::Result reblur_cpu::InstanceImpl::SetCommonSettings(const CommonSettings& commonSettings)
 {
     m_SplitScreenPrev = m_CommonSettings.splitScreen;
 
@@ -410,7 +410,7 @@ nrd::Result nrd::InstanceImpl::SetCommonSettings(const CommonSettings& commonSet
     return isValid ? Result::SUCCESS : Result::INVALID_ARGUMENT;
 }
 
-nrd::Result nrd::InstanceImpl::SetDenoiserSettings(Identifier identifier, const void* denoiserSettings)
+reblur_cpu::Result reblur_cpu::InstanceImpl::SetDenoiserSettings(Identifier identifier, const void* denoiserSettings)
 {
     for (DenoiserData& denoiserData : m_DenoiserData)
     {
@@ -425,7 +425,7 @@ nrd::Result nrd::InstanceImpl::SetDenoiserSettings(Identifier identifier, const 
     return Result::INVALID_ARGUMENT;
 }
 
-nrd::Result nrd::InstanceImpl::GetComputeDispatches(const Identifier* identifiers, uint32_t identifiersNum, const DispatchDesc*& dispatchDescs, uint32_t& dispatchDescsNum)
+reblur_cpu::Result reblur_cpu::InstanceImpl::GetComputeDispatches(const Identifier* identifiers, uint32_t identifiersNum, const DispatchDesc*& dispatchDescs, uint32_t& dispatchDescsNum)
 {
     m_ConstantDataOffset = 0;
     m_ActiveDispatches.clear();
@@ -499,7 +499,7 @@ nrd::Result nrd::InstanceImpl::GetComputeDispatches(const Identifier* identifier
     return dispatchDescsNum ? Result::SUCCESS : Result::INVALID_ARGUMENT;
 }
 
-void nrd::InstanceImpl::AddComputeDispatchDesc
+void reblur_cpu::InstanceImpl::AddComputeDispatchDesc
 (
     NumThreads numThreads,
     uint16_t downsampleFactor,
@@ -525,7 +525,7 @@ void nrd::InstanceImpl::AddComputeDispatchDesc
     {
         PipelineDesc pipelineDesc = {};
         pipelineDesc.shaderFileName = shaderFileName;
-        pipelineDesc.shaderEntryPointName = NRD_STRINGIFY(NRD_CS_MAIN);
+        pipelineDesc.shaderEntryPointName = REBLUR_STRINGIFY(REBLUR_CS_MAIN);
         pipelineDesc.computeShaderDXBC = dxbc;
         pipelineDesc.computeShaderDXIL = dxil;
         pipelineDesc.computeShaderSPIRV = spirv;
@@ -568,21 +568,21 @@ void nrd::InstanceImpl::AddComputeDispatchDesc
     m_Dispatches.push_back(computeDispatchDesc);
 }
 
-void nrd::InstanceImpl::PrepareDesc()
+void reblur_cpu::InstanceImpl::PrepareDesc()
 {
     m_Desc = {};
 
-    m_Desc.constantBufferRegisterIndex = NRD_CONSTANT_BUFFER_REGISTER_INDEX;
-    m_Desc.constantBufferSpaceIndex = NRD_CONSTANT_BUFFER_SPACE_INDEX;
+    m_Desc.constantBufferRegisterIndex = REBLUR_CONSTANT_BUFFER_REGISTER_INDEX;
+    m_Desc.constantBufferSpaceIndex = REBLUR_CONSTANT_BUFFER_SPACE_INDEX;
 
     m_Desc.samplers = g_Samplers.data();
     m_Desc.samplersNum = (uint32_t)g_Samplers.size();
-    m_Desc.samplersSpaceIndex = NRD_SAMPLERS_SPACE_INDEX;
+    m_Desc.samplersSpaceIndex = REBLUR_SAMPLERS_SPACE_INDEX;
     m_Desc.samplersBaseRegisterIndex = 0;
 
     m_Desc.pipelines = m_Pipelines.data();
     m_Desc.pipelinesNum = (uint32_t)m_Pipelines.size();
-    m_Desc.resourcesSpaceIndex = NRD_RESOURCES_SPACE_INDEX;
+    m_Desc.resourcesSpaceIndex = REBLUR_RESOURCES_SPACE_INDEX;
 
     m_Desc.permanentPool = m_PermanentPool.data();
     m_Desc.permanentPoolSize = (uint32_t)m_PermanentPool.size();
@@ -590,7 +590,7 @@ void nrd::InstanceImpl::PrepareDesc()
     m_Desc.transientPool = m_TransientPool.data();
     m_Desc.transientPoolSize = (uint32_t)m_TransientPool.size();
 
-    const bool samplersAreInSeparateSet = NRD_SAMPLERS_SPACE_INDEX != NRD_CONSTANT_BUFFER_SPACE_INDEX && NRD_SAMPLERS_SPACE_INDEX != NRD_RESOURCES_SPACE_INDEX;
+    const bool samplersAreInSeparateSet = REBLUR_SAMPLERS_SPACE_INDEX != REBLUR_CONSTANT_BUFFER_SPACE_INDEX && REBLUR_SAMPLERS_SPACE_INDEX != REBLUR_RESOURCES_SPACE_INDEX;
     if (samplersAreInSeparateSet)
         m_Desc.descriptorPoolDesc.samplersMaxNum += m_Desc.samplersNum;
 
@@ -646,7 +646,7 @@ void nrd::InstanceImpl::PrepareDesc()
     m_Desc.descriptorPoolDesc.setsMaxNum *= descriptorSetNum;
 }
 
-void nrd::InstanceImpl::UpdatePingPong(const DenoiserData& denoiserData)
+void reblur_cpu::InstanceImpl::UpdatePingPong(const DenoiserData& denoiserData)
 {
     for (uint32_t i = 0; i < denoiserData.pingPongNum; i++)
     {
@@ -657,7 +657,7 @@ void nrd::InstanceImpl::UpdatePingPong(const DenoiserData& denoiserData)
     }
 }
 
-void nrd::InstanceImpl::PushTexture(DescriptorType descriptorType, uint16_t localIndex, uint16_t indexToSwapWith)
+void reblur_cpu::InstanceImpl::PushTexture(DescriptorType descriptorType, uint16_t localIndex, uint16_t indexToSwapWith)
 {
     ResourceType resourceType = (ResourceType)localIndex;
     uint16_t globalIndex = 0;
@@ -692,7 +692,7 @@ void nrd::InstanceImpl::PushTexture(DescriptorType descriptorType, uint16_t loca
     m_Resources.push_back( {descriptorType, resourceType, globalIndex} );
 }
 
-void nrd::InstanceImpl::AddTextureToTransientPool(const TextureDesc& textureDesc)
+void reblur_cpu::InstanceImpl::AddTextureToTransientPool(const TextureDesc& textureDesc)
 {
     // Try to find a replacement from previous denoisers
     for (uint16_t i = 0; i < m_TransientPoolOffset; i++)
@@ -724,7 +724,7 @@ void nrd::InstanceImpl::AddTextureToTransientPool(const TextureDesc& textureDesc
     m_TransientPool.push_back(textureDesc);
 }
 
-void* nrd::InstanceImpl::PushDispatch(const DenoiserData& denoiserData, uint32_t localIndex)
+void* reblur_cpu::InstanceImpl::PushDispatch(const DenoiserData& denoiserData, uint32_t localIndex)
 {
     size_t dispatchIndex = denoiserData.dispatchOffset + localIndex;
     const InternalDispatchDesc& internalDispatchDesc = m_Dispatches[dispatchIndex];

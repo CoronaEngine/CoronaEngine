@@ -18,11 +18,11 @@ namespace {
 void require_edsl(bool condition, const char *message) {
     if (!condition) throw std::runtime_error(std::string("ReBLUR: ") + message);
 }
-void check_edsl(nrd::Result result, const char *operation) {
-    require_edsl(result == nrd::Result::SUCCESS, operation);
+void check_edsl(reblur_cpu::Result result, const char *operation) {
+    require_edsl(result == reblur_cpu::Result::SUCCESS, operation);
 }
-nrd::ReblurSettings method_settings(const Settings &settings) {
-    nrd::ReblurSettings result{};
+reblur_cpu::ReblurSettings method_settings(const Settings &settings) {
+    reblur_cpu::ReblurSettings result{};
     result.maxAccumulatedFrameNum = static_cast<uint>(std::clamp(settings.max_history, 0.f, 63.f));
     result.maxFastAccumulatedFrameNum = static_cast<uint>(std::clamp(settings.fast_history, 0.f, 63.f));
     result.maxStabilizedFrameNum = settings.stabilization <= 0.f ? 0u :
@@ -36,27 +36,27 @@ nrd::ReblurSettings method_settings(const Settings &settings) {
     result.antilagSettings.luminanceSigmaScale = settings.antilag_sigma;
     result.antilagSettings.luminanceSensitivity = settings.antilag_sensitivity;
     result.enableAntiFirefly = settings.anti_firefly != 0u;
-    result.hitDistanceReconstructionMode = static_cast<nrd::HitDistanceReconstructionMode>(settings.reconstruction);
-    result.enablePerformanceMode = false; result.checkerboardMode = nrd::CheckerboardMode::OFF;
+    result.hitDistanceReconstructionMode = static_cast<reblur_cpu::HitDistanceReconstructionMode>(settings.reconstruction);
+    result.enablePerformanceMode = false; result.checkerboardMode = reblur_cpu::CheckerboardMode::OFF;
     return result;
 }
-uint storage_bytes(nrd::Format format) {
+uint storage_bytes(reblur_cpu::Format format) {
     switch (format) {
-        case nrd::Format::R8_UNORM: return 1u;
-        case nrd::Format::RG8_UNORM: case nrd::Format::R16_SFLOAT: case nrd::Format::R16_UINT: return 2u;
-        case nrd::Format::R32_SFLOAT: case nrd::Format::R32_UINT: case nrd::Format::R10_G10_B10_A2_UNORM: return 4u;
-        case nrd::Format::RGBA16_SFLOAT: return 8u;
+        case reblur_cpu::Format::R8_UNORM: return 1u;
+        case reblur_cpu::Format::RG8_UNORM: case reblur_cpu::Format::R16_SFLOAT: case reblur_cpu::Format::R16_UINT: return 2u;
+        case reblur_cpu::Format::R32_SFLOAT: case reblur_cpu::Format::R32_UINT: case reblur_cpu::Format::R10_G10_B10_A2_UNORM: return 4u;
+        case reblur_cpu::Format::RGBA16_SFLOAT: return 8u;
         default: throw std::runtime_error("ReBLUR: unsupported pool format");
     }
 }
 struct Storage {
     GpuTexture2D texture;
     uint2 size{};
-    nrd::Format format{};
+    reblur_cpu::Format format{};
     [[nodiscard]] edsl::ImageDesc descriptor() const { return {texture, size}; }
 };
 struct Resources {
-    nrd::Instance *instance{};
+    reblur_cpu::Instance *instance{};
     uint2 size{};
     std::array<uint, 3> frames{UINT32_MAX, UINT32_MAX, UINT32_MAX};
     float plane1_pack_range{};
@@ -66,7 +66,7 @@ struct Resources {
     std::array<Storage, 2> deferred_d, deferred_s;
     Storage ta_probe, ts_probe, hf_probe, hrd_probe, prepass_probe;
     std::vector<std::byte> zeros;
-    ~Resources() { if (instance) nrd::DestroyInstance(*instance); }
+    ~Resources() { if (instance) reblur_cpu::DestroyInstance(*instance); }
 };
 }
 
@@ -139,10 +139,10 @@ struct ReblurDispatcher::Impl {
             require_edsl(!std::getenv("REBLUR_GPU_PROFILE"), "snapshots and performance profiling cannot run together");
             snapshot_directory = path; std::filesystem::create_directories(snapshot_directory);
         }
-        const auto &library = nrd::GetLibraryDesc();
+        const auto &library = reblur_cpu::GetLibraryDesc();
         require_edsl(library.versionMajor == 4u && library.versionMinor == 14u && library.versionBuild == 3u &&
-            library.normalEncoding == nrd::NormalEncoding::R10_G10_B10_A2_UNORM && library.roughnessEncoding == nrd::RoughnessEncoding::LINEAR,
-            "incompatible NRD CPU runtime");
+            library.normalEncoding == reblur_cpu::NormalEncoding::R10_G10_B10_A2_UNORM && library.roughnessEncoding == reblur_cpu::RoughnessEncoding::LINEAR,
+            "incompatible REBLUR CPU scheduler");
         pack = edsl::compile_pack(device); unpack = edsl::compile_unpack(device, compact_guide);
         if (compact_guide) {
             unpack_compose = edsl::compile_unpack_and_compose(device, true);
@@ -156,17 +156,17 @@ struct ReblurDispatcher::Impl {
         post = edsl::compile_blur(device, true); post_no_ts = edsl::compile_blur(device, true, false);
         stabilization = edsl::compile_stabilization(device, has_base_color_metalness);
     }
-    Storage allocate(uint2 size, nrd::Format format) {
+    Storage allocate(uint2 size, reblur_cpu::Format format) {
         PixelStorage storage;
         switch (format) {
-            case nrd::Format::R8_UNORM: storage=PixelStorage::UNORM1; break;
-            case nrd::Format::RG8_UNORM: storage=PixelStorage::UNORM2; break;
-            case nrd::Format::R16_SFLOAT: storage=PixelStorage::HALF1; break;
-            case nrd::Format::R16_UINT: storage=PixelStorage::USHORT1; break;
-            case nrd::Format::R32_SFLOAT: storage=PixelStorage::FLOAT1; break;
-            case nrd::Format::R32_UINT: storage=PixelStorage::UINT1; break;
-            case nrd::Format::RGBA16_SFLOAT: storage=PixelStorage::HALF4; break;
-            case nrd::Format::R10_G10_B10_A2_UNORM: storage=PixelStorage::RGB10A2; break;
+            case reblur_cpu::Format::R8_UNORM: storage=PixelStorage::UNORM1; break;
+            case reblur_cpu::Format::RG8_UNORM: storage=PixelStorage::UNORM2; break;
+            case reblur_cpu::Format::R16_SFLOAT: storage=PixelStorage::HALF1; break;
+            case reblur_cpu::Format::R16_UINT: storage=PixelStorage::USHORT1; break;
+            case reblur_cpu::Format::R32_SFLOAT: storage=PixelStorage::FLOAT1; break;
+            case reblur_cpu::Format::R32_UINT: storage=PixelStorage::UINT1; break;
+            case reblur_cpu::Format::RGBA16_SFLOAT: storage=PixelStorage::HALF4; break;
+            case reblur_cpu::Format::R10_G10_B10_A2_UNORM: storage=PixelStorage::RGB10A2; break;
             default: throw std::runtime_error("ReBLUR: unsupported image format");
         }
         return {device.create_texture2d(size,storage,"REBLUR EDSL resource"),size,format};
@@ -200,12 +200,12 @@ struct ReblurDispatcher::Impl {
     std::shared_ptr<Resources> allocate_resources(uint2 size, bool independent = false, bool shared_io = false) {
         auto r = std::make_shared<Resources>(); r->size = size;
         r->zeros.resize(size_t(size.x)*size.y*8u);
-        const nrd::DenoiserDesc denoisers[]{{0u, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR},
-            {1u, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR}, {2u, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR}};
-        nrd::InstanceCreationDesc creation{}; creation.denoisers = denoisers; creation.denoisersNum = independent ? 1u : 3u;
-        check_edsl(nrd::CreateInstance(creation, r->instance), "CreateInstance");
-        const auto &desc = nrd::GetInstanceDesc(*r->instance);
-        auto pool = [&](const nrd::TextureDesc *textures, uint count, std::vector<Storage> &result) {
+        const reblur_cpu::DenoiserDesc denoisers[]{{0u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR},
+            {1u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}, {2u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}};
+        reblur_cpu::InstanceCreationDesc creation{}; creation.denoisers = denoisers; creation.denoisersNum = independent ? 1u : 3u;
+        check_edsl(reblur_cpu::CreateInstance(creation, r->instance), "CreateInstance");
+        const auto &desc = reblur_cpu::GetInstanceDesc(*r->instance);
+        auto pool = [&](const reblur_cpu::TextureDesc *textures, uint count, std::vector<Storage> &result) {
             for (uint i = 0u; i != count; ++i) {
                 uint factor = std::max(uint(textures[i].downsampleFactor), 1u);
                 result.push_back(allocate(make_uint2((size.x + factor - 1u) / factor, (size.y + factor - 1u) / factor), textures[i].format));
@@ -213,32 +213,32 @@ struct ReblurDispatcher::Impl {
         };
         pool(desc.permanentPool, desc.permanentPoolSize, r->permanent);
         pool(desc.transientPool, desc.transientPoolSize, r->transient);
-        r->motion = allocate(size, nrd::Format::RGBA16_SFLOAT); r->normal = allocate(size, nrd::Format::R10_G10_B10_A2_UNORM);
-        r->view_z = allocate(size, nrd::Format::R32_SFLOAT); r->disocclusion = allocate(size, nrd::Format::R8_UNORM);
-        r->input_d = allocate(size, nrd::Format::RGBA16_SFLOAT); r->input_s = allocate(size, nrd::Format::RGBA16_SFLOAT);
+        r->motion = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT); r->normal = allocate(size, reblur_cpu::Format::R10_G10_B10_A2_UNORM);
+        r->view_z = allocate(size, reblur_cpu::Format::R32_SFLOAT); r->disocclusion = allocate(size, reblur_cpu::Format::R8_UNORM);
+        r->input_d = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT); r->input_s = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT);
         r->shared_io = shared_io;
         if (!shared_io) {
-            r->output_d = allocate(size, nrd::Format::RGBA16_SFLOAT);
-            r->output_s = allocate(size, nrd::Format::RGBA16_SFLOAT);
+            r->output_d = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT);
+            r->output_s = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT);
         }
         if (hrd_probe_enabled) {
-            r->hrd_probe = allocate(make_uint2(4u, 1u), nrd::Format::RGBA16_SFLOAT);
+            r->hrd_probe = allocate(make_uint2(4u, 1u), reblur_cpu::Format::RGBA16_SFLOAT);
             r->zeros.resize(std::max(r->zeros.size(), size_t(4u * 8u)));
         }
         if (ta_probe_enabled) {
-            r->ta_probe = allocate(make_uint2(63u, 1u), nrd::Format::RGBA16_SFLOAT);
+            r->ta_probe = allocate(make_uint2(63u, 1u), reblur_cpu::Format::RGBA16_SFLOAT);
             r->zeros.resize(std::max(r->zeros.size(), size_t(63u * 8u)));
         }
         if (ts_probe_enabled) {
-            r->ts_probe = allocate(make_uint2(4u, 1u), nrd::Format::RGBA16_SFLOAT);
+            r->ts_probe = allocate(make_uint2(4u, 1u), reblur_cpu::Format::RGBA16_SFLOAT);
             r->zeros.resize(std::max(r->zeros.size(), size_t(4u * 8u)));
         }
         if (hf_probe_enabled) {
-            r->hf_probe = allocate(make_uint2(80u, 1u), nrd::Format::RGBA16_SFLOAT);
+            r->hf_probe = allocate(make_uint2(80u, 1u), reblur_cpu::Format::RGBA16_SFLOAT);
             r->zeros.resize(std::max(r->zeros.size(), size_t(80u * 8u)));
         }
         if (prepass_probe_enabled) {
-            r->prepass_probe = allocate(make_uint2(24u, 1u), nrd::Format::RGBA16_SFLOAT);
+            r->prepass_probe = allocate(make_uint2(24u, 1u), reblur_cpu::Format::RGBA16_SFLOAT);
             r->zeros.resize(std::max(r->zeros.size(), size_t(24u * 8u)));
         }
         return r;
@@ -255,18 +255,18 @@ struct ReblurDispatcher::Impl {
         if (!r || r->size.x != size.x || r->size.y != size.y) r = allocate_resources(size, true);
         return r;
     }
-    static Storage &resolve(Resources &r, const nrd::ResourceDesc &resource, uint deferred_layer = 2u) {
+    static Storage &resolve(Resources &r, const reblur_cpu::ResourceDesc &resource, uint deferred_layer = 2u) {
         switch (resource.type) {
-            case nrd::ResourceType::IN_MV: return r.motion;
-            case nrd::ResourceType::IN_NORMAL_ROUGHNESS: return r.normal;
-            case nrd::ResourceType::IN_VIEWZ: return r.view_z;
-            case nrd::ResourceType::IN_DISOCCLUSION_THRESHOLD_MIX: return r.disocclusion;
-            case nrd::ResourceType::IN_DIFF_RADIANCE_HITDIST: return r.input_d;
-            case nrd::ResourceType::IN_SPEC_RADIANCE_HITDIST: return r.input_s;
-            case nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return r.shared_io ? r.input_d : deferred_layer < 2u ? r.deferred_d[deferred_layer] : r.output_d;
-            case nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return r.shared_io ? r.input_s : deferred_layer < 2u ? r.deferred_s[deferred_layer] : r.output_s;
-            case nrd::ResourceType::PERMANENT_POOL: return r.permanent.at(resource.indexInPool);
-            case nrd::ResourceType::TRANSIENT_POOL: return r.transient.at(resource.indexInPool);
+            case reblur_cpu::ResourceType::IN_MV: return r.motion;
+            case reblur_cpu::ResourceType::IN_NORMAL_ROUGHNESS: return r.normal;
+            case reblur_cpu::ResourceType::IN_VIEWZ: return r.view_z;
+            case reblur_cpu::ResourceType::IN_DISOCCLUSION_THRESHOLD_MIX: return r.disocclusion;
+            case reblur_cpu::ResourceType::IN_DIFF_RADIANCE_HITDIST: return r.input_d;
+            case reblur_cpu::ResourceType::IN_SPEC_RADIANCE_HITDIST: return r.input_s;
+            case reblur_cpu::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return r.shared_io ? r.input_d : deferred_layer < 2u ? r.deferred_d[deferred_layer] : r.output_d;
+            case reblur_cpu::ResourceType::OUT_SPEC_RADIANCE_HITDIST: return r.shared_io ? r.input_s : deferred_layer < 2u ? r.deferred_s[deferred_layer] : r.output_s;
+            case reblur_cpu::ResourceType::PERMANENT_POOL: return r.permanent.at(resource.indexInPool);
+            case reblur_cpu::ResourceType::TRANSIENT_POOL: return r.transient.at(resource.indexInPool);
             default: throw std::runtime_error("ReBLUR: unexpected optional resource");
         }
     }
@@ -295,20 +295,20 @@ struct ReblurDispatcher::Impl {
         commands << [r, inputs = std::move(inputs)] { (void)r; (void)inputs; };
         return commands;
     }
-    CommandBatch replay_dispatch(uint2 size, uint layer, const nrd::CommonSettings &common,
-                                 const nrd::ReblurSettings &method) {
+    CommandBatch replay_dispatch(uint2 size, uint layer, const reblur_cpu::CommonSettings &common,
+                                 const reblur_cpu::ReblurSettings &method) {
         auto r = prepare_replay(size, layer);
         require_edsl(common.resourceSize[0] == size.x && common.resourceSize[1] == size.y,
             "captured replay dimensions disagree with common settings");
-        require_edsl(method.checkerboardMode == nrd::CheckerboardMode::OFF && !method.enablePerformanceMode,
+        require_edsl(method.checkerboardMode == reblur_cpu::CheckerboardMode::OFF && !method.enablePerformanceMode,
             "packed replay requires full-resolution quality REBLUR");
         // Pass the captured complete records straight to the same ReBLUR CPU
         // scheduler. Do not project them through Corona's smaller Settings.
-        check_edsl(nrd::SetDenoiserSettings(*r->instance, 0u, &method), "replay SetDenoiserSettings");
-        check_edsl(nrd::SetCommonSettings(*r->instance, common), "replay SetCommonSettings");
-        const nrd::Identifier identifier = 0u;
-        const nrd::DispatchDesc *dispatches{}; uint count{};
-        check_edsl(nrd::GetComputeDispatches(*r->instance, &identifier, 1u, dispatches, count), "replay GetComputeDispatches");
+        check_edsl(reblur_cpu::SetDenoiserSettings(*r->instance, 0u, &method), "replay SetDenoiserSettings");
+        check_edsl(reblur_cpu::SetCommonSettings(*r->instance, common), "replay SetCommonSettings");
+        const reblur_cpu::Identifier identifier = 0u;
+        const reblur_cpu::DispatchDesc *dispatches{}; uint count{};
+        check_edsl(reblur_cpu::GetComputeDispatches(*r->instance, &identifier, 1u, dispatches, count), "replay GetComputeDispatches");
         if (!replay_boundaries_ready) {
             Kernel begin_boundary = [](Var<edsl::Dispatch>) { ocarina::configure_block(16u, 8u); };
             Kernel end_boundary = [](Var<edsl::Dispatch>) { ocarina::configure_block(16u, 8u); };
@@ -321,13 +321,13 @@ struct ReblurDispatcher::Impl {
         edsl::Dispatch parameters{}; parameters.external.size = size;
         parameters.external.frame = common.frameIndex;
         parameters.temporal_stabilization = method.maxStabilizedFrameNum != 0u;
-        parameters.reconstruction_5x5 = method.hitDistanceReconstructionMode == nrd::HitDistanceReconstructionMode::AREA_5X5;
+        parameters.reconstruction_5x5 = method.hitDistanceReconstructionMode == reblur_cpu::HitDistanceReconstructionMode::AREA_5X5;
         CommandBatch commands;
         const Storage *packed[]{&r->input_d, &r->input_s, &r->normal, &r->view_z, &r->motion, &r->disocclusion};
         for (uint slot = 0u; slot != 6u; ++slot)
             snapshot(commands, *packed[slot], common.frameIndex, layer, 0u, slot, "Pack");
         commands << replay_begin(parameters).dispatch(size);
-        const auto &instance = nrd::GetInstanceDesc(*r->instance);
+        const auto &instance = reblur_cpu::GetInstanceDesc(*r->instance);
         uint ordinal = 0u;
         for (uint i = 0u; i != count; ++i) {
             const auto &dispatch = dispatches[i];
@@ -335,7 +335,7 @@ struct ReblurDispatcher::Impl {
             const std::string_view file(pipeline.shaderFileName);
             if (file.find("Clear") != file.npos) {
                 for (uint slot = 0u; slot != dispatch.resourcesNum; ++slot) {
-                    require_edsl(dispatch.resources[slot].descriptorType == nrd::DescriptorType::STORAGE_TEXTURE,
+                    require_edsl(dispatch.resources[slot].descriptorType == reblur_cpu::DescriptorType::STORAGE_TEXTURE,
                         "replay clear bound a read-only resource");
                     commands << resolve(*r, dispatch.resources[slot]).texture.upload(r->zeros.data());
                 }
@@ -350,7 +350,7 @@ struct ReblurDispatcher::Impl {
                     require_edsl(resource < dispatch.resourcesNum, "replay resource range overflow");
                     auto image = resolve(*r, dispatch.resources[resource++]).descriptor();
                     const auto slot = range.baseRegisterIndex + offset;
-                    if (range.descriptorType == nrd::DescriptorType::TEXTURE) {
+                    if (range.descriptorType == reblur_cpu::DescriptorType::TEXTURE) {
                         require_edsl(slot < parameters.inputs.size(), "replay input slot overflow"); parameters.inputs[slot] = image;
                     } else {
                         require_edsl(slot < parameters.outputs.size(), "replay output slot overflow"); parameters.outputs[slot] = image;
@@ -386,7 +386,7 @@ struct ReblurDispatcher::Impl {
                 for (uint range_index = 0u, resource_index = 0u; range_index != pipeline.resourceRangesNum; ++range_index) {
                     const auto &range = pipeline.resourceRanges[range_index];
                     for (uint offset = 0u; offset != range.descriptorsNum; ++offset, ++resource_index) {
-                        if (range.descriptorType == nrd::DescriptorType::STORAGE_TEXTURE)
+                        if (range.descriptorType == reblur_cpu::DescriptorType::STORAGE_TEXTURE)
                             snapshot(commands, resolve(*r, dispatch.resources[resource_index]), common.frameIndex,
                                 layer, ordinal, range.baseRegisterIndex + offset, file);
                     }
@@ -435,7 +435,7 @@ struct ReblurDispatcher::Impl {
         // including pixels skipped by PrePass. Keep those images separate.
         auto method = method_settings(settings);
         const bool shared_io = restir && !defer_unpack && preserve_inputs &&
-            method.hitDistanceReconstructionMode != nrd::HitDistanceReconstructionMode::OFF &&
+            method.hitDistanceReconstructionMode != reblur_cpu::HitDistanceReconstructionMode::OFF &&
             method.specularPrepassBlurRadius > 0.f &&
             snapshot_directory.empty() && !ta_probe_enabled && !ts_probe_enabled &&
             !hf_probe_enabled && !hrd_probe_enabled && !prepass_probe_enabled;
@@ -444,12 +444,12 @@ struct ReblurDispatcher::Impl {
         const uint deferred_layer = layered_batch ? layer : 2u;
         if (layered_batch && r.deferred_d[0].size.x == 0u) {
             for (uint i = 0u; i != 2u; ++i) {
-                r.deferred_d[i] = allocate(p.size, nrd::Format::RGBA16_SFLOAT);
-                r.deferred_s[i] = allocate(p.size, nrd::Format::RGBA16_SFLOAT);
+                r.deferred_d[i] = allocate(p.size, reblur_cpu::Format::RGBA16_SFLOAT);
+                r.deferred_s[i] = allocate(p.size, reblur_cpu::Format::RGBA16_SFLOAT);
             }
         }
-        check_edsl(nrd::SetDenoiserSettings(*r.instance, layer, &method), "SetDenoiserSettings");
-        nrd::CommonSettings common{};
+        check_edsl(reblur_cpu::SetDenoiserSettings(*r.instance, layer, &method), "SetDenoiserSettings");
+        reblur_cpu::CommonSettings common{};
         std::memcpy(common.worldToViewMatrix, camera.world_to_view.data(), sizeof(common.worldToViewMatrix));
         std::memcpy(common.worldToViewMatrixPrev, camera.world_to_view_prev.data(), sizeof(common.worldToViewMatrixPrev));
         std::memcpy(common.viewToClipMatrix, camera.view_to_clip.data(), sizeof(common.viewToClipMatrix));
@@ -465,11 +465,11 @@ struct ReblurDispatcher::Impl {
         common.resourceSize[0] = common.resourceSizePrev[0] = common.rectSize[0] = common.rectSizePrev[0] = uint16_t(p.size.x);
         common.resourceSize[1] = common.resourceSizePrev[1] = common.rectSize[1] = common.rectSizePrev[1] = uint16_t(p.size.y);
         const bool continuous = p.history_valid && r.frames[layer] != UINT32_MAX && r.frames[layer] + 1u == p.frame;
-        common.accumulationMode = (reset || !continuous) ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
-        check_edsl(nrd::SetCommonSettings(*r.instance, common), "SetCommonSettings");
-        const nrd::Identifier identifier = layer;
-        const nrd::DispatchDesc *dispatches{}; uint count{};
-        check_edsl(nrd::GetComputeDispatches(*r.instance, &identifier, 1u, dispatches, count), "GetComputeDispatches");
+        common.accumulationMode = (reset || !continuous) ? reblur_cpu::AccumulationMode::CLEAR_AND_RESTART : reblur_cpu::AccumulationMode::CONTINUE;
+        check_edsl(reblur_cpu::SetCommonSettings(*r.instance, common), "SetCommonSettings");
+        const reblur_cpu::Identifier identifier = layer;
+        const reblur_cpu::DispatchDesc *dispatches{}; uint count{};
+        check_edsl(reblur_cpu::GetComputeDispatches(*r.instance, &identifier, 1u, dispatches, count), "GetComputeDispatches");
         edsl::Dispatch parameters{}; parameters.external = p;
         parameters.defer_unpack = uint(defer_unpack);
         // All six Pack inputs and the compact guide are shared. Only the immediately
@@ -503,18 +503,18 @@ struct ReblurDispatcher::Impl {
         for (uint slot=0u; slot!=6u; ++slot)
             snapshot(commands,*packed[slot],p.frame,layer,0u,slot,
                 prepare_and_pack ? (defer_unpack ? "Pack-FusedGuides-BatchCompose" : "Pack-FusedGuides") : "Pack");
-        const auto &instance = nrd::GetInstanceDesc(*r.instance);
+        const auto &instance = reblur_cpu::GetInstanceDesc(*r.instance);
         uint ordinal = 0u;
         for (uint i = 0u; i != count; ++i) {
             const auto &dispatch = dispatches[i];
             const std::string_view file(instance.pipelines[dispatch.pipelineIndex].shaderFileName);
             if (file.find("Clear") != file.npos) {
                 for (uint slot = 0; slot != dispatch.resourcesNum; ++slot) {
-                    require_edsl(dispatch.resources[slot].descriptorType == nrd::DescriptorType::STORAGE_TEXTURE, "clear bound a read-only resource");
+                    require_edsl(dispatch.resources[slot].descriptorType == reblur_cpu::DescriptorType::STORAGE_TEXTURE, "clear bound a read-only resource");
                     // Pack has initialized every texel, including invalid pixels.
                     const auto type = dispatch.resources[slot].type;
-                    if (shared_io && (type == nrd::ResourceType::OUT_DIFF_RADIANCE_HITDIST ||
-                                      type == nrd::ResourceType::OUT_SPEC_RADIANCE_HITDIST)) continue;
+                    if (shared_io && (type == reblur_cpu::ResourceType::OUT_DIFF_RADIANCE_HITDIST ||
+                                      type == reblur_cpu::ResourceType::OUT_SPEC_RADIANCE_HITDIST)) continue;
                     commands << resolve(r, dispatch.resources[slot], deferred_layer).texture.upload(r.zeros.data());
                 }
                 continue;
@@ -530,7 +530,7 @@ struct ReblurDispatcher::Impl {
                     const auto &storage = resolve(r, dispatch.resources[resource++], deferred_layer);
                     auto image = storage.descriptor();
                     const auto slot = range.baseRegisterIndex + offset;
-                    if (range.descriptorType == nrd::DescriptorType::TEXTURE) {
+                    if (range.descriptorType == reblur_cpu::DescriptorType::TEXTURE) {
                         require_edsl(slot < parameters.inputs.size(), "input slot overflow"); parameters.inputs[slot] = image;
                     } else {
                         require_edsl(slot < parameters.outputs.size(), "output slot overflow"); parameters.outputs[slot] = image;
@@ -576,7 +576,7 @@ struct ReblurDispatcher::Impl {
                 for (uint range_index=0u, resource_index=0u; range_index!=pipeline.resourceRangesNum; ++range_index) {
                     const auto &range=pipeline.resourceRanges[range_index];
                     for (uint offset=0u; offset!=range.descriptorsNum; ++offset,++resource_index) {
-                        if (range.descriptorType==nrd::DescriptorType::STORAGE_TEXTURE) {
+                        if (range.descriptorType==reblur_cpu::DescriptorType::STORAGE_TEXTURE) {
                             output_slot=range.baseRegisterIndex+offset;
                             snapshot(commands,resolve(r,dispatch.resources[resource_index], deferred_layer),p.frame,layer,ordinal,output_slot,file);
                         }
@@ -622,7 +622,7 @@ bool ReblurDispatcher::matches(const Device &device, bool compact_guide) const n
            !impl_->diagnostic && !Impl::diagnostic_mode();
 }
 void ReblurDispatcher::reset_history() noexcept {
-    // Keep the device programs, but start the new scene with a fresh NRD instance and history.
+    // Keep the device programs, but start the new scene with a fresh scheduler instance and history.
     impl_->resources.reset();
 }
 CommandBatch ReblurDispatcher::dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
@@ -633,7 +633,7 @@ CommandBatch ReblurDispatcher::dispatch(FilterParam p, const NativeCameraParams 
 CommandBatch ReblurDispatcher::upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedReblurInputs> inputs) {
     return impl_->upload_replay_inputs(size, layer, std::move(inputs));
 }
-CommandBatch ReblurDispatcher::replay_dispatch(uint2 size, uint layer, const nrd::CommonSettings &common, const nrd::ReblurSettings &settings) {
+CommandBatch ReblurDispatcher::replay_dispatch(uint2 size, uint layer, const reblur_cpu::CommonSettings &common, const reblur_cpu::ReblurSettings &settings) {
     return impl_->replay_dispatch(size, layer, common, settings);
 }
 CommandBatch ReblurDispatcher::readback_replay_outputs(uint2 size, uint layer, std::shared_ptr<PackedReblurOutputs> outputs) {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render_core/denoiser/ReBLUR/scheduler/include/NRD.h"
+#include "render_core/denoiser/ReBLUR/scheduler/include/ReblurScheduler.h"
 #include <nlohmann/json.hpp>
 #include "math/half.h"
 #include <cstddef>
@@ -65,9 +65,9 @@ inline Capture open_capture(const std::filesystem::path &root) {
     require(capture.frames && complete.at("last_frame").get<uint>() == capture.frames - 1u,
         "capture sequence is incomplete");
     const auto layout = read_json(root / "settings_layout.json");
-    require(layout.at("common_sizeof") == sizeof(nrd::CommonSettings) &&
-        layout.at("reblur_sizeof") == sizeof(nrd::ReblurSettings), "NRD settings ABI size mismatch");
-#define REPLAY_COMMON_OFFSET(field) require(layout.at("common_offsets").at(#field) == offsetof(nrd::CommonSettings, field), "CommonSettings ABI offset mismatch: " #field)
+    require(layout.at("common_sizeof") == sizeof(reblur_cpu::CommonSettings) &&
+        layout.at("reblur_sizeof") == sizeof(reblur_cpu::ReblurSettings), "REBLUR settings ABI size mismatch");
+#define REPLAY_COMMON_OFFSET(field) require(layout.at("common_offsets").at(#field) == offsetof(reblur_cpu::CommonSettings, field), "CommonSettings ABI offset mismatch: " #field)
     REPLAY_COMMON_OFFSET(viewToClipMatrix); REPLAY_COMMON_OFFSET(viewToClipMatrixPrev);
     REPLAY_COMMON_OFFSET(worldToViewMatrix); REPLAY_COMMON_OFFSET(worldToViewMatrixPrev);
     REPLAY_COMMON_OFFSET(worldPrevToWorldMatrix); REPLAY_COMMON_OFFSET(motionVectorScale);
@@ -84,7 +84,7 @@ inline Capture open_capture(const std::filesystem::path &root) {
     REPLAY_COMMON_OFFSET(isDisocclusionThresholdMixAvailable); REPLAY_COMMON_OFFSET(isBaseColorMetalnessAvailable);
     REPLAY_COMMON_OFFSET(enableValidation);
 #undef REPLAY_COMMON_OFFSET
-#define REPLAY_METHOD_OFFSET(field) require(layout.at("reblur_offsets").at(#field) == offsetof(nrd::ReblurSettings, field), "ReblurSettings ABI offset mismatch: " #field)
+#define REPLAY_METHOD_OFFSET(field) require(layout.at("reblur_offsets").at(#field) == offsetof(reblur_cpu::ReblurSettings, field), "ReblurSettings ABI offset mismatch: " #field)
     REPLAY_METHOD_OFFSET(hitDistanceParameters); REPLAY_METHOD_OFFSET(antilagSettings);
     REPLAY_METHOD_OFFSET(maxAccumulatedFrameNum); REPLAY_METHOD_OFFSET(maxFastAccumulatedFrameNum);
     REPLAY_METHOD_OFFSET(maxStabilizedFrameNum); REPLAY_METHOD_OFFSET(historyFixFrameNum);
@@ -99,24 +99,24 @@ inline Capture open_capture(const std::filesystem::path &root) {
     REPLAY_METHOD_OFFSET(minMaterialForDiffuse); REPLAY_METHOD_OFFSET(minMaterialForSpecular);
     REPLAY_METHOD_OFFSET(usePrepassOnlyForSpecularMotionEstimation);
 #undef REPLAY_METHOD_OFFSET
-    require(layout.at("hit_distance_parameters_sizeof") == sizeof(nrd::HitDistanceParameters) &&
-        layout.at("antilag_settings_sizeof") == sizeof(nrd::ReblurAntilagSettings), "nested NRD settings ABI size mismatch");
-#define REPLAY_NESTED_OFFSET(group, type, field) require(layout.at(group).at(#field) == offsetof(type, field), "nested NRD settings ABI offset mismatch: " #field)
-    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, A);
-    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, B);
-    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, C);
-    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", nrd::HitDistanceParameters, D);
-    REPLAY_NESTED_OFFSET("antilag_settings_offsets", nrd::ReblurAntilagSettings, luminanceSigmaScale);
-    REPLAY_NESTED_OFFSET("antilag_settings_offsets", nrd::ReblurAntilagSettings, luminanceSensitivity);
+    require(layout.at("hit_distance_parameters_sizeof") == sizeof(reblur_cpu::HitDistanceParameters) &&
+        layout.at("antilag_settings_sizeof") == sizeof(reblur_cpu::ReblurAntilagSettings), "nested REBLUR settings ABI size mismatch");
+#define REPLAY_NESTED_OFFSET(group, type, field) require(layout.at(group).at(#field) == offsetof(type, field), "nested REBLUR settings ABI offset mismatch: " #field)
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", reblur_cpu::HitDistanceParameters, A);
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", reblur_cpu::HitDistanceParameters, B);
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", reblur_cpu::HitDistanceParameters, C);
+    REPLAY_NESTED_OFFSET("hit_distance_parameters_offsets", reblur_cpu::HitDistanceParameters, D);
+    REPLAY_NESTED_OFFSET("antilag_settings_offsets", reblur_cpu::ReblurAntilagSettings, luminanceSigmaScale);
+    REPLAY_NESTED_OFFSET("antilag_settings_offsets", reblur_cpu::ReblurAntilagSettings, luminanceSensitivity);
 #undef REPLAY_NESTED_OFFSET
-    const auto first = read_record<nrd::CommonSettings>(plane_path(root, 0u, 2u) / "common_settings.bin");
+    const auto first = read_record<reblur_cpu::CommonSettings>(plane_path(root, 0u, 2u) / "common_settings.bin");
     capture.size = make_uint2(first.resourceSize[0], first.resourceSize[1]);
     require(capture.size.x && capture.size.y, "empty capture dimensions");
     return capture;
 }
 struct Frame {
-    nrd::CommonSettings common{};
-    nrd::ReblurSettings method{};
+    reblur_cpu::CommonSettings common{};
+    reblur_cpu::ReblurSettings method{};
     std::shared_ptr<PackedReblurInputs> inputs{std::make_shared<PackedReblurInputs>()};
 };
 inline Frame read_frame(const Capture &capture, uint frame, uint layer, uint64_t &hash) {
@@ -136,7 +136,7 @@ inline Frame read_frame(const Capture &capture, uint frame, uint layer, uint64_t
         "invalid captured depth range/scale or frame delta");
     require(!common.enableValidation && !common.isHistoryConfidenceAvailable && !common.isBaseColorMetalnessAvailable,
         "capture requests optional textures absent from the six-input protocol");
-    require(result.method.checkerboardMode == nrd::CheckerboardMode::OFF && !result.method.enablePerformanceMode,
+    require(result.method.checkerboardMode == reblur_cpu::CheckerboardMode::OFF && !result.method.enablePerformanceMode,
         "capture is not full-resolution quality REBLUR");
     hash_bytes(hash, common_bytes.data(), common_bytes.size()); hash_bytes(hash, method_bytes.data(), method_bytes.size());
     const size_t pixels = size_t(capture.size.x) * capture.size.y;

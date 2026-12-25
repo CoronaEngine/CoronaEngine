@@ -7,8 +7,8 @@ are part of this repository. Building this static target does not download or
 link an external NRD SDK, NRD DLL, NVRHI, graphics headers, shader compiler, or
 precompiled GPU shader.
 
-`vision-reblur-scheduler` exposes the existing `nrd` interfaces through
-`include/NRD.h`. It registers only `REBLUR_DIFFUSE_SPECULAR`; other denoiser
+`vision-reblur-scheduler` exposes the `reblur_cpu` interfaces through
+`include/ReblurScheduler.h`. It registers only `REBLUR_DIFFUSE_SPECULAR`; other denoiser
 requests return `UNSUPPORTED`. Independent identifiers retain separate histories
 and support Corona's three stable planes. Original resource pools, ping-pong
 updates, camera/common constants, reconstruction OFF/3x3/5x5, prepass, history

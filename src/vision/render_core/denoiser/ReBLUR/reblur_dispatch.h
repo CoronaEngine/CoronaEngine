@@ -1,6 +1,6 @@
 #pragma once
 #include "reblur_runtime.h"
-#include "scheduler/include/NRD.h"
+#include "scheduler/include/ReblurScheduler.h"
 #include "filter.h"
 
 namespace vision::reblur {
@@ -31,8 +31,8 @@ public:
     [[nodiscard]] CommandBatch upload_replay_inputs(uint2 size, uint layer,
                                                     std::shared_ptr<const PackedReblurInputs> inputs);
     [[nodiscard]] CommandBatch replay_dispatch(uint2 size, uint layer,
-                                               const nrd::CommonSettings &common,
-                                               const nrd::ReblurSettings &settings);
+                                               const reblur_cpu::CommonSettings &common,
+                                               const reblur_cpu::ReblurSettings &settings);
     [[nodiscard]] CommandBatch readback_replay_outputs(uint2 size, uint layer,
                                                       std::shared_ptr<PackedReblurOutputs> outputs);
 };

@@ -1,5 +1,5 @@
 // CPU-only ReBLUR scheduler contract, checked against stored golden fixtures.
-#include "render_core/denoiser/ReBLUR/scheduler/include/NRD.h"
+#include "render_core/denoiser/ReBLUR/scheduler/include/ReblurScheduler.h"
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <array>
@@ -20,18 +20,18 @@ using Json = nlohmann::json;
 void require(bool condition, const std::string &message) {
     if (!condition) throw std::runtime_error(message);
 }
-void success(nrd::Result result, const char *operation) {
-    require(result == nrd::Result::SUCCESS, std::string(operation) + " result=" + std::to_string(uint32_t(result)));
+void success(reblur_cpu::Result result, const char *operation) {
+    require(result == reblur_cpu::Result::SUCCESS, std::string(operation) + " result=" + std::to_string(uint32_t(result)));
 }
 
 struct Api {
-    decltype(&nrd::CreateInstance) create = &nrd::CreateInstance;
-    decltype(&nrd::DestroyInstance) destroy = &nrd::DestroyInstance;
-    decltype(&nrd::GetLibraryDesc) library = &nrd::GetLibraryDesc;
-    decltype(&nrd::GetInstanceDesc) description = &nrd::GetInstanceDesc;
-    decltype(&nrd::SetCommonSettings) common = &nrd::SetCommonSettings;
-    decltype(&nrd::SetDenoiserSettings) settings = &nrd::SetDenoiserSettings;
-    decltype(&nrd::GetComputeDispatches) dispatches = &nrd::GetComputeDispatches;
+    decltype(&reblur_cpu::CreateInstance) create = &reblur_cpu::CreateInstance;
+    decltype(&reblur_cpu::DestroyInstance) destroy = &reblur_cpu::DestroyInstance;
+    decltype(&reblur_cpu::GetLibraryDesc) library = &reblur_cpu::GetLibraryDesc;
+    decltype(&reblur_cpu::GetInstanceDesc) description = &reblur_cpu::GetInstanceDesc;
+    decltype(&reblur_cpu::SetCommonSettings) common = &reblur_cpu::SetCommonSettings;
+    decltype(&reblur_cpu::SetDenoiserSettings) settings = &reblur_cpu::SetDenoiserSettings;
+    decltype(&reblur_cpu::GetComputeDispatches) dispatches = &reblur_cpu::GetComputeDispatches;
 };
 
 std::string bytes_hex(const uint8_t *bytes, uint32_t size) {
@@ -45,7 +45,7 @@ std::string bytes_hex(const uint8_t *bytes, uint32_t size) {
     return result;
 }
 
-Json describe(const nrd::InstanceDesc &instance) {
+Json describe(const reblur_cpu::InstanceDesc &instance) {
     Json result = {{"constant_bytes", instance.constantBufferMaxDataSize},
         {"constant_space", instance.constantBufferSpaceIndex}, {"constant_register", instance.constantBufferRegisterIndex},
         {"sampler_space", instance.samplersSpaceIndex}, {"sampler_register", instance.samplersBaseRegisterIndex},
@@ -63,7 +63,7 @@ Json describe(const nrd::InstanceDesc &instance) {
         result["pipelines"].push_back({{"shader", pipeline.shaderFileName}, {"entry", pipeline.shaderEntryPointName},
             {"constants", pipeline.hasConstantData}, {"ranges", ranges}});
     }
-    auto pool = [&](const char *name, const nrd::TextureDesc *textures, uint32_t count) {
+    auto pool = [&](const char *name, const reblur_cpu::TextureDesc *textures, uint32_t count) {
         for (uint32_t i = 0u; i < count; ++i)
             result[name].push_back({uint32_t(textures[i].format), textures[i].downsampleFactor});
     };
@@ -75,8 +75,8 @@ Json describe(const nrd::InstanceDesc &instance) {
     return result;
 }
 
-nrd::CommonSettings camera(uint16_t width, uint16_t height, uint32_t frame, uint32_t kind = 0u) {
-    nrd::CommonSettings result{};
+reblur_cpu::CommonSettings camera(uint16_t width, uint16_t height, uint32_t frame, uint32_t kind = 0u) {
+    reblur_cpu::CommonSettings result{};
     auto identity = [](float *matrix) {
         std::fill_n(matrix, 16u, 0.f);
         for (uint32_t i = 0u; i < 4u; ++i) matrix[i * 5u] = 1.f;
@@ -97,7 +97,7 @@ nrd::CommonSettings camera(uint16_t width, uint16_t height, uint32_t frame, uint
     result.motionVectorScale[0] = 1.f / float(width); result.motionVectorScale[1] = 1.f / float(height);
     result.motionVectorScale[2] = 1.f;
     result.isDisocclusionThresholdMixAvailable = true;
-    result.accumulationMode = frame == 0u ? nrd::AccumulationMode::CLEAR_AND_RESTART : nrd::AccumulationMode::CONTINUE;
+    result.accumulationMode = frame == 0u ? reblur_cpu::AccumulationMode::CLEAR_AND_RESTART : reblur_cpu::AccumulationMode::CONTINUE;
     if (kind == 1u) {
         const float angle = .37f, cosine = std::cos(angle), sine = std::sin(angle);
         result.worldToViewMatrix[0] = result.worldToViewMatrix[10] = cosine;
@@ -123,16 +123,16 @@ nrd::CommonSettings camera(uint16_t width, uint16_t height, uint32_t frame, uint
     return result;
 }
 
-nrd::ReblurSettings settings(uint32_t kind = 0u) {
-    nrd::ReblurSettings result{};
+reblur_cpu::ReblurSettings settings(uint32_t kind = 0u) {
+    reblur_cpu::ReblurSettings result{};
     result.maxAccumulatedFrameNum = 50u; result.maxFastAccumulatedFrameNum = 6u;
     result.maxStabilizedFrameNum = 63u;
     result.diffusePrepassBlurRadius = 15.f; result.specularPrepassBlurRadius = 40.f;
     result.enableAntiFirefly = true;
-    result.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_5X5;
+    result.hitDistanceReconstructionMode = reblur_cpu::HitDistanceReconstructionMode::AREA_5X5;
     if (kind == 1u) result.enableAntiFirefly = false;
-    if (kind == 2u) result.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::OFF;
-    if (kind == 3u) result.hitDistanceReconstructionMode = nrd::HitDistanceReconstructionMode::AREA_3X3;
+    if (kind == 2u) result.hitDistanceReconstructionMode = reblur_cpu::HitDistanceReconstructionMode::OFF;
+    if (kind == 3u) result.hitDistanceReconstructionMode = reblur_cpu::HitDistanceReconstructionMode::AREA_3X3;
     if (kind == 4u) result.maxStabilizedFrameNum = 0u;
     if (kind == 5u) result.diffusePrepassBlurRadius = result.specularPrepassBlurRadius = 0.f;
     if (kind == 6u) {
@@ -152,27 +152,27 @@ nrd::ReblurSettings settings(uint32_t kind = 0u) {
 Json exercise(Api &api) {
     const auto &library = api.library();
     require(library.versionMajor == 4u && library.versionMinor == 14u && library.versionBuild == 3u,
-        "scheduler oracle requires exactly NRD 4.14.3");
+        "scheduler oracle requires scheduler version 4.14.3");
     Json result = {{"schema", 1}, {"algorithm", "NRD 4.14.3 REBLUR_DIFFUSE_SPECULAR"},
         {"normal_encoding", uint32_t(library.normalEncoding)}, {"roughness_encoding", uint32_t(library.roughnessEncoding)},
         {"instances", Json::array()}};
     for (uint32_t layers : {1u, 3u}) {
-        const nrd::DenoiserDesc denoisers[]{{0u, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR},
-            {1u, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR}, {2u, nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR}};
-        nrd::InstanceCreationDesc creation{}; creation.denoisers = denoisers; creation.denoisersNum = layers;
-        nrd::Instance *instance{};
+        const reblur_cpu::DenoiserDesc denoisers[]{{0u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR},
+            {1u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}, {2u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}};
+        reblur_cpu::InstanceCreationDesc creation{}; creation.denoisers = denoisers; creation.denoisersNum = layers;
+        reblur_cpu::Instance *instance{};
         success(api.create(creation, instance), "CreateInstance");
-        const auto destroy = [&](nrd::Instance *value) { if (value) api.destroy(*value); };
-        std::unique_ptr<nrd::Instance, decltype(destroy)> owner(instance, destroy);
+        const auto destroy = [&](reblur_cpu::Instance *value) { if (value) api.destroy(*value); };
+        std::unique_ptr<reblur_cpu::Instance, decltype(destroy)> owner(instance, destroy);
         const auto &description = api.description(*instance);
         require(description.permanentPoolSize > 0u && description.transientPoolSize > 0u && description.pipelinesNum > 0u,
             "REBLUR pools and pipeline table must be present");
         Json sequence = {{"layers", layers}, {"description", describe(description)}, {"queries", Json::array()}};
-        auto query = [&](const char *name, nrd::CommonSettings common, nrd::ReblurSettings method,
-                         const std::vector<nrd::Identifier> &identifiers) {
+        auto query = [&](const char *name, reblur_cpu::CommonSettings common, reblur_cpu::ReblurSettings method,
+                         const std::vector<reblur_cpu::Identifier> &identifiers) {
             success(api.common(*instance, common), "SetCommonSettings");
             for (auto identifier : identifiers) success(api.settings(*instance, identifier, &method), "SetDenoiserSettings");
-            const nrd::DispatchDesc *dispatches{}; uint32_t count{};
+            const reblur_cpu::DispatchDesc *dispatches{}; uint32_t count{};
             success(api.dispatches(*instance, identifiers.data(), uint32_t(identifiers.size()), dispatches, count), "GetComputeDispatches");
             require(count > 0u && dispatches != nullptr, "a requested REBLUR layer must produce dispatches");
             Json passes = Json::array();
@@ -190,9 +190,9 @@ Json exercise(Api &api) {
                 Json resources = Json::array();
                 for (uint32_t j = 0u; j < dispatch.resourcesNum; ++j) {
                     const auto &resource = dispatch.resources[j];
-                    if (resource.type == nrd::ResourceType::PERMANENT_POOL)
+                    if (resource.type == reblur_cpu::ResourceType::PERMANENT_POOL)
                         require(resource.indexInPool < description.permanentPoolSize, "permanent resource index exceeds its pool");
-                    if (resource.type == nrd::ResourceType::TRANSIENT_POOL)
+                    if (resource.type == reblur_cpu::ResourceType::TRANSIENT_POOL)
                         require(resource.indexInPool < description.transientPoolSize, "transient resource index exceeds its pool");
                     resources.push_back({uint32_t(resource.descriptorType), uint32_t(resource.type), resource.indexInPool});
                 }
@@ -220,9 +220,9 @@ Json exercise(Api &api) {
         uint32_t resize_frame = 12u;
         for (const auto size : {std::array<uint16_t, 2u>{1u, 1u}, {13u, 9u}, {17u, 9u}, {19u, 11u}, {1920u, 1080u}, {65535u, 65535u}})
             query("resize", camera(size[0], size[1], resize_frame++), settings(), {0u});
-        auto restart = camera(13u, 9u, 3u); restart.accumulationMode = nrd::AccumulationMode::RESTART;
+        auto restart = camera(13u, 9u, 3u); restart.accumulationMode = reblur_cpu::AccumulationMode::RESTART;
         query("explicit_restart", restart, settings(), {0u});
-        restart.accumulationMode = nrd::AccumulationMode::CLEAR_AND_RESTART;
+        restart.accumulationMode = reblur_cpu::AccumulationMode::CLEAR_AND_RESTART;
         query("explicit_clear_same_frame", restart, settings(), {0u});
         if (layers == 3u) {
             query("identifier_subset_reverse", camera(13u, 9u, 4u), settings(), {2u, 0u});
