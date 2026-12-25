@@ -609,10 +609,8 @@ public:
         vector<PrecomputedLobeTable> ret;
         ret.push_back(Material::precompute_lobe<PureReflectionLobe>(
             make_uint3(uint2(PureReflectionLobe::lut_res), 1u)));
-        ret.push_back(Material::precompute_lobe<DielectricLobePrecompute, 2>(
-            make_uint3(DielectricLobe::lut_res)));
-        ret.push_back(Material::precompute_lobe<DielectricLobeInvPrecompute, 2>(
-            make_uint3(DielectricLobe::lut_res)));
+        ret.push_back(precompute_lobe<DielectricLobePrecompute>());
+        ret.push_back(precompute_lobe<DielectricLobeInvPrecompute>());
         ret.push_back(precompute_lobe<SpecularLobe>());
         ret.push_back(precompute_lobe<CoatLobe>());
         return ret;

@@ -9,23 +9,6 @@ class DielectricPrecompute : public DielectricLobe {
 public:
     using DielectricLobe::DielectricLobe;
     [[nodiscard]] bool compensate() const noexcept override { return false; }
-    [[nodiscard]] SampledSpectrum integral_albedo(const Float3 &wo, TSampler &sampler,
-                                                  const Uint &sample_num) const noexcept override {
-        SampledSpectrum ret = SampledSpectrum::zero(*swl());
-
-        $for(Uint i = 0u; i < sample_num; ++i) {
-            BSDFSample bs = sample_local(wo, BxDFFlag::All, sampler, Importance);
-            ScatterEval se = bs.eval;
-            $if(se.pdf() > 0) {
-                SampledSpectrum r = se.throughput() * abs_cos_theta(bs.wi);
-                ret[0] += r[0];
-                $if(same_hemisphere(bs.wi, wo)) {
-                    ret[1] += r[0];
-                };
-            };
-        };
-        return ret / sample_num;
-    }
 
     void from_ratio_x(const ocarina::Float &x) noexcept override {
         Float a = ocarina::clamp(sqr(x), alpha_lower, alpha_upper);
