@@ -1371,40 +1371,42 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                 capture.first_scatter_transmission = dot(n, it.wo) * dot(n, sample.wi) < 0.f;
             };
             auto match_planes = [&] {
-                $for(Uint plane = 0u; plane < 3u; ++plane) {
-                    $if(header[plane] == restir_gi::PrefixInvalid || header[plane] == restir_gi::PrefixQueued) { $continue; };
-                    // Reject a different branch before fetching its full endpoint.
-                    $if(header[plane] != sampled_branch) { $continue; };
+                // A split appends different two-bit lobe IDs. No two of the
+                // three terminal branches can have the same code.
+                Uint plane = select(header.x == sampled_branch, 0u,
+                                    select(header.y == sampled_branch, 1u, 2u));
+                $if(header[plane] == sampled_branch && sampled_branch != restir_gi::PrefixInvalid &&
+                    sampled_branch != restir_gi::PrefixQueued) {
                     auto node = storage.read(plane, index);
-                    $if(!matches_plane(it, hit, bounce, header[plane], node)) { $continue; };
-                    // Signals follow every visited plane, including a
-                    // consumed primary and an ineligible GI receiver.
-                    if (!skip_signal_commit && buffer_signal_commit) {
-                        // Commit the previous visit before switching planes.
-                        // Buffer storage accepts the actual plane as an index.
-                        $if(bounce != 0u) {
-                            gi_signal_commit_buffer_visit(storage.denoiser, index, signal_plane,
-                                signal_base_diffuse, signal_base_specular, signal_secondary,
-                                skip_distance ? Float{0.f} : capture.signal_hit_distance, signal_scatter_diffuse);
-                        };
-                    } else if (!skip_signal_commit) {
-                        for (uint p = 0u; p < 3u; ++p) {
-                            $if(bounce != 0u && signal_plane == p) {
-                                gi_signal_commit_visit((*signal_diffuse)[p], (*signal_specular)[p], signal_base_diffuse,
-                                    signal_base_specular, signal_secondary,
+                    $if(matches_plane(it, hit, bounce, sampled_branch, node)) {
+                        // Signals follow every visited plane, including a
+                        // consumed primary and an ineligible GI receiver.
+                        if (!skip_signal_commit && buffer_signal_commit) {
+                            // Commit the previous visit before switching planes.
+                            // Buffer storage accepts the actual plane as an index.
+                            $if(bounce != 0u) {
+                                gi_signal_commit_buffer_visit(storage.denoiser, index, signal_plane,
+                                    signal_base_diffuse, signal_base_specular, signal_secondary,
                                     skip_distance ? Float{0.f} : capture.signal_hit_distance, signal_scatter_diffuse);
                             };
+                        } else if (!skip_signal_commit) {
+                            for (uint p = 0u; p < 3u; ++p) {
+                                $if(bounce != 0u && signal_plane == p) {
+                                    gi_signal_commit_visit((*signal_diffuse)[p], (*signal_specular)[p], signal_base_diffuse,
+                                        signal_base_specular, signal_secondary,
+                                        skip_distance ? Float{0.f} : capture.signal_hit_distance, signal_scatter_diffuse);
+                                };
+                            }
                         }
-                    }
-                    gi_signal_switch_plane(capture, signal_plane, plane, bounce);
-                    $if(!terminal_seen && !restir_gi::pt_prefix_consumed(node)) {
-                        terminal_seen = true;
-                        $if(plane == dominant) {
-                            export_receiver(it, hit, bsdf, bounce, throughput, plane, header[plane], node.virtual_position.w);
-                            record_proposal(sample, throughput);
+                        gi_signal_switch_plane(capture, signal_plane, plane, bounce);
+                        $if(!terminal_seen && !restir_gi::pt_prefix_consumed(node)) {
+                            terminal_seen = true;
+                            $if(plane == dominant) {
+                                export_receiver(it, hit, bsdf, bounce, throughput, plane, sampled_branch, node.virtual_position.w);
+                                record_proposal(sample, throughput);
+                            };
                         };
                     };
-                    $break;
                 };
             };
             if (!signals) {
