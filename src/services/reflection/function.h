@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -10,11 +11,13 @@
 
 namespace Corona::Reflection {
 
-enum class Source { Internal,
-                    Script,
-                    Editor };
+// A batch policy assigns access once. Consumers only select a view.
+enum class Access : unsigned { Internal = 0, Api = 1, Inspector = 2, All = 3 };
+enum class DeclarationKind { Type, Field, Property, Method, Function };
+using AccessPolicy = Access (*)(DeclarationKind, std::string_view owner, std::string_view name);
+
 struct CallContext {
-    Source source = Source::Internal;
+    Access access = Access::Internal;
 };
 
 using Metadata = std::map<std::string, Value>;
@@ -22,12 +25,15 @@ using Metadata = std::map<std::string, Value>;
 struct Declaration {
     std::string name;
     Metadata metadata;
-    bool scripts{}, editor{};
+    Access access = Access::Internal;
+
+    void restrict_to(const Declaration& owner) {
+        access = static_cast<Access>(static_cast<unsigned>(access) & static_cast<unsigned>(owner.access));
+    }
 
     bool visible(CallContext ctx) const {
-        return ctx.source == Source::Internal ||
-               (ctx.source == Source::Script && scripts) ||
-               (ctx.source == Source::Editor && editor);
+        const auto required = static_cast<unsigned>(ctx.access);
+        return (static_cast<unsigned>(access) & required) == required;
     }
 };
 

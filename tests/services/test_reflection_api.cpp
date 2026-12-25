@@ -13,10 +13,14 @@ using namespace Corona::Reflection;
         }                                                                       \
     } while (0)
 
-namespace {
+namespace fixtures {
 struct Point {
     int x;
 };
+}  // namespace fixtures
+
+namespace {
+using fixtures::Point;
 struct Counter {
     int n{};
     int read() const { return n; }
@@ -31,15 +35,15 @@ int main() {
     auto* a = api(ABI_VERSION);
     CHECK(a && a->header.size == sizeof(*a) && a->header.version == ABI_VERSION);
     auto& registry = runtime_registry();
-    Registration r;
-    r.function("echo", +[](Value x) { return x; }).param("x", 5).expose_to_scripts();
-    r.function("private", +[] { return 7; });
-    r.value_type<Point>("Point").expose_to_scripts().field("x", &Point::x).expose_to_scripts();
+    Registration r{Access::Api};
+    r.function("echo", +[](Value x) { return x; }).param("x", 5);
+    r.function("private", +[] { return 7; }).internal();
+    r.reflect<Point>();
     using Points = std::map<std::string, std::vector<std::optional<Point>>>;
-    r.function("points", +[](const Points& groups) { return groups; }).param("groups").expose_to_scripts();
-    r.function("point", +[] { return Point{4}; }).expose_to_scripts();
-    r.object_type<Counter>("Counter").expose_to_scripts().property("n", &Counter::read, &Counter::write).expose_to_scripts().property("readonly", &Counter::read).expose_to_scripts().method("next", &Counter::next).expose_to_scripts();
-    r.function("counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); }).expose_to_scripts();
+    r.function("points", +[](const Points& groups) { return groups; }).param("groups");
+    r.function("point", +[] { return Point{4}; });
+    r.object_type<Counter>("Counter").property("n", &Counter::read, &Counter::write).property("readonly", &Counter::read).method("next", &Counter::next);
+    r.function("counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); });
     auto owner = registry.commit(std::move(r));
     CHECK(owner.ok());
     const reflection_snapshot* view = nullptr;
@@ -149,8 +153,8 @@ int main() {
     a->release_result(out);
     CHECK(a->release(handle) == ABI_OK && a->release(handle) == ABI_STALE_HANDLE);
     owner.reset();
-    Registration replacement;
-    replacement.function("echo", +[] { return 42; }).expose_to_scripts();
+    Registration replacement{Access::Api};
+    replacement.function("echo", +[] { return 42; });
     auto second = registry.commit(std::move(replacement));
     CHECK(second.ok() && echo->invoke(echo, 0, nullptr, 0, &out) == ABI_NOT_FOUND);
     a->release_snapshot(view);

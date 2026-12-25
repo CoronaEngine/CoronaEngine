@@ -14,6 +14,9 @@ void check(bool condition, std::source_location where = std::source_location::cu
     if (!condition) throw std::runtime_error("reflection check failed at " + std::to_string(where.line()));
 }
 
+}  // namespace
+
+namespace fixtures {
 struct Vec3 {
     float x, y, z;
 };
@@ -21,6 +24,57 @@ struct Transform {
     Vec3 position;
 };
 enum class Mode : uint8_t { Orbit = 1 };
+
+struct AutoRecord {
+    std::vector<std::optional<Vec3>> points;
+    std::string label;
+    const int version = 1;
+};
+
+}  // namespace fixtures
+
+namespace {
+using namespace fixtures;
+
+void aggregate_reflection() {
+    Registry registry;
+    Registration batch{Access::All};
+    batch.reflect<AutoRecord>().meta("doc", "inferred");
+    auto owner = registry.commit(std::move(batch));
+    check(owner.ok());
+    auto record = registry.find_type("AutoRecord", {Access::Api});
+    auto point = registry.find_type("Vec3", {Access::Inspector});
+    check(record && record->metadata.contains("doc") && record->fields.size() == 3);
+    check(point && point->fields.size() == 3 && point->fields[1].name == "y");
+    check(record->fields[0].name == "points" && record->fields[1].name == "label");
+    check(registry.find_type(record->fields[0].type)->name == "list<optional<Vec3>>");
+    check(!record->fields[2].write);
+    Value item = AutoRecord{{Vec3{1, 2, 3}}, "old"};
+    record->fields[1].write(item, Value("new"));
+    check(record->fields[1].read(item).get<std::string>() == "new");
+    check(item.get<AutoRecord>().points.at(0)->y == 2);
+
+    Registration linked{Access::Api};
+    linked.reflect<Transform>();
+    auto consumer = registry.commit(std::move(linked));
+    check(consumer.ok());
+    check(registry.find_type("Transform")->fields.at(0).type == point->id);
+
+    Registry other;
+    Registration custom{Access::Api};
+    custom.reflect<Transform>().value_type<Vec3>("Vector").field("x", &Vec3::x);
+    auto mapped = other.commit(std::move(custom));
+    check(mapped.ok() && !other.find_type("Vec3"));
+    check(other.find_type("Vector")->fields.size() == 1);
+    check(!other.find_type("Transform", {Access::Inspector}));
+
+    Registry isolated;
+    Registration hidden{Access::Api};
+    hidden.reflect<Vec3>().internal();
+    auto private_owner = isolated.commit(std::move(hidden));
+    check(private_owner.ok() && !isolated.find_type("Vec3", {Access::Api}));
+    check(isolated.find_type("Vec3")->fields.front().access == Access::Internal);
+}
 
 void registration_lifetime() {
     RegistrationResult owner;
@@ -42,15 +96,15 @@ void typed_references() {
     auto item = std::make_shared<Item>();
     target = item;
     Registry registry;
-    Registration hidden;
-    hidden.object_type<Item>("Item");
-    hidden.function("lookup", +[] { return target; }).expose_to_scripts();
+    Registration hidden{Access::Api};
+    hidden.object_type<Item>("Item").internal();
+    hidden.function("lookup", +[] { return target; });
     check(!registry.commit(std::move(hidden)).ok());
 
-    Registration batch;
-    batch.object_type<Item>("Item").expose_to_scripts()
-        .property("count", &Item::count).expose_to_scripts();
-    batch.function("lookup", +[] { return target; }).expose_to_scripts();
+    Registration batch{Access::Api};
+    batch.object_type<Item>("Item")
+        .property("count", &Item::count);
+    batch.function("lookup", +[] { return target; });
     auto owner = registry.commit(std::move(batch));
     check(owner.ok());
     auto type = registry.find_type("Item");
@@ -81,7 +135,7 @@ void container_fields() {
     struct Box { std::optional<int> item; };
     Registry registry;
     Registration batch;
-    batch.value_type<Box>("Box").optional_field("item", &Box::item);
+    batch.value_type<Box>("Box").field("item", &Box::item);
     auto owner = registry.commit(std::move(batch));
     check(owner.ok());
     auto type = registry.find_type("Box");
@@ -100,20 +154,20 @@ void container_dependencies() {
     Registry registry;
     using Rows = std::vector<std::optional<Vec3>>;
     struct Scene { Rows rows; };
-    Registration types;
-    types.value_type<Scene>("Scene").expose_to_scripts()
-        .field("rows", &Scene::rows).expose_to_scripts();
-    types.value_type<Vec3>("Vector").expose_to_scripts()
-        .field("x", &Vec3::x).expose_to_scripts();
+    Registration types{Access::Api};
+    types.value_type<Scene>("Scene")
+        .field("rows", &Scene::rows);
+    types.value_type<Vec3>("Vector")
+        .field("x", &Vec3::x);
     auto owner = registry.commit(std::move(types));
     check(owner.ok());
-    const CallContext script{Source::Script};
+    const CallContext script{Access::Api};
     auto rows = registry.find_type("list<optional<Vector>>", script);
     check(rows && rows->kind == TypeKind::List);
-    check(!registry.find_type(rows->id, {Source::Editor}));
-    Registration functions;
+    check(!registry.find_type(rows->id, {Access::Inspector}));
+    Registration functions{Access::Api};
     functions.function("rows", +[](const Scene& scene) { return scene.rows; })
-        .param("scene").expose_to_scripts();
+        .param("scene");
     auto consumer = registry.commit(std::move(functions));
     check(consumer.ok());
     owner.reset();
@@ -127,9 +181,9 @@ void container_dependencies() {
     consumer.reset();
     check(!registry.find_type(rows->id) && !registry.find_type("Vector"));
 
-    Registration hidden;
-    hidden.value_type<Vec3>("Hidden");
-    hidden.function("leak", +[] { return Rows{}; }).expose_to_scripts();
+    Registration hidden{Access::Api};
+    hidden.value_type<Vec3>("Hidden").internal();
+    hidden.function("leak", +[] { return Rows{}; });
     check(!registry.commit(std::move(hidden)).ok());
     check(!registry.find_type("Hidden") && !registry.find_type("list<optional<Hidden>>"));
     Registration ambiguous;
@@ -172,9 +226,11 @@ void registration() {
 
 void invocation() {
     Registry registry;
-    Registration batch;
+    Registration batch{[](DeclarationKind, std::string_view, std::string_view name) {
+        return name == "ping" ? Access::Api : Access::Internal;
+    }};
     auto ping = +[](const std::string& s) { return "pong: " + s; };
-    batch.function("ping", ping).param("message", "hi").expose_to_scripts();
+    batch.function("ping", ping).param("message", "hi");
     batch.function("fail", +[] { throw std::runtime_error("broken"); });
     batch.function("short", +[](uint8_t n) noexcept { return n; }).param("n");
     batch.function("as_float", +[](float n) { return n; }).param("n");
@@ -199,7 +255,7 @@ void invocation() {
     check(registry.invoke("nested", {}).value().get<std::string>() == "pong: hi");
     check(registry.invoke("fail", {}).code() == ErrorCode::Exception);
     check(!std::async(std::launch::async, [&] { return registry.invoke("nested", {}).ok(); }).get());
-    CallContext script{Source::Script};
+    CallContext script{Access::Api};
     check(registry.names(script) == std::vector<std::string>{"ping"});
     check(!registry.find_function("fail", script));
     check(!registry.invoke(registry.find_function("fail")->id, {}, script).ok());
@@ -259,15 +315,17 @@ void objects() {
 
 void script_surface() {
     Registry registry;
-    Registration batch;
-    batch.object_type<Camera>("camera").expose_to_scripts().method("private", &Camera::set_fov).param("x").property("internal", &Camera::get_fov).property("public", &Camera::get_fov).expose_to_scripts();
-    batch.value_type<Vec3>("vec").expose_to_scripts().field("x", &Vec3::x).expose_to_scripts().field("y", &Vec3::y);
-    batch.value_type<Transform>("transform");
-    batch.function("id", +[](uint32_t id) -> Value { return id; }).param("id").expose_to_scripts();
-    batch.function("echo", [](const std::vector<Value>& args) { return args.back(); }, {{"data", typeid(Data)}}, true).expose_to_scripts();
+    Registration batch{Access::Api};
+    batch.object_type<Camera>("camera").method("private", &Camera::set_fov).param("x").internal()
+        .property("internal", &Camera::get_fov).internal()
+        .property("public", &Camera::get_fov);
+    batch.value_type<Vec3>("vec").field("x", &Vec3::x).field("y", &Vec3::y).internal();
+    batch.value_type<Transform>("transform").internal();
+    batch.function("id", +[](uint32_t id) -> Value { return id; }).param("id");
+    batch.function("echo", [](const std::vector<Value>& args) { return args.back(); }, {{"data", typeid(Data)}}, true);
     auto owner = registry.commit(std::move(batch));
     check(owner.ok());
-    CallContext ctx{Source::Script};
+    CallContext ctx{Access::Api};
     check(registry.invoke("id", {4294967295.0}, ctx).value().get<uint32_t>() == UINT32_MAX);
     check(!registry.invoke("id", {4294967296.0}, ctx).ok());
     check(!registry.invoke("id", {1.25}, ctx).ok());
@@ -305,9 +363,9 @@ void invalid_signatures() {
     Registration reference;
     reference.function("reference", +[](int& n) -> int& { return n; }).param("n");
     check(!registry.commit(std::move(reference)).ok());
-    Registration hidden;
-    hidden.value_type<Vec3>("Vec3");
-    hidden.function("position", +[] { return Vec3{}; }).expose_to_scripts();
+    Registration hidden{Access::Api};
+    hidden.value_type<Vec3>("Vec3").internal();
+    hidden.function("position", +[] { return Vec3{}; });
     check(!registry.commit(std::move(hidden)).ok());
 }
 
@@ -329,14 +387,14 @@ void consumed_builder() {
     Registration source;
     source.function("test", +[] {});
     Registration moved(std::move(source));
-    source.expose_to_scripts();
+    source.internal();
     Registration assigned;
     assigned = std::move(moved);
-    moved.expose_to_editor();
+    moved.internal();
     auto owner = registry.commit(std::move(assigned));
     check(owner.ok());
     auto f = registry.find_function("test");
-    check(f && !f->scripts && !f->editor);
+    check(f && f->access == Access::Internal);
     assigned.function("other", +[] {});
     auto other = registry.commit(std::move(assigned));
     check(other.ok());
@@ -423,6 +481,7 @@ void shutdown() {
 }  // namespace
 
 int main() try {
+    aggregate_reflection();
     registration_lifetime();
     typed_references();
     dynamic_field();

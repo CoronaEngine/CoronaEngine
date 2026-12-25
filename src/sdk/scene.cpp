@@ -225,7 +225,7 @@ BodyType to_sdk_body_type(Corona::BodyType body) {
 }
 
 /// `bool lock[3]` -> bit0..2, the engine's axis-lock mask.
-std::uint8_t pack_axis_lock(const bool (&lock)[3]) {
+std::uint8_t pack_axis_lock(const std::array<bool, 3>& lock) {
     return static_cast<std::uint8_t>((lock[0] ? 0x1u : 0u) | (lock[1] ? 0x2u : 0u) |
                                      (lock[2] ? 0x4u : 0u));
 }
@@ -610,8 +610,8 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
         initial.mass = body.mass;
         initial.restitution = body.restitution;
         initial.damping = body.damping;
-        std::copy_n(body.lock_linear, 3, initial.lock_linear);
-        std::copy_n(body.lock_angular, 3, initial.lock_angular);
+        initial.lock_linear = body.lock_linear;
+        initial.lock_angular = body.lock_angular;
     }
     record->geometry_handle = handles.geometry;
     record->mechanics_handle = handles.mechanics;

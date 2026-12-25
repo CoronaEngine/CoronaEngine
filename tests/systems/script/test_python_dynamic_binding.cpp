@@ -74,36 +74,35 @@ int main() {
     auto& registry = runtime_registry();
     auto ping = Corona::Host::register_host_dynamic_functions(registry);
     check(ping.ok(), "register host ping");
-    Registration batch;
-    batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; }).param("a").param("b", std::int64_t{10}).expose_to_scripts();
-    batch.function("echo_unsigned", +[](std::uint64_t n) { return n; }).param("n").expose_to_scripts();
-    batch.enumeration<Mode>("demo.Mode").expose_to_scripts().value("Back", Mode::Back).value("Forward", Mode::Forward);
-    batch.value_type<Point>("demo.Point").expose_to_scripts().field("x", &Point::x).expose_to_scripts().meta("unit", "px");
-    batch.value_type<Drawing>("demo.Drawing").expose_to_scripts()
-        .field("groups", &Drawing::groups).expose_to_scripts();
+    Registration batch{Access::Api};
+    batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; }).param("a").param("b", std::int64_t{10});
+    batch.function("echo_unsigned", +[](std::uint64_t n) { return n; }).param("n");
+    batch.enumeration<Mode>("demo.Mode").value("Back", Mode::Back).value("Forward", Mode::Forward);
+    batch.value_type<Point>("demo.Point").field("x", &Point::x).meta("unit", "px");
+    batch.value_type<Drawing>("demo.Drawing")
+        .field("groups", &Drawing::groups);
     batch.function("demo.drawing", +[](const Groups& groups) { return Drawing{groups}; })
-        .param("groups").expose_to_scripts();
+        .param("groups");
     batch.function("demo.maybe", +[](std::optional<int> n) { return n; })
-        .param("n", Value(std::optional<int>{7})).expose_to_scripts();
+        .param("n", Value(std::optional<int>{7}));
     batch.object_type<Counter>("demo.Counter")
-        .expose_to_scripts()
-        .property("value", &Counter::read, &Counter::write).expose_to_scripts()
-        .property("current", &Counter::read).expose_to_scripts()
-        .method("add", &Counter::add).param("n", 1).expose_to_scripts()
-        .method("read", &Counter::read).on_current_thread().expose_to_scripts()
-        .method("hidden", &Counter::read);
+        .property("value", &Counter::read, &Counter::write)
+        .property("current", &Counter::read)
+        .method("add", &Counter::add).param("n", 1)
+        .method("read", &Counter::read).on_current_thread()
+        .method("hidden", &Counter::read).internal();
     using Counters = std::vector<std::weak_ptr<Counter>>;
-    batch.function("demo.counters", +[] { return Counters{counter}; }).expose_to_scripts();
+    batch.function("demo.counters", +[] { return Counters{counter}; });
     batch.function("demo.first", +[](const Counters& rows) -> std::optional<std::weak_ptr<Counter>> {
         if (rows.empty()) return std::nullopt;
         return rows.front();
-    }).param("rows").expose_to_scripts();
-    batch.function("demo.counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); }).expose_to_scripts();
-    batch.function("demo.point", +[](int x) { return Point{x}; }).param("x").expose_to_scripts();
-    batch.function("demo.copy", +[](Point p) { return p; }).param("p").expose_to_scripts();
-    batch.function("demo.nested.mode", +[](Mode m) { return m; }).param("mode", Mode::Back).meta("group", "test").expose_to_scripts();
-    batch.function("demo.mix", +[](int a, int b) { return a + b; }).param("a", 8).param("b").expose_to_scripts();
-    batch.function("demo.data", +[](Data value) { return value; }).param("value").expose_to_scripts();
+    }).param("rows");
+    batch.function("demo.counter", +[] { return runtime_registry().observe(std::weak_ptr(counter)); });
+    batch.function("demo.point", +[](int x) { return Point{x}; }).param("x");
+    batch.function("demo.copy", +[](Point p) { return p; }).param("p");
+    batch.function("demo.nested.mode", +[](Mode m) { return m; }).param("mode", Mode::Back).meta("group", "test");
+    batch.function("demo.mix", +[](int a, int b) { return a + b; }).param("a", 8).param("b");
+    batch.function("demo.data", +[](Data value) { return value; }).param("value");
     auto functions = registry.commit(std::move(batch));
     check(functions.ok(), "register sum");
     if (!functions.ok()) return 1;
@@ -322,8 +321,8 @@ assert 'sum' not in ce.__reflection__['functions']
 assert ce.ping('ok') == 'pong: ok'
 )py") == 0,
           "remove stale globals and namespaces");
-    Registration replacement;
-    replacement.function("sum", +[] { return 42; }).expose_to_scripts();
+    Registration replacement{Access::Api};
+    replacement.function("sum", +[] { return 42; });
     auto new_functions = registry.commit(std::move(replacement));
     check(new_functions.ok(), "re-register same name");
     Corona::Script::Python::refresh_dynamic_bindings();

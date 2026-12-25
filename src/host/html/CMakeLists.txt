@@ -23,7 +23,6 @@ target_include_directories(corona_html_service
 )
 target_link_libraries(corona_html_service PRIVATE
     corona::reflection
-    corona::events
     Horizon::logging
     ${CEF_LINK_LIBRARIES}
 )

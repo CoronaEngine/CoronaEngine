@@ -217,7 +217,8 @@ def loop():
         session = _EditorSession
         phase = editor._set_native_runtime_phase
 
-    with UiRpc(dispatch, game=game, reflection_factory=reflection_factory) as rpc:
+    revision = None if game else lambda: native.require().scene.revision()
+    with UiRpc(dispatch, game=game, reflection_factory=reflection_factory, scene_revision=revision) as rpc:
         # Only bootstrap information crosses the native boundary.
         os.environ["CORONA_UI_RPC"] = f"{rpc.port}:{rpc.token}"
         try:

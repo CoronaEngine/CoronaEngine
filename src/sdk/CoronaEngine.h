@@ -237,8 +237,8 @@ struct MechanicsDesc {
     float mass{1.0f};
     float restitution{0.8f};
     float damping{0.99f};
-    bool lock_linear[3]{};
-    bool lock_angular[3]{};
+    std::array<bool, 3> lock_linear{};
+    std::array<bool, 3> lock_angular{};
 };
 
 /// Runtime mechanics parameters. Unlike the create-time `MechanicsDesc` this has no header: it
@@ -248,8 +248,8 @@ struct MechanicsState {
     float mass{1.0f};
     float restitution{0.8f};
     float damping{0.99f};
-    bool lock_linear[3]{};
-    bool lock_angular[3]{};
+    std::array<bool, 3> lock_linear{};
+    std::array<bool, 3> lock_angular{};
 };
 
 /// One character-movement step. `velocity` is world-space (the engine walks the mesh directly);

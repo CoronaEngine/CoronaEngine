@@ -1,8 +1,11 @@
 #pragma once
 
+#include <entt/core/type_info.hpp>
+
 #include <deque>
 #include <ranges>
 
+#include "aggregate.h"
 #include "detail/invoker.h"
 #include "detail/container.h"
 
@@ -28,6 +31,8 @@ struct TypeDraft {
 class Registration {
    public:
     Registration() = default;
+    explicit Registration(Access access) : access_(access) {}
+    explicit Registration(AccessPolicy policy) : policy_(policy) {}
     Registration(const Registration&) = delete;
     Registration& operator=(const Registration&) = delete;
     Registration(Registration&& other) { swap(other); }
@@ -48,6 +53,28 @@ class Registration {
         } else {
             return declare<T>(std::move(name), TypeKind::Structure);
         }
+    }
+
+    template <class T>
+    static std::string type_name() {
+        const auto qualified = entt::type_name<T>::value();
+        return std::string(qualified.substr(qualified.find_last_of(": ") + 1));
+    }
+
+    // Only opt in aggregates whose complete public layout belongs to the API.
+    template <class T, class Fields = AggregateFields>
+    Registration& reflect(std::string name = type_name<T>(), const Metadata& field_defaults = {}) {
+        static_assert(std::is_aggregate_v<T> && std::is_class_v<T> && std::is_copy_constructible_v<T>);
+        static_assert(!std::ranges::view<T> && std::is_same_v<T, std::unwrap_reference_t<T>>);
+        value_type<T>(std::move(name));
+        auto& type = types_.back();
+        Fields::template each<T>([&](auto field) {
+            add_field<T, Fields>(std::string(field.name), field);
+        });
+        for (auto& field : type.info.fields)
+            field.metadata.insert(field_defaults.begin(), field_defaults.end());
+        current_ = &type.info;
+        return *this;
     }
 
     template <class T>
@@ -90,67 +117,13 @@ class Registration {
             error_ = "invalid field " + name;
             return *this;
         }
-        auto& type = types_.back();
-        detail::collect_containers<std::remove_cv_t<T>>(containers_);
-        type.field_types.emplace_back(typeid(T));
-        auto& field = type.info.fields.emplace_back();
-        field.name = std::move(name);
-        field.read = [member](const Value& v) -> Value { return v.get<C>().*member; };
-        if constexpr (std::is_assignable_v<T&, const T&>) {
-            field.write = [member](Value& v, const Value& x) {
-                C copy = v.get<C>();
-                copy.*member = detail::unpack<T>(x);
-                v = std::move(copy);
-            };
-        }
-        return select(field);
-    }
-
-    // Keep the SDK storage private while exposing a different, registered value type.
-    template <class C, class T, class Read, class Write>
-    Registration& mapped_field(std::string name, T C::* member, Read read, Write write) {
-        using Wire = std::remove_cvref_t<std::invoke_result_t<Read, const T&>>;
-        if (!matches<C>(TypeKind::Structure) || !member) {
-            error_ = "invalid mapped field " + name;
-            return *this;
-        }
-        auto& type = types_.back();
-        detail::collect_containers<Wire>(containers_);
-        type.field_types.emplace_back(typeid(Wire));
-        auto& field = type.info.fields.emplace_back();
-        field.name = std::move(name);
-        field.read = [member, read](const Value& v) -> Value { return read(v.get<C>().*member); };
-        field.write = [member, write](Value& v, const Value& x) {
-            C copy = v.get<C>();
-            write(copy.*member, x.get<Wire>());
-            v = std::move(copy);
-        };
-        return select(field);
-    }
-
-    template <class C, class T, class Wire = T>
-    Registration& optional_field(std::string name, std::optional<T> C::* member,
-                                 Wire (*encode)(const T&) = [](const T& x) { return x; },
-                                 T (*decode)(const Wire&) = [](const Wire& x) { return x; }) {
-        if (!encode || !decode) {
-            error_ = "invalid optional field " + name;
-            return *this;
-        }
-        return mapped_field(std::move(name), member,
-            [encode](const std::optional<T>& x) -> std::optional<Wire> {
-                if (x) return encode(*x);
-                return std::nullopt;
-            },
-            [decode](std::optional<T>& dest, const std::optional<Wire>& value) {
-                if (value) dest = decode(*value);
-                else dest.reset();
-            }).meta("nullable", true);
+        return add_field<C>(std::move(name), [member](auto& item) -> decltype(auto) { return (item.*member); });
     }
 
     template <class F>
     Registration& function(std::string name, F fn) {
         auto& f = functions_.emplace_back(bind(std::move(name), fn));
-        return select(f.info, &f);
+        return select(f.info, DeclarationKind::Function, &f);
     }
 
     Registration& function(std::string name, std::function<Value(const std::vector<Value>&)> fn,
@@ -163,7 +136,7 @@ class Registration {
         if (fn) f.invoke = [fn = std::move(fn)](void*, const std::vector<Value>& args) {
             return fn(args);
         };
-        return select(f.info, &f);
+        return select(f.info, DeclarationKind::Function, &f);
     }
 
     template <class F>
@@ -173,7 +146,7 @@ class Registration {
             return *this;
         }
         auto& f = types_.back().methods.emplace_back(bind(std::move(name), fn));
-        return select(f.info, &f);
+        return select(f.info, DeclarationKind::Method, &f);
     }
 
     template <class G, class S = std::nullptr_t>
@@ -189,7 +162,7 @@ class Registration {
             p.setter = bind(p.info.name, setter);
             if (p.setter->params.size() == 1) p.setter->params[0].name = "value";
         }
-        return select(p.info);
+        return select(p.info, DeclarationKind::Property);
     }
 
     Registration& param(std::string name, std::optional<Value> fallback = {}) {
@@ -217,17 +190,9 @@ class Registration {
         return *this;
     }
 
-    Registration& expose_to_scripts() {
+    Registration& internal() {
         if (current_)
-            current_->scripts = true;
-        else
-            error_ = "missing declaration";
-        return *this;
-    }
-
-    Registration& expose_to_editor() {
-        if (current_)
-            current_->editor = true;
+            current_->access = Access::Internal;
         else
             error_ = "missing declaration";
         return *this;
@@ -236,7 +201,45 @@ class Registration {
    private:
     friend class Registry;
 
+    template <class T, class Fields>
+    void dependency() {
+        if constexpr (requires { typename detail::Container<T>::Element; }) {
+            dependency<typename detail::Container<T>::Element, Fields>();
+        } else if constexpr (std::is_class_v<T> && std::is_aggregate_v<T>) {
+            pending_.emplace_back(typeid(T), +[](Registration& batch) { batch.reflect<T, Fields>(); });
+        }
+    }
+
+    template <class C, class Fields = void, class Project>
+    Registration& add_field(std::string name, Project project) {
+        using T = std::remove_reference_t<std::invoke_result_t<Project, C&>>;
+        using Adapter = std::conditional_t<std::is_void_v<Fields>, AggregateFields, Fields>;
+        using Wire = std::remove_cvref_t<decltype(Adapter::read(std::declval<const T&>()))>;
+        if constexpr (!std::is_void_v<Fields>) dependency<Wire, Fields>();
+        auto& type = types_.back();
+        detail::collect_containers<Wire>(containers_);
+        type.field_types.emplace_back(typeid(Wire));
+        auto& field = type.info.fields.emplace_back();
+        field.name = std::move(name);
+        field.read = [project](const Value& v) -> Value { return Adapter::read(project(v.get<C>())); };
+        if constexpr (std::is_assignable_v<T&, const T&>) {
+            field.write = [project](Value& v, const Value& x) {
+                C copy = v.get<C>();
+                Adapter::write(project(copy), detail::unpack<Wire>(x));
+                v = std::move(copy);
+            };
+        }
+        using Shape = detail::Container<Wire>;
+        if constexpr (requires { typename Shape::Element; }) {
+            if constexpr (Shape::kind == TypeKind::Optional) field.metadata.emplace("nullable", true);
+        }
+        return select(field, DeclarationKind::Field);
+    }
+
     void swap(Registration& other) {
+        std::swap(access_, other.access_);
+        std::swap(policy_, other.policy_);
+        pending_.swap(other.pending_);
         containers_.swap(other.containers_);
         types_.swap(other.types_);
         functions_.swap(other.functions_);
@@ -251,6 +254,9 @@ class Registration {
         return detail::bind_function(std::move(name), fn);
     }
 
+    Access access_ = Access::Internal;
+    AccessPolicy policy_ = nullptr;
+    std::deque<std::pair<std::type_index, void (*)(Registration&)>> pending_;
     std::vector<detail::ContainerDraft> containers_;
     std::deque<detail::TypeDraft> types_;
     std::deque<detail::FunctionDraft> functions_;
@@ -258,7 +264,10 @@ class Registration {
     detail::FunctionDraft* function_{};
     std::string error_;
 
-    Registration& select(Declaration& d, detail::FunctionDraft* f = nullptr) {
+    Registration& select(Declaration& d, DeclarationKind kind, detail::FunctionDraft* f = nullptr) {
+        const bool member = kind != DeclarationKind::Function && kind != DeclarationKind::Type;
+        const std::string_view owner = member ? std::string_view(types_.back().info.name) : std::string_view{};
+        d.access = policy_ ? policy_(kind, owner, d.name) : access_;
         current_ = &d;
         function_ = f;
         return *this;
@@ -275,7 +284,7 @@ class Registration {
         type.info.name = std::move(name);
         type.info.kind = kind;
         type.type = typeid(T);
-        return select(type.info);
+        return select(type.info, DeclarationKind::Type);
     }
 };
 

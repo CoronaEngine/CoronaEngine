@@ -1,6 +1,7 @@
 // Exercise the real V8 promise bridge without SDL, Python or a scene.
 #include <concurrency/thread_pool.h>
 #include <host/html/html_host.h>
+#include <host/html/dynamic_bridge.h>
 #include <host/html/html_service.h>
 #include <services/reflection/reflection.h>
 
@@ -36,19 +37,20 @@ Number work(Number id) {
 int main(int argc, char** argv) {
     using namespace Corona;
     if (auto rc = Html::initialize_for_process(argc, argv)) return *rc;
-    Reflection::Registration batch;
-    batch.function("work", &work).param("id").meta("js.async", true).expose_to_scripts();
-    batch.function("nextPage", +[]() -> Number { return ++page; }).expose_to_scripts();
-    batch.function("started", +[](Number id) { return blocked == id; }).param("id").expose_to_scripts();
-    batch.function("report", +[](Number id) { checkpoint = static_cast<int>(id); }).param("id").expose_to_scripts();
+    Reflection::Registration batch{Reflection::Access::Api};
+    batch.function("work", &work).param("id").meta("js.async", true);
+    batch.function("nextPage", +[]() -> Number { return ++page; });
+    batch.function("started", +[](Number id) { return blocked == id; }).param("id");
+    batch.function("report", +[](Number id) { checkpoint = static_cast<int>(id); }).param("id");
     batch.function("fail", +[](const std::string& error) {
         failed = true;
         std::fprintf(stderr, "JS: %s\n", error.c_str());
-    }).param("error").expose_to_scripts();
+    }).param("error");
     auto registration = Reflection::runtime_registry().commit(std::move(batch));
     auto service = Html::create_html_service();
     if (!registration.ok() || !service->start()) return 1;
     // A real local document can reload the same URL with a fresh V8 context.
+    Html::configure_page_bridge(ASYNC_SCRIPT_PAGE, {"work", "nextPage", "started", "report", "fail"});
     auto view = service->create_view({.url = ASYNC_SCRIPT_PAGE, .width = 64, .height = 64});
     for (int step = 1; step <= 3 && view && !failed; ++step) {
         const auto deadline = std::chrono::steady_clock::now() + 8s;

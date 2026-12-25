@@ -5,7 +5,7 @@
 
 namespace Corona::Reflection::detail {
 namespace {
-constexpr CallContext script{Source::Script};
+constexpr CallContext script{Access::Api};
 
 template <class Id>
 reflection_id id(Id value) {
