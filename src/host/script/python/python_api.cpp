@@ -510,7 +510,7 @@ void PythonAPI::enter_runtime() {
         CFW_LOG_CRITICAL("event=python.runtime.non_owner_thread");
     } else {
         runtime_coordinator_.set_execution_phase("waiting");
-        // UiSystem drains its command channel from the UI thread; queueing here
+        // WindowSystem drains its command channel from the UI thread; queueing here
         // (script thread) replaces the old synchronous publish path.
         Plugin::request_show_window();
         nanobind::gil_scoped_acquire gil;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cpu_ui_frame.h"
+#include "image/image_source.h"
 
 #include <mutex>
 #include <optional>
@@ -67,6 +68,14 @@ class CpuFrameReader {
 
    private:
     friend class CpuFrameMailbox;
+    friend class ImageReader;
+    static CpuFrameReader claim(std::shared_ptr<CpuFrameDetail::CpuFrameSlot> slot) {
+        if (!slot) return {};
+        std::lock_guard lock(slot->mutex);
+        if (!slot->view || slot->closed || slot->bound) return {};
+        slot->bound = true;
+        return CpuFrameReader(std::move(slot));
+    }
     explicit CpuFrameReader(std::shared_ptr<CpuFrameDetail::CpuFrameSlot> slot) : slot_(std::move(slot)) {}
     std::shared_ptr<CpuFrameDetail::CpuFrameSlot> slot_;
 };
@@ -78,12 +87,8 @@ class CpuFrameMailbox {
     CpuFrameMailbox& operator=(const CpuFrameMailbox&) = delete;
     ~CpuFrameMailbox() { close(); }
 
-    [[nodiscard]] CpuFrameReader acquire_reader() {
-        std::lock_guard lock(slot_->mutex);
-        if (!slot_->view || slot_->closed || slot_->bound) return {};
-        slot_->bound = true;
-        return CpuFrameReader(slot_);
-    }
+    [[nodiscard]] ImageSource source() const { return ImageSource(slot_); }
+    [[nodiscard]] CpuFrameReader acquire_reader() { return CpuFrameReader::claim(slot_); }
 
     // Standalone clients can consume the same slot only while it is unbound.
     [[nodiscard]] CpuFrameRef take_unbound() {

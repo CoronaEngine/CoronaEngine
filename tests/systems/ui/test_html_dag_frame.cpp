@@ -2,11 +2,12 @@
 #include <core/engine_extensions.h>
 #include <core/gpu_audit.h>
 #include <host/html/html_host.h>
-#include <host/html/html_panel_content.h>
 #include <host/html/html_service.h>
 #include <host/html/html_system.h>
 #include <host/ui/sdl/sdl_window_manager.h>
 #include <host/ui/ui_host.h>
+#include <host/ui/window_system.h>
+#include <services/host_services/input_queue.h>
 #include <systems/display/display_system.h>
 
 #include <windows.h>
@@ -38,13 +39,130 @@ void await(Predicate ready, Poll poll, const char* message) {
         std::this_thread::sleep_for(1ms);
     }
 }
+void exercise_windows(EngineRuntime& engine, Html::HtmlService& service, std::string_view mode) {
+    auto* systems = engine.system_manager();
+    auto html = std::dynamic_pointer_cast<Html::HtmlSystem>(systems->get_system("HTML"));
+    auto native = std::dynamic_pointer_cast<Systems::WindowSystem>(systems->get_system("UI"));
+    auto& windows = Systems::UI::SdlWindowManager::instance();
+    const auto main = windows.find_by_surface(windows.main_surface())->key();
+    check(html && native && main, "missing native or HTML owner");
+    const auto other = native->create_window("Second page", 384, 288);
+    const auto first = html->view_for(main), second = html->view_for(other);
+    check(other && other != main && first && second && first != second, "windows did not get independent views");
+    const auto pump = [&] { check(engine.pump_ui() && native->is_running(), "main window unexpectedly closed"); };
+    if (mode == "--two-windows") {
+        auto display = std::dynamic_pointer_cast<Systems::DisplaySystem>(systems->get_system("Display"));
+        std::uint64_t previous_revision = 0;
+        const auto presented = [&](WindowKey key, UiViewId view, std::uint32_t width) {
+            const auto sample = display->try_layer_receipt(key, LayerId::Second);
+            if (!sample || html->view_for(key) != view || sample->last.width != width ||
+                !sample->presented || sample->presented != sample->last.sequence) return false;
+            if (view == second) previous_revision = sample->binding_revision;
+            return view == first || view == second || sample->binding_revision > previous_revision;
+        };
+        await([&] { return presented(main, first, 640) && presented(other, second, 384); },
+              pump, "independent pages did not reach both swapchains");
+        systems->pause_all();
+        check(SDL_SetWindowSize(windows.find(other)->window, 432, 312), "secondary resize failed");
+        await([&] { return presented(other, second, 432) && presented(main, first, 640); },
+              pump, "secondary geometry changed the primary or stalled while paused");
+        html->detach_page(other);
+        check(!html->view_for(other) && !service.post(second, Html::Invalidate{}), "retired view accepted input");
+        check(html->attach_page(other), "replacement failed");
+        const auto replacement = html->view_for(other);
+        check(replacement && replacement != second && html->attach_page(other) &&
+              html->view_for(other) == replacement, "two live views for one window");
+        await([&] { return presented(other, replacement, 432); }, pump, "replacement never displayed");
+        // A browser can still be opening when its native parent is closed.
+        for (int i = 0; i < 3; ++i) {
+            const auto transient = native->create_window("Close before paint", 192, 128);
+            check(transient && native->close_window(transient), "early close failed");
+            await([&] { return !windows.find(transient); }, pump, "early close left an orphaned window");
+        }
+        systems->resume_all();
+    } else {
+        // Real CEF pages without a presentation module. No implicit reader
+        // may claim either mailbox. Probe the page's own response to SDL.
+        const auto color = [&](UiViewId view, unsigned channel) {
+            const auto frame = service.take_latest_frame(view);
+            if (!frame || frame->height < 40 || frame->width < 40) return false;
+            const auto offset = 4 * (frame->width * (frame->height - 16) + 8);
+            return frame->bgra[offset + channel] == 255 && frame->bgra[offset + 3] == 255 &&
+                   frame->bgra[offset + ((channel + 1) % 3)] == 0 && frame->bgra[offset + ((channel + 2) % 3)] == 0;
+        };
+        const auto expect = [&](UiViewId view, unsigned channel, const char* message) {
+            check(service.post(view, Html::Invalidate{}), "redraw failed");
+            await([&] { return color(view, channel); }, pump, message);
+        };
+        const auto click = [&](WindowKey target, int x) {
+            SDL_Event e{};
+            e.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            e.button.windowID = target.id;
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.down = true;
+            e.button.clicks = 1;
+            e.button.x = static_cast<float>(x);
+            e.button.y = 19;
+            check(SDL_PushEvent(&e), "press enqueue failed");
+            e.type = SDL_EVENT_MOUSE_BUTTON_UP;
+            e.button.down = false;
+            check(SDL_PushEvent(&e), "release enqueue failed");
+            pump();
+        };
+        expect(first, 0, "missing primary CPU page");
+        expect(second, 0, "missing secondary CPU page");
+        const bool player = mode == "--player-input";
+        Host::set_game_input_mode(player ? 0 : 2);
+        (void)Host::drain_input_events();
+        click(other, 53);
+        expect(second, 2, "secondary click did not reach its document");
+        expect(first, 0, "secondary click also reached the primary");
+        click(main, 37);
+        const auto game = Host::drain_input_events();
+        unsigned presses = 0;
+        for (const auto& input : game) if (input.kind == "mouse" && input.event == "down") {
+            check(input.x == 37, "secondary entered the gameplay queue");
+            ++presses;
+        }
+        check(presses == 1, "primary game input missing or duplicated");
+        if (player) {
+            expect(first, 0, "gameplay input leaked to HTML");
+            Host::set_game_input_mode(1);
+            click(main, 37);
+        }
+        expect(first, 2, "menu or editor Stop was unreachable");
+        SDL_Event key{};
+        key.type = SDL_EVENT_KEY_DOWN;
+        key.key.windowID = main.id;
+        key.key.key = SDLK_R;
+        key.key.scancode = SDL_SCANCODE_R;
+        key.key.down = true;
+        check(SDL_PushEvent(&key), "reload key enqueue failed");
+        pump();
+        expect(first, 1, "primary document failed to reload");
+        expect(second, 2, "primary navigation affected the other document");
+        Host::set_game_input_mode(0);
+    }
+    SDL_Event close{};
+    close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    close.window.windowID = other.id;
+    check(SDL_PushEvent(&close), "close enqueue failed");
+    await([&] { return !windows.find(other); }, pump, "secondary did not retire");
+    check(html->view_for(main) == first && !html->view_for(other) && !native->close_window(other) &&
+          service.post(first, Html::Invalidate{}), "secondary close affected the main page");
+    engine.shutdown();
+    check(!windows.main_surface(), "main surface survived shutdown");
+}
+
 void exercise(EngineRuntime& engine, std::string_view mode) {
     const bool with_scene = mode == "--with-scene";
     auto service = Html::create_html_service();
-    check(Html::register_engine_module(service), "HTML registration failed");
-    check(Systems::UI::register_engine_module(Html::create_panel_content(service, HTML_DAG_PAGE)),
+    check(Html::register_engine_module(service, HTML_DAG_PAGE), "HTML registration failed");
+    check(Systems::UI::register_engine_module(),
           "UI registration failed");
-    auto systems = kEngineSystemHtml | kEngineSystemUi | kEngineSystemDisplay;
+    auto systems = kEngineSystemHtml | kEngineSystemUi;
+    const bool input = mode == "--window-input" || mode == "--player-input";
+    if (!input) systems |= kEngineSystemDisplay;
     if (with_scene) systems |= kEngineSystemOptics | kEngineSystemGeometry | kEngineSystemMechanics;
     check(engine.initialize({.systems = systems}), "initialization failed");
     if (mode == "--cancel-start") {
@@ -63,29 +181,36 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     }
     check(engine.start(), "start failed");
     verify_process();
+    if (input || mode == "--two-windows") {
+        exercise_windows(engine, *service, mode);
+        return;
+    }
     auto* manager = engine.system_manager();
     check(manager && manager->dag_enabled(), "missing DAG");
     auto display = std::dynamic_pointer_cast<Systems::DisplaySystem>(manager->get_system("Display"));
     auto& windows = Systems::UI::SdlWindowManager::instance();
     auto* surface = windows.main_surface();
     check(display && surface, "missing Display or SDL surface");
-    Systems::Detail::CpuFrameReceipt latest_receipt{};
+    const auto key = windows.find_by_surface(surface)->key();
+    ImageReceipt latest_receipt{};
     auto receipt = [&] {
-        if (auto sample = display->try_cpu_frame_receipt(surface)) latest_receipt = *sample;
+        if (auto sample = display->try_layer_receipt(key, LayerId::Second)) latest_receipt = *sample;
         return latest_receipt;
     };
-    // Service native OS messages for window creation. Do not run UiSystem,
+    // Service native OS messages for window creation. Do not run WindowSystem,
     // a CEF pump or any frame-forwarding code on the main thread.
     const auto native_only = [] { SDL_PumpEvents(); };
     await([&] { return receipt().presented > 0; }, native_only, "no direct HTML -> DAG delivery");
     const auto first = receipt();
     check(first.consumer != std::this_thread::get_id() && first.last.width > 0 && first.last.height > 0 &&
           first.bytes >= std::uint64_t(first.last.width) * first.last.height * 4, "invalid DAG receipt");
-    check(!service->acquire_frame_reader(first.last.view), "two consumers on the same view");
+    const auto html = std::dynamic_pointer_cast<Html::HtmlSystem>(manager->get_system("HTML"));
+    const auto view = html->view_for(key);
+    check(view && !service->acquire_frame_reader(view), "two consumers on the same view");
     check(first.uploaded && first.presented <= first.uploaded && first.uploads <= first.count, "bad upload sequence");
     manager->pause_all();
     const auto before = Gpu::Audit::snapshot();
-    check(service->post(first.last.view, Html::Invalidate{}), "redraw refused");
+    check(service->post(view, Html::Invalidate{}), "redraw refused");
     await([&] { return receipt().presented > first.last.sequence; }, native_only, "no present while paused");
     const auto after = Gpu::Audit::snapshot();
     check(after.ticks && after.ui_upload_bytes > before.ui_upload_bytes && after.presents > before.presents &&
@@ -135,7 +260,7 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     const auto stopped = Gpu::Audit::snapshot();
     check((with_scene || !stopped.off_dag_submits) && !stopped.off_dag_presents,
           "host submitted display work during resize or teardown");
-    const auto retired = display->try_cpu_frame_receipt(surface);
+    const auto retired = display->try_layer_receipt(key, LayerId::Second);
     check(retired && !retired->count && !windows.main_surface(), "surface not retired");
     verify_process();
 }

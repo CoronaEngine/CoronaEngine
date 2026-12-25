@@ -39,14 +39,10 @@ void run_tick_boundary_work() {
 
 bool engine_systems_valid(std::uint32_t systems) noexcept {
     // The dependencies the DAG relies on. Each one is real: Optics reads the geometry soup that
-    // Geometry builds, Display consumes Optics or UI images, and both Geometry and Acoustics read the
+    // Geometry builds, and both Geometry and Acoustics read the
     // transforms and bodies Mechanics produces.
     if ((systems & kEngineSystemOptics) != 0 && (systems & kEngineSystemGeometry) == 0) {
         return false;  // Optics needs Geometry
-    }
-    if ((systems & kEngineSystemDisplay) != 0 && (systems & kEngineSystemOptics) == 0 &&
-        (systems & kEngineSystemUi) == 0) {
-        return false;  // A UI-only runtime can supply HTML frames without a scene.
     }
     if ((systems & kEngineSystemGeometry) != 0 && (systems & kEngineSystemMechanics) == 0) {
         return false;  // Geometry needs Mechanics

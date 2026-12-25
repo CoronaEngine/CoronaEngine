@@ -118,22 +118,23 @@ def test_ui_module_does_not_reach_script_or_html():
         assert token not in cmake, f"the UI module still owns {token}"
 
 
-def test_panel_contract_is_independent_of_both_backends():
-    panels = REPO_ROOT / "src/host/panels"
-    assert (panels / "panel_input.h").is_file()
-    assert (panels / "panel_geometry.h").is_file()
-    assert (panels / "panel_content.h").is_file()
-    found = _violations(
-        panels,
-        ("ui/", "html/", "html_", "cef/", "cef_", "SDL", "imgui", "vulkan/", "game_launch.h"),
-    )
-    assert not found, "panel contract includes backend code:\n" + "\n".join(found)
+def test_window_and_image_events_are_backend_independent():
+    common = REPO_ROOT / "src/systems/common"
+    messages = list(_files(common / "window"))
+    messages += [common / "image" / name for name in ("presentation_events.h", "image_source.h")]
+    for path in messages:
+        for include in _includes(path):
+            assert not any(token in include for token in (
+                "host/", "SDL", "cef/", "horizon/", "vulkan/", "core/gpu.h",
+                "systems/display", "systems/optics", "image_reader.h", "published_image.h",
+            )), (path, include)
+    assert not list(_files(REPO_ROOT / "src/host/panels"))
 
 
-def test_sdl_input_router_is_independent_of_presentation():
+def test_window_input_is_independent_of_presentation():
     ui = REPO_ROOT / "src/host/ui"
     for name in (
-        "input_router.h", "input_router.cpp", "sdl/sdl_utils.h", "sdl/sdl_utils.cpp",
+        "window_input.h", "window_input.cpp", "sdl/sdl_utils.h", "sdl/sdl_utils.cpp",
         "sdl/sdl_window_geometry.h", "sdl/sdl_window_geometry.cpp",
     ):
         for include in _includes(ui / name):
@@ -151,17 +152,19 @@ def test_sdl_shell_does_not_render():
     ui = REPO_ROOT / "src/host/ui"
     found = _violations(ui, (
         "imgui", "vulk/", "vulkan/", "core/gpu.h", "horizon/gfx/",
-        "systems/display/display_system", "systems/display/display_frame_commands",
+        "systems/display/", "systems/optics/", "systems/common/image/",
+        "cpu_frame_mailbox.h", "cpu_ui_frame.h", "host/panels",
     ))
     assert not found, "SDL UI includes renderer code:\n" + "\n".join(found)
     for name in ("imgui", "vulk", "shaders"):
         assert not (ui / name).exists(), f"obsolete UI backend {name} reintroduced"
-    panel_contract = _text(REPO_ROOT / "src/host/panels/panel_content.h")
-    assert "acquire_frame_reader" in panel_contract and "take_latest_frame" not in panel_contract
     for path in _files(ui):
-        assert "take_latest(" not in _text(path), f"{path} consumes frames on the main thread"
+        assert not re.search(
+            r"\b(UiViewId|CpuFrameReader|DisplaySystem|OpticsSystem|PanelManager|PanelContent|ImageSource)\b",
+            _text(path),
+        ), path
     cmake = _text(ui / "CMakeLists.txt").lower()
-    for token in ("imgui", "vulkan", "corona-gpu-runtime", "corona::system::display", "horizon::horizon"):
+    for token in ("imgui", "vulkan", "corona-gpu-runtime", "corona::system::display", "corona_image_reader", "horizon::horizon"):
         assert token not in cmake, f"SDL UI links {token}"
 
 
@@ -192,6 +195,7 @@ def test_html_service_is_independent_of_native_ui():
         "corona::system::",
         "corona::engine",
         "corona_ui_system",
+        "corona_image_reader",
         "corona-gpu-runtime",
         "corona::imgui",
         "SDL3::",
@@ -320,9 +324,24 @@ def test_scene_bridge_is_sdk_only():
         assert token not in cmake, f"the scene bridge links {token}"
 
 
-def test_display_does_not_include_ui_headers():
-    found = _violations(REPO_ROOT / "src/systems/display", ("host/ui",))
-    assert not found, "Display includes UI headers:\n" + "\n".join(found)
+def test_display_and_image_producers_are_independent():
+    display = REPO_ROOT / "src/systems/display"
+    found = _violations(display, (
+        "host/", "optics/", "vision/", "cef/", "SDL", "cpu_frame_mailbox.h", "cpu_ui_frame.h",
+    ))
+    for producer in ("src/host/html", "src/systems/optics"):
+        root = REPO_ROOT / producer
+        found.extend(_violations(root, ("display/", "display_system.h")))
+        assert "corona::system::display" not in _text(root / "CMakeLists.txt")
+    assert not found, "producer or display references its peer:\n" + "\n".join(found)
+    for path in _files(display):
+        assert not re.search(
+            r"\b(OpticsSystem|HtmlSystem|HtmlService|UiViewId|CpuFrameReader|CameraDevice|get_system)\b",
+            _text(path),
+        ), path
+    cmake = _text(display / "CMakeLists.txt")
+    for token in ("corona::system::optics", "corona::system::ui", "corona::html", "corona_html_service"):
+        assert token not in cmake, token
 
 
 def test_core_library_does_not_link_optional_host_modules():

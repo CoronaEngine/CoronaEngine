@@ -16,7 +16,7 @@ void record_tick_boundary() noexcept;
 /// 边界工作：记录计数 + 应用结构/场景/力学结构/环境四条命令队列。
 void run_tick_boundary_work();
 
-/// 系统集合的依赖校验（Optics 需要 Geometry，Display 需要 Optics，等）。
+/// 系统集合的依赖校验（Optics 需要 Geometry，Geometry 和 Acoustics 需要 Mechanics）。
 bool engine_systems_valid(std::uint32_t systems) noexcept;
 
 }  // namespace Corona

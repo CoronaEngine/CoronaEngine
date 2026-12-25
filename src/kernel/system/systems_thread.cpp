@@ -28,7 +28,7 @@ using Clock = std::chrono::steady_clock;
 
 thread_local DagObserver current_observer{};
 
-/// 每这么多 tick 打一次逐节点统计：120Hz 下约 5s，与 UiSystem 的 [UI/Frame] 节奏对齐
+/// 每这么多 tick 打一次逐节点统计：120Hz 下约 5s，与 WindowSystem 的 [UI/Frame] 节奏对齐
 constexpr std::uint64_t kStatsReportTicks = 600;
 /// 同一个节点连续失败多少 tick 后升级成 ERROR（120Hz 下约 2.5s）
 constexpr std::uint64_t kNodeFailureEscalationTicks = 300;

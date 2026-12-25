@@ -1,14 +1,9 @@
 #pragma once
 
-#include <systems/common/cpu_ui_frame.h>
-
-#include <cstdint>
 #include <string>
 #include <variant>
 
-namespace Corona::Panels {
-
-using ViewId = UiViewId;
+namespace Corona::WindowInput {
 
 // Value payloads only. No borrowed text, device handles or provider-specific flags.
 struct Modifiers {
@@ -27,7 +22,7 @@ struct Modifiers {
 struct Focus { bool focused; };
 struct CaptureLost {};
 
-// Pointer coordinates are in view-local logical pixels, including during a drag.
+// Pointer coordinates are in window-local logical pixels, including during a drag.
 struct Mouse {
     int x;
     int y;
@@ -60,12 +55,7 @@ struct Composition {
 
 using Input = std::variant<Focus, CaptureLost, MouseMove, MouseClick, MouseWheel, Key, Text, Composition>;
 
-// Only input is exposed to the router. A rejected gesture can be cancelled
-// with CaptureLost and Focus{false}, even under queue pressure.
-class InputSink {
-   public:
-    virtual ~InputSink() = default;
-    virtual bool post_input(ViewId view, Input input) = 0;
-};
+enum class Cursor { Default, Text, Link, Move, Crosshair, Wait, ResizeNS, ResizeEW, Hidden };
+struct Rect { int x{}, y{}, width{}, height{}; };
 
-}  // namespace Corona::Panels
+}  // namespace Corona::WindowInput

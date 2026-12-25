@@ -3,9 +3,29 @@
 #include <core/shared_data_hub.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 
 namespace Corona::Systems {
+
+struct CameraPresentation {
+    std::uint32_t x{}, y{}, width{}, height{};
+    bool explicit_rect{};
+    bool operator==(const CameraPresentation&) const = default;
+};
+
+// Keep explicit placement even when the viewport currently fills the texture.
+[[nodiscard]] inline CameraPresentation camera_presentation(
+    const CameraDevice& camera, std::uint32_t width, std::uint32_t height) {
+    if (!camera.viewport_rect_active || camera.view_open ||
+        camera.view_width <= 0 || camera.view_height <= 0) {
+        return {0, 0, width, height, false};
+    }
+    return {static_cast<std::uint32_t>(std::max(camera.view_x, 0)),
+            static_cast<std::uint32_t>(std::max(camera.view_y, 0)),
+            static_cast<std::uint32_t>(camera.view_width),
+            static_cast<std::uint32_t>(camera.view_height), true};
+}
 
 // Called by the Optics owner. A retained authority also rejects a drained
 // command if its numeric storage address has since been reused by a new scene.
@@ -19,7 +39,7 @@ inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraStateUp
     {
         auto camera = Corona::Ecs::try_get<Corona::CameraDevice>(update.camera_handle);
         if (!camera) return false;
-        camera->surface = update.surface;
+        camera->window = update.window;
         camera->follows_default_surface = false;
         camera->view_open = update.view_open;
         camera->viewport_rect_active = true;
@@ -31,20 +51,20 @@ inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraStateUp
         camera->height = static_cast<std::uint32_t>(std::max(update.render_height, 1));
         camera->aspect = static_cast<float>(camera->width) / static_cast<float>(camera->height);
     }
-    if (update.surface && !update.view_open) {
+    if (update.window && !update.view_open) {
         // The live embedded viewport owns this surface. A retired command must
         // never detach another camera, even when its old handle no longer exists.
         std::vector<std::uintptr_t> obsolete;
         for (auto camera_it = storage.cbegin(); camera_it != storage.cend(); ++camera_it) {
             const auto handle = camera_it.id();
             const auto& camera = *camera_it;
-            if (handle != update.camera_handle && camera.surface == update.surface && !camera.view_open)
+            if (handle != update.camera_handle && camera.window == update.window && !camera.view_open)
                 obsolete.push_back(handle);
         }
         for (const auto handle : obsolete) {
             if (auto camera = Corona::Ecs::try_get<Corona::CameraDevice>(handle)) {
-                if (camera->surface == update.surface && !camera->view_open) {
-                    camera->surface = nullptr;
+                if (camera->window == update.window && !camera->view_open) {
+                    camera->window = {};
                     camera->follows_default_surface = false;
                 }
             }

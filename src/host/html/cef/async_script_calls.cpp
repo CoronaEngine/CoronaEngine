@@ -65,7 +65,7 @@ void settle(RequestId id, CallResult result) {
 }
 
 // One FIFO consumer preserves mutation order and bounds pool usage to one
-// background task even when multiple panels create cameras concurrently.
+// background task even when multiple pages create cameras concurrently.
 void drain() {
     for (;;) {
         Request request;

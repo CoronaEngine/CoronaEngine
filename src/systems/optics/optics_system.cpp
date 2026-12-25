@@ -1,4 +1,3 @@
-#include <systems/display/display_frame_commands.h>
 #include <systems/acoustics/acoustics_commands.h>
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/optics/environment_commands.h>
@@ -206,34 +205,6 @@ struct OverlayDraw {
     ktm::fmat4x4 model;
 };
 
-struct ImagePixelExtent {
-    uint32_t width = 0;
-    uint32_t height = 0;
-};
-
-struct OpticsEventViewport {
-    uint32_t x = 0;
-    uint32_t y = 0;
-    uint32_t width = 0;
-    uint32_t height = 0;
-};
-
-[[nodiscard]] OpticsEventViewport optics_event_viewport(
-    const Corona::CameraDevice& camera,
-    const ImagePixelExtent& presented_extent) {
-    if (!camera.viewport_rect_active || camera.view_open ||
-        camera.view_width <= 0 || camera.view_height <= 0) {
-        return {0, 0, presented_extent.width, presented_extent.height};
-    }
-
-    return {
-        static_cast<uint32_t>(std::max(camera.view_x, 0)),
-        static_cast<uint32_t>(std::max(camera.view_y, 0)),
-        static_cast<uint32_t>(std::max(camera.view_width, 1)),
-        static_cast<uint32_t>(std::max(camera.view_height, 1)),
-    };
-}
-
 [[nodiscard]] std::array<float, 16> upload_value(const ktm::fmat4x4& value) {
     std::array<float, 16> upload;
     static_assert(sizeof(upload) == sizeof(value));
@@ -263,8 +234,9 @@ std::vector<Corona::CameraStateUpdateCommand> apply_pending_camera_state_updates
             }
             if (Corona::has_camera_state_field(
                     update.fields, Corona::CameraStateUpdateField::Surface)) {
-                camera->surface = update.surface;
+                camera->window = update.window;
                 camera->follows_default_surface = false;
+                camera->viewport_rect_active = false;
             }
             if (Corona::has_camera_state_field(
                     update.fields, Corona::CameraStateUpdateField::Size)) {
@@ -698,21 +670,22 @@ void prepare_enabled_denoiser_for_runtime_switch(vision::Pipeline& pipeline) {
 void apply_pending_default_surface_camera_update() {
     auto& hub = Corona::SharedDataHub::instance();
     const auto update = hub.default_surface();
-    if (!update || update->surface == nullptr) return;
-    // Scanned every frame instead of only when the surface version changes: a camera created
-    // after the host published its main surface still has to be bound to it, otherwise a scene
-    // created at runtime renders into nothing. The loop is a handful of cameras.
+    // Re-evaluate the active camera even if the extent did not change. A
+    // camera that lost the default route must not keep drawing into it.
     for (const auto& scene : Corona::all_scenes()) {
-        if (!scene.enabled) continue;
-        auto camera = Corona::find_camera(select_scene_camera_handle(scene));
-        if (!camera || !camera->follows_default_surface ||
-            (camera->surface && camera->surface != update->surface)) {
-            continue;
+        const auto selected = scene.enabled ? select_scene_camera_handle(scene) : 0;
+        for (const auto handle : scene.camera_handles) {
+            auto* camera = Corona::find_camera(handle);
+            if (!camera || !camera->follows_default_surface) continue;
+            if (!update || handle != selected) {
+                camera->window = {};
+                continue;
+            }
+            camera->window = update->window;
+            camera->width = update->width;
+            camera->height = update->height;
+            camera->aspect = static_cast<float>(update->width) / static_cast<float>(update->height);
         }
-        camera->surface = update->surface;
-        camera->width = update->width;
-        camera->height = update->height;
-        camera->aspect = static_cast<float>(update->width) / static_cast<float>(update->height);
     }
 }
 
@@ -805,7 +778,7 @@ void add_vision_media_feedback(vision::DataWrap& settings, std::size_t imported_
             auto camera =
                 Corona::find_camera(camera_handle);
             if (!camera ||
-                (camera->surface == nullptr && (!pending_capture || !pending_capture(camera_handle)))) {
+                (!camera->window && (!pending_capture || !pending_capture(camera_handle)))) {
                 continue;
             }
 
@@ -1437,7 +1410,7 @@ void OpticsSystem::evict_idle_vision_runtimes(uint64_t frame_index) {
             runtime->view_denoise_states.begin(), runtime->view_denoise_states.end(),
             [](const auto& view) {
                 auto camera = Corona::find_camera(view.first);
-                return camera && camera->surface != nullptr;
+                return camera && bool(camera->window);
             });
         if (has_open_view) {
             ++it;
@@ -1603,14 +1576,14 @@ void OpticsSystem::evict_idle_ui_view_resources(uint64_t frame_index) {
     }
 }
 
-OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(void* surface,
+OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(WindowKey window,
                                                                         uint32_t width,
                                                                         uint32_t height,
                                                                         uint64_t frame_index) {
     width = std::max(width, 1u);
     height = std::max(height, 1u);
 
-    auto& target = surface_targets_[surface];
+    auto& target = surface_targets_[window];
 
     // Allocate one ImageStorage slot when this surface first needs an output.
     if (target.image_handle == 0) {
@@ -1629,6 +1602,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(void* su
         if (target.image_handle != 0) {
             if (auto image_device =
                     Corona::SharedDataHub::instance().image_write(target.image_handle)) {
+                if (image_device->submit_receipt.serial) hardware_->executor.wait_idle(image_device->submit_receipt);
                 if (image_device->consumed_receipt.serial != 0) {
                     hardware_->executor.wait_idle(image_device->consumed_receipt);
                 }
@@ -1697,6 +1671,11 @@ void OpticsSystem::release_surface_target(SurfaceRenderTarget& target) {
     }
     // Invalidate cached Display layers and snapshots before waiting. An entered
     // frame keeps its image access until its final consumed receipt is written.
+    if (target.bound_window) {
+        (void)PresentationEvents::instance().submit(LayerBindingChanged{
+            target.bound_window, LayerId::First, ++binding_revision_, {}});
+        target.bound_window = {};
+    }
     target.published_image.retire().wait();
     auto& storage = Corona::SharedDataHub::instance();
     {
@@ -1740,7 +1719,58 @@ bool OpticsSystem::initialize(Kernel::ISystemContext* ctx) {
         return false;
     }
 
+    subscribe_windows();
     return true;
+}
+
+bool OpticsSystem::set_camera_window(EntityId camera, WindowKey window) {
+    if (!camera) return false;
+    std::lock_guard lock(window_mutex_);
+    if (window && !active_windows_.contains(window)) return false;
+    CameraStateUpdateCommand command{};
+    command.camera_handle = camera;
+    command.fields = CameraStateUpdateField::Surface;
+    command.window = window;
+    SharedDataHub::instance().enqueue_camera_state_update(std::move(command));
+    return true;
+}
+
+void OpticsSystem::window_opened(const WindowInfo& window) {
+    std::lock_guard lock(window_mutex_);
+    active_windows_.emplace(window.key, window.geometry);
+    const auto& g = window.geometry;
+    if (window.primary && g.pixel_width > 0 && g.pixel_height > 0)
+        SharedDataHub::instance().set_default_surface(window.key, g.pixel_width, g.pixel_height);
+}
+
+void OpticsSystem::window_changed(const WindowInfo& window) {
+    std::lock_guard lock(window_mutex_);
+    auto it = active_windows_.find(window.key);
+    if (it == active_windows_.end()) return;
+    const auto& g = window.geometry;
+    const auto old = std::exchange(it->second, g);
+    if (window.primary && g.pixel_width > 0 && g.pixel_height > 0 &&
+        (old.pixel_width != g.pixel_width || old.pixel_height != g.pixel_height))
+        SharedDataHub::instance().set_default_surface(window.key, g.pixel_width, g.pixel_height);
+}
+
+void OpticsSystem::window_closing(WindowKey key, WindowClose&) {
+    // Publication and close use the same gate. Rendering never borrows a
+    // native handle, so the owner need not wait for the next simulation tick.
+    std::lock_guard lock(window_mutex_);
+    active_windows_.erase(key);
+    SharedDataHub::instance().clear_default_surface(key);
+}
+
+void OpticsSystem::retire_closed_windows() {
+    for (auto it = surface_targets_.begin(); it != surface_targets_.end();) {
+        {
+            std::lock_guard lock(window_mutex_);
+            if (active_windows_.contains(it->first)) { ++it; continue; }
+        }
+        release_surface_target(it->second);
+        it = surface_targets_.erase(it);
+    }
 }
 
 void apply_pending_optics_updates() {
@@ -1767,6 +1797,23 @@ void OpticsSystem::apply_camera_and_transform_updates() {
     // Explicit viewport/state commands take precedence over default surface size.
     apply_pending_default_surface_camera_update();
     const auto state_updates = apply_pending_camera_state_updates();
+    // Delayed target commands cannot restore a retired generation.
+    {
+        std::lock_guard lock(window_mutex_);
+        for (const auto& scene : Corona::all_scenes())
+            for (const auto handle : scene.camera_handles) {
+                auto* camera = Corona::find_camera(handle);
+                if (!camera || camera->follows_default_surface || !camera->window) continue;
+                const auto it = active_windows_.find(camera->window);
+                if (it == active_windows_.end()) {
+                    camera->window = {};
+                } else if (!camera->viewport_rect_active && it->second.drawable()) {
+                    camera->width = it->second.pixel_width;
+                    camera->height = it->second.pixel_height;
+                    camera->aspect = static_cast<float>(camera->width) / camera->height;
+                }
+            }
+    }
     apply_pending_camera_moves();
     apply_pending_transform_updates();
     apply_pending_camera_releases();
@@ -1778,6 +1825,7 @@ void OpticsSystem::apply_camera_and_transform_updates() {
 }
 
 void OpticsSystem::update() {
+    retire_closed_windows();
     // The tick boundary already applied global environment updates. Optics scalar commands are
     // consumed here, before this node starts any render work for the tick.
     apply_pending_optics_updates();
@@ -1841,7 +1889,7 @@ OpticsSystem::RenderFramePlan OpticsSystem::build_render_frame_plan() {
             auto camera = Corona::find_camera(handle);
             if (!camera) continue;
             plan.has_cameras = true;
-            if (!camera->surface && !has_pending_screenshot(handle)) continue;
+            if (!camera->window && !has_pending_screenshot(handle)) continue;
             if (!scheduled.insert(handle).second) continue;
             plan.views.push_back({scene_handle, handle, camera->vision_render_mode, camera_uses_vision_media(*camera)});
         }
@@ -1859,7 +1907,7 @@ std::optional<OpticsSystem::LockedRenderView> OpticsSystem::lock_render_view(
             scene->camera_handles.end()) return std::nullopt;
     auto camera = Corona::find_camera(view.camera_handle);
     if (!camera ||
-        (!camera->surface && !has_pending_screenshot(view.camera_handle))) return std::nullopt;
+        (!camera->window && !has_pending_screenshot(view.camera_handle))) return std::nullopt;
     return LockedRenderView{scene, *camera};
 }
 
@@ -1870,6 +1918,19 @@ void OpticsSystem::optics_pipeline(uint64_t frame_index) {
     // Schedule each handle only once. Scene/assets stay in storage under locks;
     // only small camera/environment values are copied for a coherent frame.
     const auto plan = build_render_frame_plan();
+    // Inactive allocations can stay cached, but a detached camera must not
+    // leave its last frame on a live window until the idle eviction timeout.
+    for (auto& [key, target] : surface_targets_) {
+        if (!target.bound_window) continue;
+        const auto routed = std::any_of(plan.views.begin(), plan.views.end(), [&](const auto& view) {
+            const auto* camera = Corona::find_camera(view.camera_handle);
+            return camera && camera->window == key;
+        });
+        if (routed) continue;
+        (void)PresentationEvents::instance().submit(LayerBindingChanged{
+            key, LayerId::First, ++binding_revision_, {}});
+        target.bound_window = {};
+    }
     if (env_flag_enabled("CORONA_OPTICS_MEASURE_RENDER_TIME")) {
         CFW_LOG_INFO("OpticsFrameRoutes frame={} vision_views={}", frame_index, plan.views.size());
     }
@@ -2209,6 +2270,9 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
 }
 
 void OpticsSystem::shutdown() {
+    unsubscribe_windows();
+    for (const auto& [key, _] : active_windows_) SharedDataHub::instance().clear_default_surface(key);
+    active_windows_.clear();
     Gpu::Audit::Scope audit{"Optics", "shutdown"};
     fail_pending_screenshots(0);
 
@@ -2586,7 +2650,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 if (auto camera = Corona::find_camera(
                         camera_handle)) {
                     camera_exists = true;
-                    retain_bridge = camera->surface != nullptr;
+                    retain_bridge = bool(camera->window);
                 }
 
                 // ѡ��������������������ʾ������� surface ר��Ŀ�꣬�����ù�������ͼ��
@@ -2671,7 +2735,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // SSAT and light fields have their own pixel layout and resolve.
                 const bool image_view = runtime.mode != CameraVisionRenderMode::SSAT &&
                                         input_buffer && input_buffer->impl_type() == "normal";
-                const bool paired = image_view && camera.surface && !screenshot_pending && !camera.vision_accumulation;
+                const bool paired = image_view && camera.window && !screenshot_pending && !camera.vision_accumulation;
                 const auto render_width = image_view ? (camera.width + 1u) / 2u : camera.width;
                 const auto render_height = image_view ? (camera.height + 1u) / 2u : camera.height;
                 if (!prepare_vision_camera_view(runtime, cam_handle,
@@ -2688,7 +2752,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     if (!reason) return false;
                     const bool screenshot = has_pending_screenshot(cam_handle);
                     const bool fallback = runtime.mode == CameraVisionRenderMode::ReSTIR &&
-                        view.vision_mode == runtime.mode && camera.surface &&
+                        view.vision_mode == runtime.mode && camera.window &&
                         !screenshot &&
                         integrator->allows_path_tracing_fallback();
                     auto& last = runtime.incompatible_views[cam_handle];
@@ -2875,7 +2939,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     const auto sequence_integrator_before = pipeline->frame_index();
                     pipeline->upload_data();
                     // The editor bridge applies its own display transform to linear HDR.
-                    if (camera.surface && !screenshot_pending && !std::getenv("VISION_EVAL_DEBUG_DIR")) {
+                    if (camera.window && !screenshot_pending && !std::getenv("VISION_EVAL_DEBUG_DIR")) {
                         pipeline->display_linear(1.0 / 60.0);
                     } else {
                         pipeline->display(1.0 / 60.0);
@@ -2950,20 +3014,23 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // Finish the preceding resolve or overlay before reusing its resources.
                 vision_phase.set("vision:interop");
                 const auto reuse_start = profile_now();
-                if (auto it = runtime.interop_submissions.find(cam_handle); it != runtime.interop_submissions.end())
-                    pipeline->stream().wait(it->second);
+                auto& interop = runtime.interop_submissions[cam_handle];
+                if (interop.serial) pipeline->stream().wait(interop);
                 const auto reuse_end = profile_now();
 
-                void* surface = camera.surface;
-                auto& target = surface
-                    ? acquire_surface_target(surface, w, h, frame_index)
+                const auto window = camera.window;
+                auto& target = window
+                    ? acquire_surface_target(window, w, h, frame_index)
                     : acquire_offscreen_screenshot_target(cam_handle, w, h, frame_index);
-                if (auto consumed_device =
-                        Corona::SharedDataHub::instance().image_write(
-                            target.image_handle)) {
-                    if (consumed_device->consumed_receipt.serial != 0) {
-                        pipeline->stream().wait(consumed_device->consumed_receipt);
-                    }
+                auto writing = target.published_image.begin_overwrite(SharedDataHub::instance());
+                if (window && (!writing || !writing->images())) return;
+                if (writing) {
+                    const auto& image = *writing->images();
+                    // Another camera may have used this window since the last
+                    // submission for cam_handle. Order writes on the allocation.
+                    if (image.submit_receipt.serial && image.submit_receipt.serial != interop.serial)
+                        pipeline->stream().wait(image.submit_receipt);
+                    if (image.consumed_receipt.serial) pipeline->stream().wait(image.consumed_receipt);
                 }
 
                 const auto target_end = profile_now();
@@ -2971,9 +3038,17 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 if (!bridge->render_display(*pipeline, target.final_output, environment.exposure,
                                             display ? &*display : nullptr)) return;
                 const auto display_end = profile_now();
+                const auto track_write = [&](const Gpu::Submission& submitted) {
+                    hardware_->last_receipt = submitted;
+                    if (writing) writing->images()->submit_receipt = submitted;
+                    interop = submitted;
+                };
+                // A scene can disappear before overlay recording. The resolve
+                // is already in flight, even on that early return.
+                track_write(bridge->ready());
                 auto stream = hardware_->executor.stream();
                 bool overlay = false;
-                if (surface) {
+                if (window) {
                     vision_phase.set("vision:overlay");
                     const auto ui_state = SharedDataHub::instance().viewport_ui_state(cam_handle);
                     // Overlay geometry is read directly under a short scene
@@ -2992,10 +3067,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 if (overlay) {
                     hardware_->executor.wait(bridge->ready());
                     vision_submit_receipt = stream << Gpu::commit();
+                    track_write(vision_submit_receipt);
                 }
                 const auto submit_end = profile_now();
-                hardware_->last_receipt = vision_submit_receipt;
-                runtime.interop_submissions.insert_or_assign(cam_handle, vision_submit_receipt);
 
                 if (runtime.participating_media && capture) {
                     // The screenshot response allows the caller to query these
@@ -3003,46 +3077,31 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     publish_vision_camera_feedback(cam_handle, feedback);
                 }
                 process_pending_screenshots(cam_handle, target.final_output, w, h);
-                if (!surface) return;
+                if (!window) return;
 
-                const ImagePixelExtent presented_extent{target.width, target.height};
-                const auto viewport = optics_event_viewport(camera, presented_extent);
-                if (auto image_device =
-                        Corona::SharedDataHub::instance().image_write(
-                            target.image_handle)) {
-                    if (vision_submit_receipt.serial == 0) {
-                        CFW_LOG_WARNING(
-                            "OpticsSystem: publishing Vision frame with empty submit receipt "
-                            "(camera={}, surface={}, image_handle={}, frame={}, extent={}x{})",
-                            cam_handle,
-                            surface,
-                            target.image_handle,
-                            frame_index,
-                            camera.width,
-                            camera.height);
+                const auto viewport = camera_presentation(camera, target.width, target.height);
+                if (!vision_submit_receipt.serial) return;
+                std::unique_lock window_lock(window_mutex_);
+                if (!active_windows_.contains(window)) return;
+                auto& image = *writing->images();
+                image.image = target.final_output;
+                image.metadata = {frame_index, target.width, target.height,
+                                  viewport.x, viewport.y, viewport.width, viewport.height};
+                writing.reset();
+
+                const auto placement = viewport.explicit_rect ? ImagePlacement::FrameViewport : ImagePlacement::Fill;
+                const auto fps = get_target_fps();
+                if (target.bound_window != window || target.bound_fps != fps || target.placement != placement) {
+                    LayerBindingChanged event{window, LayerId::First, ++binding_revision_,
+                                              target.published_image.source(), 0, placement, fps,
+                                              std::chrono::milliseconds(20), true};
+                    if (PresentationEvents::instance().submit(std::move(event))) {
+                        target.bound_window = window;
+                        target.bound_fps = fps;
+                        target.placement = placement;
                     }
-                    image_device->image = target.final_output;
-                    image_device->submit_receipt = vision_submit_receipt;
-                    image_device->metadata = {frame_index,
-                                              presented_extent.width,
-                                              presented_extent.height,
-                                              viewport.x,
-                                              viewport.y,
-                                              viewport.width,
-                                              viewport.height};
                 }
-
-                Corona::push_optics_frame(
-                    {surface,
-                     target.image_handle,
-                     frame_index,
-                     presented_extent.width,
-                     presented_extent.height,
-                     viewport.x,
-                     viewport.y,
-                     viewport.width,
-                     viewport.height,
-                     target.published_image});
+                window_lock.unlock();
                 if (profile_frame) {
                     const auto end = profile_now();
                     // Wall times at existing boundaries only: do not add GPU waits
@@ -3077,7 +3136,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
             if (profile_frame) acquired = std::chrono::steady_clock::now();
             if (!locked || locked->camera.vision_render_mode != view.vision_mode ||
                 camera_uses_vision_media(locked->camera) != runtime.participating_media) return std::nullopt;
-            if (previous_settings && (!locked->camera.surface || has_pending_screenshot(view.camera_handle) ||
+            if (previous_settings && (!locked->camera.window || has_pending_screenshot(view.camera_handle) ||
                 locked->camera.vision_restir_settings != *previous_settings)) return std::nullopt;
             if (key.participating_media &&
                 (locked->scene->authored_media != key.authored_media ||

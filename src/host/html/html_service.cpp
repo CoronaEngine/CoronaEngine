@@ -197,6 +197,11 @@ class CefHtmlService final : public HtmlService {
         return std::exchange(events_, {});
     }
 
+    ImageSource image_source(ViewId id) override {
+        std::lock_guard lock(mutex_);
+        auto it = endpoints_.find(id);
+        return it == endpoints_.end() ? ImageSource{} : it->second.frames.source();
+    }
     CpuFrameReader acquire_frame_reader(ViewId id) override {
         std::lock_guard lock(mutex_);
         auto it = endpoints_.find(id);
@@ -501,6 +506,12 @@ class CefHtmlService final : public HtmlService {
                     browser->GetHost()->Invalidate(PET_VIEW);
                 }
             }
+        }
+        if (view.cursor_dirty) {
+            view.cursor_dirty = false;
+            std::lock_guard lock(mutex_);
+            if (endpoints_.contains(view.id))
+                push_event({Event::Kind::CursorChanged, view.id, {}, view.cursor});
         }
         if (view.caret_dirty) {
             view.caret_dirty = false;

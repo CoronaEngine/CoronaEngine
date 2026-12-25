@@ -323,6 +323,30 @@ void OffscreenCefClient::SetView(std::shared_ptr<CefView> view) {
     render_handler_->SetView(view_);
 }
 
+bool OffscreenCefClient::OnCursorChange(CefRefPtr<CefBrowser>, CefCursorHandle, cef_cursor_type_t type,
+                                        const CefCursorInfo&) {
+    if (!view_) return false;
+    using WindowInput::Cursor;
+    Cursor next = Cursor::Default;
+    switch (type) {
+        case CT_IBEAM: next = Cursor::Text; break;
+        case CT_HAND: next = Cursor::Link; break;
+        case CT_MOVE: next = Cursor::Move; break;
+        case CT_CROSS: next = Cursor::Crosshair; break;
+        case CT_WAIT: next = Cursor::Wait; break;
+        case CT_EASTWESTRESIZE: case CT_COLUMNRESIZE: next = Cursor::ResizeEW; break;
+        case CT_NORTHSOUTHRESIZE: case CT_ROWRESIZE: next = Cursor::ResizeNS; break;
+        case CT_NONE: next = Cursor::Hidden; break;
+        default: break;
+    }
+    if (view_->cursor != next) {
+        view_->cursor = next;
+        view_->cursor_dirty = true;
+        if (notify_) notify_();
+    }
+    return true;
+}
+
 bool OffscreenCefClient::OnBeforePopup(
     CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString&, const CefString&,
     CefLifeSpanHandler::WindowOpenDisposition, bool, const CefPopupFeatures&, CefWindowInfo&,

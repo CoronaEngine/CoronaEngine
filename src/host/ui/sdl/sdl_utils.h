@@ -1,6 +1,6 @@
 #pragma once
 
-#include <host/panels/panel_input.h>
+#include <systems/common/window/input.h>
 
 #include <SDL3/SDL.h>
 
@@ -9,8 +9,8 @@
 namespace Corona::Systems::UI {
 
 // Copy text before the next SDL_PollEvent invalidates its payload.
-[[nodiscard]] std::optional<Panels::Input> translate_sdl_input(const SDL_Event& event, SDL_WindowID window);
+[[nodiscard]] std::optional<WindowInput::Input> translate_sdl_input(const SDL_Event& event, SDL_WindowID window);
 
-[[nodiscard]] Panels::Modifiers translate_modifiers(SDL_Keymod keys, SDL_MouseButtonFlags buttons = 0);
+[[nodiscard]] WindowInput::Modifiers translate_modifiers(SDL_Keymod keys, SDL_MouseButtonFlags buttons = 0);
 
 }  // namespace Corona::Systems::UI

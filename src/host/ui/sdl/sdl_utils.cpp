@@ -185,7 +185,7 @@ int make_windows_native_key_code(int windows_key_code, bool pressed, bool repeat
 }
 #endif
 
-Panels::Key translate_key(const SDL_Event& event) {
+WindowInput::Key translate_key(const SDL_Event& event) {
     const bool pressed = event.type == SDL_EVENT_KEY_DOWN;
     const bool repeat = pressed && event.key.repeat;
     const int key = convert_sdl_key_code_to_windows(static_cast<int>(event.key.key));
@@ -201,7 +201,7 @@ Panels::Key translate_key(const SDL_Event& event) {
 
 }  // namespace
 
-Panels::Modifiers translate_modifiers(SDL_Keymod mod, SDL_MouseButtonFlags buttons) {
+WindowInput::Modifiers translate_modifiers(SDL_Keymod mod, SDL_MouseButtonFlags buttons) {
     return {
         .shift = (mod & SDL_KMOD_SHIFT) != 0,
         .control = (mod & SDL_KMOD_CTRL) != 0,
@@ -215,7 +215,7 @@ Panels::Modifiers translate_modifiers(SDL_Keymod mod, SDL_MouseButtonFlags butto
     };
 }
 
-std::optional<Panels::Input> translate_sdl_input(const SDL_Event& event, SDL_WindowID window) {
+std::optional<WindowInput::Input> translate_sdl_input(const SDL_Event& event, SDL_WindowID window) {
     switch (event.type) {
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP:
@@ -223,12 +223,12 @@ std::optional<Panels::Input> translate_sdl_input(const SDL_Event& event, SDL_Win
             break;
         case SDL_EVENT_TEXT_INPUT:
             if (event.text.windowID == window && event.text.text && *event.text.text) {
-                return Panels::Text{event.text.text};
+                return WindowInput::Text{event.text.text};
             }
             break;
         case SDL_EVENT_TEXT_EDITING:
             if (event.edit.windowID == window) {
-                Panels::Composition edit{event.edit.text ? event.edit.text : "", event.edit.start, event.edit.length};
+                WindowInput::Composition edit{event.edit.text ? event.edit.text : "", event.edit.start, event.edit.length};
 #ifdef _WIN32
                 // The bundled Windows backend forwards the native UTF-16 cursor offset.
                 edit.utf16_offsets = true;

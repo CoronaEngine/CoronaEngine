@@ -99,9 +99,8 @@ class EngineRuntime {
      */
     bool initialize();
 
-    /// Assemble only the systems this option set names. The set must pass
-    /// `engine_systems_valid()`: Optics needs Geometry, Display needs Optics or UI, and both Geometry
-    /// and Acoustics need Mechanics. An inconsistent set is refused with a log, not assembled.
+    /// Only assemble a valid set of requested systems. Display can receive
+    /// windows and images after startup.
     bool initialize(const EngineOptions& options);
 
     /**
@@ -244,9 +243,8 @@ class EngineRuntime {
 /// 已经完成的 DAG tick 边界次数（单调递增）。宿主用它确认"引擎又跑了一帧"。
 [[nodiscard]] std::uint64_t tick_boundary_count() noexcept;
 
-/// True when the requested system set is self-consistent: Optics needs Geometry, Display needs
-/// Optics or UI, and both Geometry and Acoustics need Mechanics. `initialize()` refuses a set that
-/// fails this instead of assembling half a stack.
+/// Optics requires Geometry. Geometry and Acoustics each require Mechanics.
+/// Display, native windows and offscreen HTML can be enabled independently.
 [[nodiscard]] bool engine_systems_valid(std::uint32_t systems) noexcept;
 
 }  // namespace Corona

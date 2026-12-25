@@ -124,6 +124,8 @@ target_link_libraries(corona_vision_engine_scene_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionEngineSceneTests COMMAND corona_vision_engine_scene_tests)
 add_test(NAME VisionCameraSettingsTests COMMAND corona_vision_engine_scene_tests --cpu-only)
+add_test(NAME VisionWindowRoutingTests COMMAND corona_vision_engine_scene_tests --window-routing)
+add_test(NAME VisionWindowOutputTests COMMAND corona_vision_engine_scene_tests --window-output)
 add_test(NAME VisionSharedDisplayTests COMMAND corona_vision_engine_scene_tests --shared-display)
 add_test(NAME VisionSunDirectionTests COMMAND corona_vision_engine_scene_tests --sun-direction)
 add_test(NAME VisionImportedEmissionTests COMMAND corona_vision_engine_scene_tests --imported-emission)
@@ -131,7 +133,7 @@ add_test(NAME VisionModelBaseColorTests COMMAND corona_vision_engine_scene_tests
 add_test(NAME VisionMaterialParametersTests COMMAND corona_vision_engine_scene_tests --material-parameters)
 add_test(NAME VisionMaterialEditTests COMMAND corona_vision_engine_scene_tests --geometry-only)
 add_test(NAME VisionModelEmissionTextureTests COMMAND corona_vision_engine_scene_tests --model-emission-texture)
-set_tests_properties(VisionCameraSettingsTests VisionSharedDisplayTests VisionSunDirectionTests VisionImportedEmissionTests VisionModelBaseColorTests VisionModelEmissionTextureTests VisionMaterialParametersTests VisionMaterialEditTests PROPERTIES
+set_tests_properties(VisionCameraSettingsTests VisionWindowRoutingTests VisionWindowOutputTests VisionSharedDisplayTests VisionSunDirectionTests VisionImportedEmissionTests VisionModelBaseColorTests VisionModelEmissionTextureTests VisionMaterialParametersTests VisionMaterialEditTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
     RUN_SERIAL TRUE TIMEOUT 300)
 set_tests_properties(VisionEngineSceneTests PROPERTIES
@@ -198,7 +200,7 @@ set_tests_properties(UiSurfaceFormatPolicyTests PROPERTIES
     RUN_SERIAL TRUE TIMEOUT 30)
 # CTest owns independent window lifetimes. No test executable launches a helper.
 set(_surface_cases UiMultiSurfaceSmoke)
-foreach(_case IN ITEMS ui-only scene-only present-cache shader-srgb shader-unorm cpu-html)
+foreach(_case IN ITEMS image-reader layer-matrix layer-lifecycle ui-only scene-only present-cache shader-srgb shader-unorm cpu-html)
     add_test(NAME UiMultiSurfaceSmoke-${_case} COMMAND corona_ui_multisurface_smoke --display-pixels ${_case})
     list(APPEND _surface_cases UiMultiSurfaceSmoke-${_case})
 endforeach()

@@ -2,7 +2,7 @@
 
 /// UI 的入站命令通道。
 ///
-/// 跨线程请求（例如脚本线程通知 UI 显示窗口）只 push；UiSystem 在自己的
+/// 跨线程请求（例如脚本线程通知 UI 显示窗口）只 push；WindowSystem 在自己的
 /// update() 线程 drain 后执行，避免在发布线程直接碰 SDL。
 
 #include <kernel/command/command_buffer.h>

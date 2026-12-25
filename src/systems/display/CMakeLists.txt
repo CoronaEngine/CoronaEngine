@@ -2,18 +2,13 @@
 # Display System
 # ==============================================================================
 
-add_library(corona_surface_protocol STATIC
-    default_surface.cpp
-    ${PROJECT_SOURCE_DIR}/src/systems/common/display_surface_lifecycle.cpp)
-target_include_directories(corona_surface_protocol PUBLIC ${PROJECT_SOURCE_DIR}/src)
-target_compile_features(corona_surface_protocol PUBLIC cxx_std_20)
-
 corona_add_system(display
     SOURCES
         display_system.cpp
         presentation_surface.cpp
     DEPENDENCIES
-        corona_surface_protocol
+        corona_window_protocol
+        corona_image_reader
         corona-gpu-runtime
         corona::resource::manager
 )

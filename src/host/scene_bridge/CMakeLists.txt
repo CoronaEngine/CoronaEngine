@@ -14,6 +14,11 @@ target_include_directories(corona_scene_reflection
 
 target_compile_features(corona_scene_reflection PUBLIC cxx_std_20)
 
+# The SDK registration table can exceed MSVC's COFF section limit with debug info.
+if(MSVC)
+    set_source_files_properties(scene_bridge.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+endif()
+
 target_link_libraries(corona_scene_reflection
     PRIVATE ktm::ktm
             Horizon::ocarina-include
