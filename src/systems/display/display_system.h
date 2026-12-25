@@ -4,7 +4,7 @@
 #include <core/gpu.h>
 #include "cpu_surface_input.h"
 #include "window_bindings.h"
-#include "systems/display/surface_frame_coordinator.h"
+#include "systems/common/image/surface_frame_coordinator.h"
 #include "systems/display/surface_lifecycle_acks.h"
 #include "systems/display/scene_present_cadence.h"
 #include "systems/display/display_frame_commands.h"

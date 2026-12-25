@@ -11,6 +11,7 @@ target_compile_features(corona_surface_protocol PUBLIC cxx_std_20)
 corona_add_system(display
     SOURCES
         display_system.cpp
+        ../common/image/image_reader.cpp
         presentation_surface.cpp
     DEPENDENCIES
         corona_surface_protocol

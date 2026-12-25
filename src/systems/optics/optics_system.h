@@ -4,7 +4,7 @@
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 #include <core/shared_data_hub.h>
-#include <systems/display/published_image.h>
+#include <systems/common/image/published_image.h>
 #include <systems/optics/vision_pipeline_key.h>
 #include <systems/optics/vision_scene_resource.h>
 

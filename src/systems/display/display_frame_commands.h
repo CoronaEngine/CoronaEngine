@@ -6,7 +6,7 @@
 #include <kernel/command/command_buffer.h>
 #include <systems/common/window/window_key.h>
 #include <kernel/entity_id.h>
-#include <systems/display/published_image.h>
+#include <systems/common/image/published_image.h>
 
 #include <cstdint>
 #include <utility>

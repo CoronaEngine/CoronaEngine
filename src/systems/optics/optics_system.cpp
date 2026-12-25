@@ -1634,6 +1634,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(WindowKe
         if (target.image_handle != 0) {
             if (auto image_device =
                     Corona::SharedDataHub::instance().image_write(target.image_handle)) {
+                if (image_device->submit_receipt.serial) hardware_->executor.wait_idle(image_device->submit_receipt);
                 if (image_device->consumed_receipt.serial != 0) {
                     hardware_->executor.wait_idle(image_device->consumed_receipt);
                 }
@@ -2955,20 +2956,23 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // Finish the preceding resolve or overlay before reusing its resources.
                 vision_phase.set("vision:interop");
                 const auto reuse_start = profile_now();
-                if (auto it = runtime.interop_submissions.find(cam_handle); it != runtime.interop_submissions.end())
-                    pipeline->stream().wait(it->second);
+                auto& interop = runtime.interop_submissions[cam_handle];
+                if (interop.serial) pipeline->stream().wait(interop);
                 const auto reuse_end = profile_now();
 
                 const auto window = camera.window;
                 auto& target = window
                     ? acquire_surface_target(window, w, h, frame_index)
                     : acquire_offscreen_screenshot_target(cam_handle, w, h, frame_index);
-                if (auto consumed_device =
-                        Corona::SharedDataHub::instance().image_write(
-                            target.image_handle)) {
-                    if (consumed_device->consumed_receipt.serial != 0) {
-                        pipeline->stream().wait(consumed_device->consumed_receipt);
-                    }
+                auto writing = target.published_image.begin_overwrite(SharedDataHub::instance());
+                if (window && (!writing || !writing->images())) return;
+                if (writing) {
+                    const auto& image = *writing->images();
+                    // Another camera may have used this window since the last
+                    // submission for cam_handle. Order writes on the allocation.
+                    if (image.submit_receipt.serial && image.submit_receipt.serial != interop.serial)
+                        pipeline->stream().wait(image.submit_receipt);
+                    if (image.consumed_receipt.serial) pipeline->stream().wait(image.consumed_receipt);
                 }
 
                 const auto target_end = profile_now();
@@ -2976,6 +2980,14 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 if (!bridge->render_display(*pipeline, target.final_output, environment.exposure,
                                             display ? &*display : nullptr)) return;
                 const auto display_end = profile_now();
+                const auto track_write = [&](const Gpu::Submission& submitted) {
+                    hardware_->last_receipt = submitted;
+                    if (writing) writing->images()->submit_receipt = submitted;
+                    interop = submitted;
+                };
+                // A scene can disappear before overlay recording. The resolve
+                // is already in flight, even on that early return.
+                track_write(bridge->ready());
                 auto stream = hardware_->executor.stream();
                 bool overlay = false;
                 if (window) {
@@ -2997,10 +3009,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 if (overlay) {
                     hardware_->executor.wait(bridge->ready());
                     vision_submit_receipt = stream << Gpu::commit();
+                    track_write(vision_submit_receipt);
                 }
                 const auto submit_end = profile_now();
-                hardware_->last_receipt = vision_submit_receipt;
-                runtime.interop_submissions.insert_or_assign(cam_handle, vision_submit_receipt);
 
                 if (runtime.participating_media && capture) {
                     // The screenshot response allows the caller to query these
@@ -3012,30 +3023,12 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
 
                 const ImagePixelExtent presented_extent{target.width, target.height};
                 const auto viewport = optics_event_viewport(camera, presented_extent);
-                if (auto image_device =
-                        Corona::SharedDataHub::instance().image_write(
-                            target.image_handle)) {
-                    if (vision_submit_receipt.serial == 0) {
-                        CFW_LOG_WARNING(
-                            "OpticsSystem: publishing Vision frame with empty submit receipt "
-                            "(camera={}, surface={}, image_handle={}, frame={}, extent={}x{})",
-                            cam_handle,
-                            window.id,
-                            target.image_handle,
-                            frame_index,
-                            camera.width,
-                            camera.height);
-                    }
-                    image_device->image = target.final_output;
-                    image_device->submit_receipt = vision_submit_receipt;
-                    image_device->metadata = {frame_index,
-                                              presented_extent.width,
-                                              presented_extent.height,
-                                              viewport.x,
-                                              viewport.y,
-                                              viewport.width,
-                                              viewport.height};
-                }
+                if (!vision_submit_receipt.serial) return;
+                auto& image = *writing->images();
+                image.image = target.final_output;
+                image.metadata = {frame_index, presented_extent.width, presented_extent.height,
+                                  viewport.x, viewport.y, viewport.width, viewport.height};
+                writing.reset();
 
                 Corona::push_optics_frame(
                     {window,

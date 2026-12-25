@@ -11,7 +11,7 @@
 #include <resource/types/scene.h>  // Resource::IkChain（GeometryDevice::ik_chains）
 #include <resource/model_import_options.h>
 #include <resource/types/animation_player.h>
-#include <systems/display/image_frame_metadata.h>
+#include <systems/common/image/image_frame_metadata.h>
 #include <systems/common/window/window_key.h>
 #include <systems/optics/material_source.h>
 

@@ -15,6 +15,7 @@
 #include <mutex>
 #include <type_traits>
 #include <systems/common/shader_layouts.h>
+#include <systems/common/image/image_reader.h>
 #include "../../src/systems/display/presentation_surface.h"
 
 #include <cstdlib>
@@ -99,6 +100,77 @@ private:
     std::function<void()> pending_;
     Corona::Kernel::SystemsThread thread_;
 };
+
+// Run on the DAG. Deliberately interrupt an in-place GPU write after the
+// native submission, before publishing metadata for the new frame.
+bool verify_image_readers(const Corona::Systems::Detail::PublishedImage& publication,
+                          Corona::EntityId handle, const HardwareBuffer& staging) {
+    using namespace Corona;
+    auto& hub = SharedDataHub::instance();
+    Gpu::Queue queue;
+    ImageReader gpu(publication.source());
+    if (gpu.closed() || !ImageReader(publication.source()).closed()) return false;
+    {
+        auto skipped = gpu.acquire(queue);
+        if (!skipped || skipped->metadata().frame_index != 1) return false;
+    }
+    if (hub.image_write(handle)->consumed_receipt.serial) return false;
+    auto lease = gpu.acquire(queue);
+    if (!lease) return false;
+    auto pixels = HardwareBuffer::readback(lease->image().transferByteSize());
+    queue.wait(lease->ready());
+    const auto read = queue.stream() << lease->image().copyTo(pixels) << Gpu::commit();
+    lease->consumed(read);
+    Gpu::Submission partial;
+    {
+        auto writer = publication.begin_overwrite(hub);
+        if (!writer || writer->images()->consumed_receipt.serial != read.serial) return false;
+        queue.wait(writer->images()->consumed_receipt);
+        partial = queue.stream() << staging.copyTo(writer->images()->image) << Gpu::commit();
+        writer->images()->submit_receipt = partial;
+        // Simulate the early return between resolve and overlay.
+    }
+    if (gpu.acquire(queue) || gpu.closed()) return false;
+    {
+        auto writer = publication.begin_overwrite(hub);
+        if (!writer || writer->images()->submit_receipt.serial != partial.serial) return false;
+        auto& image = *writer->images();
+        queue.wait(partial);
+        image.submit_receipt = queue.stream() << staging.copyTo(image.image) << Gpu::commit();
+        image.metadata = {3, 32, 16, 1, 2, 16, 8};
+    }
+    auto recovered = gpu.acquire(queue);
+    if (!recovered || recovered->metadata().viewport_x != 1 ||
+        recovered->metadata().frame_index != 3 || recovered->ready().serial == partial.serial) return false;
+    auto retiring = publication.retire();
+    if (!gpu.closed() || !ImageReader(publication.source()).closed()) return false;
+    recovered.reset();
+    retiring.wait();
+
+    CpuFrameMailbox mailbox({9, 2});
+    auto source = mailbox.source();
+    if (!source.same_source(mailbox.source()) || source.same_source(publication.source())) return false;
+    ImageReader cpu(source);
+    if (cpu.closed() || mailbox.acquire_reader() || !ImageReader(source).closed() || cpu.acquire(queue))
+        return false;
+    auto publish = [&](std::uint64_t sequence, int width) {
+        return mailbox.publish(std::make_shared<CpuUiFrame>(
+            CpuUiFrame{{9, 2}, sequence, width, 1, std::vector<uint8_t>(width * 4, 255)}));
+    };
+    if (!publish(1, 2) || !publish(2, 2)) return false;
+    for (int pass = 0; pass < 4; ++pass) {
+        if (pass >= 2 && !publish(pass + 1, pass)) return false;
+        auto frame = cpu.acquire(queue);
+        if (!frame || frame->metadata().frame_index != std::max(2, pass + 1) ||
+            frame->metadata().description.format != ImageFormat::Bgra8Unorm) return false;
+        auto data = HardwareBuffer::readback(frame->image().transferByteSize());
+        queue.wait(frame->ready());
+        frame->consumed(queue.stream() << frame->image().copyTo(data) << Gpu::commit());
+    }
+    queue.drain();
+    mailbox.close();
+    return cpu.receipt().uploads == 3 && cpu.closed() && !cpu.acquire(queue);
+}
 
 bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem& display, const std::string& test_case) try {
     namespace Gpu = Corona::Gpu;
@@ -192,6 +264,11 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
     } else {
         std::cerr << "UI pixel regression: cannot publish scene image\n";
         return false;
+    }
+    if (test_case == "image-reader") {
+        const bool ok = driver.invoke([&] { return verify_image_readers(scene_publication, scene_handle, scene_staging); });
+        surface_cleanup.reset();
+        return ok && !cleanup_failed;
     }
     Corona::OpticsFrameCommand scene_frame{manager.find_by_surface(surface)->key(), scene_handle, 1, width, height,
                                                      0, 0, width, height};

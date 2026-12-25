@@ -62,6 +62,9 @@ struct FakeService final : HtmlService {
         check(pumps == 1, "expected a host notification acknowledgement before draining");
         return {{Event::Kind::CaretChanged, home, {3, 8, 1, 17}}};
     }
+    Corona::ImageSource image_source(ViewId id) override {
+        return id == camera ? frames.source() : Corona::ImageSource{};
+    }
     Corona::CpuFrameReader acquire_frame_reader(ViewId id) override {
         check(id == camera, "reader requested for wrong view");
         return frames.acquire_reader();

@@ -536,6 +536,7 @@ void DisplaySystem::update() {
         }
         auto& optics_access = frame_access->images();
         auto* optics_frame = optics_access ? &*optics_access->images() : nullptr;
+        if (optics_frame && !state.optics.frame_index) optics_frame = nullptr;
         if (!optics_frame) state.optics = {};
 
         // Resolve images: use producer image if available, transparent fallback otherwise.

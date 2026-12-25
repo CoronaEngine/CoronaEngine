@@ -6,7 +6,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "systems/display/surface_frame_gate.h"
+#include "systems/common/image/surface_frame_gate.h"
 
 namespace Corona::Systems::Detail {
 

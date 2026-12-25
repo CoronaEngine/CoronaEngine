@@ -197,6 +197,11 @@ class CefHtmlService final : public HtmlService {
         return std::exchange(events_, {});
     }
 
+    ImageSource image_source(ViewId id) override {
+        std::lock_guard lock(mutex_);
+        auto it = endpoints_.find(id);
+        return it == endpoints_.end() ? ImageSource{} : it->second.frames.source();
+    }
     CpuFrameReader acquire_frame_reader(ViewId id) override {
         std::lock_guard lock(mutex_);
         auto it = endpoints_.find(id);

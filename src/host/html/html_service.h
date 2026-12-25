@@ -70,6 +70,8 @@ class HtmlService : public Panels::InputSink {
     bool post_input(ViewId view, Input input) final { return post(view, std::move(input)); }
     virtual bool close_view(ViewId view) = 0;
     virtual std::vector<Event> drain_events() = 0;
+    // A weak source never claims a view until a consumer opens its reader.
+    [[nodiscard]] virtual ImageSource image_source(ViewId view) = 0;
     // A bound view can only be drained through its movable reader.
     // Standalone take_latest_frame calls return empty until it is released.
     [[nodiscard]] virtual CpuFrameReader acquire_frame_reader(ViewId view) = 0;
