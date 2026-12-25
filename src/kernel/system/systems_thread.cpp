@@ -3,6 +3,7 @@
  * @brief 单线程 DAG 执行器实现
  */
 
+#include <diagnostics/verbose_logging.h>
 #include <kernel/system/systems_thread.h>
 #include <future>
 
@@ -500,7 +501,8 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
                        static_cast<double>(period_ns.count()) / 1e6);
 
         const std::uint64_t tick_index = cycles_.load(std::memory_order_relaxed);
-        if (tick_index != 0 && tick_index % kStatsReportTicks == 0) {
+        if (tick_index != 0 && tick_index % kStatsReportTicks == 0 &&
+            Corona::Diagnostics::verbose_logging_enabled()) {
             log_stats(tick_index);
         }
 

@@ -67,6 +67,7 @@ class UiSystem : public Kernel::ISystem {
     UI::PanelManager panels_;
     UI::UiFrameRunner frame_runner_;
     std::chrono::steady_clock::time_point next_frame_{};
+    std::chrono::steady_clock::time_point next_stats_report_{};
     bool running_ = false;
     SDL_Window* window_ = nullptr;
 

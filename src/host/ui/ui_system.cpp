@@ -1,4 +1,5 @@
 #include <diagnostics/thread_phase.h>
+#include <diagnostics/verbose_logging.h>
 #include <kernel/core/kernel_context.h>
 #include <kernel/system/i_system_manager.h>
 #include <horizon/core/logging.h>
@@ -110,8 +111,9 @@ void UiSystem::update() {
                                                 std::memory_order_relaxed)) {
     }
 
-    // These counters track host polls. Present counts come from Display.
-    if (frame_count_.load(std::memory_order_relaxed) % 600 == 0) {
+    // Host poll frequency varies with input, so bound reports by wall time.
+    if (Corona::Diagnostics::verbose_logging_enabled() && frame_start >= next_stats_report_) {
+        next_stats_report_ = frame_start + seconds(5);
         if (auto* manager = Kernel::KernelContext::instance().system_manager()) {
             for (const auto& stats : manager->get_all_stats()) {
                 CFW_LOG_INFO("[UI/Frame] system={} avg={:.2f}ms max={:.2f}ms target_fps={} update_hz={:.1f}",

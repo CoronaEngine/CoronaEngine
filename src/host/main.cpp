@@ -1,4 +1,5 @@
 #include <CoronaEngine.h>
+#include <diagnostics/verbose_logging.h>
 #include <host/host_modules.h>
 #include <host/single_process.h>
 #if defined(CORONA_HAS_HOTFIX_RUNTIME)
@@ -7,6 +8,7 @@
 #include <chrono>
 #include <thread>
 #include <horizon/core/logging.h>
+#include <quill/sinks/ConsoleSink.h>
 #include <utils/path_utils.h>
 #include <host/game_launch.h>
 #include <host/startup_config.h>
@@ -150,8 +152,17 @@ int main(int argc, char* argv[]) {
     logging_options.file_path = log_directory / log_filename.str();
     logging_options.install_signal_handlers = true;
     logging_options.configure_utf8_console = true;
+    logging_options.level = horizon::core::LogLevel::Debug;
     horizon::core::initialize_logging(logging_options);
-    Corona::Kernel::CoronaLogger::set_log_level(Corona::Kernel::LogLevel::debug);
+    // Keep renderer compilation and cache diagnostics in the file. Only the
+    // interactive console needs a higher threshold during normal operation.
+    if (!Corona::Diagnostics::verbose_logging_enabled()) {
+        for (const auto& sink : horizon::core::get_quill_logger()->get_sinks()) {
+            if (auto* console = dynamic_cast<quill::ConsoleSink*>(sink.get())) {
+                console->set_log_level_filter(quill::LogLevel::Notice);
+            }
+        }
+    }
 
     Corona::Startup::StartupConfig startup;
     try {
