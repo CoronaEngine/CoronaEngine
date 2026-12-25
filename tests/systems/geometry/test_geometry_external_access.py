@@ -12,9 +12,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 UI = ROOT / "src" / "host" / "ui"
 
-# file name -> why this read is allowed
-ALLOWED_READS = {}
-
 WRITE = re.compile(r"geometry_storage\(\)[\s\S]{0,120}?try_acquire_write")
 READ = re.compile(r"geometry_storage\(\)[\s\S]{0,120}?try_acquire_read")
 
@@ -30,13 +27,6 @@ def test_the_ui_layer_never_writes_a_geometry_slot():
         f"enqueue a GeometryCommand instead")
 
 
-def test_geometry_reads_are_the_documented_exception_only():
-    readers = {path.name for path in sources() if READ.search(path.read_text(encoding="utf-8"))}
-    assert readers == set(ALLOWED_READS), (
-        f"unexpected GeometryStorage readers: {sorted(readers - set(ALLOWED_READS))}; "
-        f"read GeometrySceneSnapshot instead, or justify an exception here")
-
-
-def test_the_exception_is_still_real():
-    # Growing this set needs a reason above; an empty set is the current, verified state.
-    assert set(ALLOWED_READS) == set()
+def test_the_ui_layer_never_reads_a_geometry_slot():
+    readers = [path.name for path in sources() if READ.search(path.read_text(encoding="utf-8"))]
+    assert not readers, f"unexpected GeometryStorage readers: {readers}. Read GeometrySceneSnapshot instead."

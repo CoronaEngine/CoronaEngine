@@ -1,6 +1,9 @@
 #include <systems/geometry/model_node_state.h>
 #include <stdexcept>
 int main() {
+    const auto matrix = Corona::ModelNodes::trs({1, 2, 3}, {0, 0, 0}, {1, 1, 1});
+    if (matrix[12] != 1 || matrix[13] != 2 || matrix[14] != 3) throw std::runtime_error("trs translation");
+
     Corona::ModelNodes::Node root, child;
     root.state.node_index=0; root.state.position={1,0,0}; root.children={1};
     child.state.node_index=1; child.state.parent_index=0; child.state.position={2,0,0};

@@ -17,22 +17,7 @@ touched by a single thread. Every create/destroy/iterate/fetch from another thre
   `src/systems/network/sync_boundary.cpp`, which is an owner-thread file (registered on
   the structural channel's tick boundary). NOT clean yet: the header-only
   `NetworkIdentityRegistry::register_actor()` (see `KNOWN_HEADER_VIOLATIONS`) still reads
-  components and its production caller runs on the network thread;
-- no non-owner exception remains: `EXCEPTIONS` is empty, and the one entry it had
-  (`engine_runtime_api.cpp`) went away with that file. The structural-primitive scan
-  was removed too: after the scene SDK landed it could not tell `Scene::create_camera`
-  (a public SDK method) from a hub primitive, so it reported the SDK layer as an
-  offender. What remains below is the registry-access ratchet itself.
-
-So this guard does NOT prove "exactly one thread touches the registry" today. It
-proves the set of direct touches is *exactly the documented set below and nothing
-new*: a new direct touch fails, and every documented one must still exist (a stale
-entry fails too, so the allowlist can only shrink).
-
-Registry access is matched per line with the whole accessor family:
-
-    Ecs::World::instance()  Ecs::emplace  Ecs::destroy  Ecs::view<  Ecs::get<
-    Ecs::all_components<  Ecs::try_get  Ecs::try_get_const  Ecs::alive
+  components and its production caller runs on the network thread.
 
 Network translation units are also matched against the owner-side convenience accessors
 (`Corona::find_*` / `try_*`): the header-only escape is documented in
@@ -40,33 +25,13 @@ Network translation units are also matched against the owner-side convenience ac
 those reads. The accessor family is not enforced engine-wide yet: many pre-existing
 non-owner call sites read components through it (Tasks 5/6 territory), and adding them to
 the global list here would only pile up new allowances.
-
-Lines, not counts: swapping `view<T>` for `all_components<T>` keeps a count equal
-but changes the line, so it fails here instead of silently staying a violation.
-
-Documented exceptions are counted **per occurrence**, not per unique line: a second
-byte-identical copy of an allowed line is still a new direct registry access, and
-one line of allowance must not cover it.
 """
 
 import re
-from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
-
-FORBIDDEN = {
-    "Ecs::World::instance()": re.compile(r"\bEcs::World::instance\(\)"),
-    "Ecs::emplace": re.compile(r"\bEcs::emplace\b"),
-    "Ecs::destroy": re.compile(r"\bEcs::destroy\b"),
-    "Ecs::view<": re.compile(r"\bEcs::view<"),
-    "Ecs::get<": re.compile(r"\bEcs::get<"),
-    "Ecs::all_components<": re.compile(r"\bEcs::all_components<"),
-    "Ecs::try_get": re.compile(r"\bEcs::try_get\b"),
-    "Ecs::try_get_const": re.compile(r"\bEcs::try_get_const\b"),
-    "Ecs::alive": re.compile(r"\bEcs::alive\b"),
-}
 
 # Whole-file allowlist: these files either ARE the owner thread (the systems that
 # run inside SystemsThread) or hold the owner-side primitives.
@@ -96,12 +61,6 @@ OWNER_FILES = {
         "single-threaded fixtures before assembly. `sync_engine.cpp` (the network thread) has "
         "no registry access and no allowance",
 }
-
-# Per-line exceptions for non-owner translation units. `lines` maps the stripped
-# source line to the number of occurrences that are allowed: a duplicate line is a
-# new direct registry access and fails, and so does a stale entry.
-# Empty today: the one engine_runtime_api.cpp allowance went away with that file.
-EXCEPTIONS = {}
 
 # The owner-side convenience accessors (`Corona::find_actor`, `hub.try_optics`, ...).
 # They are registry reads with no synchronization; the header-only network-identity read
@@ -173,42 +132,6 @@ def test_the_scene_sdk_never_touches_the_registry_directly():
         "the scene SDK reads or writes the registry from its caller's thread; carry the value "
         "in the structural payload, enqueue a command, or read the published snapshot "
         f"instead: {offenders}")
-
-
-def registry_touches(path: Path):
-    """[(line number, [token, ...], stripped line)] for every direct registry touch."""
-    touches = []
-    for number, line in enumerate(read(path).splitlines(), start=1):
-        hits = [token for token, pattern in FORBIDDEN.items() if pattern.search(line)]
-        if hits:
-            touches.append((number, hits, line.strip()))
-    return touches
-
-
-def test_documented_exceptions_are_exactly_what_the_source_contains():
-    problems = []
-    for name, spec in EXCEPTIONS.items():
-        path = ROOT / name
-        if not path.is_file():
-            problems.append(f"stale allowlist entry: {name} does not exist")
-            continue
-        allowed = spec["lines"]
-        found = Counter(text for _, _, text in registry_touches(path))
-        for text, count in sorted(found.items()):
-            if text not in allowed:
-                problems.append(
-                    f"{name}: undocumented registry access ({count} occurrence(s)) :: {text}")
-            elif count > allowed[text]:
-                problems.append(
-                    f"{name}: {count} occurrences but only {allowed[text]} documented :: {text} "
-                    "(a duplicated allowlisted line is still a new direct registry access)")
-        for text, count in sorted(allowed.items()):
-            if found.get(text, 0) < count:
-                problems.append(
-                    f"{name}: stale exception, line no longer present :: {text}")
-    assert not problems, "\n".join(problems) + (
-        "\nMigrating a site is good: delete its exception line. A new direct touch in "
-        "an excepted file is not covered by the existing exception.")
 
 
 def test_the_owner_files_still_exist():
@@ -318,10 +241,6 @@ def test_the_deferred_destroy_queue_is_not_the_capacity_capped_fifo():
 
 
 def test_the_network_thread_has_no_registry_allowance_at_all():
-    # Task 2: the per-line network allowance is GONE, not reduced. Any direct touch left in
-    # a network translation unit must fail the first test instead of being covered here.
-    assert not any(name.startswith("src/systems/network/") for name in EXCEPTIONS), (
-        "network translation units must have no per-line registry allowance")
     assert "src/systems/network/sync_engine.cpp" not in OWNER_FILES, (
         "sync_engine.cpp runs on the network thread; it is not an owner file")
 
