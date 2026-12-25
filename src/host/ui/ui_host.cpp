@@ -3,7 +3,7 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <host/ui/ui_commands.h>
-#include <host/ui/ui_system.h>
+#include <host/ui/window_system.h>
 #include <services/host_services/host_commands.h>
 
 #include <memory>
@@ -11,11 +11,11 @@
 
 namespace Corona::Systems::UI {
 
-bool register_engine_module(std::unique_ptr<Panels::PanelContent> content) {
-    auto ui = std::make_shared<UiSystem>(std::move(content));
+bool register_engine_module() {
+    auto ui = std::make_shared<WindowSystem>();
     PresentationPump pump;
     pump.update = [ui] { ui->update(); };
-    pump.is_running = [ui] { return ui->is_ui_running(); };
+    pump.is_running = [ui] { return ui->is_running(); };
     pump.stop = [ui] { ui->stop(); };
 
     EngineSystemProvider provider;

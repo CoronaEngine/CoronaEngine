@@ -82,9 +82,14 @@ if(TARGET corona_html_service)
                 endif()
                 add_test(NAME HtmlDagSceneTests COMMAND corona_html_dag_frame_tests --with-scene)
                 add_test(NAME HtmlDagCancelStartTests COMMAND corona_html_dag_frame_tests --cancel-start)
-                set_tests_properties(HtmlDagFrameTests HtmlDagSceneTests HtmlDagCancelStartTests PROPERTIES
+                add_test(NAME HtmlDagTwoWindowsTests COMMAND corona_html_dag_frame_tests --two-windows)
+                add_test(NAME HtmlWindowInputTests COMMAND corona_html_dag_frame_tests --window-input)
+                add_test(NAME HtmlPlayerInputTests COMMAND corona_html_dag_frame_tests --player-input)
+                set_tests_properties(HtmlDagFrameTests HtmlDagSceneTests HtmlDagCancelStartTests
+                                     HtmlDagTwoWindowsTests HtmlWindowInputTests HtmlPlayerInputTests PROPERTIES
                     SKIP_RETURN_CODE 77 TIMEOUT 90 RUN_SERIAL TRUE
                     ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/html-dag-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0;CORONA_DISPLAY_WIDTH=640;CORONA_DISPLAY_HEIGHT=480;CORONA_GPU_AUDIT=1")
+                set_property(TEST HtmlPlayerInputTests APPEND PROPERTY ENVIRONMENT CORONA_GAME_PROJECT=window-input-test)
             endif()
         endif()
 
@@ -160,6 +165,11 @@ if(NOT TARGET corona_ui_system)
     corona_tests_use_local_temp()
     return()
 endif()
+
+add_executable(corona_window_events_tests test_window_events.cpp)
+target_link_libraries(corona_window_events_tests PRIVATE corona_ui_system)
+add_test(NAME WindowOnlyTests COMMAND corona_window_events_tests)
+set_tests_properties(WindowOnlyTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 30 SKIP_RETURN_CODE 77)
 
 add_executable(corona_input_router_tests test_input_router.cpp)
 target_link_libraries(corona_input_router_tests PRIVATE corona_input_router)

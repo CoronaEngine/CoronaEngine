@@ -21,6 +21,8 @@ struct CefView {
     Rect ime_caret{};
     bool composing = false;
     bool caret_dirty = false;
+    WindowInput::Cursor cursor{};
+    bool cursor_dirty = false;
 
     // An old paint can arrive after WasResized. Keep its actual extent.
     int paint_width = 0, paint_height = 0;

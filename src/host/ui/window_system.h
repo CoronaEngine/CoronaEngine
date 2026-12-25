@@ -3,8 +3,7 @@
 #include <SDL3/SDL.h>
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/i_system.h>
-#include <host/ui/panel_manager.h>
-#include <host/ui/ui_frame_runner.h>
+#include <host/ui/window_input.h>
 
 #include <atomic>
 #include <chrono>
@@ -13,13 +12,12 @@
 
 namespace Corona::Systems {
 
-// Main-thread owner of native windows, input and workspace geometry.
-// Display owns workspace upload, composition and presentation on the DAG.
-// The host can supply offscreen panel content without exposing its backend.
-class UiSystem : public Kernel::ISystem {
+// SDL and native input are confined to the application's owner thread.
+// Keep the existing system name for SDK and provider lookup compatibility.
+class WindowSystem final : public Kernel::ISystem {
    public:
-    explicit UiSystem(std::unique_ptr<Panels::PanelContent> content = {}) : panels_(std::move(content)) {}
-    ~UiSystem() override = default;
+    [[nodiscard]] WindowKey create_window(const char* title, int width, int height);
+    bool close_window(WindowKey key);
 
     // ========================================
     // ISystem 接口实现
@@ -44,7 +42,7 @@ class UiSystem : public Kernel::ISystem {
     [[nodiscard]] Kernel::SystemState get_state() const override { return state_; }
     [[nodiscard]] int get_target_fps() const override { return 60; }
 
-    // 性能统计：UiSystem 运行在主线程，没有 SystemBase 的线程循环为它计时，所以这里
+    // 性能统计：WindowSystem 运行在主线程，没有 SystemBase 的线程循环为它计时，所以这里
     // 如实测量 update() 自身的耗时（与 SystemBase::thread_loop 的口径一致：帧时间 =
     // 一次 update() 的墙钟耗时，fps = 帧数 / 帧耗时之和）。
     // 原先这三个 getter 硬编码返回 0，会让 [UI/Frame] 诊断里的 UI 行读起来像"UI 不耗时"，
@@ -59,13 +57,12 @@ class UiSystem : public Kernel::ISystem {
      * @brief 检查 UI 系统是否仍在运行
      * @return 如果用户关闭了窗口返回 false
      */
-    [[nodiscard]] bool is_ui_running() const { return running_; }
+    [[nodiscard]] bool is_running() const { return running_; }
 
    private:
     Kernel::SystemState state_ = Kernel::SystemState::idle;
 
-    UI::PanelManager panels_;
-    UI::UiFrameRunner frame_runner_;
+    UI::WindowInputRouter input_;
     std::chrono::steady_clock::time_point next_frame_{};
     std::chrono::steady_clock::time_point next_stats_report_{};
     bool running_ = false;

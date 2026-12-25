@@ -53,6 +53,51 @@ struct VisionEngineSceneTest {
         hub.remove_camera_snapshot_row(handle);
         Corona::Ecs::destroy(handle);
     }
+    static void check_window_routing() {
+        OpticsSystem optics;
+        const auto first = create_test_camera();
+        const auto second = create_test_camera();
+        Corona::Ecs::CreateScenePayload payload{};
+        payload.scene.camera_handles = {first, second};
+        payload.scene.active_camera_handle = first;
+        const auto scene = Corona::Ecs::create_scene_entity(std::move(payload));
+        const WindowInfo main{{41, 1}, nullptr, true, {640, 360, 1280, 720, 0, 0, true}};
+        WindowInfo other{{42, 2}, nullptr, false, {400, 300, 800, 600, 0, 0, true}};
+        optics.window_opened(main);
+        optics.window_opened(other);
+        expect(optics.set_camera_window(second, other.key), "secondary camera assignment failed");
+        optics.apply_camera_and_transform_updates();
+        auto& hub = SharedDataHub::instance();
+        expect(hub.camera_row(first)->window == main.key && hub.camera_row(first)->width == 1280 &&
+               hub.camera_row(second)->window == other.key && hub.camera_row(second)->width == 800,
+               "camera did not follow its own physical extent");
+        other.geometry.pixel_width = 900;
+        optics.window_changed(other);
+        optics.apply_camera_and_transform_updates();
+        expect(hub.camera_row(first)->width == 1280 && hub.camera_row(second)->width == 900,
+               "secondary resize replaced the default camera route");
+        WindowClose close;
+        const auto old = other.key;
+        expect(optics.set_camera_window(second, old), "delayed camera command rejected too early");
+        optics.window_closing(old, close);
+        ++other.key.generation;
+        optics.window_opened(other);
+        optics.apply_camera_and_transform_updates();
+        expect(!hub.camera_row(second)->window && !optics.set_camera_window(second, old) &&
+               hub.default_surface()->window == main.key, "old generation claimed a recycled window");
+        expect(optics.set_camera_window(second, other.key), "new generation refused");
+        optics.apply_camera_and_transform_updates();
+        expect(hub.camera_row(second)->window == other.key, "replacement route did not apply");
+        optics.window_closing(other.key, close);
+        optics.window_closing(main.key, close);
+        optics.apply_camera_and_transform_updates();
+        expect(!hub.default_surface() && !hub.camera_row(first)->window && !hub.camera_row(second)->window,
+               "camera retained a retired window");
+        Corona::Ecs::destroy(scene);
+        destroy_test_camera(first);
+        destroy_test_camera(second);
+    }
+
     static void check_camera_command_snapshots() {
         auto& hub = SharedDataHub::instance();
         const auto camera = create_test_camera();
@@ -2138,6 +2183,10 @@ int main(int argc, char** argv) {
         }
     } runtime_cleanup;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--window-routing") {
+            Corona::Systems::VisionEngineSceneTest::check_window_routing();
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--sun-direction") {
             Corona::Systems::VisionEngineSceneTest::run(false, false, {}, true);
             return 0;

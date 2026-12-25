@@ -8,11 +8,10 @@ target_link_libraries(corona_input_router PUBLIC SDL3::SDL3-static)
 # completion tickets and CPU frame readers, with no graphics dependency.
 corona_add_system(ui
     SOURCES
-        ui_system.cpp
+        window_system.cpp
         ui_host.cpp
-        ui_frame_runner.cpp
+        window_input.cpp
         display_config.cpp
-        panel_manager.cpp
         sdl/sdl_window_manager.cpp
     DEPENDENCIES
         corona::host_services

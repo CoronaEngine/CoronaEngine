@@ -142,6 +142,7 @@ target_link_libraries(corona_vision_engine_scene_tests PRIVATE
     corona::engine vision-all_libs)
 add_test(NAME VisionEngineSceneTests COMMAND corona_vision_engine_scene_tests)
 add_test(NAME VisionCameraSettingsTests COMMAND corona_vision_engine_scene_tests --cpu-only)
+add_test(NAME VisionWindowRoutingTests COMMAND corona_vision_engine_scene_tests --window-routing)
 add_test(NAME VisionSharedDisplayTests COMMAND corona_vision_engine_scene_tests --shared-display)
 add_test(NAME VisionSunDirectionTests COMMAND corona_vision_engine_scene_tests --sun-direction)
 add_test(NAME VisionHotfixRendererTests COMMAND corona_vision_engine_scene_tests --hotfix)
@@ -153,7 +154,7 @@ add_test(NAME VisionModelBaseColorTests COMMAND corona_vision_engine_scene_tests
 add_test(NAME VisionMaterialParametersTests COMMAND corona_vision_engine_scene_tests --material-parameters)
 add_test(NAME VisionMaterialEditTests COMMAND corona_vision_engine_scene_tests --geometry-only)
 add_test(NAME VisionModelEmissionTextureTests COMMAND corona_vision_engine_scene_tests --model-emission-texture)
-set_tests_properties(VisionCameraSettingsTests VisionSharedDisplayTests VisionSunDirectionTests VisionImportedEmissionTests VisionModelBaseColorTests VisionModelEmissionTextureTests VisionMaterialParametersTests VisionMaterialEditTests PROPERTIES
+set_tests_properties(VisionCameraSettingsTests VisionWindowRoutingTests VisionSharedDisplayTests VisionSunDirectionTests VisionImportedEmissionTests VisionModelBaseColorTests VisionModelEmissionTextureTests VisionMaterialParametersTests VisionMaterialEditTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
     RUN_SERIAL TRUE TIMEOUT 300)
 set_tests_properties(VisionEngineSceneTests PROPERTIES

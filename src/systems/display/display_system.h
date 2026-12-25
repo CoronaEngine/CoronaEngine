@@ -1,6 +1,7 @@
 #pragma once
 
 #include "window_bindings.h"
+#include <systems/common/window/window_events.h>
 #include <systems/common/image/image_reader.h>
 #include <kernel/system/system_base.h>
 #include <kernel/system/dag_tail.h>
@@ -17,7 +18,7 @@ namespace Corona::Systems {
 
 // All presentation and GPU resources live on the DAG thread. Window events
 // and binding revisions can arrive in either order, including during startup.
-class DisplaySystem : public Kernel::SystemBase, public Kernel::IDagTail {
+class DisplaySystem : public Kernel::SystemBase, public Kernel::IDagTail, private WindowObserver {
    public:
     DisplaySystem();
     ~DisplaySystem() override;
@@ -67,6 +68,11 @@ class DisplaySystem : public Kernel::SystemBase, public Kernel::IDagTail {
         std::uint64_t skipped_frames{};
     };
 
+    void window_opened(const WindowInfo& window) override;
+    void window_closing(WindowKey key, WindowClose& close) override;
+    void pump_windows(std::vector<WindowFeedback>& feedback) override;
+    // Native owner thread only. No presentation resources cross this map.
+    std::map<WindowKey, Ticket> opening_;
     void apply(PresentationOpened event);
     void apply(PresentationClosed event);
     void apply(LayerBindingChanged event);

@@ -22,6 +22,7 @@ target_include_directories(corona_html_service
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CEF_INCLUDE_DIR} ${CEF_ROOT}
 )
 target_link_libraries(corona_html_service PRIVATE
+    corona_surface_protocol
     corona::reflection
     Horizon::logging
     ${CEF_LINK_LIBRARIES}

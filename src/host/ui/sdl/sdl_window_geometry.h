@@ -4,6 +4,7 @@
 #include <host/ui/input_router.h>
 
 #include <optional>
+#include <systems/common/window/window_events.h>
 
 namespace Corona::Systems::UI {
 
@@ -17,6 +18,9 @@ struct SdlWindowGeometry {
     SDL_Point pixels{};
     bool visible{};
 
+    [[nodiscard]] WindowGeometry snapshot() const {
+        return {logical.x, logical.y, pixels.x, pixels.y, screen_origin.x, screen_origin.y, visible};
+    }
     [[nodiscard]] bool drawable() const;
     [[nodiscard]] Panels::Geometry content_geometry(SDL_FRect bounds) const;
     [[nodiscard]] Panels::Geometry workspace_geometry() const;

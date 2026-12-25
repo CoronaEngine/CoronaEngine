@@ -6,6 +6,7 @@
 #include <core/shared_data_hub.h>
 #include <systems/common/image/published_image.h>
 #include <systems/common/image/presentation_events.h>
+#include <systems/common/window/window_events.h>
 #include <systems/optics/vision_pipeline_key.h>
 #include <systems/optics/vision_scene_resource.h>
 
@@ -43,7 +44,7 @@ class VisionZeroCopyBridge;  // 定义见 vision/vision_zero_copy_bridge.h
  * 运行在独立线程，以 120 FPS 渲染场景。
  */
 
-class OpticsSystem : public Kernel::SystemBase {
+class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
    public:
     OpticsSystem();
     ~OpticsSystem() override;
@@ -74,6 +75,10 @@ class OpticsSystem : public Kernel::SystemBase {
      */
     void update() override;
 
+    // Queue an explicit camera target. An empty key detaches the camera.
+    // Native handles never enter the camera command queue.
+    [[nodiscard]] bool set_camera_window(EntityId camera, WindowKey window);
+
     [[nodiscard]] Kernel::ComponentAccess component_access() const override;
 
     /**
@@ -84,6 +89,12 @@ class OpticsSystem : public Kernel::SystemBase {
     void shutdown() override;
 
    private:
+    void window_opened(const WindowInfo& window) override;
+    void window_changed(const WindowInfo& window) override;
+    void window_closing(WindowKey key, WindowClose&) override;
+    void retire_closed_windows();
+    std::mutex window_mutex_;
+    std::map<WindowKey, WindowGeometry> active_windows_;
     friend struct VisionEngineSceneTest;
     friend struct VisionDeviceLifetimeTest;
     /// Apply a frame's camera/transform commands and publish committed camera state.

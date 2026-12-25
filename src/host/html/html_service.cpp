@@ -507,6 +507,12 @@ class CefHtmlService final : public HtmlService {
                 }
             }
         }
+        if (view.cursor_dirty) {
+            view.cursor_dirty = false;
+            std::lock_guard lock(mutex_);
+            if (endpoints_.contains(view.id))
+                push_event({Event::Kind::CursorChanged, view.id, {}, view.cursor});
+        }
         if (view.caret_dirty) {
             view.caret_dirty = false;
             std::lock_guard lock(mutex_);

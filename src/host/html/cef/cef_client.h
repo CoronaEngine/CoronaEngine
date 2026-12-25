@@ -121,6 +121,8 @@ class OffscreenCefClient : public CefClient,
     void OnPopupSize(CefRefPtr<CefBrowser> browser, const CefRect& rect) override;
 
     // CefDisplayHandler
+    bool OnCursorChange(CefRefPtr<CefBrowser>, CefCursorHandle, cef_cursor_type_t,
+                        const CefCursorInfo&) override;
     bool OnConsoleMessage(CefRefPtr<CefBrowser> browser,
                           cef_log_severity_t level,
                           const CefString& message,

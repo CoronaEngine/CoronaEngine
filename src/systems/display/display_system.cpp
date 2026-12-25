@@ -60,6 +60,7 @@ bool DisplaySystem::initialize(Kernel::ISystemContext*) {
     initialized_ = true;
     device_lost_ = false;
     PresentationEvents::instance().open();
+    subscribe_windows();
     return true;
 }
 
@@ -106,7 +107,31 @@ void DisplaySystem::stop() {
     }
 }
 
-void DisplaySystem::shutdown() { stop(); }
+void DisplaySystem::shutdown() {
+    unsubscribe_windows();
+    opening_.clear();
+    stop();
+}
+
+void DisplaySystem::window_opened(const WindowInfo& window) {
+    auto& ticket = opening_[window.key];
+    (void)PresentationEvents::instance().submit(PresentationOpened{window.key, window.native, ticket});
+}
+
+void DisplaySystem::window_closing(WindowKey key, WindowClose& close) {
+    opening_.erase(key);
+    (void)PresentationEvents::instance().submit(PresentationClosed{key, close.participate()});
+}
+
+void DisplaySystem::pump_windows(std::vector<WindowFeedback>& feedback) {
+    for (auto it = opening_.begin(); it != opening_.end();) {
+        const auto result = it->second.result();
+        if (!result) { ++it; continue; }
+        if (result->status != Display::DisplaySurfaceResult::Status::Succeeded)
+            feedback.push_back({.window = it->first, .close = true});
+        it = opening_.erase(it);
+    }
+}
 
 void DisplaySystem::Layer::cancel() {
     if (binding.first_present_ticket) binding.first_present_ticket->cancel("Layer retired");

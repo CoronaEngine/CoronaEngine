@@ -15,12 +15,13 @@ struct PanelSpec {
     std::uintptr_t parent_window;
 };
 
-struct Rect { int x, y, width, height; };
+using Rect = WindowInput::Rect;
 struct Event {
-    enum class Kind { Created, Closed, Failed, CaretChanged };
+    enum class Kind { Created, Closed, Failed, CaretChanged, CursorChanged };
     Kind kind;
     ViewId view{};
     Rect caret{};
+    WindowInput::Cursor cursor{};
 };
 
 // Main-thread interface for a panel producer. No backend lifecycle or

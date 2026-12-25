@@ -6,7 +6,7 @@
 #include <host/ui/display_config.h>
 #include <host/ui/sdl/sdl_window_manager.h>
 #include <host/ui/ui_commands.h>
-#include <host/ui/ui_system.h>
+#include <host/ui/window_system.h>
 
 #include <algorithm>
 #include <atomic>
@@ -14,61 +14,55 @@
 
 namespace Corona::Systems {
 
-bool UiSystem::initialize(Kernel::ISystemContext* ctx) {
-    CFW_LOG_NOTICE("UiSystem: Initializing...");
-
-    CFW_LOG_NOTICE("UiSystem: Initializing SDL on the main thread...");
-    if (!UI::initialize_sdl_ui(window_)) {
-        CFW_LOG_ERROR("SDL/UI initialization failed.");
-        panels_.shutdown();
+bool WindowSystem::initialize(Kernel::ISystemContext*) {
+    auto& windows = UI::SdlWindowManager::instance();
+    window_ = windows.create_main_window();
+    if (!window_) return false;
+    if (!SDL_ShowWindow(window_) || !windows.adopt_main_window(window_)) {
+        windows.destroy_main_window(window_);
         return false;
     }
-
     sdl_initialized_ = true;
-
-    SDL_ShowWindow(window_);
-    int width = 0, height = 0;
-    if (!SDL_GetWindowSize(window_, &width, &height) || width <= 0 || height <= 0) {
-        const auto fallback = UI::read_display_settings(0, 0);
-        width = fallback.width;
-        height = fallback.height;
-    }
-    if (!panels_.create_main(width, height, UI::SdlWindowManager::instance().main_surface())) {
-        CFW_LOG_ERROR("Cannot bind the HTML workspace to Display");
-        UI::SdlWindowManager::instance().cancel_startup(window_);
-        sdl_initialized_ = false;
-        return false;
-    }
-
-    CFW_LOG_NOTICE("UiSystem: Initialized successfully (main thread mode)");
     return true;
 }
 
-void UiSystem::start() {
+WindowKey WindowSystem::create_window(const char* title, int width, int height) {
+    if (!running_) return {};
+    return UI::SdlWindowManager::instance().create_secondary_window(title, width, height);
+}
+
+bool WindowSystem::close_window(WindowKey key) {
+    auto& manager = UI::SdlWindowManager::instance();
+    const auto* window = manager.find(key);
+    if (!window) return false;
+    input_.release(key);
+    if (window->is_main) running_ = false;
+    manager.request_remove_surface(window->surface, std::chrono::milliseconds::zero());
+    return true;
+}
+
+void WindowSystem::start() {
     // The DAG owner has acknowledged initialization. The host calls
     // pump_ui() on the main thread only after this point.
     running_ = true;
     state_ = Kernel::SystemState::running;
 }
 
-void UiSystem::stop() {
+void WindowSystem::stop() {
     if (state_ == Kernel::SystemState::stopped) return;
-    CFW_LOG_INFO("UiSystem: Stop called (main thread mode)");
+    CFW_LOG_INFO("WindowSystem: Stop called (main thread mode)");
     running_ = false;
 
-    // Before startup there is no DAG owner to wait for. The final SDL
-    // shutdown checks the same ticket after Display closes the channel.
-    auto& manager = UI::SdlWindowManager::instance();
-    if (auto* surface = manager.main_surface()) {
-        const auto timeout = std::chrono::seconds(state_ == Kernel::SystemState::running ? 10 : 0);
-        if (!manager.request_remove_surface(surface, timeout) && timeout.count())
-            CFW_LOG_WARNING("Surface retirement deferred to DAG shutdown");
-    }
-    panels_.shutdown();
+    input_.reset();
+    // A cancelled start has no DAG or activated browser. Their shutdown
+    // hooks will settle any outstanding tickets before final destruction.
+    const auto timeout = std::chrono::seconds(state_ == Kernel::SystemState::running ? 10 : 0);
+    if (!UI::SdlWindowManager::instance().close_all(timeout) && timeout.count())
+        CFW_LOG_WARNING("Native window retirement deferred until shutdown");
     state_ = Kernel::SystemState::stopped;
 }
 
-void UiSystem::update() {
+void WindowSystem::update() {
     if (!running_ || !sdl_initialized_) {
         return;
     }
@@ -76,7 +70,16 @@ void UiSystem::update() {
     using Clock = std::chrono::steady_clock;
     using namespace std::chrono;
     const auto now = Clock::now();
-    if (next_frame_ > now) panels_.wait_for_work(ceil<milliseconds>(next_frame_ - now));
+    if (next_frame_ > now) {
+        static const auto wake = SDL_RegisterEvents(1);
+        const auto wait = WindowEvents::instance().prepare_wait(ceil<milliseconds>(next_frame_ - now), [] {
+            if (!wake) return;
+            SDL_Event event{};
+            event.type = wake;
+            SDL_PushEvent(&event);
+        });
+        if (wait.count() > 0) SDL_WaitEventTimeout(nullptr, static_cast<int>(wait.count()));
+    }
 
     if (!Corona::UiCommandChannel::instance().commands().drain().empty()) {
         SDL_ShowWindow(window_);
@@ -92,11 +95,40 @@ void UiSystem::update() {
         Corona::Diagnostics::report_stuck_thread_phases();
     }
 
-    UI::UiFrameContext context{window_, &running_, &panels_};
-    frame_runner_.run_frame(context);
+    auto& windows = UI::SdlWindowManager::instance();
+    windows.refresh_windows();
+    input_.begin_batch(window_);
+    SDL_Event event;
+    // A busy input queue cannot starve close acknowledgements or the host pump.
+    for (unsigned n = 0; n < 256 && SDL_PollEvent(&event); ++n) {
+        if (event.type == SDL_EVENT_QUIT) {
+            running_ = false;
+            break;
+        }
+        auto* window = windows.find(UI::event_window_id(event));
+        if (!window || window->removal ||
+            (event.common.timestamp && event.common.timestamp < window->adopted_ns)) continue;
+        if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+            close_window(window->key());
+            if (!running_) break;
+            continue;
+        }
+        if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)
+            windows.refresh_geometry(*window);
+        input_.route(*window, event);
+    }
+    for (const auto& reply : WindowEvents::instance().pump()) {
+        auto* window = windows.find(reply.window);
+        if (!window || window->removal) continue;
+        if (reply.close) { close_window(reply.window); continue; }
+        if (reply.caret) window->caret = *reply.caret;
+        if (reply.cursor) window->cursor = *reply.cursor;
+    }
+    input_.sync_platform();
+    windows.collect_closed();
     if (!running_) return;
 
-    // Frame accounting. UiSystem runs on the main thread, so SystemBase's thread loop never
+    // Frame accounting. WindowSystem runs on the main thread, so SystemBase's thread loop never
     // times it; without this the UI row of the [UI/Frame] diagnostics reads avg=0.00ms, which
     // looks like "the UI layer is free" when it actually means "the UI layer was never measured".
     const double frame_ms = std::chrono::duration<double, std::milli>(
@@ -127,7 +159,7 @@ void UiSystem::update() {
     }
 }
 
-float UiSystem::get_actual_fps() const {
+float WindowSystem::get_actual_fps() const {
     const double total_ms = total_frame_ms_.load(std::memory_order_relaxed);
     const std::uint64_t frames = frame_count_.load(std::memory_order_relaxed);
     if (frames == 0 || total_ms <= 0.0) {
@@ -136,7 +168,7 @@ float UiSystem::get_actual_fps() const {
     return static_cast<float>(static_cast<double>(frames) * 1000.0 / total_ms);
 }
 
-float UiSystem::get_average_frame_time() const {
+float WindowSystem::get_average_frame_time() const {
     const std::uint64_t frames = frame_count_.load(std::memory_order_relaxed);
     if (frames == 0) {
         return 0.0f;
@@ -145,34 +177,35 @@ float UiSystem::get_average_frame_time() const {
                               static_cast<double>(frames));
 }
 
-float UiSystem::get_max_frame_time() const {
+float WindowSystem::get_max_frame_time() const {
     return max_frame_ms_.load(std::memory_order_relaxed);
 }
 
-std::uint64_t UiSystem::get_total_frames() const {
+std::uint64_t WindowSystem::get_total_frames() const {
     return frame_count_.load(std::memory_order_relaxed);
 }
 
-void UiSystem::reset_stats() {
+void WindowSystem::reset_stats() {
     frame_count_.store(0, std::memory_order_relaxed);
     total_frame_ms_.store(0.0, std::memory_order_relaxed);
     max_frame_ms_.store(0.0f, std::memory_order_relaxed);
 }
 
-void UiSystem::shutdown() {
-    CFW_LOG_NOTICE("UiSystem: Shutting down...");
+void WindowSystem::shutdown() {
+    CFW_LOG_NOTICE("WindowSystem: Shutting down...");
     running_ = false;
 
-    panels_.shutdown();
-
-    // 在主线程销毁已完成回收的 SDL 窗口。
     if (sdl_initialized_) {
-        CFW_LOG_INFO("UiSystem: Shutting down SDL...");
-        UI::shutdown_sdl_ui(window_);
+        auto& manager = UI::SdlWindowManager::instance();
+        input_.reset();
+        if (!manager.close_all(std::chrono::seconds(5))) {
+            CFW_LOG_ERROR("Retaining native windows while clients are still closing");
+            return;
+        }
+        manager.destroy_main_window(window_);
         sdl_initialized_ = false;
     }
-
-    CFW_LOG_INFO("UiSystem: Shutdown complete");
+    CFW_LOG_INFO("WindowSystem: Shutdown complete");
 }
 
 }  // namespace Corona::Systems
