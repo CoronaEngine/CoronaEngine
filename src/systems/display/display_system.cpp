@@ -80,6 +80,7 @@ std::optional<Detail::CpuFrameReceipt> DisplaySystem::try_cpu_frame_receipt(void
 void DisplaySystem::handle_surface_changed(
     const Corona::DisplaySurfaceCommand& command) {
     if (command.surface == nullptr) {
+        if (!bindings_.native(command.window)) bindings_.retire(command.window);
         if (command.registration_ticket) {
             command.registration_ticket->fail(
                 "Display surface registration failed: surface is null");
@@ -96,7 +97,7 @@ void DisplaySystem::handle_surface_changed(
         if (device_lost_.load(std::memory_order_acquire)) {
             rejection =
                 "Display surface registration failed: Vulkan device is lost";
-        } else if (!cpu_inputs_[surface_id].accepts_registration(command.surface_generation)) {
+        } else if (!bindings_.can_register(command.window, command.surface)) {
             rejection = "Display surface registration cancelled: stale generation";
             cancelled = true;
         } else if (!surface_frame_coordinator_.activate(surface_id)) {
@@ -113,14 +114,19 @@ void DisplaySystem::handle_surface_changed(
             }
             acknowledgements = stored;
             surfaces_[surface_id] = command.surface;
-            cpu_inputs_[surface_id].register_surface(command.surface_generation);
+            cpu_inputs_.try_emplace(surface_id);
+            bindings_.registered(command.window, command.surface, [this](void* surface, auto binding) {
+                apply_binding(surface, std::move(binding));
+            });
             pending_surfaces_.push_back(command.surface);
         }
     }
 
     if (acknowledgements) {
         acknowledgements->add_registration(command.registration_ticket);
-    } else if (command.registration_ticket) {
+    } else {
+        if (!bindings_.native(command.window)) bindings_.retire(command.window);
+        if (!command.registration_ticket) return;
         if (cancelled) {
             command.registration_ticket->cancel(std::move(rejection));
         } else {
@@ -132,6 +138,7 @@ void DisplaySystem::handle_surface_changed(
 void DisplaySystem::handle_surface_removed(
     const Corona::DisplaySurfaceCommand& command) {
     if (command.surface == nullptr) {
+        if (!bindings_.native(command.window)) bindings_.retire(command.window);
         Detail::SurfaceLifecycleAcks acknowledgements{
             forward_completion_fence_};
         acknowledgements.removal_requested(command.removal_ticket, command.done);
@@ -142,13 +149,15 @@ void DisplaySystem::handle_surface_removed(
     const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
     // A removal for an older incarnation has already been completed. Never
     // retire the new swapchain, or attach an old ticket to its lifecycle.
-    if (const auto input = cpu_inputs_.find(surface_id);
-        input != cpu_inputs_.end() && input->second.generation() != command.surface_generation) {
+    const auto registered = bindings_.native(command.window);
+    if (registered != command.surface) {
+        if (!registered) bindings_.retire(command.window);
         Detail::SurfaceLifecycleAcks stale{forward_completion_fence_};
         stale.removal_requested(command.removal_ticket, command.done);
         stale.removal_succeeded();
         return;
     }
+    bindings_.retire(command.window);
     auto retirement = surface_frame_coordinator_.retire(surface_id);
     std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
     {
@@ -181,11 +190,9 @@ void DisplaySystem::handle_surface_removed(
 
 void DisplaySystem::handle_optics_frame(
     const Corona::OpticsFrameCommand& command) {
-    if (command.surface == nullptr || command.image_handle == 0) {
-        return;
-    }
-
-    const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
+    auto* surface = bindings_.native(command.window);
+    if (!surface || command.image_handle == 0) return;
+    const auto surface_id = reinterpret_cast<uint64_t>(surface);
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
         if (removed_surfaces_.contains(surface_id)) return;
@@ -305,26 +312,32 @@ void DisplaySystem::retire_surfaces(std::vector<PendingRemoval>& removals) {
     }
 }
 
+void DisplaySystem::apply_binding(void* surface, DisplaySurfaceCommand command) {
+    const auto id = reinterpret_cast<uint64_t>(surface);
+    auto& input = cpu_inputs_.at(id);
+    auto& state = surface_states_[id];
+    if (state.cpu_first_present) state.cpu_first_present->cancel("CPU view replaced");
+    state.cpu_first_present.reset();
+    input.retire();
+    if (command.kind == DisplaySurfaceCommand::Kind::Unbind || device_lost_ ||
+        !input.bind(std::move(command.cpu_reader))) {
+        if (command.first_present_ticket) command.first_present_ticket->cancel("Unavailable CPU view");
+        return;
+    }
+    state.cpu_first_present = command.first_present_ticket;
+}
+
 void DisplaySystem::apply_pending_surface_commands() {
-    auto commands = DisplaySurfaceCommandChannel::instance().drain();
-    for (auto& command : commands) {
+    for (auto& command : DisplaySurfaceCommandChannel::instance().drain()) {
         if (command.kind == DisplaySurfaceCommand::Kind::Changed) {
             handle_surface_changed(command);
         } else if (command.kind == DisplaySurfaceCommand::Kind::Removed) {
             handle_surface_removed(command);
         } else {
-            const auto id = reinterpret_cast<uint64_t>(command.surface);
             std::lock_guard lock(frame_mutex_);
-            auto it = cpu_inputs_.find(id);
-            if (device_lost_ || it == cpu_inputs_.end() ||
-                !it->second.bind(command.surface_generation, std::move(command.cpu_reader))) {
-                if (command.first_present_ticket)
-                    command.first_present_ticket->cancel("Display: stale, duplicate or closed CPU view");
-                continue;
-            }
-            auto& state = surface_states_[id];
-            if (state.cpu_first_present) state.cpu_first_present->cancel("CPU view replaced");
-            state.cpu_first_present = command.first_present_ticket;
+            bindings_.update(std::move(command), [this](void* surface, auto binding) {
+                apply_binding(surface, std::move(binding));
+            });
         }
     }
 }
@@ -430,6 +443,7 @@ void DisplaySystem::update() {
                 }
             } catch (const std::exception& error) {
                 if (is_vulkan_device_lost_message(error.what())) device_lost(error.what());
+                bindings_.failed(surface);
                 removed_surfaces_.insert(surface_id);
                 cpu_inputs_[surface_id].retire();
                 surfaces_.erase(surface_id);
@@ -448,6 +462,7 @@ void DisplaySystem::update() {
                     surface,
                     error.what());
             } catch (...) {
+                bindings_.failed(surface);
                 removed_surfaces_.insert(surface_id);
                 cpu_inputs_[surface_id].retire();
                 surfaces_.erase(surface_id);
@@ -1046,6 +1061,7 @@ void DisplaySystem::release_display() {
         surface_states_.clear();
         scene_presented_.clear();
         scene_hold_frames_.clear();
+        bindings_.clear();
         cpu_inputs_.clear();
         surfaces_.clear();
         removed_surfaces_.clear();

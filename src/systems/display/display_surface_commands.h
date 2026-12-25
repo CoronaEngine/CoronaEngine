@@ -5,7 +5,7 @@
 /// SDL 窗口管理器负责注册和移除，面板管理器移交一次 CPU 读取端。
 /// Display 在 update() 开头按 FIFO 处理。像素由读取端直接取得，不经过命令队列。
 
-#include <kernel/command/command_buffer.h>
+#include <systems/common/window/window_key.h>
 #include <systems/common/cpu_frame_mailbox.h>
 #include <systems/common/display_surface_lifecycle.h>
 
@@ -14,11 +14,13 @@
 #include <mutex>
 #include <memory>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace Corona {
 
 struct DisplaySurfaceCommand {
-    enum class Kind : std::uint8_t { Changed, Removed, BindCpuView };
+    enum class Kind : std::uint8_t { Changed, Removed, BindCpuView, Unbind };
 
     Kind kind{Kind::Changed};
     void* surface{nullptr};
@@ -28,24 +30,17 @@ struct DisplaySurfaceCommand {
     std::optional<Corona::Display::SurfaceCompletionTicket> removal_ticket;
     /// 拆除完成信号（仅 Removed 用；Display 拆完 swapchain 后兑现）
     std::shared_ptr<std::promise<void>> done;
-    // The OS can reuse the same native handle. Zero denotes a legacy, unversioned
-    // surface. The reader moves once through this FIFO, never once per paint.
-    std::uint64_t surface_generation = 0;
+    WindowKey window{};
+    LayerId layer{LayerId::Second};
+    std::uint64_t revision{1};
     CpuFrameReader cpu_reader;
     std::optional<Display::SurfaceCompletionTicket> first_present_ticket;
 };
 
-struct DisplaySurfaceCommandKey {
-    static std::uintptr_t get(const DisplaySurfaceCommand& command) noexcept {
-        return reinterpret_cast<std::uintptr_t>(command.surface);
-    }
-};
-
+// Lifecycle operations are never coalesced or dropped on overflow. Switching
+// batches under the same lock as close() ensures that every ticket is settled.
 class DisplaySurfaceCommandChannel {
    public:
-    using Buffer = Kernel::CommandBuffer<DisplaySurfaceCommand, DisplaySurfaceCommandKey,
-                                         Kernel::CoalescePolicy::Fifo>;
-
     static DisplaySurfaceCommandChannel& instance() {
         static DisplaySurfaceCommandChannel channel;
         return channel;
@@ -59,16 +54,25 @@ class DisplaySurfaceCommandChannel {
     }
     [[nodiscard]] bool submit(DisplaySurfaceCommand command) {
         std::lock_guard lock(mutex_);
-        if (!closed_) return commands_.push(std::move(command));
+        if (!closed_) {
+            commands_.push_back(std::move(command));
+            return true;
+        }
         cancel_or_remove(command);
         return command.kind == DisplaySurfaceCommand::Kind::Removed;
     }
     void close() {
         std::lock_guard lock(mutex_);
         closed_ = true;
-        for (auto& command : commands_.drain()) cancel_or_remove(command);
+        for (auto& command : commands_) cancel_or_remove(command);
+        commands_.clear();
     }
-    [[nodiscard]] auto drain() { return commands_.drain(); }
+    [[nodiscard]] auto drain() {
+        std::lock_guard lock(mutex_);
+        std::vector<DisplaySurfaceCommand> batch;
+        batch.swap(commands_);
+        return batch;
+    }
 
    private:
     static void cancel_or_remove(const DisplaySurfaceCommand& command) {
@@ -81,7 +85,7 @@ class DisplaySurfaceCommandChannel {
     }
     std::mutex mutex_;
     bool closed_ = true;
-    Buffer commands_;
+    std::vector<DisplaySurfaceCommand> commands_;
 };
 
 }  // namespace Corona

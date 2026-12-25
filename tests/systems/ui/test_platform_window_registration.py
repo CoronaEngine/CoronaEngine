@@ -65,7 +65,7 @@ int main() {
     if (pending.size() != 1 || pending[0].kind != DisplaySurfaceCommand::Kind::Changed ||
         pending[0].surface != window.surface) return 4;
     const auto* managed = manager.find_by_surface(window.surface);
-    if (!managed || !managed->generation || managed->generation != pending[0].surface_generation ||
+    if (!managed || !managed->generation || managed->key() != pending[0].window ||
         managed->is_main || managed->removal) return 5;
     if (!manager.adopt_platform_window(&window) || !commands.drain().empty()) return 6;
     commands.close();

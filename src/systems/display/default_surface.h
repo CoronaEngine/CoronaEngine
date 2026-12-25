@@ -5,12 +5,13 @@
 // instead of in the scene API.
 
 #include <cstdint>
+#include <systems/common/window/window_key.h>
 
 namespace Corona {
 
 // CPU-only host entry points. The scene consumes the published drawable size.
-void publish_surface_extent(void* surface, std::uint32_t width, std::uint32_t height);
-void clear_surface_extent(void* surface);
+void publish_surface_extent(WindowKey window, std::uint32_t width, std::uint32_t height);
+void clear_surface_extent(WindowKey window);
 
 void set_default_surface(void* surface);
 [[nodiscard]] void* get_default_surface();

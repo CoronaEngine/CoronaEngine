@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -212,7 +213,7 @@ class OpticsSystem : public Kernel::SystemBase {
 
     /// Acquire, create, or resize a surface target and refresh last_used_frame.
     /// width/height specify the current camera resolution; surface must not be null.
-    SurfaceRenderTarget& acquire_surface_target(void* surface, uint32_t width,
+    SurfaceRenderTarget& acquire_surface_target(WindowKey window, uint32_t width,
                                                 uint32_t height, uint64_t frame_index);
     SurfaceRenderTarget& acquire_offscreen_screenshot_target(EntityId camera_handle,
                                                              uint32_t width,
@@ -235,7 +236,7 @@ class OpticsSystem : public Kernel::SystemBase {
                                     const ViewportUiState& ui_state,
                                     uint64_t frame_index);
 
-    std::unordered_map<void*, SurfaceRenderTarget> surface_targets_;
+    std::map<WindowKey, SurfaceRenderTarget> surface_targets_;
     std::unordered_map<std::uintptr_t, SurfaceRenderTarget> offscreen_screenshot_targets_;
     /// 空闲多少帧后回收一个 surface 目标（约 2s @120fps）。
     static constexpr uint64_t kSurfaceTargetIdleEvictFrames = 240;

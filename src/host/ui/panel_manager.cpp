@@ -15,7 +15,7 @@ bool PanelManager::create_main(int width, int height, void* surface) {
     DisplaySurfaceCommand bind{};
     bind.kind = DisplaySurfaceCommand::Kind::BindCpuView;
     bind.surface = surface;
-    bind.surface_generation = window->generation;
+    bind.window = window->key();
     bind.cpu_reader = content_->acquire_frame_reader(view);
     const auto first = bind.first_present_ticket.emplace();
     if (!bind.cpu_reader || bind.cpu_reader.view() != view ||

@@ -19,24 +19,12 @@ struct CpuFrameReceipt {
     std::uint64_t presents = 0;
 };
 
-// Owned by Display, one entry per native handle. Keep just a generation
-// tombstone on retirement so a late command cannot resurrect a reused HWND.
+// A binding owns one exclusive reader. Window lifetime and revision checks
+// happen in WindowBindings before replacing a reader.
 class CpuSurfaceInput {
    public:
-    [[nodiscard]] bool accepts_registration(std::uint64_t generation) const {
-        if (active_) return generation == generation_;
-        return generation_ == 0 || generation > generation_;
-    }
-    void register_surface(std::uint64_t generation) {
-        generation_ = generation;
-        active_ = true;
-    }
-    [[nodiscard]] bool matches(std::uint64_t generation) const {
-        return active_ && generation == generation_;
-    }
-    [[nodiscard]] std::uint64_t generation() const { return generation_; }
-    [[nodiscard]] bool bind(std::uint64_t generation, CpuFrameReader reader) {
-        if (!matches(generation) || !reader || reader_) return false;
+    [[nodiscard]] bool bind(CpuFrameReader reader) {
+        if (!reader) return false;
         reader_ = std::move(reader);
         receipt_ = {};
         return true;
@@ -62,14 +50,11 @@ class CpuSurfaceInput {
     }
     [[nodiscard]] CpuFrameReceipt receipt() const { return receipt_; }
     void retire() {
-        active_ = false;
         reader_.reset();
         receipt_ = {};
     }
 
    private:
-    std::uint64_t generation_ = 0;
-    bool active_ = false;
     CpuFrameReader reader_;
     CpuFrameReceipt receipt_;
 };

@@ -12,6 +12,7 @@
 #include <resource/model_import_options.h>
 #include <resource/types/animation_player.h>
 #include <systems/display/image_frame_metadata.h>
+#include <systems/common/window/window_key.h>
 #include <systems/optics/material_source.h>
 
 #include <ktm/ktm.h>
@@ -358,7 +359,7 @@ enum class CameraVisionRenderMode : uint8_t {
 enum class CameraVisionDenoiser : uint8_t { Scene, ReBLUR, ReLAX };
 
 struct CameraDevice {
-    void* surface{};
+    WindowKey window{};
     bool follows_default_surface{true};
 
     ktm::fvec3 position;
@@ -450,7 +451,7 @@ struct CameraSnapshotRow {
     float projection_x_sign{1.0f};
     std::uint32_t width{1920};
     std::uint32_t height{1080};
-    void* surface{nullptr};
+    WindowKey window{};
     bool follows_default_surface{true};
     bool view_open{false};
     int view_x{120};
@@ -663,7 +664,7 @@ struct CameraMoveKey {
 /// 默认 surface：进程级设置，所有 follows_default_surface 且没有显式 surface 的相机套用它。
 /// 它不是相机命令，所以不入队：Optics 每 tick 读版本号，变化时广播。
 struct DefaultSurfaceUpdate {
-    void* surface{};
+    WindowKey window{};
     std::uint32_t width{};
     std::uint32_t height{};
 };
@@ -706,7 +707,7 @@ constexpr bool has_camera_state_field(CameraStateUpdateField fields,
 struct CameraStateUpdateCommand {
     EntityId camera_handle{};
     CameraStateUpdateField fields{CameraStateUpdateField::None};
-    void* surface{};
+    WindowKey window{};
     std::uint32_t width{1};
     std::uint32_t height{1};
     float projection_x_sign{1.0f};
@@ -1042,8 +1043,8 @@ class SharedDataHub {
     void enqueue_camera_move(CameraMoveCommand command);
     std::vector<CameraMoveCommand> drain_camera_moves();
     /// 默认 surface 是标量设置，不占队列：写入时递增版本号，Optics 每 tick 检查一次。
-    void set_default_surface(void* surface, std::uint32_t width, std::uint32_t height);
-    void clear_default_surface(void* expected);
+    void set_default_surface(WindowKey window, std::uint32_t width, std::uint32_t height);
+    void clear_default_surface(WindowKey expected);
     [[nodiscard]] std::uint64_t default_surface_version() const;
     [[nodiscard]] std::optional<DefaultSurfaceUpdate> default_surface() const;
     void enqueue_camera_state_update(CameraStateUpdateCommand command);

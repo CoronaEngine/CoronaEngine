@@ -8,6 +8,13 @@ endforeach()
 add_test(NAME CpuFrameMailboxTests COMMAND corona_cpu_frame_mailbox_tests)
 add_test(NAME CpuSurfaceInputTests COMMAND corona_cpu_surface_input_tests)
 
+add_executable(corona_window_bindings_tests test_window_bindings.cpp
+    ${PROJECT_SOURCE_DIR}/src/systems/common/display_surface_lifecycle.cpp)
+target_include_directories(corona_window_bindings_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_features(corona_window_bindings_tests PRIVATE cxx_std_20)
+target_link_libraries(corona_window_bindings_tests PRIVATE Threads::Threads)
+add_test(NAME WindowBindingsTests COMMAND corona_window_bindings_tests)
+
 if(TARGET corona_html_service)
     function(corona_add_html_test target name)
         add_executable(${target} ${ARGN})

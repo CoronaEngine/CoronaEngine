@@ -3,6 +3,7 @@
 #include <kernel/entity_id.h>
 #include <core/gpu.h>
 #include "cpu_surface_input.h"
+#include "window_bindings.h"
 #include "systems/display/surface_frame_coordinator.h"
 #include "systems/display/surface_lifecycle_acks.h"
 #include "systems/display/scene_present_cadence.h"
@@ -137,6 +138,7 @@ class DisplaySystem : public Kernel::SystemBase, public Kernel::IDagTail {
     void apply_pending_surface_commands();
     /// tick 开头应用入站帧命令（Optics / UI 帧就绪）
     void apply_pending_frame_commands();
+    void apply_binding(void* surface, DisplaySurfaceCommand command);
     void handle_surface_changed(const Corona::DisplaySurfaceCommand& command);
     void handle_surface_removed(const Corona::DisplaySurfaceCommand& command);
     void handle_optics_frame(const Corona::OpticsFrameCommand& command);
@@ -150,6 +152,7 @@ class DisplaySystem : public Kernel::SystemBase, public Kernel::IDagTail {
 
     std::unordered_map<uint64_t, HardwareDisplayer> displayers_;
     std::unordered_map<uint64_t, void*> surfaces_;
+    Detail::WindowBindings bindings_;
     std::unordered_map<uint64_t, Detail::CpuSurfaceInput> cpu_inputs_;
     std::unordered_map<uint64_t, SurfaceState> surface_states_;
     /// 该 surface 是否已经呈现过至少一帧完整场景；用于在场景缺帧时保持上一帧而不是闪成透明。

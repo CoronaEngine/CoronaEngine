@@ -3,6 +3,7 @@
 // Tracks adopted SDL windows and coordinates Display registration and retirement.
 
 #include "sdl_window_geometry.h"
+#include <systems/common/window/window_key.h>
 #include <systems/common/display_surface_lifecycle.h>
 #include <optional>
 
@@ -18,6 +19,7 @@ struct ManagedWindow {
     SDL_WindowID window_id = 0;
     void* surface = nullptr;  // native handle (HWND/NSWindow*); DisplaySystem surface key
     std::uint64_t generation = 0;
+    [[nodiscard]] WindowKey key() const noexcept { return {window_id, generation}; }
     bool is_main = false;
     bool removal_acknowledged = false;
     std::optional<Display::SurfaceCompletionTicket> removal;

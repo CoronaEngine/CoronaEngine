@@ -167,7 +167,7 @@ bool SdlWindowManager::adopt_window(SDL_Window* window, bool main) {
     Corona::DisplaySurfaceCommand surface_command{};
     surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
     surface_command.surface = surface;
-    surface_command.surface_generation = managed.generation;
+    surface_command.window = managed.key();
     if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(surface_command))) {
         windows_.erase(id);
         CFW_LOG_ERROR("SdlWindowManager: cannot register surface {}", surface);
@@ -189,7 +189,7 @@ SdlWindowGeometry SdlWindowManager::refresh_main_geometry() {
     const auto size = geometry.pixels;
     if (size.x > 0 && size.y > 0 && (size.x != main_pixels_.x || size.y != main_pixels_.y)) {
         main_pixels_ = size;
-        publish_surface_extent(it->second.surface, size.x, size.y);
+        publish_surface_extent(it->second.key(), size.x, size.y);
     }
     return geometry;
 }
@@ -259,7 +259,7 @@ bool SdlWindowManager::request_remove_surface(void* surface, std::chrono::millis
         Corona::DisplaySurfaceCommand command{};
         command.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
         command.surface = surface;
-        command.surface_generation = managed.generation;
+        command.window = managed.key();
         command.removal_ticket.emplace();
         const auto ticket = *command.removal_ticket;
         if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(command))) {
@@ -269,7 +269,7 @@ bool SdlWindowManager::request_remove_surface(void* surface, std::chrono::millis
         managed.removal = ticket;
         if (managed.is_main) {
             if (Corona::get_default_surface() == surface) Corona::set_default_surface(nullptr);
-            clear_surface_extent(surface);
+            clear_surface_extent(managed.key());
         }
         SDL_HideWindow(window);
     }

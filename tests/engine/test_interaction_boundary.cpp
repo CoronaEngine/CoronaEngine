@@ -504,17 +504,21 @@ void test_camera_viewport_queue_coalescing() {
 
     // 默认 surface 不再是命令队列：无效输入丢弃，有效输入覆盖并推进版本号
     const auto before = hub.default_surface_version();
-    hub.set_default_surface(nullptr, 0, 0);
+    hub.set_default_surface({}, 0, 0);
     CHECK(hub.default_surface_version() == before);
-    hub.set_default_surface(reinterpret_cast<void*>(0x1), 64, 32);
+    hub.set_default_surface({1, 1}, 64, 32);
     CHECK(hub.default_surface_version() == before + 1);
     const auto taken = hub.default_surface();
     CHECK(taken.has_value() && taken->width == 64 && taken->height == 32);
 
-    hub.set_default_surface(reinterpret_cast<void*>(0x2), 10, 20);
-    hub.set_default_surface(reinterpret_cast<void*>(0x3), 30, 40);
+    hub.set_default_surface({2, 2}, 10, 20);
+    hub.set_default_surface({3, 3}, 30, 40);
     const auto latest = hub.default_surface();
     CHECK(latest.has_value() && latest->width == 30 && latest->height == 40);
+    hub.clear_default_surface({3, 2});
+    CHECK(hub.default_surface().has_value());
+    hub.clear_default_surface({3, 3});
+    CHECK(!hub.default_surface().has_value());
 
     Corona::Ecs::destroy(camera);
 }

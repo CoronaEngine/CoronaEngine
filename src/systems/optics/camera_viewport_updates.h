@@ -19,7 +19,7 @@ inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraStateUp
     {
         auto camera = Corona::Ecs::try_get<Corona::CameraDevice>(update.camera_handle);
         if (!camera) return false;
-        camera->surface = update.surface;
+        camera->window = update.window;
         camera->follows_default_surface = false;
         camera->view_open = update.view_open;
         camera->viewport_rect_active = true;
@@ -31,20 +31,20 @@ inline bool apply_camera_viewport_update(SharedDataHub& hub, const CameraStateUp
         camera->height = static_cast<std::uint32_t>(std::max(update.render_height, 1));
         camera->aspect = static_cast<float>(camera->width) / static_cast<float>(camera->height);
     }
-    if (update.surface && !update.view_open) {
+    if (update.window && !update.view_open) {
         // The live embedded viewport owns this surface. A retired command must
         // never detach another camera, even when its old handle no longer exists.
         std::vector<std::uintptr_t> obsolete;
         for (auto camera_it = storage.cbegin(); camera_it != storage.cend(); ++camera_it) {
             const auto handle = camera_it.id();
             const auto& camera = *camera_it;
-            if (handle != update.camera_handle && camera.surface == update.surface && !camera.view_open)
+            if (handle != update.camera_handle && camera.window == update.window && !camera.view_open)
                 obsolete.push_back(handle);
         }
         for (const auto handle : obsolete) {
             if (auto camera = Corona::Ecs::try_get<Corona::CameraDevice>(handle)) {
-                if (camera->surface == update.surface && !camera->view_open) {
-                    camera->surface = nullptr;
+                if (camera->window == update.window && !camera->view_open) {
+                    camera->window = {};
                     camera->follows_default_surface = false;
                 }
             }

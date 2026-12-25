@@ -193,7 +193,7 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         std::cerr << "UI pixel regression: cannot publish scene image\n";
         return false;
     }
-    Corona::OpticsFrameCommand scene_frame{surface, scene_handle, 1, width, height,
+    Corona::OpticsFrameCommand scene_frame{manager.find_by_surface(surface)->key(), scene_handle, 1, width, height,
                                                      0, 0, width, height};
     scene_frame.published_image = scene_publication;
     if (!ui_only && !direct_shader) {
@@ -205,7 +205,7 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         Corona::DisplaySurfaceCommand bind{};
         bind.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView;
         bind.surface = surface;
-        bind.surface_generation = manager.find_by_surface(surface)->generation;
+        bind.window = manager.find_by_surface(surface)->key();
         bind.cpu_reader = mailbox.acquire_reader();
         const auto ticket = bind.first_present_ticket.emplace();
         if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(bind))) return false;
@@ -519,7 +519,7 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
             Corona::DisplaySurfaceCommand bind{};
             bind.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView;
             bind.surface = surface;
-            bind.surface_generation = window->generation;
+            bind.window = window->key();
             bind.cpu_reader = mailbox->acquire_reader();
             tickets.push_back(bind.first_present_ticket.emplace());
             if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(bind))) return 1;

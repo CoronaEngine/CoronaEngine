@@ -4,6 +4,7 @@
 /// HTML 走独占 CPU 帧读取端，像素不进入命令队列。
 
 #include <kernel/command/command_buffer.h>
+#include <systems/common/window/window_key.h>
 #include <kernel/entity_id.h>
 #include <systems/display/published_image.h>
 
@@ -13,7 +14,7 @@
 namespace Corona {
 
 struct OpticsFrameCommand {
-    void* surface{nullptr};
+    WindowKey window{};
     EntityId image_handle{0};
     std::uint64_t frame_index{0};
     std::uint32_t width{0};
@@ -25,7 +26,7 @@ struct OpticsFrameCommand {
     Systems::Detail::PublishedImage published_image;
 
     static std::uintptr_t get(const OpticsFrameCommand& command) noexcept {
-        return reinterpret_cast<std::uintptr_t>(command.surface);
+        return command.window.generation;
     }
 };
 
