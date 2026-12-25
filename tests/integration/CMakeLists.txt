@@ -220,7 +220,7 @@ set_tests_properties(UiSurfaceFormatPolicyTests PROPERTIES
     RUN_SERIAL TRUE TIMEOUT 30)
 # CTest owns independent window lifetimes. No test executable launches a helper.
 set(_surface_cases UiMultiSurfaceSmoke)
-foreach(_case IN ITEMS image-reader ui-only scene-only present-cache shader-srgb shader-unorm cpu-html)
+foreach(_case IN ITEMS image-reader layer-matrix layer-lifecycle ui-only scene-only present-cache shader-srgb shader-unorm cpu-html)
     add_test(NAME UiMultiSurfaceSmoke-${_case} COMMAND corona_ui_multisurface_smoke --display-pixels ${_case})
     list(APPEND _surface_cases UiMultiSurfaceSmoke-${_case})
 endforeach()

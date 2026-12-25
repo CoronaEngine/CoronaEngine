@@ -46,6 +46,8 @@ class ImageReader {
 
     [[nodiscard]] bool closed() const;
     [[nodiscard]] std::optional<ImageLease> acquire(Gpu::Queue& queue);
+    // Ignore the current publication after a failed upstream DAG step.
+    void invalidate();
     [[nodiscard]] ImageReceipt receipt() const;
     void presented(std::uint64_t version);
 

@@ -1,11 +1,12 @@
 #include <systems/display/window_bindings.h>
 
+#include <systems/common/cpu_frame_mailbox.h>
 #include <stdexcept>
 #include <vector>
 
 namespace {
 using namespace Corona;
-using Command = DisplaySurfaceCommand;
+using Command = LayerBindingChanged;
 using Status = Display::DisplaySurfaceResult::Status;
 
 void check(bool value, const char* message) {
@@ -22,9 +23,10 @@ void test_binding_order(bool bind_first) {
         revisions.push_back(command.revision);
         if (command.first_present_ticket) command.first_present_ticket->succeed();
     };
-    auto bind = [&](WindowKey key, std::uint64_t revision, LayerId slot = LayerId::Second,
-                    Command::Kind kind = Command::Kind::BindCpuView) {
-        Command command{.kind = kind};
+    CpuFrameMailbox mailbox({1, 1});
+    auto bind = [&](WindowKey key, std::uint64_t revision, LayerId slot = LayerId::Second, bool detach = false) {
+        Command command{};
+        if (!detach) command.source = mailbox.source();
         command.window = key;
         command.layer = slot;
         command.revision = revision;
@@ -46,7 +48,7 @@ void test_binding_order(bool bind_first) {
     check(!routes.can_register(first, &native) && !routes.native(first), "revived retired generation");
     check(routes.can_register(next, &native), "new generation refused");
     auto pending = bind(next, 1);
-    auto detach = bind(next, 3, LayerId::Second, Command::Kind::Unbind);
+    auto detach = bind(next, 3, LayerId::Second, true);
     check(pending.result() && pending.result()->status == Status::Cancelled, "obsolete first-present unsettled");
     check(bind(next, 2).result()->status == Status::Cancelled, "late binding superseded unbind");
     routes.registered(next, &native, apply);
@@ -56,6 +58,12 @@ void test_binding_order(bool bind_first) {
     check(revisions == std::vector<std::uint64_t>{1, 2, 1, 3}, "unexpected applied revisions");
     routes.failed(&native);
     check(!routes.native(next) && !routes.can_register(next, &native), "registration failure revived");
+    const WindowKey live{4, 8};
+    routes.registered(live, &native, apply);
+    routes.retire({4, 9}); // a rejected overlapping registration
+    check(bind(live, 1).result()->status == Status::Succeeded, "future close interrupted live route");
+    routes.retire(live);
+    check(!routes.accepts({4, 9}), "older close rolled the generation backwards");
     auto abandoned = bind({8, 12}, 1);
     routes.retire({8, 12});
     check(abandoned.is_ready(), "close before registration leaked a ticket");
@@ -68,7 +76,7 @@ void test_binding_order(bool bind_first) {
 int main() {
     test_binding_order(false);
     test_binding_order(true);
-    auto& inbox = Corona::DisplaySurfaceCommandChannel::instance();
+    auto& inbox = Corona::PresentationEvents::instance();
     inbox.open();
     for (unsigned revision = 1; revision <= 8192; ++revision) {
         Command command{};
@@ -77,6 +85,6 @@ int main() {
     }
     auto batch = inbox.drain();
     check(batch.size() == 8192, "dropped control burst");
-    for (unsigned i = 0; i < batch.size(); ++i) check(batch[i].revision == i + 1, "reordered burst");
+    for (unsigned i = 0; i < batch.size(); ++i) check(std::get<Command>(batch[i]).revision == i + 1, "reordered burst");
     inbox.close();
 }

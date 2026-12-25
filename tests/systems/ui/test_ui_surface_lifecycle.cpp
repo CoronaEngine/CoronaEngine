@@ -12,8 +12,8 @@
 #include <type_traits>
 #include <vector>
 
-#include "systems/display/display_frame_commands.h"
-#include "systems/display/display_surface_commands.h"
+#include "systems/common/cpu_frame_mailbox.h"
+#include "systems/common/image/presentation_events.h"
 #include <systems/common/display_surface_lifecycle.h>
 
 namespace {
@@ -397,28 +397,12 @@ void drain_rejects_a_cancelled_removal_participant() {
            "cancelled removal participant should remain visibly unsafe");
 }
 
-void surface_and_frame_command_defaults_remain_compatible() {
-    void* surface = reinterpret_cast<void*>(0x1234);
-    auto done = std::make_shared<std::promise<void>>();
-
-    Corona::DisplaySurfaceCommand changed{};
-    changed.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
-    changed.surface = surface;
-    Corona::DisplaySurfaceCommand frame{.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView};
-    frame.surface = surface;
-    Corona::DisplaySurfaceCommand removed{};
-    removed.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
-    removed.surface = surface;
-    removed.done = done;
-
-    expect(!changed.registration_ticket.has_value(),
-           "surface-changed command should leave registration optional");
-    expect(!frame.first_present_ticket.has_value(),
-           "frame command should leave first-present optional");
-    expect(!removed.removal_ticket.has_value(),
-           "removal command should leave removal optional");
-    expect(removed.done == done,
-           "removal promise should remain part of the command");
+void queued_sources_do_not_claim_a_reader() {
+    Corona::CpuFrameMailbox mailbox({1, 1});
+    Corona::LayerBindingChanged event{{7, 1}, Corona::LayerId::First, 1, mailbox.source()};
+    auto copy = event;
+    expect(copy.source.same_source(event.source) && mailbox.acquire_reader(),
+           "control events must not claim or move a reader");
 }
 
 void secondary_window_protocol_keeps_native_handle_hidden_until_first_present() {
@@ -452,24 +436,23 @@ void timed_out_removal_does_not_destroy_native_handle() {
 }
 
 void submissions_racing_the_final_drain_are_settled() {
-    using Command = Corona::DisplaySurfaceCommand;
     using Status = DisplaySurfaceResult::Status;
-    auto& channel = Corona::DisplaySurfaceCommandChannel::instance();
+    auto& channel = Corona::PresentationEvents::instance();
     channel.open();
-    Command registration{};
+    Corona::PresentationOpened registration{};
     const auto registered = registration.registration_ticket.emplace();
     expect(channel.submit(std::move(registration)), "cannot register before start");
 
     Corona::CpuFrameMailbox mailbox({1, 1});
-    Command bind{.kind = Command::Kind::BindCpuView};
-    bind.cpu_reader = mailbox.acquire_reader();
+    Corona::LayerBindingChanged bind{};
+    bind.source = mailbox.source();
     const auto first = bind.first_present_ticket.emplace();
     expect(channel.submit(std::move(bind)), "cannot queue first paint");
 
     std::array<SurfaceCompletionTicket, 64> removals{};
     std::thread host([&] {
         for (const auto& ticket : removals) {
-            Command remove{.kind = Command::Kind::Removed};
+            Corona::PresentationClosed remove{};
             remove.removal_ticket = ticket;
             expect(channel.submit(std::move(remove)), "lost concurrent removal");
         }
@@ -482,14 +465,12 @@ void submissions_racing_the_final_drain_are_settled() {
     expect(first.is_ready() && first.result()->status == Status::Cancelled, "unsettled first paint");
     expect(mailbox.acquire_reader() && channel.drain().empty(), "leaked final command or reader");
 
-    Command late{};
+    Corona::PresentationOpened late{};
     const auto rejected = late.registration_ticket.emplace();
     expect(!channel.submit(std::move(late)) && rejected.is_ready(), "accepted a late registration");
-    Command removed{.kind = Command::Kind::Removed};
-    removed.done = std::make_shared<std::promise<void>>();
-    auto done = removed.done->get_future();
-    expect(channel.submit(std::move(removed)) && done.wait_for(0s) == std::future_status::ready,
-           "late legacy removal blocked");
+    Corona::PresentationClosed removed{};
+    const auto done = removed.removal_ticket;
+    expect(channel.submit(std::move(removed)) && done.is_ready(), "late removal blocked");
 }
 
 void shutdown_order_is_display_then_images_then_sdl() {
@@ -525,7 +506,7 @@ int main() {
     main_and_three_secondary_surfaces_drain_by_one_deadline();
     drain_rejects_a_failed_removal_participant();
     drain_rejects_a_cancelled_removal_participant();
-    surface_and_frame_command_defaults_remain_compatible();
+    queued_sources_do_not_claim_a_reader();
     secondary_window_protocol_keeps_native_handle_hidden_until_first_present();
     timed_out_removal_does_not_destroy_native_handle();
     submissions_racing_the_final_drain_are_settled();

@@ -4,8 +4,7 @@
 #include <host/single_process.h>
 
 #include <systems/display/display_system.h>
-#include <systems/display/display_frame_commands.h>
-#include <systems/display/display_surface_commands.h>
+#include <systems/common/image/presentation_events.h>
 #include <kernel/core/kernel_context.h>
 #include <core/shared_data_hub.h>
 #include <core/gpu_audit.h>
@@ -33,18 +32,73 @@
 
 namespace Corona::Systems {
 struct DisplayPixelTest {
+    // Exercise the same image adapters, layer ordering and dispatch used by
+    // actual windows with both output encodings, independent of desktop WSI.
+    static bool matrix(DisplaySystem& display, const ImageSource& gray_gpu, const ImageSource& red_gpu,
+                       bool gpu_lower, bool gpu_upper, bool encode) {
+        CpuFrameMailbox gray({21, 1}), red({22, 1});
+        if (!gray.publish(std::make_shared<CpuUiFrame>(CpuUiFrame{{21, 1}, 1, 1, 1, {128, 128, 128, 255}})) ||
+            !red.publish(std::make_shared<CpuUiFrame>(CpuUiFrame{{22, 1}, 1, 1, 1, {0, 0, 128, 128}})))
+            return false;
+        DisplaySystem::Window target;
+        target.output = HardwareImage(3, 1, HardwareImage::Format::RGBA16_FLOAT,
+                                      HardwareImage::Usage::SampledStorageImage);
+        // Assign the upper layer to slot zero. A 1:1 rectangle at the origin
+        // must stay 1x1 even though it matches the source dimensions exactly.
+        auto& upper = target.layers[0];
+        upper.binding.order = 10;
+        if (gpu_upper) upper.binding.placement = ImagePlacement::FrameViewport;
+        upper.reader = ImageReader(gpu_upper ? red_gpu : red.source());
+        auto& lower = target.layers[1];
+        lower.reader = ImageReader(gpu_lower ? gray_gpu : gray.source());
+        DisplaySystem::Inputs inputs{upper.reader.acquire(target.queue), lower.reader.acquire(target.queue)};
+        if (!inputs[0] || !inputs[1]) return false;
+        display.submit_composite(target, inputs, 3, 1, encode);
+        using Pixel = std::array<uint16_t, 4>;
+        std::vector<Pixel> pixels(3);
+        auto readback = HardwareBuffer::readback(target.output.transferByteSize());
+        const auto done = target.queue.stream() << target.output.copyTo(readback) << Gpu::commit();
+        target.queue.drain();
+        if (!done.serial || !readback.copyToData(pixels)) return false;
+        if (upper.reader.receipt().uploads != !gpu_upper || lower.reader.receipt().uploads != !gpu_lower)
+            return false;
+        // Independent IEC 61966-2-1 reference. Coverage 128/255 over encoded
+        // gray 0.5 (float) or 128/255 (byte). Values are IEEE binary16 bits.
+        const auto over = gpu_lower ? (encode ? Pixel{0x3a6c, 0x35c3, 0x35c3, 0x3c00}
+                                                : Pixel{0x38de, 0x2ed3, 0x2ed3, 0x3c00})
+                                    : (encode ? Pixel{0x3a6d, 0x35c9, 0x35c9, 0x3c00}
+                                              : Pixel{0x38e0, 0x2ee1, 0x2ee1, 0x3c00});
+        const uint16_t bg = gpu_lower ? (encode ? 0x3800 : 0x32d9) : (encode ? 0x3804 : 0x32e8);
+        for (unsigned x = 0; x < pixels.size(); ++x) {
+            const auto expected = gpu_upper && x > 0 ? Pixel{bg, bg, bg, 0x3c00} : over;
+            for (unsigned i = 0; i < 4; ++i) {
+                if (std::abs(int(pixels[x][i]) - expected[i]) > 2) {
+                    std::cerr << "layer matrix lowerGPU=" << gpu_lower << " upperGPU=" << gpu_upper
+                              << " encode=" << encode << " x=" << x << " channel=" << i
+                              << " expected=" << expected[i] << " actual=" << pixels[x][i] << '\n';
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
     static auto pipeline() { return DisplaySystem::create_composite_pipeline(); }
-    static auto surface(DisplaySystem& display, void* window) {
-        return DisplayDetail::query_presentation_surface(window, display.displayers_.at(reinterpret_cast<uintptr_t>(window)));
+    static auto& state(DisplaySystem& display, WindowKey key) {
+        return display.windows_.at(key);
     }
-    static auto output(DisplaySystem& display, void* window) {
-        auto& composite = display.composite_resources_.at(reinterpret_cast<uintptr_t>(window));
-        return std::pair{composite.output, composite.last_receipt};
+    static auto surface(DisplaySystem& display, WindowKey key) {
+        auto& window = state(display, key);
+        return DisplayDetail::query_presentation_surface(window.native, *window.displayer);
     }
-    static void replace_displayer(DisplaySystem& display, void* window) {
+    static auto output(DisplaySystem& display, WindowKey key) {
+        auto& window = state(display, key);
+        return std::pair{window.output, window.last_receipt};
+    }
+    static void replace_displayer(DisplaySystem& display, WindowKey key) {
         // Keep the same surface, dimensions, format and address of the wrapper.
-        Gpu::Queue::wait_completed(output(display, window).second);
-        display.displayers_.at(reinterpret_cast<uintptr_t>(window)) = HardwareDisplayer(window);
+        auto& window = state(display, key);
+        Gpu::Queue::wait_completed(window.last_receipt);
+        window.displayer.emplace(DisplayDetail::horizon_native_window(window.native));
     }
 };
 }
@@ -270,22 +324,84 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         surface_cleanup.reset();
         return ok && !cleanup_failed;
     }
-    Corona::OpticsFrameCommand scene_frame{manager.find_by_surface(surface)->key(), scene_handle, 1, width, height,
-                                                     0, 0, width, height};
-    scene_frame.published_image = scene_publication;
+    const auto key = manager.find_by_surface(surface)->key();
+    auto& events = Corona::PresentationEvents::instance();
+    if (test_case == "layer-matrix") {
+        using namespace Corona;
+        const auto upper_handle = Ecs::create_image_entity(Ecs::CreateImagePayload{});
+        Detail::PublishedImage red(upper_handle);
+        if (auto image = image_storage.image_write(upper_handle)) {
+            image->image = HardwareImage(1, 1, HardwareImage::Format::RGBA8_UNORM, HardwareImage::Usage::SampledImage);
+            const std::array<uint8_t, 4> bytes{255, 0, 0, 128};
+            image->submit_receipt = upload_executor.stream() << image->image.copyFrom(bytes.data()) << Gpu::commit();
+            image->metadata = {1, 1, 1, 0, 0, 1, 1, {ImageFormat::Rgba8Unorm, ImageTransfer::Linear, ImageAlpha::Straight}};
+        }
+        const bool ok = driver.invoke([&] {
+            for (unsigned i = 0; i < 8; ++i)
+                if (!DisplayPixelTest::matrix(display, scene_publication.source(), red.source(), i & 1u,
+                                              i & 2u, i & 4u)) return false;
+            return true;
+        });
+        red.retire().wait();
+        upload_executor.drain();
+        Ecs::destroy_image_entity(upper_handle);
+        surface_cleanup.reset();
+        return ok && !cleanup_failed;
+    }
+    if (test_case == "layer-lifecycle") {
+        using namespace Corona;
+        using Status = Display::DisplaySurfaceResult::Status;
+        CpuFrameMailbox old({11, 1}), next({11, 2});
+        const auto bind = [&](std::uint64_t revision, ImageSource source) {
+            LayerBindingChanged binding{key, LayerId::First, revision, source};
+            const auto ticket = binding.first_present_ticket.emplace();
+            if (!events.submit(std::move(binding))) throw std::runtime_error("Closed presentation inbox");
+            return ticket;
+        };
+        const auto first = bind(1, old.source());
+        driver.update();
+        if (first.is_ready() || old.acquire_reader()) return false;
+        const auto replacement = bind(2, next.source());
+        const auto stale = bind(1, old.source());
+        if (!next.publish(std::make_shared<CpuUiFrame>(CpuUiFrame{{11, 2}, 1, 1, 1, {0, 0, 255, 255}})))
+            return false;
+        driver.update();
+        const auto status = [](const auto& ticket, auto expected) {
+            return ticket.result() && ticket.result()->status == expected;
+        };
+        if (!status(first, Status::Cancelled) || !status(stale, Status::Cancelled) ||
+            !status(replacement, Status::Succeeded) || !old.acquire_reader() || next.acquire_reader()) return false;
+        const auto output = [&] { return driver.invoke([&] { return DisplayPixelTest::output(display, key); }); };
+        const auto visible = output().second.serial;
+        const auto unbind = bind(3, {});
+        driver.update();
+        const auto cleared = output();
+        if (!next.acquire_reader() || !status(unbind, Status::Cancelled) ||
+            !visible || visible == cleared.second.serial) return false;
+        driver.update();
+        if (output().second.serial != cleared.second.serial) return false;
+        using Color = std::array<uint16_t, 4>;
+        std::vector<Color> colors(width * height);
+        auto data = HardwareBuffer::readback(cleared.first.transferByteSize());
+        upload_executor.wait(cleared.second);
+        Gpu::Queue::wait_completed(upload_executor.stream() << cleared.first.copyTo(data) << Gpu::commit());
+        if (!data.copyToData(colors) || !std::all_of(colors.begin(), colors.end(), [](const auto& color) {
+                return color == Color{0, 0, 0, 0x3c00};
+            })) return false;
+        surface_cleanup.reset();
+        return !cleanup_failed;
+    }
     if (!ui_only && !direct_shader) {
-        Corona::push_optics_frame(scene_frame);
+        Corona::LayerBindingChanged bind{key, Corona::LayerId::First, 1, scene_publication.source()};
+        bind.requires_successful_step = true;
+        if (!events.submit(std::move(bind))) return false;
     }
 
     Corona::CpuFrameMailbox mailbox({7, 9});
     if (cpu_html) {
-        Corona::DisplaySurfaceCommand bind{};
-        bind.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView;
-        bind.surface = surface;
-        bind.window = manager.find_by_surface(surface)->key();
-        bind.cpu_reader = mailbox.acquire_reader();
+        Corona::LayerBindingChanged bind{key, Corona::LayerId::Second, 1, mailbox.source(), 1};
         const auto ticket = bind.first_present_ticket.emplace();
-        if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(bind))) return false;
+        if (!Corona::PresentationEvents::instance().submit(std::move(bind))) return false;
 
         // Half-resolution premultiplied BGRA8. The two translucent stripes
         // distinguish linear blending from sampling premultiplied sRGB as-is.
@@ -305,7 +421,7 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         const std::weak_ptr<const Corona::CpuUiFrame> lease = frame;
         if (!SDL_HideWindow(window.get()) || !mailbox.publish(std::move(frame))) return false;
         driver.update();
-        const auto receipt = [&] { return display.try_cpu_frame_receipt(surface).value(); };
+        const auto receipt = [&] { return display.try_layer_receipt(key, Corona::LayerId::Second).value(); };
         if (ticket.is_ready() || receipt().uploads || lease.expired()) return false;
         if (!SDL_ShowWindow(window.get())) return false;
         const auto present = [&](Corona::Kernel::DagSceneState state, uint64_t count) {
@@ -325,7 +441,15 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         if (!ui_only) {
             // Drop a failed scene and restore it without a new HTML paint.
             if (!present(State::Failed, 2)) return false;
-            Corona::push_optics_frame(scene_frame);
+            driver.update(State::Complete);
+            if (receipt().presents != 2) return false; // interrupted publication stays invalid
+            {
+                auto writing = scene_publication.begin_overwrite(image_storage);
+                auto& image = *writing->images();
+                upload_executor.wait(image.consumed_receipt);
+                image.submit_receipt = upload_executor.stream() << scene_staging.copyTo(scene) << Gpu::commit();
+                image.metadata = {2, width, height, 0, 0, width, height};
+            }
             if (!present(State::Complete, 3) || receipt().uploads != 1) return false;
         }
     } else if (direct_shader) {
@@ -343,10 +467,11 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
             const auto ui_receipt = upload_executor.stream() << ui.copyFrom(pixels.data()) << Gpu::commit();
             using namespace Corona::Gpu::Stages;
             const auto pipeline = DisplayPixelTest::pipeline();
-            const DisplayPush params{.width = width, .height = height, .bgWidth = width, .bgHeight = height,
-                                     .fgWidth = width, .fgHeight = height, .viewportX = 0, .viewportY = 0,
-                                     .viewportWidth = width, .viewportHeight = height,
-                                     .encodeSrgb = shader_unorm ? 1u : 0u};
+            const Corona::ImageDescription data{Corona::ImageFormat::Bgra8Unorm, Corona::ImageTransfer::SRGB,
+                                                Corona::ImageAlpha::Premultiplied};
+            const DisplayPush params{{0, 0, width, height, 0, 0, width, height},
+                                     {0, data.sample_flags(), width, height, 0, 0, width, height},
+                                     0, width, height, shader_unorm ? 1u : 0u};
             upload_executor.wait(scene_receipt);
             upload_executor.wait(ui_receipt);
             const auto done = upload_executor.stream() << pipeline.dispatch(
@@ -356,12 +481,12 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
     } else {
         uint64_t previous_serial = 0;
         for (int frame = 0; frame < 5; ++frame) {
-            if (present_cache && frame == 2) driver.invoke([&] { DisplayPixelTest::replace_displayer(display, surface); });
+            if (present_cache && frame == 2) driver.invoke([&] { DisplayPixelTest::replace_displayer(display, key); });
             if (test_case == "scene-only" && frame == 2) SDL_SetWindowSize(window.get(), width + 16, height + 16);
             if (test_case == "scene-only" && frame == 3) SDL_SetWindowSize(window.get(), width, height);
             SDL_PumpEvents();
             if (test_case == "scene-only" && (frame == 2 || frame == 3)) {
-                const auto native = driver.invoke([&] { return DisplayPixelTest::surface(display, surface); });
+                const auto native = driver.invoke([&] { return DisplayPixelTest::surface(display, key); });
                 const uint32_t expected_width = frame == 2 ? width + 16 : width;
                 const uint32_t expected_height = frame == 2 ? height + 16 : height;
                 if (native.extent.width != expected_width || native.extent.height != expected_height) {
@@ -384,13 +509,11 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
                     std::cerr << "UI pixel regression: cannot publish next scene frame\n";
                     return false;
                 }
-                scene_frame.frame_index = frame + 1;
-                Corona::push_optics_frame(scene_frame);
             }
             // Resize and same-size replacement must invalidate the present cache.
             driver.update();
             if (present_cache) {
-                const auto serial = driver.invoke([&] { return DisplayPixelTest::output(display, surface); }).second.serial;
+                const auto serial = driver.invoke([&] { return DisplayPixelTest::output(display, key); }).second.serial;
                 // First frame, replacement and new scene must present. The two
                 // intervening ticks must keep the last actual submission.
                 const bool expected_present = frame == 0 || frame == 2 || frame == 4;
@@ -403,9 +526,9 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         }
     }
     if (!direct_shader) {
-        const auto presentation = driver.invoke([&] { return DisplayPixelTest::surface(display, surface); });
+        const auto presentation = driver.invoke([&] { return DisplayPixelTest::surface(display, key); });
         encode_output_srgb = !DisplayDetail::presentation_surface_encodes_srgb(presentation.format.format);
-        capture = driver.invoke([&] { return DisplayPixelTest::output(display, surface); });
+        capture = driver.invoke([&] { return DisplayPixelTest::output(display, key); });
     }
     std::vector<Pixel> pixels(width * height);
     HardwareBuffer readback(width * height, sizeof(Pixel), HardwareBuffer::Usage::StorageBuffer);
@@ -593,13 +716,9 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
             const auto* window = manager.find_by_surface(surface);
             Corona::UiViewId id{static_cast<uint32_t>(i), window->generation};
             auto mailbox = std::make_unique<Corona::CpuFrameMailbox>(id);
-            Corona::DisplaySurfaceCommand bind{};
-            bind.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView;
-            bind.surface = surface;
-            bind.window = window->key();
-            bind.cpu_reader = mailbox->acquire_reader();
+            Corona::LayerBindingChanged bind{window->key(), Corona::LayerId::Second, 1, mailbox->source(), 1};
             tickets.push_back(bind.first_present_ticket.emplace());
-            if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(bind))) return 1;
+            if (!Corona::PresentationEvents::instance().submit(std::move(bind))) return 1;
             auto image = std::make_shared<Corona::CpuUiFrame>(Corona::CpuUiFrame{id, 1, 1, 1, {192, 64, 32, 255}});
             if (!mailbox->publish(image) || !SDL_ShowWindow(window->window)) return 1;
             mailboxes.emplace_back(std::move(mailbox));

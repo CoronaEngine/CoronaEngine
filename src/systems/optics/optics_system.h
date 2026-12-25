@@ -5,6 +5,7 @@
 #include <kernel/system/system_base.h>
 #include <core/shared_data_hub.h>
 #include <systems/common/image/published_image.h>
+#include <systems/common/image/presentation_events.h>
 #include <systems/optics/vision_pipeline_key.h>
 #include <systems/optics/vision_scene_resource.h>
 
@@ -202,6 +203,9 @@ class OpticsSystem : public Kernel::SystemBase {
     // composites each surface independently.
     struct SurfaceRenderTarget {
         Detail::PublishedImage published_image;
+        WindowKey bound_window{};
+        int bound_fps{};
+        ImagePlacement placement{};
         HardwareImage final_output;        ///< RGBA16F final output owned by this surface.
         HardwareImage ui_overlay;          ///< Pass 2 camera-follow actor overlay
         HardwareImage ui_warped_overlay;   ///< LFD-warped UI overlay for Stereo3D mode
@@ -237,6 +241,7 @@ class OpticsSystem : public Kernel::SystemBase {
                                     uint64_t frame_index);
 
     std::map<WindowKey, SurfaceRenderTarget> surface_targets_;
+    std::uint64_t binding_revision_{};
     std::unordered_map<std::uintptr_t, SurfaceRenderTarget> offscreen_screenshot_targets_;
     /// 空闲多少帧后回收一个 surface 目标（约 2s @120fps）。
     static constexpr uint64_t kSurfaceTargetIdleEvictFrames = 240;

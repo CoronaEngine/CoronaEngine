@@ -63,6 +63,10 @@ class HtmlPanelContent final : public Panels::PanelContent {
         return service_->drain_events();
     }
 
+    ImageSource image_source(ViewId view) override {
+        return service_->image_source(view);
+    }
+
     CpuFrameReader acquire_frame_reader(ViewId view) override {
         return service_->acquire_frame_reader(view);
     }

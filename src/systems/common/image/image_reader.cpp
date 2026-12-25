@@ -12,7 +12,7 @@ struct ImageReadState {
     Systems::Detail::ImageFrameMetadata metadata{};
     Gpu::Submission upload, last_read;
     ImageReceipt stats;
-    std::uint64_t last_submission{};
+    std::uint64_t last_submission{}, invalid_submission{};
 
     ~ImageReadState() {
         if (gpu) gpu->claimed = false;
@@ -89,7 +89,8 @@ std::optional<ImageLease> ImageReader::acquire(Gpu::Queue& queue) {
     auto access = publication.acquire_write(SharedDataHub::instance());
     if (!access || !access->images()) return {};
     const auto& slot = *access->images();
-    if (!slot.image || !slot.submit_receipt.serial || !slot.metadata.frame_index ||
+    if (slot.submit_receipt.serial == state_->invalid_submission ||
+        !slot.image || !slot.submit_receipt.serial || !slot.metadata.frame_index ||
         !slot.metadata.width || !slot.metadata.height) return {};
     auto& stats = state_->stats;
     if (slot.submit_receipt.serial != state_->last_submission) {
@@ -100,6 +101,21 @@ std::optional<ImageLease> ImageReader::acquire(Gpu::Queue& queue) {
                       static_cast<int>(slot.metadata.width), static_cast<int>(slot.metadata.height)};
     }
     return ImageLease(state_, std::move(access));
+}
+
+void ImageReader::invalidate() {
+    if (closed()) return;
+    if (state_.use_count() != 1) throw std::logic_error("Cannot invalidate a leased image");
+    if (!state_->gpu) {
+        (void)state_->cpu.take_latest();
+        state_->pending.reset();
+        state_->texture = {};
+        return;
+    }
+    Systems::Detail::PublishedImage publication;
+    publication.state_ = state_->gpu;
+    auto access = publication.acquire_write(SharedDataHub::instance());
+    if (access && access->images()) state_->invalid_submission = access->images()->submit_receipt.serial;
 }
 
 ImageReceipt ImageReader::receipt() const {

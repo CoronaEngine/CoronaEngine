@@ -1,7 +1,7 @@
 #include "panel_manager.h"
 
 #include <host/ui/sdl/sdl_window_manager.h>
-#include <systems/display/display_surface_commands.h>
+#include <systems/common/image/presentation_events.h>
 #include <horizon/core/logging.h>
 
 namespace Corona::Systems::UI {
@@ -12,14 +12,9 @@ bool PanelManager::create_main(int width, int height, void* surface) {
     if (workspace_ || !window || !window->is_main) return false;
     const auto view = content_->open({width, height, reinterpret_cast<std::uintptr_t>(surface)});
     if (!view) return false;
-    DisplaySurfaceCommand bind{};
-    bind.kind = DisplaySurfaceCommand::Kind::BindCpuView;
-    bind.surface = surface;
-    bind.window = window->key();
-    bind.cpu_reader = content_->acquire_frame_reader(view);
+    LayerBindingChanged bind{window->key(), LayerId::Second, 1, content_->image_source(view), 1};
     const auto first = bind.first_present_ticket.emplace();
-    if (!bind.cpu_reader || bind.cpu_reader.view() != view ||
-        !DisplaySurfaceCommandChannel::instance().submit(std::move(bind))) {
+    if (!bind.source || !PresentationEvents::instance().submit(std::move(bind))) {
         content_->close(view);
         return false;
     }

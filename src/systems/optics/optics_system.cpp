@@ -1,4 +1,3 @@
-#include <systems/display/display_frame_commands.h>
 #include <systems/acoustics/acoustics_commands.h>
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/optics/environment_commands.h>
@@ -1703,6 +1702,11 @@ void OpticsSystem::release_surface_target(SurfaceRenderTarget& target) {
     }
     // Invalidate cached Display layers and snapshots before waiting. An entered
     // frame keeps its image access until its final consumed receipt is written.
+    if (target.bound_window) {
+        (void)PresentationEvents::instance().submit(LayerBindingChanged{
+            target.bound_window, LayerId::First, ++binding_revision_, {}});
+        target.bound_window = {};
+    }
     target.published_image.retire().wait();
     auto& storage = Corona::SharedDataHub::instance();
     {
@@ -3030,17 +3034,20 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                                   viewport.x, viewport.y, viewport.width, viewport.height};
                 writing.reset();
 
-                Corona::push_optics_frame(
-                    {window,
-                     target.image_handle,
-                     frame_index,
-                     presented_extent.width,
-                     presented_extent.height,
-                     viewport.x,
-                     viewport.y,
-                     viewport.width,
-                     viewport.height,
-                     target.published_image});
+                const auto placement = camera.viewport_rect_active && !camera.view_open &&
+                                       camera.view_width > 0 && camera.view_height > 0
+                                           ? ImagePlacement::FrameViewport : ImagePlacement::Fill;
+                const auto fps = get_target_fps();
+                if (target.bound_window != window || target.bound_fps != fps || target.placement != placement) {
+                    LayerBindingChanged event{window, LayerId::First, ++binding_revision_,
+                                              target.published_image.source(), 0, placement, fps,
+                                              std::chrono::milliseconds(20), true};
+                    if (PresentationEvents::instance().submit(std::move(event))) {
+                        target.bound_window = window;
+                        target.bound_fps = fps;
+                        target.placement = placement;
+                    }
+                }
                 if (profile_frame) {
                     const auto end = profile_now();
                     // Wall times at existing boundaries only: do not add GPU waits

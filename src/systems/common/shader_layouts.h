@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Horizon.h>
+#include "image/image_frame_metadata.h"
 
 #include <array>
 #include <cstddef>
@@ -20,20 +21,19 @@ static_assert(RuntimeShaderLayout::sampledImageSet == 0 && RuntimeShaderLayout::
 static_assert(RuntimeShaderLayout::parameterSet == 3 && RuntimeShaderLayout::uniformBinding == 0 &&
               RuntimeShaderLayout::sceneBinding == 1);
 
-struct DisplayPush {
-    uint32_t background{}, foreground{}, output{};
-    uint32_t width, height, bgWidth, bgHeight, fgWidth, fgHeight;
-    uint32_t viewportX, viewportY, viewportWidth, viewportHeight;
-    uint32_t encodeSrgb;
+// All inputs use the same sampled-image table. Order, format and placement
+// are independent of the owner and of the memory from which an image arrived.
+struct LayerPush {
+    uint32_t image{}, flags{}, width{}, height{};
+    uint32_t x{}, y{}, extentWidth{}, extentHeight{};
 };
-static_assert(sizeof(DisplayPush) == 56 && offsetof(DisplayPush, background) == 0 &&
-              offsetof(DisplayPush, foreground) == 4 && offsetof(DisplayPush, output) == 8 &&
-              offsetof(DisplayPush, width) == 12 && offsetof(DisplayPush, height) == 16 &&
-              offsetof(DisplayPush, bgWidth) == 20 && offsetof(DisplayPush, bgHeight) == 24 &&
-              offsetof(DisplayPush, fgWidth) == 28 && offsetof(DisplayPush, fgHeight) == 32 &&
-              offsetof(DisplayPush, viewportX) == 36 && offsetof(DisplayPush, viewportY) == 40 &&
-              offsetof(DisplayPush, viewportWidth) == 44 && offsetof(DisplayPush, viewportHeight) == 48 &&
-              offsetof(DisplayPush, encodeSrgb) == 52);
+struct DisplayPush {
+    LayerPush lower{}, upper{};
+    uint32_t output{}, width{}, height{}, encodeSrgb{};
+};
+static_assert(sizeof(LayerPush) == 32 && offsetof(LayerPush, image) == 0 &&
+              offsetof(LayerPush, x) == 16 && offsetof(DisplayPush, upper) == 32 &&
+              offsetof(DisplayPush, output) == 64 && sizeof(DisplayPush) == 80);
 
 struct OverlayPush {
     uint32_t background{}, foreground{}, output{};
@@ -75,10 +75,10 @@ template<typename Params>
             .bufferOffset = 0, .narrowIndex = true, .indexMask = 0};
 }
 
-[[nodiscard]] inline auto bindDisplay(const HardwareImage& background, const HardwareImage& foreground,
+[[nodiscard]] inline auto bindDisplay(const HardwareImage& lower, const HardwareImage& upper,
                                       const HardwareImage& output) {
-    return std::array{index32(background.storeReadDescriptor(), offsetof(DisplayPush, background)),
-                      index32(foreground.storeSampledDescriptor(), offsetof(DisplayPush, foreground)),
+    return std::array{index32(lower.storeSampledDescriptor(), offsetof(DisplayPush, lower)),
+                      index32(upper.storeSampledDescriptor(), offsetof(DisplayPush, upper)),
                       index32(output.storeWriteDescriptor(), offsetof(DisplayPush, output))};
 }
 

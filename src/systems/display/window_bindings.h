@@ -1,6 +1,6 @@
 #pragma once
 
-#include "display_surface_commands.h"
+#include <systems/common/image/presentation_events.h>
 
 #include <array>
 #include <optional>
@@ -13,7 +13,7 @@ namespace Corona::Systems::Detail {
 // and retirement for a window are ordered. A layer can precede either one.
 // Keep only the latest revision per slot, including an early unbind.
 class WindowBindings {
-    using Command = DisplaySurfaceCommand;
+    using Command = LayerBindingChanged;
     struct Slot {
         std::uint64_t revision{};
         std::optional<Command> pending;
@@ -31,6 +31,8 @@ class WindowBindings {
 
     [[nodiscard]] bool accepts(WindowKey window) const {
         if (!window) return false;
+        // Rejected future registrations must not interrupt a live generation.
+        if (native(window)) return true;
         const auto it = retired_.find(window.id);
         return it == retired_.end() || window.generation > it->second;
     }
@@ -89,7 +91,8 @@ class WindowBindings {
         if (!accepts(window) && !native(window)) return;
         // A future generation may be cancelled before an older surface's
         // removal was processed. Keep active routes until their own removal.
-        if (accepts(window)) retired_[window.id] = window.generation;
+        auto& last = retired_[window.id];
+        if (window.generation > last) last = window.generation;
         auto it = windows_.lower_bound({window.id, 0});
         while (it != windows_.end() && it->first.id == window.id &&
                it->first.generation <= window.generation) {

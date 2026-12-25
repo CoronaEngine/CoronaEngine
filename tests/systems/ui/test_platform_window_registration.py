@@ -33,7 +33,7 @@ inline SDL_WindowID SDL_GetWindowID(SDL_Window* window) { return window->id; }
     harness = tmp_path / 'registration.cpp'
     harness.write_text('''
 #include <host/ui/sdl/sdl_window_manager.h>
-#include <systems/display/display_surface_commands.h>
+#include <systems/common/image/presentation_events.h>
 #include <iostream>
 #define CFW_LOG_ERROR(...) ((void)0)
 namespace Corona {
@@ -49,7 +49,7 @@ void* native_surface_from_sdl_window(SDL_Window* window) {
 int main() {
     using namespace Corona;
     Systems::UI::SdlWindowManager manager;
-    auto& commands = DisplaySurfaceCommandChannel::instance();
+    auto& commands = PresentationEvents::instance();
     commands.open();
     SDL_Window missing{1, nullptr};
     if (manager.adopt_platform_window(nullptr) || manager.adopt_platform_window(&missing)) return 1;
@@ -62,10 +62,10 @@ int main() {
         return 3;
     }
     auto pending = commands.drain();
-    if (pending.size() != 1 || pending[0].kind != DisplaySurfaceCommand::Kind::Changed ||
-        pending[0].surface != window.surface) return 4;
+    if (pending.size() != 1 || !std::holds_alternative<PresentationOpened>(pending[0]) ||
+        std::get<PresentationOpened>(pending[0]).surface != window.surface) return 4;
     const auto* managed = manager.find_by_surface(window.surface);
-    if (!managed || !managed->generation || managed->key() != pending[0].window ||
+    if (!managed || !managed->generation || managed->key() != std::get<PresentationOpened>(pending[0]).window ||
         managed->is_main || managed->removal) return 5;
     if (!manager.adopt_platform_window(&window) || !commands.drain().empty()) return 6;
     commands.close();

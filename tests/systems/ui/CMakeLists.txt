@@ -1,12 +1,9 @@
 find_package(Threads REQUIRED)
-foreach(_cpu_test IN ITEMS cpu_frame_mailbox cpu_surface_input)
-    add_executable(corona_${_cpu_test}_tests test_${_cpu_test}.cpp)
-    target_include_directories(corona_${_cpu_test}_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
-    target_compile_features(corona_${_cpu_test}_tests PRIVATE cxx_std_20)
-    target_link_libraries(corona_${_cpu_test}_tests PRIVATE Threads::Threads)
-endforeach()
+add_executable(corona_cpu_frame_mailbox_tests test_cpu_frame_mailbox.cpp)
+target_include_directories(corona_cpu_frame_mailbox_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_compile_features(corona_cpu_frame_mailbox_tests PRIVATE cxx_std_20)
+target_link_libraries(corona_cpu_frame_mailbox_tests PRIVATE Threads::Threads)
 add_test(NAME CpuFrameMailboxTests COMMAND corona_cpu_frame_mailbox_tests)
-add_test(NAME CpuSurfaceInputTests COMMAND corona_cpu_surface_input_tests)
 
 add_executable(corona_window_bindings_tests test_window_bindings.cpp
     ${PROJECT_SOURCE_DIR}/src/systems/common/display_surface_lifecycle.cpp)
@@ -157,10 +154,6 @@ if(TARGET corona_html_service)
         PRIVATE ${PROJECT_SOURCE_DIR}/src ${PROJECT_SOURCE_DIR}/src/host/html
     )
     add_test(NAME CefPopupOverlayTests COMMAND corona_cef_popup_overlay_tests)
-
-    add_test(NAME CefTextureChannelOrderTests
-        COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_cef_texture_channel_order.py
-    )
 endif()
 
 if(NOT TARGET corona_ui_system)

@@ -3,7 +3,7 @@
 #include <host/ui/input_mode.h>
 #include <memory/gpu_mem_ledger.h>
 #include <systems/display/default_surface.h>
-#include <systems/display/display_surface_commands.h>
+#include <systems/common/image/presentation_events.h>
 
 #include <horizon/core/logging.h>
 #include <algorithm>
@@ -164,11 +164,7 @@ bool SdlWindowManager::adopt_window(SDL_Window* window, bool main) {
     // a scene, and native surface creation may need this thread to dispatch
     // OS messages. Enqueue registration without blocking it: Display drains
     // surface commands before UI frames.
-    Corona::DisplaySurfaceCommand surface_command{};
-    surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
-    surface_command.surface = surface;
-    surface_command.window = managed.key();
-    if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(surface_command))) {
+    if (!PresentationEvents::instance().submit(PresentationOpened{managed.key(), surface})) {
         windows_.erase(id);
         CFW_LOG_ERROR("SdlWindowManager: cannot register surface {}", surface);
         return false;
@@ -256,13 +252,8 @@ bool SdlWindowManager::request_remove_surface(void* surface, std::chrono::millis
     // A slow DAG may finish the original removal after this call returns.
     // Retries observe that same acknowledgement, even after Display has stopped.
     if (!managed.removal) {
-        Corona::DisplaySurfaceCommand command{};
-        command.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
-        command.surface = surface;
-        command.window = managed.key();
-        command.removal_ticket.emplace();
-        const auto ticket = *command.removal_ticket;
-        if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(command))) {
+        const Display::SurfaceCompletionTicket ticket;
+        if (!PresentationEvents::instance().submit(PresentationClosed{managed.key(), ticket})) {
             CFW_LOG_ERROR("SdlWindowManager: cannot queue removal for {}", surface);
             return false;
         }

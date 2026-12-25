@@ -37,7 +37,7 @@ class PanelContent : public InputSink {
                                                    std::function<void()> notify) = 0;
     // Poll after every input batch, including iterations without a presentation.
     virtual std::vector<Event> poll_events() = 0;
-    // Move the reader to the presentation owner once, at binding time.
+    [[nodiscard]] virtual ImageSource image_source(ViewId view) = 0;
     [[nodiscard]] virtual CpuFrameReader acquire_frame_reader(ViewId view) = 0;
 };
 

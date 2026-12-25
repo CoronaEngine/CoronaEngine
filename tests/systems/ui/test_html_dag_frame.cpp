@@ -69,9 +69,10 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     auto& windows = Systems::UI::SdlWindowManager::instance();
     auto* surface = windows.main_surface();
     check(display && surface, "missing Display or SDL surface");
-    Systems::Detail::CpuFrameReceipt latest_receipt{};
+    const auto key = windows.find_by_surface(surface)->key();
+    ImageReceipt latest_receipt{};
     auto receipt = [&] {
-        if (auto sample = display->try_cpu_frame_receipt(surface)) latest_receipt = *sample;
+        if (auto sample = display->try_layer_receipt(key, LayerId::Second)) latest_receipt = *sample;
         return latest_receipt;
     };
     // Service native OS messages for window creation. Do not run UiSystem,
@@ -135,7 +136,7 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     const auto stopped = Gpu::Audit::snapshot();
     check((with_scene || !stopped.off_dag_submits) && !stopped.off_dag_presents,
           "host submitted display work during resize or teardown");
-    const auto retired = display->try_cpu_frame_receipt(surface);
+    const auto retired = display->try_layer_receipt(key, LayerId::Second);
     check(retired && !retired->count && !windows.main_surface(), "surface not retired");
     verify_process();
 }

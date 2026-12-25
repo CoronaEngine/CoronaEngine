@@ -13,6 +13,15 @@ struct ImageDescription {
     ImageTransfer transfer{ImageTransfer::SRGB};
     ImageAlpha alpha{ImageAlpha::Opaque};
     bool operator==(const ImageDescription&) const = default;
+
+    // Bit assignments shared with composite.comp.glsl. The upload preserves
+    // byte order in an RGBA view, so any swizzle happens exactly once.
+    [[nodiscard]] constexpr std::uint32_t sample_flags() const noexcept {
+        return (format == ImageFormat::Bgra8Unorm ? 1u : 0u) |
+               (alpha == ImageAlpha::Premultiplied ? 2u : 0u) |
+               (alpha == ImageAlpha::Straight ? 4u : 0u) |
+               (transfer == ImageTransfer::Linear ? 8u : 0u);
+    }
 };
 
 namespace Systems::Detail {
