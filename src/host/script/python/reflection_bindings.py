@@ -17,7 +17,9 @@ class _Member(property):
 class _Proxy:
     __slots__ = ("_native",)
 
-    def __new__(cls):
+    def __new__(cls, *args, **kwargs):
+        if "__factory__" in vars(cls):
+            return cls.__factory__(*args, **kwargs)
         raise TypeError(f"{cls.__name__} must be returned by a reflected function")
 
 
@@ -213,9 +215,42 @@ def _build(module, types, functions, previous, previous_classes):
             leaf = method["name"].split(".")[-1]
             if _identifier(leaf) and leaf != "_native":
                 setattr(cls, leaf, function(method))
+    def record_constructor(cls, prototype):
+        # Writes replace the native handle. Instances can share the immutable
+        # prototype until their first edit, including nested collection fields.
+        fields = [inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY,
+                                    default=Ellipsis, annotation=annotation)
+                  for name, annotation in cls.__annotations__.items()
+                  if getattr(cls, name).fset is not None]
+        signature = inspect.Signature(fields, return_annotation=cls)
+
+        def construct(**kwargs):
+            signature.bind(**kwargs)
+            instance = object.__new__(cls)
+            instance._native = prototype._native
+            for name, value in kwargs.items():
+                setattr(instance, name, value)
+            return instance
+
+        construct.__signature__ = signature
+        return construct
+
     # The flat index and dotted namespaces share exactly the same callables.
     # Keep non-identifier names available to string-based tools as well.
     bindings = {info["name"]: function(info) for info in functions}
+    for t in types:
+        if t["kind"] != "structure":
+            continue
+        cls = classes[t["id"]]
+        factory = bindings.get(cls.__metadata__.get("constructor"))
+        prototype = cls.__metadata__.pop("prototype", None)
+        if type(prototype) is cls:
+            factory = record_constructor(cls, prototype)
+        if factory is not None and factory.__signature__.return_annotation is cls:
+            cls.__factory__ = staticmethod(factory)
+            cls.__signature__ = factory.__signature__
+        elif "__factory__" in vars(cls):
+            del cls.__factory__, cls.__signature__
     for name, binding in bindings.items():
         publish(name, binding)
     for name, value in previous.items():

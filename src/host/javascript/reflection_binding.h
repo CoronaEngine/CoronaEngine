@@ -29,8 +29,8 @@ using ReadProperty = std::function<ScriptValue(std::string_view)>;
 struct Policy {
     Names globals;
     std::map<std::string, Members, std::less<>> objects;
-    std::map<std::string, std::string, std::less<>> factories;
-    Names tuples;
+    // Opt in by type. Explicit member lists above remain restrictive.
+    Names reflected_objects;
     std::vector<Lookup> (*resolve)(const ScriptValue&) = nullptr;
     void (*validate_write)(std::string_view type, std::string_view property,
                            const ScriptValue& value, const ReadProperty& read) = nullptr;

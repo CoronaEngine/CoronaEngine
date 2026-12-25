@@ -23,6 +23,9 @@ def audit(api, js):
         check_call(value, sig)
     for name, row in api["types"].items():
         cls = getattr(ce, name)
+        if factory := cls.__metadata__.get("constructor"):
+            assert inspect.signature(cls) == inspect.signature(index[factory]), name
+            assert type(cls()) is cls, name
         for key, bits in row.get("values", {}).items():
             assert cls[key].value % (1 << 64) == bits, (name, key)
         for key, sig in row.get("methods", {}).items():
@@ -36,6 +39,10 @@ def audit(api, js):
         assert api["functions"][name] == sig, name
     for name, obj in js["types"].items():
         for group in ("properties", "methods"):
+            cls = getattr(ce, name)
+            expected = {key for key in api["types"][name].get(group, {})
+                        if getattr(cls, key).__metadata__.get("editor", True)}
+            assert expected == obj[group].keys(), (name, group, expected ^ obj[group].keys())
             for key, sig in obj[group].items():
                 assert api["types"][name][group][key] == sig, (name, key)
     for name, fields in js["structures"].items():

@@ -68,6 +68,21 @@ void aggregate_reflection() {
     check(other.find_type("Vector")->fields.size() == 1);
     check(!other.find_type("Transform", {Access::Inspector}));
 
+    Registry inferred;
+    Registration api{Access::Api};
+    api.reflect("positions", +[](const std::map<std::string, std::vector<std::optional<Vec3>>>&) {
+        return Transform{};
+    }).param("groups");
+    api.value_type<Vec3>("Position").field("x", &Vec3::x);
+    auto inferred_owner = inferred.commit(std::move(api));
+    check(inferred_owner.ok() && !inferred.find_type("Vec3"));
+    check(inferred.find_type("Transform")->fields.at(0).type == inferred.find_type("Position")->id);
+    check(inferred.find_type("map<string,list<optional<Position>>>") != nullptr);
+
+    Registration invalid{Access::Api};
+    invalid.reflect<Vec3>().constructor("bad", +[] { return Transform{}; });
+    check(!inferred.commit(std::move(invalid)).ok());
+
     Registry isolated;
     Registration hidden{Access::Api};
     hidden.reflect<Vec3>().internal();

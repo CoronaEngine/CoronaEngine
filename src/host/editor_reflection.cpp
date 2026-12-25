@@ -59,26 +59,7 @@ ScriptBinding editor_reflection() {
     // Grant capabilities here. Signatures, defaults and mutability come from the SDK.
     JavaScript::Policy policy;
     policy.globals = {"engine.scenes", "engine.create_scene", "scene.get", "scene.revision"};
-    policy.objects = {
-        {"Scene", {{"id", "name", "enabled", "simulation_enabled", "actor_count", "actors",
-                   "cameras", "active_camera", "camera_count", "sound_count", "models", "environment", "has_authored_lighting"},
-                   {"create_actor", "actor_by_id", "actor_by_guid", "play_sound", "stop_sound", "destroy",
-                   "camera_by_id", "create_camera", "model", "import_model", "request_screenshot", "screenshot_state"}}},
-        {"Actor", {{"id", "guid", "name", "visible", "transform", "position", "rotation",
-                    "asset_state", "has_body", "mechanics", "move_state", "materials", "animation", "bounds"},
-                   {"move", "set_foot_plant", "clear_foot_plant", "destroy", "play_animation", "pause_animation", "stop_animation",
-                    "set_animation_speed", "set_animation_loop"}}},
-        {"Camera", {{"id", "active", "pose", "view", "projection", "vision"}, {"activate", "destroy"}}},
-        {"Model", {{"id", "state"}, {"release"}}}
-    };
-    policy.factories = {
-        {"CameraDesc", "camera_desc"}, {"ActorDesc", "actor_desc"}, {"SoundDesc", "sound_desc"}, {"MoveInput", "move_input"},
-        {"GeometryDesc", "geometry_desc"}, {"MechanicsDesc", "mechanics_desc"},
-        {"Material", "material"}, {"PrincipledDesc", "principled_desc"},
-        {"MaterialSlot", "material_slot"}, {"MaterialTexture", "material_texture"},
-        {"Vec3", "vec3"}, {"Color", "color"}, {"Rotation", "rotation"}, {"Transform", "transform"}
-    };
-    policy.tuples = {"Vec3", "Color"};
+    policy.reflected_objects = {"Scene", "Actor", "Camera", "Model"};
     policy.resolve = resolve_selection;
     policy.validate_write = validate_write;
     return JavaScript::bind_reflection(*Reflection::api(ABI_VERSION), std::move(policy));

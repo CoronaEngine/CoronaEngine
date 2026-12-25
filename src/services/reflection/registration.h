@@ -73,6 +73,10 @@ class Registration {
         });
         for (auto& field : type.info.fields)
             field.metadata.insert(field_defaults.begin(), field_defaults.end());
+        // Plain PFR records can be copied from an immutable default value.
+        // Mapped layouts (e.g. ABI descriptors) require their own initializer.
+        if constexpr (std::is_same_v<Fields, AggregateFields> && std::is_default_constructible_v<T>)
+            type.info.metadata.emplace("prototype", T{});
         current_ = &type.info;
         return *this;
     }
@@ -118,6 +122,37 @@ class Registration {
             return *this;
         }
         return add_field<C>(std::move(name), [member](auto& item) -> decltype(auto) { return (item.*member); });
+    }
+
+    // Opt in to reflecting a callable's complete public value layout.
+    // Discovery is deferred until commit so explicit type declarations win.
+    template <class F>
+        requires (std::is_member_function_pointer_v<F> ||
+                  (std::is_pointer_v<F> && std::is_function_v<std::remove_pointer_t<F>>))
+    Registration& reflect(std::string name, F fn) {
+        using Traits = detail::Traits<F>;
+        dependency<std::remove_cvref_t<typename Traits::Result>, AggregateFields>();
+        [this]<class... Args>(std::type_identity<std::tuple<Args...>>) {
+            (dependency<std::remove_cvref_t<Args>, AggregateFields>(), ...);
+        }(std::type_identity<typename Traits::Args>{});
+        if constexpr (std::is_member_function_pointer_v<F>)
+            return method(std::move(name), fn);
+        else
+            return function(std::move(name), fn);
+    }
+
+    // Associate a value constructor with its type, keeping the ordinary named
+    // function available to existing callers. Both use the same ABI invoker.
+    template <class F>
+    Registration& constructor(std::string name, F fn) {
+        using Result = typename detail::Traits<F>::Result;
+        if (!matches<Result>(TypeKind::Structure) || current_ != &types_.back().info) {
+            error_ = "constructor must return the selected structure: " + name;
+            return *this;
+        }
+        current_->metadata.erase("prototype");
+        meta("constructor", name);
+        return function(std::move(name), fn);
     }
 
     template <class F>

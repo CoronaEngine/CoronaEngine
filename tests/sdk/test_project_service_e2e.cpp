@@ -342,6 +342,13 @@ assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env
         return 1;
     }
     CHECK(run_python(R"PY(
+import inspect
+assert inspect.signature(ce.Vec3) == inspect.signature(ce.vec3)
+assert ce.Vec3(4, z=9).z == 9
+assert ce.Transform(position=ce.Vec3(x=8)).position.x == 8
+assert ce.Material().name == "*"
+assert isinstance(ce.ActorDesc(), ce.ActorDesc)
+assert isinstance(ce.Environment(), ce.Environment)
 ce.engine.exit()
 assert ce.engine.state().should_exit
 assert not {"scene.set_name","scene.set_enabled","scene.set_simulation_enabled"}.intersection(ce.__reflection__["functions"])

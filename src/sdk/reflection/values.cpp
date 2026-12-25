@@ -47,6 +47,11 @@ struct SdkReflection : SdkFields {
     }
 };
 
+template <class T>
+static void descriptor(Reflection::Registration& batch, const char* name) {
+    batch.reflect<T, SdkReflection>().constructor(name, &make_desc<T>);
+}
+
 void register_sdk_values(Reflection::Registration& batch) {
     batch.enumeration<AssetState>("AssetState")
         .value("Queued", AssetState::Queued)
@@ -70,43 +75,37 @@ void register_sdk_values(Reflection::Registration& batch) {
         .value("ShuttingDown", Status::ShuttingDown)
         .value("Internal", Status::Internal)
         .value("NotReady", Status::NotReady);
-    batch.reflect<Transform, SdkReflection>();
+    batch.reflect<Transform, SdkReflection>()
+        .constructor("transform", +[](Vec3 position, Rotation rotation, Vec3 scale) {
+            return Transform{position.native(), rotation.native(), scale.native()};
+        }).param("position", Vec3{}).param("rotation", Rotation{}).param("scale", Vec3{1, 1, 1});
     batch.reflect<Aabb, SdkReflection>("Bounds");
     batch.reflect<AssetSummary, SdkReflection>();
     batch.reflect<Pose, SdkReflection>();
     batch.reflect<View, SdkReflection>();
     batch.reflect<Projection, SdkReflection>();
-    batch.reflect<EnvironmentDesc, SdkReflection>("Environment");
+    batch.reflect<EnvironmentDesc, SdkReflection>("Environment")
+        .constructor("environment_desc", &make_desc<EnvironmentDesc>);
     batch.reflect<MechanicsState, SdkReflection>();
     batch.reflect<AnimationClipInfo, SdkReflection>();
     batch.reflect<AnimationState, SdkReflection>();
-    batch.reflect<MaterialOverride, SdkReflection>("Material");
-    batch.reflect<GeometryDesc, SdkReflection>();
-    batch.function("geometry_desc", &make_desc<GeometryDesc>);
-    batch.reflect<MechanicsDesc, SdkReflection>();
-    batch.function("mechanics_desc", &make_desc<MechanicsDesc>);
-    batch.reflect<MaterialTexture, SdkReflection>();
-    batch.function("material_texture", &make_desc<MaterialTexture>);
-    batch.reflect<MaterialSlot, SdkReflection>();
-    batch.function("material_slot", &make_desc<MaterialSlot>);
-    batch.reflect<PrincipledDesc, SdkReflection>();
-    batch.function("principled_desc", &make_desc<PrincipledDesc>);
-    batch.reflect<ActorDesc, SdkReflection>();
-    batch.function("actor_desc", &make_desc<ActorDesc>);
-    batch.reflect<CameraDesc, SdkReflection>();
-    batch.function("camera_desc", &make_desc<CameraDesc>);
-    batch.function("environment_desc", &make_desc<EnvironmentDesc>);
-    batch.reflect<EngineState>();
-    batch.reflect<MoveInput, SdkReflection>();
-    batch.function("move_input", +[] { return MoveInput{}; });
-    batch.reflect<SoundDesc, SdkReflection>();
-    batch.function("sound_desc", &make_desc<SoundDesc>);
+    batch.reflect<MaterialOverride, SdkReflection>("Material")
+        .constructor("material", +[](const std::string& name) {
+            MaterialOverride value;
+            value.name = name;
+            return value;
+        }).param("name", "*");
+    descriptor<GeometryDesc>(batch, "geometry_desc");
+    descriptor<MechanicsDesc>(batch, "mechanics_desc");
+    descriptor<MaterialTexture>(batch, "material_texture");
+    descriptor<MaterialSlot>(batch, "material_slot");
+    descriptor<PrincipledDesc>(batch, "principled_desc");
+    descriptor<ActorDesc>(batch, "actor_desc");
+    descriptor<CameraDesc>(batch, "camera_desc");
+    descriptor<MoveInput>(batch, "move_input");
+    descriptor<SoundDesc>(batch, "sound_desc");
     batch.reflect<MoveState, SdkReflection>();
-    batch.reflect<VisionSettings>();
-    batch.reflect<ScreenshotState>();
-    batch.reflect<TriggerEvent>();
-    batch.reflect<ActorEvent>();
-    batch.function("engine.state", &engine_state);
+    batch.reflect("engine.state", &engine_state);
 }
 
 }  // namespace Corona::Sdk::SceneReflection

@@ -13,26 +13,19 @@ namespace {
 Reflection::RegistrationResult owner;
 
 void register_scene_objects(Reflection::Registration& batch) {
-    batch.reflect<Vec3>();
-    batch.function("vec3", +[](double x, double y, double z) { return Vec3{x, y, z}; })
+    batch.reflect<Vec3>().meta("tuple", true)
+        .constructor("vec3", +[](double x, double y, double z) { return Vec3{x, y, z}; })
         .param("x", 0.).param("y", 0.).param("z", 0.);
 
-    batch.reflect<Rotation>("Rotation", {{"unit", "radians"}});
-    batch.function("rotation", +[](double pitch, double yaw, double roll) { return Rotation{pitch, yaw, roll}; })
+    batch.reflect<Rotation>("Rotation", {{"unit", "radians"}})
+        .constructor("rotation", +[](double pitch, double yaw, double roll) { return Rotation{pitch, yaw, roll}; })
         .param("pitch", 0.).param("yaw", 0.).param("roll", 0.);
-    batch.function("transform", +[](Vec3 position, Rotation rotation, Vec3 scale) {
-        return Transform{position.native(), rotation.native(), scale.native()};
-    }).param("position", Vec3{}).param("rotation", Rotation{}).param("scale", Vec3{1, 1, 1});
-
-    batch.reflect<Color>();
-    batch.function("color", +[](double r, double g, double b, double a) { return Color{r, g, b, a}; })
+    batch.reflect<Color>().meta("tuple", true)
+        .constructor("color", +[](double r, double g, double b, double a) { return Color{r, g, b, a}; })
         .param("r", 1.).param("g", 1.).param("b", 1.).param("a", 1.);
     register_sdk_values(batch);
-    batch.function("material", +[](const std::string& name) {
-        MaterialOverride value;
-        value.name = name;
-        return value;
-    }).param("name", "*");
+    // The editor imports public members of granted object types. Keep
+    // operations reserved for runtime scripts out of that view.
     batch.object_type<ModelEntry>("Model", [](const ModelEntry& item) {
         return item.alive();
     })
@@ -50,7 +43,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("position", &ActorEntry::position, &ActorEntry::move)
         .property("rotation", &ActorEntry::rotation, &ActorEntry::set_rotation)
         .property("transform", &ActorEntry::transform, &ActorEntry::set_transform)
-        .property("model_path", &ActorEntry::model_path)
+        .property("model_path", &ActorEntry::model_path).meta("editor", false)
         .property("bounds", &ActorEntry::bounds)
         .property("asset_state", &ActorEntry::asset_state)
         .property("animation", &ActorEntry::animation)
@@ -58,19 +51,19 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("move_state", &ActorEntry::move_state)
         .property("has_body", &ActorEntry::has_body)
         .property("materials", &ActorEntry::materials, &ActorEntry::set_materials)
-        .property("material_count", &ActorEntry::material_count)
+        .property("material_count", &ActorEntry::material_count).meta("editor", false)
         .method("set_foot_plant", &ActorEntry::set_foot_plant)
             .param("bone").param("chain_length", 3).param("damping", 0.88).param("weight_decay", 0.8)
         .method("clear_foot_plant", &ActorEntry::clear_foot_plant).param("bone")
         .method("move", &ActorEntry::submit_move).param("input")
-        .method("set_matrix", &ActorEntry::set_matrix).param("matrix")
+        .method("set_matrix", &ActorEntry::set_matrix).meta("editor", false).param("matrix")
         .method("play_animation", &ActorEntry::play_animation).param("clip").param("blend_seconds", 0.2)
         .method("pause_animation", &ActorEntry::pause_animation).param("paused")
         .method("stop_animation", &ActorEntry::stop_animation)
         .method("set_animation_speed", &ActorEntry::set_animation_speed).param("speed")
         .method("set_animation_loop", &ActorEntry::set_animation_loop).param("loop")
-        .method("material", &ActorEntry::material).param("index")
-        .method("set_material", &ActorEntry::set_material).param("material")
+        .method("material", &ActorEntry::material).meta("editor", false).param("index")
+        .method("set_material", &ActorEntry::set_material).meta("editor", false).param("material")
         .method("destroy", &ActorEntry::destroy);
 
     batch.object_type<CameraEntry>("Camera", [](const CameraEntry& item) {
@@ -82,9 +75,9 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("view", &CameraEntry::view, &CameraEntry::set_view)
         .property("projection", &CameraEntry::projection, &CameraEntry::set_projection)
         .property("vision", &CameraEntry::vision, &CameraEntry::set_vision)
-        .property("position", &CameraEntry::position, &CameraEntry::move)
-        .property("fov", &CameraEntry::fov, &CameraEntry::set_fov).meta("unit", "degrees")
-        .method("apply_vision", &CameraEntry::apply_vision).param("settings").param("overrides")
+        .property("position", &CameraEntry::position, &CameraEntry::move).meta("editor", false)
+        .property("fov", &CameraEntry::fov, &CameraEntry::set_fov).meta("editor", false).meta("unit", "degrees")
+        .reflect("apply_vision", &CameraEntry::apply_vision).meta("editor", false).param("settings").param("overrides")
         .method("activate", &CameraEntry::activate)
         .method("destroy", &CameraEntry::destroy);
 
@@ -95,10 +88,10 @@ void register_scene_objects(Reflection::Registration& batch) {
         .property("name", &SceneEntry::name, &SceneEntry::rename)
         .property("enabled", &SceneEntry::enabled, &SceneEntry::set_enabled)
         .property("simulation_enabled", &SceneEntry::simulation, &SceneEntry::set_simulation)
-        .property("assets", &SceneEntry::assets)
+        .property("assets", &SceneEntry::assets).meta("editor", false)
         .property("environment", &SceneEntry::environment, &SceneEntry::set_environment)
         .property("has_authored_lighting", &SceneEntry::has_authored_lighting)
-        .property("bounds", &SceneEntry::bounds)
+        .property("bounds", &SceneEntry::bounds).meta("editor", false)
         .property("models", &SceneEntry::models)
         .property("actors", &SceneEntry::actors)
         .property("cameras", &SceneEntry::cameras)
@@ -112,16 +105,16 @@ void register_scene_objects(Reflection::Registration& batch) {
         .method("request_screenshot", &SceneEntry::request_screenshot)
             .param("path").param("camera", 0u).param("render_frames", 0u)
             .param("warmup_frames", 0u).param("timings_path", "")
-        .method("screenshot_state", &SceneEntry::screenshot_state).param("id")
-        .method("create_trigger", &SceneEntry::create_trigger)
+        .reflect("screenshot_state", &SceneEntry::screenshot_state).param("id")
+        .method("create_trigger", &SceneEntry::create_trigger).meta("editor", false)
             .param("target").param("radius").param("name", "")
-        .method("destroy_trigger", &SceneEntry::destroy_trigger).param("trigger")
+        .method("destroy_trigger", &SceneEntry::destroy_trigger).meta("editor", false).param("trigger")
         .property("sound_count", &SceneEntry::sound_count)
         .method("stop_sound", &SceneEntry::stop_sound).param("sound")
-        .method("apply_lighting", &SceneEntry::apply_lighting).param("environment").param("lighting")
+        .method("apply_lighting", &SceneEntry::apply_lighting).meta("editor", false).param("environment").param("lighting")
         .method("play_sound", &SceneEntry::play_sound).param("desc").param("source", 0u)
-        .method("poll_actor_events", &SceneEntry::poll_actor_events)
-        .method("poll_triggers", &SceneEntry::poll_triggers).param("observer")
+        .reflect("poll_actor_events", &SceneEntry::poll_actor_events).meta("editor", false)
+        .reflect("poll_triggers", &SceneEntry::poll_triggers).meta("editor", false).param("observer")
         .method("create_actor", &SceneEntry::create_actor).param("name", "").param("guid", "")
             .param("desc", make_desc<ActorDesc>())
         .method("actor_by_id", &SceneEntry::actor_by_id).param("id")

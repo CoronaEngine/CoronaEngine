@@ -8,7 +8,13 @@
 #include <optional>
 #include <stdexcept>
 
+namespace fixtures {
+struct Options { int amount = 12; };
+struct Request { std::vector<std::optional<Options>> entries; };
+}
+
 namespace {
+using fixtures::Request;
 using namespace Corona;
 using namespace Host::JavaScript;
 using Data = Host::ScriptValue;
@@ -39,8 +45,9 @@ int main() try {
     Reflection::Registration registry{Reflection::Access::Api};
     registry.object_type<Counter>("Counter")
         .property("value", &Counter::read, &Counter::write)
-        .property("hidden", &Counter::read)
+        .property("hidden", &Counter::read).meta("editor", false)
         .method("next", &Counter::next);
+    registry.reflect("amount", +[](const Request& input) { return input.entries.at(1)->amount; }).param("input");
     registry.function("lookup", +[](int id) {
         if (id != 7) throw std::runtime_error("unknown counter");
         return Reflection::runtime_registry().observe(std::weak_ptr(counter));
@@ -61,8 +68,26 @@ int main() try {
     const Data lookup = {{"name", "lookup"}, {"args", {7}}};
     denied([&] { empty("invoke", lookup); });
 
+    Policy automatic;
+    automatic.globals = {"lookup", "amount"};
+    automatic.reflected_objects = {"Counter"};
+    auto generated = bind_reflection(api, automatic);
+    auto schema = generated("describe", {});
+    check(schema["types"]["Counter"]["methods"].contains("next"));
+    check(!schema["types"]["Counter"]["properties"].contains("hidden"));
+    auto obj = generated("invoke", lookup);
+    denied([&] { generated("get", {{"target", obj}, {"name", "hidden"}}); });
+    Data request = {{"entries", Data::array({nullptr, Data::object()})}};
+    auto amount = [&] { return generated("invoke", {{"name", "amount"}, {"kwargs", {{"input", request}}}}); };
+    check(amount() == 12);
+    request["entries"][1]["amount"] = 7;
+    check(amount() == 7);
+    request["entries"][1] = Data::object();
+    check(amount() == 12);
+
     Policy policy;
     policy.globals = {"lookup", "sum", "mix", "groups", "maybe"};
+    policy.reflected_objects = {"Counter"};
     policy.objects["Counter"].properties = {"value"};
     auto limited = bind_reflection(api, policy);
     check(limited("invoke", {{"name", "sum"}, {"kwargs", {{"b", 3}, {"a", 4}}}}) == 7);

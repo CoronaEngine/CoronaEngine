@@ -36,9 +36,30 @@ using Binding::method_name;
 using Binding::named;
 using Binding::string_value;
 
+const reflection_value* metadata(const auto& declaration, std::string_view key) {
+    for (const auto& item : std::span(declaration.metadata, declaration.metadata_count))
+        if (key == item.key) return &item.value;
+    return nullptr;
+}
+
+bool flag(const auto& declaration, std::string_view key, bool fallback = false) {
+    auto* value = metadata(declaration, key);
+    return value ? value->type == VALUE_BOOL && value->scalar.boolean : fallback;
+}
+
 struct Snapshot : Binding::Snapshot {
-    const Policy access;
-    Snapshot(const reflection_api& api, Policy policy) : Binding::Snapshot(api), access(std::move(policy)) {}
+    Policy access;
+    Snapshot(const reflection_api& api, Policy policy) : Binding::Snapshot(api), access(std::move(policy)) {
+        for (const auto& t : all_types()) {
+            if (t.kind != REFLECTION_OBJECT || !access.reflected_objects.contains(t.name)) continue;
+            auto [it, inserted] = access.objects.try_emplace(t.name);
+            if (!inserted) continue;  // An explicit grant always takes precedence.
+            for (const auto& p : std::span(t.properties, t.property_count))
+                if (flag(p, "editor", true)) it->second.properties.emplace(p.name);
+            for (const auto& fn : std::span(t.methods, t.method_count))
+                if (flag(fn, "editor", true)) it->second.methods.emplace(method_name(fn.name));
+        }
+    }
 
     const char* collect(Data& schema, reflection_id id) const {
         const auto& t = type(id);
@@ -47,7 +68,7 @@ struct Snapshot : Binding::Snapshot {
             for (const auto& field : std::span(t.fields, t.field_count)) {
                 const auto* name = collect(schema, field.type);
                 fields[field.name] = name;
-                if (access.tuples.contains(t.name)) schema["tuples"][t.name].push_back(name);
+                if (flag(t, "tuple")) schema["tuples"][t.name].push_back(name);
             }
         } else if (t.kind == REFLECTION_ENUMERATION) {
             auto& values = schema["enums"][t.name] = Data::array();
@@ -131,12 +152,19 @@ struct Call : Binding::Frame {
             });
         }
         if (t.kind == REFLECTION_STRUCTURE) {
-            bool tuple = session.access.tuples.contains(t.name);
+            bool tuple = flag(t, "tuple");
             require(tuple ? data.is_array() && data.size() == t.field_count : data.is_object());
             if (current.type == VALUE_NULL) {
-                const auto& fn = session.global(session.access.factories.at(t.name));
-                require(&session.type(fn.return_type) == &t);
-                current = invoke(fn);
+                if (const auto* prototype = metadata(t, "prototype")) {
+                    require(prototype->type == VALUE_STRUCT && &session.type(prototype->type_id) == &t);
+                    current = *prototype;
+                } else {
+                    const auto* factory = metadata(t, "constructor");
+                    require(factory && factory->type == VALUE_STRING && factory->text, "No reflected structure constructor");
+                    const auto& fn = session.global({factory->text, factory->text_size});
+                    require(&session.type(fn.return_type) == &t);
+                    current = invoke(fn);
+                }
             }
             size_t index = 0;
             for (const auto& [key, item] : data.items()) {
@@ -226,7 +254,7 @@ struct Call : Binding::Frame {
             throw std::runtime_error("Unknown enum value");
         }
         if (v.type == VALUE_STRUCT) {
-            bool tuple = session.access.tuples.contains(t.name);
+            bool tuple = flag(t, "tuple");
             auto result = tuple ? Data::array() : Data::object();
             for (const auto& field : std::span(t.fields, t.field_count)) {
                 auto item = get(field, v);
