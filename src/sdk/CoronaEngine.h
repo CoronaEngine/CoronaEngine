@@ -785,7 +785,8 @@ class Engine {
     /// HTML loop. Windows runs HTML on its own thread.
     bool pump_ui();
 
-    /// Settle pending writes without advancing a frame.
+    /// Wait for queued scene writes and a published snapshot covering the transform
+    /// edits submitted before the call. Does not drive rendering or wait for GPU output.
     Status flush();
 
     /// Ask the host loop to stop after the current frame. Only sets a flag, so a signal handler

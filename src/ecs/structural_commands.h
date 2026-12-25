@@ -551,6 +551,10 @@ struct StructuralCommandKey {
         if (payload.after_create) {
             payload.after_create(handles.actor);
         }
+        // The caller can read the actor as soon as this request settles, before
+        // the DAG publishes its first complete tick.
+        SharedDataHub::instance().seed_transform_preview(
+            handles.transform, get<ModelTransform>(handles.transform));
     } catch (...) {
         rollback();
         throw;

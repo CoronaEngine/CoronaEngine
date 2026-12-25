@@ -1,7 +1,7 @@
 // ActorWorld（ECS E1）的行为契约测试。
 //
 // 覆盖点：
-//  1. ensure_actor 幂等，且补齐身份/变换/可见性/包围盒/驻留组件
+//  1. ensure_actor 幂等，关系实体不分配模型变换
 //  2. scene 实体 + SceneMember 关系，actors_in_scene 按 order 排序
 //  3. 换场景时旧关系被移除
 //  4. profile 子实体：ProfileOf / Parent / 父实体 Children
@@ -56,12 +56,11 @@ void test_ensure_actor_is_idempotent() {
     CHECK(first == second);
 
     CHECK(world.try_get<ActorTag>(first) != nullptr);
-    CHECK(world.try_get<Transform>(first) != nullptr);
+    CHECK(world.try_get<Transform>(first) == nullptr);
     CHECK(world.try_get<Visibility>(first) != nullptr);
     CHECK(world.try_get<Bounds>(first) != nullptr);
     CHECK(world.try_get<ResidencyState>(first) != nullptr);
     CHECK(world.get<ActorTag>(first).actor_id == 9001);
-    CHECK(world.get<Transform>(first).scale.x == 1.0f);
 
     CHECK(actors.find(EntityId{9001}) == first);
     CHECK(actors.handle_of(first) == EntityId{9001});

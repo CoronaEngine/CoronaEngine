@@ -13,7 +13,6 @@
 #include <resource/types/scene.h>
 #include <ecs/structural_commands.h>
 #include <core/shared_data_hub.h>
-#include <core/gpu_audit.h>
 #include <systems/optics/optics_system.h>
 
 #include <array>
@@ -224,41 +223,6 @@ void apply_pending_camera_moves() {
             camera->forward = move.forward;
             camera->world_up = move.world_up;
             camera->fov = move.fov;
-        }
-    }
-}
-
-void apply_pending_transform_updates() {
-    auto& hub = Corona::SharedDataHub::instance();
-    auto updates = hub.drain_transform_updates();
-    if (updates.empty()) {
-        return;
-    }
-
-    for (const auto& update : updates) {
-        if (auto transform = Corona::find_transform(update.transform_handle)) {
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Position)) {
-                transform->position = update.position;
-            }
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Rotation)) {
-                transform->euler_rotation = update.euler_rotation;
-            }
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Scale)) {
-                transform->scale = update.scale;
-            }
-            if (Corona::has_transform_field(update.fields, Corona::TransformField::Matrix)) {
-                // 列主序仿射矩阵：与 API::Geometry::set_matrix 的写入口径一致，
-                // TRS 归一化为单位（矩阵本身已经含平移/旋转/缩放/剪切）。
-                for (int c = 0; c < 4; ++c) {
-                    for (int r = 0; r < 4; ++r) {
-                        transform->affine_basis[c][r] = update.matrix[c * 4 + r];
-                    }
-                }
-                transform->affine_basis[3] = ktm::fvec4{0.0f, 0.0f, 0.0f, 1.0f};
-                transform->position = update.position;
-                transform->euler_rotation = ktm::fvec3{0.0f, 0.0f, 0.0f};
-                transform->scale = ktm::fvec3{1.0f, 1.0f, 1.0f};
-            }
         }
     }
 }
@@ -1427,7 +1391,7 @@ void apply_pending_optics_updates() {
     }
 }
 
-void OpticsSystem::apply_camera_and_transform_updates() {
+void OpticsSystem::apply_camera_updates() {
     // Explicit viewport/state commands take precedence over default surface size.
     apply_pending_default_surface_camera_update();
     const auto state_updates = apply_pending_camera_state_updates();
@@ -1449,12 +1413,8 @@ void OpticsSystem::apply_camera_and_transform_updates() {
             }
     }
     apply_pending_camera_moves();
-    apply_pending_transform_updates();
     apply_pending_camera_releases();
     SharedDataHub::instance().publish_camera_snapshot();
-    // 变换快照：外部读者（get_position/get_matrix/面板）只读这一份投影，
-    // 不再对 slot 加锁。必须在 transform 命令应用之后重建，才是"本 tick 的最终值"。
-    SharedDataHub::instance().publish_transform_snapshot();
     acknowledge_camera_state_updates(state_updates);
 }
 
@@ -1482,7 +1442,7 @@ void OpticsSystem::update() {
     // Promote requests first, then drain those changes. Requests arriving later
     // must wait for the next frame instead of capturing this frame's old state.
     begin_screenshot_frame();
-    apply_camera_and_transform_updates();
+    apply_camera_updates();
 
     static uint64_t frame_index = 0;
 
@@ -1601,18 +1561,24 @@ void OpticsSystem::drain_screenshot_commands() {
             {command.camera_handle,
              command.file_path,
              command.completion_promise,
-             expires_at, command.render_frames, command.warmup_frames, command.timings_path});
+             expires_at, command.render_frames, command.warmup_frames, command.timings_path,
+             command.required_transform_sequence});
     }
 }
 
 void OpticsSystem::begin_screenshot_frame() {
-    // 截图请求走命令通道：在提升本帧请求之前 drain，保证它们最多等一个 tick。
+    // The DAG consumed this frame's transforms before simulation. Requests for
+    // later edits stay incoming, with their original deadline and cancellation.
     drain_screenshot_commands();
+    const auto cutoff = SharedDataHub::instance().applied_transform_sequence();
     std::lock_guard<std::mutex> lock(screenshot_mutex_);
+    const auto ready_end = std::stable_partition(
+        incoming_screenshots_.begin(), incoming_screenshots_.end(),
+        [cutoff](const auto& request) { return request.required_transform_sequence <= cutoff; });
     pending_screenshots_.insert(pending_screenshots_.end(),
                                 std::make_move_iterator(incoming_screenshots_.begin()),
-                                std::make_move_iterator(incoming_screenshots_.end()));
-    incoming_screenshots_.clear();
+                                std::make_move_iterator(ready_end));
+    incoming_screenshots_.erase(incoming_screenshots_.begin(), ready_end);
 }
 
 bool OpticsSystem::has_pending_screenshot(EntityId camera_handle) {
@@ -1792,7 +1758,6 @@ void OpticsSystem::shutdown() {
     unsubscribe_windows();
     for (const auto& [key, _] : active_windows_) SharedDataHub::instance().clear_default_surface(key);
     active_windows_.clear();
-    Gpu::Audit::Scope audit{"Optics", "shutdown"};
     fail_pending_screenshots(0);
 
     // Retire per-surface publications before releasing their storage and GPU images.

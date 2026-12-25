@@ -26,8 +26,6 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-thread_local DagObserver current_observer{};
-
 /// 每这么多 tick 打一次逐节点统计：120Hz 下约 5s，与 WindowSystem 的 [UI/Frame] 节奏对齐
 constexpr std::uint64_t kStatsReportTicks = 600;
 /// 同一个节点连续失败多少 tick 后升级成 ERROR（120Hz 下约 2.5s）
@@ -85,7 +83,6 @@ bool SystemsThread::prepare(std::string* error) {
         ISystem* system = spec.system;
         desc.access = system->component_access();
         desc.body = [system](const FrameTick& tick) {
-            if (current_observer) current_observer(DagActivity::Node, system->get_name(), 0);
             system->feed_frame_time(static_cast<float>(tick.delta_seconds), tick.tick);
             system->update();
             return FrameNodeStatus::ran;
@@ -155,8 +152,6 @@ bool SystemsThread::start() {
     std::promise<void> start_ticks;
     thread_ = std::jthread{[this, ready = std::move(ready), gate = start_ticks.get_future()]
                            (std::stop_token token) mutable {
-        current_observer = config_.observer;
-        if (current_observer) current_observer(DagActivity::ThreadStart, {}, 0);
         auto fail = [&](std::string message) {
             std::lock_guard lock(stats_mutex_);
             last_error_ = std::move(message);
@@ -186,8 +181,6 @@ bool SystemsThread::start() {
                 fail("unknown DAG tail shutdown failure");
             }
         }
-        if (current_observer) current_observer(DagActivity::ThreadStop, {}, 0);
-        current_observer = nullptr;
     }};
     if (!result.get()) {
         thread_.join();
@@ -358,13 +351,28 @@ FrameTickReport SystemsThread::tick_locked(double delta_seconds) {
         report = graph_.run_tick(FrameTick{tick, dt});
     }
     report.total_ms += boundary_ms;
+    // Publish once per successful tick, including ticks on which rate-gated
+    // systems were idle. The boundary can still have applied external edits.
+    if (report.completed && config_.publish_tick) {
+        const auto started = Clock::now();
+        try {
+            config_.publish_tick();
+        } catch (const std::exception& error) {
+            report.completed = false;
+            report.error = std::string("tick publication: ") + error.what();
+        } catch (...) {
+            report.completed = false;
+            report.error = "tick publication: unknown exception";
+        }
+        if (!report.completed) CFW_LOG_ERROR("[SystemsThread] tick={} {}", tick, report.error);
+        report.total_ms += to_ms(Clock::now() - started);
+    }
     return report;
 }
 
 void SystemsThread::run_tail(FrameTickReport& report, bool paused) {
     if (!config_.tail) return;
     const auto name = config_.tail->get_name();
-    if (current_observer) current_observer(DagActivity::Node, name, 0);
     const auto begin = Clock::now();
     auto& stats = tail_stats_;
     auto failed = [&](const char* reason) {
@@ -495,8 +503,6 @@ void SystemsThread::thread_loop(std::stop_token stop_token) {
         run_tail(report, paused);
         record(report, paused);
         const auto cost = Clock::now() - begin;
-        if (current_observer)
-            current_observer(DagActivity::TickEnd, {}, std::chrono::duration_cast<std::chrono::nanoseconds>(cost).count());
         note_tick_cost(std::chrono::duration<double, std::milli>(cost).count(),
                        static_cast<double>(period_ns.count()) / 1e6);
 

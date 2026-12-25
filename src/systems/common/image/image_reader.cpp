@@ -33,7 +33,6 @@ struct ImageReadState {
         const auto& frame = *pending;
         const auto width = static_cast<std::uint32_t>(frame.width);
         const auto height = static_cast<std::uint32_t>(frame.height);
-        Gpu::Audit::Scope audit{"Display", "image_upload"};
         auto target = texture;
         if (!target || metadata.width != width || metadata.height != height) {
             target = HardwareImage(width, height, HardwareImage::Format::RGBA8_UNORM,
@@ -49,7 +48,6 @@ struct ImageReadState {
         last_read = {};
         metadata = {frame.sequence, width, height, 0, 0, 0, 0,
                     {ImageFormat::Bgra8Unorm, ImageTransfer::SRGB, ImageAlpha::Premultiplied}};
-        Gpu::Audit::record_upload(frame.bgra.size());
         Diagnostics::trace_ui_frame("dag_upload", frame.view, frame.sequence, frame.width, frame.height);
         stats.uploaded = frame.sequence;
         ++stats.uploads;

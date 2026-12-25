@@ -3,10 +3,9 @@
 /// @file actor_cache.h
 /// @brief ActorCache — 类型化 Actor 流式缓存，封装两级 LRU CacheManager
 ///
-/// ActorStreamingRecord 包含重建 actor 所需的完整信息集：
+/// ActorStreamingRecord 仅记录恢复模型资源所需的信息和设备标志。
 /// - 身份：scene / actor handle
 /// - model_path（资源文件路径，也是 ResourceManager 的 key）
-/// - transform（position / euler_rotation / scale，ModelTransform 值类型）
 /// - profile_handles / geometry_handles（用于恢复时校验和诊断）
 /// - resource_ids（geometry → model_resource → model_id 链，用于恢复时匹配）
 /// - 运行时标志：body_type / optics_visible / pinned
@@ -16,7 +15,7 @@
 ///       ActorStreamingRecord 只存资源路径和句柄引用，不重复序列化几何数据。
 
 #include <resource/cache/lru_cache.h>
-#include <core/shared_data_hub.h>  // ModelTransform
+#include <core/shared_data_hub.h>  // BodyType
 
 #include <cstdint>
 #include <filesystem>
@@ -28,7 +27,7 @@
 namespace Corona::Cache {
 
 // ============================================================================
-// ActorStreamingRecord — 重建 actor 所需的完整状态
+// 模型资源离线期间，Transform 仍存活于 ECS，缓存不保存或覆盖它。
 // ============================================================================
 
 struct ActorStreamingRecord {
@@ -38,7 +37,6 @@ struct ActorStreamingRecord {
     std::vector<std::uintptr_t> profile_handles;     // ActorDevice::profile_handles 全量拷贝
     std::vector<std::uintptr_t> geometry_handles;    // 每个 profile 的 geometry_handle
     std::vector<std::uint64_t>  resource_ids;        // geometry → model_resource → model_id
-    ModelTransform              transform;           // world position / euler rotation / scale
     BodyType                    body_type{BodyType::Dynamic};
     bool                        optics_visible{true};
     bool                        pinned{false};

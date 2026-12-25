@@ -73,10 +73,45 @@ const SceneMember* member_of(const Corona::EntityId handle) {
     return World::instance().try_get<SceneMember>(entity);
 }
 
+void test_profile_transform_resolution() {
+    using namespace Corona;
+    auto& hub = SharedDataHub::instance();
+    const auto actor = Ecs::create_actor_entity({});
+    CHECK(hub.resolve_actor_geometry_handles(actor).empty());
+
+    const auto root = Ecs::create_transform_entity({});
+    const auto independent = Ecs::create_transform_entity({});
+    const auto add_geometry = [](EntityId transform) {
+        Ecs::CreateGeometryPayload payload{};
+        payload.geometry.transform_handle = transform;
+        return Ecs::create_geometry_entity(std::move(payload));
+    };
+    const auto first = add_geometry(root);
+    const auto second = add_geometry(root);
+    const auto third = add_geometry(independent);
+    auto& profiles = find_profiles(actor)->handles;
+    for (auto geometry : {first, first, second, third}) {
+        Ecs::CreateProfilePayload payload{};
+        payload.profile.geometry_handle = geometry;
+        profiles.push_back(Ecs::create_profile_entity(std::move(payload)));
+    }
+
+    const auto geometries = hub.resolve_actor_geometry_handles(actor);
+    CHECK((geometries == std::vector<EntityId>{first, second, third}));
+    find_transform(root)->position.x = 11.0f;
+    CHECK(find_transform(find_geometry(first)->transform_handle)->position.x == 11.0f);
+    CHECK(find_transform(find_geometry(second)->transform_handle)->position.x == 11.0f);
+    CHECK(find_transform(find_geometry(third)->transform_handle)->position.x == 0.0f);
+
+    for (auto profile : profiles) Ecs::destroy(profile);
+    for (auto handle : {actor, first, second, third, root, independent}) Ecs::destroy(handle);
+}
+
 }  // namespace
 
 int main() {
     using namespace Corona;
+    test_profile_transform_resolution();
 
     const auto scene_handle = Ecs::create_scene_entity(Ecs::CreateScenePayload{});
     const auto other_scene = Ecs::create_scene_entity(Ecs::CreateScenePayload{});
@@ -145,16 +180,52 @@ int main() {
     // The hook runs inside the bundle apply, so the AddActor command is queued before the
     // boundary's scene drain. In this single-threaded fixture the structural apply is inline;
     // the real DAG applies structural commands and then scene commands in the same tick.
+    const auto transform_count = [] { return Ecs::view<ModelTransform>().size(); };
+    const auto baseline = transform_count();
     Corona::Ecs::CreateActorBundlePayload bundle{};
+    bundle.transform.position.x = 7.0f;
+    bundle.transform.euler_rotation.y = 0.25f;
+    bundle.transform.scale.z = 2.0f;
+    bundle.transform.affine_basis[1][0] = 0.5f;
     bundle.after_create = [scene_handle](Corona::EntityId actor) {
         Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
     };
     const auto created = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     CHECK(created.actor != 0);
+    const auto initial = SharedDataHub::instance().transform_view(created.transform);
+    CHECK(!SharedDataHub::instance().transform_row(created.transform));
+    CHECK(initial && initial->position.x == 7.0f && initial->scale.z == 2.0f);
+    CHECK(initial && initial->euler_rotation.y == 0.25f && initial->affine_basis[1][0] == 0.5f);
+    CHECK(SharedDataHub::instance().resolve_actor_geometry_handles(created.actor) ==
+          std::vector<EntityId>{created.geometry});
     CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b}));
     settle();
     CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b, created.actor}));
     CHECK(cache_matches_relation(scene_handle));
+
+    // Only the bundle owns a transform. Membership changes must preserve the same pose.
+    const auto relation = ActorWorld::instance().find(created.actor);
+    CHECK(relation != Ecs::kNullEntity);
+    CHECK(World::instance().try_get<ModelTransform>(relation) == nullptr);
+    const auto check_pose = [&] {
+        CHECK(transform_count() == baseline + 1);
+        CHECK(Ecs::get<GeometryDevice>(created.geometry).transform_handle == created.transform);
+        auto& hub = SharedDataHub::instance();
+        hub.publish_transform_snapshot();
+        CHECK(!hub.transform_row(Ecs::to_handle(relation)));
+        const auto row = hub.transform_row(created.transform);
+        CHECK(row && row->position.x == 7.0f && row->euler_rotation.y == 0.25f);
+        CHECK(row && row->scale.z == 2.0f && row->affine_basis[1][0] == 0.5f);
+    };
+    check_pose();
+    add_actor(scene_handle, created.actor);
+    Corona::push_scene_command(scene_handle, SceneCommandKind::RemoveActor, created.actor);
+    settle();
+    check_pose();
+    add_actor(other_scene, created.actor);
+    add_actor(scene_handle, created.actor);
+    CHECK(ActorWorld::instance().find(created.actor) == relation);
+    check_pose();
 
     // ---- destroy commands retire the relation entities (device lifetime is separate) -----
     Corona::push_scene_command(scene_handle, SceneCommandKind::DestroyActor, actor_b);

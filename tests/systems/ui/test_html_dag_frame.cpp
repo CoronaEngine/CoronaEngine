@@ -1,6 +1,5 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
-#include <core/gpu_audit.h>
 #include <host/html/html_host.h>
 #include <host/html/html_service.h>
 #include <host/html/html_system.h>
@@ -168,14 +167,13 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     if (mode == "--cancel-start") {
         auto& windows = Systems::UI::SdlWindowManager::instance();
         check(windows.main_surface(), "missing surface before start");
-        const auto before = Gpu::Audit::snapshot();
-        check(!before.submits && !before.presents, "Display submitted GPU work before start");
+        const auto before = engine.system_manager()->get_system_stats("Display");
+        check(before.name == "Display" && !before.total_update_calls, "unexpected Display update before start");
         const auto begin = std::chrono::steady_clock::now();
         engine.shutdown();
         engine.shutdown();
         check(std::chrono::steady_clock::now() - begin < 5s, "waited for an owner that never started");
-        const auto after = Gpu::Audit::snapshot();
-        check(!windows.main_surface() && !after.submits && !after.presents, "incomplete pre-start rollback");
+        check(!windows.main_surface(), "incomplete pre-start rollback");
         verify_process();
         return;
     }
@@ -202,36 +200,50 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     const auto native_only = [] { SDL_PumpEvents(); };
     await([&] { return receipt().presented > 0; }, native_only, "no direct HTML -> DAG delivery");
     const auto first = receipt();
-    check(first.consumer != std::this_thread::get_id() && first.last.width > 0 && first.last.height > 0 &&
+    check(first.consumer != std::thread::id{} && first.consumer != std::this_thread::get_id() &&
+          first.last.width > 0 && first.last.height > 0 &&
           first.bytes >= std::uint64_t(first.last.width) * first.last.height * 4, "invalid DAG receipt");
     const auto html = std::dynamic_pointer_cast<Html::HtmlSystem>(manager->get_system("HTML"));
     const auto view = html->view_for(key);
     check(view && !service->acquire_frame_reader(view), "two consumers on the same view");
     check(first.uploaded && first.presented <= first.uploaded && first.uploads <= first.count, "bad upload sequence");
     manager->pause_all();
-    const auto before = Gpu::Audit::snapshot();
+    ImageReceipt before{};
+    await([&] {
+        const auto sample = display->try_layer_receipt(key, LayerId::Second);
+        if (!sample || !sample->presented) return false;
+        before = *sample;
+        return true;
+    }, native_only, "no Display receipt after pause");
     check(service->post(view, Html::Invalidate{}), "redraw refused");
-    await([&] { return receipt().presented > first.last.sequence; }, native_only, "no present while paused");
-    const auto after = Gpu::Audit::snapshot();
-    check(after.ticks && after.ui_upload_bytes > before.ui_upload_bytes && after.presents > before.presents &&
-          after.submits > after.off_dag_submits && !after.off_dag_presents, "missing DAG upload or present");
-    check(with_scene || !after.off_dag_submits, "host GPU submission in HTML-only runtime");
-
-    // A static document should not be uploaded or presented again at tick rate.
-    auto stable = receipt();
-    auto since = after.ticks;
     await([&] {
         const auto latest = receipt();
+        return latest.presented > before.last.sequence && latest.uploads > before.uploads &&
+               latest.presents > before.presents;
+    }, native_only, "no upload and present while paused");
+    check(latest_receipt.consumer == first.consumer && latest_receipt.uploaded >= latest_receipt.presented,
+          "redraw changed consumer or presented an unuploaded frame");
+
+    // Display continues to run as the DAG tail while scene updates are paused.
+    const auto updates = [&] { return manager->get_system_stats("Display").total_update_calls; };
+    auto stable = receipt();
+    auto since = updates();
+    await([&] {
+        const auto now = updates();
+        const auto sample = display->try_layer_receipt(key, LayerId::Second);
+        if (!sample) return false;
+        const auto& latest = *sample;
         if (latest.last.sequence != stable.last.sequence || latest.presented != latest.last.sequence ||
             latest.presented != stable.presented) {
             stable = latest;
-            since = Gpu::Audit::snapshot().ticks;
+            since = now;
             return false;
         }
-        return Gpu::Audit::snapshot().ticks >= since + 12;
+        if (now < since + 12) return false;
+        check(stable.uploads == latest.uploads && stable.presents == latest.presents,
+              "redundant upload or presentation");
+        return true;
     }, native_only, "static document never settled");
-    check(stable.uploads == receipt().uploads && stable.presents == receipt().presents,
-          "redundant upload or presentation");
     manager->resume_all();
     const auto pump = [&] { check(engine.pump_ui(), "native pump failed"); };
     check(SDL_SetWindowSize(windows.main_window(), 704, 512), "resize failed");
@@ -249,17 +261,13 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     }, pump, "restore did not repaint at unchanged size");
     verify_process();
     const auto final = receipt();
-    const auto rendered = Gpu::Audit::snapshot();
-    std::printf("DAG frames=%llu, uploads=%llu (%llu bytes), submits=%llu, off-DAG=%llu, presents=%llu\n",
-                final.count, final.uploads, rendered.ui_upload_bytes, rendered.submits,
-                rendered.off_dag_submits, rendered.presents);
+    check(final.consumer == first.consumer, "restore changed the frame consumer");
+    std::printf("Display updates=%llu, frames=%llu (%llu bytes received), uploads=%llu, presents=%llu\n",
+                updates(), final.count, final.bytes, final.uploads, final.presents);
     // Stop while scene updates are paused. Surface retirement is still live.
     manager->pause_all();
     engine.shutdown();
     engine.shutdown();
-    const auto stopped = Gpu::Audit::snapshot();
-    check((with_scene || !stopped.off_dag_submits) && !stopped.off_dag_presents,
-          "host submitted display work during resize or teardown");
     const auto retired = display->try_layer_receipt(key, LayerId::Second);
     check(retired && !retired->count && !windows.main_surface(), "surface not retired");
     verify_process();

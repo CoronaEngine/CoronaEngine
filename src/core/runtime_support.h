@@ -13,8 +13,11 @@ std::uint64_t tick_boundary_count() noexcept;
 /// 记录一次 tick 边界（两个运行时都在边界钩子里调用）。
 void record_tick_boundary() noexcept;
 
-/// 边界工作：记录计数 + 应用结构/场景/力学结构/环境四条命令队列。
+/// 在任何场景系统开始更新之前，按依赖顺序应用命令。
 void run_tick_boundary_work();
+
+/// 发布本 tick 的最终状态，包含物理模拟写回的变换。
+void publish_tick_snapshots();
 
 /// 系统集合的依赖校验（Optics 需要 Geometry，Geometry 和 Acoustics 需要 Mechanics）。
 bool engine_systems_valid(std::uint32_t systems) noexcept;

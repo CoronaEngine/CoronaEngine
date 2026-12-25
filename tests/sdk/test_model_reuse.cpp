@@ -3,6 +3,7 @@
 // shared resource), and the resource stays pinned until the last reference goes away.
 
 #include <CoronaEngine.h>
+#include <resource/resource_manager.h>
 
 #include <cstdio>
 
@@ -62,6 +63,12 @@ int main(int argc, char** argv) {
         state = scene.model_state(model);
     }
     CHECK(state == AssetState::Ready);
+    auto& resources = Corona::Resource::ResourceManager::get_instance();
+    const auto pinned = [&] {
+        const auto info = resources.entry_info(model.bits);
+        return info && info->pinned;
+    };
+    CHECK(pinned());
 
     // The scene aggregates its actors: no actors yet, so nothing is loading.
     CHECK(scene.assets().ready == 0);
@@ -123,7 +130,26 @@ int main(int argc, char** argv) {
     CHECK(scene.release_model(model) == Status::Ok);
     CHECK(scene.model_state(model) == AssetState::Ready);
 
-    CHECK(scene.destroy_actor(second) == Status::Ok);
+    // Model storage is shared across scenes. Each scene holds its own pin even after
+    // releasing the public model id while a live actor is still referencing it.
+    auto other_result = engine.create_scene();
+    if (!other_result) return 1;
+    auto other = std::move(other_result).value();
+    auto shared = other.import_model(argv[1]);
+    CHECK(shared && shared.value().bits == model.bits);
+    auto third = other.create_actor(first_desc);
+    CHECK(static_cast<bool>(third));
+    CHECK(other.release_model(model) == Status::Ok);
+    CHECK(engine.destroy_scene(scene) == Status::Ok);
+    CHECK(!second);
+    CHECK(pinned());
+    CHECK(!resources.try_evict(model.bits).success);
+    for (int i = 0; i < 60 && third && third.value().asset_state() != AssetState::Ready; ++i) {
+        engine.tick(1.0 / 120.0);
+    }
+    CHECK(third && third.value().asset_state() == AssetState::Ready);
+    CHECK(engine.destroy_scene(other) == Status::Ok);
+    CHECK(!pinned());
     engine.shutdown();
 
     if (g_failures == 0) std::printf("SdkModelReuseTests: all checks passed\n");

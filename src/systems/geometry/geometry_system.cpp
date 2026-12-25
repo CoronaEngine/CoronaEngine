@@ -10,6 +10,7 @@
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
+#include <systems/geometry/actor_streaming.h>
 #include <systems/geometry/model_node_geometry.h>
 #include <systems/geometry/geometry_commands.h>
 #include <systems/geometry/scene_commands.h>
@@ -1993,8 +1994,6 @@ bool GeometrySystem::Impl::write_one_lod_record(const LodDiskWriteTask& task) {
 void GeometrySystem::on_evict_requested(std::uintptr_t scene, std::uintptr_t actor, bool gpu_only) {
     impl_->ensure_actor_cache();
 
-    auto& hub = SharedDataHub::instance();
-
     // 锁顺序：impl_->mtx → Storage，必须在读 Storage 之前获取
     std::unique_lock lock(impl_->mtx);
 
@@ -2009,84 +2008,9 @@ void GeometrySystem::on_evict_requested(std::uintptr_t scene, std::uintptr_t act
         }
     }
 
-    // ---- 第 2 步：读取 actor 完整状态，构建 ActorStreamingRecord ----
-    auto actor_read = Corona::find_actor(actor);
-    const auto* actor_read_profiles = Corona::find_profiles(actor);
-    const auto* actor_path = Corona::find_model_path(actor);
-    if (!actor_read) return;
-
-    // pinned 的 actor 不淘汰（pinned 在 StreamingPolicy 组件上）
-    const auto* streaming = Corona::find_streaming(actor);
-    const bool pinned = streaming != nullptr && streaming->pinned;
-    if (pinned) return;
-
-    Corona::Cache::ActorStreamingRecord rec;
-    rec.pinned    = pinned;
-    rec.scene     = scene;
-    rec.actor     = actor;
-    rec.model_path    = actor_path->value;
-    rec.profile_handles = actor_read_profiles->handles;
-
-    // 遍历 profiles 收集 geometry_handles / resource_ids / transform / 运行时标志
-    bool transform_captured = false;
-    bool optics_captured   = false;
-    bool physics_captured  = false;
-    std::unordered_set<std::uintptr_t> seen_geoms;
-    auto collect_rid = [&](EntityId geom_handle) {
-        if (!seen_geoms.insert(geom_handle).second) return;  // 已处理
-        auto geom = Corona::find_geometry(geom_handle);
-        if (geom && geom->model_resource_handle) {
-            auto mr = Corona::find_model_resource(geom->model_resource_handle);
-            if (mr && mr->model_id != 0) {
-                rec.resource_ids.push_back(mr->model_id);
-            }
-        }
-    };
-
-    for (auto profile_handle : actor_read_profiles->handles) {
-        auto profile = Corona::find_profile(profile_handle);
-        if (!profile) continue;
-
-        // 从 profile.geometry_handle 收集
-        if (profile->geometry_handle && !seen_geoms.count(profile->geometry_handle)) {
-            rec.geometry_handles.push_back(profile->geometry_handle);
-            collect_rid(profile->geometry_handle);
-        }
-
-        // 从 profile.mechanics_handle → geometry 收集
-        if (profile->mechanics_handle) {
-            auto mech = Corona::find_mechanics(profile->mechanics_handle);
-            if (mech) {
-                if (!physics_captured) {
-                    rec.body_type = mech->body_type;
-                    physics_captured = true;
-                }
-                if (mech->geometry_handle && !seen_geoms.count(mech->geometry_handle)) {
-                    rec.geometry_handles.push_back(mech->geometry_handle);
-                    collect_rid(mech->geometry_handle);
-                    if (!transform_captured) {
-                        auto geom = Corona::find_geometry(mech->geometry_handle);
-                        if (geom && geom->transform_handle) {
-                            auto xform = Corona::find_transform(geom->transform_handle);
-                            if (xform) {
-                                rec.transform = *xform;
-                                transform_captured = true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 从首个有效 profile 收集 optics_visible
-        if (!optics_captured && profile->optics_handle) {
-            const auto* visibility = Corona::find_visibility(profile->optics_handle);
-            if (visibility != nullptr) {
-                rec.optics_visible = visibility->visible;
-                optics_captured = true;
-            }
-        }
-    }
+    const auto record = capture_streaming_record(scene, actor);
+    if (!record) return;
+    const auto& rec = *record;
 
     // ---- 第 3 步：存入 ActorCache ----
     if (!impl_->actor_cache->put(actor, rec)) {
@@ -2102,20 +2026,8 @@ void GeometrySystem::on_evict_requested(std::uintptr_t scene, std::uintptr_t act
     }
     impl_->last_snapshot_time[actor] = now;
 
-    // ---- 第 5 步：cascade 淘汰底层资源（仅非 gpu_only）----
-    // gpu_only=true（VRAM 压力路径）：跳过 cascade，保留 Scene/Image 的 CPU 内存。
-    //   GPU 压力绝不清 CPU；且保留 CPU 使后续可快速从 CPU 重建 GPU（无需磁盘重导）。
-    // gpu_only=false（不可见帧 / RAM 压力路径）：级联 try_evict 释放底层 CPU。
-    if (!gpu_only && !rec.resource_ids.empty()) {
-        auto& rm = Resource::ResourceManager::get_instance();
-        for (auto rid : rec.resource_ids) {
-            auto result = rm.try_evict(rid);
-            if (result.success) {
-                CFW_LOG_NOTICE("[GeometrySystem] Cascade evicted resource {} ({} bytes) "
-                               "for evicted actor {}", rid, result.bytes_freed, actor);
-            }
-        }
-    }
+    // GPU-only pressure leaves the CPU resources resident.
+    evict_streaming_resources(rec, gpu_only);
 
     CFW_LOG_NOTICE("[GeometrySystem] Actor {} evicted: cached stream record "
                    "({} profiles, {} geometries, {} resource_ids, path={}, "
@@ -2140,8 +2052,6 @@ void GeometrySystem::on_restore_requested(std::uintptr_t scene, std::uintptr_t a
             if (elapsed.count() < 2) return;
         }
     }
-
-    auto& hub = SharedDataHub::instance();
 
     // ---- 第 1 步：从 ActorCache 获取流式记录 ----
     auto rec = impl_->actor_cache->get(actor);
@@ -2185,57 +2095,8 @@ void GeometrySystem::on_restore_requested(std::uintptr_t scene, std::uintptr_t a
         import_options = actor_read->model_import_options;
     }
 
-    // ---- 第 1.5 步：恢复运行时状态到 SharedDataHub ----
-    // evict 时存入 ActorStreamingRecord 的 transform / body_type /
-    // optics_visible 在 restore 时写回对应的存储槽位，保证 actor 恢复后
-    // 渲染/物理看到的是 evict 前的状态而非默认值。
-    if (rec) {
-        auto actor_read = Corona::find_actor(actor);
-        const auto* actor_read_profiles = Corona::find_profiles(actor);
-        const auto* actor_path = Corona::find_model_path(actor);
-        if (actor_read) {
-            for (auto ph : actor_read_profiles->handles) {
-                auto profile = Corona::find_profile(ph);
-                if (!profile) continue;
-
-                // 恢复 transform（通过 geometry → transform_handle）
-                if (profile->geometry_handle) {
-                    auto geom = Corona::find_geometry(
-                        profile->geometry_handle);
-                    if (geom && geom->transform_handle) {
-                        auto xform = Corona::find_transform(
-                            geom->transform_handle);
-                        if (xform) {
-                            *xform = rec->transform;
-                        }
-                    }
-                }
-
-                // 恢复 body_type
-                if (profile->mechanics_handle) {
-                    auto mech = Corona::find_mechanics(
-                        profile->mechanics_handle);
-                    if (mech) {
-                        mech->body_type = rec->body_type;
-                    }
-                }
-
-                // 恢复 optics_visible
-                if (profile->optics_handle) {
-                    auto* visibility = Corona::find_visibility(profile->optics_handle);
-                    if (visibility != nullptr) {
-                        visibility->visible = rec->optics_visible;
-                    }
-                }
-            }
-        }
-        // CFW_LOG_NOTICE("[GeometrySystem] Restored actor {} state: pos=({:.1f},{:.1f},{:.1f}) "
-        //                "body_type={} optics_visible={}",
-        //                actor,
-        //                rec->transform.position.x, rec->transform.position.y,
-        //                rec->transform.position.z,
-        //                body_type_to_string(rec->body_type), rec->optics_visible);
-    }
+    // Resource reload must preserve edits made while the actor was offline.
+    if (rec) restore_streaming_flags(actor, *rec);
 
     // ---- 第 2 步：检查是否已在加载/卸载中，然后启动异步导入 ----
     {

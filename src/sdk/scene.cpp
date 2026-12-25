@@ -246,7 +246,7 @@ void push_transform(detail::ActorRecord& record, const Transform& transform) {
     if (record.transform_handle == 0) return;
     Corona::TransformUpdateCommand command{};
     command.transform_handle = record.transform_handle;
-    // One command carrying the whole TRS: three separate commands would coalesce and lose two.
+    // Publish the whole TRS as a single edit.
     command.fields = Corona::TransformField::All;
     command.position = transform.position;
     command.euler_rotation =
@@ -401,7 +401,55 @@ void push_principled(detail::ActorRecord& record,
     Corona::OpticsCommandChannel::instance().commands().push(command);
 }
 
+// One counted cache pin per scene and model, shared by all local handles and actors.
+// Both helpers run with the scene lock held, including failed-create rollback.
+detail::ModelRecord& retain_model(detail::SceneState& scene, std::uint64_t uid) {
+    auto& model = scene.models[uid];
+    if (model.references++ == 0) {
+        model.uid = uid;
+        Corona::Resource::ResourceManager::get_instance().retain_pin(uid);
+    }
+    return model;
+}
+
+bool release_model_reference(detail::SceneState& scene, std::uint64_t uid) {
+    const auto model = scene.models.find(uid);
+    if (model == scene.models.end()) return false;
+    if (--model->second.references == 0) {
+        Corona::Resource::ResourceManager::get_instance().release_pin(uid);
+        scene.models.erase(model);
+    }
+    return true;
+}
+
+// Device lifetime belongs to the bundle. Scene commands retire the separate relations.
+void release_actor_bundle(detail::ActorRecord& record) {
+    auto& hub = Corona::SharedDataHub::instance();
+    hub.clear_actor_metadata(record.actor_handle);
+    hub.clear_transform_updates(record.transform_handle);
+    // Release users before their geometry and transform, without waiting for the DAG.
+    for (const auto handle : {record.actor_handle, record.profile_handle, record.optics_handle,
+                              record.acoustics_handle, record.mechanics_handle, record.geometry_handle,
+                              record.transform_handle, record.model_resource_handle}) {
+        if (handle != 0) (void)Corona::Ecs::request_destroy_entity(handle, "destroy_actor_bundle");
+    }
+    record.alive = false;
+    ++record.generation;
+}
+
 }  // namespace
+
+void detail::release_scene_actors(SceneState& scene) {
+    for (auto& actor : scene.actors) {
+        if (actor && actor->alive) release_actor_bundle(*actor);
+    }
+    scene.by_guid.clear();
+    scene.actors.clear();
+    for (const auto& [uid, model] : scene.models) {
+        Corona::Resource::ResourceManager::get_instance().release_pin(uid);
+    }
+    scene.models.clear();
+}
 
 Scene::Scene(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
 
@@ -466,14 +514,7 @@ Result<ModelId> Scene::import_model(std::string_view path, const GeometryDesc& d
     {
         SceneGuard lock(impl_->mutex);
         if (!impl_->alive) return Status::ShuttingDown;
-        auto& record = impl_->models[uid];
-        record.uid = uid;
-        record.path = normalized.string();
-        ++record.references;
-        // Pinned while anyone holds the handle: an evicted resource would make later LOD
-        // rebuilds fail silently. The pin is a flag write, cheap enough to keep inside the
-        // critical section that owns the reference count.
-        manager.pin(uid);
+        retain_model(*impl_, uid).path = normalized.string();
     }
 
     // Queueing the parse is the one resource-manager call that does real work; it runs outside
@@ -501,15 +542,7 @@ Status Scene::release_model(ModelId model) {
     if (model.bits == 0) return Status::InvalidArgument;
     SceneGuard lock(impl_->mutex);
     if (!impl_->alive) return Status::ShuttingDown;
-    const auto found = impl_->models.find(model.bits);
-    if (found == impl_->models.end()) return Status::NotFound;
-
-    if (found->second.references > 0) --found->second.references;
-    if (found->second.references == 0) {
-        Corona::Resource::ResourceManager::get_instance().unpin(model.bits);
-        impl_->models.erase(found);
-    }
-    return Status::Ok;
+    return release_model_reference(*impl_, model.bits) ? Status::Ok : Status::NotFound;
 }
 
 Result<Actor> Scene::create_actor(const ActorDesc& desc) {
@@ -528,20 +561,6 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
     auto record = std::make_unique<detail::ActorRecord>();
 
-    // A bundled create is all-or-nothing: the owner destroys partial entities if any step
-    // fails. The only caller-side bookkeeping left is the reused-model reference.
-    const auto release_reuse_reference = [reuse_uid, this]() {
-        if (reuse_uid == 0) return;
-        const auto model = impl_->models.find(reuse_uid);
-        if (model != impl_->models.end() && model->second.references > 0) {
-            --model->second.references;
-            if (model->second.references == 0) {
-                Corona::Resource::ResourceManager::get_instance().unpin(reuse_uid);
-                impl_->models.erase(model);
-            }
-        }
-    };
-
     if (reuse_uid != 0) {
         // 复用已导入的模型：几何直接从共享资源构建，不再导入。
         if (model_state(ModelId{reuse_uid}) != AssetState::Ready) return Status::NotReady;
@@ -549,7 +568,7 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
         if (!impl_->alive) return Status::ShuttingDown;
         // Reserve the reference before the structural request, so a concurrent destroy of the
         // last actor cannot drop the model while this one is being built.
-        ++impl_->models[reuse_uid].references;
+        retain_model(*impl_, reuse_uid);
         record->model_uid = reuse_uid;
     }
 
@@ -597,12 +616,12 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
 
     const auto handles = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     if (handles.actor == 0) {
-        release_reuse_reference();
+        SceneGuard lock(impl_->mutex);
+        if (reuse_uid != 0) release_model_reference(*impl_, reuse_uid);
         return Status::Internal;
     }
     record->model_resource_handle = handles.model_resource;
     record->transform_handle = handles.transform;
-    record->initial_transform = desc.transform;
     if (desc.mechanics) {
         const auto& body = *desc.mechanics;
         auto& initial = record->initial_mechanics.emplace();
@@ -621,25 +640,14 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     record->actor_handle = handles.actor;
     record->move_state = std::make_shared<detail::MoveStateCell>();
 
-    // The bundle landed but the scene may have been destroyed while the request was waiting.
-    // Destroy everything it created (fire-and-forget) and give the reused-model reference back.
-    const auto discard_created = [&handles, &release_reuse_reference]() {
-        for (const auto handle : {handles.actor, handles.profile, handles.optics, handles.acoustics,
-                                  handles.mechanics, handles.geometry, handles.transform,
-                                  handles.model_resource}) {
-            if (handle != 0) {
-                (void)Corona::Ecs::request_destroy_entity(handle, "rollback_actor_bundle");
-            }
-        }
-        release_reuse_reference();
-    };
-
     std::uint64_t actor_bits = 0;
     {
         SceneGuard lock(impl_->mutex);
         // The scene may have been destroyed while the structural command was waiting.
         if (!impl_->alive || impl_->scene_handle == 0) {
-            discard_created();
+            // Scene teardown already released its model references. This late bundle
+            // was never inserted in the actor table and must be retired here.
+            release_actor_bundle(*record);
             return Status::ShuttingDown;
         }
 
@@ -673,7 +681,7 @@ Status Scene::destroy_actor(Actor actor) {
     if (!impl_) return Status::ShuttingDown;
     SceneGuard lock(impl_->mutex);
     if (!impl_->alive) return Status::ShuttingDown;
-    if (!actor.scene_) return Status::NotFound;
+    if (actor.scene_ != impl_) return Status::NotFound;
     auto* record = live_record(*impl_, actor.id_);
     if (record == nullptr) return Status::StaleHandle;
 
@@ -681,48 +689,8 @@ Status Scene::destroy_actor(Actor actor) {
                                record->actor_handle);
     impl_->by_guid.erase(record->guid);
 
-    // A reused model is pinned while any actor references it; the last one releases it.
-    if (record->model_uid != 0) {
-        const auto model = impl_->models.find(record->model_uid);
-        if (model != impl_->models.end() && model->second.references > 0) {
-            --model->second.references;
-            if (model->second.references == 0) {
-                Corona::Resource::ResourceManager::get_instance().unpin(record->model_uid);
-                impl_->models.erase(model);
-            }
-        }
-    }
-
-    // Children first: a profile without its optics or geometry is not a usable actor.
-    if (record->profile_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->profile_handle, "destroy_profile_component");
-    }
-    if (record->actor_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->actor_handle, "destroy_actor_component");
-    }
-    if (record->optics_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->optics_handle, "destroy_optics");
-    }
-    if (record->acoustics_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->acoustics_handle, "destroy_acoustics");
-    }
-    // The body references the geometry, so it goes before it.
-    if (record->mechanics_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->mechanics_handle, "destroy_mechanics");
-    }
-    if (record->geometry_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->geometry_handle, "destroy_geometry");
-    }
-    if (record->transform_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->transform_handle, "destroy_transform");
-    }
-    if (record->model_resource_handle != 0) {
-        Corona::Ecs::request_destroy_entity(record->model_resource_handle,
-                                            "destroy_model_resource");
-    }
-
-    record->alive = false;
-    ++record->generation;
+    if (record->model_uid != 0) release_model_reference(*impl_, record->model_uid);
+    release_actor_bundle(*record);
     ++impl_->revision;
     return Status::Ok;
 }
@@ -979,8 +947,7 @@ Transform Actor::transform() const {
     if (record == nullptr || record->transform_handle == 0) return Transform{};
 
     const auto view = Corona::SharedDataHub::instance().transform_view(record->transform_handle);
-    if (!view) return record->initial_transform.value_or(Transform{});
-    record->initial_transform.reset();
+    if (!view) return Transform{};
     Transform result;
     result.position = view->position;
     result.rotation = EulerRadians{view->euler_rotation.x, view->euler_rotation.y,
@@ -1502,7 +1469,11 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
 
     // Queue after the record exists: an immediate rejection (bad camera/deadline) still has a
     // state cell to answer through.
-    Corona::OpticsScreenshotCommandChannel::instance().commands().push(std::move(command));
+    command.required_transform_sequence =
+        Corona::SharedDataHub::instance().submitted_transform_sequence();
+    if (!Corona::OpticsScreenshotCommandChannel::instance().commands().push(std::move(command))) {
+        promise->set_value(false);
+    }
     return ScreenshotId{bits};
 }
 

@@ -70,6 +70,9 @@ int main() {
     if (!actor_a_result || !actor_b_result) return 1;
     Actor actor_a = std::move(actor_a_result).value();
     Actor actor_b = std::move(actor_b_result).value();
+    // Actor ids are local to their scene and can be identical.
+    CHECK(a.destroy_actor(actor_b) == Status::NotFound);
+    CHECK(actor_a && actor_b);
 
     CameraDesc camera_a_desc{};
     corona_camera_desc_default(&camera_a_desc);
@@ -138,6 +141,7 @@ int main() {
     engine.tick(1.0 / 60.0);
     CHECK(engine.flush() == Status::Ok);
     CHECK(!static_cast<bool>(a));
+    CHECK(!actor_a);
     CHECK(static_cast<bool>(b));
     CHECK(b.actor_count() == 1);
     CHECK(near(actor_b.transform().position.x, 10.0f));

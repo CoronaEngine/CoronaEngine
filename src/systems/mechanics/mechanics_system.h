@@ -24,7 +24,7 @@ class GeometrySystem;
  * @brief 力学系统 (Mechanics System)
  *
  * 负责物理模拟、刚体动力学、碰撞检测和响应。
- * 运行在独立线程，以 60 FPS 更新物理状态。
+ * 在 DAG 的输入边界之后运行，模拟结果写回 GeometryDevice 引用的 Transform。
  */
 class MechanicsSystem : public Kernel::SystemBase {
    public:
@@ -41,7 +41,7 @@ class MechanicsSystem : public Kernel::SystemBase {
     }
 
     int get_priority() const override {
-        return 75;  // 中高优先级，在几何系统之后
+        return 75;
     }
 
     /**
@@ -54,7 +54,7 @@ class MechanicsSystem : public Kernel::SystemBase {
     /**
      * @brief 每帧更新物理
      *
-     * 在独立线程中调用，执行物理模拟
+     * Geometry 和 Acoustics 在此节点之后读取模拟结果。
      */
     void update() override;
 

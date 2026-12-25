@@ -1,21 +1,16 @@
 #pragma once
 
-/// actor / profile / scene 的实体模型（ECS 化 E1）。
+/// actor / profile / scene 的关系实体。
 ///
-/// 旧模型：actor 是 `actor_storage` 里的一条记录，profile 是另一张表里的一条记录，
-/// 两者靠 `ActorDevice::profile_handles` 和 `ProfileDevice::*_handle` 手工缝合。
-/// 新模型：**actor 就是一个实体**，profile 是挂在它下面的子实体，场景归属是
-/// `SceneMember` 组件。
+/// 关系实体通过 EntityIndex 关联 device 句柄，SceneMember 和 Children 表示场景归属。
+/// 模型变换由 GeometryDevice::transform_handle 指向的独立实体持有。
+/// 加入、移出或切换场景均不分配或释放 Transform。
 ///
 /// ---- 线程契约（必须遵守）----
 /// EnTT 的 registry 没有任何同步。本类只允许在 **DAG 线程**调用：
 /// 迁移期由 tick 边界（`apply_pending_scene_commands`）和 DAG 系统驱动，
 /// CEF / 脚本 / 网络线程只能通过命令通道间接影响这里。
 /// `bind_owner_thread()` / `ensure_owner_thread()` 在调试构建里会验证这一点。
-///
-/// ---- 与 device 的关系 ----
-/// 迁移期“双写”：device 仍是既有调用点的数据源，本层维护对应的实体与关系组件。
-/// 每个阶段把一类 device 的读写搬过来，最后删掉 device。
 
 #include <ecs/components.h>
 #include <kernel/core/runtime_context.h>
@@ -110,7 +105,7 @@ class ActorWorld {
 
     // ---- 创建（幂等：同一句柄重复调用返回同一实体）----
 
-    /// 确保 actor 实体存在，并补齐身份/变换/可见性/包围盒/驻留组件。
+    /// 确保 actor 关系实体存在，并补齐身份/可见性/包围盒/驻留组件。
     Entity ensure_actor(EntityId handle) {
         if (handle == kInvalidEntity) {
             return kNullEntity;
@@ -119,7 +114,7 @@ class ActorWorld {
             return existing;
         }
         auto& world = World::instance();
-        const Entity entity = world.create<ActorTag, Transform, Visibility, Bounds, ResidencyState>();
+        const Entity entity = world.create<ActorTag, Visibility, Bounds, ResidencyState>();
         world.get<ActorTag>(entity).actor_id = static_cast<std::uint64_t>(handle);
         index_.bind(handle, entity);
         return entity;

@@ -12,6 +12,8 @@ target_link_libraries(corona_window_bindings_tests PRIVATE corona_window_protoco
 add_test(NAME WindowBindingsTests COMMAND corona_window_bindings_tests)
 
 if(TARGET corona_html_service)
+    set(ui_fixture_dir "${PROJECT_SOURCE_DIR}/tests/fixtures/ui")
+
     function(corona_add_html_test target name)
         cmake_parse_arguments(HTML_TEST "ENGINE_RUNTIME" "" "" ${ARGN})
         add_executable(${target} ${HTML_TEST_UNPARSED_ARGUMENTS})
@@ -75,7 +77,7 @@ if(TARGET corona_html_service)
             if(WIN32 AND TARGET corona_ui_system)
                 corona_add_html_test(corona_html_dag_frame_tests HtmlDagFrameTests ENGINE_RUNTIME test_html_dag_frame.cpp)
                 target_compile_definitions(corona_html_dag_frame_tests PRIVATE
-                    HTML_DAG_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/html_dag_frame.html")
+                    HTML_DAG_PAGE="${ui_fixture_dir}/html_dag_frame.html")
                 target_link_libraries(corona_html_dag_frame_tests PRIVATE corona_ui_system CoronaEngine)
                 add_test(NAME HtmlDagSceneTests COMMAND corona_html_dag_frame_tests --with-scene)
                 add_test(NAME HtmlDagCancelStartTests COMMAND corona_html_dag_frame_tests --cancel-start)
@@ -85,7 +87,7 @@ if(TARGET corona_html_service)
                 set_tests_properties(HtmlDagFrameTests HtmlDagSceneTests HtmlDagCancelStartTests
                                      HtmlDagTwoWindowsTests HtmlWindowInputTests HtmlPlayerInputTests PROPERTIES
                     SKIP_RETURN_CODE 77 TIMEOUT 90 RUN_SERIAL TRUE
-                    ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/html-dag-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0;CORONA_DISPLAY_WIDTH=640;CORONA_DISPLAY_HEIGHT=480;CORONA_GPU_AUDIT=1")
+                    ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/html-dag-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0;CORONA_DISPLAY_WIDTH=640;CORONA_DISPLAY_HEIGHT=480")
                 set_property(TEST HtmlPlayerInputTests APPEND PROPERTY ENVIRONMENT CORONA_GAME_PROJECT=window-input-test)
             endif()
         endif()
@@ -93,7 +95,7 @@ if(TARGET corona_html_service)
         if(TARGET corona_ui_system AND TARGET CoronaEngine)
             corona_add_html_test(corona_html_sdl_input_tests HtmlSdlInputTests ENGINE_RUNTIME test_html_sdl_input.cpp)
             target_compile_definitions(corona_html_sdl_input_tests PRIVATE
-                WINDOW_INPUT_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/window_input.html")
+                WINDOW_INPUT_PAGE="${ui_fixture_dir}/window_input.html")
             target_link_libraries(corona_html_sdl_input_tests PRIVATE corona_ui_system CoronaEngine)
             set_tests_properties(HtmlSdlInputTests PROPERTIES SKIP_RETURN_CODE 77
                 ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/html-sdl-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0;CORONA_CEF_FRAME_RATE=60;CORONA_DISPLAY_WIDTH=640;CORONA_DISPLAY_HEIGHT=480")
@@ -110,7 +112,7 @@ if(TARGET corona_html_service)
     # Exercise the SDK bindings and low-level CEF lifecycle.
     corona_add_html_test(corona_cef_async_script_tests CefAsyncScriptTests test_cef_async_script.cpp)
     target_compile_definitions(corona_cef_async_script_tests PRIVATE
-        ASYNC_SCRIPT_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/async_script.html")
+        ASYNC_SCRIPT_PAGE="${ui_fixture_dir}/async_script.html")
     target_link_libraries(corona_cef_async_script_tests PRIVATE corona::reflection)
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME CefConcurrentViewsTests COMMAND corona_cef_async_script_tests --concurrent-views)

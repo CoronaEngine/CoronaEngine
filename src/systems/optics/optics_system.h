@@ -36,7 +36,7 @@ class VisionZeroCopyBridge;  // 定义见 vision/vision_zero_copy_bridge.h
  * @brief 光学系统 (Optics System)
  *
  * 负责场景光学渲染、光线追踪、GPU 资源管理和渲染管线控制。
- * 运行在独立线程，以 120 FPS 渲染场景。
+ * 在 DAG 的 Geometry 节点之后读取模型位姿，渲染限帧不影响变换命令的处理。
  */
 
 class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
@@ -66,7 +66,7 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     /**
      * @brief 每帧渲染
      *
-     * 在独立线程中调用，执行场景光学渲染
+     * 应用相机设置并渲染本帧可用的场景。
      */
     void update() override;
 
@@ -92,8 +92,8 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     std::map<WindowKey, WindowGeometry> active_windows_;
     friend struct VisionEngineSceneTest;
     friend struct VisionDeviceLifetimeTest;
-    /// Apply a frame's camera/transform commands and publish committed camera state.
-    void apply_camera_and_transform_updates();
+    /// Apply camera commands and publish committed camera state.
+    void apply_camera_updates();
     struct RenderView {
         EntityId scene_handle{};
         EntityId camera_handle{};
@@ -258,6 +258,7 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
         unsigned render_frames{};
         unsigned warmup_frames{};
         std::string timings_path;
+        std::uint64_t required_transform_sequence{};
     };
     // Only requests promoted before draining camera commands may use this frame.
     std::vector<PendingScreenshot> incoming_screenshots_;

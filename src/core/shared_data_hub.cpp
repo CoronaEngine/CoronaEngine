@@ -1,6 +1,7 @@
 #include <core/shared_data_hub.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
+#include <systems/geometry/transform_commands.h>
 #include <utils/scene_path_key.h>
 
 #include <algorithm>
@@ -8,32 +9,35 @@
 
 namespace Corona {
 
-ktm::fmat4x4 TransformSnapshotRow::compute_matrix() const {
-    ktm::fquat qx = ktm::fquat::from_angle_x(euler_rotation.x);
-    ktm::fquat qy = ktm::fquat::from_angle_y(euler_rotation.y);
-    ktm::fquat qz = ktm::fquat::from_angle_z(euler_rotation.z);
+namespace {
+
+TransformSnapshotRow snapshot_pose(EntityId handle, const ModelTransform& pose) {
+    return {handle, pose.position, pose.euler_rotation, pose.scale, pose.affine_basis};
+}
+
+template <typename Pose>
+ktm::fmat4x4 compose_pose(const Pose& pose) {
+    ktm::fquat qx = ktm::fquat::from_angle_x(pose.euler_rotation.x);
+    ktm::fquat qy = ktm::fquat::from_angle_y(pose.euler_rotation.y);
+    ktm::fquat qz = ktm::fquat::from_angle_z(pose.euler_rotation.z);
     ktm::fquat rot_quat = qz * qy * qx;
 
     ktm::faffine3d affine;
-    affine.translate(position).rotate(rot_quat).scale(scale);
+    affine.translate(pose.position).rotate(rot_quat).scale(pose.scale);
 
     ktm::fmat4x4 result;
     affine >> result;
-    return result * affine_basis;
+    return result * pose.affine_basis;
+}
+
+}  // namespace
+
+ktm::fmat4x4 TransformSnapshotRow::compute_matrix() const {
+    return compose_pose(*this);
 }
 
 ktm::fmat4x4 Ecs::Transform::compute_matrix() const {
-    ktm::fquat qx = ktm::fquat::from_angle_x(euler_rotation.x);
-    ktm::fquat qy = ktm::fquat::from_angle_y(euler_rotation.y);
-    ktm::fquat qz = ktm::fquat::from_angle_z(euler_rotation.z);
-    ktm::fquat rot_quat = qz * qy * qx;
-
-    ktm::faffine3d affine;
-    affine.translate(position).rotate(rot_quat).scale(scale);
-
-    ktm::fmat4x4 result;
-    affine >> result;
-    return result * affine_basis;
+    return compose_pose(*this);
 }
 
 SharedDataHub& SharedDataHub::instance() {
@@ -367,41 +371,74 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
     return view;
 }
 
+void SharedDataHub::seed_transform_preview(EntityId handle, const ModelTransform& pose) {
+    std::lock_guard lock(transform_update_mutex_);
+    transform_previews_[handle] = snapshot_pose(handle, pose);
+    ++submitted_transform_sequence_;
+}
+
 void SharedDataHub::enqueue_transform_update(TransformUpdateCommand command) {
     if (command.transform_handle == 0 || command.fields == TransformField::None) {
         return;
     }
     // LatestWins：同一个 transform 只保留最后一条，出队时按 CommandBuffer 内部
     // 单调序列排序，因此应用顺序与生产者线程的调度顺序无关。
-    transform_updates_.push(command);
+    std::lock_guard lock(transform_update_mutex_);
+    transform_updates_.push(std::move(command));
+    ++submitted_transform_sequence_;
 }
 
-std::vector<TransformUpdateCommand> SharedDataHub::drain_transform_updates() {
-    return transform_updates_.drain();
+std::size_t SharedDataHub::apply_pending_transform_updates() {
+    std::lock_guard lock(transform_update_mutex_);
+    const auto commands = transform_updates_.drain();
+    std::size_t applied = 0;
+    for (const auto& command : commands) {
+        if (const auto* pose = apply_transform_update(command)) {
+            const auto handle = command.transform_handle;
+            transform_previews_[handle] = snapshot_pose(handle, *pose);
+            ++applied;
+        }
+    }
+    // A cancelled or destroyed handle also settles its place in the batch.
+    applied_transform_sequence_ = submitted_transform_sequence_;
+    return applied;
+}
+
+std::uint64_t SharedDataHub::submitted_transform_sequence() const {
+    std::lock_guard lock(transform_update_mutex_);
+    return submitted_transform_sequence_;
+}
+
+std::uint64_t SharedDataHub::applied_transform_sequence() const {
+    std::lock_guard lock(transform_update_mutex_);
+    return applied_transform_sequence_;
+}
+
+std::uint64_t SharedDataHub::published_transform_sequence() const {
+    const auto snapshot = transform_snapshot_.read();
+    return snapshot ? snapshot->applied_sequence : 0;
 }
 
 void SharedDataHub::clear_transform_updates(EntityId transform_handle) {
+    std::lock_guard lock(transform_update_mutex_);
     transform_updates_.erase(transform_handle);
+    transform_previews_.erase(transform_handle);
 }
 
 void SharedDataHub::publish_transform_snapshot() {
     TransformSnapshot snapshot;
     snapshot.tick = transform_snapshot_.revision() + 1;
-    for (const auto entity : Ecs::view<ModelTransform>()) {
+    const auto poses = Ecs::view<ModelTransform>();
+    snapshot.rows.reserve(poses.size());
+    for (const auto entity : poses) {
         const auto handle = Ecs::to_handle(entity);
-        const auto& transform = Ecs::get<ModelTransform>(handle);
-        if (handle == 0) {
-            continue;
-        }
-        TransformSnapshotRow row;
-        row.handle = handle;
-        row.position = transform.position;
-        row.euler_rotation = transform.euler_rotation;
-        row.scale = transform.scale;
-        row.affine_basis = transform.affine_basis;
-        snapshot.rows.push_back(row);
+        if (handle == 0) continue;
+        snapshot.rows.push_back(snapshot_pose(handle, Ecs::get<ModelTransform>(handle)));
     }
+    std::lock_guard lock(transform_update_mutex_);
+    snapshot.applied_sequence = applied_transform_sequence_;
     transform_snapshot_.publish(std::move(snapshot));
+    transform_previews_.clear();
 }
 
 void SharedDataHub::publish_geometry_scene_snapshot() {
@@ -483,21 +520,17 @@ std::optional<GeometrySceneRow> SharedDataHub::geometry_scene_row(EntityId geome
 }
 
 
-std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
-    EntityId transform_handle) const {
-    if (transform_handle == 0) {
-        return std::nullopt;
-    }
-    auto snapshot = transform_snapshot_.read();
-    if (!snapshot) {
-        return std::nullopt;
-    }
-    for (const auto& row : snapshot->rows) {
-        if (row.handle == transform_handle) {
-            return row;
-        }
+std::optional<TransformSnapshotRow> TransformSnapshot::find(EntityId handle) const {
+    for (const auto& row : rows) {
+        if (row.handle == handle) return row;
     }
     return std::nullopt;
+}
+
+std::optional<TransformSnapshotRow> SharedDataHub::transform_row(
+    EntityId transform_handle) const {
+    const auto snapshot = transform_snapshot_.read();
+    return snapshot ? snapshot->find(transform_handle) : std::nullopt;
 }
 
 std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
@@ -506,33 +539,24 @@ std::optional<TransformSnapshotRow> SharedDataHub::transform_view(
         return std::nullopt;
     }
 
-    std::optional<TransformSnapshotRow> view = transform_row(transform_handle);
-    if (auto pending = transform_updates_.peek(transform_handle)) {
+    std::shared_ptr<const TransformSnapshot> snapshot;
+    std::optional<TransformSnapshotRow> view;
+    std::optional<TransformUpdateCommand> pending;
+    {
+        std::lock_guard lock(transform_update_mutex_);
+        const auto it = transform_previews_.find(transform_handle);
+        if (it != transform_previews_.end()) view = it->second;
+        else snapshot = transform_snapshot_.read();
+        pending = transform_updates_.peek(transform_handle);
+    }
+    // Scan the immutable rows without blocking producers or the tick boundary.
+    if (snapshot) view = snapshot->find(transform_handle);
+    if (pending) {
         if (!view.has_value()) {
             view.emplace();
             view->handle = transform_handle;
         }
-        if (has_transform_field(pending->fields, TransformField::Position)) {
-            view->position = pending->position;
-        }
-        if (has_transform_field(pending->fields, TransformField::Rotation)) {
-            view->euler_rotation = pending->euler_rotation;
-        }
-        if (has_transform_field(pending->fields, TransformField::Scale)) {
-            view->scale = pending->scale;
-        }
-        if (has_transform_field(pending->fields, TransformField::Matrix)) {
-            // 与 set_matrix() 的应用语义一致：矩阵已含平移，TRS 被归一化。
-            for (int c = 0; c < 4; ++c) {
-                for (int r = 0; r < 4; ++r) {
-                    view->affine_basis[c][r] = pending->matrix[c * 4 + r];
-                }
-            }
-            view->affine_basis[3] = ktm::fvec4{0.0f, 0.0f, 0.0f, 1.0f};
-            view->position = pending->position;
-            view->euler_rotation = ktm::fvec3{0.0f, 0.0f, 0.0f};
-            view->scale = ktm::fvec3{1.0f, 1.0f, 1.0f};
-        }
+        apply_transform_fields(*view, *pending);
     }
     return view;
 }

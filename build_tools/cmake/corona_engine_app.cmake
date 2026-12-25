@@ -21,6 +21,7 @@
 
 include_guard(GLOBAL)
 include(CMakeParseArguments)
+include(corona_vision_cleanup)
 
 # Install the native engine runtime with relocatable library search paths.
 # Windows keeps its existing DLL collection paths in the install-time scripts
@@ -197,50 +198,7 @@ function(corona_add_engine_app)
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:corona_engine>"
         DEPENDS ${_vision_plugin_dependencies}
     )
-    # Old modules in either search directory can still be loaded by name after an incremental build.
-    foreach(_library IN ITEMS vision-UI vision-window)
-        set(_retired_library "${CMAKE_SHARED_LIBRARY_PREFIX}${_library}${CMAKE_SHARED_LIBRARY_SUFFIX}")
-        add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -f
-                "$<TARGET_FILE_DIR:vision-base>/${_retired_library}"
-                "$<TARGET_FILE_DIR:corona_engine>/${_retired_library}"
-            VERBATIM
-        )
-    endforeach()
-    foreach(_sensor IN ITEMS pinhole realistic)
-        set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-sensor-${_sensor}${CMAKE_SHARED_MODULE_SUFFIX}")
-        add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -f
-                "$<TARGET_FILE_DIR:vision-sensor-thin_lens>/${_retired_module}"
-                "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
-            VERBATIM
-        )
-    endforeach()
-    foreach(_filter IN ITEMS box triangle gaussian sinc mitchell)
-        set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-filter-${_filter}${CMAKE_SHARED_MODULE_SUFFIX}")
-        add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -f
-                "$<TARGET_FILE_DIR:vision-sensor-thin_lens>/${_retired_module}"
-                "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
-            VERBATIM
-        )
-    endforeach()
-    set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-tonemapper-impl${CMAKE_SHARED_MODULE_SUFFIX}")
-    add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E rm -f
-            "$<TARGET_FILE_DIR:vision-sensor-thin_lens>/${_retired_module}"
-            "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
-        VERBATIM
-    )
-    foreach(_warper IN ITEMS alias alias2d)
-        set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-warper-${_warper}${CMAKE_SHARED_MODULE_SUFFIX}")
-        add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E rm -f
-                "$<TARGET_FILE_DIR:vision-sensor-thin_lens>/${_retired_module}"
-                "$<TARGET_FILE_DIR:corona_engine>/${_retired_module}"
-            VERBATIM
-        )
-    endforeach()
+    corona_remove_retired_vision_files(corona_engine_vision_runtime corona_engine)
     foreach(_plugin IN LISTS _vision_plugins)
         get_target_property(_plugin_imported "${_plugin}" IMPORTED)
         if(_plugin_imported)

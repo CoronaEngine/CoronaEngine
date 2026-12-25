@@ -14,6 +14,7 @@
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <core/shared_data_hub.h>
+#include <systems/geometry/scene_commands.h>
 #include <systems/network/network_identity.h>
 #include <systems/network/protocol.h>
 #include <systems/network/sync_boundary.h>
@@ -63,17 +64,18 @@ double elapsed_ms(Fn&& fn) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-bool outgoing_has(const std::vector<std::vector<std::uint8_t>>& packets,
-                  const std::string& actor_guid, const char* field) {
+int outgoing_count(const std::vector<std::vector<std::uint8_t>>& packets,
+                   const std::string& actor_guid, const char* field) {
+    int count = 0;
     for (const auto& packet : packets) {
         const auto operation =
             Corona::Network::parse_editor_sync_operation(packet.data(), packet.size());
         if (operation && operation->actor_guid == actor_guid &&
             operation->field_name == field) {
-            return true;
+            ++count;
         }
     }
-    return false;
+    return count;
 }
 
 bool outgoing_has_environment(const std::vector<std::vector<std::uint8_t>>& packets) {
@@ -98,14 +100,11 @@ struct ActorFixture {
     Corona::EntityId model_resource{0};
     Corona::EntityId geometry{0};
     Corona::EntityId optics{0};
-    Corona::EntityId environment{0};
     Corona::EntityId profile{0};
     Corona::EntityId actor{0};
 };
 
-ActorFixture make_actor_fixture(Corona::SharedDataHub& hub,
-                                const std::string& actor_guid,
-                                bool with_environment = false) {
+ActorFixture make_actor_fixture() {
     ActorFixture fixture;
     fixture.transform = Corona::Ecs::create_transform_entity(Corona::Ecs::CreateTransformPayload{});
     fixture.model_resource = Corona::Ecs::create_model_resource_entity(Corona::Ecs::CreateModelResourcePayload{});
@@ -113,9 +112,6 @@ ActorFixture make_actor_fixture(Corona::SharedDataHub& hub,
     fixture.optics = Corona::Ecs::create_optics_entity(Corona::Ecs::CreateOpticsPayload{});
     fixture.profile = Corona::Ecs::create_profile_entity(Corona::Ecs::CreateProfilePayload{});
     fixture.actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
-    if (with_environment) {
-        fixture.environment = Corona::Ecs::create_environment_entity(Corona::Ecs::CreateEnvironmentPayload{});
-    }
     {
         auto* g = Corona::find_geometry(fixture.geometry);
         g->transform_handle = fixture.transform;
@@ -134,14 +130,12 @@ ActorFixture make_actor_fixture(Corona::SharedDataHub& hub,
         auto* profiles = Corona::find_profiles(fixture.actor);
         profiles->handles.push_back(fixture.profile);
     }
-    (void)actor_guid;
     return fixture;
 }
 
 void destroy_fixture(Corona::SharedDataHub& hub, const ActorFixture& fixture) {
     if (fixture.actor != 0) Corona::Ecs::destroy(fixture.actor);
     if (fixture.profile != 0) Corona::Ecs::destroy(fixture.profile);
-    if (fixture.environment != 0) Corona::Ecs::destroy(fixture.environment);
     if (fixture.optics != 0) Corona::Ecs::destroy(fixture.optics);
     if (fixture.geometry != 0) Corona::Ecs::destroy(fixture.geometry);
     if (fixture.model_resource != 0) Corona::Ecs::destroy(fixture.model_resource);
@@ -162,7 +156,7 @@ void test_frame_build_cost_at_realistic_actor_count() {
     std::vector<std::uint64_t> transform_seqs;
     transform_seqs.reserve(kActors);
     for (int i = 0; i < kActors; ++i) {
-        auto fixture = make_actor_fixture(hub, "bench-actor", false);
+        auto fixture = make_actor_fixture();
         {
             auto* t = Corona::find_transform(fixture.transform);
             t->position = ktm::fvec3{static_cast<float>(i), 1.0f, 2.0f};
@@ -266,14 +260,22 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
     auto& hub = Corona::SharedDataHub::instance();
 
     // ---- fixture: single-threaded construction (no owner thread yet) ----
-    const auto fixture = make_actor_fixture(hub, "actor-boundary", true);
+    // Use the SDK's bundle path. Its profile links geometry through the devices.
+    const auto scene = Corona::Ecs::create_scene_entity({});
+    Corona::Ecs::CreateActorBundlePayload bundle{};
+    bundle.create_mechanics = true;
+    bundle.transform.position = ktm::fvec3{1.0f, 2.0f, 3.0f};
+    bundle.after_create = [scene](Corona::EntityId actor) {
+        Corona::push_scene_command(scene, Corona::SceneCommandKind::AddActor, actor);
+    };
+    const auto fixture = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
+    (void)Corona::apply_pending_scene_commands();
+    expect_true(hub.resolve_actor_geometry_handles(fixture.actor) ==
+                    std::vector<Corona::EntityId>{fixture.geometry},
+                "all devices resolve to one geometry");
     const auto transform = fixture.transform;
     const auto optics = fixture.optics;
-    const auto environment = fixture.environment;
-    {
-        auto* t = Corona::find_transform(transform);
-        t->position = ktm::fvec3{1.0f, 2.0f, 3.0f};
-    }
+    const auto environment = Corona::Ecs::create_environment_entity({});
     {
         auto* o = Corona::find_optics(optics);
         o->metallic = 0.25f;
@@ -286,6 +288,14 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
     Corona::Network::NetworkIdentityRegistry registry(hub);
     expect_true(registry.register_actor("actor-boundary", fixture.actor),
                 "identity registration for the sync boundary fixture succeeds");
+    const auto identity = registry.resolve_actor("actor-boundary");
+    expect_true(identity && identity->transform_handle == transform &&
+                    identity->transform_seq == Corona::Ecs::seq_of(transform),
+                "the registered sequence belongs to the geometry's transform");
+    const auto relation = Corona::Ecs::ActorWorld::instance().find(fixture.actor);
+    expect_true(relation != Corona::Ecs::kNullEntity &&
+                    !Corona::find_transform(Corona::Ecs::to_handle(relation)),
+                "scene membership has no separate network transform");
 
     // ---- start the registry owner thread (the DAG boundary in production) ----
     (void)Corona::Ecs::add_tick_boundary_task(&Corona::Network::apply_pending_sync_boundary);
@@ -325,9 +335,9 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
     // 1) Outbound frame: built on the owner thread (frames_inline stays 0) and carries
     //    the current transform, optics and environment state.
     sync.poll_and_sync();
-    expect_true(outgoing_has(outgoing, "actor-boundary", "xform"),
-                "owner-thread frame emits the actor transform");
-    expect_true(outgoing_has(outgoing, "actor-boundary", "optics"),
+    expect_true(outgoing_count(outgoing, "actor-boundary", "xform") == 1,
+                "owner-thread frame emits the actor transform exactly once");
+    expect_true(outgoing_count(outgoing, "actor-boundary", "optics") == 1,
                 "owner-thread frame emits the optics state");
     expect_true(outgoing_has_environment(outgoing),
                 "owner-thread frame emits the environment state");
@@ -381,9 +391,9 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
     //    hashes and would be sent back.
     outgoing.clear();
     sync.poll_and_sync();
-    expect_true(!outgoing_has(outgoing, "actor-boundary", "xform"),
+    expect_true(outgoing_count(outgoing, "actor-boundary", "xform") == 0,
                 "a remote transform is not re-broadcast (writes-before-frames)");
-    expect_true(!outgoing_has(outgoing, "actor-boundary", "optics"),
+    expect_true(outgoing_count(outgoing, "actor-boundary", "optics") == 0,
                 "a remote optics state is not re-broadcast (writes-before-frames)");
     expect_true(!outgoing_has_environment(outgoing),
                 "a remote environment state is not re-broadcast");
@@ -436,7 +446,13 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
                 "the rejected remote write is counted");
 
     sync.shutdown();
-    destroy_fixture(hub, fixture);
+    Corona::push_scene_command(scene, Corona::SceneCommandKind::DestroyScene);
+    (void)Corona::apply_pending_scene_commands();
+    for (auto handle : {scene, environment, fixture.actor, fixture.profile, optics,
+                        fixture.acoustics, fixture.mechanics, fixture.geometry, transform,
+                        fixture.model_resource}) {
+        Corona::Ecs::destroy(handle);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -445,7 +461,7 @@ void test_remote_state_is_applied_by_the_owner_thread_and_never_echoed() {
 
 void test_remote_write_queue_policy() {
     auto& hub = Corona::SharedDataHub::instance();
-    const auto fixture = make_actor_fixture(hub, "actor-queue", false);
+    const auto fixture = make_actor_fixture();
 
     // The previous test stopped the shared channel on purpose; a new "DAG run" restarts
     // it (the engine only stops once, at shutdown).

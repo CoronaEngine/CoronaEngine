@@ -12,6 +12,8 @@
 
 #include <ecs/structural_commands.h>
 #include <core/shared_data_hub.h>
+#include <core/runtime_support.h>
+#include <systems/network/sync_boundary.h>
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/optics_commands.h>
@@ -20,6 +22,8 @@
 
 #include <cstdio>
 #include <cstdint>
+#include <thread>
+#include <vector>
 
 namespace {
 
@@ -204,15 +208,70 @@ void test_transform_command_and_snapshot() {
     CHECK(hub.transform_view(handle)->position.x == 9.0f);
     CHECK(hub.transform_row(handle)->position.x == 5.0f);
 
-    const auto drained = hub.drain_transform_updates();
-    CHECK(drained.size() == 1);
+    CHECK(hub.apply_pending_transform_updates() == 1);
+    CHECK(Corona::find_transform(handle)->position.x == 9.0f);
+    CHECK(hub.transform_view(handle)->position.x == 9.0f);
+    CHECK(hub.transform_row(handle)->position.x == 5.0f);
 
     hub.enqueue_transform_update(update);
     hub.clear_transform_updates(handle);
     CHECK(hub.transform_view(handle)->position.x == 5.0f);
-    CHECK(hub.drain_transform_updates().empty());
+    CHECK(hub.apply_pending_transform_updates() == 0);
 
+    // An edit arriving after the cutoff must overlay the current batch, survive
+    // its publication, and only be acknowledged by the following snapshot.
+    hub.enqueue_transform_update(update);
+    const auto first = hub.submitted_transform_sequence();
+    CHECK(hub.apply_pending_transform_updates() == 1);
+    CHECK(hub.applied_transform_sequence() == first);
+    CHECK(hub.published_transform_sequence() < first);
+    update.fields = Corona::TransformField::Scale;
+    update.scale.z = 3.0f;
+    std::thread editor([&] { hub.enqueue_transform_update(update); });
+    editor.join();
+    const auto second = hub.submitted_transform_sequence();
+    CHECK(second > first);
+    CHECK(hub.transform_view(handle)->position.x == 9.0f);
+    CHECK(hub.transform_view(handle)->scale.z == 3.0f);
+    CHECK(hub.transform_row(handle)->position.x == 5.0f);
+    Corona::find_transform(handle)->position.y = -2.0f;  // simulation
+    hub.publish_transform_snapshot();
+    CHECK(hub.published_transform_sequence() == first);
+    CHECK(hub.transform_row(handle)->scale.z == 1.0f);
+    CHECK(hub.transform_view(handle)->position.y == -2.0f);
+    CHECK(hub.transform_view(handle)->scale.z == 3.0f);
+    CHECK(hub.apply_pending_transform_updates() == 1);
+    hub.publish_transform_snapshot();
+    CHECK(hub.published_transform_sequence() == second);
+    CHECK(hub.transform_row(handle)->scale.z == 3.0f);
     Corona::Ecs::destroy(handle);
+    hub.publish_transform_snapshot();
+    CHECK(!hub.transform_view(handle));
+}
+
+void test_large_transform_batch() {
+    using namespace Corona;
+    auto& hub = SharedDataHub::instance();
+    std::vector<EntityId> handles;
+    // The default LatestWins capacity used to evict the first actor silently.
+    constexpr auto count = Kernel::CommandBuffer<TransformUpdateCommand>::kDefaultCapacity + 1;
+    for (std::size_t i = 1; i <= count; ++i) {
+        TransformUpdateCommand edit{};
+        edit.transform_handle = Ecs::create_transform_entity({});
+        handles.push_back(edit.transform_handle);
+        edit.fields = TransformField::Position;
+        edit.position.x = static_cast<float>(i);
+        hub.enqueue_transform_update(edit);
+    }
+    const auto target = hub.submitted_transform_sequence();
+    CHECK(hub.apply_pending_transform_updates() == count);
+    hub.publish_transform_snapshot();
+    CHECK(hub.published_transform_sequence() == target);
+    for (std::size_t i = 0; i < count; ++i) {
+        CHECK(find_transform(handles[i])->position.x == static_cast<float>(i + 1));
+        Ecs::destroy(handles[i]);
+    }
+    hub.publish_transform_snapshot();
 }
 
 void test_mechanics_command_and_snapshot() {
@@ -596,6 +655,41 @@ void test_acoustics_owner_snapshot() {
     channel.snapshots().publish(Corona::AcousticsSnapshot{});
 }
 
+void test_transform_writer_order() {
+    using namespace Corona;
+    auto& hub = SharedDataHub::instance();
+    const auto handle = Ecs::create_transform_entity({});
+    Ecs::StructuralCommandChannel::instance().notify_owner_expected();
+    CHECK(Ecs::add_tick_boundary_task(&Network::apply_pending_sync_boundary));
+    Network::RemoteStateWrite remote{};
+    remote.storage = Network::StorageID::ST_MODEL_TRANSFORM;
+    remote.entity_seq = Ecs::seq_of(handle);
+    remote.transform.xform[0] = 7.0f;
+    remote.transform.xform[4] = 0.5f;
+    bool accepted = false;
+    std::thread sender([&] { accepted = Network::submit_remote_state(remote); });
+    sender.join();
+    CHECK(accepted && Network::sync_boundary_stats().remote_writes_pending == 1);
+
+    TransformUpdateCommand local{};
+    local.transform_handle = handle;
+    local.fields = TransformField::Position;
+    local.position.x = 12.0f;
+    hub.enqueue_transform_update(local);
+    run_tick_boundary_work();
+    auto* pose = find_transform(handle);
+    CHECK(pose->position.x == 12.0f);
+    CHECK(pose->euler_rotation.y == 0.5f);
+    // Simulate the physics writer between boundary application and publication.
+    pose->position.y = -1.0f;
+    publish_tick_snapshots();
+    const auto row = hub.transform_row(handle);
+    CHECK(row && row->position.x == 12.0f && row->position.y == -1.0f);
+    CHECK(row && row->euler_rotation.y == 0.5f);
+    Ecs::destroy(handle);
+    Ecs::on_dag_thread_stopping();
+}
+
 }  // namespace
 
 int main() {
@@ -605,6 +699,7 @@ int main() {
     test_camera_pending_overlay();
     test_camera_move_coalescing();
     test_transform_command_and_snapshot();
+    test_large_transform_batch();
     test_mechanics_command_and_snapshot();
     test_optics_command_and_snapshot();
     test_acoustics_command_and_snapshot();
@@ -612,6 +707,7 @@ int main() {
     test_camera_release_queue_is_fifo();
     test_camera_viewport_queue_coalescing();
     test_camera_api_construction_does_not_self_deadlock();
+    test_transform_writer_order();
 
     if (g_failures == 0) {
         std::printf("OK: %d checks passed\n", g_checks);

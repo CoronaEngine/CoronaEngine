@@ -259,6 +259,16 @@ add_executable(corona_sdk_engine_dag_tests test_engine_dag.cpp)
 target_link_libraries(corona_sdk_engine_dag_tests PRIVATE corona::sdk CoronaEngine)
 corona_resource_copy_runtime_dlls(corona_sdk_engine_dag_tests)
 add_test(NAME SdkEngineDagTests COMMAND corona_sdk_engine_dag_tests)
+
+add_executable(corona_sdk_transform_tests test_transform_runtime.cpp)
+target_link_libraries(corona_sdk_transform_tests PRIVATE corona::sdk CoronaEngine)
+corona_resource_copy_runtime_dlls(corona_sdk_transform_tests)
+add_test(NAME SdkTransformMechanicsTests COMMAND corona_sdk_transform_tests mechanics)
+add_test(NAME SdkTransformGeometryTests COMMAND corona_sdk_transform_tests geometry)
+add_test(NAME SdkTransformAcousticsTests COMMAND corona_sdk_transform_tests acoustics)
+add_test(NAME SdkTransformCappedTests COMMAND corona_sdk_transform_tests capped)
+add_test(NAME SdkTransformSceneRuntimeTests COMMAND corona_sdk_transform_tests scene)
+set_tests_properties(SdkTransformCappedTests PROPERTIES ENVIRONMENT "CORONA_OPTICS_MAX_FPS=1")
 set_tests_properties(SdkEngineDagTests PROPERTIES TIMEOUT 120)
 
 # 多场景独立性：同一引擎里两个场景的 actor/camera/environment 互不影响。
@@ -275,7 +285,7 @@ add_test(NAME SdkMultiSceneTests COMMAND corona_sdk_multi_scene_tests)
 add_executable(corona_sdk_model_reuse_tests
     test_model_reuse.cpp
 )
-target_link_libraries(corona_sdk_model_reuse_tests PRIVATE corona::sdk)
+target_link_libraries(corona_sdk_model_reuse_tests PRIVATE corona::sdk CoronaEngine)
 if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_model_reuse_tests)
 endif()
