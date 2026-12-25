@@ -131,10 +131,6 @@ void ReBLUR::set_stable_planes_enabled(bool enabled) noexcept {
 #endif
     filter_->reset(); frame_ = InvalidUI32;
 }
-void ReBLUR::render_sub_UI(Widgets *widgets) noexcept {
-    bool on = enabled_;
-    if (widgets->check_box("turn on", &on)) { set_enabled(on); changed_ = true; }
-}
 template<typename Param, bool compact>
 Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
     Global::SceneGpuContextScope scene_gpu_context{scene().geometry().bindless_array(), device()};
@@ -332,7 +328,7 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
         if (std::strcmp(block, "16x8") == 0) guides.function()->set_block_dim(16u, 8u, 1u);
         else if (std::strcmp(block, "64x1") == 0) guides.function()->set_block_dim(64u, 1u, 1u);
     }
-    return device().compile(guides, std::is_same_v<Param, GuideParam> ? "REBLUR-PrepareGuides" : "NRD-EDSL-REBLUR-Pack");
+    return device().compile(guides, std::is_same_v<Param, GuideParam> ? "REBLUR-PrepareGuides" : "REBLUR-EDSL-Pack");
 }
 
 void ReBLUR::compile() noexcept {

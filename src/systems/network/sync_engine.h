@@ -28,7 +28,7 @@ struct SyncIdentityEntry;
  *    handed to the same boundary (`submit_remote_state`) and applied there.
  *    (Exception, tracked separately: `NetworkIdentityRegistry::register_actor()`
  *    still reads components when the identity registration command is drained —
- *    see `KNOWN_HEADER_VIOLATIONS` in tests/tools/test_ecs_single_writer.py.)
+ *    see `KNOWN_HEADER_VIOLATIONS` in tests/kernel/test_ecs_single_writer.py.)
  *  - This class keeps the network-thread-only work: per-entity hash snapshots
  *    (dirty detection), LWW versions and packet framing.
  */

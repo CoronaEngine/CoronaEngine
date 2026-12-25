@@ -23,14 +23,6 @@ struct NativeReblurStorage {
     void write_motion_y(const Uint &pixel, const Uint &plane, const Float &value) const noexcept { motion_y->write(address(pixel, plane), value); }
 };
 
-[[nodiscard]] inline Float native_reblur_hit_t(const Float &previous, const Float &segment,
-                                               const Uint &bounces, const Bool &delta_only) noexcept {
-    Float result = previous;
-    $if(bounces == 1u) { result = segment; }
-    $else $if(bounces > 1u && bounces <= 3u && delta_only) { result = previous + segment; };
-    return result;
-}
-
 [[nodiscard]] inline Float native_reblur_combine_hit(const Float3 &previous, const Float &previous_hit,
                                                     const Float3 &incoming, const Float &new_hit) noexcept {
     Float result = previous_hit;

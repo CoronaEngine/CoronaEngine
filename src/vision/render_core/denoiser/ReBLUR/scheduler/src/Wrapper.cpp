@@ -1,33 +1,33 @@
-#include "NRD.h"
+#include "ReblurScheduler.h"
 #include "InstanceImpl.h"
 #include "Version.h"
 
 #include <array>
 
-static_assert(VERSION_MAJOR == NRD_VERSION_MAJOR, "VERSION_MAJOR & NRD_VERSION_MAJOR don't match!");
-static_assert(VERSION_MINOR == NRD_VERSION_MINOR, "VERSION_MINOR & NRD_VERSION_MINOR don't match!");
-static_assert(VERSION_BUILD == NRD_VERSION_BUILD, "VERSION_BUILD & NRD_VERSION_BUILD don't match!");
-static_assert(NRD_NORMAL_ENCODING >= 0 && NRD_NORMAL_ENCODING < (uint32_t)nrd::NormalEncoding::MAX_NUM, "NRD_NORMAL_ENCODING out of bounds!");
-static_assert(NRD_ROUGHNESS_ENCODING >= 0 && NRD_ROUGHNESS_ENCODING < (uint32_t)nrd::RoughnessEncoding::MAX_NUM, "NRD_ROUGHNESS_ENCODING out of bounds!");
+static_assert(VERSION_MAJOR == REBLUR_VERSION_MAJOR, "VERSION_MAJOR & REBLUR_VERSION_MAJOR don't match!");
+static_assert(VERSION_MINOR == REBLUR_VERSION_MINOR, "VERSION_MINOR & REBLUR_VERSION_MINOR don't match!");
+static_assert(VERSION_BUILD == REBLUR_VERSION_BUILD, "VERSION_BUILD & REBLUR_VERSION_BUILD don't match!");
+static_assert(REBLUR_NORMAL_ENCODING >= 0 && REBLUR_NORMAL_ENCODING < (uint32_t)reblur_cpu::NormalEncoding::MAX_NUM, "REBLUR_NORMAL_ENCODING out of bounds!");
+static_assert(REBLUR_ROUGHNESS_ENCODING >= 0 && REBLUR_ROUGHNESS_ENCODING < (uint32_t)reblur_cpu::RoughnessEncoding::MAX_NUM, "REBLUR_ROUGHNESS_ENCODING out of bounds!");
 
-constexpr std::array<nrd::Denoiser, 1> g_NrdSupportedDenoisers =
+constexpr std::array<reblur_cpu::Denoiser, 1> g_ReblurSupportedDenoisers =
 {
-    nrd::Denoiser::REBLUR_DIFFUSE_SPECULAR,
+    reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR,
 };
 
-constexpr nrd::LibraryDesc g_NrdLibraryDesc =
+constexpr reblur_cpu::LibraryDesc g_ReblurLibraryDesc =
 {
     { 100, 200, 300, 400 }, // IMPORTANT: must match values used in CMake
-    g_NrdSupportedDenoisers.data(),
-    (uint32_t)g_NrdSupportedDenoisers.size(),
+    g_ReblurSupportedDenoisers.data(),
+    (uint32_t)g_ReblurSupportedDenoisers.size(),
     VERSION_MAJOR,
     VERSION_MINOR,
     VERSION_BUILD,
-    (nrd::NormalEncoding)NRD_NORMAL_ENCODING,
-    (nrd::RoughnessEncoding)NRD_ROUGHNESS_ENCODING
+    (reblur_cpu::NormalEncoding)REBLUR_NORMAL_ENCODING,
+    (reblur_cpu::RoughnessEncoding)REBLUR_ROUGHNESS_ENCODING
 };
 
-const char* g_NrdResourceTypeNames[] =
+const char* g_ReblurResourceTypeNames[] =
 {
     "IN_MV",
     "IN_NORMAL_ROUGHNESS",
@@ -65,9 +65,9 @@ const char* g_NrdResourceTypeNames[] =
     "TRANSIENT_POOL",
     "PERMANENT_POOL",
 };
-static_assert( GetCountOf(g_NrdResourceTypeNames) == (uint32_t)nrd::ResourceType::MAX_NUM );
+static_assert( GetCountOf(g_ReblurResourceTypeNames) == (uint32_t)reblur_cpu::ResourceType::MAX_NUM );
 
-const char* g_NrdDenoiserNames[] =
+const char* g_ReblurDenoiserNames[] =
 {
     "REBLUR_DIFFUSE",
     "REBLUR_DIFFUSE_OCCLUSION",
@@ -92,14 +92,14 @@ const char* g_NrdDenoiserNames[] =
 
     "REFERENCE",
 };
-static_assert( GetCountOf(g_NrdDenoiserNames) == (uint32_t)nrd::Denoiser::MAX_NUM );
+static_assert( GetCountOf(g_ReblurDenoiserNames) == (uint32_t)reblur_cpu::Denoiser::MAX_NUM );
 
-NRD_API const nrd::LibraryDesc& NRD_CALL nrd::GetLibraryDesc()
+REBLUR_API const reblur_cpu::LibraryDesc& REBLUR_CALL reblur_cpu::GetLibraryDesc()
 {
-    return g_NrdLibraryDesc;
+    return g_ReblurLibraryDesc;
 }
 
-NRD_API nrd::Result NRD_CALL nrd::CreateInstance(const InstanceCreationDesc& instanceCreationDesc, Instance*& instance)
+REBLUR_API reblur_cpu::Result REBLUR_CALL reblur_cpu::CreateInstance(const InstanceCreationDesc& instanceCreationDesc, Instance*& instance)
 {
 
 
@@ -122,42 +122,42 @@ NRD_API nrd::Result NRD_CALL nrd::CreateInstance(const InstanceCreationDesc& ins
     return result;
 }
 
-NRD_API const nrd::InstanceDesc& NRD_CALL nrd::GetInstanceDesc(const Instance& denoiser)
+REBLUR_API const reblur_cpu::InstanceDesc& REBLUR_CALL reblur_cpu::GetInstanceDesc(const Instance& denoiser)
 {
     return ((const InstanceImpl&)denoiser).GetDesc();
 }
 
-NRD_API nrd::Result NRD_CALL nrd::SetCommonSettings(Instance& instance, const CommonSettings& commonSettings)
+REBLUR_API reblur_cpu::Result REBLUR_CALL reblur_cpu::SetCommonSettings(Instance& instance, const CommonSettings& commonSettings)
 {
     return ((InstanceImpl&)instance).SetCommonSettings(commonSettings);
 }
 
-NRD_API nrd::Result NRD_CALL nrd::SetDenoiserSettings(Instance& instance, Identifier identifier, const void* denoiserSettings)
+REBLUR_API reblur_cpu::Result REBLUR_CALL reblur_cpu::SetDenoiserSettings(Instance& instance, Identifier identifier, const void* denoiserSettings)
 {
     return ((InstanceImpl&)instance).SetDenoiserSettings(identifier, denoiserSettings);
 }
 
-NRD_API nrd::Result NRD_CALL nrd::GetComputeDispatches(Instance& instance, const Identifier* identifiers, uint32_t identifiersNum, const DispatchDesc*& dispatchDescs, uint32_t& dispatchDescsNum)
+REBLUR_API reblur_cpu::Result REBLUR_CALL reblur_cpu::GetComputeDispatches(Instance& instance, const Identifier* identifiers, uint32_t identifiersNum, const DispatchDesc*& dispatchDescs, uint32_t& dispatchDescsNum)
 {
     return ((InstanceImpl&)instance).GetComputeDispatches(identifiers, identifiersNum, dispatchDescs, dispatchDescsNum);
 }
 
-NRD_API void NRD_CALL nrd::DestroyInstance(Instance& instance)
+REBLUR_API void REBLUR_CALL reblur_cpu::DestroyInstance(Instance& instance)
 {
     StdAllocator<uint8_t> memoryAllocator = ((InstanceImpl&)instance).GetStdAllocator();
     Deallocate(memoryAllocator, (InstanceImpl*)&instance);
 }
 
-NRD_API const char* NRD_CALL nrd::GetResourceTypeString(ResourceType resourceType)
+REBLUR_API const char* REBLUR_CALL reblur_cpu::GetResourceTypeString(ResourceType resourceType)
 {
     uint32_t i = (uint32_t)resourceType;
 
-    return i < (uint32_t)ResourceType::MAX_NUM ? g_NrdResourceTypeNames[i] : nullptr;
+    return i < (uint32_t)ResourceType::MAX_NUM ? g_ReblurResourceTypeNames[i] : nullptr;
 }
 
-NRD_API const char* NRD_CALL nrd::GetDenoiserString(Denoiser denoiser)
+REBLUR_API const char* REBLUR_CALL reblur_cpu::GetDenoiserString(Denoiser denoiser)
 {
     uint32_t i = (uint32_t)denoiser;
 
-    return i < (uint32_t)Denoiser::MAX_NUM ? g_NrdDenoiserNames[i] : nullptr;
+    return i < (uint32_t)Denoiser::MAX_NUM ? g_ReblurDenoiserNames[i] : nullptr;
 }

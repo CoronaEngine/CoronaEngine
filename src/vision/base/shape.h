@@ -98,8 +98,6 @@ public:
         uploaded_key_.reset();
         return triangle_buffer_;
     }
-    void set_vertex_buffer(decltype(vertex_buffer_) buffer) noexcept { vertex_buffer() = std::move(buffer); }
-    void set_triangle_buffer(decltype(triangle_buffer_) buffer) noexcept { triangle_buffer() = std::move(buffer); }
 };
 
 class Mesh : public Hashable, public GPUMesh {
@@ -165,7 +163,7 @@ OC_STRUCT(vision, SkinningVertex, bind_position, bone_ids, bone_weights){};
     }
 
 namespace vision {
-class ShapeInstance : public GUI {
+class ShapeInstance : public DirtyTrackable {
 protected:
     InstanceData handle_;
     float factor_{};
@@ -191,8 +189,6 @@ public:
     OC_MAKE_MEMBER_GETTER_SETTER(name, )
     OC_MAKE_MEMBER_GETTER_SETTER(handle, &)
     void fill_mesh_id() noexcept;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] Box3f compute_aabb() const noexcept;
     void init_aabb() noexcept { aabb = compute_aabb(); }
     VS_MAKE_ATTR_SETTER_GETTER(inside)
@@ -245,7 +241,6 @@ public:
     [[nodiscard]] const ShapeInstance &instance(uint i) const noexcept { return *(instances_[i]); }
     void add_instance(const ShapeInstance &instance) noexcept;
     void add_instance(ShapeInstance &&instance) noexcept;
-    void add_instances(vector<ShapeInstance> instances) noexcept;
     void for_each(const std::function<void(SP<const ShapeInstance>, uint)> &func) const noexcept {
         for (uint i = 0; i < instances_.size(); ++i) {
             func(instances_[i], i);

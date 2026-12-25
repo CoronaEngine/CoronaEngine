@@ -21,44 +21,6 @@ void ShapeInstance::fill_mesh_id() noexcept {
     handle_.mesh_id = mesh_->index();
 }
 
-bool ShapeInstance::render_UI(Widgets *widgets) noexcept {
-    if (has_material()) {
-        material()->render_UI(widgets);
-    }
-    if (has_emission()) {
-        emission()->render_UI(widgets);
-    }
-
-    if (has_inside() && has_outside() && outside().get() == inside().get()) {
-        widgets->text("medium");
-        inside()->render_UI(widgets);
-    } else {
-        if (has_inside()) {
-            widgets->text("inside medium");
-            inside()->render_UI(widgets);
-        }
-        if (has_outside()) {
-            widgets->text("outside medium");
-            outside()->render_UI(widgets);
-        }
-    }
-    widgets->use_tree("geometry detail", [&] {
-        render_sub_UI(widgets);
-    });
-    return true;
-}
-
-void ShapeInstance::render_sub_UI(Widgets *widgets) noexcept {
-    float4x4 o2w = handle_.o2w();
-    float3 t;
-    quaternion r;
-    float3 s;
-    decompose(o2w, addressof(t), addressof(r), addressof(s));
-    widgets->drag_float3("position", addressof(t), 0.1f);
-    widgets->drag_float3("scale", addressof(s), 0.1f);
-    float4x4 new_o2w = translation<H>(t) * make_float4x4(r.to_float3x3()) * scale<H>(s);
-}
-
 vector<float> ShapeInstance::surface_areas() const noexcept {
     vector<float> ret;
     for (const Triangle &tri : mesh_->triangles()) {
@@ -198,12 +160,6 @@ void ShapeGroup::add_instance(const vision::ShapeInstance &instance) noexcept {
 
 void ShapeGroup::add_instance(vision::ShapeInstance &&instance) noexcept {
     instances_.push_back(make_shared<ShapeInstance>(ocarina::move(instance)));
-}
-
-void ShapeGroup::add_instances(vector<vision::ShapeInstance> instances) noexcept {
-    for (auto &instance : instances) {
-        add_instance(ocarina::move(instance));
-    }
 }
 
 void ShapeGroup::post_init(const vision::ShapeDesc &desc) {

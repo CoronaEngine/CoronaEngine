@@ -64,10 +64,6 @@ void ShaderGraph::set_graph_blueprint(const map<string, ShaderNodeDesc> &tab) no
     blueprint_ = GraphBuilder::build(tab);
 }
 
-void ShaderGraph::build_graph_blueprint(const map<string, ShaderNodeDesc> &tab) noexcept {
-    set_graph_blueprint(tab);
-}
-
 void ShaderGraph::ensure_graph_ready() noexcept {
     if (graph_resolved_) {
         return;
@@ -76,10 +72,6 @@ void ShaderGraph::ensure_graph_ready() noexcept {
         GraphResolver::resolve(*this, blueprint_);
     }
     graph_resolved_ = true;
-}
-
-void ShaderGraph::resolve_graph() noexcept {
-    ensure_graph_ready();
 }
 
 void ShaderGraph::initialize_root_graph() noexcept {
@@ -154,18 +146,6 @@ void ShaderGraph::attach_graph(SP<ShaderGraph> graph) noexcept {
     OC_ASSERT(!is_root_);
     graph_ = std::move(graph);
     graph_resolved_ = false;
-}
-
-void ShaderGraph::set_graph(SP<ShaderGraph> graph) noexcept {
-    attach_graph(std::move(graph));
-}
-
-void ShaderGraph::attach_graph_and_resolve(const SP<ShaderGraph> &graph) noexcept {
-    initialize_attached_graph(graph);
-}
-
-void ShaderGraph::set_graph_and_resolve(const SP<ShaderGraph> &graph) noexcept {
-    attach_graph_and_resolve(graph);
 }
 
 bool ShaderGraph::has_blueprint() const noexcept {

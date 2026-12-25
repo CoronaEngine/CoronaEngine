@@ -5,7 +5,6 @@
 #include "mgr/pipeline.h"
 #include "node.h"
 #include "mgr/global.h"
-#include "window/GUI/widgets.h"
 
 #include <algorithm>
 #include <map>

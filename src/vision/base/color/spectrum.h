@@ -249,7 +249,7 @@ template<typename T, typename Desc>
 class TObject;
 using TSampler = TObject<Sampler, SamplerDesc>;
 
-class Spectrum : public Node, public GUIRenderable {
+class Spectrum : public Node {
 public:
     using Desc = SpectrumDesc;
 
@@ -265,7 +265,6 @@ public:
     OC_MAKE_MEMBER_GETTER(scene_has_dispersive_materials, )
     [[nodiscard]] SampledSpectrum zero() const noexcept { return SampledSpectrum::zero(dimension()); }
     [[nodiscard]] SampledSpectrum one() const noexcept { return SampledSpectrum::one(dimension()); }
-    bool render_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] virtual SampledWavelengths sample_wavelength(TSampler &sampler) const noexcept = 0;
     [[nodiscard]] virtual uint dimension() const noexcept { return 3; }
     [[nodiscard]] virtual bool is_complete() const noexcept { return false; }

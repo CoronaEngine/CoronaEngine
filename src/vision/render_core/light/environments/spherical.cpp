@@ -95,14 +95,6 @@ public:
         base_o2w_ = o2w * rx;
         update_transform(base_o2w_);
     }
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        Environment::render_sub_UI(widgets);
-        changed_ |= widgets->drag_float("yaw", std::addressof(yaw_), 1, -180, 180);
-        if (changed_) {
-            float4x4 r = rotation_y<H>(yaw_);
-            update_transform(r * base_o2w_);
-        }
-    }
     OC_ENCODABLE_FUNC(Environment, w2o_, *alias_table_, o2w_)
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] float3 power() const noexcept override {

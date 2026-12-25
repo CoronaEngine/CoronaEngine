@@ -11,7 +11,6 @@
 #include "light.h"
 #include "math/warp.h"
 #include "base/scattering/interaction.h"
-#include "UI/polymorphic.h"
 #include "base/using.h"
 
 namespace vision {
@@ -21,10 +20,22 @@ struct SampledLight {
     Float PMF;
 };
 
+// An already selected light, evaluated at one receiver. Radiance is divided
+// by the conditional PDF. The selector PMF belongs to the caller.
+struct ConditionalLightSample {
+    Float3 direction{make_float3(0.f)};
+    Float distance{0.f};
+    Float3 radiance{make_float3(0.f)};
+    Float pdf{0.f};
+    Float3 target{make_float3(0.f)};
+    Bool infinite{false};
+    Bool delta{false};
+};
+
 class Sampler;
 class LightManager;
 
-class LightSampler : public Node, public GUIRenderable {
+class LightSampler : public Node {
 public:
     using Desc = LightSamplerDesc;
 
@@ -44,7 +55,6 @@ public:
     virtual void prepare(GpuBindlessArray &bindless_array, Device &device) noexcept;
     void prepare() noexcept override;
     void update_device_data() const noexcept;
-    bool render_UI(Widgets *widgets) noexcept override;
     template<typename... Args>
     void set_mode(Args &&...args) noexcept { lights().set_mode(OC_FORWARD(args)...); }
     [[nodiscard]] float env_prob() const noexcept {
@@ -53,8 +63,8 @@ public:
     [[nodiscard]] const Environment *env_light() const noexcept;
     [[nodiscard]] Environment *env_light() noexcept;
     [[nodiscard]] uint env_index() const noexcept;
-    [[nodiscard]] const PolymorphicGUI<TLight> &lights() const noexcept;
-    [[nodiscard]] PolymorphicGUI<TLight> &lights() noexcept;
+    [[nodiscard]] const TrackedPolymorphic<TLight> &lights() const noexcept;
+    [[nodiscard]] TrackedPolymorphic<TLight> &lights() noexcept;
     [[nodiscard]] uint light_num() const noexcept { return lights().size(); }
     [[nodiscard]] uint punctual_light_num() const noexcept { return light_num() - environment_light_num(); }
     [[nodiscard]] uint environment_light_num() const noexcept { return static_cast<int>(bool(env_light())); }
@@ -64,16 +74,14 @@ public:
     [[nodiscard]] SampledLight select_light(const LightSampleContext &lsc, Float u) const noexcept;
     [[nodiscard]] LightEval evaluate_hit_wi(const LightSampleContext &p_ref, const Interaction &it,
                                             const SampledWavelengths &swl, LightEvalMode mode = LightEvalMode::All) const noexcept;
-    [[nodiscard]] LightEval evaluate_hit_point(const LightSampleContext &p_ref, const Interaction &it,
-                                               const Float &pdf_wi,
-                                               const SampledWavelengths &swl,
-                                               Float *light_pdf_point = nullptr, LightEvalMode mode = LightEvalMode::All) const noexcept;
     [[nodiscard]] LightEval evaluate_miss_wi(const LightSampleContext &p_ref, const Float3 &wi,
                                              const SampledWavelengths &swl, LightEvalMode mode = LightEvalMode::All) const noexcept;
-    [[nodiscard]] LightEval evaluate_miss_point(const LightSampleContext &p_ref, const Float3 &wi,
-                                                const Float &pdf_wi,
-                                                const SampledWavelengths &swl,
-                                                Float *light_pdf_point = nullptr, LightEvalMode mode = LightEvalMode::All) const noexcept;
+    // Area points carry an area density. Environment points carry a direction
+    // in pos and its solid-angle density in PDF_pos. Neither includes light selection.
+    [[nodiscard]] static ConditionalLightSample evaluate_hit_point(const Float3 &receiver, const LightEvalContext &point,
+                                                                  const Float3 &emission, const Bool &two_sided) noexcept;
+    [[nodiscard]] static ConditionalLightSample evaluate_miss_point(const LightEvalContext &point, const Float3 &emission,
+                                                                   float ray_distance) noexcept;
     [[nodiscard]] pair<Uint, Uint> extract_light_id(const Uint &index) const noexcept;
     [[nodiscard]] Uint combine_to_light_index(const Uint &type_id, const Uint &inst_id) const noexcept;
     [[nodiscard]] Uint extract_light_index(const Interaction &it) const noexcept;

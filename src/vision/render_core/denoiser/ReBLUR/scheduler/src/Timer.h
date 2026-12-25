@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace nrd
+namespace reblur_cpu
 {
     class Timer
     {

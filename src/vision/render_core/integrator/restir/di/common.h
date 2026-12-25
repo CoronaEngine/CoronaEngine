@@ -206,15 +206,7 @@ struct Receiver {
     return receiver;
 }
 
-struct TriangleSample {
-    Float3 direction{make_float3(0.f)};
-    Float distance{0.f};
-    Float3 radiance{make_float3(0.f)};
-    Float pdf{0.f};
-    Float3 target{make_float3(0.f)};
-    Bool infinite{false};
-    Bool delta{false};
-};
+using TriangleSample = ConditionalLightSample;
 
 [[nodiscard]] inline Bool finite(const Float &value) {
     return !ocarina::isnan(value) && !ocarina::isinf(value);
@@ -357,33 +349,15 @@ struct TriangleSample {
             sample.pdf = 1.f;
             sample.radiance = emission;
         } $else {
-            const Float3 to_light = point.pos - surface.position;
-            Bool emits = dot(to_light, point.ng) < 0.f;
+            Bool two_sided = false;
             if (ctx.has_two_sided_emitters)
-                emits |= (ctx.light_primitives.read(index, false).w & two_sided_emission) != 0u;
-            $if(emits) {
-                // RIS accounts for selecting the triangle. Keep its conditional PDF.
-                // PDF_wi already uses the absolute projected cosine on either side.
-                const Float pdf = vision::PDF_wi(point.PDF_pos, point.ng, surface.position - point.pos);
-                $if(pdf > 0.f && finite(pdf)) {
-                    sample.distance = length(to_light);
-                    sample.direction = to_light / sample.distance;
-                    sample.target = point.pos;
-                    sample.radiance = emission / pdf;
-                    sample.pdf = pdf;
-                };
-            };
+                two_sided = (ctx.light_primitives.read(index, false).w & two_sided_emission) != 0u;
+            sample = LightSampler::evaluate_hit_point(surface.position, point, emission, two_sided);
         };
     };
     if (ctx.environment_index != InvalidUI32) {
         $if(index == ctx.environment_index) {
-            $if(point.PDF_pos > 0.f && finite(point.PDF_pos)) {
-                sample.direction = point.pos;
-                sample.distance = environment_ray_distance;
-                sample.infinite = true;
-                sample.pdf = point.PDF_pos;
-                sample.radiance = emission / sample.pdf;
-            };
+            sample = LightSampler::evaluate_miss_point(point, emission, environment_ray_distance);
         } $else { area_sample(); };
     } else area_sample();
     return sample;

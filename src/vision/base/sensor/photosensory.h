@@ -24,7 +24,7 @@ struct SensorSample {
         : p_film(pixel + 0.5f) {}
 };
 
-class Photosensory : public Node, public GUIRenderable, public EncodedObject {
+class Photosensory : public Node, public EncodedObject {
 public:
     using Desc = SensorDesc;
 
@@ -36,9 +36,7 @@ public:
     Photosensory() = default;
     explicit Photosensory(const SensorDesc &desc);
     OC_ENCODABLE_FUNC(EncodedObject, filter_)
-    VS_MAKE_GUI_STATUS_FUNC(Node, filter_)
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
+    VS_TRACK_CHANGES(Node, filter_)
     void prepare() noexcept override;
     void upload_immediately() noexcept override {
         EncodedObject::upload_immediately();

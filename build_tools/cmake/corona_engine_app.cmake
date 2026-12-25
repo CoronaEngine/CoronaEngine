@@ -59,8 +59,6 @@ function(corona_install_native_engine_runtime component)
     set(_runtime_targets
         corona-gpu-runtime
         vision-base
-        vision-math
-        vision-UI
         vision-integrator-ReSTIR
         ${_vision_plugins})
     foreach(_runtime_target IN LISTS _runtime_targets)
@@ -200,6 +198,15 @@ function(corona_add_engine_app)
         DEPENDS ${_vision_plugin_dependencies}
     )
     # Old modules in either search directory can still be loaded by name after an incremental build.
+    foreach(_library IN ITEMS vision-UI vision-window)
+        set(_retired_library "${CMAKE_SHARED_LIBRARY_PREFIX}${_library}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+        add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E rm -f
+                "$<TARGET_FILE_DIR:vision-base>/${_retired_library}"
+                "$<TARGET_FILE_DIR:corona_engine>/${_retired_library}"
+            VERBATIM
+        )
+    endforeach()
     foreach(_sensor IN ITEMS pinhole realistic)
         set(_retired_module "${CMAKE_SHARED_MODULE_PREFIX}vision-sensor-${_sensor}${CMAKE_SHARED_MODULE_SUFFIX}")
         add_custom_command(TARGET corona_engine_vision_runtime POST_BUILD

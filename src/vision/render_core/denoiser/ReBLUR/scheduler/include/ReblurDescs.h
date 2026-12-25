@@ -1,11 +1,11 @@
 #pragma once
 
-#define NRD_DESCS_VERSION_MAJOR 4
-#define NRD_DESCS_VERSION_MINOR 14
+#define REBLUR_DESCS_VERSION_MAJOR 4
+#define REBLUR_DESCS_VERSION_MINOR 14
 
-static_assert(NRD_VERSION_MAJOR == NRD_DESCS_VERSION_MAJOR && NRD_VERSION_MINOR == NRD_DESCS_VERSION_MINOR, "Please, update all NRD SDK files");
+static_assert(REBLUR_VERSION_MAJOR == REBLUR_DESCS_VERSION_MAJOR && REBLUR_VERSION_MINOR == REBLUR_DESCS_VERSION_MINOR, "REBLUR scheduler header version mismatch");
 
-namespace nrd
+namespace reblur_cpu
 {
     typedef uint32_t Identifier;
 
@@ -23,7 +23,7 @@ namespace nrd
     };
 
     // Only resources referenced by "Denoiser" must be provided from the application side
-    // See NRD.hlsli for more details
+    // Resource encodings must match the GPU conversion passes.
     enum class ResourceType : uint32_t
     {
         //=============================================================================================================================
@@ -33,24 +33,24 @@ namespace nrd
         // 3D world-space motion (RGBA16f+) or 2D screen-space motion (RG16f+), MVs must be non-jittered, MV = previous - current
         IN_MV,
 
-        // Data must match encoding in "NRD_FrontEnd_PackNormalAndRoughness" and "NRD_FrontEnd_UnpackNormalAndRoughness" (RGBA8+)
+        // Data must match encoding in "REBLUR_FrontEnd_PackNormalAndRoughness" and "REBLUR_FrontEnd_UnpackNormalAndRoughness" (RGBA8+)
         IN_NORMAL_ROUGHNESS,
 
         // Linear view depth for primary rays (R16f+)
         IN_VIEWZ,
 
         // (Optional) User-provided history confidence in range 0-1, i.e. antilag (R8+)
-        // Used only if "CommonSettings::isHistoryConfidenceAvailable = true" and "NRD_USE_HISTORY_CONFIDENCE = 1"
+        // Used only if "CommonSettings::isHistoryConfidenceAvailable = true"
         IN_DIFF_CONFIDENCE,
         IN_SPEC_CONFIDENCE,
 
         // (Optional) User-provided disocclusion threshold selector in range 0-1 (R8+)
         // Disocclusion threshold is mixed between "disocclusionThreshold" and "disocclusionThresholdAlternate"
-        // Used only if "CommonSettings::isDisocclusionThresholdMixAvailable = true" and "NRD_USE_DISOCCLUSION_THRESHOLD_MIX = 1"
+        // Used only if "CommonSettings::isDisocclusionThresholdMixAvailable = true"
         IN_DISOCCLUSION_THRESHOLD_MIX,
 
         // (Optional) Base color (can be decoupled to diffuse and specular albedo based on metalness) and metalness (RGBA8+)
-        // Used only if "CommonSettings::isBaseColorMetalnessAvailable = true" and "NRD_USE_BASECOLOR_METALNESS = 1".
+        // Used only if "CommonSettings::isBaseColorMetalnessAvailable = true".
         // Currently used only by REBLUR (if Temporal Stabilization pass is available and "stabilizationStrength != 0")
         // to patch MV if specular (virtual) motion prevails on diffuse (surface) motion
         IN_BASECOLOR_METALNESS,
@@ -137,7 +137,7 @@ namespace nrd
         // Can be reused after denoising
         TRANSIENT_POOL,
 
-        // Dedicated to NRD, can't be reused
+        // Dedicated to the denoiser, can't be reused
         PERMANENT_POOL,
 
         MAX_NUM,
@@ -327,7 +327,7 @@ namespace nrd
         MAX_NUM
     };
 
-    // NRD_NORMAL_ENCODING variants
+    // REBLUR_NORMAL_ENCODING variants
     enum class NormalEncoding : uint8_t
     {
         // Worst IQ on curved (not bumpy) surfaces
@@ -344,7 +344,7 @@ namespace nrd
         MAX_NUM
     };
 
-    // NRD_ROUGHNESS_ENCODING variants
+    // REBLUR_ROUGHNESS_ENCODING variants
     enum class RoughnessEncoding : uint8_t
     {
         // Alpha (m)
@@ -453,19 +453,19 @@ namespace nrd
     {
         // Constant buffer (shared)
         uint32_t constantBufferMaxDataSize;
-        uint32_t constantBufferSpaceIndex; // = NRD_CONSTANT_BUFFER_SPACE_INDEX
-        uint32_t constantBufferRegisterIndex; // = NRD_CONSTANT_BUFFER_REGISTER_INDEX
+        uint32_t constantBufferSpaceIndex; // = REBLUR_CONSTANT_BUFFER_SPACE_INDEX
+        uint32_t constantBufferRegisterIndex; // = REBLUR_CONSTANT_BUFFER_REGISTER_INDEX
 
         // Samplers (shared)
         const Sampler* samplers;
         uint32_t samplersNum; // = Sampler::MAX_NUM
-        uint32_t samplersSpaceIndex; // = NRD_SAMPLERS_SPACE_INDEX
+        uint32_t samplersSpaceIndex; // = REBLUR_SAMPLERS_SPACE_INDEX
         uint32_t samplersBaseRegisterIndex;
 
         // Pipelines
         const PipelineDesc* pipelines;
         uint32_t pipelinesNum;
-        uint32_t resourcesSpaceIndex; // = NRD_RESOURCES_SPACE_INDEX
+        uint32_t resourcesSpaceIndex; // = REBLUR_RESOURCES_SPACE_INDEX
 
         // Textures
         const TextureDesc* permanentPool;

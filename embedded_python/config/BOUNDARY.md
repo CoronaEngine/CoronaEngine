@@ -14,7 +14,7 @@
 ## 规则
 
 - `paths_config.py` 只解析路径，**不创建目录**：启动期 import 不得产生文件系统写入，装在
-  只读目录里也必须能启动（[`tests/tools/test_paths_have_no_write_side_effects.py`](../../tests/tools/test_paths_have_no_write_side_effects.py)
+  只读目录里也必须能启动（[`tests/embedded_python/test_paths_have_no_write_side_effects.py`](../../tests/embedded_python/test_paths_have_no_write_side_effects.py)
   会检查）。
 - `PathsConfig` 只保留 `repo_root`，供 `host/bootstrap.py` 扩展 `sys.path`。其余路径都没有
   Python 消费方：项目内的 media/models/screenshots 解析已删除，前端入口由 CEF 在
@@ -29,5 +29,5 @@
 
 ## 验证
 
-`pytest tests/tools/test_paths_have_no_write_side_effects.py -q` 覆盖首次启动、只读安装目录、
+`pytest tests/embedded_python/test_paths_have_no_write_side_effects.py -q` 覆盖首次启动、只读安装目录、
 环境变量覆盖与运行期路径解析。

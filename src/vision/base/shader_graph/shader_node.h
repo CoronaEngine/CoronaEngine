@@ -52,7 +52,7 @@ protected:
     void for_each_slot(F &&func) noexcept;
 };
 
-class ShaderNode : public Node, public GUIRenderable, public Encodable, public enable_shared_from_this<ShaderNode> {
+class ShaderNode : public Node, public Encodable, public enable_shared_from_this<ShaderNode> {
 protected:
     weak_ptr<ShaderGraph> graph_;
 
@@ -64,9 +64,6 @@ public:
     ShaderNode() = default;
     explicit ShaderNode(const ShaderNodeDesc &desc)
         : Node(desc) {}
-    virtual bool render_UI_by_tag(Widgets *widgets, AttrTag attr_tag) noexcept {
-        return render_UI(widgets);
-    }
     virtual void initialize_slots(const ShaderNodeDesc &desc) noexcept;
     ShaderNode &set_graph(const SP<ShaderGraph> &graph) noexcept;
     [[nodiscard]] ShaderGraph &graph() const noexcept;
@@ -134,11 +131,9 @@ public:
     [[nodiscard]] uint cal_offset(ocarina::uint prev_size) const noexcept override;
     ///#endregion
 
-    ///#region GUI
+    ///#region Change tracking
     void reset_status() noexcept override;
     bool has_changed() noexcept override;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     ///#endregion
 };
 
@@ -166,7 +161,7 @@ public:
     [[nodiscard]] ShaderNode *operator->() noexcept { return node(); }
 };
 
-class ShaderNodeSlot : public GUI, public SlotBase {
+class ShaderNodeSlot : public DirtyTrackable, public SlotBase {
 protected:
     SP<ShaderNode> node_{};
     string output_key_;
@@ -182,8 +177,6 @@ public:
     explicit ShaderNodeSlot(SP<ShaderNode> input, string channels, AttrTag attr_tag, string key);
     void reset_status() noexcept override;
     bool has_changed() noexcept override;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] virtual AttrEvalContext evaluate(const AttrEvalContext &ctx,
                                                    const SampledWavelengths &swl) const noexcept;
     [[nodiscard]] vector<float> average() const noexcept;

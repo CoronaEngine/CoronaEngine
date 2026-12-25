@@ -9,7 +9,6 @@
 #include "sensor.h"
 #include "tonemapper.h"
 #include "base/scattering/interaction.h"
-#include "visualizer.h"
 #include "gpu_runtime/scene_data.h"
 #include "base/using.h"
 #include "base/shape.h"
@@ -25,26 +24,6 @@ requires is_integral_expr_v<T>
 template<typename T>
 requires is_integral_expr_v<T>
 [[nodiscard]] inline T cur_index(const T &frame_index) noexcept { return (frame_index + 1) & 1; }
-
-template<typename TPixel, typename Func>
-requires is_general_int_vector2_v<remove_device_t<TPixel>>
-void foreach_neighbor(const TPixel &pixel, Func func, const Int2 &radius = make_int2(1)) {
-    Int2 cur_pixel = make_int2(pixel);
-    Int2 res = make_int2(dispatch_dim().xy());
-    Int x_start = cur_pixel.x - radius.x;
-    x_start = max(0, x_start);
-    Int x_end = cur_pixel.x + radius.x;
-    x_end = min(x_end, res.x - 1);
-    Int y_start = cur_pixel.y - radius.y;
-    y_start = max(0, y_start);
-    Int y_end = cur_pixel.y + radius.y;
-    y_end = min(y_end, res.y - 1);
-    $for(Int x = x_start; x < x_end + 1; ++x) {
-        $for(Int y = y_start; y < y_end + 1; ++y) {
-            func(make_int2(x, y));
-        };
-    };
-}
 
 class Sensor;
 
@@ -145,10 +124,9 @@ public:
     virtual void compute_GBuffer(const RayState &rs, const Interaction &it) noexcept = 0;
 };
 
-class FrameBuffer : public Node, public GUIRenderable, public EncodedObject {
+class FrameBuffer : public Node, public EncodedObject {
 public:
     static constexpr auto motion_guides = "Vision motion, jitter, distance";
-    static constexpr auto final_result = "FrameBuffer::final_result";
 
 protected:
     [[nodiscard]] static size_t device_size(const PrimaryRayBuffer &buffer) {
@@ -172,15 +150,10 @@ protected:
     Shader<void(Buffer<float4>, Texture2D, float)> tone_mapping_;
 
 protected:
-    string cur_view_{final_result};
     ScreenBuffer::manager_type screen_buffers_;
     Shader<void(Texture2D, Texture2D)> gamma_correct_;
 
     vector<weak_ptr<GBufferCallback>> gbuffer_callbacks_;
-
-    SP<Visualizer> visualizer_{make_shared<Visualizer>()};
-
-    vector<float4> window_buffer_;
 
     uint2 resolution_;
     bool stable_plane_buffers_enabled_{};
@@ -274,17 +247,6 @@ public:                                                                     \
     VS_MAKE_BUFFER(RegistrableBuffer<float4>, stable_indirect, 3)
     VS_MAKE_BUFFER(RegistrableBuffer<float4>, stable_radiance, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<uint>, stable_dominant, 1)
-    [[nodiscard]] auto cur_stable_planes_view(uint) const noexcept { return stable_planes_.view(); }
-    [[nodiscard]] auto prev_stable_planes_view(uint) const noexcept { return stable_plane_history_.view(); }
-    [[nodiscard]] auto cur_stable_planes_view(uint, uint layer) const noexcept {
-        return stable_planes_.view(layer * frame_buffer_size(), frame_buffer_size());
-    }
-    [[nodiscard]] auto prev_stable_planes_view(uint, uint layer) const noexcept {
-        return stable_plane_history_.view(layer * frame_buffer_size(), frame_buffer_size());
-    }
-    [[nodiscard]] auto cur_stable_planes_var(const Uint &) const noexcept {
-        return bindless_array().buffer_var<StablePlaneData>(stable_planes_.index_var());
-    }
     // Preserve registered slots for compiled kernels while disabled. A single
     // element per view is enough; no disabled pass may access these buffers.
     // Current records remain complete; only consumers opt out of history.
@@ -293,12 +255,6 @@ public:                                                                     \
     OC_MAKE_MEMBER_GETTER(stable_plane_history_retained, )
     OC_MAKE_MEMBER_GETTER(compact_coverage_history, )
     OC_MAKE_MEMBER_GETTER(stable_raw_outputs_retained, )
-    [[nodiscard]] auto stable_direct_view(uint layer) const noexcept {
-        return stable_direct_.view(layer * frame_buffer_size(), frame_buffer_size());
-    }
-    [[nodiscard]] auto stable_indirect_view(uint layer) const noexcept {
-        return stable_indirect_.view(layer * frame_buffer_size(), frame_buffer_size());
-    }
     VS_MAKE_BUFFER(RegistrableBuffer<float2>, motion_vectors, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<float>, motion_depth, 1)
     VS_MAKE_BUFFER(RegistrableBuffer<HitBSDF>, hit_bsdfs, 1)
@@ -334,9 +290,6 @@ public:                                                                     \
     VS_MAKE_BUFFER(RegistrableManaged<float4>, accumulation_buffer, 1)
     VS_MAKE_BUFFER(PrimaryRayBuffer, rays, 1)
     VS_MAKE_DOUBLE_BUFFER(RegistrableBuffer<TriangleHit>, visibility_buffer)
-    /// used for editor
-    /// Display in full screen on the screen
-
     GpuTexture2D view_texture_;
 
     RegistrableManaged<TriangleHit> hit_buffer_;
@@ -383,7 +336,7 @@ public:
     FrameBuffer() = default;
     explicit FrameBuffer(const FrameBufferDesc &desc);
     OC_ENCODABLE_FUNC(EncodedObject, accumulation_, tone_mapper_, exposure_)
-    VS_MAKE_GUI_STATUS_FUNC(Node, tone_mapper_)
+    VS_TRACK_CHANGES(Node, tone_mapper_)
     void prepare() noexcept override;
     void prepare(bool allocate_pixel_buffers) noexcept;
     [[nodiscard]] Float4 apply_exposure(const Float4 &input) const noexcept;
@@ -399,13 +352,8 @@ public:
     OC_MAKE_MEMBER_GETTER(view_texture, &)
     void register_callback(const SP<GBufferCallback> &cb) noexcept;
     void deregister_callback(const SP<GBufferCallback> &cb) noexcept;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] bool enable_accumulation() const noexcept { return accumulation_.hv(); }
     void set_enable_accumulation(bool enable) noexcept { accumulation_ = enable; }
-    OC_MAKE_MEMBER_GETTER(visualizer, &)
-    OC_MAKE_MEMBER_GETTER(window_buffer, &)
-    void fill_window_buffer(const GpuTexture2D &input) noexcept;
     void download_final_picture(float4 *data) const noexcept;
     void resize(uint2 res) noexcept;
     virtual void update_resolution(uint2 res) noexcept;
@@ -413,7 +361,6 @@ public:
     OC_MAKE_MEMBER_GETTER(resolution, )
     [[nodiscard]] uint pixel_index(uint2 pos) const noexcept;
     [[nodiscard]] GpuBindlessArray &bindless_array() const noexcept;
-    [[nodiscard]] const GpuBuffer<float4> &cur_screen_buffer() const noexcept;
     [[nodiscard]] virtual uint2 raytracing_resolution() const noexcept { return resolution_; }
     [[nodiscard]] virtual uint frame_buffer_size() const noexcept {
         uint2 dim = raytracing_resolution();
@@ -462,10 +409,6 @@ public:
     }
     /// Check if this frame buffer requires custom post-processing pipeline
     [[nodiscard]] virtual bool has_custom_post_processing() const noexcept { return false; }
-    /// Get the buffer to use for accumulation/tone_mapping after post-processing
-    [[nodiscard]] virtual BufferView<float4> post_processed_buffer() const noexcept {
-        return rt_buffer_.view();
-    }
     /// Linear pre-tonemap source for external display bridges.
     [[nodiscard]] virtual BufferView<float4> display_source_buffer() const noexcept {
         return enable_accumulation() ? accumulation_buffer_.view() : rt_buffer_.view();

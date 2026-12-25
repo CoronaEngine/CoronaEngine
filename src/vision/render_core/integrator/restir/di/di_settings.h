@@ -46,34 +46,6 @@ public:
         pairwise_ = settings["pairwise"].get<bool>();
     }
 
-    bool render_UI(Widgets *widgets) noexcept override {
-        return widgets->use_tree("ReSTIR DI", [&] {
-            changed_ |= widgets->check_box("switch", &open_);
-            if (open_) render_sub_UI(widgets);
-        });
-    }
-
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        changed_ |= widgets->input_uint_limit("M light", &M_light_, 0, 100);
-        changed_ |= widgets->input_uint_limit("M BSDF", &M_bsdf_, 0, 100);
-        changed_ |= widgets->drag_uint("max age", &max_age_, 1, 0, 100);
-        changed_ |= widgets->input_uint_limit("max recursion", &max_recursion_, 1, 100);
-        changed_ |= widgets->drag_float("diffuse factor threshold", &diff_factor_, 0, 1);
-        changed_ |= widgets->check_box("temporal", &temporal_.open);
-        changed_ |= widgets->check_box("pairwise", &pairwise_);
-        if (temporal_.open) {
-            changed_ |= widgets->input_uint_limit("history", &temporal_.limit, 0, 50, 1, 3);
-            changed_ |= widgets->input_float_limit("temporal theta", &temporal_.theta, 0, 90, 1, 1);
-            changed_ |= widgets->input_float_limit("temporal depth", &temporal_.depth_threshold, 0, 1, 0.02, 0.1);
-            changed_ |= widgets->input_float_limit("temporal radius", &temporal_.sampling_radius, 0, 50, 1, 5);
-        }
-        changed_ |= widgets->check_box("spatial", &spatial_.open);
-        if (spatial_.open) {
-            changed_ |= widgets->input_float_limit("spatial theta", &spatial_.theta, 0, 90, 1, 1);
-            changed_ |= widgets->input_float_limit("spatial depth", &spatial_.depth_threshold, 0, 1, 0.02, 0.1);
-            changed_ |= widgets->input_float_limit("spatial radius", &spatial_.sampling_radius, 0, 50, 1, 5);
-        }
-    }
 };
 
 }// namespace vision

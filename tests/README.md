@@ -1,8 +1,9 @@
 # Engine tests
 
-This directory owns the tests for the engine code in `src/`:
+This directory covers the engine in `src/` and the runtime in `embedded_python/`.
 
-- `kernel/`: kernel lifecycle and system management.
+- `embedded_python/`: blueprints, game sessions, project archives, UI, and Python bindings.
+- `kernel/`: kernel lifecycle, system management, and ECS access rules.
 - `resource/`: resource import, cache, and animation-pose evaluation owned by `src/resource/`.
 - `systems/<module>/`: tests owned by one engine system, mirroring `src/systems/<module>/`.
 - `integration/`: collaboration, UI/display lifecycle, and embedded Vision workflows spanning systems.
@@ -11,7 +12,7 @@ Keep a test's private helper headers beside that test. Introduce `support/` when
 multiple test suites need the same helper; do not move production headers into it.
 Editor and Vision keep their own test directories.
 
-Each test directory defines its targets in a local `CMakeLists.txt`. The root
+Each C++ test directory defines its targets in a local `CMakeLists.txt`. The root
 build adds `tests/` after the production modules when `BUILD_CORONA_TESTING` or
 `BUILD_TESTING` is enabled, including Vision-dependent engine tests. Configuration
 also checks that the required Vision targets and Optics linkage are present.
@@ -30,11 +31,13 @@ ctest --test-dir build/vision-tests/relwithdebinfo -C RelWithDebInfo --output-on
 Set `CORONA_RUN_GPU_SMOKE=1` to opt into the UI GPU smoke test on a machine with a
 usable GPU and desktop session.
 
-The shader source checks remain Python tests and can be run in an environment
-with pytest installed:
+Run the Python tests from the repository root with pytest. Deployment and
+submodule checks live with the other build tests in `build_tools/tests/`.
 
 ```powershell
-python -m pytest tests/systems/optics -q
+python -m pytest tests/embedded_python -q
+python -m pytest tests/kernel tests/systems -q
+python -m pytest build_tools/tests -q
 ```
 
 Tests that need private engine headers add the owning production directory as a

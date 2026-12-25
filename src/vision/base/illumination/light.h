@@ -66,7 +66,7 @@ struct LightSurfacePoint {
     Float2 bary;
 };
 
-class Light : public Node, public GUIRenderable, public Encodable, public ShaderGraph {
+class Light : public Node, public Encodable, public ShaderGraph {
     friend class ReSTIRDI;
 public:
     using Desc = LightDesc;
@@ -111,8 +111,7 @@ public:
     void initialize_(const vision::NodeDesc &node_desc) noexcept override;
     [[nodiscard]] uint64_t compute_topology_hash() const noexcept override;
     OC_MAKE_MEMBER_GETTER_SETTER(index, )
-    VS_MAKE_GUI_STATUS_FUNC(Node, color_, strength_)
-    bool render_UI(Widgets *widgets) noexcept override;
+    VS_TRACK_CHANGES(Node, color_, strength_)
     [[nodiscard]] virtual LightBound bound() const noexcept;
     [[nodiscard]] virtual float3 power() const noexcept = 0;
     [[nodiscard]] Float scale() const noexcept;

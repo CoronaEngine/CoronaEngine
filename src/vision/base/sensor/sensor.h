@@ -68,7 +68,6 @@ public:
     [[nodiscard]] float vertical_focal_length() const noexcept {
         return std::abs(inverse(raster_to_sensor_.hv())[1][1]);
     }
-    void render_sub_UI(Widgets *widgets) noexcept override;
     virtual void before_render() noexcept {}
     virtual void after_render() noexcept;
     void store_prev_data() noexcept;
@@ -76,7 +75,6 @@ public:
     [[nodiscard]] Float3 prev_raster_coord(Float3 pos) const noexcept;
     [[nodiscard]] Float3 raster_coord(Float3 pos) const noexcept;
     [[nodiscard]] float3 raster_coord(float3 pos) const noexcept;
-    [[nodiscard]] LineSegment clipping(LineSegment ls) const noexcept;
     [[nodiscard]] Float3 prev_device_position() const noexcept { return *prev_pos_; }
     [[nodiscard]] float3 prev_host_position() const noexcept { return prev_pos_.hv(); }
     OC_MAKE_MEMBER_GETTER(sensitivity, )

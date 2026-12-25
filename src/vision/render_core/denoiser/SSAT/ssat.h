@@ -326,43 +326,6 @@ public:
     }
     
     // ========================================================================
-    // UI
-    // ========================================================================
-    
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        changed_ |= widgets->check_box("enabled", &params_.enabled);
-        changed_ |= widgets->check_box("adaptive_sampling", &params_.use_adaptive_sampling);
-        
-        widgets->use_tree("Phase 1: Adaptive Sampling", [&] {
-            changed_ |= widgets->drag_float("rho_base", &params_.rho_base, 0.01f, 0.1f, 1.0f);
-            changed_ |= widgets->drag_float("alpha_shear", &params_.alpha_shear, 0.1f, 0.1f, 5.0f);
-        });
-        
-        widgets->use_tree("Phase 2: Spatio-Angular Filter", [&] {
-            changed_ |= widgets->drag_float("sigma_lum", &params_.sigma_lum, 0.1f, 0.1f, 10.0f);
-            changed_ |= widgets->drag_float("sigma_normal", &params_.sigma_normal, 1.0f, 1.0f, 512.0f);
-            changed_ |= widgets->drag_float("sigma_depth_angular", &params_.sigma_depth_angular, 0.1f, 0.1f, 5.0f);
-            changed_ |= widgets->drag_float("sigma_x (spatial)", &params_.sigma_x, 0.1f, 0.1f, 10.0f);
-            changed_ |= widgets->drag_float("sigma_u (angular)", &params_.sigma_u, 0.1f, 0.01f, 2.0f);
-            changed_ |= widgets->drag_float("beta (projection)", &params_.beta, 0.1f, 0.1f, 5.0f);
-            changed_ |= widgets->drag_float("angular_range", &params_.angular_range, 0.01f, 0.01f, 1.0f);
-            changed_ |= widgets->input_int_limit("spatial_radius", &params_.spatial_radius, 1, SSATConfig::SpatialAngular::kMaxSpatialRadius);
-            changed_ |= widgets->input_int_limit("angular_samples", &params_.angular_samples, 1, SSATConfig::SpatialAngular::kMaxAngularSamples);
-        });
-        
-        widgets->use_tree("Phase 3: Temporal Accumulation", [&] {
-            changed_ |= widgets->drag_float("alpha_base", &params_.alpha_base, 0.01f, 0.01f, 0.5f);
-            changed_ |= widgets->drag_float("angular_bandwidth", &params_.angular_bandwidth, 0.01f, 0.01f, 1.0f);
-        });
-        
-        widgets->use_tree("Stats", [&] {
-            widgets->text(ocarina::format("Subpixel Resolution: {}x{}", 
-                                         subpixel_resolution_.x, subpixel_resolution_.y));
-            widgets->text(ocarina::format("Total Subpixels: {}", total_subpixels_));
-        });
-    }
-    
-    // ========================================================================
     // Accessors
     // ========================================================================
     

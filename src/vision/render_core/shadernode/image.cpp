@@ -73,7 +73,7 @@ public:
         const auto size = texture_->host_tex().resolution();
         texture_extent_ = make_float2(float(size.x), float(size.y));
     }
-    VS_MAKE_GUI_STATUS_FUNC(ShaderNode, vector_)
+    VS_TRACK_CHANGES(ShaderNode, vector_)
     OC_ENCODABLE_FUNC(ShaderNode, vector_, tex_id_, scale_, uv_transform_, wrap_mode_, nearest_, texture_extent_)
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] static const ParamSchema &param_schema() noexcept {
@@ -102,37 +102,6 @@ public:
 #define IMAGE_INIT_SLOT_(name, tag, dim, required) VS_INIT_SLOT_NO_DEFAULT(name, tag);
         IMAGE_SLOTS_NO_DEFAULT(IMAGE_INIT_SLOT_)
 #undef IMAGE_INIT_SLOT_
-    }
-
-    void reload(Widgets *widgets) noexcept {
-        fs::path path = texture_->host_tex().path();
-        if (Widgets::open_file_dialog(path)) {
-            desc_.set_value("fn", path.string());
-            desc_.set_value("gpu_source", string{});
-            desc_.reset_hash();
-            texture_ = &obtain_texture(desc_);
-            texture_->upload_immediately();
-            tex_id_.hv() = texture_->index().hv();
-            const auto size = texture_->host_tex().resolution();
-            texture_extent_ = make_float2(float(size.x), float(size.y));
-            changed_ = true;
-        }
-    }
-
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        vector_.render_UI(widgets);
-        changed_ |= widgets->drag_float("scale", addressof(scale_.hv()), 0.05, 0);
-        widgets->button_click("reload", [&] {
-            reload(widgets);
-        });
-        widgets->image(texture_->host_tex());
-    }
-
-    bool render_UI(Widgets *widgets) noexcept override {
-        bool ret = widgets->use_tree(ocarina::format("{} detail", name_), [&] {
-            render_sub_UI(widgets);
-        });
-        return ret;
     }
 
     [[nodiscard]] AttrEvalContext evaluate(const string &key, const AttrEvalContext &ctx,

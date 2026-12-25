@@ -44,7 +44,6 @@ namespace {
     return value != nullptr && value[0] != '\0' && value[0] != '0';
 }
 
-
 [[nodiscard]] bool precise_lobes_requested() noexcept {
     // Diagnostic oracle: compare producer staging with the original FP32
     // radiance buffers and separate lobe-merge dispatch on the same scenes.
@@ -177,7 +176,7 @@ public:
         scene_restir_settings_ = settings();
     }
 
-    VS_MAKE_GUI_STATUS_FUNC(IlluminationIntegrator, di_settings_, indirect_)
+    VS_TRACK_CHANGES(IlluminationIntegrator, di_settings_, indirect_)
 
     void update_resolution(ocarina::uint2 res) noexcept override {
         restir_di_needs_compile_ = true;
@@ -231,29 +230,6 @@ public:
         if (stable_planes_enabled() == enabled) { return; }
         di_settings_->set_stable_planes_enabled(enabled);
         Integrator::invalidation();
-    }
-
-    bool render_UI(Widgets *widgets) noexcept override {
-        bool open = widgets->use_folding_header(
-            ocarina::format("{} integrator", impl_type().data()),
-            [&] {
-                changed_ |= widgets->button_click("recompile", [&] { compile(); });
-                uint total_depth = max_depth_.hv() + 1u;
-                if (widgets->input_uint_limit("max depth", &total_depth, 1, 128, 1, 1)) {
-                    max_depth_ = total_depth - 1u;
-                    changed_ = true;
-                }
-                changed_ |= widgets->input_uint_limit("min depth", &min_depth_.hv(), 0, 20, 1, 1);
-                changed_ |= widgets->drag_float("rr threshold", &rr_threshold_.hv(), 0.01, 0, 1);
-                render_sub_UI(widgets);
-            });
-        denoiser_->render_UI(widgets);
-        return open;
-    }
-
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        di_settings_->render_UI(widgets);
-        indirect_->render_UI(widgets);
     }
 
     [[nodiscard]] DataWrap settings() const override {

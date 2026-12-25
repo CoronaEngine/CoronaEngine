@@ -491,23 +491,6 @@ TSampler &Material::get_sampler() noexcept {
     return renderer().sampler();
 }
 
-bool Material::render_UI(Widgets *widgets) noexcept {
-    string label = format("{} {} material: {}, type_index: {}",
-                          index_, impl_type().data(),
-                          name_.c_str(), MaterialRegistry::instance().elements().topology_index(this));
-    bool open = widgets->use_tree(label, [&] {
-        render_sub_UI(widgets);
-    });
-    return open;
-}
-
-void Material::render_sub_UI(Widgets *widgets) noexcept {
-    widgets->drag_uint("exp of 2", addressof(exp_of_two_), 1, 1, 20);
-    for_each_slot([&](ShaderNodeSlot &slot) {
-        slot.render_UI(widgets);
-    });
-}
-
 void Material::initialize_(const NodeDesc &node_desc) noexcept {
     VS_CAST_DESC
     set_graph_blueprint(desc.node_map);
@@ -638,11 +621,6 @@ PartialDerivative<Float3> Material::compute_shading_frame(const Interaction &it,
         world_normal = material_detail::clamp_ns(world_normal, it.ng, it.wo);
         ret.update(world_normal);
     }
-    Env::instance().execute_if<Int>("bounces", [&](const Int &bounces) {
-        $if(bounces == 0u) {
-            frame_buffer().visualizer()->condition_add_frame(it, ret);
-        };
-    });
     return ret;
 }
 

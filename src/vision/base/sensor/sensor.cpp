@@ -4,7 +4,6 @@
 
 #include "sensor.h"
 #include "base/mgr/pipeline.h"
-#include "window/GUI/widgets.h"
 
 namespace vision {
 using namespace ocarina;
@@ -23,23 +22,6 @@ void Sensor::init(const SensorDesc &desc) noexcept {
     set_fov_y(desc["fov_y"].as_float(20.f));
     update_mat(desc.transform_desc.mat);
     origin_matrix = desc.transform_desc.mat;
-}
-
-void Sensor::render_sub_UI(Widgets *widgets) noexcept {
-    Photosensory::render_sub_UI(widgets);
-    widgets->button_click("reset view", [&] {
-        changed_ = true;
-        update_mat(origin_matrix);
-    });
-    changed_ |= widgets->drag_float3("position", &position_, 0.05, 0, 0);
-    bool changed_fov = widgets->drag_float("fov y", &fov_y_, 0.05, fov_min, fov_max);
-    if (changed_fov) {
-        set_fov_y(fov_y_);
-    }
-    changed_ |= changed_fov;
-    changed_ |= widgets->drag_float("yaw", &yaw_, 0.05, 0, 0);
-    changed_ |= widgets->drag_float("pitch", &pitch_, 0.05, -pitch_max, pitch_max);
-    widgets->drag_float("velocity", &velocity_, 0.1, 0, 0);
 }
 
 RayState Sensor::generate_ray(const SensorSample &ss) const noexcept {
@@ -167,26 +149,6 @@ float3 Sensor::raster_coord(float3 pos) const noexcept {
     float4x4 c2r = inverse(raster_to_sensor_.hv());
     float3 ret = transform_point<H>(c2r, pos);
     return ret;
-}
-
-LineSegment Sensor::clipping(vision::LineSegment ls) const noexcept {
-    float3 p0 = ls.p0;
-    float3 p1 = ls.p1;
-    float4x4 w2c = inverse(c2w_.hv());
-    p0 = transform_point<H>(w2c, p0);
-    p1 = transform_point<H>(w2c, p1);
-    float3 sp0 = transform_point<H>(camera_to_screen_, p0);
-    float3 sp1 = transform_point<H>(camera_to_screen_, p1);
-    if (sp1.z > sp0.z) {
-        float t = (sp1.z - z_near) / (sp1.z - sp0.z);
-        t = ocarina::clamp(t, 0.f, 1.f);
-        ls.p0 = ocarina::lerp(t, ls.p1, ls.p0);
-    } else {
-        float t = (sp0.z - z_near) / (sp0.z - sp1.z);
-        t = ocarina::clamp(t, 0.f, 1.f);
-        ls.p1 = ocarina::lerp(t, ls.p0, ls.p1);
-    }
-    return ls;
 }
 
 void Sensor::update_device_data() noexcept {

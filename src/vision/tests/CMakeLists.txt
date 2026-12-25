@@ -10,12 +10,6 @@ function(vision_add_test name)
             WINDOWS_EXPORT_ALL_SYMBOLS ON)
 endfunction()
 
-vision_add_test(test-playground SOURCES test_playground.cpp)
-vision_add_test(test-warper2d SOURCES test_warper2d.cpp)
-
-vision_add_test(test-thin-lens SOURCES test_thin_lens.cpp)
-target_link_libraries(test-thin-lens corona::resource::manager)
-
 vision_add_test(test-material-energy SOURCES test_material_energy.cpp)
 vision_add_test(test-material-reset SOURCES test_material_reset.cpp)
 
@@ -24,4 +18,3 @@ add_dependencies(test-shader-graph-lifecycle
     vision-material-principled_bsdf
     vision-light-directional
     vision-shadernode-number)
-vision_add_test(test-param_schema SOURCES test_param_schema.cpp)

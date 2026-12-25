@@ -43,9 +43,6 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 
-# Bridge the legacy Vision test option to the CoronaEngine-controlled option.
-set(OCARINA_BUILD_TESTS ${VISION_BUILD_TESTS} CACHE INTERNAL "Vision test toggle (alias of VISION_BUILD_TESTS)")
-
 # Preserve module-relative includes such as base/... and render_core/....
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -65,7 +62,6 @@ function(vision_add_plugin name)
     set_property(GLOBAL APPEND PROPERTY CORONA_VISION_PLUGIN_TARGETS ${lib_name})
     target_link_libraries(${lib_name} PRIVATE
             vision-base
-            vision-math
             ${PLUGIN_DEPENDENCE})
 
     target_compile_definitions(${lib_name} PRIVATE
@@ -97,9 +93,7 @@ function(vision_add_builtin_nodes)
     target_link_libraries(${ARG_TARGET} PRIVATE
             corona-gpu-runtime
             Horizon::ocarina-include
-            vision-UI
-            vision-ext
-            vision-math
+            nlohmann_json::nlohmann_json
             ${ARG_DEPENDENCE})
 
     target_link_libraries(${ARG_HOST} PRIVATE ${ARG_TARGET})
@@ -108,17 +102,21 @@ endfunction()
 # Horizon (ocarina) is resolved at the CoronaEngine root level
 # (see build_tools/cmake/corona_third_party.cmake). Do not re-declare here.
 
-add_subdirectory(ext)
-add_subdirectory(UI)
 add_subdirectory(paper_rendering)
 add_subdirectory(base)
 target_link_libraries(vision-base PRIVATE corona-paper-rendering)
 if(TARGET corona_optics_system)
     target_link_libraries(corona_optics_system PRIVATE corona-paper-rendering)
 endif()
-add_subdirectory(math)
 add_subdirectory(pipelines)
 add_subdirectory(render_core)
+
+# Offline developer tool. Keep it out of the engine and its runtime package.
+add_executable(vision-precompute EXCLUDE_FROM_ALL precompute.cpp)
+target_link_libraries(vision-precompute PRIVATE vision-base)
+add_dependencies(vision-precompute vision-material-principled_bsdf vision-sampler-independent vision-spectrum-srgb)
+horizon_install_runtime_deps(vision-precompute)
+corona_copy_target_runtime_dlls(vision-precompute)
 
 if (VISION_BUILD_TESTS)
     add_subdirectory(tests)
@@ -128,8 +126,7 @@ endif ()
 add_library(vision-main INTERFACE)
 target_link_libraries(vision-main INTERFACE
         vision-base
-        vision-pipeline
-        vision-math)
+        vision-pipeline)
 
 add_library(vision-all_libs INTERFACE)
 target_link_libraries(vision-all_libs INTERFACE

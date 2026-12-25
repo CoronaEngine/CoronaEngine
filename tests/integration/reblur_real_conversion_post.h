@@ -26,5 +26,5 @@ inline PassShader compile_common_backend(Device &device) {
         p.external.output_specular.write(index, make_float4(UnpackRadiance(specular) * specular_factor,
             specular.w * HitDistanceNormalization(view_z, p.constants.gHitDistParams, roughness)));
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack");
+    return device.compile(kernel, "REBLUR-EDSL-Unpack");
 }

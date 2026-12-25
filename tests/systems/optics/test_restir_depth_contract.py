@@ -1,4 +1,4 @@
-"""Actual public ReSTIR depth API and GUI controls; PT zero-depth preserved."""
+"""Public ReSTIR depth API; PT zero-depth preserved."""
 from pathlib import Path
 import json
 import re
@@ -70,77 +70,6 @@ int main(){
 }
 '''
 
-UI_CPP = r'''
-
-#include <algorithm>
-#include <iostream>
-#include <memory>
-#include <optional>
-#include <stdexcept>
-#include <string>
-#include <vector>
-using uint=unsigned;
-namespace ocarina {std::string format(const char*,const char*name){return std::string(name)+" integrator";}}
-struct Widgets {
- bool open=true,recompile=false,toggle_sp=false;std::optional<uint>depth_edit,min_edit;std::optional<float>rr_edit;
- std::optional<uint>shown_depth,lower_depth,upper_depth;std::vector<std::string>calls;
- template<class F>bool use_folding_header(const std::string&label,F f){calls.push_back(label);if(open)f();return open;}
- template<class F>bool button_click(const char*label,F f){calls.push_back(label);if(recompile)f();return recompile;}
- bool input_uint_limit(const char*label,uint*value,uint lower,uint upper,uint,uint){
-  calls.push_back(label);auto edit=std::string(label)=="max depth"?depth_edit:min_edit;
-  if(std::string(label)=="max depth"){shown_depth=*value;lower_depth=lower;upper_depth=upper;}
-  if(!edit)return false;uint next=std::clamp(*edit,lower,upper);bool changed=next!=*value;*value=next;return changed;
- }
- bool drag_float(const char*label,float*value,double,float lower,float upper){calls.push_back(label);if(!rr_edit)return false;float next=std::clamp(*rr_edit,lower,upper);bool changed=next!=*value;*value=next;return changed;}
- bool check_box(const char*label,bool*value){calls.push_back(label);if(toggle_sp)*value=!*value;return toggle_sp;}
-};
-struct Node{std::string name;uint custom=0,calls=0;void render_UI(Widgets*w){++calls;w->calls.push_back(name);}};
-template<class T>struct Param{T value;uint writes=0;T&hv(){return value;}const T&hv()const{return value;}Param&operator=(T x){value=x;++writes;return *this;}};
-class Base {
-public:
- Param<uint>max_depth_{15},min_depth_{5};Param<float>rr_threshold_{1};bool changed_=false;uint compile_count=0;
- std::shared_ptr<Node>denoiser_=std::make_shared<Node>(Node{"denoiser",37});
- std::string impl_type()const{return "ReSTIR";}void compile(){++compile_count;}
- virtual bool render_UI(Widgets*widgets) noexcept __BASE_UI__
- virtual void render_sub_UI(Widgets*) noexcept {}
- virtual ~Base()=default;
-};
-class Harness:public Base{
-public:
- std::shared_ptr<Node>di_settings_=std::make_shared<Node>(Node{"DI",2}),indirect_=std::make_shared<Node>(Node{"GI",9});
- uint set_settings_calls=0;
- void set_settings(){++set_settings_calls;di_settings_->custom=10;indirect_->custom=50;}
- __RT_UI__
- void render_sub_UI(Widgets*widgets) noexcept override __SUB_UI__
-};
-void require(bool ok,const char*m){if(!ok)throw std::runtime_error(m);}
-void unchanged_parameters(Harness&h){require(h.di_settings_->custom==2&&h.indirect_->custom==9&&h.denoiser_->custom==37&&h.set_settings_calls==0,"UI depth edit reset unrelated runtime settings");}
-int main(){
- uint cases=0;
- for(uint initial:{1u,16u,20u,128u})for(int edit:{-1,0,1,16,20,128,129}){
-  Harness h;h.max_depth_.value=initial-1;Widgets w;if(edit>=0)w.depth_edit=uint(edit);
-  Base*slot=&h;bool open=slot->render_UI(&w);
-  require(open&&w.shown_depth==initial,"RT UI shows suffix depth instead of public total");
-  require(w.lower_depth==1&&w.upper_depth==128,"RT UI total depth bounds differ from API");
-  uint expected=edit<0?initial:std::clamp(uint(edit),1u,128u);
-  require(h.max_depth_.hv()==expected-1,"RT UI did not convert total depth to suffix");
-  require(h.changed_==(initial!=expected),"RT UI changed flag differs from actual edit");
-  require(h.max_depth_.writes==(initial!=expected?1u:0u),"Unedited depth was written back");
-  require(h.min_depth_.hv()==5&&h.rr_threshold_.hv()==1,"Depth edit changed min/RR settings");
-  require(h.di_settings_->calls==1&&h.indirect_->calls==1&&h.denoiser_->calls==1,"Existing child/denoiser UI omitted");
-  require(w.calls==std::vector<std::string>{"ReSTIR integrator","recompile","max depth","min depth","rr threshold","DI","GI","denoiser"},"UI order changed");
-  unchanged_parameters(h);++cases;
- }
- Harness closed;Widgets wc;wc.open=false;wc.depth_edit=20;closed.render_UI(&wc);
- require(!wc.shown_depth&&closed.max_depth_.hv()==15&&closed.di_settings_->calls==0&&closed.indirect_->calls==0&&closed.denoiser_->calls==1,"Folded UI behavior changed");unchanged_parameters(closed);++cases;
- Harness h;Widgets w;w.depth_edit=20;w.min_edit=7;w.rr_edit=.25f;w.recompile=true;w.toggle_sp=true;h.render_UI(&w);
- require(h.max_depth_.hv()==19&&h.min_depth_.hv()==7&&h.rr_threshold_.hv()==.25f&&h.compile_count==1&&h.changed_,"Other UI controls changed behavior");unchanged_parameters(h);++cases;
- Harness dirty;dirty.changed_=true;Widgets wd;dirty.render_UI(&wd);require(dirty.changed_&&dirty.max_depth_.writes==0,"Preexisting dirty flag lost");++cases;
- std::cout<<"PASS "<<cases<<" actual UI cases; total/suffix mapping, unchanged runtime settings, existing virtual dispatch and controls\n";
-}
-'''
-
-
 def _json_include():
     commands_path = ROOT/'cmake-build-relwithdebinfo/compile_commands.json'
     if commands_path.exists():
@@ -168,17 +97,6 @@ def test_public_total_depth_api_roundtrip_and_atomic_rejection():
     for key, value in replacements.items():
         program = program.replace(key, value)
     compile_run(program, 'depth-api', [_json_include()])
-
-
-def test_public_total_depth_gui_and_runtime_parameters():
-    rt = (ROOT/'src/vision/render_core/integrator/rt.cpp').read_text(encoding='utf-8')
-    base = (ROOT/'src/vision/base/integral/integrator.cpp').read_text(encoding='utf-8')
-    base_ui = body(base, 'bool IlluminationIntegrator::render_UI(')[1]
-    token = '    bool render_UI(Widgets *widgets) noexcept override'
-    ui = ''.join(body(rt, token)) if token in rt else ''
-    sub_ui = body(rt, '    void render_sub_UI(Widgets *widgets) noexcept override')[1]
-    compile_run(UI_CPP.replace('__BASE_UI__', base_ui).replace('__RT_UI__', ui)
-                .replace('__SUB_UI__', sub_ui), 'depth-ui')
 
 
 def test_shared_restir_validator_matches_public_total_depth_range():

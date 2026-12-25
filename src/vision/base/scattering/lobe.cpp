@@ -299,11 +299,11 @@ SampledDirection DiffuseLobe::sample_wi_local_impl(const Float3 &wo, const Uint 
 ///#region DielectricLobe
 void DielectricLobe::prepare() noexcept {
     MaterialLut::instance().load_lut(lut_name, make_uint3(lut_res),
-                                     PixelStorage::FLOAT2,
+                                     PixelStorage::FLOAT1,
                                      addressof(DielectricLobe_Table));
 
     MaterialLut::instance().load_lut(lut_inv_name, make_uint3(lut_res),
-                                     PixelStorage::FLOAT2,
+                                     PixelStorage::FLOAT1,
                                      addressof(DielectricInvLobe_Table));
 }
 
@@ -320,36 +320,17 @@ Float DielectricLobe::eta_to_ratio_z(const Float &eta) noexcept {
     return ret;
 }
 
-Float2 DielectricLobe::sample_lut(const Float3 &wo, const SampledSpectrum &eta) const noexcept {
+Float DielectricLobe::compensate_factor(const Float3 &wo, const SampledSpectrum &eta) const noexcept {
+    if (!compensate()) {
+        return 1;
+    }
     Uint idx = select_lut(eta);
     const GpuBindlessArray &ba = MaterialLut::instance().bindless_array(lut_name);
     Float x = to_ratio_x();
     Float y = abs_cos_theta(wo);
     Float z = eta_to_ratio_z(eta[0]);
     Float3 uvw = make_float3(x, y, z);
-    Float2 ret = ba.tex3d_var(idx).sample(2, uvw).as_vec2();
-    return ret;
-}
-
-Float DielectricLobe::refl_compensate(const Float3 &wo,
-                                      const SampledSpectrum &eta) const noexcept {
-    if (!compensate()) {
-        return 1;
-    }
-    Float2 val = sample_lut(wo, eta);
-    Float factor = val.x;
-    Float refl = val.y;
-    return rcp(factor);
-}
-
-Float DielectricLobe::trans_compensate(const ocarina::Float3 &wo,
-                                       const SampledSpectrum &eta) const noexcept {
-    if (!compensate()) {
-        return 1;
-    }
-    Float2 val = sample_lut(wo, eta);
-    Float factor = val.x;
-    return rcp(factor);
+    return rcp(ba.tex3d_var(idx).sample(1, uvw).as_scalar());
 }
 
 SampledSpectrum DielectricLobe::albedo(const Float &cos_theta) const noexcept {
@@ -395,7 +376,7 @@ ScatterEval DielectricLobe::evaluate_reflection(const Float3 &wo, const Float3 &
         se.pdfs = microfacet_->PDF_wi_reflection(wo, wh) * refl_prob(F);
     }
     se.flags = BxDFFlag::GlossyRefl;
-    se.f *= refl_compensate(wo, eta);
+    se.f *= compensate_factor(wo, eta);
     return se;
 }
 
@@ -413,7 +394,7 @@ ScatterEval DielectricLobe::evaluate_transmission(const Float3 &wo, const Float3
         se.pdfs = microfacet_->PDF_wi_transmission(wo, new_wh, wi, eta[0]) * trans_prob(F);
     }
     se.flags = BxDFFlag::GlossyTrans;
-    se.f *= trans_compensate(wo, eta);
+    se.f *= compensate_factor(wo, eta);
     return se;
 }
 

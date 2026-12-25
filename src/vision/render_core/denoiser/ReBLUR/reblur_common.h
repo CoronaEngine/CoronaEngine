@@ -26,14 +26,11 @@ inline auto LinearStep(const A &a, const B &b, const T &x) { return saturate((x 
 template<typename A, typename B, typename T>
 inline auto SmoothStep(const A &a, const B &b, const T &x) { return SmoothStep01(LinearStep(a, b, x)); }
 template<typename T> inline auto AcosApprox(const T &x) { return 1.4142135623730951f * sqrt(saturate(1.f - x)); }
-template<typename T> inline auto AtanApprox(const T &x) { return .7853981633974483f * x - (abs(x) * x - x) * (.2447f + .0663f * abs(x)); }
-template<typename T> inline auto GetStdDev(const T &m1, const T &m2) { return sqrt(abs(m2 - m1 * m1)); }
 template<typename T> inline auto Denanify(Float weight, const T &value) { return select(weight == 0.f, T{0.f}, value); }
 // Match the contractions in the original DXC shaders at quantized boundaries.
 inline Float ExpApprox(Float x) { return rcp(ocarina::fma(x, x, -x) + 1.f); }
 inline Float ComputeExponentialWeight(Float x, Float px, Float py) { return ExpApprox(-3.f * abs(ocarina::fma(x, px, py))); }
 inline Float ComputeNonExponentialWeight(Float x, Float px, Float py) { return SmoothStep(1.f, 0.f, abs(ocarina::fma(x, px, py))); }
-inline Float ComputeNonExponentialWeightWithSigma(Float x, Float px, Float py, Float sigma) { return SmoothStep(1.f, 0.f, abs(ocarina::fma(x, px, py)) - sigma * px); }
 inline Float ComputeWeight(Float x, Float px, Float py) { return ComputeNonExponentialWeight(x, px, py); }
 inline Float GetGaussianWeight(Float r) { return exp(-.66f * r * r); }
 inline Float CompareMaterials(Float m0, Float m, Float minm) { return (max(m0, minm) == max(m, minm)).cast<float>(); }
@@ -42,11 +39,6 @@ inline Float PixelRadiusToWorld(Float unproject, Float orthoMode, Float radius, 
 inline Float GetFrustumSize(Float scale, Float orthoMode, Float z) { return scale * Lerp(z, 1.f, abs(orthoMode)); }
 inline Float GetHitDistFactor(Float distance, Float frustumSize) { return saturate(distance / frustumSize); }
 inline Float IsInScreenNearest(Float2 uv) { return (all(uv > 0.f) && all(uv < 1.f)).cast<float>(); }
-inline Float4 IsInScreenBilinear(Float2 origin, Float2 size) {
-    Float4 p = make_float4(origin, origin) + make_float4(0.f, 0.f, 1.f, 1.f);
-    Float4 r = make_float4(p >= 0.f) * make_float4(p < make_float4(size, size));
-    return make_float4(r.x, r.z, r.x, r.z) * make_float4(r.y, r.y, r.w, r.w);
-}
 inline Float3 REBLUR_SafeNormalize(Float3 v) { return v * rsqrt(dot(v, v) + 1e-9f); }
 inline Float2 REBLUR_EncodeUnitVector(Float3 v, bool signedEncoding = false) {
     v /= dot(abs(v), make_float3(1.f));
@@ -180,9 +172,6 @@ inline Float2 GetRoughnessWeightParams(Float roughness, Float fraction, Float se
 inline Float2 GetRelaxedRoughnessWeightParams(Float m, Float fraction = 1.f, Float sensitivity = .01f) { Float a = 1.f / Lerp(sensitivity, 1.f, Lerp(m * m, m, fraction)); return make_float2(a, -m * a); }
 inline Float GetEncodingAwareNormalWeight(Float3 current, Float3 previous, Float maxAngle, Float curvatureAngle, Float threshold, bool remap = false) { Float w = SmoothStep01(1.f - (AcosApprox(dot(current, previous)) - curvatureAngle - threshold) / maxAngle); return remap ? SmoothStep(.05f, .95f, w) : w; }
 inline Float GetDisocclusionThreshold(Float threshold, Float frustum, Float NoV) { return frustum * saturate(threshold / max(.01f, NoV)); }
-inline Float GetDisocclusionWeight(Float z, Float z0, Float threshold) { return (threshold >= abs(z - z0)).cast<float>(); }
-inline Float ComputeParallaxInPixels(Float3 x, Float2 zeroUv, Float4x4 matrix, Float2 size) { return length((GetScreenUv(matrix, x) - zeroUv) * size); }
-inline Float GetColorCompressionExposureForSpatialPasses(Float roughness) { return .5f * (1.f - roughness) / (1.f + 1000.f * roughness * roughness) + (1.f - sqrt(saturate(roughness))) * .03f; }
 
 inline Uint PackInternalData(Float diffuse, Float specular, Float material) { Uint d = (saturate(diffuse / 63.f) * 63.f + .5f).cast<uint>(); Uint s = (saturate(specular / 63.f) * 63.f + .5f).cast<uint>(); Uint m = (saturate(material / 15.f) * 15.f + .5f).cast<uint>(); return d | (s << 6u) | (m << 12u); }
 inline Float3 UnpackInternalData(Uint p) { Float3 unpacked = make_float3((p & 63u).cast<float>(), ((p >> 6u) & 63u).cast<float>(), ((p >> 12u) & 15u).cast<float>()) * make_float3(1.f / 63.f, 1.f / 63.f, 1.f / 15.f); return unpacked * make_float3(63.f, 63.f, 15.f); }
@@ -191,7 +180,6 @@ inline Float2 UnpackData1(Float2 p) { return p * 63.f; }
 inline Uint PackData2(Float bits, Float curvature, Float virtualHistory, Bool catrom) { Uint p = (bits + .5f).cast<uint>(); p |= (saturate(virtualHistory) * 127.f + .5f).cast<uint>() << 8u; p |= select(catrom, 1u << 15u, 0u); p |= ocarina::f32tof16(curvature) << 16u; return p; }
 inline Float2 UnpackData2(Uint p, Uint &bits, Bool &catrom) { bits = p & 255u; catrom = (p & (1u << 15u)) != 0u; Float curvature = ocarina::f16tof32(p >> 16u); return make_float2(((p >> 8u) & 127u).cast<float>() / 127.f, curvature); }
 inline Float GetMinAllowedLimitForHitDistNonLinearAccumSpeed(const Var<SharedConstants> &c, Float roughness) { return 1.f / ocarina::fma(.5f * GetSpecMagicCurve(roughness), c.gMaxAccumulatedFrameNum, 1.f); }
-inline Float GetFadeBasedOnAccumulatedFrames(const Var<SharedConstants> &c, Float accum) { return LinearStep(c.gHistoryFixFrameNum * 2.f / 3.f + 1e-6f, c.gHistoryFixFrameNum * 4.f / 3.f + 2e-6f, accum); }
 inline Float GetNonLinearAccumSpeed(const Var<SharedConstants> &c, Float accum, Float maximum, Float confidence, Bool hasData) { Float f = max(1.f - confidence, 1.f / (1.f + min(accum, maximum))); return select(hasData, f, f * Lerp(1.f - c.gCheckerboardResolveAccumSpeed, 1.f, f)); }
 inline Float RemapRoughnessToResponsiveFactor(const Var<SharedConstants> &c, Float roughness) { return SmoothStep01((roughness + REBLUR_EPS) / (c.gResponsiveAccumulationRoughnessThreshold + REBLUR_EPS)); }
 inline Float GetLuma(Float4 value) { return value.x; }

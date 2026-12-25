@@ -1,17 +1,17 @@
 #pragma once
 
-#define NRD_SETTINGS_VERSION_MAJOR 4
-#define NRD_SETTINGS_VERSION_MINOR 14
+#define REBLUR_SETTINGS_VERSION_MAJOR 4
+#define REBLUR_SETTINGS_VERSION_MINOR 14
 
-static_assert(NRD_VERSION_MAJOR == NRD_SETTINGS_VERSION_MAJOR && NRD_VERSION_MINOR == NRD_SETTINGS_VERSION_MINOR, "Please, update all NRD SDK files");
+static_assert(REBLUR_VERSION_MAJOR == REBLUR_SETTINGS_VERSION_MAJOR && REBLUR_VERSION_MINOR == REBLUR_SETTINGS_VERSION_MINOR, "REBLUR scheduler header version mismatch");
 
-namespace nrd
+namespace reblur_cpu
 {
     //====================================================================================================================================================
     // COMMON
     //====================================================================================================================================================
 
-    // IMPORTANT: despite that all NRD accumulation related settings are measured in "frames" (for simplicity), it's recommended to recalculate the
+    // IMPORTANT: despite that all denoiser accumulation related settings are measured in "frames" (for simplicity), it's recommended to recalculate the
     // number of accumulated frames from the accumulation time (in seconds). It allows to minimize lags if FPS is low and maximize IQ if FPS is high.
     // All default values provided for 60 FPS. Each denoiser has a recommended accumulation time constant and absolute maximum of accumulated frames
     // to clamp to:
@@ -62,12 +62,12 @@ namespace nrd
 
         // If hit distance is invalid due to probabilistic sampling, reconstruct using 3x3 neighbors.
         // Probability at primary hit must be clamped to [1/4; 3/4] range to guarantee a sample in this area.
-        // White noise must be replaced with Bayer dithering to gurantee a sample in this area (see NRD sample)
+        // White noise must be replaced with Bayer dithering to guarantee a sample in this area
         AREA_3X3,
 
         // If hit distance is invalid due to probabilistic sampling, reconstruct using 5x5 neighbors.
         // Probability at primary hit must be clamped to [1/16; 15/16] range to guarantee a sample in this area.
-        // White noise must be replaced with Bayer dithering to gurantee a sample in this area (see NRD sample)
+        // White noise must be replaced with Bayer dithering to guarantee a sample in this area
         AREA_5X5,
 
         MAX_NUM
@@ -137,7 +137,7 @@ namespace nrd
 
         // (Optional) (>=0) - marks reflections of camera attached objects (requires "NormalEncoding::R10_G10_B10_A2_UNORM")
         // This material ID marks reflections of objects attached to the camera, not objects themselves. Unfortunately, this is only an improvement
-        // for critical cases, but not a generic solution. A generic solution requires reflection MVs, which NRD currently doesn't ask for
+        // for critical cases, but not a generic solution. A generic solution requires reflection MVs, which the scheduler currently doesn't ask for
         float cameraAttachedReflectionMaterialID = 999.0f;
 
         // (Optional) (>=0) - marks hair (grass) geometry to enable "under-the-hood" tweaks (requires "NormalEncoding::R10_G10_B10_A2_UNORM")
@@ -155,7 +155,7 @@ namespace nrd
 
         // (Optional) (pixels) - viewport origin
         // IMPORTANT: gets applied only to non-noisy guides (aka g-buffer), including IN_DIFF_CONFIDENCE, IN_SPEC_CONFIDENCE,
-        // IN_DISOCCLUSION_THRESHOLD_MIX and IN_BASECOLOR_METALNESS. Must be manually enabled via NRD_USE_VIEWPORT_OFFSET macro switch
+        // IN_DISOCCLUSION_THRESHOLD_MIX and IN_BASECOLOR_METALNESS. The bundled GPU passes assume a zero origin.
         uint32_t rectOrigin[2] = {};
 
         // A consecutively growing number. Valid usage:
@@ -192,7 +192,7 @@ namespace nrd
     const float REBLUR_DEFAULT_ACCUMULATION_TIME = 0.5f; // sec
 
     // "Normalized hit distance" = saturate( "hit distance" / f ), where:
-    // f = ( A + viewZ * B ) * lerp( 1.0, C, exp2( D * roughness ^ 2 ) ), see "NRD.hlsl/REBLUR_FrontEnd_GetNormHitDist"
+    // f = ( A + viewZ * B ) * lerp( 1.0, C, exp2( D * roughness ^ 2 ) )
     struct HitDistanceParameters
     {
         // (units > 0) - constant value

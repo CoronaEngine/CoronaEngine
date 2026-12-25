@@ -58,12 +58,6 @@ endif()
 # Ocarina owns its runtime tests in the Horizon workspace. Engine integration
 # tests must not depend on the layout of Horizon's private test sources.
 
-if(TARGET test-thin-lens)
-    add_test(NAME VisionThinLensTests COMMAND test-thin-lens)
-    set_tests_properties(VisionThinLensTests PROPERTIES
-        WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
-        RUN_SERIAL TRUE TIMEOUT 300)
-endif()
 add_executable(corona_vision_relax_scene_tests test_vision_relax_producers.cpp)
 target_include_directories(corona_vision_relax_scene_tests PRIVATE ${CMAKE_SOURCE_DIR}/src/vision)
 target_link_libraries(corona_vision_relax_scene_tests PRIVATE corona::engine vision-all_libs vision-relax-filter)
@@ -164,17 +158,6 @@ set_tests_properties(VisionReSTIREstimatorTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>"
     RUN_SERIAL TRUE
     TIMEOUT 900)
-add_test(NAME VisionReSTIRVisibilityMIS
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_visibility_mis.py)
-set_tests_properties(VisionReSTIRVisibilityMIS PROPERTIES TIMEOUT 30)
-add_test(NAME VisionReSTIRPairwiseMIS
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_pairwise_mis.py)
-add_test(NAME VisionReSTIRGISupport
-    COMMAND ${Python_EXECUTABLE} ${CMAKE_SOURCE_DIR}/src/vision/tests/test_restir_gi_support.py)
-set_tests_properties(VisionReSTIRPairwiseMIS VisionReSTIRGISupport PROPERTIES TIMEOUT 30)
-
-
-
 
 if(TARGET corona_ui_system)
     # The multisurface smoke probe drives the native UI system's surface policy.

@@ -47,11 +47,10 @@ public:
         b_ = c.y;
         tint_ *= c.z;
     }
-    static void prepare() {
-        MaterialLut::instance().load_lut(Volume, make_uint2(lut_res), PixelStorage::FLOAT4,
-                                         addressof(SheenLTCTableVolume));
-        MaterialLut::instance().load_lut(Approx, make_uint2(lut_res), PixelStorage::FLOAT4,
-                                         addressof(SheenLTCTableApprox));
+    static void prepare(Mode mode) {
+        const bool volume = mode == Volumetric;
+        MaterialLut::instance().load_lut(volume ? Volume : Approx, make_uint2(lut_res), PixelStorage::FLOAT4,
+                                         volume ? SheenLTCTableVolume : SheenLTCTableApprox);
     }
     [[nodiscard]] Float4 fetch_ltc(Mode mode, const Float &cos_theta) {
         const char *name = mode == Volumetric ? Volume : Approx;
@@ -564,24 +563,11 @@ public:
         update_switches();
     }
 
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        static vector<const char *> names = {"volume", "approximate"};
-        widgets->combo("sheen mode", reinterpret_cast<int *>(addressof(sheen_mode_)), names);
-        int colNum = 3;
-        for (int i = 0; i < LobeName.size(); ++i) {
-            if (widgets->check_box(LobeName[i], addressof(switches_[i]))) {
-                reset_topology_hash();
-                reset_hash();
-            }
-            if ((i + 1) % 3 != 0) {
-                widgets->same_line();
-            }
-        }
-        Material::render_sub_UI(widgets);
-    }
     void prepare() noexcept override {
         CoatLobe::prepare();
-        SheenLTC::prepare();
+        if (switches_[ESheen]) {
+            SheenLTC::prepare(sheen_mode_);
+        }
         SpecularLobe::prepare();
         DielectricLobe::prepare();
         MetallicLobe::prepare();
@@ -624,10 +610,8 @@ public:
         vector<PrecomputedLobeTable> ret;
         ret.push_back(Material::precompute_lobe<PureReflectionLobe>(
             make_uint3(uint2(PureReflectionLobe::lut_res), 1u)));
-        ret.push_back(Material::precompute_lobe<DielectricLobePrecompute, 2>(
-            make_uint3(DielectricLobe::lut_res)));
-        ret.push_back(Material::precompute_lobe<DielectricLobeInvPrecompute, 2>(
-            make_uint3(DielectricLobe::lut_res)));
+        ret.push_back(precompute_lobe<DielectricLobePrecompute>());
+        ret.push_back(precompute_lobe<DielectricLobeInvPrecompute>());
         ret.push_back(precompute_lobe<SpecularLobe>());
         ret.push_back(precompute_lobe<CoatLobe>());
         return ret;

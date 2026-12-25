@@ -7,7 +7,6 @@
 #include "interactive_runtime_switches.h"
 #include "base/sensor/photosensory.h"
 #include "base/color/spectrum.h"
-#include "window/GUI/window.h"
 #include <memory>
 
 namespace vision {
@@ -17,10 +16,6 @@ namespace {
 
 [[nodiscard]] bool output_requires_gamma(const OutputDesc &desc) noexcept {
     return !(desc.fn.ends_with("exr") || desc.fn.ends_with("hdr"));
-}
-
-[[nodiscard]] bool should_gamma_correct_for_display(const OutputDesc &desc, const Window *window) noexcept {
-    return window != nullptr || output_requires_gamma(desc);
 }
 
 }// namespace
@@ -152,20 +147,6 @@ void Pipeline::invalidate_dynamic_geometry() noexcept {
     activate_view_context(0u);
 }
 
-void Pipeline::rebuild_view_context_renderers() noexcept {
-    for (const auto &[view_id, context] : view_contexts_) {
-        (void)context;
-        if (!activate_view_context(view_id)) {
-            continue;
-        }
-        renderer().prepare_lights(scene_view_);
-        upload_scene_bindless_array();
-        compile();
-        invalidate();
-    }
-    activate_view_context(0u);
-}
-
 void Pipeline::init() noexcept {
     activate_global_context();
 }
@@ -192,26 +173,6 @@ void Pipeline::prepare(bool allocate_framebuffer_pixels) noexcept {
     }
 }
 
-void Pipeline::on_touch(ocarina::uint2 pos) noexcept {
-    Env::debugger().set_lower(pos);
-    auto *fb = renderer_.frame_buffer();
-    auto &buffer = fb->hit_buffer();
-    stream_ << fb->compute_hit(0, pos);
-    stream_ << fb->hit_buffer().download(0, 1);
-    stream_ << synchronize() << commit();
-    TriangleHit hit = buffer[0];
-    mark_selected(hit);
-}
-
-void Pipeline::mark_selected(TriangleHit hit) noexcept {
-    if (hit.is_miss()) {
-        ui().set_cur_node(scene_view_.light_manager().env_light());
-        return;
-    }
-    ShapeInstance *instance = scene_view_.get_instance(hit.inst_id);
-    ui().set_cur_node(instance);
-}
-
 void Pipeline::register_encoded_object(vision::EncodedObject *object) noexcept {
     if (std::find(encoded_objects.cbegin(), encoded_objects.cend(), object) != encoded_objects.cend()) {
         return;
@@ -225,36 +186,11 @@ void Pipeline::deregister_encoded_object(vision::EncodedObject *object) noexcept
     });
 }
 
-void Pipeline::offline_rendering() noexcept {
-    invalidate();
-}
-
-void Pipeline::save_result() noexcept {
-    OutputDesc desc = output_desc_;
-    vector<float4> vec;
-    vec.resize(pixel_num());
-    final_picture(desc, vec.data());
-    Image::save_image(Global::instance().scene_path() / desc.fn, PixelStorage::FLOAT4,
-                      resolution(), vec.data());
-    if (desc.save_exit) {
-        printf("VISION_RENDER_TIME_MS=%.2f\n", integrator()->render_time());
-        exit(0);
-    }
-    need_save_ = false;
-}
-
-void Pipeline::check_and_save() noexcept {
-    if ((frame_index() == output_desc_.spp && output_desc_.spp != 0) || need_save_) {
-        save_result();
-    }
-}
-
 void Pipeline::invalidate() noexcept {
     integrator()->invalidation();
     if (auto *fb = frame_buffer(); fb != nullptr && fb->enable_accumulation()) {
         stream_ << fb->clear_accumulation_history() << synchronize() << commit();
     }
-    total_time_ = 0;
 }
 
 void Pipeline::change_resolution(uint2 res) noexcept {
@@ -354,30 +290,11 @@ void Pipeline::upload_scene_bindless_array() noexcept {
     scene_view_.geometry().upload_bindless_array(stream());
 }
 
-void Pipeline::clear_geometry() noexcept {
-    activate_global_context();
-    scene_view_.geometry().clear();
-    scene_view_.clear_shapes();
-    scene_view_.geometry().data()->clear_meshes();
-}
-
 void Pipeline::upload_bindless_array() noexcept {
     ocarina::switch_profile::Scope profile{"bindless.upload", "upload"};
     activate_global_context();
     // Bindings are encoded on dispatch. Finish pending resource uploads here.
     stream_ << synchronize() << commit();
-}
-
-void Pipeline::deregister_buffer(handle_ty index) noexcept {
-    bindless_array_.remove_buffer(index);
-}
-
-void Pipeline::deregister_texture3d(handle_ty index) noexcept {
-    bindless_array_.remove_texture3d(index);
-}
-
-void Pipeline::deregister_texture2d(handle_ty index) noexcept {
-    bindless_array_.remove_texture2d(index);
 }
 
 void Pipeline::before_render() noexcept {
@@ -414,7 +331,7 @@ void Pipeline::upload_data() noexcept {
 
 void Pipeline::commit_command() noexcept {
     activate_global_context();
-    if (!linear_display_only_ && should_gamma_correct_for_display(output_desc_, window_) &&
+    if (!linear_display_only_ && output_requires_gamma(output_desc_) &&
         frame_buffer()->view_texture().valid()) {
         integrator()->submit_display_pass(stream_, renderer().frame_buffer()->gamma_correct());
     }
@@ -423,7 +340,7 @@ void Pipeline::commit_command() noexcept {
 }
 
 void Pipeline::display_linear(double dt) noexcept {
-    linear_display_only_ = !window_ && !need_save_ && !output_desc_.spp &&
+    linear_display_only_ = !output_desc_.spp &&
                            !frame_buffer()->has_custom_post_processing();
     display(dt);
     linear_display_only_ = false;
@@ -442,7 +359,6 @@ void Pipeline::display(double dt) noexcept {
         }
     }
     delta_time_ = dt;
-    total_time_ += dt;
     Clock clk;
     before_render();
     render(dt);
@@ -455,28 +371,14 @@ void Pipeline::display(double dt) noexcept {
     const uint log_words = poll_printer ? printer_counter_.read_after_sync() : 0u;
 #endif
     after_render();
-    double ms = clk.elapse_ms();
-    integrator()->accumulate_render_time(ms);
+    integrator()->set_cur_render_time(clk.elapse_ms());
 #if VISION_INTERACTIVE_AUX_WORK
     if (Env::valid_check() || log_words) stream_ << ocarina::gpu::retrieve_prints() << commit();
 #endif
 }
 
-void Pipeline::final_picture(const OutputDesc &desc, float4 *data) noexcept {
-    bool gamma = output_requires_gamma(desc);
-    if (window_ != nullptr) {
-        window_->download_background(data);
-    } else {
-        frame_buffer()->download_final_picture(data);
-    }
-    if (!gamma && should_gamma_correct_for_display(desc, window_)) {
-        auto func = [](float4 *ptr, size_t num) {
-            for (size_t i = 0; i < num; ++i) {
-                ptr[i] = srgb_to_linear(ptr[i]);
-            }
-        };
-        func(data, pixel_num());
-    }
+void Pipeline::final_picture(const OutputDesc &, float4 *data) noexcept {
+    frame_buffer()->download_final_picture(data);
 }
 
 }// namespace vision

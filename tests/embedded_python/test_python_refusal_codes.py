@@ -12,7 +12,7 @@ def test_python_refusal_codes_are_declared():
     undeclared = rejection_codes.python_refusal_codes() - rejection_codes.ALL
     assert not undeclared, (
         f"Python services refuse with codes that are not in rejection_codes.ALL: "
-        f"{sorted(undeclared)}; declare them in tests/tools/rejection_codes.py and the contract")
+        f"{sorted(undeclared)}; declare them in tests/embedded_python/rejection_codes.py and the contract")
 
 
 def test_the_document_codes_are_declared():

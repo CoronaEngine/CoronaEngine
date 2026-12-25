@@ -364,22 +364,6 @@ SP<Mesh> GeometryData::get_mesh(uint64_t hash) noexcept {
     return nullptr;
 }
 
-bool GeometryData::remove_mesh(uint64_t hash) noexcept {
-    for (auto iter = meshes_.cbegin();
-         iter != meshes_.cend(); ++iter) {
-        Mesh *mesh = *iter;
-        if (!mesh->deformable() && mesh->hash() == hash) {
-            meshes_.erase(iter);
-            break;
-        }
-    }
-    if (auto iter = mesh_map_.find(hash); iter != mesh_map_.cend()) {
-        mesh_map_.erase(iter);
-        return true;
-    }
-    return false;
-}
-
 void GeometryData::upload(Stream &stream) noexcept {
     CommandBatch ret;
     std::vector<std::pair<Mesh *, uint64_t>> pending;

@@ -22,7 +22,6 @@ FrameBuffer::FrameBuffer(const vision::FrameBufferDesc &desc)
       screen_window_(make_float2(-1.f), make_float2(1.f)),
       exposure_(desc["exposure"].as_float(1.f)),
       accumulation_(desc["accumulation"].as_bool(true)) {
-    visualizer_->init();
     update_screen_window();
     resize(resolution_);
 }
@@ -75,38 +74,6 @@ void FrameBuffer::init_hit_buffer() noexcept {
 void FrameBuffer::prepare_view_texture() {
     view_texture_ = device().create_texture2d(resolution().xy(), PixelStorage::FLOAT4,
                                               "FrameBuffer::view_texture_");
-}
-
-bool FrameBuffer::render_UI(Widgets *widgets) noexcept {
-    bool ret = widgets->use_folding_header(
-        ocarina::format("{} FrameBuffer", impl_type().data()),
-        [&] {
-            render_sub_UI(widgets);
-        });
-    ret |= visualizer_->render_UI(widgets);
-    return ret;
-}
-
-void FrameBuffer::render_sub_UI(Widgets *widgets) noexcept {
-    auto show_buffer = [&](Managed<float4> &buffer) {
-        if (buffer.device_buffer().size() == 0) {
-            return;
-        }
-        if (widgets->radio_button(buffer.name(), cur_view_ == buffer.name())) {
-            cur_view_ = buffer.name();
-        }
-    };
-    changed_ |= widgets->drag_float("exposure", &exposure_.hv(), 0.01f, 0.f, 10.f);
-    auto addr = reinterpret_cast<bool *>(&accumulation_.hv());
-    changed_ |= widgets->check_box("accumulation", addr);
-    if (rt_buffer_.device_buffer().size() != 0u) {
-        auto_manage_accumulation_buffer(accumulation_.hv());
-    }
-    tone_mapper_->render_UI(widgets);
-    for (auto iter = screen_buffers_.begin();
-         iter != screen_buffers_.end(); ++iter) {
-        show_buffer(*iter->second);
-    }
 }
 
 Float4 FrameBuffer::apply_exposure(const Float &exposure, const Float4 &input) const noexcept {
@@ -480,7 +447,6 @@ void FrameBuffer::unregister(const std::string &name) noexcept {
     if (iter == screen_buffers_.end()) {
         OC_ERROR("");
     }
-    if (cur_view_ == name) cur_view_ = final_result;
     screen_buffers_.erase(iter);
 }
 
@@ -492,17 +458,11 @@ uint FrameBuffer::pixel_index(uint2 pos) const noexcept {
     return pos.y * resolution().x + pos.x;
 }
 
-void FrameBuffer::fill_window_buffer(const GpuTexture2D &input) noexcept {
-    input.download_immediately(window_buffer_.data());
-    visualizer_->draw(window_buffer_.data());
-}
-
 void FrameBuffer::download_final_picture(float4 *data) const noexcept {
     view_texture_.download_immediately(data);
 }
 
 void FrameBuffer::resize(ocarina::uint2 res) noexcept {
-    window_buffer_.resize(res.x * res.y, make_float4(0.f));
     resolution_ = res;
 }
 
@@ -744,10 +704,6 @@ void FrameBuffer::after_render() noexcept {
     snapshot.upload_revision = data.instance_upload_revision();
     snapshot.visibility_revision = resource->visibility_revision();
     motion_history_valid_ = true;
-}
-
-const GpuBuffer<float4> &FrameBuffer::cur_screen_buffer() const noexcept {
-    return screen_buffers_.at(cur_view_)->device_buffer();
 }
 
 Float2 FrameBuffer::compute_motion_vec(const TSensor &camera, const Float2 &p_film,

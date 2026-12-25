@@ -45,7 +45,6 @@ void Integrator::invalidation() const noexcept {
     denoise_ms_ = 0.;
     cur_stage_profile_ = {};
     frame_index_ = 0u;
-    render_time_ = 0;
 }
 
 template<typename SF, typename SS>
@@ -78,7 +77,6 @@ SampledSpectrum IlluminationIntegrator::direct_lighting(const Interaction &it, c
     SampledSpectrum Ld = {swl.dimension(), 0.f};
     $if(!occluded && scatter_eval.valid() && ls.valid()) {
         Ld = ls.eval.L * scatter_eval.f * weight / ls.eval.pdf;
-        frame_buffer().visualizer()->condition_add_line_segment(it.pos, ls.p_light);
     };
     return Ld;
 }
@@ -251,25 +249,6 @@ CommandBatch IlluminationIntegrator::path_tracing(const PTParam &param, uint2 re
     }
     if (path_cost::enabled()) ret << path_cost::capture(path_work_counters_.view(), param.frame_index, res, "pt");
     return ret;
-}
-
-bool IlluminationIntegrator::render_UI(Widgets *widgets) noexcept {
-    bool open = widgets->use_folding_header(
-        ocarina::format("{} integrator", impl_type().data()),
-        [&] {
-            changed_ |= widgets->button_click("recompile", [&] {
-                //                MaterialRegistry::instance().remedy();
-                //                scene().fill_instances();
-                //                pipeline()->update_geometry();
-                compile();
-            });
-            changed_ |= widgets->input_uint_limit("max depth", &max_depth_.hv(), 0, 128, 1, 1);
-            changed_ |= widgets->input_uint_limit("min depth", &min_depth_.hv(), 0, 20, 1, 1);
-            changed_ |= widgets->drag_float("rr threshold", &rr_threshold_.hv(), 0.01, 0, 1);
-            render_sub_UI(widgets);
-        });
-    denoiser_->render_UI(widgets);
-    return open;
 }
 
 CommandBatch IlluminationIntegrator::denoise(RealTimeDenoiseInput &input) const noexcept {
@@ -510,12 +489,6 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                     capture.signal_hit_distance, length(it.pos - rs.origin()), relative_bounce, capture.signal_delta_only);
             };
         }
-        $if(bounces == 0) {
-            frame_buffer().visualizer()->condition_add_normal(it);
-        };
-
-        frame_buffer().visualizer()->condition_add_line_segment(rs.origin(), it.pos);
-
         $if(!it.has_material() && !it.has_phase()) {
             //todo remove no material mesh in non volumetric scene
             comment("process no material interaction for volumetric rendering");

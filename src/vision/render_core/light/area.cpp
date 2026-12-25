@@ -76,11 +76,6 @@ public:
         if (instance_inputs_.two_sided) desc.set_value("two_sided", true);
         return desc;
     }
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        IAreaLight::render_sub_UI(widgets);
-        changed_ |= widgets->check_box("two sided",
-                                       reinterpret_cast<bool *>(std::addressof(two_sided_.hv())));
-    }
     void init_geometry(const LightDesc &desc) {
         ShapeDesc sd;
         sd.sub_type = "quad";

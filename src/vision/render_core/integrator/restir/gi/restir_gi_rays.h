@@ -21,25 +21,6 @@ inline constexpr float NativeMaxRayTravel = 1e15f; // matched Config.h
     return select(abs(position) < (1.f / 16.f), position + fixed_offset, integer_position);
 }
 
-// The explicit event flag retains native ShadingData.computeNewRayOrigin's
-// reflection/view-side versus transmission/opposite-side distinction, including
-// shading-normal events whose direction crosses the geometric normal.
-[[nodiscard]] inline RayVar native_spawn_ray(const Interaction &it,
-                                             const Float3 &direction,
-                                             const Bool &transmission) noexcept {
-    Float3 face = it.ng * select(dot(it.ng, it.wo) >= 0.f, 1.f, -1.f);
-    face = select(transmission, -face, face);
-    return make_ray(native_offset_origin(it.pos, face), direction, NativeMaxRayTravel);
-}
-
-// Geometric-side overload for callers that have no BSDF event. Candidate PT
-// should use the explicit transmission overload above when its lobe is known.
-[[nodiscard]] inline RayVar native_spawn_ray(const Interaction &it,
-                                             const Float3 &direction) noexcept {
-    const Float3 face = it.ng * select(dot(it.ng, direction) > 0.f, 1.f, -1.f);
-    return make_ray(native_offset_origin(it.pos, face), direction, NativeMaxRayTravel);
-}
-
 // Native RtxdiApplicationBridge::setupVisibilityRay(surface,samplePosition):
 // choose the face side before offsetting, then recompute normalized direction
 // and subtract an absolute epsilon from the distance to the target.

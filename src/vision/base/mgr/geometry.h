@@ -92,7 +92,6 @@ public:
     [[nodiscard]] SP<const Mesh> get_mesh(uint64_t hash) const noexcept;
     [[nodiscard]] SP<Mesh> get_mesh(uint64_t hash) noexcept;
     [[nodiscard]] bool contain_mesh(uint64_t hash) noexcept;
-    bool remove_mesh(uint64_t hash) noexcept;
     void upload(Stream &stream) noexcept;
     void for_each_mesh(const std::function<void(Mesh *, uint)> &func) noexcept;
     void for_each_mesh(const std::function<void(const Mesh *, uint)> &func) const noexcept;

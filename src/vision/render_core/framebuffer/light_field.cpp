@@ -25,7 +25,6 @@ private:
 
     // ========== Shaders ==========
     // Shader declaration uses host types: Buffer<T>, host structs, float4x4
-    Shader<void(Buffer<RayData>, LenticularParams, LightFieldGeometry, float4x4)> generate_rays_;
     Shader<void(Buffer<float4>, Buffer<float4>, LenticularParams)> encode_;
     // compute_geom_lf_ now takes both current and previous l2w for motion vector computation
     Shader<void(GBufferParam, LenticularParams, LightFieldGeometry, float4x4, float4x4)> compute_geom_lf_;
@@ -115,7 +114,6 @@ public:
         compile_accumulation();
         compile_tone_mapping();
         compile_compute_geom_lf();
-        compile_generate_rays();
         compile_encode();
         compile_hit_lf();
     }
@@ -149,7 +147,7 @@ public:
             Uint k = dx % 3u;
             Uint y = dy;
 
-            // ----- Lenticular view selection (same as generate_rays) -----
+            // ----- Lenticular view selection -----
             Float D = 3.f * cast<float>(x) +
                       3.f * cast<float>(y) * tan(lent.angle) +
                       cast<float>(k) + lent.offset;
@@ -247,7 +245,7 @@ public:
             Uint y = pixel.y;
             Uint k = 1u;
 
-            // View ID (same as generate_rays)
+            // View ID (same as compute_geom_lf_)
             Float D = 3.f * cast<float>(x) +
                       3.f * cast<float>(y) * tan(lent.angle) +
                       cast<float>(k) + lent.offset;
@@ -284,96 +282,6 @@ public:
             hit_buffer.write(0, hit);
         };
         compute_hit_lf_ = device().compile(kernel, "lightfield_compute_hit");
-    }
-
-    void compile_generate_rays() noexcept {
-        // Kernel lambda uses DSL types: BufferVar<T>, Var<Struct>, Float4x4
-        // TODO : move this logic to custom_generate_ray
-        Kernel kernel = [&](BufferVar<RayData> rays,
-                            Var<LenticularParams> lent,
-                            Var<LightFieldGeometry> geom,
-                            Float4x4 l2w) {
-            Uint2 didx = dispatch_idx().xy();
-            Uint dx = didx.x;
-            Uint dy = didx.y;
-
-            // ===== 1. Decode subpixel index =====
-            Uint x = dx / 3u;
-            Uint k = dx % 3u;
-            Uint y = dy;
-
-            // ===== 2. Compute view ID (lenticular interlacing) =====
-            // From JS: getViewId(x, y, k)
-            // D = 3*x + 3*y*tan(angle) + k + offset
-            Float D = 3.f * cast<float>(x) +
-                      3.f * cast<float>(y) * tan(lent.angle) +
-                      cast<float>(k) + lent.offset;
-            // Use A = D - floor(D / pe) * pe to compute a positive modulus in [0, pe).
-            Float pe_val = lent.pe;
-            Float A = D - floor(D / pe_val) * pe_val;
-            Float num_views_f = lent.num_views;
-            Uint view_id = cast<uint>(floor(A / (pe_val / num_views_f)));
-            // Flip view ID: 0 -> N-1, 1 -> N-2, ..., N-1 -> 0
-            view_id = cast<uint>(num_views_f - 1.f) - view_id;
-
-            // ===== 3. Compute subpixel position on focal plane (local coords) =====
-            // From JS: getSubPixelPosition(x, y, k)
-            Float res_w_f = lent.res_w;
-            Float res_h_f = lent.res_h;
-            Float W_f = geom.W_f;
-            Float H_f = geom.H_f;
-
-            Float pw = W_f / res_w_f;// Pixel width
-            Float ph = H_f / res_h_f;// Pixel height
-
-            // Subpixel X offset (3 subpixels per pixel: R=0, G=1, B=2)
-            Float subpixel_offset = (cast<float>(k) + 0.5f) * (pw / 3.f);
-
-            // Local coordinates (focal plane at z=d_f, camera array plane at z=0)
-            // X: left to right, [-W_f/2, W_f/2]
-            // Y: top to bottom, [H_f/2, -H_f/2] (pixel y=0 at top)
-            Float focal_x = -W_f / 2.f + cast<float>(x) * pw + subpixel_offset;
-            Float focal_y = H_f / 2.f - (cast<float>(y) + 0.5f) * ph;
-            Float focal_z = geom.d_f;
-            Float3 focal_local = make_float3(focal_x, focal_y, focal_z);
-
-            // ===== 4. Compute camera position (local coords) =====
-            // From JS: camera array generation logic
-            Float array_angle_rad = radians(geom.array_angle_deg);
-            Float d_f = geom.d_f;
-
-            // Normalized position u in [0, 1]
-            Float u = select(num_views_f > 1.f,
-                             cast<float>(view_id) / (num_views_f - 1.f),
-                             0.5f);
-
-            // Angular offset: (u - 0.5) * array_angle
-            Float angle_i = (u - 0.5f) * array_angle_rad;
-
-            // Camera position (on z = d_f plane)
-            Float cam_x = d_f * tan(angle_i);
-            Float cam_y = 0.f;
-            Float cam_z = 0.f;
-            Float3 cam_local = make_float3(cam_x, cam_y, cam_z);
-
-            // ===== 5. Transform to world coordinates =====
-            Float3 focal_world = transform_point(l2w, focal_local);
-            Float3 cam_world = transform_point(l2w, cam_local);
-
-            // ===== 6. Compute ray =====
-            Float3 direction = normalize(focal_world - cam_world);
-
-            // ===== 7. Write to rays buffer =====
-            RayDataVar ray_data;
-            ray_data->set_origin(cam_world);
-            ray_data->set_direction(direction);
-            ray_data->set_ior(1.f);
-            ray_data->set_medium(InvalidUI32);
-
-            rays.write(dispatch_id(), ray_data);
-        };
-
-        generate_rays_ = device().compile(kernel, "lightfield_generate_rays");
     }
 
     void compile_encode() noexcept {
@@ -503,7 +411,7 @@ public:
                        res.x, res.y,
                        pixel_dispatch_dim().x, pixel_dispatch_dim().y,
                        subpixel_dispatch_dim().x, subpixel_dispatch_dim().y);
-        // Treat GUI resolution change as the final pixel resolution.
+        // Treat resolution change as the final pixel resolution.
         lenticular_.res_w = static_cast<float>(res.x);
         lenticular_.res_h = static_cast<float>(res.y);
         // The focal plane must match the final interlaced output/display panel.
@@ -622,24 +530,6 @@ public:
         return ret;
     }
 
-    /// Tone mapping for encoded image (uses pixel resolution)
-    [[nodiscard]] CommandBatch tone_mapping_encoded() const noexcept {
-        CommandBatch ret;
-        ret << tone_mapping_(encoded_buffer_.view(), view_texture_, exposure_.hv())
-                   .dispatch(pixel_dispatch_dim());
-        return ret;
-    }
-
-    /// Complete light field post-processing pipeline: encode -> tone_mapping
-    [[nodiscard]] CommandBatch post_render(uint frame_index) const noexcept {
-        CommandBatch ret;
-        // 1. Interlacing encode
-        ret << encode_lightfield();
-        // 2. Final presentation
-        ret << render_final(frame_index);
-        return ret;
-    }
-
     // ========== Virtual Overrides for Custom Post-Processing ==========
 
     /// Post-processing hook: perform interlacing encode after path tracing
@@ -663,11 +553,6 @@ public:
 
     /// Light field uses custom post-processing pipeline
     [[nodiscard]] bool has_custom_post_processing() const noexcept override { return true; }
-
-    /// Return encoded buffer for accumulation/tone_mapping
-    [[nodiscard]] BufferView<float4> post_processed_buffer() const noexcept override {
-        return encoded_buffer_.view();
-    }
 
     [[nodiscard]] BufferView<float4> display_source_buffer() const noexcept override {
         return enable_accumulation() ? encoded_accum_buffer_.view() : encoded_buffer_.view();
@@ -707,16 +592,6 @@ public:
         local_to_world_ = l2w;
     }
 
-    void set_lenticular_params(float pe, float angle, float offset,
-                               uint num_views, uint res_w, uint res_h) noexcept {
-        lenticular_.pe = pe;
-        lenticular_.angle = angle;
-        lenticular_.offset = offset;
-        lenticular_.num_views = num_views;
-        lenticular_.res_w = res_w;
-        lenticular_.res_h = res_h;
-    }
-
     void set_geometry(float d_f, float fov_h_deg, float aspect, float array_angle_deg) noexcept {
         geometry_.d_f = d_f;
         geometry_.fov_h_deg = fov_h_deg;
@@ -728,48 +603,6 @@ public:
     /// Get light field parameters (ILightFieldFrameBuffer interface)
     [[nodiscard]] const LenticularParams &lenticular_params() const noexcept override { return lenticular_; }
     [[nodiscard]] const LightFieldGeometry &geometry_params() const noexcept override { return geometry_; }
-
-    /// Get output resolution (pixel resolution, not subpixel)
-    [[nodiscard]] uint2 output_resolution() const noexcept {
-        return make_uint2(lenticular_.res_w, lenticular_.res_h);
-    }
-
-    // ========== UI ==========
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        FrameBuffer::render_sub_UI(widgets);
-        widgets->use_tree("LightField FrameBuffer", [&] {
-            // Lenticular parameters
-            widgets->use_tree("Lenticular Params", [&] {
-                changed_ |= widgets->drag_float("pe", &lenticular_.pe, 0.01f, 1.f, 100.f);
-                changed_ |= widgets->drag_float("angle", &lenticular_.angle, 0.001f, 0.f, 1.57f);
-                changed_ |= widgets->drag_float("offset", &lenticular_.offset, 0.1f, 0.f, 50.f);
-            });
-
-            // Geometry parameters
-            widgets->use_tree("Geometry", [&] {
-                changed_ |= widgets->drag_float("d_f", &geometry_.d_f, 0.1f, 1.f, 100.f);
-                changed_ |= widgets->drag_float("fov_h_deg", &geometry_.fov_h_deg, 1.f, 10.f, 120.f);
-                changed_ |= widgets->drag_float("aspect", &geometry_.aspect, 0.01f, 0.5f, 3.f);
-                changed_ |= widgets->drag_float("array_angle_deg", &geometry_.array_angle_deg, 1.f, 5.f, 90.f);
-
-                // Display derived parameters
-                widgets->text(ocarina::format("W_f: {:.3f}", geometry_.W_f));
-                widgets->text(ocarina::format("H_f: {:.3f}", geometry_.H_f));
-            });
-
-            // Statistics
-            widgets->use_tree("Stats", [&] {
-                widgets->text(ocarina::format("Pixels: {}x{} = {}",
-                                              lenticular_.res_w, lenticular_.res_h, total_pixels()));
-                widgets->text(ocarina::format("Subpixels: {} (rays)", total_subpixels()));
-                widgets->text(ocarina::format("Views: {}", lenticular_.num_views));
-            });
-
-            if (changed_) {
-                compute_derived_params();
-            }
-        });
-    }
 };
 
 }// namespace vision

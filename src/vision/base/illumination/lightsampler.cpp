@@ -15,11 +15,11 @@ LightSampler::LightSampler(const LightSamplerDesc &desc)
       env_prob_(ocarina::clamp(desc["env_prob"].as_float(0.5f), 0.01f, 0.99f)) {
 }
 
-const PolymorphicGUI<TLight> &LightSampler::lights() const noexcept {
+const TrackedPolymorphic<TLight> &LightSampler::lights() const noexcept {
     return light_manager_->lights();
 }
 
-PolymorphicGUI<TLight> &LightSampler::lights() noexcept {
+TrackedPolymorphic<TLight> &LightSampler::lights() noexcept {
     return light_manager_->lights();
 }
 
@@ -72,18 +72,6 @@ void LightSampler::prepare() noexcept {
 
 void LightSampler::update_device_data() const noexcept {
     light_manager_->upload_immediately();
-}
-
-bool LightSampler::render_UI(Widgets *widgets) noexcept {
-    bool open = widgets->use_folding_header(
-        ocarina::format("{} light sampler", impl_type().data()),
-        [&] {
-            widgets->check_box("env_separate", &env_separate_);
-            widgets->drag_float("env_prob", &env_prob_, 0.01, 0.01, 0.99);
-            render_sub_UI(widgets);
-            lights().render_UI(widgets);
-        });
-    return open;
 }
 
 Uint LightSampler::extract_light_index(const vision::Interaction &it) const noexcept {
@@ -257,27 +245,6 @@ LightEval LightSampler::evaluate_hit_wi(const LightSampleContext &p_ref, const I
     return ret;
 }
 
-LightEval LightSampler::evaluate_hit_point(const LightSampleContext &p_ref, const Interaction &it,
-                                           const Float &pdf_wi,
-                                           const SampledWavelengths &swl,
-                                           Float *light_pdf_point, LightEvalMode mode) const noexcept {
-    LightEval ret = LightEval{swl.dimension()};
-    Uint light_idx = extract_light_index(it);
-    dispatch_light(it.light_id(), [&](const Light *light) {
-        if (!light->match(LightType::Area)) {
-            return;
-        }
-        LightEvalContext p_light{it};
-        ret = light->evaluate_point(p_ref, p_light, pdf_wi, swl, mode);
-        if (light_pdf_point) {
-            Float prim_pmf = light->PMF(it.prim_id);
-            Float light_pmf = PMF(p_ref, light_idx);
-            *light_pdf_point = p_light.PDF_pos * prim_pmf * light_pmf;
-        }
-    });
-    return ret;
-}
-
 LightEval LightSampler::evaluate_miss_wi(const LightSampleContext &p_ref, const Float3 &wi,
                                          const SampledWavelengths &swl, LightEvalMode mode) const noexcept {
     LightEvalContext p_light{p_ref.pos + wi};
@@ -290,20 +257,35 @@ LightEval LightSampler::evaluate_miss_wi(const LightSampleContext &p_ref, const 
     return ret;
 }
 
-LightEval LightSampler::evaluate_miss_point(const LightSampleContext &p_ref, const Float3 &wi,
-                                            const Float &pdf_wi, const SampledWavelengths &swl,
-                                            Float *light_pdf_point, LightEvalMode mode) const noexcept {
-    LightEvalContext p_light{p_ref.pos + wi};
-    LightEval ret{swl.dimension()};
-    dispatch_environment([&](const Environment *env) {
-        ret = env->evaluate_wi(p_ref, p_light, swl, mode);
-    });
-    Float light_pmf = PMF(p_ref, env_index());
-    if (light_pdf_point) {
-        *light_pdf_point = ret.pdf * light_pmf;
-    }
-    ret.pdf = pdf_wi;
-    return ret;
+ConditionalLightSample LightSampler::evaluate_hit_point(const Float3 &receiver, const LightEvalContext &point,
+                                                        const Float3 &emission, const Bool &two_sided) noexcept {
+    ConditionalLightSample sample;
+    const Float3 to_light = point.pos - receiver;
+    $if((dot(to_light, point.ng) < 0.f) || two_sided) {
+        const Float pdf = vision::PDF_wi(point.PDF_pos, point.ng, receiver - point.pos);
+        $if(pdf > 0.f && !ocarina::isnan(pdf) && !ocarina::isinf(pdf)) {
+            sample.distance = length(to_light);
+            sample.direction = to_light / sample.distance;
+            sample.target = point.pos;
+            sample.radiance = emission / pdf;
+            sample.pdf = pdf;
+        };
+    };
+    return sample;
+}
+
+ConditionalLightSample LightSampler::evaluate_miss_point(const LightEvalContext &point, const Float3 &emission,
+                                                         float ray_distance) noexcept {
+    ConditionalLightSample sample;
+    const Float pdf = point.PDF_pos;
+    $if(pdf > 0.f && !ocarina::isnan(pdf) && !ocarina::isinf(pdf)) {
+        sample.direction = point.pos;
+        sample.distance = ray_distance;
+        sample.infinite = true;
+        sample.pdf = pdf;
+        sample.radiance = emission / pdf;
+    };
+    return sample;
 }
 
 void LightSampler::dispatch_environment(const std::function<void(const Environment *)> &func) const noexcept {

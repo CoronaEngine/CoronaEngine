@@ -112,7 +112,7 @@ PassShader compile_pack(Device &device) {
         guide.specular_factor = std::as_const(p.external.guide).load_as<float4>(field_bytes * ulong(4) + element_offset);
         pack_valid_pixel(p, guide, index, position, Float2{make_float2(-1.f)});
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-Pack");
+    return device.compile(kernel, "REBLUR-EDSL-Pack");
 }
 
 PassShader compile_unpack(Device &device, bool compact_guide) {
@@ -171,7 +171,7 @@ PassShader compile_unpack(Device &device, bool compact_guide) {
             };
         };
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack");
+    return device.compile(kernel, "REBLUR-EDSL-Unpack");
     };
     return compact_guide ? compile.operator()<true>() : compile.operator()<false>();
 }
@@ -294,19 +294,19 @@ ComposingUnpackShader compile_unpack_and_compose(Device &device, bool compact_gu
         Kernel kernel = [](Var<Dispatch> p, Var<ComposeParam> composition) {
             emit_composing_unpack<true>(p, composition);
         };
-        return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack");
+        return device.compile(kernel, "REBLUR-EDSL-Unpack");
     }
     Kernel kernel = [](Var<Dispatch> p, Var<ComposeParam> composition) {
         emit_composing_unpack<false>(p, composition);
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack");
+    return device.compile(kernel, "REBLUR-EDSL-Unpack");
 }
 
 RestirUnpackShader compile_unpack_restir(Device &device) {
     Kernel kernel = [](Var<Dispatch> p, Var<RestirComposeParam> composition) {
         emit_composing_unpack<true>(p, composition);
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack-ComposeStablePlanes");
+    return device.compile(kernel, "REBLUR-EDSL-Unpack-ComposeStablePlanes");
 }
 
 BatchedUnpackShader compile_unpack_batch(Device &device) {
@@ -355,6 +355,6 @@ BatchedUnpackShader compile_unpack_batch(Device &device) {
         }
         composition.output.write(index, make_float4(total, 1.f));
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-Unpack-BatchCompose");
+    return device.compile(kernel, "REBLUR-EDSL-Unpack-BatchCompose");
 }
 } // namespace vision::reblur::edsl

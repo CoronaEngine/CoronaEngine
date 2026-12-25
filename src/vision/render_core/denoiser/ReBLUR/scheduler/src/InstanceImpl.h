@@ -2,17 +2,17 @@
 
 #include <cstring> // memset
 
-#include "NRD.h"
+#include "ReblurScheduler.h"
 
-typedef nrd::AllocationCallbacks AllocationCallbacks;
+typedef reblur_cpu::AllocationCallbacks AllocationCallbacks;
 #include "StdAllocator.h"
 
 #include "Timer.h"
 #include "ml.h"
 #include "ml.hlsli"
 
-#define _NRD_STRINGIFY(s) #s
-#define NRD_STRINGIFY(s) _NRD_STRINGIFY(s)
+#define REBLUR_STRINGIFY_IMPL(s) #s
+#define REBLUR_STRINGIFY(s) REBLUR_STRINGIFY_IMPL(s)
 
 // CPU scheduling only: shaders are supplied by Corona's EDSL implementation.
 #define GET_DXBC_SHADER_DESC(shaderName) {}
@@ -35,10 +35,10 @@ typedef nrd::AllocationCallbacks AllocationCallbacks;
         GET_DXBC_SHADER_DESC(shaderName), GET_DXIL_SHADER_DESC(shaderName), GET_SPIRV_SHADER_DESC(shaderName))
 
 #define PushPass(passName) \
-    _PushPass(NRD_STRINGIFY(DENOISER_NAME) " - " passName)
+    _PushPass(REBLUR_STRINGIFY(DENOISER_NAME) " - " passName)
 
 // TODO: rework is needed, but still better than copy-pasting
-#define NRD_DECLARE_DIMS \
+#define REBLUR_DECLARE_DIMS \
     [[maybe_unused]] uint16_t resourceW = m_CommonSettings.resourceSize[0]; \
     [[maybe_unused]] uint16_t resourceH = m_CommonSettings.resourceSize[1]; \
     [[maybe_unused]] uint16_t resourceWprev = m_CommonSettings.resourceSizePrev[0]; \
@@ -55,24 +55,24 @@ typedef nrd::AllocationCallbacks AllocationCallbacks;
 
 // Macro magic for shared headers
 // IMPORTANT: do not use "float3" constants because of sizeof( ml::float3 ) = 16!
-#define NRD_CONSTANTS_START( name ) struct name {
-#define NRD_CONSTANT( type, name ) type name;
-#define NRD_CONSTANTS_END };
+#define REBLUR_CONSTANTS_START( name ) struct name {
+#define REBLUR_CONSTANT( type, name ) type name;
+#define REBLUR_CONSTANTS_END };
 
-#define NRD_INPUTS_START
-#define NRD_INPUT(...)
-#define NRD_INPUTS_END
-#define NRD_OUTPUTS_START
-#define NRD_OUTPUT(...)
-#define NRD_OUTPUTS_END
-#define NRD_SAMPLERS_START
-#define NRD_SAMPLER(...)
-#define NRD_SAMPLERS_END
+#define REBLUR_INPUTS_START
+#define REBLUR_INPUT(...)
+#define REBLUR_INPUTS_END
+#define REBLUR_OUTPUTS_START
+#define REBLUR_OUTPUT(...)
+#define REBLUR_OUTPUTS_END
+#define REBLUR_SAMPLERS_START
+#define REBLUR_SAMPLER(...)
+#define REBLUR_SAMPLERS_END
 
 typedef uint32_t uint;
 
 // Implementation
-namespace nrd
+namespace reblur_cpu
 {
     constexpr uint16_t PERMANENT_POOL_START = 1000;
     constexpr uint16_t TRANSIENT_POOL_START = 2000;

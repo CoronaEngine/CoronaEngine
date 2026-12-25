@@ -10,7 +10,7 @@ using ViewZImage = Image<float, Format::R32Float>;
 using TileImage = Image<float, Format::R8Unorm>;
 
 inline Float spatial_angle(Float cosine) {
-    // Math::AcosApprox from the MathLib version used by NRD 4.14.3.
+    // Math::AcosApprox from the MathLib version used by the 4.14.3 reference.
     return 1.4142135623730950488f * sqrt(saturate(1.f - cosine));
 }
 
@@ -19,7 +19,7 @@ inline Float in_screen_weight(Float2 uv) {
 }
 
 inline Float2 viewport_uv(const Var<SharedConstants> &c, Float2 uv) {
-    // NRD_USE_DENANIFICATION=1, NRD_USE_VIEWPORT_OFFSET=0.
+    // Clamp to the last pixel center of the zero-origin viewport.
     return min(uv * c.gResolutionScale, c.gResolutionScale - .5f * c.gResourceSizeInv);
 }
 
@@ -117,7 +117,7 @@ inline Float accumulated_fade(const Var<SharedConstants> &c, Float count) {
     return saturate((count - a) / (b - a));
 }
 
-// g_Special8 from NRD Common.hlsli. The third component is the Gaussian radius.
+// g_Special8 from the reference Common.hlsli. The third component is the Gaussian radius.
 constexpr std::array<float3, 8> spatial_taps{{
     {-1.f, 0.f, 1.f}, {0.f, 1.f, 1.f}, {1.f, 0.f, 1.f}, {0.f, -1.f, 1.f},
     {-.3535533905932738f, .3535533905932738f, .5f},
@@ -375,7 +375,7 @@ PassShader compile_classify(Device &device) {
             TileImage{p.outputs.t0}.write_in_bounds(make_int2(tile), (total == 256u).cast<float>());
         };
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-ClassifyTiles");
+    return device.compile(kernel, "REBLUR-EDSL-ClassifyTiles");
 }
 
 PassShader compile_reconstruction(Device &device, bool is_5x5) {
@@ -480,7 +480,7 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
             };
         }
     };
-    return device.compile(kernel, is_5x5 ? "NRD-EDSL-REBLUR-HitDistReconstruction5x5" : "NRD-EDSL-REBLUR-HitDistReconstruction3x3");
+    return device.compile(kernel, is_5x5 ? "REBLUR-EDSL-HitDistReconstruction5x5" : "REBLUR-EDSL-HitDistReconstruction3x3");
 }
 
 PassShader compile_prepass(Device &device) {
@@ -491,7 +491,7 @@ PassShader compile_prepass(Device &device) {
         configure_block(8u, 16u);
         spatial_filter(p, 0u, true, prepass_probe);
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-PrePass", uniform_pass_options);
+    return device.compile(kernel, "REBLUR-EDSL-PrePass", uniform_pass_options);
 }
 
 PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) {
@@ -499,8 +499,8 @@ PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) 
         configure_block(8u, 16u);
         spatial_filter(p, post ? 2u : 1u, temporal_stabilization);
     };
-    const char *name = post ? (temporal_stabilization ? "NRD-EDSL-REBLUR-PostBlur" : "NRD-EDSL-REBLUR-PostBlurNoTS")
-                            : "NRD-EDSL-REBLUR-Blur";
+    const char *name = post ? (temporal_stabilization ? "REBLUR-EDSL-PostBlur" : "REBLUR-EDSL-PostBlurNoTS")
+                            : "REBLUR-EDSL-Blur";
     return device.compile(kernel, name, uniform_pass_options);
 }
 } // namespace vision::reblur::edsl

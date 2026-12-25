@@ -4,7 +4,6 @@
 
 #include "base/sensor/photosensory.h"
 #include "base/mgr/pipeline.h"
-#include "window/GUI/widgets.h"
 
 namespace vision {
 class ThinLensCamera : public Sensor {
@@ -20,13 +19,6 @@ public:
           lens_radius_(desc["lens_radius"].as_float(0.f)) {
     }
     OC_ENCODABLE_FUNC(Sensor, focal_distance_, lens_radius_)
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        Sensor::render_sub_UI(widgets);
-        changed_ |= widgets->drag_float("lens radius", addressof(lens_radius_.hv()),
-                                        0.005, 0, 0.5);
-        changed_ |= widgets->drag_float("focal distance", addressof(focal_distance_.hv()),
-                                        0.05, 0, 10000);
-    }
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] float focal_distance() const noexcept { return focal_distance_.hv(); }
     [[nodiscard]] float lens_radius() const noexcept { return lens_radius_.hv(); }

@@ -70,7 +70,7 @@ auto temporal_sample_custom(const I &image, Float2 sample_uv, Float2 rect_size, 
     Float2 origin = sample_origin ? Float2{*sample_origin} : floor(ocarina::fma(sample_uv, rect_size, make_float2(-.5f)));
     Float2 center = origin + .5f;
     Float2 f = saturate(ocarina::fma(sample_uv, rect_size, make_float2(-.5f) - origin));
-    // Original _Init: NRD_CATROM_SHARPNESS == 0.5, then select the custom
+    // Use Catmull-Rom sharpness 0.5, then select the custom
     // bilinear weights and coordinates without a divergent sampling branch.
     Float2 w0 = f * ocarina::fma(f, -.5f * f + 1.f, make_float2(-.5f));
     Float2 w1 = ocarina::fma(f, f * (1.5f * f - 2.5f), make_float2(1.f));
@@ -704,7 +704,7 @@ PassShader compile_temporal(Device &device) {
             };
         }
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalAccumulation", uniform_pass_options);
+    return device.compile(kernel, "REBLUR-EDSL-TemporalAccumulation", uniform_pass_options);
 }
 
 PassShader compile_stabilization(Device &device, bool has_base_color_metalness) {
@@ -919,6 +919,6 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         }
 
     };
-    return device.compile(kernel, "NRD-EDSL-REBLUR-TemporalStabilization", uniform_pass_options);
+    return device.compile(kernel, "REBLUR-EDSL-TemporalStabilization", uniform_pass_options);
 }
 }
