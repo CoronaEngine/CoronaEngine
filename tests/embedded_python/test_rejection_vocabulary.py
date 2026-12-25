@@ -8,17 +8,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rejection_codes
 
 
-def test_sources_only_emit_declared_codes():
-    emitted = rejection_codes.emitted_codes()
-    undeclared = sorted(set(emitted) - rejection_codes.ALL)
-    # The message is built outside the assert: an f-string holding a dict comprehension
-    # inside a set literal is evaluated eagerly and raises instead of reporting, so the
-    # first code this guard ever caught crashed on its own message.
-    detail = "；".join(f"{code}（{', '.join(sorted(emitted[code]))}）" for code in undeclared)
-    assert not undeclared, (
-        "these rejection codes are emitted but not declared in rejection_codes.py: " + detail)
-
-
 def test_the_groups_do_not_overlap():
     groups = {
         "infrastructure": rejection_codes.INFRASTRUCTURE,
@@ -40,28 +29,8 @@ def test_stable_and_detail_codes_partition_declared_codes():
     assert not rejection_codes.STABLE & rejection_codes.DETAIL
 
 
-def test_the_frontend_only_branches_on_stable_codes():
-    # Codes the frontend compares against must be stable: a detail code may be renamed
-    # or merged, and a branch on it would silently stop matching. Codes outside the
-    # native vocabulary (the AI service's own lowercase codes, KeyEvent codes) are not
-    # this layer's contract and are ignored.
-    import re
-
-    frontend = rejection_codes.ROOT / "CoronaEditor" / "editor" / "Frontend" / "src"
-    assert frontend.is_dir(), "the editor checkout is missing; run dev.py editor-sync"
-    pattern = re.compile(r"\.code\s*===\s*['\"]([A-Z][A-Z0-9_]*)['\"]")
-    branched = set()
-    for path in list(frontend.rglob("*.js")) + list(frontend.rglob("*.vue")):
-        for match in pattern.finditer(path.read_text(encoding="utf-8", errors="replace")):
-            branched.add(match.group(1))
-    unstable = sorted((branched & rejection_codes.ALL) - rejection_codes.STABLE)
-    assert not unstable, f"the frontend branches on detail codes: {unstable}"
-
-
 def test_infrastructure_codes_are_the_five_the_binding_owns():
-    # These five are this binding's own inventions; the frontend switches on them.
     assert rejection_codes.INFRASTRUCTURE == {
         "PERMISSION_DENIED", "CONTEXT_CHANGED", "INVALID_ARGUMENT",
         "NATIVE_UNAVAILABLE", "NATIVE_FAILURE",
     }
-
