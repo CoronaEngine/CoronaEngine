@@ -4,7 +4,7 @@
 
 - [WindowSystem](../ui/window_system.cpp) 负责 SDL 窗口、焦点、输入捕获、文本输入和系统消息。模块名 `corona::system::ui`、系统名 `UI`、`kSystemUi` 与 `pump_ui()` 保持兼容。
 - [HtmlSystem](html_system.cpp) 订阅窗口事件，管理页面、输入和 CEF 唤醒，向通用图像通道发布绑定。`corona::html` 也能单独运行。
-- [OpticsSystem](../../systems/optics/optics_system.cpp) 管理相机目标、视口和跟随相机的叠加层，发布带有 GPU 完成信号的图像。
+- [OpticsSystem](../../systems/optics/optics_system.cpp) 管理相机目标和视口，发布 Vision 渲染的场景图像及其 GPU 完成信号。
 - [DisplaySystem](../../systems/display/display_system.cpp) 独立订阅窗口与图层绑定，在 SystemsThread 上按图像描述合成和呈现。
 - [Host](../host_modules.cpp) 选择前端入口、Editor 或 Player 的原生调用权限和 RPC 配置，注册所需系统。所有窗口共用这套应用策略，分别持有浏览器实例。
 
@@ -33,7 +33,7 @@
 3. [窗口事件](../../systems/common/window/window_events.h) 只在窗口所属线程分发。每次 SDL 等待前由观察者缩短等待上限并注册唤醒，每批输入之后推进服务和反馈。Windows 上先确认唤醒再领取事件，其他平台在主线程推进 CEF 消息循环。
 4. [图层绑定](../../systems/common/image/presentation_events.h) 携带窗口代次、槽位、绑定版本、源弱引用、顺序和放置策略。空源表示解绑。每窗有两个通用槽，默认相机使用第一槽，HTML 使用第二槽。Display 在窗口注册成功后应用每槽最高版本，仅在对应图像成功呈现时确认首帧。
 5. 默认相机跟随主窗口。引擎内部可用 `OpticsSystem::set_camera_window(camera, key)` 指向副窗，传入空键解除绑定。关闭副窗后，迟到的相机命令无法重新绑定旧窗口。
-6. 页面与相机可以独立存在。页面的 `PET_POPUP` 在 HTML 线程合入底图。相机只发布最终 GPU 图像，相机截图在相机叠加完成后、窗口合成前获取。
+6. 页面与相机可以独立存在。页面的 `PET_POPUP` 在 HTML 线程合入底图。相机截图和图像发布共用 Vision 的最终输出。窗口合成发生在此之后，因此相机截图不包含 HTML 页面。
 
 ## CPU 帧与图像读取
 
@@ -133,7 +133,7 @@ api['camera.set_active'](scene, camera)
 
 ## 回归验证
 
-`VisionWindowRoutingTests` 验证主窗默认路由、副窗显式路由、视口和窗口代次。`VisionWindowOutputTests` 用模拟的窗口事件驱动真实 Vision 和 GPU 读取，检查叠加和截图的先后、调整尺寸时绑定不变，以及解绑后的离屏截图。
+`VisionWindowRoutingTests` 验证主窗默认路由、副窗显式路由、视口和窗口代次。`VisionWindowOutputTests` 用模拟的窗口事件驱动真实 Vision 和 GPU 读取，检查相机截图与发布图像的像素一致性、调整尺寸时绑定不变，以及解绑后的离屏截图。
 
 `UiMultiSurfaceSmoke-layer-matrix` 在两种输出编码下检查 CPU 与 GPU 两层的四种组合。`UiMultiSurfaceSmoke-layer-lifecycle` 覆盖绑定替换、清空和首帧回执。[基线工具](../../../tests/integration/display_baseline.py) 可以重复采集纯场景、纯页面、混合与呈现缓存四个场景，使用 `--reference` 对照像素、上传、合成与呈现次数。
 

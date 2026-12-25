@@ -2025,8 +2025,6 @@ void GeometrySystem::on_evict_requested(std::uintptr_t scene, std::uintptr_t act
     rec.scene     = scene;
     rec.actor     = actor;
     rec.model_path    = actor_path->value;
-    const auto* follow_camera = Corona::find_follow_camera(actor);
-    rec.follow_camera = follow_camera != nullptr && follow_camera->enabled;
     rec.profile_handles = actor_read_profiles->handles;
 
     // 遍历 profiles 收集 geometry_handles / resource_ids / transform / 运行时标志
@@ -2121,11 +2119,11 @@ void GeometrySystem::on_evict_requested(std::uintptr_t scene, std::uintptr_t act
 
     CFW_LOG_NOTICE("[GeometrySystem] Actor {} evicted: cached stream record "
                    "({} profiles, {} geometries, {} resource_ids, path={}, "
-                   "body_type={}, optics_visible={}, follow_camera={})",
+                   "body_type={}, optics_visible={})",
                    actor,
                    rec.profile_handles.size(), rec.geometry_handles.size(),
                    rec.resource_ids.size(), rec.model_path.string(),
-                   body_type_to_string(rec.body_type), rec.optics_visible, rec.follow_camera);
+                   body_type_to_string(rec.body_type), rec.optics_visible);
 
     lock.unlock();
 }
@@ -2153,10 +2151,10 @@ void GeometrySystem::on_restore_requested(std::uintptr_t scene, std::uintptr_t a
         model_path = rec->model_path;
         CFW_LOG_NOTICE("[GeometrySystem] Restoring actor {} from cache: "
                        "path={}, profiles={}, geometries={}, resource_ids={}, "
-                       "follow_camera={}, body_type={}, optics_visible={}, priority={}",
+                       "body_type={}, optics_visible={}, priority={}",
                        actor, model_path.string(),
                        rec->profile_handles.size(), rec->geometry_handles.size(),
-                       rec->resource_ids.size(), rec->follow_camera,
+                       rec->resource_ids.size(),
                        body_type_to_string(rec->body_type), rec->optics_visible, rec->priority);
     } else {
         // 缓存未命中：回退到从 ActorDevice 读取 model_path
@@ -3399,7 +3397,7 @@ void GeometrySystem::reconcile_lod_residency() {
     std::vector<GeometrySystem::LodBudgetEntry> lod_budget_entries;
 
     // ---- 共享实例资产：集合式 LOD 驻留 ----
-    // 需求集合 = 本帧各实例（主视图 / 跟随相机）实际选中的 LOD 并集，由渲染
+    // 需求集合 = 本帧各视图中各实例实际选中的 LOD 并集，由渲染
     // 线程在 select_render_buffers_for_instance 中写入
     // frame_demand_mask。这里只做两件事：
     //   1) 为并集里尚未驻留的级发起异步构建；

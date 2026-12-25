@@ -92,9 +92,6 @@ Ecs::ModelPath* find_model_path(EntityId handle) {
 Ecs::Profiles* find_profiles(EntityId handle) {
     return Ecs::try_get<Ecs::Profiles>(handle);
 }
-Ecs::FollowCamera* find_follow_camera(EntityId handle) {
-    return Ecs::try_get<Ecs::FollowCamera>(handle);
-}
 
 std::vector<std::uintptr_t> SharedDataHub::resolve_actor_geometry_handles(
     EntityId actor_handle) {
@@ -739,19 +736,6 @@ void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
 
 std::vector<CameraReleaseCommand> SharedDataHub::drain_camera_releases() {
     return camera_releases_.drain();
-}
-
-
-
-ViewportUiState SharedDataHub::viewport_ui_state(EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
-    const auto it = viewport_ui_states_.find(camera_handle);
-    if (it != viewport_ui_states_.end()) {
-        return it->second;
-    }
-    ViewportUiState state;
-    state.camera_handle = camera_handle;
-    return state;
 }
 
 }  // namespace Corona

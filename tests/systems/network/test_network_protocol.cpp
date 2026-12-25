@@ -927,23 +927,6 @@ void test_network_system_repeated_start_preserves_active_role() {
     sys.stop_session();
 }
 
-
-void test_actor_device_follow_camera_defaults_false_and_round_trips() {
-    auto& hub = Corona::SharedDataHub::instance();
-
-    auto actor = Corona::Ecs::create_actor_entity(Corona::Ecs::CreateActorPayload{});
-
-    auto* follow = Corona::find_follow_camera(actor);
-    expect_true(follow != nullptr, "new actor has a follow-camera component");
-    if (follow) {
-        expect_true(!follow->enabled, "actor follow-camera flag defaults to false");
-        follow->enabled = true;
-        expect_true(Corona::find_follow_camera(actor)->enabled, "actor follow-camera flag round trips");
-    }
-
-    Corona::Ecs::destroy(actor);
-}
-
 void test_actor_metadata_guid_round_trips_and_clears() {
     auto& hub = Corona::SharedDataHub::instance();
 
@@ -1509,7 +1492,6 @@ int main() {
     test_project_relative_path_uses_utf8_for_non_ascii_segments();
     test_network_system_session_role_defaults_to_none();
     test_network_system_repeated_start_preserves_active_role();
-    test_actor_device_follow_camera_defaults_false_and_round_trips();
     test_actor_metadata_guid_round_trips_and_clears();
     test_actor_metadata_handle_cleanup_removes_guid();
     test_network_identity_registry_resolves_actor_components();

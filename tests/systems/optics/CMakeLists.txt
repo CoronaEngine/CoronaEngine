@@ -144,16 +144,6 @@ target_link_libraries(corona_optics_storage_snapshot_tests PRIVATE corona::engin
 add_test(NAME OpticsStorageSnapshotTests
          COMMAND corona_optics_storage_snapshot_tests)
 
-add_executable(corona_optics_debug_label_tests
-    test_optics_debug_labels.cpp
-)
-target_include_directories(corona_optics_debug_label_tests
-    PRIVATE
-        ${PROJECT_SOURCE_DIR}/src/systems/optics
-)
-add_test(NAME OpticsDebugLabelTests
-         COMMAND corona_optics_debug_label_tests)
-
 add_executable(corona_diagnostic_env_tests
     test_diagnostic_env.cpp
 )

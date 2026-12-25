@@ -345,7 +345,6 @@ struct ActorDevice {
     // profile 列表已迁到 Ecs::Profiles 组件。
     // 磁盘路径已迁到 Ecs::ModelPath 组件。
     Resource::ModelImportOptions model_import_options;
-    // follow_camera 已迁到 Ecs::FollowCamera 组件。
     // pinned 已迁到 Ecs::StreamingPolicy 组件。
 };
 
@@ -771,27 +770,6 @@ struct CameraReleaseKey {
     }
 };
 
-enum class ViewportUiMode : std::uint8_t {
-    Flat2D,
-    Stereo3D,
-};
-
-struct ViewportUiCalibration {
-    float lenticular_pitch{19.1849f};
-    float slant_angle_radians{0.2333f};
-    float phase_offset{10.0f};
-    std::array<float, 3> rgb_subpixel_offsets{0.0f, 1.0f / 3.0f, 2.0f / 3.0f};
-    std::uint32_t display_width{1920};
-    std::uint32_t display_height{1080};
-    float parallax_scale{19.1849f};
-};
-
-struct ViewportUiState {
-    EntityId camera_handle{};
-    ViewportUiMode mode{ViewportUiMode::Flat2D};
-    ViewportUiCalibration calibration{};
-};
-
 struct VisionDisplayProfile {
     float exposure_gain;
     float minimum_auto_gain;
@@ -860,9 +838,6 @@ struct ImageDevice {
 
 /// 便捷：按句柄取 Profiles 组件（无锁）。
 [[nodiscard]] Ecs::Profiles* find_profiles(EntityId handle);
-
-/// 便捷：按句柄取 FollowCamera 组件（无锁）。
-[[nodiscard]] Ecs::FollowCamera* find_follow_camera(EntityId handle);
 
 /// 便捷：按句柄取 ModelTransform 组件（无锁）。
 [[nodiscard]] ModelTransform* find_transform(EntityId handle);
@@ -1058,8 +1033,6 @@ class SharedDataHub {
     void clear_camera_state_updates(EntityId camera_handle);
     void enqueue_camera_release(CameraReleaseCommand command);
     std::vector<CameraReleaseCommand> drain_camera_releases();
-    [[nodiscard]] ViewportUiState viewport_ui_state(EntityId camera_handle) const;
-    /// 远端 CEF 重构引入：直接写/清 session store 里的指针状态
 
    private:
     mutable std::mutex actor_metadata_mutex_;
@@ -1095,8 +1068,6 @@ class SharedDataHub {
     Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
                           Kernel::CoalescePolicy::Fifo>
         camera_releases_;
-    mutable std::mutex viewport_ui_mutex_;
-    std::unordered_map<EntityId, ViewportUiState> viewport_ui_states_;
 };
 
 }  // namespace Corona

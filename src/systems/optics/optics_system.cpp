@@ -7,7 +7,6 @@
 #include <utils/scene_path_key.h>
 #include <diagnostics/thread_phase.h>
 #include <horizon/core/logging.h>
-#include <kernel/core/kernel_context.h>
 #include <kernel/event/i_event_stream.h>
 #include <resource/resource_manager.h>
 #include <resource/types/image.h>
@@ -15,9 +14,7 @@
 #include <ecs/structural_commands.h>
 #include <core/shared_data_hub.h>
 #include <core/gpu_audit.h>
-#include <systems/geometry/geometry_system.h>
 #include <systems/optics/optics_system.h>
-
 
 #include <array>
 #include <atomic>
@@ -50,14 +47,9 @@
 #include <utility>
 #include <vector>
 
-#include "follow_camera.h"
-#include "hardware.h"
 #include "../common/shader_layouts.h"
 #include "dsl/api/shader.h"
 #include OCARINA_SHADER(shaders/image_readback.comp.glsl)
-#include OCARINA_SHADER(shaders/optics_ui_warp.comp.glsl)
-#include OCARINA_SHADER(shaders/optics_composite.comp.glsl)
-#include "optics_debug_labels.h"
 #include "../common/diagnostic_env.h"
 #include "../common/vision_restir_settings.h"
 
@@ -89,14 +81,6 @@
 
 namespace {
 
-constexpr std::uint64_t kInitialInstanceTableCapacity = 4096;
-constexpr std::uint64_t kInitialMaterialTableCapacity = 1024;
-
-std::mutex g_invalid_optics_mesh_log_mutex;
-std::unordered_set<std::string> g_invalid_optics_mesh_logs;
-std::mutex g_optics_material_log_mutex;
-std::unordered_set<std::string> g_optics_material_logs;
-
 [[nodiscard]] bool env_flag_enabled(const char* name) {
     return Corona::Systems::Diagnostics::parse_env_flag(std::getenv(name));
 }
@@ -110,112 +94,7 @@ std::unordered_set<std::string> g_optics_material_logs;
     return static_cast<std::uint64_t>(value);
 }
 
-struct OpticsDiagConfig {
-    bool disable_textures = false;
-    bool disable_albedo_sample = false;
-    bool force_solid_material = false;
-    bool profile = false;
-    bool debug_labels = false;
-    std::optional<std::uintptr_t> only_actor;
-    std::optional<std::uintptr_t> only_geometry;
-    std::optional<std::uint32_t> only_mesh;
-    std::uint32_t draw_limit = std::numeric_limits<std::uint32_t>::max();
-};
-
-[[nodiscard]] const OpticsDiagConfig& optics_diag_config() {
-    static const OpticsDiagConfig cfg = [] {
-        OpticsDiagConfig c;
-        c.profile = env_flag_enabled("CORONA_OPTICS_DIAG_PROFILE");
-        c.debug_labels = env_flag_enabled("CORONA_OPTICS_DIAG_DEBUG_LABELS");
-#ifdef CORONA_NATIVE_DEVELOPER_DIAGNOSTICS
-        c.disable_textures = env_flag_enabled("CORONA_OPTICS_DIAG_DISABLE_TEXTURES");
-        c.disable_albedo_sample = env_flag_enabled("CORONA_OPTICS_DIAG_DISABLE_ALBEDO_SAMPLE");
-        c.force_solid_material = env_flag_enabled("CORONA_OPTICS_DIAG_FORCE_SOLID_MATERIAL");
-        if (auto v = env_u64("CORONA_OPTICS_DIAG_ONLY_ACTOR")) {
-            c.only_actor = static_cast<std::uintptr_t>(*v);
-        }
-        if (auto v = env_u64("CORONA_OPTICS_DIAG_ONLY_GEOMETRY")) {
-            c.only_geometry = static_cast<std::uintptr_t>(*v);
-        }
-        if (auto v = env_u64("CORONA_OPTICS_DIAG_ONLY_MESH")) {
-            c.only_mesh = static_cast<std::uint32_t>(*v);
-        }
-        if (auto v = env_u64("CORONA_OPTICS_DIAG_DRAW_LIMIT")) {
-            c.draw_limit = *v > std::numeric_limits<std::uint32_t>::max()
-                ? std::numeric_limits<std::uint32_t>::max()
-                : static_cast<std::uint32_t>(*v);
-        }
-#endif
-        return c;
-    }();
-    return cfg;
-}
-
-[[nodiscard]] bool diag_actor_allowed(EntityId actor_handle) {
-    const auto& diag = optics_diag_config();
-    return !diag.only_actor || *diag.only_actor == actor_handle;
-}
-
-[[nodiscard]] bool diag_geometry_allowed(EntityId geometry_handle) {
-    const auto& diag = optics_diag_config();
-    return !diag.only_geometry || *diag.only_geometry == geometry_handle;
-}
-
-[[nodiscard]] bool diag_mesh_allowed(std::uint32_t mesh_index) {
-    const auto& diag = optics_diag_config();
-    return !diag.only_mesh || *diag.only_mesh == mesh_index;
-}
-
-Hardware::MaterialInfo pack_ui_material(const Corona::Systems::GeometrySystem::MeshSlot& mesh,
-                                        const Corona::OpticsDevice& optics,
-                                        bool textured) {
-    Hardware::MaterialInfo result{textured, mesh.material_color};
-    if (!mesh.material && !optics.principled) return result;
-
-    Corona::Resource::MaterialParameters value = optics.principled
-        ? optics.principled->surface : mesh.material->source;
-    if (optics.principled) {
-        result.textured = false;
-    }
-    if (optics.material_overrides) {
-        // Apply global overrides before material-specific overrides.
-        for (bool specific : {false, true}) {
-            for (const auto& row : *optics.material_overrides) {
-                if ((row.index.has_value() || row.material != "*") == specific &&
-                    row.matches(mesh.material_index, mesh.material ? mesh.material->source.name : std::string{})) {
-                    row.apply(value);
-                }
-            }
-        }
-    }
-    for (std::size_t i = 0; i < result.materialColor.size(); ++i) {
-        const float channel = value.base_color[i];
-        result.materialColor[i] = std::isfinite(channel) ? std::clamp(channel, 0.0f, 1.0f) : 1.0f;
-    }
-    return result;
-}
-
-static_assert(sizeof(Corona::Resource::Vertex) == 32 && offsetof(Corona::Resource::Vertex, position) == 0 &&
-              offsetof(Corona::Resource::Vertex, tex_coords) == 24);
-
-struct OverlayDraw {
-    Corona::Systems::OpticsDetail::FollowCameraMesh mesh;
-    ::HardwareImage texture;
-    Hardware::MaterialInfo material;
-    ktm::fmat4x4 model;
-};
-
-[[nodiscard]] std::array<float, 16> upload_value(const ktm::fmat4x4& value) {
-    std::array<float, 16> upload;
-    static_assert(sizeof(upload) == sizeof(value));
-    std::memcpy(upload.data(), &value, sizeof(upload));
-    return upload;
-}
-
-
 constexpr uint64_t kVisionRuntimeIdleEvictFrames = 240;
-
-
 
 std::vector<Corona::CameraStateUpdateCommand> apply_pending_camera_state_updates() {
     auto& hub = Corona::SharedDataHub::instance();
@@ -389,175 +268,6 @@ void apply_pending_camera_releases() {
     for (const auto& release : hub.drain_camera_releases()) {
         hub.clear_camera_state_updates(release.camera_handle);
         Corona::Ecs::destroy(release.camera_handle);
-    }
-}
-
-[[nodiscard]] ktm::fmat4x4 make_orthographic_lh(float width,
-                                                float height,
-                                                float near_plane,
-                                                float far_plane) {
-    ktm::fmat4x4 proj = ktm::fmat4x4::from_eye();
-    const float depth = std::max(far_plane - near_plane, 1e-4f);
-
-    proj[0][0] = 2.0f / std::max(width, 1e-4f);
-    proj[1][1] = -2.0f / std::max(height, 1e-4f);
-    proj[2][2] = 1.0f / depth;
-    proj[3][2] = -near_plane / depth;
-    return proj;
-}
-
-[[nodiscard]] ktm::fmat4x4 make_camera_basis_matrix(const Corona::CameraDevice& camera) {
-    const ktm::fvec3 forward = ktm::normalize(camera.forward);
-    ktm::fvec3 right = ktm::cross(camera.world_up, forward);
-    if (ktm::length(right) < 1e-5f) {
-        right = ktm::fvec3{1.0f, 0.0f, 0.0f};
-    } else {
-        right = ktm::normalize(right);
-    }
-    const ktm::fvec3 up = ktm::normalize(ktm::cross(forward, right));
-
-    ktm::fmat4x4 basis = ktm::fmat4x4::from_eye();
-    basis[0][0] = right.x;
-    basis[0][1] = right.y;
-    basis[0][2] = right.z;
-    basis[1][0] = up.x;
-    basis[1][1] = up.y;
-    basis[1][2] = up.z;
-    basis[2][0] = forward.x;
-    basis[2][1] = forward.y;
-    basis[2][2] = forward.z;
-    basis[3][0] = camera.position.x;
-    basis[3][1] = camera.position.y;
-    basis[3][2] = camera.position.z;
-    return basis;
-}
-
-[[nodiscard]] ktm::fmat4x4 multiply_ktm_mat4(const ktm::fmat4x4& lhs,
-                                             const ktm::fmat4x4& rhs) {
-    ktm::fmat4x4 out{};
-    for (std::size_t col = 0; col < 4; ++col) {
-        for (std::size_t row = 0; row < 4; ++row) {
-            out[col][row] = lhs[0][row] * rhs[col][0] +
-                            lhs[1][row] * rhs[col][1] +
-                            lhs[2][row] * rhs[col][2] +
-                            lhs[3][row] * rhs[col][3];
-        }
-    }
-    return out;
-}
-
-void collect_ui_instances(const Corona::SceneDevice& scene, const ktm::fmat4x4& camera_basis,
-                          std::vector<OverlayDraw>& draws, const Corona::Systems::GeometrySystem* geometry_system) {
-    const auto& diag = optics_diag_config();
-
-
-    uint32_t recorded_draws = 0;
-    for (auto actor_handle : scene.actor_handles) {
-        auto actor = Corona::find_actor(actor_handle);
-        const auto* actor_profiles = Corona::find_profiles(actor_handle);
-        if (!actor || !actor_profiles) {
-            continue;
-        }
-        if (!diag_actor_allowed(actor_handle)) {
-            continue;
-        }
-
-        // ������Դ����ʱ�䣨���� ResourceManager LRU��
-        {
-            for (auto ph : actor_profiles->handles) {
-                auto prof = Corona::find_profile(ph);
-                if (!prof || !prof->geometry_handle) continue;
-                auto g = Corona::find_geometry(prof->geometry_handle);
-                if (!g || !g->model_resource_handle) continue;
-                auto mr = Corona::find_model_resource(g->model_resource_handle);
-                if (mr && mr->model_id) {
-                    Corona::Resource::ResourceManager::get_instance().touch(mr->model_id);
-                }
-                break;
-            }
-        }
-
-        const auto* actor_follow_camera = Corona::find_follow_camera(actor_handle);
-        if (!actor_follow_camera || !actor_follow_camera->enabled) {
-            continue;
-        }
-
-        for (auto profile_handle : actor_profiles->handles) {
-            auto profile = Corona::find_profile(profile_handle);
-            if (!profile || profile->optics_handle == 0) continue;
-
-            auto optics_acc = Corona::find_optics(profile->optics_handle);
-            if (!optics_acc) continue;
-            const auto& optics = *optics_acc;
-            const auto* optics_visibility = Corona::find_visibility(profile->optics_handle);
-
-            if (optics_visibility == nullptr || !optics_visibility->visible) {
-                continue;
-            }
-            if (!diag_geometry_allowed(optics.geometry_handle)) {
-                continue;
-            }
-            // ---- ��ȡ���α任��Ϣ���������ɣ�texture �� query_mesh_slots �ڲ������----
-            EntityId transform_handle_a = 0;
-            float          nlc_scale_a   = 1.0f;
-            ktm::fvec3     nlc_offset_a  = {0.0f, 0.0f, 0.0f};
-            if (auto geom_r = Corona::find_geometry(optics.geometry_handle)) {
-                transform_handle_a = geom_r->transform_handle;
-                nlc_scale_a        = geom_r->native_local_correction_scale;
-                nlc_offset_a       = geom_r->native_local_correction_offset;
-            }
-
-            ktm::fmat4x4 model_matrix{ktm::fmat4x4::from_eye()};
-            if (auto transform = Corona::find_transform(transform_handle_a)) {
-                model_matrix = transform->compute_matrix();
-                // ����ȡ�� nlc �������� apply_native_local_correction �߼�
-                if (std::abs(nlc_scale_a - 1.0f) > 1e-6f ||
-                    std::abs(nlc_offset_a.x) > 1e-6f ||
-                    std::abs(nlc_offset_a.y) > 1e-6f ||
-                    std::abs(nlc_offset_a.z) > 1e-6f) {
-                    ktm::fmat4x4 correction = ktm::fmat4x4::from_eye();
-                    correction[0][0] = nlc_scale_a;
-                    correction[1][1] = nlc_scale_a;
-                    correction[2][2] = nlc_scale_a;
-                    correction[3][0] = nlc_offset_a.x;
-                    correction[3][1] = nlc_offset_a.y;
-                    correction[3][2] = nlc_offset_a.z;
-                    model_matrix = multiply_ktm_mat4(model_matrix, correction);
-                }
-                model_matrix = multiply_ktm_mat4(camera_basis, model_matrix);
-            }
-
-            // ---- query_mesh_slots��ͳһ��ȡ���� mesh �� LOD ���� + ������Ϣ ----
-            // �ڲ�ȡ����������ֵΪֵ������refcount ��ȫ���������ٳ��� geometry д����
-            // valid=false ���� Actor �״μ���δ���ʱ���֣���Ψһ�Ϸ�����ԭ��
-            const auto mesh_slots = geometry_system
-                ? geometry_system->query_mesh_slots(optics.geometry_handle)
-                : std::vector<Corona::Systems::GeometrySystem::MeshSlot>{};
-
-            for (const auto& ms : mesh_slots) {
-                if (!diag_mesh_allowed(ms.mesh_index)) continue;
-                if (recorded_draws >= diag.draw_limit) return;
-                if (!ms.valid) continue;
-                const auto& geo = ms.geo;
-                Corona::Systems::OpticsDetail::FollowCameraMesh mesh{
-                    geo.vertex_storage, geo.index_storage, geo.index_count};
-                if (!mesh.matches(geo.vertex, geo.index, geo.vertex_count, geo.max_index)) {
-                    CFW_LOG_WARNING("Optics/follow_camera rejected mismatched mesh geometry={} mesh={} vertices={} indices={}",
-                                    optics.geometry_handle, ms.mesh_index, geo.vertex_count, geo.index_count);
-                    continue;
-                }
-                auto material = pack_ui_material(ms, optics, ms.texture && !diag.disable_textures &&
-                                                 !diag.force_solid_material && !diag.disable_albedo_sample);
-                if (Corona::Systems::OpticsDetail::debug_labels_enabled(diag.profile, diag.debug_labels)) {
-                    CFW_LOG_INFO("Optics/follow_camera draw={} actor={} geometry={} mesh={} vertices={} indices={}",
-                                 recorded_draws, actor_handle, optics.geometry_handle, ms.mesh_index,
-                                 ms.vertex_count, ms.index_count);
-                }
-                draws.push_back({std::move(mesh), ms.texture, material,
-                                 multiply_ktm_mat4(model_matrix, ms.instance_transform)});
-                ++recorded_draws;
-            }
-        }
     }
 }
 
@@ -980,19 +690,15 @@ Kernel::ComponentAccess OpticsSystem::component_access() const {
     return access;
 }
 
-
-
-
-
 namespace {
 constexpr auto kScreenshotRequestTimeout = std::chrono::seconds(30);
 }
 
-struct OpticsSystem::UiViewResources {
-    HardwareImage ui_depth;       ///< D32_FLOAT DepthImage
-    uint32_t width = 0;
-    uint32_t height = 0;
-    uint64_t last_used_frame = 0;
+struct OpticsSystem::Hardware {
+    Gpu::Queue executor;
+    Gpu::Submission last_receipt;
+    ComputePipeline<> screenshot_readback{
+        Gpu::Stages::computeStage<Gpu::Stages::ReadbackPush>(ocarina::shader_library::image_readback_comp_glsl)};
 };
 
 struct OpticsSystem::VisionPipelineRuntime {
@@ -1508,74 +1214,6 @@ OpticsSystem::OpticsSystem() {
 
 OpticsSystem::~OpticsSystem() = default;
 
-bool OpticsSystem::initialize_hardware_resources() {
-    try {
-        hardware_ = std::make_unique<Hardware>();
-
-    } catch (const std::exception&) {
-        CFW_LOG_CRITICAL("OpticsSystem: Failed to initialize hardware resources");
-        return false;
-    }
-
-    return true;
-}
-
-bool OpticsSystem::initialize_render_pipelines() {
-    try {
-        hardware_->followCameraPipeline.emplace(OpticsDetail::make_follow_camera_pipeline());
-        using namespace Gpu::Stages;
-        namespace shaders = ocarina::shader_library;
-        hardware_->screenshotReadbackPipeline.emplace(computeStage<ReadbackPush>(shaders::image_readback_comp_glsl));
-        hardware_->opticsUiWarpPipeline.emplace(computeStage<WarpPush>(shaders::optics_ui_warp_comp_glsl));
-        hardware_->opticsCompositePipeline.emplace(computeStage<OverlayPush>(shaders::optics_composite_comp_glsl));
-        hardware_->shaderHasInit = true;
-    } catch (const std::exception& e) {
-        CFW_LOG_CRITICAL("OpticsSystem: Failed to initialize render pipelines: {}", e.what());
-        return false;
-    }
-
-    return true;
-}
-
-void OpticsSystem::ensure_ui_view_resources(EntityId camera_handle,
-                                            uint32_t width,
-                                            uint32_t height,
-                                            uint64_t frame_index) {
-    width = std::max(width, 1u);
-    height = std::max(height, 1u);
-
-    auto& resources_ptr = ui_view_resources_[camera_handle];
-    if (!resources_ptr) {
-        resources_ptr = std::make_unique<UiViewResources>();
-    }
-    auto& resources = *resources_ptr;
-    if (resources.width != width || resources.height != height ||
-        !resources.ui_depth) {
-        if (hardware_->last_receipt.serial != 0) {
-            hardware_->executor.wait_idle(hardware_->last_receipt);
-        }
-        resources.ui_depth = HardwareImage(width, height, HardwareImage::Format::D32_FLOAT, HardwareImage::Usage::DepthImage);
-        resources.width = width;
-        resources.height = height;
-    }
-    resources.last_used_frame = frame_index;
-    hardware_->uiDepthImage = resources.ui_depth;
-}
-
-void OpticsSystem::evict_idle_ui_view_resources(uint64_t frame_index) {
-    for (auto it = ui_view_resources_.begin(); it != ui_view_resources_.end();) {
-        const auto& resources = *it->second;
-        const bool idle =
-            frame_index > resources.last_used_frame &&
-            (frame_index - resources.last_used_frame) > kUiViewIdleEvictFrames;
-        if (idle) {
-            it = ui_view_resources_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-}
-
 OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(WindowKey window,
                                                                         uint32_t width,
                                                                         uint32_t height,
@@ -1596,7 +1234,7 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(WindowKe
         }
     }
 
-    // Create or rebuild this surface's output images when its resolution changes.
+    // Recreate this surface's output image when its resolution changes.
     if (!target.final_output ||
         target.width != width || target.height != height) {
         if (target.image_handle != 0) {
@@ -1613,8 +1251,6 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_surface_target(WindowKe
         }
         target.final_output =
             HardwareImage(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
-        target.ui_overlay = {};
-        target.ui_warped_overlay = {};
         target.width = width;
         target.height = height;
     }
@@ -1639,7 +1275,6 @@ OpticsSystem::SurfaceRenderTarget& OpticsSystem::acquire_offscreen_screenshot_ta
         }
         target.final_output =
             HardwareImage(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
-        target.ui_overlay = {};
         target.width = width;
         target.height = height;
     }
@@ -1711,11 +1346,10 @@ void OpticsSystem::evict_idle_offscreen_screenshot_targets(uint64_t frame_index)
 bool OpticsSystem::initialize(Kernel::ISystemContext* ctx) {
     (void)ctx;
 
-    if (!initialize_hardware_resources()) {
-        return false;
-    }
-
-    if (!initialize_render_pipelines()) {
+    try {
+        hardware_ = std::make_unique<Hardware>();
+    } catch (const std::exception& error) {
+        CFW_LOG_CRITICAL("OpticsSystem: Failed to initialize hardware resources: {}", error.what());
         return false;
     }
 
@@ -1850,24 +1484,6 @@ void OpticsSystem::update() {
     begin_screenshot_frame();
     apply_camera_and_transform_updates();
 
-    // �ӳٻ�ȡ GeometrySystem ָ�루������ initialize() �л�ȡ����������
-    // initialize_all() ��������ϵͳ��get_system() Ҳ��ͬ�� �� �ǵݹ� mutex �������
-    if (!geometry_system_ && !geometry_system_queried_) {
-        geometry_system_queried_ = true;
-        auto& kernel = Kernel::KernelContext::instance();
-        if (auto* sys_mgr = kernel.system_manager()) {
-            auto sys = sys_mgr->get_system("Geometry");
-            geometry_system_ = dynamic_cast<GeometrySystem*>(sys ? sys.get() : nullptr);
-        }
-    }
-
-    if (!hardware_->shaderHasInit ||
-        !hardware_->followCameraPipeline ||
-        !hardware_->opticsUiWarpPipeline ||
-        !hardware_->opticsCompositePipeline) {
-        return;
-    }
-
     static uint64_t frame_index = 0;
 
     ++frame_index;
@@ -1956,103 +1572,6 @@ void OpticsSystem::optics_pipeline(uint64_t frame_index) {
     }
     evict_idle_surface_targets(frame_index);
     evict_idle_offscreen_screenshot_targets(frame_index);
-    evict_idle_ui_view_resources(frame_index);
-}
-
-bool OpticsSystem::compose_surface_ui_overlay(
-    Gpu::Stream& stream,
-    EntityId camera_handle,
-    const CameraDevice& camera,
-    const SceneDevice& scene,
-    SurfaceRenderTarget& target,
-    const ViewportUiState& ui_state,
-    uint64_t frame_index) {
-    auto& followCamera = *hardware_->followCameraPipeline;
-
-    // follow-camera UI 使用正交投影并且跟随特定 actor 的世界空间位置而源自相机。
-    const ktm::fmat4x4 camera_basis = make_camera_basis_matrix(camera);
-    constexpr float kFollowCameraOrthoHeight = 2.0f;
-    constexpr float kFollowCameraNear = -1000.0f;
-    constexpr float kFollowCameraFar = 1000.0f;
-    const float ortho_width = kFollowCameraOrthoHeight * camera.aspect;
-    const ktm::fmat4x4 ortho_proj =
-        make_orthographic_lh(ortho_width, kFollowCameraOrthoHeight,
-                             kFollowCameraNear, kFollowCameraFar);
-
-    const auto view_projection = multiply_ktm_mat4(ortho_proj, camera.compute_view_matrix());
-    std::vector<OverlayDraw> draws;
-    collect_ui_instances(scene, camera_basis, draws, geometry_system_);
-    const bool has_follow_camera_instances = !draws.empty();
-
-    const auto& calibration = ui_state.calibration;
-    const bool stereo_ui = ui_state.mode == ViewportUiMode::Stereo3D;
-
-    const auto ui_instance_count = static_cast<std::uint32_t>(draws.size());
-    auto& ui_log_state = ui_pass_log_states_[camera_handle];
-    if (!ui_log_state.has_state ||
-        ui_log_state.has_follow_camera_instances != has_follow_camera_instances ||
-        ui_log_state.stereo_ui != stereo_ui ||
-        ui_log_state.instance_count != ui_instance_count ||
-        ui_log_state.width != target.width ||
-        ui_log_state.height != target.height) {
-        ui_log_state = UiPassLogState{
-            .has_state = true,
-            .has_follow_camera_instances = has_follow_camera_instances,
-            .stereo_ui = stereo_ui,
-            .instance_count = ui_instance_count,
-            .width = target.width,
-            .height = target.height,
-        };
-        CFW_LOG_INFO("Optics UI pass: camera={} mode={} follow_camera_instances={} output={}x{} warp={}",
-                     camera_handle,
-                     stereo_ui ? "stereo3d" : "flat2d",
-                     ui_instance_count,
-                     target.width,
-                     target.height,
-                     (stereo_ui && has_follow_camera_instances)
-                         ? "submitted"
-                         : "skipped");
-    }
-
-    if (!has_follow_camera_instances) {
-        return false;
-    }
-
-    ensure_ui_view_resources(camera_handle, target.width, target.height, frame_index);
-    if (!target.ui_overlay) {
-        target.ui_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
-    }
-    if (stereo_ui && !target.ui_warped_overlay)
-        target.ui_warped_overlay = HardwareImage(target.width, target.height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
-    OpticsDetail::FollowCameraUniforms uniforms{};
-    uniforms.viewProjection = upload_value(view_projection);
-    uniforms.extent = {float(target.width), float(target.height)};
-    for (size_t i = 0; i < draws.size(); ++i) {
-        const auto& draw = draws[i];
-        uniforms.model = upload_value(draw.model);
-        uniforms.tint = draw.material.materialColor;
-        uniforms.textured = uint32_t(draw.material.textured);
-        stream << OpticsDetail::draw_follow_camera(followCamera, target.ui_overlay, hardware_->uiDepthImage,
-                                                   i == 0, draw.mesh, uniforms, draw.texture);
-    }
-    const auto groups = Gpu::Stages::groups8x8(target.width, target.height);
-    if (stereo_ui) {
-        const auto& offsets = calibration.rgb_subpixel_offsets;
-        const Gpu::Stages::WarpPush warp{
-            .width = target.width, .height = target.height,
-            .pitch = calibration.lenticular_pitch, .slant = std::tan(calibration.slant_angle_radians),
-            .phase = calibration.phase_offset, .parallax = calibration.parallax_scale,
-            .rgb = {offsets[0], offsets[1], offsets[2], 0.f}};
-        stream << hardware_->opticsUiWarpPipeline->dispatch(
-            groups, Gpu::Stages::parameterBytes(warp),
-            Gpu::Stages::bindWarp(target.ui_overlay, target.ui_warped_overlay));
-    }
-    const auto& foreground = stereo_ui ? target.ui_warped_overlay : target.ui_overlay;
-    const Gpu::Stages::OverlayPush overlay{.width = target.width, .height = target.height};
-    stream << hardware_->opticsCompositePipeline->dispatch(
-        groups, Gpu::Stages::parameterBytes(overlay), Gpu::Stages::bindOverlay(target.final_output, foreground));
-
-    return true;
 }
 
 void OpticsSystem::drain_screenshot_commands() {
@@ -2240,7 +1759,7 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
         const Gpu::Stages::ReadbackPush params{.width = w, .height = h};
         HardwareExecutor capture;
         hardware_->last_receipt.wait_on(capture);
-        capture << hardware_->screenshotReadbackPipeline->dispatch(
+        capture << hardware_->screenshot_readback.dispatch(
             Gpu::Stages::groups8x8(w, h), Gpu::Stages::parameterBytes(params),
             Gpu::Stages::bindReadback(render_target, staging));
         capture.commit().wait();
@@ -2282,7 +1801,6 @@ void OpticsSystem::shutdown() {
     }
     surface_targets_.clear();
     offscreen_screenshot_targets_.clear();
-    ui_view_resources_.clear();
     shutdown_vision_backend();
     hardware_.reset();
 
@@ -2363,6 +1881,8 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                 mix(static_cast<std::size_t>(geom->model_resource_handle));
                 if (auto model = Corona::find_model_resource(geom->model_resource_handle)) {
                     mix(static_cast<std::size_t>(model->model_id));
+                    // Refresh residency when Vision visits the model, once per scene traversal.
+                    if (model->model_id) Resource::ResourceManager::get_instance().touch(model->model_id);
                 }
                 mix(static_cast<std::size_t>(geom->gpu_build_state));
                 mix(geom->mesh_handles.size());
@@ -2911,7 +2431,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 }
                 // Offline accumulation bypasses interaction/presentation pacing.
                 // Only the final frame continues through the normal viewport
-                // resolve, overlays and process_pending_screenshots below.
+                // resolve and process_pending_screenshots below.
                 for (unsigned frame = 1; frame <= render_frames; ++frame) {
                     if (second_of_pair && !capture) break;
                     if (capture && std::chrono::steady_clock::now() >= capture->expires_at) {
@@ -3011,7 +2531,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 const uint32_t w = image_view ? camera.width : res.x;
                 const uint32_t h = image_view ? camera.height : res.y;
 
-                // Finish the preceding resolve or overlay before reusing its resources.
+                // Finish the preceding resolve before reusing its resources.
                 vision_phase.set("vision:interop");
                 const auto reuse_start = profile_now();
                 auto& interop = runtime.interop_submissions[cam_handle];
@@ -3038,38 +2558,11 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 if (!bridge->render_display(*pipeline, target.final_output, environment.exposure,
                                             display ? &*display : nullptr)) return;
                 const auto display_end = profile_now();
-                const auto track_write = [&](const Gpu::Submission& submitted) {
-                    hardware_->last_receipt = submitted;
-                    if (writing) writing->images()->submit_receipt = submitted;
-                    interop = submitted;
-                };
-                // A scene can disappear before overlay recording. The resolve
-                // is already in flight, even on that early return.
-                track_write(bridge->ready());
-                auto stream = hardware_->executor.stream();
-                bool overlay = false;
-                if (window) {
-                    vision_phase.set("vision:overlay");
-                    const auto ui_state = SharedDataHub::instance().viewport_ui_state(cam_handle);
-                    // Overlay geometry is read directly under a short scene
-                    // lock. Its GPU submission keeps the resource handles alive.
-                    auto scene = Corona::find_scene(view.scene_handle);
-                    if (!scene || !scene->enabled) return;
-                    overlay = compose_surface_ui_overlay(
-                        stream, cam_handle, camera, *scene, target, ui_state, frame_index);
-                }
-
+                // The Vision resolve is the final GPU write for both capture and presentation.
                 vision_phase.set("vision:publish");
-                const auto submit_start = profile_now();
-                // An empty optics stream has no new timeline point. In that case
-                // the resolve itself is the producer seen by display and readback.
-                Gpu::Submission vision_submit_receipt = bridge->ready();
-                if (overlay) {
-                    hardware_->executor.wait(bridge->ready());
-                    vision_submit_receipt = stream << Gpu::commit();
-                    track_write(vision_submit_receipt);
-                }
-                const auto submit_end = profile_now();
+                interop = bridge->ready();
+                hardware_->last_receipt = interop;
+                if (writing) writing->images()->submit_receipt = interop;
 
                 if (runtime.participating_media && capture) {
                     // The screenshot response allows the caller to query these
@@ -3077,10 +2570,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     publish_vision_camera_feedback(cam_handle, feedback);
                 }
                 process_pending_screenshots(cam_handle, target.final_output, w, h);
-                if (!window) return;
+                if (!window || !interop.serial) return;
 
                 const auto viewport = camera_presentation(camera, target.width, target.height);
-                if (!vision_submit_receipt.serial) return;
                 std::unique_lock window_lock(window_mutex_);
                 if (!active_windows_.contains(window)) return;
                 auto& image = *writing->images();
@@ -3106,13 +2598,12 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     const auto end = profile_now();
                     // Wall times at existing boundaries only: do not add GPU waits
                     // or decompose the renderer's fixed-cost algorithms.
-                    CFW_LOG_INFO("VisionFrameProfile frame={} camera={} extent={}x{} prepare_ms={} render_ms={} bookkeeping_ms={} reuse_wait_ms={} display_sync_ms={} target_ms={} overlay_record_ms={} submit_ms={} publish_ms={} total_ms={}",
+                    CFW_LOG_INFO("VisionFrameProfile frame={} camera={} extent={}x{} prepare_ms={} render_ms={} bookkeeping_ms={} reuse_wait_ms={} display_sync_ms={} target_ms={} publish_ms={} total_ms={}",
                         frame_index, cam_handle, w, h,
                         profile_ms(profile_start, render_start), profile_ms(render_start, render_end),
                         profile_ms(render_end, reuse_start), profile_ms(reuse_start, reuse_end),
                         profile_ms(target_end, display_end), profile_ms(reuse_end, target_end),
-                        profile_ms(display_end, submit_start), profile_ms(submit_start, submit_end),
-                        profile_ms(submit_end, end), profile_ms(profile_start, end));
+                        profile_ms(display_end, end), profile_ms(profile_start, end));
                 }
             } catch (const std::exception& error) {
                 CFW_LOG_ERROR("OpticsSystem: Vision camera {} failed: {}",

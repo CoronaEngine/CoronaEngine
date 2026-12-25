@@ -34,7 +34,7 @@ def actor_descriptor(path, root=None):
         beside = path.parent / model_path
         model_path = beside if beside.is_file() or root is None else Path(root) / model_path
     return {"sections": sections, "model": str(model_path.resolve()), "name": base.get("name", ""),
-            "actor_guid": base.get("actor_guid", ""), "follow_camera": base.get("follow_camera", "false"),
+            "actor_guid": base.get("actor_guid", ""),
             "geometry": sections.get("geometry", {})}
 
 

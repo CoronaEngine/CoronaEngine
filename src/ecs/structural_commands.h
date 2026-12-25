@@ -299,7 +299,6 @@ struct CreateActorPayload {
     StreamingPolicy streaming;
     ModelPath model_path;
     Profiles profiles;
-    FollowCamera follow_camera;
 };
 
 /// Handles produced by one bundled actor creation.
@@ -343,7 +342,6 @@ struct CreateActorBundlePayload {
     ActorDevice actor{};
     StreamingPolicy streaming{};
     ModelPath model_path{};
-    FollowCamera follow_camera{};
 
     // ---- geometry / import -----------------------------------------------------------
     GeometryDevice geometry{};
@@ -466,13 +464,11 @@ struct StructuralCommandKey {
 
 [[nodiscard]] inline EntityId create_actor_entity(CreateActorPayload payload) {
     auto& world = World::instance();
-    const Entity entity = world.create<ActorDevice, StreamingPolicy, ModelPath, Profiles,
-                                        FollowCamera>();
+    const Entity entity = world.create<ActorDevice, StreamingPolicy, ModelPath, Profiles>();
     world.get<ActorDevice>(entity) = std::move(payload.actor);
     world.get<StreamingPolicy>(entity) = payload.streaming;
     world.get<ModelPath>(entity) = std::move(payload.model_path);
     world.get<Profiles>(entity) = std::move(payload.profiles);
-    world.get<FollowCamera>(entity) = payload.follow_camera;
     return to_handle(entity);
 }
 
@@ -547,7 +543,6 @@ struct StructuralCommandKey {
         actor_payload.actor = std::move(payload.actor);
         actor_payload.streaming = payload.streaming;
         actor_payload.model_path = std::move(payload.model_path);
-        actor_payload.follow_camera = payload.follow_camera;
         actor_payload.profiles.handles.push_back(handles.profile);
         handles.actor = require(create_actor_entity(std::move(actor_payload)), "actor");
 
