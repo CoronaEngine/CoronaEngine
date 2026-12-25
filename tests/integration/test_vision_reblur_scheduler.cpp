@@ -228,6 +228,29 @@ Json exercise(Api &api) {
             query("identifier_subset_reverse", camera(13u, 9u, 4u), settings(), {2u, 0u});
             query("all_identifiers_reverse", camera(13u, 9u, 5u), settings(), {2u, 1u, 0u});
         }
+        // Vision can mirror raster X independently of view depth. Check the
+        // reconstruction contract separately from the recorded oracle cases.
+        if (layers == 1u) {
+            for (float forward : {-1.f, 1.f}) {
+                auto mirrored = camera(1920u, 1080u, 1u);
+                for (auto *projection : {mirrored.viewToClipMatrix, mirrored.viewToClipMatrixPrev}) {
+                    projection[0] *= -1.f;
+                    projection[10] *= forward;
+                    projection[11] = forward;
+                }
+                success(api.common(*instance, mirrored), "SetCommonSettings mirrored perspective");
+                const reblur_cpu::Identifier id = 0u;
+                const reblur_cpu::DispatchDesc *passes{};
+                uint32_t count{};
+                success(api.dispatches(*instance, &id, 1u, passes, count), "GetComputeDispatches mirrored perspective");
+                // The shared buffer starts with column-major gWorldToClip and gViewToClip.
+                std::array<float, 32> matrices{};
+                require(count && passes[0].constantBufferDataSize >= sizeof(matrices), "missing camera matrices");
+                std::memcpy(matrices.data(), passes[0].constantBufferData, sizeof(matrices));
+                require(matrices[16] < 0.f && matrices[16 + 11] == 1.f && matrices[11] == forward,
+                    "mirrored perspective must preserve world projection and reconstruct positive view depth");
+            }
+        }
         result["instances"].push_back(std::move(sequence));
     }
     return result;

@@ -246,11 +246,12 @@ namespace
 
     bool IsLeftHanded(const float4x4& projection)
     {
-        // Perspective has w = +/-z. For orthographic depth, the origin
-        // maps near 0 for forward Z and near 1 for reverse Z.
+        // Reprojection reconstructs positive view depth. Perspective clip.w
+        // determines forward Z even when the camera mirrors the raster X axis.
         if (projection[3].w == 0.0f)
-            return (projection[2].w > 0.0f) == (projection[0].x > 0.0f);
+            return projection[2].w > 0.0f;
 
+        // Orthographic depth maps the origin near 0 for forward Z or 1 for reverse Z.
         const bool reversed = projection[3].z > 0.5f;
         return ((projection[2].z > 0.0f) != reversed) == (projection[0].x > 0.0f);
     }
