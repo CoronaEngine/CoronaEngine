@@ -1,0 +1,35 @@
+#pragma once
+
+#include <SDL3/SDL.h>
+#include <systems/common/window/window_events.h>
+
+namespace Corona::Systems::UI {
+
+struct ManagedWindow;
+[[nodiscard]] SDL_WindowID event_window_id(const SDL_Event& event);
+
+class WindowInputRouter {
+   public:
+    void begin_batch(SDL_Window* primary);
+    void route(ManagedWindow& window, const SDL_Event& event);
+    void release(WindowKey key);
+    void reset();
+    void sync_platform();
+    [[nodiscard]] WindowKey focused() const { return focused_; }
+    [[nodiscard]] WindowKey captured() const { return captured_; }
+
+   private:
+    bool send(WindowKey key, const WindowInput::Input& input);
+    void focus(WindowKey key);
+    void leave();
+    void pointer(const ManagedWindow& window, const SDL_Event& event);
+    WindowKey focused_{}, captured_{}, hovered_{}, text_window_{};
+    WindowInput::Mouse last_mouse_{};
+    SDL_MouseButtonFlags buttons_{};
+    bool capture_applied_{};
+    bool gameplay_{}, editor_play_{};
+    SDL_Cursor* cursor_{};
+    WindowInput::Cursor cursor_kind_{};
+};
+
+}  // namespace Corona::Systems::UI

@@ -1,5 +1,4 @@
 #include <core/shared_data_hub.h>
-#include <systems/display/default_surface.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <utils/scene_path_key.h>
@@ -92,9 +91,6 @@ Ecs::ModelPath* find_model_path(EntityId handle) {
 }
 Ecs::Profiles* find_profiles(EntityId handle) {
     return Ecs::try_get<Ecs::Profiles>(handle);
-}
-Ecs::FollowCamera* find_follow_camera(EntityId handle) {
-    return Ecs::try_get<Ecs::FollowCamera>(handle);
 }
 
 std::vector<std::uintptr_t> SharedDataHub::resolve_actor_geometry_handles(
@@ -202,7 +198,7 @@ CameraSnapshotRow make_camera_row(EntityId handle, const CameraDevice& camera) {
     row.projection_x_sign = camera.projection_x_sign;
     row.width = camera.width;
     row.height = camera.height;
-    row.surface = camera.surface;
+    row.window = camera.window;
     row.follows_default_surface = camera.follows_default_surface;
     row.view_open = camera.view_open;
     row.view_x = camera.view_x;
@@ -326,7 +322,7 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
                 view.far_plane = update.far_plane;
             }
             if (has_camera_state_field(update.fields, CameraStateUpdateField::Surface)) {
-                view.surface = update.surface;
+                view.window = update.window;
                 view.follows_default_surface = false;
             }
             if (has_camera_state_field(update.fields, CameraStateUpdateField::Size)) {
@@ -554,24 +550,16 @@ std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
     return camera_moves_.drain();
 }
 
-void publish_surface_extent(void* surface, std::uint32_t width, std::uint32_t height) {
-    SharedDataHub::instance().set_default_surface(surface, width, height);
-}
-
-void clear_surface_extent(void* surface) {
-    SharedDataHub::instance().clear_default_surface(surface);
-}
-
-void SharedDataHub::set_default_surface(void* surface, std::uint32_t width, std::uint32_t height) {
-    if (surface == nullptr || width == 0 || height == 0) return;
+void SharedDataHub::set_default_surface(WindowKey window, std::uint32_t width, std::uint32_t height) {
+    if (!window || width == 0 || height == 0) return;
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
-    default_surface_ = DefaultSurfaceUpdate{surface, width, height};
+    default_surface_ = DefaultSurfaceUpdate{window, width, height};
     ++default_surface_version_;
 }
 
-void SharedDataHub::clear_default_surface(void* expected) {
+void SharedDataHub::clear_default_surface(WindowKey expected) {
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
-    if (!expected || default_surface_.surface != expected) return;
+    if (!expected || default_surface_.window != expected) return;
     default_surface_ = {};
     ++default_surface_version_;
 }
@@ -583,7 +571,7 @@ std::uint64_t SharedDataHub::default_surface_version() const {
 
 std::optional<DefaultSurfaceUpdate> SharedDataHub::default_surface() const {
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
-    if (!default_surface_.surface) return std::nullopt;
+    if (!default_surface_.window) return std::nullopt;
     return default_surface_;
 }
 
@@ -608,7 +596,7 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
     }
 
     if (has_camera_state_field(command.fields, CameraStateUpdateField::Surface)) {
-        pending.surface = command.surface;
+        pending.window = command.window;
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::Size)) {
         pending.width = command.width;
@@ -617,7 +605,7 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
     if (has_camera_state_field(command.fields, CameraStateUpdateField::Viewport)) {
         // 视口合并：窗口矩形、渲染目标尺寸、surface 归属与命令租约一起带走，
         // 否则 drain 出来的是默认值。
-        pending.surface = command.surface;
+        pending.window = command.window;
         pending.view_open = command.view_open;
         pending.view_x = command.view_x;
         pending.view_y = command.view_y;
@@ -748,19 +736,6 @@ void SharedDataHub::enqueue_camera_release(CameraReleaseCommand command) {
 
 std::vector<CameraReleaseCommand> SharedDataHub::drain_camera_releases() {
     return camera_releases_.drain();
-}
-
-
-
-ViewportUiState SharedDataHub::viewport_ui_state(EntityId camera_handle) const {
-    std::lock_guard<std::mutex> lock(viewport_ui_mutex_);
-    const auto it = viewport_ui_states_.find(camera_handle);
-    if (it != viewport_ui_states_.end()) {
-        return it->second;
-    }
-    ViewportUiState state;
-    state.camera_handle = camera_handle;
-    return state;
 }
 
 }  // namespace Corona

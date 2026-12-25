@@ -5,7 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 
-#include "systems/display/published_image.h"
+#include "systems/common/image/published_image.h"
 
 namespace {
 using Corona::Systems::Detail::ImageFrameMetadata;

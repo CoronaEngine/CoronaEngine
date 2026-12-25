@@ -34,5 +34,14 @@ async function exercise() {
         report(3);
     }
 }
-exercise().catch(e => fail(String(e)));
+async function concurrentViews() {
+    const page = nextPage();
+    const result = work(300 + page);
+    report(1 << (page - 1));
+    const value = await result;
+    check(page !== 1, 'retired document received a late result');
+    check(value === 300 + page, 'reply crossed documents');
+    report(1 << (page + 1));
+}
+(location.hash === '#/Concurrent' ? concurrentViews() : exercise()).catch(e => fail(String(e)));
 </script>

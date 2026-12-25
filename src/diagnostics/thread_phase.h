@@ -17,7 +17,7 @@
 ///   phase.set("imports");      // mark the stage currently running
 /// @endcode
 /// A separate thread (any thread that keeps ticking, e.g. the engine main loop
-/// through UiSystem) calls report_stuck_thread_phases() to print what is stuck.
+/// through WindowSystem) calls report_stuck_thread_phases() to print what is stuck.
 ///
 /// Header-only on purpose: the setters are called from many system translation
 /// units, so there is no library to link and no build-system change.

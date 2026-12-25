@@ -1,28 +1,13 @@
 #pragma once
 
-#include <host/panels/panel_geometry.h>
-#include <host/ui/input_router.h>
-
-#include <optional>
+#include <SDL3/SDL.h>
+#include <systems/common/window/window_events.h>
 
 namespace Corona::Systems::UI {
 
-// SDL inputs use logical client coordinates. The HTML screen origin and
-// camera target also need native screen coordinates and physical pixels.
-struct SdlWindowGeometry {
-    SDL_WindowID id{};
-    SDL_Point origin{};
-    SDL_Point screen_origin{};
-    SDL_Point logical{};
-    SDL_Point pixels{};
-    bool visible{};
-
-    [[nodiscard]] bool drawable() const;
-    [[nodiscard]] Panels::Geometry content_geometry(SDL_FRect bounds) const;
-    [[nodiscard]] Panels::Geometry workspace_geometry() const;
-    [[nodiscard]] std::optional<InputRegion> workspace_region(Panels::ViewId view) const;
-};
-
-[[nodiscard]] SdlWindowGeometry read_window_geometry(SDL_Window* window);
+// Native client coordinates are logical. Screen origin and drawable extent
+// are physical so captured pointers can move across displays of different DPI.
+[[nodiscard]] WindowGeometry read_window_geometry(SDL_Window* window);
+[[nodiscard]] SDL_FPoint map_pointer(SDL_FPoint point, const WindowGeometry& from, const WindowGeometry& to);
 
 }  // namespace Corona::Systems::UI

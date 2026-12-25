@@ -4,13 +4,16 @@
 #include <kernel/event/i_event_stream.h>
 #include <kernel/system/system_base.h>
 #include <core/shared_data_hub.h>
-#include <systems/display/published_image.h>
+#include <systems/common/image/published_image.h>
+#include <systems/common/image/presentation_events.h>
+#include <systems/common/window/window_events.h>
 #include <systems/optics/vision_pipeline_key.h>
 #include <systems/optics/vision_scene_resource.h>
 
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -18,16 +21,11 @@
 #include <unordered_set>
 #include <vector>
 
-// 前向声明 Hardware 结构体
-struct Hardware;
-
 namespace ocarina {
 class Device;
 }
 
 namespace Corona::Systems {
-
-class GeometrySystem;  // 前向声明，用于 LOD 查询
 
 namespace Vision {
 struct VisionBuildResult;  // 定义见 vision/vision_geometry_adapter.h
@@ -41,7 +39,7 @@ class VisionZeroCopyBridge;  // 定义见 vision/vision_zero_copy_bridge.h
  * 运行在独立线程，以 120 FPS 渲染场景。
  */
 
-class OpticsSystem : public Kernel::SystemBase {
+class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
    public:
     OpticsSystem();
     ~OpticsSystem() override;
@@ -72,6 +70,10 @@ class OpticsSystem : public Kernel::SystemBase {
      */
     void update() override;
 
+    // Queue an explicit camera target. An empty key detaches the camera.
+    // Native handles never enter the camera command queue.
+    [[nodiscard]] bool set_camera_window(EntityId camera, WindowKey window);
+
     [[nodiscard]] Kernel::ComponentAccess component_access() const override;
 
     /**
@@ -82,18 +84,16 @@ class OpticsSystem : public Kernel::SystemBase {
     void shutdown() override;
 
    private:
+    void window_opened(const WindowInfo& window) override;
+    void window_changed(const WindowInfo& window) override;
+    void window_closing(WindowKey key, WindowClose&) override;
+    void retire_closed_windows();
+    std::mutex window_mutex_;
+    std::map<WindowKey, WindowGeometry> active_windows_;
     friend struct VisionEngineSceneTest;
     friend struct VisionDeviceLifetimeTest;
     /// Apply a frame's camera/transform commands and publish committed camera state.
     void apply_camera_and_transform_updates();
-    bool initialize_hardware_resources();
-    bool initialize_render_pipelines();
-    /// Allocate visibility and depth targets for camera-follow UI meshes.
-    void ensure_ui_view_resources(EntityId camera_handle,
-                                  uint32_t width,
-                                  uint32_t height,
-                                  uint64_t frame_index);
-    void evict_idle_ui_view_resources(uint64_t frame_index);
     struct RenderView {
         EntityId scene_handle{};
         EntityId camera_handle{};
@@ -201,9 +201,10 @@ class OpticsSystem : public Kernel::SystemBase {
     // composites each surface independently.
     struct SurfaceRenderTarget {
         Detail::PublishedImage published_image;
+        WindowKey bound_window{};
+        int bound_fps{};
+        ImagePlacement placement{};
         HardwareImage final_output;        ///< RGBA16F final output owned by this surface.
-        HardwareImage ui_overlay;          ///< Pass 2 camera-follow actor overlay
-        HardwareImage ui_warped_overlay;   ///< LFD-warped UI overlay for Stereo3D mode
         EntityId image_handle = 0;   ///< ImageStorage handle owned by this surface.
         uint32_t width = 0;                ///< Current output image width in pixels.
         uint32_t height = 0;
@@ -212,7 +213,7 @@ class OpticsSystem : public Kernel::SystemBase {
 
     /// Acquire, create, or resize a surface target and refresh last_used_frame.
     /// width/height specify the current camera resolution; surface must not be null.
-    SurfaceRenderTarget& acquire_surface_target(void* surface, uint32_t width,
+    SurfaceRenderTarget& acquire_surface_target(WindowKey window, uint32_t width,
                                                 uint32_t height, uint64_t frame_index);
     SurfaceRenderTarget& acquire_offscreen_screenshot_target(EntityId camera_handle,
                                                              uint32_t width,
@@ -225,43 +226,16 @@ class OpticsSystem : public Kernel::SystemBase {
     void release_surface_target(SurfaceRenderTarget& target);
     void evict_idle_offscreen_screenshot_targets(uint64_t frame_index);
 
-    /// 在 target.final_output 上就地合成跟随相机的 UI，返回是否记录了绘制命令。
-    /// 调用方负责等待背景图像就绪、提交命令和发布结果。
-    bool compose_surface_ui_overlay(Gpu::Stream& stream,
-                                    EntityId camera_handle,
-                                    const CameraDevice& camera,
-                                    const SceneDevice& scene,
-                                    SurfaceRenderTarget& target,
-                                    const ViewportUiState& ui_state,
-                                    uint64_t frame_index);
-
-    std::unordered_map<void*, SurfaceRenderTarget> surface_targets_;
+    std::map<WindowKey, SurfaceRenderTarget> surface_targets_;
+    std::uint64_t binding_revision_{};
     std::unordered_map<std::uintptr_t, SurfaceRenderTarget> offscreen_screenshot_targets_;
     /// 空闲多少帧后回收一个 surface 目标（约 2s @120fps）。
     static constexpr uint64_t kSurfaceTargetIdleEvictFrames = 240;
 
-    struct UiPassLogState {
-        bool has_state = false;
-        bool has_follow_camera_instances = false;
-        bool stereo_ui = false;
-        std::uint32_t instance_count = 0;
-        std::uint32_t width = 0;
-        std::uint32_t height = 0;
-    };
-    std::unordered_map<std::uintptr_t, UiPassLogState> ui_pass_log_states_;
-
-    struct UiViewResources;
-    std::unordered_map<std::uintptr_t, std::unique_ptr<UiViewResources>>
-        ui_view_resources_;
-    static constexpr uint64_t kUiViewIdleEvictFrames = 240;
-
+    struct Hardware;
     std::unique_ptr<Hardware> hardware_;
     std::chrono::steady_clock::duration explicit_render_interval_{};
     std::chrono::steady_clock::time_point next_render_update_{};
-
-    // LOD 系统引用（渲染时查询 LOD 缓冲）
-    GeometrySystem* geometry_system_ = nullptr;
-    bool geometry_system_queried_ = false;  // 避免每帧重试失败的获取
 
     // Vision 后端状态
     bool vision_initialized_{false};

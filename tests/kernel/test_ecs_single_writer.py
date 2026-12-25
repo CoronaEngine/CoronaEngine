@@ -112,10 +112,10 @@ EXCEPTIONS = {}
 ACCESSOR_FAMILY = re.compile(
     r"\b(?:find_(?:actor|profiles|profile|transform|optics|visibility|geometry"
     r"|model_resource|mechanics|bounds|scene|camera|model_source|streaming|model_path"
-    r"|follow_camera|environment|acoustics|image)"
+    r"|environment|acoustics|image)"
     r"|try_(?:actor|profiles|profile|transform|optics|visibility|geometry"
     r"|model_resource|mechanics|bounds|scene|camera|model_source|streaming|model_path"
-    r"|follow_camera|environment|acoustics|image))\s*\(")
+    r"|environment|acoustics|image))\s*\(")
 
 # Known header-only violations the .cpp scanner cannot see. Each entry is a named
 # follow-up, not an allowance: the test asserts the file still exists so this note

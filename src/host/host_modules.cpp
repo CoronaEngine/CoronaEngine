@@ -6,7 +6,7 @@
 #include <host/ui/ui_host.h>
 #if CORONA_ENABLE_CEF
 #include <host/game_launch.h>
-#include <host/html/html_panel_content.h>
+#include <filesystem>
 #include <utils/path_utils.h>
 #endif
 #endif
@@ -37,16 +37,11 @@ std::optional<int> bootstrap_process(int argc, char* argv[]) {
 
 bool register_presentation_modules(std::string* error, [[maybe_unused]] bool editor) {
 #if CORONA_ENABLE_CEF
-    auto html = Html::create_html_service();
-    if (!Html::register_engine_module(html)) {
-        if (error) *error = "HTML host module registration failed";
-        return false;
-    }
-#endif
+    std::string entry;
 #if CORONA_ENABLE_UI
-    std::unique_ptr<Panels::PanelContent> content;
-#if CORONA_ENABLE_CEF
-    const auto entry = Utils::path_to_utf8(GameLaunch::frontend_index_path());
+    const auto path = GameLaunch::frontend_index_path();
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec)) entry = Utils::path_to_utf8(path);
     std::set<std::string> native;
     if (editor && GameLaunch::game_project_directory().empty()) {
         native = {
@@ -62,9 +57,14 @@ bool register_presentation_modules(std::string* error, [[maybe_unused]] bool edi
     Html::configure_page_bridge(entry, std::move(native), [] {
         return GameLaunch::environment("CORONA_UI_RPC");
     });
-    content = Html::create_panel_content(std::move(html), entry);
 #endif
-    if (!Systems::UI::register_engine_module(std::move(content))) {
+    if (!Html::register_engine_module(Html::create_html_service(), std::move(entry))) {
+        if (error) *error = "HTML host module registration failed";
+        return false;
+    }
+#endif
+#if CORONA_ENABLE_UI
+    if (!Systems::UI::register_engine_module()) {
 #if CORONA_ENABLE_CEF
         unregister_engine_system_provider(kEngineSystemHtml);
 #endif

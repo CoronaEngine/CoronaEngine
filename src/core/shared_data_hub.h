@@ -11,7 +11,8 @@
 #include <resource/types/scene.h>  // Resource::IkChain（GeometryDevice::ik_chains）
 #include <resource/model_import_options.h>
 #include <resource/types/animation_player.h>
-#include <systems/display/image_frame_metadata.h>
+#include <systems/common/image/image_frame_metadata.h>
+#include <systems/common/window/window_key.h>
 #include <systems/optics/material_source.h>
 
 #include <ktm/ktm.h>
@@ -344,7 +345,6 @@ struct ActorDevice {
     // profile 列表已迁到 Ecs::Profiles 组件。
     // 磁盘路径已迁到 Ecs::ModelPath 组件。
     Resource::ModelImportOptions model_import_options;
-    // follow_camera 已迁到 Ecs::FollowCamera 组件。
     // pinned 已迁到 Ecs::StreamingPolicy 组件。
 };
 
@@ -358,7 +358,7 @@ enum class CameraVisionRenderMode : uint8_t {
 enum class CameraVisionDenoiser : uint8_t { Scene, ReBLUR, ReLAX };
 
 struct CameraDevice {
-    void* surface{};
+    WindowKey window{};
     bool follows_default_surface{true};
 
     ktm::fvec3 position;
@@ -450,7 +450,7 @@ struct CameraSnapshotRow {
     float projection_x_sign{1.0f};
     std::uint32_t width{1920};
     std::uint32_t height{1080};
-    void* surface{nullptr};
+    WindowKey window{};
     bool follows_default_surface{true};
     bool view_open{false};
     int view_x{120};
@@ -663,7 +663,7 @@ struct CameraMoveKey {
 /// 默认 surface：进程级设置，所有 follows_default_surface 且没有显式 surface 的相机套用它。
 /// 它不是相机命令，所以不入队：Optics 每 tick 读版本号，变化时广播。
 struct DefaultSurfaceUpdate {
-    void* surface{};
+    WindowKey window{};
     std::uint32_t width{};
     std::uint32_t height{};
 };
@@ -706,7 +706,7 @@ constexpr bool has_camera_state_field(CameraStateUpdateField fields,
 struct CameraStateUpdateCommand {
     EntityId camera_handle{};
     CameraStateUpdateField fields{CameraStateUpdateField::None};
-    void* surface{};
+    WindowKey window{};
     std::uint32_t width{1};
     std::uint32_t height{1};
     float projection_x_sign{1.0f};
@@ -768,27 +768,6 @@ struct CameraReleaseKey {
     static EntityId get(const CameraReleaseCommand& command) noexcept {
         return command.camera_handle;
     }
-};
-
-enum class ViewportUiMode : std::uint8_t {
-    Flat2D,
-    Stereo3D,
-};
-
-struct ViewportUiCalibration {
-    float lenticular_pitch{19.1849f};
-    float slant_angle_radians{0.2333f};
-    float phase_offset{10.0f};
-    std::array<float, 3> rgb_subpixel_offsets{0.0f, 1.0f / 3.0f, 2.0f / 3.0f};
-    std::uint32_t display_width{1920};
-    std::uint32_t display_height{1080};
-    float parallax_scale{19.1849f};
-};
-
-struct ViewportUiState {
-    EntityId camera_handle{};
-    ViewportUiMode mode{ViewportUiMode::Flat2D};
-    ViewportUiCalibration calibration{};
 };
 
 struct VisionDisplayProfile {
@@ -859,9 +838,6 @@ struct ImageDevice {
 
 /// 便捷：按句柄取 Profiles 组件（无锁）。
 [[nodiscard]] Ecs::Profiles* find_profiles(EntityId handle);
-
-/// 便捷：按句柄取 FollowCamera 组件（无锁）。
-[[nodiscard]] Ecs::FollowCamera* find_follow_camera(EntityId handle);
 
 /// 便捷：按句柄取 ModelTransform 组件（无锁）。
 [[nodiscard]] ModelTransform* find_transform(EntityId handle);
@@ -1042,8 +1018,8 @@ class SharedDataHub {
     void enqueue_camera_move(CameraMoveCommand command);
     std::vector<CameraMoveCommand> drain_camera_moves();
     /// 默认 surface 是标量设置，不占队列：写入时递增版本号，Optics 每 tick 检查一次。
-    void set_default_surface(void* surface, std::uint32_t width, std::uint32_t height);
-    void clear_default_surface(void* expected);
+    void set_default_surface(WindowKey window, std::uint32_t width, std::uint32_t height);
+    void clear_default_surface(WindowKey expected);
     [[nodiscard]] std::uint64_t default_surface_version() const;
     [[nodiscard]] std::optional<DefaultSurfaceUpdate> default_surface() const;
     void enqueue_camera_state_update(CameraStateUpdateCommand command);
@@ -1057,8 +1033,6 @@ class SharedDataHub {
     void clear_camera_state_updates(EntityId camera_handle);
     void enqueue_camera_release(CameraReleaseCommand command);
     std::vector<CameraReleaseCommand> drain_camera_releases();
-    [[nodiscard]] ViewportUiState viewport_ui_state(EntityId camera_handle) const;
-    /// 远端 CEF 重构引入：直接写/清 session store 里的指针状态
 
    private:
     mutable std::mutex actor_metadata_mutex_;
@@ -1094,8 +1068,6 @@ class SharedDataHub {
     Kernel::CommandBuffer<CameraReleaseCommand, CameraReleaseKey,
                           Kernel::CoalescePolicy::Fifo>
         camera_releases_;
-    mutable std::mutex viewport_ui_mutex_;
-    std::unordered_map<EntityId, ViewportUiState> viewport_ui_states_;
 };
 
 }  // namespace Corona

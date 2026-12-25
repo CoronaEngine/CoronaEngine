@@ -1,20 +1,23 @@
 #version 460
 #extension GL_EXT_nonuniform_qualifier : enable
 
+struct Layer {
+    uint image;
+    uint flags;
+    uint width;
+    uint height;
+    uint x;
+    uint y;
+    uint extentWidth;
+    uint extentHeight;
+};
+
 layout(push_constant) uniform PushConsts {
-    uint bgImage;
-    uint fgImage;
+    Layer lower;
+    Layer upper;
     uint outputImage;
     uint outputWidth;
     uint outputHeight;
-    uint bgWidth;
-    uint bgHeight;
-    uint fgWidth;
-    uint fgHeight;
-    uint bgViewportX;
-    uint bgViewportY;
-    uint bgViewportWidth;
-    uint bgViewportHeight;
     uint encodeOutputSrgb;
 } pushConsts;
 
@@ -37,82 +40,44 @@ vec3 linearToSrgb(vec3 c)
                c * 12.92, lessThanEqual(c, vec3(0.0031308)));
 }
 
-vec4 readForeground(ivec2 pos)
+// ImageDescription::sample_flags. Decode each sample before filtering,
+// including premultiplied data whose alpha was applied in the encoded domain.
+vec4 readPixel(Layer layer, ivec2 pos)
 {
-    vec4 sampleValue = texelFetch(textures[pushConsts.fgImage], pos, 0);
-    // CEF premultiplies in encoded sRGB. The upload preserves its BGRA
-    // bytes in RGBA8_UNORM. Decode straight colour before premultiplying.
-    if (sampleValue.a == 0.0) return vec4(0.0);
-    return vec4(srgbToLinear(sampleValue.bgr / sampleValue.a) * sampleValue.a, sampleValue.a);
+    vec4 s = texelFetch(textures[layer.image], pos, 0);
+    if ((layer.flags & 1u) != 0u) s = s.bgra;
+    float alpha = (layer.flags & 6u) == 0u ? 1.0 : clamp(s.a, 0.0, 1.0);
+    if (alpha == 0.0) return vec4(0.0);
+    if ((layer.flags & 2u) != 0u) s.rgb /= alpha;
+    if ((layer.flags & 8u) == 0u) s.rgb = srgbToLinear(s.rgb);
+    return vec4(s.rgb * alpha, alpha);
 }
 
-vec4 foreground(ivec2 pos, vec2 uv)
+vec4 sampleLayer(Layer layer, uvec2 pixel)
 {
-    ivec2 size = ivec2(pushConsts.fgWidth, pushConsts.fgHeight);
-    if (any(equal(size, ivec2(0)))) return vec4(0.0);
-    if (size == ivec2(pushConsts.outputWidth, pushConsts.outputHeight)) return readForeground(pos);
-    // Filter four linear premultiplied samples. Filtering the encoded
-    // texture first darkens antialiased edges on high-DPI displays.
+    uvec2 extent = uvec2(layer.extentWidth, layer.extentHeight);
+    uvec2 local = pixel - uvec2(layer.x, layer.y);
+    if (any(greaterThanEqual(local, extent))) return vec4(0.0);
+    ivec2 size = ivec2(layer.width, layer.height);
+    if (size == ivec2(extent)) return readPixel(layer, ivec2(local));
+    vec2 uv = (vec2(local) + 0.5) / vec2(extent);
     vec2 texel = uv * vec2(size) - 0.5;
     ivec2 base = ivec2(floor(texel));
     ivec2 lo = clamp(base, ivec2(0), size - 1);
     ivec2 hi = clamp(base + 1, ivec2(0), size - 1);
     vec2 f = fract(texel);
-    return mix(mix(readForeground(lo), readForeground(ivec2(hi.x, lo.y)), f.x),
-               mix(readForeground(ivec2(lo.x, hi.y)), readForeground(hi), f.x), f.y);
+    return mix(mix(readPixel(layer, lo), readPixel(layer, ivec2(hi.x, lo.y)), f.x),
+               mix(readPixel(layer, ivec2(lo.x, hi.y)), readPixel(layer, hi), f.x), f.y);
 }
 
 void main()
 {
-    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
-
-    if (pos.x >= pushConsts.outputWidth || pos.y >= pushConsts.outputHeight) {
-        return;
-    }
-
-    vec3 bg = vec3(0.0);
-    uint bgViewportWidth = max(pushConsts.bgViewportWidth, 1u);
-    uint bgViewportHeight = max(pushConsts.bgViewportHeight, 1u);
-    uint bgViewportX1 = pushConsts.bgViewportX + bgViewportWidth;
-    uint bgViewportY1 = pushConsts.bgViewportY + bgViewportHeight;
-
-    if (uint(pos.x) >= pushConsts.bgViewportX &&
-        uint(pos.y) >= pushConsts.bgViewportY &&
-        uint(pos.x) < bgViewportX1 &&
-        uint(pos.y) < bgViewportY1) {
-        vec2 bgUv = (vec2(pos) - vec2(pushConsts.bgViewportX, pushConsts.bgViewportY) + 0.5) /
-                    vec2(bgViewportWidth, bgViewportHeight);
-
-        ivec2 bgSize = ivec2(pushConsts.bgWidth, pushConsts.bgHeight);
-        vec2 bgTexel = bgUv * vec2(bgSize) - 0.5;
-
-        ivec2 base = ivec2(floor(bgTexel));
-        ivec2 c0 = clamp(base, ivec2(0), bgSize - ivec2(1));
-        ivec2 c1 = clamp(base + ivec2(1, 0), ivec2(0), bgSize - ivec2(1));
-        ivec2 c2 = clamp(base + ivec2(0, 1), ivec2(0), bgSize - ivec2(1));
-        ivec2 c3 = clamp(base + ivec2(1, 1), ivec2(0), bgSize - ivec2(1));
-        vec2 f = fract(bgTexel);
-
-        // Optics and camera screenshots are sRGB-encoded LDR. Decode each
-        // sample before filtering and compositing with the linear UI layer.
-        bg = mix(
-            mix(srgbToLinear(imageLoad(images[pushConsts.bgImage], c0).rgb),
-                srgbToLinear(imageLoad(images[pushConsts.bgImage], c1).rgb), f.x),
-            mix(srgbToLinear(imageLoad(images[pushConsts.bgImage], c2).rgb),
-                srgbToLinear(imageLoad(images[pushConsts.bgImage], c3).rgb), f.x),
-            f.y
-        );
-    }
-
-    vec2 uv = (vec2(pos) + 0.5) / vec2(pushConsts.outputWidth, pushConsts.outputHeight);
-    vec4 fg = foreground(pos, uv);
-    vec3 color = fg.rgb + bg * (1.0 - fg.a);
-
-    // sRGB swapchains encode the linear composite during the presentation
-    // blit. UNORM swapchains need that single encoding here instead.
-    if (pushConsts.encodeOutputSrgb != 0u) {
-        color = linearToSrgb(color);
-    }
-
-    imageStore(images[pushConsts.outputImage], pos, vec4(color.rgb, 1.0));
+    uvec2 pos = gl_GlobalInvocationID.xy;
+    if (pos.x >= pushConsts.outputWidth || pos.y >= pushConsts.outputHeight) return;
+    vec4 lower = sampleLayer(pushConsts.lower, pos);
+    vec4 upper = sampleLayer(pushConsts.upper, pos);
+    vec3 color = upper.rgb + lower.rgb * (1.0 - upper.a);
+    // Only UNORM presentation needs encoding here. SRGB encodes in the blit.
+    if (pushConsts.encodeOutputSrgb != 0u) color = linearToSrgb(color);
+    imageStore(images[pushConsts.outputImage], ivec2(pos), vec4(color, 1.0));
 }

@@ -11,3 +11,18 @@
 <details open><summary>View</summary>Perspective</details>
 <!-- Keep the center transparent. Input here still belongs to the page. -->
 <aside></aside>
+<div id="input-probe" style="position:fixed;bottom:8px;left:0;width:24px;height:24px;background:blue"></div>
+<script>
+  const probe = document.getElementById('input-probe')
+  if (location.hash === '#/reloaded') probe.style.background = 'lime'
+  addEventListener('mousedown', () => {
+    probe.style.background = 'red'
+    location.hash = '/clicked'
+  })
+  addEventListener('keydown', e => {
+    if (e.code === 'KeyR' || e.key.toLowerCase() === 'r') {
+      location.hash = '/reloaded'
+      location.reload()
+    }
+  })
+</script>

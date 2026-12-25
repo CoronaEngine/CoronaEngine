@@ -2,8 +2,6 @@
 #include <host/ui/display_config.h>
 #include <host/ui/input_mode.h>
 #include <memory/gpu_mem_ledger.h>
-#include <systems/display/default_surface.h>
-#include <systems/display/display_surface_commands.h>
 
 #include <horizon/core/logging.h>
 #include <algorithm>
@@ -47,7 +45,7 @@ void* native_surface_from_sdl_window(SDL_Window* window) {
 
 SDL_Window* SdlWindowManager::create_main_window() {
     if (main_window_) return nullptr;
-    // Panel content draws the preedit string. The OS still owns the candidate list.
+    // Forward pre-edit text while the OS owns the candidate list.
     SDL_SetHint(SDL_HINT_IME_IMPLEMENTED_UI, "composition");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         CFW_LOG_ERROR("Failed to initialize SDL: {}", SDL_GetError());
@@ -77,7 +75,6 @@ SDL_Window* SdlWindowManager::create_main_window() {
     }
 
     // One source of truth: CoronaEngine.json display / env / 80% of the desktop.
-    // The main panel is created from the live window size, so nothing resizes on frame one.
     const auto display = read_display_settings(desktop_width, desktop_height);
     const int initial_width = display.width;
     const int initial_height = display.height;
@@ -96,7 +93,6 @@ SDL_Window* SdlWindowManager::create_main_window() {
     }
 
     SDL_SetWindowPosition(window, initial_x, initial_y);
-    // 游戏模式不开启文本输入（否则中文输入法先吃掉按键，页面收不到 keydown）。
     if (!game_mode_enabled()) {
         SDL_StartTextInput(window);
     }
@@ -117,16 +113,32 @@ void SdlWindowManager::destroy_main_window(SDL_Window*& window) {
     SDL_Quit();
 }
 
-void SdlWindowManager::cancel_startup(SDL_Window*& window) {
-    // During initialize_all the scheduler has not entered Display. Queue a
-    // matching removal for the pending registration before releasing SDL.
-    if (window != main_window_ || !window) return;
-    request_remove_surface(main_surface(), std::chrono::milliseconds(0));
-    windows_.erase(main_window_id_);
-    main_window_ = nullptr;
-    main_window_id_ = 0;
-    main_pixels_ = {};
-    destroy_main_window(window);
+WindowKey SdlWindowManager::create_secondary_window(const char* title, int width, int height) {
+    if (!main_window_ || width <= 0 || height <= 0) return {};
+    auto* window = SDL_CreateWindow(title, width, height, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN);
+    if (!window) return {};
+    if (!adopt_platform_window(window)) {
+        SDL_DestroyWindow(window);
+        return {};
+    }
+    auto& managed = windows_.at(SDL_GetWindowID(window));
+    if (!SDL_ShowWindow(window)) {
+        request_remove_surface(managed.surface, std::chrono::milliseconds::zero());
+        collect_closed();
+        return {};
+    }
+    refresh_geometry(managed);
+    return managed.key();
+}
+
+ManagedWindow* SdlWindowManager::find(SDL_WindowID id) {
+    const auto it = windows_.find(id);
+    return it == windows_.end() ? nullptr : &it->second;
+}
+
+ManagedWindow* SdlWindowManager::find(WindowKey key) {
+    auto* managed = find(key.id);
+    return managed && managed->key() == key ? managed : nullptr;
 }
 
 bool SdlWindowManager::adopt_main_window(SDL_Window* window) {
@@ -160,38 +172,26 @@ bool SdlWindowManager::adopt_window(SDL_Window* window, bool main) {
     managed.surface = surface;
     managed.is_main = main;
     managed.generation = ++next_generation;
-    // Platform creation runs on the UI thread. Display may be busy compiling
-    // a scene, and native surface creation may need this thread to dispatch
-    // OS messages. Enqueue registration without blocking it: Display drains
-    // surface commands before UI frames.
-    Corona::DisplaySurfaceCommand surface_command{};
-    surface_command.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
-    surface_command.surface = surface;
-    surface_command.surface_generation = managed.generation;
-    if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(surface_command))) {
-        windows_.erase(id);
-        CFW_LOG_ERROR("SdlWindowManager: cannot register surface {}", surface);
-        return false;
-    }
+    managed.adopted_ns = SDL_GetTicksNS();
     if (main) {
         main_window_ = window;
         main_window_id_ = id;
-        Corona::set_default_surface(surface);
-        (void)refresh_main_geometry();
     }
+    managed.geometry = read_window_geometry(window);
+    WindowEvents::instance().opened(managed.info());
     return true;
 }
 
-SdlWindowGeometry SdlWindowManager::refresh_main_geometry() {
-    const auto it = windows_.find(main_window_id_);
-    if (it == windows_.end() || it->second.removal) return {};
-    auto geometry = read_window_geometry(main_window_);
-    const auto size = geometry.pixels;
-    if (size.x > 0 && size.y > 0 && (size.x != main_pixels_.x || size.y != main_pixels_.y)) {
-        main_pixels_ = size;
-        publish_surface_extent(it->second.surface, size.x, size.y);
-    }
-    return geometry;
+void SdlWindowManager::refresh_geometry(ManagedWindow& managed) {
+    if (managed.removal) return;
+    const auto geometry = read_window_geometry(managed.window);
+    if (managed.geometry == geometry) return;
+    managed.geometry = geometry;
+    WindowEvents::instance().changed(managed.info());
+}
+
+void SdlWindowManager::refresh_windows() {
+    for (auto& [id, managed] : windows_) refresh_geometry(managed);
 }
 
 void SdlWindowManager::forget_platform_window(SDL_WindowID id) {
@@ -207,7 +207,6 @@ bool SdlWindowManager::forget_main_window() {
     windows_.erase(it);
     main_window_ = nullptr;
     main_window_id_ = 0;
-    main_pixels_ = {};
     return true;
 }
 
@@ -237,59 +236,59 @@ bool SdlWindowManager::request_remove_surface(void* surface, std::chrono::millis
         return false;
     }
 
-    SDL_Window* window = nullptr;
-    SDL_WindowID window_id = 0;
-    for (const auto& [id, managed] : windows_) {
-        if (managed.surface == surface) {
-            window = managed.window;
-            window_id = id;
+    const auto* entry = find_by_surface(surface);
+    if (!entry) return false;
+    auto& managed = windows_.at(entry->window_id);
+    if (managed.removal_acknowledged) return true;
+    if (!managed.removal) {
+        managed.removal.emplace();
+        SDL_StopTextInput(managed.window);
+        SDL_HideWindow(managed.window);
+        WindowEvents::instance().closing(managed.key(), *managed.removal);
+    }
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + timeout;
+    while (!managed.removal->complete()) {
+        if (Clock::now() >= deadline) return false;
+        // Both surface release and asynchronous client shutdown may require
+        // the owner to service messages while the DAG remains alive.
+        SDL_PumpEvents();
+        WindowEvents::instance().progress();
+        for (const auto& ticket : managed.removal->pending) {
+            if (const auto result = ticket.result()) {
+                if (result->status != WindowResult::Status::Succeeded) return false;
+                continue;
+            }
+            (void)ticket.wait_until(std::min(deadline, Clock::now() + std::chrono::milliseconds(3)));
             break;
         }
     }
-    if (window == nullptr) {
-        CFW_LOG_WARNING("SdlWindowManager: destroy_secondary_window: surface {} not found", surface);
-        return false;
-    }
-    auto& managed = windows_.at(window_id);
-    if (managed.removal_acknowledged) return true;
-
-    // A slow DAG may finish the original removal after this call returns.
-    // Retries observe that same acknowledgement, even after Display has stopped.
-    if (!managed.removal) {
-        Corona::DisplaySurfaceCommand command{};
-        command.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
-        command.surface = surface;
-        command.surface_generation = managed.generation;
-        command.removal_ticket.emplace();
-        const auto ticket = *command.removal_ticket;
-        if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(command))) {
-            CFW_LOG_ERROR("SdlWindowManager: cannot queue removal for {}", surface);
-            return false;
-        }
-        managed.removal = ticket;
-        if (managed.is_main) {
-            if (Corona::get_default_surface() == surface) Corona::set_default_surface(nullptr);
-            clear_surface_extent(surface);
-        }
-        SDL_HideWindow(window);
-    }
-
-    if (timeout.count() > 0) {
-        // WSI can synchronously send messages to the owner of the HWND.
-        // Keep dispatching those messages while the DAG retires this surface.
-        using Clock = std::chrono::steady_clock;
-        const auto deadline = Clock::now() + timeout;
-        while (!managed.removal->is_ready()) {
-            const auto now = Clock::now();
-            if (now >= deadline) return false;
-            if (managed.removal->wait_until(std::min(deadline, now + std::chrono::milliseconds(3)))) break;
-            SDL_PumpEvents();
-        }
-    }
-    const auto result = managed.removal->result();
-    if (!result || result->status != Display::DisplaySurfaceResult::Status::Succeeded) return false;
     managed.removal_acknowledged = true;
     return true;
+}
+
+void SdlWindowManager::collect_closed() {
+    for (auto it = windows_.begin(); it != windows_.end();) {
+        auto& managed = (it++)->second;
+        if (managed.is_main || !managed.removal || !managed.removal->complete()) continue;
+        managed.removal_acknowledged = true;
+        destroy_secondary_window(managed.surface);
+    }
+}
+
+bool SdlWindowManager::close_all(std::chrono::milliseconds timeout) {
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + timeout;
+    // Start all participants before waiting on a common deadline.
+    for (const auto& [id, managed] : windows_)
+        request_remove_surface(managed.surface, std::chrono::milliseconds::zero());
+    bool done = true;
+    for (const auto& [id, managed] : windows_) {
+        const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+        done &= request_remove_surface(managed.surface, remaining);
+    }
+    collect_closed();
+    return done;
 }
 
 bool SdlWindowManager::request_remove_secondary_window(void* surface, std::chrono::milliseconds timeout) {

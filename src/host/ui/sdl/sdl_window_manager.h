@@ -1,9 +1,9 @@
 #pragma once
 
-// Tracks adopted SDL windows and coordinates Display registration and retirement.
+// Owns native windows and coordinates their lifetimes on the SDL thread.
 
 #include "sdl_window_geometry.h"
-#include <systems/common/display_surface_lifecycle.h>
+#include <systems/common/window/window_events.h>
 #include <optional>
 
 #include <chrono>
@@ -16,11 +16,18 @@ namespace Corona::Systems::UI {
 struct ManagedWindow {
     SDL_Window* window = nullptr;
     SDL_WindowID window_id = 0;
-    void* surface = nullptr;  // native handle (HWND/NSWindow*); DisplaySystem surface key
+    void* surface = nullptr;  // Native handle, never used as a persistent identity.
     std::uint64_t generation = 0;
+    [[nodiscard]] WindowKey key() const noexcept { return {window_id, generation}; }
     bool is_main = false;
     bool removal_acknowledged = false;
-    std::optional<Display::SurfaceCompletionTicket> removal;
+    std::optional<WindowClose> removal;
+    WindowGeometry geometry{};
+    WindowInput::Rect caret{};
+    WindowInput::Cursor cursor{WindowInput::Cursor::Default};
+    SDL_Keymod modifiers{};
+    Uint64 adopted_ns{};
+    [[nodiscard]] WindowInfo info() const { return {key(), surface, is_main, geometry}; }
 };
 
 // Returns nullptr on unsupported platforms or failure.
@@ -37,15 +44,19 @@ class SdlWindowManager {
     // failed startup can unwind before the Display thread has started.
     [[nodiscard]] SDL_Window* create_main_window();
     void destroy_main_window(SDL_Window*& window);
-    void cancel_startup(SDL_Window*& window);
+    [[nodiscard]] WindowKey create_secondary_window(const char* title, int width, int height);
+    [[nodiscard]] ManagedWindow* find(SDL_WindowID id);
+    [[nodiscard]] ManagedWindow* find(WindowKey key);
+    void refresh_geometry(ManagedWindow& window);
+    void refresh_windows();
+    void collect_closed();
+    bool close_all(std::chrono::milliseconds timeout);
 
-    // Register exactly once per window lifetime. Neither call waits for Display.
+    // Notify observers exactly once. Native calls stay on the owner thread.
     bool adopt_main_window(SDL_Window* window);
     bool adopt_platform_window(SDL_Window* window);
     void forget_platform_window(SDL_WindowID id);
     bool forget_main_window();
-    // Publish physical camera dimensions independently of rendering and paint.
-    [[nodiscard]] SdlWindowGeometry refresh_main_geometry();
 
     // Lookups.
     [[nodiscard]] SDL_Window* main_window() const { return main_window_; }
@@ -56,12 +67,9 @@ class SdlWindowManager {
     void for_each_window(const std::function<void(const ManagedWindow&)>& fn) const;
 
     // --- Retirement of an adopted window. ---
-    // Request Display retirement and hide the native window. Returns true only when the
-    // Display acknowledgement was received; a timeout leaves the hidden window tracked.
+    // A timeout keeps the original close request and native window alive.
     bool request_remove_secondary_window(void* surface, std::chrono::milliseconds timeout = std::chrono::seconds(5));
     bool request_remove_surface(void* surface, std::chrono::milliseconds timeout = std::chrono::seconds(5));
-    // Final destruction after Vulkan image state has been unregistered. Refuses to destroy
-    // a window whose Display retirement was not acknowledged.
     bool destroy_secondary_window(void* surface);
 
 
@@ -69,7 +77,6 @@ class SdlWindowManager {
     bool adopt_window(SDL_Window* window, bool main);
     SDL_Window* main_window_ = nullptr;
     SDL_WindowID main_window_id_ = 0;
-    SDL_Point main_pixels_{};
     std::unordered_map<SDL_WindowID, ManagedWindow> windows_;
 };
 

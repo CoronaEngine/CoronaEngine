@@ -98,7 +98,6 @@ std::string ActorStreamingRecord::to_json() const {
     // 布尔标志
     j["body_type"] = std::string(body_type_to_string(body_type));
     j["optics_visible"]  = optics_visible;
-    j["follow_camera"]   = follow_camera;
     j["pinned"]          = pinned;
 
     // 优先级
@@ -167,7 +166,6 @@ std::optional<ActorStreamingRecord> ActorStreamingRecord::from_json(const std::s
             rec.body_type = j.value("physics_enabled", false) ? BodyType::Dynamic : BodyType::Static;
         }
         rec.optics_visible  = j.value("optics_visible", true);
-        rec.follow_camera   = j.value("follow_camera", false);
         rec.pinned          = j.value("pinned", false);
         rec.priority        = j.value("priority", 0.0f);
 

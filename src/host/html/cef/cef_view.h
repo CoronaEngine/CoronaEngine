@@ -8,7 +8,7 @@
 namespace Corona::Html {
 
 // Only touched on CEF's UI thread. The handler keeps this state alive until its
-// last callback, independently of the native panel or outstanding frame leases.
+// last callback, independently of the native window or outstanding frame leases.
 struct CefView {
     ViewId id;
     std::string url;
@@ -21,6 +21,8 @@ struct CefView {
     Rect ime_caret{};
     bool composing = false;
     bool caret_dirty = false;
+    WindowInput::Cursor cursor{};
+    bool cursor_dirty = false;
 
     // An old paint can arrive after WasResized. Keep its actual extent.
     int paint_width = 0, paint_height = 0;

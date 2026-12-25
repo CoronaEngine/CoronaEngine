@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Horizon.h>
+#include "image/image_frame_metadata.h"
 
 #include <array>
 #include <cstddef>
@@ -20,40 +21,19 @@ static_assert(RuntimeShaderLayout::sampledImageSet == 0 && RuntimeShaderLayout::
 static_assert(RuntimeShaderLayout::parameterSet == 3 && RuntimeShaderLayout::uniformBinding == 0 &&
               RuntimeShaderLayout::sceneBinding == 1);
 
+// All inputs use the same sampled-image table. Order, format and placement
+// are independent of the owner and of the memory from which an image arrived.
+struct LayerPush {
+    uint32_t image{}, flags{}, width{}, height{};
+    uint32_t x{}, y{}, extentWidth{}, extentHeight{};
+};
 struct DisplayPush {
-    uint32_t background{}, foreground{}, output{};
-    uint32_t width, height, bgWidth, bgHeight, fgWidth, fgHeight;
-    uint32_t viewportX, viewportY, viewportWidth, viewportHeight;
-    uint32_t encodeSrgb;
+    LayerPush lower{}, upper{};
+    uint32_t output{}, width{}, height{}, encodeSrgb{};
 };
-static_assert(sizeof(DisplayPush) == 56 && offsetof(DisplayPush, background) == 0 &&
-              offsetof(DisplayPush, foreground) == 4 && offsetof(DisplayPush, output) == 8 &&
-              offsetof(DisplayPush, width) == 12 && offsetof(DisplayPush, height) == 16 &&
-              offsetof(DisplayPush, bgWidth) == 20 && offsetof(DisplayPush, bgHeight) == 24 &&
-              offsetof(DisplayPush, fgWidth) == 28 && offsetof(DisplayPush, fgHeight) == 32 &&
-              offsetof(DisplayPush, viewportX) == 36 && offsetof(DisplayPush, viewportY) == 40 &&
-              offsetof(DisplayPush, viewportWidth) == 44 && offsetof(DisplayPush, viewportHeight) == 48 &&
-              offsetof(DisplayPush, encodeSrgb) == 52);
-
-struct OverlayPush {
-    uint32_t background{}, foreground{}, output{};
-    uint32_t width, height;
-};
-static_assert(sizeof(OverlayPush) == 20 && offsetof(OverlayPush, background) == 0 &&
-              offsetof(OverlayPush, foreground) == 4 && offsetof(OverlayPush, output) == 8 &&
-              offsetof(OverlayPush, width) == 12 && offsetof(OverlayPush, height) == 16);
-
-struct alignas(16) WarpPush {
-    uint32_t input{}, output{};
-    uint32_t width, height;
-    float pitch, slant, phase, parallax;
-    float rgb[4];
-};
-static_assert(sizeof(WarpPush) == 48 && offsetof(WarpPush, input) == 0 && offsetof(WarpPush, output) == 4 &&
-              offsetof(WarpPush, width) == 8 && offsetof(WarpPush, height) == 12 &&
-              offsetof(WarpPush, pitch) == 16 && offsetof(WarpPush, slant) == 20 &&
-              offsetof(WarpPush, phase) == 24 && offsetof(WarpPush, parallax) == 28 &&
-              offsetof(WarpPush, rgb) == 32);
+static_assert(sizeof(LayerPush) == 32 && offsetof(LayerPush, image) == 0 &&
+              offsetof(LayerPush, x) == 16 && offsetof(DisplayPush, upper) == 32 &&
+              offsetof(DisplayPush, output) == 64 && sizeof(DisplayPush) == 80);
 
 struct ReadbackPush {
     uint32_t input{}, pixels{};
@@ -75,22 +55,11 @@ template<typename Params>
             .bufferOffset = 0, .narrowIndex = true, .indexMask = 0};
 }
 
-[[nodiscard]] inline auto bindDisplay(const HardwareImage& background, const HardwareImage& foreground,
+[[nodiscard]] inline auto bindDisplay(const HardwareImage& lower, const HardwareImage& upper,
                                       const HardwareImage& output) {
-    return std::array{index32(background.storeReadDescriptor(), offsetof(DisplayPush, background)),
-                      index32(foreground.storeSampledDescriptor(), offsetof(DisplayPush, foreground)),
+    return std::array{index32(lower.storeSampledDescriptor(), offsetof(DisplayPush, lower)),
+                      index32(upper.storeSampledDescriptor(), offsetof(DisplayPush, upper)),
                       index32(output.storeWriteDescriptor(), offsetof(DisplayPush, output))};
-}
-
-[[nodiscard]] inline auto bindOverlay(const HardwareImage& canvas, const HardwareImage& foreground) {
-    return std::array{index32(canvas.storeReadWriteDescriptor(), offsetof(OverlayPush, background)),
-                      index32(foreground.storeReadDescriptor(), offsetof(OverlayPush, foreground)),
-                      index32(canvas.storeReadWriteDescriptor(), offsetof(OverlayPush, output))};
-}
-
-[[nodiscard]] inline auto bindWarp(const HardwareImage& input, const HardwareImage& output) {
-    return std::array{index32(input.storeReadDescriptor(), offsetof(WarpPush, input)),
-                      index32(output.storeWriteDescriptor(), offsetof(WarpPush, output))};
 }
 
 [[nodiscard]] inline auto bindReadback(const HardwareImage& input, const HardwareBuffer& pixels) {
@@ -103,7 +72,7 @@ template<typename Push>
     return {.spirv = {words.begin(), words.end()}, .pushBytes = sizeof(Push)};
 }
 
-// These four SPIR-V stages accept group counts. Ocarina kernels take logical extents.
+// SPIR-V stages accept group counts. Ocarina kernels take logical extents.
 [[nodiscard]] inline ktm::uvec3 groups8x8(uint32_t width, uint32_t height) {
     const auto groups = [](uint32_t n) { return n / 8u + (n % 8u != 0u); };
     return {groups(width), groups(height), 1u};

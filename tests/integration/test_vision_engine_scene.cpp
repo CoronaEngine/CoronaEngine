@@ -1,6 +1,10 @@
 #include "vision/vision_shared_buffer.h"
 #include <ecs/structural_commands.h>
 #include <systems/optics/optics_system.h>
+#include "math/half.h"
+#include <systems/common/image/image_reader.h>
+#include <resource/resource_cache.h>
+#include <systems/optics/camera_viewport_updates.h>
 #include <systems/optics/optics_commands.h>
 #include <systems/optics/vision_settings.h>
 #include "base/mgr/global.h"
@@ -52,6 +56,72 @@ struct VisionEngineSceneTest {
         hub.remove_camera_snapshot_row(handle);
         Corona::Ecs::destroy(handle);
     }
+    static void check_window_routing() {
+        CameraDevice camera{};
+        camera.view_x = 24;
+        camera.view_y = 12;
+        camera.view_width = 600;
+        camera.view_height = 400;
+        constexpr CameraPresentation fill{0, 0, 1920, 1080, false};
+        camera.viewport_rect_active = false;
+        camera.view_open = false;
+        expect(camera_presentation(camera, 1920, 1080) == fill, "implicit viewport should fill the window");
+        camera.viewport_rect_active = true;
+        expect(camera_presentation(camera, 1920, 1080) == CameraPresentation{24, 12, 600, 400, true},
+               "web camera lost its viewport");
+        camera.view_x = camera.view_y = -5;
+        expect(camera_presentation(camera, 600, 400) == CameraPresentation{0, 0, 600, 400, true},
+               "matching extent lost explicit placement or negative origin was not clamped");
+        camera.view_open = true;
+        expect(camera_presentation(camera, 1920, 1080) == fill, "independent camera should fill its window");
+        camera.view_open = false;
+        camera.view_width = 0;
+        expect(camera_presentation(camera, 1920, 1080) == fill, "empty viewport should fall back to fill");
+
+        OpticsSystem optics;
+        const auto first = create_test_camera();
+        const auto second = create_test_camera();
+        Corona::Ecs::CreateScenePayload payload{};
+        payload.scene.camera_handles = {first, second};
+        payload.scene.active_camera_handle = first;
+        const auto scene = Corona::Ecs::create_scene_entity(std::move(payload));
+        const WindowInfo main{{41, 1}, nullptr, true, {640, 360, 1280, 720, 0, 0, true}};
+        WindowInfo other{{42, 2}, nullptr, false, {400, 300, 800, 600, 0, 0, true}};
+        optics.window_opened(main);
+        optics.window_opened(other);
+        expect(optics.set_camera_window(second, other.key), "secondary camera assignment failed");
+        optics.apply_camera_and_transform_updates();
+        auto& hub = SharedDataHub::instance();
+        expect(hub.camera_row(first)->window == main.key && hub.camera_row(first)->width == 1280 &&
+               hub.camera_row(second)->window == other.key && hub.camera_row(second)->width == 800,
+               "camera did not follow its own physical extent");
+        other.geometry.pixel_width = 900;
+        optics.window_changed(other);
+        optics.apply_camera_and_transform_updates();
+        expect(hub.camera_row(first)->width == 1280 && hub.camera_row(second)->width == 900,
+               "secondary resize replaced the default camera route");
+        WindowClose close;
+        const auto old = other.key;
+        expect(optics.set_camera_window(second, old), "delayed camera command rejected too early");
+        optics.window_closing(old, close);
+        ++other.key.generation;
+        optics.window_opened(other);
+        optics.apply_camera_and_transform_updates();
+        expect(!hub.camera_row(second)->window && !optics.set_camera_window(second, old) &&
+               hub.default_surface()->window == main.key, "old generation claimed a recycled window");
+        expect(optics.set_camera_window(second, other.key), "new generation refused");
+        optics.apply_camera_and_transform_updates();
+        expect(hub.camera_row(second)->window == other.key, "replacement route did not apply");
+        optics.window_closing(other.key, close);
+        optics.window_closing(main.key, close);
+        optics.apply_camera_and_transform_updates();
+        expect(!hub.default_surface() && !hub.camera_row(first)->window && !hub.camera_row(second)->window,
+               "camera retained a retired window");
+        Corona::Ecs::destroy(scene);
+        destroy_test_camera(first);
+        destroy_test_camera(second);
+    }
+
     static void check_camera_command_snapshots() {
         auto& hub = SharedDataHub::instance();
         const auto camera = create_test_camera();
@@ -1305,6 +1375,112 @@ struct VisionEngineSceneTest {
         std::cout << "PASS: 48 two-lane Horizon buffer handoffs\n";
     }
 
+    // Drive the production Optics update from scene to published image. No
+    // native window is needed. A real GPU reader stands in for the compositor.
+    static void check_window_output(EntityId scene) {
+        using namespace std::chrono_literals;
+        OpticsSystem system;
+        expect(system.initialize(nullptr), "Optics initialization failed");
+        auto& events = PresentationEvents::instance();
+        events.open();
+        WindowInfo window{{118, 7}, nullptr, false, {64, 48, 64, 48, 0, 0, true}};
+        WindowEvents::instance().opened(window);
+
+        // Looking away from the emissive receiver gives a black frame. Turning
+        // towards it must update both the published GPU image and the screenshot.
+        const auto handle = create_test_camera();
+        auto* camera = Corona::find_camera(handle);
+        camera->position = {0.f, 0.f, -3.f};
+        camera->forward = {0.f, 0.f, -1.f};
+        camera->world_up = {0.f, 1.f, 0.f};
+        camera->vision_denoise = false;
+        camera->vision_accumulation = true;
+        Corona::find_scene(scene)->camera_handles = {handle};
+        expect(system.set_camera_window(handle, window.key), "camera assignment failed");
+        system.update();
+        auto bindings = events.drain();
+        expect(bindings.size() == 1, "missing camera binding");
+        auto& binding = std::get<LayerBindingChanged>(bindings.front());
+        expect(binding.window == window.key && binding.layer == LayerId::First &&
+               binding.source && binding.requires_successful_step, "invalid camera binding");
+
+        ImageReader reader(binding.source);
+        Gpu::Queue queue;
+        const auto read_center = [&] {
+            auto input = reader.acquire(queue);
+            expect(input && input->metadata().width == window.geometry.pixel_width &&
+                   input->metadata().height == window.geometry.pixel_height, "invalid camera extent");
+            const auto info = input->image().viewInfo();
+            expect(info.format == HardwareImage::Format::RGBA16_FLOAT &&
+                   info.width == window.geometry.pixel_width && info.height == window.geometry.pixel_height,
+                   "camera texture must be RGBA16F at the published extent");
+            auto staging = HardwareBuffer::readback(input->image().transferByteSize());
+            queue.wait(input->ready());
+            auto done = queue.stream() << input->image().copyTo(staging) << Gpu::commit();
+            input->consumed(done);
+            queue.wait_completed(done);
+            using Pixel = std::array<std::uint16_t, 4>;
+            const auto width = window.geometry.pixel_width, height = window.geometry.pixel_height;
+            std::vector<Pixel> pixels(width * height);
+            expect(staging.copyToData(std::span(pixels)), "camera readback failed");
+            const auto& center = pixels[(height / 2) * width + width / 2];
+            expect(ocarina::half_to_float(center[3]) == 1.f, "camera output must be opaque");
+            return std::array{ocarina::half_to_float(center[0]), ocarina::half_to_float(center[1]),
+                              ocarina::half_to_float(center[2])};
+        };
+        expect(read_center() == std::array<float, 3>{}, "unlit background must be black");
+
+        const auto capture = [&](const char* path) {
+            auto completion = std::make_shared<std::promise<bool>>();
+            auto done = completion->get_future();
+            OpticsScreenshotCommandChannel::instance().commands().push(
+                OpticsScreenshotCommand{handle, path, completion, std::chrono::steady_clock::now() + 90s});
+            system.update();
+            expect(done.wait_for(0s) == std::future_status::ready, "screenshot did not complete");
+            expect(done.get(), "screenshot export failed");
+            Resource::ResourceCache cache;
+            auto image = std::dynamic_pointer_cast<Resource::Image>(Resource::ImageParser{}.import_from(path, cache));
+            expect(image && image->get_width() == window.geometry.pixel_width &&
+                   image->get_height() == window.geometry.pixel_height && image->get_channels() >= 3,
+                   "invalid screenshot");
+            const auto* center = image->get_data() + image->get_channels() *
+                ((image->get_height() / 2) * image->get_width() + image->get_width() / 2);
+            return std::array{center[0], center[1], center[2]};
+        };
+        camera->forward = {0.f, 0.f, 1.f};
+        const auto screenshot = capture("engine-scene-test-assets/window.png");
+        const auto published = read_center();
+        for (size_t i = 0; i < published.size(); ++i) {
+            expect(published[i] > 0.5f && published[i] <= 1.f, "camera missed the emissive receiver");
+            expect(std::abs(255.f * published[i] - screenshot[i]) <= 1.f,
+                   "screenshot and published camera pixels disagree");
+        }
+        window.geometry.pixel_width = 80;
+        WindowEvents::instance().changed(window);
+        system.update();
+        for (float channel : read_center()) {
+            expect(channel > 0.5f && channel <= 1.f, "resize lost the emissive receiver");
+        }
+        expect(events.drain().empty(), "resize replaced the camera binding");
+        expect(!reader.receipt().uploads, "GPU source required a CPU upload");
+
+        expect(system.set_camera_window(handle, {}), "camera detach failed");
+        camera->forward = {0.f, 0.f, -1.f};
+        expect(capture("engine-scene-test-assets/offscreen.png") == std::array<unsigned char, 3>{},
+               "offscreen capture reused window contents");
+        auto detached = events.drain();
+        expect(detached.size() == 1 && !std::get<LayerBindingChanged>(detached.front()).source,
+               "offscreen capture retained or recreated a window binding");
+        WindowClose close;
+        WindowEvents::instance().closing(window.key, close);
+        system.update();
+        expect(reader.closed(), "closed window retained an image");
+        system.shutdown();
+        events.close();
+        Corona::find_scene(scene)->camera_handles.clear();
+        destroy_test_camera(handle);
+    }
+
     static void check_shared_display(vision::Pipeline& pipeline, CameraDevice camera) {
         const auto resolution = pipeline.frame_buffer()->resolution();
         check_shared_buffer_handoff(pipeline.device());
@@ -1856,8 +2032,11 @@ struct VisionEngineSceneTest {
         const auto base = fs::current_path() / "engine-scene-test-assets";
         fs::create_directories(base);
         std::ofstream(base / "receiver.obj") << "v -100 -100 0\nv 0 100 0\nv 100 -100 0\nvn 0 0 -1\nf 1//1 2//1 3//1\n";
-        static ocarina::Device device;
-        vision::Global::instance().set_device(&device);
+        const auto fixture_device = []() -> ocarina::Device* {
+            static ocarina::Device device;
+            return &device;
+        };
+        if (material_test != "--window-output") vision::Global::instance().set_device(fixture_device());
         auto& hub = SharedDataHub::instance();
         Resource::ModelImportOptions options; options.scene_geometry = true;
         auto id = Resource::ResourceManager::get_instance().import_sync(base / "receiver.obj", options);
@@ -1896,7 +2075,7 @@ struct VisionEngineSceneTest {
             overrides->front().emissive = std::array{2.f, 0.25f, 1.f};
             Corona::find_optics(optics)->material_overrides = overrides;
         }
-        if (material_test == "--imported-emission") {
+        if (material_test == "--imported-emission" || material_test == "--window-output") {
             // Both external importers publish emission through Principled,
             // then materialization queues visibility for the same optics.
             auto material = std::make_shared<Materials::Principled>();
@@ -1927,7 +2106,9 @@ struct VisionEngineSceneTest {
             env->authored_lighting = std::make_shared<const nlohmann::json>(nlohmann::json{
                 {"directionals", nlohmann::json::array()}, {"environments", nlohmann::json::array()}});
         }
-        {
+        if (material_test == "--window-output") {
+            check_window_output(scene);
+        } else {
             OpticsSystem system;
             expect(system.load_engine_built_vision_scene(CameraVisionRenderMode::PathTracing), "Corona scene must initialize PT");
             auto pt = vision::Global::instance().pipeline_shared();
@@ -2023,7 +2204,7 @@ struct VisionEngineSceneTest {
         if (!shared_display_only && material_test.empty() && !sun_direction_only) {
             // Exercise the embedded base fallback after removing the fixture's
             // geometry/environment, so its deterministic output is black.
-            vision::Global::instance().set_device(&device);
+            vision::Global::instance().set_device(fixture_device());
             OpticsSystem system;
             check_engine_modes(system);
         }
@@ -2044,13 +2225,18 @@ int main(int argc, char** argv) {
         }
     } runtime_cleanup;
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--window-routing") {
+            Corona::Systems::VisionEngineSceneTest::check_window_routing();
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--sun-direction") {
             Corona::Systems::VisionEngineSceneTest::run(false, {}, true);
             return 0;
         }
         // Keep the imported-material regression independent of the camera API
         // contract suite; its fixture supplies the camera directly.
-        if (argc == 2 && (std::string_view(argv[1]) == "--imported-emission" ||
+        if (argc == 2 && (std::string_view(argv[1]) == "--window-output" ||
+                          std::string_view(argv[1]) == "--imported-emission" ||
                           std::string_view(argv[1]) == "--geometry-only" ||
                           std::string_view(argv[1]) == "--model-base-color" ||
                           std::string_view(argv[1]) == "--material-parameters" ||

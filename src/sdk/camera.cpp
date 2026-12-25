@@ -112,7 +112,7 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
                             static_cast<float>(std::max(desc.view.height, 1));
     // The SDK has no surface concept: the host owns presentation. A camera follows the host's
     // default surface (the editor's main window) unless a host binds it to a camera-view window.
-    payload.camera.surface = nullptr;
+    payload.camera.window = {};
     payload.camera.follows_default_surface = true;
     // Seeding needs the device value the caller just built; reading it back from the registry
     // after creation would be a non-owner-thread access.

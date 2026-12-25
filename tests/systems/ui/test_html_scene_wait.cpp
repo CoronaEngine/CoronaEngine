@@ -8,7 +8,6 @@
 #include <host/html/html_service.h>
 #include <host/html/html_system.h>
 #include <host/scene_bridge/scene_bridge.h>
-#include <host/ui/input_router.h>
 
 #include <atomic>
 #include <chrono>
@@ -20,7 +19,6 @@
 namespace {
 using namespace Corona::Html;
 using namespace std::chrono_literals;
-using Corona::Systems::UI::InputRouter;
 using Clock = std::chrono::steady_clock;
 std::binary_semaphore entered{0}, resume{0};
 std::atomic<bool> hold{}, expired{};
@@ -70,21 +68,10 @@ void wait_for_color(HtmlService& service, ViewId id, Color expected) {
                                                         "missing camera confirmation after resume");
 }
 
-void push_button(bool down) {
-    SDL_Event event{};
-    event.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
-    event.button.windowID = 35;
-    event.button.button = SDL_BUTTON_LEFT;
-    event.button.down = down;
-    event.button.clicks = 1;
-    event.button.x = 30;
-    event.button.y = 40;
-    check(SDL_PushEvent(&event), "input rejected");
-}
-
-void route_events(InputRouter& input) {
-    SDL_Event event{};
-    while (SDL_PollEvent(&event)) input.route(event);
+void click(HtmlService& service, ViewId view, bool pressed) {
+    if (pressed) check(service.post_input(view, Focus{true}), "focus rejected");
+    check(service.post_input(view, MouseClick{{20, 20, {}}, MouseButton::Left, !pressed, 1}),
+          "input rejected");
 }
 
 void exercise(Corona::Sdk::Engine& engine, HtmlService& service) {
@@ -95,23 +82,18 @@ void exercise(Corona::Sdk::Engine& engine, HtmlService& service) {
     const auto id = service.create_view(page);
     check(bool(id), "view rejected");
     wait_for_color(service, id, Color::Red);
-    InputRouter input(&service);
-    input.set_layout({{id, 35, {10, 20, 120, 80}}});
-    push_button(true);
-    push_button(false);
     with_paused_scene([&] {
         const auto start = Clock::now();
         engine.poll_host();
         const auto polled = Clock::now();
         check(polled - start < 150ms, "host waited for the 200ms scene timeout");
-        route_events(input);
-        check(input.focused() == id, "focus missing");
+        click(service, id, true);
+        click(service, id, false);
         wait_for_color(service, id, Color::Green);
         std::printf("Host poll %.3f ms, click to CPU frame %.3f ms with scene paused\n",
                     std::chrono::duration<double, std::milli>(polled - start).count(),
                     std::chrono::duration<double, std::milli>(Clock::now() - polled).count());
     });
-    input.reset();
     check(service.close_view(id), "close rejected");
 }
 
@@ -157,14 +139,11 @@ void exercise_camera(HtmlService& service) {
     const auto id = service.create_view(page);
     check(bool(id), "camera view rejected");
     wait_for_color(service, id, Color::Red);
-    InputRouter input(&service);
-    input.set_layout({{id, 35, {10, 20, 120, 80}}});
     auto& channel = Corona::Ecs::StructuralCommandChannel::instance();
     Corona::Ecs::StructuralCommandChannel::Stats before{};
     with_paused_scene([&] {
         before = channel.stats();
-        push_button(true);
-        route_events(input);
+        click(service, id, true);
         // Even a saturated pool must not prevent the JS handler from painting.
         wait_for_color(service, id, Color::Yellow);
         // Startup GPU preparation can occupy every utility worker for several
@@ -175,8 +154,7 @@ void exercise_camera(HtmlService& service) {
             std::this_thread::sleep_for(1ms);
         }
         check(channel.stats().requested == before.requested + 1, "camera request was not queued exactly once");
-        push_button(false);
-        route_events(input);
+        click(service, id, false);
         wait_for_color(service, id, Color::Green);
         const auto during = channel.stats();
         check(during.applied == before.applied && during.failed == before.failed,
@@ -184,7 +162,6 @@ void exercise_camera(HtmlService& service) {
     });
     wait_for_color(service, id, Color::Blue);
     check(channel.stats().applied > before.applied, "camera command did not complete");
-    input.reset();
     check(service.close_view(id), "camera close rejected");
 }
 }  // namespace
@@ -204,7 +181,6 @@ int main(int argc, char* argv[]) {
     try {
         check(Bridge::register_scene_bridge(), "scene bridge registration failed");
         check(Corona::Ecs::add_tick_boundary_task(&boundary), "no systems DAG");
-        check(SDL_Init(SDL_INIT_EVENTS), "SDL initialization failed");
         exercise(engine, *service);
         exercise_camera(*service);
     } catch (const std::exception& error) {
@@ -213,6 +189,5 @@ int main(int argc, char* argv[]) {
     }
     engine.shutdown();
     Bridge::unregister_scene_bridge();
-    SDL_Quit();
     return result;
 }

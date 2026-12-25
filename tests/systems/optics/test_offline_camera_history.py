@@ -23,11 +23,11 @@ ROOT = Path(__file__).resolve().parents[3]
 
 @pytest.fixture(scope="module")
 def offline_history_harness():
-    compiler = find_compiler()
+    compiler = find_compiler(("g++", "clang++")) or shutil.which("cl")
     if not compiler:
-        pytest.skip("Standalone offline camera regression requires g++")
+        pytest.skip("Standalone offline camera regression requires a C++20 compiler")
     source = (ROOT / "src/systems/optics/optics_system.cpp").read_text(encoding="utf-8")
-    prefix_start = source.index("Vision::sync_vision_camera(*pipeline, camera);")
+    prefix_start = source.index("const bool second_of_pair = paired && bridge->advance_paper_pair(")
     prefix_end = source.index("const auto render_start =", prefix_start)
     prefix = source[prefix_start:prefix_end]
     check_start = source.index("const auto incompatible = [&]")
@@ -81,7 +81,7 @@ enum class CameraVisionRenderMode { ReSTIR };
 struct Camera {
     ktm::fvec3 position{42.f,0.f,0.f}, forward{0.f,0.f,-1.f}, world_up{0.f,1.f,0.f};
     int vision_restir_settings=0;
-    bool surface=false;
+    bool window=false;
 };
 struct Sensor {
     unsigned camera_revision=1, projection_revision=17;
@@ -98,6 +98,7 @@ struct Pipeline {
     std::vector<Camera> observed_previous, observed_current;
     Scene& scene() { return scene_value; }
     void upload_data() { gpu_previous=host_previous; ++uploads; }
+    void display_linear(double) { throw std::runtime_error("offline camera used window output"); }
     void display(double) {
         observed_previous.push_back(gpu_previous);
         observed_current.push_back(current_camera);
@@ -111,7 +112,7 @@ struct Pipeline {
     Renderer& renderer() { return ::renderer; }
 };
 namespace Vision {
-void sync_vision_camera(Pipeline& pipeline,const Camera& camera) {
+void sync_vision_camera(Pipeline& pipeline,const Camera& camera,unsigned,unsigned) {
     auto differs=[](ktm::fvec3 a,ktm::fvec3 b) { return a.x!=b.x || a.y!=b.y || a.z!=b.z; };
     const auto& before=pipeline.current_camera;
     if (differs(before.position,camera.position) || differs(before.forward,camera.forward) || differs(before.world_up,camera.world_up))
@@ -127,6 +128,17 @@ void fail_pending_screenshots(int) { ++failures; }
 void execute(Pipeline* pipeline,unsigned count,bool capturing,int expire_after,const char* output_path) {
     Camera camera;
     Phase vision_phase;
+    constexpr unsigned render_width = 640, render_height = 480;
+    constexpr bool paired = false, image_view = false;
+    const bool screenshot_pending = capturing;
+    struct Bridge {
+        bool advance_paper_pair(const Camera&, unsigned) { return false; }
+        void record_paper_frame(Pipeline&, const Camera&, int, bool) {
+            throw std::runtime_error("offline camera used interactive pairing");
+        }
+    } unused_bridge;
+    auto* bridge = &unused_bridge;
+    const int environment = 0;
     SYNC_PREFIX
     std::optional<Capture> capture;
     if (capturing) capture=Capture{count};
@@ -180,9 +192,13 @@ int main(int argc,char** argv) {
         directory = Path(directory)
         cpp, executable = directory / "harness.cpp", directory / "harness.exe"
         cpp.write_text(code, encoding="utf-8")
-        built = subprocess.run([compiler, "-std=c++20", "-O0", str(cpp), "-o", str(executable)],
-                               capture_output=True, text=True)
-        assert built.returncode == 0, built.stderr
+        if Path(compiler).stem.lower() == "cl":
+            command = [compiler, "/nologo", "/std:c++20", "/utf-8", "/EHsc", "/Od",
+                       str(cpp), f"/Fe{executable}"]
+        else:
+            command = [compiler, "-std=c++20", "-O0", str(cpp), "-o", str(executable)]
+        built = subprocess.run(command, cwd=directory, capture_output=True, text=True, errors="replace")
+        assert built.returncode == 0, built.stdout + built.stderr
         yield executable
 
 
