@@ -37,6 +37,11 @@ unset(_system_dir)
 unset(_system_name)
 
 # Optional host modules are composed by the application, outside the core.
+add_subdirectory(host/javascript)
+add_library(corona_editor_reflection STATIC EXCLUDE_FROM_ALL host/editor_reflection.cpp)
+add_library(corona::editor_reflection ALIAS corona_editor_reflection)
+target_link_libraries(corona_editor_reflection PUBLIC corona::javascript_binding PRIVATE corona::reflection)
+
 if(CORONA_ENABLE_CEF)
     add_subdirectory(host/html)
 endif()

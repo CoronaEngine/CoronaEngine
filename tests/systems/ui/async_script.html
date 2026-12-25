@@ -26,8 +26,8 @@ async function exercise() {
         await rejected(work(() => 0), 'unsupported type');
         const reflect = coronaNative.__reflection;
         const schema = await reflect('describe', {});
-        check(!schema.functions.work && schema.functions['scene.revision'].returnType === 'uint64', 'reflection scope');
-        const [revision] = await reflect('batch', {calls: [{op: 'invoke', name: 'scene.revision', args: []}]});
+        check(!schema.functions.work && schema.functions['test.counter'].returnType === 'uint64', 'reflection scope');
+        const [revision] = await reflect('batch', {calls: [{op: 'invoke', name: 'test.counter', args: []}]});
         check(revision.$int === '18446744073709551615', 'rounded integer');
         await rejected(reflect('invoke', {name: 'work', args: [99]}), 'unavailable');
         await hold(101);

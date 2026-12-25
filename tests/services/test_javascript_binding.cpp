@@ -1,0 +1,92 @@
+#include <host/javascript/reflection_binding.h>
+#include <nlohmann/json.hpp>
+#include <services/reflection/api.h>
+#include <services/reflection/registry.h>
+
+#include <cstdio>
+#include <stdexcept>
+
+namespace {
+using namespace Corona;
+using namespace Host::JavaScript;
+using Data = Host::ScriptValue;
+
+struct Counter {
+    int value = 3;
+    int read() const { return value; }
+    void write(int n) { value = n; }
+    int next() { return ++value; }
+};
+auto counter = std::make_shared<Counter>();
+
+void check(bool ok) {
+    if (!ok) throw std::runtime_error("unexpected JavaScript binding result");
+}
+
+void denied(auto operation) {
+    try {
+        operation();
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    throw std::runtime_error("unexpected script access");
+}
+}  // namespace
+
+int main() try {
+    Reflection::Registration registry{Reflection::Access::Api};
+    registry.object_type<Counter>("Counter")
+        .property("value", &Counter::read, &Counter::write)
+        .property("hidden", &Counter::read)
+        .method("next", &Counter::next);
+    registry.function("lookup", +[](int id) {
+        if (id != 7) throw std::runtime_error("unknown counter");
+        return Reflection::runtime_registry().observe(std::weak_ptr(counter));
+    }).param("id");
+    auto owner = Reflection::runtime_registry().commit(std::move(registry));
+    check(owner.ok());
+    const auto& api = *Reflection::api(ABI_VERSION);
+
+    denied([] { bind_reflection(reflection_api{}, {}); });
+    auto empty = bind_reflection(api, {});
+    check(empty("describe", {})["functions"].empty());
+    const Data lookup = {{"name", "lookup"}, {"args", {7}}};
+    denied([&] { empty("invoke", lookup); });
+
+    Policy policy;
+    policy.globals = {"lookup"};
+    policy.objects["Counter"].properties = {"value"};
+    auto limited = bind_reflection(api, policy);
+    auto ref = limited("invoke", lookup);
+    const Data read = {{"target", ref}, {"name", "value"}};
+    check(limited("get", read) == 3);
+    denied([&] { limited("get", {{"target", ref}, {"name", "hidden"}}); });
+    denied([&] { limited("invoke", {{"target", ref}, {"name", "next"}}); });
+
+    policy.objects["Counter"].methods = {"next"};
+    policy.resolve = [](const Data& key) {
+        return std::vector<Lookup>{{"lookup", key.at("counter").get<uint32_t>()}};
+    };
+    policy.validate_write = [](std::string_view, std::string_view, const Data& value, const ReadProperty& read) {
+        if (value < read("value")) throw std::runtime_error("counter cannot decrease");
+    };
+    auto writable = bind_reflection(api, policy);
+    denied([&] { writable("get", read); });
+    const Data target = {{"counter", 7}};
+    const Data next = {{"target", target}, {"name", "next"}};
+    denied([&] { limited("invoke", next); });
+    check(writable("invoke", next) == 4);
+    denied([&] { writable("set", {{"target", target}, {"name", "value"}, {"value", 1}}); });
+    check(limited("get", read) == 4);
+    writable("set", {{"target", target}, {"name", "value"}, {"value", 8}});
+    check(limited("get", read) == 8);
+    limited("release", {{"target", ref}});
+    denied([&] { limited("get", read); });
+    policy.globals.clear();
+    auto restricted = bind_reflection(api, policy);
+    denied([&] { restricted("invoke", next); });
+    return 0;
+} catch (const std::exception& error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return 1;
+}

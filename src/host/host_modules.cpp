@@ -19,7 +19,6 @@
 
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 
@@ -35,21 +34,17 @@ std::optional<int> bootstrap_process(int argc, char* argv[]) {
 #endif
 }
 
-bool register_presentation_modules(std::string* error, [[maybe_unused]] bool editor) {
+bool register_presentation_modules(std::string* error, [[maybe_unused]] PageBindings bindings) {
 #if CORONA_ENABLE_CEF
     std::string entry;
 #if CORONA_ENABLE_UI
     const auto path = GameLaunch::frontend_index_path();
     std::error_code ec;
     if (std::filesystem::is_regular_file(path, ec)) entry = Utils::path_to_utf8(path);
-    std::set<std::string> native;
-    const bool editor_page = editor && GameLaunch::game_project_directory().empty();
-    if (editor_page) {
-        native = {"editor.pick_path"};
-    }
-    Html::configure_page_bridge(entry, std::move(native), [] {
+    if (!GameLaunch::game_project_directory().empty()) bindings = {};
+    Html::configure_page_bridge(entry, {}, [] {
         return GameLaunch::environment("CORONA_UI_RPC");
-    }, editor_page);
+    }, std::move(bindings));
 #endif
     if (!Html::register_engine_module(Html::create_html_service(), std::move(entry))) {
         if (error) *error = "HTML host module registration failed";

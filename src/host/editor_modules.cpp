@@ -1,3 +1,4 @@
+#include <host/editor_reflection.h>
 #include <host/host_dynamic.h>
 #include <host/host_modules.h>
 #include <host/plugin_host/plugin_host.h>
@@ -30,7 +31,12 @@ bool register_modules(std::string* error) {
         if (error) *error = "scene bridge registration failed";
         return false;
     }
-    if (!register_presentation_modules(error, true)) {
+    PageBindings page;
+#if CORONA_ENABLE_CEF && CORONA_ENABLE_UI
+    page.file_dialog = "editor.pick_path";
+    page.reflection = &editor_reflection;
+#endif
+    if (!register_presentation_modules(error, std::move(page))) {
         Corona::Sdk::Bridge::unregister_scene_bridge();
         return false;
     }

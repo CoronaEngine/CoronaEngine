@@ -1,7 +1,7 @@
 // Project service -> reflected objects -> SDK -> archive round trip.
 
 #include <CoronaEngine.h>
-#include <host/html/editor_reflection.h>
+#include <host/editor_reflection.h>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <host/plugin_host/plugin_host.h>
@@ -187,7 +187,7 @@ assert "scene" in result, result
 
     // ---- a live edit, then save: the archive must carry the new value -------------------
     using Data = nlohmann::json;
-    auto js = Corona::Html::editor_reflection();
+    auto js = Corona::Host::editor_reflection();
     auto denied = [](auto call) {
         try {
             call();
@@ -202,6 +202,8 @@ assert "scene" in result, result
         CHECK(schema["types"]["Scene"]["properties"].contains("cameras"));
         CHECK(!schema["types"]["Scene"]["methods"].contains("create_trigger"));
         CHECK(schema["structures"]["Transform"].contains("position"));
+        CHECK(schema["tuples"]["Vec3"] == Data::array({"double", "double", "double"}));
+        CHECK(schema["tuples"]["Color"].size() == 4);
         auto& bodies = schema["enums"]["BodyType"];
         CHECK(std::find(bodies.begin(), bodies.end(), "kinematic") != bodies.end());
         denied([&] { js("invoke", {{"name", "engine.exit"}}); });
@@ -231,7 +233,7 @@ assert "scene" in result, result
         Data read = {{"op", "get"}, {"target", ref}, {"name", "id"}};
         Data guid = {{"op", "get"}, {"target", ref}, {"name", "guid"}};
         CHECK(js("batch", {{"calls", {read, guid}}}) == Data::array({key["actor"], "g1"}));
-        auto other = Corona::Html::editor_reflection();
+        auto other = Corona::Host::editor_reflection();
         auto other_scene = other("invoke", {{"name", "engine.scenes"}}).at(0);
         other("get", {{"target", other_scene}, {"name", "actors"}});
         denied([&] { other("get", read); });

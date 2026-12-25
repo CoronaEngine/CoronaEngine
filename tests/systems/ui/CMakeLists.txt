@@ -111,7 +111,7 @@ if(TARGET corona_html_service)
     corona_add_html_test(corona_cef_async_script_tests CefAsyncScriptTests test_cef_async_script.cpp)
     target_compile_definitions(corona_cef_async_script_tests PRIVATE
         ASYNC_SCRIPT_PAGE="${CMAKE_CURRENT_SOURCE_DIR}/async_script.html")
-    target_link_libraries(corona_cef_async_script_tests PRIVATE corona::reflection)
+    target_link_libraries(corona_cef_async_script_tests PRIVATE corona::reflection corona::javascript_binding)
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME CefConcurrentViewsTests COMMAND corona_cef_async_script_tests --concurrent-views)
         set_tests_properties(CefConcurrentViewsTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 60

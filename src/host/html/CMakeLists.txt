@@ -1,6 +1,5 @@
 # The HTML service drives CEF outside the scene DAG.
 add_library(corona_html_service STATIC
-    editor_reflection.cpp
     html_host.cpp
     html_service.cpp
     html_scheduler.cpp

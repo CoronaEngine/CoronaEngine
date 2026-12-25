@@ -72,11 +72,11 @@ int test_panel_bridge() {
     ViewDesc desc;
     desc.width = desc.height = 64;
     desc.url = html_test_page(R"(<body><script>
-if (typeof coronaNative['editor.pick_path'] === 'function' && !coronaNative['editor.create_panel']
+if (typeof coronaNative['test.choose_file'] === 'function' && !coronaNative['editor.pick_path'] && !coronaNative.__reflection
     && !coronaNative.ping && !coronaNative.__rpcEndpoint && !window.__coronaEmit)
   document.body.style.background = 'lime';
 </script></body>)");
-    configure_page_bridge(desc.url, {"editor.pick_path"});
+    configure_page_bridge(desc.url, {}, nullptr, {.file_dialog = "test.choose_file"});
     const auto view = service->create_view(desc);
     bool opened = false;
     const auto deadline = std::chrono::steady_clock::now() + 10s;

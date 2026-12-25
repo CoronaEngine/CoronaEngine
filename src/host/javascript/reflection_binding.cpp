@@ -1,54 +1,26 @@
-#include "editor_reflection.h"
+#include "reflection_binding.h"
 
 #include <nlohmann/json.hpp>
-#include <services/reflection/api.h>
 
 #include <atomic>
 #include <charconv>
 #include <cmath>
 #include <deque>
-#include <limits>
 #include <map>
-#include <tuple>
 #include <memory>
-#include <set>
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
-namespace Corona::Html {
+namespace Corona::Host::JavaScript {
 namespace {
-using Reflection::Data;
+using Data = ScriptValue;
 using namespace std::string_view_literals;
-using Names = std::set<std::string_view>;
 
-// Only grant capabilities here. Signatures, defaults and write access belong to the SDK.
-const Names globals{"engine.scenes", "engine.create_scene", "scene.get", "scene.revision",
-                    "scene.stop_sound", "scene.sound_count", "actor.set_foot_plant", "actor.clear_foot_plant"};
-struct Policy { Names properties, methods; };
-const std::map<std::string_view, Policy> objects{
-    {"Scene", {{"id", "name", "enabled", "simulation_enabled", "actor_count", "actors",
-               "cameras", "active_camera", "camera_count", "models", "environment", "has_authored_lighting"},
-               {"create_actor", "actor_by_id", "actor_by_guid", "play_sound", "destroy",
-               "camera_by_id", "create_camera", "model", "import_model", "request_screenshot", "screenshot_state"}}},
-    {"Actor", {{"id", "guid", "name", "visible", "transform", "position", "rotation",
-                "asset_state", "has_body", "mechanics", "move_state", "materials", "animation", "bounds"},
-               {"move", "destroy", "play_animation", "pause_animation", "stop_animation",
-                "set_animation_speed", "set_animation_loop"}}},
-    {"Camera", {{"id", "active", "pose", "view", "projection", "vision"}, {"activate", "destroy"}}},
-    {"Model", {{"id", "state"}, {"release"}}}
-};
-const std::map<std::string_view, std::string_view> factories{
-    {"CameraDesc", "camera_desc"}, {"ActorDesc", "actor_desc"}, {"SoundDesc", "sound_desc"}, {"MoveInput", "move_input"},
-    {"GeometryDesc", "geometry_desc"}, {"MechanicsDesc", "mechanics_desc"},
-    {"Material", "material"}, {"PrincipledDesc", "principled_desc"},
-    {"MaterialSlot", "material_slot"}, {"MaterialTexture", "material_texture"},
-    {"Vec3", "vec3"}, {"Color", "color"}, {"Rotation", "rotation"}, {"Transform", "transform"}
-};
 constexpr size_t max_batch = 64;
 constexpr uint64_t safe_integer = 9007199254740991ULL;
-const auto& abi = *Reflection::api(ABI_VERSION);
 
 void require(bool ok, const char* error = "Invalid reflection argument") {
     if (!ok) throw std::runtime_error(error);
@@ -78,10 +50,12 @@ const reflection_function& method(const reflection_type& type, std::string_view 
 }
 
 struct Snapshot {
+    const reflection_api abi;
+    const Policy access;
     std::unique_ptr<const reflection_snapshot, decltype(abi.release_snapshot)> view{nullptr, abi.release_snapshot};
     std::map<std::pair<uint64_t, uint64_t>, const reflection_type*> types;
 
-    Snapshot() {
+    Snapshot(const reflection_api& api, Policy policy) : abi(api), access(std::move(policy)) {
         const reflection_snapshot* data = nullptr;
         auto status = abi.acquire_snapshot(&data);
         view.reset(data);
@@ -102,8 +76,11 @@ struct Snapshot {
         const auto& t = type(id);
         if (t.kind == REFLECTION_STRUCTURE && !schema["structures"].contains(t.name)) {
             auto& fields = schema["structures"][t.name] = Data::object();
-            for (const auto& field : std::span(t.fields, t.field_count))
-                fields[field.name] = collect(schema, field.type);
+            for (const auto& field : std::span(t.fields, t.field_count)) {
+                const auto* name = collect(schema, field.type);
+                fields[field.name] = name;
+                if (access.tuples.contains(t.name)) schema["tuples"][t.name].push_back(name);
+            }
         } else if (t.kind == REFLECTION_ENUMERATION) {
             auto& values = schema["enums"][t.name] = Data::array();
             for (const auto& item : std::span(t.values, t.value_count)) values.push_back(lower(item.key));
@@ -114,7 +91,7 @@ struct Snapshot {
     }
 
     Data describe() const {
-        Data schema = {{"structures", Data::object()}, {"enums", Data::object()},
+        Data schema = {{"tuples", Data::object()}, {"structures", Data::object()}, {"enums", Data::object()},
                        {"types", Data::object()}, {"functions", Data::object()}};
         auto signature = [&](const reflection_function& fn) {
             auto params = Data::array();
@@ -124,10 +101,10 @@ struct Snapshot {
             return Data{{"parameters", std::move(params)}, {"returnType", collect(schema, fn.return_type)}};
         };
         for (const auto& fn : std::span(view->functions, view->function_count))
-            if (globals.contains(fn.name)) schema["functions"][fn.name] = signature(fn);
+            if (access.globals.contains(fn.name)) schema["functions"][fn.name] = signature(fn);
         for (const auto& t : std::span(view->types, view->type_count)) {
-            auto policy = objects.find(t.name);
-            if (policy == objects.end()) continue;
+            auto policy = access.objects.find(t.name);
+            if (policy == access.objects.end()) continue;
             auto& row = schema["types"][t.name];
             row = {{"methods", Data::object()}, {"properties", Data::object()}};
             for (const auto& p : std::span(t.properties, t.property_count))
@@ -143,6 +120,7 @@ struct Snapshot {
 
 // The FIFO worker owns one session per document. No native handle is accepted from JS.
 struct Session : Snapshot {
+    using Snapshot::Snapshot;
     std::map<uint64_t, reflection_value> refs;
     inline static std::atomic<uint64_t> next{1};
 
@@ -174,15 +152,15 @@ reflection_value string_value(const std::string& text) {
 // Borrow results until all projections and nested field replacements have finished.
 struct Call {
     Session& session;
-    using Result = std::unique_ptr<const reflection_result, decltype(abi.release_result)>;
+    using Result = std::unique_ptr<const reflection_result, decltype(reflection_api::release_result)>;
     std::vector<Result> results;
     std::deque<std::vector<reflection_value>> buffers;
-    std::map<std::tuple<int64_t, std::string_view, int64_t>, reflection_value> resolved;
+    std::map<std::vector<Lookup>, reflection_value> resolved;
 
     reflection_value run(auto operation) {
         const reflection_result* raw = nullptr;
         auto status = operation(&raw);
-        Result result(raw, abi.release_result);
+        Result result(raw, session.abi.release_result);
         require(status == ABI_OK && raw, raw && raw->error ? raw->error : "Reflection call failed");
         results.push_back(std::move(result));
         return raw->value;
@@ -228,10 +206,10 @@ struct Call {
             return v;
         }
         if (t.kind == REFLECTION_STRUCTURE) {
-            bool tuple = t.name == "Vec3"sv || t.name == "Color"sv;
+            bool tuple = session.access.tuples.contains(t.name);
             require(tuple ? data.is_array() && data.size() == t.field_count : data.is_object());
             if (current.type == VALUE_NULL) {
-                const auto& fn = session.global(factories.at(t.name));
+                const auto& fn = session.global(session.access.factories.at(t.name));
                 require(&session.type(fn.return_type) == &t);
                 current = invoke(fn);
             }
@@ -274,7 +252,7 @@ struct Call {
     }
 
     const reflection_member& property(const reflection_type& t, std::string_view name) {
-        require(objects.at(t.name).properties.contains(name), "Member unavailable to the editor");
+        require(session.access.objects.at(t.name).properties.contains(name), "Member unavailable to this script");
         return named(t.properties, t.property_count, name);
     }
 
@@ -322,7 +300,7 @@ struct Call {
             throw std::runtime_error("Unknown enum value");
         }
         if (v.type == VALUE_STRUCT) {
-            bool tuple = t.name == "Vec3"sv || t.name == "Color"sv;
+            bool tuple = session.access.tuples.contains(t.name);
             auto result = tuple ? Data::array() : Data::object();
             for (const auto& field : std::span(t.fields, t.field_count)) {
                 auto item = get(field, v);
@@ -331,7 +309,7 @@ struct Call {
             }
             return result;
         }
-        require(v.type == VALUE_OBJECT && objects.contains(t.name));
+        require(v.type == VALUE_OBJECT && session.access.objects.contains(t.name));
         if (!fields.is_null()) {
             auto result = Data::object();
             for (const auto& key : fields) {
@@ -343,7 +321,7 @@ struct Call {
         require(session.refs.size() < 2048, "Release unused references or select fields");
         auto key = Session::next++;
         auto& ref = session.refs.emplace(key, v).first->second;
-        if (abi.retain(v.handle, &ref.handle) != ABI_OK) {
+        if (session.abi.retain(v.handle, &ref.handle) != ABI_OK) {
             session.refs.erase(key);
             throw std::runtime_error("Object expired");
         }
@@ -359,59 +337,32 @@ struct Call {
                     "Unknown or released reference");
             return it->second;
         }
-        auto id = [&](const char* name) {
-            const auto& value = data.at(name);
-            require(value.is_number() && value > 0 && value <= UINT32_MAX &&
-                    value.get<double>() == value.get<int64_t>());
-            return value.get<int64_t>();
-        };
-        auto scene = id("scene");
-        std::string_view lookup;
-        int64_t child = 0;
-        if (data.contains("actor")) {
-            lookup = "actor_by_id";
-            child = id("actor");
-        } else if (data.contains("camera")) {
-            lookup = "camera_by_id";
-            child = id("camera");
-        } else if (data.contains("model")) {
-            lookup = "model";
-            child = id("model");
+        require(session.access.resolve != nullptr, "Object reference required");
+        auto path = session.access.resolve(data);
+        require(!path.empty(), "Invalid object selection");
+        if (auto it = resolved.find(path); it != resolved.end()) return it->second;
+        reflection_value obj{};
+        for (const auto& step : path) {
+            const auto& fn = callable(obj, step.function);
+            reflection_value arg{VALUE_INT};
+            arg.scalar.integer = step.id;
+            obj = invoke(fn, obj.handle, {&arg, 1});
+            require(obj.type == VALUE_OBJECT && session.access.objects.contains(session.type(obj.type_id).name),
+                    "Selected object is unavailable");
         }
-        require(data.size() == (child ? 2 : 1));
-        auto& obj = resolved[{scene, lookup, child}];
-        if (obj.type == VALUE_OBJECT) return obj;
-        reflection_value arg{VALUE_INT};
-        arg.scalar.integer = scene;
-        auto owner = invoke(session.global("scene.get"), 0, {&arg, 1});
-        if (!child) return obj = owner;
-        const auto& t = session.type(owner.type_id);
-        arg.scalar.integer = child;
-        obj = invoke(method(t, lookup), owner.handle, {&arg, 1});
-        require(obj.type == VALUE_OBJECT, "Object no longer belongs to this scene");
+        resolved.emplace(std::move(path), obj);
         return obj;
     }
 
-    void check_lighting(reflection_value scene, const Data& patch) {
-        const auto& t = session.type(scene.type_id);
-        require(!get(property(t, "has_authored_lighting"), scene).scalar.boolean,
-                "The imported scene supplies its own lighting");
-        require(patch.is_object() && !patch.empty(), "Expected sun or sky parameters");
-        auto number = [](const Data& value) {
-            require(value.is_number() && std::abs(value.get<double>()) <= std::numeric_limits<float>::max(),
-                    "Expected a finite float");
-            return value.get<double>();
-        };
-        for (const auto& [key, value] : patch.items()) {
-            if (key == "sun_direction") {
-                require(value.is_array() && value.size() == 3 &&
-                        std::hypot(number(value[0]), number(value[1]), number(value[2])) >= 1e-5,
-                        "Expected a nonzero sun direction");
-            } else {
-                require((key == "sun_intensity" || key == "sky_intensity") && number(value) >= 0,
-                        "Expected a non-negative sun or sky intensity");
-            }
+    const reflection_function& callable(reflection_value obj, const std::string& name) const {
+        const auto& access = session.access;
+        if (!obj.handle) {
+            require(access.globals.contains(name), "Member unavailable to this script");
+            return session.global(name);
         }
+        const auto& type = session.type(obj.type_id);
+        require(access.objects.at(type.name).methods.contains(name), "Member unavailable to this script");
+        return method(type, name);
     }
 
     Data single(std::string_view op, const Data& params) {
@@ -425,8 +376,7 @@ struct Call {
         const auto fields = params.value("fields", Data(nullptr));
         const auto* t = obj.handle ? &session.type(obj.type_id) : nullptr;
         if (op == "invoke") {
-            require((t ? objects.at(t->name).methods : globals).contains(name), "Member unavailable to the editor");
-            const auto& fn = t ? method(*t, name) : session.global(name);
+            const auto& fn = callable(obj, name);
             check_fields(fn.return_type, fields);
             const auto args = params.value("args", Data::array());
             const auto kwargs = params.value("kwargs", Data::object());
@@ -456,7 +406,11 @@ struct Call {
         }
         require(op == "set" && prop.set, "Invalid operation or read-only property");
         const auto& data = params.at("value");
-        if (name == "environment") check_lighting(obj, data);
+        if (session.access.validate_write) {
+            session.access.validate_write(t->name, name, data, [&](std::string_view key) {
+                return output(get(property(*t, key), obj));
+            });
+        }
         auto current = session.type(prop.type).kind == REFLECTION_STRUCTURE ? get(prop, obj) : reflection_value{};
         set(prop, obj, input(prop.type, data, current));
         return nullptr;
@@ -475,9 +429,11 @@ struct Call {
 };
 }  // namespace
 
-EditorReflection editor_reflection() {
-    return [session = std::shared_ptr<Session>{}](std::string_view op, const Data& params) mutable {
-        if (!session) session = std::make_shared<Session>();
+ScriptBinding bind_reflection(const reflection_api& api, Policy policy) {
+    require(api.header.version == ABI_VERSION && api.header.size >= sizeof(reflection_api) &&
+            api.acquire_snapshot && api.release_snapshot && api.release_result && api.retain && api.release,
+            "Invalid reflection API");
+    return [session = std::make_shared<Session>(api, std::move(policy))](std::string_view op, const Data& params) {
         auto first = Session::next.load();
         try {
             return Call{*session}.execute(op, params);
@@ -489,4 +445,4 @@ EditorReflection editor_reflection() {
         }
     };
 }
-}  // namespace Corona::Html
+}  // namespace Corona::Host::JavaScript

@@ -1,6 +1,5 @@
 #include <nlohmann/json.hpp>
 #include <host/html/dynamic_bridge.h>
-#include <host/html/editor_reflection.h>
 
 #include <services/reflection/numbers.h>
 #include <services/reflection/registry.h>
@@ -222,7 +221,7 @@ struct PageBridge {
     std::string url;
     std::set<std::string> functions;
     RpcEndpoint rpc = nullptr;
-    bool editor = false;
+    Host::PageBindings bindings;
 };
 
 std::mutex bridge_mutex;
@@ -242,7 +241,7 @@ std::shared_ptr<const PageBridge> page_bridge(const CefRefPtr<CefV8Context>& con
 std::vector<std::string> available_functions(const PageBridge& page) {
     std::vector<std::string> names;
     for (const auto& name : page.functions) {
-        if (name == "editor.pick_path" ||
+        if (name == page.bindings.file_dialog ||
             runtime_registry().find_function(name, kScript))
             names.push_back(name);
     }
@@ -278,16 +277,21 @@ class DynamicV8Handler final : public CefV8Handler {
             retval = CefV8Value::CreateString(join_names(available_functions(*page)));
             return true;
         }
-        if (function_name == kReflection && page->editor) {
+        if (function_name == kReflection && page->bindings.reflection) {
             try {
                 if (arguments.size() != 2 || !arguments[0]->IsString() || !arguments[1]->IsObject())
                     throw std::runtime_error("Expected reflection operation and parameters");
                 auto op = arguments[0]->GetStringValue().ToString();
                 auto params = script_data(arguments[1]);
-                if (!binding_) binding_ = std::make_shared<EditorReflection>(editor_reflection());
+                if (factory_ != page->bindings.reflection) {
+                    binding_ = std::make_shared<Host::ScriptBinding>();
+                    factory_ = page->bindings.reflection;
+                }
                 retval = CefV8Value::CreatePromise();
                 if (!retval) throw std::runtime_error("Cannot create reflection promise");
-                dispatch_async_script_task([binding = binding_, op = std::move(op), params = std::move(params)] {
+                dispatch_async_script_task([binding = binding_, create = factory_,
+                                            op = std::move(op), params = std::move(params)] {
+                    if (!*binding) *binding = create();
                     return CallResult(Value(ScriptData{(*binding)(op, params)}));
                 }, retval);
             } catch (const std::exception& e) {
@@ -299,7 +303,7 @@ class DynamicV8Handler final : public CefV8Handler {
             exception = "Native function unavailable";
             return true;
         }
-        if (function_name == "editor.pick_path") {
+        if (!page->bindings.file_dialog.empty() && function_name == page->bindings.file_dialog) {
             if (arguments.size() != 3 || !arguments[0]->IsString() || !arguments[1]->IsString() ||
                 !arguments[2]->IsBool() || !context->GetBrowser()) {
                 exception = "Expected title, filters and folder flag";
@@ -381,7 +385,9 @@ class DynamicV8Handler final : public CefV8Handler {
     }
 
    private:
-    std::shared_ptr<EditorReflection> binding_;
+    Host::ScriptBindingFactory factory_ = nullptr;
+    // Shared with queued tasks, accessed only by the FIFO worker.
+    std::shared_ptr<Host::ScriptBinding> binding_;
     IMPLEMENT_REFCOUNTING(DynamicV8Handler);
 };
 
@@ -407,7 +413,7 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
     std::set<std::string> wanted(functions.begin(), functions.end());
     if (!page->functions.empty()) wanted.insert(kListFunctionName);
     if (page->rpc) wanted.insert(kRpcEndpoint);
-    if (page->editor) wanted.insert(kReflection);
+    if (page->bindings.reflection) wanted.insert(kReflection);
 
     std::vector<CefString> existing;
     bridge->GetKeys(existing);
@@ -540,10 +546,11 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 
 }  // namespace
 
-void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc, bool editor) {
+void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc, Host::PageBindings bindings) {
+    if (!bindings.file_dialog.empty()) functions.insert(bindings.file_dialog);
     auto url = local_path_to_url(entry);
     std::lock_guard lock(bridge_mutex);
-    policy = std::make_shared<const PageBridge>(PageBridge{std::move(url), std::move(functions), rpc, editor});
+    policy = std::make_shared<const PageBridge>(PageBridge{std::move(url), std::move(functions), rpc, std::move(bindings)});
 }
 
 void refresh_dynamic_functions_now() {
