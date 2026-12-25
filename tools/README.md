@@ -48,11 +48,3 @@ python tools/finalize_experiment.py ".workspace/experiments/<实验名>" "<报�
 报告路径相对于实验目录，文件须存在且非空。JSON 报告含 `"complete": false` 时会拒绝清理。
 失败、中断或待续跑的实验保留诊断文件。可复用脚本在成功结束时调用
 `tools.finalize_experiment.finalize(output, report)`，传入实验目录和报告文件的 `Path`。
-
-## 实验清理测试
-
-[实验清理测试](tests/test_finalize_experiment.py) 用 pytest 检查清理范围、报告校验和基准保护。
-
-```powershell
-python -B -m pytest tools/tests/test_finalize_experiment.py
-```
