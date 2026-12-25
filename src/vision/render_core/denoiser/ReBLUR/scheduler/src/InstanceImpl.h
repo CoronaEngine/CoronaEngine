@@ -8,8 +8,13 @@ typedef reblur_cpu::AllocationCallbacks AllocationCallbacks;
 #include "StdAllocator.h"
 
 #include "Timer.h"
-#include "ml.h"
-#include "ml.hlsli"
+#include "math/basic_types.h"
+
+using ocarina::float2;
+using ocarina::float4;
+using ocarina::float4x4;
+using ocarina::int2;
+using ocarina::uint2;
 
 #define REBLUR_STRINGIFY_IMPL(s) #s
 #define REBLUR_STRINGIFY(s) REBLUR_STRINGIFY_IMPL(s)
@@ -54,7 +59,6 @@ typedef reblur_cpu::AllocationCallbacks AllocationCallbacks;
 #define BYTE uint8_t
 
 // Macro magic for shared headers
-// IMPORTANT: do not use "float3" constants because of sizeof( ml::float3 ) = 16!
 #define REBLUR_CONSTANTS_START( name ) struct name {
 #define REBLUR_CONSTANT( type, name ) type name;
 #define REBLUR_CONSTANTS_END };
@@ -287,27 +291,20 @@ namespace reblur_cpu
         Timer m_Timer;
         InstanceDesc m_Desc = {};
         CommonSettings m_CommonSettings = {};
-        float4x4 m_ViewToClip = float4x4::Identity();
-        float4x4 m_ViewToClipPrev = float4x4::Identity();
-        float4x4 m_ClipToView = float4x4::Identity();
-        float4x4 m_ClipToViewPrev = float4x4::Identity();
-        float4x4 m_WorldToView = float4x4::Identity();
-        float4x4 m_WorldToViewPrev = float4x4::Identity();
-        float4x4 m_ViewToWorld = float4x4::Identity();
-        float4x4 m_ViewToWorldPrev = float4x4::Identity();
-        float4x4 m_WorldToClip = float4x4::Identity();
-        float4x4 m_WorldToClipPrev = float4x4::Identity();
-        float4x4 m_ClipToWorld = float4x4::Identity();
-        float4x4 m_ClipToWorldPrev = float4x4::Identity();
-        float4x4 m_WorldPrevToWorld = float4x4::Identity();
-        float4 m_RotatorPre = float4::Zero();
-        float4 m_Rotator = float4::Zero();
-        float4 m_RotatorPost = float4::Zero();
-        float4 m_Frustum = float4::Zero();
-        float4 m_FrustumPrev = float4::Zero();
-        float3 m_CameraDelta = float3::Zero();
-        float3 m_ViewDirection = float3::Zero();
-        float3 m_ViewDirectionPrev = float3::Zero();
+        float4x4 m_ViewToClip{};
+        float4x4 m_WorldToViewPrev{};
+        float4x4 m_ViewToWorld{};
+        float4x4 m_WorldToClip{};
+        float4x4 m_WorldToClipPrev{};
+        float4x4 m_WorldPrevToWorld{};
+        float4 m_RotatorPre{};
+        float4 m_Rotator{};
+        float4 m_RotatorPost{};
+        float4 m_Frustum{};
+        float4 m_FrustumPrev{};
+        float4 m_CameraDelta{};
+        float4 m_ViewDirection{};
+        float4 m_ViewDirectionPrev{};
         float m_SplitScreenPrev = 0.0f;
         const char* m_PassName = nullptr;
         uint8_t* m_ConstantDataUnaligned = nullptr;
