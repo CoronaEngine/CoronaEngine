@@ -4,7 +4,7 @@ file(GLOB_RECURSE SOURCE_FILES *.c*)
 add_library(vision-math SHARED ${SOURCE_FILES})
 target_link_libraries(vision-math PUBLIC
         corona-gpu-runtime
-        vision-ext
+        nlohmann_json::nlohmann_json
         Horizon::ocarina-include)
 
 set_target_properties(vision-math PROPERTIES

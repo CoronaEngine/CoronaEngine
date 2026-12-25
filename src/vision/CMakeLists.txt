@@ -94,7 +94,7 @@ function(vision_add_builtin_nodes)
     target_link_libraries(${ARG_TARGET} PRIVATE
             corona-gpu-runtime
             Horizon::ocarina-include
-            vision-ext
+            nlohmann_json::nlohmann_json
             vision-math
             ${ARG_DEPENDENCE})
 
@@ -104,7 +104,6 @@ endfunction()
 # Horizon (ocarina) is resolved at the CoronaEngine root level
 # (see build_tools/cmake/corona_third_party.cmake). Do not re-declare here.
 
-add_subdirectory(ext)
 add_subdirectory(paper_rendering)
 add_subdirectory(base)
 target_link_libraries(vision-base PRIVATE corona-paper-rendering)
