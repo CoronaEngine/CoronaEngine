@@ -2,7 +2,8 @@
 
 The game runtime loads ``blueprints/*.py``, dispatches game events and drives generator
 handlers one frame at a time. ``ctx`` is the only surface generated code sees, and it lives
-here beside the generator so the two cannot drift.
+here beside the generator so the two cannot drift. Handwritten modules can use
+``rules = load_helper("rules")`` at module scope for a private copy of helpers/rules.py.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import json
 import logging
 from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 
 import blueprint_codegen
 import collision
@@ -87,8 +89,7 @@ class BlueprintRuntime:
         if not folder.is_dir():
             return 0
         for path in self._module_paths(folder):
-            self._signatures[path] = self._digest(path)
-            module = self._load_one(path)
+            module = self._load_one(path, self._digest(path))
             if module is not None:
                 self.modules.append(module)
         self.modules.sort(key=lambda module: module.path)
@@ -113,27 +114,52 @@ class BlueprintRuntime:
         except OSError:
             return None
 
-    def reload_changed(self):
+    @staticmethod
+    def _helper_bytes(folder, name):
+        if not isinstance(name, str) or not name.isidentifier():
+            raise ValueError("Expected a simple helper module name")
+        path = folder / "helpers" / (name + ".py")
+        if path.resolve() != folder.resolve() / "helpers" / path.name:
+            raise ValueError("Helper must be a local project file")
+        return path.read_bytes()
+
+    def pending_changes(self):
+        """Fingerprint entry points, v2 graphs and only their direct helper dependencies."""
+        if self._directory is None or not self._directory.is_dir():
+            return None
+        helpers = {}
+        current = {}
+        for path in self._module_paths(self._directory):
+            _, names = self._signatures.get(path, (None, {}))
+            for name in names:
+                if name not in helpers:
+                    try:
+                        helpers[name] = hashlib.sha256(self._helper_bytes(path.parent, name)).digest()
+                    except (OSError, ValueError, RuntimeError):
+                        helpers[name] = None
+            current[path] = self._digest(path), {name: helpers[name] for name in names}
+        return current if current != self._signatures else None
+
+    def reload_changed(self, snapshot=None):
         """Reload modules whose file changed; returns how many files were applied.
 
         The game stays alive: no ``start`` replay, unchanged modules keep their state, and
         waiting generators of a replaced/removed module are cancelled. A module that fails to
         compile keeps its previous version loaded.
         """
-        if self._directory is None or not self._directory.is_dir():
+        current = self.pending_changes() if snapshot is None else snapshot
+        if current is None:
             return 0
-        current = {path: self._digest(path) for path in self._module_paths(self._directory)}
         removed = {path for path in self._signatures if path not in current}
         if removed:
             self._signatures = {path: value for path, value in self._signatures.items()
                                 if path not in removed}
             self._drop_modules(removed)
         changed = len(removed)
-        for path, digest in current.items():
-            if self._signatures.get(path) == digest:
+        for path, signature in current.items():
+            if self._signatures.get(path) == signature:
                 continue
-            self._signatures[path] = digest
-            module = self._load_one(path)
+            module = self._load_one(path, signature[0])
             if module is None:
                 continue
             self._drop_modules({path})
@@ -148,11 +174,29 @@ class BlueprintRuntime:
         self.modules = [module for module in self.modules if module.path not in paths]
         self._active = [entry for entry in self._active if entry.module.path not in paths]
 
-    def _load_one(self, path):
+    def _load_one(self, path, digest):
+        # Record failed attempts too, so creating or fixing a missing helper retries the entry.
+        dependencies = {}
+        self._signatures[path] = digest, dependencies
+        helpers = {}
+
+        def load_helper(name):
+            if name not in helpers:
+                dependencies[name] = None
+                data = self._helper_bytes(path.parent, name)
+                dependencies[name] = hashlib.sha256(data).digest()
+                module = ModuleType(name)
+                module.__file__ = str(path.parent / "helpers" / (name + ".py"))
+                exec(compile(data, module.__file__, "exec"), vars(module))
+                helpers[name] = module
+            return helpers[name]
+
         try:
             source = _module_source(path)
             namespace = {"__name__": f"blueprint_{path.stem}", "__file__": str(path)}
+            namespace["load_helper"] = load_helper
             exec(compile(source, str(path), "exec"), namespace)
+            namespace.pop("load_helper", None)
         except Exception:
             logger.exception("event=blueprint.load_failed path=%s", path.name)
             return None
