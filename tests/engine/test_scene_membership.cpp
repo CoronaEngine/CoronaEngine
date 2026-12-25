@@ -73,10 +73,45 @@ const SceneMember* member_of(const Corona::EntityId handle) {
     return World::instance().try_get<SceneMember>(entity);
 }
 
+void test_profile_transform_resolution() {
+    using namespace Corona;
+    auto& hub = SharedDataHub::instance();
+    const auto actor = Ecs::create_actor_entity({});
+    CHECK(hub.resolve_actor_geometry_handles(actor).empty());
+
+    const auto root = Ecs::create_transform_entity({});
+    const auto independent = Ecs::create_transform_entity({});
+    const auto add_geometry = [](EntityId transform) {
+        Ecs::CreateGeometryPayload payload{};
+        payload.geometry.transform_handle = transform;
+        return Ecs::create_geometry_entity(std::move(payload));
+    };
+    const auto first = add_geometry(root);
+    const auto second = add_geometry(root);
+    const auto third = add_geometry(independent);
+    auto& profiles = find_profiles(actor)->handles;
+    for (auto geometry : {first, first, second, third}) {
+        Ecs::CreateProfilePayload payload{};
+        payload.profile.geometry_handle = geometry;
+        profiles.push_back(Ecs::create_profile_entity(std::move(payload)));
+    }
+
+    const auto geometries = hub.resolve_actor_geometry_handles(actor);
+    CHECK((geometries == std::vector<EntityId>{first, second, third}));
+    find_transform(root)->position.x = 11.0f;
+    CHECK(find_transform(find_geometry(first)->transform_handle)->position.x == 11.0f);
+    CHECK(find_transform(find_geometry(second)->transform_handle)->position.x == 11.0f);
+    CHECK(find_transform(find_geometry(third)->transform_handle)->position.x == 0.0f);
+
+    for (auto profile : profiles) Ecs::destroy(profile);
+    for (auto handle : {actor, first, second, third, root, independent}) Ecs::destroy(handle);
+}
+
 }  // namespace
 
 int main() {
     using namespace Corona;
+    test_profile_transform_resolution();
 
     const auto scene_handle = Ecs::create_scene_entity(Ecs::CreateScenePayload{});
     const auto other_scene = Ecs::create_scene_entity(Ecs::CreateScenePayload{});
@@ -157,6 +192,8 @@ int main() {
     };
     const auto created = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     CHECK(created.actor != 0);
+    CHECK(SharedDataHub::instance().resolve_actor_geometry_handles(created.actor) ==
+          std::vector<EntityId>{created.geometry});
     CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b}));
     settle();
     CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b, created.actor}));
