@@ -145,7 +145,13 @@ int main() {
     // The hook runs inside the bundle apply, so the AddActor command is queued before the
     // boundary's scene drain. In this single-threaded fixture the structural apply is inline;
     // the real DAG applies structural commands and then scene commands in the same tick.
+    const auto transform_count = [] { return Ecs::view<ModelTransform>().size(); };
+    const auto baseline = transform_count();
     Corona::Ecs::CreateActorBundlePayload bundle{};
+    bundle.transform.position.x = 7.0f;
+    bundle.transform.euler_rotation.y = 0.25f;
+    bundle.transform.scale.z = 2.0f;
+    bundle.transform.affine_basis[1][0] = 0.5f;
     bundle.after_create = [scene_handle](Corona::EntityId actor) {
         Corona::push_scene_command(scene_handle, Corona::SceneCommandKind::AddActor, actor);
     };
@@ -155,6 +161,30 @@ int main() {
     settle();
     CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b, created.actor}));
     CHECK(cache_matches_relation(scene_handle));
+
+    // Only the bundle owns a transform. Membership changes must preserve the same pose.
+    const auto relation = ActorWorld::instance().find(created.actor);
+    CHECK(relation != Ecs::kNullEntity);
+    CHECK(World::instance().try_get<ModelTransform>(relation) == nullptr);
+    const auto check_pose = [&] {
+        CHECK(transform_count() == baseline + 1);
+        CHECK(Ecs::get<GeometryDevice>(created.geometry).transform_handle == created.transform);
+        auto& hub = SharedDataHub::instance();
+        hub.publish_transform_snapshot();
+        CHECK(!hub.transform_row(Ecs::to_handle(relation)));
+        const auto row = hub.transform_row(created.transform);
+        CHECK(row && row->position.x == 7.0f && row->euler_rotation.y == 0.25f);
+        CHECK(row && row->scale.z == 2.0f && row->affine_basis[1][0] == 0.5f);
+    };
+    check_pose();
+    add_actor(scene_handle, created.actor);
+    Corona::push_scene_command(scene_handle, SceneCommandKind::RemoveActor, created.actor);
+    settle();
+    check_pose();
+    add_actor(other_scene, created.actor);
+    add_actor(scene_handle, created.actor);
+    CHECK(ActorWorld::instance().find(created.actor) == relation);
+    check_pose();
 
     // ---- destroy commands retire the relation entities (device lifetime is separate) -----
     Corona::push_scene_command(scene_handle, SceneCommandKind::DestroyActor, actor_b);
