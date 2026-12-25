@@ -114,6 +114,10 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
     const bool direct_shader = shader_srgb || shader_unorm;
     bool encode_output_srgb = shader_unorm;
     std::pair<HardwareImage, Gpu::Submission> capture;
+    // Optional differential capture. Measure from native window creation, using
+    // the same steady clock as the GPU audit. No extra readback or queue wait.
+    const auto* capture_path = std::getenv("CORONA_DISPLAY_CAPTURE");
+    const auto start = std::chrono::steady_clock::now();
     const auto window = std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>(
         SDL_CreateWindow("Corona UI pixel regression", width, height, SDL_WINDOW_VULKAN | SDL_WINDOW_BORDERLESS), SDL_DestroyWindow);
     if (!window) {
@@ -172,7 +176,7 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
     // its output, including where the UI layer is completely transparent.
     using Pixel = std::array<uint16_t, 4>;
     std::vector<Pixel> scene_pixels(width * height, Pixel{0x3800, 0x3800, 0x3800, 0x3c00});
-    HardwareImage scene(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+    HardwareImage scene(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::SampledStorageImage);
     const auto scene_staging = HardwareBuffer(std::as_bytes(std::span(scene_pixels)), HardwareBuffer::Usage::StorageBuffer);
     const auto scene_receipt = upload_executor.stream()
                                << scene_staging.copyTo(scene)
@@ -337,6 +341,16 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
     if (!captured) {
         std::cerr << "UI pixel regression: no complete frame capture\n";
         return false;
+    }
+    if (capture_path && *capture_path) {
+        std::ofstream file(capture_path, std::ios::binary);
+        const auto data = std::as_bytes(std::span(pixels));
+        file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
+        file.close();
+        if (!file) throw std::runtime_error("Cannot save display capture");
+        std::cout << "DisplayCapture start_ns="
+                  << std::chrono::duration_cast<std::chrono::nanoseconds>(start.time_since_epoch()).count()
+                  << " width=" << width << " height=" << height << " encoded=" << encode_output_srgb << '\n';
     }
     const auto expect_pixel = [&](uint32_t x, uint32_t y, Pixel expected) {
         const auto& actual = pixels[y * width + x];
