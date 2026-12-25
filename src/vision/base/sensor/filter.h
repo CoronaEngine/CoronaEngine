@@ -43,7 +43,6 @@ public:
     virtual void rebuild() noexcept {}
     [[nodiscard]] virtual FilterSample sample(Float2 u) const noexcept = 0;
     [[nodiscard]] virtual float evaluate(float2 p) const noexcept = 0;
-    [[nodiscard]] vector<float> discretize(uint width) const noexcept;
     template<EPort p = D>
     [[nodiscard]] auto radius() const noexcept {
         if constexpr (p == D) {
