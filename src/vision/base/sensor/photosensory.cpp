@@ -31,11 +31,6 @@ Photosensory::Photosensory(const SensorDesc &desc)
     }
 }
 
-void Photosensory::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    std::tuple tp = {addressof(filter_.impl())};
-    HotfixSystem::replace_objects(constructor, tp);
-}
-
 void Photosensory::render_sub_UI(Widgets *widgets) noexcept {
     if (medium_id_.hv() != InvalidUI32) {
         auto &mediums = scene().mediums();

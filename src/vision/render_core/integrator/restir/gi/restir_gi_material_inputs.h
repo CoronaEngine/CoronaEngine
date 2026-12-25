@@ -60,7 +60,7 @@ namespace detail {
 class StandardMaterialInputs : private Toolkit {
     static constexpr uint SpecularGlossiness = 1u, SpecularTexture = 2u, GlossTexture = 4u, ConstantGloss = 8u;
     static constexpr uint AlphaTested = 16u;
-    // Keep the stride used by shaders and buffers across GI hot reloads.
+    // Keep the stride consistent between GI shaders and buffers.
     static constexpr uint MaterialStride = 3u;
     GpuBuffer<uint4> metadata_;
     bool has_alpha_tested_{false};

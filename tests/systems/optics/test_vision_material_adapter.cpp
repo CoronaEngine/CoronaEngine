@@ -33,8 +33,6 @@ std::uint64_t material_hash(const Corona::OpticsDevice& optics) {
 }  // namespace
 
 int main() {
-    // CTest runs from the plugin directory, not the standalone hotfix layout.
-
     // A resolved material must retain the same optical inputs with or without
     // an imported material. Inspect shader slots, not only a changed hash.
     for (int path : {0, 1, 2}) {
@@ -219,17 +217,15 @@ int main() {
     require(null_overrides->hash() == create_vision_mask(false, 0.f)->hash(),
             "null Vision overrides should retain the hash of explicit false and zero");
 
-    auto previous = import_material({{"alpha_mode", "MASK"}, {"alpha_cutoff", 0.25f}, {"has_base_texture", false},
+    auto imported = import_material({{"alpha_mode", "MASK"}, {"alpha_cutoff", 0.25f}, {"has_base_texture", false},
                                      {"workflow", "specular_glossiness"}, {"glossiness_factor", 0.7f}});
-    const auto previous_hash = previous->hash();
-    auto restored = import_material(nlohmann::json::object());
-    restored->restore(previous.get());
-    restored->reset_hash();
-    require(restored->hash() == previous_hash, "restoring a Principled material changed its hash");
-    const auto& restored_params = restored->parameters();
-    require(restored_params.alpha_masked && restored_params.alpha_cutoff == 0.25f &&
-            restored_params.has_base_texture == false && restored_params.workflow == "specular_glossiness" &&
-            restored_params.glossiness_factor == 0.7f, "restoring a Principled material lost its parameters");
+    const auto imported_hash = imported->hash();
+    imported->reset_hash();
+    require(imported->hash() == imported_hash, "recomputing a Principled material hash changed its value");
+    const auto& imported_params = imported->parameters();
+    require(imported_params.alpha_masked && imported_params.alpha_cutoff == 0.25f &&
+            imported_params.has_base_texture == false && imported_params.workflow == "specular_glossiness" &&
+            imported_params.glossiness_factor == 0.7f, "importing a Principled material lost its parameters");
 
     return 0;
 }

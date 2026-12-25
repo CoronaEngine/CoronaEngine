@@ -64,35 +64,6 @@ void LightManager::tidy_up() noexcept {
     });
 }
 
-void LightManager::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    for (int i = 0; i < lights_.size(); ++i) {
-        TLight light = lights_[i];
-        if (!constructor->match(light.get())) {
-            continue;
-        }
-        auto new_light = TLight{constructor->construct_shared<Light>()};
-        switch (new_light->type()) {
-            case LightType::Area: {
-                TObject<IAreaLight> new_al = dynamic_object_cast<IAreaLight>(new_light);
-                TObject<IAreaLight> old_al = dynamic_object_cast<IAreaLight>(light);
-                ShapeInstance *shape_instance = old_al->instance();
-                shape_instance->set_emission(new_al);
-                break;
-            }
-            case LightType::Infinite: {
-                TObject<Environment> new_env = dynamic_object_cast<Environment>(new_light);
-                TObject<Environment> old_env = dynamic_object_cast<Environment>(light);
-                env_light_ = new_env;
-                break;
-            }
-            default:
-                break;
-        }
-        new_light->restore(light.get());
-        lights_.replace(i, std::move(new_light));
-    }
-}
-
 void LightManager::upload_immediately() noexcept {
     if (lights_.has_changed()) {
         lights_.upload_immediately();
@@ -153,12 +124,6 @@ void Scene::prepare() noexcept {
     OC_ASSERT(geometry().has_gpu_resource());
     medium_registry().prepare(geometry().bindless_array(),
                               geometry().gpu_resource()->device());
-}
-
-void Scene::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    for (auto &sensor : sensors_) {
-        HotfixSystem::replace_objects(constructor, std::tuple{addressof(sensor.impl())});
-    }
 }
 
 void Scene::tidy_up() noexcept {

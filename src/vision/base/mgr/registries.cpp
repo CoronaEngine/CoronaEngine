@@ -20,19 +20,6 @@ bool TRegistry<T>::render_UI(Widgets *widgets) noexcept {
 }
 
 template<typename T>
-void TRegistry<T>::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    for (int i = 0; i < elements_.size(); ++i) {
-        SP<element_ty> element = elements_[i];
-        if (!constructor->match(element.get())) {
-            continue;
-        }
-        SP<element_ty> new_element = constructor->construct_shared<element_ty>();
-        new_element->restore(element.get());
-        elements_.replace(i, new_element);
-    }
-}
-
-template<typename T>
 void TRegistry<T>::push_back(SP<element_ty> element) noexcept {
     elements_.push_back(ocarina::move(element));
 }
@@ -100,7 +87,7 @@ template class TRegistry<Medium>;
 
 ///#region material registry
 
-OC_MAKE_INSTANCE_FUNC_DEF_WITH_HOTFIX(MaterialRegistry, s_material_registry)
+OC_MAKE_INSTANCE_FUNC_DEF(MaterialRegistry, s_material_registry)
 
 bool MaterialRegistry::has_dispersive() const noexcept {
     return std::any_of(elements_.begin(), elements_.end(),
@@ -181,7 +168,7 @@ void MaterialRegistry::precompute_albedo() noexcept {
 }
 ///#endregion
 
-OC_MAKE_INSTANCE_FUNC_DEF_WITH_HOTFIX(MediumRegistry, s_medium_registry)
+OC_MAKE_INSTANCE_FUNC_DEF(MediumRegistry, s_medium_registry)
 
 bool MediumRegistry::process_mediums() const noexcept {
     return process_mediums_ && !elements_.empty();

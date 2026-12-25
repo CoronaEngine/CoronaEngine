@@ -2,9 +2,6 @@
 #include <diagnostics/verbose_logging.h>
 #include <host/host_modules.h>
 #include <host/single_process.h>
-#if defined(CORONA_HAS_HOTFIX_RUNTIME)
-#include <vision/hotfix_runtime/engine_hotfix.h>
-#endif
 #include <chrono>
 #include <thread>
 #include <horizon/core/logging.h>
@@ -114,9 +111,6 @@ void signal_handler(int signal) {
  */
 int main(int argc, char* argv[]) {
     if (!Corona::Host::enforce_single_process()) return EXIT_FAILURE;
-#if defined(CORONA_HAS_HOTFIX_RUNTIME)
-    Corona::Hotfix::disable_external_builds();
-#endif
     std::string launch_error;
     if (!Corona::GameLaunch::apply_command_line(argc, argv, launch_error)) {
         std::fprintf(stderr, "CoronaEngine: %s\n", launch_error.c_str());

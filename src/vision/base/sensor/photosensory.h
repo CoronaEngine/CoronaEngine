@@ -11,7 +11,6 @@
 #include "math/transform.h"
 #include "base/scattering/medium.h"
 #include "filter.h"
-#include "hotfix/hotfix.h"
 #include "base/using.h"
 
 namespace vision {
@@ -25,7 +24,7 @@ struct SensorSample {
         : p_film(pixel + 0.5f) {}
 };
 
-class Photosensory : public Node, public GUIRenderable, public EncodedObject, public Observer {
+class Photosensory : public Node, public GUIRenderable, public EncodedObject {
 public:
     using Desc = SensorDesc;
 
@@ -36,13 +35,7 @@ protected:
 public:
     Photosensory() = default;
     explicit Photosensory(const SensorDesc &desc);
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
     OC_ENCODABLE_FUNC(EncodedObject, filter_)
-    void restore(RuntimeObject *old_obj) noexcept override {
-        Node::restore(old_obj);
-        VS_HOTFIX_MOVE_ATTRS(filter_, medium_id_, datas_)
-        if (old_obj_) restore_owner(*old_obj_);
-    }
     VS_MAKE_GUI_STATUS_FUNC(Node, filter_)
     bool render_UI(Widgets *widgets) noexcept override;
     void render_sub_UI(Widgets *widgets) noexcept override;
@@ -55,4 +48,3 @@ public:
 };
 
 }// namespace vision
-

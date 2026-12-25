@@ -20,7 +20,6 @@ public:
           lens_radius_(desc["lens_radius"].as_float(0.f)) {
     }
     OC_ENCODABLE_FUNC(Sensor, focal_distance_, lens_radius_)
-    VS_HOTFIX_MAKE_RESTORE(Sensor, focal_distance_, lens_radius_)
     void render_sub_UI(Widgets *widgets) noexcept override {
         Sensor::render_sub_UI(widgets);
         changed_ |= widgets->drag_float("lens radius", addressof(lens_radius_.hv()),
@@ -52,4 +51,4 @@ public:
     }
 };
 }// namespace vision
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, ThinLensCamera)
+VS_MAKE_CLASS_CREATOR(vision::ThinLensCamera)

@@ -1687,20 +1687,6 @@ void ReSTIRGI::update_resolution(ocarina::uint2 res) noexcept {
     samples_.upload_immediately(vec.data());
 }
 
-void ReSTIRGI::restore(RuntimeObject *old_obj) noexcept {
-    const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
-    if (!previous) return;
-    OC_ERROR_IF(!previous->compatible_runtime(),
-                "ReSTIR GI runtime resource layout changed; restart the engine before loading the new shaders.");
-    ReSTIR::restore(old_obj);
-    VS_HOTFIX_MOVE_ATTRS(radiance_, samples_, raw_radiance_, compact_radiance_, radiance_prepared_, retain_raw_,
-                       unsupported_backend_, backend_error_, path_work_counters_, restir_gi_proposals_, restir_gi_bypass_, restir_gi_lights_, restir_gi_materials_,
-                       restir_gi_prefix_planes_, restir_gi_prefix_headers_, restir_gi_prefix_stable_, restir_gi_prefix_aux_, restir_gi_prefix_build_, restir_gi_initial_samples_,
-                       native_reblur_enabled_, native_reblur_diffuse_, native_reblur_specular_, native_reblur_motion_y_,
-                       reservoirs_, neighbors_, surfaces_, compact_receivers_, references_, extent_, temporal_shader_, spatial_shader_,
-                       pt_validation_, pt_validation_output_, pt_validation_pending_, previous_frame_, previous_jitter_)
-}
-
 void ReSTIRGI::allocate_compact_radiance() noexcept {
     // Preserve bindless indices without reserving full images for unused outputs.
     const uint count = retain_raw_ ? pipeline()->pixel_num() : 1u;
@@ -1721,7 +1707,6 @@ void ReSTIRGI::set_compact_radiance(bool compact, bool retain_raw) noexcept {
             prepare_prefix_planes();
         }
     }
-    if (!compatible_runtime()) radiance_->set_name(radiance_->name() + runtime_suffix);
     ByteBufferView empty{};
     if (radiance_prepared_) {
         // remove_buffer renumbers later slots; preserve their captured indices.
@@ -1862,5 +1847,3 @@ bool ReSTIRGI::set_native_reblur_enabled(bool enabled) noexcept {
     return true;
 }
 }// namespace vision
-
-VS_REGISTER_HOTFIX(vision, ReSTIRGI)

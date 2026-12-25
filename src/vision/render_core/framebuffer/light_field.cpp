@@ -774,4 +774,4 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, LightFieldFrameBuffer)
+VS_MAKE_CLASS_CREATOR(vision::LightFieldFrameBuffer)

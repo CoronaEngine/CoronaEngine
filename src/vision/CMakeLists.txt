@@ -80,18 +80,6 @@ function(vision_add_plugin name)
 #            WINDOWS_EXPORT_ALL_SYMBOLS ON
             UNITY_BUILD OFF
             DEBUG_POSTFIX "")
-
-    # Only modules with runtime constructors participate in hot reload. An empty
-    # patch registry cannot be applied by Horizon's transactional runtime.
-    foreach(source IN LISTS PLUGIN_SOURCES)
-        if(source MATCHES "[.]cpp$")
-            file(READ "${source}" source_text)
-            if(source_text MATCHES "VS_(REGISTER_HOTFIX|MAKE_CLASS_CREATOR_HOTFIX)")
-                corona_add_hotfix_patch("${lib_name}")
-                break()
-            endif()
-        endif()
-    endforeach()
 endfunction()
 
 function(vision_add_builtin_nodes)
@@ -115,13 +103,6 @@ function(vision_add_builtin_nodes)
             ${ARG_DEPENDENCE})
 
     target_link_libraries(${ARG_HOST} PRIVATE ${ARG_TARGET})
-
-    # The registry source must not be compiled into the patch module: the
-    # original process owns the builtin registry, while the patch only exposes
-    # its hotfix constructors.
-    corona_add_hotfix_patch(${ARG_TARGET}
-            SOURCES ${ARG_SOURCES}
-            LINK_LIBRARIES ${ARG_HOST} vision-math ${ARG_DEPENDENCE})
 endfunction()
 
 # Horizon (ocarina) is resolved at the CoronaEngine root level
@@ -129,7 +110,6 @@ endfunction()
 
 add_subdirectory(ext)
 add_subdirectory(UI)
-#add_subdirectory(hotfix)
 add_subdirectory(paper_rendering)
 add_subdirectory(base)
 target_link_libraries(vision-base PRIVATE corona-paper-rendering)

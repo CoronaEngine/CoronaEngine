@@ -12,8 +12,6 @@
 #include "base/import/node_desc.h"
 #include "gpu_runtime/runtime.h"
 #include "using.h"
-#include "hotfix/hotfix.h"
-#include "hotfix/module_interface.h"
 
 namespace ocarina {
 class Device;
@@ -28,7 +26,7 @@ class FrameBuffer;
 class Scene;
 class Renderer;
 
-class Node : public RuntimeObject, public DirtyTrackable, public Hashable {
+class Node : public DirtyTrackable, public Hashable {
 protected:
     string name_;
 
@@ -37,7 +35,6 @@ protected:
 
 public:
     Node() = default;
-    VS_HOTFIX_MAKE_RESTORE(RuntimeObject, name_)
     explicit Node(const NodeDesc &desc) : name_(desc.name) {}
     [[nodiscard]] const char *class_name() const noexcept override {
         return Hashable::class_name();
@@ -161,37 +158,46 @@ SP<impl_t> Node::create_shared(const Desc &desc) {
     VS_MAKE_PLUGIN_CATEGORY
 
 template<typename TElm, typename TDesc = typename TElm::Desc>
-class TObject : public TSlot<SP<TElm>> {
+class TObject {
 public:
     using element_type = TElm;
     using desc_type = TDesc;
-    using Super = TSlot<SP<TElm>>;
+    using impl_type = SP<TElm>;
+
+protected:
+    impl_type impl_;
 
 public:
     string name;
     TObject() = default;
-    TObject(SP<element_type> sp) : Super(ocarina::move(sp)) {}
-    explicit TObject(const TDesc &desc) : Super(Node::create_shared<element_type>(desc)) {}
-    void init(const TDesc &desc) noexcept { Super::impl_ = Node::create_shared<element_type>(desc); }
-    void init(SP<element_type> sp) { Super::impl_ = ocarina::move(sp); }
+    TObject(SP<element_type> sp) : impl_(ocarina::move(sp)) {}
+    explicit TObject(const TDesc &desc) : impl_(Node::create_shared<element_type>(desc)) {}
+    [[nodiscard]] const impl_type &impl() const noexcept { return impl_; }
+    [[nodiscard]] impl_type &impl() noexcept { return impl_; }
+    [[nodiscard]] operator bool() const noexcept { return bool(impl_); }
+    [[nodiscard]] auto get() const noexcept { return impl_.get(); }
+    [[nodiscard]] auto operator->() const noexcept { return get(); }
+    [[nodiscard]] decltype(auto) operator*() const noexcept { return *impl_; }
+    void init(const TDesc &desc) noexcept { impl_ = Node::create_shared<element_type>(desc); }
+    void init(SP<element_type> sp) { impl_ = ocarina::move(sp); }
 
     template<class U>
     requires std::is_base_of_v<element_type, U>
     TObject(const TObject<U, desc_type> &other) {
-        Super::impl_ = other.impl();
+        impl_ = other.impl();
         name = other.name;
     }
 
     template<class U>
     requires std::is_base_of_v<element_type, U>
     TObject &operator=(const TObject<U, desc_type> &other) {
-        Super::impl_ = other.impl();
+        impl_ = other.impl();
         name = other.name;
         return *this;
     }
 
     template<typename... Args>
-    void reset(Args &&...args) noexcept { Super::impl_.reset(OC_FORWARD(args)...); }
+    void reset(Args &&...args) noexcept { impl_.reset(OC_FORWARD(args)...); }
 };
 
 template<typename To, typename From, typename Desc>
@@ -288,15 +294,3 @@ public:
         static vision::NodeConstructor<Class> ret;        \
         return &ret;                                      \
     }
-
-#define VS_MAKE_CLASS_CREATOR_HOTFIX(NS, Class) \
-    VS_REGISTER_HOTFIX(NS, Class)               \
-    VS_MAKE_CLASS_CREATOR(NS::Class)
-
-#define VS_MAKE_CLASS_CREATOR_HOTFIX_DIRECTORY(NS, Class, level) \
-    VS_REGISTER_HOTFIX(NS, Class)                                \
-    VS_MAKE_CLASS_CREATOR(NS::Class)
-
-#define VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(NS, Class, FuncName) \
-    VS_REGISTER_HOTFIX(NS, Class)                              \
-    VS_MAKE_CLASS_CREATOR_FUNC(NS::Class, FuncName)

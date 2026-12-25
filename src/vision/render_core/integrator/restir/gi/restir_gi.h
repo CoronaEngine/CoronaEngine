@@ -74,8 +74,7 @@ void finalize(ReSTIRGIReservoirVar &r, const Float &numerator, const Float &deno
 
 namespace vision {
 class ReSTIRGI final : public ReSTIR {
-    static constexpr auto runtime_suffix = " [restir-gi-runtime-v16]";
-    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>(string{"ReSTIRGI::radiance_"} + runtime_suffix)};
+    SP<ScreenBuffer> radiance_{make_shared<ScreenBuffer>("ReSTIRGI::radiance_")};
     RegistrableBuffer<ReSTIRGICandidate> samples_{pipeline()->bindless_array()};
     mutable RegistrableBuffer<uint2> raw_radiance_{pipeline()->bindless_array()};
     bool compact_radiance_{};
@@ -173,8 +172,6 @@ public:
     void compile_spatial(const DirectShading &shade_direct = {});
     ReSTIRGI() = default;
     ReSTIRGI(IntegratorPtr integrator, const ParameterSet &desc);
-    [[nodiscard]] bool compatible_runtime() const noexcept { return radiance_->name().ends_with(runtime_suffix); }
-    void restore(RuntimeObject *old_obj) noexcept override;
     OC_MAKE_MEMBER_GETTER(radiance, &)
     [[nodiscard]] float factor() const noexcept { return open() ? factor_ : 0.f; }
     void prepare(bool compact_radiance = false, bool retain_raw = true) noexcept;

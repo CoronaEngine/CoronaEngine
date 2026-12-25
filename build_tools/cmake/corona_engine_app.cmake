@@ -58,7 +58,6 @@ function(corona_install_native_engine_runtime component)
     get_property(_vision_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
     set(_runtime_targets
         corona-gpu-runtime
-        corona-hotfix-runtime
         vision-base
         vision-math
         vision-UI
@@ -120,10 +119,6 @@ function(corona_add_engine_app)
         COPY_ASSETS
     )
     unset(_corona_host_composition)
-    if(TARGET corona-hotfix-runtime)
-        target_link_libraries(corona_engine PRIVATE corona-hotfix-runtime)
-        target_compile_definitions(corona_engine PRIVATE CORONA_HAS_HOTFIX_RUNTIME=1)
-    endif()
 
     if(MSVC)
         # longPathAware: let the Win32 file APIs accept paths beyond MAX_PATH.

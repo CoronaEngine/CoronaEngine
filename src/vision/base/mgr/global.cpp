@@ -4,11 +4,10 @@
 
 #include "global.h"
 #include "pipeline.h"
-#include "hotfix/hotfix.h"
 
 namespace vision {
 
-OC_MAKE_INSTANCE_FUNC_DEF_WITH_HOTFIX(Global, s_global)
+OC_MAKE_INSTANCE_FUNC_DEF(Global, s_global)
 
 Global::~Global() {
     ImagePool::destroy_instance();

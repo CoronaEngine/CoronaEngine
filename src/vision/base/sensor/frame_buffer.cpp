@@ -10,21 +10,6 @@
 namespace vision {
 using namespace ocarina;
 
-void GBufferCallback::restore_callback(const GBufferCallback &previous,
-                                      const SP<GBufferCallback> &replacement) noexcept {
-    if (previous.callback_owner_) {
-        previous.callback_owner_->replace_callback(&previous, replacement);
-    }
-}
-
-FrameBuffer::~FrameBuffer() {
-    for (auto &entry : gbuffer_callbacks_) {
-        if (auto callback = entry.lock(); callback && callback->callback_owner_ == this) {
-            callback->callback_owner_ = nullptr;
-        }
-    }
-}
-
 void ScreenBuffer::update_resolution(ocarina::uint2 res, Device &device) noexcept {
     super().reset_all(device, res.x * res.y, name_);
     register_self();
@@ -37,7 +22,6 @@ FrameBuffer::FrameBuffer(const vision::FrameBufferDesc &desc)
       screen_window_(make_float2(-1.f), make_float2(1.f)),
       exposure_(desc["exposure"].as_float(1.f)),
       accumulation_(desc["accumulation"].as_bool(true)) {
-    stable_planes_.set_name(string{"FrameBuffer::stable_planes"} + motion_history_abi);
     visualizer_->init();
     update_screen_window();
     resize(resolution_);
@@ -93,11 +77,6 @@ void FrameBuffer::prepare_view_texture() {
                                               "FrameBuffer::view_texture_");
 }
 
-void FrameBuffer::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    std::tuple tp = {addressof(visualizer_), addressof(tone_mapper_.impl())};
-    HotfixSystem::replace_objects(constructor, tp);
-}
-
 bool FrameBuffer::render_UI(Widgets *widgets) noexcept {
     bool ret = widgets->use_folding_header(
         ocarina::format("{} FrameBuffer", impl_type().data()),
@@ -140,7 +119,6 @@ void FrameBuffer::register_callback(const SP<vision::GBufferCallback> &cb) noexc
         if (entry.lock() == cb) return;
     }
     gbuffer_callbacks_.push_back(cb);
-    cb->callback_owner_ = this;
 }
 
 void FrameBuffer::deregister_callback(const SP<vision::GBufferCallback> &cb) noexcept {
@@ -149,19 +127,6 @@ void FrameBuffer::deregister_callback(const SP<vision::GBufferCallback> &cb) noe
     });
     if (iter != gbuffer_callbacks_.cend()) {
         gbuffer_callbacks_.erase(iter);
-        if (cb->callback_owner_ == this) cb->callback_owner_ = nullptr;
-    }
-}
-
-void FrameBuffer::replace_callback(const GBufferCallback *previous,
-                                   const SP<GBufferCallback> &replacement) noexcept {
-    for (auto &entry : gbuffer_callbacks_) {
-        if (auto callback = entry.lock(); callback.get() == previous) {
-            callback->callback_owner_ = nullptr;
-            entry = replacement;
-            replacement->callback_owner_ = this;
-            return;
-        }
     }
 }
 

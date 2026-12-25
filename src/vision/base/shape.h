@@ -143,18 +143,12 @@ OC_STRUCT(vision, SkinningVertex, bind_position, bone_ids, bone_weights){};
 
 #define VS_MAKE_ATTR_SETTER_GETTER(attr)                     \
     void set_##attr(decltype(attr##_.impl()) val) noexcept { \
-        if (val.get()) {                                     \
-            val->add_##attr##_reference(shared_from_this()); \
-        }                                                    \
         attr##_.init(val);                                   \
     }                                                        \
     void set_##attr##_name(const string &name) noexcept {    \
         attr##_.name = name;                                 \
     }                                                        \
     void set_##attr(decltype(attr##_) val) noexcept {        \
-        if (val.get()) {                                     \
-            val->add_##attr##_reference(shared_from_this()); \
-        }                                                    \
         attr##_ = ocarina::move(val);                        \
     }                                                        \
     [[nodiscard]] auto attr() const noexcept {               \
@@ -171,7 +165,7 @@ OC_STRUCT(vision, SkinningVertex, bind_position, bone_ids, bone_weights){};
     }
 
 namespace vision {
-class ShapeInstance : public GUI, public std::enable_shared_from_this<ShapeInstance> {
+class ShapeInstance : public GUI {
 protected:
     InstanceData handle_;
     float factor_{};

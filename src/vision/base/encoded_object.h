@@ -25,8 +25,6 @@ protected:
 
 protected:
     EncodedObject();
-    // Replacement construction can run under another cached pipeline's context.
-    void restore_owner(const EncodedObject &previous) noexcept;
 
 public:
     OC_MAKE_MEMBER_GETTER(datas, &)

@@ -12,7 +12,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -28,8 +27,6 @@
 #endif
 
 void check_restir_reservoir_lifetimes(vision::Pipeline& pipeline);
-void check_populated_gi_restore(vision::Pipeline& pipeline);
-void check_stable_plane_storage_restore(vision::Pipeline& pipeline);
 void check_restir_gi_depth_one_continuation(vision::Pipeline& pipeline);
 void check_principled_stable_planes(vision::Pipeline& pipeline);
 
@@ -421,13 +418,6 @@ int main(int argc, char **argv) {
         vision::Global::instance().set_scene_path(fixture);
         const auto direct_pipeline = Corona::Tests::make_vision_test_pipeline(scene_description(true), fixture);
         expect(bool(direct_pipeline), "could not import direct-channel fixture");
-        if (std::getenv("VISION_TEST_STORAGE_RESTORE_ONLY")) {
-            direct_pipeline->prepare();
-            check_stable_plane_storage_restore(*direct_pipeline);
-            fs::remove(fixture / "receiver.obj");
-            std::error_code cleanup_error; fs::remove(fixture, cleanup_error);
-            return 0;
-        }
         if (principled_only) {
             direct_pipeline->prepare();
             direct_pipeline->upload_data();
@@ -482,7 +472,6 @@ int main(int argc, char **argv) {
         expect(bounced.samples == 8u * 8u * 8u, "two-plane GI must complete eight frames of 8x8 receiver samples");
         // The known-good renderer produced a mean of 0.205 on this fixture.
         expect(bounced.mean() > 0.05, "ReSTIR GI must return indirect energy from the second surface");
-        check_populated_gi_restore(*bounce_pipeline);
 
         fs::remove(fixture / "receiver.obj");
         fs::remove(fixture / "bounce.obj");

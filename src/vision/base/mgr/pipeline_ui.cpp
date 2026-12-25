@@ -4,7 +4,6 @@
 
 
 #include "pipeline_ui.h"
-#include "hotfix_runtime/engine_hotfix.h"
 #include "pipeline.h"
 
 namespace vision {
@@ -57,7 +56,6 @@ bool PipelineUI::render(Widgets *widgets) noexcept {
         widgets->check_box("detail", &show_detail_);
         widgets->check_box("framebuffer", &show_framebuffer_data_);
         widgets->check_box("stats", &show_stats_);
-        widgets->check_box("hotfix", &show_hotfix_);
         widgets->check_box("output setting", &show_output_);
         widgets->button_click("clear cache", [&] {
             ocarina::gpu::clear_shader_cache();
@@ -77,9 +75,6 @@ bool PipelineUI::render(Widgets *widgets) noexcept {
     }
     if (show_stats_) {
         render_stats(widgets);
-    }
-    if (show_hotfix_) {
-        render_hotfix(widgets);
     }
     if (show_output_) {
         render_output(widgets);
@@ -156,46 +151,6 @@ void PipelineUI::render_detail(Widgets *widgets) noexcept {
     }
     widgets->use_window("detail", [&] {
         cur_node_->render_UI(widgets);
-    });
-}
-
-namespace {
-void hotfix_window(Widgets *widgets) noexcept {
-    HotfixSystem &hotfix = HotfixSystem::instance();
-    if (hotfix.is_working()) {
-        return;
-    }
-    widgets->button_click("reload", [&] {
-        bool update = hotfix.check_and_build();
-        if (!update) {
-            OC_INFO("no modification");
-        }
-    });
-
-    widgets->set_enabled(hotfix.has_previous(), [&] {
-        widgets->button_click("previous", [&] {
-            hotfix.enqueue_function([] {
-                Pipeline::synchronize_hotfix_streams();
-                HotfixSystem::instance().previous_version();
-            });
-        });
-    });
-
-    widgets->set_enabled(hotfix.has_next(), [&] {
-        widgets->button_click("next", [&] {
-            hotfix.enqueue_function([] {
-                Pipeline::synchronize_hotfix_streams();
-                HotfixSystem::instance().next_version();
-            });
-        });
-    });
-}
-}// namespace
-
-void PipelineUI::render_hotfix(Widgets *widgets) noexcept {
-    if (!Corona::Hotfix::external_builds_enabled()) return;
-    widgets->use_window("hotfix system", [&] {
-        hotfix_window(widgets);
     });
 }
 

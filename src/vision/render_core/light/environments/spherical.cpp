@@ -104,7 +104,6 @@ public:
         }
     }
     OC_ENCODABLE_FUNC(Environment, w2o_, *alias_table_, o2w_)
-    VS_HOTFIX_MAKE_RESTORE(Environment, base_o2w_, w2o_, alias_table_, yaw_, flip_u_, importance_max_resolution_, o2w_)
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] float3 power() const noexcept override {
         float world_radius = scene().world_diameter() / 2.f;
@@ -282,4 +281,4 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, SphericalMap)
+VS_MAKE_CLASS_CREATOR(vision::SphericalMap)

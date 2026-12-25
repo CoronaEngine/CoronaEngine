@@ -185,7 +185,6 @@ if(CORONA_SDK_SHARED)
         # TARGET_RUNTIME_DLLS only enumerates Windows DLLs. Install the ELF or
         # Mach-O runtime closure explicitly so the SDK zip stays self-contained.
         foreach(_runtime_target IN ITEMS
-                corona-hotfix-runtime
                 vision-base
                 vision-math
                 vision-UI

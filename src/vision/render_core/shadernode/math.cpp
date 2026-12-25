@@ -49,8 +49,6 @@ public:
 
     VS_MAKE_PLUGIN_NAME_FUNC
     VS_MAKE_GUI_STATUS_FUNC(ShaderNode, lhs_, rhs_)
-    VS_HOTFIX_MAKE_RESTORE(SlotsShaderNode, lhs_, rhs_, op_)
-
     bool render_UI(Widgets *widgets) noexcept override {
         bool ret = widgets->use_tree(name_, [&] {
             widgets->text("type:%s", impl_type().data());
@@ -92,4 +90,4 @@ public:
 };
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, BinaryOpNode)
+VS_MAKE_CLASS_CREATOR(vision::BinaryOpNode)

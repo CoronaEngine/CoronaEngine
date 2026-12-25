@@ -313,4 +313,4 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
 }
 }
 
-VS_MAKE_CLASS_CREATOR_HOTFIX_DIRECTORY(vision::relax, ReLAX, 1)
+VS_MAKE_CLASS_CREATOR(vision::relax::ReLAX)

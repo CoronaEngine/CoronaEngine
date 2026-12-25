@@ -13,7 +13,7 @@
 namespace vision {
 using namespace ocarina;
 
-OC_MAKE_INSTANCE_FUNC_DEF_WITH_HOTFIX(MaterialLut, s_material_lut)
+OC_MAKE_INSTANCE_FUNC_DEF(MaterialLut, s_material_lut)
 
 namespace {
 
@@ -513,23 +513,6 @@ void Material::initialize_(const NodeDesc &node_desc) noexcept {
     set_graph_blueprint(desc.node_map);
 }
 
-void Material::restore(vision::RuntimeObject *old_obj) noexcept {
-    Node::restore(old_obj);
-    VS_HOTFIX_MOVE_ATTRS(index_, normal_, parameters_)
-    reset_hash();
-    slot_infos_ = old_obj_->slot_infos_;
-    for (int i = 0; i < slot_num(); ++i) {
-        ShaderNodeSlot &slot = get_slot(i);
-        ShaderNodeSlot &old_slot = old_obj_->get_slot(i);
-        slot = ocarina::move(old_slot);
-    }
-    for (const auto &item : old_obj_->shape_instances) {
-        auto sp = item.lock();
-        sp->set_material(std::static_pointer_cast<Material>(shared_from_this()));
-        sp->set_material_name(name());
-    }
-}
-
 ///#region encodable
 uint Material::compacted_size() const noexcept {
     return reduce_slots(0u, [&](uint size, const ShaderNodeSlot &slot) {
@@ -634,10 +617,6 @@ Uint Material::combine_flag(const Float3 &wo, const Float3 &wi, Uint flag) noexc
     Uint non_reflect = ~BxDFFlag::Reflection;
     Uint non_trans = ~BxDFFlag::Transmission;
     return select(reflect, flag & non_trans, flag & non_reflect);
-}
-
-void Material::add_material_reference(SP<ShapeInstance> shape_instance) noexcept {
-    shape_instances.push_back(std::move(shape_instance));
 }
 
 Float3 Material::gi_unoriented_shading_normal(const Interaction &it,

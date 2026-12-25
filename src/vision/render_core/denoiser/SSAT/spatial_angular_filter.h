@@ -62,7 +62,7 @@ namespace vision::ssat {
 // Spatial-Angular Filter Class
 // ============================================================================
 
-class SpatialAngularFilter : public Toolkit, public RuntimeObject {
+class SpatialAngularFilter : public Toolkit {
 private:
     SSAT *ssat_{nullptr};
 
@@ -71,11 +71,8 @@ private:
     GpuBuffer<RadType4> temp_buffer_;
 
 public:
-    void set_ssat(SSAT *ssat) noexcept { ssat_ = ssat; }
     explicit SpatialAngularFilter(SSAT *ssat)
         : ssat_(ssat) {}
-
-    VS_HOTFIX_MAKE_RESTORE(RuntimeObject, ssat_)
 
     OC_MAKE_MEMBER_GETTER(temp_buffer, &)
 

@@ -141,19 +141,11 @@ namespace vision {
 class FrameBuffer;
 
 class GBufferCallback {
-private:
-    FrameBuffer *callback_owner_{};
-    friend class FrameBuffer;
-
-protected:
-    void restore_callback(const GBufferCallback &previous,
-                          const SP<GBufferCallback> &replacement) noexcept;
-
 public:
     virtual void compute_GBuffer(const RayState &rs, const Interaction &it) noexcept = 0;
 };
 
-class FrameBuffer : public Node, public GUIRenderable, public EncodedObject, public Observer {
+class FrameBuffer : public Node, public GUIRenderable, public EncodedObject {
 public:
     static constexpr auto motion_guides = "Vision motion, jitter, distance";
     static constexpr auto final_result = "FrameBuffer::final_result";
@@ -361,7 +353,6 @@ private:
     // Per mesh: bind vertex base, palette base, bone count, previously skinned.
     Managed<uint4> previous_skinning_ranges_;
     Managed<float4x4> previous_skinning_matrices_;
-    static constexpr auto motion_history_abi = " [surface-motion-history-v9-papers]";
     struct MotionSnapshot {
         std::weak_ptr<const GeometryGpuResource> geometry;
         uint64_t build{};
@@ -389,40 +380,8 @@ public:
     using Desc = FrameBufferDesc;
 
 public:
-    FrameBuffer() {
-        stable_planes_.set_name(string{"FrameBuffer::stable_planes"} + motion_history_abi);
-    }
+    FrameBuffer() = default;
     explicit FrameBuffer(const FrameBufferDesc &desc);
-    ~FrameBuffer() override;
-    // GpuBuffer<T> stores handles/counts/descriptors, not inline T records; this
-    // guard reads the unchanged host name before moving typed GPU allocations.
-    void require_stable_plane_storage_abi() const noexcept {
-        OC_ERROR_IF(!stable_planes_.name().ends_with(motion_history_abi),
-                    "Framebuffer motion history ABI changed; restart the engine before loading the new shaders.");
-    }
-    void restore(RuntimeObject *old_obj) noexcept override {
-        const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
-        if (!previous) return;
-        previous->require_stable_plane_storage_abi();
-        Node::restore(old_obj);
-        VS_HOTFIX_MOVE_ATTRS(cur_view_, resolution_, screen_window_, accumulation_, exposure_, datas_,
-                           gbuffer_callbacks_, hit_bsdfs_,
-                           stable_planes_, stable_plane_history_, stable_plane_buffers_enabled_, stable_plane_history_retained_, compact_coverage_history_, stable_raw_outputs_retained_, coverage_history_, stable_direct_, stable_indirect_, stable_radiance_, stable_dominant_,
-                           motion_vectors_, motion_depth_, previous_instances_, previous_skinning_ranges_, previous_skinning_matrices_,
-                           motion_snapshot_, motion_history_valid_, omit_physical_motion_, generic_signals_required_,
-                           hit_buffer_, screen_buffers_,
-                           denoiser_diffuse_, denoiser_specular_, denoiser_bypass_, denoiser_di_specular_, denoiser_gi_specular_, denoiser_di_bypass_,
-                           view_texture_, visualizer_, window_buffer_, rt_buffer_, direct_lighting_, indirect_lighting_,
-                           accumulation_buffer_, rays_, visibility_buffer_,
-                           tone_mapper_,
-                           /// shaders
-                           compute_geom_, compute_hit_, tone_mapping_, gamma_correct_,
-                           accumulate_)
-        restore_owner(*previous);
-        for (auto &entry : gbuffer_callbacks_) {
-            if (auto callback = entry.lock()) callback->callback_owner_ = this;
-        }
-    }
     OC_ENCODABLE_FUNC(EncodedObject, accumulation_, tone_mapper_, exposure_)
     VS_MAKE_GUI_STATUS_FUNC(Node, tone_mapper_)
     void prepare() noexcept override;
@@ -440,8 +399,6 @@ public:
     OC_MAKE_MEMBER_GETTER(view_texture, &)
     void register_callback(const SP<GBufferCallback> &cb) noexcept;
     void deregister_callback(const SP<GBufferCallback> &cb) noexcept;
-    void replace_callback(const GBufferCallback *previous, const SP<GBufferCallback> &replacement) noexcept;
-    void update_runtime_object(const IObjectConstructor *constructor) noexcept override;
     bool render_UI(Widgets *widgets) noexcept override;
     void render_sub_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] bool enable_accumulation() const noexcept { return accumulation_.hv(); }
@@ -527,9 +484,7 @@ public:
     void init_buffer_impl(RegistrableBuffer<T> &buffer, bool has_register, const string &desc, uint count = 1, uint pixels = 0u) noexcept {
         pixels = pixels ? pixels : frame_buffer_size();
         uint element_num = count * pixels;
-        string storage_desc = desc;
-        if constexpr (std::is_same_v<T, StablePlaneData>) storage_desc += motion_history_abi;
-        buffer.super() = device().create_buffer<T>(element_num, storage_desc);
+        buffer.super() = device().create_buffer<T>(element_num, desc);
         vector<T> vec{};
         vec.assign(element_num, T{});
         buffer.upload_immediately(vec.data());
@@ -589,4 +544,3 @@ public:
 };
 
 }// namespace vision
-

@@ -17,7 +17,6 @@ private:
     bool show_framebuffer_data_{true};
     bool show_detail_{true};
     bool show_stats_{true};
-    bool show_hotfix_{true};
     bool show_output_{false};
 
     /// node for show detail
@@ -29,7 +28,6 @@ public:
     bool render_perf_panel(Widgets *widgets) noexcept;
     void render_detail(Widgets *widgets) noexcept;
     void render_stats(Widgets *widgets) noexcept;
-    void render_hotfix(Widgets *widgets) noexcept;
     void render_output(Widgets *widgets) noexcept;
     void filp_show_fps() noexcept { show_fps_ = !show_fps_; }
     void set_cur_node(GUIRenderable *node) const noexcept { cur_node_ = node; }

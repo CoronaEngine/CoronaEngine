@@ -39,8 +39,6 @@ public:
         : Node(desc),
           radius_(make_float2(desc["radius"].as_float(0.5f))) {}
     OC_ENCODABLE_FUNC(Encodable, radius_)
-    VS_HOTFIX_MAKE_RESTORE(Node, radius_)
-
     //todo rebuild function for FittedCurveFilter
     virtual void rebuild() noexcept {}
     bool render_UI(Widgets *widgets) noexcept override;

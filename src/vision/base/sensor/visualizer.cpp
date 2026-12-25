@@ -164,5 +164,3 @@ void Visualizer::render_sub_UI(Widgets *widgets) noexcept {
 }
 
 }// namespace vision
-
-VS_REGISTER_HOTFIX(vision, Visualizer)

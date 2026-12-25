@@ -14,7 +14,6 @@
 #include "registries.h"
 #include "geometry.h"
 #include "UI/GUI.h"
-#include "hotfix/hotfix.h"
 #include "base/using.h"
 #include "image_pool.h"
 #include <cstdint>
@@ -22,7 +21,7 @@
 
 namespace vision {
 
-class LightManager : public GUI, public hotfix::Observer {
+class LightManager : public GUI {
 protected:
     PolymorphicGUI<TLight> lights_{};
     TEnvironment env_light_{};
@@ -38,7 +37,6 @@ public:
     [[nodiscard]] const Environment *env_light() const noexcept { return env_light_.get(); }
     [[nodiscard]] Environment *env_light() noexcept { return env_light_.get(); }
     [[nodiscard]] uint env_index() const noexcept { return env_light()->index(); }
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
     void upload_immediately() noexcept;
     [[nodiscard]] CommandBatch upload(bool async = true) noexcept;
     void tidy_up() noexcept;
@@ -89,7 +87,7 @@ private:
     friend class Scene;
 };
 
-class Scene : public GUI, public hotfix::Observer {
+class Scene : public GUI {
 private:
     SP<SceneData> data_{make_shared<SceneData>()};
     PolymorphicGUI<TSensor> sensors_{};
@@ -113,8 +111,6 @@ public:
     void init(const SceneDesc &scene_desc);
     void set_min_radius(float min_radius) noexcept { data_->min_radius_ = min_radius; }
     void prepare() noexcept;
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
-
     void reset_status() noexcept override {
         GUI::reset_status();
         UI::reset_status(sensors_);

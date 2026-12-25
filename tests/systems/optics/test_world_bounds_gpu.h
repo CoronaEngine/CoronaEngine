@@ -119,14 +119,6 @@ inline void check_shared_area_light_instances(vision::Pipeline& pipeline, const 
            "editing the source graph must leave the cloned radiance independent");
     scene.fill_instances();
     expect(second->emission() == clone, "repeated instance binding must reuse an independent light");
-
-    const auto* factory = ModuleInterface::instance().find_constructor(source->class_name());
-    expect(factory != nullptr, "area light plugin must register its hotfix constructor");
-    scene.light_manager().update_runtime_object(factory);
-    expect(first->emission() != source && first->emission()->two_sided(), "restore must reconnect the two-sided emitter");
-    second->set_emission(first->emission());
-    scene.fill_instances();
-    check_clone();
 }
 
 inline void world_bounds_gpu_regressions() {

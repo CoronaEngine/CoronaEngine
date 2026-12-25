@@ -37,7 +37,7 @@ struct BindlessStats {
     size_t texture_slot_mem_size{};
 };
 
-class Pipeline : public Node, public Observer, public enable_shared_from_this<Pipeline> {
+class Pipeline : public Node, public enable_shared_from_this<Pipeline> {
 public:
     using Desc = PipelineDesc;
 
@@ -68,7 +68,6 @@ protected:
 
     mutable double delta_time_{};
     mutable double total_time_{};
-    uint64_t hotfix_revision_{};
 
     PipelineUI ui_{this};
     mutable vector<UP<ocarina::ShaderBase>> shaders_;
@@ -80,9 +79,6 @@ protected:
 
 public:
     explicit Pipeline(const PipelineDesc &desc);
-    ~Pipeline() override;
-    static void synchronize_hotfix_streams() noexcept;
-    void refresh_hotfix() noexcept;
     void activate_global_context() noexcept;
     void init() noexcept;
     void initialize_(const vision::NodeDesc &node_desc) noexcept override;
@@ -122,7 +118,6 @@ public:
     OC_MAKE_MEMBER_GETTER(ui,&)
     VS_MAKE_GUI_STATUS_FUNC(Node, scene_view_, renderer_)
     /// virtual function start
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
     virtual void init_project(const ProjectDesc &project_desc) {
         ocarina::switch_profile::Scope profile{"scene.init_project", "scene"};
         activate_global_context();

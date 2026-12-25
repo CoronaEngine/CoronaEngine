@@ -89,7 +89,6 @@ protected:
 
 public:
     FittedCurveFilter() = default;
-    VS_HOTFIX_MAKE_RESTORE(Filter, sampler_)
     OC_ENCODABLE_FUNC(Filter, sampler_)
     explicit FittedCurveFilter(const FilterDesc &desc)
         : Filter(desc) {

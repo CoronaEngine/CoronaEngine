@@ -66,8 +66,7 @@ namespace {
 }
 
 class RealTimeIntegrator : public IlluminationIntegrator,
-                           public enable_shared_from_this<RealTimeIntegrator>,
-                           public Observer {
+                           public enable_shared_from_this<RealTimeIntegrator> {
 private:
     // Validate the complete candidate before applying any live state. Common
     // transport fields use the same validation and float32 normalization as PT.
@@ -180,21 +179,6 @@ public:
 
     VS_MAKE_GUI_STATUS_FUNC(IlluminationIntegrator, di_settings_, indirect_)
 
-    void restore(vision::RuntimeObject *old_obj) noexcept override {
-        const auto *previous = hotfix::hotfix_detail::restore_source(*this, old_obj);
-        if (!previous) return;
-        const RuntimeObject *previous_gi = previous->indirect_.get();
-        OC_ERROR_IF(previous_gi && (string_view{previous_gi->class_name()} != hotfix::type_string<ReSTIRGI>() ||
-                                    !previous->indirect_->compatible_runtime()),
-                    "GI runtime object layout changed; restart the engine before reloading the integrator.");
-        IlluminationIntegrator::restore(old_obj);
-        VS_HOTFIX_MOVE_ATTRS(di_settings_, di_radiance_, indirect_, scene_restir_settings_,
-                             combine_, prepare_denoiser_, stage_restir_di_lobes_, compose_denoiser_, denoiser_factors_, denoiser_,
-                             native_reblur_compose_)
-        di_settings_->set_integrator(shared_from_this());
-        indirect_->set_integrator(shared_from_this());
-    }
-
     void update_resolution(ocarina::uint2 res) noexcept override {
         restir_di_needs_compile_ = true;
         di_radiance_->update_resolution(res);
@@ -206,12 +190,6 @@ public:
             (denoiser_->enabled() || denoiser_->has_prepared_resources())) {
             denoiser_->update_resolution(res);
         }
-    }
-
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override {
-        std::tuple tp = {addressof(indirect_)};
-        HotfixSystem::replace_objects(constructor, tp);
-        restir_di_needs_compile_ = true;
     }
 
     VS_MAKE_PLUGIN_NAME_FUNC
@@ -720,4 +698,4 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, RealTimeIntegrator)
+VS_MAKE_CLASS_CREATOR(vision::RealTimeIntegrator)

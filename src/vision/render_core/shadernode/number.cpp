@@ -27,7 +27,6 @@ public:
           max_(desc["max"].as_float(1.f)) {
         update_encode_type();
     }
-    VS_HOTFIX_MAKE_RESTORE(ShaderNode, value_, sync_, min_, max_)
     OC_ENCODABLE_FUNC(ShaderNode, value_)
 
     void update_encode_type() noexcept {
@@ -111,4 +110,4 @@ public:
 };
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, NumberArray)
+VS_MAKE_CLASS_CREATOR(vision::NumberArray)

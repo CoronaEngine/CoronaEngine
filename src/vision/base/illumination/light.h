@@ -104,7 +104,6 @@ public:
     Light(LightType type) noexcept : type_(type) {}
     explicit Light(const LightDesc &desc, LightType light_type);
     [[nodiscard]] static TObject<Light, LightDesc> create_root(const LightDesc &desc) noexcept;
-    VS_HOTFIX_MAKE_RESTORE(Node, scale_, switch_, color_, strength_, index_)
     OC_ENCODABLE_FUNC(Encodable, scale_, color_, strength_, switch_)
     void initialize_root(const Desc &desc) noexcept;
     void initialize_attached(const SP<ShaderGraph> &graph, const Desc &desc) noexcept;
@@ -175,9 +174,6 @@ public:
         : Light(desc, LightType::Area),
           inst_idx_(desc["inst_id"].as_uint(InvalidUI32)) {}
     OC_ENCODABLE_FUNC(Light, inst_idx_)
-    void restore(vision::RuntimeObject *old_obj) noexcept override;
-    template<typename T>
-    void add_emission_reference(T shape_instance) noexcept {}
     [[nodiscard]] ShapeInstance *instance() const noexcept;
     [[nodiscard]] virtual bool two_sided() const noexcept = 0;
     [[nodiscard]] virtual LightDesc instance_desc(uint index) const noexcept = 0;

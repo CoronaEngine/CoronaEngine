@@ -64,7 +64,7 @@ namespace vision::ssat {
 /// 1. Compute historical phase-space coordinate: C_prev = Ψ_temp(p, Δt; v)
 /// 2. Gather from history: L_fetch = Υ(L_hist, C_prev) with strict angular bandwidth
 /// 3. Blend: L_out = lerp(I_spatial, L_fetch, α · w_valid)
-class TemporalAccumulator : public Toolkit, public RuntimeObject {
+class TemporalAccumulator : public Toolkit {
 private:
     SSAT *ssat_{nullptr};
     
@@ -76,14 +76,11 @@ private:
     RegistrableManaged<RadType4> history_buffer_; // Accumulated history
     
 public:
-    void set_ssat(SSAT *ssat) noexcept { ssat_ = ssat; }
     explicit TemporalAccumulator(SSAT *ssat)
         : ssat_(ssat),
           ssat_data_(pipeline()->bindless_array()),
           history_buffer_(pipeline()->bindless_array()) {}
     
-    VS_HOTFIX_MAKE_RESTORE(RuntimeObject, ssat_, accumulate_shader_,
-                           ssat_data_, history_buffer_)
     
     // ========================================================================
     // Accessors

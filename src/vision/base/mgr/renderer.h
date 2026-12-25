@@ -12,14 +12,13 @@
 #include "base/sensor/frame_buffer.h"
 #include "base/import/project_desc.h"
 #include "UI/GUI.h"
-#include "hotfix/hotfix.h"
 #include "base/using.h"
 
 namespace vision {
 
 class Scene;
 
-class Renderer : public GUI, public hotfix::Observer {
+class Renderer : public GUI {
 private:
     TIntegrator integrator_;
     TSampler sampler_;
@@ -33,7 +32,6 @@ public:
     void pre_init(const RendererDesc &renderer_desc);
     void init(const RendererDesc &renderer_desc, Scene &scene);
     void prepare(Scene &scene, bool prepare_integrator_resources = true) noexcept;
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
     void upload_data(Scene &scene) noexcept;
 
     VS_MAKE_GUI_STATUS_FUNC(GUI, integrator_, light_sampler_, spectrum_, sampler_)

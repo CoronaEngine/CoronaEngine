@@ -49,10 +49,6 @@ public:
     explicit Sensor(const SensorDesc &desc);
     OC_ENCODABLE_FUNC(Photosensory, tan_fov_y_over_2_, c2w_, prev_w2s_,
                       raster_to_sensor_, prev_s2r_, prev_pos_, primary_clip_planes_)
-    VS_HOTFIX_MAKE_RESTORE(Photosensory, position_, yaw_,pitch_,velocity_,sensitivity_,
-                           fov_y_,raster_to_screen_,camera_to_screen_,tan_fov_y_over_2_,
-                           c2w_,prev_w2s_, raster_to_sensor_,prev_s2r_,prev_pos_,
-                           external_camera_,external_camera_revision_,external_projection_revision_,primary_clip_planes_)
     void init(const SensorDesc &desc) noexcept;
     void update_resolution(uint2 res) noexcept;
     void update_mat(float4x4 m) noexcept;

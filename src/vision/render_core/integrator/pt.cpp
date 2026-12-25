@@ -22,7 +22,7 @@ namespace {
 }
 
 }
-class PathTracingIntegrator : public IlluminationIntegrator, public Observer{
+class PathTracingIntegrator : public IlluminationIntegrator {
 private:
     bool participating_media_{false};
     bool medium_diagnostics_{false};
@@ -188,9 +188,6 @@ public:
         frame_buffer().prepare_motion_vectors();
         if (denoiser_ && denoiser_->requires_lobe_signals()) frame_buffer().prepare_denoiser_signals();
     }
-    VS_HOTFIX_MAKE_RESTORE(IlluminationIntegrator, scene_pt_settings_, participating_media_, medium_diagnostics_, taa_history_)
-    void update_runtime_object(const vision::IObjectConstructor *) noexcept override {}
-
     void compile() noexcept override {
         ocarina::switch_profile::Scope profile{"integrator.compile", "compile"};
         OC_INFO_FORMAT("PathTracingIntegrator primary_jitter={}", jitter_primary_samples());
@@ -391,4 +388,4 @@ public:
 };
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, PathTracingIntegrator)
+VS_MAKE_CLASS_CREATOR(vision::PathTracingIntegrator)

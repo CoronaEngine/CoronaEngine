@@ -58,7 +58,6 @@ public:
     }
     VS_MAKE_PLUGIN_NAME_FUNC
     OC_ENCODABLE_FUNC(IAreaLight, two_sided_, *alias_table_)
-    VS_HOTFIX_MAKE_RESTORE(IAreaLight, two_sided_, alias_table_, instance_inputs_, blueprint_)
     void initialize_slots(const LightDesc &desc) noexcept override {
         instance_inputs_ = {desc.name, desc["color"].data(), desc["strength"].data(),
                             desc["scale"].as_float(1.f), desc["two_sided"].as_bool(false)};
@@ -210,4 +209,4 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, AreaLight)
+VS_MAKE_CLASS_CREATOR(vision::AreaLight)

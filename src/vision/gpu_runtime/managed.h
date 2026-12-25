@@ -74,7 +74,7 @@ public:
 
     void clear_all() {
         host_ty::clear();
-        // A screen buffer keeps its registry key and hot-reload layout tag
+        // A screen buffer keeps its registry key
         // while switching between compact and full precision allocations.
         auto name = std::move(this->name_);
         device_buffer().reset();

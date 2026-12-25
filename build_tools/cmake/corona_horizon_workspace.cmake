@@ -34,8 +34,7 @@ macro(corona_add_horizon_workspace)
             Horizon::ocarina-ast
             Horizon::ocarina-math
             Horizon::ocarina-dsl
-            Horizon::ocarina-generator
-            Horizon::hotfix-runtime-api)
+            Horizon::ocarina-generator)
         if(NOT TARGET "${_required_target}")
             message(FATAL_ERROR
                 "Horizon package at ${_corona_horizon_package} is missing required target "
@@ -45,6 +44,4 @@ macro(corona_add_horizon_workspace)
 
     include(corona_gpu_runtime)
     corona_configure_gpu_runtime()
-    include(corona_hotfix)
-    corona_configure_hotfix_runtime()
 endmacro()

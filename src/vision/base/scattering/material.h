@@ -122,7 +122,6 @@ public:
     [[nodiscard]] Float diffuse_factor() const noexcept;
 };
 
-class ShapeInstance;
 class ShapeGroup;
 
 struct PrecomputedLobeTable {
@@ -180,7 +179,6 @@ protected:
     VS_MAKE_SLOT(normal);
     /// use for integral albedo
     static uint exp_of_two_;
-    vector<weak_ptr<ShapeInstance>> shape_instances;
 
 protected:
     static constexpr uint stride = sizeof(ShaderNodeSlot);
@@ -236,7 +234,6 @@ public:
     OC_MAKE_MEMBER_GETTER(parameters, &)
     explicit Material(const MaterialDesc &desc);
     [[nodiscard]] static SP<Material> create_root(const Desc &desc) noexcept;
-    void add_material_reference(SP<ShapeInstance> shape_instance) noexcept;
     OC_MAKE_MEMBER_GETTER_SETTER(index, )
     [[nodiscard]] virtual bool is_dispersive() const noexcept { return false; }
     bool render_UI(Widgets *widgets) noexcept override;
@@ -246,8 +243,6 @@ public:
     void initialize_root(const Desc &desc) noexcept;
     void initialize_attached(const SP<ShaderGraph> &graph, const Desc &desc) noexcept;
     virtual void initialize_slots(const Desc &desc) noexcept;
-    void restore(vision::RuntimeObject *old_obj) noexcept override;
-
     ///#region encodable
     [[nodiscard]] uint compacted_size() const noexcept override;
     [[nodiscard]] bool has_device_value() const noexcept override;

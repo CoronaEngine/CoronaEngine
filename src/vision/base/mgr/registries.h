@@ -8,13 +8,12 @@
 #include "base/scattering/medium.h"
 #include "base/sensor/sensor.h"
 #include "UI/polymorphic.h"
-#include "hotfix/hotfix.h"
 #include "base/using.h"
 
 namespace vision {
 
 template<typename T>
-class TRegistry : public GUI, public Observer {
+class TRegistry : public GUI {
 public:
     using element_ty = T;
 
@@ -24,7 +23,6 @@ protected:
 public:
     bool render_UI(Widgets *widgets) noexcept override;
     VS_MAKE_GUI_STATUS_FUNC(GUI, elements_)
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
     void push_back(SP<T> element) noexcept;
     [[nodiscard]] virtual string_view UI_title() const noexcept { return "elements"; }
     void upload_device_data() noexcept;

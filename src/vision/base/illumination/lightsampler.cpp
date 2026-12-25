@@ -46,10 +46,6 @@ Uint LightSampler::correct_index(Uint index) const noexcept {
     return index;
 }
 
-void LightSampler::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    light_manager_->update_runtime_object(constructor);
-}
-
 void LightSampler::prepare(GpuBindlessArray &bindless_array, Device &device) noexcept {
     for_each([&](TLight light, uint index) noexcept {
         light->prepare();

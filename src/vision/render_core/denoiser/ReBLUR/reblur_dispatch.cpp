@@ -1,6 +1,5 @@
 #include "reblur_dispatch.h"
 #include "reblur_params.h"
-#include "hotfix_runtime/engine_hotfix.h"
 #include "math/half.h"
 #include <algorithm>
 #include <charconv>
@@ -77,7 +76,6 @@ struct ReblurDispatcher::Impl {
     const bool preserve_inputs = !has_base_color_metalness && !std::getenv("REBLUR_EDSL_EDGE_PROBE");
     Device &device;
     const bool compact_guide_cache;
-    const uint64_t revision = Corona::Hotfix::revision();
     // Probes change generated kernels and their bindings. Always rebuild diagnostic variants.
     static bool diagnostic_mode() noexcept {
         return std::getenv("REBLUR_GUIDE_BLOCK") || std::getenv("REBLUR_EDSL_SNAPSHOT_DIR") || std::getenv("REBLUR_SNAPSHOT_FRAME") ||
@@ -621,7 +619,7 @@ ReblurDispatcher::ReblurDispatcher(Device &device, bool compact_guide)
 ReblurDispatcher::~ReblurDispatcher() = default;
 bool ReblurDispatcher::matches(const Device &device, bool compact_guide) const noexcept {
     return &impl_->device == &device && impl_->compact_guide_cache == compact_guide &&
-           impl_->revision == Corona::Hotfix::revision() && !impl_->diagnostic && !Impl::diagnostic_mode();
+           !impl_->diagnostic && !Impl::diagnostic_mode();
 }
 void ReblurDispatcher::reset_history() noexcept {
     // Keep the device programs, but start the new scene with a fresh NRD instance and history.

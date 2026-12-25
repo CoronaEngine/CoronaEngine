@@ -11,7 +11,6 @@
 #include "base/encoded_object.h"
 #include "base/mgr/pipeline.h"
 #include "core/concurrency/thread_pool.h"
-#include "hotfix/hotfix.h"
 #include "gi/reservoir.h"
 #include "base/using.h"
 
@@ -88,7 +87,7 @@ namespace vision {
     return film - motion;
 }
 
-class ReSTIR : public Toolkit, public RenderEnv, public GUI, public RuntimeObject {
+class ReSTIR : public Toolkit, public RenderEnv, public GUI {
 protected:
     SpatialResamplingParam spatial_{};
     TemporalResamplingParam temporal_{};
@@ -110,8 +109,6 @@ public:
           factor_(std::max(desc["factor"].as_float(1.f), 0.f)),
           diff_factor_(desc["diffuse_factor"].as_float(0.3f)),
           max_age_(desc["max_age"].as_uint(30)) {}
-    VS_HOTFIX_MAKE_RESTORE(RuntimeObject, spatial_, temporal_, open_, factor_, history_,
-                           max_age_, diff_factor_, integrator_)
     OC_MAKE_MEMBER_GETTER(open, )
     OC_MAKE_MEMBER_SETTER(integrator)
     void invalidate_history() noexcept { history_ = {}; }

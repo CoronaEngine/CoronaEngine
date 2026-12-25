@@ -8,7 +8,6 @@
 #include "core/image/image.h"
 #include "base/color/spectrum.h"
 #include "base/scattering/interaction.h"
-#include "hotfix/hotfix.h"
 #include "base/using.h"
 
 namespace vision {
@@ -65,7 +64,6 @@ public:
     ShaderNode() = default;
     explicit ShaderNode(const ShaderNodeDesc &desc)
         : Node(desc) {}
-    VS_HOTFIX_MAKE_RESTORE(Node, graph_)
     virtual bool render_UI_by_tag(Widgets *widgets, AttrTag attr_tag) noexcept {
         return render_UI(widgets);
     }
@@ -124,8 +122,6 @@ public:
     explicit SlotsShaderNode(const ShaderNodeDesc &desc)
         : ShaderNode(desc) {}
 
-    void restore(vision::RuntimeObject *old_obj) noexcept override;
-
     ///#region encodable
     [[nodiscard]] uint compacted_size() const noexcept override;
     [[nodiscard]] bool has_device_value() const noexcept override;
@@ -170,7 +166,7 @@ public:
     [[nodiscard]] ShaderNode *operator->() noexcept { return node(); }
 };
 
-class ShaderNodeSlot : public GUI, public Observer, public SlotBase {
+class ShaderNodeSlot : public GUI, public SlotBase {
 protected:
     SP<ShaderNode> node_{};
     string output_key_;
@@ -184,7 +180,6 @@ public:
     explicit ShaderNodeSlot(string attr_name = "") : SlotBase(std::move(attr_name)) {}
     ShaderNode &set(const ShaderNodeSlot &other) noexcept;
     explicit ShaderNodeSlot(SP<ShaderNode> input, string channels, AttrTag attr_tag, string key);
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
     void reset_status() noexcept override;
     bool has_changed() noexcept override;
     bool render_UI(Widgets *widgets) noexcept override;

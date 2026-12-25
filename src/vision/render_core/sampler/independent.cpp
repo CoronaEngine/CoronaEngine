@@ -18,7 +18,6 @@ private:
 public:
     IndependentSampler() = default;
     explicit IndependentSampler(const SamplerDesc &desc) : Sampler(desc), seed_(desc["seed"].as_uint(0u)) {}
-    VS_HOTFIX_MAKE_RESTORE(Sampler, state_, seed_)
     void load_data() noexcept override {
         state_.emplace(Uint{0u});
     }
@@ -47,4 +46,4 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, IndependentSampler)
+VS_MAKE_CLASS_CREATOR(vision::IndependentSampler)

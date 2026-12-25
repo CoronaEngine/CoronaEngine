@@ -37,8 +37,6 @@ if(BUILD_CORONA_TESTING OR BUILD_TESTING)
     add_subdirectory(tests)         # Core engine module and integration tests
 endif()
 
-corona_finalize_hotfix()
-
 # Apply after all subdirectories have registered their tests, including tests
 # contributed by dependency projects such as Horizon.
 include(corona_test_runtime)

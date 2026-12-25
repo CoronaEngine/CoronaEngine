@@ -53,7 +53,6 @@ public:
         VS_INIT_SLOT(B, ocarina::make_float3(1.f), Number);
     }
     VS_MAKE_PLUGIN_NAME_FUNC
-    VS_HOTFIX_MAKE_RESTORE(SlotsShaderNode, t_, A_, B_)
     [[nodiscard]] bool is_uniform() const noexcept override {
         return t_->is_uniform() && A_->is_uniform() && B_->is_uniform();
     }
@@ -78,4 +77,4 @@ public:
 };
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, MixNode)
+VS_MAKE_CLASS_CREATOR(vision::MixNode)

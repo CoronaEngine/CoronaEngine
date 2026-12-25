@@ -76,8 +76,6 @@ public:
     VS_MAKE_GUI_STATUS_FUNC(ShaderNode, vector_)
     OC_ENCODABLE_FUNC(ShaderNode, vector_, tex_id_, scale_, uv_transform_, wrap_mode_, nearest_, texture_extent_)
     VS_MAKE_PLUGIN_NAME_FUNC
-    VS_HOTFIX_MAKE_RESTORE(ShaderNode, vector_, texture_, tex_id_, desc_, scale_, uv_transform_, wrap_mode_, nearest_, texture_extent_)
-
     [[nodiscard]] static const ParamSchema &param_schema() noexcept {
         static const ParamSchema schema = [] {
             ParamSchema ret;
@@ -193,4 +191,4 @@ public:
 };
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, ImageNode)
+VS_MAKE_CLASS_CREATOR(vision::ImageNode)

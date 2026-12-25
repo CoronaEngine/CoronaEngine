@@ -12,7 +12,6 @@
 #include "math/warp.h"
 #include "base/scattering/interaction.h"
 #include "UI/polymorphic.h"
-#include "hotfix/hotfix.h"
 #include "base/using.h"
 
 namespace vision {
@@ -25,7 +24,7 @@ struct SampledLight {
 class Sampler;
 class LightManager;
 
-class LightSampler : public Node, public GUIRenderable, public Observer {
+class LightSampler : public Node, public GUIRenderable {
 public:
     using Desc = LightSamplerDesc;
 
@@ -42,14 +41,12 @@ public:
     LightSampler() = default;
     explicit LightSampler(const LightSamplerDesc &desc);
     void set_light_manager(LightManager *lm) noexcept { light_manager_ = lm; }
-    VS_HOTFIX_MAKE_RESTORE(Node, light_manager_, env_separate_, env_prob_)
     virtual void prepare(GpuBindlessArray &bindless_array, Device &device) noexcept;
     void prepare() noexcept override;
     void update_device_data() const noexcept;
     bool render_UI(Widgets *widgets) noexcept override;
     template<typename... Args>
     void set_mode(Args &&...args) noexcept { lights().set_mode(OC_FORWARD(args)...); }
-    void update_runtime_object(const vision::IObjectConstructor *constructor) noexcept override;
     [[nodiscard]] float env_prob() const noexcept {
         return (!env_light()) ? 0 : (lights().empty() ? 1 : env_prob_);
     }

@@ -53,7 +53,7 @@ namespace vision::ssat {
 /// Modulates per-frame sampling density via shear magnitude λ(p) = |δ(z_prev)|
 /// P_t(p) = clamp(ρ_base + α·W(λ(p)), 0, 1)
 /// M_t(p) = I(B(p,t) < P_t(p))
-class AdaptiveSampler : public Toolkit, public RuntimeObject {
+class AdaptiveSampler : public Toolkit {
 private:
     SSAT *ssat_{nullptr};
     
@@ -65,12 +65,9 @@ private:
     GpuBuffer<float> shear_magnitude_;   // Shear magnitude λ(p) per subpixel
     
 public:
-    void set_ssat(SSAT *ssat) noexcept { ssat_ = ssat; }
     explicit AdaptiveSampler(SSAT *ssat)
         : ssat_(ssat) {}
     
-    VS_HOTFIX_MAKE_RESTORE(RuntimeObject, ssat_, compute_mask_shader_,
-                           sampling_mask_, shear_magnitude_)
     
     // ========================================================================
     // Accessors

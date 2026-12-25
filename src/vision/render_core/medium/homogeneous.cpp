@@ -28,8 +28,6 @@ public:
 
     VS_MAKE_PLUGIN_NAME_FUNC
     OC_ENCODABLE_FUNC(Medium, sigma_a_, sigma_s_, g_)
-    VS_HOTFIX_MAKE_RESTORE(Medium, sigma_a_, sigma_s_, g_)
-
     [[nodiscard]] Float3 sigma_t() const noexcept { return (*sigma_a_ + *sigma_s_) * *scale_; }
     [[nodiscard]] Float3 sigma_s() const noexcept { return *sigma_s_ * *scale_; }
 
@@ -87,4 +85,4 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, HomogeneousMedium)
+VS_MAKE_CLASS_CREATOR(vision::HomogeneousMedium)

@@ -1,10 +1,9 @@
 // Check generic guide-storage and the actual ReSTIR DI / ReSTIR GI output codecs,
-// including GPU allocation sizes, readback, resize and restore.
+// including GPU allocation sizes, readback and resize.
 #define VISION_PLUGIN_NAME "ReSTIR"
 #define VISION_CATEGORY "integrator"
 #include "render_core/integrator/restir/gi/restir_gi.h"
 #include "render_core/integrator/restir/di/di_radiance.h"
-#include "hotfix/hotfix.h"
 
 #include <algorithm>
 #include <bit>
@@ -14,7 +13,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 // H2 production SP accessors, literal codec and physical current/history storage.
@@ -53,60 +51,21 @@ inline bool fp32_matches(uint actual,uint expected) {
         return (actual&0x7f800000u)==0x7f800000u && (actual&0x7fffffu)!=0u;
     return actual==expected;
 }
-struct RestoreProbe final : FrameBuffer {
-    [[nodiscard]] string_view impl_type() const noexcept override { return "H2RestoreProbe"; }
+struct StorageProbe final : FrameBuffer {
+    [[nodiscard]] string_view impl_type() const noexcept override { return "H2StorageProbe"; }
     [[nodiscard]] string_view category() const noexcept override { return "framebuffer"; }
     [[nodiscard]] RayState custom_generate_ray(const Sensor*,const SensorSample&) const noexcept override { return {}; }
 };
-inline void check_restore(Pipeline& pipeline) {
-    // sizeof(T) changes GPU records, not the host Buffer<T> metadata layout.
-    static_assert(sizeof(RegistrableBuffer<StablePlaneData>)==sizeof(RegistrableBuffer<float4>));
-    static_assert(alignof(RegistrableBuffer<StablePlaneData>)==alignof(RegistrableBuffer<float4>));
+inline void check_stable_storage(Pipeline& pipeline) {
     const uint first=pipeline.bindless_array().buffer_num();
-    RestoreProbe fresh, restored_empty;
-    restored_empty.restore(&fresh);
-    if(restored_empty.stable_planes().size()!=0u || !restored_empty.stable_raw_outputs_retained() ||
-       !restored_empty.stable_planes().name().ends_with(" [surface-motion-history-v9-papers]"))
-        throw std::runtime_error("Compatible empty framebuffer restore failed");
-    RestoreProbe previous, restored;
-    const char* negative_value=std::getenv("VISION_H2_STORAGE_RESTORE_NEGATIVE");
-    const string_view negative=negative_value ? negative_value : "";
-    auto legacy_name = [&]() -> const char* {
-        if(negative.starts_with("v7")) return "FrameBuffer::stable_planes [surface-motion-history-v7]";
-        if(negative.starts_with("v6")) return "FrameBuffer::stable_planes [surface-motion-history-v6]";
-        if(negative.starts_with("v5")) return "FrameBuffer::stable_planes [surface-motion-history-v5]";
-        if(negative.starts_with("v4")) return "FrameBuffer::stable_planes [surface-motion-history-v4]";
-        if(negative.starts_with("v3")) return "FrameBuffer::stable_planes [motion-half-coverage-history-v3]";
-        if(negative.starts_with("v2")) return "FrameBuffer::stable_planes [motion-half-coverage-history-v2]";
-        return negative=="empty" ? "" : "FrameBuffer::stable_planes";
-    };
-    if(negative=="empty" || negative=="v2empty" || negative=="v4empty" || negative=="v5empty" || negative=="v6empty" || negative=="v7empty") {
-        previous.stable_planes().set_name(legacy_name());
-        restored.restore(&previous);
-        throw std::runtime_error("H2 restore wrongly accepted a legacy empty framebuffer");
-    }
-    previous.init_buffer_impl(previous.stable_planes(),false,"H2 restore fixture",StablePlaneCount,1u);
-    previous.manage_stable_plane_buffers(false,false,true,false);
-    const auto handle=previous.stable_planes().native();
-    const auto count=previous.stable_planes().size();
-    const auto direct_handle=previous.stable_direct().native(), indirect_handle=previous.stable_indirect().native();
-    const auto direct_index=previous.stable_direct().index().hv(), indirect_index=previous.stable_indirect().index().hv();
-    if(!negative.empty()) {
-        // Root runs this as an expected-failing subprocess. No GPU work follows
-        // this deliberate legacy tag; the real restore must reject before move.
-        previous.stable_planes().set_name(legacy_name());
-        restored.restore(&previous);
-        throw std::runtime_error("H2 restore wrongly accepted a legacy SP allocation tag");
-    }
-    restored.restore(&previous);
-    if(restored.stable_planes().native()!=handle || restored.stable_planes().size()!=count ||
-       !restored.stable_planes().name().ends_with(" [surface-motion-history-v9-papers]"))
-        throw std::runtime_error("H2 compatible restore failed to move the existing SP allocation");
-    if(restored.stable_raw_outputs_retained() || !restored.compact_coverage_history() || restored.stable_plane_history_retained() ||
-       restored.stable_direct().native()!=direct_handle || restored.stable_indirect().native()!=indirect_handle ||
-       restored.stable_direct().index().hv()!=direct_index || restored.stable_indirect().index().hv()!=indirect_index ||
-       restored.stable_direct().size()!=StablePlaneCount || restored.stable_indirect().size()!=StablePlaneCount)
-        throw std::runtime_error("Compatible restore must preserve suppressed raw mode and registered stubs");
+    StorageProbe buffer;
+    if(buffer.stable_planes().size()!=0u || !buffer.stable_raw_outputs_retained())
+        throw std::runtime_error("Unexpected initial stable-plane storage mode");
+    buffer.init_buffer_impl(buffer.stable_planes(),false,"Stable-plane storage test",StablePlaneCount,1u);
+    buffer.manage_stable_plane_buffers(false,false,true,false);
+    if(buffer.stable_raw_outputs_retained() || !buffer.compact_coverage_history() || buffer.stable_plane_history_retained() ||
+       buffer.stable_direct().size()!=StablePlaneCount || buffer.stable_indirect().size()!=StablePlaneCount)
+        throw std::runtime_error("Suppressed raw mode must use compact coverage history and registered stubs");
     ByteBufferView empty{};
     const uint end=pipeline.bindless_array().buffer_num();
     for(uint slot=first;slot<end;++slot) pipeline.bindless_array().set_buffer(slot,empty);
@@ -118,7 +77,7 @@ inline void run(Pipeline& pipeline) {
     static_assert(offsetof(StablePlaneData,depth_position)==208u);
     static_assert(offsetof(StablePlaneData,material_id)==232u);
     static_assert(offsetof(StablePlaneData,flags)==236u);
-    check_restore(pipeline);
+    check_stable_storage(pipeline);
     auto require=[](bool okay,const char* message) { if(!okay) throw std::runtime_error(message); };
     for(const auto& row:literals) {
         StablePlaneData p;
@@ -241,12 +200,6 @@ void check_radiance_storage(vision::Pipeline& pipeline, const char *kind) {
     const auto original_resolution = pipeline.resolution();
     const uint first_slot = pipeline.bindless_array().buffer_num();
     auto di = std::make_unique<Restir>();
-    if constexpr (std::is_same_v<Restir, ReSTIRGI>) {
-        auto unprepared = std::make_unique<Restir>();
-        if (std::getenv("CORONA_TEST_GI_RADIANCE_OLD_ABI"))
-            unprepared->radiance()->set_name("ReSTIRGI::radiance_ legacy");
-        di->restore(unprepared.get());
-    }
     di->radiance()->set_name(std::string(kind) + "_radiance_storage_test");
     di->prepare(true);
     auto exercise = [&](bool compact) {
@@ -304,12 +257,6 @@ void check_radiance_storage(vision::Pipeline& pipeline, const char *kind) {
         }
     };
     exercise(true); exercise(false); exercise(true);
-    if constexpr (std::is_same_v<Restir, ReSTIRGI>) {
-        auto restored = std::make_unique<Restir>();
-        restored->restore(di.get());
-        di = std::move(restored);
-        exercise(true);
-    }
     pipeline.change_resolution(make_uint2(9u,7u)); di->update_resolution(pipeline.resolution()); exercise(true);
     for (uint width : {63u, 64u, 65u}) {
         pipeline.change_resolution(make_uint2(width, 3u));
@@ -326,57 +273,10 @@ void check_radiance_storage(vision::Pipeline& pipeline, const char *kind) {
 
 } // namespace
 
-void check_stable_plane_storage_restore(vision::Pipeline& pipeline) {
-    pipeline.activate_global_context();
-    vision::Global::SceneGpuContextScope scope{pipeline.geometry().bindless_array(), pipeline.device()};
-    half_motion_storage_checks::check_restore(pipeline);
-    std::cout << "PASS: stable-plane storage ABI guard and raw allocation mode restoration\n";
-}
-
 void check_restir_reservoir_lifetimes(vision::Pipeline& pipeline) {
     pipeline.activate_global_context();
     vision::Global::SceneGpuContextScope scope{pipeline.geometry().bindless_array(), pipeline.device()};
     half_motion_storage_checks::run(pipeline);
     check_radiance_storage<vision::DIRadiance>(pipeline, "DI");
     check_radiance_storage<vision::ReSTIRGI>(pipeline, "GI");
-}
-
-void check_populated_gi_restore(vision::Pipeline& pipeline) {
-    using namespace vision;
-    pipeline.activate_global_context();
-    Global::SceneGpuContextScope scope{pipeline.geometry().bindless_array(), pipeline.device()};
-    pipeline.stream() << synchronize() << commit();
-
-    struct Constructor final : ObjectConstructor<ReSTIRGI> {
-        mutable std::weak_ptr<ReSTIRGI> replacement;
-        SP<RuntimeObject> construct_shared_impl() const override {
-            auto gi = std::static_pointer_cast<ReSTIRGI>(ObjectConstructor<ReSTIRGI>::construct_shared_impl());
-            replacement = gi;
-            return gi;
-        }
-    } constructor;
-    auto *observer = dynamic_cast<Observer*>(pipeline.renderer().integrator().get());
-    require(observer != nullptr, "ReSTIR integrator must observe GI hotfixes");
-    observer->update_runtime_object(&constructor);
-    const auto gi = constructor.replacement.lock();
-    require(bool(gi), "ReSTIR integrator must retain the replacement GI object");
-    const auto previous = gi->download_radiance();
-    pipeline.upload_data();
-    pipeline.display(1.0 / 60.0);
-    const auto current = gi->download_radiance();
-    double energy = 0.;
-    bool changed = false;
-    for (unsigned y = 4; y < 12; ++y) {
-        for (unsigned x = 4; x < 12; ++x) {
-            const auto i = y * pipeline.resolution().x + x;
-            for (unsigned c = 0; c < 3; ++c) {
-                const float value = current[i][c];
-                require(std::isfinite(value) && value >= 0.f, "restored GI must produce finite nonnegative radiance");
-                energy += value;
-                changed |= value != previous[i][c];
-            }
-        }
-    }
-    require(energy > 0. && changed, "restored GI must write fresh indirect light on the next frame");
-    std::cout << "restored_two_plane_gi_mean=" << energy / (8 * 8 * 3) << '\n';
 }

@@ -149,6 +149,6 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, TextureCoordinate, tex_coord)
-VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, GeometryNode, geometry)
-VS_MAKE_CLASS_CREATOR_HOTFIX_FUNC(vision, CameraData, camera)
+VS_MAKE_CLASS_CREATOR_FUNC(vision::TextureCoordinate, tex_coord)
+VS_MAKE_CLASS_CREATOR_FUNC(vision::GeometryNode, geometry)
+VS_MAKE_CLASS_CREATOR_FUNC(vision::CameraData, camera)

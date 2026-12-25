@@ -19,7 +19,7 @@ struct PipelineCache {
     std::map<string, ::ComputePipeline<>> compute;
     std::map<string, ::RayTracePipeline<>> trace;
     // Destroy the async future before the maps. The worker borrows a stable
-    // map node, never the Shader, its scene captures or the hot-reload module.
+    // map node, never the Shader or its scene captures.
     std::future<void> preparation;
 };
 
@@ -180,7 +180,7 @@ CommandBatch retrieve_prints() {
 }
 
 const DynamicModule *plugin(const string &name) {
-    // Module handles outlive node constructors and hotfix callbacks.
+    // Module handles outlive node constructors.
     static std::map<string, DynamicModule> modules;
     static std::mutex mutex;
     std::lock_guard lock(mutex);

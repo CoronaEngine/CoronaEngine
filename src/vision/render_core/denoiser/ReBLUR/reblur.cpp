@@ -530,4 +530,4 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
 }
 }
 
-VS_MAKE_CLASS_CREATOR_HOTFIX_DIRECTORY(vision::reblur, ReBLUR, 1)
+VS_MAKE_CLASS_CREATOR(vision::reblur::ReBLUR)

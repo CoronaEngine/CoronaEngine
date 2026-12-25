@@ -61,14 +61,6 @@ void Renderer::prepare_lights(Scene &scene) noexcept {
                    light.all_instance_num());
 }
 
-void Renderer::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    std::tuple tp = {addressof(light_sampler_.impl()),
-                     addressof(integrator_.impl()),
-                     addressof(sampler_.impl()),
-                     addressof(spectrum_.impl())};
-    HotfixSystem::replace_objects(constructor, tp);
-}
-
 void Renderer::upload_data(Scene &scene) noexcept {
     light_sampler_->update_device_data();
     scene.medium_registry().upload_device_data();

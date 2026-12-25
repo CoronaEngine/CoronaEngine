@@ -40,15 +40,6 @@ void ShaderNodeSlotSet::register_slot(const ShaderNodeSlot &slot) noexcept {
     slot_infos_.push_back(ocarina::move(info));
 }
 
-void SlotsShaderNode::restore(vision::RuntimeObject *old_obj) noexcept {
-    VS_HOTFIX_MOVE_ATTRS(slot_infos_)
-    for (int i = 0; i < slot_num(); ++i) {
-        ShaderNodeSlot &slot = get_slot(i);
-        ShaderNodeSlot &old_slot = old_obj_->get_slot(i);
-        slot = ocarina::move(old_slot);
-    }
-}
-
 void SlotsShaderNode::validate_params(const ShaderNodeDesc &desc, const ParamSchema &schema) const noexcept {
     string context = "shadernode";
     if (!desc.name.empty()) {
@@ -222,12 +213,6 @@ ShaderNode &ShaderNodeSlot::set(const vision::ShaderNodeSlot &other) noexcept {
     reset_topology_hash();
     reset_hash();
     return *node_;
-}
-
-void ShaderNodeSlot::update_runtime_object(const vision::IObjectConstructor *constructor) noexcept {
-    if (node_) {
-        HotfixSystem::replace_objects(constructor, std::tuple{addressof(node_)});
-    }
 }
 
 void ShaderNodeSlot::reset_status() noexcept {

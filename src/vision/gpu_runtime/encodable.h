@@ -130,7 +130,7 @@ public:
         : host_value_(std::move(val)), encode_type_(et) {}
     EncodedData(const EncodedData &) = default;
     EncodedData(EncodedData &&) = default;
-    // Moving replaces the owner, as during hotfix restore; move its shaders too.
+    // Move the shaders with their owner.
     EncodedData &operator=(EncodedData &&) = default;
     EncodedData &operator=(const EncodedData &other) {
         if (this == &other) return *this;
@@ -202,7 +202,7 @@ public:
         return 1;
     }
     // Binding indices are invocation data, not shader specialization constants.
-    // Keep the parameter alive through queued kernels and hotfix owner moves.
+    // Keep the parameter alive through queued kernels and owner moves.
     // DSL construction and owner mutation are serialized.
     // ShaderArgumentPack snapshots each invocation's current parameter bytes.
     [[nodiscard]] dsl_t<value_ty> as_parameter() const noexcept

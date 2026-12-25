@@ -86,11 +86,6 @@ public:
     Integrator() = default;
     explicit Integrator(const IntegratorDesc &desc)
         : Node(desc) {}
-    void restore(RuntimeObject *old_obj) noexcept override {
-        Node::restore(old_obj);
-        VS_HOTFIX_MOVE_ATTRS(frame_index_, render_time_, cur_render_time_, cur_stage_profile_, gpu_timing_, denoise_ms_, shader_, datas_)
-        if (old_obj_) restore_owner(*old_obj_);
-    }
     virtual void compile() noexcept = 0;
     virtual Float3 Li(RayState rs, Float scatter_pdf, const HitContext &hc, const RenderEnv &render_env) const noexcept {
         return Li(rs, scatter_pdf, spectrum()->one(), hc, render_env);
@@ -197,7 +192,7 @@ protected:
 
     /// Material computation is separated from access memory
     bool separate_{false};
-    HotfixSlot<SP<Denoiser>> denoiser_{};
+    SP<Denoiser> denoiser_{};
     ocarina::Shader<void(PTParam)> path_tracing_;
     ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     struct MediumDiagnosticTotals {
@@ -217,8 +212,6 @@ protected:
 public:
     IlluminationIntegrator() = default;
     explicit IlluminationIntegrator(const IntegratorDesc &desc);
-    VS_HOTFIX_MAKE_RESTORE(Integrator, max_depth_, min_depth_, rr_threshold_, mis_mode_,
-                           albedo_, emission_, separate_, denoiser_)
     OC_ENCODABLE_FUNC(Integrator, max_depth_, min_depth_, rr_threshold_)
     VS_MAKE_GUI_STATUS_FUNC(Integrator, denoiser_)
     OC_MAKE_MEMBER_GETTER(separate, )

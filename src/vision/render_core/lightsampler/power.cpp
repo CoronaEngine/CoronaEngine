@@ -22,7 +22,6 @@ public:
     explicit PowerLightSampler(const LightSamplerDesc &desc)
         : LightSampler(desc) {}
     VS_MAKE_PLUGIN_NAME_FUNC
-    VS_HOTFIX_MAKE_RESTORE(LightSampler, alias_table_)
     [[nodiscard]] SampledLight select_light_(const LightSampleContext &lsc, const Float &u) const noexcept override {
         SampledLight ret;
         ret.light_index = alias_table_->sample_discrete(u, nullptr, nullptr);
@@ -65,4 +64,4 @@ public:
 };
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, PowerLightSampler)
+VS_MAKE_CLASS_CREATOR(vision::PowerLightSampler)

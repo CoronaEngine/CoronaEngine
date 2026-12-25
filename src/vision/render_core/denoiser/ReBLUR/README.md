@@ -598,8 +598,7 @@ storage-budget test was first observed failing at 1936 bytes/pixel and now
 passes at 1760; the real ReSTIR fixture also rejects idle SHARC allocations.
 All 12 quality PFMs and four performance PFMs remain byte-identical to their
 baselines. Temporary audit code has been removed. This changes shared structure
-layouts, so validation uses rebuilt modules/shaders in fresh processes; mixing
-old and new modules through a live hot reload is not covered.
+layouts, so validation uses rebuilt modules/shaders in fresh processes.
 
 The same evidence directory contains `memory-summary.json`, detailed allocation
 lists and review/build/test logs in `memory-audit/`, `memory-quality/`, and the

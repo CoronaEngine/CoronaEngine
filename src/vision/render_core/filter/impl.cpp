@@ -5,7 +5,6 @@
 #include "base/import/node_desc.h"
 #include "base/sensor/filter.h"
 #include "fitted_curve.h"
-#include "hotfix/hotfix.h"
 #include "math/util.h"
 #include "math/warp.h"
 
@@ -49,7 +48,6 @@ private:
 
 public:
     GaussianFilter() = default;
-    VS_HOTFIX_MAKE_RESTORE(FittedCurveFilter, sigma_, exp_x_, exp_y_)
     explicit GaussianFilter(const FilterDesc &desc)
         : FittedCurveFilter(desc),
           sigma_(desc["sigma"].as_float(1.f)),
@@ -82,7 +80,6 @@ private:
 
 public:
     LanczosSincFilter() = default;
-    VS_HOTFIX_MAKE_RESTORE(FittedCurveFilter, tau_)
     explicit LanczosSincFilter(const FilterDesc &desc)
         : FittedCurveFilter(desc),
           tau_(desc["tau"].as_float(3.f)) {}
@@ -104,7 +101,6 @@ private:
 
 public:
     MitchellFilter() = default;
-    VS_HOTFIX_MAKE_RESTORE(FittedCurveFilter, b_, c_)
     explicit MitchellFilter(const FilterDesc &desc)
         : FittedCurveFilter(desc),
           b_(desc["b"].as_float(1.f / 3.f)),
@@ -142,9 +138,3 @@ VS_MAKE_BUILTIN_CONSTRUCTOR_FUNC(LanczosSincFilter, sinc_filter_constructor)
 VS_MAKE_BUILTIN_CONSTRUCTOR_FUNC(MitchellFilter, mitchell_filter_constructor)
 
 }// namespace vision
-
-VS_REGISTER_HOTFIX(vision, BoxFilter)
-VS_REGISTER_HOTFIX(vision, TriangleFilter)
-VS_REGISTER_HOTFIX(vision, GaussianFilter)
-VS_REGISTER_HOTFIX(vision, LanczosSincFilter)
-VS_REGISTER_HOTFIX(vision, MitchellFilter)

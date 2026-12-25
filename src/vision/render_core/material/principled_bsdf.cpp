@@ -564,8 +564,6 @@ public:
         update_switches();
     }
 
-    VS_HOTFIX_MAKE_RESTORE(Material, sheen_mode_, switches_, two_sided_)
-
     void render_sub_UI(Widgets *widgets) noexcept override {
         static vector<const char *> names = {"volume", "approximate"};
         widgets->combo("sheen mode", reinterpret_cast<int *>(addressof(sheen_mode_)), names);
@@ -947,4 +945,4 @@ public:
 
 }// namespace vision
 
-VS_MAKE_CLASS_CREATOR_HOTFIX(vision, PrincipledBSDF)
+VS_MAKE_CLASS_CREATOR(vision::PrincipledBSDF)

@@ -12,4 +12,4 @@ namespace vision::ssat {
 
 }// namespace vision::ssat
 
-VS_MAKE_CLASS_CREATOR_HOTFIX_DIRECTORY(vision::ssat, SSAT, 1)
+VS_MAKE_CLASS_CREATOR(vision::ssat::SSAT)

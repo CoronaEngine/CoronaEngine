@@ -4,7 +4,6 @@
 
 #pragma once
 
-#include "hotfix/support.h"
 #include "core/stl.h"
 #include "core/util/hash.h"
 #include "core/util/string_util.h"
@@ -38,6 +37,8 @@ using ocarina::span;
 using ocarina::function;
 
 // Smart pointers
+using ocarina::SP;
+using ocarina::UP;
 using ocarina::WP;
 using ocarina::shared_ptr;
 using ocarina::unique_ptr;
