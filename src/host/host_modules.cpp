@@ -42,7 +42,7 @@ bool register_presentation_modules(std::string* error, [[maybe_unused]] PageBind
     std::error_code ec;
     if (std::filesystem::is_regular_file(path, ec)) entry = Utils::path_to_utf8(path);
     if (!GameLaunch::game_project_directory().empty()) bindings = {};
-    Html::configure_page_bridge(entry, {}, [] {
+    Html::configure_page_bridge(entry, [] {
         return GameLaunch::environment("CORONA_UI_RPC");
     }, std::move(bindings));
 #endif

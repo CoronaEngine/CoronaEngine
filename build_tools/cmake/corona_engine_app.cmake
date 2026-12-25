@@ -113,7 +113,6 @@ function(corona_add_engine_app)
         SOURCES
             "${APP_SOURCE_DIR}/host/main.cpp"
             "${APP_SOURCE_DIR}/host/startup_config.cpp"
-            "${APP_SOURCE_DIR}/host/host_dynamic.cpp"
             "${APP_SOURCE_DIR}/host/host_modules.cpp"
             "${_corona_host_composition}"
         COPY_ASSETS

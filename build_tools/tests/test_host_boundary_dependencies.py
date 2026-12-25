@@ -204,6 +204,15 @@ def test_html_service_is_independent_of_native_ui():
         assert token not in cmake, f"the HTML service links {token}"
 
 
+def test_html_service_only_consumes_host_script_bindings():
+    root = REPO_ROOT / "src/host/html"
+    found = _violations(root, ("services/reflection", "host/javascript", "CoronaEngineC.h"))
+    assert not found, "HTML service reaches a binding implementation:\n" + "\n".join(found)
+    cmake = _text(root / "CMakeLists.txt")
+    for target in ("corona::reflection", "corona_reflection", "corona::javascript_binding"):
+        assert target not in cmake, f"the HTML service links {target}"
+
+
 def test_script_module_does_not_reach_ui_or_cef():
     found = _violations(REPO_ROOT / "src/host/script", ("host/ui", "host/html", "cef/"))
     assert not found, "the script module includes UI/CEF code:\n" + "\n".join(found)

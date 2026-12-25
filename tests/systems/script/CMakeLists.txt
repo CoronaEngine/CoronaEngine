@@ -1,6 +1,5 @@
 add_executable(corona_python_dynamic_binding_tests
     test_python_dynamic_binding.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
 )
 target_include_directories(corona_python_dynamic_binding_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src

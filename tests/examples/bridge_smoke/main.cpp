@@ -95,7 +95,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    Corona::Html::configure_page_bridge(kPage, {}, nullptr, {.reflection = &Corona::Host::editor_reflection});
+    Corona::Html::configure_page_bridge(kPage, nullptr, {.reflection = &Corona::Host::editor_reflection});
     if (!Corona::Html::initialize_cef()) {
         std::fprintf(stderr, "FAIL: CEF initialize\n");
         Engine::instance().shutdown();

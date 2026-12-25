@@ -1,5 +1,5 @@
 #include <services/reflection/reflection.h>
-#include <host/host_dynamic.h>
+#include "../../reflection_ping.h"
 #include <reflection/objects.h>
 #include <nlohmann/json.hpp>
 #include <reflection/registration.h>
@@ -66,13 +66,13 @@ int main(int argc, char** argv) try {
 
     test_numeric_arguments();
     auto& registry = runtime_registry();
-    auto host = Corona::Host::register_host_dynamic_functions(registry);
+    auto host = Corona::Tests::register_ping(registry);
     const auto ping = registry.find_function("ping");
     const auto string_type = registry.find_type("string");
     check(host.ok() && ping && ping->params.size() == 1 && string_type &&
               ping->params[0].name == "message" && ping->params[0].type == string_type->id &&
               ping->return_type == string_type->id,
-          "production ping signature");
+          "test ping signature");
 
     Registration conflict;
     conflict.function("engine.create_scene", +[] {});

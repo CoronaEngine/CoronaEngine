@@ -1,5 +1,5 @@
 #include <host/editor_reflection.h>
-#include <host/host_dynamic.h>
+#include <services/reflection/registry.h>
 #include <host/host_modules.h>
 #include <host/plugin_host/plugin_host.h>
 
@@ -11,8 +11,6 @@
 namespace Corona::Host {
 namespace {
 
-Reflection::RegistrationResult host_functions;
-
 PluginHost& process_plugin_host() {
     static PluginHost host;
     return host;
@@ -22,11 +20,6 @@ PluginHost& process_plugin_host() {
 
 bool register_modules(std::string* error) {
     auto& registry = Reflection::runtime_registry();
-    auto functions = register_host_dynamic_functions(registry);
-    if (!functions.ok()) {
-        if (error) *error = functions.error();
-        return false;
-    }
     if (!Corona::Sdk::SceneReflection::install(registry)) {
         if (error) *error = "scene reflection registration failed";
         return false;
@@ -40,7 +33,6 @@ bool register_modules(std::string* error) {
         Corona::Sdk::SceneReflection::uninstall();
         return false;
     }
-    host_functions = std::move(functions);
     return true;
 }
 
@@ -52,7 +44,6 @@ void shutdown_plugins() {
     process_plugin_host().shutdown();
     Reflection::runtime_registry().close();
     Corona::Sdk::SceneReflection::uninstall();
-    host_functions.reset();
 }
 
 }  // namespace Corona::Host

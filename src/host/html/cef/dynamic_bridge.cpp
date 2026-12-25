@@ -1,8 +1,6 @@
 #include <nlohmann/json.hpp>
 #include <host/html/dynamic_bridge.h>
 
-#include <services/reflection/numbers.h>
-#include <services/reflection/registry.h>
 #include <include/base/cef_callback.h>
 #include <include/cef_browser.h>
 #include <include/cef_dialog_handler.h>
@@ -11,12 +9,8 @@
 #include <include/cef_v8.h>
 #include <wrapper/cef_closure_task.h>
 
-#include <algorithm>
-#include <cstdio>
 #include <memory>
 #include <mutex>
-#include <optional>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -30,27 +24,22 @@
 
 namespace Corona::Html {
 namespace {
-using namespace Corona::Reflection;
-
-constexpr CallContext kScript{Access::Api};
+using Data = Host::ScriptValue;
 
 constexpr const char* kBridgeObjectName = "coronaNative";
 constexpr const char* kReflection = "__reflection";
 constexpr const char* kRpcEndpoint = "__rpcEndpoint";
-constexpr const char* kListFunctionName = "__functions";
 
 // V8 handles stay on the renderer. The CEF UI thread only checks for
 // outstanding browsers and contexts while draining a single-process shutdown.
 std::mutex g_contexts_mutex;
-std::vector<CefRefPtr<CefV8Context>> g_contexts;
+std::size_t g_contexts = 0;
 std::size_t g_renderer_browsers = 0;
 
 void renderer_browser_released() {
     std::lock_guard lock(g_contexts_mutex);
     --g_renderer_browsers;
 }
-
-struct ScriptData { Data value; };
 
 // Copy structured values while the V8 context is entered. Never send V8 handles to workers.
 Data script_data(const CefRefPtr<CefV8Value>& value, unsigned depth = 0) {
@@ -94,132 +83,15 @@ CefRefPtr<CefV8Value> script_value(const Data& data) {
     return obj;
 }
 
-std::string join_names(const std::vector<std::string>& functions) {
-    std::string joined;
-    for (const auto& function : functions) {
-        if (!joined.empty()) {
-            joined += ',';
-        }
-        joined += function;
-    }
-    return joined;
-}
-
-/// 当前上下文的 JSON 全局函数；对象/数组与 Data 之间的桥。
-std::optional<std::string> stringify_current(const CefRefPtr<CefV8Value>& value) {
-    auto context = CefV8Context::GetCurrentContext();
-    if (!context) {
-        return std::nullopt;
-    }
-    auto json = context->GetGlobal()->GetValue("JSON");
-    if (!json || !json->IsObject()) {
-        return std::nullopt;
-    }
-    auto stringify = json->GetValue("stringify");
-    if (!stringify || !stringify->IsFunction()) {
-        return std::nullopt;
-    }
-    CefV8ValueList args{value};
-    auto result = stringify->ExecuteFunction(json, args);
-    if (!result || !result->IsString()) {
-        return std::nullopt;
-    }
-    return result->GetStringValue().ToString();
-}
-
-CefRefPtr<CefV8Value> parse_json_current(const std::string& text) {
-    auto context = CefV8Context::GetCurrentContext();
-    if (!context) {
-        return CefV8Value::CreateString(text);
-    }
-    auto json = context->GetGlobal()->GetValue("JSON");
-    if (!json || !json->IsObject()) {
-        return CefV8Value::CreateString(text);
-    }
-    auto parse = json->GetValue("parse");
-    if (!parse || !parse->IsFunction()) {
-        return CefV8Value::CreateString(text);
-    }
-    CefV8ValueList args{CefV8Value::CreateString(text)};
-    auto result = parse->ExecuteFunction(json, args);
-    if (!result) {
-        return CefV8Value::CreateString(text);
-    }
-    return result;
-}
-
-/// V8 值 → Value。对象/数组转成 Data，其余不支持的类型返回 false。
-bool from_v8(const CefRefPtr<CefV8Value>& value, Value& out) {
-    if (!value) {
-        return false;
-    }
-    if (value->IsBool()) {
-        out = value->GetBoolValue();
-        return true;
-    }
-    if (value->IsInt()) {
-        out = static_cast<std::int64_t>(value->GetIntValue());
-        return true;
-    }
-    if (value->IsUInt()) {
-        out = static_cast<std::int64_t>(value->GetDoubleValue());
-        return true;
-    }
-    if (value->IsDouble()) {
-        out = value->GetDoubleValue();
-        return true;
-    }
-    if (value->IsObject() || value->IsArray()) {
-        if (auto text = stringify_current(value)) {
-            auto data = Data::parse(*text, nullptr, false);
-            if (data.is_discarded()) return false;
-            out = std::move(data);
-            return true;
-        }
-        return false;
-    }
-    if (value->IsString()) {
-        out = value->GetStringValue().ToString();
-        return true;
-    }
-    return false;
-}
-
 }  // namespace
 
-CefRefPtr<CefV8Value> to_v8(const Reflection::Value& value) {
-    if (auto* data = value.get_if<ScriptData>()) return script_value(data->value);
-    if (value.is_void()) {
-        return CefV8Value::CreateUndefined();
-    }
-    if (value.is_null()) {
-        return CefV8Value::CreateNull();
-    }
-    if (const auto* boolean = value.get_if<bool>()) {
-        return CefV8Value::CreateBool(*boolean);
-    }
-    if (const auto integer = Corona::Reflection::script_integer(value)) {
-        if (*integer >= INT32_MIN && *integer <= INT32_MAX) {
-            return CefV8Value::CreateInt(static_cast<int32_t>(*integer));
-        }
-        return CefV8Value::CreateDouble(static_cast<double>(*integer));
-    }
-    if (const auto number = Corona::Reflection::script_number(value)) {
-        return CefV8Value::CreateDouble(*number);
-    }
-    if (const auto* json = value.get_if<Data>()) {
-        return parse_json_current(json->dump());
-    }
-    if (const auto* text = value.get_if<std::string>()) {
-        return CefV8Value::CreateString(*text);
-    }
-    throw std::runtime_error("unsupported script return type");
+CefRefPtr<CefV8Value> to_v8(const Host::ScriptValue& value) {
+    return script_value(value);
 }
 
 namespace {
 struct PageBridge {
     std::string url;
-    std::set<std::string> functions;
     RpcEndpoint rpc = nullptr;
     Host::PageBindings bindings;
 };
@@ -236,16 +108,6 @@ std::shared_ptr<const PageBridge> page_bridge(const CefRefPtr<CefV8Context>& con
     std::lock_guard lock(bridge_mutex);
     if (!policy || policy->url.empty() || policy->url != url) return {};
     return policy;
-}
-
-std::vector<std::string> available_functions(const PageBridge& page) {
-    std::vector<std::string> names;
-    for (const auto& name : page.functions) {
-        if (name == page.bindings.file_dialog ||
-            runtime_registry().find_function(name, kScript))
-            names.push_back(name);
-    }
-    return names;
 }
 
 void pick_path(int browser_id, std::uint64_t reply, const std::string& title,
@@ -273,10 +135,6 @@ class DynamicV8Handler final : public CefV8Handler {
             retval = CefV8Value::CreateString(page->rpc());
             return true;
         }
-        if (function_name == kListFunctionName && !page->functions.empty()) {
-            retval = CefV8Value::CreateString(join_names(available_functions(*page)));
-            return true;
-        }
         if (function_name == kReflection && page->bindings.reflection) {
             try {
                 if (arguments.size() != 2 || !arguments[0]->IsString() || !arguments[1]->IsObject())
@@ -292,15 +150,11 @@ class DynamicV8Handler final : public CefV8Handler {
                 dispatch_async_script_task([binding = binding_, create = factory_,
                                             op = std::move(op), params = std::move(params)] {
                     if (!*binding) *binding = create();
-                    return CallResult(Value(ScriptData{(*binding)(op, params)}));
+                    return (*binding)(op, params);
                 }, retval);
             } catch (const std::exception& e) {
                 exception = e.what();
             }
-            return true;
-        }
-        if (!page->functions.contains(function_name)) {
-            exception = "Native function unavailable";
             return true;
         }
         if (!page->bindings.file_dialog.empty() && function_name == page->bindings.file_dialog) {
@@ -320,67 +174,7 @@ class DynamicV8Handler final : public CefV8Handler {
                                  arguments[1]->GetStringValue().ToString(), arguments[2]->GetBoolValue());
             return true;
         }
-        const auto& registry = runtime_registry();
-        const auto function = registry.find_function(function_name, kScript);
-        if (!function) {
-            exception = "unknown function: " + function_name;
-            return true;
-        }
-        // Only explicitly marked functions can run off the renderer. Python
-        // and native callers retain the registry's synchronous contract.
-        const auto policy = function->metadata.find("js.async");
-        const auto* async = policy == function->metadata.end() ? nullptr : policy->second.get_if<bool>();
-        CefRefPtr<CefV8Value> promise;
-        if (async && *async) {
-            promise = CefV8Value::CreatePromise();
-            if (!promise) {
-                exception = "cannot create JavaScript Promise";
-                return true;
-            }
-            retval = promise;
-        }
-        auto fail = [&](const std::string& message) {
-            if (promise) promise->RejectPromise(message);
-            else exception = message;
-        };
-        try {
-            Arguments raw;
-            raw.reserve(arguments.size());
-            for (const auto& argument : arguments) {
-                if (!argument || argument->IsUndefined() || argument->IsNull()) {
-                    raw.push_back(std::nullopt);
-                    continue;
-                }
-                Value value;
-                if (!from_v8(argument, value)) {
-                    fail("parameter " + std::to_string(raw.size()) + " has an unsupported type");
-                    return true;
-                }
-                raw.push_back(std::move(value));
-            }
-            if (promise) {
-                dispatch_async_script_call(function->id, std::move(raw), promise);
-                return true;
-            }
-            const auto result = registry.invoke(function->id, raw, kScript);
-            if (!result.ok()) {
-                exception = CefString(result.error());
-                return true;
-            }
-            retval = to_v8(result.value());
-        } catch (const std::exception& error) {
-            std::fprintf(stderr, "[Bridge] callback failed: %s (method=%s)\n", error.what(),
-                         function_name.c_str());
-            std::fflush(stderr);
-            fail(error.what());
-            return true;
-        } catch (...) {
-            std::fprintf(stderr, "[Bridge] callback failed: unknown exception (method=%s)\n",
-                         function_name.c_str());
-            std::fflush(stderr);
-            fail("unknown exception");
-            return true;
-        }
+        exception = "Native function unavailable";
         return true;
     }
 
@@ -391,57 +185,21 @@ class DynamicV8Handler final : public CefV8Handler {
     IMPLEMENT_REFCOUNTING(DynamicV8Handler);
 };
 
-/// 把一个上下文与注册表同步：新增函数挂上、已注销的摘掉。
-void sync_context(const CefRefPtr<CefV8Context>& context) {
-    if (!context || !context->IsValid() || !context->Enter()) {
-        return;
-    }
-
+// Install only the capabilities assigned to this document. No registry access in CEF.
+void install_page_bindings(const CefRefPtr<CefV8Context>& context) {
+    if (!context || !context->IsValid()) return;
     const auto page = page_bridge(context);
-    if (!page) {
-        context->Exit();
-        return;
-    }
-    auto window = context->GetGlobal();
-    auto bridge = window->GetValue(kBridgeObjectName);
-    if (!bridge || !bridge->IsObject()) {
-        bridge = CefV8Value::CreateObject(nullptr, nullptr);
-        window->SetValue(kBridgeObjectName, bridge, V8_PROPERTY_ATTRIBUTE_NONE);
-    }
-
-    const auto functions = available_functions(*page);
-    std::set<std::string> wanted(functions.begin(), functions.end());
-    if (!page->functions.empty()) wanted.insert(kListFunctionName);
-    if (page->rpc) wanted.insert(kRpcEndpoint);
-    if (page->bindings.reflection) wanted.insert(kReflection);
-
-    std::vector<CefString> existing;
-    bridge->GetKeys(existing);
-    for (const auto& key : existing) {
-        if (wanted.count(key.ToString()) == 0) {
-            bridge->DeleteValue(key);
-        }
-    }
-
+    if (!page || !context->Enter()) return;
+    auto bridge = CefV8Value::CreateObject(nullptr, nullptr);
     CefRefPtr<CefV8Handler> handler = new DynamicV8Handler();
-    for (const auto& function : wanted) {
-        // Registry refreshes must not invalidate a document's live object references.
-        if (function == kReflection && bridge->HasValue(function)) continue;
-        bridge->SetValue(function, CefV8Value::CreateFunction(function, handler),
-                         V8_PROPERTY_ATTRIBUTE_NONE);
-    }
+    auto expose = [&](const std::string& name) {
+        bridge->SetValue(name, CefV8Value::CreateFunction(name, handler), V8_PROPERTY_ATTRIBUTE_NONE);
+    };
+    if (page->rpc) expose(kRpcEndpoint);
+    if (page->bindings.reflection) expose(kReflection);
+    if (!page->bindings.file_dialog.empty()) expose(page->bindings.file_dialog);
+    context->GetGlobal()->SetValue(kBridgeObjectName, bridge, V8_PROPERTY_ATTRIBUTE_NONE);
     context->Exit();
-}
-
-void sync_all_contexts() {
-    std::vector<CefRefPtr<CefV8Context>> contexts;
-    {
-        std::lock_guard<std::mutex> lock(g_contexts_mutex);
-        contexts = g_contexts;
-    }
-    for (const auto& context : contexts) {
-        sync_context(context);
-    }
 }
 
 // File selections belong to the requesting document, including across same-URL reloads.
@@ -450,7 +208,7 @@ class PickPathCallback final : public CefRunFileDialogCallback {
     explicit PickPathCallback(std::uint64_t reply) : reply_(reply) {}
     void OnFileDialogDismissed(const std::vector<CefString>& paths) override {
         post_script_result(reply_, paths.empty() || paths.front().empty()
-                                       ? Value(nullptr) : Value(paths.front().ToString()));
+                                       ? Data(nullptr) : Data(paths.front().ToString()));
     }
 
    private:
@@ -486,14 +244,14 @@ void run_pick_path_on_ui_thread(int browser_id, std::uint64_t reply, std::string
                             CefString(), filters, new PickPathCallback(reply));
         return;
     }
-    post_script_result(reply, Value(nullptr));
+    post_script_result(reply, nullptr);
 }
 
 void pick_path(int browser_id, std::uint64_t reply, const std::string& title,
                const std::string& filter_list, bool folder) {
     auto task = CefCreateClosureTask(base::BindOnce(&run_pick_path_on_ui_thread, browser_id,
                                                    reply, title, filter_list, folder));
-    if (!CefPostTask(TID_UI, task)) post_script_result(reply, Value(nullptr));
+    if (!CefPostTask(TID_UI, task)) post_script_result(reply, nullptr);
 }
 
 class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
@@ -519,9 +277,9 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
         (void)frame;  // events dispatch through the live browser main frame, not this callback
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
-            g_contexts.push_back(context);
+            ++g_contexts;
         }
-        sync_context(context);
+        install_page_bindings(context);
     }
 
     void OnContextReleased(CefRefPtr<CefBrowser> browser,
@@ -531,11 +289,7 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
         release_script_context(context);
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);
-            g_contexts.erase(std::remove_if(g_contexts.begin(), g_contexts.end(),
-                                            [&](const CefRefPtr<CefV8Context>& entry) {
-                                                return !entry || entry->IsSame(context);
-                                            }),
-                             g_contexts.end());
+            --g_contexts;
         }
         (void)frame;
     }
@@ -546,20 +300,15 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 
 }  // namespace
 
-void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc, Host::PageBindings bindings) {
-    if (!bindings.file_dialog.empty()) functions.insert(bindings.file_dialog);
+void configure_page_bridge(std::string entry, RpcEndpoint rpc, Host::PageBindings bindings) {
     auto url = local_path_to_url(entry);
     std::lock_guard lock(bridge_mutex);
-    policy = std::make_shared<const PageBridge>(PageBridge{std::move(url), std::move(functions), rpc, std::move(bindings)});
-}
-
-void refresh_dynamic_functions_now() {
-    sync_all_contexts();
+    policy = std::make_shared<const PageBridge>(PageBridge{std::move(url), rpc, std::move(bindings)});
 }
 
 bool cef_renderer_idle() {
     std::lock_guard lock(g_contexts_mutex);
-    return g_renderer_browsers == 0 && g_contexts.empty();
+    return g_renderer_browsers == 0 && g_contexts == 0;
 }
 
 CefRefPtr<CefRenderProcessHandler> create_cef_render_process_handler() {

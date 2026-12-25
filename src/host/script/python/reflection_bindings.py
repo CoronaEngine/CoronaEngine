@@ -223,7 +223,7 @@ def _build(module, types, functions, previous, previous_classes):
             delattr(module, name)
     vars(module).update(exports)
     module.__reflection__ = MappingProxyType({"functions": MappingProxyType(bindings)})
-    return exports, unpack, classes
+    return exports, classes
 
 
 _missing = object()

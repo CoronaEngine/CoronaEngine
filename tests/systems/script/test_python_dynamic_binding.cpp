@@ -4,18 +4,16 @@
 // 使用独立 Python 模块测试真实的宿主反射表和自动绑定。
 
 #include <Python.h>
-#include <host/host_dynamic.h>
+#include "../../reflection_ping.h"
 #include <host/plugin_host/plugin_host.h>
 #include <host/script/plugin_runtime.h>
 #include <nanobind/nanobind.h>
-#include <nanobind/stl/string.h>
 
 #include <cstdio>
 #include <string>
 
 #include "dynamic_bindings.h"
 
-namespace nb = nanobind;
 extern "C" PyObject* PyInit_CoronaEngine();
 
 namespace {
@@ -72,7 +70,7 @@ int main() {
     } runtime_guard;
 
     auto& registry = runtime_registry();
-    auto ping = Corona::Host::register_host_dynamic_functions(registry);
+    auto ping = Corona::Tests::register_ping(registry);
     check(ping.ok(), "register host ping");
     Registration batch{Access::Api};
     batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; }).param("a").param("b", std::int64_t{10});
@@ -111,62 +109,22 @@ int main() {
     check(PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine) == 0, "register module");
     Py_Initialize();
 
-    // 字符串往返。
-    {
-        auto result = Corona::Script::Python::call_dynamic(
-            "ping", nb::make_tuple(nb::str("hi")));
-        check(nb::cast<std::string>(result) == "pong: hi", "string round trip");
-    }
-
-    // 默认值：只传 a，b 补 10。
-    {
-        auto result = Corona::Script::Python::call_dynamic(
-            "sum", nb::make_tuple(nb::int_(5)));
-        check(nb::cast<std::int64_t>(result) == 15, "optional argument default");
-    }
-
-    // 缺必填参数必须抛。
-    {
-        bool threw = false;
-        try {
-            (void)Corona::Script::Python::call_dynamic("ping", nb::make_tuple());
-        } catch (const std::exception&) {
-            threw = true;
-        }
-        check(threw, "missing argument raises");
-    }
-
-    // 类型错误必须抛（字符串喂给 int 参数）。
-    {
-        bool threw = false;
-        try {
-            (void)Corona::Script::Python::call_dynamic("sum", nb::make_tuple(nb::str("5")));
-        } catch (const std::exception&) {
-            threw = true;
-        }
-        check(threw, "type mismatch raises");
-    }
-
-    {
-        auto result = Corona::Script::Python::call_dynamic(
-            "sum", nb::make_tuple(nb::int_(5), nb::none()));
-        check(nb::cast<std::int64_t>(result) == 15, "Python None keeps the default");
-    }
-
-    {
-        auto result = Corona::Script::Python::call_dynamic(
-            "echo_unsigned", nb::make_tuple(nb::int_(UINT64_MAX)));
-        check(nb::cast<std::uint64_t>(result) == UINT64_MAX, "full unsigned integer round trip");
-    }
-    {
-        auto result = Corona::Script::Python::call_dynamic(
-            "ping", nb::make_tuple(nb::str("a\0b", 3)));
-        check(nb::cast<std::string>(result) == std::string("pong: a\0b", 9), "embedded NUL round trip");
-    }
-
     check(PyRun_SimpleString(R"py(
 import CoronaEngine as ce
 import inspect
+assert not hasattr(ce, "dynamic_call") and not hasattr(ce, "dynamic_functions")
+bindings = ce.__reflection__["functions"]
+assert bindings["ping"] is ce.ping and ce.ping("hi") == "pong: hi"
+assert ce.ping("a\x00b") == "pong: a\x00b"
+assert ce.sum(5) == ce.sum(5, None) == 15
+assert ce.echo_unsigned(2**64 - 1) == 2**64 - 1
+for invalid in (lambda: ce.ping(), lambda: ce.sum("5")):
+    try:
+        invalid()
+    except (TypeError, ValueError):
+        pass
+    else:
+        raise AssertionError("invalid arguments accepted")
 assert ce.demo.mix(b=3) == 11
 assert ce.demo.escaped(arg0=9) == 9
 for invalid in (lambda: ce.sum(), lambda: ce.sum(1, 2, 3), lambda: ce.sum(1, a=2),
@@ -247,7 +205,7 @@ assert drawing.groups["a"][0].x == 4 and drawing.groups["a"][1] is None
 assert drawing.groups["empty"] == []
 drawing.groups = {"b": [None, p]}
 assert drawing.groups["b"][1].x == 4
-assert ce.dynamic_call("demo.drawing", {"k": [p]}).groups["k"][0].x == 4
+assert bindings["demo.drawing"]({"k": [p]}).groups["k"][0].x == 4
 for bad in ({"a": [42]}, {"a": [ce.demo.Mode.Back]}, {"a": None}, [], {"a": [None, "wrong"]}):
     try:
         drawing.groups = bad
@@ -258,7 +216,7 @@ for bad in ({"a": [42]}, {"a": [ce.demo.Mode.Back]}, {"a": None}, [], {"a": [Non
     assert drawing.groups["b"][1].x == 4
 q = ce.demo.copy(p)
 p.x = 7
-assert q.x == 4 and ce.dynamic_call('demo.copy', p).x == 7
+assert q.x == 4 and bindings["demo.copy"](p).x == 7
 obj = ce.demo.counter()
 assert isinstance(obj, ce.demo.Counter) and not hasattr(obj, 'hidden')
 assert inspect.signature(ce.demo.first).return_annotation == ce.demo.Counter | None
@@ -340,6 +298,7 @@ assert ce.ping('ok') == 'pong: ok'
 assert ce.sum() == 42
 assert ce.__reflection__["functions"]["sum"] is ce.sum
 assert old_sum.__reflection_id__ != ce.sum.__reflection_id__
+assert ce.__reflection__["functions"]["sum"] is ce.sum and bindings["sum"] is old_sum
 try:
     old_sum(1)
 except ValueError:

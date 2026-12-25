@@ -3,7 +3,6 @@
 #include <concurrency/thread_pool.h>
 #include <include/base/cef_callback.h>
 #include <include/cef_task.h>
-#include <services/reflection/registry.h>
 #include <wrapper/cef_closure_task.h>
 
 #include <algorithm>
@@ -15,14 +14,12 @@
 
 namespace Corona::Html {
 namespace {
-using namespace Corona::Reflection;
 using RequestId = std::uint64_t;
 
-// Only native values cross the scene wait. Remember the exact registration
-// so an unload/re-register cannot redirect a queued request to another function.
+// The worker runs the binding captured for the submitting document.
 struct Request {
     RequestId id;
-    std::function<CallResult()> task;
+    std::function<Host::ScriptValue()> task;
 };
 
 struct Reply {
@@ -41,7 +38,7 @@ RequestId next_id = 0;
 bool running = false;
 bool stopped = false;
 
-void settle(RequestId id, CallResult result) {
+void settle(RequestId id, Host::ScriptValue value, std::optional<std::string> error) {
     Reply reply;
     {
         std::lock_guard lock(mutex);
@@ -53,10 +50,10 @@ void settle(RequestId id, CallResult result) {
     // Promise reactions may re-enter the bridge. Never execute JS under mutex.
     if (!reply.context->IsValid() || !reply.context->Enter()) return;
     try {
-        if (result.ok()) reply.promise->ResolvePromise(to_v8(result.value()));
-        else reply.promise->RejectPromise(result.error());
-    } catch (const std::exception& error) {
-        reply.promise->RejectPromise(error.what());
+        if (error) reply.promise->RejectPromise(*error);
+        else reply.promise->ResolvePromise(to_v8(value));
+    } catch (const std::exception& e) {
+        reply.promise->RejectPromise(e.what());
     } catch (...) {
         reply.promise->RejectPromise("failed to convert script result");
     }
@@ -81,21 +78,21 @@ void drain() {
         try {
             post_script_result(request.id, request.task());
         } catch (const std::exception& e) {
-            post_script_result(request.id, {ErrorCode::Exception, e.what(), {}});
+            post_script_result(request.id, nullptr, e.what());
         } catch (...) {
-            post_script_result(request.id, {ErrorCode::Exception, "Script call failed", {}});
+            post_script_result(request.id, nullptr, "Script call failed");
         }
     }
 }
 }  // namespace
 
-void post_script_result(std::uint64_t id, CallResult result) {
+void post_script_result(std::uint64_t id, Host::ScriptValue value, std::optional<std::string> error) {
     // Serialize posting with context release and shutdown. Do not retain
     // the runner across invoke(), which may outlive the entire browser.
     std::lock_guard lock(mutex);
     auto it = pending.find(id);
     if (stopped || it == pending.end()) return;
-    auto task = CefCreateClosureTask(base::BindOnce(&settle, id, std::move(result)));
+    auto task = CefCreateClosureTask(base::BindOnce(&settle, id, std::move(value), std::move(error)));
     if (!it->second.runner->PostTask(task)) {
         // A closing runner may reject tasks. OnContextReleased owns the
         // remaining V8 references and will clear them on the correct thread.
@@ -122,13 +119,7 @@ std::uint64_t reserve_script_reply(CefRefPtr<CefV8Value> promise) {
     return id;
 }
 
-void dispatch_async_script_call(FunctionId function, Arguments args, CefRefPtr<CefV8Value> promise) {
-    dispatch_async_script_task([function, args = std::move(args)] {
-        return runtime_registry().invoke(function, args, {Access::Api});
-    }, promise);
-}
-
-void dispatch_async_script_task(std::function<CallResult()> task, CefRefPtr<CefV8Value> promise) {
+void dispatch_async_script_task(std::function<Host::ScriptValue()> task, CefRefPtr<CefV8Value> promise) {
     const auto id = reserve_script_reply(promise);
     if (!id) return;
     std::unique_lock lock(mutex);

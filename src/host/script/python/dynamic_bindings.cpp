@@ -44,13 +44,6 @@ Snapshot snapshot() {
     return std::make_shared<Binding::Snapshot>(reflection_service());
 }
 
-std::vector<std::string> dynamic_names() {
-    auto view = snapshot();
-    std::vector<std::string> names;
-    for (const auto& fn : view->functions()) names.emplace_back(fn.name);
-    return names;
-}
-
 const reflection_value& native_value(nb::handle capsule) {
     if (!PyCapsule_IsValid(capsule.ptr(), capsule_name))
         throw std::invalid_argument("expected a reflected value");
@@ -149,7 +142,7 @@ nb::object dispatch(auto operation) {
 
 nb::object invoke(const Binding::Snapshot& view, const reflection_function& f,
                   uint64_t instance, nb::tuple args, nb::dict kwargs,
-                  std::span<const std::string> aliases = {}, size_t limit = SIZE_MAX) {
+                  std::span<const std::string> aliases, size_t limit) {
     Arguments storage(view);
     std::vector<std::string> keywords;
     for (auto [key, value] : kwargs) keywords.push_back(nb::cast<std::string>(key));
@@ -249,29 +242,11 @@ void refresh(nb::handle module) {
     auto state = nb::borrow<nb::dict>(module.attr("_reflection"));
     auto result = state["_build"](module, types, functions, state["exports"], state["classes"]);
     state["exports"] = result[0];
-    state["unpack"] = result[1];
-    state["classes"] = result[2];
+    state["classes"] = result[1];
 }
 }  // namespace
 
-nb::object call_dynamic(const std::string& name, nb::tuple arguments) {
-    auto view = snapshot();
-    nb::object result;
-    try {
-        result = invoke(*view, view->global(name), 0, arguments, nb::dict());
-    } catch (const Binding::Error& e) {
-        if (e.status == ABI_NOT_FOUND) throw std::invalid_argument("unknown function: " + name);
-        throw;
-    }
-    if (!nb::isinstance<nb::tuple>(result) && !nb::isinstance<nb::list>(result) &&
-        !nb::isinstance<nb::dict>(result)) return result;
-    return nb::module_::import_("CoronaEngine").attr("_reflection")["unpack"](result);
-}
-
 void install_dynamic_bindings(nb::module_& module) {
-    module.def("dynamic_call", [](const std::string& name, nb::args args) { return call_dynamic(name, args); }, nb::arg("name"), nb::arg("args"));
-    module.def("dynamic_functions", &dynamic_names);
-
     nb::dict state;
     state["__name__"] = module.attr("__name__");
     // PyEval_EvalCode does not insert this key for nested imports.

@@ -1,6 +1,5 @@
 add_executable(corona_sdk_reflection_tests
     test_registration.cpp
-    ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
 )
 target_include_directories(corona_sdk_reflection_tests
     PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src

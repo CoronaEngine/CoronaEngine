@@ -140,7 +140,7 @@ void exercise_camera(HtmlService& service) {
             document.body.style.background = 'red';
         }, () => document.body.style.background = 'magenta');
     </script></body>)JS");
-    configure_page_bridge(page.url, {}, nullptr, {.reflection = &Corona::Host::editor_reflection});
+    configure_page_bridge(page.url, nullptr, {.reflection = &Corona::Host::editor_reflection});
     const auto id = service.create_view(page);
     check(bool(id), "camera view rejected");
     wait_for_color(service, id, Color::Red);

@@ -119,8 +119,8 @@ if(TARGET corona_html_service)
     endif()
     corona_add_html_test(corona_cef_dynamic_binding_tests CefDynamicBindingTests
         test_cef_dynamic_binding.cpp
-        ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
     )
+    target_link_libraries(corona_cef_dynamic_binding_tests PRIVATE corona::javascript_binding)
     corona_add_html_test(corona_cef_app_tests CefAppTests
         test_cef_app.cpp
         test_cef_lifecycle.cpp
