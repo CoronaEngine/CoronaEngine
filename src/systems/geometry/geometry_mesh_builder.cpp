@@ -25,6 +25,35 @@
 
 namespace Corona::Systems {
 
+struct DeferredMeshDraw {
+    std::uint64_t model_id;
+    std::uint32_t mesh_index;
+    std::mutex mutex;
+    GeometryDetail::DrawBuffers buffers;
+    Memory::GpuMemToken memory;
+};
+
+const GeometryDetail::DrawBuffers* resolve_deferred_draw(
+    const MeshDevice& device, std::uint64_t model_id) {
+    auto& draw = *device.deferred_draw;
+    if (model_id != draw.model_id) return nullptr;
+    std::lock_guard lock(draw.mutex);
+    if (draw.buffers.vertices) return &draw.buffers;
+
+    auto scene = Resource::ResourceManager::get_instance().acquire_read<Resource::Scene>(model_id);
+    if (!scene.valid() || draw.mesh_index >= scene->data.meshes.size()) return nullptr;
+    const auto& vertices = scene->get_mesh_vertices(draw.mesh_index);
+    const auto& indices = scene->get_mesh_indices(draw.mesh_index);
+    if (vertices.size() != device.vertex_count || indices.size() != device.index_count) return nullptr;
+    auto buffers = GeometryDetail::make_draw_buffers(vertices, indices);
+    if (!buffers.vertices || !buffers.indices) return nullptr;
+    draw.memory = Memory::GpuMemToken(Memory::ResKind::Mesh, buffers.byte_size);
+    draw.buffers = std::move(buffers);
+    CFW_LOG_DEBUG("[GeometryMeshBuilder] Uploaded deferred draw model={} mesh={} bytes={}",
+                  model_id, draw.mesh_index, draw.buffers.byte_size);
+    return &draw.buffers;
+}
+
 namespace {
 
 [[nodiscard]] ktm::fmat4x4 to_ktm_matrix(const std::array<float, 16>& src) {
@@ -180,7 +209,8 @@ std::vector<MeshDevice> build_mesh_devices_from_scene_range(
     const Resource::Scene& scene,
     std::size_t first_mesh,
     std::size_t mesh_count,
-    SceneGpuTextureCache& texture_cache) {
+    SceneGpuTextureCache& texture_cache,
+    std::uint64_t source_model_id) {
 
     HardwareImage& placeholder_texture = get_placeholder_texture();
     GeometryDetail::UploadBatch uploads;
@@ -216,11 +246,19 @@ std::vector<MeshDevice> build_mesh_devices_from_scene_range(
         dev.vertex_count = static_cast<std::uint32_t>(vertices.size());
         dev.index_count = static_cast<std::uint32_t>(indices.size());
         dev.max_index = max_index;
-        auto buffers = GeometryDetail::make_draw_buffers(vertices, indices, uploads);
-        dev.vertexBuffer = dev.vertexStorageBuffer = std::move(buffers.vertices);
-        dev.indexBuffer = dev.indexStorageBuffer = std::move(buffers.indices);
-        dev.mesh_mem = Corona::Memory::GpuMemToken(Corona::Memory::ResKind::Mesh,
-            buffers.byte_size);
+        // Skinning writes these buffers directly. LOD residency also needs
+        // a real LOD0, and callers without a managed source cannot reload it.
+        if (source_model_id && !scene.is_skinned() && !mesh.is_skinned() && mesh.lod_levels.empty()) {
+            dev.deferred_draw = std::make_shared<DeferredMeshDraw>();
+            dev.deferred_draw->model_id = source_model_id;
+            dev.deferred_draw->mesh_index = mesh_idx;
+        } else {
+            auto buffers = GeometryDetail::make_draw_buffers(vertices, indices, uploads);
+            dev.vertexBuffer = dev.vertexStorageBuffer = std::move(buffers.vertices);
+            dev.indexBuffer = dev.indexStorageBuffer = std::move(buffers.indices);
+            dev.mesh_mem = Corona::Memory::GpuMemToken(Corona::Memory::ResKind::Mesh,
+                buffers.byte_size);
+        }
 
         dev.materialIndex = mesh.material_index;
         dev.material = make_material(scene, mesh.material_index, texture_cache, uploads);
@@ -230,9 +268,7 @@ std::vector<MeshDevice> build_mesh_devices_from_scene_range(
         const bool texture_created = static_cast<bool>(dev.textureBuffer);
         if (!dev.textureBuffer) dev.textureBuffer = placeholder_texture;
 
-        if (!dev.vertexBuffer || !dev.indexBuffer ||
-            !dev.vertexStorageBuffer || !dev.indexStorageBuffer ||
-            !dev.textureBuffer) {
+        if (!dev.renderable()) {
             CFW_LOG_ERROR("[GeometryMeshBuilder] Skipping mesh with invalid GPU resources "
                           "(mesh={}, vertices={}, indices={}, max_index={}, vb={}, ib={}, vsb={}, isb={}, tex={})",
                           mesh_idx, vertices.size(), indices.size(), max_index,

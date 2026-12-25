@@ -69,7 +69,14 @@ struct SceneGpuTextureCache {
     const Resource::Scene& scene,
     std::size_t first_mesh,
     std::size_t mesh_count,
-    SceneGpuTextureCache& texture_cache);
+    SceneGpuTextureCache& texture_cache,
+    std::uint64_t source_model_id = 0);
+
+namespace GeometryDetail { struct DrawBuffers; }
+// A slot query can run on a reader thread. Publish both buffers together
+// only after the existing upload batch has finished.
+[[nodiscard]] const GeometryDetail::DrawBuffers* resolve_deferred_draw(
+    const MeshDevice& device, std::uint64_t model_id);
 
 /// 共享网格 GPU 数据：mesh_devices 只包含唯一 MeshData，
 /// mesh_instances 保存每个节点的实例矩阵与 mesh 索引。

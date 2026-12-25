@@ -37,6 +37,7 @@
 namespace Corona {
 
 class Model;
+namespace Systems { struct DeferredMeshDraw; }
 
 struct MeshMaterialDevice {
     Resource::MaterialData source;
@@ -45,6 +46,9 @@ struct MeshMaterialDevice {
 };
 
 struct MeshDevice {
+    // Static source-backed meshes may have no raster consumer. Copies share
+    // the first completed upload without modifying published ECS components.
+    std::shared_ptr<Systems::DeferredMeshDraw> deferred_draw;
     HardwareBuffer indexBuffer;
     HardwareBuffer vertexBuffer;
 
@@ -72,6 +76,11 @@ struct MeshDevice {
     Corona::Memory::GpuMemToken mesh_mem;
     std::shared_ptr<Corona::Memory::GpuMemToken> tex_mem;
 
+    [[nodiscard]] bool renderable() const {
+        return textureBuffer && (deferred_draw ||
+            (vertexBuffer && indexBuffer && vertexStorageBuffer && indexStorageBuffer));
+    }
+
     // 迁移到 ECS 后 MeshDevice 成了组件，entt 的容器在若干路径需要可拷贝类型。
     // 拷贝**不复制 GPU 记账令牌**（同一批显存不能被记两次账），纹理令牌本就共享。
     MeshDevice() = default;
@@ -80,6 +89,7 @@ struct MeshDevice {
         if (this == &other) {
             return *this;
         }
+        deferred_draw = other.deferred_draw;
         indexBuffer = other.indexBuffer;
         vertexBuffer = other.vertexBuffer;
         indexStorageBuffer = other.indexStorageBuffer;
@@ -609,9 +619,7 @@ inline GeometrySceneRow geometry_scene_meta_row(const GeometryDevice& device) {
     row.model_node_revision = device.model_node_revision;
     row.mesh_count = device.mesh_handles.size();
     for (const auto& mesh : device.mesh_handles) {
-        if (static_cast<bool>(mesh.vertexBuffer) && static_cast<bool>(mesh.indexBuffer) &&
-            static_cast<bool>(mesh.vertexStorageBuffer) &&
-            static_cast<bool>(mesh.indexStorageBuffer) && static_cast<bool>(mesh.textureBuffer)) {
+        if (mesh.renderable()) {
             ++row.renderable_mesh_count;
         }
     }

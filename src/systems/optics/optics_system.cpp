@@ -2337,7 +2337,8 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                     const auto& vbuf = mesh_dev.vertexBuffer
                                            ? mesh_dev.vertexBuffer
                                            : mesh_dev.vertexStorageBuffer;
-                    mix(static_cast<std::size_t>(vbuf.getElementCount()));
+                    mix(mesh_dev.deferred_draw ? mesh_dev.vertex_count
+                                               : static_cast<std::size_t>(vbuf.getElementCount()));
                 }
 
                 // The per-frame instance upload handles matrix changes. A different

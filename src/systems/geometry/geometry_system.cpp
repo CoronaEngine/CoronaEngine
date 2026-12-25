@@ -2964,7 +2964,7 @@ void GeometrySystem::process_pending_geometry_builds() {
                         if (scene.valid()) {
                             build_phase.set("build_batch:build_meshes");
                             result = build_mesh_devices_from_scene_range(
-                                *scene, first_mesh, batch_count, *texture_cache);
+                                *scene, first_mesh, batch_count, *texture_cache, model_id);
                         }
                     } catch (...) {}
                     promise->set_value(std::move(result));
@@ -3119,7 +3119,7 @@ void GeometrySystem::process_pending_geometry_builds() {
                     if (scene.valid()) {
                         build_phase.set("build_first_batch:build_meshes");
                         result = build_mesh_devices_from_scene_range(
-                            *scene, 0, batch_count, *texture_cache);
+                            *scene, 0, batch_count, *texture_cache, model_id);
                     }
                 } catch (...) {
                     result.clear();
@@ -4744,6 +4744,14 @@ build_mesh_slots(const GeometrySystem*        gs,
             m.vertexBuffer, m.indexBuffer,
             m.vertexStorageBuffer, m.indexStorageBuffer,
             m.vertex_count, m.index_count, m.max_index};
+        if (m.deferred_draw) {
+            const auto* model = Corona::find_model_resource(geom.model_resource_handle);
+            if (!model) continue;
+            const auto* draw = resolve_deferred_draw(m, model->model_id);
+            if (!draw) continue;
+            fallback.vertex = fallback.vertex_storage = draw->vertices;
+            fallback.index = fallback.index_storage = draw->indices;
+        }
 
         GeometrySystem::RenderMeshBuffers geo = fallback;
         if (use_camera) {
