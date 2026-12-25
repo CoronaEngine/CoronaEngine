@@ -447,7 +447,6 @@ void FrameBuffer::unregister(const std::string &name) noexcept {
     if (iter == screen_buffers_.end()) {
         OC_ERROR("");
     }
-    if (cur_view_ == name) cur_view_ = final_result;
     screen_buffers_.erase(iter);
 }
 
@@ -705,10 +704,6 @@ void FrameBuffer::after_render() noexcept {
     snapshot.upload_revision = data.instance_upload_revision();
     snapshot.visibility_revision = resource->visibility_revision();
     motion_history_valid_ = true;
-}
-
-const GpuBuffer<float4> &FrameBuffer::cur_screen_buffer() const noexcept {
-    return screen_buffers_.at(cur_view_)->device_buffer();
 }
 
 Float2 FrameBuffer::compute_motion_vec(const TSensor &camera, const Float2 &p_film,

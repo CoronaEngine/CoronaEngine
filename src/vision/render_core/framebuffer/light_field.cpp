@@ -530,24 +530,6 @@ public:
         return ret;
     }
 
-    /// Tone mapping for encoded image (uses pixel resolution)
-    [[nodiscard]] CommandBatch tone_mapping_encoded() const noexcept {
-        CommandBatch ret;
-        ret << tone_mapping_(encoded_buffer_.view(), view_texture_, exposure_.hv())
-                   .dispatch(pixel_dispatch_dim());
-        return ret;
-    }
-
-    /// Complete light field post-processing pipeline: encode -> tone_mapping
-    [[nodiscard]] CommandBatch post_render(uint frame_index) const noexcept {
-        CommandBatch ret;
-        // 1. Interlacing encode
-        ret << encode_lightfield();
-        // 2. Final presentation
-        ret << render_final(frame_index);
-        return ret;
-    }
-
     // ========== Virtual Overrides for Custom Post-Processing ==========
 
     /// Post-processing hook: perform interlacing encode after path tracing
@@ -571,11 +553,6 @@ public:
 
     /// Light field uses custom post-processing pipeline
     [[nodiscard]] bool has_custom_post_processing() const noexcept override { return true; }
-
-    /// Return encoded buffer for accumulation/tone_mapping
-    [[nodiscard]] BufferView<float4> post_processed_buffer() const noexcept override {
-        return encoded_buffer_.view();
-    }
 
     [[nodiscard]] BufferView<float4> display_source_buffer() const noexcept override {
         return enable_accumulation() ? encoded_accum_buffer_.view() : encoded_buffer_.view();
@@ -615,16 +592,6 @@ public:
         local_to_world_ = l2w;
     }
 
-    void set_lenticular_params(float pe, float angle, float offset,
-                               uint num_views, uint res_w, uint res_h) noexcept {
-        lenticular_.pe = pe;
-        lenticular_.angle = angle;
-        lenticular_.offset = offset;
-        lenticular_.num_views = num_views;
-        lenticular_.res_w = res_w;
-        lenticular_.res_h = res_h;
-    }
-
     void set_geometry(float d_f, float fov_h_deg, float aspect, float array_angle_deg) noexcept {
         geometry_.d_f = d_f;
         geometry_.fov_h_deg = fov_h_deg;
@@ -636,11 +603,6 @@ public:
     /// Get light field parameters (ILightFieldFrameBuffer interface)
     [[nodiscard]] const LenticularParams &lenticular_params() const noexcept override { return lenticular_; }
     [[nodiscard]] const LightFieldGeometry &geometry_params() const noexcept override { return geometry_; }
-
-    /// Get output resolution (pixel resolution, not subpixel)
-    [[nodiscard]] uint2 output_resolution() const noexcept {
-        return make_uint2(lenticular_.res_w, lenticular_.res_h);
-    }
 };
 
 }// namespace vision
