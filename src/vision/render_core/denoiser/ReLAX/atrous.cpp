@@ -3,20 +3,11 @@
 
 namespace vision::relax {
 namespace {
-Uint hash32(Uint x) {
-    x ^= x >> 16u; x *= 0x7FEB352Du; x ^= x >> 15u; x *= 0x846CA68Bu; x ^= x >> 16u;
-    return x;
-}
-Uint explode(Uint x) {
-    x = (x | (x << 8u)) & 0x00FF00FFu; x = (x | (x << 4u)) & 0x0F0F0F0Fu;
-    x = (x | (x << 2u)) & 0x33333333u; return (x | (x << 1u)) & 0x55555555u;
-}
 Float2 offset_random(const Uint2 &pixel, const Uint &frame) {
-    Uint zorder = explode(pixel.x) | (explode(pixel.y) << 1u);
-    Uint seed = hash32(frame + 0x035F9F29u);
-    seed ^= hash32(zorder) + 0x9E3779B9u + (seed << 6u) + (seed >> 2u);
-    Uint x = hash32(seed), y = hash32(x);
-    return make_float2(2.f - as<float>((x >> 9u) | 0x3F800000u), 2.f - as<float>((y >> 9u) | 0x3F800000u));
+    Uint state = denoiser::filter_seed(pixel, frame);
+    Float x = lcg(state);
+    Float y = lcg(state);
+    return make_float2(x, y);
 }
 }
 
@@ -89,7 +80,7 @@ void Filter::compile_atrous(Device &device) {
                     $if(inside(pos, p.size)) {
                         Uint tap = pixel_index(pos, p.size); auto g = load_guide(p, tap);
                         $if(spatial_compatible(center, g)) {
-                            Float nw = nonexp_weight(acos_approx(dot(normal, g.normal_roughness.xyz())) * diffuse_normal);
+                            Float nw = nonexp_weight(denoiser::normal_distance(dot(normal, g.normal_roughness.xyz())) * diffuse_normal);
                             Float geometry = kernel_weight * plane_weight(center, g, p.settings.depth_threshold);
                             Float3 sample_view = safe_normalize(p.camera.as_vec3() - g.position.xyz() +
                                                                p.settings.roughness_relaxation * (p.camera.as_vec3() - center.position.xyz()));
@@ -120,7 +111,7 @@ void Filter::compile_atrous(Device &device) {
                             $for(Int x = -2; x < 3; ++x) {
                                 Uint tap = pixel_index(pixel + make_int2(x, y), p.size); auto g = load_guide(p, tap);
                                 $if(spatial_compatible(center, g)) {
-                                    Float angle = acos_approx(dot(normal, g.normal_roughness.xyz()));
+                                    Float angle = denoiser::normal_distance(dot(normal, g.normal_roughness.xyz()));
                                     // ReLAX leaves depthW=1 here. Keep the engine's
                                     // geometric ownership at newly exposed depth edges.
                                     Float w = nonexp_weight(angle * diffuse_normal) * plane_weight(center, g, p.settings.depth_threshold);
@@ -163,7 +154,7 @@ void Filter::compile_atrous(Device &device) {
                                 Uint tap = pixel_index(pos, p.size); auto g = load_guide(p, tap);
                                 $if(spatial_compatible(center, g)) {
                                     Float4 sample = input.read(tap);
-                                    Float angle = acos_approx(dot(normal, g.normal_roughness.xyz()));
+                                    Float angle = denoiser::normal_distance(dot(normal, g.normal_roughness.xyz()));
                                     Float nw = nonexp_weight(angle * diffuse_normal);
                                     if (spec) {
                                         Float3 sample_view = safe_normalize(p.camera.as_vec3() - g.position.xyz() +

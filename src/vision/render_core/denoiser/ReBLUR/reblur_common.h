@@ -1,4 +1,5 @@
 #pragma once
+#include "render_core/denoiser/filter_weights.h"
 #include "reblur_params.h"
 #include "dsl/api/external.h"
 #include OCARINA_SLANG(reblur_arithmetic.slang)
@@ -7,9 +8,6 @@ namespace vision::reblur::edsl {
 using ReblurArithmetic = ocarina::shader_library::reblur_arithmetic_slang;
 inline Float reblur_round_mul(const Float &a, const Float &b) {
     return ReblurArithmetic::reblur_round_mul(a, b);
-}
-inline Float reblur_round_add(const Float &a, const Float &b) {
-    return ReblurArithmetic::reblur_round_add(a, b);
 }
 
 inline constexpr float REBLUR_EPS = 1e-6f;
@@ -25,7 +23,6 @@ template<typename A, typename B, typename T>
 inline auto LinearStep(const A &a, const B &b, const T &x) { return saturate((x - a) / (b - a)); }
 template<typename A, typename B, typename T>
 inline auto SmoothStep(const A &a, const B &b, const T &x) { return SmoothStep01(LinearStep(a, b, x)); }
-template<typename T> inline auto AcosApprox(const T &x) { return 1.4142135623730951f * sqrt(saturate(1.f - x)); }
 template<typename T> inline auto Denanify(Float weight, const T &value) { return select(weight == 0.f, T{0.f}, value); }
 // Match the contractions in the original DXC shaders at quantized boundaries.
 inline Float ExpApprox(Float x) { return rcp(ocarina::fma(x, x, -x) + 1.f); }
@@ -91,31 +88,23 @@ inline Float2 GetScreenUv(Float4x4 m, Float3 x, bool killBackprojection = false)
 inline Float3 GetViewVector(const Var<SharedConstants> &c, Float3 x, bool viewSpace = false) { Float3 ortho = viewSpace ? Float3{make_float3(0.f, 0.f, -1.f)} : Float3{c.gViewVectorWorld.xyz()}; return select(c.gOrthoMode == 0.f, normalize(-x), ortho); }
 inline Float3 GetViewVectorPrev(const Var<SharedConstants> &c, Float3 x, Float3 delta) { return select(c.gOrthoMode == 0.f, normalize(delta - x), c.gViewVectorWorldPrev.xyz()); }
 inline Float GetSpecMagicCurve(Float roughness, Float power = .25f) { return (1.f - exp2(-200.f * roughness * roughness)) * pow(saturate(roughness), power); }
-inline Float GetSpecularLobeTanHalfAngle(Float roughness, Float volume = .75f) { volume = saturate(volume); return saturate(roughness) * sqrt(volume / (1.f - volume + 1e-6f)); }
+inline Float GetSpecularLobeTanHalfAngle(Float roughness, Float volume = .75f) {
+    return sqrt(denoiser::cone_slope_squared(roughness, volume));
+}
 inline Float GetSpecularDominantFactor(Float NoV, Float roughness) {
-    roughness = saturate(roughness);
-    Float logarithm = log(ocarina::fma(-39.0029f, roughness, 39.4115f));
-    Float a = .298475f * logarithm;
-    Float complement = ocarina::fma(-.298475f, logarithm, 1.f);
-    return saturate(ocarina::fma(pow(saturate(1.f - NoV), 10.8649f), complement, a));
+    return denoiser::reflection_weight(NoV, roughness);
 }
 inline Float3 GetSpecularDominantDirectionWithFactor(Float3 n, Float3 v, Float f) { return normalize(Lerp(n, ReblurArithmetic::reblur_reflect(-v, n), f)); }
 inline Float4 GetSpecularDominantDirection(Float3 n, Float3 v, Float roughness) { Float f = GetSpecularDominantFactor(abs(dot(n, v)), roughness); return make_float4(GetSpecularDominantDirectionWithFactor(n, v, f), f); }
 // Reuse the identical dominant direction across TA hit-distance reprojections.
 inline Float3 GetXvirtual(const Float4 &d, Float hit, Float curvature, Float3 x, Float3 prev, Float3 n, Float3 v) {
-    Float sz = select(n.z >= 0.f, 1.f, -1.f);
-    Float a = 1.f / (sz + n.z), ya = n.y * a, b = n.x * ya, nxsz = n.x * sz;
-    Float3 t = make_float3(ocarina::fma(nxsz * n.x, a, -1.f), sz * b, nxsz);
-    Float3 binormal = make_float3(b, ocarina::fma(n.y, ya, -sz), n.y);
+    // Orthogonal changes of basis preserve length. Only the signed
+    // distance along the normal is needed for lens magnification.
     Float3 ray = d.xyz() * hit;
-    // Match the original mul(basis, ray) intrinsic. The generic DSL matrix
-    // operator introduces a transpose and changes its floating-point lowering.
-    Float3 object = ReblurArithmetic::to_local(make_float3x3(t, binormal, n), ray);
-    object.z = -object.z;
-    Float mag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
+    Float mag = 1.f / ocarina::fma(-2.f * curvature, dot(ray, n), -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
     mag = reblur_round_mul(mag, 1.f / ocarina::fma(f, max(curvature, 0.f), 1.f));
-    Float3 iw = v * length(object * mag);
+    Float3 iw = v * length(ray * mag);
     Float closeness = saturate(length(iw) / (hit + REBLUR_EPS));
     return Lerp(prev, x, closeness * d.w) - iw * d.w;
 }
@@ -137,17 +126,16 @@ inline Float3 GetXvirtualProbe(Float hit, Float curvature, Float3 x, Float3 prev
     Float4 d = make_float4(direction, factor);
     Float sz = select(n.z >= 0.f, 1.f, -1.f);
     Float a = 1.f / (sz + n.z), ya = n.y * a, b = n.x * ya, nxsz = n.x * sz;
-    Float3 t = make_float3(ocarina::fma(nxsz * n.x, a, -1.f), sz * b, nxsz);
-    Float3 binormal = make_float3(b, ocarina::fma(n.y, ya, -sz), n.y);
+    Float3 t, binormal;
+    ocarina::coordinate_system(n, t, binormal);
     Float3 ray = d.xyz() * hit;
-    Float3 object = ReblurArithmetic::to_local(make_float3x3(t, binormal, n), ray);
-    object.z = -object.z;
+    Float3 object = make_float3(dot(ray, t), dot(ray, binormal), -dot(ray, n));
     Float initialMag = 1.f / ocarina::fma(2.f * curvature, object.z, -1.f);
     Float f = length(x) * (1.f - abs(dot(n, v)));
     Float mag = initialMag;
     mag *= 1.f / ocarina::fma(f, max(curvature, 0.f), 1.f);
     Float3 image = object * mag;
-    Float imageLength = length(image);
+    Float imageLength = length(ray * mag);
     Float3 iw = v * imageLength;
     Float iwLength = length(iw);
     Float closeness = saturate(iwLength / (hit + REBLUR_EPS));
@@ -170,7 +158,7 @@ inline Float2 GetGeometryWeightParams(Float sensitivity, Float frustum, Float3 x
 inline Float2 GetHitDistanceWeightParams(Float hit, Float accum, Float roughness = 1.f) { Float norm = Lerp(.0005f, 1.f, min(accum, GetSpecMagicCurve(roughness))); Float a = 1.f / norm; return make_float2(a, -hit * a); }
 inline Float2 GetRoughnessWeightParams(Float roughness, Float fraction, Float sensitivity = .01f) { Float a = 1.f / Lerp(sensitivity, 1.f, saturate(roughness * fraction)); return make_float2(a, -roughness * a); }
 inline Float2 GetRelaxedRoughnessWeightParams(Float m, Float fraction = 1.f, Float sensitivity = .01f) { Float a = 1.f / Lerp(sensitivity, 1.f, Lerp(m * m, m, fraction)); return make_float2(a, -m * a); }
-inline Float GetEncodingAwareNormalWeight(Float3 current, Float3 previous, Float maxAngle, Float curvatureAngle, Float threshold, bool remap = false) { Float w = SmoothStep01(1.f - (AcosApprox(dot(current, previous)) - curvatureAngle - threshold) / maxAngle); return remap ? SmoothStep(.05f, .95f, w) : w; }
+inline Float GetEncodingAwareNormalWeight(Float3 current, Float3 previous, Float maxAngle, Float curvatureAngle, Float threshold, bool remap = false) { Float w = SmoothStep01(1.f - (denoiser::normal_distance(dot(current, previous)) - curvatureAngle - threshold) / maxAngle); return remap ? SmoothStep(.05f, .95f, w) : w; }
 inline Float GetDisocclusionThreshold(Float threshold, Float frustum, Float NoV) { return frustum * saturate(threshold / max(.01f, NoV)); }
 
 inline Uint PackInternalData(Float diffuse, Float specular, Float material) { Uint d = (saturate(diffuse / 63.f) * 63.f + .5f).cast<uint>(); Uint s = (saturate(specular / 63.f) * 63.f + .5f).cast<uint>(); Uint m = (saturate(material / 15.f) * 15.f + .5f).cast<uint>(); return d | (s << 6u) | (m << 12u); }

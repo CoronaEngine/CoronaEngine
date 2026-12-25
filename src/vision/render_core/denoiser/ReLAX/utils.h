@@ -1,4 +1,5 @@
 #pragma once
+#include "render_core/denoiser/filter_weights.h"
 #include "dsl/dsl.h"
 #include "filter.h"
 
@@ -33,21 +34,18 @@ inline Float luminance(const Float3 &c) { return dot(c, make_float3(.2126f, .715
 inline Float3 safe_normalize(const Float3 &v) { return v * rsqrt(max(dot(v, v), 1e-20f)); }
 inline Float smooth01(const Float &v) { Float x = saturate(v); return x * x * (3.f - 2.f * x); }
 inline Float linear_step(float a, float b, const Float &x) { return saturate((x - a) / (b - a)); }
-inline Float acos_approx(const Float &x) { return 1.41421356237f * sqrt(saturate(1.f - x)); }
 inline Float nonexp_weight(const Float &x) { return smooth01(1.f - abs(x)); }
 inline Float exponential_weight(const Float &x) { Float t = 3.f * abs(x); return 1.f / (t * t + t + 1.f); }
 inline Float spec_magic(const Float &r) { return (1.f - exp2(-200.f * r * r)) * pow(saturate(r), .25f); }
-// MathLib v1.3 corrected lobe bounding; RELAX's Atrous helper intentionally uses the legacy expression.
 inline Float lobe_tan(const Float &r, const Float &volume) {
-    Float v = saturate(volume); return saturate(r) * sqrt(v / (1.f - v + 1e-6f));
+    return sqrt(denoiser::cone_slope_squared(r, volume));
 }
 inline Float legacy_lobe_tan(const Float &r, const Float &volume) {
-    Float v = saturate(volume); return r * r * v / (1.f - v + 1e-6f);
+    return denoiser::cone_slope_squared(r, volume);
 }
 inline Float4 dominant_direction(const Float3 &n, const Float3 &v, const Float &roughness) {
-    Float r = saturate(roughness), a = .298475f * log(39.4115f - 39.0029f * r);
-    Float f = saturate(pow(saturate(1.f - abs(dot(n, v))), 10.8649f) * (1.f - a) + a);
-    Float3 reflection = 2.f * dot(n, v) * n - v;
+    Float f = denoiser::reflection_weight(abs(dot(n, v)), roughness);
+    Float3 reflection = vision::reflect(v, n);
     return make_float4(safe_normalize(lerp(f, n, reflection)), f);
 }
 inline Bool valid_guide(const Var<Guide> &g) { return g.identity.w != 0u && g.position.w > 0.f; }
@@ -66,7 +64,7 @@ inline Float2 project_pixel(const Float4x4 &matrix, const Float3 &position) {
 }
 inline Float encoding_normal_weight(const Float3 &a, const Float3 &b, const Float &angle,
                                     const Float &curvature_angle, float threshold, bool remap) {
-    Float w = smooth01(1.f - (acos_approx(dot(a, b)) - curvature_angle - threshold) / max(angle, 1e-6f));
+    Float w = smooth01(1.f - (denoiser::normal_distance(dot(a, b)) - curvature_angle - threshold) / max(angle, 1e-6f));
     return remap ? smooth01((w - .05f) / .9f) : w;
 }
 inline Float thin_lens(const Float &distance, const Float &curvature) {
@@ -87,7 +85,7 @@ inline Float2 atrous_normal_params(const Float &r, const Float &frames, const Fl
 }
 inline Float atrous_specular_normal(const Float2 &params, const Float3 &n, const Float3 &sample_n,
                                     const Float3 &v, const Float3 &sample_v) {
-    Float angle = acos_approx(min(dot(n, sample_n), dot(v, sample_v)));
+    Float angle = denoiser::normal_distance(min(dot(n, sample_n), dot(v, sample_v)));
     return saturate(1.f - smooth01(angle / max(params.x, 1e-6f)) * params.y);
 }
 

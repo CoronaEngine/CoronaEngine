@@ -136,10 +136,8 @@ void Filter::compile_temporal(Device &device) {
                 min_hit = min(min_hit, select(h > 0.f, h, 1e10f));
             }
             Float hit = select(min_hit == 1e10f, 0.f, min_hit);
-            Float normal_length = length(averaged_normal);
-            Float kappa = saturate(1.f - normal_length * normal_length) / max(normal_length * (3.f - normal_length * normal_length), 1e-6f);
             Float roughness = saturate(g.normal_roughness.w);
-            Float modified_roughness = sqrt(saturate(roughness * roughness + kappa));
+            Float modified_roughness = denoiser::filtered_roughness(roughness, averaged_normal);
 
             Float footprint = surface.footprint;
             Float size_quality = (abs(dot(normal, previous_view)) + .001f) / (nov + .001f);
@@ -177,13 +175,8 @@ void Filter::compile_temporal(Device &device) {
                 x_edge += tangent * w; n_edge += neighbor.normal_roughness.xyz() * w;
             }
             // Same high-parallax flattening rule, using current cached world guides.
-            Uint2 wrapped = make_uint2(pixel) & 3u;
-            Uint a = 2068378560u * (1u - (wrapped.x >> 1u)) + 1500172770u * (wrapped.x >> 1u);
-            Uint b = (wrapped.y + ((wrapped.x & 1u) << 2u)) << 2u;
-            Uint offset = ((p.frame & 5u) << 1u) | ((p.frame & 10u) >> 1u);
-            offset = ((offset & 3u) << 2u) | ((offset & 12u) >> 2u);
-            Uint bayer = ((a >> b) + offset) & 15u;
-            Float high_length = min_parallax * (1.f + p.framerate_scale * cast<float>(bayer) / 16.f);
+            Float phase = denoiser::dither_phase(make_uint2(pixel), p.frame);
+            Float high_length = min_parallax * (1.f + p.framerate_scale * phase);
             Int2 high_pixel = make_int2(floor(current_pixel + high_length * motion_direction));
             $if(high_length > 1.f && inside(high_pixel, p.size)) {
                 auto high = load_guide(p, pixel_index(high_pixel, p.size));
