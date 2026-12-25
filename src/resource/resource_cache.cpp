@@ -46,7 +46,7 @@ bool ResourceCache::remove_entry(TResourceID rid) {
                       rid, it->second->ref_count.load(std::memory_order_relaxed));
         return false;
     }
-    if (it->second->pinned.load(std::memory_order_acquire)) {
+    if (retained_pins_.contains(rid) || it->second->pinned.load(std::memory_order_acquire)) {
         CFW_LOG_DEBUG("[ResourceCache] Resource {} is pinned, delay remove", rid);
         return false;
     }
@@ -57,6 +57,7 @@ bool ResourceCache::remove_entry(TResourceID rid) {
 void ResourceCache::clear() {
     std::unique_lock lock(mutex_);
     resources_.clear();
+    retained_pins_.clear();
 }
 
 bool ResourceCache::add_resource(TResourceID rid, std::shared_ptr<IResource> resource,
@@ -98,6 +99,17 @@ bool ResourceCache::unpin(TResourceID rid) {
     return true;
 }
 
+void ResourceCache::retain_pin(TResourceID rid) {
+    std::unique_lock lock(mutex_);
+    ++retained_pins_[rid];
+}
+
+void ResourceCache::release_pin(TResourceID rid) {
+    std::unique_lock lock(mutex_);
+    auto it = retained_pins_.find(rid);
+    if (it != retained_pins_.end() && --it->second == 0) retained_pins_.erase(it);
+}
+
 bool ResourceCache::touch(TResourceID rid) {
     std::shared_lock lock(mutex_);
     const auto it = resources_.find(rid);
@@ -115,7 +127,7 @@ std::optional<ResourceEntryInfo> ResourceCache::entry_info(TResourceID rid) cons
     info.rid             = rid;
     info.estimated_bytes = it->second->estimated_bytes.load(std::memory_order_relaxed);
     info.ref_count       = it->second->ref_count.load(std::memory_order_relaxed);
-    info.pinned          = it->second->pinned.load(std::memory_order_relaxed);
+    info.pinned          = retained_pins_.contains(rid) || it->second->pinned.load(std::memory_order_relaxed);
     info.state           = it->second->state.load(std::memory_order_relaxed);
     info.last_access     = it->second->last_access.load(std::memory_order_relaxed);
     return info;
@@ -130,7 +142,7 @@ std::vector<ResourceEntryInfo> ResourceCache::list_entries() const {
         info.rid             = rid;
         info.estimated_bytes = entry->estimated_bytes.load(std::memory_order_relaxed);
         info.ref_count       = entry->ref_count.load(std::memory_order_relaxed);
-        info.pinned          = entry->pinned.load(std::memory_order_relaxed);
+        info.pinned          = retained_pins_.contains(rid) || entry->pinned.load(std::memory_order_relaxed);
         info.state           = entry->state.load(std::memory_order_relaxed);
         info.last_access     = entry->last_access.load(std::memory_order_relaxed);
         result.push_back(info);

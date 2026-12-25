@@ -275,7 +275,7 @@ add_test(NAME SdkMultiSceneTests COMMAND corona_sdk_multi_scene_tests)
 add_executable(corona_sdk_model_reuse_tests
     test_model_reuse.cpp
 )
-target_link_libraries(corona_sdk_model_reuse_tests PRIVATE corona::sdk)
+target_link_libraries(corona_sdk_model_reuse_tests PRIVATE corona::sdk CoronaEngine)
 if(COMMAND corona_resource_copy_runtime_dlls)
     corona_resource_copy_runtime_dlls(corona_sdk_model_reuse_tests)
 endif()

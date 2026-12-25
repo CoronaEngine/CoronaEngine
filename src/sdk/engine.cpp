@@ -144,11 +144,7 @@ void Engine::shutdown() {
         std::lock_guard<std::recursive_mutex> scene_lock(state->mutex);
         state->alive = false;
         state->scene_handle = 0;
-        // A model stays pinned while its scene lives; nothing else will release these handles.
-        for (const auto& entry : state->models) {
-            (void)Corona::Resource::ResourceManager::get_instance().unpin(entry.first);
-        }
-        state->models.clear();
+        detail::release_scene_actors(*state);
     }
 
     impl_->owned->shutdown();
@@ -300,12 +296,7 @@ Status Engine::destroy_scene(Scene scene) {
         Corona::push_scene_command(handle, Corona::SceneCommandKind::DestroyScene);
         (void)Corona::Ecs::request_destroy_entity(handle, "destroy_scene");
     }
-    // Releasing the scene releases the pins it took: a model stays pinned while any of its
-    // scenes holds a reference.
-    for (const auto& entry : state->models) {
-        (void)Corona::Resource::ResourceManager::get_instance().unpin(entry.first);
-    }
-    state->models.clear();
+    detail::release_scene_actors(*state);
     return Status::Ok;
 }
 

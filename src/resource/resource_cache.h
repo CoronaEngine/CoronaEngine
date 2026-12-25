@@ -396,6 +396,11 @@ class ResourceCache {
     /// @return false 资源不存在
     bool unpin(TResourceID rid);
 
+    /// A counted pin can be taken before an asynchronous import creates its cache entry.
+    /// The temporary streaming pin above can be released independently.
+    void retain_pin(TResourceID rid);
+    void release_pin(TResourceID rid);
+
     /// 仅更新访问时间，不返回数据（比 acquire_read 更轻量）
     /// @return false 资源不存在
     bool touch(TResourceID rid);
@@ -419,6 +424,7 @@ class ResourceCache {
     // 读写都只覆盖“指针表”，条目内部另有 shared_mutex；查表时持有共享锁即可。
     mutable std::shared_mutex mutex_;
     std::unordered_map<TResourceID, std::shared_ptr<ResourceEntry>> resources_;
+    std::unordered_map<TResourceID, std::size_t> retained_pins_;
     std::atomic<std::size_t> memory_budget_{0};  // 0 = 不限制
 };
 

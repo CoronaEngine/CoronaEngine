@@ -203,6 +203,9 @@ class ResourceManager final {
     /// 取消不可淘汰标记
     bool unpin(TResourceID rid);
 
+    void retain_pin(TResourceID rid) { resource_cache_.retain_pin(rid); }
+    void release_pin(TResourceID rid) { resource_cache_.release_pin(rid); }
+
     /// 仅更新访问时间（比 acquire_read 更轻量）
     bool touch(TResourceID rid);
 

@@ -1,6 +1,11 @@
 #include <CoronaEngine.h>
+#include <core/shared_data_hub.h>
+#include <ecs/structural_commands.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 namespace {
 
@@ -13,6 +18,87 @@ void check(bool condition, const char* what, int line) {
 }
 #define CHECK(expr) check((expr), #expr, __LINE__)
 
+// Sample only on the registry owner, after structural creates and deferred destroys.
+std::atomic<std::size_t> bundle_components{0};
+std::atomic<Corona::EntityId> actor_handle{0}, transform_handle{0};
+std::atomic<bool> pause_owner{false}, owner_paused{false};
+
+bool wait_for(auto ready) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!ready()) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
+void observe_bundles() {
+    using namespace Corona;
+    for (auto e : Ecs::view<ActorDevice>()) actor_handle = Ecs::to_handle(e);
+    for (auto e : Ecs::view<ModelTransform>()) transform_handle = Ecs::to_handle(e);
+    bundle_components = Ecs::view<ActorDevice>().size() + Ecs::view<ProfileDevice>().size() +
+                        Ecs::view<GeometryDevice>().size() + Ecs::view<MechanicsDevice>().size() +
+                        Ecs::view<OpticsDevice>().size() + Ecs::view<AcousticsDevice>().size() +
+                        Ecs::view<ModelResource>().size() + Ecs::view<ModelTransform>().size() +
+                        Ecs::view<Ecs::ActorTag>().size();
+    if (pause_owner) {
+        owner_paused = true;
+        (void)wait_for([] { return !pause_owner; });
+        owner_paused = false;
+    }
+}
+
+void test_bundle_retirement(Corona::Sdk::Engine& engine) {
+    using namespace Corona::Sdk;
+    auto& hub = Corona::SharedDataHub::instance();
+    ActorDesc desc{};
+    corona_actor_desc_default(&desc);
+    desc.guid = "retire-me";
+    corona_mechanics_desc_default(&desc.mechanics.emplace());
+    for (int i = 0; i < 3; ++i) {
+        auto result = engine.create_scene();
+        CHECK(static_cast<bool>(result));
+        if (!result) return;
+        Scene scene = std::move(result).value();
+        auto created = scene.create_actor(desc);
+        CHECK(static_cast<bool>(created));
+        if (!created) return;
+        auto actor = std::move(created).value();
+        CHECK(wait_for([&] {
+            return bundle_components == 9 && hub.transform_row(transform_handle.load()).has_value();
+        }));
+        const auto id = actor_handle.load();
+        const auto pose = transform_handle.load();
+        CHECK(hub.actor_guid(id) == desc.guid);
+        CHECK(actor.set_transform(desc.transform) == Status::Ok);
+        if (i == 0) CHECK(scene.destroy_actor(actor) == Status::Ok);
+        CHECK(engine.destroy_scene(scene) == Status::Ok);
+        CHECK(!actor);
+        CHECK(actor.set_transform(desc.transform) == Status::StaleHandle);
+        CHECK(hub.actor_guid(id).empty());
+        CHECK(wait_for([&] { return bundle_components == 0 && !hub.transform_view(pose); }));
+    }
+
+    // Force the scene to go away while a bundle request waits for its owner.
+    auto result = engine.create_scene();
+    CHECK(static_cast<bool>(result));
+    if (!result) return;
+    auto scene = std::move(result).value();
+    pause_owner = true;
+    CHECK(wait_for([] { return owner_paused.load(); }));
+    Status status = Status::Internal;
+    std::thread creator([&] { status = scene.create_actor(desc).status(); });
+    CHECK(wait_for([] {
+        return !Corona::Ecs::StructuralCommandChannel::instance().commands().empty();
+    }));
+    CHECK(engine.destroy_scene(scene) == Status::Ok);
+    pause_owner = false;
+    creator.join();
+    CHECK(status == Status::ShuttingDown);
+    for (int i = 0; i < 3; ++i) engine.tick(0.0);
+    CHECK(wait_for([] { return bundle_components == 0; }));
+}
+
 }  // namespace
 
 int main() {
@@ -22,6 +108,7 @@ int main() {
     CHECK(engine_status == Status::Ok);
     if (engine_status != Status::Ok) return 1;
     Engine& engine = Engine::instance();
+    CHECK(Corona::Ecs::add_tick_boundary_task(observe_bundles));
 
     // An empty scene is valid but holds nothing.
     SceneDesc scene_desc{};
@@ -111,6 +198,7 @@ int main() {
     CHECK(engine.destroy_scene(scene) == Status::Ok);
     CHECK(engine.scenes().empty());
     CHECK(!static_cast<bool>(scene));
+    test_bundle_retirement(engine);
 
     if (g_failures == 0) std::printf("SdkSceneTests: all checks passed\n");
     Engine::instance().shutdown();

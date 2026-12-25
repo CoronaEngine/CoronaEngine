@@ -118,6 +118,9 @@ struct SceneState {
     bool alive = true;
 };
 
+/// Caller holds the scene lock. Retires only the actor bundles owned by this scene.
+void release_scene_actors(SceneState& scene);
+
 }  // namespace Corona::Sdk::detail
 
 namespace Corona::Sdk {
