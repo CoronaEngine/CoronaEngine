@@ -8,7 +8,6 @@
 #include "gpu_runtime/printer_counter.h"
 #include "scene.h"
 #include "renderer.h"
-#include "core/image/image.h"
 #include "image_pool.h"
 #include "base/sensor/frame_buffer.h"
 #include "base/using.h"
@@ -17,19 +16,6 @@
 namespace vision {
 class Spectrum;
 class EncodedObject;
-
-struct GeometryStats {
-    uint triangle_num{};
-    uint vertex_num{};
-    uint mesh_num{};
-};
-
-struct BindlessStats {
-    uint buffer_num{};
-    uint texture_num{};
-    size_t buffer_slot_mem_size{};
-    size_t texture_slot_mem_size{};
-};
 
 class Pipeline : public Node, public enable_shared_from_this<Pipeline> {
 public:
@@ -52,14 +38,12 @@ protected:
     GpuBindlessArray bindless_array_{};
     ocarina::gpu::PrinterCounter printer_counter_;
     mutable Stream stream_;
-    bool need_save_{false};
     bool linear_display_only_{false};
     OutputDesc output_desc_{};
     float3 light_world_center_{};
     float light_world_radius_{};
 
-    mutable double delta_time_{};
-    mutable double total_time_{};
+    double delta_time_{};
 
     mutable vector<UP<ocarina::ShaderBase>> shaders_;
     vector<EncodedObject *> encoded_objects;
@@ -99,9 +83,6 @@ public:
     }
     void register_encoded_object(EncodedObject *object) noexcept;
     void deregister_encoded_object(EncodedObject *object) noexcept;
-    void offline_rendering() noexcept;
-    void save_result() noexcept;
-    void check_and_save() noexcept;
     VS_TRACK_CHANGES(Node, scene_view_, renderer_)
     /// virtual function start
     virtual void init_project(const ProjectDesc &project_desc) {
@@ -150,29 +131,8 @@ public:
     [[nodiscard]] virtual uint2 resolution() const noexcept { return active_renderer_->frame_buffer()->resolution(); }
     [[nodiscard]] uint pixel_num() const noexcept { return active_renderer_->frame_buffer()->pixel_num(); }
     OC_MAKE_MEMBER_GETTER(output_desc, &)
-    [[nodiscard]] uint output_spp() const noexcept { return output_desc_.spp; }
-    void set_output_spp(uint spp) noexcept { output_desc_.spp = spp; }
-    void set_output_save_exit(bool save_exit) noexcept { output_desc_.save_exit = save_exit; }
     void set_output_denoise(bool denoise) noexcept;
-    void set_output_fn(string fn) noexcept { output_desc_.fn = std::move(fn); }
-    [[nodiscard]] GeometryStats geometry_stats() const noexcept {
-        return {
-            .triangle_num = static_cast<uint>(geometry().accel().triangle_num()),
-            .vertex_num = static_cast<uint>(geometry().accel().vertex_num()),
-            .mesh_num = static_cast<uint>(geometry().accel().mesh_num())};
-    }
-    [[nodiscard]] BindlessStats bindless_stats() const noexcept {
-        return {
-            .buffer_num = bindless_array_.buffer_num(),
-            .texture_num = bindless_array_.texture3d_num(),
-            .buffer_slot_mem_size = bindless_array_.buffer_slot_size(),
-            .texture_slot_mem_size = bindless_array_.tex3d_slot_size()};
-    }
     [[nodiscard]] double frame_delta_ms() const noexcept { return delta_time_ * 1000.0; }
-    [[nodiscard]] double avg_frame_delta_ms() const noexcept {
-        return frame_index() == 0 ? 0.0 : total_time_ * 1000.0 / static_cast<double>(frame_index());
-    }
-    void request_save() noexcept { need_save_ = true; }
     /// virtual function end
 
     template<typename T>
@@ -200,7 +160,6 @@ public:
     }
 
     [[nodiscard]] virtual uint frame_index() const noexcept { return integrator()->frame_index(); }
-    [[nodiscard]] double render_time() const noexcept { return integrator()->render_time(); }
     [[nodiscard]] double cur_render_time() const noexcept { return integrator()->cur_render_time(); }
     static void flip_debugger() noexcept { Env::debugger().filp_enabled(); }
     [[nodiscard]] ImagePool &image_pool() noexcept { return scene_view_.image_pool(); }

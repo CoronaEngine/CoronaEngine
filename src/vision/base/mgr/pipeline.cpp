@@ -186,36 +186,11 @@ void Pipeline::deregister_encoded_object(vision::EncodedObject *object) noexcept
     });
 }
 
-void Pipeline::offline_rendering() noexcept {
-    invalidate();
-}
-
-void Pipeline::save_result() noexcept {
-    OutputDesc desc = output_desc_;
-    vector<float4> vec;
-    vec.resize(pixel_num());
-    final_picture(desc, vec.data());
-    Image::save_image(Global::instance().scene_path() / desc.fn, PixelStorage::FLOAT4,
-                      resolution(), vec.data());
-    if (desc.save_exit) {
-        printf("VISION_RENDER_TIME_MS=%.2f\n", integrator()->render_time());
-        exit(0);
-    }
-    need_save_ = false;
-}
-
-void Pipeline::check_and_save() noexcept {
-    if ((frame_index() == output_desc_.spp && output_desc_.spp != 0) || need_save_) {
-        save_result();
-    }
-}
-
 void Pipeline::invalidate() noexcept {
     integrator()->invalidation();
     if (auto *fb = frame_buffer(); fb != nullptr && fb->enable_accumulation()) {
         stream_ << fb->clear_accumulation_history() << synchronize() << commit();
     }
-    total_time_ = 0;
 }
 
 void Pipeline::change_resolution(uint2 res) noexcept {
@@ -365,7 +340,7 @@ void Pipeline::commit_command() noexcept {
 }
 
 void Pipeline::display_linear(double dt) noexcept {
-    linear_display_only_ = !need_save_ && !output_desc_.spp &&
+    linear_display_only_ = !output_desc_.spp &&
                            !frame_buffer()->has_custom_post_processing();
     display(dt);
     linear_display_only_ = false;
@@ -384,7 +359,6 @@ void Pipeline::display(double dt) noexcept {
         }
     }
     delta_time_ = dt;
-    total_time_ += dt;
     Clock clk;
     before_render();
     render(dt);
@@ -397,8 +371,7 @@ void Pipeline::display(double dt) noexcept {
     const uint log_words = poll_printer ? printer_counter_.read_after_sync() : 0u;
 #endif
     after_render();
-    double ms = clk.elapse_ms();
-    integrator()->accumulate_render_time(ms);
+    integrator()->set_cur_render_time(clk.elapse_ms());
 #if VISION_INTERACTIVE_AUX_WORK
     if (Env::valid_check() || log_words) stream_ << ocarina::gpu::retrieve_prints() << commit();
 #endif

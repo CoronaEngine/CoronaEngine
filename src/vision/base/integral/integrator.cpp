@@ -45,7 +45,6 @@ void Integrator::invalidation() const noexcept {
     denoise_ms_ = 0.;
     cur_stage_profile_ = {};
     frame_index_ = 0u;
-    render_time_ = 0;
 }
 
 template<typename SF, typename SS>

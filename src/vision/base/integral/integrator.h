@@ -57,17 +57,14 @@ struct IntegratorStageProfile {
 class Integrator : public Node, public EncodedObject {
 public:
     using Desc = IntegratorDesc;
-    using signature = void(uint);
 
 protected:
     struct GpuTiming;
     mutable SP<GpuTiming> gpu_timing_;
     mutable double denoise_ms_{};
     mutable uint frame_index_{};
-    mutable double render_time_{};
     mutable double cur_render_time_{};
     mutable IntegratorStageProfile cur_stage_profile_{};
-    ocarina::Shader<signature> shader_;
 
     using Stage = double IntegratorStageProfile::*;
     void reset_gpu_timing() const noexcept;
@@ -113,7 +110,6 @@ public:
     }
     virtual void update_resolution(uint2 res) noexcept {}
     OC_MAKE_MEMBER_GETTER(frame_index, )
-    OC_MAKE_MEMBER_GETTER(render_time, )
     void submit_display_pass(ocarina::Stream &stream, ocarina::CommandBatch commands) const;
     // Device time, available after the frame's existing completion wait.
     void resolve_gpu_timing() const noexcept;
@@ -122,9 +118,8 @@ public:
     OC_MAKE_MEMBER_GETTER(cur_stage_profile, &)
     void increase_frame_index() const noexcept { frame_index_++; }
     void reset_frame_index() const noexcept { frame_index_ = 0; }
-    void accumulate_render_time(double ms) const noexcept {
+    void set_cur_render_time(double ms) const noexcept {
         cur_render_time_ = ms;
-        render_time_ += ms;
     }
     void update_device_data() noexcept override {}
     virtual void invalidation() const noexcept;
@@ -187,8 +182,6 @@ protected:
     EncodedData<uint> min_depth_{};
     EncodedData<float> rr_threshold_{};
     MISMode mis_mode_{};
-    SP<ScreenBuffer> albedo_{make_shared<ScreenBuffer>("IlluminationIntegrator::albedo_")};
-    SP<ScreenBuffer> emission_{make_shared<ScreenBuffer>("IlluminationIntegrator::emission_")};
 
     /// Material computation is separated from access memory
     bool separate_{false};
