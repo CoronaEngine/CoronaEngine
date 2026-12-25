@@ -102,6 +102,7 @@ int main() {
     batch.function("demo.copy", +[](Point p) { return p; }).param("p");
     batch.function("demo.nested.mode", +[](Mode m) { return m; }).param("mode", Mode::Back).meta("group", "test");
     batch.function("demo.mix", +[](int a, int b) { return a + b; }).param("a", 8).param("b");
+    batch.function("demo.escaped", +[](int a) { return a; }).param("class");
     batch.function("demo.data", +[](Data value) { return value; }).param("value");
     auto functions = registry.commit(std::move(batch));
     check(functions.ok(), "register sum");
@@ -167,6 +168,15 @@ int main() {
 import CoronaEngine as ce
 import inspect
 assert ce.demo.mix(b=3) == 11
+assert ce.demo.escaped(arg0=9) == 9
+for invalid in (lambda: ce.sum(), lambda: ce.sum(1, 2, 3), lambda: ce.sum(1, a=2),
+                lambda: ce.sum(1, x=2), lambda: ce.demo.mix(1, 2)):
+    try:
+        invalid()
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("invalid argument layout accepted")
 assert inspect.signature(ce.demo.mix).parameters['b'].kind is inspect.Parameter.KEYWORD_ONLY
 nested = {"x\x00y": [None, True, 2**64-1, -3, 1.25, "a\x00b", {}, []]}
 assert ce.demo.data(nested) == nested

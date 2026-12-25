@@ -140,6 +140,9 @@ def _build(module, types, functions, previous, previous_classes):
             params.append(inspect.Parameter(name, kind,
                           default=inspect.Parameter.empty if required else unpack(default),
                           annotation=classes[type_id]))
+        fixed = params[int(method):]
+        native = info["bind"]([p.name for p in fixed],
+                              sum(p.kind != p.KEYWORD_ONLY for p in fixed))
         if info["variadic"]:
             tail = "args"
             while tail in used:
@@ -150,13 +153,11 @@ def _build(module, types, functions, previous, previous_classes):
         leaf = info["name"].split(".")[-1]
 
         def invoke(*args, **kwargs):
-            bound = signature.bind(*args, **kwargs).arguments
-            values = [bound.get(p.name, ...) for p in params if p.kind != p.VAR_POSITIONAL]
-            if info["variadic"]:
-                values.extend(bound.get(tail, ()))
             if method:
-                return unpack(info["invoke"](values[0]._native, tuple(values[1:])))
-            return unpack(info["invoke"](None, tuple(values)))
+                if not args:
+                    raise TypeError("missing positional argument: self")
+                return unpack(native(args[0]._native, args[1:], kwargs))
+            return unpack(native(None, args, kwargs))
 
         invoke.__name__ = leaf
         invoke.__qualname__ = info["name"]

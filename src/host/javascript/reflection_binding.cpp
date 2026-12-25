@@ -5,7 +5,7 @@
 #include <atomic>
 #include <charconv>
 #include <cmath>
-#include <deque>
+#include <host/reflection_binding.h>
 #include <map>
 #include <memory>
 #include <span>
@@ -31,46 +31,14 @@ std::string lower(std::string name) {
     return name;
 }
 
-template<class T>
-const T& named(const T* entries, size_t count, std::string_view name) {
-    for (const auto& item : std::span(entries, count))
-        if (item.name == name) return item;
-    throw std::runtime_error("Unknown reflected member: " + std::string(name));
-}
+using Binding::method;
+using Binding::method_name;
+using Binding::named;
+using Binding::string_value;
 
-// ABI method descriptors use qualified names. JS methods are already scoped by their owner.
-std::string_view method_name(std::string_view name) {
-    return name.substr(name.rfind('.') + 1);
-}
-
-const reflection_function& method(const reflection_type& type, std::string_view name) {
-    for (const auto& fn : std::span(type.methods, type.method_count))
-        if (method_name(fn.name) == name) return fn;
-    throw std::runtime_error("Unknown reflected method: " + std::string(name));
-}
-
-struct Snapshot {
-    const reflection_api abi;
+struct Snapshot : Binding::Snapshot {
     const Policy access;
-    std::unique_ptr<const reflection_snapshot, decltype(abi.release_snapshot)> view{nullptr, abi.release_snapshot};
-    std::map<std::pair<uint64_t, uint64_t>, const reflection_type*> types;
-
-    Snapshot(const reflection_api& api, Policy policy) : abi(api), access(std::move(policy)) {
-        const reflection_snapshot* data = nullptr;
-        auto status = abi.acquire_snapshot(&data);
-        view.reset(data);
-        require(status == ABI_OK && data, "Reflection unavailable");
-        for (const auto& t : std::span(data->types, data->type_count))
-            types.emplace(std::pair{t.id.registry, t.id.serial}, &t);
-    }
-
-    const reflection_type& type(reflection_id id) const {
-        return *types.at({id.registry, id.serial});
-    }
-
-    const reflection_function& global(std::string_view name) const {
-        return named(view->functions, view->function_count, name);
-    }
+    Snapshot(const reflection_api& api, Policy policy) : Binding::Snapshot(api), access(std::move(policy)) {}
 
     const char* collect(Data& schema, reflection_id id) const {
         const auto& t = type(id);
@@ -100,9 +68,9 @@ struct Snapshot {
                                   {"required", p.default_value.type == VALUE_MISSING}});
             return Data{{"parameters", std::move(params)}, {"returnType", collect(schema, fn.return_type)}};
         };
-        for (const auto& fn : std::span(view->functions, view->function_count))
+        for (const auto& fn : functions())
             if (access.globals.contains(fn.name)) schema["functions"][fn.name] = signature(fn);
-        for (const auto& t : std::span(view->types, view->type_count)) {
+        for (const auto& t : all_types()) {
             auto policy = access.objects.find(t.name);
             if (policy == access.objects.end()) continue;
             auto& row = schema["types"][t.name];
@@ -121,16 +89,10 @@ struct Snapshot {
 // The FIFO worker owns one session per document. No native handle is accepted from JS.
 struct Session : Snapshot {
     using Snapshot::Snapshot;
-    std::map<uint64_t, reflection_value> refs;
+    std::map<uint64_t, Binding::OwnedValue> refs;
     inline static std::atomic<uint64_t> next{1};
 
-    void drop(uint64_t key) {
-        abi.release(refs.at(key).handle);
-        refs.erase(key);
-    }
-    ~Session() {
-        while (!refs.empty()) drop(refs.begin()->first);
-    }
+    void drop(uint64_t key) { refs.erase(key); }
 };
 
 template<class T>
@@ -142,43 +104,11 @@ T integer(const std::string& text) {
     return value;
 }
 
-reflection_value string_value(const std::string& text) {
-    reflection_value v{VALUE_STRING};
-    v.text = text.data();
-    v.text_size = text.size();
-    return v;
-}
-
-// Borrow results until all projections and nested field replacements have finished.
-struct Call {
+struct Call : Binding::Frame {
     Session& session;
-    using Result = std::unique_ptr<const reflection_result, decltype(reflection_api::release_result)>;
-    std::vector<Result> results;
-    std::deque<std::vector<reflection_value>> buffers;
     std::map<std::vector<Lookup>, reflection_value> resolved;
 
-    reflection_value run(auto operation) {
-        const reflection_result* raw = nullptr;
-        auto status = operation(&raw);
-        Result result(raw, session.abi.release_result);
-        require(status == ABI_OK && raw, raw && raw->error ? raw->error : "Reflection call failed");
-        results.push_back(std::move(result));
-        return raw->value;
-    }
-
-    reflection_value invoke(const reflection_function& fn, uint64_t handle = 0,
-                            std::span<const reflection_value> args = {}) {
-        return run([&](auto out) { return fn.invoke(&fn, handle, args.data(), args.size(), out); });
-    }
-
-    reflection_value get(const reflection_member& field, reflection_value obj) {
-        return run([&](auto out) { return field.get(&field, obj.handle, out); });
-    }
-
-    reflection_value set(const reflection_member& field, reflection_value obj, reflection_value v) {
-        require(field.set != nullptr, "Read-only member");
-        return run([&](auto out) { return field.set(&field, obj.handle, &v, out); });
-    }
+    explicit Call(Session& owner) : Binding::Frame(owner), session(owner) {}
 
     reflection_value input(reflection_id id, const Data& data, reflection_value current = {}) {
         const auto& t = session.type(id);
@@ -193,17 +123,12 @@ struct Call {
         if (t.kind == REFLECTION_LIST || t.kind == REFLECTION_MAP) {
             bool map = t.kind == REFLECTION_MAP;
             require(map ? data.is_object() : data.is_array());
-            v.type = map ? VALUE_MAP : VALUE_LIST;
-            v.count = data.size();
-            auto& items = buffers.emplace_back();
-            auto& keys = buffers.emplace_back();
-            for (const auto& [key, item] : data.items()) {
-                if (map) keys.push_back(string_value(key));
-                items.push_back(input(t.underlying_type, item));
-            }
-            v.items = items.data();
-            v.keys = keys.data();
-            return v;
+            return collection(map, [&](auto& items, auto& keys) {
+                for (const auto& [key, item] : data.items()) {
+                    if (map) keys.push_back(string_value(key));
+                    items.push_back(input(t.underlying_type, item));
+                }
+            });
         }
         if (t.kind == REFLECTION_STRUCTURE) {
             bool tuple = session.access.tuples.contains(t.name);
@@ -266,33 +191,34 @@ struct Call {
         for (const auto& key : fields) property(*t, key.get_ref<const std::string&>());
     }
 
-    Data output(reflection_value v, const Data& fields = nullptr) {
-        switch (v.type) {
-            case VALUE_NULL:
-            case VALUE_VOID: return nullptr;
-            case VALUE_BOOL: return v.scalar.boolean != 0;
-            case VALUE_INT: {
-                auto n = v.scalar.integer;
-                if (n < -int64_t(safe_integer) || n > int64_t(safe_integer)) return {{"$int", std::to_string(n)}};
-                return n;
-            }
-            case VALUE_UINT:
-                if (v.scalar.unsigned_integer > safe_integer) return {{"$int", std::to_string(v.scalar.unsigned_integer)}};
-                return v.scalar.unsigned_integer;
-            case VALUE_DOUBLE: return v.scalar.number;
-            case VALUE_STRING: return std::string(v.text ? v.text : "", v.text_size);
-            case VALUE_LIST: {
-                auto list = Data::array();
-                for (const auto& item : std::span(v.items, v.count)) list.push_back(output(item, fields));
-                return list;
-            }
-            case VALUE_MAP: {
-                auto map = Data::object();
-                for (size_t i = 0; i < v.count; ++i)
-                    map[std::string(v.keys[i].text, v.keys[i].text_size)] = output(v.items[i]);
-                return map;
-            }
+    struct Output {
+        using Value = Data;
+        Call& call;
+        const Data& fields;
+
+        static Data null() { return nullptr; }
+        static Data scalar(bool value) { return value; }
+        static Data scalar(double value) { return value; }
+        static Data scalar(int64_t n) {
+            if (n < -int64_t(safe_integer) || n > int64_t(safe_integer)) return {{"$int", std::to_string(n)}};
+            return n;
         }
+        static Data scalar(uint64_t n) {
+            if (n > safe_integer) return {{"$int", std::to_string(n)}};
+            return n;
+        }
+        static std::string text(const char* data, size_t size) { return std::string(data, size); }
+        static Data list() { return Data::array(); }
+        static Data map() { return Data::object(); }
+        static void append(Data& list, Data item) { list.push_back(std::move(item)); }
+        Data reflected(const reflection_value& v) const { return call.reflected(v, fields); }
+    };
+
+    Data output(const reflection_value& v, const Data& fields = nullptr) {
+        return Binding::project(v, Output{*this, fields});
+    }
+
+    Data reflected(const reflection_value& v, const Data& fields) {
         const auto& t = session.type(v.type_id);
         if (v.type == VALUE_ENUM) {
             for (const auto& item : std::span(t.values, t.value_count))
@@ -320,11 +246,7 @@ struct Call {
         }
         require(session.refs.size() < 2048, "Release unused references or select fields");
         auto key = Session::next++;
-        auto& ref = session.refs.emplace(key, v).first->second;
-        if (session.abi.retain(v.handle, &ref.handle) != ABI_OK) {
-            session.refs.erase(key);
-            throw std::runtime_error("Object expired");
-        }
+        session.refs.try_emplace(key, session.abi, v);
         return {{"$ref", std::to_string(key)}, {"$type", t.name}};
     }
 
@@ -333,9 +255,9 @@ struct Call {
         if (data.contains("$ref")) {
             auto key = integer<uint64_t>(data.at("$ref").get_ref<const std::string&>());
             auto it = session.refs.find(key);
-            require(it != session.refs.end() && data.at("$type") == session.type(it->second.type_id).name,
+            require(it != session.refs.end() && data.at("$type") == session.type(it->second.value.type_id).name,
                     "Unknown or released reference");
-            return it->second;
+            return it->second.value;
         }
         require(session.access.resolve != nullptr, "Object reference required");
         auto path = session.access.resolve(data);
@@ -380,21 +302,14 @@ struct Call {
             check_fields(fn.return_type, fields);
             const auto args = params.value("args", Data::array());
             const auto kwargs = params.value("kwargs", Data::object());
-            require(args.is_array() && kwargs.is_object() && args.size() <= fn.parameter_count);
-            size_t used = 0;
-            std::vector<reflection_value> values(fn.parameter_count);
-            for (size_t i = 0; i < values.size(); ++i) {
-                const auto& p = fn.parameters[i];
-                if (i < args.size()) values[i] = input(p.type, args[i]);
-                else if (kwargs.contains(p.name)) {
-                    values[i] = input(p.type, kwargs.at(p.name));
-                    ++used;
-                } else {
-                    require(p.default_value.type != VALUE_MISSING, "Missing argument");
-                    values[i].type = VALUE_MISSING;
-                }
-            }
-            require(used == kwargs.size(), "Duplicate or unknown argument");
+            require(args.is_array() && kwargs.is_object());
+            // JS exposes only the typed portion of a variadic signature.
+            if (fn.is_variadic) require(args.size() <= fn.parameter_count, "Untyped JS arguments are unsupported");
+            std::vector<std::string> keywords;
+            for (auto it = kwargs.begin(); it != kwargs.end(); ++it) keywords.push_back(it.key());
+            auto values = Binding::bind_arguments(fn, args.size(), keywords,
+                [&](reflection_id id, size_t i) { return input(id, args[i]); },
+                [&](reflection_id id, const std::string& key) { return input(id, kwargs.at(key)); });
             resolved.clear();
             return output(invoke(fn, obj.handle, values), fields);
         }
@@ -430,9 +345,6 @@ struct Call {
 }  // namespace
 
 ScriptBinding bind_reflection(const reflection_api& api, Policy policy) {
-    require(api.header.version == ABI_VERSION && api.header.size >= sizeof(reflection_api) &&
-            api.acquire_snapshot && api.release_snapshot && api.release_result && api.retain && api.release,
-            "Invalid reflection API");
     return [session = std::make_shared<Session>(api, std::move(policy))](std::string_view op, const Data& params) {
         auto first = Session::next.load();
         try {

@@ -4,6 +4,8 @@
 #include <services/reflection/registry.h>
 
 #include <cstdio>
+#include <map>
+#include <optional>
 #include <stdexcept>
 
 namespace {
@@ -43,6 +45,12 @@ int main() try {
         if (id != 7) throw std::runtime_error("unknown counter");
         return Reflection::runtime_registry().observe(std::weak_ptr(counter));
     }).param("id");
+    registry.function("sum", +[](int a, int b) { return a + b; }).param("a").param("b", 10);
+    registry.function("mix", +[](int a, int b) { return a + b; }).param("a", 8).param("b");
+    using Groups = std::map<std::string, std::vector<std::optional<int>>>;
+    registry.function("groups", +[](Groups groups) { return groups; }).param("groups");
+    registry.function("maybe", +[](std::optional<int> n) { return n; })
+        .param("n", Reflection::Value(std::optional<int>{7}));
     auto owner = Reflection::runtime_registry().commit(std::move(registry));
     check(owner.ok());
     const auto& api = *Reflection::api(ABI_VERSION);
@@ -54,9 +62,21 @@ int main() try {
     denied([&] { empty("invoke", lookup); });
 
     Policy policy;
-    policy.globals = {"lookup"};
+    policy.globals = {"lookup", "sum", "mix", "groups", "maybe"};
     policy.objects["Counter"].properties = {"value"};
     auto limited = bind_reflection(api, policy);
+    check(limited("invoke", {{"name", "sum"}, {"kwargs", {{"b", 3}, {"a", 4}}}}) == 7);
+    check(limited("invoke", {{"name", "sum"}, {"args", {3}}}) == 13);
+    check(limited("invoke", {{"name", "mix"}, {"kwargs", {{"b", 3}}}}) == 11);
+    denied([&] { limited("invoke", {{"name", "sum"}}); });
+    denied([&] { limited("invoke", {{"name", "sum"}, {"args", {1, 2, 3}}}); });
+    denied([&] { limited("invoke", {{"name", "sum"}, {"args", {1}}, {"kwargs", {{"a", 2}}}}); });
+    denied([&] { limited("invoke", {{"name", "sum"}, {"args", {1}}, {"kwargs", {{"x", 2}}}}); });
+    const Data groups = {{"rows", {1, nullptr, 0}}, {"empty", Data::array()}};
+    check(limited("invoke", {{"name", "groups"}, {"kwargs", {{"groups", groups}}}}) == groups);
+    check(limited("invoke", {{"name", "maybe"}}) == 7);
+    check(limited("invoke", {{"name", "maybe"}, {"args", {nullptr}}}).is_null());
+    check(limited("invoke", {{"name", "maybe"}, {"args", {0}}}) == 0);
     auto ref = limited("invoke", lookup);
     const Data read = {{"target", ref}, {"name", "value"}};
     check(limited("get", read) == 3);
