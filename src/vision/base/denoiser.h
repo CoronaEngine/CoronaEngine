@@ -6,7 +6,6 @@
 
 #include "dsl/dsl.h"
 #include "node.h"
-#include "window/GUI/widgets.h"
 #include "sensor/frame_buffer.h"
 #include "sensor/light_field_types.h"
 #include "base/using.h"
@@ -113,7 +112,7 @@ struct LightFieldDenoiseInput : RealTimeDenoiseInput {
     [[nodiscard]] float z_ref() const noexcept { return geometry.d_f; }
 };
 
-class Denoiser : public Node, public GUIRenderable {
+class Denoiser : public Node {
 public:
     using Desc = DenoiserDesc;
 
@@ -128,12 +127,6 @@ public:
 
     /// Cached resources still need resize/scene recompilation while disabled.
     [[nodiscard]] virtual bool has_prepared_resources() const noexcept { return false; }
-
-    bool render_UI(Widgets *widgets) noexcept override {
-        return widgets->use_folding_header(ocarina::format("{} denoiser", impl_type().data()), [&] {
-            render_sub_UI(widgets);
-        });
-    }
 
     /// for real time denoise
     virtual CommandBatch dispatch(RealTimeDenoiseInput &input) noexcept {

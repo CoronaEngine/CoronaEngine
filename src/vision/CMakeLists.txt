@@ -97,7 +97,6 @@ function(vision_add_builtin_nodes)
     target_link_libraries(${ARG_TARGET} PRIVATE
             corona-gpu-runtime
             Horizon::ocarina-include
-            vision-UI
             vision-ext
             vision-math
             ${ARG_DEPENDENCE})
@@ -109,7 +108,6 @@ endfunction()
 # (see build_tools/cmake/corona_third_party.cmake). Do not re-declare here.
 
 add_subdirectory(ext)
-add_subdirectory(UI)
 add_subdirectory(paper_rendering)
 add_subdirectory(base)
 target_link_libraries(vision-base PRIVATE corona-paper-rendering)

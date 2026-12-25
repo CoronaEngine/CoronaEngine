@@ -7,7 +7,6 @@
 #include "interactive_runtime_switches.h"
 #include "base/sensor/photosensory.h"
 #include "base/color/spectrum.h"
-#include "window/GUI/window.h"
 #include <memory>
 
 namespace vision {
@@ -17,10 +16,6 @@ namespace {
 
 [[nodiscard]] bool output_requires_gamma(const OutputDesc &desc) noexcept {
     return !(desc.fn.ends_with("exr") || desc.fn.ends_with("hdr"));
-}
-
-[[nodiscard]] bool should_gamma_correct_for_display(const OutputDesc &desc, const Window *window) noexcept {
-    return window != nullptr || output_requires_gamma(desc);
 }
 
 }// namespace
@@ -190,26 +185,6 @@ void Pipeline::prepare(bool allocate_framebuffer_pixels) noexcept {
     } else {
         renderer().frame_buffer()->prepare(false);
     }
-}
-
-void Pipeline::on_touch(ocarina::uint2 pos) noexcept {
-    Env::debugger().set_lower(pos);
-    auto *fb = renderer_.frame_buffer();
-    auto &buffer = fb->hit_buffer();
-    stream_ << fb->compute_hit(0, pos);
-    stream_ << fb->hit_buffer().download(0, 1);
-    stream_ << synchronize() << commit();
-    TriangleHit hit = buffer[0];
-    mark_selected(hit);
-}
-
-void Pipeline::mark_selected(TriangleHit hit) noexcept {
-    if (hit.is_miss()) {
-        ui().set_cur_node(scene_view_.light_manager().env_light());
-        return;
-    }
-    ShapeInstance *instance = scene_view_.get_instance(hit.inst_id);
-    ui().set_cur_node(instance);
 }
 
 void Pipeline::register_encoded_object(vision::EncodedObject *object) noexcept {
@@ -414,7 +389,7 @@ void Pipeline::upload_data() noexcept {
 
 void Pipeline::commit_command() noexcept {
     activate_global_context();
-    if (!linear_display_only_ && should_gamma_correct_for_display(output_desc_, window_) &&
+    if (!linear_display_only_ && output_requires_gamma(output_desc_) &&
         frame_buffer()->view_texture().valid()) {
         integrator()->submit_display_pass(stream_, renderer().frame_buffer()->gamma_correct());
     }
@@ -423,7 +398,7 @@ void Pipeline::commit_command() noexcept {
 }
 
 void Pipeline::display_linear(double dt) noexcept {
-    linear_display_only_ = !window_ && !need_save_ && !output_desc_.spp &&
+    linear_display_only_ = !need_save_ && !output_desc_.spp &&
                            !frame_buffer()->has_custom_post_processing();
     display(dt);
     linear_display_only_ = false;
@@ -462,21 +437,8 @@ void Pipeline::display(double dt) noexcept {
 #endif
 }
 
-void Pipeline::final_picture(const OutputDesc &desc, float4 *data) noexcept {
-    bool gamma = output_requires_gamma(desc);
-    if (window_ != nullptr) {
-        window_->download_background(data);
-    } else {
-        frame_buffer()->download_final_picture(data);
-    }
-    if (!gamma && should_gamma_correct_for_display(desc, window_)) {
-        auto func = [](float4 *ptr, size_t num) {
-            for (size_t i = 0; i < num; ++i) {
-                ptr[i] = srgb_to_linear(ptr[i]);
-            }
-        };
-        func(data, pixel_num());
-    }
+void Pipeline::final_picture(const OutputDesc &, float4 *data) noexcept {
+    frame_buffer()->download_final_picture(data);
 }
 
 }// namespace vision

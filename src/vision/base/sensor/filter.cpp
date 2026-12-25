@@ -3,7 +3,6 @@
 //
 
 #include "filter.h"
-#include "window/GUI/widgets.h"
 #include "base/mgr/pipeline.h"
 
 namespace vision {
@@ -26,18 +25,6 @@ vector<float> Filter::discretize(ocarina::uint width) const noexcept {
     std::transform(ret.begin(), ret.end(), ret.begin(), [&](float x) {
         return x / sum;
     });
-    return ret;
-}
-
-bool Filter::render_UI(Widgets *widgets) noexcept {
-    bool ret = widgets->use_tree(
-        ocarina::format("{} filter", impl_type().data()),
-        [&] {
-            float2 &r = radius_.hv();
-            changed_ |= widgets->drag_float("radius", addressof(r.x), 0.1, 0.001f, 10);
-            r.y = r.x;
-            render_sub_UI(widgets);
-        });
     return ret;
 }
 

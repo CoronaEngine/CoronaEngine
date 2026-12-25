@@ -33,14 +33,6 @@ void LightManager::remove_light(vision::TLight light) noexcept {
     }
 }
 
-bool LightManager::render_UI(Widgets *widgets) noexcept {
-    bool open = widgets->use_folding_header("lights", [&] {
-        render_sub_UI(widgets);
-        lights().render_UI(widgets);
-    });
-    return open;
-}
-
 void LightManager::init(const vector<vision::LightDesc> &light_descs) noexcept {
     for (const LightDesc &light_desc : light_descs) {
         TLight light = Light::create_root(light_desc);

@@ -63,10 +63,6 @@ public:
         }
     }
 
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        changed_ |= widgets->drag_float("sigma", &sigma_, 0.01, 0.1, 20);
-        check_rebuild(changed_);
-    }
     [[nodiscard]] float evaluate(ocarina::float2 p) const noexcept override {
         float vx = gaussian<H>(p.x, 0, sigma_) - exp_x_;
         float vy = gaussian<H>(p.y, 0, sigma_) - exp_y_;
@@ -83,10 +79,6 @@ public:
     explicit LanczosSincFilter(const FilterDesc &desc)
         : FittedCurveFilter(desc),
           tau_(desc["tau"].as_float(3.f)) {}
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        changed_ |= widgets->drag_float("tau", &tau_, 0.01, 0.01, 9);
-        check_rebuild(changed_);
-    }
     VS_MAKE_PLUGIN_NAME_FUNC_(sinc)
     [[nodiscard]] float evaluate(ocarina::float2 p) const noexcept override {
         return windowed_sinc<H>(p.x, radius_.hv().x, tau_) *
@@ -106,11 +98,6 @@ public:
           b_(desc["b"].as_float(1.f / 3.f)),
           c_(desc["c"].as_float(1.f / 3.f)) {}
     VS_MAKE_PLUGIN_NAME_FUNC_(mitchell)
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        changed_ |= widgets->drag_float("b", &b_, 0.01, 0.01, 5);
-        changed_ |= widgets->drag_float("c", &c_, 0.01, 0.01, 5);
-        check_rebuild(changed_);
-    }
     [[nodiscard]] float mitchell_1d(float x) const {
         x = ocarina::abs(x);
         if (x <= 1)

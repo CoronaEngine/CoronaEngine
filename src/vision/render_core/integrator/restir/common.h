@@ -87,7 +87,7 @@ namespace vision {
     return film - motion;
 }
 
-class ReSTIR : public Toolkit, public RenderEnv, public GUI {
+class ReSTIR : public Toolkit, public RenderEnv, public DirtyTrackable {
 protected:
     SpatialResamplingParam spatial_{};
     TemporalResamplingParam temporal_{};

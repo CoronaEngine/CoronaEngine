@@ -31,27 +31,6 @@ Photosensory::Photosensory(const SensorDesc &desc)
     }
 }
 
-void Photosensory::render_sub_UI(Widgets *widgets) noexcept {
-    if (medium_id_.hv() != InvalidUI32) {
-        auto &mediums = scene().mediums();
-        if (medium_id_.hv() < mediums.size()) {
-            auto medium = mediums[medium_id_.hv()];
-            medium->render_UI(widgets);
-        }
-    }
-}
-
-bool Photosensory::render_UI(Widgets *widgets) noexcept {
-    bool open = widgets->use_folding_header(
-        ocarina::format("{} camera", impl_type().data()),
-        [&] {
-            widgets->text("type: %s", impl_type().data());
-            render_sub_UI(widgets);
-        });
-    filter_.render_UI(widgets);
-    return open;
-}
-
 void Photosensory::prepare() noexcept {
     filter_->prepare();
 }

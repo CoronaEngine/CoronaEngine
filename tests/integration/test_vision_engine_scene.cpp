@@ -1346,7 +1346,7 @@ struct VisionEngineSceneTest {
                        "display consumer must observe the resolved alpha");
             }
         }
-        // Exercise the same GPU hit query as Pipeline::on_touch on the displayed scene.
+        // Check GPU picking against the displayed scene.
         const auto pick_center = [&] {
             auto* fb = pipeline.frame_buffer();
             auto& hits = fb->hit_buffer();

@@ -11,14 +11,8 @@
 #include "core/image/image.h"
 #include "image_pool.h"
 #include "base/sensor/frame_buffer.h"
-#include "pipeline_ui.h"
-#include "UI/GUI.h"
 #include "base/using.h"
 #include "core/util/switch_profile.h"
-
-namespace vision {
-class Window;
-}
 
 namespace vision {
 class Spectrum;
@@ -64,12 +58,9 @@ protected:
     float3 light_world_center_{};
     float light_world_radius_{};
 
-    vision::Window *window_{};
-
     mutable double delta_time_{};
     mutable double total_time_{};
 
-    PipelineUI ui_{this};
     mutable vector<UP<ocarina::ShaderBase>> shaders_;
     vector<EncodedObject *> encoded_objects;
 
@@ -107,16 +98,12 @@ public:
     [[nodiscard]] bool has_view_context(uint64_t view_id) const noexcept {
         return view_contexts_.contains(view_id);
     }
-    void on_touch(uint2 pos) noexcept;
-    void mark_selected(TriangleHit hit) noexcept;
     void register_encoded_object(EncodedObject *object) noexcept;
     void deregister_encoded_object(EncodedObject *object) noexcept;
     void offline_rendering() noexcept;
     void save_result() noexcept;
     void check_and_save() noexcept;
-    OC_MAKE_MEMBER_SETTER(window)
-    OC_MAKE_MEMBER_GETTER(ui,&)
-    VS_MAKE_GUI_STATUS_FUNC(Node, scene_view_, renderer_)
+    VS_TRACK_CHANGES(Node, scene_view_, renderer_)
     /// virtual function start
     virtual void init_project(const ProjectDesc &project_desc) {
         ocarina::switch_profile::Scope profile{"scene.init_project", "scene"};
@@ -170,9 +157,6 @@ public:
     void set_output_save_exit(bool save_exit) noexcept { output_desc_.save_exit = save_exit; }
     void set_output_denoise(bool denoise) noexcept;
     void set_output_fn(string fn) noexcept { output_desc_.fn = std::move(fn); }
-    void render_scene_ui(Widgets *widgets) noexcept { scene_view_.render_UI(widgets); }
-    void render_renderer_ui(Widgets *widgets) noexcept { renderer_.render_UI(widgets); }
-    void render_framebuffer_ui(Widgets *widgets) noexcept { frame_buffer()->render_UI(widgets); }
     [[nodiscard]] GeometryStats geometry_stats() const noexcept {
         return {
             .triangle_num = static_cast<uint>(geometry().accel().triangle_num()),

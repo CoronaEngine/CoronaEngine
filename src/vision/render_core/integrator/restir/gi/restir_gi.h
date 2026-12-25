@@ -190,8 +190,6 @@ public:
     }
     [[nodiscard]] vector<float4> download_radiance() const noexcept;
     void download_storage(vector<GISample> &samples, vector<GIReservoir> &reservoirs) const noexcept;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     void compile(bool refresh_lighting = false) noexcept;
     [[nodiscard]] const char *backend_incompatibility() const noexcept {
         return backend_error_.empty() ? nullptr : backend_error_.c_str();

@@ -7,7 +7,6 @@
 #include <utility>
 #include "base/import/param_schema.h"
 #include "base/mgr/pipeline.h"
-#include "window/GUI/widgets.h"
 
 namespace vision {
 
@@ -139,20 +138,6 @@ bool SlotsShaderNode::has_changed() noexcept {
            });
 }
 
-bool SlotsShaderNode::render_UI(Widgets *widgets) noexcept {
-    render_sub_UI(widgets);
-    bool ret = widgets->use_tree(ocarina::format("{} detail", name_), [&] {
-        for_each_slot([&](ShaderNodeSlot &slot) {
-            slot.render_UI(widgets);
-        });
-    });
-    return ret;
-}
-
-void SlotsShaderNode::render_sub_UI(Widgets *widgets) noexcept {
-    ShaderNode::render_sub_UI(widgets);
-}
-
 ///#region SlotBase
 SlotBase::SlotBase(int, std::string channels, AttrTag attr_tag)
     : dim_(channels.size()),
@@ -224,25 +209,6 @@ void ShaderNodeSlot::reset_status() noexcept {
 bool ShaderNodeSlot::has_changed() noexcept {
     if (node_) {
         return node_->has_changed();
-    }
-    return false;
-}
-
-void ShaderNodeSlot::render_sub_UI(Widgets *widgets) noexcept {
-    if (node_) {
-        node_->render_sub_UI(widgets);
-    }
-}
-
-bool ShaderNodeSlot::render_UI(Widgets *widgets) noexcept {
-    if (node_) {
-        if (!output_key_.empty()) {
-            widgets->text(ocarina::format("{} output key: {}", attr_name_, output_key_));
-        }
-        if (!attr_name_.empty()) {
-            node_->set_name(attr_name_);
-        }
-        return node_->render_UI_by_tag(widgets, attr_tag_);
     }
     return false;
 }

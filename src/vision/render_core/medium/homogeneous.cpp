@@ -36,13 +36,6 @@ public:
         return sigma_t_sp.map([&](Float sigma) { return homogeneous_transmittance(sigma, t); });
     }
 
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        Medium::render_sub_UI(widgets);
-        changed_ |= widgets->drag_float3("sigma_a", addressof(sigma_a_.hv()), 0.1, 0);
-        changed_ |= widgets->drag_float3("sigma_s", addressof(sigma_s_.hv()), 0.1, 0);
-        changed_ |= widgets->drag_float("g", addressof(g_.hv()), 0.01, -g_clamp, g_clamp);
-    }
-
     [[nodiscard]] SampledSpectrum Tr(const RayVar &ray, const SampledWavelengths &swl,
                                      TSampler &sampler) const noexcept override {
         return Tr(medium_world_distance(ray->t_max(), length(ray->direction())), swl);

@@ -26,7 +26,7 @@ struct FilterSample {
 //        ]
 //    }
 //}
-class Filter : public Node, public GUIRenderable, public Encodable {
+class Filter : public Node, public Encodable {
 public:
     using Desc = FilterDesc;
 
@@ -41,7 +41,6 @@ public:
     OC_ENCODABLE_FUNC(Encodable, radius_)
     //todo rebuild function for FittedCurveFilter
     virtual void rebuild() noexcept {}
-    bool render_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] virtual FilterSample sample(Float2 u) const noexcept = 0;
     [[nodiscard]] virtual float evaluate(float2 p) const noexcept = 0;
     [[nodiscard]] vector<float> discretize(uint width) const noexcept;
@@ -55,6 +54,6 @@ public:
     }
 };
 
-using TFilter = TObjectUI<vision::Filter>;
+using TFilter = TObject<vision::Filter>;
 
 }// namespace vision

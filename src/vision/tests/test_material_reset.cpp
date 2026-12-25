@@ -103,7 +103,7 @@ constexpr const char *kPrincipledJson = R"json(
 }
 )json";
 
-float3 evaluate_material(Device &device, PolymorphicGUI<SP<Material>> &material_set, uint material_id) {
+float3 evaluate_material(Device &device, TrackedPolymorphic<SP<Material>> &material_set, uint material_id) {
     Stream stream = device.create_stream();
     GpuBuffer<float3> buffer = device.create_buffer<float3>(1u, "test_material_reset_result");
 

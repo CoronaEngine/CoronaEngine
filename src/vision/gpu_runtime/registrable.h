@@ -156,7 +156,7 @@ public:
     }
 };
 
-// The visualizer appends through a bindless byte view. Horizon's CountedBuffer
+// Append through a bindless byte view. Horizon's CountedBuffer
 // reserves the final word for its bounded atomic counter.
 template<typename T>
 class RegistrableCountedBuffer : public Registrable {
@@ -167,7 +167,7 @@ class RegistrableCountedBuffer : public Registrable {
 public:
     void allocate(Device &device, GpuBindlessArray &array, uint capacity, const string &name) {
         if (capacity > (UINT32_MAX - sizeof(uint)) / sizeof(T))
-            throw std::length_error("Visualizer list exceeds Horizon's byte range");
+            throw std::length_error("Counted buffer exceeds Horizon's byte range");
         set_bindless_array(array);
         storage_ = device.create_buffer<uint>(capacity * words_per_item + 1u, name);
         bind_buffer(storage_, capacity);
@@ -191,7 +191,7 @@ public:
         stream << storage_.download(words.data()) << synchronize() << commit();
         const uint count = words.back();
         if (count > (words.size() - 1u) / words_per_item)
-            throw std::out_of_range("Visualizer counter exceeds payload capacity");
+            throw std::out_of_range("Counted buffer count exceeds payload capacity");
         vector<T> result(count);
         if (count) std::memcpy(result.data(), words.data(), count * sizeof(T));
         return result;

@@ -9,17 +9,6 @@
 namespace vision {
 
 template<typename T>
-bool TRegistry<T>::render_UI(Widgets *widgets) noexcept {
-    bool open = widgets->use_folding_header(UI_title().data(), [&] {
-        render_sub_UI(widgets);
-        uint type_num = elements().topology_num();
-        widgets->text(ocarina::format("type num is {}", type_num));
-        elements().render_UI(widgets);
-    });
-    return open;
-}
-
-template<typename T>
 void TRegistry<T>::push_back(SP<element_ty> element) noexcept {
     elements_.push_back(ocarina::move(element));
 }
@@ -96,7 +85,6 @@ bool MaterialRegistry::has_dispersive() const noexcept {
                        });
 }
 
-
 namespace registry_detail {
 [[nodiscard]] std::string second_to_time(double f_total_seconds) {
     int total_seconds = floor(f_total_seconds);
@@ -127,12 +115,6 @@ namespace registry_detail {
     return oss.str();
 }
 }// namespace registry_detail
-
-void MaterialRegistry::render_sub_UI(Widgets *widgets) noexcept {
-    widgets->check_box("flatten lobes", addressof(flatten_lobes_));
-    widgets->check_box("individual ns", addressof(individual_ns_));
-    TRegistry<Material>::render_sub_UI(widgets);
-}
 
 void MaterialRegistry::precompute_albedo() noexcept {
     vector<PrecomputedLobeTable> configs;
@@ -172,11 +154,6 @@ OC_MAKE_INSTANCE_FUNC_DEF(MediumRegistry, s_medium_registry)
 
 bool MediumRegistry::process_mediums() const noexcept {
     return process_mediums_ && !elements_.empty();
-}
-
-void MediumRegistry::render_sub_UI(Widgets *widgets) noexcept {
-    widgets->check_box("process_mediums_", addressof(process_mediums_));
-    TRegistry<Medium>::render_sub_UI(widgets);
 }
 
 void MediumRegistry::load_mediums(const MediumsDesc &md) noexcept {

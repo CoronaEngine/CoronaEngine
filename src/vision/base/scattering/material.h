@@ -141,7 +141,7 @@ struct PrecomputedLobeTable {
         evaluator.link(std::move(lobe));                                                  \
     }
 
-class Material : public Node, public GUIRenderable, public Encodable, public ShaderGraph {
+class Material : public Node, public Encodable, public ShaderGraph {
 public:
     using Evaluator = MaterialEvaluator;
     virtual void _build_evaluator(Evaluator &evaluator, const Interaction &it,
@@ -236,9 +236,6 @@ public:
     [[nodiscard]] static SP<Material> create_root(const Desc &desc) noexcept;
     OC_MAKE_MEMBER_GETTER_SETTER(index, )
     [[nodiscard]] virtual bool is_dispersive() const noexcept { return false; }
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
-
     void initialize_(const vision::NodeDesc &node_desc) noexcept override;
     void initialize_root(const Desc &desc) noexcept;
     void initialize_attached(const SP<ShaderGraph> &graph, const Desc &desc) noexcept;
@@ -255,7 +252,7 @@ public:
     [[nodiscard]] uint cal_offset(ocarina::uint prev_size) const noexcept override;
     ///#endregion
 
-    ///#region GUI
+    ///#region Change tracking
     void reset_status() noexcept override;
     bool has_changed() noexcept override;
     ///#endregion

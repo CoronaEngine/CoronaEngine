@@ -88,7 +88,6 @@ public:
     [[nodiscard]] bool enabled() noexcept override { return enabled_; }
     [[nodiscard]] bool has_prepared_resources() const noexcept override { return filter_->resolution().x != 0u; }
     [[nodiscard]] CommandBatch dispatch(RealTimeDenoiseInput &input) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] string_view impl_type() const noexcept override { return "ReBLUR"; }
     [[nodiscard]] string_view category() const noexcept override { return "denoiser"; }
     [[nodiscard]] bool requires_lobe_signals() const noexcept override { return true; }

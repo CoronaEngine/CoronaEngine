@@ -7,18 +7,4 @@
 
 namespace vision {
 
-bool Medium::render_UI(Widgets *widgets) noexcept {
-    string label = format("{} {} medium: {}, type_index: {}",
-                          index_, impl_type().data(),
-                          name_.c_str(), MediumRegistry::instance().elements().topology_index(this));
-    bool open = widgets->use_tree(label, [&] {
-        render_sub_UI(widgets);
-    });
-    return open;
-}
-
-void Medium::render_sub_UI(Widgets *widgets) noexcept {
-    changed_ |= widgets->drag_float("scale", addressof(scale_.hv()), 0.01f, 0);
-}
-
 }// namespace vision

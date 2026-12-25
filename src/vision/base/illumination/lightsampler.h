@@ -11,7 +11,6 @@
 #include "light.h"
 #include "math/warp.h"
 #include "base/scattering/interaction.h"
-#include "UI/polymorphic.h"
 #include "base/using.h"
 
 namespace vision {
@@ -24,7 +23,7 @@ struct SampledLight {
 class Sampler;
 class LightManager;
 
-class LightSampler : public Node, public GUIRenderable {
+class LightSampler : public Node {
 public:
     using Desc = LightSamplerDesc;
 
@@ -44,7 +43,6 @@ public:
     virtual void prepare(GpuBindlessArray &bindless_array, Device &device) noexcept;
     void prepare() noexcept override;
     void update_device_data() const noexcept;
-    bool render_UI(Widgets *widgets) noexcept override;
     template<typename... Args>
     void set_mode(Args &&...args) noexcept { lights().set_mode(OC_FORWARD(args)...); }
     [[nodiscard]] float env_prob() const noexcept {
@@ -53,8 +51,8 @@ public:
     [[nodiscard]] const Environment *env_light() const noexcept;
     [[nodiscard]] Environment *env_light() noexcept;
     [[nodiscard]] uint env_index() const noexcept;
-    [[nodiscard]] const PolymorphicGUI<TLight> &lights() const noexcept;
-    [[nodiscard]] PolymorphicGUI<TLight> &lights() noexcept;
+    [[nodiscard]] const TrackedPolymorphic<TLight> &lights() const noexcept;
+    [[nodiscard]] TrackedPolymorphic<TLight> &lights() noexcept;
     [[nodiscard]] uint light_num() const noexcept { return lights().size(); }
     [[nodiscard]] uint punctual_light_num() const noexcept { return light_num() - environment_light_num(); }
     [[nodiscard]] uint environment_light_num() const noexcept { return static_cast<int>(bool(env_light())); }

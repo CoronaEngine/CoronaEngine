@@ -503,7 +503,7 @@ public:
                        res.x, res.y,
                        pixel_dispatch_dim().x, pixel_dispatch_dim().y,
                        subpixel_dispatch_dim().x, subpixel_dispatch_dim().y);
-        // Treat GUI resolution change as the final pixel resolution.
+        // Treat resolution change as the final pixel resolution.
         lenticular_.res_w = static_cast<float>(res.x);
         lenticular_.res_h = static_cast<float>(res.y);
         // The focal plane must match the final interlaced output/display panel.
@@ -732,43 +732,6 @@ public:
     /// Get output resolution (pixel resolution, not subpixel)
     [[nodiscard]] uint2 output_resolution() const noexcept {
         return make_uint2(lenticular_.res_w, lenticular_.res_h);
-    }
-
-    // ========== UI ==========
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        FrameBuffer::render_sub_UI(widgets);
-        widgets->use_tree("LightField FrameBuffer", [&] {
-            // Lenticular parameters
-            widgets->use_tree("Lenticular Params", [&] {
-                changed_ |= widgets->drag_float("pe", &lenticular_.pe, 0.01f, 1.f, 100.f);
-                changed_ |= widgets->drag_float("angle", &lenticular_.angle, 0.001f, 0.f, 1.57f);
-                changed_ |= widgets->drag_float("offset", &lenticular_.offset, 0.1f, 0.f, 50.f);
-            });
-
-            // Geometry parameters
-            widgets->use_tree("Geometry", [&] {
-                changed_ |= widgets->drag_float("d_f", &geometry_.d_f, 0.1f, 1.f, 100.f);
-                changed_ |= widgets->drag_float("fov_h_deg", &geometry_.fov_h_deg, 1.f, 10.f, 120.f);
-                changed_ |= widgets->drag_float("aspect", &geometry_.aspect, 0.01f, 0.5f, 3.f);
-                changed_ |= widgets->drag_float("array_angle_deg", &geometry_.array_angle_deg, 1.f, 5.f, 90.f);
-
-                // Display derived parameters
-                widgets->text(ocarina::format("W_f: {:.3f}", geometry_.W_f));
-                widgets->text(ocarina::format("H_f: {:.3f}", geometry_.H_f));
-            });
-
-            // Statistics
-            widgets->use_tree("Stats", [&] {
-                widgets->text(ocarina::format("Pixels: {}x{} = {}",
-                                              lenticular_.res_w, lenticular_.res_h, total_pixels()));
-                widgets->text(ocarina::format("Subpixels: {} (rays)", total_subpixels()));
-                widgets->text(ocarina::format("Views: {}", lenticular_.num_views));
-            });
-
-            if (changed_) {
-                compute_derived_params();
-            }
-        });
     }
 };
 

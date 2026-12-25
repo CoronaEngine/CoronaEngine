@@ -128,10 +128,6 @@ void ReLAX::set_stable_planes_enabled(bool enabled) noexcept {
     if (has_prepared_resources()) filter_->prepare(device(), frame_buffer().raytracing_resolution(), enabled ? 3u : 1u);
     filter_->reset(); frame_ = InvalidUI32;
 }
-void ReLAX::render_sub_UI(Widgets *widgets) noexcept {
-    bool on = enabled_;
-    if (widgets->check_box("turn on", &on)) { set_enabled(on); changed_ = true; }
-}
 void ReLAX::compile() noexcept {
     Clock compile_clock;
     // Runtime enable can compile from dispatch(), outside Pipeline::compile().

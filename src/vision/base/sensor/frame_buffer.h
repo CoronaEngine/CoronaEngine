@@ -9,7 +9,6 @@
 #include "sensor.h"
 #include "tonemapper.h"
 #include "base/scattering/interaction.h"
-#include "visualizer.h"
 #include "gpu_runtime/scene_data.h"
 #include "base/using.h"
 #include "base/shape.h"
@@ -145,7 +144,7 @@ public:
     virtual void compute_GBuffer(const RayState &rs, const Interaction &it) noexcept = 0;
 };
 
-class FrameBuffer : public Node, public GUIRenderable, public EncodedObject {
+class FrameBuffer : public Node, public EncodedObject {
 public:
     static constexpr auto motion_guides = "Vision motion, jitter, distance";
     static constexpr auto final_result = "FrameBuffer::final_result";
@@ -177,10 +176,6 @@ protected:
     Shader<void(Texture2D, Texture2D)> gamma_correct_;
 
     vector<weak_ptr<GBufferCallback>> gbuffer_callbacks_;
-
-    SP<Visualizer> visualizer_{make_shared<Visualizer>()};
-
-    vector<float4> window_buffer_;
 
     uint2 resolution_;
     bool stable_plane_buffers_enabled_{};
@@ -334,9 +329,6 @@ public:                                                                     \
     VS_MAKE_BUFFER(RegistrableManaged<float4>, accumulation_buffer, 1)
     VS_MAKE_BUFFER(PrimaryRayBuffer, rays, 1)
     VS_MAKE_DOUBLE_BUFFER(RegistrableBuffer<TriangleHit>, visibility_buffer)
-    /// used for editor
-    /// Display in full screen on the screen
-
     GpuTexture2D view_texture_;
 
     RegistrableManaged<TriangleHit> hit_buffer_;
@@ -383,7 +375,7 @@ public:
     FrameBuffer() = default;
     explicit FrameBuffer(const FrameBufferDesc &desc);
     OC_ENCODABLE_FUNC(EncodedObject, accumulation_, tone_mapper_, exposure_)
-    VS_MAKE_GUI_STATUS_FUNC(Node, tone_mapper_)
+    VS_TRACK_CHANGES(Node, tone_mapper_)
     void prepare() noexcept override;
     void prepare(bool allocate_pixel_buffers) noexcept;
     [[nodiscard]] Float4 apply_exposure(const Float4 &input) const noexcept;
@@ -399,13 +391,8 @@ public:
     OC_MAKE_MEMBER_GETTER(view_texture, &)
     void register_callback(const SP<GBufferCallback> &cb) noexcept;
     void deregister_callback(const SP<GBufferCallback> &cb) noexcept;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] bool enable_accumulation() const noexcept { return accumulation_.hv(); }
     void set_enable_accumulation(bool enable) noexcept { accumulation_ = enable; }
-    OC_MAKE_MEMBER_GETTER(visualizer, &)
-    OC_MAKE_MEMBER_GETTER(window_buffer, &)
-    void fill_window_buffer(const GpuTexture2D &input) noexcept;
     void download_final_picture(float4 *data) const noexcept;
     void resize(uint2 res) noexcept;
     virtual void update_resolution(uint2 res) noexcept;

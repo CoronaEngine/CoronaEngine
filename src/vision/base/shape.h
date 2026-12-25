@@ -165,7 +165,7 @@ OC_STRUCT(vision, SkinningVertex, bind_position, bone_ids, bone_weights){};
     }
 
 namespace vision {
-class ShapeInstance : public GUI {
+class ShapeInstance : public DirtyTrackable {
 protected:
     InstanceData handle_;
     float factor_{};
@@ -191,8 +191,6 @@ public:
     OC_MAKE_MEMBER_GETTER_SETTER(name, )
     OC_MAKE_MEMBER_GETTER_SETTER(handle, &)
     void fill_mesh_id() noexcept;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     [[nodiscard]] Box3f compute_aabb() const noexcept;
     void init_aabb() noexcept { aabb = compute_aabb(); }
     VS_MAKE_ATTR_SETTER_GETTER(inside)

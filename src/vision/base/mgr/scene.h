@@ -13,7 +13,6 @@
 #include "base/scattering/medium.h"
 #include "registries.h"
 #include "geometry.h"
-#include "UI/GUI.h"
 #include "base/using.h"
 #include "image_pool.h"
 #include <cstdint>
@@ -21,16 +20,15 @@
 
 namespace vision {
 
-class LightManager : public GUI {
+class LightManager : public DirtyTrackable {
 protected:
-    PolymorphicGUI<TLight> lights_{};
+    TrackedPolymorphic<TLight> lights_{};
     TEnvironment env_light_{};
 
 public:
     LightManager() = default;
     OC_MAKE_MEMBER_GETTER(lights, &)
-    VS_MAKE_GUI_STATUS_FUNC(GUI, lights_)
-    bool render_UI(Widgets *widgets) noexcept override;
+    VS_TRACK_CHANGES(DirtyTrackable, lights_)
     void init(const vector<LightDesc> &light_descs) noexcept;
     void add_light(TLight light) noexcept;
     void remove_light(TLight light) noexcept;
@@ -87,10 +85,10 @@ private:
     friend class Scene;
 };
 
-class Scene : public GUI {
+class Scene : public DirtyTrackable {
 private:
     SP<SceneData> data_{make_shared<SceneData>()};
-    PolymorphicGUI<TSensor> sensors_{};
+    TrackedPolymorphic<TSensor> sensors_{};
     uint cur_sensor_index_{0};
     TSensor *sensor_override_{nullptr};
     friend class Pipeline;
@@ -111,30 +109,7 @@ public:
     void init(const SceneDesc &scene_desc);
     void set_min_radius(float min_radius) noexcept { data_->min_radius_ = min_radius; }
     void prepare() noexcept;
-    void reset_status() noexcept override {
-        GUI::reset_status();
-        UI::reset_status(sensors_);
-        UI::reset_status(data_->light_manager_);
-        UI::reset_status(data_->material_registry_);
-        UI::reset_status(data_->medium_registry_);
-    }
-    bool has_changed() noexcept override {
-        bool ret = GUI::has_changed();
-        ret |= UI::has_changed(sensors_);
-        ret |= UI::has_changed(data_->light_manager_);
-        ret |= UI::has_changed(data_->material_registry_);
-        ret |= UI::has_changed(data_->medium_registry_);
-        return ret;
-    }
-    bool render_UI(Widgets *widgets) noexcept override {
-        widgets->use_window("scene data", [&] {
-            UI::render_UI(sensors_, widgets);
-            UI::render_UI(data_->light_manager_, widgets);
-            UI::render_UI(data_->material_registry_, widgets);
-            UI::render_UI(data_->medium_registry_, widgets);
-        });
-        return true;
-    }
+    VS_TRACK_CHANGES(DirtyTrackable, sensors_, data_->light_manager_, data_->material_registry_, data_->medium_registry_)
 
     void update_resolution(uint2 res) noexcept { sensor()->update_resolution(res); }
 

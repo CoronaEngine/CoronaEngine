@@ -54,7 +54,7 @@ struct IntegratorStageProfile {
 //        "rr_threshold": 1
 //    }
 //}
-class Integrator : public Node, public GUIRenderable, public EncodedObject {
+class Integrator : public Node, public EncodedObject {
 public:
     using Desc = IntegratorDesc;
     using signature = void(uint);
@@ -213,7 +213,7 @@ public:
     IlluminationIntegrator() = default;
     explicit IlluminationIntegrator(const IntegratorDesc &desc);
     OC_ENCODABLE_FUNC(Integrator, max_depth_, min_depth_, rr_threshold_)
-    VS_MAKE_GUI_STATUS_FUNC(Integrator, denoiser_)
+    VS_TRACK_CHANGES(Integrator, denoiser_)
     OC_MAKE_MEMBER_GETTER(separate, )
     [[nodiscard]] uint suffix_depth() const noexcept { return max_depth_.hv(); }
     [[nodiscard]] Uint runtime_suffix_depth() const noexcept { return *max_depth_; }
@@ -226,7 +226,6 @@ public:
         Integrator::invalidation();
         medium_diagnostics_totals_ = make_shared<MediumDiagnosticTotals>();
     }
-    bool render_UI(Widgets *widgets) noexcept override;
     void set_denoise_enabled(bool enabled) noexcept override {
         if (denoiser_) {
             denoiser_->set_enabled(enabled);

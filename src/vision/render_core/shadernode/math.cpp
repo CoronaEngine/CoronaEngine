@@ -48,16 +48,7 @@ public:
     }
 
     VS_MAKE_PLUGIN_NAME_FUNC
-    VS_MAKE_GUI_STATUS_FUNC(ShaderNode, lhs_, rhs_)
-    bool render_UI(Widgets *widgets) noexcept override {
-        bool ret = widgets->use_tree(name_, [&] {
-            widgets->text("type:%s", impl_type().data());
-            lhs_.render_UI(widgets);
-            rhs_.render_UI(widgets);
-        });
-        return ret;
-    }
-
+    VS_TRACK_CHANGES(ShaderNode, lhs_, rhs_)
     [[nodiscard]] bool is_uniform() const noexcept override {
         return lhs_->is_uniform() && rhs_->is_uniform();
     }

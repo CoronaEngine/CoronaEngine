@@ -564,21 +564,6 @@ public:
         update_switches();
     }
 
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        static vector<const char *> names = {"volume", "approximate"};
-        widgets->combo("sheen mode", reinterpret_cast<int *>(addressof(sheen_mode_)), names);
-        int colNum = 3;
-        for (int i = 0; i < LobeName.size(); ++i) {
-            if (widgets->check_box(LobeName[i], addressof(switches_[i]))) {
-                reset_topology_hash();
-                reset_hash();
-            }
-            if ((i + 1) % 3 != 0) {
-                widgets->same_line();
-            }
-        }
-        Material::render_sub_UI(widgets);
-    }
     void prepare() noexcept override {
         CoatLobe::prepare();
         SheenLTC::prepare();

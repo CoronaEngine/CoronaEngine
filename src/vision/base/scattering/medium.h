@@ -20,7 +20,7 @@ using TSampler = TObject<Sampler, SamplerDesc>;
 
 class SampledWavelengths;
 class ShapeGroup;
-class Medium : public Node, public GUIRenderable, public Encodable {
+class Medium : public Node, public Encodable {
 protected:
     uint index_{InvalidUI32};
     EncodedData<float> scale_{};
@@ -35,8 +35,6 @@ public:
           scale_(desc.scale["value"].as_float()) {}
     OC_ENCODABLE_FUNC(Encodable, scale_)
     ~Medium() override = default;
-    bool render_UI(Widgets *widgets) noexcept override;
-    void render_sub_UI(Widgets *widgets) noexcept override;
     OC_MAKE_MEMBER_GETTER_SETTER(index, )
     virtual SampledSpectrum Tr(const RayVar &ray, const SampledWavelengths &swl,
                                TSampler &sampler) const noexcept = 0;

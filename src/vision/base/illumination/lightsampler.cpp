@@ -15,11 +15,11 @@ LightSampler::LightSampler(const LightSamplerDesc &desc)
       env_prob_(ocarina::clamp(desc["env_prob"].as_float(0.5f), 0.01f, 0.99f)) {
 }
 
-const PolymorphicGUI<TLight> &LightSampler::lights() const noexcept {
+const TrackedPolymorphic<TLight> &LightSampler::lights() const noexcept {
     return light_manager_->lights();
 }
 
-PolymorphicGUI<TLight> &LightSampler::lights() noexcept {
+TrackedPolymorphic<TLight> &LightSampler::lights() noexcept {
     return light_manager_->lights();
 }
 
@@ -72,18 +72,6 @@ void LightSampler::prepare() noexcept {
 
 void LightSampler::update_device_data() const noexcept {
     light_manager_->upload_immediately();
-}
-
-bool LightSampler::render_UI(Widgets *widgets) noexcept {
-    bool open = widgets->use_folding_header(
-        ocarina::format("{} light sampler", impl_type().data()),
-        [&] {
-            widgets->check_box("env_separate", &env_separate_);
-            widgets->drag_float("env_prob", &env_prob_, 0.01, 0.01, 0.99);
-            render_sub_UI(widgets);
-            lights().render_UI(widgets);
-        });
-    return open;
 }
 
 Uint LightSampler::extract_light_index(const vision::Interaction &it) const noexcept {

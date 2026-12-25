@@ -7,11 +7,10 @@
 #include <algorithm>
 #include <utility>
 #include "core/stl.h"
-#include "UI/GUI.h"
-#include "window/GUI/widgets.h"
 #include "base/import/node_desc.h"
 #include "gpu_runtime/runtime.h"
 #include "using.h"
+#include "gpu_runtime/polymorphic.h"
 
 namespace ocarina {
 class Device;
@@ -25,6 +24,52 @@ using TSpectrum = TObject<Spectrum, SpectrumDesc>;
 class FrameBuffer;
 class Scene;
 class Renderer;
+
+namespace dirty {
+OC_MAKE_AUTO_MEMBER_FUNC(reset_status)
+OC_MAKE_AUTO_MEMBER_FUNC(has_changed)
+}// namespace dirty
+
+#define VS_MAKE_RESET_STATUS(obj) vision::dirty::reset_status(obj);
+#define VS_MAKE_HAS_CHANGED(obj) ret |= vision::dirty::has_changed(obj);
+
+#define VS_TRACK_CHANGES(Super, ...)             \
+    void reset_status() noexcept override {      \
+        Super::reset_status();                   \
+        MAP(VS_MAKE_RESET_STATUS, ##__VA_ARGS__) \
+    }                                            \
+    bool has_changed() noexcept override {       \
+        bool ret = Super::has_changed();         \
+        MAP(VS_MAKE_HAS_CHANGED, ##__VA_ARGS__)  \
+        return ret;                              \
+    }
+
+/// Dirty-tracking protocol: propagates change flags bottom-up through the composition tree.
+/// All Node subclasses get this via Node. Non-Node classes can inherit directly.
+class DirtyTrackable {
+protected:
+    bool changed_{false};
+
+public:
+    virtual void reset_status() noexcept { changed_ = false; }
+    [[nodiscard]] virtual bool has_changed() noexcept { return changed_; }
+    virtual ~DirtyTrackable() = default;
+};
+
+template<typename T>
+class TrackedPolymorphic : public DirtyTrackable, public ocarina::Polymorphic<T> {
+public:
+    void reset_status() noexcept override {
+        changed_ = false;
+        this->for_each_instance([](const auto &elm) { dirty::reset_status(elm); });
+    }
+
+    [[nodiscard]] bool has_changed() noexcept override {
+        bool ret = changed_;
+        this->for_each_instance([&](const auto &elm) { ret |= dirty::has_changed(elm); });
+        return ret;
+    }
+};
 
 class Node : public DirtyTrackable, public Hashable {
 protected:
@@ -211,69 +256,6 @@ requires std::is_base_of_v<From, To>
 [[nodiscard]] auto static_object_cast(TObject<From, Desc> object) noexcept {
     return TObject<To, Desc>(std::move(std::static_pointer_cast<To>(object.impl())));
 }
-
-template<typename TElm, typename TDesc = TElm::Desc>
-class TObjectUI : public TObject<TElm, TDesc>, public GUI {
-public:
-    using TObject<TElm, TDesc>::TObject;
-    using Super = TObject<TElm, TDesc>;
-
-protected:
-    int current_item_{0};
-    vector<const char *> extract_name_list() noexcept {
-        static vector<string> name_list = [&]() {
-            vector<string> ret;
-            string category = Super::impl()->category().data();
-            string pattern = ocarina::format("vision-{}-.*\\.dll", category);
-            for (const auto &entry : fs::directory_iterator(".")) {
-                if (entry.is_regular_file()) {
-                    std::string filename = entry.path().filename().string();
-                    if (std::regex_search(filename, std::regex(pattern))) {
-                        ret.push_back(entry.path().filename().stem().string());
-                    }
-                }
-            }
-            string prefix = ocarina::format("vision-{}-", category);
-            for (const string &name : BuiltinNodeRegistry::plugin_names()) {
-                if (name.starts_with(prefix)) {
-                    ret.push_back(name);
-                }
-            }
-            std::sort(ret.begin(), ret.end());
-            ret.erase(std::unique(ret.begin(), ret.end()), ret.end());
-            return ret;
-        }();
-        vector<const char *> ret;
-        for (const string &fn : name_list) {
-            ret.push_back(fn.c_str());
-        }
-        return ret;
-    }
-
-public:
-    bool has_changed() noexcept override {
-        return Super::impl()->has_changed();
-    }
-    bool render_UI(Widgets *widgets) noexcept override {
-        return widgets->use_folding_header(Super::impl()->category().data(), [&] {
-            auto names = extract_name_list();
-            for (int i = 0; i < names.size(); ++i) {
-                if (Super::impl()->plugin_name() == names[i]) {
-                    current_item_ = i;
-                    break;
-                }
-            }
-            widgets->combo("item", &current_item_, names);
-            Super::impl()->render_UI(widgets);
-        });
-    }
-    void reset_status() noexcept override {
-        Super::impl()->reset_status();
-    }
-    void render_sub_UI(Widgets *widgets) noexcept override {
-        Super::impl()->render_sub_UI(widgets);
-    }
-};
 
 }// namespace vision
 

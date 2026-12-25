@@ -187,7 +187,6 @@ if(CORONA_SDK_SHARED)
         foreach(_runtime_target IN ITEMS
                 vision-base
                 vision-math
-                vision-UI
                 vision-integrator-ReSTIR)
             if(NOT TARGET ${_runtime_target})
                 continue()

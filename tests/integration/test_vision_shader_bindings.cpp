@@ -279,7 +279,7 @@ void check_counted_buffer(Device &device, Stream &stream) {
     list.clear_immediately();
     expect(list.readback(stream).empty(), "clearing the counted buffer must reset its counter");
 
-    // The visualizer stores the position and the three shading axes in four columns.
+    // Store the position and the three shading axes in four columns.
     RegistrableCountedBuffer<float3x4> frames;
     frames.allocate(device, table, 1u, "shading frames");
     frames.clear_immediately();

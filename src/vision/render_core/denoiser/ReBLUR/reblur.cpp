@@ -131,10 +131,6 @@ void ReBLUR::set_stable_planes_enabled(bool enabled) noexcept {
 #endif
     filter_->reset(); frame_ = InvalidUI32;
 }
-void ReBLUR::render_sub_UI(Widgets *widgets) noexcept {
-    bool on = enabled_;
-    if (widgets->check_box("turn on", &on)) { set_enabled(on); changed_ = true; }
-}
 template<typename Param, bool compact>
 Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
     Global::SceneGpuContextScope scene_gpu_context{scene().geometry().bindless_array(), device()};

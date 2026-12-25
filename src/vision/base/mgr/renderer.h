@@ -11,14 +11,13 @@
 #include "base/color/spectrum.h"
 #include "base/sensor/frame_buffer.h"
 #include "base/import/project_desc.h"
-#include "UI/GUI.h"
 #include "base/using.h"
 
 namespace vision {
 
 class Scene;
 
-class Renderer : public GUI {
+class Renderer : public DirtyTrackable {
 private:
     TIntegrator integrator_;
     TSampler sampler_;
@@ -34,17 +33,7 @@ public:
     void prepare(Scene &scene, bool prepare_integrator_resources = true) noexcept;
     void upload_data(Scene &scene) noexcept;
 
-    VS_MAKE_GUI_STATUS_FUNC(GUI, integrator_, light_sampler_, spectrum_, sampler_)
-    bool render_UI(Widgets *widgets) noexcept override {
-        widgets->use_window("renderer", [&] {
-            vision::UI::render_UI(integrator_, widgets);
-            vision::UI::render_UI(light_sampler_, widgets);
-            vision::UI::render_UI(spectrum_, widgets);
-            vision::UI::render_UI(sampler_, widgets);
-        });
-        return true;
-    }
-
+    VS_TRACK_CHANGES(DirtyTrackable, integrator_, light_sampler_, spectrum_, sampler_)
     OC_MAKE_MEMBER_GETTER_SETTER(sampler, &)
     OC_MAKE_MEMBER_GETTER_SETTER(light_sampler, &)
     OC_MAKE_MEMBER_GETTER_SETTER(integrator, &)
