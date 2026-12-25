@@ -89,9 +89,9 @@ struct Children {
 
 /// 可编辑 TRS + 导入带来的线性基（原 `ModelTransform`，现在是 ECS 组件本体）。
 ///
-/// `compute_matrix()` 每 tick 的产物写入 `WorldMatrix`，消费者只读 WorldMatrix
-/// 或按需调用；实现放在 shared_data_hub.cpp（避免 ktm 与 vision 头栈的
-/// 重载歧义）。
+/// GeometryDevice::transform_handle 指向持有该组件的实体。场景关系实体不存位姿。
+/// DAG 内按需调用 compute_matrix()，外部线程读取 SharedDataHub 的只读快照和预览。
+/// 两者在 shared_data_hub.cpp 共用矩阵合成逻辑，避免 ktm 与 vision 的重载歧义。
 struct Transform {
     // Authored linear transform, composed after editable TRS. Translation lives
     // in position so streaming/picking retain the correct actor origin.
@@ -115,7 +115,7 @@ struct Transform {
     [[nodiscard]] ktm::fmat4x4 compute_matrix() const;
 };
 
-/// 每 tick 计算出的世界矩阵：只写一次、被多个消费者读。
+/// 可选的派生矩阵。模型的可编辑位姿只保存在 Transform 中。
 struct WorldMatrix {
     ktm::fmat4x4 value{ktm::fmat4x4::from_eye()};
 };

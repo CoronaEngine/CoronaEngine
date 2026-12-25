@@ -29,6 +29,9 @@ void round_trip(Corona::Cache::ActorCache& cache, bool with_body, bool gpu_only)
     bundle.model_path.value = "mesh";
     bundle.transform.position.x = 3.0f;
     const auto handles = Ecs::request_create_actor_bundle(std::move(bundle));
+    auto& hub = SharedDataHub::instance();
+    hub.apply_pending_transform_updates();
+    hub.publish_transform_snapshot();
     // Cover both the SDK device links and a profile that also links geometry directly.
     if (with_body) find_profile(handles.profile)->geometry_handle = handles.geometry;
     const auto count = Ecs::view<ModelTransform>().size();
@@ -42,10 +45,23 @@ void round_trip(Corona::Cache::ActorCache& cache, bool with_body, bool gpu_only)
         evict_streaming_resources(*record, gpu_only);
         CHECK(resources.entry_info(model_id).has_value() == gpu_only);
 
-        auto* pose = find_transform(handles.transform);
-        pose->position.x = 42.0f + cycle;
-        pose->scale.z = 2.0f;
-        pose->affine_basis[0][1] = 0.5f + cycle;
+        // Submit an affine edit while offline, then a partial edit during the
+        // restore. Even a legacy cache record may not rewind either batch.
+        TransformUpdateCommand edit{};
+        edit.transform_handle = handles.transform;
+        edit.fields = TransformField::Matrix;
+        edit.matrix[1] = 0.5f + cycle;
+        edit.position.x = edit.matrix[12] = 42.0f + cycle;
+        hub.enqueue_transform_update(edit);
+        CHECK(hub.apply_pending_transform_updates() == 1);
+        edit.fields = TransformField::Scale;
+        edit.scale.z = 2.0f;
+        hub.enqueue_transform_update(edit);
+        const auto preview = hub.transform_view(handles.transform);
+        CHECK(preview && preview->position.x == 42.0f + cycle && preview->scale.z == 2.0f);
+        CHECK(preview && preview->affine_basis[0][1] == 0.5f + cycle);
+        hub.publish_transform_snapshot();
+        CHECK(hub.apply_pending_transform_updates() == 1);
         const auto restored = cache.get(handles.actor);
         CHECK(restored.has_value());
         if (!restored) return;
@@ -67,6 +83,10 @@ void round_trip(Corona::Cache::ActorCache& cache, bool with_body, bool gpu_only)
         const auto* live = find_transform(handles.transform);
         CHECK(live && live->position.x == 42.0f + cycle && live->scale.z == 2.0f);
         CHECK(live && live->affine_basis[0][1] == 0.5f + cycle);
+        hub.publish_transform_snapshot();
+        const auto committed = hub.transform_row(handles.transform);
+        CHECK(committed && committed->position.x == 42.0f + cycle && committed->scale.z == 2.0f);
+        CHECK(committed && committed->affine_basis[0][1] == 0.5f + cycle);
     }
     cache.remove(handles.actor);
     CHECK(resources.try_evict(model_id).success);

@@ -192,6 +192,10 @@ int main() {
     };
     const auto created = Corona::Ecs::request_create_actor_bundle(std::move(bundle));
     CHECK(created.actor != 0);
+    const auto initial = SharedDataHub::instance().transform_view(created.transform);
+    CHECK(!SharedDataHub::instance().transform_row(created.transform));
+    CHECK(initial && initial->position.x == 7.0f && initial->scale.z == 2.0f);
+    CHECK(initial && initial->euler_rotation.y == 0.25f && initial->affine_basis[1][0] == 0.5f);
     CHECK(SharedDataHub::instance().resolve_actor_geometry_handles(created.actor) ==
           std::vector<EntityId>{created.geometry});
     CHECK((scene->actor_handles == std::vector<Corona::EntityId>{actor_b}));

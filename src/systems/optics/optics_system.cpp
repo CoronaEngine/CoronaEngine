@@ -1562,18 +1562,24 @@ void OpticsSystem::drain_screenshot_commands() {
             {command.camera_handle,
              command.file_path,
              command.completion_promise,
-             expires_at, command.render_frames, command.warmup_frames, command.timings_path});
+             expires_at, command.render_frames, command.warmup_frames, command.timings_path,
+             command.required_transform_sequence});
     }
 }
 
 void OpticsSystem::begin_screenshot_frame() {
-    // 截图请求走命令通道：在提升本帧请求之前 drain，保证它们最多等一个 tick。
+    // The DAG consumed this frame's transforms before simulation. Requests for
+    // later edits stay incoming, with their original deadline and cancellation.
     drain_screenshot_commands();
+    const auto cutoff = SharedDataHub::instance().applied_transform_sequence();
     std::lock_guard<std::mutex> lock(screenshot_mutex_);
+    const auto ready_end = std::stable_partition(
+        incoming_screenshots_.begin(), incoming_screenshots_.end(),
+        [cutoff](const auto& request) { return request.required_transform_sequence <= cutoff; });
     pending_screenshots_.insert(pending_screenshots_.end(),
                                 std::make_move_iterator(incoming_screenshots_.begin()),
-                                std::make_move_iterator(incoming_screenshots_.end()));
-    incoming_screenshots_.clear();
+                                std::make_move_iterator(ready_end));
+    incoming_screenshots_.erase(incoming_screenshots_.begin(), ready_end);
 }
 
 bool OpticsSystem::has_pending_screenshot(EntityId camera_handle) {

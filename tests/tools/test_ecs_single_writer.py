@@ -232,7 +232,7 @@ def test_structural_commands_are_applied_before_scene_commands_in_the_tick_bound
         "apply_pending_scene_commands() in the tick boundary")
     assert scene < text.find("apply_pending_transform_updates()")
     optics = read(ROOT / "src" / "systems" / "optics" / "optics_system.cpp")
-    assert "drain_transform_updates(" not in optics
+    assert "apply_transform_update(" not in optics
     assert "apply_pending_transform_updates(" not in optics
     assert "publish_transform_snapshot(" not in optics
 

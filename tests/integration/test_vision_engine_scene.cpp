@@ -56,6 +56,50 @@ struct VisionEngineSceneTest {
         hub.remove_camera_snapshot_row(handle);
         Corona::Ecs::destroy(handle);
     }
+    static void check_screenshot_cutoff(OpticsSystem& optics, EntityId first, EntityId second) {
+        auto& hub = SharedDataHub::instance();
+        const auto pose = Corona::Ecs::create_transform_entity({});
+        TransformUpdateCommand edit{};
+        edit.transform_handle = pose;
+        edit.fields = TransformField::Position;
+        edit.position.x = 12.f;
+        hub.enqueue_transform_update(edit);
+        const auto target = hub.submitted_transform_sequence();
+        auto submit = [](EntityId camera, std::uint64_t sequence) {
+            OpticsScreenshotCommand request{};
+            request.camera_handle = camera;
+            request.file_path = "cutoff.png";
+            request.completion_promise = std::make_shared<std::promise<bool>>();
+            request.required_transform_sequence = sequence;
+            auto result = request.completion_promise->get_future();
+            expect(OpticsScreenshotCommandChannel::instance().commands().push(std::move(request)),
+                   "failed to submit screenshot");
+            return result;
+        };
+        auto delayed = submit(first, target);
+        auto ready = submit(second, 0);
+        optics.begin_screenshot_frame();
+        expect(!optics.has_pending_screenshot(first) && optics.has_pending_screenshot(second),
+               "a late transform must only defer requests that depend on it");
+        expect(delayed.wait_for(std::chrono::seconds(0)) == std::future_status::timeout,
+               "a deferred screenshot was discarded");
+        hub.apply_pending_transform_updates();
+        expect(hub.published_transform_sequence() < target && find_transform(pose)->position.x == 12.f,
+               "the frame must have applied its edits before final snapshot publication");
+        optics.begin_screenshot_frame();
+        expect(optics.has_pending_screenshot(first), "the first eligible frame skipped its capture");
+        hub.publish_transform_snapshot();
+        hub.enqueue_transform_update(edit);
+        auto cancelled = submit(second, hub.submitted_transform_sequence());
+        optics.begin_screenshot_frame();
+        optics.fail_pending_screenshots(0);
+        expect(!ready.get() && !delayed.get() && !cancelled.get(),
+               "cancellation must settle eligible and deferred requests");
+        hub.clear_transform_updates(pose);
+        Corona::Ecs::destroy(pose);
+        hub.apply_pending_transform_updates();
+        hub.publish_transform_snapshot();
+    }
     static void check_window_routing() {
         CameraDevice camera{};
         camera.view_x = 24;
@@ -81,6 +125,7 @@ struct VisionEngineSceneTest {
         OpticsSystem optics;
         const auto first = create_test_camera();
         const auto second = create_test_camera();
+        check_screenshot_cutoff(optics, first, second);
         Corona::Ecs::CreateScenePayload payload{};
         payload.scene.camera_handles = {first, second};
         payload.scene.active_camera_handle = first;
@@ -1377,7 +1422,7 @@ struct VisionEngineSceneTest {
 
     // Drive the production Optics update from scene to published image. No
     // native window is needed. A real GPU reader stands in for the compositor.
-    static void check_window_output(EntityId scene) {
+    static void check_window_output(EntityId scene, EntityId transform) {
         using namespace std::chrono_literals;
         OpticsSystem system;
         expect(system.initialize(nullptr), "Optics initialization failed");
@@ -1430,12 +1475,21 @@ struct VisionEngineSceneTest {
         };
         expect(read_center() == std::array<float, 3>{}, "unlit background must be black");
 
-        const auto capture = [&](const char* path) {
+        auto& hub = SharedDataHub::instance();
+        const auto capture = [&](const char* path, bool after_cutoff = false) {
             auto completion = std::make_shared<std::promise<bool>>();
             auto done = completion->get_future();
-            OpticsScreenshotCommandChannel::instance().commands().push(
-                OpticsScreenshotCommand{handle, path, completion, std::chrono::steady_clock::now() + 90s});
+            OpticsScreenshotCommand request{handle, path, completion, std::chrono::steady_clock::now() + 90s};
+            request.required_transform_sequence = hub.submitted_transform_sequence();
+            OpticsScreenshotCommandChannel::instance().commands().push(std::move(request));
+            if (after_cutoff) {
+                system.update();
+                expect(done.wait_for(0s) == std::future_status::timeout,
+                       "screenshot used the frame preceding the transform edit");
+                hub.apply_pending_transform_updates();
+            }
             system.update();
+            hub.publish_transform_snapshot();
             expect(done.wait_for(0s) == std::future_status::ready, "screenshot did not complete");
             expect(done.get(), "screenshot export failed");
             Resource::ResourceCache cache;
@@ -1463,6 +1517,23 @@ struct VisionEngineSceneTest {
         }
         expect(events.drain().empty(), "resize replaced the camera binding");
         expect(!reader.receipt().uploads, "GPU source required a CPU upload");
+
+        // Simulate an edit between this tick's input cutoff and the camera pass.
+        // The 200-unit-wide emissive receiver moves completely out of frame.
+        TransformUpdateCommand move{};
+        move.transform_handle = transform;
+        move.fields = TransformField::Position;
+        move.position.x = 500.f;
+        hub.enqueue_transform_update(move);
+        expect(capture("engine-scene-test-assets/moved.png", true) == std::array<unsigned char, 3>{},
+               "the screenshot captured the receiver's old pose");
+        expect(read_center() == std::array<float, 3>{}, "the published image retained the old pose");
+        move.position.x = 0.f;
+        hub.enqueue_transform_update(move);
+        hub.apply_pending_transform_updates();
+        system.update();
+        hub.publish_transform_snapshot();
+        expect(read_center()[0] > 0.5f, "the receiver did not return after the inverse edit");
 
         expect(system.set_camera_window(handle, {}), "camera detach failed");
         camera->forward = {0.f, 0.f, -1.f};
@@ -2107,7 +2178,7 @@ struct VisionEngineSceneTest {
                 {"directionals", nlohmann::json::array()}, {"environments", nlohmann::json::array()}});
         }
         if (material_test == "--window-output") {
-            check_window_output(scene);
+            check_window_output(scene, transform);
         } else {
             OpticsSystem system;
             expect(system.load_engine_built_vision_scene(CameraVisionRenderMode::PathTracing), "Corona scene must initialize PT");

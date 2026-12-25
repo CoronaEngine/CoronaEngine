@@ -22,6 +22,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
@@ -557,6 +558,9 @@ struct TransformSnapshotRow {
 struct TransformSnapshot {
     std::uint64_t tick{0};
     std::vector<TransformSnapshotRow> rows;
+    std::uint64_t applied_sequence{0};
+
+    [[nodiscard]] std::optional<TransformSnapshotRow> find(EntityId handle) const;
 };
 
 // ---------------------------------------------------------------------------
@@ -982,13 +986,19 @@ class SharedDataHub {
     void forget_image_lock(EntityId handle);
     [[nodiscard]] ImageAccess image_write(EntityId handle);
 
-    // ---- 变换（P2）：外部写走命令，外部读走快照 ----
+    // ---- 变换：外部写走命令，外部读走快照 ----
+    /// Owner only. Make a new bundle readable before completing its create request.
+    void seed_transform_preview(EntityId handle, const ModelTransform& pose);
     void enqueue_transform_update(TransformUpdateCommand command);
-    std::vector<TransformUpdateCommand> drain_transform_updates();
+    /// Owner only. Apply the batch and keep its results visible until final publication.
+    std::size_t apply_pending_transform_updates();
     void publish_transform_snapshot();
+    [[nodiscard]] std::uint64_t submitted_transform_sequence() const;
+    [[nodiscard]] std::uint64_t applied_transform_sequence() const;
+    [[nodiscard]] std::uint64_t published_transform_sequence() const;
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_row(
         EntityId transform_handle) const;
-    /// 有效值 = 快照（已提交）+ 待处理命令（pending）
+    /// 有效值 = 创建或应用变换后的预览（否则用已提交快照）+ 下一批待处理命令。
     [[nodiscard]] std::optional<TransformSnapshotRow> transform_view(
         EntityId transform_handle) const;
     void clear_transform_updates(EntityId transform_handle);
@@ -1036,9 +1046,16 @@ class SharedDataHub {
     mutable std::mutex actor_metadata_mutex_;
     std::unordered_map<EntityId, std::string> actor_guids_;
     Kernel::SnapshotChannel<CameraSnapshot> camera_snapshot_;
+    // One lock covers the transitions from queued to in-flight to published.
+    // At most one pending edit per handle. A fixed cap would silently discard
+    // earlier actors' writes in a large scene while still acknowledging them.
+    mutable std::mutex transform_update_mutex_;
+    std::uint64_t submitted_transform_sequence_{0};
+    std::uint64_t applied_transform_sequence_{0};
+    std::unordered_map<EntityId, TransformSnapshotRow> transform_previews_;
     Kernel::CommandBuffer<TransformUpdateCommand, TransformUpdateKey,
                           Kernel::CoalescePolicy::LatestWins>
-        transform_updates_;
+        transform_updates_{(std::numeric_limits<std::size_t>::max)()};
     Kernel::SnapshotChannel<TransformSnapshot> transform_snapshot_;
 
     Kernel::SnapshotChannel<GeometrySceneSnapshot> geometry_scene_snapshot_;

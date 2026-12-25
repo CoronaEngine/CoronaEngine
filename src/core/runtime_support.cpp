@@ -1,10 +1,10 @@
 #include <core/runtime_support.h>
 
 #include <core/engine.h>
+#include <core/shared_data_hub.h>
 
 #include <ecs/structural_commands.h>
 #include <systems/geometry/scene_commands.h>
-#include <systems/geometry/transform_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <systems/optics/environment_commands.h>
 
@@ -38,7 +38,7 @@ void run_tick_boundary_work() {
     Corona::apply_pending_environment_updates();
     // Network writes were applied by the structural boundary tasks. Local edits
     // now seed this tick's simulation, including when rendering is disabled.
-    Corona::apply_pending_transform_updates();
+    SharedDataHub::instance().apply_pending_transform_updates();
 }
 
 void publish_tick_snapshots() {

@@ -174,10 +174,8 @@ struct LODMeshBuffers {
  * - 维护 actor 可见性热度并发出 LRU evict/restore 事件。
  * - 管理运行时 LOD 切换（基于导入时 meshoptimizer 生成的简化数据）。
  *
- * 运行在独立线程，以 60 FPS 更新几何状态。
- *
- * 优先级 85：晚于 transform 写入者，早于 MechanicsSystem(75)，确保物理宽相
- * query_pairs() 在同帧读取到已重建的八叉树。
+ * DAG 在 Mechanics 之后调度 Geometry，再调度 Optics。外部变换命令在
+ * tick 边界统一应用，即使没有装配 Geometry 节点也可以更新位姿。
  */
 class GeometrySystem : public Kernel::SystemBase {
    public:
@@ -193,7 +191,7 @@ class GeometrySystem : public Kernel::SystemBase {
     }
 
     int get_priority() const override {
-        return 85;  // 高优先级，早于 MechanicsSystem(75)，保证八叉树同帧就绪
+        return 85;
     }
 
     /**
@@ -206,7 +204,7 @@ class GeometrySystem : public Kernel::SystemBase {
     /**
      * @brief 每帧更新几何
      *
-     * 在独立线程中调用，更新几何变换、重建八叉树并维护加载状态。
+     * 读取物理更新后的位姿，重建八叉树并维护加载状态。
      */
     void update() override;
 

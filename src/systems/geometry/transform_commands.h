@@ -27,13 +27,11 @@ inline void apply_transform_fields(Pose& pose, const TransformUpdateCommand& com
 }
 
 /// Owner thread only, after structural/network work and before Mechanics.
-inline void apply_pending_transform_updates() {
-    auto& hub = SharedDataHub::instance();
-    for (const auto& command : hub.drain_transform_updates()) {
-        if (auto* pose = find_transform(command.transform_handle)) {
-            apply_transform_fields(*pose, command);
-        }
-    }
+/// Return the component just written so the hub can project the exact result.
+inline const ModelTransform* apply_transform_update(const TransformUpdateCommand& command) {
+    auto* pose = find_transform(command.transform_handle);
+    if (pose) apply_transform_fields(*pose, command);
+    return pose;
 }
 
 }  // namespace Corona

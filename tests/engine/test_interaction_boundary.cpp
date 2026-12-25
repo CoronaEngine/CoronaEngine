@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdint>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -207,15 +208,70 @@ void test_transform_command_and_snapshot() {
     CHECK(hub.transform_view(handle)->position.x == 9.0f);
     CHECK(hub.transform_row(handle)->position.x == 5.0f);
 
-    const auto drained = hub.drain_transform_updates();
-    CHECK(drained.size() == 1);
+    CHECK(hub.apply_pending_transform_updates() == 1);
+    CHECK(Corona::find_transform(handle)->position.x == 9.0f);
+    CHECK(hub.transform_view(handle)->position.x == 9.0f);
+    CHECK(hub.transform_row(handle)->position.x == 5.0f);
 
     hub.enqueue_transform_update(update);
     hub.clear_transform_updates(handle);
     CHECK(hub.transform_view(handle)->position.x == 5.0f);
-    CHECK(hub.drain_transform_updates().empty());
+    CHECK(hub.apply_pending_transform_updates() == 0);
 
+    // An edit arriving after the cutoff must overlay the current batch, survive
+    // its publication, and only be acknowledged by the following snapshot.
+    hub.enqueue_transform_update(update);
+    const auto first = hub.submitted_transform_sequence();
+    CHECK(hub.apply_pending_transform_updates() == 1);
+    CHECK(hub.applied_transform_sequence() == first);
+    CHECK(hub.published_transform_sequence() < first);
+    update.fields = Corona::TransformField::Scale;
+    update.scale.z = 3.0f;
+    std::thread editor([&] { hub.enqueue_transform_update(update); });
+    editor.join();
+    const auto second = hub.submitted_transform_sequence();
+    CHECK(second > first);
+    CHECK(hub.transform_view(handle)->position.x == 9.0f);
+    CHECK(hub.transform_view(handle)->scale.z == 3.0f);
+    CHECK(hub.transform_row(handle)->position.x == 5.0f);
+    Corona::find_transform(handle)->position.y = -2.0f;  // simulation
+    hub.publish_transform_snapshot();
+    CHECK(hub.published_transform_sequence() == first);
+    CHECK(hub.transform_row(handle)->scale.z == 1.0f);
+    CHECK(hub.transform_view(handle)->position.y == -2.0f);
+    CHECK(hub.transform_view(handle)->scale.z == 3.0f);
+    CHECK(hub.apply_pending_transform_updates() == 1);
+    hub.publish_transform_snapshot();
+    CHECK(hub.published_transform_sequence() == second);
+    CHECK(hub.transform_row(handle)->scale.z == 3.0f);
     Corona::Ecs::destroy(handle);
+    hub.publish_transform_snapshot();
+    CHECK(!hub.transform_view(handle));
+}
+
+void test_large_transform_batch() {
+    using namespace Corona;
+    auto& hub = SharedDataHub::instance();
+    std::vector<EntityId> handles;
+    // The default LatestWins capacity used to evict the first actor silently.
+    constexpr auto count = Kernel::CommandBuffer<TransformUpdateCommand>::kDefaultCapacity + 1;
+    for (std::size_t i = 1; i <= count; ++i) {
+        TransformUpdateCommand edit{};
+        edit.transform_handle = Ecs::create_transform_entity({});
+        handles.push_back(edit.transform_handle);
+        edit.fields = TransformField::Position;
+        edit.position.x = static_cast<float>(i);
+        hub.enqueue_transform_update(edit);
+    }
+    const auto target = hub.submitted_transform_sequence();
+    CHECK(hub.apply_pending_transform_updates() == count);
+    hub.publish_transform_snapshot();
+    CHECK(hub.published_transform_sequence() == target);
+    for (std::size_t i = 0; i < count; ++i) {
+        CHECK(find_transform(handles[i])->position.x == static_cast<float>(i + 1));
+        Ecs::destroy(handles[i]);
+    }
+    hub.publish_transform_snapshot();
 }
 
 void test_mechanics_command_and_snapshot() {
@@ -643,6 +699,7 @@ int main() {
     test_camera_pending_overlay();
     test_camera_move_coalescing();
     test_transform_command_and_snapshot();
+    test_large_transform_batch();
     test_mechanics_command_and_snapshot();
     test_optics_command_and_snapshot();
     test_acoustics_command_and_snapshot();

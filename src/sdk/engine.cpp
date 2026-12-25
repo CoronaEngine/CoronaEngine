@@ -8,6 +8,7 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <core/scene_runtime.h>
+#include <core/shared_data_hub.h>
 #include "scene_state.h"
 
 #include <algorithm>
@@ -162,6 +163,8 @@ void Engine::tick(double delta_seconds) {
 
     const auto started = std::chrono::steady_clock::now();
     const auto before = Corona::tick_boundary_count();
+    const auto& hub = Corona::SharedDataHub::instance();
+    const auto target = hub.submitted_transform_sequence();
     impl_->runtime->step();
 
     // The boundary counter only advances when a shared tick boundary is installed by the systems
@@ -172,7 +175,8 @@ void Engine::tick(double delta_seconds) {
         // Advance: when tick() returns, at least one engine frame has run. Bounded so a paused
         // DAG cannot hang the host.
         const auto deadline = started + std::chrono::milliseconds(200);
-        while (Corona::tick_boundary_count() == before &&
+        while ((Corona::tick_boundary_count() == before ||
+                hub.published_transform_sequence() < target) &&
                std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -210,21 +214,27 @@ Status Engine::flush() {
     std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
     if (impl_->runtime == nullptr) return Status::ShuttingDown;
 
-    // Writes are queued; the DAG thread applies them at its next tick boundary. Waiting for the
-    // queues to drain therefore means "the boundary that contains my writes has run". Camera and
-    // transform updates are drained by Optics inside that same boundary, so an empty set of
-    // structural queues implies they were consumed too.
-    const auto settled = [] {
-        return Corona::Ecs::StructuralCommandChannel::instance().commands().empty() &&
+    // A drained transform can still be in simulation. Wait for the snapshot covering this
+    // call's edits, without chasing newer edits submitted by concurrent producers.
+    auto& structural = Corona::Ecs::StructuralCommandChannel::instance();
+    const auto& hub = Corona::SharedDataHub::instance();
+    const auto target = hub.submitted_transform_sequence();
+    const auto settled = [&] {
+        return hub.published_transform_sequence() >= target &&
+               structural.commands().empty() && structural.pending_destroy_count() == 0 &&
                Corona::SceneCommandChannel::instance().commands().empty() &&
                Corona::MechanicsStructuralChannel::instance().commands().empty() &&
                Corona::EnvironmentCommandChannel::instance().commands().empty();
     };
 
     using Clock = std::chrono::steady_clock;
-    const auto deadline = Clock::now() + std::chrono::milliseconds(100);
+    // A transform receipt can include a slow first render. Preserve the shorter
+    // queue-only timeout when no transform is awaiting publication.
+    const auto deadline = Clock::now() + (hub.published_transform_sequence() < target
+        ? structural.no_progress_budget() : std::chrono::milliseconds(100));
     while (!settled()) {
-        if (Clock::now() >= deadline) {
+        if (structural.stopped() || !structural.tick_boundary_installed() ||
+            structural.affinity().is_owner_thread() || Clock::now() >= deadline) {
             // The boundary is not advancing: the DAG is paused or wedged. Report it instead of
             // pretending the writes landed.
             return Status::Internal;

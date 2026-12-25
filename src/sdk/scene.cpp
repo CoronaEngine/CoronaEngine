@@ -246,7 +246,7 @@ void push_transform(detail::ActorRecord& record, const Transform& transform) {
     if (record.transform_handle == 0) return;
     Corona::TransformUpdateCommand command{};
     command.transform_handle = record.transform_handle;
-    // One command carrying the whole TRS: three separate commands would coalesce and lose two.
+    // Publish the whole TRS as a single edit.
     command.fields = Corona::TransformField::All;
     command.position = transform.position;
     command.euler_rotation =
@@ -622,7 +622,6 @@ Result<Actor> Scene::create_actor(const ActorDesc& desc) {
     }
     record->model_resource_handle = handles.model_resource;
     record->transform_handle = handles.transform;
-    record->initial_transform = desc.transform;
     if (desc.mechanics) {
         const auto& body = *desc.mechanics;
         auto& initial = record->initial_mechanics.emplace();
@@ -948,8 +947,7 @@ Transform Actor::transform() const {
     if (record == nullptr || record->transform_handle == 0) return Transform{};
 
     const auto view = Corona::SharedDataHub::instance().transform_view(record->transform_handle);
-    if (!view) return record->initial_transform.value_or(Transform{});
-    record->initial_transform.reset();
+    if (!view) return Transform{};
     Transform result;
     result.position = view->position;
     result.rotation = EulerRadians{view->euler_rotation.x, view->euler_rotation.y,
@@ -1471,7 +1469,11 @@ Result<ScreenshotId> Scene::request_screenshot(const ScreenshotDesc& desc) {
 
     // Queue after the record exists: an immediate rejection (bad camera/deadline) still has a
     // state cell to answer through.
-    Corona::OpticsScreenshotCommandChannel::instance().commands().push(std::move(command));
+    command.required_transform_sequence =
+        Corona::SharedDataHub::instance().submitted_transform_sequence();
+    if (!Corona::OpticsScreenshotCommandChannel::instance().commands().push(std::move(command))) {
+        promise->set_value(false);
+    }
     return ScreenshotId{bits};
 }
 

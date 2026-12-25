@@ -205,6 +205,8 @@ struct OpticsScreenshotCommand {
     unsigned render_frames{};
     unsigned warmup_frames{};
     std::string timings_path;
+    /// A request arriving after the input cutoff must wait for the next eligible frame.
+    std::uint64_t required_transform_sequence{};
 
     static std::uintptr_t get(const OpticsScreenshotCommand& command) noexcept {
         return static_cast<std::uintptr_t>(command.camera_handle);
