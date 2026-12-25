@@ -145,7 +145,12 @@ nb::object invoke(const Binding::Snapshot& view, const reflection_function& f,
                   std::span<const std::string> aliases, size_t limit) {
     Arguments storage(view);
     std::vector<std::string> keywords;
-    for (auto [key, value] : kwargs) keywords.push_back(nb::cast<std::string>(key));
+    for (auto [key, value] : kwargs) {
+        Py_ssize_t size{};
+        const char* text = PyUnicode_AsUTF8AndSize(key.ptr(), &size);
+        if (!text) nb::raise_python_error();
+        keywords.emplace_back(text, static_cast<size_t>(size));
+    }
     auto encode = [&](reflection_id type, nb::handle arg) {
         // Legacy non-optional arguments treat None as an omitted default.
         if (arg.ptr() == Py_Ellipsis || (arg.is_none() &&

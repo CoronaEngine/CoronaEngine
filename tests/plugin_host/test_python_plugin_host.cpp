@@ -117,6 +117,7 @@ int main() {
                 "    import ctypes, ssl\n"
                 "    import CoronaEngine as ce\n"
                 "    assert ce.ping('hi') == 'pong: hi'\n"
+                "    assert ce.ping(message='hi') == 'pong: hi'\n"
                 "    assert ce.__reflection__['functions']['ping'] is ce.ping\n"
                 "except BaseException:\n"
                 "    open(r'" + error_file + "', 'w', encoding='utf-8').write(traceback.format_exc())\n"
