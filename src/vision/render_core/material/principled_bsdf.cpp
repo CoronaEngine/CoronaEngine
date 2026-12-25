@@ -47,11 +47,10 @@ public:
         b_ = c.y;
         tint_ *= c.z;
     }
-    static void prepare() {
-        MaterialLut::instance().load_lut(Volume, make_uint2(lut_res), PixelStorage::FLOAT4,
-                                         addressof(SheenLTCTableVolume));
-        MaterialLut::instance().load_lut(Approx, make_uint2(lut_res), PixelStorage::FLOAT4,
-                                         addressof(SheenLTCTableApprox));
+    static void prepare(Mode mode) {
+        const bool volume = mode == Volumetric;
+        MaterialLut::instance().load_lut(volume ? Volume : Approx, make_uint2(lut_res), PixelStorage::FLOAT4,
+                                         volume ? SheenLTCTableVolume : SheenLTCTableApprox);
     }
     [[nodiscard]] Float4 fetch_ltc(Mode mode, const Float &cos_theta) {
         const char *name = mode == Volumetric ? Volume : Approx;
@@ -566,7 +565,9 @@ public:
 
     void prepare() noexcept override {
         CoatLobe::prepare();
-        SheenLTC::prepare();
+        if (switches_[ESheen]) {
+            SheenLTC::prepare(sheen_mode_);
+        }
         SpecularLobe::prepare();
         DielectricLobe::prepare();
         MetallicLobe::prepare();
