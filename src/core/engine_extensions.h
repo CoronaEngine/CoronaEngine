@@ -19,7 +19,7 @@ struct EngineSystemProvider {
     PresentationPump pump{};
 };
 
-/// Register the host module that provides an optional system bit (UI or Script).
+/// Register the host module that provides an optional system bit (UI, HTML or Script).
 /// Registration is process-wide, happens before engine.initialize(), and rejects
 /// duplicates so the first provider stays in effect.
 bool register_engine_system_provider(EngineSystemProvider provider);

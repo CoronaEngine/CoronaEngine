@@ -123,8 +123,17 @@ struct Diagnostics {
     }
 };
 Diagnostics &diagnostics() {
+#ifdef _WIN32
+    // The Windows GPU runtime DLL keeps its Vulkan context for the process
+    // lifetime. Env's DLL-detach callback can run after Vulkan has unloaded.
+    // Keep these two global diagnostic buffers with the context so that
+    // releasing Env's aliases cannot call into the loader during detach.
+    static auto* const instance = new Diagnostics();
+    return *instance;
+#else
     static Diagnostics instance;
     return instance;
+#endif
 }
 
 fs::path resolve_plugin_path(const fs::path &directory, const string &name) {

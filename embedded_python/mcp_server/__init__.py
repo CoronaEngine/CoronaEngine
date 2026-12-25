@@ -1,10 +1,4 @@
-"""MCP surface for the embedded scene SDK.
-
-The server runs inside the engine's Python host (opt-in, see ``host/mcp.py``) and exposes the
-dynamic registry as MCP tools. It reaches the scene only through ``bridge.call`` - the same
-contract editor scripts use through ``CoronaEngine.scene.*`` - never through the native module
-directly.
-"""
+"""Optional MCP server for the reflected scene SDK."""
 
 __all__ = ["build_server", "TOOL_NAMES"]
 

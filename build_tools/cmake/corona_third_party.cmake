@@ -81,7 +81,6 @@ foreach(_dependency IN ITEMS ktm pfr nlohmann_json cxxopts entt
     corona_third_party_require("${_dependency}/CMakeLists.txt")
 endforeach()
 corona_third_party_require("stb/stb_image.h")
-corona_third_party_require("imgui/imgui.cpp")
 corona_third_party_require("miniaudio/miniaudio.h")
 corona_third_party_require("nlohmann_json/single_include/nlohmann/json.hpp")
 corona_third_party_require("cxxopts/include/cxxopts.hpp")
@@ -212,31 +211,6 @@ set(SDL_INSTALL_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${CORONA_THIRD_PARTY_DIR}/sdl"
     "${CMAKE_BINARY_DIR}/third_party/sdl" EXCLUDE_FROM_ALL)
 
-add_library(corona-imgui STATIC
-    "${CORONA_THIRD_PARTY_DIR}/imgui/imgui.cpp"
-    "${CORONA_THIRD_PARTY_DIR}/imgui/imgui_draw.cpp"
-    "${CORONA_THIRD_PARTY_DIR}/imgui/imgui_tables.cpp"
-    "${CORONA_THIRD_PARTY_DIR}/imgui/imgui_widgets.cpp"
-    "${CORONA_THIRD_PARTY_DIR}/imgui/imgui_demo.cpp"
-    "${CORONA_THIRD_PARTY_DIR}/imgui/backends/imgui_impl_sdl3.cpp")
-add_library(corona::imgui ALIAS corona-imgui)
-target_compile_features(corona-imgui PUBLIC cxx_std_17)
-target_include_directories(corona-imgui PUBLIC "${CORONA_THIRD_PARTY_DIR}/imgui")
-target_link_libraries(corona-imgui PUBLIC SDL3::SDL3-static)
-if(WIN32)
-    target_link_libraries(corona-imgui PUBLIC imm32 user32 shell32)
-endif()
-
-set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
-set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
-add_subdirectory("${CORONA_THIRD_PARTY_DIR}/glfw"
-    "${CMAKE_BINARY_DIR}/third_party/glfw" EXCLUDE_FROM_ALL)
-if(NOT TARGET glfw3::glfw)
-    add_library(glfw3::glfw ALIAS glfw)
-endif()
-
 set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "" FORCE)
 set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "" FORCE)
 set(MESHOPT_INSTALL OFF CACHE BOOL "" FORCE)
@@ -345,7 +319,6 @@ corona_require_target(xxHash::xxhash "xxhash")
 corona_require_target(quill::quill "quill")
 corona_require_target(assimp::assimp "assimp")
 corona_require_target(SDL3::SDL3-static "sdl")
-corona_require_target(corona::imgui "imgui")
 corona_require_target(nlohmann_json::nlohmann_json "nlohmann_json")
 corona_require_target(meshoptimizer "meshoptimizer")
 corona_require_target(astcenc-native-static "astc-encoder")
@@ -355,7 +328,6 @@ corona_require_target(Vulkan::Headers "vulkan-headers")
 corona_require_target(Vulkan::Loader "vulkan-loader")
 corona_require_target(GPUOpen::VulkanMemoryAllocator "vulkan-memory-allocator")
 corona_require_target(SPIRV-Tools-link "spirv-tools")
-corona_require_target(glfw "glfw")
 corona_require_target(enet::enet "enet")
 corona_require_target(tinybvh::tinybvh "tinybvh")
 corona_require_target(tinyexr::tinyexr "tinyexr")

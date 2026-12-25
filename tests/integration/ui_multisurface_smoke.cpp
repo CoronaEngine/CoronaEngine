@@ -1,18 +1,24 @@
 #include <SDL3/SDL.h>
 #include <ecs/structural_commands.h>
-#include <process.h>
+#include <host/ui/sdl/sdl_window_manager.h>
+#include <host/single_process.h>
 
 #include <systems/display/display_system.h>
 #include <systems/display/display_frame_commands.h>
 #include <systems/display/display_surface_commands.h>
 #include <kernel/core/kernel_context.h>
-#include <host/ui/vulk/quad_compositor.h>
-#include <host/ui/vulk/vulkan_backend.h>
 #include <core/shared_data_hub.h>
+#include <core/gpu_audit.h>
+#include <kernel/system/systems_thread.h>
+#include <functional>
+#include <future>
+#include <mutex>
+#include <type_traits>
 #include <systems/common/shader_layouts.h>
 #include "../../src/systems/display/presentation_surface.h"
 
 #include <cstdlib>
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <filesystem>
@@ -53,9 +59,51 @@ bool verify_surface_format_policy() {
            !presentation_surface_encodes_srgb(VK_FORMAT_R8G8B8A8_UNORM);
 }
 
-bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::string& test_case) try {
+// Control one real DAG owner deterministically. The SDL thread can resize
+// windows between frames and continues to service native WSI messages.
+class DisplayDriver final : public Corona::Kernel::IDagTail {
+public:
+    explicit DisplayDriver(Corona::Systems::DisplaySystem& display)
+        : display_(display), thread_({.tick_rate = 480, .observer = Corona::Gpu::Audit::dag_observer(), .tail = this}) {}
+    ~DisplayDriver() override { stop(); }
+    bool start() { return thread_.prepare() && thread_.start(); }
+    void stop() { thread_.stop(); }
+    std::string_view get_name() const override { return "Display"; }
+    bool dag_enter() override { return display_.dag_enter(); }
+    void dag_leave() override { display_.dag_leave(); }
+    void dag_step(Corona::Kernel::DagSceneState) override {
+        std::function<void()> call;
+        {
+            std::lock_guard lock(mutex_);
+            call.swap(pending_);
+        }
+        if (call) call();
+    }
+    template<class F>
+    auto invoke(F fn) {
+        auto task = std::make_shared<std::packaged_task<std::invoke_result_t<F>()>>(std::move(fn));
+        auto result = task->get_future();
+        {
+            std::lock_guard lock(mutex_);
+            pending_ = [task] { (*task)(); };
+        }
+        while (result.wait_for(std::chrono::milliseconds(2)) != std::future_status::ready) SDL_PumpEvents();
+        return result.get();
+    }
+    void update(Corona::Kernel::DagSceneState state = Corona::Kernel::DagSceneState::Complete) {
+        invoke([&] { display_.dag_step(state); });
+    }
+private:
+    Corona::Systems::DisplaySystem& display_;
+    std::mutex mutex_;
+    std::function<void()> pending_;
+    Corona::Kernel::SystemsThread thread_;
+};
+
+bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem& display, const std::string& test_case) try {
     namespace Gpu = Corona::Gpu;
     using namespace Corona::Systems;
+    const bool cpu_html = test_case == "cpu-html" || test_case == "combined" || test_case == "ui-only";
     const bool present_cache = test_case == "present-cache";
     const uint32_t width = present_cache ? 1920 : 32;
     const uint32_t height = present_cache ? 1080 : 16;
@@ -74,27 +122,19 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
     }
     const auto properties = SDL_GetWindowProperties(window.get());
     auto* surface = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
-    VulkanBackend backend(window.get());
-    if (!backend.initialize()) {
-        std::cerr << "UI pixel regression: cannot initialize backend\n";
-        return false;
-    }
+    auto& manager = UI::SdlWindowManager::instance();
+    if (!manager.adopt_main_window(window.get())) return false;
     bool cleanup_failed = false;
     std::uintptr_t scene_handle = 0;
     Detail::PublishedImage scene_publication;
-    const auto retire_surface = [&](VulkanBackend* active_backend) noexcept {
+    const auto retire_surface = [&](SDL_Window*) noexcept {
         try {
-            Corona::DisplaySurfaceCommandChannel::instance().commands().push(
-                {.kind = Corona::DisplaySurfaceCommand::Kind::Removed, .surface = surface});
-            display.update();
+            manager.request_remove_surface(surface, std::chrono::milliseconds(0));
+            driver.update();
+            if (!manager.request_remove_surface(surface, std::chrono::milliseconds(0)) ||
+                !manager.forget_main_window()) cleanup_failed = true;
         } catch (...) {
             std::cerr << "UI pixel regression: failed to retire Display surface\n";
-            cleanup_failed = true;
-        }
-        try {
-            active_backend->shutdown();
-        } catch (...) {
-            std::cerr << "UI pixel regression: failed to shut down backend\n";
             cleanup_failed = true;
         }
         if (scene_handle != 0) {
@@ -103,7 +143,15 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 auto& storage = Corona::SharedDataHub::instance();
                 if (auto image = storage.image_write(scene_handle)) {
                     if (image->submit_receipt.serial != 0) Gpu::Queue::wait_completed(image->submit_receipt);
-                    if (image->consumed_receipt.serial != 0) Gpu::Queue::wait_completed(image->consumed_receipt);
+                    // Acknowledging retirement must also finish the composite
+                    // while this producer still owns its read receipt.
+                    if (const auto& completion = image->consumed_receipt.data) {
+                        std::lock_guard lock(completion->mutex);
+                        if (!completion->completed) {
+                            std::cerr << "Display left composite cleanup to the scene producer\n";
+                            cleanup_failed = true;
+                        }
+                    }
                     *image = Corona::ImageDevice{};
                 }
                 Corona::Ecs::destroy_image_entity(scene_handle);
@@ -114,10 +162,9 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
             }
         }
     };
-    // Unwind Display and backend resources before the native window, even when
-    // texture upload or rendering throws.
-    std::unique_ptr<VulkanBackend, decltype(retire_surface)> surface_cleanup(&backend, retire_surface);
-    display.update();
+    // Retire Display before the native window, including exception paths.
+    std::unique_ptr<SDL_Window, decltype(retire_surface)> surface_cleanup(window.get(), retire_surface);
+    driver.update();
     Gpu::Queue upload_executor;
 
     // Optics publishes display-encoded values in a float image. The real
@@ -149,113 +196,91 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         Corona::push_optics_frame(scene_frame);
     }
 
-    const std::array<std::byte, 4> blue{std::byte{0}, std::byte{0}, std::byte{255}, std::byte{255}};
-    HardwareImage texture(1, 1, HardwareImage::Format::RGBA8_SRGB, HardwareImage::Usage::SampledImage);
-    const auto staging = HardwareBuffer(blue, HardwareBuffer::Usage::StorageBuffer);
-    const auto upload_receipt = upload_executor.stream()
-                                << staging.copyTo(texture)
-                                << Gpu::commit();
-    // Match CEF's premultiplied BGRA upload and SRGB texture format: opaque
-    // gray, approximately 50% black, and fully transparent pixels.
-    const std::array<std::byte, 12> cef_pixels{
-        std::byte{128}, std::byte{128}, std::byte{128}, std::byte{255},
-        std::byte{0}, std::byte{0}, std::byte{0}, std::byte{128},
-        std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}};
-    HardwareImage cef_texture(3, 1, HardwareImage::Format::BGRA8_SRGB, HardwareImage::Usage::SampledImage);
-    const auto cef_staging = HardwareBuffer(cef_pixels, HardwareBuffer::Usage::StorageBuffer);
-    const auto cef_receipt = upload_executor.stream()
-                             << cef_staging.copyTo(cef_texture)
-                             << Gpu::commit();
-    std::array<QuadDraw, 5> quads;
-    quads[0].dest_max = ktm::fvec2(16.0f, 16.0f);
-    quads[0].color = ktm::fvec4(1.0f, 0.0f, 0.0f, 1.0f);
-    quads[1].texture = &texture;
-    quads[1].texture_ready = upload_receipt;
-    quads[1].dest_min = ktm::fvec2(16.0f, 0.0f);
-    quads[1].dest_max = ktm::fvec2(32.0f, 16.0f);
-    quads[1].has_clip = true;
-    quads[1].clip_rect = ktm::fvec4(24.0f, 0.0f, 32.0f, 16.0f);
-    quads[2].texture = &cef_texture;
-    quads[2].texture_ready = cef_receipt;
-    quads[2].uv_min = quads[2].uv_max = ktm::fvec2(1.0f / 6.0f, 0.5f);
-    quads[2].dest_min = ktm::fvec2(16.0f, 0.0f);
-    quads[2].dest_max = ktm::fvec2(24.0f, 4.0f);
-    quads[3].texture = &cef_texture;
-    quads[3].texture_ready = cef_receipt;
-    quads[3].uv_min = quads[3].uv_max = ktm::fvec2(0.5f, 0.5f);
-    quads[3].dest_min = ktm::fvec2(16.0f, 4.0f);
-    quads[3].dest_max = ktm::fvec2(24.0f, 8.0f);
-    quads[4].texture = &cef_texture;
-    quads[4].texture_ready = cef_receipt;
-    quads[4].uv_min = quads[4].uv_max = ktm::fvec2(5.0f / 6.0f, 0.5f);
-    quads[4].dest_min = ktm::fvec2(16.0f, 8.0f);
-    quads[4].dest_max = ktm::fvec2(24.0f, 16.0f);
-    if (direct_shader) {
-        // Exercise both actual shader output branches independently of which
-        // swapchain formats this GPU supports. The dump captures the float
-        // source before presentation, so the target's conversion is excluded.
-        surface_cleanup.reset();
-        if (cleanup_failed) return false;
-        std::vector<Pixel> ui_pixels(width * height);
-        for (uint32_t y = 0; y < height; ++y) {
-            for (uint32_t x = 0; x < width; ++x) {
-                if (x >= 8 && x < 16) ui_pixels[y * width + x] = {0, 0, 0, 0x3800};
-                if (x >= 16 && x < 24) ui_pixels[y * width + x] = {0x32e8, 0x32e8, 0x32e8, 0x3c00};
+    Corona::CpuFrameMailbox mailbox({7, 9});
+    if (cpu_html) {
+        Corona::DisplaySurfaceCommand bind{};
+        bind.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView;
+        bind.surface = surface;
+        bind.surface_generation = manager.find_by_surface(surface)->generation;
+        bind.cpu_reader = mailbox.acquire_reader();
+        const auto ticket = bind.first_present_ticket.emplace();
+        if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(bind))) return false;
+
+        // Half-resolution premultiplied BGRA8. The two translucent stripes
+        // distinguish linear blending from sampling premultiplied sRGB as-is.
+        auto frame = std::make_shared<Corona::CpuUiFrame>();
+        frame->view = {7, 9};
+        frame->sequence = 1;
+        frame->width = width / 2;
+        frame->height = height / 2;
+        for (int y = 0; y < frame->height; ++y) {
+            for (int x = 0; x < frame->width; ++x) {
+                using Bgra = std::array<uint8_t, 4>;
+                const auto color = x < 4 ? Bgra{} : x < 8 ? Bgra{0, 0, 128, 128}
+                    : x < 12 ? Bgra{0, 64, 0, 128} : Bgra{255, 0, 0, 255};
+                frame->bgra.insert(frame->bgra.end(), color.begin(), color.end());
             }
         }
-        HardwareImage ui(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
-        HardwareImage output(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
-        const auto ui_staging = HardwareBuffer(std::as_bytes(std::span(ui_pixels)), HardwareBuffer::Usage::StorageBuffer);
-        const auto ui_receipt = upload_executor.stream() << ui_staging.copyTo(ui) << Gpu::commit();
-        using namespace Corona::Gpu::Stages;
-        const auto pipeline = DisplayPixelTest::pipeline();
-        const DisplayPush params{.width = width, .height = height, .bgWidth = width, .bgHeight = height,
-                                 .fgWidth = width, .fgHeight = height, .viewportX = 0, .viewportY = 0,
-                                 .viewportWidth = width, .viewportHeight = height,
-                                 .opaque = 0, .encodeSrgb = shader_unorm ? 1u : 0u};
-        upload_executor.wait(scene_receipt);
-        upload_executor.wait(ui_receipt);
-        const auto composite_receipt = upload_executor.stream()
-                                       << pipeline.dispatch(groups8x8(width, height), parameterBytes(params),
-                                                            bindDisplay(scene, ui, output)) << Gpu::commit();
-        upload_executor.wait(composite_receipt);
-        HardwareDisplayer displayer(DisplayDetail::horizon_native_window(surface));
-        const auto present_output = [&] {
-            const auto receipt = upload_executor.stream()
-                                 << displayer(output) << Gpu::commit();
-            upload_executor.wait_idle(receipt);
-            capture = {output, receipt};
+        const std::weak_ptr<const Corona::CpuUiFrame> lease = frame;
+        if (!SDL_HideWindow(window.get()) || !mailbox.publish(std::move(frame))) return false;
+        driver.update();
+        const auto receipt = [&] { return display.try_cpu_frame_receipt(surface).value(); };
+        if (ticket.is_ready() || receipt().uploads || lease.expired()) return false;
+        if (!SDL_ShowWindow(window.get())) return false;
+        const auto present = [&](Corona::Kernel::DagSceneState state, uint64_t count) {
+            for (int attempt = 0; attempt < 100; ++attempt) {
+                SDL_PumpEvents();
+                driver.update(state);
+                if (receipt().presents >= count) return true;
+            }
+            return false;
         };
-        if (shader_srgb) {
-            // Present again after each native resize and verify the restored extent.
-            present_output();
-            SDL_SetWindowSize(window.get(), width + 16, height + 16);
-            SDL_PumpEvents();
-            const auto resized = DisplayDetail::query_presentation_surface(surface, displayer);
-            if (resized.extent.width != width + 16 || resized.extent.height != height + 16) {
-                std::cerr << "UI pixel regression: native window did not resize\n";
-                return false;
-            }
-            present_output();
-            SDL_SetWindowSize(window.get(), width, height);
-            SDL_PumpEvents();
-            const auto restored = DisplayDetail::query_presentation_surface(surface, displayer);
-            if (restored.extent.width != width || restored.extent.height != height ||
-                restored.format.format != resized.format.format) {
-                std::cerr << "UI pixel regression: native window did not restore its extent/format\n";
-                return false;
-            }
+        using State = Corona::Kernel::DagSceneState;
+        if (!present(State::Complete, 1) || !ticket.result() ||
+            ticket.result()->status != Corona::Display::DisplaySurfaceResult::Status::Succeeded ||
+            !lease.expired() || receipt().presented != 1 || receipt().uploads != 1) return false;
+        driver.update(State::Paused);
+        if (receipt().presents != 1 || receipt().uploads != 1) return false;
+        if (!ui_only) {
+            // Drop a failed scene and restore it without a new HTML paint.
+            if (!present(State::Failed, 2)) return false;
+            Corona::push_optics_frame(scene_frame);
+            if (!present(State::Complete, 3) || receipt().uploads != 1) return false;
         }
-        for (int frame = 0; frame < 5; ++frame) present_output();
+    } else if (direct_shader) {
+        // Run both output encodings regardless of the hardware swapchain format.
+        capture = driver.invoke([&] {
+            std::vector<std::array<uint8_t, 4>> pixels(width * height);
+            for (uint32_t y = 0; y < height; ++y) {
+                for (uint32_t x = 0; x < width; ++x) {
+                    if (x >= 8 && x < 16) pixels[y * width + x] = {0, 0, 0, 128};
+                    if (x >= 16 && x < 24) pixels[y * width + x] = {128, 128, 128, 255};
+                }
+            }
+            HardwareImage ui(width, height, HardwareImage::Format::RGBA8_UNORM, HardwareImage::Usage::SampledImage);
+            HardwareImage output(width, height, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
+            const auto ui_receipt = upload_executor.stream() << ui.copyFrom(pixels.data()) << Gpu::commit();
+            using namespace Corona::Gpu::Stages;
+            const auto pipeline = DisplayPixelTest::pipeline();
+            const DisplayPush params{.width = width, .height = height, .bgWidth = width, .bgHeight = height,
+                                     .fgWidth = width, .fgHeight = height, .viewportX = 0, .viewportY = 0,
+                                     .viewportWidth = width, .viewportHeight = height,
+                                     .encodeSrgb = shader_unorm ? 1u : 0u};
+            upload_executor.wait(scene_receipt);
+            upload_executor.wait(ui_receipt);
+            const auto done = upload_executor.stream() << pipeline.dispatch(
+                groups8x8(width, height), parameterBytes(params), bindDisplay(scene, ui, output)) << Gpu::commit();
+            return std::pair{output, done};
+        });
     } else {
         uint64_t previous_serial = 0;
         for (int frame = 0; frame < 5; ++frame) {
-            if (present_cache && frame == 2) DisplayPixelTest::replace_displayer(display, surface);
+            if (present_cache && frame == 2) driver.invoke([&] { DisplayPixelTest::replace_displayer(display, surface); });
             if (test_case == "scene-only" && frame == 2) SDL_SetWindowSize(window.get(), width + 16, height + 16);
             if (test_case == "scene-only" && frame == 3) SDL_SetWindowSize(window.get(), width, height);
             SDL_PumpEvents();
             if (test_case == "scene-only" && (frame == 2 || frame == 3)) {
-                const auto native = DisplayPixelTest::surface(display, surface);
+                const auto native = driver.invoke([&] { return DisplayPixelTest::surface(display, surface); });
                 const uint32_t expected_width = frame == 2 ? width + 16 : width;
                 const uint32_t expected_height = frame == 2 ? height + 16 : height;
                 if (native.extent.width != expected_width || native.extent.height != expected_height) {
@@ -263,7 +288,7 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                     return false;
                 }
             }
-            if ((!ui_only && !scene_only && frame > 0) || (present_cache && frame == 4)) {
+            if (present_cache && frame == 4) {
                 // Publish real producer submissions for this constant diagnostic.
                 // Reusing one receipt would correctly hit Display's frame cache.
                 if (auto image_device = image_storage.image_write(scene_handle)) {
@@ -281,20 +306,10 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
                 scene_frame.frame_index = frame + 1;
                 Corona::push_optics_frame(scene_frame);
             }
-            // A static scene must survive both resize and same-size replacement
-            // without a fresh producer receipt.
-            if (!scene_only) {
-                // The final readback must see the last UI submission even when
-                // the display compute queue overtakes an earlier graphics frame.
-                quads[0].color = frame == 4 ? ktm::fvec4(1.f, 0.f, 0.f, 1.f)
-                                            : ktm::fvec4(0.f, 1.f, 0.f, 1.f);
-                backend.new_frame(surface);
-                backend.render_quads(surface, quads, width, height);
-                backend.present_surface(surface);
-            }
-            display.update();
+            // Resize and same-size replacement must invalidate the present cache.
+            driver.update();
             if (present_cache) {
-                const auto serial = DisplayPixelTest::output(display, surface).second.serial;
+                const auto serial = driver.invoke([&] { return DisplayPixelTest::output(display, surface); }).second.serial;
                 // First frame, replacement and new scene must present. The two
                 // intervening ticks must keep the last actual submission.
                 const bool expected_present = frame == 0 || frame == 2 || frame == 4;
@@ -307,9 +322,9 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         }
     }
     if (!direct_shader) {
-        const auto presentation = DisplayPixelTest::surface(display, surface);
+        const auto presentation = driver.invoke([&] { return DisplayPixelTest::surface(display, surface); });
         encode_output_srgb = !DisplayDetail::presentation_surface_encodes_srgb(presentation.format.format);
-        capture = DisplayPixelTest::output(display, surface);
+        capture = driver.invoke([&] { return DisplayPixelTest::output(display, surface); });
     }
     std::vector<Pixel> pixels(width * height);
     HardwareBuffer readback(width * height, sizeof(Pixel), HardwareBuffer::Usage::StorageBuffer);
@@ -353,26 +368,35 @@ bool verify_quad_pixels(Corona::Systems::DisplaySystem& display, const std::stri
         }
         return matches;
     };
+    if (ui_only) {
+        return expect_pixel(2, 8, {0, 0, 0, one}) &&
+               expect_pixel(27, 8, {0, 0, one, one}) &&
+               pixels[8 * width + 11][0] > 0 && pixels[8 * width + 11][2] == 0;
+    }
+    if (cpu_html) {
+        // Reference half floats for 128/255 coverage on encoded 0.5 gray.
+        // At the two scaled boundaries the right texel contributes 25%.
+        const auto expect_near = [&](int x, Pixel linear, Pixel encoded) {
+            const auto expected = encode_output_srgb ? encoded : linear;
+            const auto& actual = pixels[8 * width + x];
+            for (int channel = 0; channel < 4; ++channel)
+                if (std::abs(int(actual[channel]) - expected[channel]) > 2) return expect_pixel(x, 8, expected);
+            return true;
+        };
+        return expect_gray(2, 8, encode_output_srgb ? 0x3800 : linear_gray, "transparent HTML") &&
+               expect_near(7,  {0x3501, 0x31fd, 0x31fd, one}, {0x38c2, 0x3784, 0x3784, one}) &&
+               expect_near(11, {0x38de, 0x2ed3, 0x2ed3, one}, {0x3a6c, 0x35c3, 0x35c3, one}) &&
+               expect_near(15, {0x37bb, 0x3045, 0x2ed3, one}, {0x39cb, 0x366a, 0x35c3, one}) &&
+               expect_near(19, {0x2ed3, 0x32d9, 0x2ed3, one}, {0x35c3, 0x3800, 0x35c3, one}) &&
+               expect_pixel(27, 8, {0, 0, one, one});
+    }
     if (direct_shader) {
-        // Precomputed values: linear scene .2140411405, half-covered scene
-        // .1070205703, and decoded UI byte 128 .2158605001. Their encoded
-        // counterparts are .5, .3607802138 and .5019607843 respectively.
+        // Reference values for black at alpha 128/255 and gray byte 128.
         return expect_gray(4, 8, shader_unorm ? 0x3800 : linear_gray, "transparent UI") &&
-               expect_gray(12, 8, shader_unorm ? 0x35c6 : 0x2ed9, "50% black UI") &&
+               expect_gray(12, 8, shader_unorm ? 0x35c3 : 0x2ed3, "50% black UI") &&
                expect_gray(20, 8, shader_unorm ? 0x3804 : 0x32e8, "opaque gray UI");
     }
-    if (scene_only) return expect_gray(20, 8, encode_output_srgb ? 0x3800 : linear_gray, "scene without UI");
-    const bool scene_linear = ui_only ? expect_pixel(20, 8, {0, 0, 0, one})
-                                     : expect_gray(20, 8, encode_output_srgb ? 0x3800 : linear_gray,
-                                                   "scene through transparent UI");
-    return expect_pixel(4, 12, {one, 0, 0, one}) &&
-           expect_pixel(12, 4, {one, 0, 0, one}) &&
-           expect_pixel(26, 12, {0, 0, one, one}) &&
-           expect_pixel(30, 2, {0, 0, one, one}) &&
-           expect_gray(20, 2, encode_output_srgb ? 0x3804 : 0x32e8, "SRGB UI byte 128") &&
-           (ui_only ? expect_pixel(20, 6, {0, 0, 0, one})
-                    : expect_gray(20, 6, encode_output_srgb ? 0x35c3 : 0x2ed3, "CEF black alpha 128/255")) &&
-           scene_linear;
+    return scene_only && expect_gray(20, 8, encode_output_srgb ? 0x3800 : linear_gray, "scene without UI");
 } catch (const std::exception& error) {
     std::cerr << "UI pixel regression setup failed: " << error.what() << '\n';
     return false;
@@ -425,149 +449,117 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
         SDL_Quit();
         return 1;
     }
-    const bool pixels_passed = verify_quad_pixels(display, pixel_case);
+    DisplayDriver driver(display);
+    if (!driver.start()) {
+        kernel.shutdown();
+        destroy_windows(windows);
+        SDL_Quit();
+        return 1;
+    }
+    const bool pixels_passed = verify_display_pixels(driver, display, pixel_case);
     if (!pixels_passed || !lifecycle) {
-        display.shutdown();
+        driver.stop();
         kernel.shutdown();
         destroy_windows(windows);
         SDL_Quit();
         if (pixels_passed) std::cout << "UI pixel regression passed: " << pixel_case << '\n';
         return pixels_passed ? 0 : 1;
     }
-    Corona::Systems::VulkanBackend backend(main_window);
-    if (!backend.initialize()) {
-        std::cerr << "UiMultiSurfaceSmoke skipped: VulkanBackend initialization failed\n";
-        display.shutdown();
-        destroy_windows(windows);
-        kernel.shutdown();
-        SDL_Quit();
-        return kSkip;
-    }
-
-    // Exercise the real DisplaySystem lifecycle as part of the smoke target. The
-    // main surface uses the production KernelContext/command path; secondary
-    // registration and removal acknowledgements remain a follow-up integration
-    // step, while this test stays CEF-free.
-    display.update();
-    // Before the first submission, both producer and consumer receipts are empty.
-    // Starting a frame and resizing must not try to wait on those receipts.
-    backend.new_frame(backend.main_surface());
-    backend.rebuild(backend.main_surface(), 400, 300);
-    if (backend.surface_width(backend.main_surface()) != 400 ||
-        backend.surface_height(backend.main_surface()) != 300) {
-        std::cerr << "UiMultiSurfaceSmoke failed resizing before the first submission\n";
-        return 1;
-    }
-
-    const auto render_solid = [&](void* surface, uint32_t width, uint32_t height) {
-        Corona::Systems::QuadDraw quad;
-        quad.dest_min = ktm::fvec2(0.0f, 0.0f);
-        quad.dest_max = ktm::fvec2(static_cast<float>(width), static_cast<float>(height));
-        quad.color = ktm::fvec4(0.12f, 0.28f, 0.72f, 1.0f);
-        const std::array<Corona::Systems::QuadDraw, 1> quads{quad};
-        backend.render_quads(surface, quads, width, height);
+    auto& manager = Corona::Systems::UI::SdlWindowManager::instance();
+    if (!manager.adopt_main_window(main_window)) return 1;
+    auto* main_surface = manager.main_surface();
+    driver.update();
+    const auto register_secondary = [&](int size) -> void* {
+        auto* window = SDL_CreateWindow("Corona UI secondary", size, size,
+                                        SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
+        if (!window) return nullptr;
+        windows.push_back(window);
+        if (!manager.adopt_platform_window(window)) return nullptr;
+        return Corona::Systems::UI::native_surface_from_sdl_window(window);
     };
-
-    // Cover 1, 3 and 16 windows, including a same-frame registration burst.
-    for (const int requested : {1, 3, 16}) {
-        std::vector<void*> surfaces;
-        for (int i = 1; i < requested; ++i) {
-            auto* window = SDL_CreateWindow("Corona UI secondary", 160, 120,
-                                            SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE);
-            if (!window) {
-                std::cerr << "UiMultiSurfaceSmoke failed creating secondary: " << SDL_GetError() << '\n';
-                display.shutdown();
-                backend.shutdown();
-                destroy_windows(windows);
-                SDL_Quit();
-                return 1;
-            }
-            windows.push_back(window);
-            const auto properties = SDL_GetWindowProperties(window);
-            void* native_surface = static_cast<void*>(SDL_GetPointerProperty(
-                properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-            if (!native_surface) {
-                native_surface = window;
-            }
-            if (!backend.register_surface(native_surface, window)) {
-                std::cerr << "UiMultiSurfaceSmoke failed registering secondary surface\n";
-                display.shutdown();
-                backend.shutdown();
-                destroy_windows(windows);
-                SDL_Quit();
-                return 1;
-            }
-            surfaces.push_back(native_surface);
+    const auto retire = [&](const std::vector<void*>& surfaces) {
+        for (auto* surface : surfaces)
+            manager.request_remove_secondary_window(surface, std::chrono::milliseconds(0));
+        driver.update();
+        for (auto* surface : surfaces) {
+            if (!manager.request_remove_secondary_window(surface, std::chrono::milliseconds(0))) return false;
+            manager.forget_platform_window(SDL_GetWindowID(manager.find_by_surface(surface)->window));
         }
-
-        for (void* surface : surfaces) {
-            backend.new_frame(surface);
-            backend.rebuild(surface, 160, 120);
-            render_solid(surface, 160, 120);
-            backend.present_surface(surface);
-        }
-        backend.new_frame(backend.main_surface());
-        backend.rebuild(backend.main_surface(), 320, 240);
-        render_solid(backend.main_surface(), 320, 240);
-        backend.present_surface(backend.main_surface());
-        display.update();
-
-        for (void* surface : surfaces) backend.unregister_surface(surface);
         while (windows.size() > 1) {
             SDL_DestroyWindow(windows.back());
             windows.pop_back();
         }
+        return true;
+    };
+    for (const int count : {1, 3, 16}) {
+        std::vector<void*> surfaces;
+        std::vector<std::unique_ptr<Corona::CpuFrameMailbox>> mailboxes;
+        std::vector<Corona::Display::SurfaceCompletionTicket> tickets;
+        for (int i = 1; i < count; ++i) {
+            auto* surface = register_secondary(128);
+            if (!surface) return 1;
+            surfaces.push_back(surface);
+            const auto* window = manager.find_by_surface(surface);
+            Corona::UiViewId id{static_cast<uint32_t>(i), window->generation};
+            auto mailbox = std::make_unique<Corona::CpuFrameMailbox>(id);
+            Corona::DisplaySurfaceCommand bind{};
+            bind.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView;
+            bind.surface = surface;
+            bind.surface_generation = window->generation;
+            bind.cpu_reader = mailbox->acquire_reader();
+            tickets.push_back(bind.first_present_ticket.emplace());
+            if (!Corona::DisplaySurfaceCommandChannel::instance().submit(std::move(bind))) return 1;
+            auto image = std::make_shared<Corona::CpuUiFrame>(Corona::CpuUiFrame{id, 1, 1, 1, {192, 64, 32, 255}});
+            if (!mailbox->publish(image) || !SDL_ShowWindow(window->window)) return 1;
+            mailboxes.emplace_back(std::move(mailbox));
+        }
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            driver.update();
+            if (std::all_of(tickets.begin(), tickets.end(), [](const auto& t) { return t.is_ready(); })) break;
+        }
+        for (const auto& ticket : tickets)
+            if (!ticket.result() || ticket.result()->status != Corona::Display::DisplaySurfaceResult::Status::Succeeded)
+                return 1;
+        if (!retire(surfaces)) return 1;
     }
 
-    // Resize/minimize/restore path on the main window.
     SDL_SetWindowSize(main_window, 640, 480);
-    backend.rebuild(backend.main_surface(), 640, 480);
-    render_solid(backend.main_surface(), 640, 480);
     SDL_MinimizeWindow(main_window);
     SDL_RestoreWindow(main_window);
-    backend.rebuild(backend.main_surface(), 320, 240);
-    render_solid(backend.main_surface(), 320, 240);
-
-    // Repeated create/destroy catches stale surface/image handles.
+    driver.update();
     for (int cycle = 0; cycle < 100; ++cycle) {
-        auto* window = SDL_CreateWindow("Corona UI cycle", 96, 96,
-                                        SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN);
-        if (!window) break;
-        windows.push_back(window);
-        const auto properties = SDL_GetWindowProperties(window);
-        void* native_surface = static_cast<void*>(SDL_GetPointerProperty(
-            properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-        if (!native_surface) native_surface = window;
-        if (!backend.register_surface(native_surface, window)) break;
-        backend.new_frame(native_surface);
-        backend.rebuild(native_surface, 96, 96);
-        render_solid(native_surface, 96, 96);
-        backend.unregister_surface(native_surface);
-        SDL_DestroyWindow(window);
-        windows.pop_back();
+        auto* surface = register_secondary(96);
+        if (!surface) return 1;
+        driver.update();
+        if (!retire({surface})) return 1;
     }
-
-    // Direct shutdown with three live secondaries.
     std::vector<void*> live_surfaces;
     for (int i = 0; i < 3; ++i) {
-        auto* window = SDL_CreateWindow("Corona UI shutdown", 128, 128,
-                                        SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN);
-        if (!window) break;
-        windows.push_back(window);
-        const auto properties = SDL_GetWindowProperties(window);
-        void* native_surface = static_cast<void*>(SDL_GetPointerProperty(
-            properties, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-        if (!native_surface) native_surface = window;
-        if (backend.register_surface(native_surface, window)) live_surfaces.push_back(native_surface);
+        auto* surface = register_secondary(128);
+        if (!surface) return 1;
+        live_surfaces.push_back(surface);
     }
-    // Retire unrendered surfaces both explicitly and through backend shutdown.
-    if (!live_surfaces.empty()) backend.unregister_surface(live_surfaces.back());
+    driver.update();
 
-    display.shutdown();
-    backend.shutdown();
+    // No more Display updates. The first request cannot complete yet.
+    // stop() must drain it, and a retry must observe the same ticket.
+    const bool queued = manager.adopt_main_window(main_window) &&
+        !manager.request_remove_surface(main_surface, std::chrono::milliseconds(0));
+    driver.stop();
+    const bool retired = queued &&
+        manager.request_remove_surface(main_surface, std::chrono::milliseconds(0));
+    for (void* surface : live_surfaces) {
+        if (!manager.request_remove_secondary_window(surface, std::chrono::milliseconds(0))) return 1;
+        manager.forget_platform_window(SDL_GetWindowID(manager.find_by_surface(surface)->window));
+    }
+    if (!manager.forget_main_window()) return 1;
     kernel.shutdown();
     destroy_windows(windows);
     SDL_Quit();
+    if (!retired) {
+        std::cerr << "Display stop did not complete the outstanding removal\n";
+        return 1;
+    }
     std::cout << "UiMultiSurfaceSmoke passed: 1/3/16, burst, resize/minimize/restore, 100 cycles, shutdown drain\n";
     return 0;
 }
@@ -575,15 +567,8 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (!verify_surface_format_policy()) return 1;
+    if (!Corona::Host::enforce_single_process() || !verify_surface_format_policy()) return 1;
     if (argc == 2 && std::string(argv[1]) == "--surface-format-policy") return 0;
     if (argc == 3 && std::string(argv[1]) == "--display-pixels") return run_smoke(argv[2], false);
-    if (const char* enabled = std::getenv("CORONA_RUN_GPU_SMOKE"); enabled && std::string(enabled) == "1") {
-        // Isolate each window lifecycle and its renderer singleton.
-        for (const char* pixel_case : {"ui-only", "scene-only", "present-cache", "shader-srgb", "shader-unorm"}) {
-            const auto result = _spawnl(_P_WAIT, argv[0], argv[0], "--display-pixels", pixel_case, nullptr);
-            if (result != 0) return result == -1 ? 1 : static_cast<int>(result);
-        }
-    }
     return run_smoke();
 }

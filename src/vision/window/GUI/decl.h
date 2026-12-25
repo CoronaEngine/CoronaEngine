@@ -9,11 +9,6 @@
 
 namespace vision {
 
-enum WindowLibrary {
-	GLFW,
-	SDL3,
-};
-
 class Window;
 using WindowPtr = ocarina::unique_ptr<Window>;
 

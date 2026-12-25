@@ -32,6 +32,7 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
     if ((systems & kSystemScript) != 0) runtime |= Corona::kEngineSystemScript;
     if ((systems & kSystemNetwork) != 0) runtime |= Corona::kEngineSystemNetwork;
     if ((systems & kSystemUi) != 0) runtime |= Corona::kEngineSystemUi;
+    if ((systems & kSystemHtml) != 0) runtime |= Corona::kEngineSystemHtml;
     return runtime;
 }
 
@@ -96,6 +97,8 @@ Status Engine::initialize(const EngineDesc& desc) {
 #else
     if (((desc.systems & kSystemScript) != 0 &&
          !Corona::has_engine_system_provider(Corona::kEngineSystemScript)) ||
+        ((desc.systems & kSystemHtml) != 0 &&
+         !Corona::has_engine_system_provider(Corona::kEngineSystemHtml)) ||
         ((desc.systems & kSystemUi) != 0 &&
          !Corona::has_engine_system_provider(Corona::kEngineSystemUi))) {
         return Status::Unsupported;
@@ -187,6 +190,14 @@ void Engine::tick(double delta_seconds) {
             std::this_thread::sleep_for(wanted - elapsed);
         }
     }
+}
+
+void Engine::poll_host() {
+    if (impl_ == nullptr) return;
+    // Retain lifetime protection, but never queue the event loop behind a
+    // synchronous SDK flush. A missed poll is retried on the next iteration.
+    std::unique_lock lock(impl_->host_mutex, std::try_to_lock);
+    if (lock && impl_->runtime) impl_->runtime->step();
 }
 
 bool Engine::pump_ui() {

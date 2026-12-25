@@ -7,7 +7,6 @@
 #include <services/reflection/api.h>
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
-#include <services/host_services/signal_mailbox.h>
 #include <utils/path_utils.h>
 #include <utils/runtime_paths.h>
 
@@ -250,38 +249,6 @@ extern "C" const reflection_api* ABI_CALL host_get_reflection_api(
     return token_from(plugin_token) ? Reflection::api(version) : nullptr;
 }
 
-extern "C" int ABI_CALL host_signal_take(
-    void* plugin_token, signal_taken_fn on_taken, void* user) {
-    if (token_from(plugin_token) == nullptr || on_taken == nullptr) {
-        return 0;
-    }
-    auto request = SignalMailbox::instance().take();
-    if (!request.has_value()) {
-        return 0;
-    }
-    try {
-        Abi::Views views;
-        auto value = views.encode(request->payload);
-        on_taken(user, request->id, request->name.c_str(), &value);
-        return 1;
-    } catch (...) {
-        SignalMailbox::instance().settle(request->id, false, {{"error", "invalid signal payload"}});
-        return 0;
-    }
-}
-
-extern "C" void ABI_CALL host_signal_settle(
-    void* plugin_token, uint64_t id, int ok, const reflection_value* result) {
-    if (token_from(plugin_token) == nullptr) {
-        return;
-    }
-    try {
-        SignalMailbox::instance().settle(id, ok != 0, result ? Abi::read(*result) : Abi::Data(nullptr));
-    } catch (...) {
-        SignalMailbox::instance().settle(id, false, {{"error", "invalid signal result"}});
-    }
-}
-
 extern "C" size_t ABI_CALL host_input_drain(
     void* plugin_token, input_event_fn on_event, void* user) {
     if (token_from(plugin_token) == nullptr || on_event == nullptr) {
@@ -344,8 +311,6 @@ PluginContext::PluginContext(std::string name) : token_(std::make_unique<PluginH
     token_->api.log = &host_log;
     token_->api.register_system_provider = &host_register_system_provider;
     token_->api.get_reflection_api = &host_get_reflection_api;
-    token_->api.signal_take = &host_signal_take;
-    token_->api.signal_settle = &host_signal_settle;
     token_->api.input_drain = &host_input_drain;
     token_->api.set_game_input_mode = &host_set_game_input_mode;
     token_->api.game_input_mode = &host_game_input_mode;

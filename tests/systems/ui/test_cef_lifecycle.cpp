@@ -1,4 +1,5 @@
-#include "cef/cef_client.h"
+#include <host/html/cef/cef_client.h>
+#include <host/html/cef/cef_process.h>
 
 #include <atomic>
 #include <chrono>
@@ -9,7 +10,7 @@
 
 namespace {
 
-class ShutdownTestClient final : public Corona::Systems::UI::OffscreenCefClient {
+class ShutdownTestClient final : public Corona::Html::OffscreenCefClient {
    public:
     CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
 
@@ -34,7 +35,7 @@ class ShutdownTestClient final : public Corona::Systems::UI::OffscreenCefClient 
 // pump and WaitForClose, then requires CefShutdown to return normally. Each
 // invocation gets its own process/cache because CEF cannot be reinitialized.
 int run_cef_lifecycle_test(bool close_before_created) {
-    using namespace Corona::Systems::UI;
+    using namespace Corona::Html;
     if (!initialize_cef()) {
         std::cerr << "CEF lifecycle: initialization failed\n";
         return 1;
@@ -46,7 +47,11 @@ int run_cef_lifecycle_test(bool close_before_created) {
     }
 
     CefWindowInfo window;
+#ifdef _WIN32
     window.SetAsWindowless(GetDesktopWindow());
+#else
+    window.SetAsWindowless(0);
+#endif
     CefBrowserSettings settings;
     settings.windowless_frame_rate = 10;
     CefRefPtr<ShutdownTestClient> clients[2] = {new ShutdownTestClient, new ShutdownTestClient};
@@ -73,6 +78,12 @@ int run_cef_lifecycle_test(bool close_before_created) {
     if (!passed) {
         std::cerr << "CEF lifecycle: browser loading failed\n";
     }
+#if defined(_WIN32)
+    if (cef_renderer_idle()) {
+        std::cerr << "CEF lifecycle: loaded page missing from renderer tracking\n";
+        passed = false;
+    }
+#endif
     for (const auto& client : clients) {
         client->RequestClose();
     }
@@ -86,5 +97,11 @@ int run_cef_lifecycle_test(bool close_before_created) {
     std::cout << "CEF lifecycle: CefShutdown begin" << std::endl;
     shutdown_cef();
     std::cout << "CEF lifecycle: CefShutdown complete" << std::endl;
+#if defined(_WIN32)
+    if (!cef_renderer_idle()) {
+        std::cerr << "CEF lifecycle: renderer references survived shutdown\n";
+        passed = false;
+    }
+#endif
     return passed ? 0 : 1;
 }

@@ -14,7 +14,12 @@
 
 include_guard(GLOBAL)
 
-option(CORONA_ENABLE_CEF "Enable CEF integration for CoronaEngine" ON)
+option(CORONA_ENABLE_CEF "Build the CEF-backed HTML service" ON)
+# Keep existing headless presets working when only CORONA_ENABLE_CEF is set.
+# Set -DCORONA_ENABLE_UI=ON/OFF explicitly to build either module on its own.
+if(NOT DEFINED CORONA_ENABLE_UI)
+    set(CORONA_ENABLE_UI "${CORONA_ENABLE_CEF}")
+endif()
 
 set(CEF_AVAILABLE OFF)
 
@@ -27,13 +32,14 @@ set(CEF_AVAILABLE OFF)
 # configuration and the resources in Resources/, so both parts are copied here
 # instead of relying on whoever runs the build to do it by hand.
 #
-# On Windows vulkan-1.dll is deliberately not taken from CEF: the engine deploys
-# the loader it was built against (see horizon_install_vulkan_runtime).
+# Windows engine hosts deploy their own loader (horizon_install_vulkan_runtime).
+# Standalone HTML hosts need the CEF loader for ANGLE/SwiftShader software OSR.
 # On Linux, libcef and its bundled ANGLE instead expect CEF's libvulkan.so.1
 # beside libcef.so, so corona_deploy_cef.cmake includes that file with the rest
 # of the Linux CEF runtime.
 # ------------------------------------------------------------------------------
 function(corona_install_cef_runtime target_name)
+    cmake_parse_arguments(CEF_DEPLOY "STANDALONE" "" "" ${ARGN})
     if(NOT TARGET ${target_name})
         message(FATAL_ERROR "corona_install_cef_runtime: target '${target_name}' does not exist")
     endif()
@@ -59,6 +65,7 @@ function(corona_install_cef_runtime target_name)
         COMMAND ${CMAKE_COMMAND}
             "-DCEF_ROOT=${CEF_ROOT}"
             "-DCEF_CONFIG=$<CONFIG>"
+            "-DCEF_STANDALONE=${CEF_DEPLOY_STANDALONE}"
             "-DDEST=$<TARGET_FILE_DIR:${target_name}>"
             "-DCEF_EXE=$<TARGET_FILE:${target_name}>"
             "-DAPP_NAME=${target_name}"

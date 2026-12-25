@@ -11,6 +11,8 @@ class Pipeline;
 
 namespace Corona {
 struct VisionDisplayProfile;
+struct CameraDevice;
+struct EnvironmentDevice;
 }
 
 namespace Corona::Systems::Vision {
@@ -27,6 +29,10 @@ public:
     // consuming it. A failure is latched until view recreation.
     bool render_display(::vision::Pipeline& pipeline, const HardwareImage& target,
                         float exposure, const VisionDisplayProfile* profile);
+
+    // Process every real I-frame, including offline captures with multiple samples.
+    void record_paper_frame(::vision::Pipeline&, const CameraDevice&, const EnvironmentDevice&, bool paired);
+    bool advance_paper_pair(const CameraDevice&, uint64_t integrator_frame);
 
     [[nodiscard]] const Gpu::Submission& ready() const noexcept { return ready_; }
     [[nodiscard]] bool valid() const noexcept { return ready_.data != nullptr; }

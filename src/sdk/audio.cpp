@@ -220,6 +220,14 @@ EnvironmentState Scene::environment() const {
     return result;
 }
 
+bool Scene::has_authored_lighting() const {
+    if (!impl_) return false;
+    SceneGuard lock(impl_->mutex);
+    if (!impl_->alive) return false;
+    const auto view = Corona::environment_view(impl_->environment_handle);
+    return view && view->authored_lighting_revision != 0;
+}
+
 Result<SoundId> Scene::play_sound(const SoundDesc& sound) {
     if (!impl_) return Status::ShuttingDown;
     if (sound.path.empty()) return Status::InvalidArgument;

@@ -7,6 +7,8 @@
 #include <horizon/core/logging.h>
 #include <kernel/event/i_event_stream.h>
 #include <core/shared_data_hub.h>
+#include <core/gpu_audit.h>
+#include <diagnostics/ui_frame_trace.h>
 #include <systems/display/display_system.h>
 #include <systems/display/display_surface_commands.h>
 
@@ -68,6 +70,13 @@ DisplaySystem::~DisplaySystem() {
     shutdown();
 }
 
+std::optional<Detail::CpuFrameReceipt> DisplaySystem::try_cpu_frame_receipt(void* surface) {
+    std::unique_lock lock(frame_mutex_, std::try_to_lock);
+    if (!lock) return std::nullopt;
+    const auto it = cpu_inputs_.find(reinterpret_cast<uint64_t>(surface));
+    return it != cpu_inputs_.end() ? it->second.receipt() : Detail::CpuFrameReceipt{};
+}
+
 void DisplaySystem::handle_surface_changed(
     const Corona::DisplaySurfaceCommand& command) {
     if (command.surface == nullptr) {
@@ -87,6 +96,9 @@ void DisplaySystem::handle_surface_changed(
         if (device_lost_.load(std::memory_order_acquire)) {
             rejection =
                 "Display surface registration failed: Vulkan device is lost";
+        } else if (!cpu_inputs_[surface_id].accepts_registration(command.surface_generation)) {
+            rejection = "Display surface registration cancelled: stale generation";
+            cancelled = true;
         } else if (!surface_frame_coordinator_.activate(surface_id)) {
             rejection =
                 "Display surface registration cancelled: removal is pending";
@@ -101,6 +113,7 @@ void DisplaySystem::handle_surface_changed(
             }
             acknowledgements = stored;
             surfaces_[surface_id] = command.surface;
+            cpu_inputs_[surface_id].register_surface(command.surface_generation);
             pending_surfaces_.push_back(command.surface);
         }
     }
@@ -127,6 +140,15 @@ void DisplaySystem::handle_surface_removed(
     }
 
     const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
+    // A removal for an older incarnation has already been completed. Never
+    // retire the new swapchain, or attach an old ticket to its lifecycle.
+    if (const auto input = cpu_inputs_.find(surface_id);
+        input != cpu_inputs_.end() && input->second.generation() != command.surface_generation) {
+        Detail::SurfaceLifecycleAcks stale{forward_completion_fence_};
+        stale.removal_requested(command.removal_ticket, command.done);
+        stale.removal_succeeded();
+        return;
+    }
     auto retirement = surface_frame_coordinator_.retire(surface_id);
     std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
     {
@@ -138,6 +160,9 @@ void DisplaySystem::handle_surface_removed(
         }
         acknowledgements = stored;
         removed_surfaces_.insert(surface_id);
+        if (auto state = surface_states_.find(surface_id); state != surface_states_.end() && state->second.cpu_first_present)
+            state->second.cpu_first_present->cancel("Display surface removed");
+        cpu_inputs_[surface_id].retire();
         surfaces_.erase(surface_id);
         surface_states_.erase(surface_id);
         pending_surfaces_.erase(
@@ -181,238 +206,147 @@ void DisplaySystem::handle_optics_frame(
     request_update();
 }
 
-void DisplaySystem::handle_ui_frame(const Corona::UIFrameCommand& command) {
-    if (command.surface == nullptr) {
-        if (command.first_present_ticket) {
-            command.first_present_ticket->fail(
-                "Display first present failed: surface is null");
-        }
-        return;
-    }
-
-    const auto surface_id = reinterpret_cast<uint64_t>(command.surface);
-    std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
-    bool removed = false;
-    bool device_lost = false;
-    {
-        std::lock_guard<std::mutex> lock(frame_mutex_);
-        removed = removed_surfaces_.contains(surface_id);
-        if (!removed) {
-            auto& stored = surface_acknowledgements_[surface_id];
-            if (!stored) {
-                stored = std::make_shared<Detail::SurfaceLifecycleAcks>(
-                    forward_completion_fence_);
-            }
-            acknowledgements = stored;
-            const auto first_present_boundary =
-                acknowledgements->add_first_present(
-                    command.first_present_ticket);
-            device_lost = device_lost_.load(std::memory_order_acquire);
-            if (!device_lost && command.image_handle != 0) {
-                auto& layer = surface_states_[surface_id].ui;
-                if (command.frame_index >= layer.frame_index) {
-                    layer.image_handle = command.image_handle;
-                    layer.published_image = command.published_image;
-                    layer.frame_index = command.frame_index;
-                    layer.width = command.width;
-                    layer.height = command.height;
-                    layer.first_present_boundary = first_present_boundary;
-                }
-            }
-        }
-    }
-
-    if (removed) {
-        if (command.first_present_ticket) {
-            command.first_present_ticket->cancel(
-                "Display first present cancelled: surface is removed");
-        }
-        return;
-    }
-    if (device_lost) {
-        acknowledgements->fail_forward(
-            "Display first present failed: Vulkan device is lost");
-    }
-}
-
-bool DisplaySystem::initialize(Kernel::ISystemContext* ctx) {
-    if (forward_completion_fence_) {
-        stop();
-        shutdown();
-    }
-    device_lost_.store(false, std::memory_order_release);
+bool DisplaySystem::initialize(Kernel::ISystemContext*) {
+    if (forward_completion_fence_) return false;
+    device_lost_ = false;
     optics_system_ = nullptr;
     optics_system_queried_ = false;
-    forward_completion_fence_ =
-        std::make_shared<Detail::ForwardCompletionFence>();
-    const auto forward_completion_fence = forward_completion_fence_;
-    const auto initialization_failed =
-        [this,
-         forward_completion_fence](std::string message) {
-            forward_completion_fence->close();
-
-            std::unordered_set<std::uint64_t> surface_ids;
-            std::vector<std::shared_ptr<Detail::SurfaceLifecycleAcks>>
-                acknowledgements;
-            const auto remember_acknowledgements =
-                [&acknowledgements](
-                    const std::shared_ptr<Detail::SurfaceLifecycleAcks>&
-                        pending) {
-                    if (pending &&
-                        std::find(acknowledgements.begin(),
-                                  acknowledgements.end(),
-                                  pending) == acknowledgements.end()) {
-                        acknowledgements.push_back(pending);
-                    }
-                };
-            {
-                std::lock_guard lock(frame_mutex_);
-                acknowledgements.reserve(surface_acknowledgements_.size() +
-                                         pending_removals_.size());
-                for (const auto& [surface_id, pending_acknowledgements] :
-                     surface_acknowledgements_) {
-                    surface_ids.insert(surface_id);
-                    remember_acknowledgements(pending_acknowledgements);
-                }
-                for (const auto& removal : pending_removals_) {
-                    surface_ids.insert(
-                        reinterpret_cast<std::uint64_t>(removal.surface));
-                    remember_acknowledgements(removal.acknowledgements);
-                }
-                for (const auto& [surface_id, surface] : surfaces_) {
-                    (void)surface;
-                    surface_ids.insert(surface_id);
-                }
-                for (const auto& [surface_id, state] : surface_states_) {
-                    (void)state;
-                    surface_ids.insert(surface_id);
-                }
-                for (const auto surface_id : removed_surfaces_) {
-                    surface_ids.insert(surface_id);
-                }
-                for (const auto* surface : pending_surfaces_) {
-                    surface_ids.insert(
-                        reinterpret_cast<std::uint64_t>(surface));
-                }
-                pending_surfaces_.clear();
-                pending_removals_.clear();
-            }
-
-            for (const auto& [surface_id, displayer] : displayers_) {
-                (void)displayer;
-                surface_ids.insert(surface_id);
-            }
-            for (const auto& [surface_id, resources] : composite_resources_) {
-                (void)resources;
-                surface_ids.insert(surface_id);
-            }
-
-            std::vector<std::pair<
-                std::uint64_t,
-                Detail::SurfaceFrameCoordinator::Retirement>>
-                retirements;
-            retirements.reserve(surface_ids.size());
-            for (const auto surface_id : surface_ids) {
-                retirements.emplace_back(
-                    surface_id,
-                    surface_frame_coordinator_.retire(surface_id));
-            }
-            for (const auto& [surface_id, retirement] : retirements) {
-                (void)surface_id;
-                retirement.wait();
-            }
-
-            displayers_.clear();
-            composite_resources_.clear();
-            composite_pipeline_.reset();
-
-            transparent_storage_ = HardwareImage();
-            for (const auto& [surface_id, retirement] : retirements) {
-                (void)retirement;
-                surface_frame_coordinator_.forget(surface_id);
-            }
-            {
-                std::lock_guard lock(frame_mutex_);
-                surface_states_.clear();
-                surfaces_.clear();
-                removed_surfaces_.clear();
-                surface_acknowledgements_.clear();
-            }
-
-            for (const auto& pending_acknowledgements : acknowledgements) {
-                if (pending_acknowledgements) {
-                    pending_acknowledgements->fail_forward(message);
-                    pending_acknowledgements->removal_succeeded();
-                }
-            }
-            CFW_LOG_ERROR("DisplaySystem: {}", message);
-            return false;
-        };
-
-    // Create 1x1 transparent fallback images for single-layer compositing.
-    // Porter-Duff Source Over with a transparent layer is an identity operation.
-    try {
-        const std::array<std::uint16_t, 4> zero_rgba16f = {0, 0, 0, 0};
-        transparent_storage_ = HardwareImage(1, 1, HardwareImage::Format::RGBA16_FLOAT, HardwareImage::Usage::StorageImage);
-        ::HardwareExecutor upload;
-        (upload << transparent_storage_.copyFrom(zero_rgba16f.data())).commit().wait();
-
-        if (!transparent_storage_) {
-            return initialization_failed(
-                "initialization failed: transparent fallback image was not created");
-        }
-    } catch (const std::exception& error) {
-        return initialization_failed(
-            std::string("initialization failed while creating fallback image: ") +
-            error.what());
-    } catch (...) {
-        return initialization_failed(
-            "initialization failed while creating fallback image: unknown exception");
-    }
-
-    frame_submission_enabled_.store(true, std::memory_order_release);
+    forward_completion_fence_ = std::make_shared<Detail::ForwardCompletionFence>();
+    DisplaySurfaceCommandChannel::instance().open();
     return true;
 }
 
-void DisplaySystem::stop() {
-    CFW_LOG_INFO("DisplaySystem: stop requested");
-    frame_submission_enabled_.store(false, std::memory_order_release);
-    Kernel::SystemBase::stop();
-    CFW_LOG_INFO("DisplaySystem: all frame leases retired");
+bool DisplaySystem::dag_enter() {
+    if (!forward_completion_fence_ || owner_ != std::thread::id{}) return false;
+    owner_ = std::this_thread::get_id();
+    Gpu::Audit::Scope audit{"Display", "initialize"};
+    // No surface queries here. Startup must not require the SDL event pump.
+    transparent_storage_ = HardwareImage(1, 1, HardwareImage::Format::RGBA16_FLOAT,
+                                         HardwareImage::Usage::SampledStorageImage);
+    if (!transparent_storage_) throw std::runtime_error("Display transparent image allocation failed");
+    const std::array<std::uint16_t, 4> clear{};
+    Gpu::Queue queue;
+    const auto ready = queue.stream() << transparent_storage_.copyFrom(clear.data()) << Gpu::commit();
+    queue.wait_completed(ready);
+    composite_pipeline_.emplace(create_composite_pipeline());
+    frame_submission_enabled_ = true;
+    return true;
 }
 
-void DisplaySystem::on_thread_stopped() {
-    CFW_LOG_INFO("DisplaySystem: update loop exited");
+void DisplaySystem::dag_step(Kernel::DagSceneState scene) {
+    scene_state_ = scene;
+    update();
+}
+
+void DisplaySystem::dag_leave() {
+    if (owner_ != std::this_thread::get_id()) return;
+    Gpu::Audit::Scope audit{"Display", "shutdown"};
+    // Final drain runs on the owner, even when startup failed or the last
+    // tick aborted. It never creates a swapchain or submits another frame.
+    release_display();
+    owner_ = {};
+    forward_completion_fence_.reset();
+    DisplaySurfaceCommandChannel::instance().close();
+}
+
+void DisplaySystem::stop() {
+    Kernel::SystemBase::stop();
+    // No thread entered when initialization was cancelled before start().
+    if (owner_ == std::thread::id{} && forward_completion_fence_) {
+        forward_completion_fence_->close();
+        forward_completion_fence_.reset();
+        DisplaySurfaceCommandChannel::instance().close();
+    }
+}
+
+void DisplaySystem::shutdown() {
+    stop();
+}
+
+void DisplaySystem::release_composite(std::uint64_t id) {
+    const auto it = composite_resources_.find(id);
+    if (it == composite_resources_.end()) return;
+    try {
+        // Optics may retain a consumed_receipt. Retire
+        // its command buffers and image references before acknowledging SDL.
+        it->second.executor.drain();
+    } catch (const std::exception& error) {
+        // Horizon retains incomplete submissions if the device cannot wait.
+        if (is_vulkan_device_lost_message(error.what())) device_lost(error.what());
+        else CFW_LOG_ERROR("Display: failed to drain surface {}: {}", id, error.what());
+    }
+    composite_resources_.erase(it);
+}
+
+void DisplaySystem::retire_surfaces(std::vector<PendingRemoval>& removals) {
+    if (removals.empty()) return;
+    Gpu::Audit::Scope audit{"Display", "retire"};
+    // Destroy displayers OUTSIDE the lock (displayers_ is touched only on this thread).
+    // ~HardwareDisplayer → cleanUpDisplayManager() runs vkDeviceWaitIdle before destroying
+    // the swapchain + VkSurfaceKHR, so no present is in flight and the surface is gone
+    // before the main thread destroys the OS window. Fulfilling the promise unblocks the
+    // main thread (the publisher of DisplaySurfaceRemovedEvent) to proceed with that.
+    for (auto& r : removals) {
+        const auto surface_id = reinterpret_cast<uint64_t>(r.surface);
+        surface_frame_coordinator_.teardown(
+            surface_id,
+            r.retirement,
+            [&]() { displayers_.erase(surface_id); },
+            [&]() {
+                release_composite(surface_id);
+                scene_presented_.erase(surface_id);
+                scene_hold_frames_.erase(surface_id);
+            },
+            [&]() {
+                if (r.acknowledgements) {
+                    r.acknowledgements->removal_succeeded();
+                }
+            });
+    }
 }
 
 void DisplaySystem::apply_pending_surface_commands() {
-    auto commands = DisplaySurfaceCommandChannel::instance().commands().drain();
+    auto commands = DisplaySurfaceCommandChannel::instance().drain();
     for (auto& command : commands) {
         if (command.kind == DisplaySurfaceCommand::Kind::Changed) {
             handle_surface_changed(command);
-        } else {
+        } else if (command.kind == DisplaySurfaceCommand::Kind::Removed) {
             handle_surface_removed(command);
+        } else {
+            const auto id = reinterpret_cast<uint64_t>(command.surface);
+            std::lock_guard lock(frame_mutex_);
+            auto it = cpu_inputs_.find(id);
+            if (device_lost_ || it == cpu_inputs_.end() ||
+                !it->second.bind(command.surface_generation, std::move(command.cpu_reader))) {
+                if (command.first_present_ticket)
+                    command.first_present_ticket->cancel("Display: stale, duplicate or closed CPU view");
+                continue;
+            }
+            auto& state = surface_states_[id];
+            if (state.cpu_first_present) state.cpu_first_present->cancel("CPU view replaced");
+            state.cpu_first_present = command.first_present_ticket;
         }
     }
 }
 
 void DisplaySystem::apply_pending_frame_commands() {
     auto optics_commands = OpticsFrameCommandChannel::instance().commands().drain();
-    for (auto& command : optics_commands) {
-        handle_optics_frame(command);
-    }
-    auto ui_commands = UIFrameCommandChannel::instance().commands().drain();
-    for (auto& command : ui_commands) {
-        handle_ui_frame(command);
+    if (scene_state_ == Kernel::DagSceneState::Failed) {
+        // Never sample a possibly half-written scene allocation. Optics
+        // publishes another complete image after the scene recovers.
+        for (auto& [id, state] : surface_states_) state.optics = {};
+    } else if (scene_state_ == Kernel::DagSceneState::Complete) {
+        for (auto& command : optics_commands) handle_optics_frame(command);
     }
 }
 
 void DisplaySystem::update() {
+    if (owner_ != std::this_thread::get_id())
+        throw std::logic_error("Display updates require the DAG owner");
     // 入站 surface 命令必须在任何早退之前处理：发布方在等回执，
     // 漏掉就会让主线程等到超时（5s）。
     apply_pending_surface_commands();
-    // 帧命令只在本线程消费（Optics 在 DAG 线程、UI 帧在主线程发布），
-    // 原先由跨线程同步回调送进来。
+    // Only the scene is published through the GPU image command channel.
     apply_pending_frame_commands();
     if (!frame_submission_enabled_.load(std::memory_order_acquire)) {
         return;
@@ -430,8 +364,6 @@ void DisplaySystem::update() {
     std::unordered_map<uint64_t, void*> surfaces_snapshot;
     std::unordered_map<uint64_t, Detail::SurfaceFrameCoordinator::Snapshot>
         frame_gate_snapshot;
-    std::unordered_map<uint64_t, std::shared_ptr<Detail::SurfaceLifecycleAcks>>
-        acknowledgements_snapshot;
     std::vector<PendingRemoval> removals;
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
@@ -443,6 +375,7 @@ void DisplaySystem::update() {
             for (const auto& r : removals) {
                 const auto surface_id = reinterpret_cast<uint64_t>(r.surface);
                 removed_surfaces_.insert(surface_id);
+                cpu_inputs_[surface_id].retire();
                 surfaces_.erase(surface_id);
                 surface_states_.erase(surface_id);
             }
@@ -496,8 +429,12 @@ void DisplaySystem::update() {
                     acknowledgements->registration_succeeded();
                 }
             } catch (const std::exception& error) {
+                if (is_vulkan_device_lost_message(error.what())) device_lost(error.what());
                 removed_surfaces_.insert(surface_id);
+                cpu_inputs_[surface_id].retire();
                 surfaces_.erase(surface_id);
+                if (auto& first = surface_states_[surface_id].cpu_first_present)
+                    first->fail("Display surface creation failed");
                 surface_states_.erase(surface_id);
                 (void)surface_frame_coordinator_.retire(surface_id);
                 if (acknowledgements) {
@@ -512,7 +449,10 @@ void DisplaySystem::update() {
                     error.what());
             } catch (...) {
                 removed_surfaces_.insert(surface_id);
+                cpu_inputs_[surface_id].retire();
                 surfaces_.erase(surface_id);
+                if (auto& first = surface_states_[surface_id].cpu_first_present)
+                    first->fail("Display surface creation failed");
                 surface_states_.erase(surface_id);
                 (void)surface_frame_coordinator_.retire(surface_id);
                 if (acknowledgements) {
@@ -528,7 +468,6 @@ void DisplaySystem::update() {
         pending_surfaces_.clear();
         states_snapshot = surface_states_;
         surfaces_snapshot = surfaces_;
-        acknowledgements_snapshot = surface_acknowledgements_;
         for (const auto& [surface_id, state] : states_snapshot) {
             (void)state;
             frame_gate_snapshot.emplace(
@@ -536,24 +475,7 @@ void DisplaySystem::update() {
         }
     }
 
-    // Destroy displayers OUTSIDE the lock (displayers_ is touched only on this thread).
-    // ~HardwareDisplayer → cleanUpDisplayManager() runs vkDeviceWaitIdle before destroying
-    // the swapchain + VkSurfaceKHR, so no present is in flight and the surface is gone
-    // before the main thread destroys the OS window. Fulfilling the promise unblocks the
-    // main thread (the publisher of DisplaySurfaceRemovedEvent) to proceed with that.
-    for (auto& r : removals) {
-        const auto surface_id = reinterpret_cast<uint64_t>(r.surface);
-        surface_frame_coordinator_.teardown(
-            surface_id,
-            r.retirement,
-            [&]() { displayers_.erase(surface_id); },
-            [&]() { composite_resources_.erase(surface_id); },
-            [&]() {
-                if (r.acknowledgements) {
-                    r.acknowledgements->removal_succeeded();
-                }
-            });
-    }
+    retire_surfaces(removals);
 
     if (device_lost_.load(std::memory_order_acquire)) {
         return;
@@ -569,30 +491,21 @@ void DisplaySystem::update() {
         if (gate_it == frame_gate_snapshot.end()) {
             continue;
         }
-        std::shared_ptr<Detail::SurfaceLifecycleAcks> acknowledgements;
-        if (const auto acknowledgements_it =
-                acknowledgements_snapshot.find(surface_id);
-            acknowledgements_it != acknowledgements_snapshot.end()) {
-            acknowledgements = acknowledgements_it->second;
-        }
-
         auto& state = it->second;
         const bool has_optics = state.optics.image_handle != 0;
-        const bool has_ui = state.ui.image_handle != 0;
-
-        if (!has_optics && !has_ui) {
+        const auto cpu_view = cpu_inputs_.at(surface_id).view();
+        if (!cpu_view && state.cpu_first_present) state.cpu_first_present->cancel("CPU view closed");
+        if (!has_optics && !cpu_view) {
+            if (auto resources = composite_resources_.find(surface_id); resources != composite_resources_.end()) {
+                resources->second.html = {};
+                resources->second.content_valid = false;
+            }
             continue;
         }
 
         // The coordinator owns the ordering boundary between the surface lease
         // and image access. It also owns the handles with the lease so an
         // acquisition exception destroys partial results before lease release.
-        using ImageAccess = std::optional<Detail::SurfaceFrameCoordinator::FrameAccess<
-            Corona::ImageAccess>>;
-        struct FrameImages {
-            ImageAccess optics;
-            ImageAccess ui;
-        };
         const bool profile_frame = [] {
             const char* value = std::getenv("CORONA_VISION_FRAME_PROFILE");
             return value && std::string_view(value) == "1";
@@ -601,30 +514,14 @@ void DisplaySystem::update() {
                                                : std::chrono::steady_clock::time_point{};
         auto frame_access = surface_frame_coordinator_.begin_frame(
             gate_it->second,
-            [&]() -> FrameImages {
-                auto& hub = SharedDataHub::instance();
-                return {state.optics.published_image.acquire_write(hub, state.optics),
-                        state.ui.published_image.acquire_write(hub, state.ui)};
-            });
+            [&] { return state.optics.published_image.acquire_write(SharedDataHub::instance(), state.optics); });
         const auto input_end = profile_frame ? std::chrono::steady_clock::now() : input_start;
         if (!frame_access) {
             continue;
         }
-        auto& optics_access = frame_access->images().optics;
-        auto& ui_access = frame_access->images().ui;
+        auto& optics_access = frame_access->images();
         auto* optics_frame = optics_access ? &*optics_access->images() : nullptr;
-        auto* ui_frame = ui_access ? &*ui_access->images() : nullptr;
-        // A retired allocation is a missing layer, including its extent and
-        // viewport metadata. Keep the UI acknowledgement boundary for this
-        // snapshot even when its producer has retired.
-        if (!optics_frame) {
-            state.optics = {};
-        }
-        if (!ui_frame) {
-            state.ui.image_handle = 0;
-            state.ui.width = 0;
-            state.ui.height = 0;
-        }
+        if (!optics_frame) state.optics = {};
 
         // Resolve images: use producer image if available, transparent fallback otherwise.
         HardwareImage* optics_img_ptr = nullptr;
@@ -634,13 +531,6 @@ void DisplaySystem::update() {
             optics_receipt_ptr = &optics_frame->submit_receipt;
         }
 
-        HardwareImage* ui_img_ptr = nullptr;
-        const Gpu::Submission* ui_receipt_ptr = nullptr;
-        if (has_ui && ui_frame) {
-            ui_img_ptr = &ui_frame->image;
-            ui_receipt_ptr = &ui_frame->submit_receipt;
-        }
-
         void* surface = nullptr;
         if (auto surface_it = surfaces_snapshot.find(surface_id);
             surface_it != surfaces_snapshot.end()) {
@@ -648,7 +538,6 @@ void DisplaySystem::update() {
         }
 
         bool use_optics_layer = optics_img_ptr && *optics_img_ptr;
-        bool use_ui_layer = ui_img_ptr && *ui_img_ptr;
         if (use_optics_layer && optics_receipt_ptr != nullptr && optics_receipt_ptr->serial == 0) {
             if (state.optics.frame_index <= 1 || state.optics.frame_index % 120 == 0) {
                 CFW_LOG_WARNING(
@@ -663,21 +552,6 @@ void DisplaySystem::update() {
             use_optics_layer = false;
             optics_receipt_ptr = nullptr;
         }
-        if (use_ui_layer && ui_receipt_ptr != nullptr && ui_receipt_ptr->serial == 0) {
-            if (state.ui.frame_index <= 1 || state.ui.frame_index % 120 == 0) {
-                CFW_LOG_WARNING(
-                    "DisplaySystem: skipping UI layer with empty submit receipt "
-                    "(surface={}, image_handle={}, frame={}, extent={}x{})",
-                    surface,
-                    state.ui.image_handle,
-                    state.ui.frame_index,
-                    state.ui.width,
-                    state.ui.height);
-            }
-            use_ui_layer = false;
-            ui_receipt_ptr = nullptr;
-        }
-
         // 解耦显示节奏与场景节奏：这一帧没有新的场景图时先保持屏幕上的上一帧。
         // 但不能无限跳过——否则场景层长期缺席时整个窗口会冻结（UI 也不再更新）。
         // 最多连续跳过两帧，之后照常呈现，让 UI 保持响应。
@@ -689,16 +563,8 @@ void DisplaySystem::update() {
         scene_hold_frames_[surface_id] = 0;
 
         HardwareImage& bg_image = use_optics_layer ? *optics_img_ptr : transparent_storage_;
-        HardwareImage& fg_image = use_ui_layer ? *ui_img_ptr : transparent_storage_;
-
-        if (!bg_image || !fg_image) {
-            if (acknowledgements) {
-                acknowledgements->present_completed(
-                    Detail::PresentOutcome::Failed,
-                    state.ui.first_present_boundary,
-                    "Display compose/present failed: transparent fallback "
-                    "image is unavailable");
-            }
+        if (!bg_image) {
+            if (state.cpu_first_present) state.cpu_first_present->fail("Display background unavailable");
             continue;
         }
 
@@ -707,9 +573,7 @@ void DisplaySystem::update() {
         // Preserve receipt metadata after releasing the producer image handles.
         // The surface generation lease stays alive through presentation.
         const Gpu::Submission optics_producer = use_optics_layer ? *optics_receipt_ptr : Gpu::Submission{};
-        const Gpu::Submission ui_producer = use_ui_layer ? *ui_receipt_ptr : Gpu::Submission{};
         optics_receipt_ptr = use_optics_layer ? &optics_producer : nullptr;
-        ui_receipt_ptr = use_ui_layer ? &ui_producer : nullptr;
         try {
             present_outcome = compose_and_present(
                 displayer,
@@ -718,21 +582,23 @@ void DisplaySystem::update() {
                 composite_resources,
                 bg_image,
                 use_optics_layer ? optics_receipt_ptr : nullptr,
-                fg_image,
-                use_ui_layer ? ui_receipt_ptr : nullptr,
                 [&](const Gpu::Submission& consumed) {
-                    // Only composition reads these images. Publish its device
-                    // dependency before producers can reuse them, then stop
-                    // holding their CPU locks across swapchain/gate waits.
-                    if (consumed.serial != 0) {
-                        if (use_optics_layer && optics_frame) optics_frame->consumed_receipt = consumed;
-                        if (use_ui_layer && ui_frame) ui_frame->consumed_receipt = consumed;
-                    }
+                    // Allow Optics to reuse its image after the composite
+                    // completes. Presentation does not need the producer lock.
+                    if (consumed.serial && optics_frame) optics_frame->consumed_receipt = consumed;
                     optics_access.reset();
-                    ui_access.reset();
                     optics_frame = nullptr;
-                    ui_frame = nullptr;
                 });
+            if (present_outcome == Detail::PresentOutcome::Presented && cpu_view &&
+                composite_resources.html.uploaded.view == cpu_view) {
+                const auto& info = composite_resources.html.uploaded;
+                {
+                    std::lock_guard lock(frame_mutex_);
+                    cpu_inputs_.at(surface_id).presented(info.sequence);
+                }
+                if (state.cpu_first_present) state.cpu_first_present->succeed();
+                Diagnostics::trace_ui_frame("present", info.view, info.sequence, info.width, info.height);
+            }
             if (present_outcome == Detail::PresentOutcome::Presented && use_optics_layer) {
                 scene_presented_[surface_id] = true;
             }
@@ -744,98 +610,15 @@ void DisplaySystem::update() {
             }
         } catch (const std::exception& error) {
             if (is_vulkan_device_lost_message(error.what())) {
-                const std::string failure_message =
-                    std::string("Display first present failed: Vulkan device lost: ") +
-                    error.what();
-                if (!device_lost_.exchange(true, std::memory_order_acq_rel)) {
-                    std::vector<std::shared_ptr<
-                        Detail::SurfaceLifecycleAcks>>
-                        live_acknowledgements;
-                    {
-                        std::lock_guard lock(frame_mutex_);
-                        live_acknowledgements.reserve(
-                            surface_acknowledgements_.size());
-                        for (const auto& [id, pending_acknowledgements] :
-                             surface_acknowledgements_) {
-                            (void)id;
-                            if (pending_acknowledgements) {
-                                live_acknowledgements.push_back(
-                                    pending_acknowledgements);
-                            }
-                        }
-                    }
-                    for (const auto& pending_acknowledgements :
-                         live_acknowledgements) {
-                        if (pending_acknowledgements) {
-                            pending_acknowledgements->fail_forward(
-                                failure_message);
-                        }
-                    }
-                    CFW_LOG_CRITICAL(
-                        "DisplaySystem: Vulkan device lost during compose/present; "
-                        "disabling further display submits and requesting engine shutdown "
-                        "(surface={}, optics_handle={}, optics_frame={}, optics_receipt_empty={}, "
-                        "ui_handle={}, ui_frame={}, ui_receipt_empty={}, output={}x{}, error={})",
-                        surface,
-                        state.optics.image_handle,
-                        state.optics.frame_index,
-                        optics_receipt_ptr == nullptr || optics_receipt_ptr->serial == 0,
-                        state.ui.image_handle,
-                        state.ui.frame_index,
-                        ui_receipt_ptr == nullptr || ui_receipt_ptr->serial == 0,
-                        composite_resources.width,
-                        composite_resources.height,
-                        error.what());
-                    if (auto* stream = context()->event_stream_registry()) {
-                        stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
-                    }
-                }
-                continue;
+                device_lost(error.what());
+                break;
             }
-            if (acknowledgements) {
-                acknowledgements->present_failed(
-                    std::string("Display compose/present failed: ") +
-                    error.what());
-            }
-            CFW_LOG_ERROR(
-                "DisplaySystem: compose/present failed "
-                "(surface={}, optics_handle={}, optics_frame={}, optics_receipt_empty={}, "
-                "ui_handle={}, ui_frame={}, ui_receipt_empty={}, output={}x{}): {}",
-                surface,
-                state.optics.image_handle,
-                state.optics.frame_index,
-                optics_receipt_ptr == nullptr || optics_receipt_ptr->serial == 0,
-                state.ui.image_handle,
-                state.ui.frame_index,
-                ui_receipt_ptr == nullptr || ui_receipt_ptr->serial == 0,
-                composite_resources.width,
-                composite_resources.height,
-                error.what());
+            CFW_LOG_ERROR("Display: compose/present failed for surface {} frame {}: {}",
+                          surface, state.optics.frame_index, error.what());
             continue;
         } catch (...) {
-            if (acknowledgements) {
-                acknowledgements->present_failed(
-                    "Display compose/present failed: unknown exception");
-            }
-            CFW_LOG_ERROR(
-                "DisplaySystem: compose/present failed with unknown exception "
-                "(surface={}, optics_handle={}, ui_handle={})",
-                surface,
-                state.optics.image_handle,
-                state.ui.image_handle);
+            CFW_LOG_ERROR("Display: unknown compose/present failure for surface {}", surface);
             continue;
-        }
-        if (acknowledgements) {
-            const auto acknowledgement_outcome =
-                present_outcome == Detail::PresentOutcome::Presented &&
-                        !use_ui_layer
-                    ? Detail::PresentOutcome::Skipped
-                    : present_outcome;
-            acknowledgements->present_completed(
-                acknowledgement_outcome,
-                state.ui.first_present_boundary,
-                "Display compose/present failed: composite resources "
-                "unavailable");
         }
         if (present_outcome != Detail::PresentOutcome::Presented) {
             continue;
@@ -905,6 +688,60 @@ bool DisplaySystem::ensure_composite_resources(CompositeResources& resources,
     return true;
 }
 
+void DisplaySystem::upload_cpu_frame(std::uint64_t id, CompositeResources& resources) {
+    auto& layer = resources.html;
+    auto& input = cpu_inputs_.at(id);
+    const auto view = input.view();
+    if (layer.pending && layer.pending->view != view) layer.pending.reset();
+    if (layer.uploaded.view != view && layer.uploaded.view) {
+        // The queue retains each in-flight image until its work has finished.
+        layer = {};
+        resources.content_valid = false;
+    }
+    if (!view) return;
+    if (input.has_frame()) {
+        CpuFrameRef next;
+        {
+            std::lock_guard lock(frame_mutex_);
+            next = input.take_latest();
+        }
+        if (next && next->view == view && next->sequence > layer.uploaded.sequence) {
+            Diagnostics::trace_ui_frame("dag_receive", next->view, next->sequence, next->width, next->height);
+            layer.pending = std::move(next);
+        }
+    }
+    if (!layer.pending || layer.pending->view != view) return;
+    const auto& frame = *layer.pending;
+    Gpu::Audit::Scope audit{"Display", "html_upload"};
+    // The CPU data is tightly packed for the actual paint size. The shader
+    // scales that image to the drawable extent (logical vs physical pixels).
+    const auto& old = layer.uploaded;
+    HardwareImage texture = layer.texture;
+    if (!texture || old.width != frame.width || old.height != frame.height) {
+        texture = HardwareImage(frame.width, frame.height, HardwareImage::Format::RGBA8_UNORM,
+                                HardwareImage::Usage::SampledImage);
+        if (!texture) throw std::runtime_error("Display HTML texture allocation failed");
+    } else {
+        // A previous upload can have succeeded even if dispatch failed.
+        // Serialize the next write against whichever operation ran last.
+        resources.executor.wait(layer.last_read.serial ? layer.last_read : layer.upload);
+    }
+    // copyFrom stages the bytes synchronously. The submission owns the
+    // staging allocation. Leave pending intact on failure for a later retry.
+    const auto uploaded = resources.executor.stream() << texture.copyFrom(frame.bgra.data()) << Gpu::commit();
+    layer.texture = std::move(texture);
+    layer.upload = uploaded;
+    layer.last_read = {};
+    layer.uploaded = {view, frame.sequence, frame.width, frame.height};
+    Gpu::Audit::record_upload(frame.bgra.size());
+    Diagnostics::trace_ui_frame("dag_upload", view, frame.sequence, frame.width, frame.height);
+    {
+        std::lock_guard lock(frame_mutex_);
+        input.uploaded(frame.sequence);
+    }
+    layer.pending.reset();
+}
+
 Detail::PresentOutcome DisplaySystem::compose_and_present(
     HardwareDisplayer& displayer,
     void* surface,
@@ -912,8 +749,6 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     CompositeResources& resources,
     HardwareImage& optics_image,
     const Gpu::Submission* optics_receipt,
-    HardwareImage& ui_image,
-    const Gpu::Submission* ui_receipt,
     const std::function<void(const Gpu::Submission&)>& release_inputs) {
     const bool profile_frame = [] {
         const char* value = std::getenv("CORONA_VISION_FRAME_PROFILE");
@@ -927,18 +762,10 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
         return std::chrono::duration<double, std::milli>(end - begin).count();
     };
     const auto profile_start = profile_now();
-    // if (state.optics.image_handle != 0 &&
-    //     (state.optics.frame_index <= 3 || state.optics.frame_index % 120 == 0)) {
-    //     CFW_LOG_INFO("Display: compose camera surface={} optics_handle={} optics_frame={} optics_extent={}x{} ui_handle={} ui_frame={}",
-    //                  surface, state.optics.image_handle, state.optics.frame_index,
-    //                  state.optics.width, state.optics.height, state.ui.image_handle,
-    //                  state.ui.frame_index);
-    // }
-
     // These extents and viewport coordinates were refreshed from the acquired
     // ImageDevice under its write lock, so they describe the images used here.
     const PixelExtent optics_extent{state.optics.width, state.optics.height};
-    const PixelExtent ui_extent{state.ui.width, state.ui.height};
+    const auto surface_id = reinterpret_cast<uint64_t>(surface);
 
     const auto presentation_surface = DisplayDetail::query_presentation_surface(surface, displayer);
     const PixelExtent output_extent{presentation_surface.extent.width, presentation_surface.extent.height};
@@ -949,7 +776,6 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     }
 
     const PixelExtent bg_extent = optics_extent;
-    const PixelExtent fg_extent = ui_extent;
     const uint32_t output_width = output_extent.width;
     const uint32_t output_height = output_extent.height;
 
@@ -962,8 +788,8 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     const uint32_t encode_output_srgb = swapchain_srgb ? 0u : 1u;
     const auto displayer_id = reinterpret_cast<std::uintptr_t>(&displayer);
     const bool presentation_changed =
-        resources.last_signature[23] != static_cast<std::uint64_t>(presentation_format) ||
-        resources.last_signature[24] != displayer_id;
+        resources.last_signature.format != static_cast<std::uint64_t>(presentation_format) ||
+        resources.last_signature.displayer != displayer_id;
     if (!resources.content_valid || presentation_changed) {
         CFW_LOG_INFO("Display color transfer surface={} vk_format={} displayer={} swapchain_srgb={} shader_srgb_encode={}",
                      surface, static_cast<unsigned>(presentation_format), displayer_id,
@@ -976,24 +802,34 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     const auto receipt_serial = [](const Gpu::Submission* receipt) {
         return receipt ? receipt->serial : 0;
     };
-    const std::array<std::uint64_t, 25> signature{
+    const bool can_reuse = resources.content_valid && !presentation_changed && displayer.hasPresentedFrame();
+    // Leave the newest CPU snapshot in its one-slot mailbox during a short
+    // cadence deferral. No upload is needed for a frame that may be replaced.
+    const auto& input = cpu_inputs_.at(surface_id);
+    if (can_reuse && resources.html.uploaded.view == input.view() &&
+        resources.last_signature.width == output_width && resources.last_signature.height == output_height &&
+        resources.scene_cadence.defer_ui(
+            {state.optics.image_handle, receipt_serial(optics_receipt)},
+            std::chrono::steady_clock::now())) {
+        release_inputs({});
+        return Detail::PresentOutcome::Skipped;
+    }
+
+    upload_cpu_frame(surface_id, resources);
+    auto& html = resources.html;
+    const bool has_html = bool(html.texture);
+    if (!has_html && !optics_receipt) return Detail::PresentOutcome::Skipped;
+    const FrameSignature signature{
+        static_cast<std::uint64_t>(presentation_format), displayer_id, output_width, output_height,
         state.optics.image_handle, state.optics.frame_index, receipt_serial(optics_receipt),
-        state.ui.image_handle, state.ui.frame_index, receipt_serial(ui_receipt),
-        output_width, output_height, optics_extent.width, optics_extent.height,
-        ui_extent.width, ui_extent.height,
+        optics_extent.width, optics_extent.height,
         state.optics.viewport_x, state.optics.viewport_y,
         state.optics.viewport_width, state.optics.viewport_height,
-        state.ui.viewport_x, state.ui.viewport_y, state.ui.viewport_width, state.ui.viewport_height,
-        state.ui.first_present_boundary,
-        static_cast<std::uint64_t>(optics_receipt != nullptr),
-        static_cast<std::uint64_t>(ui_receipt != nullptr),
-        static_cast<std::uint64_t>(presentation_format), displayer_id};
+        html.uploaded.view, html.uploaded.sequence};
 
     // Display ticks more frequently than Optics. Re-submitting the same image
     // consumes a FIFO refresh slot and stalls the next scene's composition.
     // A replacement swapchain needs its own first frame even at the same size.
-    const bool can_reuse = resources.content_valid && !presentation_changed &&
-                           displayer.hasPresentedFrame();
     if (can_reuse && resources.last_signature == signature) {
         release_inputs({});
         ++resources.skipped_frames;
@@ -1001,21 +837,6 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
             (resources.skipped_frames == 1 || resources.skipped_frames % 32 == 0))
             CFW_LOG_INFO("Display: skipped unchanged frame, skipped={} extent={}x{}",
                          resources.skipped_frames, output_width, output_height);
-        return Detail::PresentOutcome::Skipped;
-    }
-
-    // UI and Optics publish on independent threads. While the scene advances,
-    // coalesce UI-only changes with its next frame instead of submitting a
-    // second full-screen composite/present between consecutive scene frames.
-    // Resizes must proceed immediately; a paused scene releases UI after the
-    // bounded grace interval, and every new scene receipt bypasses this gate.
-    if (can_reuse &&
-        resources.last_signature[6] == output_width && resources.last_signature[7] == output_height &&
-        resources.last_signature[20] == state.ui.first_present_boundary &&
-        resources.scene_cadence.defer_ui(
-            {state.optics.image_handle, receipt_serial(optics_receipt)},
-            std::chrono::steady_clock::now())) {
-        release_inputs({});
         return Detail::PresentOutcome::Skipped;
     }
 
@@ -1043,22 +864,26 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     const Gpu::Stages::DisplayPush params{
         .width = output_width, .height = output_height,
         .bgWidth = std::max(bg_extent.width, 1u), .bgHeight = std::max(bg_extent.height, 1u),
-        .fgWidth = std::max(fg_extent.width, 1u), .fgHeight = std::max(fg_extent.height, 1u),
+        .fgWidth = static_cast<uint32_t>(html.uploaded.width),
+        .fgHeight = static_cast<uint32_t>(html.uploaded.height),
         .viewportX = bg_viewport_x, .viewportY = bg_viewport_y,
         .viewportWidth = bg_viewport_width, .viewportHeight = bg_viewport_height,
-        .opaque = (state.ui.image_handle != 0 && state.optics.image_handle == 0) ? 1u : 0u,
         .encodeSrgb = encode_output_srgb};
-    const auto bindings = Gpu::Stages::bindDisplay(optics_image, ui_image, resources.output);
+    const auto bindings = Gpu::Stages::bindDisplay(
+        optics_image, has_html ? html.texture : transparent_storage_, resources.output);
 
-    // Both layers can still be rendering on their producer queues.
     if (optics_receipt) resources.executor.wait(*optics_receipt);
-    if (ui_receipt) resources.executor.wait(*ui_receipt);
+    if (has_html) resources.executor.wait(html.upload);
     const auto submit_start = profile_now();
     resources.content_valid = false;
-    resources.last_receipt = resources.executor.stream()
-        << composite_pipeline_->dispatch(Gpu::Stages::groups8x8(output_width, output_height),
-                                         Gpu::Stages::parameterBytes(params), bindings)
-        << Gpu::commit();
+    {
+        Gpu::Audit::Scope audit{"Display", "composite"};
+        resources.last_receipt = resources.executor.stream()
+            << composite_pipeline_->dispatch(Gpu::Stages::groups8x8(output_width, output_height),
+                                             Gpu::Stages::parameterBytes(params), bindings)
+            << Gpu::commit();
+    }
+    if (has_html) html.last_read = resources.last_receipt;
     const auto submit_end = profile_now();
     release_inputs(resources.last_receipt);
     resources.executor.wait(resources.last_receipt);
@@ -1080,9 +905,12 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
         std::this_thread::sleep_until(present_deadline);
     }
     const auto present_start = profile_now();
-    resources.last_receipt = resources.executor.stream()
-        << displayer(resources.output)
-        << Gpu::commit();
+    {
+        Gpu::Audit::Scope audit{"Display", "present"};
+        resources.last_receipt = resources.executor.stream()
+            << displayer(resources.output)
+            << Gpu::commit();
+    }
     if (!displayer.hasPresentedFrame()) return Detail::PresentOutcome::Skipped;
     if (profile_frame) {
         const auto end = profile_now();
@@ -1099,11 +927,26 @@ Detail::PresentOutcome DisplaySystem::compose_and_present(
     return Detail::PresentOutcome::Presented;
 }
 
-void DisplaySystem::shutdown() {
+void DisplaySystem::device_lost(const std::string& message) {
+    if (device_lost_.exchange(true)) return;
+    for (auto& [id, state] : surface_states_)
+        if (state.cpu_first_present) state.cpu_first_present->fail(message);
+    for (auto& [id, acks] : surface_acknowledgements_)
+        if (acks) acks->fail_forward(message);
+    CFW_LOG_CRITICAL("Display device lost: {}", message);
+    if (context()) {
+        if (auto* stream = context()->event_stream_registry())
+            stream->get_stream<Events::EngineShutdownEvent>()->publish(Events::EngineShutdownEvent{});
+    }
+}
+
+void DisplaySystem::release_display() {
     CFW_LOG_INFO("DisplaySystem: destroying display resources");
     // 关停时通道里可能还有 surface 命令：拆除命令必须兑现 promise，
     // 否则发布方会一直阻塞。处理完再走原有 teardown。
     apply_pending_surface_commands();
+    apply_pending_frame_commands();
+    const bool startup_failed = !frame_submission_enabled_;
     frame_submission_enabled_.store(false, std::memory_order_release);
     const auto forward_completion_fence = forward_completion_fence_;
     if (forward_completion_fence) {
@@ -1185,7 +1028,7 @@ void DisplaySystem::shutdown() {
     // and every Display-owned resource has actually been destroyed.
 
     displayers_.clear();
-    composite_resources_.clear();
+    while (!composite_resources_.empty()) release_composite(composite_resources_.begin()->first);
     composite_pipeline_.reset();
     transparent_storage_ = HardwareImage();
 
@@ -1195,7 +1038,15 @@ void DisplaySystem::shutdown() {
     }
     {
         std::lock_guard<std::mutex> lock(frame_mutex_);
+        for (auto& [id, state] : surface_states_) {
+            if (!state.cpu_first_present) continue;
+            if (startup_failed) state.cpu_first_present->fail("Display startup failed");
+            else state.cpu_first_present->cancel("Display stopped");
+        }
         surface_states_.clear();
+        scene_presented_.clear();
+        scene_hold_frames_.clear();
+        cpu_inputs_.clear();
         surfaces_.clear();
         removed_surfaces_.clear();
         surface_acknowledgements_.clear();
@@ -1204,11 +1055,11 @@ void DisplaySystem::shutdown() {
     constexpr auto shutdown_message =
         "Display shutdown before surface lifecycle completed";
     for (const auto& pending_acknowledgements : acknowledgements) {
-        pending_acknowledgements->cancel_forward(shutdown_message);
+        if (startup_failed) pending_acknowledgements->fail_forward("Display startup failed");
+        else pending_acknowledgements->cancel_forward(shutdown_message);
         pending_acknowledgements->removal_succeeded();
     }
     device_lost_.store(false, std::memory_order_release);
-
 
     CFW_LOG_INFO("DisplaySystem: display resources destroyed");
 }

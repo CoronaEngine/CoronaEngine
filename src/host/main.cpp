@@ -1,6 +1,14 @@
 #include <CoronaEngine.h>
+#include <diagnostics/verbose_logging.h>
 #include <host/host_modules.h>
+#include <host/single_process.h>
+#if defined(CORONA_HAS_HOTFIX_RUNTIME)
+#include <vision/hotfix_runtime/engine_hotfix.h>
+#endif
+#include <chrono>
+#include <thread>
 #include <horizon/core/logging.h>
+#include <quill/sinks/ConsoleSink.h>
 #include <utils/path_utils.h>
 #include <host/game_launch.h>
 #include <host/startup_config.h>
@@ -105,6 +113,10 @@ void signal_handler(int signal) {
  * 4. 优雅关闭引擎
  */
 int main(int argc, char* argv[]) {
+    if (!Corona::Host::enforce_single_process()) return EXIT_FAILURE;
+#if defined(CORONA_HAS_HOTFIX_RUNTIME)
+    Corona::Hotfix::disable_external_builds();
+#endif
     std::string launch_error;
     if (!Corona::GameLaunch::apply_command_line(argc, argv, launch_error)) {
         std::fprintf(stderr, "CoronaEngine: %s\n", launch_error.c_str());
@@ -140,8 +152,17 @@ int main(int argc, char* argv[]) {
     logging_options.file_path = log_directory / log_filename.str();
     logging_options.install_signal_handlers = true;
     logging_options.configure_utf8_console = true;
+    logging_options.level = horizon::core::LogLevel::Debug;
     horizon::core::initialize_logging(logging_options);
-    Corona::Kernel::CoronaLogger::set_log_level(Corona::Kernel::LogLevel::debug);
+    // Keep renderer compilation and cache diagnostics in the file. Only the
+    // interactive console needs a higher threshold during normal operation.
+    if (!Corona::Diagnostics::verbose_logging_enabled()) {
+        for (const auto& sink : horizon::core::get_quill_logger()->get_sinks()) {
+            if (auto* console = dynamic_cast<quill::ConsoleSink*>(sink.get())) {
+                console->set_log_level_filter(quill::LogLevel::Notice);
+            }
+        }
+    }
 
     Corona::Startup::StartupConfig startup;
     try {
@@ -232,16 +253,14 @@ int main(int argc, char* argv[]) {
     // ========================================
     // 2. 启动主循环（在主线程中运行）
     // ========================================
-    // 注意：SDL/ImGui/CEF 必须在创建窗口的同一线程中处理事件。UI 泵与帧步进是分开的：
-    // `pump_ui()` 只能在 initialize() 的线程上调用（`engine` 装配了 UI 系统），`tick()` 负责
-    // DAG 步进与节流，可以从别的单线程驱动。这个示例两者都放在主线程上，每帧先泵 UI。
-    CFW_LOG_INFO("[Main] Starting engine main loop...");
-    CFW_LOG_INFO("[Main] Press Ctrl+C to exit");
-
-    constexpr double frame_seconds = 1.0 / 60.0;
+    // SystemsThread advances the scene independently. The window pump owns
+    // event-driven wakeups and presentation pacing. A headless host still
+    // needs to yield and observe shutdown events.
+    CFW_LOG_INFO("[Main] Starting single-process host loop");
     while (!engine.should_exit()) {
-        engine.pump_ui();
-        engine.tick(frame_seconds);
+        engine.poll_host();
+        if (engine.should_exit()) break;
+        if (!engine.pump_ui()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
 
     // ========================================

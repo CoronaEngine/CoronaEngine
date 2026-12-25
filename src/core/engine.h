@@ -10,8 +10,7 @@
 
 namespace Corona {
 
-// Which systems the runtime assembles. The editor asks for everything; the scene SDK asks
-// for the scene set and leaves the UI/script/network stack out.
+// Runtime system bits. Host modules can opt in to HTML independently of the native UI.
 inline constexpr std::uint32_t kEngineSystemGeometry = 1u << 0;
 inline constexpr std::uint32_t kEngineSystemMechanics = 1u << 1;
 inline constexpr std::uint32_t kEngineSystemOptics = 1u << 2;
@@ -20,17 +19,20 @@ inline constexpr std::uint32_t kEngineSystemAcoustics = 1u << 4;
 inline constexpr std::uint32_t kEngineSystemScript = 1u << 5;
 inline constexpr std::uint32_t kEngineSystemNetwork = 1u << 6;
 inline constexpr std::uint32_t kEngineSystemUi = 1u << 7;
+inline constexpr std::uint32_t kEngineSystemHtml = 1u << 8;
 
 /// The scene stack: everything the SDK needs to hold scene data and simulate it.
 inline constexpr std::uint32_t kEngineSystemsScene =
     kEngineSystemGeometry | kEngineSystemMechanics | kEngineSystemOptics | kEngineSystemAcoustics;
 
-inline constexpr std::uint32_t kEngineSystemsAll =
+// Preserve the default runtime assembly for hosts that only register UI and Script.
+inline constexpr std::uint32_t kEngineSystemsDefault =
     kEngineSystemsScene | kEngineSystemDisplay | kEngineSystemScript | kEngineSystemNetwork |
     kEngineSystemUi;
+inline constexpr std::uint32_t kEngineSystemsAll = kEngineSystemsDefault | kEngineSystemHtml;
 
 struct EngineOptions {
-    std::uint32_t systems{kEngineSystemsAll};
+    std::uint32_t systems{kEngineSystemsDefault};
     std::uint32_t tick_rate{120};
 };
 
@@ -98,7 +100,7 @@ class EngineRuntime {
     bool initialize();
 
     /// Assemble only the systems this option set names. The set must pass
-    /// `engine_systems_valid()`: Optics needs Geometry, Display needs Optics, and both Geometry
+    /// `engine_systems_valid()`: Optics needs Geometry, Display needs Optics or UI, and both Geometry
     /// and Acoustics need Mechanics. An inconsistent set is refused with a log, not assembled.
     bool initialize(const EngineOptions& options);
 
@@ -123,9 +125,10 @@ class EngineRuntime {
     /// loop (the scene SDK) step instead of run.
     void step();
 
-    /// Pump the UI system (SDL/CEF) once. The UI stack has thread affinity: only the thread that
-    /// initialized this runtime may call it, and a runtime assembled without the UI system has
-    /// nothing to pump. A window close observed here is folded into the exit flag. `run()` pumps
+    /// Pump the native UI once. The UI stack has thread affinity: only the thread that
+    /// initialized this runtime may call it. On platforms using a host-driven HTML loop, this
+    /// also services HTML when native UI is absent, returning false to retain headless pacing.
+    /// A window close observed here is folded into the exit flag. `run()` pumps
     /// inside its own loop; a host that drives `step()` calls this from its UI thread once per
     /// frame. Returns true when a UI frame was pumped.
     bool pump_ui();
@@ -230,6 +233,7 @@ class EngineRuntime {
     std::atomic<bool> exit_requested_;  ///< 退出请求标志
     std::unique_ptr<ExitRequests> exit_requests_;  ///< 退出信号（惰性订阅）
     PresentationPump presentation_pump_;            ///< 可选 UI 模块的呈现钩子
+    std::shared_ptr<Kernel::ISystem> html_system_;    ///< Optional HTML provider, outside the scene DAG.
 
     uint64_t frame_number_;  ///< 当前帧号
     float last_frame_time_;  ///< 上一帧时间（秒）
@@ -241,7 +245,7 @@ class EngineRuntime {
 [[nodiscard]] std::uint64_t tick_boundary_count() noexcept;
 
 /// True when the requested system set is self-consistent: Optics needs Geometry, Display needs
-/// Optics, and both Geometry and Acoustics need Mechanics. `initialize()` refuses a set that
+/// Optics or UI, and both Geometry and Acoustics need Mechanics. `initialize()` refuses a set that
 /// fails this instead of assembling half a stack.
 [[nodiscard]] bool engine_systems_valid(std::uint32_t systems) noexcept;
 

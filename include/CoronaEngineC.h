@@ -3,7 +3,7 @@
 #ifndef CORONA_ENGINE_C_H
 #define CORONA_ENGINE_C_H
 
-/* CoronaEngine C ABI v5. Rebuild clients and plugins together. */
+/* CoronaEngine C ABI v6. Rebuild clients and plugins together. */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,7 +38,7 @@ extern "C" {
 #endif
 
 /* base_types */
-#define ABI_VERSION 5u
+#define ABI_VERSION 6u
 #define STRUCT_VERSION 1u
 
 typedef uint32_t abi_status;
@@ -110,6 +110,7 @@ typedef struct reflection_value {
 #define SYSTEM_SCRIPT    (1u << 5)
 #define SYSTEM_NETWORK   (1u << 6)
 #define SYSTEM_UI        (1u << 7)
+#define SYSTEM_HTML      (1u << 8)
 #define SYSTEMS_SCENE \
     (SYSTEM_GEOMETRY | SYSTEM_MECHANICS | SYSTEM_OPTICS | SYSTEM_ACOUSTICS)
 
@@ -294,8 +295,6 @@ typedef struct system_provider {
     void (ABI_CALL* pump_stop)(void* state);
 } system_provider;
 
-typedef void (ABI_CALL* signal_taken_fn)(
-    void* user, uint64_t id, const char* name, const reflection_value* payload);
 typedef void (ABI_CALL* input_event_fn)(void* user, const input_event* event);
 
 typedef struct plugin_host_api {
@@ -304,10 +303,6 @@ typedef struct plugin_host_api {
     abi_status (ABI_CALL* register_system_provider)(
         void* plugin_token, const system_provider* provider);
     const reflection_api* (ABI_CALL* get_reflection_api)(void* plugin_token, uint32_t version);
-    int (ABI_CALL* signal_take)(
-        void* plugin_token, signal_taken_fn on_taken, void* user);
-    void (ABI_CALL* signal_settle)(
-        void* plugin_token, uint64_t id, int ok, const reflection_value* result);
     size_t (ABI_CALL* input_drain)(
         void* plugin_token, input_event_fn on_event, void* user);
     void (ABI_CALL* set_game_input_mode)(void* plugin_token, int mode);

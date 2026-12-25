@@ -126,6 +126,14 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 .venv\Scripts\python build_tools\dev.py build corona_engine
 ```
 
+## 运行日志
+
+默认情况下，`corona_engine` 控制台显示启动与退出通知、警告和错误。
+渲染器编译、缓存等详细信息仍写入 `logs/*_corona.log`，游戏模式使用用户数据目录下的 `logs`。
+
+如需排查性能问题，启动前设置 `CORONA_VERBOSE_LOGS=1`，即可在控制台查看详细日志，并启用 UI、系统线程和几何扫描的周期统计。
+只需诊断模型加载时，可单独设置 `CORONA_GEOMETRY_DIAG_PROFILE=1`。这些开关不影响卡顿告警和节点失败报告。
+
 ## 打包（CMake / CPack 与游戏导出）
 
 编辑器、SDK 和 Player Runtime 三个引擎产品都由 CMake install 规则和 CPack 生成；Python 只负责

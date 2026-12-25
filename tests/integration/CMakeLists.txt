@@ -196,8 +196,8 @@ set_tests_properties(VisionReSTIRPairwiseMIS VisionReSTIRGISupport PROPERTIES TI
 
 
 
-if(CORONA_ENABLE_CEF)
-    # The multisurface smoke probe drives the CEF UI system's surface policy.
+if(TARGET corona_ui_system)
+    # The multisurface smoke probe drives the native UI system's surface policy.
 add_executable(corona_ui_multisurface_smoke
     ui_multisurface_smoke.cpp
     ${PROJECT_SOURCE_DIR}/src/core/shared_data_hub.cpp
@@ -218,7 +218,13 @@ add_test(NAME UiSurfaceFormatPolicyTests
 set_tests_properties(UiSurfaceFormatPolicyTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:corona_ui_multisurface_smoke>"
     RUN_SERIAL TRUE TIMEOUT 30)
-set_tests_properties(UiMultiSurfaceSmoke PROPERTIES
+# CTest owns independent window lifetimes. No test executable launches a helper.
+set(_surface_cases UiMultiSurfaceSmoke)
+foreach(_case IN ITEMS ui-only scene-only present-cache shader-srgb shader-unorm cpu-html)
+    add_test(NAME UiMultiSurfaceSmoke-${_case} COMMAND corona_ui_multisurface_smoke --display-pixels ${_case})
+    list(APPEND _surface_cases UiMultiSurfaceSmoke-${_case})
+endforeach()
+set_tests_properties(${_surface_cases} PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:corona_ui_multisurface_smoke>"
     RUN_SERIAL TRUE
     SKIP_RETURN_CODE 77

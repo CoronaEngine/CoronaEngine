@@ -1,7 +1,7 @@
 // End-to-end: the native module's generated namespaces (`CoronaEngine.scene.create(...)`) drive
 // the real scene SDK through the same dynamic-function registry the CEF bridge installs.
 //
-// The static guard only compares names between `embedded_python/mcp_server` and `scene_bridge.cpp`.
+// Exercise MCP tools against the same reflected objects used by the editor.
 // This test proves the two halves agree on the wire: arguments, JSON shapes, handles and the
 // resulting engine state. It embeds CPython, imports the `CoronaEngine` module exactly as the
 // engine's script host does, and runs the namespace calls against a live engine.
@@ -137,6 +137,14 @@ sid = world.id
 assert ce.scene.get(sid).name == "py-smoke"
 assert ce.scene.info(sid)["name"] == world.name
 assert isinstance(sid, int) and sid > 0, sid
+assert not world.has_authored_lighting
+ce.scene.set_environment(sid, {"authored_lighting": {
+    "directionals": [{"direction": [0, -1, 0], "color": [1, 1, 1]}], "environments": []}})
+assert world.has_authored_lighting
+world.environment = world.environment
+assert world.has_authored_lighting
+ce.scene.set_environment(sid, {"authored_lighting": {"directionals": [], "environments": []}})
+assert not world.has_authored_lighting
 
 assert inspect.signature(world.create_actor).return_annotation is ce.Actor
 actor = world.create_actor(name="box", guid="py-smoke-box")
@@ -161,6 +169,16 @@ assert isinstance(actor.move_state, ce.MoveState)
 assert isinstance(actor.move_state.status, ce.Status)
 assert actor.guid == "py-smoke-box" and not actor.has_body
 assert world.poll_triggers(actor.id) == []
+motion = ce.move_input()
+assert isinstance(motion, ce.MoveInput) and motion.dt > 0
+motion.velocity = ce.vec3(3, 0, 4)
+assert motion.velocity.z == 4 and inspect.signature(actor.move).parameters["input"].annotation is ce.MoveInput
+sound = ce.sound_desc()
+assert isinstance(sound, ce.SoundDesc) and sound.volume == 1 and not sound.loop
+trigger = world.create_trigger(actor.id, 1.0, "test")
+assert trigger > 0
+world.destroy_trigger(trigger)
+assert world.actor_by_guid("missing-guid") is None
 assert isinstance(world.poll_actor_events(), list)
 assert world.actor_count == 1
 assert [a.id for a in world.actors] == [actor.id]
@@ -239,9 +257,47 @@ expired(lambda: eyes[0].id)
 assert not world.cameras and world.active_camera is None
 other = ce.scene.create("other")
 legacy = ce.scene.get(other)
-child = legacy.create_actor("child")
-eye = legacy.create_camera()
-for wrong_scene in (lambda: ce.actor.info(sid, child.id),
+desc = ce.actor_desc()
+assert isinstance(desc, ce.ActorDesc) and desc.visible and desc.geometry is None
+desc.name = "child"
+desc.visible = False
+desc.materials = [paint]
+assert desc.materials[0].metallic == 0
+tex = ce.material_texture()
+assert tex.uv == [1,0,0,0,1,0,0,0,1]
+try:
+    tex.uv = [1,2]
+except (ValueError, RuntimeError):
+    pass
+else:
+    raise AssertionError("invalid UV accepted")
+slot = ce.material_slot()
+slot.texture = tex
+appearance = ce.principled_desc()
+appearance.base_color = slot
+desc.appearance = appearance
+assert desc.appearance.base_color.texture.uv == tex.uv
+desc.appearance = None
+child = legacy.create_actor(desc=desc)
+ce.engine.flush()
+assert not child.visible, (desc.visible, child.visible, child.name)
+try:
+    child.set_matrix([0.] * 16)
+except (ValueError, RuntimeError):
+    pass
+else:
+    raise AssertionError("non-affine matrix accepted")
+child.set_matrix([1.,0.,0.,0., 0.,1.,0.,0., 0.,0.,1.,0., 7.,8.,9.,1.])
+cam = ce.camera_desc()
+pose = cam.pose
+pose.fov = 57.0
+cam.pose = pose
+eye = legacy.create_camera(cam)
+assert eye.fov == 57.0
+sound.path = "no.wav"
+for wrong_scene in (lambda: world.create_trigger(child.id, 1.0, "bad"),
+                    lambda: world.play_sound(sound, child.id),
+                    lambda: ce.actor.info(sid, child.id),
                     lambda: ce.actor.set_name(sid, child.id, "wrong"),
                     lambda: ce.camera.info(sid, eye.id)):
     try:
@@ -282,6 +338,105 @@ temp = world.create_actor("temp")
 ce.actor.destroy(sid, temp.id)
 expired(lambda: temp.name)
 assert world.actor_count == 1
+import project_service
+from host import native
+native.install(ce)
+
+from mcp_server import tools as mcp
+from errors import BridgeError
+import json
+assert mcp.engine_info() == ce.engine.info()
+assert mcp.scene_list()["scenes"] == ce.scene.list()
+assert mcp.actor_info(sid, aid) == ce.actor.info(sid, aid)
+test_scene = mcp.scene_create("MCP")
+try:
+    assert mcp.scene_info(test_scene)["active_camera"] is None
+    obj = mcp.actor_create(test_scene, "mcp", "mcp-id", {"scale": [2, 3, 4]})
+    mcp.actor_set_transform(test_scene, obj, position=[4, 5, 6])
+    mcp.actor_set_visible(test_scene, obj, False)
+    cam = mcp.camera_create(test_scene, {"pose": {"position": [3, 2, 1], "fov": 51}})
+    mcp.camera_set_pose(test_scene, cam, fov=61)
+    mcp.camera_set_view(test_scene, cam, width=640, height=480)
+    mcp.camera_set_projection(test_scene, cam, near_plane=0.5, mirrored=True)
+    mcp.camera_set_active(test_scene, cam)
+    ce.engine.flush()
+    row = mcp.actor_info(test_scene, obj)
+    assert row["transform"]["scale"] == [2, 3, 4] and row["transform"]["position"] == [4, 5, 6], row
+    assert not row["visible"]
+    assert row == ce.actor.info(test_scene, obj)
+    assert mcp.actor_list(test_scene)["actors"] == ce.actor.list(test_scene)
+    camera_row = mcp.camera_info(test_scene, cam)
+    assert camera_row["pose"]["position"] == [3, 2, 1] and camera_row["pose"]["fov"] == 61
+    assert camera_row == ce.camera.info(test_scene, cam)
+    assert mcp.camera_list(test_scene)["cameras"] == ce.camera.list(test_scene)
+    assert mcp.scene_info(test_scene) == ce.scene.info(test_scene)
+    json.dumps([row, camera_row, mcp.scene_info(test_scene)])
+    for fn, obj_id in [(mcp.actor_destroy, obj), (mcp.camera_destroy, cam)]:
+        try:
+            fn(sid, obj_id)
+        except BridgeError as error:
+            assert error.code == "SERVICE_FAILED"
+        else:
+            raise AssertionError("MCP accepted an object from another scene")
+    mcp.camera_destroy(test_scene, cam)
+    mcp.actor_destroy(test_scene, obj)
+    assert mcp.camera_list(test_scene) == {"cameras": []}
+    assert mcp.actor_list(test_scene) == {"actors": []}
+    if wolf.is_file():
+        model_id = mcp.model_import(test_scene, str(wolf), {"scale": 1.0, "import_flags": 0})
+        ce.scene.get(test_scene).model(model_id).release()
+finally:
+    mcp.scene_destroy(test_scene)
+payload = {"project_root": "", "scene": {
+    "name": "typed-project", "environment": {"gravity": [0, -3, 0]},
+    "actors": [{"actor_guid": "typed", "name": "Loaded",
+                "transform": {"position": [4, 5, 6], "rotation": [0, 0.5, 0]},
+                "material": {"overrides": [{"name": "*", "base_color": [1, 0.5, 0, 1],
+                                            "double_sided": False, "metallic": 0}]}}],
+    "cameras": [{"id": "a", "fov": 51}, {"id": "b", "fov": 62, "vision": {"denoise": False}}],
+    "active_camera_id": "b"}}
+built = project_service._build(payload)
+loaded = built["world"]
+ce.engine.flush()
+assert loaded.active_camera.id == built["cameras"][1]["camera"]
+assert loaded.active_camera.fov == 62 and not loaded.active_camera.vision.denoise
+assert loaded.environment.gravity.y == -3
+row = live.scene_reads(loaded)["actors"][0]
+assert row["transform"]["position"] == [4, 5, 6] and abs(row["transform"]["rotation"]["yaw"] - 0.5) < 0.001
+assert row["materials"][0]["double_sided"] is False and row["materials"][0]["metallic"] == 0
+# Execute generated Blueprint code against real proxies with no string dispatcher.
+import blueprint_codegen, blueprint_runtime
+nodes = [
+    ("on_start", {}),
+    ("set_position", {"ACTOR": "typed", "X": 8, "Y": 2, "Z": 7}),
+    ("set_scale", {"ACTOR": "typed", "SX": 2, "SY": 3, "SZ": 4}),
+    ("switch_camera", {"CAMERA_INDEX": 0}),
+]
+graph = {"version": 1,
+         "nodes": [{"type": kind, "id": str(i), "fields": fields}
+                   for i, (kind, fields) in enumerate(nodes)],
+         "edges": [{"id": "e" + str(i), "source": str(i), "sourcePort": "then",
+                    "target": str(i + 1), "targetPort": "exec"} for i in range(len(nodes) - 1)]}
+module = blueprint_codegen.compile_graph(graph, blueprint_id="bp-load-000001", blueprint_name="Load")
+assert module["ok"], module["diagnostics"]
+namespace = {}
+exec(module["source"], namespace)
+context = blueprint_runtime.BlueprintContext(loaded)
+namespace["HANDLERS"]["start"][0](context)
+ce.engine.flush()
+assert context.actor("typed").transform.scale.y == 3
+assert context.actor("typed").position.x == 8
+assert loaded.active_camera.id == built["cameras"][0]["camera"]
+assert context.actor("absent") is None
+loaded.destroy()
+expired(lambda: context.actor("typed"))
+nested = live.sdk_descriptor(ce, ce.actor_desc(), {
+    "geometry": {"model": "asset", "scale": 2.0},
+    "mechanics": {"body": "kinematic", "lock_linear": [True, False, True]},
+    "appearance": {"base_color": {"texture": {"resource_id": 73, "uv": [2,0,0,0,3,0,0,0,1]}}}})
+assert nested.mechanics.body is ce.BodyType.Kinematic and nested.geometry.scale == 2
+assert nested.appearance.base_color.texture.resource_id == 73
+assert nested.appearance.base_color.texture.uv[4] == 3
 doomed = ce.engine.create_scene()
 doomed_actor = doomed.create_actor()
 doomed.destroy()

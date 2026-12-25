@@ -55,7 +55,7 @@ public:
     virtual ~DirtyTrackable() = default;
 };
 
-/// UI rendering capability: classes that render their own ImGui panels.
+/// UI rendering capability: objects with a renderer widget interface.
 /// Node subclasses that override render_UI should additionally inherit this.
 class GUIRenderable {
 public:

@@ -404,12 +404,8 @@ void surface_and_frame_command_defaults_remain_compatible() {
     Corona::DisplaySurfaceCommand changed{};
     changed.kind = Corona::DisplaySurfaceCommand::Kind::Changed;
     changed.surface = surface;
-    Corona::UIFrameCommand frame{};
+    Corona::DisplaySurfaceCommand frame{.kind = Corona::DisplaySurfaceCommand::Kind::BindCpuView};
     frame.surface = surface;
-    frame.image_handle = 7;
-    frame.frame_index = 11;
-    frame.width = 1920;
-    frame.height = 1080;
     Corona::DisplaySurfaceCommand removed{};
     removed.kind = Corona::DisplaySurfaceCommand::Kind::Removed;
     removed.surface = surface;
@@ -455,44 +451,45 @@ void timed_out_removal_does_not_destroy_native_handle() {
            "native handle can be destroyed only after acknowledgement");
 }
 
-void coalesced_ui_frames_retain_the_first_present_acknowledgement() {
-    UiSurfaceLifecycle surface;
-    surface.registration_ticket().succeed();
-    Corona::UIFrameCommandChannel::Buffer buffer;
-    Corona::UIFrameCommand frame{};
-    frame.surface = reinterpret_cast<void*>(std::uintptr_t{1});
-    frame.image_handle = 7;
-    frame.frame_index = 1;
-    frame.width = 300;
-    frame.height = 200;
-    frame.first_present_ticket = surface.first_present_ticket();
-    buffer.push({frame});
-    frame.first_present_ticket.reset();
-    frame.frame_index = 2;
-    buffer.push({frame});
-    frame.frame_index = 3;
-    frame.width = 900;
-    frame.height = 776;
-    buffer.push({frame});
-    const auto commands = buffer.drain();
-    expect(commands.size() == 1 && commands[0].frame_index == 3,
-           "coalescing must retain only the newest UI frame");
-    expect(commands[0].width == 900 && commands[0].height == 776,
-           "coalescing must retain the latest frame dimensions");
-    expect(commands[0].first_present_ticket.has_value(),
-           "newer UI frames must not discard the pending first-present ticket");
-    commands[0].first_present_ticket->succeed();
-    expect(surface.state() == UiSurfaceState::Active,
-           "presenting the coalesced frame must allow the native window to become visible");
+void submissions_racing_the_final_drain_are_settled() {
+    using Command = Corona::DisplaySurfaceCommand;
+    using Status = DisplaySurfaceResult::Status;
+    auto& channel = Corona::DisplaySurfaceCommandChannel::instance();
+    channel.open();
+    Command registration{};
+    const auto registered = registration.registration_ticket.emplace();
+    expect(channel.submit(std::move(registration)), "cannot register before start");
 
-    frame.first_present_ticket = surface.first_present_ticket();
-    buffer.push({frame});
-    frame.image_handle = 8;
-    frame.first_present_ticket.reset();
-    buffer.push({frame});
-    const auto replacement = buffer.drain();
-    expect(!replacement[0].first_present_ticket,
-           "another image allocation must not inherit an obsolete producer's ticket");
+    Corona::CpuFrameMailbox mailbox({1, 1});
+    Command bind{.kind = Command::Kind::BindCpuView};
+    bind.cpu_reader = mailbox.acquire_reader();
+    const auto first = bind.first_present_ticket.emplace();
+    expect(channel.submit(std::move(bind)), "cannot queue first paint");
+
+    std::array<SurfaceCompletionTicket, 64> removals{};
+    std::thread host([&] {
+        for (const auto& ticket : removals) {
+            Command remove{.kind = Command::Kind::Removed};
+            remove.removal_ticket = ticket;
+            expect(channel.submit(std::move(remove)), "lost concurrent removal");
+        }
+    });
+    channel.close();
+    host.join();
+    for (const auto& ticket : removals)
+        expect(ticket.is_ready() && ticket.result()->status == Status::Succeeded, "unsettled removal");
+    expect(registered.is_ready() && registered.result()->status == Status::Cancelled, "unsettled registration");
+    expect(first.is_ready() && first.result()->status == Status::Cancelled, "unsettled first paint");
+    expect(mailbox.acquire_reader() && channel.drain().empty(), "leaked final command or reader");
+
+    Command late{};
+    const auto rejected = late.registration_ticket.emplace();
+    expect(!channel.submit(std::move(late)) && rejected.is_ready(), "accepted a late registration");
+    Command removed{.kind = Command::Kind::Removed};
+    removed.done = std::make_shared<std::promise<void>>();
+    auto done = removed.done->get_future();
+    expect(channel.submit(std::move(removed)) && done.wait_for(0s) == std::future_status::ready,
+           "late legacy removal blocked");
 }
 
 void shutdown_order_is_display_then_images_then_sdl() {
@@ -531,7 +528,7 @@ int main() {
     surface_and_frame_command_defaults_remain_compatible();
     secondary_window_protocol_keeps_native_handle_hidden_until_first_present();
     timed_out_removal_does_not_destroy_native_handle();
-    coalesced_ui_frames_retain_the_first_present_acknowledgement();
+    submissions_racing_the_final_drain_are_settled();
     shutdown_order_is_display_then_images_then_sdl();
     std::cout << "UI surface lifecycle tests passed\n";
     return 0;

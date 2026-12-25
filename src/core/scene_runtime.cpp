@@ -1,4 +1,5 @@
 #include <core/scene_runtime.h>
+#include <core/gpu_audit.h>
 
 #include <concurrency/thread_pool.h>
 #include <ecs/actor_world.h>
@@ -58,6 +59,7 @@ bool configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
     const bool with_geometry = has(kEngineSystemGeometry);
 
     Kernel::SystemDagConfig config;
+    config.observer = Gpu::Audit::dag_observer();
     config.tick_rate = tick_rate == 0 ? 120u : tick_rate;
     if (with_mechanics) config.nodes.push_back({"Mechanics", {}, 2, 0});
     if (with_geometry) {
@@ -183,7 +185,7 @@ bool SceneRuntime::start() {
     if (running_) return true;
     auto* manager = kernel_->system_manager();
     if (manager == nullptr) return false;
-    manager->start_all();
+    if (!manager->start_all()) return false;
     started_threads_ = true;
     running_ = true;
     return true;

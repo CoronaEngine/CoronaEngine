@@ -1,4 +1,5 @@
 #include <core/engine.h>
+#include <core/gpu_audit.h>
 #include <core/runtime_support.h>
 
 #include <concurrency/thread_pool.h>
@@ -110,6 +111,7 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
     const bool with_geometry = has(kEngineSystemGeometry);
 
     Kernel::SystemDagConfig config;
+    config.observer = Gpu::Audit::dag_observer();
     config.tick_rate = tick_rate;
     if (with_mechanics) {
         config.nodes.push_back({"Mechanics", {}, 2, 0});
@@ -129,13 +131,9 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
         if (with_geometry) node.after = {"Geometry"};
         config.nodes.push_back(std::move(node));
     }
-    if (has(kEngineSystemDisplay)) {
-        Kernel::SystemDagNode node{"Display", {}, 1, 0};
-        if (has(kEngineSystemOptics)) node.after = {"Optics"};
-        config.nodes.push_back(std::move(node));
-    }
+    if (has(kEngineSystemDisplay)) config.tail = "Display";
 
-    if (config.nodes.empty()) {
+    if (config.nodes.empty() && config.tail.empty()) {
         CFW_LOG_NOTICE("No systems-DAG nodes requested; only non-DAG systems are active");
         return true;
     }
@@ -179,8 +177,7 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
         if (!order.empty()) order += " -> ";
         order += node.system;
     }
-    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, {} node(s): {}", tick_rate,
-                   config.nodes.size(), order);
+    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, scene=[{}] tail=[{}]", tick_rate, order, config.tail);
     return true;
 }
 
@@ -216,12 +213,13 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     if (!engine_systems_valid(options.systems)) {
         CFW_LOG_CRITICAL(
             "Requested system set 0x{:x} is inconsistent: Optics needs Geometry, Display needs "
-            "Optics, and Geometry/Acoustics need Mechanics",
+            "Optics or UI, and Geometry/Acoustics need Mechanics",
             options.systems);
         return false;
     }
 
     presentation_pump_ = PresentationPump{};
+    html_system_.reset();
 
     // 0. 让本运行时拥有命令通道实例：通道随运行时创建/销毁，而不是活到进程退出。
     context_ = std::make_unique<RuntimeContext>();
@@ -272,6 +270,11 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     // 3. 初始化所有系统
     auto* sys_mgr = kernel_->system_manager();
     if (!sys_mgr || !sys_mgr->initialize_all()) {
+        // HTML starts its loop during initialization, before UI creates its views.
+        // A later provider can fail before the runtime reaches normal shutdown.
+        if (html_system_ && html_system_->get_state() == Kernel::SystemState::running) {
+            html_system_->shutdown();
+        }
         CFW_LOG_CRITICAL("Failed to initialize systems");
         return false;
     }
@@ -282,13 +285,14 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     // 此时按名字 get_system() 会重入同一把非递归锁。装配失败是启动错误：场景系统
     // 不再退回"一个系统一条线程"的旧装配。
     if (!configure_systems_dag(sys_mgr, options)) {
+        if (html_system_) html_system_->shutdown();
         CFW_LOG_CRITICAL("Failed to assemble the systems DAG");
         return false;
     }
 
     // 辅助任务线程池：显式在初始化末尾启动，线程数在日志里一眼可见。
     // 池承担几何/LOD 构建、LOD 落盘、拾取回读、网格运动完成、GPU 预热等任务，
-    // 使引擎常驻线程保持为 main / SystemsThread / Script / Network + 池。
+    // HTML 的消息循环由宿主模块管理，不使用辅助任务线程池驱动。
     {
         auto& pool = Corona::Concurrency::ThreadPool::instance();
         pool.start();
@@ -301,7 +305,7 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
     // a future runtime (or shutdown) reopens the window.
     set_engine_system_registration_open(false);
     initialized_.store(true);
-    // The UI stack (SDL/CEF) is bound to this thread; `pump_ui()` refuses any other caller.
+    // The native UI is bound to this thread; `pump_ui()` refuses any other caller.
     owner_thread_ = std::this_thread::get_id();
 
     CFW_LOG_NOTICE("====================================");
@@ -335,8 +339,10 @@ void EngineRuntime::run() {
 
     // 启动所有系统线程
     auto* sys_mgr = kernel_->system_manager();
-    if (sys_mgr) {
-        sys_mgr->start_all();
+    if (!sys_mgr || !sys_mgr->start_all()) {
+        running_.store(false);
+        shutdown();
+        return;
     }
 
     // 主循环
@@ -399,6 +405,8 @@ void EngineRuntime::shutdown() {
         if (presentation_pump_.stop) {
             presentation_pump_.stop();
         }
+        // Close HTML after UI releases its views, while scene commands can still settle.
+        if (html_system_) html_system_->stop();
 
         // 结构命令通道：先关入口，并把未消费的请求以失败结算。DAG 的 stop 钩子会
         // 再调用一次（幂等）。放在 stop_all() 之前 —— 入口一关，之后到达的创建请求
@@ -426,6 +434,7 @@ void EngineRuntime::shutdown() {
     // runtime just destroyed. Both go stale here: a later poll must not touch either.
     exit_requests_.reset();
     presentation_pump_ = PresentationPump{};
+    html_system_.reset();
 
     initialized_.store(false);
     set_engine_system_registration_open(true);
@@ -525,6 +534,17 @@ bool EngineRuntime::register_systems(std::uint32_t systems) {
         sys_mgr->register_system(std::make_shared<Systems::NetworkSystem>());
     }
 
+    // HTML owns its event loop outside the scene DAG. Only UI supplies the presentation pump.
+    if ((systems & kEngineSystemHtml) != 0) {
+        html_system_ = create_engine_system(kEngineSystemHtml, nullptr);
+        if (!html_system_) {
+            CFW_LOG_CRITICAL(
+                "[Engine] HTML system was requested but no HTML host module is registered");
+            return false;
+        }
+        sys_mgr->register_system(html_system_);
+    }
+
     if ((systems & kEngineSystemUi) != 0) {
         auto ui_system = create_engine_system(kEngineSystemUi, &presentation_pump_);
         if (!ui_system) {
@@ -555,7 +575,11 @@ bool EngineRuntime::start() {
     }
     running_.store(true);
     exit_requested_.store(false);
-    sys_mgr->start_all();
+    if (!sys_mgr->start_all()) {
+        running_.store(false);
+        shutdown();
+        return false;
+    }
     return true;
 }
 
@@ -606,7 +630,7 @@ void EngineRuntime::tick() {
 }
 
 bool EngineRuntime::pump_ui() {
-    if (!presentation_pump_.update || !running_.load()) {
+    if (!running_.load() || (!presentation_pump_.update && !html_system_)) {
         return false;
     }
     if (owner_thread_ != std::this_thread::get_id()) {
@@ -616,8 +640,15 @@ bool EngineRuntime::pump_ui() {
         if (!warned.exchange(true)) {
             CFW_LOG_ERROR(
                 "[Engine] pump_ui() called from a thread other than the one that initialized "
-                "the runtime; the UI stack (SDL/CEF) must stay on that thread");
+                "the runtime; the native UI must stay on that thread");
         }
+        return false;
+    }
+    if (!presentation_pump_.update) {
+#if !defined(_WIN32)
+        // With native UI present its host already pumps HTML on these platforms.
+        html_system_->update();
+#endif
         return false;
     }
     presentation_pump_.update();

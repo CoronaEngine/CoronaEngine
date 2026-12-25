@@ -38,14 +38,7 @@ corona_add_system(optics
         ${CMAKE_SOURCE_DIR}/src/vision
 )
 
-# vision-all_libs is linked PRIVATEly here on purpose: vision bundles its own
-# copy of Dear ImGui v1.80 under src/vision/ext/window/imgui and exposes it via
-# PUBLIC include directories on vision-window-imgui. If propagated transitively
-# to CoronaEngine, that include path is searched before build/_deps/imgui-src
-# (v1.92.5), causing <imgui.h> to resolve to the old bundled copy and breaking
-# headers that depend on newer types such as ImGuiViewport (C2061). The optics
-# system's public headers only forward-declare Vision types, so PRIVATE linkage
-# is sufficient.
+# Public Optics headers only forward-declare Vision types.
 target_link_libraries(corona_optics_system PRIVATE vision-all_libs)
 ocarina_shader_library(corona_optics_system STAGE compute FILES
     shaders/image_readback.comp.glsl

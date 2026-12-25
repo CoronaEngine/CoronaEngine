@@ -15,6 +15,7 @@ import os
 import platform
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import time
@@ -36,6 +37,9 @@ COMMON_RUNTIME_REQUIRED = (
     "CabbageEditor/main.py",
     "CabbageEditor/game_runtime.py",
     "CabbageEditor/host/bootstrap.py",
+    "CabbageEditor/host/ui_rpc.py",
+    "CabbageEditor/blueprint_codegen.py",
+    "CabbageEditor/blueprint_nodes.json",
     "plugins/python",
     "web/index.html",
 )
@@ -66,8 +70,13 @@ def host_platform() -> str:
 
 def runtime_executable(platform_name: str | None = None) -> str:
     """Return the engine executable name used by a runtime platform."""
-    if (platform_name or host_platform()).startswith("windows-"):
+    platform = platform_name or host_platform()
+    if platform.startswith("windows-"):
         return "corona_engine.exe"
+    if platform.startswith("macos-"):
+        # CEF's macOS library loader requires the Mach-O executable to live
+        # inside an application bundle; the raw root-level host is not usable.
+        return "corona_engine.app/Contents/MacOS/corona_engine"
     return "corona_engine"
 
 
@@ -100,16 +109,18 @@ def _sha256(path: Path) -> str:
 
 def _replace_with_retry(source: Path, target: Path) -> None:
     """Rename a finished staging path, tolerating transient Windows file locks."""
-    for attempt in range(6):
+    # Large Player trees can remain locked for more than ten seconds after copying.
+    attempts = 20 if source.is_dir() else 6
+    for attempt in range(attempts):
         try:
             os.replace(source, target)
             return
         except PermissionError as error:
             if target.exists():
                 raise ExportError(f"输出位置已存在，请先移走或换一个 --out: {target}") from error
-            if attempt == 5:
+            if attempt + 1 == attempts:
                 raise ExportError(f"无法写入输出位置 {target}: {error}") from error
-            time.sleep(0.2 * (attempt + 1))
+            time.sleep(min(1.5, 0.2 * (attempt + 1)))
 
 
 def _ensure_embedded_python() -> None:
@@ -230,14 +241,51 @@ def _project_payload(project: Path) -> list[tuple[Path, Path]]:
     return selected
 
 
+def _refresh_generated_ui(destination: Path) -> None:
+    """Recompile only a verified generator-owned page in the staged copy."""
+    document = destination / "ui/ui.json"
+    page = destination / "ui/index.html"
+    if not document.is_file() or not page.is_file():
+        return
+    try:
+        model = json.loads(document.read_text(encoding="utf-8"))
+    except ValueError:
+        return  # A custom UI can own files with these names too.
+    if not isinstance(model, dict) or model.get("format") != "corona.ui/1":
+        return
+    generated = model.pop("generated", None)
+    if (not isinstance(generated, dict) or generated.get("file") != page.name
+            or generated.get("sha256") != _sha256(page)):
+        return
+
+    _ensure_embedded_python()
+    import ui_codegen
+
+    try:
+        content = ui_codegen.compile_document(model).encode("utf-8")
+    except ui_codegen.DocumentError as error:
+        raise ExportError(f"Cannot compile game UI: {error}") from error
+    digest = hashlib.sha256(content).hexdigest()
+    if digest == generated["sha256"]:
+        return
+    page.write_bytes(content)
+    generated["sha256"] = digest
+    model["generated"] = generated
+    document.write_bytes((json.dumps(model, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+
+
 def _copy_project(project: Path, destination: Path) -> list[dict]:
     project = project.resolve()
     destination.mkdir(parents=True, exist_ok=False)
-    files = []
-    for source, relative in _project_payload(project):
+    payload = _project_payload(project)
+    for source, relative in payload:
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    _refresh_generated_ui(destination)
+    files = []
+    for _, relative in payload:
+        target = destination / relative
         files.append({
             "path": relative.as_posix(),
             "bytes": target.stat().st_size,
@@ -275,11 +323,23 @@ def _prepare_runtime(runtime: Path, temp_parent: Path) -> tuple[Path, tempfile.T
                     if not destination.is_relative_to(target.resolve()):
                         raise ExportError(f"运行时 ZIP 包含不安全路径: {member.filename}")
                     destination.parent.mkdir(parents=True, exist_ok=True)
+                    file_type = (member.external_attr >> 16) & 0o170000
+                    permissions = (member.external_attr >> 16) & 0o777
+                    if stat.S_ISLNK(file_type):
+                        link_target = archive.read(member).decode("utf-8")
+                        if not link_target or Path(link_target).is_absolute():
+                            raise ExportError(
+                                f"运行时 ZIP 包含不支持的符号链接: {member.filename}")
+                        resolved_link = (destination.parent / link_target).resolve()
+                        if not resolved_link.is_relative_to(target.resolve()):
+                            raise ExportError(
+                                f"运行时 ZIP 的符号链接逃逸出运行目录: {member.filename}")
+                        destination.symlink_to(link_target)
+                        continue
                     with archive.open(member) as source, destination.open("wb") as output:
                         shutil.copyfileobj(source, output)
-                    mode = (member.external_attr >> 16) & 0o777
-                    if mode:
-                        destination.chmod(mode)
+                    if permissions:
+                        destination.chmod(permissions)
         except (OSError, zipfile.BadZipFile) as error:
             temporary.cleanup()
             raise ExportError(f"无法解压运行时 ZIP {runtime}: {error}") from error
@@ -309,12 +369,13 @@ def _write_launcher(package: Path, platform_name: str) -> None:
         (package / "启动游戏.cmd").write_bytes(content.encode("utf-8"))
         return
     name = "启动游戏.command" if platform_name.startswith("macos-") else "启动游戏.sh"
+    executable = runtime_executable(platform_name)
     content = (
         "#!/usr/bin/env sh\n"
         "set -eu\n"
         "DIR=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n"
         "cd \"$DIR\"\n"
-        "exec \"$DIR/corona_engine\" --game \"$DIR/game\" \"$@\"\n"
+        f"exec \"$DIR/{executable}\" --game \"$DIR/game\" \"$@\"\n"
     )
     launcher = package / name
     launcher.write_bytes(content.encode("utf-8"))

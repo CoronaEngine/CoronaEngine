@@ -4,6 +4,7 @@
 
 
 #include "pipeline_ui.h"
+#include "hotfix_runtime/engine_hotfix.h"
 #include "pipeline.h"
 
 namespace vision {
@@ -192,6 +193,7 @@ void hotfix_window(Widgets *widgets) noexcept {
 }// namespace
 
 void PipelineUI::render_hotfix(Widgets *widgets) noexcept {
+    if (!Corona::Hotfix::external_builds_enabled()) return;
     widgets->use_window("hotfix system", [&] {
         hotfix_window(widgets);
     });

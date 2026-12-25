@@ -4,13 +4,11 @@
 // 这不是 ctest 用例：它启动 CEF 和引擎，耗时以秒计，适合手动或发布前跑一遍。
 
 #include <CoronaEngine.h>
+#include <host/html/cef/cef_client.h>
+#include <host/html/html_host.h>
 #include <host/scene_bridge/scene_bridge.h>
-#include <host/ui/cef/cef_runtime.h>
-#include <host/ui/ui_host.h>
 
 #include <include/cef_command_line.h>
-
-#include "cef/cef_client.h"
 
 #include <chrono>
 #include <cstdio>
@@ -21,7 +19,7 @@
 
 namespace {
 
-class SmokeClient final : public Corona::Systems::UI::OffscreenCefClient {
+class SmokeClient final : public Corona::Html::OffscreenCefClient {
    public:
     CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
 
@@ -84,8 +82,7 @@ window.addEventListener('DOMContentLoaded', () => {
 int main(int argc, char* argv[]) {
     using namespace Corona::Sdk;
 
-    if (const auto exit_code =
-            Corona::Systems::UI::initialize_cef_for_process(argc, argv)) {
+    if (const auto exit_code = Corona::Html::initialize_for_process(argc, argv)) {
         return *exit_code;
     }
 
@@ -100,27 +97,31 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (!Corona::Systems::UI::initialize_cef()) {
+    if (!Corona::Html::initialize_cef()) {
         std::fprintf(stderr, "FAIL: CEF initialize\n");
         Engine::instance().shutdown();
         return 1;
     }
 
     CefWindowInfo window;
+#ifdef _WIN32
     window.SetAsWindowless(GetDesktopWindow());
+#else
+    window.SetAsWindowless(0);
+#endif
     CefBrowserSettings settings;
     settings.windowless_frame_rate = 10;
     CefRefPtr<SmokeClient> client = new SmokeClient;
     if (!CefBrowserHost::CreateBrowser(window, client, kPage, settings, nullptr, nullptr)) {
         std::fprintf(stderr, "FAIL: browser creation\n");
-        Corona::Systems::UI::shutdown_cef();
+        Corona::Html::shutdown_cef();
         Engine::instance().shutdown();
         return 1;
     }
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     while (std::chrono::steady_clock::now() < deadline && !has(client->logs(), "DONE")) {
-        Corona::Systems::UI::do_cef_message_loop_work();
+        Corona::Html::do_cef_message_loop_work();
         Engine::instance().tick(1.0 / 60.0);
     }
 
@@ -142,7 +143,7 @@ int main(int argc, char* argv[]) {
     client->RequestClose();
     client->WaitForClose(std::chrono::seconds(5));
     client = nullptr;
-    Corona::Systems::UI::shutdown_cef();
+    Corona::Html::shutdown_cef();
     Engine::instance().shutdown();
 
     if (ok) {

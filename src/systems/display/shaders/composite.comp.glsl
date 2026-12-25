@@ -15,10 +15,10 @@ layout(push_constant) uniform PushConsts {
     uint bgViewportY;
     uint bgViewportWidth;
     uint bgViewportHeight;
-    uint fgOpaque;
     uint encodeOutputSrgb;
 } pushConsts;
 
+layout(set = 0, binding = 0) uniform sampler2D textures[];
 layout(set = 2, binding = 0, rgba16f) uniform image2D images[];
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -35,6 +35,31 @@ vec3 linearToSrgb(vec3 c)
     c = clamp(c, 0.0, 1.0);
     return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055,
                c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+}
+
+vec4 readForeground(ivec2 pos)
+{
+    vec4 sampleValue = texelFetch(textures[pushConsts.fgImage], pos, 0);
+    // CEF premultiplies in encoded sRGB. The upload preserves its BGRA
+    // bytes in RGBA8_UNORM. Decode straight colour before premultiplying.
+    if (sampleValue.a == 0.0) return vec4(0.0);
+    return vec4(srgbToLinear(sampleValue.bgr / sampleValue.a) * sampleValue.a, sampleValue.a);
+}
+
+vec4 foreground(ivec2 pos, vec2 uv)
+{
+    ivec2 size = ivec2(pushConsts.fgWidth, pushConsts.fgHeight);
+    if (any(equal(size, ivec2(0)))) return vec4(0.0);
+    if (size == ivec2(pushConsts.outputWidth, pushConsts.outputHeight)) return readForeground(pos);
+    // Filter four linear premultiplied samples. Filtering the encoded
+    // texture first darkens antialiased edges on high-DPI displays.
+    vec2 texel = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(texel));
+    ivec2 lo = clamp(base, ivec2(0), size - 1);
+    ivec2 hi = clamp(base + 1, ivec2(0), size - 1);
+    vec2 f = fract(texel);
+    return mix(mix(readForeground(lo), readForeground(ivec2(hi.x, lo.y)), f.x),
+               mix(readForeground(ivec2(lo.x, hi.y)), readForeground(hi), f.x), f.y);
 }
 
 void main()
@@ -80,11 +105,8 @@ void main()
     }
 
     vec2 uv = (vec2(pos) + 0.5) / vec2(pushConsts.outputWidth, pushConsts.outputHeight);
-    ivec2 fgSize = ivec2(pushConsts.fgWidth, pushConsts.fgHeight);
-    ivec2 fgPos = clamp(ivec2(floor(uv * vec2(fgSize))), ivec2(0), fgSize - ivec2(1));
-    vec4 fg = imageLoad(images[pushConsts.fgImage], fgPos);
-    float fgAlpha = pushConsts.fgOpaque != 0u ? 1.0 : fg.a;
-    vec3 color = fg.rgb + bg * (1.0 - fgAlpha);
+    vec4 fg = foreground(pos, uv);
+    vec3 color = fg.rgb + bg * (1.0 - fg.a);
 
     // sRGB swapchains encode the linear composite during the presentation
     // blit. UNORM swapchains need that single encoding here instead.

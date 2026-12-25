@@ -120,13 +120,12 @@ int main(int argc, char** argv) {
     check(invalid.code() == ErrorCode::Exception && invalid.error() == "id is out of range",
           "out-of-range scene ID preserves the script runtime error");
     const auto camera = registry.find_function("camera.create", CallContext{Source::Script});
+    check(camera && camera->metadata.contains("js.async") && camera->metadata.at("js.async").get<bool>(),
+          "camera creation opts into asynchronous JavaScript dispatch");
     check(camera && camera->params.size() == 2 && camera->params[0].name == "scene" &&
               camera->params[1].name == "desc" && camera->params[1].default_value &&
               camera->params[1].default_value->get<Json>() == Json::object(),
           "script-visible camera signature preserves descriptor default");
-    check(!registry.find_function("editor.signal"), "scene bridge does not register editor.signal");
-    check(!registry.find_function("editor.results"),
-          "scene bridge does not register editor.results");
 
     EngineDesc desc{};
     corona_engine_desc_default(&desc);

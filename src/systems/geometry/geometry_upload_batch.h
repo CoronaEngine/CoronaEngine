@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Horizon.h>
+#include <core/gpu_audit.h>
 
 namespace Corona::Systems::GeometryDetail {
 
@@ -17,6 +18,7 @@ public:
 
     void finish() {
         if (!bytes_) return;
+        Gpu::Audit::Scope audit{"Geometry", "upload"};
         executor_.commit().wait();
         bytes_ = 0;
     }

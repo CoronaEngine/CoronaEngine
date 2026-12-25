@@ -17,6 +17,7 @@ import subprocess
 import sys
 
 from build_tools.build_environment import visual_studio_environment
+from build_tools.binary_dependencies import ensure_macos_slang_runtime
 from build_tools.workflow import configuration_slug, run_command
 
 
@@ -75,6 +76,8 @@ def ensure_horizon_package(repo_root: Path, configuration: str) -> Path:
     prefix = package_root / "prefix"
     state = _source_state(horizon_root)
     if _package_is_current(package_root, state, configuration):
+        if sys.platform == "darwin":
+            ensure_macos_slang_runtime(prefix / "lib" / "horizon" / "slang" / "lib", repo_root)
         print(f"[Horizon] Reusing CMake package at {prefix}", flush=True)
         return prefix
 
@@ -130,6 +133,8 @@ def ensure_horizon_package(repo_root: Path, configuration: str) -> Path:
         [cmake, "--install", str(build_dir), "--config", configuration, "--prefix", str(prefix)],
         cwd=repo_root, env=environment,
     )
+    if sys.platform == "darwin":
+        ensure_macos_slang_runtime(prefix / "lib" / "horizon" / "slang" / "lib", repo_root)
     stamp = _stamp_path(package_root)
     stamp.write_text(
         json.dumps({"source": state, "configuration": configuration, "prefix": str(prefix)}, indent=2),

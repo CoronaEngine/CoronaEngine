@@ -5,12 +5,9 @@ Stream &Stream::operator<<(CommitStream) {
     CommandBatch batch = std::move(pending_);
     pending_.clear();
     auto stream = queue_.stream();
-    std::vector<std::shared_ptr<const void>> keep;
+    Corona::Gpu::Owners keep;
     auto flush = [&] {
-        last_ = stream << Corona::Gpu::commit();
-        if (last_.data) {
-            for (auto &owner : keep) last_.data->retain(std::move(owner));
-        }
+        last_ = stream << Corona::Gpu::commit(std::move(keep));
         keep.clear();
     };
     for (auto &entry : batch.entries_) {

@@ -5,3 +5,4 @@
 numpy
 Pillow
 fastmcp
+websockets>=15

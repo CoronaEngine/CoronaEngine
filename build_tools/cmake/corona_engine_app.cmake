@@ -22,18 +22,38 @@
 include_guard(GLOBAL)
 include(CMakeParseArguments)
 
-# Install the Linux ELF runtime with stable, relative RUNPATHs. Windows keeps
-# its existing DLL collection paths in the install-time scripts and SDK rules.
+# Install the native engine runtime with relocatable library search paths.
+# Windows keeps its existing DLL collection paths in the install-time scripts
+# and SDK rules; macOS installs the host into a .app bundle and ships the
+# Mach-O dynamic libraries beside the bundle.
 function(corona_install_native_engine_runtime component)
-    if(NOT UNIX OR APPLE)
+    if(NOT UNIX)
         return()
     endif()
     if(NOT TARGET corona_engine)
         message(FATAL_ERROR "corona_install_native_engine_runtime requires corona_engine")
     endif()
 
-    set_target_properties(corona_engine PROPERTIES INSTALL_RPATH "$ORIGIN")
-    install(TARGETS corona_engine RUNTIME DESTINATION . COMPONENT ${component})
+    if(APPLE)
+        # The executable lives at corona_engine.app/Contents/MacOS, three
+        # directories below the package root that holds the dylibs.
+        set(_corona_engine_install_destination "corona_engine.app/Contents/MacOS")
+        set(_corona_library_rpath "@loader_path")
+        set(_corona_engine_rpath "@loader_path/../../..")
+        set(_corona_horizon_patterns
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.dylib"
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.dylib")
+    else()
+        set(_corona_engine_install_destination .)
+        set(_corona_library_rpath "$ORIGIN")
+        set(_corona_engine_rpath "$ORIGIN")
+        set(_corona_horizon_patterns
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
+            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+    endif()
+
+    set_target_properties(corona_engine PROPERTIES INSTALL_RPATH "${_corona_engine_rpath}")
+    install(TARGETS corona_engine RUNTIME DESTINATION "${_corona_engine_install_destination}" COMPONENT ${component})
 
     get_property(_vision_plugins GLOBAL PROPERTY CORONA_VISION_PLUGIN_TARGETS)
     set(_runtime_targets
@@ -41,7 +61,6 @@ function(corona_install_native_engine_runtime component)
         corona-hotfix-runtime
         vision-base
         vision-math
-        vision-window
         vision-UI
         vision-integrator-ReSTIR
         ${_vision_plugins})
@@ -54,20 +73,25 @@ function(corona_install_native_engine_runtime component)
            AND NOT _runtime_type STREQUAL "MODULE_LIBRARY")
             continue()
         endif()
-        set_target_properties(${_runtime_target} PROPERTIES INSTALL_RPATH "$ORIGIN")
+        set_target_properties(${_runtime_target} PROPERTIES INSTALL_RPATH "${_corona_library_rpath}")
         install(TARGETS ${_runtime_target}
             RUNTIME DESTINATION . LIBRARY DESTINATION . COMPONENT ${component})
     endforeach()
 
     # The standalone Horizon package supplies prebuilt shared libraries and the
-    # Slang runtime. Ship them beside the engine so $ORIGIN resolves everything.
+    # Slang runtime. Ship them beside the engine/bundle so @loader_path or
+    # $ORIGIN resolves everything.
     if(CORONA_HORIZON_PACKAGE_PREFIX)
-        file(GLOB _horizon_runtime LIST_DIRECTORIES false
-            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/*.so*"
-            "${CORONA_HORIZON_PACKAGE_PREFIX}/lib/horizon/slang/lib/*.so*")
+        file(GLOB _horizon_runtime LIST_DIRECTORIES false ${_corona_horizon_patterns})
         if(_horizon_runtime)
             install(FILES ${_horizon_runtime} DESTINATION . COMPONENT ${component})
         endif()
+    endif()
+    if(APPLE AND TARGET Vulkan::Loader)
+        # The in-tree loader is built as libvulkan.1.4.350.dylib, while its
+        # install name and all consumers use @rpath/libvulkan.1.dylib.
+        install(FILES "$<TARGET_FILE:Vulkan::Loader>"
+            DESTINATION . RENAME "libvulkan.1.dylib" COMPONENT ${component})
     endif()
 endfunction()
 
@@ -91,10 +115,15 @@ function(corona_add_engine_app)
             "${APP_SOURCE_DIR}/host/main.cpp"
             "${APP_SOURCE_DIR}/host/startup_config.cpp"
             "${APP_SOURCE_DIR}/host/host_dynamic.cpp"
+            "${APP_SOURCE_DIR}/host/host_modules.cpp"
             "${_corona_host_composition}"
         COPY_ASSETS
     )
     unset(_corona_host_composition)
+    if(TARGET corona-hotfix-runtime)
+        target_link_libraries(corona_engine PRIVATE corona-hotfix-runtime)
+        target_compile_definitions(corona_engine PRIVATE CORONA_HAS_HOTFIX_RUNTIME=1)
+    endif()
 
     if(MSVC)
         # longPathAware: let the Win32 file APIs accept paths beyond MAX_PATH.
@@ -118,13 +147,15 @@ function(corona_add_engine_app)
         corona::host::plugin_host
         nlohmann_json::nlohmann_json
     )
-    if(BUILD_CORONA_EDITOR)
-        target_link_libraries(corona_engine PRIVATE corona::host::editor)
-    endif()
-    if(CORONA_ENABLE_CEF)
+    if(CORONA_ENABLE_UI)
         target_link_libraries(corona_engine PRIVATE corona::system::ui)
     endif()
+    if(CORONA_ENABLE_CEF)
+        target_link_libraries(corona_engine PRIVATE corona::html)
+        corona_install_cef_runtime(corona_engine)
+    endif()
     target_compile_definitions(corona_engine PRIVATE
+        CORONA_ENABLE_UI=$<BOOL:${CORONA_ENABLE_UI}>
         CORONA_ENABLE_CEF=$<BOOL:${CORONA_ENABLE_CEF}>
     )
 
@@ -232,10 +263,6 @@ function(corona_add_engine_app)
         VERBATIM
     )
 
-    # corona_add_host_program() already installs the CEF payload through
-    # corona_install_runtime_deps(), so calling corona_install_cef_runtime() here as
-    # well put the same copy in this target's post-build script twice.
-    #
     # FFmpeg still needs the explicit call: its ABI-versioned DLLs are UNKNOWN
     # IMPORTED targets reached through a private link chain, which
     # corona_copy_runtime_files cannot resolve, so $<TARGET_RUNTIME_DLLS> is the only

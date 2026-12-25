@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import shutil
 import ssl
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -69,6 +70,9 @@ FFMPEG_TAG = "autobuild-2026-05-31-13-22"
 FFMPEG_ARCHIVE = "ffmpeg-N-124714-g49a77d37be-win64-lgpl-shared.zip"
 FFMPEG_SHA256 = "56f4a1d367e9537f63849e5cf9103824f6d87f4fc39a6a22b717b4df186da054"
 FFMPEG_ASSET = "windows-x86_64"
+
+ZSTD_VERSION = "1.5.7"
+ZSTD_SHA256 = "eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3"
 
 
 def _machine() -> str:
@@ -147,6 +151,17 @@ def _extract(archive: Path, destination: Path) -> None:
         if zipfile.is_zipfile(archive):
             with zipfile.ZipFile(archive) as bundle:
                 bundle.extractall(_long_path(staging))
+                if os.name != "nt":
+                    # ZipFile.extractall discards Unix mode bits. Restore the
+                    # executable flags carried by the archive so tools such as
+                    # slangc remain runnable on macOS and Linux.
+                    for member in bundle.infolist():
+                        exec_bits = (member.external_attr >> 16) & 0o111
+                        if not exec_bits or member.is_dir():
+                            continue
+                        target = staging / member.filename
+                        if target.is_file() and not target.is_symlink():
+                            target.chmod(target.stat().st_mode | exec_bits)
         else:
             with tarfile.open(archive) as bundle:
                 if os.name == "nt":
@@ -233,6 +248,8 @@ def _prepare_slang(repo_root: Path) -> None:
     asset, sha256 = SLANG_ASSETS[key]
     root = slang_root(repo_root)
     if (root / ".ready").is_file():
+        if sys.platform == "darwin":
+            ensure_macos_slang_runtime(root / "lib", repo_root)
         return
     archive_name = f"slang-{SLANG_VERSION}-{asset}.zip"
     archive = cache_root(repo_root) / "downloads" / archive_name
@@ -245,6 +262,106 @@ def _prepare_slang(repo_root: Path) -> None:
         shutil.rmtree(root)
     _extract(archive, root)
     _materialize_sdk_aliases(root / "lib")
+    if sys.platform == "darwin":
+        ensure_macos_slang_runtime(root / "lib", repo_root)
+
+
+def _run_tool(command: list[str]) -> str:
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"command failed ({result.returncode}): {' '.join(command)}\n"
+            f"{result.stdout[-4000:]}")
+    return result.stdout
+
+
+def _macos_zstd_library(repo_root: Path) -> Path:
+    """Build the small zstd dylib that Slang's official macOS LLVM links against.
+
+    Slang 2026.11 is built on a macOS runner against Homebrew zstd and records
+    ``/opt/homebrew/opt/zstd/lib/libzstd.1.dylib`` as an absolute dependency.
+    A standalone Mac normally does not have that path. Build a matching shared
+    zstd from the pinned upstream source once and bundle it beside Slang.
+    """
+    root = cache_root(repo_root) / "zstd" / ZSTD_VERSION
+    library = root / "lib" / "libzstd.1.dylib"
+    if library.is_file():
+        return library
+    archive = cache_root(repo_root) / "downloads" / f"zstd-{ZSTD_VERSION}.tar.gz"
+    _download(
+        archive,
+        f"https://github.com/facebook/zstd/releases/download/v{ZSTD_VERSION}/zstd-{ZSTD_VERSION}.tar.gz",
+        ZSTD_SHA256,
+    )
+    source = root / "src"
+    if source.exists():
+        shutil.rmtree(source)
+    _extract(archive, source)
+    build = root / "build"
+    install = root / "install"
+    cmake = shutil.which("cmake") or "cmake"
+    configure = [
+        cmake, "-S", str(source / "build" / "cmake"), "-B", str(build),
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DZSTD_BUILD_SHARED=ON", "-DZSTD_BUILD_STATIC=OFF",
+        "-DZSTD_BUILD_PROGRAMS=OFF", "-DZSTD_BUILD_TESTS=OFF",
+        "-DZSTD_BUILD_CONTRIB=OFF", "-DCMAKE_INSTALL_NAME_DIR=@rpath",
+        f"-DCMAKE_INSTALL_PREFIX={install}",
+    ]
+    _run_tool(configure)
+    _run_tool([cmake, "--build", str(build), "--parallel", "4"])
+    _run_tool([cmake, "--install", str(build)])
+    built = next(iter((install / "lib").glob("libzstd.1.*.dylib")), None)
+    if built is None:
+        raise RuntimeError(f"zstd build did not produce a dylib under {install / 'lib'}")
+    library.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(built, library)
+    library.chmod(0o755)
+    install_name_tool = shutil.which("install_name_tool")
+    if install_name_tool:
+        _run_tool([install_name_tool, "-id", "@rpath/libzstd.1.dylib", str(library)])
+    return library
+
+
+def ensure_macos_slang_runtime(lib_dir: Path, repo_root: Path) -> None:
+    """Make the official macOS Slang dylibs relocatable before packaging."""
+    if sys.platform != "darwin" or not lib_dir.is_dir():
+        return
+    llvm = lib_dir / "libslang-llvm.dylib"
+    if not llvm.exists():
+        return
+    otool = shutil.which("otool")
+    install_name_tool = shutil.which("install_name_tool")
+    if not otool or not install_name_tool:
+        return
+    listing = subprocess.run(
+        [otool, "-L", str(llvm)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if listing.returncode != 0:
+        return
+    absolute_zstd = []
+    for line in listing.stdout.splitlines()[1:]:
+        dependency = line.strip().split(" (", 1)[0]
+        if "/libzstd" in dependency and dependency.startswith("/"):
+            absolute_zstd.append(dependency)
+    if absolute_zstd:
+        zstd = _macos_zstd_library(repo_root)
+        bundled = lib_dir / "libzstd.1.dylib"
+        if not bundled.exists():
+            shutil.copy2(zstd, bundled)
+            bundled.chmod(0o755)
+        for dependency in absolute_zstd:
+            _run_tool([
+                install_name_tool, "-change", dependency,
+                "@rpath/libzstd.1.dylib", str(llvm),
+            ])
+    # The official libgfx dylibs also carry the runner's now-nonexistent
+    # build-tree RPATH. Drop it; their relative @loader_path entries remain.
+    runner_rpath = "/Users/runner/work/slang/slang/build/Release/lib"
+    for gfx in lib_dir.glob("libgfx*.dylib"):
+        info = subprocess.run(
+            [otool, "-l", str(gfx)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if info.returncode == 0 and f"path {runner_rpath} " in info.stdout:
+            _run_tool([install_name_tool, "-delete_rpath", runner_rpath, str(gfx)])
 
 
 def _prepare_ffmpeg(repo_root: Path) -> None:

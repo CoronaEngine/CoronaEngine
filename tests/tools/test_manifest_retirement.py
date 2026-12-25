@@ -10,7 +10,6 @@ import re
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 PY = ROOT / "embedded_python"
-BINDINGS = ROOT / "src/host/ui/cef/cef_py_bind.cpp"
 
 RETIRED_SYMBOLS = [
     "EditorApiRegistry",

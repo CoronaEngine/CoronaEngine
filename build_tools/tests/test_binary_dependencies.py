@@ -1,6 +1,9 @@
 """Pinned binary SDK tables and cache layout for the non-submodule dependencies."""
 
+import os
 from pathlib import Path
+import stat
+import zipfile
 
 from build_tools import binary_dependencies as deps
 
@@ -27,3 +30,23 @@ def test_binary_cache_lives_under_workspace_not_with_horizon_or_editor():
         assert not root.is_relative_to(ROOT / "Horizon")
         assert not root.is_relative_to(ROOT / "CoronaEditor")
         assert not root.is_relative_to(ROOT / "third_party")
+
+
+def test_zip_extraction_restores_executable_bits_on_unix(tmp_path):
+    if os.name == "nt":
+        return
+    archive = tmp_path / "tool.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        member = zipfile.ZipInfo("tool/bin/slangc")
+        member.create_system = 3  # Unix mode bits are meaningful.
+        member.external_attr = (stat.S_IFREG | 0o755) << 16
+        bundle.writestr(member, b"#!/bin/sh\nexit 0\n")
+        data = zipfile.ZipInfo("tool/share/readme.txt")
+        data.create_system = 3
+        data.external_attr = (stat.S_IFREG | 0o644) << 16
+        bundle.writestr(data, b"readme")
+
+    destination = tmp_path / "extracted"
+    deps._extract(archive, destination)
+    assert (destination / "bin/slangc").stat().st_mode & 0o777 == 0o755
+    assert (destination / "share/readme.txt").stat().st_mode & 0o777 == 0o644

@@ -5,6 +5,7 @@ main.py
 host/__init__.py
 host/bootstrap.py
 host/loop.py
+host/ui_rpc.py
 host/native.py
 host/logging.py
 host/lifecycle.py
@@ -13,7 +14,10 @@ config/app_config.py
 config/paths_config.py
 config/runtime_config.py
 archive/
+# The runtime recompiles older blueprint graphs in memory.
 blueprint_runtime.py
+blueprint_codegen.py
+blueprint_nodes.json
 collision.py
 bridge.py
 errors.py

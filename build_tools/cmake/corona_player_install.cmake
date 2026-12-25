@@ -15,6 +15,10 @@ endif()
 set(_corona_output "${CORONA_PLAYER_BUILD_OUTPUT}")
 set(_corona_dest "${CMAKE_INSTALL_PREFIX}")
 set(_corona_template "${CORONA_PLAYER_TEMPLATE_DIR}")
+set(_corona_platform "windows-x64")
+if(DEFINED CORONA_PLAYER_PLATFORM AND NOT CORONA_PLAYER_PLATFORM STREQUAL "")
+    set(_corona_platform "${CORONA_PLAYER_PLATFORM}")
+endif()
 
 if(NOT IS_DIRECTORY "${_corona_output}")
     message(FATAL_ERROR
@@ -37,6 +41,10 @@ corona_runtime_collect_root(_corona_root_files "${_corona_output}")
 foreach(_relative IN LISTS _corona_root_files)
     corona_runtime_relative_excluded(_skip "${_relative}")
     if(_relative MATCHES "^python[^/]*\\.[dD][lL][lL]$")
+        set(_skip TRUE)
+    endif()
+    if(_corona_platform MATCHES "^macos-" AND _relative STREQUAL "corona_engine")
+        # The host is launched from corona_engine.app/Contents/MacOS.
         set(_skip TRUE)
     endif()
     if(NOT _skip)
@@ -133,16 +141,21 @@ endif()
 list(REMOVE_DUPLICATES _corona_payload)
 list(SORT _corona_payload COMPARE STRING CASE INSENSITIVE)
 
-# Native ELF targets are already installed (with rewritten RUNPATH) before this
-# script runs. Do not overwrite them with build-tree copies; report their final
-# installed bytes in the manifest instead.
+# Native targets are already installed (with rewritten search paths) before
+# this script runs. Do not overwrite them with build-tree copies; report their
+# final installed bytes in the manifest instead.
 set(_corona_preinstalled)
-if(UNIX AND NOT APPLE)
-    # Include the CMake-installed ELF closure in the manifest even when those
+if(UNIX)
+    # Include the CMake-installed native closure in the manifest even when those
     # libraries are not present in the build output directory.
+    set(_corona_installed_patterns "${_corona_dest}/*.so*")
+    if(APPLE)
+        list(APPEND _corona_installed_patterns "${_corona_dest}/*.dylib")
+    else()
+        list(APPEND _corona_installed_patterns "${_corona_dest}/corona_engine")
+    endif()
     file(GLOB _corona_installed_native LIST_DIRECTORIES false
-        "${_corona_dest}/corona_engine"
-        "${_corona_dest}/*.so*")
+        ${_corona_installed_patterns})
     foreach(_absolute IN LISTS _corona_installed_native)
         get_filename_component(_relative "${_absolute}" NAME)
         list(APPEND _corona_payload "${_relative}")
@@ -196,6 +209,17 @@ if(UNIX AND NOT APPLE AND EXISTS "${_corona_dest}/chrome-sandbox")
                     GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 endif()
 
+if(_corona_platform MATCHES "^macos-")
+    corona_runtime_prepare_macos_app("${_corona_dest}" "${_corona_output}")
+    corona_runtime_collect_macos_app(_corona_app_payload "${_corona_dest}")
+    foreach(_relative IN LISTS _corona_app_payload)
+        list(APPEND _corona_payload "${_relative}")
+        list(APPEND _corona_preinstalled "${_relative}")
+    endforeach()
+    list(REMOVE_DUPLICATES _corona_payload)
+    list(SORT _corona_payload COMPARE STRING CASE INSENSITIVE)
+endif()
+
 string(TIMESTAMP _corona_now "%Y-%m-%dT%H:%M:%S%z")
 if(NOT _corona_now MATCHES "[+-][0-9][0-9]:?[0-9][0-9]$")
     string(TIMESTAMP _corona_now "%Y-%m-%dT%H:%M:%S")
@@ -230,10 +254,6 @@ foreach(_relative IN LISTS _corona_payload)
     math(EXPR _corona_count "${_corona_count} + 1")
 endforeach()
 
-set(_corona_platform "windows-x64")
-if(DEFINED CORONA_PLAYER_PLATFORM AND NOT CORONA_PLAYER_PLATFORM STREQUAL "")
-    set(_corona_platform "${CORONA_PLAYER_PLATFORM}")
-endif()
 if(_corona_platform STREQUAL "windows-x64")
     set(_corona_launcher_hint "启动游戏.cmd")
 elseif(_corona_platform MATCHES "^macos-")

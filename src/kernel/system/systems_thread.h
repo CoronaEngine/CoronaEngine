@@ -2,16 +2,8 @@
  * @file systems_thread.h
  * @brief 单条线程上按 DAG 顺序驱动多个 ISystem 的执行器
  *
- * 背景：引擎现在是"一个系统一条线程"（SystemBase::start() 里 std::thread）。
- * 这种模型下系统之间的真实数据依赖（SharedDataHub 的槽位锁、事件流）既看不见、
- * 也无法排序，只能靠 priority 决定谁先被初始化，帧内顺序则完全由各线程的节拍
- * 独占决定 —— 于是出现"同一帧里 Geometry 读到的是 Mechanics 上一帧的刚体"这类
- * 不可复现的时序问题，以及 15.8s 那种一个系统卡住、全部系统跟着排队的事故形态。
- *
- * SystemsThread 把这批系统收进**一条线程**，用 FrameGraph 排成 DAG：
- * - 顺序由依赖决定，不由节拍偶然决定（可 dump、可复现）
- * - 慢链路用 period_ticks 降频（M-β：120Hz tick，60Hz 重链路），不影响快链路
- * - 节点边界是唯一的执行序与打点边界，卡在哪一步一眼可见
+ * 场景节点按 FrameGraph 的拓扑序运行。可选的 IDagTail 在同一条线程上
+ * 初始化、执行和回收。场景暂停或中途失败时，尾阶段仍有一次执行机会。
  *
  * 与 FrameGraph 的分工：FrameGraph 只管拓扑序、门控、异常与统计；SystemsThread
  * 负责线程生命周期、tick 节拍（绝对 deadline，不累积漂移）、暂停/恢复，
@@ -21,6 +13,8 @@
 #pragma once
 
 #include <kernel/system/frame_graph.h>
+#include <kernel/system/dag_observer.h>
+#include <kernel/system/dag_tail.h>
 #include <kernel/system/i_system.h>
 
 #include <atomic>
@@ -52,6 +46,8 @@ struct SystemsThreadNode {
 struct SystemsThreadConfig {
     std::vector<SystemsThreadNode> nodes;
     std::uint32_t tick_rate{120};  ///< 本线程的 tick 频率（Hz）；0 表示不自动跑，只允许 run_once()
+    DagObserver observer{};
+    IDagTail* tail{};
 };
 
 /**
@@ -89,7 +85,7 @@ public:
     bool start();
 
     /**
-     * @brief 暂停循环（当前 tick 完成后阻塞在条件变量上）
+     * @brief 暂停场景。已配置的呈现阶段仍按原频率工作。
      */
     void pause();
 
@@ -173,6 +169,8 @@ public:
     /// 已完成的 tick 数
     [[nodiscard]] std::uint64_t ticks() const { return ticks_.load(std::memory_order_relaxed); }
 
+    [[nodiscard]] std::uint64_t cycles() const { return cycles_.load(std::memory_order_relaxed); }
+
     /// 最近一次节点异常文本；无异常时为空
     [[nodiscard]] std::string last_error() const;
 
@@ -198,9 +196,10 @@ private:
     void thread_loop(std::stop_token stop_token);
     void notify_state_change();
     void wait_until_tick(std::chrono::steady_clock::time_point deadline,
-                         std::uint32_t rate, std::stop_token stop_token);
+                         std::uint32_t rate, bool paused, std::stop_token stop_token);
     FrameTickReport tick_locked(double delta_seconds);
-    void record(const FrameTickReport& report);
+    void run_tail(FrameTickReport& report, bool paused);
+    void record(const FrameTickReport& report, bool paused = false);
     /// 同一节点连续失败的上报与升级（不关引擎，但必须喊出来）
     void note_node_failure(const FrameTickReport& report, std::uint64_t tick);
     /// 记录单 tick 墙钟成本，用于预算超支统计
@@ -227,6 +226,8 @@ private:
 
     std::uint64_t next_tick_{0};
     std::atomic<std::uint64_t> ticks_{0};
+    std::atomic<std::uint64_t> cycles_{0};
+    FrameNodeStats tail_stats_{};
     std::atomic<std::uint64_t> failures_{0};
     std::atomic<double> last_tick_ms_{0.0};
     std::atomic<double> max_tick_ms_{0.0};

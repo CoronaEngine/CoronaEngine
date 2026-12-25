@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>
+  body { margin: 0 }
+  input { width: 120px; height: 36px }
+</style>
+<input>
+<script>
+  let stage = 0, scrolled = false
+  function update() {
+    if (stage === 6 && scrolled) document.body.style.background = 'lime'
+  }
+  addEventListener('wheel', e => {
+    scrolled = e.clientX === 20 && e.clientY === 20 && e.deltaY > 0
+    update()
+  })
+  addEventListener('click', e => { if (e.clientX === 20 && e.clientY === 20) stage = 1 })
+  addEventListener('keydown', e => { if (stage === 1 && e.keyCode === 65) stage = 2 })
+  addEventListener('keyup', e => { if (stage === 3 && e.keyCode === 65) stage = 4 })
+  addEventListener('compositionupdate', e => { if (stage === 4 && e.data === 'zhong') stage = 5 })
+  addEventListener('input', e => {
+    if (stage === 2 && e.target.value === 'a') stage = 3
+    if (stage === 5 && e.target.value === 'a中') stage = 6
+    update()
+  })
+  // Make the route observable in the CPU frame before testing input.
+  if (location.hash === '#/MainPage') document.body.style.background = innerHeight === 81 ? 'blue' : 'red'
+</script>

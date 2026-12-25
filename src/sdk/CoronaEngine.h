@@ -434,9 +434,8 @@ struct AnimationState {
 // World
 // ============================================================================
 
-// Which systems the SDK assembles. The scene set is the default; Display, Script, Ui and Network
-// stay off until a consumer asks for them, because each one drags a whole platform stack in
-// (window + CEF for Ui, the embedded interpreter for Script).
+// The SDK defaults to the scene set. Native UI and HTML are independently selectable
+// when their respective host providers are registered.
 inline constexpr std::uint32_t kSystemGeometry = 1u << 0;
 inline constexpr std::uint32_t kSystemMechanics = 1u << 1;
 inline constexpr std::uint32_t kSystemOptics = 1u << 2;
@@ -444,7 +443,8 @@ inline constexpr std::uint32_t kSystemDisplay = 1u << 3;
 inline constexpr std::uint32_t kSystemAcoustics = 1u << 4;
 inline constexpr std::uint32_t kSystemScript = 1u << 5;  ///< embedded Python (main.run / loop)
 inline constexpr std::uint32_t kSystemNetwork = 1u << 6;
-inline constexpr std::uint32_t kSystemUi = 1u << 7;  ///< SDL window, CEF browser, ImGui shell
+inline constexpr std::uint32_t kSystemUi = 1u << 7;    ///< SDL window and input routing
+inline constexpr std::uint32_t kSystemHtml = 1u << 8;  ///< Offscreen HTML service
 
 inline constexpr std::uint32_t kSystemsScene =
     kSystemGeometry | kSystemMechanics | kSystemOptics | kSystemAcoustics;
@@ -545,6 +545,8 @@ class Scene {
     /// Empty text preserves the current lights. Empty arrays restore the editor lighting.
     Status set_environment(const EnvironmentDesc& environment, const std::string& authored_lighting);
     [[nodiscard]] EnvironmentState environment() const;
+    /// Imported environment layers or directional lights override procedural sun/sky controls.
+    [[nodiscard]] bool has_authored_lighting() const;
 
     /// 暂停/恢复该场景（渲染与模拟一起）。写入在下一次 tick() 落地。
     Status set_enabled(bool enabled);
@@ -772,10 +774,15 @@ class Engine {
     /// wait for a frame.
     void tick(double delta_seconds);
 
-    /// Pump the UI frame (SDL/CEF) once. Only the thread that called `initialize()` may call
+    /// Poll host work and system exit events without waiting for a scene
+    /// boundary or pacing the caller. Use in place of tick() in a live UI
+    /// host. This does not guarantee that earlier scene writes have landed.
+    void poll_host();
+
+    /// Pump the native UI frame once. Only the thread that called `initialize()` may call
     /// this: the UI stack is bound to that thread, and pumping from elsewhere is refused with a
-    /// log line. A scene-only assembly has no UI and returns false. Hosts with a UI call this on
-    /// their UI thread every frame, next to `tick()`.
+    /// log line. Returns false without a native UI, even if this call services a host-driven
+    /// HTML loop. Windows runs HTML on its own thread.
     bool pump_ui();
 
     /// Settle pending writes without advancing a frame.

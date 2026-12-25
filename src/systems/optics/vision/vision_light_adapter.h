@@ -31,8 +31,8 @@ struct VisionLightingState {
 
 [[nodiscard]] VisionLightingState make_vision_lighting_state(const EnvironmentDevice& env) noexcept;
 
-[[nodiscard]] bool try_update_vision_sun_direction(::vision::Pipeline& pipeline, VisionLightingState previous,
-                                                   const VisionLightingState& current);
+[[nodiscard]] bool try_update_vision_lighting(::vision::Pipeline& pipeline, const VisionLightingState& previous,
+                                              const VisionLightingState& current);
 
 struct VisionLightSetupResult {
     VisionLightingMode mode{VisionLightingMode::None};

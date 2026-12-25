@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "i_system.h"
+#include "dag_observer.h"
 
 namespace Corona::Kernel {
 
@@ -32,13 +33,15 @@ struct SystemDagNode {
  *     {"Geometry",  {"Mechanics"},            2, 0},
  *     {"Acoustics", {"Mechanics"},            2, 0},
  *     {"Optics",    {"Geometry"},             2, 0},
- *     {"Display",   {"Optics"},               1, 0},
  * };
+ * config.tail = "Display";
  * @endcode
  */
 struct SystemDagConfig {
     std::vector<SystemDagNode> nodes;
     std::uint32_t tick_rate{120};  ///< 本线程 tick 频率（Hz）
+    DagObserver observer{};
+    std::string_view tail{};  ///< 注册的 IDagTail 系统名，不能重复加入 nodes。
 };
 
 /**
@@ -84,7 +87,7 @@ struct SystemStats {
  * }
  *
  * // 3. 启动所有系统线程
- * sys_mgr->start_all();
+ * if (!sys_mgr->start_all()) return false;
  *
  * // 主循环...
  * while (running) {
@@ -146,14 +149,14 @@ class ISystemManager {
     /**
      * @brief 启动所有系统线程
      *
-     * 调用所有系统的 start()，启动各自的工作线程。
+     * 等待 DAG 线程完成初始化，再启动图外系统。启动失败返回 false。
      */
-    virtual void start_all() = 0;
+    virtual bool start_all() = 0;
 
     /**
      * @brief 暂停所有系统
      *
-     * 调用所有系统的 pause()，暂停 update() 循环。
+     * 暂停场景节点并通知图外系统。DAG 尾阶段继续处理窗口命令和呈现。
      */
     virtual void pause_all() = 0;
 

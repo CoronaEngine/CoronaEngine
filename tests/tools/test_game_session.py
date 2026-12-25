@@ -16,7 +16,10 @@ import blueprint_codegen  # noqa: E402
 import game_runtime  # noqa: E402
 
 
-class FakeContext:
+from blueprint_fakes import ReflectedContext, Vec3, SimpleNamespace
+
+
+class FakeContext(ReflectedContext):
     game_state_callback = None
     hud_callback = None
     broadcast_callback = None
@@ -66,25 +69,6 @@ class FakeContext:
     def wait(self, seconds):
         yield float(seconds)
 
-    def position(self, guid):
-        return tuple(self.position_value)
-
-    def set_position(self, guid, x, y, z):
-        self.position_value = [x, y, z]
-        self.moved.append((x, y, z))
-
-    def move(self, guid, velocity, dt, jump=False, turn=False, facing=0.0):
-        self.move_calls.append({"velocity": tuple(velocity), "dt": dt, "jump": jump})
-        self.position_value[0] += velocity[0] * dt
-        self.position_value[2] += velocity[2] * dt
-        self.move_state_value = {
-            "valid": True, "in_flight": False, "grounded": True,
-            "position": list(self.position_value),
-        }
-
-    def move_state(self, guid):
-        return dict(self.move_state_value)
-
     def create_trigger(self, guid, radius, name):
         trigger_id = self._next_trigger_id
         self._next_trigger_id += 1
@@ -98,7 +82,7 @@ class FakeContext:
 
     def poll_triggers(self, observer):
         events = []
-        point = self.position(observer)
+        point = self.actor(observer).position
         for trigger_id, trigger in self._triggers.items():
             target = trigger["target"]
             box = self.bounds_values.get(target)
@@ -108,7 +92,7 @@ class FakeContext:
                 inside = all(low[i] - radius <= point[i] <= high[i] + radius
                              for i in range(3))
             else:
-                target_position = self.position(target)
+                target_position = self.actor(target).position
                 distance = sum((point[i] - target_position[i]) ** 2
                                for i in range(3)) ** 0.5
                 inside = distance <= trigger["radius"]
@@ -117,7 +101,7 @@ class FakeContext:
             trigger["inside"] = inside
             events.append({"id": trigger_id, "name": trigger["name"],
                            "target": target, "entered": inside})
-        return events
+        return [SimpleNamespace(**event) for event in events]
 
     def poll_actor_events(self):
         events = []
@@ -139,34 +123,20 @@ class FakeContext:
                                "clip": state.get("current_clip")})
             elif not finished:
                 self._finished_seen.discard(guid)
-        return events
+        return [SimpleNamespace(**event) for event in events]
 
-    def cameras(self):
-        return self.cameras_value
-
+    @property
     def actors(self):
-        return self.actors_value
-
-    def asset_state(self, guid):
-        return self.asset_states.get(guid, 0)
-
-    def animation_state(self, guid):
-        return self.animation_states.get(guid, {})
-
-    def bounds(self, guid):
-        return self.bounds_values.get(guid)
-
-    def set_camera_pose(self, camera, position, forward, world_up=(0.0, 1.0, 0.0), fov=45.0):
-        self.poses.append({"camera": camera, "position": list(position),
-                           "forward": list(forward), "fov": fov})
+        return [SimpleNamespace(guid=row["guid"], name=row["name"],
+                                position=Vec3(*row["transform"]["position"])) for row in self.actors_value]
 
 
 class FakeEngine:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, name, *args):
-        self.calls.append((name, args))
+    def exit(self):
+        self.calls.append(("engine.exit", ()))
         return None
 
 
@@ -232,7 +202,7 @@ def make_runtime(project, nodes=None, edges=None, *, with_config=True, scene=3, 
         return {"scene": scene, "project_path": str(path)}
 
     runtime = game_runtime.GameRuntime(
-        call=engine,
+        request_exit=engine.exit,
         open_project=open_project,
         close_project=lambda: closed.append(True),
         context_factory=lambda _scene: context,

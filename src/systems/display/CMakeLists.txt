@@ -2,16 +2,18 @@
 # Display System
 # ==============================================================================
 
+add_library(corona_surface_protocol STATIC
+    default_surface.cpp
+    ${PROJECT_SOURCE_DIR}/src/systems/common/display_surface_lifecycle.cpp)
+target_include_directories(corona_surface_protocol PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_compile_features(corona_surface_protocol PUBLIC cxx_std_20)
+
 corona_add_system(display
     SOURCES
         display_system.cpp
-        default_surface.cpp
         presentation_surface.cpp
-        # Surface completion tickets are declared next to the UI headers but carry no
-        # CEF types; Display completes them, so it owns the implementation and stays
-        # linkable on hosts that build without the CEF UI system.
-        ${PROJECT_SOURCE_DIR}/src/systems/common/display_surface_lifecycle.cpp
     DEPENDENCIES
+        corona_surface_protocol
         corona-gpu-runtime
         corona::resource::manager
 )

@@ -1,0 +1,38 @@
+<!doctype html>
+<script>
+const {work, nextPage, report, started, fail} = coronaNative;
+function check(ok, what) { if (!ok) throw Error(what); }
+async function rejected(p, reason) {
+    check(p instanceof Promise, 'missing Promise');
+    try { await p; } catch (e) {
+        check(String(e).includes(reason), 'wrong error ' + e);
+        return;
+    }
+    throw Error('expected rejection ' + reason);
+}
+async function hold(id) {
+    work(id).then(() => fail('late result ' + id));
+    while (!started(id)) await new Promise(done => setTimeout(done, 5));
+    work(id + 1).then(() => fail('queued request survived ' + id));
+}
+async function exercise() {
+    if (nextPage() === 1) {
+        const batch = Array.from({length:64}, (_, i) => work(i + 1));
+        await rejected(work(65), 'too many pending');
+        report(1);
+        const ids = await Promise.all(batch);
+        check(ids.every((id, i) => id === i + 1), 'mismatched reply');
+        await rejected(work(-1), 'native error');
+        await rejected(work(() => 0), 'unsupported type');
+        await hold(101);
+        location.reload();
+    } else {
+        const result = work(103);
+        report(2);
+        check(await result === 103, 'wrong document');
+        await hold(201);
+        report(3);
+    }
+}
+exercise().catch(e => fail(String(e)));
+</script>

@@ -146,19 +146,24 @@ class PlayerController:
         self.player = config["player"]
         self.yaw = float(config["yaw"])
         self.pitch = float(config["pitch"])
-        self._position = tuple(float(v) for v in ctx.position(self.player))
+        actor = ctx.actor(self.player)
+        if actor is None:
+            raise ValueError(f"Unknown player: {self.player}")
+        position = actor.position
+        self._position = (position.x, position.y, position.z)
         self._grounded = True
         self._jump_was_down = False
         self._skip_state_position = False
-        self.camera_id = self._resolve_camera()
+        self._camera = self._resolve_camera()
+        self.camera_id = self._camera.id if self._camera is not None else None
 
     def _resolve_camera(self):
-        cameras = self._ctx.cameras() or []
+        cameras = self._ctx.scene.cameras
         index = int(self.config["camera"])
         if 0 <= index < len(cameras):
-            return cameras[index].get("id")
+            return cameras[index]
         if cameras:
-            return cameras[0].get("id")
+            return cameras[0]
         return None
 
     def update(self, dt, keys, look_dx=0.0, look_dy=0.0):
@@ -168,17 +173,18 @@ class PlayerController:
         self.pitch = _clamp_pitch(self.pitch - float(look_dy) * sensitivity,
                                   self.config["pitch_limit"])
 
-        state = self._ctx.move_state(self.player) or {}
-        if isinstance(state, dict) and state.get("valid"):
-            position = state.get("position")
-            if (not self._skip_state_position and isinstance(position, (list, tuple))
-                    and len(position) == 3):
-                self._position = tuple(float(v) for v in position)
-            self._grounded = bool(state.get("grounded", self._grounded))
+        actor = self._ctx.actor(self.player)
+        if actor is None:
+            return
+        state = actor.move_state
+        if state.valid:
+            if not self._skip_state_position:
+                position = state.position
+                self._position = (position.x, position.y, position.z)
+            self._grounded = state.grounded
             self._skip_state_position = False
-        in_flight = bool(state.get("in_flight")) if isinstance(state, dict) else False
 
-        if dt > 0.0 and not in_flight:
+        if dt > 0.0 and not state.in_flight:
             direction = self._move_direction(keys)
             speed = float(self.config["move_speed"])
             if keys & RUN_KEYS:
@@ -187,7 +193,11 @@ class PlayerController:
             vz = direction[2] * speed if direction is not None else 0.0
             jump_down = JUMP_KEY in keys
             jump = jump_down and not self._jump_was_down and self._grounded
-            self._ctx.move(self.player, (vx, 0.0, vz), dt, jump)
+            motion = self._ctx.sdk.move_input()
+            motion.velocity = self._ctx.sdk.vec3(vx, 0.0, vz)
+            motion.dt = dt
+            motion.jump = jump
+            actor.move(motion)
             self._jump_was_down = jump_down
 
         self._place_camera()
@@ -227,8 +237,16 @@ class PlayerController:
         position = (center[0] - forward[0] * distance,
                     center[1] - forward[1] * distance,
                     center[2] - forward[2] * distance)
-        self._ctx.set_camera_pose(self.camera_id, position, forward,
-                                  (0.0, 1.0, 0.0), float(self.config["camera_fov"]))
+        try:
+            pose = self._camera.pose
+            pose.position = self._ctx.sdk.vec3(*position)
+            pose.forward = self._ctx.sdk.vec3(*forward)
+            pose.world_up = self._ctx.sdk.vec3(0.0, 1.0, 0.0)
+            pose.fov = float(self.config["camera_fov"])
+            self._camera.pose = pose
+        except ReferenceError:
+            self._camera = self._resolve_camera()
+            self.camera_id = self._camera.id if self._camera is not None else None
 
     def state(self):
         x, y, z = self._position
@@ -252,7 +270,9 @@ class PlayerController:
         self._skip_state_position = True
         self.yaw = yaw
         self.pitch = _clamp_pitch(pitch, self.config["pitch_limit"])
-        self._ctx.set_position(self.player, x, y, z)
+        actor = self._ctx.actor(self.player)
+        if actor is not None:
+            actor.position = self._ctx.sdk.vec3(x, y, z)
         self._place_camera()
 
     def forward(self):

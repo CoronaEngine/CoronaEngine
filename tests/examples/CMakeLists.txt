@@ -9,10 +9,8 @@ add_subdirectory(python_bridge)
 add_subdirectory(sdk_scene)
 add_subdirectory(shared_sdk_smoke)
 
-# The bridge smoke needs the CEF-backed UI system; hosts that build without CEF
-# skip it instead of failing on a target that cannot exist there.
-if(TARGET corona_ui_system)
+if(TARGET corona_html_service)
     add_subdirectory(bridge_smoke)
 else()
-    message(STATUS "[Corona:Tests] Skipping bridge_smoke (CEF UI system is not built)")
+    message(STATUS "[Corona:Tests] Skipping bridge_smoke (HTML service is not built)")
 endif()

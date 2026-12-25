@@ -15,6 +15,7 @@
 #include <resource/types/scene.h>
 #include <ecs/structural_commands.h>
 #include <core/shared_data_hub.h>
+#include <core/gpu_audit.h>
 #include <systems/geometry/geometry_system.h>
 #include <systems/optics/optics_system.h>
 
@@ -2212,6 +2213,7 @@ void OpticsSystem::process_pending_screenshots(EntityId camera_handle,
 }
 
 void OpticsSystem::shutdown() {
+    Gpu::Audit::Scope audit{"Optics", "shutdown"};
     fail_pending_screenshots(0);
 
     // Retire per-surface publications before releasing their storage and GPU images.
@@ -2501,11 +2503,11 @@ bool OpticsSystem::sync_engine_vision_lighting(VisionPipelineRuntime& runtime, c
         runtime.wait_for_geometry_users();
         pipeline.activate_view_context(0u);
         auto& scene = pipeline.scene();
-        const bool supports_sun_update = runtime.mode == CameraVisionRenderMode::PathTracing ||
-                                         runtime.mode == CameraVisionRenderMode::ProgressivePathTracing ||
-                                         runtime.mode == CameraVisionRenderMode::ReSTIR;
-        if (supports_sun_update && runtime.engine_lighting &&
-            Vision::try_update_vision_sun_direction(pipeline, *runtime.engine_lighting, lighting)) {
+        const bool supports_light_update = runtime.mode == CameraVisionRenderMode::PathTracing ||
+                                           runtime.mode == CameraVisionRenderMode::ProgressivePathTracing ||
+                                           runtime.mode == CameraVisionRenderMode::ReSTIR;
+        if (supports_light_update && runtime.engine_lighting &&
+            Vision::try_update_vision_lighting(pipeline, *runtime.engine_lighting, lighting)) {
             pipeline.invalidate();
             pipeline.invalidate_all_view_contexts();
         } else {
@@ -2669,8 +2671,15 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 const bool denoise = camera.vision_denoise ||
                     Vision::vision_render_mode_uses_denoise(runtime.mode);
                 vision_phase.set("vision:view_prepare");
+                const auto* input_buffer = pipeline->frame_buffer();
+                // SSAT and light fields have their own pixel layout and resolve.
+                const bool image_view = runtime.mode != CameraVisionRenderMode::SSAT &&
+                                        input_buffer && input_buffer->impl_type() == "normal";
+                const bool paired = image_view && camera.surface && !screenshot_pending && !camera.vision_accumulation;
+                const auto render_width = image_view ? (camera.width + 1u) / 2u : camera.width;
+                const auto render_height = image_view ? (camera.height + 1u) / 2u : camera.height;
                 if (!prepare_vision_camera_view(runtime, cam_handle,
-                                               camera.width, camera.height, denoise,
+                                               render_width, render_height, denoise,
                                                camera.vision_accumulation, camera.vision_stable_planes, camera.vision_denoiser,
                                                camera.vision_reblur_settings, camera.vision_relax_settings, camera.vision_pt_settings,
                                                camera.vision_restir_settings, &feedback, imported_media_count)) {
@@ -2712,7 +2721,10 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 }
 
                 vision_phase.set("vision:camera_sync");
-                Vision::sync_vision_camera(*pipeline, camera);
+                const bool second_of_pair = paired && bridge->advance_paper_pair(camera, pipeline->frame_index());
+                if (!second_of_pair) {
+                    Vision::sync_vision_camera(*pipeline, camera, render_width, render_height);
+                }
                 vision_phase.set("vision:display");
                 const auto render_start = profile_now();
                 std::optional<PendingScreenshot> capture;
@@ -2841,6 +2853,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // Only the final frame continues through the normal viewport
                 // resolve, overlays and process_pending_screenshots below.
                 for (unsigned frame = 1; frame <= render_frames; ++frame) {
+                    if (second_of_pair && !capture) break;
                     if (capture && std::chrono::steady_clock::now() >= capture->expires_at) {
                         fail_pending_screenshots(cam_handle);
                         return;
@@ -2861,7 +2874,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                         }
                         // Pose-only synchronization preserves realtime history;
                         // projection, resolution and accumulation stay unchanged.
-                        Vision::sync_vision_camera(*pipeline, sequence_camera);
+                        Vision::sync_vision_camera(*pipeline, sequence_camera, render_width, render_height);
                     }
                     const auto sequence_integrator_before = pipeline->frame_index();
                     pipeline->upload_data();
@@ -2873,6 +2886,9 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     }
                     if (incompatible()) return;
                     runtime.incompatible_views.erase(cam_handle);
+                    if (image_view) {
+                        bridge->record_paper_frame(*pipeline, sequence_camera, environment, paired && !capture);
+                    }
                     const auto frame_qpc_end = stage_timings.is_open() ? capture_profile_qpc() : 0u;
                     if (camera_sequence_audit.is_open()) {
                         if (sequence_integrator_before_sync != frame - 1u ||
@@ -2932,8 +2948,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
 
                 auto* fb = pipeline->frame_buffer();
                 const auto res = fb->resolution();
-                const uint32_t w = res.x;
-                const uint32_t h = res.y;
+                const uint32_t w = image_view ? camera.width : res.x;
+                const uint32_t h = image_view ? camera.height : res.y;
 
                 // Finish the preceding resolve or overlay before reusing its resources.
                 vision_phase.set("vision:interop");

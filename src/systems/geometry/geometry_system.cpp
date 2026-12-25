@@ -1,5 +1,6 @@
 #include "geometry_draw_buffers.h"
 #include <diagnostics/thread_phase.h>
+#include <diagnostics/verbose_logging.h>
 #include <horizon/core/logging.h>
 #include <resource/resource.h>
 #include <resource/resource_manager.h>
@@ -2703,8 +2704,8 @@ void GeometrySystem::process_pending_geometry_imports() {
     // "运行期加载的模型永远显示上传中" 有两种完全不同的成因：
     //   ① 几何线程本身卡住 → 心跳消失；
     //   ② 几何线程在跑但跳过了这个 geometry → 心跳在、库存里却仍是 PendingImport。
-    // 没有这行日志时两者在日志里无从区分（扫描起点/跳过点原本都不打日志）。
-    {
+    // 仅在诊断时遍历库存，避免正常运行时为日志额外扫描整个场景。
+    if (geometry_diagnostics_enabled() || Corona::Diagnostics::verbose_logging_enabled()) {
         const auto heartbeat_now = std::chrono::steady_clock::now();
         const bool heartbeat_due =
             impl_->last_import_scan_heartbeat.time_since_epoch().count() == 0 ||

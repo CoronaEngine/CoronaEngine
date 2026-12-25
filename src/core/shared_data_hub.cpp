@@ -1,4 +1,5 @@
 #include <core/shared_data_hub.h>
+#include <systems/display/default_surface.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <utils/scene_path_key.h>
@@ -553,10 +554,25 @@ std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
     return camera_moves_.drain();
 }
 
+void publish_surface_extent(void* surface, std::uint32_t width, std::uint32_t height) {
+    SharedDataHub::instance().set_default_surface(surface, width, height);
+}
+
+void clear_surface_extent(void* surface) {
+    SharedDataHub::instance().clear_default_surface(surface);
+}
+
 void SharedDataHub::set_default_surface(void* surface, std::uint32_t width, std::uint32_t height) {
     if (surface == nullptr || width == 0 || height == 0) return;
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
     default_surface_ = DefaultSurfaceUpdate{surface, width, height};
+    ++default_surface_version_;
+}
+
+void SharedDataHub::clear_default_surface(void* expected) {
+    std::lock_guard<std::mutex> guard(default_surface_mutex_);
+    if (!expected || default_surface_.surface != expected) return;
+    default_surface_ = {};
     ++default_surface_version_;
 }
 
@@ -567,7 +583,7 @@ std::uint64_t SharedDataHub::default_surface_version() const {
 
 std::optional<DefaultSurfaceUpdate> SharedDataHub::default_surface() const {
     std::lock_guard<std::mutex> guard(default_surface_mutex_);
-    if (default_surface_version_ == 0) return std::nullopt;
+    if (!default_surface_.surface) return std::nullopt;
     return default_surface_;
 }
 

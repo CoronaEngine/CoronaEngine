@@ -31,8 +31,8 @@ class FakeEngine:
     def __init__(self):
         self.calls = []
 
-    def __call__(self, name, *args):
-        self.calls.append((name, args))
+    def exit(self):
+        self.calls.append(("engine.exit", ()))
         return None
 
 
@@ -77,7 +77,7 @@ def make_runtime(project, nodes, edges=None, scene=3):
     engine = FakeEngine()
     feed = FakeInput()
     runtime = game_runtime.GameRuntime(
-        call=engine,
+        request_exit=engine.exit,
         open_project=lambda path: {"scene": scene, "project_path": str(path)},
         context_factory=lambda _scene: context,
         take_input=feed.take,
@@ -163,7 +163,19 @@ def test_frame_ticks_the_executor(tmp_path):
 def test_quit_requests_engine_exit(tmp_path):
     runtime, context, engine, feed, info = make_runtime(tmp_path, [node("on_start", "n1")])
 
+    released = []
+    exit_engine = runtime._request_exit
+
+    def on_exit():
+        released.append(runtime.runtime is None and not runtime.trigger_ids)
+        exit_engine()
+
+    runtime._request_exit = on_exit
     runtime.quit()
+    runtime.update()
+    runtime.quit()
+    assert released == [True]
+    assert runtime.runtime is None
     assert ("engine.exit", ()) in engine.calls
 
 
@@ -175,7 +187,7 @@ def test_a_failed_start_is_reported_and_the_loop_stays_safe(tmp_path):
         raise BridgeError("PROJECT_OPEN_FAILED", "no project")
 
     runtime = game_runtime.GameRuntime(
-        call=engine, open_project=refuse, context_factory=lambda _scene: FakeContext(),
+        request_exit=engine.exit, open_project=refuse, context_factory=lambda _scene: FakeContext(),
         take_input=feed.take, set_input_mode=feed.set_mode)
     info = runtime.start(tmp_path)
 
@@ -199,7 +211,7 @@ def test_prepare_defers_the_scene_until_the_first_frame(tmp_path):
         return {"scene": 5, "project_path": str(path)}
 
     runtime = game_runtime.GameRuntime(
-        call=FakeEngine(), open_project=open_project, context_factory=lambda _scene: context,
+        request_exit=FakeEngine().exit, open_project=open_project, context_factory=lambda _scene: context,
         take_input=feed.take, set_input_mode=feed.set_mode)
     runtime.prepare(tmp_path)
 
@@ -223,7 +235,7 @@ def test_a_permanent_start_failure_is_not_retried(tmp_path):
         raise BridgeError("PROJECT_OPEN_FAILED", "no project")
 
     runtime = game_runtime.GameRuntime(
-        call=FakeEngine(), open_project=refuse, context_factory=lambda _scene: FakeContext(),
+        request_exit=FakeEngine().exit, open_project=refuse, context_factory=lambda _scene: FakeContext(),
         take_input=feed.take, set_input_mode=feed.set_mode)
     runtime.prepare(tmp_path)
 

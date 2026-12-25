@@ -1043,6 +1043,7 @@ class SharedDataHub {
     std::vector<CameraMoveCommand> drain_camera_moves();
     /// 默认 surface 是标量设置，不占队列：写入时递增版本号，Optics 每 tick 检查一次。
     void set_default_surface(void* surface, std::uint32_t width, std::uint32_t height);
+    void clear_default_surface(void* expected);
     [[nodiscard]] std::uint64_t default_surface_version() const;
     [[nodiscard]] std::optional<DefaultSurfaceUpdate> default_surface() const;
     void enqueue_camera_state_update(CameraStateUpdateCommand command);

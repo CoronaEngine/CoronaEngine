@@ -24,16 +24,16 @@ struct DisplayPush {
     uint32_t background{}, foreground{}, output{};
     uint32_t width, height, bgWidth, bgHeight, fgWidth, fgHeight;
     uint32_t viewportX, viewportY, viewportWidth, viewportHeight;
-    uint32_t opaque, encodeSrgb;
+    uint32_t encodeSrgb;
 };
-static_assert(sizeof(DisplayPush) == 60 && offsetof(DisplayPush, background) == 0 &&
+static_assert(sizeof(DisplayPush) == 56 && offsetof(DisplayPush, background) == 0 &&
               offsetof(DisplayPush, foreground) == 4 && offsetof(DisplayPush, output) == 8 &&
               offsetof(DisplayPush, width) == 12 && offsetof(DisplayPush, height) == 16 &&
               offsetof(DisplayPush, bgWidth) == 20 && offsetof(DisplayPush, bgHeight) == 24 &&
               offsetof(DisplayPush, fgWidth) == 28 && offsetof(DisplayPush, fgHeight) == 32 &&
               offsetof(DisplayPush, viewportX) == 36 && offsetof(DisplayPush, viewportY) == 40 &&
               offsetof(DisplayPush, viewportWidth) == 44 && offsetof(DisplayPush, viewportHeight) == 48 &&
-              offsetof(DisplayPush, opaque) == 52 && offsetof(DisplayPush, encodeSrgb) == 56);
+              offsetof(DisplayPush, encodeSrgb) == 52);
 
 struct OverlayPush {
     uint32_t background{}, foreground{}, output{};
@@ -63,14 +63,6 @@ static_assert(sizeof(ReadbackPush) == 16 && offsetof(ReadbackPush, input) == 0 &
               offsetof(ReadbackPush, pixels) == 4 && offsetof(ReadbackPush, width) == 8 &&
               offsetof(ReadbackPush, height) == 12);
 
-struct alignas(16) DrawUniforms {
-    float scale[2], translate[2], clipRect[4];
-    uint32_t textureIndex{}, padding[3]{};
-};
-static_assert(sizeof(DrawUniforms) == 48 && offsetof(DrawUniforms, scale) == 0 &&
-              offsetof(DrawUniforms, translate) == 8 && offsetof(DrawUniforms, clipRect) == 16 &&
-              offsetof(DrawUniforms, textureIndex) == 32);
-
 template<typename Params>
 [[nodiscard]] inline auto parameterBytes(const Params& params) {
     static_assert(std::is_standard_layout_v<Params> && std::is_trivially_copyable_v<Params>);
@@ -83,14 +75,10 @@ template<typename Params>
             .bufferOffset = 0, .narrowIndex = true, .indexMask = 0};
 }
 
-[[nodiscard]] inline auto sampledTexture(const HardwareImage& texture) {
-    return std::array{index32(texture.storeSampledDescriptor(), offsetof(DrawUniforms, textureIndex), Target::Uniform)};
-}
-
 [[nodiscard]] inline auto bindDisplay(const HardwareImage& background, const HardwareImage& foreground,
                                       const HardwareImage& output) {
     return std::array{index32(background.storeReadDescriptor(), offsetof(DisplayPush, background)),
-                      index32(foreground.storeReadDescriptor(), offsetof(DisplayPush, foreground)),
+                      index32(foreground.storeSampledDescriptor(), offsetof(DisplayPush, foreground)),
                       index32(output.storeWriteDescriptor(), offsetof(DisplayPush, output))};
 }
 

@@ -22,6 +22,8 @@ public:
     }
 };
 
+bool builds_enabled = true;
+
 struct Runtime {
 #ifdef _WIN32
     horizon::hotfix::WindowsProcessRunner runner;
@@ -52,7 +54,11 @@ void register_target(const char8_t* source, const char* target) {
     }
 }
 
+void disable_external_builds() noexcept { builds_enabled = false; }
+bool external_builds_enabled() noexcept { return builds_enabled; }
+
 bool initialize() {
+    if (!external_builds_enabled()) return false;
     auto& state = runtime();
     if (state.initialized) return true;
     state.backend = std::make_shared<horizon::hotfix::CMakeBuildBackend>(

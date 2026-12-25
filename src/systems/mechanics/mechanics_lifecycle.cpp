@@ -1,4 +1,5 @@
 #include <horizon/core/logging.h>
+#include <core/gpu_audit.h>
 #include <diagnostics/thread_phase.h>
 #include <systems/geometry/geometry_system.h>
 #include <systems/mechanics/mechanics_commands.h>
@@ -206,6 +207,7 @@ void MechanicsSystem::Impl::start_gpu_preparation() {
     for (unsigned i = 0; i < 2; ++i) {
         gpu_preparation_tasks.submit(
             Corona::Concurrency::TaskClass::Compute, [jobs]() {
+                Gpu::Audit::Scope audit{"Mechanics", "warmup"};
                 for (;;) {
                     const auto index = jobs->next.fetch_add(1, std::memory_order_relaxed);
                     if (index >= jobs->tasks.size()) break;
