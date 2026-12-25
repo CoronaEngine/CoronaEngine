@@ -147,20 +147,6 @@ void Pipeline::invalidate_dynamic_geometry() noexcept {
     activate_view_context(0u);
 }
 
-void Pipeline::rebuild_view_context_renderers() noexcept {
-    for (const auto &[view_id, context] : view_contexts_) {
-        (void)context;
-        if (!activate_view_context(view_id)) {
-            continue;
-        }
-        renderer().prepare_lights(scene_view_);
-        upload_scene_bindless_array();
-        compile();
-        invalidate();
-    }
-    activate_view_context(0u);
-}
-
 void Pipeline::init() noexcept {
     activate_global_context();
 }
@@ -329,30 +315,11 @@ void Pipeline::upload_scene_bindless_array() noexcept {
     scene_view_.geometry().upload_bindless_array(stream());
 }
 
-void Pipeline::clear_geometry() noexcept {
-    activate_global_context();
-    scene_view_.geometry().clear();
-    scene_view_.clear_shapes();
-    scene_view_.geometry().data()->clear_meshes();
-}
-
 void Pipeline::upload_bindless_array() noexcept {
     ocarina::switch_profile::Scope profile{"bindless.upload", "upload"};
     activate_global_context();
     // Bindings are encoded on dispatch. Finish pending resource uploads here.
     stream_ << synchronize() << commit();
-}
-
-void Pipeline::deregister_buffer(handle_ty index) noexcept {
-    bindless_array_.remove_buffer(index);
-}
-
-void Pipeline::deregister_texture3d(handle_ty index) noexcept {
-    bindless_array_.remove_texture3d(index);
-}
-
-void Pipeline::deregister_texture2d(handle_ty index) noexcept {
-    bindless_array_.remove_texture2d(index);
 }
 
 void Pipeline::before_render() noexcept {

@@ -162,12 +162,6 @@ void ShapeGroup::add_instance(vision::ShapeInstance &&instance) noexcept {
     instances_.push_back(make_shared<ShapeInstance>(ocarina::move(instance)));
 }
 
-void ShapeGroup::add_instances(vector<vision::ShapeInstance> instances) noexcept {
-    for (auto &instance : instances) {
-        add_instance(ocarina::move(instance));
-    }
-}
-
 void ShapeGroup::post_init(const vision::ShapeDesc &desc) {
     string mat_name = desc["material"].as_string();
     if (desc.contains("medium")) {

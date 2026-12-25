@@ -94,7 +94,6 @@ public:
     void invalidate_view_context(uint64_t view_id) noexcept;
     void invalidate_all_view_contexts() noexcept;
     void invalidate_dynamic_geometry() noexcept;
-    void rebuild_view_context_renderers() noexcept;
     [[nodiscard]] bool has_view_context(uint64_t view_id) const noexcept {
         return view_contexts_.contains(view_id);
     }
@@ -127,7 +126,6 @@ public:
     void prepare(bool allocate_framebuffer_pixels) noexcept;
     virtual void change_resolution(uint2 res) noexcept;
     virtual void invalidate() noexcept;
-    virtual void clear_geometry() noexcept;
     virtual void prepare_geometry(bool geometry_changed = false) noexcept;
     virtual void rebuild_geometry_gpu() noexcept;
     virtual void update_geometry() noexcept;
@@ -205,9 +203,6 @@ public:
     [[nodiscard]] double render_time() const noexcept { return integrator()->render_time(); }
     [[nodiscard]] double cur_render_time() const noexcept { return integrator()->cur_render_time(); }
     static void flip_debugger() noexcept { Env::debugger().filp_enabled(); }
-    void deregister_buffer(handle_ty index) noexcept;
-    void deregister_texture3d(handle_ty index) noexcept;
-    void deregister_texture2d(handle_ty index) noexcept;
     [[nodiscard]] ImagePool &image_pool() noexcept { return scene_view_.image_pool(); }
     OC_MAKE_MEMBER_GETTER(bindless_array, &)
     void upload_bindless_array() noexcept;

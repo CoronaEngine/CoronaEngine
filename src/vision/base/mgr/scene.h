@@ -89,7 +89,6 @@ class Scene : public DirtyTrackable {
 private:
     SP<SceneData> data_{make_shared<SceneData>()};
     TrackedPolymorphic<TSensor> sensors_{};
-    uint cur_sensor_index_{0};
     TSensor *sensor_override_{nullptr};
     friend class Pipeline;
 
@@ -115,18 +114,12 @@ public:
 
     // Sensor access
     [[nodiscard]] TSensor &sensor() noexcept {
-        return sensor_override_ != nullptr ? *sensor_override_ : sensors_[cur_sensor_index_];
+        return sensor_override_ != nullptr ? *sensor_override_ : sensors_.front();
     }
     [[nodiscard]] const TSensor &sensor() const noexcept {
-        return sensor_override_ != nullptr ? *sensor_override_ : sensors_[cur_sensor_index_];
+        return sensor_override_ != nullptr ? *sensor_override_ : sensors_.front();
     }
     void set_sensor_override(TSensor *sensor) noexcept { sensor_override_ = sensor; }
-    void add_sensor(TSensor s) noexcept { sensors_.push_back(ocarina::move(s)); }
-    void remove_sensor(const TSensor &s) noexcept {
-        std::erase_if(sensors_, [&](const TSensor &elm) { return elm.get() == s.get(); });
-    }
-    OC_MAKE_MEMBER_GETTER(cur_sensor_index, )
-    void set_cur_sensor_index(uint index) noexcept { cur_sensor_index_ = index; }
 
     // Geometry
     [[nodiscard]] Geometry &geometry() noexcept { return data_->geometry_; }
