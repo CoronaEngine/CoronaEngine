@@ -10,8 +10,8 @@
  *   3. 80% of the usable desktop (centered by the window code)
  *   4. 1920x1080 fallback when SDL reports no desktop mode
  *
- * The CEF tab is created from the live SDL window size, so every consumer
- * (window, tab, upload texture, UI render target) starts at the same size.
+ * Once created, the window reports its actual logical and physical extent
+ * to all subscribers, including after a monitor or DPI change.
  */
 #include <string>
 

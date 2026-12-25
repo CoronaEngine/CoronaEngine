@@ -24,11 +24,13 @@ struct Listener final : WindowObserver {
     WindowKey delay{};
     std::optional<WindowTicket> delayed;
     unsigned pumps{};
+    bool reject_press{};
 
     void window_opened(const WindowInfo& window) override { opened.push_back(window); }
     bool window_input(WindowKey key, const WindowInput::Input& value) override {
         inputs.emplace_back(key, value);
-        return true;
+        const auto* click = std::get_if<WindowInput::MouseClick>(&value);
+        return !(reject_press && click && !click->released);
     }
     void window_closing(WindowKey key, WindowClose& request) override {
         closed.push_back(key);
@@ -106,6 +108,49 @@ void exercise() {
         return pair.first == other && std::holds_alternative<WindowInput::CaptureLost>(pair.second);
     }), "focus loss did not cancel capture");
 
+    // Even in editor Play a drag originating on the secondary window owns
+    // its release, including when SDL reports it in primary coordinates.
+    Host::set_game_input_mode(2);
+    (void)Host::drain_input_events();
+    first.inputs.clear();
+    post(click);
+    auto up = click;
+    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    up.button.windowID = main.id;
+    up.button.x = 47;
+    post(up);
+    system.update();
+    check(std::any_of(first.inputs.begin(), first.inputs.end(), [&](const auto& pair) {
+        const auto* value = std::get_if<WindowInput::MouseClick>(&pair.second);
+        return pair.first == other && value && value->released;
+    }), "captured release crossed windows");
+    for (const auto& event : Host::drain_input_events())
+        check(event.kind != "mouse" || event.event != "up", "secondary drag entered the gameplay queue");
+    Host::set_game_input_mode(0);
+
+    // Replacing an input client between batches must not pass held buttons
+    // or in-progress composition to its successor. Also cover queue rejection.
+    for (bool reject : {false, true}) {
+        first.inputs.clear();
+        second.reject_press = reject;
+        post(click);
+        system.update();
+        if (!reject) WindowEvents::instance().reset_input(other);
+        up.button.windowID = other.id;
+        post(up);
+        post(input);
+        system.update();
+        unsigned cancelled = 0;
+        for (const auto& [key, value] : first.inputs) {
+            if (key != other) continue;
+            if (std::holds_alternative<WindowInput::CaptureLost>(value)) ++cancelled;
+            const auto* button = std::get_if<WindowInput::MouseClick>(&value);
+            check(!button || !button->released, "stale mouse release reached a new client");
+            check(!std::holds_alternative<WindowInput::Text>(value), "stale focus delivered text");
+        }
+        check(cancelled == 1, "input reset missed or repeated capture cancellation");
+    }
+    second.reject_press = false;
     first.delay = second.delay = other;
     check(system.close_window(other), "secondary close refused");
     check(first.delayed && second.delayed && first.closed.size() == 1, "missing close participants");

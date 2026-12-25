@@ -206,34 +206,6 @@ struct OverlayDraw {
     ktm::fmat4x4 model;
 };
 
-struct ImagePixelExtent {
-    uint32_t width = 0;
-    uint32_t height = 0;
-};
-
-struct OpticsEventViewport {
-    uint32_t x = 0;
-    uint32_t y = 0;
-    uint32_t width = 0;
-    uint32_t height = 0;
-};
-
-[[nodiscard]] OpticsEventViewport optics_event_viewport(
-    const Corona::CameraDevice& camera,
-    const ImagePixelExtent& presented_extent) {
-    if (!camera.viewport_rect_active || camera.view_open ||
-        camera.view_width <= 0 || camera.view_height <= 0) {
-        return {0, 0, presented_extent.width, presented_extent.height};
-    }
-
-    return {
-        static_cast<uint32_t>(std::max(camera.view_x, 0)),
-        static_cast<uint32_t>(std::max(camera.view_y, 0)),
-        static_cast<uint32_t>(std::max(camera.view_width, 1)),
-        static_cast<uint32_t>(std::max(camera.view_height, 1)),
-    };
-}
-
 [[nodiscard]] std::array<float, 16> upload_value(const ktm::fmat4x4& value) {
     std::array<float, 16> upload;
     static_assert(sizeof(upload) == sizeof(value));
@@ -3111,20 +3083,17 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 process_pending_screenshots(cam_handle, target.final_output, w, h);
                 if (!window) return;
 
-                const ImagePixelExtent presented_extent{target.width, target.height};
-                const auto viewport = optics_event_viewport(camera, presented_extent);
+                const auto viewport = camera_presentation(camera, target.width, target.height);
                 if (!vision_submit_receipt.serial) return;
                 std::unique_lock window_lock(window_mutex_);
                 if (!active_windows_.contains(window)) return;
                 auto& image = *writing->images();
                 image.image = target.final_output;
-                image.metadata = {frame_index, presented_extent.width, presented_extent.height,
+                image.metadata = {frame_index, target.width, target.height,
                                   viewport.x, viewport.y, viewport.width, viewport.height};
                 writing.reset();
 
-                const auto placement = camera.viewport_rect_active && !camera.view_open &&
-                                       camera.view_width > 0 && camera.view_height > 0
-                                           ? ImagePlacement::FrameViewport : ImagePlacement::Fill;
+                const auto placement = viewport.explicit_rect ? ImagePlacement::FrameViewport : ImagePlacement::Fill;
                 const auto fps = get_target_fps();
                 if (target.bound_window != window || target.bound_fps != fps || target.placement != placement) {
                     LayerBindingChanged event{window, LayerId::First, ++binding_revision_,

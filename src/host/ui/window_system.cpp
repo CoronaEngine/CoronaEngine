@@ -54,8 +54,8 @@ void WindowSystem::stop() {
     running_ = false;
 
     input_.reset();
-    // A cancelled start has no DAG or activated browser. Their shutdown
-    // hooks will settle any outstanding tickets before final destruction.
+    // On cancelled startup some subscribers cannot progress until their
+    // shutdown hooks run. Preserve the original tickets for shutdown().
     const auto timeout = std::chrono::seconds(state_ == Kernel::SystemState::running ? 10 : 0);
     if (!UI::SdlWindowManager::instance().close_all(timeout) && timeout.count())
         CFW_LOG_WARNING("Native window retirement deferred until shutdown");
@@ -88,7 +88,7 @@ void WindowSystem::update() {
     const auto frame_start = Clock::now();
     if (frame_start >= next_frame_) {
         const auto interval = duration_cast<Clock::duration>(seconds(1)) / get_target_fps();
-        // Keep the host responsive even when the page emits no events.
+        // Keep diagnostics responsive even with no native input.
         if (next_frame_ == Clock::time_point{} || frame_start - next_frame_ >= interval)
             next_frame_ = frame_start;
         next_frame_ += interval;
@@ -96,6 +96,26 @@ void WindowSystem::update() {
     }
 
     auto& windows = UI::SdlWindowManager::instance();
+    auto& events = WindowEvents::instance();
+    const auto handle_feedback = [&] {
+        for (const auto& reply : events.drain_feedback()) {
+            auto* window = windows.find(reply.window);
+            if (!window || window->removal) continue;
+            if (reply.close) {
+                close_window(reply.window);
+                continue;
+            }
+            if (reply.reset_input) {
+                window->caret = {};
+                window->cursor = WindowInput::Cursor::Default;
+                input_.release(reply.window);
+            }
+            if (reply.caret) window->caret = *reply.caret;
+            if (reply.cursor) window->cursor = *reply.cursor;
+        }
+    };
+    handle_feedback();
+    if (!running_) return;
     windows.refresh_windows();
     input_.begin_batch(window_);
     SDL_Event event;
@@ -117,13 +137,8 @@ void WindowSystem::update() {
             windows.refresh_geometry(*window);
         input_.route(*window, event);
     }
-    for (const auto& reply : WindowEvents::instance().pump()) {
-        auto* window = windows.find(reply.window);
-        if (!window || window->removal) continue;
-        if (reply.close) { close_window(reply.window); continue; }
-        if (reply.caret) window->caret = *reply.caret;
-        if (reply.cursor) window->cursor = *reply.cursor;
-    }
+    events.progress();
+    handle_feedback();
     input_.sync_platform();
     windows.collect_closed();
     if (!running_) return;

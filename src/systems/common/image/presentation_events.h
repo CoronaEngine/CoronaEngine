@@ -1,7 +1,7 @@
 #pragma once
 
 #include "image_source.h"
-#include <systems/common/display_surface_lifecycle.h>
+#include <systems/common/window/window_ticket.h>
 #include <systems/common/window/window_key.h>
 
 #include <chrono>
@@ -14,15 +14,19 @@
 
 namespace Corona {
 
+// Slots identify independent bindings, not a particular image format or producer.
+enum class LayerId : std::uint8_t { First, Second };
+inline constexpr unsigned layer_count = 2;
+
 struct PresentationOpened {
     WindowKey window;
     void* surface{};
-    std::optional<Display::SurfaceCompletionTicket> registration_ticket;
+    std::optional<WindowTicket> registration_ticket;
 };
 
 struct PresentationClosed {
     WindowKey window;
-    Display::SurfaceCompletionTicket removal_ticket;
+    WindowTicket removal_ticket;
 };
 
 enum class ImagePlacement : std::uint8_t { Fill, FrameViewport };
@@ -38,7 +42,7 @@ struct LayerBindingChanged {
     int target_fps{};
     std::chrono::milliseconds coalesce_budget{};
     bool requires_successful_step{};
-    std::optional<Display::SurfaceCompletionTicket> first_present_ticket;
+    std::optional<WindowTicket> first_present_ticket;
 };
 
 using PresentationEvent = std::variant<PresentationOpened, PresentationClosed, LayerBindingChanged>;

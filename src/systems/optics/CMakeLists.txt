@@ -32,6 +32,7 @@ corona_add_system(optics
         vision/vision_zero_copy_bridge.cpp
         vision/vision_zero_copy_bridge.h
     DEPENDENCIES
+        corona_window_protocol
         corona-gpu-runtime
         corona::resource::manager
     INCLUDE_DIRS

@@ -52,10 +52,13 @@ void exercise_windows(EngineRuntime& engine, Html::HtmlService& service, std::st
     const auto pump = [&] { check(engine.pump_ui() && native->is_running(), "main window unexpectedly closed"); };
     if (mode == "--two-windows") {
         auto display = std::dynamic_pointer_cast<Systems::DisplaySystem>(systems->get_system("Display"));
-        const auto presented = [&](WindowKey key, UiViewId view, int width) {
+        std::uint64_t previous_revision = 0;
+        const auto presented = [&](WindowKey key, UiViewId view, std::uint32_t width) {
             const auto sample = display->try_layer_receipt(key, LayerId::Second);
-            return sample && sample->last.view == view && sample->last.width == width &&
-                   sample->presented && sample->presented == sample->last.sequence;
+            if (!sample || html->view_for(key) != view || sample->last.width != width ||
+                !sample->presented || sample->presented != sample->last.sequence) return false;
+            if (view == second) previous_revision = sample->binding_revision;
+            return view == first || view == second || sample->binding_revision > previous_revision;
         };
         await([&] { return presented(main, first, 640) && presented(other, second, 384); },
               pump, "independent pages did not reach both swapchains");
@@ -201,11 +204,13 @@ void exercise(EngineRuntime& engine, std::string_view mode) {
     const auto first = receipt();
     check(first.consumer != std::this_thread::get_id() && first.last.width > 0 && first.last.height > 0 &&
           first.bytes >= std::uint64_t(first.last.width) * first.last.height * 4, "invalid DAG receipt");
-    check(!service->acquire_frame_reader(first.last.view), "two consumers on the same view");
+    const auto html = std::dynamic_pointer_cast<Html::HtmlSystem>(manager->get_system("HTML"));
+    const auto view = html->view_for(key);
+    check(view && !service->acquire_frame_reader(view), "two consumers on the same view");
     check(first.uploaded && first.presented <= first.uploaded && first.uploads <= first.count, "bad upload sequence");
     manager->pause_all();
     const auto before = Gpu::Audit::snapshot();
-    check(service->post(first.last.view, Html::Invalidate{}), "redraw refused");
+    check(service->post(view, Html::Invalidate{}), "redraw refused");
     await([&] { return receipt().presented > first.last.sequence; }, native_only, "no present while paused");
     const auto after = Gpu::Audit::snapshot();
     check(after.ticks && after.ui_upload_bytes > before.ui_upload_bytes && after.presents > before.presents &&

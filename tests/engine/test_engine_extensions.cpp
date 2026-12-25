@@ -53,10 +53,26 @@ class FakeSystem final : public Corona::Kernel::ISystem {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     using namespace Corona;
 
     clear_engine_system_providers();
+
+    if (argc == 2 && std::string_view(argv[1]) == "--display-only") {
+        CHECK(engine_systems_valid(kEngineSystemDisplay));
+        CHECK(engine_systems_valid(kEngineSystemDisplay | kEngineSystemHtml));
+        CHECK(engine_systems_valid(kEngineSystemDisplay | kEngineSystemUi));
+        CHECK(!engine_systems_valid(kEngineSystemDisplay | kEngineSystemOptics));
+        CHECK(!engine_systems_valid(kEngineSystemDisplay | kEngineSystemGeometry));
+        EngineRuntime runtime;
+        CHECK(runtime.initialize({.systems = kEngineSystemDisplay}));
+        CHECK(runtime.start());
+        CHECK(!runtime.pump_ui());
+        runtime.step();
+        CHECK(!runtime.exit_requested());
+        runtime.shutdown();
+        return g_failures == 0 ? 0 : 1;
+    }
 
     auto fake = std::make_shared<FakeSystem>();
     const auto factory = [fake]() -> std::shared_ptr<Kernel::ISystem> { return fake; };

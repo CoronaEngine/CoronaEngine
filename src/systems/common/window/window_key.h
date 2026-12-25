@@ -16,8 +16,4 @@ struct WindowKey {
     explicit operator bool() const noexcept { return id != 0 && generation != 0; }
 };
 
-// Slots identify independent bindings, not a particular image format or producer.
-enum class LayerId : std::uint8_t { First, Second };
-inline constexpr unsigned layer_count = 2;
-
 }  // namespace Corona

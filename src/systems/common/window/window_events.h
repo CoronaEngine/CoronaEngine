@@ -2,7 +2,7 @@
 
 #include "input.h"
 #include "window_key.h"
-#include <systems/common/display_surface_lifecycle.h>
+#include "window_ticket.h"
 #include <algorithm>
 #include <chrono>
 #include <functional>
@@ -17,6 +17,8 @@ struct WindowGeometry {
     int screen_x{}, screen_y{};
     bool visible{};
     bool operator==(const WindowGeometry&) const = default;
+    [[nodiscard]] float scale_x() const { return width > 0 ? static_cast<float>(pixel_width) / width : 0.f; }
+    [[nodiscard]] float scale_y() const { return height > 0 ? static_cast<float>(pixel_height) / height : 0.f; }
     [[nodiscard]] bool drawable() const {
         return visible && width > 0 && height > 0 && pixel_width > 0 && pixel_height > 0;
     }
@@ -28,9 +30,6 @@ struct WindowInfo {
     bool primary{};
     WindowGeometry geometry;
 };
-
-using WindowTicket = Display::SurfaceCompletionTicket;
-using WindowResult = Display::DisplaySurfaceResult;
 
 struct WindowClose {
     std::vector<WindowTicket> pending;
@@ -48,6 +47,7 @@ struct WindowFeedback {
     std::optional<WindowInput::Rect> caret;
     std::optional<WindowInput::Cursor> cursor;
     bool close{};
+    bool reset_input{};
 };
 
 // Observers are connected during system initialization, before the first
@@ -107,8 +107,12 @@ class WindowEvents {
     void progress() {
         for (auto* observer : observers_) observer->pump_windows(feedback_);
     }
-    [[nodiscard]] std::vector<WindowFeedback> pump() {
-        progress();
+    // A client can release capture, focus and IME state without closing its
+    // native window. Process this before routing the next batch of input.
+    void reset_input(WindowKey window) {
+        feedback_.push_back({.window = window, .reset_input = true});
+    }
+    [[nodiscard]] std::vector<WindowFeedback> drain_feedback() {
         return std::exchange(feedback_, {});
     }
 

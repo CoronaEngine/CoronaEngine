@@ -2,13 +2,18 @@
 
 #include "image_source.h"
 #include "published_image.h"
-#include <systems/common/cpu_frame_mailbox.h>
+#include <cstdint>
 #include <thread>
 
 namespace Corona {
 
 struct ImageReceipt {
-    CpuFrameInfo last{};
+    struct Frame {
+        std::uint64_t sequence{};
+        std::uint32_t width{}, height{};
+    };
+    Frame last{};
+    std::uint64_t binding_revision{};
     std::uint64_t count{}, bytes{};
     std::thread::id consumer;
     std::uint64_t uploaded{}, presented{}, uploads{}, presents{};

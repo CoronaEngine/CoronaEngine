@@ -37,9 +37,9 @@ void HtmlSystem::update() {
 void HtmlSystem::stop() {
     if (get_state() != SystemState::running) return;
     state_ = SystemState::stopping;
-    unsubscribe_windows();
     for (auto& [key, page] : pages_) detach_page(key);
     pages_.clear();
+    unsubscribe_windows();
     service_->shutdown();
     // Also covers rollback between prepare() and activate(). No browser can
     // outlive the parent after the backend has joined its UI thread.
@@ -96,6 +96,7 @@ void HtmlSystem::detach_page(WindowKey key) {
     if (it == pages_.end() || !it->second.view) return;
     auto& page = it->second;
     const auto id = std::exchange(page.view, {});
+    WindowEvents::instance().reset_input(key);
     page.first_present.reset();
     (void)PresentationEvents::instance().submit(LayerBindingChanged{key, LayerId::Second, ++page.revision, {}});
     closing_.emplace(id, Closing{key});
@@ -120,9 +121,7 @@ bool HtmlSystem::sync_geometry(Page& page) {
     }
     if (!page.visible) return false;
     if (page.sent == g) return true;
-    Geometry geometry{g.width, g.height, g.screen_x, g.screen_y,
-                      static_cast<float>(g.pixel_width) / g.width,
-                      static_cast<float>(g.pixel_height) / g.height};
+    Geometry geometry{g.width, g.height, g.screen_x, g.screen_y, g.scale_x(), g.scale_y()};
     if (!service_->post(page.view, geometry)) return false;
     page.sent = g;
     return true;

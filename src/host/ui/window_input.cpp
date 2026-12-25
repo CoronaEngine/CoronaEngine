@@ -200,8 +200,7 @@ void WindowInputRouter::pointer(const ManagedWindow& source, const SDL_Event& ev
     if (source.key() != key) {
         const auto& src = source.geometry;
         if (!src.drawable()) { release(key); return; }
-        point.x = ((src.screen_x - dst.screen_x) + point.x * src.pixel_width / src.width) * dst.width / dst.pixel_width;
-        point.y = ((src.screen_y - dst.screen_y) + point.y * src.pixel_height / src.height) * dst.height / dst.pixel_height;
+        point = map_pointer(point, src, dst);
     }
     const bool inside = point.x >= 0 && point.y >= 0 && point.x < dst.width && point.y < dst.height;
     if (!captured_ && !inside) { leave(); return; }
@@ -251,7 +250,10 @@ void WindowInputRouter::route(ManagedWindow& window, const SDL_Event& event) {
     if (!window.geometry.drawable()) return;
     // Only the designated primary reaches the gameplay queue. In editor Play
     // mode the same input still reaches the window's Stop control.
-    if (window.is_main && (gameplay_ || editor_play_)) {
+    const bool pointer_event = event.type == SDL_EVENT_MOUSE_MOTION || event.type == SDL_EVENT_MOUSE_WHEEL ||
+                               event.type == SDL_EVENT_MOUSE_BUTTON_DOWN || event.type == SDL_EVENT_MOUSE_BUTTON_UP;
+    const bool captured_elsewhere = pointer_event && captured_ && captured_ != key;
+    if (window.is_main && !captured_elsewhere && (gameplay_ || editor_play_)) {
         if (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP)
             enqueue_game_key(event);
         else

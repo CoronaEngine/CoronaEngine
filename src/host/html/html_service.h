@@ -1,7 +1,7 @@
 #pragma once
 
 #include "html_input.h"
-#include <host/panels/panel_content.h>
+#include <systems/common/cpu_frame_mailbox.h>
 
 #include <chrono>
 #include <cstddef>
@@ -15,11 +15,24 @@
 
 namespace Corona::Html {
 
-using Panels::ViewId;
-using Panels::Geometry;
-using Panels::Rect;
-using Panels::Event;
+using ViewId = UiViewId;
+using Rect = WindowInput::Rect;
 using Frame = CpuUiFrame;
+
+struct Geometry {
+    int width{}, height{};
+    int screen_x{}, screen_y{};
+    float scale_x{1}, scale_y{1};
+    bool operator==(const Geometry&) const = default;
+};
+
+struct Event {
+    enum class Kind { Created, Closed, Failed, CaretChanged, CursorChanged };
+    Kind kind;
+    ViewId view{};
+    Rect caret{};
+    WindowInput::Cursor cursor{};
+};
 
 struct ViewDesc {
     std::string url;  // Absolute local path or URL.
@@ -35,7 +48,7 @@ struct Visibility { bool visible; };
 struct Invalidate {};
 using Command = std::variant<Geometry, Visibility, Invalidate, Input>;
 
-class HtmlService : public Panels::InputSink {
+class HtmlService {
    public:
     virtual ~HtmlService() = default;
 
@@ -67,7 +80,7 @@ class HtmlService : public Panels::InputSink {
     // exhausted. Close never competes with input for capacity.
     static constexpr std::size_t max_pending_commands = 4096;
     virtual bool post(ViewId view, Command command) = 0;
-    bool post_input(ViewId view, Input input) final { return post(view, std::move(input)); }
+    bool post_input(ViewId view, Input input) { return post(view, std::move(input)); }
     virtual bool close_view(ViewId view) = 0;
     virtual std::vector<Event> drain_events() = 0;
     // A weak source never claims a view until a consumer opens its reader.

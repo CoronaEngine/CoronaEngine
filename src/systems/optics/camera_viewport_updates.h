@@ -3,9 +3,29 @@
 #include <core/shared_data_hub.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <utility>
 
 namespace Corona::Systems {
+
+struct CameraPresentation {
+    std::uint32_t x{}, y{}, width{}, height{};
+    bool explicit_rect{};
+    bool operator==(const CameraPresentation&) const = default;
+};
+
+// Keep explicit placement even when the viewport currently fills the texture.
+[[nodiscard]] inline CameraPresentation camera_presentation(
+    const CameraDevice& camera, std::uint32_t width, std::uint32_t height) {
+    if (!camera.viewport_rect_active || camera.view_open ||
+        camera.view_width <= 0 || camera.view_height <= 0) {
+        return {0, 0, width, height, false};
+    }
+    return {static_cast<std::uint32_t>(std::max(camera.view_x, 0)),
+            static_cast<std::uint32_t>(std::max(camera.view_y, 0)),
+            static_cast<std::uint32_t>(camera.view_width),
+            static_cast<std::uint32_t>(camera.view_height), true};
+}
 
 // Called by the Optics owner. A retained authority also rejects a drained
 // command if its numeric storage address has since been reused by a new scene.

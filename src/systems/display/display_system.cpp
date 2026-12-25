@@ -127,7 +127,7 @@ void DisplaySystem::pump_windows(std::vector<WindowFeedback>& feedback) {
     for (auto it = opening_.begin(); it != opening_.end();) {
         const auto result = it->second.result();
         if (!result) { ++it; continue; }
-        if (result->status != Display::DisplaySurfaceResult::Status::Succeeded)
+        if (result->status != WindowResult::Status::Succeeded)
             feedback.push_back({.window = it->first, .close = true});
         it = opening_.erase(it);
     }
@@ -153,7 +153,7 @@ void DisplaySystem::apply(PresentationOpened event) {
         else window.registrations.push_back(*event.registration_ticket);
     }
     bindings_.registered(event.window, event.surface,
-                         [this](void*, auto binding) { bind(std::move(binding)); });
+                         [this](auto binding) { bind(std::move(binding)); });
 }
 
 void DisplaySystem::apply(PresentationClosed event) {
@@ -166,7 +166,7 @@ void DisplaySystem::apply(LayerBindingChanged event) {
         if (event.first_present_ticket) event.first_present_ticket->fail("Device lost");
         return;
     }
-    bindings_.update(std::move(event), [this](void*, auto binding) { bind(std::move(binding)); });
+    bindings_.update(std::move(event), [this](auto binding) { bind(std::move(binding)); });
 }
 
 void DisplaySystem::bind(LayerBindingChanged event) {
@@ -249,7 +249,10 @@ void DisplaySystem::update() {
         }
         std::lock_guard lock(diagnostics_mutex_);
         auto& receipts = receipts_[key];
-        for (unsigned i = 0; i < layer_count; ++i) receipts[i] = window.layers[i].reader.receipt();
+        for (unsigned i = 0; i < layer_count; ++i) {
+            receipts[i] = window.layers[i].reader.receipt();
+            receipts[i].binding_revision = window.layers[i].binding.revision;
+        }
     }
 }
 

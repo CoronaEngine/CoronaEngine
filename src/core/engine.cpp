@@ -85,7 +85,7 @@ static void configure_structural_command_frame_period(std::uint32_t tick_rate) {
  * - Geometry 与 Acoustics 互不依赖，排在同一层
  *   （Geometry 要 Mechanics 的蒙皮结果；Acoustics 只想读相机与变换）
  * - Optics 要读 Geometry 上传后的可画几何
- * - Display 消费 Optics 产出的图像
+ * - Display 根据窗口绑定读取已发布的图像
  *
  * 速率门控按 M-β：120Hz tick 上，重链路各 60Hz（period_ticks = 2），
  * Display 每 tick 都跑但内容一致时会自己跳过 present。
@@ -212,8 +212,8 @@ bool EngineRuntime::initialize(const EngineOptions& options) {
 
     if (!engine_systems_valid(options.systems)) {
         CFW_LOG_CRITICAL(
-            "Requested system set 0x{:x} is inconsistent: Optics needs Geometry, Display needs "
-            "Optics or UI, and Geometry/Acoustics need Mechanics",
+            "Requested system set 0x{:x} is inconsistent: Optics needs Geometry, "
+            "and Geometry/Acoustics need Mechanics",
             options.systems);
         return false;
     }
@@ -400,7 +400,7 @@ void EngineRuntime::shutdown() {
 
     auto* sys_mgr = kernel_->system_manager();
     if (sys_mgr) {
-        // UI stop retires all windows and camera surfaces through Display/Optics.
+        // The native window pump waits for its subscribers to retire each window.
         // Keep the DAG alive until those acknowledgements have completed.
         if (presentation_pump_.stop) {
             presentation_pump_.stop();

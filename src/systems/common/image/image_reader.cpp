@@ -1,4 +1,5 @@
 #include "image_reader.h"
+#include <systems/common/cpu_frame_mailbox.h>
 #include <diagnostics/ui_frame_trace.h>
 #include <stdexcept>
 
@@ -20,7 +21,8 @@ struct ImageReadState {
 
     void update_texture(Gpu::Queue& queue) {
         if (auto next = cpu.take_latest()) {
-            stats.last = {next->view, next->sequence, next->width, next->height};
+            stats.last = {next->sequence, static_cast<std::uint32_t>(next->width),
+                          static_cast<std::uint32_t>(next->height)};
             stats.consumer = std::this_thread::get_id();
             ++stats.count;
             stats.bytes += next->bgra.size();
@@ -97,8 +99,7 @@ std::optional<ImageLease> ImageReader::acquire(Gpu::Queue& queue) {
         state_->last_submission = slot.submit_receipt.serial;
         ++stats.count;
         stats.consumer = std::this_thread::get_id();
-        stats.last = {{}, slot.metadata.frame_index,
-                      static_cast<int>(slot.metadata.width), static_cast<int>(slot.metadata.height)};
+        stats.last = {slot.metadata.frame_index, slot.metadata.width, slot.metadata.height};
     }
     return ImageLease(state_, std::move(access));
 }
@@ -128,7 +129,7 @@ void ImageReader::presented(std::uint64_t version) {
     stats.presented = version;
     ++stats.presents;
     if (!state_->gpu)
-        Diagnostics::trace_ui_frame("present", stats.last.view, version, stats.last.width, stats.last.height);
+        Diagnostics::trace_ui_frame("present", state_->cpu.view(), version, stats.last.width, stats.last.height);
 }
 
 const HardwareImage& ImageLease::image() const {

@@ -15,6 +15,7 @@
 #include <type_traits>
 #include <systems/common/shader_layouts.h>
 #include <systems/common/image/image_reader.h>
+#include <systems/common/cpu_frame_mailbox.h>
 #include "../../src/systems/display/presentation_surface.h"
 
 #include <cstdlib>
@@ -350,7 +351,7 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
     }
     if (test_case == "layer-lifecycle") {
         using namespace Corona;
-        using Status = Display::DisplaySurfaceResult::Status;
+        using Status = WindowResult::Status;
         CpuFrameMailbox old({11, 1}), next({11, 2});
         const auto bind = [&](std::uint64_t revision, ImageSource source) {
             LayerBindingChanged binding{key, LayerId::First, revision, source};
@@ -434,7 +435,7 @@ bool verify_display_pixels(DisplayDriver& driver, Corona::Systems::DisplaySystem
         };
         using State = Corona::Kernel::DagSceneState;
         if (!present(State::Complete, 1) || !ticket.result() ||
-            ticket.result()->status != Corona::Display::DisplaySurfaceResult::Status::Succeeded ||
+            ticket.result()->status != Corona::WindowResult::Status::Succeeded ||
             !lease.expired() || receipt().presented != 1 || receipt().uploads != 1) return false;
         driver.update(State::Paused);
         if (receipt().presents != 1 || receipt().uploads != 1) return false;
@@ -708,7 +709,7 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
     for (const int count : {1, 3, 16}) {
         std::vector<void*> surfaces;
         std::vector<std::unique_ptr<Corona::CpuFrameMailbox>> mailboxes;
-        std::vector<Corona::Display::SurfaceCompletionTicket> tickets;
+        std::vector<Corona::WindowTicket> tickets;
         for (int i = 1; i < count; ++i) {
             auto* surface = register_secondary(128);
             if (!surface) return 1;
@@ -728,7 +729,7 @@ int run_smoke(const std::string& pixel_case = "combined", bool lifecycle = true)
             if (std::all_of(tickets.begin(), tickets.end(), [](const auto& t) { return t.is_ready(); })) break;
         }
         for (const auto& ticket : tickets)
-            if (!ticket.result() || ticket.result()->status != Corona::Display::DisplaySurfaceResult::Status::Succeeded)
+            if (!ticket.result() || ticket.result()->status != Corona::WindowResult::Status::Succeeded)
                 return 1;
         if (!retire(surfaces)) return 1;
     }

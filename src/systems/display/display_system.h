@@ -37,7 +37,7 @@ class DisplaySystem : public Kernel::SystemBase, public Kernel::IDagTail, privat
    private:
     friend struct DisplayPixelTest;
     using Clock = std::chrono::steady_clock;
-    using Ticket = Display::SurfaceCompletionTicket;
+    using Ticket = WindowTicket;
 
     struct LayerSignature {
         std::uint64_t revision{}, receipt{};

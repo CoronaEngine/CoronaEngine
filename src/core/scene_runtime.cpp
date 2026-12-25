@@ -192,7 +192,7 @@ bool SceneRuntime::start() {
 }
 
 void SceneRuntime::step() {
-    // The DAG thread advances the systems; the full runtime's main-thread step is the UiSystem
+    // The DAG thread advances the systems; the full runtime's main-thread step is the WindowSystem
     // hook, which the scene runtime does not have.
 }
 

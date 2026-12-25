@@ -1,5 +1,4 @@
 #include <core/shared_data_hub.h>
-#include <systems/display/default_surface.h>
 #include <ecs/access.h>
 #include <ecs/structural_commands.h>
 #include <utils/scene_path_key.h>
@@ -552,14 +551,6 @@ void SharedDataHub::enqueue_camera_move(CameraMoveCommand command) {
 
 std::vector<CameraMoveCommand> SharedDataHub::drain_camera_moves() {
     return camera_moves_.drain();
-}
-
-void publish_surface_extent(WindowKey window, std::uint32_t width, std::uint32_t height) {
-    SharedDataHub::instance().set_default_surface(window, width, height);
-}
-
-void clear_surface_extent(WindowKey window) {
-    SharedDataHub::instance().clear_default_surface(window);
 }
 
 void SharedDataHub::set_default_surface(WindowKey window, std::uint32_t width, std::uint32_t height) {

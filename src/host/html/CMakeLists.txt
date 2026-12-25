@@ -1,7 +1,6 @@
 # The HTML service drives CEF outside the scene DAG.
 add_library(corona_html_service STATIC
     html_host.cpp
-    html_panel_content.cpp
     html_service.cpp
     html_scheduler.cpp
     html_system.cpp
@@ -22,7 +21,7 @@ target_include_directories(corona_html_service
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CEF_INCLUDE_DIR} ${CEF_ROOT}
 )
 target_link_libraries(corona_html_service PRIVATE
-    corona_surface_protocol
+    corona_window_protocol
     corona::reflection
     Horizon::logging
     ${CEF_LINK_LIBRARIES}

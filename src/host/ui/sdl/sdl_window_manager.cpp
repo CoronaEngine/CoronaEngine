@@ -121,8 +121,12 @@ WindowKey SdlWindowManager::create_secondary_window(const char* title, int width
         SDL_DestroyWindow(window);
         return {};
     }
-    SDL_ShowWindow(window);
     auto& managed = windows_.at(SDL_GetWindowID(window));
+    if (!SDL_ShowWindow(window)) {
+        request_remove_surface(managed.surface, std::chrono::milliseconds::zero());
+        collect_closed();
+        return {};
+    }
     refresh_geometry(managed);
     return managed.key();
 }
@@ -173,14 +177,14 @@ bool SdlWindowManager::adopt_window(SDL_Window* window, bool main) {
         main_window_ = window;
         main_window_id_ = id;
     }
-    managed.geometry = read_window_geometry(window).snapshot();
+    managed.geometry = read_window_geometry(window);
     WindowEvents::instance().opened(managed.info());
     return true;
 }
 
 void SdlWindowManager::refresh_geometry(ManagedWindow& managed) {
     if (managed.removal) return;
-    const auto geometry = read_window_geometry(managed.window).snapshot();
+    const auto geometry = read_window_geometry(managed.window);
     if (managed.geometry == geometry) return;
     managed.geometry = geometry;
     WindowEvents::instance().changed(managed.info());

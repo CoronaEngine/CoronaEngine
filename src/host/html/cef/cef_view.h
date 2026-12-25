@@ -8,7 +8,7 @@
 namespace Corona::Html {
 
 // Only touched on CEF's UI thread. The handler keeps this state alive until its
-// last callback, independently of the native panel or outstanding frame leases.
+// last callback, independently of the native window or outstanding frame leases.
 struct CefView {
     ViewId id;
     std::string url;

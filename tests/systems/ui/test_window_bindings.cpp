@@ -7,7 +7,7 @@
 namespace {
 using namespace Corona;
 using Command = LayerBindingChanged;
-using Status = Display::DisplaySurfaceResult::Status;
+using Status = WindowResult::Status;
 
 void check(bool value, const char* message) {
     if (!value) throw std::runtime_error(message);
@@ -18,8 +18,8 @@ void test_binding_order(bool bind_first) {
     constexpr WindowKey first{7, 10}, next{7, 11};
     int native{};
     std::vector<std::uint64_t> revisions;
-    auto apply = [&](void* handle, Command command) {
-        check(handle == &native, "misdirected binding");
+    auto apply = [&](Command command) {
+        check(routes.native(command.window) == &native, "misdirected binding");
         revisions.push_back(command.revision);
         if (command.first_present_ticket) command.first_present_ticket->succeed();
     };
@@ -56,7 +56,7 @@ void test_binding_order(bool bind_first) {
     check(routes.native(next) == &native && detach.is_ready(), "late close removed replacement");
     check(bind(first, 99).result()->status == Status::Cancelled, "late command used recycled window");
     check(revisions == std::vector<std::uint64_t>{1, 2, 1, 3}, "unexpected applied revisions");
-    routes.failed(&native);
+    routes.retire(next);
     check(!routes.native(next) && !routes.can_register(next, &native), "registration failure revived");
     const WindowKey live{4, 8};
     routes.registered(live, &native, apply);

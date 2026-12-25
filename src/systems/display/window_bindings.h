@@ -3,8 +3,8 @@
 #include <systems/common/image/presentation_events.h>
 
 #include <array>
-#include <optional>
 #include <map>
+#include <optional>
 #include <utility>
 
 namespace Corona::Systems::Detail {
@@ -47,21 +47,12 @@ class WindowBindings {
         return true;
     }
 
-    void failed(void* surface) {
-        for (const auto& [key, entry] : windows_) {
-            if (entry.native == surface) {
-                retire(key);
-                return;
-            }
-        }
-    }
-
     template<class Apply>
     void registered(WindowKey window, void* surface, Apply&& apply) {
         auto& entry = windows_[window];
         entry.native = surface;
         for (auto& slot : entry.slots) {
-            if (auto pending = std::exchange(slot.pending, {})) apply(surface, std::move(*pending));
+            if (auto pending = std::exchange(slot.pending, {})) apply(std::move(*pending));
         }
     }
 
@@ -80,7 +71,7 @@ class WindowBindings {
         }
         slot.revision = command.revision;
         if (entry.native) {
-            apply(entry.native, std::move(command));
+            apply(std::move(command));
         } else {
             if (slot.pending) cancel(*slot.pending);
             slot.pending = std::move(command);
@@ -88,7 +79,7 @@ class WindowBindings {
     }
 
     void retire(WindowKey window) {
-        if (!accepts(window) && !native(window)) return;
+        if (!accepts(window)) return;
         // A future generation may be cancelled before an older surface's
         // removal was processed. Keep active routes until their own removal.
         auto& last = retired_[window.id];
