@@ -8,7 +8,8 @@ namespace Corona::Html {
 using RpcEndpoint = std::string (*)();
 
 // Only this main document can use the listed native operations. Configure before loading it.
-void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc = nullptr);
+void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc = nullptr,
+                           bool editor = false);
 
 /// 在 renderer 线程立即同步一次注册表（调试与测试用）。
 void refresh_dynamic_functions_now();

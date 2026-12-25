@@ -1,5 +1,6 @@
 #include <nlohmann/json.hpp>
 #include <host/html/dynamic_bridge.h>
+#include <host/html/editor_reflection.h>
 
 #include <services/reflection/numbers.h>
 #include <services/reflection/registry.h>
@@ -35,6 +36,7 @@ using namespace Corona::Reflection;
 constexpr CallContext kScript{Access::Api};
 
 constexpr const char* kBridgeObjectName = "coronaNative";
+constexpr const char* kReflection = "__reflection";
 constexpr const char* kRpcEndpoint = "__rpcEndpoint";
 constexpr const char* kListFunctionName = "__functions";
 
@@ -47,6 +49,50 @@ std::size_t g_renderer_browsers = 0;
 void renderer_browser_released() {
     std::lock_guard lock(g_contexts_mutex);
     --g_renderer_browsers;
+}
+
+struct ScriptData { Data value; };
+
+// Copy structured values while the V8 context is entered. Never send V8 handles to workers.
+Data script_data(const CefRefPtr<CefV8Value>& value, unsigned depth = 0) {
+    if (!value || depth > 64) throw std::runtime_error("Invalid or deeply nested script value");
+    if (value->IsNull()) return nullptr;
+    if (value->IsString()) return value->GetStringValue().ToString();
+    if (value->IsBool()) return value->GetBoolValue();
+    if (value->IsInt()) return value->GetIntValue();
+    if (value->IsDouble() || value->IsUInt()) return value->GetDoubleValue();
+    if (value->IsArray()) {
+        auto list = Data::array();
+        const int length = value->GetArrayLength();
+        for (int i = 0; i < length; ++i) list.push_back(script_data(value->GetValue(i), depth + 1));
+        return list;
+    }
+    if (!value->IsObject() || value->IsFunction()) throw std::runtime_error("Invalid script value");
+    std::vector<CefString> keys;
+    value->GetKeys(keys);
+    auto result = Data::object();
+    for (const auto& key : keys) {
+        auto item = value->GetValue(key);
+        if (item && !item->IsUndefined()) result[key.ToString()] = script_data(item, depth + 1);
+    }
+    return result;
+}
+
+CefRefPtr<CefV8Value> script_value(const Data& data) {
+    if (data.is_null()) return CefV8Value::CreateNull();
+    if (data.is_boolean()) return CefV8Value::CreateBool(data.get<bool>());
+    if (data.is_number()) return CefV8Value::CreateDouble(data.get<double>());
+    if (data.is_string()) return CefV8Value::CreateString(data.get_ref<const std::string&>());
+    if (data.is_array()) {
+        auto list = CefV8Value::CreateArray(static_cast<int>(data.size()));
+        int i = 0;
+        for (const auto& item : data) list->SetValue(i++, script_value(item));
+        return list;
+    }
+    auto obj = CefV8Value::CreateObject(nullptr, nullptr);
+    for (const auto& [key, value] : data.items())
+        obj->SetValue(key, script_value(value), V8_PROPERTY_ATTRIBUTE_NONE);
+    return obj;
 }
 
 std::string join_names(const std::vector<std::string>& functions) {
@@ -143,6 +189,7 @@ bool from_v8(const CefRefPtr<CefV8Value>& value, Value& out) {
 }  // namespace
 
 CefRefPtr<CefV8Value> to_v8(const Reflection::Value& value) {
+    if (auto* data = value.get_if<ScriptData>()) return script_value(data->value);
     if (value.is_void()) {
         return CefV8Value::CreateUndefined();
     }
@@ -175,6 +222,7 @@ struct PageBridge {
     std::string url;
     std::set<std::string> functions;
     RpcEndpoint rpc = nullptr;
+    bool editor = false;
 };
 
 std::mutex bridge_mutex;
@@ -228,6 +276,23 @@ class DynamicV8Handler final : public CefV8Handler {
         }
         if (function_name == kListFunctionName && !page->functions.empty()) {
             retval = CefV8Value::CreateString(join_names(available_functions(*page)));
+            return true;
+        }
+        if (function_name == kReflection && page->editor) {
+            try {
+                if (arguments.size() != 2 || !arguments[0]->IsString() || !arguments[1]->IsObject())
+                    throw std::runtime_error("Expected reflection operation and parameters");
+                auto op = arguments[0]->GetStringValue().ToString();
+                auto params = script_data(arguments[1]);
+                if (!binding_) binding_ = std::make_shared<EditorReflection>(editor_reflection());
+                retval = CefV8Value::CreatePromise();
+                if (!retval) throw std::runtime_error("Cannot create reflection promise");
+                dispatch_async_script_task([binding = binding_, op = std::move(op), params = std::move(params)] {
+                    return CallResult(Value(ScriptData{(*binding)(op, params)}));
+                }, retval);
+            } catch (const std::exception& e) {
+                exception = e.what();
+            }
             return true;
         }
         if (!page->functions.contains(function_name)) {
@@ -316,6 +381,7 @@ class DynamicV8Handler final : public CefV8Handler {
     }
 
    private:
+    std::shared_ptr<EditorReflection> binding_;
     IMPLEMENT_REFCOUNTING(DynamicV8Handler);
 };
 
@@ -341,6 +407,7 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
     std::set<std::string> wanted(functions.begin(), functions.end());
     if (!page->functions.empty()) wanted.insert(kListFunctionName);
     if (page->rpc) wanted.insert(kRpcEndpoint);
+    if (page->editor) wanted.insert(kReflection);
 
     std::vector<CefString> existing;
     bridge->GetKeys(existing);
@@ -352,6 +419,8 @@ void sync_context(const CefRefPtr<CefV8Context>& context) {
 
     CefRefPtr<CefV8Handler> handler = new DynamicV8Handler();
     for (const auto& function : wanted) {
+        // Registry refreshes must not invalidate a document's live object references.
+        if (function == kReflection && bridge->HasValue(function)) continue;
         bridge->SetValue(function, CefV8Value::CreateFunction(function, handler),
                          V8_PROPERTY_ATTRIBUTE_NONE);
     }
@@ -471,10 +540,10 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
 
 }  // namespace
 
-void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc) {
+void configure_page_bridge(std::string entry, std::set<std::string> functions, RpcEndpoint rpc, bool editor) {
     auto url = local_path_to_url(entry);
     std::lock_guard lock(bridge_mutex);
-    policy = std::make_shared<const PageBridge>(PageBridge{std::move(url), std::move(functions), rpc});
+    policy = std::make_shared<const PageBridge>(PageBridge{std::move(url), std::move(functions), rpc, editor});
 }
 
 void refresh_dynamic_functions_now() {

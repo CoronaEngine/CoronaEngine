@@ -22,8 +22,7 @@ using RequestId = std::uint64_t;
 // so an unload/re-register cannot redirect a queued request to another function.
 struct Request {
     RequestId id;
-    FunctionId function;
-    Arguments arguments;
+    std::function<CallResult()> task;
 };
 
 struct Reply {
@@ -79,9 +78,13 @@ void drain() {
             requests.pop_front();
         }
 
-        auto result = runtime_registry().invoke(request.function, request.arguments, {Access::Api});
-
-        post_script_result(request.id, std::move(result));
+        try {
+            post_script_result(request.id, request.task());
+        } catch (const std::exception& e) {
+            post_script_result(request.id, {ErrorCode::Exception, e.what(), {}});
+        } catch (...) {
+            post_script_result(request.id, {ErrorCode::Exception, "Script call failed", {}});
+        }
     }
 }
 }  // namespace
@@ -120,6 +123,12 @@ std::uint64_t reserve_script_reply(CefRefPtr<CefV8Value> promise) {
 }
 
 void dispatch_async_script_call(FunctionId function, Arguments args, CefRefPtr<CefV8Value> promise) {
+    dispatch_async_script_task([function, args = std::move(args)] {
+        return runtime_registry().invoke(function, args, {Access::Api});
+    }, promise);
+}
+
+void dispatch_async_script_task(std::function<CallResult()> task, CefRefPtr<CefV8Value> promise) {
     const auto id = reserve_script_reply(promise);
     if (!id) return;
     std::unique_lock lock(mutex);
@@ -130,7 +139,7 @@ void dispatch_async_script_call(FunctionId function, Arguments args, CefRefPtr<C
         return;
     }
     try {
-        requests.push_back({id, function, std::move(args)});
+        requests.push_back({id, std::move(task)});
         if (running) return;
         running = Concurrency::ThreadPool::instance().submit_void(Concurrency::TaskClass::Background, &drain);
         if (running) return;

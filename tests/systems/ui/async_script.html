@@ -24,6 +24,12 @@ async function exercise() {
         check(ids.every((id, i) => id === i + 1), 'mismatched reply');
         await rejected(work(-1), 'native error');
         await rejected(work(() => 0), 'unsupported type');
+        const reflect = coronaNative.__reflection;
+        const schema = await reflect('describe', {});
+        check(!schema.functions.work && schema.functions['scene.revision'].returnType === 'uint64', 'reflection scope');
+        const [revision] = await reflect('batch', {calls: [{op: 'invoke', name: 'scene.revision', args: []}]});
+        check(revision.$int === '18446744073709551615', 'rounded integer');
+        await rejected(reflect('invoke', {name: 'work', args: [99]}), 'unavailable');
         await hold(101);
         location.reload();
     } else {

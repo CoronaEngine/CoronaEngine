@@ -222,9 +222,11 @@ if(NOT Python_BASE_PREFIX)
         "[tests/sdk] SdkProjectServiceTests needs Python_BASE_PREFIX (corona_python.cmake) to point "
         "the embedded interpreter at its standard library")
 endif()
-add_executable(corona_sdk_project_service_tests test_project_service_e2e.cpp)
+add_executable(corona_sdk_project_service_tests test_project_service_e2e.cpp
+    ${PROJECT_SOURCE_DIR}/src/host/html/editor_reflection.cpp)
 target_include_directories(corona_sdk_project_service_tests PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_sdk_project_service_tests PRIVATE
+    corona::reflection
     corona::scene_bridge
     corona::sdk_full
     CoronaEngine

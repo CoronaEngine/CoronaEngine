@@ -82,6 +82,7 @@ int main(int argc, char** argv) {
     using namespace Corona;
     if (auto rc = Html::initialize_for_process(argc, argv)) return *rc;
     Reflection::Registration batch{Reflection::Access::Api};
+    batch.function("scene.revision", +[] { return UINT64_MAX; });
     batch.function("work", &work).param("id").meta("js.async", true);
     batch.function("nextPage", +[]() -> Number { return ++page; });
     batch.function("started", +[](Number id) { return blocked == id; }).param("id");
@@ -97,7 +98,7 @@ int main(int argc, char** argv) {
     auto service = Html::create_html_service();
     if (!registration.ok() || !service->start()) return 1;
     // A real local document can reload the same URL with a fresh V8 context.
-    Html::configure_page_bridge(ASYNC_SCRIPT_PAGE, {"work", "nextPage", "started", "report", "fail"});
+    Html::configure_page_bridge(ASYNC_SCRIPT_PAGE, {"work", "nextPage", "started", "report", "fail"}, nullptr, true);
     if (argc == 2 && std::string_view(argv[1]) == "--concurrent-views") return concurrent_views(*service);
     auto view = service->create_view({.url = ASYNC_SCRIPT_PAGE, .width = 64, .height = 64});
     for (int step = 1; step <= 3 && view && !failed; ++step) {

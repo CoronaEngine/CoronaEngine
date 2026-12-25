@@ -142,7 +142,7 @@ window.addEventListener('DOMContentLoaded', () => {
   console.log('DEFAULT:' + (coronaNative.sum(5, null) === 15 && coronaNative.sum(5, undefined) === 15));
   console.log('HIDDEN:' + (!coronaNative.__functions().includes('internalOnly') && !coronaNative.internalOnly));
   console.log('PLAYER:' + (!coronaNative['editor.create_panel'] && !coronaNative['editor.pick_path']));
-  console.log('LIMITED:' + (!coronaNative.scriptOnly && !coronaNative.__functions().includes('scriptOnly') && !coronaNative.__rpcEndpoint));
+  console.log('LIMITED:' + (!coronaNative.scriptOnly && !coronaNative.__functions().includes('scriptOnly') && !coronaNative.__rpcEndpoint && !coronaNative.__reflection));
   const frame = document.createElement('iframe');
   frame.onload = () => {
     console.log('FRAME:' + !frame.contentWindow.coronaNative);

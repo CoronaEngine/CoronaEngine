@@ -43,7 +43,8 @@ bool register_presentation_modules(std::string* error, [[maybe_unused]] bool edi
     std::error_code ec;
     if (std::filesystem::is_regular_file(path, ec)) entry = Utils::path_to_utf8(path);
     std::set<std::string> native;
-    if (editor && GameLaunch::game_project_directory().empty()) {
+    const bool editor_page = editor && GameLaunch::game_project_directory().empty();
+    if (editor_page) {
         native = {
             "editor.pick_path",
             "actor.info", "actor.set_materials", "actor.animation_state", "actor.play_animation",
@@ -56,7 +57,7 @@ bool register_presentation_modules(std::string* error, [[maybe_unused]] bool edi
     }
     Html::configure_page_bridge(entry, std::move(native), [] {
         return GameLaunch::environment("CORONA_UI_RPC");
-    });
+    }, editor_page);
 #endif
     if (!Html::register_engine_module(Html::create_html_service(), std::move(entry))) {
         if (error) *error = "HTML host module registration failed";
