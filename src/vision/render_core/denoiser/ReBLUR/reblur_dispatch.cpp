@@ -25,6 +25,7 @@ reblur_cpu::ReblurSettings method_settings(const Settings &settings) {
     reblur_cpu::ReblurSettings result{};
     result.maxAccumulatedFrameNum = static_cast<uint>(std::clamp(settings.max_history, 0.f, 63.f));
     result.maxFastAccumulatedFrameNum = static_cast<uint>(std::clamp(settings.fast_history, 0.f, 63.f));
+    result.responsiveAccumulationRoughnessThreshold = settings.responsive_roughness;
     result.maxStabilizedFrameNum = settings.stabilization <= 0.f ? 0u :
         static_cast<uint>(std::clamp(std::round(settings.stabilization / std::max(1.f - settings.stabilization, 1e-6f)), 0.f, 63.f));
     result.historyFixFrameNum = static_cast<uint>(std::clamp(settings.history_fix_frames, 0.f, 3.f));
@@ -58,7 +59,8 @@ struct Storage {
 struct Resources {
     reblur_cpu::Instance *instance{};
     uint2 size{};
-    std::array<uint, 3> frames{UINT32_MAX, UINT32_MAX, UINT32_MAX};
+    uint layer_count{};
+    std::array<uint, 4> frames{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
     float plane1_pack_range{};
     std::vector<Storage> permanent, transient;
     Storage motion, normal, view_z, disocclusion, input_d, input_s, output_d, output_s;
@@ -197,12 +199,16 @@ struct ReblurDispatcher::Impl {
                  << ',' << prepass_probe_pixel.y << "],\"probeCoordinateSlot\":23,\"probeMarkerSlot\":22";
         meta << "}\n";
     }
-    std::shared_ptr<Resources> allocate_resources(uint2 size, bool independent = false, bool shared_io = false) {
+    std::shared_ptr<Resources> allocate_resources(uint2 size, uint layer_count, bool shared_io = false) {
         auto r = std::make_shared<Resources>(); r->size = size;
         r->zeros.resize(size_t(size.x)*size.y*8u);
-        const reblur_cpu::DenoiserDesc denoisers[]{{0u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR},
-            {1u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}, {2u, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR}};
-        reblur_cpu::InstanceCreationDesc creation{}; creation.denoisers = denoisers; creation.denoisersNum = independent ? 1u : 3u;
+        r->layer_count = layer_count;
+        std::array<reblur_cpu::DenoiserDesc, 4> denoisers{};
+        for (uint i = 0; i < layer_count; ++i)
+            denoisers[i] = {i, reblur_cpu::Denoiser::REBLUR_DIFFUSE_SPECULAR};
+        reblur_cpu::InstanceCreationDesc creation{};
+        creation.denoisers = denoisers.data();
+        creation.denoisersNum = layer_count;
         check_edsl(reblur_cpu::CreateInstance(creation, r->instance), "CreateInstance");
         const auto &desc = reblur_cpu::GetInstanceDesc(*r->instance);
         auto pool = [&](const reblur_cpu::TextureDesc *textures, uint count, std::vector<Storage> &result) {
@@ -243,16 +249,17 @@ struct ReblurDispatcher::Impl {
         }
         return r;
     }
-    Resources &prepare(uint2 size, bool shared_io) {
-        if (!resources || resources->size.x != size.x || resources->size.y != size.y || resources->shared_io != shared_io)
-            resources = allocate_resources(size, false, shared_io);
+    Resources &prepare(uint2 size, bool shared_io, uint layer_count) {
+        if (!resources || resources->size.x != size.x || resources->size.y != size.y || resources->shared_io != shared_io ||
+            resources->layer_count != layer_count)
+            resources = allocate_resources(size, layer_count, shared_io);
         return *resources;
     }
     std::shared_ptr<Resources> prepare_replay(uint2 size, uint layer) {
         require_edsl(layer < replay_resources.size() && size.x && size.y &&
             size.x <= UINT16_MAX && size.y <= UINT16_MAX, "invalid replay plane/resolution");
         auto &r = replay_resources[layer];
-        if (!r || r->size.x != size.x || r->size.y != size.y) r = allocate_resources(size, true);
+        if (!r || r->size.x != size.x || r->size.y != size.y) r = allocate_resources(size, 1u);
         return r;
     }
     static Storage &resolve(Resources &r, const reblur_cpu::ResourceDesc &resource, uint deferred_layer = 2u) {
@@ -413,7 +420,7 @@ struct ReblurDispatcher::Impl {
     }
     CommandBatch dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
                           const ReblurDispatcher::PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
-                          const edsl::RestirComposeParam *restir) {
+                          const edsl::RestirComposeParam *restir, uint layer_count) {
         require_edsl(!compact_guide_cache || bool(prepare_and_pack), "compact guide cache requires a fused preparation command");
         require_edsl(!restir || (layer == restir->layer && compact_guide_cache && !composition), "invalid ReSTIR plane composition");
         require_edsl(!composition || compact_guide_cache, "composing Unpack requires compact guide cache");
@@ -427,7 +434,7 @@ struct ReblurDispatcher::Impl {
                     "batched Unpack supports dispatch/core profiling; filter ranges require one Unpack per Pack");
             }
         }
-        require_edsl(layer < 3u && p.size.x && p.size.y && p.size.x <= UINT16_MAX && p.size.y <= UINT16_MAX, "invalid layer/resolution");
+        require_edsl(layer < layer_count && layer_count <= 4u && p.size.x && p.size.y && p.size.x <= UINT16_MAX && p.size.y <= UINT16_MAX, "invalid layer/resolution");
         require_edsl(std::isfinite(camera.denoising_range) && camera.denoising_range > 0.f, "invalid denoising range");
         // Reconstruction consumes IN and writes TMP2. PrePass can then store
         // TEMP1 (OUT) in the retired IN images. Without specular PrePass,
@@ -439,7 +446,7 @@ struct ReblurDispatcher::Impl {
             method.specularPrepassBlurRadius > 0.f &&
             snapshot_directory.empty() && !ta_probe_enabled && !ts_probe_enabled &&
             !hf_probe_enabled && !hrd_probe_enabled && !prepass_probe_enabled;
-        auto &r = prepare(p.size, shared_io);
+        auto &r = prepare(p.size, shared_io, layer_count);
         const bool layered_batch = defer_unpack && composition->layer_count == 3u;
         const uint deferred_layer = layered_batch ? layer : 2u;
         if (layered_batch && r.deferred_d[0].size.x == 0u) {
@@ -627,8 +634,8 @@ void ReblurDispatcher::reset_history() noexcept {
 }
 CommandBatch ReblurDispatcher::dispatch(FilterParam p, const NativeCameraParams &camera, uint layer, const Settings &settings, bool reset,
                                  const PackCommand &prepare_and_pack, const edsl::ComposeParam *composition, bool defer_unpack,
-                                 const edsl::RestirComposeParam *restir) {
-    return impl_->dispatch(p, camera, layer, settings, reset, prepare_and_pack, composition, defer_unpack, restir);
+                                 const edsl::RestirComposeParam *restir, uint layer_count) {
+    return impl_->dispatch(p, camera, layer, settings, reset, prepare_and_pack, composition, defer_unpack, restir, layer_count);
 }
 CommandBatch ReblurDispatcher::upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedReblurInputs> inputs) {
     return impl_->upload_replay_inputs(size, layer, std::move(inputs));

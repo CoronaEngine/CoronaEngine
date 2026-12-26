@@ -54,6 +54,7 @@ struct Settings {
     float lobe_fraction{0.15f}, roughness_fraction{0.15f};
     float plane_sensitivity{0.02f}, min_hit_weight{0.1f};
     float stabilization{63.f / 64.f}, antilag_sigma{4.f}, antilag_sensitivity{3.f};
+    float responsive_roughness{};
     uint anti_firefly{1u};
     HitDistanceReconstructionMode reconstruction{HitDistanceReconstructionMode::AREA_5X5};
 };
@@ -106,7 +107,7 @@ class ReblurFilter {
         ocarina::GpuByteBuffer history;
         uint frame{InvalidUI32};
     };
-    std::array<Layer, 3> layers_;
+    std::array<Layer, 4> layers_;
     ocarina::GpuByteBuffer guide_;
     ocarina::GpuByteBuffer history_;
     std::array<ocarina::GpuBuffer<half4>, 2> diffuse_, specular_;

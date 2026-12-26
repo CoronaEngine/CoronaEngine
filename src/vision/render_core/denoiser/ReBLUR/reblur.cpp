@@ -44,6 +44,19 @@ void update_native_camera(NativeCameraParams &camera, const float4x4 &world_to_r
     }
     camera.frame_delta_ms = frame_delta_ms > 0. ? static_cast<float>(frame_delta_ms) : 1000.f / 60.f;
 }
+
+Settings frame_settings(Settings settings, const FilterParam &p, bool restir) {
+    // Translation separates reflected motion from surface motion. Keep the
+    // long history, but let its luminance bounds and stabilization catch up.
+    if (restir && p.history_valid && p.camera != p.prev_camera) {
+        settings.responsive_roughness = .5f;
+        // Equal frame counts disable fast history in the scheduler.
+        if (static_cast<uint>(settings.fast_history) < static_cast<uint>(settings.max_history))
+            settings.fast_history = std::min(settings.fast_history, 2.f);
+        settings.stabilization = std::min(settings.stabilization, 4.f / 5.f);
+    }
+    return settings;
+}
 #endif
 Settings read_settings(const DataWrap &data, Settings s) {
     auto read = [&](const char *key, float current, float low, float high) {
@@ -74,21 +87,39 @@ Settings read_settings(const DataWrap &data, Settings s) {
     return s;
 }
 }
-ReBLUR::ReBLUR(const DenoiserDesc &desc) : Denoiser(desc) {
-    scene_settings_ = read_settings(desc.parameter_set().data(), Settings{});
-    filter_->settings = scene_settings_;
+ReBLUR::ReBLUR(const DenoiserDesc &desc) : Denoiser(desc), scene_settings_(desc.parameter_set().data()) {
+    apply_settings(DataWrap::object());
+}
+void ReBLUR::apply_settings(const DataWrap &overrides) {
+    auto configure = [&](Settings defaults) {
+        return read_settings(overrides, read_settings(scene_settings_, defaults));
+    };
+    filter_->settings = configure({});
+    // A direct sample has a much tighter footprint than a reused GI path.
+    // Apply the scene and live overrides last, including explicit zero radii.
+    Settings gi;
+    gi.diffuse_prepass = 5.f; gi.specular_prepass = 10.f;
+    gi.min_radius = .7f; gi.max_radius = 12.f;
+    gi.plane_sensitivity = .006f; gi.min_hit_weight = .05f;
+    gi.fast_history = 8.f;
+    indirect_settings_ = configure(gi);
+    Settings di;
+    di.diffuse_prepass = 2.f; di.specular_prepass = 4.f;
+    di.min_radius = .5f; di.max_radius = 7.f;
+    di.plane_sensitivity = .004f; di.min_hit_weight = .03f;
+    di.fast_history = 5.f; di.max_history = 30.f;
+    direct_settings_ = configure(di);
 }
 bool ReBLUR::set_reblur_settings(const DataWrap& data) noexcept {
     if (settings_override_ == data) return false;
     if (!data.is_object()) return false;
-    filter_->settings = read_settings(data, scene_settings_);
+    apply_settings(data);
     settings_override_ = data;
     filter_->reset();
     frame_ = InvalidUI32;
     return true;
 }
-DataWrap ReBLUR::reblur_settings() const {
-    const auto &s = filter_->settings;
+static DataWrap settings_data(const Settings &s) {
     return DataWrap{{"max_history", s.max_history}, {"fast_history", s.fast_history},
         {"history_fix_frames", s.history_fix_frames}, {"history_fix_stride", s.history_fix_stride},
         {"diffuse_prepass", s.diffuse_prepass}, {"specular_prepass", s.specular_prepass},
@@ -98,6 +129,12 @@ DataWrap ReBLUR::reblur_settings() const {
         {"stabilization", s.stabilization}, {"antilag_sigma", s.antilag_sigma},
         {"antilag_sensitivity", s.antilag_sensitivity}, {"anti_firefly", bool(s.anti_firefly)},
         {"reconstruction", static_cast<uint>(s.reconstruction)}};
+}
+DataWrap ReBLUR::reblur_settings() const {
+    if (!restir_layers_) return settings_data(filter_->settings);
+    auto settings = settings_data(indirect_settings_);
+    if (restir_layers_ > StablePlaneCount) settings["direct"] = settings_data(direct_settings_);
+    return settings;
 }
 void ReBLUR::prepare() noexcept {
     update_resolution(frame_buffer().raytracing_resolution());
@@ -172,13 +209,23 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
 #endif
         };
         auto publish_prefix = [&](const auto &planes) {
+            Uint selected = p.prepared_plane;
+            Bool absent = false;
+            // The DI signal owns a history, but follows Build's dominant receiver.
+            // The low bits of header.w survive packing in the second word.
+            $if(selected == StablePlaneCount) {
+                Uint receiver = p.prepared_headers.read(i).y & 3u;
+                absent = receiver == 3u;
+                selected = select(absent, 0u, receiver);
+            };
             auto guide = restir_gi::load_pt_reblur_guide(planes,
                 restir_gi::PrefixHeaders{p.prepared_headers}, p.prepared_motion_y,
-                Uint2{dispatch_idx().xy()}, Uint2{p.size}, Uint{p.prepared_plane}, [&](const Uint &instance) -> Uint {
+                Uint2{dispatch_idx().xy()}, Uint2{p.size}, selected, [&](const Uint &instance) -> Uint {
                     // Only the full diagnostic guide stores material identity.
                     if constexpr (compact) return Uint{0u};
                     else return pipeline()->geometry().data()->instances().read(instance).mat_id;
                 });
+            $if(absent) { guide.identity.w = 0u; };
             publish_guide(guide);
         };
         // Select the fused GI kernel on the host so it contains no material
@@ -407,7 +454,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
     const auto &prefix = input.prepared_reblur_prefix;
     gp.prepared = uint(input.prepared_reblur_guides.size() != 0u);
     if (prefix.size() != 0u) {
-        if (prefix.size() == size_t(gp.size.x) * gp.size.y * input.layer_count * sizeof(ReSTIRGICompactPrefix)) {
+        if (prefix.size() == size_t(gp.size.x) * gp.size.y * StablePlaneCount * sizeof(ReSTIRGICompactPrefix)) {
             gp.prepared = PreparedCompactPrefix;
             gp.compact_prefix = prefix.view_as<ReSTIRGICompactPrefix>().descriptor();
         } else {
@@ -483,7 +530,8 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
             reblur_option_enabled("REBLUR_COMPOSE_IN_UNPACK") &&
             input.channel_kind == RealTimeDenoiseInput::ChannelKind::DirectIndirect;
         edsl::RestirComposeParam plane;
-        const bool restir = can_compose && gp.prepared >= PreparedPrefix && input.layer_count == StablePlaneCount &&
+        const bool restir = can_compose && gp.prepared >= PreparedPrefix &&
+            (input.layer_count == StablePlaneCount || input.layer_count == StablePlaneCount + 1u) &&
             input.prepared_reblur_bypass.size() == pixels;
         if (restir) {
             plane.bypass = input.prepared_reblur_bypass.descriptor();
@@ -509,8 +557,12 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
                 compose = &composition;
             }
         }
-        ret << dispatcher_->dispatch(p, native_camera_, input.layer_index, filter_->settings, p.history_valid == 0u,
-                               prepare_and_pack, compose, compose && defer_unpack, restir ? &plane : nullptr);
+        restir_layers_ = prefix.size() ? input.layer_count : 0u;
+        const auto &base = !restir_layers_ ? filter_->settings :
+            input.layer_index == StablePlaneCount ? direct_settings_ : indirect_settings_;
+        const auto settings = frame_settings(base, p, prefix.size() != 0u);
+        ret << dispatcher_->dispatch(p, native_camera_, input.layer_index, settings, p.history_valid == 0u,
+                               prepare_and_pack, compose, compose && defer_unpack, restir ? &plane : nullptr, input.layer_count);
         input.composed_lobe_output = (restir || compose) && input.layer_index + 1u == input.layer_count;
     } else
 #endif

@@ -41,7 +41,7 @@ void ReblurFilter::prepare(Device &device, uint2 size, uint layer_count) {
         history_ = device.create_byte_buffer(n * sizeof(TemporalData), "REBLUR current history SOA");
         for (auto &layer : layers_) { layer.guide = {}; layer.history = {}; }
     }
-    for (uint l = 0; l < std::min(layer_count, 3u); ++l) {
+    for (uint l = 0; l < std::min(layer_count, uint(layers_.size())); ++l) {
         if (layers_[l].guide.size() == n * sizeof(GeometryHistory)) continue;
         layers_[l].guide = device.create_byte_buffer(n * sizeof(GeometryHistory), "REBLUR layer geometry SOA");
         layers_[l].history = device.create_byte_buffer(n * sizeof(PersistentHistory), "REBLUR layer history SOA");

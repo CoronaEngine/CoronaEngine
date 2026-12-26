@@ -79,6 +79,12 @@ int main() {
         check(expected);
         check(expected);
         if (parent != f.filter.settings) throw std::runtime_error("Context read changed the denoiser settings");
+        f.filter.settings["direct"] = {{"max_radius", 7.f}};
+        auto split = expected;
+        split["policy"] = "split-stable-planes-v1";
+        split["direct"] = f.filter.settings["direct"];
+        check(split);
+        check(split);
     }
     for (auto *node : {&f.di, &f.gi, &f.filter}) {
         node->active = false;
@@ -97,6 +103,106 @@ int main() {
 '''.replace('__REQUESTED__', requested).replace('__GETTER__', getter.replace(' override', '', 1))
     compile_run(program.replace('__PLANE_COUNT__', plane_count), 'shared-reblur-settings',
                 [ROOT / 'third_party/nlohmann_json/single_include'])
+
+
+def test_split_reblur_defaults_and_overrides():
+    reblur = INTEGRATOR.parent / 'denoiser/ReBLUR'
+
+    def extract(file, token):
+        return ''.join(body((reblur / file).read_text(encoding='utf-8-sig'), token))
+
+    program = r'''
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <nlohmann/json.hpp>
+using DataWrap = nlohmann::json;
+using uint = unsigned;
+''' + extract('params.h', 'enum class HitDistanceReconstructionMode') + ';\n' + (
+        extract('filter.h', 'struct Settings {') + ';\n' +
+        extract('reblur.cpp', 'Settings read_settings(')
+    ) + r'''
+struct ReBLUR {
+    struct Filter { Settings settings; } filter;
+    Filter *filter_ = &filter;
+    Settings indirect_settings_, direct_settings_;
+    DataWrap scene_settings_ = DataWrap::object();
+    void apply_settings(const DataWrap &);
+};
+''' + extract('reblur.cpp', 'void ReBLUR::apply_settings(') + r'''
+int main() {
+    ReBLUR r;
+    r.apply_settings(DataWrap::object());
+    if (r.filter.settings.max_radius != 30 || r.indirect_settings_.max_radius != 12 ||
+        r.direct_settings_.max_radius != 7 || r.direct_settings_.max_history != 30) return 1;
+    r.scene_settings_ = {{"max_radius", 30}, {"diffuse_prepass", 0}};
+    r.apply_settings({{"specular_prepass", 0}, {"max_history", 3}});
+    for (auto s : {r.filter.settings, r.indirect_settings_, r.direct_settings_}) {
+        if (s.max_radius != 30 || s.diffuse_prepass || s.specular_prepass ||
+            s.fast_history != 3 || s.max_history != 3) return 2;
+    }
+    r.apply_settings(DataWrap::object());
+    if (r.indirect_settings_.specular_prepass != 10 || r.direct_settings_.specular_prepass != 4) return 3;
+    std::cout << "PASS split ReBLUR settings and explicit overrides\n";
+}
+'''
+    compile_run(program, 'split-reblur-settings', [ROOT / 'third_party/nlohmann_json/single_include'])
+
+
+def test_shared_reblur_translation_history():
+    reblur = INTEGRATOR.parent / 'denoiser/ReBLUR'
+
+    def extract(file, token):
+        return ''.join(body((reblur / file).read_text(encoding='utf-8-sig'), token))
+
+    production = '\n'.join([
+        extract('params.h', 'enum class HitDistanceReconstructionMode') + ';',
+        extract('filter.h', 'struct Settings {') + ';',
+        extract('reblur.cpp', 'Settings frame_settings('),
+        extract('reblur_dispatch.cpp', 'reblur_cpu::ReblurSettings method_settings('),
+    ])
+    program = r'''
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <iostream>
+#include "ReblurScheduler.h"
+using uint = unsigned;
+struct FilterParam {
+    std::array<float, 3> camera{}, prev_camera{};
+    uint history_valid = 1;
+};
+''' + production + r'''
+int main() {
+    Settings base;
+    FilterParam p;
+    auto run = [&](bool restir = true) { return method_settings(frame_settings(base, p, restir)); };
+    auto unchanged = [&](auto s) {
+        return s.maxFastAccumulatedFrameNum == 6 && s.maxStabilizedFrameNum == 63 &&
+               s.responsiveAccumulationRoughnessThreshold == 0.f;
+    };
+    p.camera[0] = .01f;
+    auto moving = run();
+    if (moving.maxAccumulatedFrameNum != 50 || moving.maxFastAccumulatedFrameNum != 2 ||
+        moving.maxStabilizedFrameNum != 4 || moving.responsiveAccumulationRoughnessThreshold != .5f) return 1;
+    if (!unchanged(run(false))) return 2;
+    p.history_valid = 0;
+    if (!unchanged(run())) return 3;
+    p.history_valid = 1;
+    p.prev_camera = p.camera;
+    if (!unchanged(run())) return 4;
+    p.camera[2] = -.25f;
+    base.fast_history = 1.f;
+    base.stabilization = 0.f;
+    if (run().maxFastAccumulatedFrameNum != 1 || run().maxStabilizedFrameNum != 0) return 5;
+    base.fast_history = base.max_history;
+    if (run().maxFastAccumulatedFrameNum != run().maxAccumulatedFrameNum) return 6;
+    base.max_history += .5f;
+    if (run().maxFastAccumulatedFrameNum != run().maxAccumulatedFrameNum) return 7;
+    std::cout << "PASS ReSTIR translation, reset, stop and history overrides\n";
+}
+'''
+    compile_run(program, 'shared-reblur-translation', [reblur / 'scheduler/include'])
 
 
 def test_shared_reblur_signals():
@@ -130,6 +236,8 @@ def test_shared_reblur_signals():
 #define $if if
 using Float = float;
 using Bool = bool;
+constexpr unsigned StablePlaneCount = 3;
+float select(bool cond, float a, float b) { return cond ? a : b; }
 using Uint = unsigned;
 using uint = unsigned;
 using std::abs;
@@ -141,13 +249,14 @@ Float3 make_float3(float v) { return {v,v,v}; }
 using Bool3 = std::array<bool, 3>;
 Bool3 operator!=(Float3 a, Float3 b) { return {a.x!=b.x,a.y!=b.y,a.z!=b.z}; }
 bool any(Bool3 v) { return v[0] || v[1] || v[2]; }
+Float4 make_float4(float v) { return {v,v,v,v}; }
 Float4 make_float4(Float3 v, float w) { return {v.x,v.y,v.z,w}; }
 Float3 operator+(Float3 a, Float3 b) { return {a.x+b.x,a.y+b.y,a.z+b.z}; }
 Float3 &operator+=(Float3 &a, Float3 b) { return a = a + b; }
 Float3 operator*(Float3 a, float b) { return {a.x*b,a.y*b,a.z*b}; }
 float dot(Float3 a, Float3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
 template<typename T> struct GpuBuffer {
-    std::array<T, 3> values{};
+    std::array<T, 4> values{};
     mutable Uint reads{};
     Uint writes{};
     T read(Uint i) const { ++reads; return values.at(i); }
@@ -218,13 +327,18 @@ void check_composition() {
     p.diffuse0.write(0, {2,0,0,0}); p.specular0.write(0, {4,0,0,0});
     p.diffuse1.write(0, {0,8,0,0}); p.specular1.write(0, {0,16,0,0});
     p.diffuse2.write(0, {0,0,32,0}); p.specular2.write(0, {0,0,64,0});
+    p.direct_diffuse.write(0, {1,0,0,0}); p.direct_specular.write(0, {0,1,0,0});
     // Invalid and queued slots can still contain radiance from an earlier frame.
     for (auto absent : {restir_gi::PrefixInvalid, restir_gi::PrefixQueued}) {
         for (Uint mask = 0; mask < 4; ++mask) {
             p.headers.write(0, restir_gi::pack_prefix_header(
                 uint4{5u, (mask & 1u) ? 7u : absent, (mask & 2u) ? 9u : absent, 0u}));
-            compose_pixel(p);
-            expect(p.output.read(0), {7, (mask & 1u) ? 25.f : 1.f, (mask & 2u) ? 97.f : 1.f, 1});
+            for (uint split : {0u, 1u}) {
+                p.split = split;
+                compose_pixel(p);
+                expect(p.output.read(0), {7.f + split, ((mask & 1u) ? 25.f : 1.f) + split,
+                                          (mask & 2u) ? 97.f : 1.f, 1});
+            }
         }
     }
 }
@@ -264,7 +378,7 @@ void check_aux() {
         }
     }
 }
-void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f, Float4 bypass = {2,4,6,0}) {
+void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f, Float4 bypass = {2,4,6,0}, bool split = false) {
     const Uint index = 0;
     struct { Uint denoiser_di_active; float denoiser_di_factor, denoiser_gi_factor; } param{shared, .5f, gi_factor};
     auto prefix_aux = [&](Uint) {
@@ -289,7 +403,12 @@ void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f,
     if (calls != 1) throw std::runtime_error("missing DI shading or bypass");
     for (Uint plane = 0; plane < 3; ++plane) {
         Float4 d{}, s{};
-        if (plane == dominant && shared) {
+        if (plane == dominant && shared && split) {
+            if (shaded) {
+                d = {gi_factor,0,0,2};
+                s = {0,3.f*gi_factor,0,2};
+            }
+        } else if (plane == dominant && shared) {
             d = shaded ? Float4{4,0,0,3} : Float4{2,0,0,4};
             s = shaded ? Float4{0,12,0,5} : Float4{0,6,0,8};
         } else if (plane == dominant && shaded) {
@@ -298,6 +417,11 @@ void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f,
         }
         expect(diffuse.read(plane), d);
         expect(specular.read(plane), s);
+    }
+    if (split) {
+        const bool active = shared && dominant < StablePlaneCount;
+        expect(diffuse.read(3), active ? Float4{2,0,0,4} : Float4{});
+        expect(specular.read(3), active ? Float4{0,6,0,8} : Float4{});
     }
     const Uint accesses = shared && (gi_factor != 1.f || bypass.x || bypass.y || bypass.z);
     if (restir_gi_prefix_stable_.reads != accesses || restir_gi_prefix_stable_.writes != accesses)
@@ -324,6 +448,8 @@ int main() {
         check_final(plane, true, true);
         check_final(plane, false, true); // no eligible GI reservoir, DI can still shade the receiver
         check_final(plane, true, false);
+        for (bool shaded : {true, false}) for (bool active : {true, false})
+            check_final(plane, shaded, active, 2.f, {2,4,6,0}, true);
     }
     check_final(0u, false, true, 1.f, {});
     check_final(0u, false, true, .5f, {});
@@ -344,6 +470,7 @@ if __name__ == '__main__':
     try:
         test_shared_raw_radiance_policy()
         test_shared_reblur_settings()
+        test_split_reblur_defaults_and_overrides()
         test_shared_reblur_signals()
     except SkipTest as reason:
         print(reason)

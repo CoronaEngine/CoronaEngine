@@ -188,7 +188,7 @@ void emit_composing_unpack(Var<Dispatch> &p, Var<Composition> &composition) {
         if constexpr (restir) {
             // A missing branch contributes nothing. A real branch with an invalid
             // guide still needs its raw radiance, including glass and sky misses.
-            $if(composition.layer != 0u) {
+            $if(composition.layer == 1u || composition.layer == 2u) {
                 Uint4 headers = restir_gi::unpack_prefix_header(composition.headers.read(index));
                 Uint branch = select(composition.layer == 1u, headers.y, headers.z);
                 $if(branch == restir_gi::PrefixInvalid || branch == restir_gi::PrefixQueued) { $return(); };

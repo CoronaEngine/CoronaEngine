@@ -64,7 +64,10 @@ class ReBLUR : public Denoiser {
     bool fuse_guides_{true};
     bool compact_guides_{true};
 #endif
-    Settings scene_settings_;
+    DataWrap scene_settings_;
+    Settings indirect_settings_, direct_settings_;
+    uint restir_layers_{};
+    void apply_settings(const DataWrap &overrides);
     DataWrap settings_override_;
     bool enabled_{};
     uint frame_{InvalidUI32};

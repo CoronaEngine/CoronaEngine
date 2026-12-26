@@ -25,7 +25,7 @@ public:
                                          uint layer, const Settings &settings, bool reset_history = false,
                                          const PackCommand &prepare_and_pack = {},
                                          const edsl::ComposeParam *composition = nullptr, bool defer_unpack = false,
-                                         const edsl::RestirComposeParam *restir = nullptr);
+                                         const edsl::RestirComposeParam *restir = nullptr, uint layer_count = 3u);
     // Diagnostic packed-input replay: transfers are separate from the filtering GPU
     // interval, and every plane owns an independent ReBLUR instance (identifier 0).
     [[nodiscard]] CommandBatch upload_replay_inputs(uint2 size, uint layer,

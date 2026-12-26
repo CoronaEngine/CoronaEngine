@@ -26,7 +26,9 @@ namespace vision {
 struct NativeReblurComposeParam {
     Buffer<float4> bypass, output;
     Buffer<float4> diffuse0, specular0, diffuse1, specular1, diffuse2, specular2;
+    Buffer<float4> direct_diffuse, direct_specular;
     Buffer<uint2> headers;
+    uint split{};
 };
 struct ReSTIRDILobeStageParam {
     Buffer<float4> diffuse, specular, bypass;
@@ -34,7 +36,7 @@ struct ReSTIRDILobeStageParam {
 };
 }
 VISION_GPU_PARAMS(vision, NativeReblurComposeParam, bypass, output, diffuse0, specular0,
-                  diffuse1, specular1, diffuse2, specular2, headers) {};
+                  diffuse1, specular1, diffuse2, specular2, direct_diffuse, direct_specular, headers, split) {};
 VISION_GPU_PARAMS(vision, ReSTIRDILobeStageParam, diffuse, specular, bypass, factor) {};
 
 namespace vision {
@@ -154,8 +156,15 @@ public:
 
     [[nodiscard]] DataWrap reblur_context_settings() const override {
         if (!native_reblur_requested()) return DataWrap::object();
+        auto settings = denoiser_->reblur_settings();
+        if (settings.contains("direct")) {
+            auto direct = settings.at("direct");
+            settings.erase("direct");
+            return {{"policy", "split-stable-planes-v1"}, {"direct", direct},
+                    {"planes", {{"count", StablePlaneCount}, {"settings", settings}}}};
+        }
         return {{"policy", "shared-stable-planes-v1"},
-                {"planes", {{"count", StablePlaneCount}, {"settings", denoiser_->reblur_settings()}}}};
+                {"planes", {{"count", StablePlaneCount}, {"settings", settings}}}};
     }
 
     RealTimeIntegrator() = default;
@@ -331,6 +340,9 @@ public:
                 };
                 $if(headers.z != restir_gi::PrefixInvalid && headers.z != restir_gi::PrefixQueued) {
                     radiance += p.diffuse2.read(i).xyz() + p.specular2.read(i).xyz();
+                };
+                $if(p.split != 0u) {
+                    radiance += p.direct_diffuse.read(i).xyz() + p.direct_specular.read(i).xyz();
                 };
                 p.output.write(i, make_float4(radiance, 1.f));
             };
@@ -599,9 +611,11 @@ public:
             begin_denoise_timing(stream);
             const bool compose = !raw_lobes_requested(precise_lobes);
             bool composed = false;
-            for (uint layer = 0u; layer < StablePlaneCount; ++layer) {
+            const bool split = indirect_->split_native_reblur();
+            const uint layers = StablePlaneCount + uint(split);
+            for (uint layer = 0u; layer < layers; ++layer) {
                 auto gi = denoise_input(true);
-                gi.use_stable_planes = true; gi.layer_count = StablePlaneCount; gi.layer_index = layer;
+                gi.use_stable_planes = true; gi.layer_count = layers; gi.layer_index = layer;
                 gi.allow_fused_composition = compose;
                 auto d = indirect_->native_reblur_diffuse(layer), sp = indirect_->native_reblur_specular(layer);
                 gi.lobe_signals = {d, sp, d, sp};
@@ -611,7 +625,7 @@ public:
                 gi.prepared_reblur_motion_y = indirect_->native_reblur_motion_y();
                 if (!retain_raw) gi.reblur_guide_scratch = indirect_->native_reblur_guide_scratch(frame_index_);
                 static constexpr std::array<std::string_view, StablePlaneCount> names{"Plane0", "Plane1", "Plane2"};
-                submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, names[layer]);
+                submit(denoiser_->dispatch(gi), &IntegratorStageProfile::spatial_angular_ms, layer == StablePlaneCount ? "Direct" : names[layer]);
                 composed = gi.composed_lobe_output;
             }
             if (!composed) {
@@ -625,6 +639,9 @@ public:
                 p.specular1 = indirect_->native_reblur_specular(1u).descriptor();
                 p.diffuse2 = indirect_->native_reblur_diffuse(2u).descriptor();
                 p.specular2 = indirect_->native_reblur_specular(2u).descriptor();
+                p.split = uint(split);
+                p.direct_diffuse = split ? indirect_->native_reblur_diffuse(StablePlaneCount).descriptor() : p.diffuse0;
+                p.direct_specular = split ? indirect_->native_reblur_specular(StablePlaneCount).descriptor() : p.specular0;
                 submit(native_reblur_compose_(p).dispatch(pipeline()->resolution()), &IntegratorStageProfile::combine_ms);
             }
             end_denoise_timing(stream);

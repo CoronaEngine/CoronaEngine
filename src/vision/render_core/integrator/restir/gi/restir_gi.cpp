@@ -476,6 +476,7 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
     OC_INFO_FORMAT("GI signal final diagnostic: mode={}, MIS={}, fresh_guard={}, distance={}", signal_mode,
                    half_mis ? "legacy half" : "native directional cubic", half_mis ? "M nonzero" : "positive weight",
                    half_mis || mis_distance_only ? "legacy half with M guard" : "native directional cubic");
+    const bool split = split_native_reblur();
     const bool native_reblur = native_reblur_enabled();
     const bool lobes = !native_reblur && integrator()->denoiser() && integrator()->denoiser()->requires_lobe_signals();
     OC_ERROR_IF(native_reblur != bool(shade_direct), "Combined ReBLUR requires DI final shading.");
@@ -639,14 +640,27 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
             const auto output = native_reblur_storage();
             const Bool shared = param.denoiser_di_active != 0u;
             Uint plane = restir_gi::pt_prefix_aux_plane(prefix_aux(index));
+            if (split) {
+                Float scale = select(shared && plane < StablePlaneCount, param.denoiser_di_factor, 0.f);
+                auto split_di = [&](const Float4 &signal) {
+                    return restir_gi::native_reblur_half(restir_gi::native_reblur_commit(
+                        make_float4(0.f), signal.xyz() * scale, signal.w));
+                };
+                output.write(index, StablePlaneCount, split_di(direct.diffuse), split_di(direct.specular));
+            }
             // Build's dominant plane can receive DI even if Fill took a different
             // branch, terminated early, or produced no usable GI reservoir.
             $if(plane < 3u && (shaded || shared)) {
                 Float4 d = restir_gi::native_reblur_commit(output.read_diffuse(index, plane), diffuse_result, hit_distance);
                 Float4 s = restir_gi::native_reblur_commit(output.read_specular(index, plane), specular_result, hit_distance);
                 $if(shared) {
-                    d = restir_gi::native_reblur_merge_direct(d, direct.diffuse, param.denoiser_di_factor, param.denoiser_gi_factor);
-                    s = restir_gi::native_reblur_merge_direct(s, direct.specular, param.denoiser_di_factor, param.denoiser_gi_factor);
+                    if (split) {
+                        d = make_float4(d.xyz() * param.denoiser_gi_factor, d.w);
+                        s = make_float4(s.xyz() * param.denoiser_gi_factor, s.w);
+                    } else {
+                        d = restir_gi::native_reblur_merge_direct(d, direct.diffuse, param.denoiser_di_factor, param.denoiser_gi_factor);
+                        s = restir_gi::native_reblur_merge_direct(s, direct.specular, param.denoiser_di_factor, param.denoiser_gi_factor);
+                    }
                 };
                 output.write(index, plane, restir_gi::native_reblur_half(d), restir_gi::native_reblur_half(s));
             };
@@ -1782,12 +1796,22 @@ void ReSTIRGI::prepare_restir_gi_candidate_buffers() noexcept {
     restir_gi_prefix_aux_.register_self();
 }
 
+bool ReSTIRGI::split_native_reblur() noexcept {
+    // The buffer layout and compiled spatial shader must agree for their entire lifetime.
+    static const bool split = [] {
+        const char *value = std::getenv("VISION_RESTIR_SPLIT_REBLUR");
+        return !value || value[0] != '0';
+    }();
+    return split;
+}
+
 void ReSTIRGI::prepare_native_reblur_buffers() noexcept {
     const uint pixels = pipeline()->pixel_num();
-    if (native_reblur_diffuse_.size() == size_t(pixels) * 3u &&
+    const auto count = size_t(pixels) * (StablePlaneCount + uint(split_native_reblur()));
+    if (native_reblur_diffuse_.size() == count &&
         native_reblur_motion_y_.size() == size_t(pixels) * 3u) return;
-    native_reblur_diffuse_ = device().create_buffer<float4>(size_t(pixels) * 3u, "ReSTIR GI native REBLUR diffuse x3");
-    native_reblur_specular_ = device().create_buffer<float4>(size_t(pixels) * 3u, "ReSTIR GI native REBLUR specular x3");
+    native_reblur_diffuse_ = device().create_buffer<float4>(count, "ReSTIR native REBLUR diffuse");
+    native_reblur_specular_ = device().create_buffer<float4>(count, "ReSTIR native REBLUR specular");
     native_reblur_motion_y_ = device().create_buffer<float>(size_t(pixels) * 3u, "ReSTIR GI native REBLUR FP32 motion Y x3");
 }
 
