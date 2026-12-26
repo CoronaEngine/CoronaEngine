@@ -164,7 +164,9 @@ class CoronaEditor:
                 output_path.parent.mkdir(parents=True, exist_ok=True)
                 cls._runtime_watchdog_file = output_path.open(
                     "a", encoding="utf-8", buffering=1)
-                faulthandler.enable(file=cls._runtime_watchdog_file, all_threads=True)
+                # A Windows dialog can raise a handled COM exception on a native thread.
+                # Avoid walking other threads while the importer is changing Python frames.
+                faulthandler.enable(file=cls._runtime_watchdog_file, all_threads=sys.platform != "win32")
                 logger.info("event=runtime.watchdog.armed path=%s", output_path)
             faulthandler.cancel_dump_traceback_later()
             faulthandler.dump_traceback_later(
