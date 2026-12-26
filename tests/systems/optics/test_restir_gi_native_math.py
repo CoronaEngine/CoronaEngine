@@ -291,27 +291,29 @@ struct Receiver {
     bool valid{true};
 };
 bool similar(const Receiver &a,const Receiver &b,Float normal_threshold,Float depth_threshold,
-             Float expected_depth,Bool fallback) __SIMILAR__
+             Float expected_depth) __SIMILAR__
 void depth_guide_test(){
     Receiver a,b;
-    auto accepts=[&](float projected_depth=8.f,bool fallback=false){
-        return similar(a,b,.8f,.1f,projected_depth,fallback);
+    auto accepts=[&](float projected_depth=8.f){
+        return similar(a,b,.8f,.1f,projected_depth);
     };
     require(accepts(),"identical receivers must reuse");
     a.depth=2.f;
     require(accepts(8.f)&&!accepts(2.f),"the previous-camera predicted depth must control reprojection");
     b.normal={0,0,-1};
-    require(!accepts()&&accepts(8.f,true),"geometry fallback must bypass the normal and depth gates");
+    require(!accepts(),"reprojection must reject an opposite-facing surface");
+    b.normal=a.normal;
+    require(!accepts(12.f),"an exposed background must reject the previous occluder even on the last attempt");
     b.plane_hash++;
-    require(!accepts(8.f,true),"the same geometry fallback cannot cross a private plane branch");
+    require(!accepts(),"reprojection cannot cross a private plane branch");
     b=a;b.roughness.y=.99f;
-    require(!accepts(2.f,true),"roughness boundary must reject fallback reuse");
+    require(!accepts(2.f),"roughness boundary must reject reuse");
     b=a;b.diffuse_guide=make_float3(.8f);
-    require(!accepts(2.f,true),"diffuse guide boundary must reject fallback reuse");
+    require(!accepts(2.f),"diffuse guide boundary must reject reuse");
     b=a;b.specular_guide=make_float3(.8f);
-    require(!accepts(2.f,true),"specular guide boundary must reject fallback reuse");
+    require(!accepts(2.f),"specular guide boundary must reject reuse");
     b=a;b.valid=false;
-    require(!accepts(2.f,true),"invalid history cannot supply a temporal sample");
+    require(!accepts(2.f),"invalid history cannot supply a temporal sample");
     std::cout<<"PASS ReSTIR GI projected depth, receiver normals, materials and private branch gates\n";
 }
 namespace reuse_pixel_test {

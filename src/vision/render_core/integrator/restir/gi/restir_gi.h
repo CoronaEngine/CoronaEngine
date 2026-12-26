@@ -157,7 +157,7 @@ private:
                                const MaterialEvaluator *evaluator = nullptr) const noexcept;
     [[nodiscard]] Bool similar(const restir_gi::PTSurfaceView &a, const restir_gi::PTSurfaceView &b,
                                const Float &normal_threshold, const Float &depth_threshold,
-                               const Float &expected_depth, const Bool &fallback = false) const noexcept;
+                               const Float &expected_depth) const noexcept;
     [[nodiscard]] restir_gi::PTSurfaceView read_pt_surface(const Uint &index, const Uint &frame, bool previous = false) const noexcept;
     void initialize(const Uint &frame, const Uint2 &pixel) const noexcept;
     void compile_temporal() noexcept;

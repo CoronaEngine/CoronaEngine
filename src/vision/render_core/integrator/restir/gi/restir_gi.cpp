@@ -330,14 +330,14 @@ Float ReSTIRGI::target(const restir_gi::PTSurfaceView &receiver, const ReSTIRGIR
 }
 Bool ReSTIRGI::similar(const restir_gi::PTSurfaceView &a, const restir_gi::PTSurfaceView &b,
                       const Float &normal_threshold, const Float &depth_threshold,
-                      const Float &expected_depth, const Bool &fallback) const noexcept {
+                      const Float &expected_depth) const noexcept {
     Bool geometry_match = dot(a.normal, b.normal) >= normal_threshold &&
         (depth_threshold <= 0.f || abs(expected_depth - b.depth) <= depth_threshold * max(expected_depth, b.depth));
     Float ar = a.roughness.y, br = b.roughness.y;
     Bool materials = abs(ar - br) <= .5f * max(ar, br) &&
         abs(restir_gi::luminance_legacy(a.diffuse_guide) - restir_gi::luminance_legacy(b.diffuse_guide)) <= .25f &&
         abs(restir_gi::luminance_legacy(a.specular_guide) - restir_gi::luminance_legacy(b.specular_guide)) <= .25f;
-    return a.valid && b.valid && (fallback || geometry_match) && materials && a.plane_hash == b.plane_hash;
+    return a.valid && b.valid && geometry_match && materials && a.plane_hash == b.plane_hash;
 }
 
 void ReSTIRGI::compile_temporal() noexcept {
@@ -391,12 +391,13 @@ void ReSTIRGI::compile_temporal() noexcept {
                             $if(fallback && param.restir_gi_fallback == 0u) { $continue; };
                             Int2 p = projected;
                             $if(i > 0u && !fallback) { p += temporal_offset(start + cast<int>(i)); };
-                            $if(fallback) { p = make_int2(pixel); };
-                            $if((input.M != 0u && param.restir_gi_permutation != 0u && i == 0u) || fallback) { p = permute(p, uniform); };
+                            // The last attempt uses the unpermuted projection. The current pixel
+                            // can still point at the previous occluder after camera translation.
+                            $if(input.M != 0u && param.restir_gi_permutation != 0u && i == 0u) { p = permute(p, uniform); };
                             $if(any(p < 0) || any(p >= make_int2(resolution))) { $continue; };
                             Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
                             auto previous = read_pt_surface(n, frame, true);
-                            $if(!similar(surface, previous, param.t_dot, param.t_depth, expected, fallback)) { $continue; };
+                            $if(!similar(surface, previous, param.t_dot, param.t_depth, expected)) { $continue; };
                             auto old = read(n, 1u);
                             $if(old.M == 0u) { $continue; };
                             history = old;
@@ -990,6 +991,11 @@ ReSTIRGI::ReSTIRGI(IntegratorPtr integrator,
     // Two GI neighbors balance reuse quality and the cost of support queries.
     spatial_.sample_num = spatial_.open ? desc["spatial"]["sample_num"].as_uint(2u) : 1u;
     spatial_.sampling_radius = desc["spatial"]["radius"].as_float(12.f);
+    // Keep more temporal candidates, but reject spatial reuse across depth and normal edges.
+    temporal_.limit = desc["temporal"]["history_limit"].as_uint(10u);
+    temporal_.depth_threshold = desc["temporal"]["depth"].as_float(.08f);
+    spatial_.theta = desc["spatial"]["theta"].as_float(30.f);
+    spatial_.depth_threshold = desc["spatial"]["depth"].as_float(.08f);
 }
 
 void ReSTIRGI::compile(bool refresh_lighting) noexcept {
