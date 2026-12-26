@@ -56,6 +56,9 @@ struct Storage {
     reblur_cpu::Format format{};
     [[nodiscard]] edsl::ImageDesc descriptor() const { return {texture, size}; }
 };
+struct PackedGeometry {
+    Storage motion, normal, view_z, disocclusion;
+};
 struct Resources {
     reblur_cpu::Instance *instance{};
     uint2 size{};
@@ -63,7 +66,9 @@ struct Resources {
     std::array<uint, 4> frames{UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX};
     float plane1_pack_range{};
     std::vector<Storage> permanent, transient;
-    Storage motion, normal, view_z, disocclusion, input_d, input_s, output_d, output_s;
+    PackedGeometry geometry, secondary;
+    float primary_pack_range{};
+    Storage input_d, input_s, output_d, output_s;
     bool shared_io{};
     std::array<Storage, 2> deferred_d, deferred_s;
     Storage ta_probe, ts_probe, hf_probe, hrd_probe, prepass_probe;
@@ -199,6 +204,12 @@ struct ReblurDispatcher::Impl {
                  << ',' << prepass_probe_pixel.y << "],\"probeCoordinateSlot\":23,\"probeMarkerSlot\":22";
         meta << "}\n";
     }
+    PackedGeometry allocate_geometry(uint2 size) {
+        return {allocate(size, reblur_cpu::Format::RGBA16_SFLOAT),
+                allocate(size, reblur_cpu::Format::R10_G10_B10_A2_UNORM),
+                allocate(size, reblur_cpu::Format::R32_SFLOAT),
+                allocate(size, reblur_cpu::Format::R8_UNORM)};
+    }
     std::shared_ptr<Resources> allocate_resources(uint2 size, uint layer_count, bool shared_io = false) {
         auto r = std::make_shared<Resources>(); r->size = size;
         r->zeros.resize(size_t(size.x)*size.y*8u);
@@ -219,8 +230,7 @@ struct ReblurDispatcher::Impl {
         };
         pool(desc.permanentPool, desc.permanentPoolSize, r->permanent);
         pool(desc.transientPool, desc.transientPoolSize, r->transient);
-        r->motion = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT); r->normal = allocate(size, reblur_cpu::Format::R10_G10_B10_A2_UNORM);
-        r->view_z = allocate(size, reblur_cpu::Format::R32_SFLOAT); r->disocclusion = allocate(size, reblur_cpu::Format::R8_UNORM);
+        r->geometry = allocate_geometry(size);
         r->input_d = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT); r->input_s = allocate(size, reblur_cpu::Format::RGBA16_SFLOAT);
         r->shared_io = shared_io;
         if (!shared_io) {
@@ -264,10 +274,10 @@ struct ReblurDispatcher::Impl {
     }
     static Storage &resolve(Resources &r, const reblur_cpu::ResourceDesc &resource, uint deferred_layer = 2u) {
         switch (resource.type) {
-            case reblur_cpu::ResourceType::IN_MV: return r.motion;
-            case reblur_cpu::ResourceType::IN_NORMAL_ROUGHNESS: return r.normal;
-            case reblur_cpu::ResourceType::IN_VIEWZ: return r.view_z;
-            case reblur_cpu::ResourceType::IN_DISOCCLUSION_THRESHOLD_MIX: return r.disocclusion;
+            case reblur_cpu::ResourceType::IN_MV: return r.geometry.motion;
+            case reblur_cpu::ResourceType::IN_NORMAL_ROUGHNESS: return r.geometry.normal;
+            case reblur_cpu::ResourceType::IN_VIEWZ: return r.geometry.view_z;
+            case reblur_cpu::ResourceType::IN_DISOCCLUSION_THRESHOLD_MIX: return r.geometry.disocclusion;
             case reblur_cpu::ResourceType::IN_DIFF_RADIANCE_HITDIST: return r.input_d;
             case reblur_cpu::ResourceType::IN_SPEC_RADIANCE_HITDIST: return r.input_s;
             case reblur_cpu::ResourceType::OUT_DIFF_RADIANCE_HITDIST: return r.shared_io ? r.input_d : deferred_layer < 2u ? r.deferred_d[deferred_layer] : r.output_d;
@@ -291,7 +301,7 @@ struct ReblurDispatcher::Impl {
     CommandBatch upload_replay_inputs(uint2 size, uint layer, std::shared_ptr<const PackedReblurInputs> inputs) {
         require_edsl(bool(inputs), "missing replay input owner");
         auto r = prepare_replay(size, layer);
-        Storage *textures[]{&r->motion, &r->normal, &r->view_z, &r->input_d, &r->input_s, &r->disocclusion};
+        Storage *textures[]{&r->geometry.motion, &r->geometry.normal, &r->geometry.view_z, &r->input_d, &r->input_s, &r->geometry.disocclusion};
         CommandBatch commands;
         for (uint slot = 0u; slot != inputs->size(); ++slot) {
             const auto &image = *textures[slot];
@@ -330,7 +340,7 @@ struct ReblurDispatcher::Impl {
         parameters.temporal_stabilization = method.maxStabilizedFrameNum != 0u;
         parameters.reconstruction_5x5 = method.hitDistanceReconstructionMode == reblur_cpu::HitDistanceReconstructionMode::AREA_5X5;
         CommandBatch commands;
-        const Storage *packed[]{&r->input_d, &r->input_s, &r->normal, &r->view_z, &r->motion, &r->disocclusion};
+        const Storage *packed[]{&r->input_d, &r->input_s, &r->geometry.normal, &r->geometry.view_z, &r->geometry.motion, &r->geometry.disocclusion};
         for (uint slot = 0u; slot != 6u; ++slot)
             snapshot(commands, *packed[slot], common.frameIndex, layer, 0u, slot, "Pack");
         commands << replay_begin(parameters).dispatch(size);
@@ -485,6 +495,17 @@ struct ReblurDispatcher::Impl {
         // PrePass, HistoryFix and stabilization skip these pixels. The shared
         // output therefore still holds both zeros when the next layer starts.
         const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs;
+        // Preserve plane zero's packed geometry for DI, without changing the
+        // order in which the three GI planes consume shared transient textures.
+        const bool cache_primary = compact_pack && restir && restir->cache_primary;
+        const bool secondary = cache_primary && (layer == 1u || layer == 2u);
+        if (secondary) {
+            if (!r.secondary.motion.size.x) r.secondary = allocate_geometry(p.size);
+            std::swap(r.geometry, r.secondary);
+        }
+        if (layer == 0u) r.primary_pack_range = cache_primary ? camera.denoising_range : 0.f;
+        parameters.reuse_primary_guide = uint(cache_primary && layer == 3u &&
+            r.frames[0] == p.frame && r.primary_pack_range == camera.denoising_range);
         parameters.reuse_invalid_inputs = uint(compact_pack && layer == 2u && r.frames[1] == p.frame &&
                                                r.plane1_pack_range == camera.denoising_range);
         r.plane1_pack_range = compact_pack && layer == 1u ? camera.denoising_range : 0.f;
@@ -499,14 +520,14 @@ struct ReblurDispatcher::Impl {
         require_edsl(!defer_unpack || parameters.output_alias_mask == 3u,
             "batched Unpack requires retired in-place raw/output lobe buffers");
         parameters.outputs[0] = r.input_d.descriptor(); parameters.outputs[1] = r.input_s.descriptor();
-        parameters.outputs[2] = r.normal.descriptor(); parameters.outputs[3] = r.view_z.descriptor();
-        parameters.outputs[4] = r.motion.descriptor(); parameters.outputs[5] = r.disocclusion.descriptor();
+        parameters.outputs[2] = r.geometry.normal.descriptor(); parameters.outputs[3] = r.geometry.view_z.descriptor();
+        parameters.outputs[4] = r.geometry.motion.descriptor(); parameters.outputs[5] = r.geometry.disocclusion.descriptor();
         CommandBatch commands;
         // Keep CPU-side replay and snapshot data alive across queued resizes.
         // Hardware commands retain their own sampled/storage descriptors.
         if (prepare_and_pack) commands << prepare_and_pack(parameters);
         else commands << pack(parameters).dispatch(p.size);
-        const Storage *packed[]{&r.input_d, &r.input_s, &r.normal, &r.view_z, &r.motion, &r.disocclusion};
+        const Storage *packed[]{&r.input_d, &r.input_s, &r.geometry.normal, &r.geometry.view_z, &r.geometry.motion, &r.geometry.disocclusion};
         for (uint slot=0u; slot!=6u; ++slot)
             snapshot(commands,*packed[slot],p.frame,layer,0u,slot,
                 prepare_and_pack ? (defer_unpack ? "Pack-FusedGuides-BatchCompose" : "Pack-FusedGuides") : "Pack");
@@ -617,6 +638,7 @@ struct ReblurDispatcher::Impl {
         else if (composition) commands << unpack_compose(parameters, *composition).dispatch(p.size);
         else commands << unpack(parameters).dispatch(p.size);
         commands << ocarina::retain_until_complete(resources);
+        if (secondary) std::swap(r.geometry, r.secondary);
         r.frames[layer] = p.frame;
         return commands;
     }

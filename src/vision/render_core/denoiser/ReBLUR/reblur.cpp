@@ -215,6 +215,21 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
             // The low bits of header.w survive packing in the second word.
             $if(selected == StablePlaneCount) {
                 Uint receiver = p.prepared_headers.read(i).y & 3u;
+#ifdef VISION_REBLUR_EDSL
+                if constexpr (compact) {
+                    // A valid primary receiver uses the same normal, depth, motion
+                    // and disocclusion inputs. Only the two radiance images change.
+                    $if(parameters.pack.reuse_primary_guide != 0u && receiver == 0u) {
+                        auto cached = p.output.template soa_view_var<CompactGuide>();
+                        Float4 diffuse_depth = cached.diffuse_depth.read(i);
+                        $if(diffuse_depth.w > 0.f) {
+                            edsl::emit_pack_radiance(parameters.pack, make_int2(dispatch_idx().xy()), diffuse_depth,
+                                cached.specular_roughness.read(i), p.diffuse.read(i), p.specular.read(i));
+                            $return();
+                        };
+                    };
+                }
+#endif
                 absent = receiver == 3u;
                 selected = select(absent, 0u, receiver);
             };
@@ -538,6 +553,7 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
             plane.headers = input.prepared_reblur_headers.descriptor();
             plane.output = frame_buffer().rt_buffer().view().descriptor();
             plane.layer = input.layer_index;
+            plane.cache_primary = uint(borrow_guide && input.layer_count == StablePlaneCount + 1u);
         }
         if (can_compose && !restir && (input.layer_count == 1u || input.layer_count == StablePlaneCount) &&
             (defer_unpack || input.layer_index + 1u == input.layer_count)) {

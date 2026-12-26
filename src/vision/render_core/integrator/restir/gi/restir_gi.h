@@ -226,7 +226,13 @@ public:
     [[nodiscard]] auto di_storage() const noexcept {
         return reservoirs_.view(0u, 2u * di_region_size()).view_as<uint4>();
     }
-    [[nodiscard]] ocarina::ByteBuffer native_reblur_guide_scratch(uint frame) const noexcept {
+    [[nodiscard]] ocarina::ByteBuffer native_reblur_guide_scratch(uint frame, bool secondary) const noexcept {
+        if (secondary) {
+            // Temporal reuse has finished reading the previous receiver slice.
+            // Current receivers occupy the opposite parity and survive to next frame.
+            const auto offset = (frame & 1u) * (surfaces_.size() / 2u);
+            return ocarina::ByteBuffer{surfaces_.view(offset, pipeline()->pixel_num() * (sizeof(reblur::CompactGuide) / sizeof(uint))).descriptor()};
+        }
         // Spatial has consumed all temporal neighbors. Slice 1 must survive for next frame.
         return ocarina::ByteBuffer{reservoirs_.view(((frame & 1u) ^ 1u) * di_region_size(), pipeline()->pixel_num()).descriptor()};
     }

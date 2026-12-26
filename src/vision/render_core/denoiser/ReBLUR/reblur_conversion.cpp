@@ -3,6 +3,22 @@
 #include "render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
 
 namespace vision::reblur::edsl {
+void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Float4 &diffuse_depth,
+                        const Float4 &specular_roughness, Float4 diffuse, Float4 specular) {
+    auto c = p.constants;
+    diffuse = make_float4(diffuse.xyz() / max(diffuse_depth.xyz(), make_float3(1e-3f)), diffuse.w);
+    specular = make_float4(specular.xyz() / max(specular_roughness.xyz(), make_float3(1e-3f)), specular.w);
+    // Validate before saturation can turn an infinite hit into a valid one.
+    Bool valid_diffuse_hit = abs(diffuse.w) < 3.402823466e38f;
+    Bool valid_specular_hit = abs(specular.w) < 3.402823466e38f;
+    Float diffuse_hit = select(valid_diffuse_hit,
+        saturate(diffuse.w / HitDistanceNormalization(diffuse_depth.w, c.gHitDistParams, 1.f)), 0.f);
+    Float specular_hit = select(valid_specular_hit,
+        saturate(specular.w / HitDistanceNormalization(diffuse_depth.w, c.gHitDistParams, specular_roughness.w)), 0.f);
+    Image<float4, Format::RGBA16Float>{p.outputs.t0}.write_in_bounds(position, PackRadiance(diffuse.xyz(), diffuse_hit));
+    Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position, PackRadiance(specular.xyz(), specular_hit));
+}
+
 namespace {
 inline Bool conversion_valid(Uint4 identity, Float z, Float range) {
     return (identity.w & 1u) != 0u && !ocarina::isnan(z) && !ocarina::isinf(z) && z > 0.f && z < range;
@@ -17,7 +33,6 @@ void pack_invalid_pixel(const Var<Dispatch> &p, const Int2 &position) {
 }
 void pack_valid_signals(const Var<Dispatch> &p, const Var<Guide> &guide, const Int2 &position,
                         const Float2 &repaired_hits, Float4 diffuse, Float4 specular) {
-    auto c = p.constants;
     Float4 geometry = guide.position;
     Uint4 identity = guide.identity;
     Float4 normal_roughness = guide.normal_roughness;
@@ -27,17 +42,8 @@ void pack_valid_signals(const Var<Dispatch> &p, const Var<Guide> &guide, const I
     // relying on physical-storage aliases to order a same-invocation reload.
     diffuse.w = select(repaired_hits.x >= 0.f, repaired_hits.x, diffuse.w);
     specular.w = select(repaired_hits.y >= 0.f, repaired_hits.y, specular.w);
-    diffuse = make_float4(diffuse.xyz() / max(diffuse_factor.xyz(), make_float3(1e-3f)), diffuse.w);
-    specular = make_float4(specular.xyz() / max(specular_factor.xyz(), make_float3(1e-3f)), specular.w);
-    // Validate before saturation can turn an infinite hit into a valid one.
-    Bool valid_diffuse_hit = abs(diffuse.w) < 3.402823466e38f;
-    Bool valid_specular_hit = abs(specular.w) < 3.402823466e38f;
-    Float diffuse_hit = select(valid_diffuse_hit,
-        saturate(diffuse.w / HitDistanceNormalization(geometry.w, c.gHitDistParams, 1.f)), 0.f);
-    Float specular_hit = select(valid_specular_hit,
-        saturate(specular.w / HitDistanceNormalization(geometry.w, c.gHitDistParams, normal_roughness.w)), 0.f);
-    Image<float4, Format::RGBA16Float>{p.outputs.t0}.write_in_bounds(position, PackRadiance(diffuse.xyz(), diffuse_hit));
-    Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position, PackRadiance(specular.xyz(), specular_hit));
+    emit_pack_radiance(p, position, make_float4(diffuse_factor.xyz(), geometry.w),
+                       make_float4(specular_factor.xyz(), normal_roughness.w), diffuse, specular);
 
     Float disocclusion_mix = ((identity.w >> 8u) & 255u).cast<float>() / 255.f;
     Image<float, Format::R8Unorm>{p.outputs.t5}.write_in_bounds(position, disocclusion_mix);

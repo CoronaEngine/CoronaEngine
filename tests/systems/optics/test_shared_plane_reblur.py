@@ -33,6 +33,54 @@ int main() {
     compile_run(program.replace('std::getenv', 'env'), 'shared-raw-radiance')
 
 
+def test_reblur_guide_scratch_preserves_current_receivers():
+    gi = (INTEGRATOR / 'restir/gi/restir_gi.h').read_text(encoding='utf-8-sig')
+    scratch = ''.join(body(gi, 'ocarina::ByteBuffer native_reblur_guide_scratch('))
+    program = r'''
+#include <cstddef>
+#include <iostream>
+using uint = unsigned;
+namespace reblur { struct CompactGuide { float values[8]; }; }
+namespace ocarina { struct ByteBuffer {
+    unsigned id;
+    size_t start, bytes;
+    ByteBuffer descriptor() const { return *this; }
+}; }
+struct Buffer {
+    unsigned id;
+    size_t words, stride;
+    size_t size() const { return words; }
+    auto view(size_t offset, size_t count) const {
+        return ocarina::ByteBuffer{id, offset * stride, count * stride};
+    }
+};
+struct Fixture {
+    static constexpr uint pixels = 1920u * 1080u;
+    Buffer surfaces_{1, 0, 4}, reservoirs_{2, 0, 32};
+    const Fixture *pipeline() const { return this; }
+    uint pixel_num() const { return pixels; }
+    size_t di_region_size() const { return pixels + 16u; }
+    __SCRATCH__
+};
+int main() {
+    Fixture f;
+    for (uint stride : {72u, 88u}) for (uint frame : {0u, 1u, 2u, 3u}) {
+        size_t slice = size_t(stride) * f.pixels;
+        f.surfaces_.words = 2 * slice / 4;
+        auto primary = f.native_reblur_guide_scratch(frame, false);
+        auto secondary = f.native_reblur_guide_scratch(frame, true);
+        size_t live = (frame % 2 == 0) ? slice : 0;
+        if (primary.id == secondary.id || secondary.id != 1) return 1;
+        if (secondary.bytes != f.pixels * sizeof(reblur::CompactGuide) || primary.bytes != secondary.bytes) return 2;
+        if (secondary.start + secondary.bytes > 2 * slice) return 3;
+        if (secondary.start < live + slice && secondary.start + secondary.bytes > live) return 4;
+    }
+    std::cout << "PASS REBLUR secondary guides leave live receiver history intact\n";
+}
+'''
+    compile_run(program.replace('__SCRATCH__', scratch), 'shared-reblur-scratch')
+
+
 def test_shared_reblur_settings():
     source = (INTEGRATOR / 'rt.cpp').read_text(encoding='utf-8-sig')
     constants = (ROOT / 'src/vision/base/scattering/interaction.h').read_text(encoding='utf-8-sig')
@@ -469,6 +517,7 @@ int main() {
 if __name__ == '__main__':
     try:
         test_shared_raw_radiance_policy()
+        test_reblur_guide_scratch_preserves_current_receivers()
         test_shared_reblur_settings()
         test_split_reblur_defaults_and_overrides()
         test_shared_reblur_signals()
