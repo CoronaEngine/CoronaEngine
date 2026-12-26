@@ -4,6 +4,9 @@
 
 #include "frame_buffer.h"
 #include "base/mgr/pipeline.h"
+#if CORONA_ENABLE_FSR31
+#include "paper_rendering/fsr31/jitter.h"
+#endif
 #include "core/util/switch_profile.h"
 #include <unordered_map>
 
@@ -220,7 +223,7 @@ void FrameBuffer::compile_compute_geom() noexcept {
     TSampler &sampler = renderer().sampler();
     TLightSampler &light_sampler = renderer().light_sampler();
     const bool write_guides = impl_type() == "normal";
-    Kernel kernel = [&](Var<GBufferParam> param, BufferVar<float4> guides) {
+    Kernel kernel = [&](Var<GBufferParam> param, BufferVar<float4> guides, Float2 sample_offset) {
         auto &frame_index = param.frame_index;
         auto &vbuffer = param.visibility_buffer;
         auto &motion_vectors = param.motion_vectors;
@@ -235,13 +238,8 @@ void FrameBuffer::compile_compute_geom() noexcept {
 
         SensorSample ss = sampler->sensor_sample(pixel, camera->filter(), param.camera_jitter != 0u);
         if (write_guides) {
-            // The 4x4 resampler looks up a single offset for the footprint.
-            // Keep a coherent lattice across pixels and visit all four HR
-            // phases. Respect integrators that require center primary rays.
-            Float dx = select((frame_index & 1u) != 0u, 0.25f, -0.25f);
-            Float dy = select(((frame_index ^ (frame_index >> 1u)) & 1u) != 0u, -0.25f, 0.25f);
-            ss.p_film = make_float2(pixel) + make_float2(0.5f) +
-                        select(param.camera_jitter != 0u, make_float2(dx,dy), make_float2(0.f));
+            // Apply one coherent offset to actual rays and the guide buffer.
+            ss.p_film = make_float2(pixel) + make_float2(0.5f) + sample_offset;
             ss.filter_weight = 1.f;
         }
 
@@ -338,7 +336,19 @@ CommandBatch FrameBuffer::compute_geom(const vision::GBufferParam &param) const 
     const auto storage = screen_storage_.find(motion_guides);
     const auto guides = storage == screen_storage_.end()
         ? rt_buffer().descriptor() : storage->second.buffer.view_as<float4>().descriptor();
-    ret << compute_geom_(param, guides).dispatch(resolution());
+    float2 offset = make_float2(0.f);
+    if (param.camera_jitter) {
+        const auto i = param.frame_index;
+        // Keep the original four-phase lattice for Mob-FGSR and accumulation.
+        offset = make_float2((i & 1u) ? .25f : -.25f, ((i ^ (i >> 1u)) & 1u) ? -.25f : .25f);
+#if CORONA_ENABLE_FSR31
+        if (!enable_accumulation()) {
+            const auto jitter = papers::fsr31_jitter(i);
+            offset = make_float2(jitter[0], jitter[1]);
+        }
+#endif
+    }
+    ret << compute_geom_(param, guides, offset).dispatch(resolution());
     return ret;
 }
 

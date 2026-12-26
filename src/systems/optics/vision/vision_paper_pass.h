@@ -1,6 +1,9 @@
 #pragma once
 
 #include "paper_rendering/rendering.h"
+#if CORONA_ENABLE_FSR31
+#include "paper_rendering/fsr31/fsr31.h"
+#endif
 #include "base/mgr/pipeline.h"
 #include "base/sensor/frame_buffer.h"
 #include "vision_camera_state.h"
@@ -21,7 +24,11 @@ class VisionPaperPass {
     using Extent = ::vision::papers::Extent;
     using Frame = ::vision::papers::Frame;
     std::unique_ptr<::vision::papers::Atmosphere> atmosphere_;
-    ::vision::papers::MobFGSR mob_;
+    std::unique_ptr<::vision::papers::MobFGSR> mob_;
+#if CORONA_ENABLE_FSR31
+    std::unique_ptr<::vision::papers::Fsr31> fsr31_;
+    bool logged_interpolation_{};
+#endif
     HardwareBuffer aerial_, generated_, pending_;
     Extent input_size_{};
     uint64_t frame_{};
@@ -39,6 +46,49 @@ class VisionPaperPass {
 
     static HardwareBuffer pixels(Extent size) {
         return HardwareBuffer::deviceLocal(size.pixels(), 16, HardwareBuffer::Usage::StorageBuffer);
+    }
+
+    void resolve(::vision::papers::Commands& commands, const Frame& frame, const CameraDevice& camera,
+                 bool cut, bool paired) {
+        using namespace ::vision::papers;
+#if CORONA_ENABLE_FSR31
+        if (!camera.vision_accumulation && frame.size.width >= 2 && frame.size.height >= 2) {
+            if (!fsr31_) {
+                mob_.reset();
+                fsr31_ = std::make_unique<Fsr31>();
+                CFW_LOG_INFO("Vision FSR 3.1: upscaling {}x{} -> {}x{}", frame.size.width, frame.size.height,
+                             size.width, size.height);
+            }
+            const Fsr31View view{std::tan(camera.fov * std::numbers::pi_v<float> / 360.f),
+                                 camera.aspect, camera.near_plane, camera.far_plane, cut, paired};
+            auto output = fsr31_->record(commands, frame, size, view);
+            if (output.midpoint) {
+                if (!logged_interpolation_) {
+                    CFW_LOG_INFO("Vision FSR 3.1: frame generation {}x{}", size.width, size.height);
+                    logged_interpolation_ = true;
+                }
+                presented = std::move(output.midpoint);
+                pending_ = std::move(output.real);
+            } else {
+                presented = std::move(output.real);
+            }
+            return;
+        }
+        fsr31_.reset();
+#endif
+        if (!mob_) mob_ = std::make_unique<MobFGSR>();
+        const auto real = mob_->push(commands, frame, size, cut);
+        presented = real;
+        if (paired && mob_->ready()) {
+            if (!generated_) {
+                generated_ = pixels(size);
+                CFW_LOG_INFO("Vision Mob-FGSR: interpolation {}x{} -> {}x{}",
+                             frame.size.width, frame.size.height, size.width, size.height);
+            }
+            mob_->interpolate(commands, generated_);
+            presented = generated_;
+            pending_ = real;
+        }
     }
 
    public:
@@ -111,18 +161,7 @@ class VisionPaperPass {
             atmosphere_->record(commands, {}, v, input, aerial_, &frame);
             frame.color = aerial_;
         }
-        const auto real = mob_.push(commands, frame, size, cut);
-        presented = real;
-        if (paired && mob_.ready()) {
-            if (!generated_) {
-                generated_ = pixels(size);
-                CFW_LOG_INFO("Vision Mob-FGSR: interpolation {}x{} -> {}x{}",
-                             input.width, input.height, size.width, size.height);
-            }
-            mob_.interpolate(commands, generated_);
-            presented = generated_;
-            pending_ = real;
-        }
+        resolve(commands, frame, camera, cut, paired);
         auto& stream = pipeline.stream();
         for (auto& op : commands) stream << std::move(op);
         stream << ocarina::commit();

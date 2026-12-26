@@ -11,7 +11,11 @@ struct Parameters {
     float4 d;
 };
 [[vk::push_constant]] ConstantBuffer<Parameters> pc;
-[[vk::binding(0, 1)]] RWByteAddressBuffer heap[];
+[[vk::binding(0, 1)]]
+#ifdef PAPER_COHERENT_HEAP
+globallycoherent
+#endif
+RWByteAddressBuffer heap[];
 
 uint pixel(uint2 p, uint width) { return p.y * width + p.x; }
 uint clampedIndex(int2 p, uint2 size) {
