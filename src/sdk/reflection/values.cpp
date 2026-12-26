@@ -53,28 +53,6 @@ static void descriptor(Reflection::Registration& batch, const char* name) {
 }
 
 void register_sdk_values(Reflection::Registration& batch) {
-    batch.enumeration<AssetState>("AssetState")
-        .value("Queued", AssetState::Queued)
-        .value("Loading", AssetState::Loading)
-        .value("Ready", AssetState::Ready)
-        .value("Failed", AssetState::Failed);
-    batch.enumeration<BodyType>("BodyType")
-        .value("Static", BodyType::Static)
-        .value("Dynamic", BodyType::Dynamic)
-        .value("Phantom", BodyType::Phantom)
-        .value("Kinematic", BodyType::Kinematic);
-    batch.enumeration<Status>("Status")
-        .value("Ok", Status::Ok)
-        .value("InvalidArgument", Status::InvalidArgument)
-        .value("WrongThread", Status::WrongThread)
-        .value("StaleHandle", Status::StaleHandle)
-        .value("NotFound", Status::NotFound)
-        .value("Unsupported", Status::Unsupported)
-        .value("IoError", Status::IoError)
-        .value("OutOfMemory", Status::OutOfMemory)
-        .value("ShuttingDown", Status::ShuttingDown)
-        .value("Internal", Status::Internal)
-        .value("NotReady", Status::NotReady);
     batch.reflect<Transform, SdkReflection>()
         .constructor("transform", +[](Vec3 position, Rotation rotation, Vec3 scale) {
             return Transform{position.native(), rotation.native(), scale.native()};

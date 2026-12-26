@@ -17,6 +17,8 @@
 extern "C" PyObject* PyInit_CoronaEngine();
 
 namespace fixtures {
+enum class Direction : int { Reverse = -1, Stopped = 0, Forward = 4 };
+Direction change_direction(Direction direction) { return direction; }
 struct Rate { int value = 12; };
 struct Schedule { std::vector<std::optional<Rate>> rates; };
 }  // namespace fixtures
@@ -78,6 +80,7 @@ int main() {
     auto ping = Corona::Tests::register_ping(registry);
     check(ping.ok(), "register host ping");
     Registration batch{Access::Api};
+    batch.reflect<&fixtures::change_direction>();
     batch.reflect("demo.schedule", +[](const fixtures::Schedule& schedule) { return schedule; }).param("schedule");
     batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; }).param("a").param("b", std::int64_t{10});
     batch.function("echo_unsigned", +[](std::uint64_t n) { return n; }).param("n");
@@ -150,6 +153,9 @@ except (TypeError, ValueError):
     pass
 else:
     raise AssertionError("non-string map key silently coerced")
+assert ce.change_direction(arg0=ce.Direction.Reverse) is ce.Direction.Reverse
+assert ce.Direction.Forward.value == 4
+assert list(inspect.signature(ce.change_direction).parameters) == ["arg0"]
 assert ce.Rate().value == 12
 plan = ce.Schedule(rates=[None, ce.Rate(value=7)])
 assert ce.demo.schedule(plan).rates[1].value == 7

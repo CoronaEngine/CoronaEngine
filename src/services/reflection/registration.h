@@ -7,6 +7,7 @@
 
 #include "aggregate.h"
 #include "detail/invoker.h"
+#include "detail/name.h"
 #include "detail/container.h"
 
 namespace Corona::Reflection {
@@ -63,6 +64,7 @@ class Registration {
 
     // Only opt in aggregates whose complete public layout belongs to the API.
     template <class T, class Fields = AggregateFields>
+        requires (!std::is_enum_v<T>)
     Registration& reflect(std::string name = type_name<T>(), const Metadata& field_defaults = {}) {
         static_assert(std::is_aggregate_v<T> && std::is_class_v<T> && std::is_copy_constructible_v<T>);
         static_assert(!std::ranges::view<T> && std::is_same_v<T, std::unwrap_reference_t<T>>);
@@ -107,6 +109,21 @@ class Registration {
         return *this;
     }
 
+    template <class E, int First = std::is_signed_v<std::underlying_type_t<E>> ? -128 : 0,
+              int Last = First + 255>
+        requires std::is_enum_v<E>
+    Registration& reflect(std::string name = type_name<E>()) {
+        static_assert(!std::is_convertible_v<E, int>, "use enumeration() for unscoped enums");
+        static constexpr auto names = detail::enum_names<E, First, Last>();
+        enumeration<E>(std::move(name));
+        for (size_t i = 0; i < names.size(); ++i)
+            if (!names[i].empty())
+                value(std::string(names[i]), static_cast<E>(First + static_cast<int>(i)));
+        if (types_.back().info.values.empty())
+            error_ = "no named enum values in reflection range: " + types_.back().info.name;
+        return *this;
+    }
+
     template <class E>
     Registration& value(std::string name, E value) {
         if (!matches<E>(TypeKind::Enumeration) || name.empty() ||
@@ -124,6 +141,26 @@ class Registration {
         return add_field<C>(std::move(name), [member](auto& item) -> decltype(auto) { return (item.*member); });
     }
 
+    template <auto Member>
+    Registration& field() {
+        [this]<class C, class T>(T C::*) {
+            dependency<std::remove_cv_t<T>, AggregateFields>();
+        }(Member);
+        return field(detail::inferred_name<Member>(), Member);
+    }
+
+    template <auto Getter, auto Setter = nullptr>
+    Registration& property() {
+        using Result = typename detail::Traits<decltype(Getter)>::Result;
+        dependency<std::remove_cvref_t<Result>, AggregateFields>();
+        return property(detail::inferred_name<Getter>(), Getter, Setter);
+    }
+
+    template <auto Fn>
+    Registration& reflect() {
+        return reflect(detail::inferred_name<Fn>(), Fn);
+    }
+
     // Opt in to reflecting a callable's complete public value layout.
     // Discovery is deferred until commit so explicit type declarations win.
     template <class F>
@@ -136,9 +173,14 @@ class Registration {
             (dependency<std::remove_cvref_t<Args>, AggregateFields>(), ...);
         }(std::type_identity<typename Traits::Args>{});
         if constexpr (std::is_member_function_pointer_v<F>)
-            return method(std::move(name), fn);
+            method(std::move(name), fn);
         else
-            return function(std::move(name), fn);
+            function(std::move(name), fn);
+        // A later param() replaces each positional fallback in declaration order.
+        if (function_ && error_.empty())
+            for (size_t i = 0; i < function_->params.size(); ++i)
+                function_->params[i].name = "arg" + std::to_string(i);
+        return *this;
     }
 
     // Associate a value constructor with its type, keeping the ordinary named
@@ -240,7 +282,12 @@ class Registration {
     void dependency() {
         if constexpr (requires { typename detail::Container<T>::Element; }) {
             dependency<typename detail::Container<T>::Element, Fields>();
-        } else if constexpr (std::is_class_v<T> && std::is_aggregate_v<T>) {
+        } else if constexpr (std::is_enum_v<T> && !std::is_convertible_v<T, int>) {
+            pending_.emplace_back(typeid(T), +[](Registration& batch) { batch.reflect<T>(); });
+        } else if constexpr (std::is_class_v<T> && std::is_aggregate_v<T> &&
+                             !requires { std::tuple_size<T>::value; }) {
+            // Tuple-like storage (notably std::array) needs a wire adapter.
+            // Its structured bindings do not represent named aggregate fields.
             pending_.emplace_back(typeid(T), +[](Registration& batch) { batch.reflect<T, Fields>(); });
         }
     }

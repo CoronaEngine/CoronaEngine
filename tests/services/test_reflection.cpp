@@ -24,6 +24,9 @@ struct Transform {
     Vec3 position;
 };
 enum class Mode : uint8_t { Orbit = 1 };
+enum class Offset : int { Low = -512, High = -507 };
+enum class Speed : int8_t { Reverse = -2, Forward = 3 };
+Speed choose_speed(Speed first, Speed second) { return first == Speed::Reverse ? second : first; }
 
 struct AutoRecord {
     std::vector<std::optional<Vec3>> points;
@@ -211,7 +214,9 @@ void registration() {
     check(std::any_cast<int>(Value(std::any{42}).get<std::any>()) == 42);
     Registry registry;
     Registration batch;
-    batch.value_type<Transform>("scene.Transform").field("position", &Transform::position);
+    batch.reflect<Offset, -512, -507>("Offset");
+    batch.reflect<&choose_speed>().param("first");
+    batch.value_type<Transform>("scene.Transform").field<&Transform::position>();
     batch.value_type<Vec3>("scene.Vec3")
         .field("x", &Vec3::x)
         .field("y", &Vec3::y)
@@ -219,10 +224,21 @@ void registration() {
     batch.enumeration<Mode>("scene.Mode").value("Orbit", Mode::Orbit);
     auto owner = registry.commit(std::move(batch));
     check(owner.ok());
+    auto offsets = registry.find_type("Offset");
+    check(offsets && offsets->values.size() == 2 && offsets->values.at("Low").get<Offset>() == Offset::Low);
+    auto speeds = registry.find_type("Speed");
+    check(speeds && speeds->values.size() == 2 && speeds->values.contains("Reverse") && speeds->values.contains("Forward"));
+    auto choose = registry.find_function("choose_speed");
+    check(choose && choose->params.size() == 2 && choose->params[0].name == "first" && choose->params[1].name == "arg1");
+    check(registry.find_type("scene.Transform")->fields.at(0).name == "position");
     auto snapshot = registry.find_type("scene.Vec3");
     check(snapshot && snapshot->fields.size() == 3);
     check(registry.find_type("scene.Mode")->values.at("Orbit").get<Mode>() == Mode::Orbit);
     check(snapshot->fields.front().read(Value(Vec3{1, 2, 3})).get<float>() == 1);
+    Registry outside;
+    Registration missing;
+    missing.reflect<Offset>();
+    check(!outside.commit(std::move(missing)).ok());
     Registration bad;
     bad.value_type<Vec3>("scene.Vec3");
     bad.enumeration<Mode>("scene.Other");

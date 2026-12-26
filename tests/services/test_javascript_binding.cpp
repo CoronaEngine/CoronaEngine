@@ -9,6 +9,8 @@
 #include <stdexcept>
 
 namespace fixtures {
+enum class Direction : int { Reverse = -1, Forward = 4 };
+Direction change_direction(Direction value) { return value; }
 struct Options { int amount = 12; };
 struct Request { std::vector<std::optional<Options>> entries; };
 }
@@ -47,6 +49,7 @@ int main() try {
         .property("value", &Counter::read, &Counter::write)
         .property("hidden", &Counter::read).meta("editor", false)
         .method("next", &Counter::next);
+    registry.reflect<&fixtures::change_direction>();
     registry.reflect("amount", +[](const Request& input) { return input.entries.at(1)->amount; }).param("input");
     registry.function("lookup", +[](int id) {
         if (id != 7) throw std::runtime_error("unknown counter");
@@ -69,12 +72,15 @@ int main() try {
     denied([&] { empty("invoke", lookup); });
 
     Policy automatic;
-    automatic.globals = {"lookup", "amount"};
+    automatic.globals = {"lookup", "amount", "change_direction"};
     automatic.reflected_objects = {"Counter"};
     auto generated = bind_reflection(api, automatic);
     auto schema = generated("describe", {});
     check(schema["types"]["Counter"]["methods"].contains("next"));
     check(!schema["types"]["Counter"]["properties"].contains("hidden"));
+    check(schema["enums"]["Direction"].size() == 2);
+    check(generated("invoke", {{"name", "change_direction"}, {"kwargs", {{"arg0", "reverse"}}}}) == "reverse");
+    denied([&] { generated("invoke", {{"name", "change_direction"}, {"args", {"missing"}}}); });
     auto obj = generated("invoke", lookup);
     denied([&] { generated("get", {{"target", obj}, {"name", "hidden"}}); });
     Data request = {{"entries", Data::array({nullptr, Data::object()})}};
