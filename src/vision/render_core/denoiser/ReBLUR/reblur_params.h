@@ -136,7 +136,7 @@ struct OutputImages {
 struct RestirComposeParam {
     ocarina::Buffer<float4> bypass, output;
     ocarina::Buffer<uint2> headers;
-    uint layer{}, cache_primary{};
+    uint layer{}, cache_primary{}, stacked_lobes{};
 };
 struct ComposeParam {
     ocarina::Buffer<float4> diffuse, specular, bypass, stable_radiance, output;
@@ -156,6 +156,7 @@ struct Dispatch {
     uint reconstruction_5x5{}, temporal_stabilization{1u};
     uint output_alias_mask{}; // bit 0: diffuse output aliases raw; bit 1: specular
     uint defer_unpack{}; // Raw D/S retire into per-layer compact guides after Pack.
+    uint paired_direct{};
     uint sparse_secondary{}; // ReSTIR composition skips absent branches before reading guides.
     uint reuse_primary_guide{};
     uint reuse_invalid_inputs{}; // Compact cache and input texels still belong to the preceding plane.
@@ -165,10 +166,10 @@ OC_STRUCT(vision::reblur::edsl, SharedConstants, gWorldToClip, gViewToClip, gVie
 VISION_GPU_PARAMS(vision::reblur::edsl, ImageDesc, texture, size) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, InputImages, t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, OutputImages, t0, t1, t2, t3, t4, t5, t6, t7) {};
-VISION_GPU_PARAMS(vision::reblur::edsl, RestirComposeParam, bypass, output, headers, layer, cache_primary) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, RestirComposeParam, bypass, output, headers, layer, cache_primary, stacked_lobes) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, ComposeParam, diffuse, specular, bypass, stable_radiance, output, layer_count, layer_index, layered, direct_factor) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, BatchUnpackParam, diffuse0, specular0, diffuse1, specular1, diffuse2, specular2, composition) {};
-VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, sparse_secondary, reuse_primary_guide, reuse_invalid_inputs) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, paired_direct, sparse_secondary, reuse_primary_guide, reuse_invalid_inputs) {};
 
 namespace vision::reblur::edsl {
 using PassShader = Shader<void(Dispatch)>;
@@ -179,7 +180,7 @@ using RestirUnpackShader = Shader<void(Dispatch, RestirComposeParam)>;
 using BatchedUnpackShader = Shader<void(Dispatch, BatchUnpackParam)>;
 // Emit the unchanged format conversion while scene guides are still in registers.
 void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Float4 &diffuse_depth,
-                        const Float4 &specular_roughness, Float4 diffuse, Float4 specular);
+                        const Float4 &specular_roughness, Float4 diffuse, Float4 specular, bool paired = false);
 void clear_pack_neighborhood(const Var<Dispatch> &p, const Int2 &position);
 void emit_pack_pixel(const Var<Dispatch> &parameters, const Var<Guide> &guide, const Float2 &repaired_hits);
 PassShader compile_pack(Device &device);
@@ -189,9 +190,9 @@ RestirUnpackShader compile_unpack_restir(Device &device);
 BatchedUnpackShader compile_unpack_batch(Device &device);
 PassShader compile_classify(Device &device);
 PassShader compile_reconstruction(Device &device, bool is_5x5);
-PassShader compile_prepass(Device &device);
-PassShader compile_blur(Device &device, bool post, bool temporal_stabilization = true);
-PassShader compile_temporal(Device &device);
-PassShader compile_history_fix(Device &device);
+PassShader compile_prepass(Device &device, bool uniform_material);
+PassShader compile_blur(Device &device, bool post, bool temporal_stabilization, bool uniform_material);
+PassShader compile_temporal(Device &device, bool uniform_material);
+PassShader compile_history_fix(Device &device, bool uniform_material);
 PassShader compile_stabilization(Device &device, bool has_base_color_metalness);
 }

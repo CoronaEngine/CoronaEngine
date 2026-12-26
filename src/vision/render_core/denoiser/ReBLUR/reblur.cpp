@@ -9,6 +9,7 @@
 #include <fstream>
 #ifdef VISION_REBLUR_EDSL
 #include "gpu_runtime/runtime.h"
+#include "reblur_resources.h"
 #endif
 
 namespace vision::reblur {
@@ -194,6 +195,22 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
                         $if(parameters.pack.reuse_invalid_inputs != 0u && !valid) {
                             $if(output.diffuse_depth.read(i).w == 0.f) { $return(); };
                         };
+#ifdef VISION_REBLUR_EDSL
+                        // Use this guide while it is still in registers. Direct
+                        // repairs non-primary receivers in its own Pack.
+                        $if(parameters.pack.paired_direct != 0u && p.prepared_plane == 0u) {
+                            Int2 pos = make_int2(dispatch_idx().xy());
+                            $if(valid) {
+                                Uint direct = i + StablePlaneCount * p.size.x * p.size.y;
+                                edsl::emit_pack_radiance(parameters.pack, pos, make_float4(guide.diffuse_factor.xyz(), z),
+                                    make_float4(guide.specular_factor.xyz(), guide.normal_roughness.w),
+                                    p.diffuse.read(direct), p.specular.read(direct), true);
+                            } $else {
+                                edsl::Image<float4, edsl::Format::RGBA16Float>{parameters.pack.outputs.t6}.write_in_bounds(pos, make_float4(0.f));
+                                edsl::Image<float4, edsl::Format::RGBA16Float>{parameters.pack.outputs.t7}.write_in_bounds(pos, make_float4(0.f));
+                            };
+                        };
+#endif
                     }
                     // Both Unpack variants test diffuse_depth.w before reading specular_roughness.
                     output.diffuse_depth.write(i, make_float4(guide.diffuse_factor.xyz(), select(valid, z, 0.f)));
@@ -236,6 +253,7 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
                     // A valid primary receiver uses the same normal, depth, motion
                     // and disocclusion inputs. Only the two radiance images change.
                     $if(parameters.pack.reuse_primary_guide != 0u && receiver == 0u) {
+                        $if(parameters.pack.paired_direct != 0u) { $return(); };
                         auto cached = p.output.template soa_view_var<CompactGuide>();
                         Float4 diffuse_depth = cached.diffuse_depth.read(i);
                         $if(diffuse_depth.w > 0.f) {
@@ -570,6 +588,8 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
             plane.output = frame_buffer().rt_buffer().view().descriptor();
             plane.layer = input.layer_index;
             plane.cache_primary = uint(borrow_guide && input.layer_count == StablePlaneCount + 1u);
+            plane.stacked_lobes = uint(input.lobe_signals.diffuse_radiance_hitdist.size() == pixels * (StablePlaneCount + 1u) &&
+                                        input.lobe_signals.specular_radiance_hitdist.size() == pixels * (StablePlaneCount + 1u));
         }
         if (can_compose && !restir && (input.layer_count == 1u || input.layer_count == StablePlaneCount) &&
             (defer_unpack || input.layer_index + 1u == input.layer_count)) {

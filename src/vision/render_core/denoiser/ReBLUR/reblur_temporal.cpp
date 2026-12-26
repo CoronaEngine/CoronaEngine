@@ -166,7 +166,7 @@ Float3 temporal_environment(Float3 rf0, Float nov, Float roughness) {
 }
 }
 
-PassShader compile_temporal(Device &device) {
+PassShader compile_temporal(Device &device, bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_TA_PROBE");
     const char *blend = std::getenv("REBLUR_EDSL_TA_BLEND_PROBE");
     const bool ta_blend_probe = probe && std::string_view(probe) == "1" && blend && std::string_view(blend) == "1";
@@ -186,7 +186,7 @@ PassShader compile_temporal(Device &device) {
             y.ec != std::errc{} || y.ptr != value.data() + value.size())
             throw std::invalid_argument("REBLUR_EDSL_XVIRTUAL_PROBE_PIXEL must be x,y");
     }
-    Kernel kernel = [ta_probe, ta_edge_probe, ta_blend_probe, xvirtual_probe, probe_x, probe_y](Var<Dispatch> p) {
+    Kernel kernel = [uniform_material, ta_probe, ta_edge_probe, ta_blend_probe, xvirtual_probe, probe_x, probe_y](Var<Dispatch> p) {
         configure_block(8u, 16u);
         // The optional diagnostic never aliases an algorithm/history image.
         // Its scoped curvature operands must survive until the final u7 store.
@@ -260,8 +260,10 @@ PassShader compile_temporal(Device &device) {
             }
         }
         Navg /= 4.f;
-        Float materialID;
-        Float4 normalAndRoughness = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), materialID);
+        Float materialID = 0.f;
+        Float4 normalAndRoughness;
+        if (uniform_material) normalAndRoughness = cached_normal.read((local.y + 1u) * 10u + local.x + 1u);
+        else normalAndRoughness = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), materialID);
         Float3 N = normalAndRoughness.xyz();
         Float roughness = normalAndRoughness.w;
         Float roughnessModified = denoiser::filtered_roughness(roughness, Navg);
@@ -334,25 +336,33 @@ PassShader compile_temporal(Device &device) {
         Float3 smbOcclusion1 = make_float3(abs(prevViewZ1 - Xvprev.z) <= smbDisocclusionThreshold.y);
         Float3 smbOcclusion2 = make_float3(abs(prevViewZ2 - Xvprev.z) <= smbDisocclusionThreshold.z);
         Float3 smbOcclusion3 = make_float3(abs(prevViewZ3 - Xvprev.z) <= smbDisocclusionThreshold.w);
-        Uint4 internal0 = temporal_gather(prev_internal, cat_uv + make_float2(1.f, 1.f) * c.gResourceSizeInvPrev);
-        Uint4 internal1 = temporal_gather(prev_internal, cat_uv + make_float2(3.f, 1.f) * c.gResourceSizeInvPrev);
-        Uint4 internal2 = temporal_gather(prev_internal, cat_uv + make_float2(1.f, 3.f) * c.gResourceSizeInvPrev);
-        Uint4 internal3 = temporal_gather(prev_internal, cat_uv + make_float2(3.f, 3.f) * c.gResourceSizeInvPrev);
-        Float3 mat0 = make_float3(UnpackInternalData(internal0.y).z, UnpackInternalData(internal0.z).z, UnpackInternalData(internal0.w).z);
-        Float3 mat1 = make_float3(UnpackInternalData(internal1.x).z, UnpackInternalData(internal1.z).z, UnpackInternalData(internal1.w).z);
-        Float3 mat2 = make_float3(UnpackInternalData(internal2.x).z, UnpackInternalData(internal2.y).z, UnpackInternalData(internal2.w).z);
-        Float3 mat3 = make_float3(UnpackInternalData(internal3.x).z, UnpackInternalData(internal3.y).z, UnpackInternalData(internal3.z).z);
-        Float minMaterialID = min(c.gSpecMinMaterial, c.gDiffMinMaterial);
-        smbOcclusion0 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat0, make_float3(minMaterialID)));
-        smbOcclusion1 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat1, make_float3(minMaterialID)));
-        smbOcclusion2 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat2, make_float3(minMaterialID)));
-        smbOcclusion3 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat3, make_float3(minMaterialID)));
+        Uint4 history;
+        if (uniform_material) {
+            // Only the central 2x2 contributes history lengths. The other
+            // eight samples in the Catmull-Rom footprint only test material.
+            history = temporal_gather(prev_internal, (smb.origin + 1.f) * c.gResourceSizeInvPrev);
+        } else {
+            Uint4 internal0 = temporal_gather(prev_internal, cat_uv + make_float2(1.f, 1.f) * c.gResourceSizeInvPrev);
+            Uint4 internal1 = temporal_gather(prev_internal, cat_uv + make_float2(3.f, 1.f) * c.gResourceSizeInvPrev);
+            Uint4 internal2 = temporal_gather(prev_internal, cat_uv + make_float2(1.f, 3.f) * c.gResourceSizeInvPrev);
+            Uint4 internal3 = temporal_gather(prev_internal, cat_uv + make_float2(3.f, 3.f) * c.gResourceSizeInvPrev);
+            Float3 mat0 = make_float3(UnpackInternalData(internal0.y).z, UnpackInternalData(internal0.z).z, UnpackInternalData(internal0.w).z);
+            Float3 mat1 = make_float3(UnpackInternalData(internal1.x).z, UnpackInternalData(internal1.z).z, UnpackInternalData(internal1.w).z);
+            Float3 mat2 = make_float3(UnpackInternalData(internal2.x).z, UnpackInternalData(internal2.y).z, UnpackInternalData(internal2.w).z);
+            Float3 mat3 = make_float3(UnpackInternalData(internal3.x).z, UnpackInternalData(internal3.y).z, UnpackInternalData(internal3.z).z);
+            Float minMaterialID = min(c.gSpecMinMaterial, c.gDiffMinMaterial);
+            smbOcclusion0 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat0, make_float3(minMaterialID)));
+            smbOcclusion1 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat1, make_float3(minMaterialID)));
+            smbOcclusion2 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat2, make_float3(minMaterialID)));
+            smbOcclusion3 *= make_float3(make_float3(max(materialID, minMaterialID)) == max(mat3, make_float3(minMaterialID)));
+            history = make_uint4(internal0.w, internal1.z, internal2.y, internal3.x);
+        }
         Float4 smbOcclusion = make_float4(smbOcclusion0.z, smbOcclusion1.y, smbOcclusion2.y, smbOcclusion3.x);
         Float4 smbOcclusionWeights = smb.weights * smbOcclusion;
         Bool smbAllowCatRom = dot(smbOcclusion0 + smbOcclusion1 + smbOcclusion2 + smbOcclusion3, make_float3(1.f)) > 11.5f;
         Float fbits = dot(smbOcclusion, make_float4(1.f, 2.f, 4.f, 8.f));
-        Float2 internalData00 = UnpackInternalData(internal0.w).xy(), internalData10 = UnpackInternalData(internal1.z).xy();
-        Float2 internalData01 = UnpackInternalData(internal2.y).xy(), internalData11 = UnpackInternalData(internal3.x).xy();
+        Float2 internalData00 = UnpackInternalData(history.x).xy(), internalData10 = UnpackInternalData(history.y).xy();
+        Float2 internalData01 = UnpackInternalData(history.z).xy(), internalData11 = UnpackInternalData(history.w).xy();
         Float diffAccumSpeed = temporal_apply(make_float4(internalData00.x, internalData10.x, internalData01.x, internalData11.x), smbOcclusionWeights);
         Float smbSpecAccumSpeed = temporal_apply(make_float4(internalData00.y, internalData10.y, internalData01.y, internalData11.y), smbOcclusionWeights);
         Float3 smbVprev = GetViewVectorPrev(c, Xprev, c.gCameraDelta.xyz());
@@ -465,8 +475,10 @@ PassShader compile_temporal(Device &device) {
         Uint4 vmbInternal = temporal_gather(prev_internal, vmbGatherUv);
         Float3 vi00 = UnpackInternalData(vmbInternal.x), vi10 = UnpackInternalData(vmbInternal.y);
         Float3 vi01 = UnpackInternalData(vmbInternal.z), vi11 = UnpackInternalData(vmbInternal.w);
-        Float4 vmbMaterialID = make_float4(vi00.z, vi10.z, vi01.z, vi11.z);
-        vmbOcclusion *= make_float4(make_float4(max(materialID, c.gSpecMinMaterial)) == max(vmbMaterialID, make_float4(c.gSpecMinMaterial)));
+        if (!uniform_material) {
+            Float4 vmbMaterialID = make_float4(vi00.z, vi10.z, vi01.z, vi11.z);
+            vmbOcclusion *= make_float4(make_float4(max(materialID, c.gSpecMinMaterial)) == max(vmbMaterialID, make_float4(c.gSpecMinMaterial)));
+        }
         fbits += dot(vmbOcclusion, make_float4(16.f, 32.f, 64.f, 128.f));
         Float4 vmbOcclusionWeights = vmb.weights * vmbOcclusion;
         Float vmbSpecAccumSpeed = temporal_apply(make_float4(vi00.y, vi10.y, vi01.y, vi11.y), vmbOcclusionWeights);

@@ -64,7 +64,8 @@ constexpr std::array<float3, 8> spatial_taps{{
     {-.3535533905932738f, -.3535533905932738f, .5f}
 }};
 
-void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, uint prepass_probe = 0u) {
+void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
+                    bool uniform_material, uint prepass_probe = 0u) {
     auto &c = p.constants;
     Int2 pixel = spatial_pixel(c, stage != 1u);
     TileImage tiles{p.inputs.t0};
@@ -247,8 +248,10 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
                 Float3 sample_Xv = ReconstructViewPosition(uv, c.gFrustum, sample_z, c.gOrthoMode);
                 Float w = in_screen_weight(uv);
                 w *= ComputeWeight(dot(Nv, sample_Xv), geometry_parameters.x, geometry_parameters.y);
-                Float min_material = specular ? Float{c.gSpecMinMaterial} : Float{c.gDiffMinMaterial};
-                w *= (max(material, min_material) == max(sample_material, min_material)).cast<float>();
+                if (!uniform_material) {
+                    Float min_material = specular ? Float{c.gSpecMinMaterial} : Float{c.gDiffMinMaterial};
+                    w *= (max(material, min_material) == max(sample_material, min_material)).cast<float>();
+                }
                 w *= ComputeWeight(angle, normal_parameter, 0.f);
                 if (specular) w *= ComputeWeight(sample_normal.w, roughness_parameters.x, roughness_parameters.y);
                 Float4 neighbor = denanify(w, signal.sample(uv_scaled, false));
@@ -298,12 +301,14 @@ PassShader compile_classify(Device &device) {
         Uint2 pixel = tile * 16u + local * make_uint2(2u, 4u);
         ViewZImage view_z{p.inputs.t0};
         Uint sum = 0u;
-        for (uint x = 0u; x < 2u; ++x) {
-            for (uint y = 0u; y < 4u; ++y) {
-                Float z = UnpackViewZ(c, view_z.read(make_int2(pixel + make_uint2(x, y))));
-                sum += (z > c.gDenoisingRange).cast<uint>();
-            }
+        // A partial tile must stay active even with clamped gathers
+        // because the original out-of-bounds depth reads returned zero.
+        for (uint y = 1u; y < 4u; y += 2u) {
+            Float2 uv = (make_float2(pixel) + make_float2(1.f, float(y))) * c.gResourceSizeInv;
+            Float4 z = abs(view_z.gather<0u>(uv) * c.gViewZScale);
+            sum += all(z > make_float4(c.gDenoisingRange)).cast<uint>() * 4u;
         }
+        $if(any(make_int2(tile * 16u + 15u) > c.gRectSizeMinusOne)) { sum = 0u; };
         SharedArray<uint, 32> sums;
         sums.write(local_index, sum);
         synchronize_block();
@@ -420,21 +425,21 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
     return device.compile(kernel, is_5x5 ? "REBLUR-EDSL-HitDistReconstruction5x5" : "REBLUR-EDSL-HitDistReconstruction3x3");
 }
 
-PassShader compile_prepass(Device &device) {
+PassShader compile_prepass(Device &device, bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_PREPASS_PROBE");
     const uint prepass_probe = probe && (probe[0] >= '1' && probe[0] <= '4') && probe[1] == '\0'
         ? uint(probe[0] - '0') : 0u;
-    Kernel kernel = [prepass_probe](Var<Dispatch> p) {
+    Kernel kernel = [uniform_material, prepass_probe](Var<Dispatch> p) {
         configure_block(8u, 16u);
-        spatial_filter(p, 0u, true, prepass_probe);
+        spatial_filter(p, 0u, true, uniform_material, prepass_probe);
     };
     return device.compile(kernel, "REBLUR-EDSL-PrePass", uniform_pass_options);
 }
 
-PassShader compile_blur(Device &device, bool post, bool temporal_stabilization) {
-    Kernel kernel = [post, temporal_stabilization](Var<Dispatch> p) {
+PassShader compile_blur(Device &device, bool post, bool temporal_stabilization, bool uniform_material) {
+    Kernel kernel = [post, temporal_stabilization, uniform_material](Var<Dispatch> p) {
         configure_block(8u, 16u);
-        spatial_filter(p, post ? 2u : 1u, temporal_stabilization);
+        spatial_filter(p, post ? 2u : 1u, temporal_stabilization, uniform_material);
     };
     const char *name = post ? (temporal_stabilization ? "REBLUR-EDSL-PostBlur" : "REBLUR-EDSL-PostBlurNoTS")
                             : "REBLUR-EDSL-Blur";

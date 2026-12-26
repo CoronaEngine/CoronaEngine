@@ -4,10 +4,10 @@
 #include <string_view>
 
 namespace vision::reblur::edsl {
-PassShader compile_history_fix(Device &device) {
+PassShader compile_history_fix(Device &device, bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_HF_PROBE");
     const bool hf_probe = probe && std::string_view(probe) == "1";
-    Kernel kernel = [hf_probe](Var<Dispatch> p) {
+    Kernel kernel = [hf_probe, uniform_material](Var<Dispatch> p) {
         configure_block(8u, 16u);
         auto &c = p.constants;
         Image<float, Format::R8Unorm> tiles(p.inputs.t0);
@@ -134,7 +134,7 @@ PassShader compile_history_fix(Device &device) {
                             Float3 tap_x = ReconstructViewPosition(tap_uv, c.gFrustum, tap_z, c.gOrthoMode);
                             Float w = IsInScreenNearest(tap_uv);
                             w *= ComputeWeight(dot(nv, tap_x), geometry_param.x, geometry_param.y);
-                            w *= CompareMaterials(material, tap_material, specular ? c.gSpecMinMaterial : c.gDiffMinMaterial);
+                            if (!uniform_material) w *= CompareMaterials(material, tap_material, specular ? c.gSpecMinMaterial : c.gDiffMinMaterial);
                             w *= ComputeExponentialWeight(angle, normal_param, 0.f);
                             if (specular) w *= ComputeExponentialWeight(tap_nr.w * tap_nr.w, roughness_param.x, roughness_param.y);
                             Float2 tap_frames = UnpackData1(data1.read_in_bounds(tap));

@@ -619,6 +619,13 @@ public:
                 gi.allow_fused_composition = compose;
                 auto d = indirect_->native_reblur_diffuse(layer), sp = indirect_->native_reblur_specular(layer);
                 gi.lobe_signals = {d, sp, d, sp};
+                // In split composition the primary Pack can also read Direct at
+                // layer 3. Keep the output views restricted to the current layer.
+                if (split && compose && !retain_raw && layer == 0u) {
+                    const auto storage = indirect_->native_reblur_storage();
+                    gi.lobe_signals.diffuse_radiance_hitdist = storage.diffuse->view();
+                    gi.lobe_signals.specular_radiance_hitdist = storage.specular->view();
+                }
                 gi.prepared_reblur_prefix = indirect_->native_reblur_prefix();
                 gi.prepared_reblur_bypass = indirect_->native_reblur_bypass();
                 gi.prepared_reblur_headers = indirect_->native_reblur_headers();

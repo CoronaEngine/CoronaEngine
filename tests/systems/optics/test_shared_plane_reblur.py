@@ -81,6 +81,57 @@ int main() {
     compile_run(program.replace('__SCRATCH__', scratch), 'shared-reblur-scratch')
 
 
+def test_direct_pack_lifetime():
+    """Direct can consume the extra pair only for a matching primary dispatch."""
+    source = (INTEGRATOR.parent / 'denoiser/ReBLUR/reblur_dispatch.cpp').read_text(encoding='utf-8-sig')
+    start = source.index('if (layer == 0u) r.primary_pack_range')
+    reuse = source[start:source.index('parameters.reuse_invalid_inputs', start)]
+    start = source.rindex('if (layer == 0u)', start, source.index('const bool consume_direct'))
+    bind = source[start:source.index('parameters.outputs[2]', start)]
+    restore = ''.join(body(source[source.index('commands << ocarina::retain_until_complete(resources)'):],
+                           'if (consume_direct)'))
+    program = r'''
+#include <iostream>
+#include <utility>
+using uint = unsigned;
+namespace reblur_cpu { enum class Format { RGBA16_SFLOAT }; }
+struct Image { struct { uint x; } size; uint descriptor() const { return size.x; } };
+int main() {
+    for (uint mask = 0; mask < 64; ++mask) {
+        bool cache_primary = mask & 1, shared_io = mask & 2, diagnostic = mask & 4;
+        struct { bool stacked_lobes; } inputs{bool(mask & 8)};
+        auto restir = &inputs;
+        struct { float primary_pack_range; uint frames[4]; bool paired_direct;
+                 Image input_d, input_s, output_d, output_s; } r{};
+        r.input_d = {1}; r.input_s = {2};
+        uint images = 2;
+        auto allocate = [&](uint, reblur_cpu::Format) { return Image{++images}; };
+        const bool paired = cache_primary && shared_io && !diagnostic && inputs.stacked_lobes;
+        const bool same_frame = !(mask & 16), same_range = !(mask & 32);
+        for (uint layer = 0; layer < 4; ++layer) {
+            struct { uint frame, size; } p{layer == 3 && !same_frame ? 6u : 5u, 1u};
+            struct { float denoising_range; } camera{layer == 3 && !same_range ? 50.f : 100.f};
+            struct { uint reuse_primary_guide, paired_direct, outputs[8]; } parameters{};
+            __REUSE__
+            __BIND__
+            const bool produce = paired && layer == 0;
+            const bool consume = paired && same_frame && same_range && layer == 3;
+            if (parameters.paired_direct != (produce || consume)) return 1;
+            if (produce && (parameters.outputs[6] != 3 || parameters.outputs[7] != 4)) return 2;
+            if (parameters.outputs[0] != (consume ? 3 : 1) || parameters.outputs[1] != (consume ? 4 : 2)) return 3;
+            __RESTORE__
+            if (r.input_d.descriptor() != 1 || r.input_s.descriptor() != 2) return 4;
+            r.frames[layer] = p.frame;
+        }
+        if (images != (paired ? 4 : 2)) return 5;
+    }
+    std::cout << "PASS Direct Pack lifetime\n";
+}
+'''
+    compile_run(program.replace('__REUSE__', reuse).replace('__BIND__', bind).replace('__RESTORE__', restore),
+                'direct-pack-lifetime')
+
+
 def test_shared_reblur_settings():
     source = (INTEGRATOR / 'rt.cpp').read_text(encoding='utf-8-sig')
     constants = (ROOT / 'src/vision/base/scattering/interaction.h').read_text(encoding='utf-8-sig')
@@ -556,6 +607,7 @@ if __name__ == '__main__':
     try:
         test_shared_raw_radiance_policy()
         test_reblur_guide_scratch_preserves_current_receivers()
+        test_direct_pack_lifetime()
         test_shared_reblur_settings()
         test_split_reblur_defaults_and_overrides()
         test_shared_reblur_signals()

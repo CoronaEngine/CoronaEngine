@@ -68,6 +68,7 @@ struct Resources {
     std::vector<Storage> permanent, transient;
     PackedGeometry geometry, secondary;
     float primary_pack_range{};
+    bool paired_direct{};
     Storage input_d, input_s, output_d, output_s;
     bool shared_io{};
     std::array<Storage, 2> deferred_d, deferred_s;
@@ -92,7 +93,20 @@ struct ReblurDispatcher::Impl {
                std::getenv("REBLUR_EDSL_XVIRTUAL_PROBE") || std::getenv("REBLUR_EDSL_EDGE_PROBE");
     }
     const bool diagnostic = diagnostic_mode();
-    edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, prepass, temporal, history_fix, blur, post, post_no_ts, stabilization;
+    edsl::PassShader pack, unpack, classify, reconstruct3, reconstruct5, stabilization;
+    // Native Pack encodes material 0 in every normal, including invalid pixels.
+    // External packed replay may carry arbitrary material IDs.
+    struct MaterialPasses {
+        edsl::PassShader prepass, temporal, history_fix, blur, post, post_no_ts;
+        void compile(Device &device, bool uniform_material) {
+            prepass = edsl::compile_prepass(device, uniform_material);
+            temporal = edsl::compile_temporal(device, uniform_material);
+            history_fix = edsl::compile_history_fix(device, uniform_material);
+            blur = edsl::compile_blur(device, false, true, uniform_material);
+            post = edsl::compile_blur(device, true, true, uniform_material);
+            post_no_ts = edsl::compile_blur(device, true, false, uniform_material);
+        }
+    } native_passes, replay_passes;
     edsl::ComposingUnpackShader unpack_compose;
     edsl::RestirUnpackShader unpack_restir;
     edsl::BatchedUnpackShader unpack_batch;
@@ -158,9 +172,7 @@ struct ReblurDispatcher::Impl {
         }
         classify = edsl::compile_classify(device);
         reconstruct3 = edsl::compile_reconstruction(device, false); reconstruct5 = edsl::compile_reconstruction(device, true);
-        prepass = edsl::compile_prepass(device); temporal = edsl::compile_temporal(device);
-        history_fix = edsl::compile_history_fix(device); blur = edsl::compile_blur(device, false);
-        post = edsl::compile_blur(device, true); post_no_ts = edsl::compile_blur(device, true, false);
+        native_passes.compile(device, true);
         stabilization = edsl::compile_stabilization(device, has_base_color_metalness);
     }
     Storage allocate(uint2 size, reblur_cpu::Format format) {
@@ -287,14 +299,14 @@ struct ReblurDispatcher::Impl {
             default: throw std::runtime_error("ReBLUR: unexpected optional resource");
         }
     }
-    edsl::PassShader &shader(std::string_view file) {
+    edsl::PassShader &shader(std::string_view file, MaterialPasses &passes) {
         if (file.find("ClassifyTiles") != file.npos) return classify;
         if (file.find("HitDistReconstruction") != file.npos) return file.find("5x5") != file.npos ? reconstruct5 : reconstruct3;
-        if (file.find("PrePass") != file.npos) return prepass;
-        if (file.find("TemporalAccumulation") != file.npos) return temporal;
-        if (file.find("HistoryFix") != file.npos) return history_fix;
-        if (file.find("PostBlur") != file.npos) return file.find("NoTemporalStabilization") != file.npos ? post_no_ts : post;
-        if (file.find("Blur") != file.npos) return blur;
+        if (file.find("PrePass") != file.npos) return passes.prepass;
+        if (file.find("TemporalAccumulation") != file.npos) return passes.temporal;
+        if (file.find("HistoryFix") != file.npos) return passes.history_fix;
+        if (file.find("PostBlur") != file.npos) return file.find("NoTemporalStabilization") != file.npos ? passes.post_no_ts : passes.post;
+        if (file.find("Blur") != file.npos) return passes.blur;
         if (file.find("TemporalStabilization") != file.npos) return stabilization;
         throw std::runtime_error("ReBLUR: unsupported scheduled pass: " + std::string(file));
     }
@@ -333,6 +345,7 @@ struct ReblurDispatcher::Impl {
             // they are empty boundary dispatches, never format conversions.
             replay_begin = device.compile(begin_boundary, "REBLUR-EDSL-Pack");
             replay_end = device.compile(end_boundary, "REBLUR-EDSL-Unpack");
+            replay_passes.compile(device, false);
             replay_boundaries_ready = true;
         }
         edsl::Dispatch parameters{}; parameters.external.size = size;
@@ -394,7 +407,7 @@ struct ReblurDispatcher::Impl {
                     ? static_cast<const void *>(prepass_probe_initial.data()) : static_cast<const void *>(r->zeros.data()));
                 parameters.outputs.t3 = r->prepass_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << shader(file, replay_passes)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || common.frameIndex == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(common.frameIndex, layer, ordinal) + ".constants.bin"), std::ios::binary);
@@ -520,6 +533,24 @@ struct ReblurDispatcher::Impl {
         parameters.output_alias_mask = uint(alias(p.raw_diffuse, p.output_diffuse)) | (uint(alias(p.raw_specular, p.output_specular)) << 1u);
         require_edsl(!defer_unpack || parameters.output_alias_mask == 3u,
             "batched Unpack requires retired in-place raw/output lobe buffers");
+        // With shared I/O the separate output pair is unused. Reserve it
+        // for Direct across the secondary planes. No history image is swapped.
+        if (layer == 0u) {
+            r.paired_direct = cache_primary && shared_io && !diagnostic && restir->stacked_lobes;
+            if (r.paired_direct && !r.output_d.size.x) {
+                r.output_d = allocate(p.size, reblur_cpu::Format::RGBA16_SFLOAT);
+                r.output_s = allocate(p.size, reblur_cpu::Format::RGBA16_SFLOAT);
+            }
+        }
+        const bool consume_direct = r.paired_direct && parameters.reuse_primary_guide;
+        if (consume_direct) {
+            std::swap(r.input_d, r.output_d);
+            std::swap(r.input_s, r.output_s);
+        }
+        const bool produce_direct = r.paired_direct && layer == 0u;
+        parameters.paired_direct = uint(produce_direct || consume_direct);
+        parameters.outputs[6] = (produce_direct ? r.output_d : r.input_d).descriptor();
+        parameters.outputs[7] = (produce_direct ? r.output_s : r.input_s).descriptor();
         parameters.outputs[0] = r.input_d.descriptor(); parameters.outputs[1] = r.input_s.descriptor();
         parameters.outputs[2] = r.geometry.normal.descriptor(); parameters.outputs[3] = r.geometry.view_z.descriptor();
         parameters.outputs[4] = r.geometry.motion.descriptor(); parameters.outputs[5] = r.geometry.disocclusion.descriptor();
@@ -596,7 +627,7 @@ struct ReblurDispatcher::Impl {
                 commands << r.ts_probe.texture.upload(r.zeros.data());
                 parameters.outputs.t6 = r.ts_probe.descriptor();
             }
-            commands << shader(file)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
+            commands << shader(file, native_passes)(parameters).dispatch(make_uint2(dispatch.gridWidth * 8u, dispatch.gridHeight * block_y));
             ++ordinal;
             if (!snapshot_directory.empty() && (!snapshot_frame_enabled || p.frame == snapshot_frame)) {
                 std::ofstream constants(snapshot_directory / (snapshot_prefix(p.frame,layer,ordinal) + ".constants.bin"), std::ios::binary);
@@ -639,6 +670,10 @@ struct ReblurDispatcher::Impl {
         else if (composition) commands << unpack_compose(parameters, *composition).dispatch(p.size);
         else commands << unpack(parameters).dispatch(p.size);
         commands << ocarina::retain_until_complete(resources);
+        if (consume_direct) {
+            std::swap(r.input_d, r.output_d);
+            std::swap(r.input_s, r.output_s);
+        }
         if (secondary) std::swap(r.geometry, r.secondary);
         r.frames[layer] = p.frame;
         return commands;

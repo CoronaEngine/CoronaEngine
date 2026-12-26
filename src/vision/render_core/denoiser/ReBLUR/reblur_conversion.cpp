@@ -4,7 +4,7 @@
 
 namespace vision::reblur::edsl {
 void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Float4 &diffuse_depth,
-                        const Float4 &specular_roughness, Float4 diffuse, Float4 specular) {
+                        const Float4 &specular_roughness, Float4 diffuse, Float4 specular, bool paired) {
     auto c = p.constants;
     diffuse = make_float4(diffuse.xyz() / max(diffuse_depth.xyz(), make_float3(1e-3f)), diffuse.w);
     specular = make_float4(specular.xyz() / max(specular_roughness.xyz(), make_float3(1e-3f)), specular.w);
@@ -15,8 +15,8 @@ void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Floa
         saturate(diffuse.w / HitDistanceNormalization(diffuse_depth.w, c.gHitDistParams, 1.f)), 0.f);
     Float specular_hit = select(valid_specular_hit,
         saturate(specular.w / HitDistanceNormalization(diffuse_depth.w, c.gHitDistParams, specular_roughness.w)), 0.f);
-    Image<float4, Format::RGBA16Float>{p.outputs.t0}.write_in_bounds(position, PackRadiance(diffuse.xyz(), diffuse_hit));
-    Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position, PackRadiance(specular.xyz(), specular_hit));
+    Image<float4, Format::RGBA16Float>{paired ? p.outputs.t6 : p.outputs.t0}.write_in_bounds(position, PackRadiance(diffuse.xyz(), diffuse_hit));
+    Image<float4, Format::RGBA16Float>{paired ? p.outputs.t7 : p.outputs.t1}.write_in_bounds(position, PackRadiance(specular.xyz(), specular_hit));
 }
 
 // Motion and disocclusion are center-only reads after the depth rejection.
