@@ -13,6 +13,7 @@
 #pragma once
 
 #include <kernel/system/frame_graph.h>
+#include <kernel/system/frame_parallel.h>
 #include <kernel/system/dag_tail.h>
 #include <kernel/system/i_system.h>
 
@@ -47,6 +48,8 @@ struct SystemsThreadConfig {
     std::uint32_t tick_rate{120};  ///< 本线程的 tick 频率（Hz）；0 表示不自动跑，只允许 run_once()
     IDagTail* tail{};
     std::function<void()> publish_tick{};
+    /// 节点内并行辅助线程数（不含本线程）；0 表示完全内联执行。
+    std::uint32_t worker_threads{0};
 };
 
 /**
@@ -191,6 +194,10 @@ public:
     /// 提供给测试/上层：图本身（只读）
     [[nodiscard]] const FrameGraph& graph() const { return graph_; }
 
+    /// 当前 DAG 运行时拥有的帧内并行执行器（生命周期与 SystemsThread 相同）
+    [[nodiscard]] FrameParallel* parallel() noexcept { return &parallel_; }
+    [[nodiscard]] const FrameParallel* parallel() const noexcept { return &parallel_; }
+
 private:
     void thread_loop(std::stop_token stop_token);
     void notify_state_change();
@@ -208,6 +215,7 @@ private:
     [[nodiscard]] double period_ms() const;
 
     SystemsThreadConfig config_;
+    FrameParallel parallel_;
     FrameGraph graph_;
     /// 与 graph_ 节点一一对应的系统，下标即 FrameNodeId
     std::vector<ISystem*> systems_;

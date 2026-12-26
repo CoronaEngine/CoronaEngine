@@ -9,11 +9,6 @@ using NormalImage = Image<float4, Format::RGB10A2Unorm>;
 using ViewZImage = Image<float, Format::R32Float>;
 using TileImage = Image<float, Format::R8Unorm>;
 
-inline Float spatial_angle(Float cosine) {
-    // Math::AcosApprox from the MathLib version used by the 4.14.3 reference.
-    return 1.4142135623730950488f * sqrt(saturate(1.f - cosine));
-}
-
 inline Float in_screen_weight(Float2 uv) {
     return (all(uv > 0.f) && all(uv < 1.f)).cast<float>();
 }
@@ -35,27 +30,6 @@ inline Float4 scale_rotation(Float4 rotation, Float2 scale) {
     return make_float4(scale.x * rotation.xz(), scale.y * rotation.yw());
 }
 
-inline Float4 prepass_dominant_direction(Float3 n, Float3 v, Float roughness) {
-    Float factor = GetSpecularDominantFactor(abs(dot(n, v)), roughness);
-    // Match the Native PrePass reflect/mix graph and its FP32 boundaries.
-    Float partial = reblur_round_add(
-        reblur_round_mul(n.x, v.x), reblur_round_mul(n.z, v.z));
-    Float reflection_dot = ocarina::fma(n.y, -v.y, -partial);
-    Float twice_dot = reblur_round_add(reflection_dot, reflection_dot);
-    Float3 delta = make_float3(
-        reblur_round_add(ocarina::fma(n.x, twice_dot, n.x), v.x),
-        reblur_round_add(ocarina::fma(n.y, twice_dot, n.y), v.y),
-        reblur_round_add(ocarina::fma(n.z, twice_dot, n.z), v.z));
-    Float3 mixed = ocarina::fma(make_float3(-factor), delta, n);
-    Float length_squared = ocarina::fma(mixed.z, mixed.z,
-        ocarina::fma(mixed.x, mixed.x, reblur_round_mul(mixed.y, mixed.y)));
-    Float scale = rsqrt(length_squared);
-    return make_float4(make_float3(
-        reblur_round_mul(mixed.x, scale),
-        reblur_round_mul(mixed.y, scale),
-        reblur_round_mul(mixed.z, scale)), factor);
-}
-
 inline Int2 spatial_pixel(const Var<SharedConstants> &c, bool reversed) {
     Uint2 position = dispatch_idx().xy();
     if (reversed) {
@@ -66,44 +40,8 @@ inline Int2 spatial_pixel(const Var<SharedConstants> &c, bool reversed) {
     return make_int2(position);
 }
 
-inline Uint integer_explode(Uint x) {
-    x = (x | (x << 8u)) & 0x00ff00ffu;
-    x = (x | (x << 4u)) & 0x0f0f0f0fu;
-    x = (x | (x << 2u)) & 0x33333333u;
-    x = (x | (x << 1u)) & 0x55555555u;
-    return x;
-}
-
-inline Uint spatial_hash(Uint x) {
-    x ^= x >> 16u;
-    x *= 0x7feb352du;
-    x ^= x >> 15u;
-    x *= 0x846ca68bu;
-    x ^= x >> 16u;
-    return x;
-}
-
-inline Uint tracking_rng_seed(Uint2 pixel, Uint frame) {
-    Uint linear = integer_explode(pixel.x) | (integer_explode(pixel.y) << 1u);
-    Uint seed = spatial_hash(frame + 0x035f9f29u);
-    return seed ^ (spatial_hash(linear) + 0x9e3779b9u + (seed << 6u) + (seed >> 2u));
-}
-
-inline Float tracking_random(Uint &state) {
-    state = spatial_hash(state);
-    // MathLib ML_RNG_MANTISSA_BITS: 2-asfloat((state>>9)|0x3f800000).
-    // The arithmetic form is exact for these 23-bit integer mantissas.
-    return 1.f - (state >> 9u).cast<float>() * (1.f / 8388608.f);
-}
-
 inline void kernel_basis(Float3 D, Float3 N, Float3 &T, Float3 &B) {
-    Float sz = select(N.z >= 0.f, 1.f, -1.f);
-    Float a = 1.f / (sz + N.z);
-    Float ya = N.y * a;
-    Float b = N.x * ya;
-    Float c = N.x * sz;
-    T = make_float3(ocarina::fma(c * N.x, a, -1.f), sz * b, c);
-    B = make_float3(b, ocarina::fma(N.y, ya, -sz), N.y);
+    ocarina::coordinate_system(N, T, B);
     $if(abs(dot(D, N)) < .999f) {
         Float3 R = ReblurArithmetic::reblur_reflect(-D, N);
         T = normalize(cross(N, R));
@@ -176,7 +114,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
                     probe_mixed = Lerp(Nv, probe_reflection, factor);
                     Dv = make_float4(normalize(probe_mixed), factor);
                 } else if (stage == 0u) {
-                    Dv = prepass_dominant_direction(Nv, Vv, roughness);
+                    Dv = GetSpecularDominantDirection(Nv, Vv, roughness);
                 } else {
                     Dv = GetSpecularDominantDirection(Nv, Vv, roughness);
                 }
@@ -279,7 +217,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
 
             Float4 sum = value;
             Float weight_sum = 1.f;
-            Uint rng = tracking_rng_seed(make_uint2(pixel), c.gFrameIndex);
+            Uint rng = denoiser::filter_seed(make_uint2(pixel), c.gFrameIndex);
             for (uint sample = 0u; sample < spatial_taps.size(); ++sample) {
                 Float3 offset = make_float3(spatial_taps[sample]);
                 Float2 uv = make_float2(0.f);
@@ -305,7 +243,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
                 Float sample_z = UnpackViewZ(c, view_z.sample(uv_scaled, false));
                 Float sample_material = 0.f;
                 Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.sample(uv_scaled, false), sample_material);
-                Float angle = spatial_angle(dot(N, sample_normal.xyz()));
+                Float angle = denoiser::normal_distance(dot(N, sample_normal.xyz()));
                 Float3 sample_Xv = ReconstructViewPosition(uv, c.gFrustum, sample_z, c.gOrthoMode);
                 Float w = in_screen_weight(uv);
                 w *= ComputeWeight(dot(Nv, sample_Xv), geometry_parameters.x, geometry_parameters.y);
@@ -319,7 +257,7 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization, u
                     Float hs = neighbor.w * _REBLUR_GetHitDistanceNormalization(sample_z, c.gHitDistParams, sample_normal.w);
                     Float distance = length(sample_Xv - Xv) + 1e-6f;
                     Float geometry_weight = w * saturate(hs / distance);
-                    $if(tracking_random(rng) < geometry_weight) { tracking_distance = min(tracking_distance, hs); };
+                    $if(lcg(rng) < geometry_weight) { tracking_distance = min(tracking_distance, hs); };
                     w *= c.gUsePrepassNotOnlyForSpecularMotionEstimation;
                     Float t = hs / ocarina::fma(value.w, hit_scale, distance);
                     w *= Lerp(saturate(t), 1.f, saturate((roughness - .5f) * 2.f));
@@ -449,7 +387,7 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
                 Float3 sample_Xv = ReconstructViewPosition(sample_uv, c.gFrustum, sample_z, c.gOrthoMode);
                 w *= ComputeWeight(dot(Nv, sample_Xv), geometry_parameters.x, geometry_parameters.y);
                 Float4 sample_normal = cached_normals.read(shared_index);
-                Float angle = spatial_angle(dot(N, sample_normal.xyz()));
+                Float angle = denoiser::normal_distance(dot(N, sample_normal.xyz()));
                 Float2 ww = make_float2(w);
                 ww.x *= ComputeExponentialWeight(angle, diffuse_normal_parameter, 0.f);
                 ww.y *= ComputeExponentialWeight(angle, specular_normal_parameter, 0.f);

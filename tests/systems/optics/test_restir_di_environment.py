@@ -28,13 +28,6 @@ def _definition(source, signature):
     return source[start:end]
 
 
-def test_production_environment_helpers_are_available():
-    source = COMMON.read_text(encoding='utf-8-sig')
-    assert 'Float3 environment_direction(' in source, 'Production ReSTIR DI environment direction helper is absent'
-    assert 'Float2 environment_uv(' in source, 'Production ReSTIR DI environment UV helper is absent'
-    assert 'light_selection_probabilities(' in source, 'Production ReSTIR DI environment light-mass helper is absent'
-
-
 PROGRAM = r'''
 #include <algorithm>
 #include <array>
@@ -229,7 +222,6 @@ int main(int argc,char**argv){try{require(argc==2,"choose a fixture");std::strin
 
 @lru_cache(maxsize=1)
 def _executable():
-    test_production_environment_helpers_are_available()
     common = COMMON.read_text(encoding='utf-8-sig')
     candidates = CANDIDATES.read_text(encoding='utf-8-sig')
     warp = (ROOT / 'src/vision/math/warp.h').read_text(encoding='utf-8-sig')

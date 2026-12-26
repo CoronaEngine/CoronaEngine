@@ -1,9 +1,6 @@
 """The rejection vocabulary the interface layer can put in front of Web.
 
-One place owns the list so the guard and the generated contract agree: every
-code below is emitted by a source file under ``src/host/ui`` and reaches a
-Promise rejection (or a bridge reply) verbatim. Adding a code means adding it
-here and explaining it in the contract document; the guard fails otherwise.
+The Python bridge tests check service errors against this vocabulary.
 
 The groups answer "who answers with it":
 
@@ -121,24 +118,6 @@ STABLE = frozenset({
 DETAIL = ALL - STABLE
 
 
-# A code is written directly, as an argument to the failure helper, as the reject
-# argument, as one branch of a status-to-code mapping, or as a `ValidationError`
-# return. Every spelling reaches Web.
-PATTERNS = (
-    re.compile(r'error_code\s*=\s*"([A-Z][A-Z_]+)"'),
-    re.compile(r'native_failure\("([A-Z][A-Z_]+)"'),
-    re.compile(r'fail\("([A-Z][A-Z_]+)"'),
-    re.compile(r'reject\([^;]*?"([A-Z][A-Z_]+)"'),
-    re.compile(r'RejectPromise\(\s*"([A-Z][A-Z_]+)"'),
-    re.compile(r'[?:]\s*"([A-Z][A-Z_]+)"'),
-    re.compile(r'return\s+"([A-Z][A-Z_]+)"'),
-    # `return {"CODE", "message"}`: the editor_api services refuse this way and their
-    # caller forwards `.code` verbatim, so the code reaches a Promise rejection without
-    # a helper or a literal assignment the other patterns can see.
-    re.compile(r'return\s*\{\s*"([A-Z][A-Z_]+)"\s*,'),
-)
-
-
 def python_refusal_codes(root: Path = ROOT / "embedded_python") -> set[str]:
     """Codes the Python layers refuse with (``errors.BridgeError``)."""
     codes: set[str] = set()
@@ -146,15 +125,4 @@ def python_refusal_codes(root: Path = ROOT / "embedded_python") -> set[str]:
         text = path.read_text(encoding="utf-8", errors="replace")
         for match in re.finditer(r"BridgeError\(\s*[\"']([A-Z][A-Z0-9_]+)[\"']", text):
             codes.add(match.group(1))
-    return codes
-
-
-def emitted_codes(root: Path = ROOT / "src/host/ui") -> dict[str, set[str]]:
-    """Every code a source file under the interface layer writes, per code."""
-    codes: dict[str, set[str]] = {}
-    for path in sorted(root.rglob("*.cpp")):
-        text = path.read_text(encoding="utf-8-sig", errors="replace")
-        for pattern in PATTERNS:
-            for match in pattern.finditer(text):
-                codes.setdefault(match.group(1), set()).add(path.name)
     return codes

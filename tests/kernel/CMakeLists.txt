@@ -48,6 +48,15 @@ target_link_libraries(corona_frame_graph_tests PRIVATE CoronaEngineKernel)
 add_test(NAME FrameGraphTests
          COMMAND corona_frame_graph_tests)
 
+# 帧内并行执行器：串行回退、分片覆盖、真实并发、异常恢复、嵌套内联。
+add_executable(corona_frame_parallel_tests
+    test_frame_parallel.cpp
+)
+target_link_libraries(corona_frame_parallel_tests PRIVATE CoronaEngineKernel)
+add_test(NAME FrameParallelTests
+         COMMAND corona_frame_parallel_tests)
+set_tests_properties(FrameParallelTests PROPERTIES TIMEOUT 20)
+
 # 单线程 DAG 执行器：依赖装配、执行序、帧时间注入、速率门控、异常隔离、线程生命周期。
 add_executable(corona_systems_thread_tests
     test_systems_thread.cpp

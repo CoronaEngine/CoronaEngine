@@ -1,4 +1,5 @@
 #include "relax.h"
+#include "render_core/denoiser/filter_rotation.h"
 #include "base/mgr/pipeline.h"
 #include "base/integral/integrator.h"
 #include "utils.h"
@@ -291,10 +292,8 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     double dt = pipeline()->frame_delta_ms();
     if (!std::isfinite(dt) || dt <= 0.0) dt = 1000.0 / 60.0;
     p.framerate_scale = std::clamp(16.66f / static_cast<float>(dt), .25f, 4.f);
-    // MathLib v1.3 Sequence::Weyl1D(0.5, frame), Geometry::GetRotator.
-    float phase = .5f + static_cast<float>(input.frame_index * 10368889u) / 16777216.f;
-    float angle = (phase - std::floor(phase)) * 1.57079632679f;
-    p.rotator = make_float4(std::cos(angle), std::sin(angle), -std::sin(angle), std::cos(angle));
+    const auto phase = std::ldexp(float(denoiser::phase_bits(input.frame_index)), -24);
+    p.rotator = denoiser::rotation_columns(denoiser::quarter_turn(phase + .5f));
     p.unproject = 2.f * std::tan(radians(camera->fov_y()) * .5f) / static_cast<float>(input.resolution.y);
     ret << filter_->dispatch(p, input.layer_index, submit, true);
     if (input.channel_kind == RealTimeDenoiseInput::ChannelKind::DiffuseSpecular) {

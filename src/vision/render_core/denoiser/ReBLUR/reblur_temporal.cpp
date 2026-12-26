@@ -127,54 +127,12 @@ Float temporal_sample_fast(const ScalarImage &image, Float2 sample_origin, Float
     return select(sum < .0001f, 0.f, color / sum);
 }
 
-Uint temporal_hash(Uint x) {
-    x ^= x >> 16u; x *= 0x7feb352du;
-    x ^= x >> 15u; x *= 0x846ca68bu;
-    x ^= x >> 16u;
-    return x;
-}
-
-Uint temporal_explode(Uint x) {
-    x = (x | (x << 8u)) & 0x00ff00ffu;
-    x = (x | (x << 4u)) & 0x0f0f0f0fu;
-    x = (x | (x << 2u)) & 0x33333333u;
-    return (x | (x << 1u)) & 0x55555555u;
-}
-
-Uint temporal_rng_init(Uint2 pixel, Uint frame) {
-    Uint seed = temporal_hash(frame + 0x035f9f29u);
-    Uint z = temporal_explode(pixel.x) | (temporal_explode(pixel.y) << 1u);
-    return seed ^ (temporal_hash(z) + 0x9e3779b9u + (seed << 6u) + (seed >> 2u));
-}
-
-Float temporal_rng_float(Uint &state) {
-    state = temporal_hash(state);
-    return 2.f - as<float>((state >> 9u) | 0x3f800000u);
-}
-
 Float2 temporal_stochastic_bilinear(Float2 uv, Float2 size, Uint &state) {
     auto f = temporal_bilinear(uv, size);
-    Float x = temporal_rng_float(state);
-    Float y = temporal_rng_float(state);
+    Float x = lcg(state);
+    Float y = lcg(state);
     f.origin += make_float2(f.fraction >= make_float2(x, y));
     return (f.origin + .5f) / size;
-}
-
-Float temporal_bayer(Uint2 pixel, Uint frame) {
-    Uint2 p = pixel & 3u;
-    Uint a = 2068378560u * (1u - (p.x >> 1u)) + 1500172770u * (p.x >> 1u);
-    Uint b = (p.y + ((p.x & 1u) << 2u)) << 2u;
-    Uint reverse = ((frame & 1u) << 3u) | ((frame & 2u) << 1u) |
-                   ((frame & 4u) >> 1u) | ((frame & 8u) >> 3u);
-    return (((a >> b) + reverse) & 15u).cast<float>() / 16.f;
-}
-
-Float temporal_modified_roughness(Float roughness, Float3 navg) {
-    Float l = length(navg);
-    Float numerator = saturate(ocarina::fma(-l, l, 1.f));
-    Float denominator = max(l * ocarina::fma(-l, l, 3.f), 1e-15f);
-    Float kappa = numerator * (1.f / denominator);
-    return sqrt(saturate(ocarina::fma(roughness, roughness, kappa)));
 }
 
 Float temporal_parallax(Float3 x, Float2 uv, Float4x4 matrix, Float2 size) {
@@ -199,22 +157,12 @@ Float temporal_smooth(Float a, Float b, Float x) {
     return v * v * (3.f - 2.f * v);
 }
 
-// MathLib BRDF::EnvironmentTerm_Rtg, used by the optional native MV update.
+// Estimate the reflected share for motion-vector selection. Broaden
+// the Schlick response towards normal incidence as the GGX lobe widens.
 Float3 temporal_environment(Float3 rf0, Float nov, Float roughness) {
-    Float m = saturate(roughness * roughness);
-    Float4 x = make_float4(1.f, nov, nov * nov, nov * nov * nov);
-    Float4 y = make_float4(1.f, m, m * m, m * m * m);
-    Float bias_num = (0.99044f * x.x - 1.28514f * x.y) * y.x +
-                     (1.29678f * x.x - .755907f * x.y) * y.y;
-    Float bias_den = (x.x + 2.92338f * x.y + 59.4188f * x.w) * y.x +
-                     (20.3225f * x.x - 27.0302f * x.y + 222.592f * x.w) * y.y +
-                     (121.563f * x.x + 626.13f * x.y + 316.627f * x.w) * y.w;
-    Float scale_num = (.0365463f * x.x + 3.32707f * x.y) * y.x +
-                      (9.0632f * x.x - 9.04756f * x.y) * y.y;
-    Float scale_den = (x.x + 3.59685f * x.z - 1.36772f * x.w) * y.x +
-                      (9.04401f * x.x - 16.3174f * x.z + 9.22949f * x.w) * y.y +
-                      (5.56589f * x.x + 19.7886f * x.z - 20.2123f * x.w) * y.w;
-    return saturate(rf0 * (scale_num / max(scale_den, 1e-15f)) + bias_num / max(bias_den, 1e-15f));
+    Float alpha = sqr(saturate(roughness));
+    Float cosine = lerp(alpha, saturate(nov), 1.f);
+    return vision::fresnel_schlick(rf0, cosine) / (1.f + alpha * alpha);
 }
 }
 
@@ -316,10 +264,10 @@ PassShader compile_temporal(Device &device) {
         Float4 normalAndRoughness = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(pixel), materialID);
         Float3 N = normalAndRoughness.xyz();
         Float roughness = normalAndRoughness.w;
-        Float roughnessModified = temporal_modified_roughness(roughness, Navg);
+        Float roughnessModified = denoiser::filtered_roughness(roughness, Navg);
         roughnessM1 = reblur_round_mul(roughnessM1, 1.f / 9.f);
         Float roughnessSigma = sqrt(abs(ocarina::fma(roughnessM2, 1.f / 9.f, -(roughnessM1 * roughnessM1))));
-        Uint rng = temporal_rng_init(make_uint2(pixel), c.gFrameIndex);
+        Uint rng = denoiser::filter_seed(make_uint2(pixel), c.gFrameIndex);
         hitDistForTracking = select(hitDistForTracking == 1e6f, 0.f, hitDistForTracking);
         Float hitDistNormalization = _REBLUR_GetHitDistanceNormalization(viewZ, c.gHitDistParams, roughness);
         hitDistForTracking *= select(c.gSpecPrepassBlurRadius == 0.f, hitDistNormalization, 1.f);
@@ -461,7 +409,7 @@ PassShader compile_temporal(Device &device) {
             Float3 x = x10 * w.x + x01 * w.y;
             Float3 n = normalize(n10 * w.x + n01 * w.y);
             Float deltaUvLenFixed = smbParallaxInPixelsMin;
-            deltaUvLenFixed *= ocarina::fma(c.gFramerateScale, temporal_bayer(make_uint2(pixel), c.gFrameIndex), 1.f);
+            deltaUvLenFixed *= ocarina::fma(c.gFramerateScale, denoiser::dither_phase(make_uint2(pixel), c.gFrameIndex), 1.f);
             Float2 motionUvHigh = ocarina::fma(make_float2(pixel) + .5f, c.gRectSizeInv, deltaUvLenFixed * deltaUv * c.gRectSizeInv);
             motionUvHigh = (floor(motionUvHigh * c.gRectSize) + .5f) * c.gRectSizeInv;
             $if(deltaUvLenFixed > 1.f && temporal_in_screen(motionUvHigh) != 0.f) {

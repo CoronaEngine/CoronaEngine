@@ -19,7 +19,7 @@ void Filter::compile_prepass(Device &device) {
                         Uint tap = pixel_index(pos + make_int2(x, y), p.size);
                         auto g = load_guide(p, tap);
                         $if(valid_guide(g)) {
-                            Float angle = acos_approx(dot(center.normal_roughness.xyz(), g.normal_roughness.xyz()));
+                            Float angle = denoiser::normal_distance(dot(center.normal_roughness.xyz(), g.normal_roughness.xyz()));
                             Float depth = abs(g.position.w - center.position.w) / max(g.position.w, center.position.w);
                             Float w = exp(-.66f * .25f * cast<float>(x * x + y * y)) * linear_step(.03f, 0.f, depth);
                             Float4 td = p.src_diffuse.read(tap), ts = p.src_specular.read(tap);
@@ -84,7 +84,7 @@ void Filter::compile_prepass(Device &device) {
                     $if(inside(sample_pos, p.size)) {
                         Uint tap = pixel_index(sample_pos, p.size); auto g = load_guide(p, tap);
                         $if(spatial_compatible(center, g)) {
-                            Float angle = acos_approx(dot(n, g.normal_roughness.xyz()));
+                            Float angle = denoiser::normal_distance(dot(n, g.normal_roughness.xyz()));
                             Float w = plane_weight(center, g, p.settings.depth_threshold) * nonexp_weight(angle * normal_param);
                             if (spec) w *= nonexp_weight((g.normal_roughness.w - r) / rough_norm);
                             Float4 sample = source.read(tap);

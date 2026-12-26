@@ -5,12 +5,14 @@ This directory covers the engine in `src/` and the runtime in `embedded_python/`
 - `embedded_python/`: blueprints, game sessions, project archives, UI, and Python bindings.
 - `kernel/`: kernel lifecycle, system management, and ECS access rules.
 - `resource/`: resource import, cache, and animation-pose evaluation owned by `src/resource/`.
+- `vision/`: Vision material and shader graph tests, enabled by the `vision-tests-<configuration>` presets.
 - `systems/<module>/`: tests owned by one engine system, mirroring `src/systems/<module>/`.
 - `integration/`: collaboration, UI/display lifecycle, and embedded Vision workflows spanning systems.
+- [`tools/`](tools/README.md) contains scene download, frontend inspection, and experiment cleanup scripts.
 
 Keep a test's private helper headers beside that test. Introduce `support/` when
 multiple test suites need the same helper; do not move production headers into it.
-Editor and Vision keep their own test directories.
+The editor keeps its own test directory.
 
 Each C++ test directory defines its targets in a local `CMakeLists.txt`. The root
 build adds `tests/` after the production modules when `BUILD_CORONA_TESTING` or

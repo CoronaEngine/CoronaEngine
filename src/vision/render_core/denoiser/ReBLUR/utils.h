@@ -1,4 +1,5 @@
 #pragma once
+#include "render_core/denoiser/filter_weights.h"
 #include "filter.h"
 
 namespace vision::reblur {
@@ -51,7 +52,7 @@ inline Float hit_scale(Float z, Float roughness) {
     return (3.f + abs(z) * .1f) * lerp(saturate(exp2(-25.f * roughness * roughness)), 1.f, 20.f);
 }
 inline Float spec_magic(Float r) { return (1.f - exp2(-200.f * r * r)) * pow(saturate(r), .25f); }
-inline Float lobe_tan(Float r, Float volume) { return r * r * volume / max(1.f - volume, 1e-6f); }
+inline Float lobe_tan(Float r, Float volume) { return denoiser::cone_slope_squared(r, volume); }
 inline Float direction_angle(Float3 a, Float3 b) {
     // Unit directions retain FP32 normalization error. acos(dot(a, a)) can
     // report motion for a stationary view and reject narrow glossy lobes.
@@ -66,8 +67,7 @@ inline Float parallax_confidence(Float displacement, Float lobe_pixels) {
     return footprint / (footprint + displacement);
 }
 inline Float dominant_factor(Float NoV, Float r) {
-    Float a = .298475f * log(39.4115f - 39.0029f * r);
-    return saturate(pow(saturate(1.f - NoV), 10.8649f) * (1.f - a) + a);
+    return denoiser::reflection_weight(NoV, r);
 }
 inline Float exponential_weight(Float delta) {
     Float x = 3.f * abs(delta);

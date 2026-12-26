@@ -1,5 +1,6 @@
 #include "InstanceImpl.h"
 
+#include <algorithm>
 #include <array>
 
 #include "CpuReblurConfig.h"
@@ -197,19 +198,20 @@ void reblur_cpu::InstanceImpl::AddSharedConstants_Reblur(const ReblurSettings& s
     {
         REBLUR_SHARED_CONSTANTS
     };
+    static_assert(sizeof(SharedConstants) == 832);
 
     REBLUR_DECLARE_DIMS;
 
     bool isRectChanged = rectW != rectWprev || rectH != rectHprev;
     bool isHistoryReset = m_CommonSettings.accumulationMode != AccumulationMode::CONTINUE;
     float unproject = 1.0f / (0.5f * rectH * m_ProjectY);
-    float worstResolutionScale = min(float(rectW) / float(resourceW), float(rectH) / float(resourceH));
+    float worstResolutionScale = std::min(float(rectW) / float(resourceW), float(rectH) / float(resourceH));
     float maxBlurRadius = settings.maxBlurRadius * worstResolutionScale;
     float diffusePrepassBlurRadius = settings.diffusePrepassBlurRadius * worstResolutionScale;
     float specularPrepassBlurRadius = settings.specularPrepassBlurRadius * worstResolutionScale;
     float disocclusionThresholdBonus = (1.0f + m_JitterDelta) / float(rectH);
     float stabilizationStrength = settings.maxStabilizedFrameNum / (1.0f + settings.maxStabilizedFrameNum);
-    uint32_t maxAccumulatedFrameNum = min(settings.maxAccumulatedFrameNum, REBLUR_MAX_HISTORY_FRAME_NUM);
+    uint32_t maxAccumulatedFrameNum = std::min(settings.maxAccumulatedFrameNum, REBLUR_MAX_HISTORY_FRAME_NUM);
 
     uint32_t diffCheckerboard = 2;
     uint32_t specCheckerboard = 2;
@@ -237,10 +239,10 @@ void reblur_cpu::InstanceImpl::AddSharedConstants_Reblur(const ReblurSettings& s
     consts->gRotatorPost                                        = m_RotatorPost;
     consts->gFrustum                                            = m_Frustum;
     consts->gFrustumPrev                                        = m_FrustumPrev;
-    consts->gCameraDelta                                        = m_CameraDelta.xmm;
+    consts->gCameraDelta                                        = m_CameraDelta;
     consts->gHitDistParams                                      = float4(settings.hitDistanceParameters.A, settings.hitDistanceParameters.B, settings.hitDistanceParameters.C, settings.hitDistanceParameters.D);
-    consts->gViewVectorWorld                                    = m_ViewDirection.xmm;
-    consts->gViewVectorWorldPrev                                = m_ViewDirectionPrev.xmm;
+    consts->gViewVectorWorld                                    = m_ViewDirection;
+    consts->gViewVectorWorldPrev                                = m_ViewDirectionPrev;
     consts->gMvScale                                            = float4(m_CommonSettings.motionVectorScale[0], m_CommonSettings.motionVectorScale[1], m_CommonSettings.motionVectorScale[2], m_CommonSettings.isMotionVectorInWorldSpace ? 1.0f : 0.0f);
     consts->gAntilagParams                                      = float2(settings.antilagSettings.luminanceSigmaScale, settings.antilagSettings.luminanceSensitivity);
     consts->gResourceSize                                       = float2(float(resourceW), float(resourceH));
@@ -269,7 +271,7 @@ void reblur_cpu::InstanceImpl::AddSharedConstants_Reblur(const ReblurSettings& s
     consts->gDenoisingRange                                     = m_CommonSettings.denoisingRange;
     consts->gPlaneDistSensitivity                               = settings.planeDistanceSensitivity;
     consts->gFramerateScale                                     = m_FrameRateScale;
-    consts->gMaxBlurRadius                                      = max(maxBlurRadius, settings.minBlurRadius);
+    consts->gMaxBlurRadius                                      = std::max(maxBlurRadius, settings.minBlurRadius);
     consts->gMinBlurRadius                                      = settings.minBlurRadius;
     consts->gDiffPrepassBlurRadius                              = diffusePrepassBlurRadius;
     consts->gSpecPrepassBlurRadius                              = specularPrepassBlurRadius;
@@ -281,7 +283,7 @@ void reblur_cpu::InstanceImpl::AddSharedConstants_Reblur(const ReblurSettings& s
     consts->gResponsiveAccumulationRoughnessThreshold           = settings.responsiveAccumulationRoughnessThreshold;
     consts->gHistoryFixFrameNum                                 = (float)settings.historyFixFrameNum;
     consts->gHistoryFixBasePixelStride                          = (float)settings.historyFixBasePixelStride;
-    consts->gMinRectDimMulUnproject                             = (float)min(rectW, rectH) * unproject;
+    consts->gMinRectDimMulUnproject                             = (float)std::min(rectW, rectH) * unproject;
     consts->gUsePrepassNotOnlyForSpecularMotionEstimation       = settings.usePrepassOnlyForSpecularMotionEstimation ? 0.0f : 1.0f;
     consts->gSplitScreen                                        = m_CommonSettings.splitScreen;
     consts->gSplitScreenPrev                                    = m_SplitScreenPrev;

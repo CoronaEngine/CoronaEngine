@@ -130,7 +130,7 @@ PassShader compile_history_fix(Device &device) {
                             Float tap_z = UnpackViewZ(c, depth.read_in_bounds(tap));
                             Float tap_material;
                             Float4 tap_nr = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(tap), tap_material);
-                            Float angle = AcosApprox(dot(tap_nr.xyz(), n));
+                            Float angle = denoiser::normal_distance(dot(tap_nr.xyz(), n));
                             Float3 tap_x = ReconstructViewPosition(tap_uv, c.gFrustum, tap_z, c.gOrthoMode);
                             Float w = IsInScreenNearest(tap_uv);
                             w *= ComputeWeight(dot(nv, tap_x), geometry_param.x, geometry_param.y);

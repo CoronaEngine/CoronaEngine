@@ -1,8 +1,12 @@
 #include "CpuBindings.h"
 #include "InstanceImpl.h"
+#include "render_core/denoiser/filter_rotation.h"
 
 #include <assert.h> // assert
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 
 constexpr std::array<reblur_cpu::Sampler, (size_t)reblur_cpu::Sampler::MAX_NUM> g_Samplers =
 {
@@ -204,6 +208,84 @@ reblur_cpu::Result reblur_cpu::InstanceImpl::Create(const InstanceCreationDesc& 
     return Result::SUCCESS;
 }
 
+namespace
+{
+    std::complex<float> SampleAxis(uint32_t index, float offset)
+    {
+        // ReBLUR interprets the high byte as signed before rounding to float.
+        const auto fixed = std::bit_cast<int32_t>(vision::denoiser::phase_bits(index));
+        return vision::denoiser::quarter_turn(std::ldexp(float(fixed), -24) + offset);
+    }
+
+    float4 BlurRotator(uint32_t index)
+    {
+        // Radical inverse in base two, restricted to a sixteen-frame cycle.
+        float turns = 0.0f;
+        for (uint32_t mask = 8; mask; mask >>= 1)
+            turns = (turns + float((index & mask) != 0)) * 0.5f;
+
+        const auto dither = std::polar(1.0f, turns * (2.0f * std::numbers::pi_v<float>));
+        return vision::denoiser::rotation_columns(SampleAxis(index, 0.0f) * dither);
+    }
+
+    float4x4 LoadMatrix(const float (&columns)[16])
+    {
+        return std::bit_cast<float4x4>(columns);
+    }
+
+    float4x4 InvertRigid(const float4x4& view)
+    {
+        // For an orthonormal camera, the inverse origin is -R^T t.
+        const auto rotation = ocarina::transpose(ocarina::make_float3x3(view));
+        const auto origin = -(rotation * ocarina::float3(view[3].xyz()));
+        return ocarina::make_float4x4(ocarina::make_float4(rotation[0], 0.0f),
+                                      ocarina::make_float4(rotation[1], 0.0f),
+                                      ocarina::make_float4(rotation[2], 0.0f),
+                                      ocarina::make_float4(origin, 1.0f));
+    }
+
+    bool IsLeftHanded(const float4x4& projection)
+    {
+        // Reprojection reconstructs positive view depth. Perspective clip.w
+        // determines forward Z even when the camera mirrors the raster X axis.
+        if (projection[3].w == 0.0f)
+            return projection[2].w > 0.0f;
+
+        // Orthographic depth maps the origin near 0 for forward Z or 1 for reverse Z.
+        const bool reversed = projection[3].z > 0.5f;
+        return ((projection[2].z > 0.0f) != reversed) == (projection[0].x > 0.0f);
+    }
+
+    float4 Frustum(const float4x4& projection)
+    {
+        // Solve clip.xy = ndc.xy * clip.w at the top-left and bottom-right
+        // corners. The filter multiplies orthographic coordinates by -1.
+        const auto scale = ocarina::float2(projection[0].x, projection[1].y);
+        if (projection[3].w == 1.0f)
+        {
+            const float2 shift = projection[3].xy();
+            const float2 extent = 1.0f / ocarina::abs(scale);
+            const float2 lo = (shift - 1.0f) * extent;
+            const float2 hi = (shift + 1.0f) * extent;
+            const bool flip = scale.y < 0.0f;
+            return float4(hi.x, flip ? hi.y : lo.y, lo.x - hi.x,
+                          flip ? lo.y - hi.y : hi.y - lo.y);
+        }
+
+        // Unit line normals keep the same FP32 rounding for narrow FOVs.
+        const auto slope = [](float focal, float offset) {
+            const auto n = ocarina::normalize(ocarina::float2(focal, offset));
+            return n.y / n.x;
+        };
+        const float2 center = projection[2].xy();
+        const auto w = projection[2].w;
+        const float left = slope(scale.x, -w - center.x);
+        const float top = slope(scale.y, w - center.y);
+        return float4(left, top, slope(scale.x, w - center.x) - left,
+                      slope(scale.y, -w - center.y) - top);
+    }
+}
+
 reblur_cpu::Result reblur_cpu::InstanceImpl::SetCommonSettings(const CommonSettings& commonSettings)
 {
     m_SplitScreenPrev = m_CommonSettings.splitScreen;
@@ -220,9 +302,6 @@ reblur_cpu::Result reblur_cpu::InstanceImpl::SetCommonSettings(const CommonSetti
     if (m_CommonSettings.accumulationMode != AccumulationMode::CONTINUE)
     {
         m_SplitScreenPrev = 0.0f;
-
-        m_WorldToViewPrev = m_WorldToView;
-        m_ViewToClipPrev = m_ViewToClip;
 
         m_CommonSettings.resourceSizePrev[0] = m_CommonSettings.resourceSize[0];
         m_CommonSettings.resourceSizePrev[1] = m_CommonSettings.resourceSize[1];
@@ -274,138 +353,58 @@ reblur_cpu::Result reblur_cpu::InstanceImpl::SetCommonSettings(const CommonSetti
     isValid &= m_CommonSettings.cameraAttachedReflectionMaterialID != 0.0f || GetLibraryDesc().normalEncoding == NormalEncoding::R10_G10_B10_A2_UNORM;
     assert("'cameraAttachedReflectionMaterialID' can't be 0 if material ID is not supported by encoding" && isValid);
 
-    // Rotators (respecting sample patterns symmetry)
-    float angle1 = Sequence::Weyl1D(0.5f, m_CommonSettings.frameIndex) * radians(90.0f);
-    m_RotatorPre = Geometry::GetRotator(angle1);
+    const uint32_t frame = m_CommonSettings.frameIndex;
+    m_RotatorPre = vision::denoiser::rotation_columns(SampleAxis(frame, 0.5f));
+    m_Rotator = BlurRotator(frame * 2u);
+    m_RotatorPost = BlurRotator(frame * 2u + 1u);
 
-    float a0 = Sequence::Weyl1D(0.0f, m_CommonSettings.frameIndex * 2) * radians(90.0f);
-    float a1 = Sequence::Bayer4x4(uint2(0, 0), m_CommonSettings.frameIndex * 2) * radians(360.0f);
-    m_Rotator = Geometry::CombineRotators(Geometry::GetRotator(a0), Geometry::GetRotator(a1));
+    m_ViewToClip = LoadMatrix(m_CommonSettings.viewToClipMatrix);
+    auto viewToClipPrev = LoadMatrix(m_CommonSettings.viewToClipMatrixPrev);
+    auto worldToView = LoadMatrix(m_CommonSettings.worldToViewMatrix);
+    m_WorldToViewPrev = LoadMatrix(m_CommonSettings.worldToViewMatrixPrev);
+    m_WorldPrevToWorld = LoadMatrix(m_CommonSettings.worldPrevToWorldMatrix);
 
-    float a2 = Sequence::Weyl1D(0.0f, m_CommonSettings.frameIndex * 2 + 1) * radians(90.0f);
-    float a3 = Sequence::Bayer4x4(uint2(0, 0), m_CommonSettings.frameIndex * 2 + 1) * radians(360.0f);
-    m_RotatorPost = Geometry::CombineRotators(Geometry::GetRotator(a2), Geometry::GetRotator(a3));
-
-    // Main matrices
-    m_ViewToClip = float4x4
-    (
-        float4(m_CommonSettings.viewToClipMatrix),
-        float4(m_CommonSettings.viewToClipMatrix + 4),
-        float4(m_CommonSettings.viewToClipMatrix + 8),
-        float4(m_CommonSettings.viewToClipMatrix + 12)
-    );
-
-    m_ViewToClipPrev = float4x4
-    (
-        float4(m_CommonSettings.viewToClipMatrixPrev),
-        float4(m_CommonSettings.viewToClipMatrixPrev + 4),
-        float4(m_CommonSettings.viewToClipMatrixPrev + 8),
-        float4(m_CommonSettings.viewToClipMatrixPrev + 12)
-    );
-
-    m_WorldToView = float4x4
-    (
-        float4(m_CommonSettings.worldToViewMatrix),
-        float4(m_CommonSettings.worldToViewMatrix + 4),
-        float4(m_CommonSettings.worldToViewMatrix + 8),
-        float4(m_CommonSettings.worldToViewMatrix + 12)
-    );
-
-    m_WorldToViewPrev = float4x4
-    (
-        float4(m_CommonSettings.worldToViewMatrixPrev),
-        float4(m_CommonSettings.worldToViewMatrixPrev + 4),
-        float4(m_CommonSettings.worldToViewMatrixPrev + 8),
-        float4(m_CommonSettings.worldToViewMatrixPrev + 12)
-    );
-
-    m_WorldPrevToWorld = float4x4
-    (
-        float4(m_CommonSettings.worldPrevToWorldMatrix),
-        float4(m_CommonSettings.worldPrevToWorldMatrix + 4),
-        float4(m_CommonSettings.worldPrevToWorldMatrix + 8),
-        float4(m_CommonSettings.worldPrevToWorldMatrix + 12)
-    );
-
-    // Convert to LH
-    uint32_t flags = 0;
-    DecomposeProjection(STYLE_D3D, STYLE_D3D, m_ViewToClip, &flags, nullptr, nullptr, m_Frustum.a, nullptr, nullptr);
-
-    if ( !(flags & PROJ_LEFT_HANDED) )
+    if (!IsLeftHanded(m_ViewToClip))
     {
         m_ViewToClip[2] = -m_ViewToClip[2];
-        m_ViewToClipPrev[2] = -m_ViewToClipPrev[2];
-
-        m_WorldToView.Transpose();
-        m_WorldToView[2] = -m_WorldToView[2];
-        m_WorldToView.Transpose();
-
-        m_WorldToViewPrev.Transpose();
-        m_WorldToViewPrev[2] = -m_WorldToViewPrev[2];
-        m_WorldToViewPrev.Transpose();
+        viewToClipPrev[2] = -viewToClipPrev[2];
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            worldToView[i].z = -worldToView[i].z;
+            m_WorldToViewPrev[i].z = -m_WorldToViewPrev[i].z;
+        }
     }
 
-    // Compute other matrices
-    m_ViewToWorld = m_WorldToView;
-    m_ViewToWorld.InvertOrtho();
+    // Keep both views relative to the current camera to preserve precision.
+    m_ViewToWorld = InvertRigid(worldToView);
+    auto viewToWorldPrev = InvertRigid(m_WorldToViewPrev);
+    m_CameraDelta = viewToWorldPrev[3] - m_ViewToWorld[3];
+    m_ViewToWorld[3] = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    viewToWorldPrev[3] = ocarina::make_float4(m_CameraDelta.xyz(), 1.0f);
+    m_WorldToViewPrev = InvertRigid(viewToWorldPrev);
+    m_WorldToClip = m_ViewToClip * InvertRigid(m_ViewToWorld);
+    m_WorldToClipPrev = viewToClipPrev * m_WorldToViewPrev;
 
-    m_ViewToWorldPrev = m_WorldToViewPrev;
-    m_ViewToWorldPrev.InvertOrtho();
-
-    const float3& cameraPosition = m_ViewToWorld[3].xyz;
-    const float3& cameraPositionPrev = m_ViewToWorldPrev[3].xyz;
-    float3 translationDelta = cameraPositionPrev - cameraPosition;
-
-    // IMPORTANT: this part is mandatory needed to preserve precision by making matrices camera relative
-    m_ViewToWorld.SetTranslation( float3::Zero() );
-    m_WorldToView = m_ViewToWorld;
-    m_WorldToView.InvertOrtho();
-
-    m_ViewToWorldPrev.SetTranslation( translationDelta );
-    m_WorldToViewPrev = m_ViewToWorldPrev;
-    m_WorldToViewPrev.InvertOrtho();
-
-    m_WorldToClip = m_ViewToClip * m_WorldToView;
-    m_WorldToClipPrev = m_ViewToClipPrev * m_WorldToViewPrev;
-
-    m_ClipToWorldPrev = m_WorldToClipPrev;
-    m_ClipToWorldPrev.Invert();
-
-    m_ClipToView = m_ViewToClip;
-    m_ClipToView.Invert();
-
-    m_ClipToViewPrev = m_ViewToClipPrev;
-    m_ClipToViewPrev.Invert();
-
-    m_ClipToWorld = m_WorldToClip;
-    m_ClipToWorld.Invert();
-
-    float project[3];
-    DecomposeProjection(STYLE_D3D, STYLE_D3D, m_ViewToClip, &flags, nullptr, nullptr, m_Frustum.a, project, nullptr);
-
-    m_ProjectY = project[1];
-    m_OrthoMode = (flags & PROJ_ORTHO) ? -1.0f : 0.0f;
-
-    DecomposeProjection(STYLE_D3D, STYLE_D3D, m_ViewToClipPrev, &flags, nullptr, nullptr, m_FrustumPrev.a, nullptr, nullptr);
-
-    m_ViewDirection = -float3(m_ViewToWorld[2]);
-    m_ViewDirectionPrev = -float3(m_ViewToWorldPrev[2]);
-
-    m_CameraDelta = float3(translationDelta.x, translationDelta.y, translationDelta.z);
+    m_Frustum = Frustum(m_ViewToClip);
+    m_FrustumPrev = Frustum(viewToClipPrev);
+    m_ProjectY = std::abs(2.0f / m_Frustum.w);
+    m_OrthoMode = m_ViewToClip[3].w == 1.0f ? -1.0f : 0.0f;
+    m_ViewDirection = -m_ViewToWorld[2];
+    m_ViewDirectionPrev = -viewToWorldPrev[2];
 
     m_Timer.UpdateElapsedTimeSinceLastSave();
     m_Timer.SaveCurrentTime();
 
     m_TimeDelta = m_CommonSettings.timeDeltaBetweenFrames > 0.0f ? m_CommonSettings.timeDeltaBetweenFrames : m_Timer.GetSmoothedElapsedTime();
-    m_FrameRateScale = max(33.333f / m_TimeDelta, 1.0f);
+    m_FrameRateScale = std::max(33.333f / m_TimeDelta, 1.0f);
 
-    float dx = abs(m_CommonSettings.cameraJitter[0] - m_CommonSettings.cameraJitterPrev[0]);
-    float dy = abs(m_CommonSettings.cameraJitter[1] - m_CommonSettings.cameraJitterPrev[1]);
-    m_JitterDelta = max(dx, dy);
+    float dx = std::abs(m_CommonSettings.cameraJitter[0] - m_CommonSettings.cameraJitterPrev[0]);
+    float dy = std::abs(m_CommonSettings.cameraJitter[1] - m_CommonSettings.cameraJitterPrev[1]);
+    m_JitterDelta = std::max(dx, dy);
 
     float FPS = m_FrameRateScale * 30.0f;
     float nonLinearAccumSpeed = FPS * 0.25f / (1.0f + FPS * 0.25f);
-    m_CheckerboardResolveAccumSpeed = lerp(nonLinearAccumSpeed, 0.5f, m_JitterDelta);
+    m_CheckerboardResolveAccumSpeed = nonLinearAccumSpeed + (0.5f - nonLinearAccumSpeed) * m_JitterDelta;
 
     return isValid ? Result::SUCCESS : Result::INVALID_ARGUMENT;
 }
@@ -617,7 +616,7 @@ void reblur_cpu::InstanceImpl::PrepareDesc()
         if (dispatchDesc.constantBufferDataSize != 0)
         {
             m_Desc.descriptorPoolDesc.constantBuffersMaxNum += dispatchDesc.maxRepeatsNum;
-            m_Desc.constantBufferMaxDataSize = max(dispatchDesc.constantBufferDataSize, m_Desc.constantBufferMaxDataSize);
+            m_Desc.constantBufferMaxDataSize = std::max(dispatchDesc.constantBufferDataSize, m_Desc.constantBufferMaxDataSize);
         }
     }
 
@@ -653,7 +652,7 @@ void reblur_cpu::InstanceImpl::UpdatePingPong(const DenoiserData& denoiserData)
         PingPong& pingPong = m_PingPongs[denoiserData.pingPongOffset + i];
         ResourceDesc& resource = m_Resources[pingPong.resourceIndex];
 
-        Swap(resource.indexInPool, pingPong.indexInPoolToSwapWith);
+        std::swap(resource.indexInPool, pingPong.indexInPoolToSwapWith);
     }
 }
 
@@ -760,8 +759,8 @@ void* reblur_cpu::InstanceImpl::PushDispatch(const DenoiserData& denoiserData, u
 
     if (d == USE_MAX_DIMS)
     {
-        w = max(w, m_CommonSettings.rectSizePrev[0]);
-        h = max(h, m_CommonSettings.rectSizePrev[1]);
+        w = std::max(w, m_CommonSettings.rectSizePrev[0]);
+        h = std::max(h, m_CommonSettings.rectSizePrev[1]);
         d = 1;
     }
     else if (d == IGNORE_RS)

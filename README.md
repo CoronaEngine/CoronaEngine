@@ -301,8 +301,7 @@ CMake 包（位于 `.workspace/horizon-package/<配置>/prefix`），随后
 | `.workspace/notes/` | 本地计划和交接笔记 |
 | `.workspace/archive/` | 需要保留的旧资料和录制结果 |
 
-可复用脚本放入 `tools/`，构建专用脚本放入 `build_tools/`。Mitsuba 下载入口为
-`tools/download_mitsuba_scenes.cmd`，默认下载到 `.workspace/downloads/mitsuba/`。
-批量出图入口为 `tools/render_mitsuba_scenes.py`，统一使用引擎正常截图接口；参数和采样口径见
-[Mitsuba 批量截图说明](docs/mitsuba-batch-rendering.md)。
+可复用脚本放入 [`tests/tools/`](tests/tools/README.md)，构建专用脚本放入 `build_tools/`。Mitsuba 下载入口为
+`tests/tools/download_mitsuba_scenes.cmd`，默认下载到 `.workspace/downloads/mitsuba/`。
+旧版批量出图脚本 `tests/tools/render_mitsuba_scenes.py` 与当前前端不兼容，详见[工具说明](tests/tools/README.md)。
 运行引擎时以可执行文件目录为工作目录，避免运行时缓存散落到仓库根目录。

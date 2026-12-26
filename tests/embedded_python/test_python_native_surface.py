@@ -30,8 +30,7 @@ MODULE_FN = re.compile(r'^\s*m\.def\(\s*"(\w+)"')
 MEMBER = re.compile(r'^\s*\.def(?:_static|_ro|_rw)?\(')
 GROUP_CALL = re.compile(r"::(\w+)\s*\(\s*m\s*\)")
 
-# Doors that would bypass the dynamic registry: the old editor scene-operation layer and its
-# request/method types. A Python binding that names one of these is a second contract.
+# The retired editor scene operations and JSON manifest both bypass the dynamic registry.
 BYPASS_SEMANTICS = (
     "cef_scene_operations.h",
     "editor_scene_access.h",
@@ -43,6 +42,11 @@ BYPASS_SEMANTICS = (
     "SceneReply",
     "WindowRequest",
     "WindowMethod",
+    "_invoke_cpp_editor_api",
+    "_invoke_cpp_script_api",
+    "CoronaEditorApi",
+    "manifest_adapter",
+    "_invoke_manifest",
 )
 
 
@@ -107,6 +111,20 @@ def test_removed_names_are_not_bound_anywhere():
         f"names the deletion removed are back in the module: {returned}")
 
 
+def test_no_manifest_symbol_survives_in_cpp():
+    retired = re.compile(
+        r"\b(?:EditorApiRegistry|NativeApiRegistry|NativeHandlerFn|NativeMethodTable|"
+        r"kEditorApiMethods|kEditorApiEvents|register_builtin_native_api_handlers|"
+        r"dispatch_method|_invoke_cpp_editor_api|_invoke_cpp_script_api|EditorApiCallbackRegistry)\b"
+    )
+    hits = []
+    for path in SRC.rglob("*"):
+        if path.suffix in {".cpp", ".h"} and path.is_file():
+            for symbol in retired.findall(path.read_text(encoding="utf-8-sig", errors="replace")):
+                hits.append(f"{path.relative_to(ROOT)}:{symbol}")
+    assert not hits, f"retired manifest symbols came back: {hits}"
+
+
 def test_the_python_face_does_not_bypass_the_dynamic_registry():
     """Python reaches the scene only through registered `scene.*`-style names.
 
@@ -119,9 +137,7 @@ def test_the_python_face_does_not_bypass_the_dynamic_registry():
         hit = sorted(name for name in BYPASS_SEMANTICS if name in text)
         if hit:
             offenders[path.relative_to(ROOT).as_posix()] = hit
-    assert not offenders, (
-        f"the Python face names the scene-operation layer: {offenders}. Editor semantics go "
-        "through the dynamic registry or they do not go")
+    assert not offenders, f"Python references retired scene operations or manifest APIs: {offenders}"
 
     for retired in ("cef_scene_operations.h", "editor_operation_table.h"):
         assert not list(SRC.rglob(retired)), f"{retired} came back"

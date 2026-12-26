@@ -169,6 +169,8 @@ int main() {
     PipelineDesc desc;
     auto pipeline = make_shared<TestPipeline>(desc);
     Global::instance().set_pipeline(pipeline);
+    pipeline->geometry().init(device);
+    Global::SceneGpuContextScope context{pipeline->geometry().bindless_array(), device};
     install_srgb_spectrum(*pipeline);
 
     const char *fixtures[]{

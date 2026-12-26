@@ -6,6 +6,7 @@
 #include <ecs/world.h>
 #include <kernel/core/kernel_context.h>
 #include <kernel/system/i_system_manager.h>
+#include <kernel/system/frame_parallel.h>
 #include <resource/resource_manager.h>
 #include <resource/types/audio.h>
 #include <resource/types/image.h>
@@ -60,6 +61,7 @@ bool configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
     Kernel::SystemDagConfig config;
     config.publish_tick = &Corona::publish_tick_snapshots;
     config.tick_rate = tick_rate == 0 ? 120u : tick_rate;
+    config.worker_threads = static_cast<std::uint32_t>(Kernel::FrameParallel::default_worker_count());
     if (with_mechanics) config.nodes.push_back({"Mechanics", {}, 2, 0});
     if (with_geometry) {
         Kernel::SystemDagNode node{"Geometry", {}, 2, 0};
@@ -100,7 +102,8 @@ bool configure_scene_dag(Kernel::ISystemManager* manager, const std::uint32_t sy
         if (!order.empty()) order += " -> ";
         order += node.system;
     }
-    CFW_LOG_NOTICE("[SceneRuntime] DAG enabled: {}Hz, {}", config.tick_rate, order);
+    CFW_LOG_NOTICE("[SceneRuntime] DAG enabled: {}Hz, {}, frame_parallel_helpers={}",
+                   config.tick_rate, order, config.worker_threads);
     return true;
 }
 

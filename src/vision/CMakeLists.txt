@@ -32,8 +32,8 @@ add_compile_definitions(_SILENCE_STDEXT_ARR_ITERS_DEPRECATION_WARNING)
 # If those variables are empty (CoronaEngine does not set them globally), CMake
 # collapses the argument list and parses the property name `LIBRARY_OUTPUT_DIRECTORY`
 # as if its value were the literal string `RUNTIME_OUTPUT_DIRECTORY`. That produces
-# DLLs under `build/vision/.../RUNTIME_OUTPUT_DIRECTORY/<Config>/...`, while
-# Vision test executables (hardcoded to `${CMAKE_BINARY_DIR}/bin/`) cannot find them at runtime.
+# DLLs under `build/vision/.../RUNTIME_OUTPUT_DIRECTORY/<Config>/...`,
+# outside the renderer runtime directory.
 #
 # Force the same `build/bin` / `build/lib` layout used by the standalone Vision
 # project. Because `set()` here is plain (no PARENT_SCOPE / CACHE), the override is
@@ -52,7 +52,6 @@ if (MSVC)
 endif ()
 
 message(STATUS "[Vision] Integrating Vulkan compute renderer")
-message(STATUS "[Vision] VISION_BUILD_TESTS = ${VISION_BUILD_TESTS}")
 
 function(vision_add_plugin name)
     cmake_parse_arguments(PLUGIN "" "CATEGORY" "SOURCES;DEPENDENCE" ${ARGN})
@@ -117,11 +116,6 @@ target_link_libraries(vision-precompute PRIVATE vision-base)
 add_dependencies(vision-precompute vision-material-principled_bsdf vision-sampler-independent vision-spectrum-srgb)
 horizon_install_runtime_deps(vision-precompute)
 corona_copy_target_runtime_dlls(vision-precompute)
-
-if (VISION_BUILD_TESTS)
-    add_subdirectory(tests)
-endif ()
-
 
 add_library(vision-main INTERFACE)
 target_link_libraries(vision-main INTERFACE
