@@ -1616,7 +1616,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor) {
             fill(frame_index, di_active, gi_factor, camera_only);
         };
-        kernel.function()->set_block_dim(32u, 1u, 1u);
+        kernel.function()->set_block_dim(camera_only ? 16u : 8u, camera_only ? 2u : 4u, 1u);
         auto shader = device().compile(kernel, camera_only ? "ReSTIR GI camera PT initial candidates"
                                                            : "ReSTIR GI shared PT initial candidates",
                                        {.reuse_static_program = true});

@@ -336,7 +336,9 @@ class ReSTIRDI final : private Toolkit {
             restir_di::store_reservoir(ctx, pixel, slice, reservoir);
             if (publish_gi_proposal_) fb.hit_bsdfs().write(index, gi_proposal);
         };
-        candidates.function()->set_block_dim(32u, 1u);
+        // Neighboring pixels draw from the same light tile. Keep a warp
+        // local to that tile without changing pixel seeds or reservoir slots.
+        candidates.function()->set_block_dim(8u, 4u);
         candidates_ = device().compile(candidates, "ReSTIR DI initial candidates", {.reuse_static_program = true});
         candidates_.prewarm_compute();
 
