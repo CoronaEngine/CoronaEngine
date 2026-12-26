@@ -1190,9 +1190,16 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     build.function()->set_block_dim(32u, 1u, 1u);
     restir_gi_prefix_build_ = device().compile(build, "ReSTIR GI stable plane build", {.reuse_static_program = true});
     restir_gi_prefix_build_.prewarm_compute();
-    Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor) {
+    // Specialize the same PT loop for pixels that cannot change stable planes.
+    // Both dispatches read the immutable Build header and own disjoint pixels.
+    auto fill = [&](const Uint &frame_index, const Uint &di_active, const Float &gi_factor, bool camera_only) {
         gi_principled::CompilationScope parameters{false, !no_parameter_bridge};
         Uint index = dispatch_id();
+        const auto storage = prefix_storage();
+        Uint4 header = storage.headers.read(index);
+        if (reuse_camera_hit) {
+            $if(restir_gi::pt_prefix_camera_only(header) != Bool{camera_only}) { $return(); };
+        }
         Uint2 pixel = dispatch_idx().xy();
         initialize(frame_index, pixel);
         integrator()->load_data();
@@ -1228,13 +1235,14 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         PTPathCapture capture;
         capture.reuse_camera_hit = true;
         capture.reflection_only_direct = true;
-        capture.shared_plane_di = &di_active;
+        // Shared DI and direct-light lobe fractions only run at secondary receivers.
+        if (!camera_only) capture.shared_plane_di = &di_active;
         if (area_point) capture.area_point = &area_point;
         capture.first_reflection_covered_by_di = restir_gi::pt_prefix_aux_di_reflection(prefix_aux(index));
         capture.record_radiance = !skip_radiance;
         capture.record_hit_distance = cost_mode != "no-distance-math";
         capture.reuse_signal_distance = reuse_signal_distance;
-        capture.evaluate_signal_direct_fraction = !skip_signal_direct_fraction;
+        capture.evaluate_signal_direct_fraction = !camera_only && !skip_signal_direct_fraction;
         capture.native_signal_miss = native_signal_miss;
         // Publish the endpoint and its radiance together after tracing.
         // A miss keeps the zero normal used by resampling.
@@ -1259,15 +1267,13 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         Uint sampled_branch = 1u;
         Bool ideal_prefix = true;
         Float3 sampled_stable = make_float3(0.f);
-        const auto storage = prefix_storage();
         if (buffer_signal_commit && storage.denoiser.enabled()) {
             // This invocation owns all three plane addresses for its
             // pixel. Initialize them before any visit reads them.
-            for (uint p = 0u; p < 3u; ++p) {
+            for (uint p = camera_only ? 1u : 0u; p < 3u; ++p) {
                 storage.denoiser.write(index, Uint{p}, make_float4(0.f), make_float4(0.f));
             }
         }
-        Uint4 header = storage.headers.read(index);
         Uint dominant = header.w & 3u;
         const bool signals = storage.denoiser.enabled();
         auto matches_plane = [&](const Interaction &it, const TriangleHitVar &hit, const Uint &bounce,
@@ -1351,6 +1357,18 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                 const Float3 n = bsdf.shading_frame().normal();
                 capture.first_scatter_transmission = dot(n, it.wo) * dot(n, sample.wi) < 0.f;
             };
+            if (camera_only) {
+                // The default signal visit already starts at bounce zero.
+                // A miss or ineligible receiver still keeps the camera residual.
+                $if(bounce == 0u && dominant == 0u) {
+                    auto node = storage.read(Uint{0u}, index);
+                    $if(matches_plane(it, hit, bounce, Uint{1u}, node)) {
+                        export_receiver(it, hit, bsdf, Uint{0u}, throughput, Uint{0u}, Uint{1u}, node.virtual_position.w);
+                        record_proposal(sample, throughput);
+                    };
+                };
+                return;
+            }
             auto match_planes = [&] {
                 // A split appends different two-bit lobe IDs. No two of the
                 // three terminal branches can have the same code.
@@ -1408,7 +1426,8 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
             sampled_branch = gi_prefix_next_branch(sampled_branch, sample.stable_lobe_index, sample.valid());
             ideal_prefix = ideal_prefix && BxDFFlag::is_specular(sample.eval.flags) && sample.valid();
         };
-        capture.on_emission = [&](const TriangleHitVar &hit, const Float3 &direction, const Uint &bounce,
+        // Represented stable emission starts at depth two.
+        if (!camera_only) capture.on_emission = [&](const TriangleHitVar &hit, const Float3 &direction, const Uint &bounce,
                                   const Float3 &radiance, const Float3 &) {
             Bool represented = false;
             $if(gi_prefix_stable_emission_allowed(ideal_prefix, bounce + 1u, sampled_branch,
@@ -1554,7 +1573,13 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                     make_float4(ocarina::zero_if_nan_inf(Float3{diffuse.xyz()}) * scale, diffuse.w),
                     make_float4(ocarina::zero_if_nan_inf(Float3{specular.xyz()}) * scale, specular.w));
             };
-            if (buffer_signal_commit) {
+            if (camera_only) {
+                Float4 diffuse = make_float4(0.f), specular = make_float4(0.f);
+                gi_signal_commit_visit(diffuse, specular,
+                    signal_base_diffuse, signal_base_specular, signal_secondary,
+                    capture.signal_hit_distance, signal_scatter_diffuse);
+                store_plane(0u, diffuse, specular);
+            } else if (buffer_signal_commit) {
                 auto finalize_plane = [&](uint p) {
                     Float4 diffuse = storage.denoiser.read_diffuse(index, Uint{p});
                     Float4 specular = storage.denoiser.read_specular(index, Uint{p});
@@ -1587,9 +1612,20 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
             }
         }
     };
-    kernel.function()->set_block_dim(32u, 1u, 1u);
-    restir_gi_initial_samples_ = device().compile(kernel, "ReSTIR GI shared PT initial candidates", {.reuse_static_program = true});
-    restir_gi_initial_samples_.prewarm_compute();
+    auto compile_fill = [&](bool camera_only) {
+        Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor) {
+            fill(frame_index, di_active, gi_factor, camera_only);
+        };
+        kernel.function()->set_block_dim(32u, 1u, 1u);
+        auto shader = device().compile(kernel, camera_only ? "ReSTIR GI camera PT initial candidates"
+                                                           : "ReSTIR GI shared PT initial candidates",
+                                       {.reuse_static_program = true});
+        shader.prewarm_compute();
+        return shader;
+    };
+    restir_gi_initial_samples_ = compile_fill(false);
+    restir_gi_camera_samples_.reset();
+    if (reuse_camera_hit) restir_gi_camera_samples_.emplace(compile_fill(true));
 }
 
 GIParam ReSTIRGI::construct_param() const noexcept {
@@ -1627,6 +1663,9 @@ CommandBatch ReSTIRGI::dispatch_build(uint frame_index, bool di_active) const no
 CommandBatch ReSTIRGI::dispatch_initial(uint frame_index, bool di_active, float gi_factor) const noexcept {
     CommandBatch ret;
     const Pipeline *rp = pipeline();
+    if (restir_gi_camera_samples_) {
+        ret << (*restir_gi_camera_samples_)(frame_index, uint(di_active), gi_factor).dispatch(rp->resolution());
+    }
     ret << restir_gi_initial_samples_(frame_index, uint(di_active), gi_factor).dispatch(rp->resolution());
     if (path_cost::enabled()) ret << path_cost::capture(path_work_counters_.view(), frame_index, rp->resolution(), "gi");
     return ret;

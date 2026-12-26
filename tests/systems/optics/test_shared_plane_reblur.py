@@ -356,6 +356,13 @@ void check_prefix_headers() {
         uint branch = i == 511u ? PrefixInvalid : i == 510u ? PrefixQueued : i;
         for (uint w : {0u, 0x3f800001u, 0x80000002u, 0xffffffffu}) {
             for (uint p = 0u; p < 3u; ++p) {
+                // Only root 1 with both children absent can omit all later visits.
+                // Receiver selection and packed distance do not affect routing.
+                uint4 route{p == 0 ? branch : 1u, p == 1 ? branch : PrefixInvalid,
+                            p == 2 ? branch : PrefixInvalid, w};
+                build.write(p, route);
+                if (pt_prefix_camera_only(guide.read(p)) != (p == 0 ? branch == 1u : branch == PrefixInvalid))
+                    throw std::runtime_error("Incorrect GI camera-only dispatch");
                 uint4 expected{p == 0 ? branch : 1u, p == 1 ? branch : 0x155u,
                                p == 2 ? branch : 0x1aau, w};
                 build.write(p, expected);

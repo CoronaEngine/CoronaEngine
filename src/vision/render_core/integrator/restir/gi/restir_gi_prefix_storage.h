@@ -76,6 +76,12 @@ struct PrefixHeaders {
 template<typename Buffer>
 PrefixHeaders(const Buffer &) -> PrefixHeaders<const Buffer &>;
 
+// A continuation appends a lobe to branch 1. A split keeps the root
+// but queues both children. Neither case can use a camera-only visit.
+[[nodiscard]] inline Bool pt_prefix_camera_only(const Uint4 &header) noexcept {
+    return header.x == 1u && header.y == PrefixInvalid && header.z == PrefixInvalid;
+}
+
 inline void pt_prefix_aux_init(ReSTIRGIPrefixAuxVar &aux) noexcept {
     aux.prefix_throughput.set(Float3{make_float3(1.f)});
     aux.di_throughput = 0u;

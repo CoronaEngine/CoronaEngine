@@ -92,6 +92,7 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
     Shader<void(GBufferParam, uint, ReSTIRGICameraParam)> restir_gi_prefix_build_;
     Shader<void(uint, uint, float)> restir_gi_initial_samples_;
+    optional<Shader<void(uint, uint, float)>> restir_gi_camera_samples_;
     ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
