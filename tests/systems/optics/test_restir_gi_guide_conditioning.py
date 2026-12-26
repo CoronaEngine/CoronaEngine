@@ -252,6 +252,7 @@ def test_pt_guide_loader_gates_stale_planes_and_reads_valid_miss_neighbors():
     shim = r'''
 #include <array>
 #include <cmath>
+using std::max;
 using Int=int;
 #define $else else
 struct Uint2 {uint x{},y{};};
@@ -339,10 +340,22 @@ template<class T>struct CheckedBuffer {
                 planes.reads=0u;motion_y.reads=0u;material_calls=0u;
                 actual=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
                     Uint2{width,height},plane,material);
-                equal(&actual,&guide,sizeof(actual),"first-vertex or consumed-primary Guide80 changed");
+                auto expected=guide;
+                if(plane==0u)expected.normal_roughness.w=.21f;
+                equal(&actual,&expected,sizeof(actual),"residual filter changed another guide field or plane");
                 equal(&node,&immutable,sizeof(node),"loader mutated immutable terminal source");
                 equal(motion_y.values.data(),immutable_motion_y.data(),sizeof(immutable_motion_y),"loader mutated motionY sidecar");
                 require(planes.reads==1u&&motion_y.reads==1u&&material_calls==1u,"first vertex read neighbors or skipped material/motionY");
+                if(plane==0u){
+                    for(bool consumed:{false,true}){
+                        guide.normal_roughness.w=consumed ? .75f : .02f;
+                        pt_prefix_store_controls(node,1u,consumed,true);
+                        pt_prefix_store_guide(node,guide);
+                        actual=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
+                            Uint2{width,height},plane,material);
+                        equal(&actual,&guide,sizeof(actual),"ordinary or already rough primary changed");
+                    }
+                }
                 ++loader_cases;
                 planes.forbidden[address]=true;
                 motion_y.forbidden[address]=true;

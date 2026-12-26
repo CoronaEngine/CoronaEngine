@@ -54,6 +54,11 @@ template<typename Planes, typename Headers, typename MotionY, typename MaterialI
         $if(pt_prefix_guide_valid(terminal)) {
             guide = pt_prefix_decode_guide(terminal, branch, material_id(Uint{terminal.hit_words.x}),
                 motion_y.read(plane * resolution.x * resolution.y + index));
+            // A split primary carries only the stochastic residual. Its sharp
+            // reflected and transmitted paths have their own guides.
+            $if(plane == 0u && pt_prefix_consumed(terminal)) {
+                guide.normal_roughness.w = max(Float{guide.normal_roughness.w}, .21f);
+            };
             condition_native_reblur_guide(planes, headers, guide, Float3{terminal.direction_vertex.xyz()},
                 pt_prefix_depth(terminal), branch, pixel, resolution, plane);
         };
