@@ -5,6 +5,7 @@
 #include "geometry.h"
 #include "dsl/arguments/software_scene.h"
 #include "dsl/arguments/software_clipmap.h"
+#include "dsl/arguments/software_dynamic.h"
 #include "generator/slang/software_trace_config.h"
 #include "math/ktm_bridge.h"
 #include "math/transform.h"
@@ -59,6 +60,43 @@ uint64_t static_mesh_key(const Mesh &mesh) {
     return xxh3_hash64(triangles.data(), triangles.size() * sizeof(Triangle), seed);
 }
 
+bool same_transform(const float4x4 &a, const float4x4 &b) {
+    for (uint c = 0; c < 4; ++c)
+        if (!all(a[c] == b[c])) return false;
+    return true;
+}
+
+// The background keeps its camera-relative residency across pose updates.
+// Instances that leave it stay dynamic until the next topology rebuild.
+struct ClipmapScene {
+    ocarina::Accel background;
+    std::vector<SoftwareInstance> stationary;
+    std::vector<ocarina::detail::DynamicGrid> grids;
+    std::vector<optional<uint64_t>> uploaded_keys;
+    uint64_t layout_revision{};
+
+    void bake(const std::vector<Mesh *> &meshes) {
+        background = {};
+        if (std::none_of(stationary.begin(), stationary.end(),
+                         [&](const auto &entry) { return entry.mesh < meshes.size(); })) return;
+        // One empty mesh at the end preserves the original instance table
+        // slots for skipped entries, including in the exterior triangle list.
+        std::vector<SoftwareMeshData> cache(meshes.size() + 1);
+        for (const auto &entry : stationary) {
+            if (entry.mesh == meshes.size() || !cache[entry.mesh].bytes.empty()) continue;
+            const auto &mesh = *meshes[entry.mesh];
+            std::vector<float3> positions;
+            positions.reserve(mesh.vertices().size());
+            for (const auto &vertex : mesh.vertices()) positions.push_back(vertex.position());
+            cache[entry.mesh] = build_software_mesh(positions, mesh.triangles());
+        }
+        const auto layout = build_software_scene(cache, stationary);
+        if (layout.bytes.empty()) return;
+        const std::vector<HardwareBuffer> buffers(cache.size());
+        background = ocarina::Accel(layout, HardwareBuffer(layout.bytes, HardwareBuffer::Usage::StorageBuffer), buffers);
+    }
+};
+
 }// namespace
 
 struct GeometryAccel::State {
@@ -68,6 +106,7 @@ struct GeometryAccel::State {
     Native tlas;
     std::vector<SoftwareMeshData> software_meshes;
     std::vector<HardwareBuffer> software_buffers;
+    ClipmapScene clip;
     std::shared_ptr<ocarina::Accel> current = std::make_shared<ocarina::Accel>();
     size_t instances{}, vertices{}, triangles{};
 };
@@ -86,7 +125,12 @@ GeometryAccel::~GeometryAccel() = default;
 void GeometryAccel::prepare_view(Stream &stream, float3 eye) const {
     // Display submits and retires each view in order. Keep updates on the
     // same stream as the trace passes so a camera roll needs no CPU fence.
-    auto update = ocarina::detail::update_clipmap(*state_->current, eye);
+    // View contexts in one pipeline share a stream but have independent
+    // renderers. The cache uses the address only as an opaque residency key.
+    const auto pipeline = Global::instance().pipeline_shared();
+    const auto view = pipeline ? reinterpret_cast<uintptr_t>(&pipeline->renderer())
+                               : reinterpret_cast<uintptr_t>(&stream);
+    auto update = ocarina::detail::update_clipmap_view(*state_->current, eye, view);
     for (auto &command : update.commands) stream << std::move(command);
 }
 
@@ -119,6 +163,7 @@ void GeometryAccel::clear() {
     s.static_mesh_slots.clear();
     s.software_meshes.clear();
     s.software_buffers.clear();
+    s.clip = {};
     s.instances = s.vertices = s.triangles = 0;
 }
 
@@ -130,12 +175,14 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     }
     auto &s = *state_;
     const bool software = data.device().software_trace();
+    const bool clipmap = software && ocarina::detail::software_clipmap_enabled();
     // All native scene builds allow update and bind a valid BLAS per slot.
     // Replacing a BLAS is legal as long as the instance count stays fixed.
     const bool update_tlas = s.instances == instances.size() && !s.hardware_meshes.empty();
     const auto mesh_count = data.mesh_handles().host_buffer().size();
     const bool refit = dirty_meshes && s.instances == instances.size() &&
-        mesh_count == (software ? s.software_meshes.size() : s.hardware_meshes.size());
+        (clipmap ? s.clip.layout_revision == data.instance_layout_revision() && mesh_count == s.clip.grids.size()
+                 : mesh_count == (software ? s.software_meshes.size() : s.hardware_meshes.size()));
 
     // Multiple instances of the same geometry share one BLAS. Mesh indices
     // address the registry, while traversal returns the instance table index.
@@ -154,6 +201,82 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
         vertices += mesh->vertices().size();
         triangles += mesh->triangles().size();
         rebuild[inst.mesh_id] = !refit || (!dirty_meshes->empty() && dirty_meshes->at(inst.mesh_id));
+    }
+
+    if (clipmap) {
+        // Stage the new snapshot separately. Encoded traces can still hold the
+        // preceding grid version while the source mesh buffers are overwritten.
+        auto clip = refit ? s.clip : ClipmapScene{};
+        clip.layout_revision = data.instance_layout_revision();
+        clip.grids.resize(mesh_count);
+        clip.uploaded_keys.resize(mesh_count);
+        clip.stationary.resize(instances.size());
+        // A full upload can change mesh contents without changing any instance.
+        // Invalidate unreferenced grids too. An explicit GPU write clears the
+        // cached key so restoring the same CPU bytes also replaces that pose.
+        for (size_t i = 0; i < mesh_count; ++i) {
+            if (!meshes[i]) continue;
+            const auto &uploaded = meshes[i]->uploaded_key_;
+            const bool dirty = refit && i < dirty_meshes->size() && (*dirty_meshes)[i];
+            if (dirty || (uploaded && uploaded != clip.uploaded_keys[i])) {
+                clip.uploaded_keys[i] = uploaded;
+                clip.grids[i] = {};
+                rebuild[i] = true;
+            }
+        }
+
+        const auto empty = ocarina::detail::checked_dimension(mesh_count);
+        // For at most one warp of faces and a flat instance table the
+        // local grids are cheaper to provision than a full three-level
+        // window. They also avoid snapping a rigid triangle to a voxel
+        // when projecting it into a previous camera for motion history.
+        const bool compact = instances.size() <= 8 && triangles <= 32;
+        bool bake = !refit;
+        std::vector<HardwareExecutor::Command> commands;
+        std::vector<ocarina::detail::DynamicInstance> dynamic;
+        for (size_t i = 0; i < instances.size(); ++i) {
+            const auto &inst = instances[i];
+            const auto id = inst.mesh_id;
+            const auto &mesh = *meshes[id];
+            const auto transform = inst.o2w();
+            auto &slot = clip.stationary[i];
+            // Taking a writable view alone can clear the upload fingerprint.
+            // On refits only confirmed writes invalidate the static snapshot.
+            const bool visible = data.instance_mask(i) != 0;
+            const bool unchanged = refit ? !rebuild[id] && slot.mesh == id && same_transform(slot.transform, transform)
+                                         : mesh.uploaded_key_.has_value();
+            // Area lights are sampled on their actual triangles. Voxel-center
+            // barycentrics displace the emitter silhouette and introduce
+            // spurious motion even when only the camera jitter has changed.
+            const bool fixed = !compact && visible && unchanged && inst.light_id == InvalidUI32 &&
+                               !mesh.deformable() && !mesh.deformed_bounds();
+            if (fixed) {
+                slot = {id, transform};
+                continue;
+            }
+            if (refit && slot.mesh != empty) bake = true;
+            slot = {empty, transform};
+            if (!visible) continue;
+            auto &grid = clip.grids[id];
+            if (!grid.data)
+                grid = ocarina::detail::build_dynamic_grid(commands,
+                    mesh.vertex_buffer().view().native(), mesh.triangle_buffer().view().native(),
+                    ocarina::detail::checked_dimension(mesh.vertices().size()),
+                    ocarina::detail::checked_dimension(mesh.triangles().size()),
+                    sizeof(Vertex), ocarina::detail::checked_dimension(Vertex::pos_offset()), sizeof(Triangle));
+            dynamic.push_back({grid, ocarina::detail::checked_dimension(i), transform});
+        }
+        if (bake) clip.bake(meshes);
+        auto next = ocarina::detail::combine_dynamic(clip.background, dynamic, commands);
+        for (auto &command : commands) stream << std::move(command);
+        // Scene resources can also be consumed by another view's stream.
+        stream << synchronize() << commit();
+        s.clip = std::move(clip);
+        *s.current = std::move(next);
+        s.instances = instances.size();
+        s.vertices = vertices;
+        s.triangles = triangles;
+        return;
     }
 
     // A scene refresh can renumber meshes. Match BLAS by content, independently
@@ -192,7 +315,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     ocarina::Accel next;
     auto next_tlas = s.tlas;
     if (software) {
-        // SDF construction uses host geometry. Static meshes keep their CPU positions,
+        // Optional per-mesh SDF construction uses host geometry. Static meshes keep their CPU positions,
         // but the latest skinning result can exist only on the GPU. Batch those
         // readbacks, including a full rebuild of a previously deformed mesh.
         constexpr auto storage = HardwareBuffer::Usage::StorageBuffer;
@@ -222,9 +345,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
             for (size_t v = 0; v < positions.size(); ++v) positions[v] = source[v].position();
             auto &layout = s.software_meshes[i];
             layout = build_software_mesh(positions, mesh.triangles());
-            // Clipmap uses a single world-space index and CPU mesh cache.
-            if (!ocarina::detail::software_clipmap_enabled())
-                s.software_buffers[i] = HardwareBuffer(layout.bytes, storage);
+            s.software_buffers[i] = HardwareBuffer(layout.bytes, storage);
         }
         std::vector<SoftwareInstance> items;
         items.reserve(instances.size());
