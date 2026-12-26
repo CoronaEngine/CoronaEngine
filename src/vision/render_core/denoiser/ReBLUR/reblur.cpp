@@ -47,13 +47,15 @@ void update_native_camera(NativeCameraParams &camera, const float4x4 &world_to_r
 }
 
 Settings frame_settings(Settings settings, const FilterParam &p, bool restir) {
-    // Translation separates reflected motion from surface motion. Keep the
-    // long history, but let its luminance bounds and stabilization catch up.
+    // Translation separates reflected motion from surface motion. Bound the
+    // radiance history as well as the fast luminance response during parallax.
     if (restir && p.history_valid && p.camera != p.prev_camera) {
         settings.responsive_roughness = .5f;
         // Equal frame counts disable fast history in the scheduler.
         if (static_cast<uint>(settings.fast_history) < static_cast<uint>(settings.max_history))
             settings.fast_history = std::min(settings.fast_history, 2.f);
+        settings.max_history = std::min(settings.max_history, 28.f);
+        settings.fast_history = std::min(settings.fast_history, settings.max_history);
         settings.stabilization = std::min(settings.stabilization, 4.f / 5.f);
     }
     return settings;
@@ -100,15 +102,19 @@ void ReBLUR::apply_settings(const DataWrap &overrides) {
     // Apply the scene and live overrides last, including explicit zero radii.
     Settings gi;
     gi.diffuse_prepass = 5.f; gi.specular_prepass = 10.f;
-    gi.min_radius = .7f; gi.max_radius = 12.f;
+    gi.min_radius = .6f; gi.max_radius = 12.f;
     gi.plane_sensitivity = .006f; gi.min_hit_weight = .05f;
-    gi.fast_history = 8.f;
+    gi.fast_history = 8.f; gi.max_history = 46.f;
+    // Retain temporal clamping but avoid clipping isolated highlights a
+    // second time against the wide HistoryFix neighborhood.
+    gi.anti_firefly = 0u;
     indirect_settings_ = configure(gi);
     Settings di;
     di.diffuse_prepass = 2.f; di.specular_prepass = 4.f;
     di.min_radius = .5f; di.max_radius = 7.f;
     di.plane_sensitivity = .004f; di.min_hit_weight = .03f;
-    di.fast_history = 5.f; di.max_history = 30.f;
+    di.fast_history = 5.f; di.max_history = 28.f;
+    di.anti_firefly = 0u;
     direct_settings_ = configure(di);
 }
 bool ReBLUR::set_reblur_settings(const DataWrap& data) noexcept {

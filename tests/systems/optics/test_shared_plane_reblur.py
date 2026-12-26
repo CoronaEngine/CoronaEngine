@@ -238,13 +238,17 @@ struct ReBLUR {
 int main() {
     ReBLUR r;
     r.apply_settings(DataWrap::object());
-    if (r.filter.settings.max_radius != 30 || r.indirect_settings_.max_radius != 12 ||
-        r.direct_settings_.max_radius != 7 || r.direct_settings_.max_history != 30) return 1;
+    if (r.filter.settings.max_radius != 30 || r.filter.settings.max_history != 50 ||
+        r.indirect_settings_.max_radius != 12 || r.indirect_settings_.min_radius != .6f ||
+        r.indirect_settings_.max_history != 46 || r.indirect_settings_.fast_history != 8 ||
+        r.direct_settings_.max_radius != 7 || r.direct_settings_.max_history != 28 ||
+        r.direct_settings_.fast_history != 5 || !r.filter.settings.anti_firefly ||
+        r.indirect_settings_.anti_firefly || r.direct_settings_.anti_firefly) return 1;
     r.scene_settings_ = {{"max_radius", 30}, {"diffuse_prepass", 0}};
-    r.apply_settings({{"specular_prepass", 0}, {"max_history", 3}});
+    r.apply_settings({{"specular_prepass", 0}, {"max_history", 3}, {"anti_firefly", true}});
     for (auto s : {r.filter.settings, r.indirect_settings_, r.direct_settings_}) {
         if (s.max_radius != 30 || s.diffuse_prepass || s.specular_prepass ||
-            s.fast_history != 3 || s.max_history != 3) return 2;
+            s.fast_history != 3 || s.max_history != 3 || !s.anti_firefly) return 2;
     }
     r.apply_settings(DataWrap::object());
     if (r.indirect_settings_.specular_prepass != 10 || r.direct_settings_.specular_prepass != 4) return 3;
@@ -283,12 +287,12 @@ int main() {
     FilterParam p;
     auto run = [&](bool restir = true) { return method_settings(frame_settings(base, p, restir)); };
     auto unchanged = [&](auto s) {
-        return s.maxFastAccumulatedFrameNum == 6 && s.maxStabilizedFrameNum == 63 &&
+        return s.maxAccumulatedFrameNum == 50 && s.maxFastAccumulatedFrameNum == 6 && s.maxStabilizedFrameNum == 63 &&
                s.responsiveAccumulationRoughnessThreshold == 0.f;
     };
     p.camera[0] = .01f;
     auto moving = run();
-    if (moving.maxAccumulatedFrameNum != 50 || moving.maxFastAccumulatedFrameNum != 2 ||
+    if (moving.maxAccumulatedFrameNum != 28 || moving.maxFastAccumulatedFrameNum != 2 ||
         moving.maxStabilizedFrameNum != 4 || moving.responsiveAccumulationRoughnessThreshold != .5f) return 1;
     if (!unchanged(run(false))) return 2;
     p.history_valid = 0;
@@ -304,6 +308,8 @@ int main() {
     if (run().maxFastAccumulatedFrameNum != run().maxAccumulatedFrameNum) return 6;
     base.max_history += .5f;
     if (run().maxFastAccumulatedFrameNum != run().maxAccumulatedFrameNum) return 7;
+    base.max_history = base.fast_history = 4.f;
+    if (run().maxAccumulatedFrameNum != 4 || run().maxFastAccumulatedFrameNum != 4) return 8;
     std::cout << "PASS ReSTIR translation, reset, stop and history overrides\n";
 }
 '''
