@@ -86,7 +86,6 @@ corona_third_party_require("nlohmann_json/single_include/nlohmann/json.hpp")
 corona_third_party_require("cxxopts/include/cxxopts.hpp")
 corona_third_party_require("entt/src/entt/entt.hpp")
 corona_third_party_require("vulkan-memory-allocator/include/vk_mem_alloc.h")
-corona_third_party_require("tinybvh/tiny_bvh.h")
 corona_third_party_require("tinyexr/tinyexr.h")
 corona_third_party_require("tracy/public/TracyClient.cpp")
 
@@ -105,7 +104,6 @@ target_compile_features(EnTT::EnTT INTERFACE cxx_std_17)
 # its include root global as the Conan recipe's target did before.
 get_target_property(CORONA_ENTT_INCLUDE_DIRS EnTT::EnTT INTERFACE_INCLUDE_DIRECTORIES)
 include_directories(${CORONA_ENTT_INCLUDE_DIRS})
-corona_imported_interface(tinybvh::tinybvh "${CORONA_THIRD_PARTY_DIR}/tinybvh")
 
 # Compatibility names used by the engine CMake modules.
 corona_make_interface_target(stb_headers stb::stb)
@@ -329,7 +327,6 @@ corona_require_target(Vulkan::Loader "vulkan-loader")
 corona_require_target(GPUOpen::VulkanMemoryAllocator "vulkan-memory-allocator")
 corona_require_target(SPIRV-Tools-link "spirv-tools")
 corona_require_target(enet::enet "enet")
-corona_require_target(tinybvh::tinybvh "tinybvh")
 corona_require_target(tinyexr::tinyexr "tinyexr")
 corona_require_target(stb::stb "stb")
 corona_require_target(miniaudio::miniaudio "miniaudio")
@@ -338,8 +335,6 @@ corona_require_target(miniaudio::miniaudio "miniaudio")
 # Horizon package (consumes the installed standalone CMake package)
 # ------------------------------------------------------------------------------
 set(VulkanHeaders_DIR "${CORONA_THIRD_PARTY_PACKAGE_DIR}/VulkanHeaders" CACHE PATH "" FORCE)
-set(tinybvh_DIR "${CORONA_THIRD_PARTY_PACKAGE_DIR}/tinybvh" CACHE PATH "" FORCE)
-list(APPEND CMAKE_PREFIX_PATH "${CORONA_THIRD_PARTY_PACKAGE_DIR}/tinybvh")
 include(corona_horizon_workspace)
 corona_add_horizon_workspace()
 
