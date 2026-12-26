@@ -306,6 +306,21 @@ struct Camera {
     void look_at(const Vec3& x) { target = x; }
 };
 
+struct Invalid {
+    int value() const { return 0; }
+    void set_value(double) {}
+};
+
+void member_groups() {
+    Registry registry;
+    Registration wrong;
+    wrong.object_type<Invalid>("Invalid").members<&Invalid::value, &Invalid::set_value>();
+    check(!registry.commit(std::move(wrong)).ok());
+    Registration ambiguous;
+    ambiguous.object_type<Camera>("Camera").members<&Camera::get_fov, &Camera::wrong>().internal();
+    check(!registry.commit(std::move(ambiguous)).ok());
+}
+
 void objects() {
     Registry registry;
     Registration types;
@@ -520,6 +535,7 @@ int main() try {
     container_dependencies();
     registration();
     invocation();
+    member_groups();
     objects();
     script_surface();
     invalid_signatures();

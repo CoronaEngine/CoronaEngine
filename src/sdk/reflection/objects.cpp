@@ -420,7 +420,7 @@ void ModelEntry::release() {
     state.models.erase(id);
 }
 
-void SceneEntry::rename(const std::string& name) {
+void SceneEntry::set_name(const std::string& name) {
     check(scene.set_name(name), "set_name");
     ++scene_revision;
 }
@@ -430,7 +430,7 @@ void SceneEntry::set_enabled(bool value) {
     ++scene_revision;
 }
 
-void SceneEntry::set_simulation(bool value) {
+void SceneEntry::set_simulation_enabled(bool value) {
     check(scene.set_simulation_enabled(value), "set_simulation_enabled");
     ++scene_revision;
 }
@@ -497,17 +497,17 @@ void ActorEntry::set_materials(const std::vector<MaterialOverride>& rows) {
     check(actor.set_material_overrides(rows), "set_material_overrides");
 }
 
-void ActorEntry::rename(const std::string& name) {
+void ActorEntry::set_name(const std::string& name) {
     check(actor.set_name(name), "set_name");
     ++scene_revision;
 }
 
-void ActorEntry::show(bool value) {
+void ActorEntry::set_visible(bool value) {
     check(actor.set_visible(value), "set_visible");
     ++scene_revision;
 }
 
-void ActorEntry::move(Vec3 p) {
+void ActorEntry::set_position(Vec3 p) {
     auto transform = actor.transform();
     transform.position = p.native();
     check(actor.set_transform(transform), "set_transform");
@@ -550,7 +550,7 @@ void CameraEntry::set_fov(double value) {
     set_pose(pose);
 }
 
-void CameraEntry::move(Vec3 p) {
+void CameraEntry::set_position(Vec3 p) {
     auto pose = camera.pose();
     pose.position = p.native();
     set_pose(pose);

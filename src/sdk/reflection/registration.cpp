@@ -30,27 +30,23 @@ void register_scene_objects(Reflection::Registration& batch) {
         return item.alive();
     })
         .property("id", &ModelEntry::identity)
-        .property<&ModelEntry::state>()
-        .reflect<&ModelEntry::release>();
+        .members<&ModelEntry::state, &ModelEntry::release>();
 
     batch.object_type<ActorEntry>("Actor", [](const ActorEntry& item) {
         return scene_alive(item.scene) && item.actor;
     })
         .property("id", &ActorEntry::identity)
-        .property<&ActorEntry::guid>()
-        .property<&ActorEntry::name, &ActorEntry::rename>()
-        .property<&ActorEntry::visible, &ActorEntry::show>()
-        .property<&ActorEntry::position, &ActorEntry::move>()
-        .property<&ActorEntry::rotation, &ActorEntry::set_rotation>()
-        .property<&ActorEntry::transform, &ActorEntry::set_transform>()
+        .members<&ActorEntry::guid,
+                 &ActorEntry::name, &ActorEntry::set_name,
+                 &ActorEntry::visible, &ActorEntry::set_visible,
+                 &ActorEntry::position, &ActorEntry::set_position,
+                 &ActorEntry::rotation, &ActorEntry::set_rotation,
+                 &ActorEntry::transform, &ActorEntry::set_transform>()
         .property<&ActorEntry::model_path>().meta("editor", false)
-        .property<&ActorEntry::bounds>()
-        .property<&ActorEntry::asset_state>()
-        .property<&ActorEntry::animation>()
-        .property<&ActorEntry::mechanics, &ActorEntry::set_mechanics>()
-        .property<&ActorEntry::move_state>()
-        .property<&ActorEntry::has_body>()
-        .property<&ActorEntry::materials, &ActorEntry::set_materials>()
+        .members<&ActorEntry::bounds, &ActorEntry::asset_state, &ActorEntry::animation,
+                 &ActorEntry::mechanics, &ActorEntry::set_mechanics,
+                 &ActorEntry::move_state, &ActorEntry::has_body,
+                 &ActorEntry::materials, &ActorEntry::set_materials>()
         .property<&ActorEntry::material_count>().meta("editor", false)
         .reflect<&ActorEntry::set_foot_plant>()
             .param("bone").param("chain_length", 3).param("damping", 0.88).param("weight_decay", 0.8)
@@ -70,34 +66,29 @@ void register_scene_objects(Reflection::Registration& batch) {
         return scene_alive(item.scene) && item.camera;
     })
         .property("id", &CameraEntry::identity)
-        .property<&CameraEntry::active>()
-        .property<&CameraEntry::pose, &CameraEntry::set_pose>()
-        .property<&CameraEntry::view, &CameraEntry::set_view>()
-        .property<&CameraEntry::projection, &CameraEntry::set_projection>()
-        .property<&CameraEntry::vision, &CameraEntry::set_vision>()
-        .property<&CameraEntry::position, &CameraEntry::move>().meta("editor", false)
+        .members<&CameraEntry::active,
+                 &CameraEntry::pose, &CameraEntry::set_pose,
+                 &CameraEntry::view, &CameraEntry::set_view,
+                 &CameraEntry::projection, &CameraEntry::set_projection,
+                 &CameraEntry::vision, &CameraEntry::set_vision>()
+        .property<&CameraEntry::position, &CameraEntry::set_position>().meta("editor", false)
         .property<&CameraEntry::fov, &CameraEntry::set_fov>().meta("editor", false).meta("unit", "degrees")
         .reflect<&CameraEntry::apply_vision>().meta("editor", false).param("settings").param("overrides")
-        .reflect<&CameraEntry::activate>()
-        .reflect<&CameraEntry::destroy>();
+        .members<&CameraEntry::activate, &CameraEntry::destroy>();
 
     batch.object_type<SceneEntry>("Scene", [](const SceneEntry& item) {
         return static_cast<bool>(item.scene);
     })
         .property("id", &SceneEntry::identity)
-        .property<&SceneEntry::name, &SceneEntry::rename>()
-        .property<&SceneEntry::enabled, &SceneEntry::set_enabled>()
-        .property("simulation_enabled", &SceneEntry::simulation, &SceneEntry::set_simulation)
+        .members<&SceneEntry::name, &SceneEntry::set_name,
+                 &SceneEntry::enabled, &SceneEntry::set_enabled,
+                 &SceneEntry::simulation_enabled, &SceneEntry::set_simulation_enabled>()
         .property<&SceneEntry::assets>().meta("editor", false)
-        .property<&SceneEntry::environment, &SceneEntry::set_environment>()
-        .property<&SceneEntry::has_authored_lighting>()
+        .members<&SceneEntry::environment, &SceneEntry::set_environment,
+                 &SceneEntry::has_authored_lighting>()
         .property<&SceneEntry::bounds>().meta("editor", false)
-        .property<&SceneEntry::models>()
-        .property<&SceneEntry::actors>()
-        .property<&SceneEntry::cameras>()
-        .property<&SceneEntry::active_camera>()
-        .property<&SceneEntry::actor_count>()
-        .property<&SceneEntry::camera_count>()
+        .members<&SceneEntry::models, &SceneEntry::actors, &SceneEntry::cameras,
+                 &SceneEntry::active_camera, &SceneEntry::actor_count, &SceneEntry::camera_count>()
         .method("model", &SceneEntry::find_model).param("id")
         .reflect<&SceneEntry::import_model>()
             .param("path").param("scale", 1.).param("import_flags", 0u)

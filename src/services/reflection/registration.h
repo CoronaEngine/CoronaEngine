@@ -13,6 +13,17 @@
 namespace Corona::Reflection {
 
 namespace detail {
+template <auto Fn>
+constexpr bool is_reader = Traits<decltype(Fn)>::is_const &&
+                           std::tuple_size_v<typename Traits<decltype(Fn)>::Args> == 0 &&
+                           !std::is_void_v<typename Traits<decltype(Fn)>::Result>;
+
+template <auto Getter, auto Setter>
+consteval bool accessor_pair() {
+    constexpr auto name = symbol_name<Setter>();
+    return is_reader<Getter> && name.starts_with("set_") && name.substr(4) == symbol_name<Getter>();
+}
+
 struct PropertyDraft {
     PropertyInfo info;
     FunctionDraft getter;
@@ -149,6 +160,22 @@ class Registration {
         return field(detail::inferred_name<Member>(), Member);
     }
 
+    // Only the listed members participate. A const, nullary value query is
+    // a property. Use reflect<&T::query>() for queries with side effects.
+    template <auto First, auto... Rest>
+    Registration& members() {
+        static_assert(std::is_member_function_pointer_v<decltype(First)> &&
+                      (std::is_member_function_pointer_v<decltype(Rest)> && ...));
+        using Owner = typename detail::Traits<decltype(First)>::Owner;
+        static_assert((std::is_same_v<Owner, typename detail::Traits<decltype(Rest)>::Owner> && ...));
+        add_member<First, First, Rest...>();
+        (add_member<Rest, First, Rest...>(), ...);
+        // Modifiers must not silently apply to just the last declaration.
+        current_ = nullptr;
+        function_ = nullptr;
+        return *this;
+    }
+
     template <auto Getter, auto Setter = nullptr>
     Registration& property() {
         using Result = typename detail::Traits<decltype(Getter)>::Result;
@@ -277,6 +304,21 @@ class Registration {
 
    private:
     friend class Registry;
+
+    template <auto Fn, auto... Group>
+    void add_member() {
+        if constexpr (detail::is_reader<Fn>) {
+            if constexpr ((detail::accessor_pair<Fn, Group>() || ...)) {
+                ([&] {
+                    if constexpr (detail::accessor_pair<Fn, Group>()) property<Fn, Group>();
+                }(), ...);
+            } else {
+                property<Fn>();
+            }
+        } else if constexpr (!(detail::accessor_pair<Group, Fn>() || ...)) {
+            reflect<Fn>();
+        }
+    }
 
     template <class T, class Fields>
     void dependency() {

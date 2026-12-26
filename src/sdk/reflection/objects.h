@@ -93,9 +93,9 @@ struct ActorEntry {
     MaterialOverride material(uint32_t index) const;
     void set_material(const MaterialOverride&);
     void set_materials(const std::vector<MaterialOverride>&);
-    void rename(const std::string&);
-    void show(bool);
-    void move(Vec3);
+    void set_name(const std::string&);
+    void set_visible(bool);
+    void set_position(Vec3);
     void destroy();
 };
 
@@ -120,7 +120,7 @@ struct CameraEntry {
     void set_vision(const VisionSettings&);
     void apply_vision(const VisionSettings&, const Reflection::Data& overrides);
     void set_fov(double);
-    void move(Vec3);
+    void set_position(Vec3);
     void activate();
     void destroy();
 };
@@ -132,7 +132,7 @@ struct SceneEntry {
     uint32_t identity() const { return id; }
     std::string name() const { return scene.name(); }
     bool enabled() const { return scene.enabled(); }
-    bool simulation() const { return scene.simulation_enabled(); }
+    bool simulation_enabled() const { return scene.simulation_enabled(); }
     uint64_t actor_count() const { return scene.actor_count(); }
     uint64_t camera_count() const { return scene.camera_count(); }
     Aabb bounds() const { return scene.bounds(); }
@@ -155,9 +155,9 @@ struct SceneEntry {
     std::vector<std::weak_ptr<ModelEntry>> models() const;
     std::optional<std::weak_ptr<ModelEntry>> find_model(uint32_t) const;
     std::weak_ptr<ModelEntry> import_model(const std::string&, double, uint32_t);
-    void rename(const std::string&);
+    void set_name(const std::string&);
     void set_enabled(bool);
-    void set_simulation(bool);
+    void set_simulation_enabled(bool);
     std::weak_ptr<ActorEntry> create_actor(const std::string&, const std::string&, ActorDesc);
     std::optional<std::weak_ptr<ActorEntry>> actor_by_id(std::int64_t) const;
     std::optional<std::weak_ptr<ActorEntry>> actor_by_guid(const std::string&) const;

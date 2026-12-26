@@ -347,6 +347,10 @@ assert ce.Status.NotReady.value == 10 and ce.AssetState.Failed.value == 3
 assert ce.BodyType.Kinematic.value == 3
 assert "model_path" in vars(ce.Actor) and "play_animation" in vars(ce.Actor)
 assert "simulation_enabled" in vars(ce.Scene) and "simulation" not in vars(ce.Scene)
+assert ce.Actor.name.fset and ce.Actor.position.fset and ce.Camera.pose.fset and ce.Scene.simulation_enabled.fset
+assert ce.Actor.guid.fset is None and ce.Scene.actors.fset is None
+assert not hasattr(ce.Actor, "set_name") and not hasattr(ce.Camera, "set_pose")
+assert ce.Scene.poll_actor_events.__reflection__["kind"] == "method"
 assert inspect.signature(ce.Vec3) == inspect.signature(ce.vec3)
 assert ce.Vec3(4, z=9).z == 9
 assert ce.Transform(position=ce.Vec3(x=8)).position.x == 8

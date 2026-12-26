@@ -26,6 +26,10 @@ struct Counter {
     int read() const { return value; }
     void write(int n) { value = n; }
     int next() { return ++value; }
+    int level() const noexcept { return value; }
+    void set_level(const int& n) { value = n; }
+    int twice() const { return 2 * value; }
+    int times(int factor) const { return factor * value; }
 };
 auto counter = std::make_shared<Counter>();
 
@@ -48,7 +52,7 @@ int main() try {
     registry.object_type<Counter>("Counter")
         .property("value", &Counter::read, &Counter::write)
         .property("hidden", &Counter::read).meta("editor", false)
-        .method("next", &Counter::next);
+        .members<&Counter::set_level, &Counter::next, &Counter::twice, &Counter::level, &Counter::times>();
     registry.reflect<&fixtures::change_direction>();
     registry.reflect("amount", +[](const Request& input) { return input.entries.at(1)->amount; }).param("input");
     registry.function("lookup", +[](int id) {
@@ -83,6 +87,14 @@ int main() try {
     denied([&] { generated("invoke", {{"name", "change_direction"}, {"args", {"missing"}}}); });
     auto obj = generated("invoke", lookup);
     denied([&] { generated("get", {{"target", obj}, {"name", "hidden"}}); });
+    check(schema["types"]["Counter"]["properties"]["level"]["writable"] == true);
+    check(schema["types"]["Counter"]["properties"]["twice"]["writable"] == false);
+    check(!schema["types"]["Counter"]["methods"].contains("set_level"));
+    denied([&] { generated("invoke", {{"target", obj}, {"name", "set_level"}, {"args", {9}}}); });
+    generated("set", {{"target", obj}, {"name", "level"}, {"value", 8}});
+    check(generated("get", {{"target", obj}, {"name", "twice"}}) == 16);
+    check(generated("invoke", {{"target", obj}, {"name", "times"}, {"kwargs", {{"arg0", 3}}}}) == 24);
+    generated("set", {{"target", obj}, {"name", "level"}, {"value", 3}});
     Data request = {{"entries", Data::array({nullptr, Data::object()})}};
     auto amount = [&] { return generated("invoke", {{"name", "amount"}, {"kwargs", {{"input", request}}}}); };
     check(amount() == 12);
