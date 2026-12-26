@@ -581,8 +581,10 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
             }
             if (use_media) tr = geometry.Tr(scene(), renderer().sampler(), swl, shadow_ray);
         };
-        if (!cost_skip_nee && reflection_only_direct && hc.restir_direct_split && hc.Ld &&
-            hc.restir_shadow_connections && !use_media) {
+        const bool shared_gi_nee = !cost_skip_nee && reflection_only_direct && hc.restir_direct_split && hc.Ld &&
+                                   hc.restir_shadow_connections && !use_media;
+        const bool defer_shadow = shared_gi_nee && hc.path_capture->on_signal;
+        if (shared_gi_nee) {
             // DI owns the primary NEE term. Match LightSampler::sample_wi's
             // selector and UV draws to keep the BSDF and suffix RNG unchanged.
             $if(bounces == 0u) {
@@ -593,7 +595,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                 occluded = true;
             } $else {
                 sample_light();
-                trace_shadow();
+                if (!defer_shadow) trace_shadow();
             };
         } else {
             sample_light();
@@ -713,6 +715,14 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
             };
         } else {
             sample_surface();
+        }
+        // The signal path always evaluates the BSDF and samples continuation.
+        // Test visibility only for nonzero light left after DI ownership.
+        if (defer_shadow) {
+            $if(!Ld.is_zero()) {
+                trace_shadow();
+                $if(occluded) { Ld = spectrum()->zero(); };
+            };
         }
         if (hc.path_capture && hc.path_capture->on_signal) {
             $if(bounces == hc.path_capture->signal_bounce) {
