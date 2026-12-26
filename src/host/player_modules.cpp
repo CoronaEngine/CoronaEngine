@@ -1,16 +1,14 @@
-#include <host/host_dynamic.h>
+#include <services/reflection/registry.h>
 #include <host/host_modules.h>
 #include <host/plugin_host/plugin_host.h>
 
-#include <host/scene_bridge/scene_bridge.h>
+#include <reflection/registration.h>
 
 #include <string>
 #include <utility>
 
 namespace Corona::Host {
 namespace {
-
-Reflection::RegistrationResult host_functions;
 
 PluginHost& process_plugin_host() {
     static PluginHost host;
@@ -21,20 +19,14 @@ PluginHost& process_plugin_host() {
 
 bool register_modules(std::string* error) {
     auto& registry = Reflection::runtime_registry();
-    auto functions = register_host_dynamic_functions(registry);
-    if (!functions.ok()) {
-        if (error) *error = functions.error();
-        return false;
-    }
-    if (!Corona::Sdk::Bridge::register_scene_bridge(registry)) {
-        if (error) *error = "scene bridge registration failed";
+    if (!Corona::Sdk::SceneReflection::install(registry)) {
+        if (error) *error = "scene reflection registration failed";
         return false;
     }
     if (!register_presentation_modules(error)) {
-        Corona::Sdk::Bridge::unregister_scene_bridge();
+        Corona::Sdk::SceneReflection::uninstall();
         return false;
     }
-    host_functions = std::move(functions);
     return true;
 }
 
@@ -45,8 +37,7 @@ bool load_plugins(const Corona::Startup::StartupConfig& config, std::string* err
 void shutdown_plugins() {
     process_plugin_host().shutdown();
     Reflection::runtime_registry().close();
-    Corona::Sdk::Bridge::unregister_scene_bridge();
-    host_functions.reset();
+    Corona::Sdk::SceneReflection::uninstall();
 }
 
 }  // namespace Corona::Host

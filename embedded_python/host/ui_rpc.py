@@ -17,12 +17,7 @@ def error(code, message, data=None):
 
 
 class UiRpc:
-    def __init__(self, dispatch, *, game=False, reflection_factory=None, scene_revision=None):
-        self.scene_revision = None if game else scene_revision
-        self.last_revision = None
-        self.listeners = set()
-        self.reflection_factory = None if game else reflection_factory
-        self.closed_sessions = queue.SimpleQueue()
+    def __init__(self, dispatch, *, game=False):
         self.prefixes = ("game.",) if game else ("project.", "blueprint.", "editor.", "ui.")
         self.dispatch = dispatch
         self.pending = queue.Queue(maxsize=64)
@@ -38,11 +33,6 @@ class UiRpc:
     def __exit__(self, *_):
         self.loop.call_soon_threadsafe(self.stop.set)
         self.thread.join()
-        self._release_sessions()
-
-    def _release_sessions(self):
-        while not self.closed_sessions.empty():
-            self.closed_sessions.get().close()
 
     def _run(self):
         try:
@@ -65,20 +55,11 @@ class UiRpc:
 
     async def _handle(self, ws):
         tasks = {}
-        session = None
-        changes = None
-        notifier = None
         try:
             token = await asyncio.wait_for(ws.recv(), 5)
             if not isinstance(token, str) or not token.isascii() or not secrets.compare_digest(token, self.token):
                 await ws.close(1008)
                 return
-            if self.reflection_factory:
-                session = self.reflection_factory()
-            if self.scene_revision is not None:
-                changes = asyncio.Event()
-                self.listeners.add(changes)
-                notifier = asyncio.create_task(self._notify(ws, changes))
             async for raw in ws:
                 try:
                     msg = json.loads(raw)
@@ -94,15 +75,12 @@ class UiRpc:
                 if key in tasks:
                     await ws.close(1008, "Duplicate request id")
                     return
-                dispatch = self.dispatch
-                if session is not None and method.startswith("reflection."):
-                    dispatch = session.call
-                elif not method.startswith(self.prefixes):
+                if not method.startswith(self.prefixes):
                     await self._reply(ws, key, error(-32601, "Unknown UI method"))
                     continue
                 result = Future()
                 try:
-                    self.pending.put_nowait((dispatch, method, msg.get("params", {}), result))
+                    self.pending.put_nowait((method, msg.get("params", {}), result))
                 except queue.Full:
                     await self._reply(ws, key, error(-32001, "UI queue full"))
                     continue
@@ -111,28 +89,9 @@ class UiRpc:
             pass
         finally:
             active = list(tasks.values())
-            if notifier is not None:
-                self.listeners.discard(changes)
-                active.append(notifier)
             for task in active:
                 task.cancel()
             await asyncio.gather(*active, return_exceptions=True)
-            if session is not None:
-                self.closed_sessions.put(session)
-
-    async def _notify(self, ws, changes):
-        # Each client has at most one pending invalidation, even on a slow connection.
-        try:
-            while True:
-                await changes.wait()
-                changes.clear()
-                await ws.send('{"jsonrpc":"2.0","method":"scene.changed","params":{}}')
-        except ConnectionClosed:
-            pass
-
-    def _invalidate(self):
-        for changes in self.listeners:
-            changes.set()
 
     async def _finish(self, ws, key, result, tasks):
         try:
@@ -153,21 +112,15 @@ class UiRpc:
 
     def drain(self):
         # Bound the work admitted per tick. Never call scene APIs on the socket thread.
-        self._release_sessions()
-        if self.scene_revision is not None:
-            revision = self.scene_revision()
-            if self.last_revision is not None and revision != self.last_revision:
-                self.loop.call_soon_threadsafe(self._invalidate)
-            self.last_revision = revision
         for _ in range(8):
             try:
-                dispatch, method, params, result = self.pending.get_nowait()
+                method, params, result = self.pending.get_nowait()
             except queue.Empty:
                 return
             if not result.set_running_or_notify_cancel():
                 continue
             try:
-                body = {"result": dispatch(method, params)}
+                body = {"result": self.dispatch(method, params)}
             except Exception as exc:
                 failure = signals.failure_payload(exc)
                 body = error(-32000, failure["message"], failure)

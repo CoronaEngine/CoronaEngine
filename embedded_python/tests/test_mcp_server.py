@@ -45,7 +45,7 @@ def test_the_server_registers_every_tool():
     assert schemas["scene_create"]["properties"]["name"]["default"] == ""
 
 
-def test_a_tool_answers_through_the_sdk_bridge():
+def test_a_tool_answers_through_sdk_reflection():
     from mcp_server.server import build_server
 
     native.install(SimpleNamespace(engine=SimpleNamespace(create_scene=lambda name: SimpleNamespace(id=5))))

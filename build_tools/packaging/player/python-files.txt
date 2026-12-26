@@ -19,7 +19,6 @@ blueprint_runtime.py
 blueprint_codegen.py
 blueprint_nodes.json
 collision.py
-bridge.py
 errors.py
 game_controller.py
 game_paths.py

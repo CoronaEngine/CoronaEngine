@@ -187,57 +187,11 @@ def test_window_close_does_not_touch_released_scene(monkeypatch):
     assert stopped == [{"scene_alive": False}]
 
 
-def test_reflection_session_per_editor_socket_and_game_denied():
-    owner = threading.get_ident()
-    closed = []
-
-    class Session:
-        def __init__(self):
-            self.counter = 0
-
-        def call(self, method, params):
-            assert threading.get_ident() == owner
-            self.counter += 1
-            return self.counter
-
-        def close(self):
-            assert threading.get_ident() == owner
-            closed.append(self.counter)
-
-    with UiRpc(lambda *_: 100, reflection_factory=Session) as server:
-        with client(server) as first, client(server) as second:
-            for ws, expected in [(first, 1), (first, 2), (second, 1)]:
-                send(ws, "reflection.describe", 0)
-                drain(server, 1)
-                assert json.loads(ws.recv(2))["result"] == expected
-            send(first, "project.current", 0)
-            drain(server, 1)
-            assert json.loads(first.recv(2))["result"] == 100
-    assert sorted(closed) == [1, 2]
-    with UiRpc(lambda *_: 100, game=True) as server:
+@pytest.mark.parametrize("game", [False, True])
+def test_native_engine_calls_never_enter_the_business_queue(game):
+    with UiRpc(lambda *_: pytest.fail("unexpected dispatch"), game=game) as server:
         with client(server) as ws:
-            send(ws, "reflection.describe", 0)
-            assert json.loads(ws.recv(2))["error"]["code"] == -32601
-
-
-def test_scene_notifications_coalesce_per_tick_and_only_reach_editor_clients():
-    revision = 0
-    with UiRpc(lambda *_: 7, scene_revision=lambda: revision) as server:
-        with client(server) as a, client(server) as b:
-            for ws in (a, b):
-                send(ws, "project.current", 1)
-            drain(server, 2)
-            for ws in (a, b):
-                assert json.loads(ws.recv(2))["result"] == 7
-            revision += 3
-            server.drain()
-            server.drain()
-            for ws in (a, b):
-                assert json.loads(ws.recv(2)) == {"jsonrpc":"2.0", "method":"scene.changed", "params":{}}
-                with pytest.raises(TimeoutError):
-                    ws.recv(.05)
-    with UiRpc(lambda *_: 7, game=True, scene_revision=lambda: pytest.fail("game read scene")) as server:
-        with client(server) as ws:
-            send(ws, "game.current", 1)
-            drain(server, 1)
-            assert json.loads(ws.recv(2))["result"] == 7
+            for method in ("reflection.describe", "reflection.invoke", "scene.get", "actor.move", "engine.scenes"):
+                send(ws, method, 0)
+                assert json.loads(ws.recv(2))["error"]["code"] == -32601
+            assert server.pending.empty()

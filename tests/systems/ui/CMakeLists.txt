@@ -103,7 +103,7 @@ if(TARGET corona_html_service)
         if(TARGET corona_sdk_full AND TARGET CoronaEngine)
             corona_add_html_test(corona_html_scene_wait_tests HtmlSceneWaitTests ENGINE_RUNTIME test_html_scene_wait.cpp)
             target_link_libraries(corona_html_scene_wait_tests PRIVATE
-                corona::scene_bridge corona::sdk_full CoronaEngine)
+                corona::editor_reflection corona::sdk_full CoronaEngine)
             set_tests_properties(HtmlSceneWaitTests PROPERTIES
                 ENVIRONMENT "CORONA_CEF_ROOT_CACHE=${CMAKE_CURRENT_BINARY_DIR}/scene-wait-cache;CORONA_CEF_REMOTE_DEBUG_PORT=0")
         endif()
@@ -113,7 +113,7 @@ if(TARGET corona_html_service)
     corona_add_html_test(corona_cef_async_script_tests CefAsyncScriptTests test_cef_async_script.cpp)
     target_compile_definitions(corona_cef_async_script_tests PRIVATE
         ASYNC_SCRIPT_PAGE="${ui_fixture_dir}/async_script.html")
-    target_link_libraries(corona_cef_async_script_tests PRIVATE corona::reflection)
+    target_link_libraries(corona_cef_async_script_tests PRIVATE corona::reflection corona::javascript_binding)
     if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME CefConcurrentViewsTests COMMAND corona_cef_async_script_tests --concurrent-views)
         set_tests_properties(CefConcurrentViewsTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 60
@@ -121,8 +121,8 @@ if(TARGET corona_html_service)
     endif()
     corona_add_html_test(corona_cef_dynamic_binding_tests CefDynamicBindingTests
         test_cef_dynamic_binding.cpp
-        ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp
     )
+    target_link_libraries(corona_cef_dynamic_binding_tests PRIVATE corona::javascript_binding)
     corona_add_html_test(corona_cef_app_tests CefAppTests
         test_cef_app.cpp
         test_cef_lifecycle.cpp

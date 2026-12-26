@@ -80,6 +80,10 @@ class FakeScene:
     def destroy(self):
         del self.engine.scenes[self.id]
 
+    def apply_lighting(self, environment, lighting):
+        self.environment = environment | {"authored_lighting": lighting}
+        self.has_authored_lighting = bool(lighting)
+
     def create_actor(self, desc):
         handle = self.engine.allocate()
         self.engine.actors[handle] = desc
@@ -97,6 +101,9 @@ class FakeScene:
             self.active_camera = camera
         camera = SimpleNamespace(id=handle, pose=desc["pose"], view=desc.get("view", {}),
                                  projection=desc.get("projection", {}), vision={}, activate=activate)
+        def apply_vision(settings, overrides):
+            camera.vision = settings | overrides
+        camera.apply_vision = apply_vision
         self.cameras.append(camera)
         return camera
 
@@ -112,7 +119,7 @@ class FakeEngine:
         self.animations_applied = []
         self.engine = self
         self.actor_desc = self.camera_desc = dict
-        self.scene = SimpleNamespace(get=self.get_scene, set_environment=self.set_environment)
+        self.scene = SimpleNamespace(get=self.get_scene)
         self.texture = SimpleNamespace()
 
     def allocate(self):
@@ -130,10 +137,6 @@ class FakeEngine:
 
     def environment_desc(self):
         return {"sun_direction": [0, 1, 0], "sun_intensity": 200.0, "sky_intensity": 300.0}
-
-    def set_environment(self, scene, environment):
-        self.scenes[scene].has_authored_lighting = bool(environment.get("authored_lighting"))
-        self.scenes[scene].environment = self.environment_desc() | environment
 
     def flush(self):
         self.calls.append("engine.flush")
@@ -202,10 +205,8 @@ def test_renderer_overrides_survive_camera_creation(engine, project):
     settings = {"denoise": False, "restir_settings": {"enabled": True},
                 "reblur_settings": {"blur_radius": 0}}
     parsed["scene"]["cameras"][0]["vision"] = settings
-    received = []
-    engine.camera = SimpleNamespace(set_vision=lambda *args: received.append(args))
     built = project_service._build(parsed)
-    assert received == [(built["scene"], built["cameras"][0]["camera"], settings)]
+    assert built["world"].cameras[0].vision == settings
 
 
 def test_camera_failure_rolls_back_scene_and_actors(engine, project, monkeypatch):
@@ -437,67 +438,13 @@ def test_environment_edits_preserve_physics_and_roundtrip_through_project(engine
     world = engine.scenes[scene]
     physics = {"gravity": [1, -8, 2], "floor_y": 2, "floor_restitution": 0.25, "fixed_dt": 0.01}
     world.environment.update(physics)
-    assert signals.dispatch("editor.environment.get", {"scene": scene}) == {
-        "sun_direction": [0, 1, 0], "sun_intensity": 200, "sky_intensity": 300,
-        "authored_lighting": False,
-    }
-    first = signals.dispatch("editor.environment.set", {
-        "scene": scene, "patch": {"sun_intensity": 0, "sky_intensity": 48},
-    })
-    assert first["sun_intensity"] == 0 and first["sky_intensity"] == 48
-    sky_only = signals.dispatch("editor.environment.set", {
-        "scene": scene, "patch": {"sun_direction": [0.6, 0.8, 0]},
-    })
-    assert sky_only == {**first, "sun_direction": [0.6, 0.8, 0]}
-    sun_only = signals.dispatch("editor.environment.set", {
-        "scene": scene, "patch": {"sun_intensity": 117.5, "sky_intensity": 0},
-    })
-    assert sun_only == {**sky_only, "sun_intensity": 117.5, "sky_intensity": 0}
-    assert signals.dispatch("editor.environment.get", {"scene": scene}) == sun_only
-    assert not engine.calls  # Dragging the controls does not block on engine.flush().
+    lighting = {"sun_direction": [0.6, 0.8, 0], "sun_intensity": 117.5, "sky_intensity": 0}
+    world.environment.update(lighting)
     project_service.save_project()
     project_service.close_project()
     reopened = project_service.open_project(str(project))["scene"]
-    assert signals.dispatch("editor.environment.get", {"scene": reopened}) == sun_only
+    assert lighting.items() <= engine.scenes[reopened].environment.items()
     assert physics.items() <= engine.scenes[reopened].environment.items()
-    with pytest.raises(BridgeError) as expired:
-        signals.dispatch("editor.environment.set", {"scene": scene, "patch": {"sky_intensity": 1}})
-    assert expired.value.code == "CONTEXT_CHANGED"
-
-
-def test_environment_allows_daylight_in_area_only_import(engine, imported_light):
-    target = {"scene": imported_light["scene"]}
-    before = signals.dispatch("editor.environment.get", target)
-    assert not before["authored_lighting"]
-    assert before["sun_intensity"] == before["sky_intensity"] == 0
-    changed = signals.dispatch("editor.environment.set", {**target, "patch": {"sky_intensity": 10}})
-    assert changed == {**before, "sky_intensity": 10}
-
-
-def test_environment_does_not_override_imported_lighting(engine, tmp_path):
-    source = tmp_path / "constant.xml"
-    source.write_text('<scene version="3.0.0"><emitter type="constant"/></scene>', encoding="utf-8")
-    scene = project_service.import_scene(str(source))["scene"]
-    original = engine.scenes[scene].environment
-    assert signals.dispatch("editor.environment.get", {"scene": scene})["authored_lighting"]
-    with pytest.raises(BridgeError) as refused:
-        signals.dispatch("editor.environment.set", {"scene": scene, "patch": {"sun_intensity": 90}})
-    assert refused.value.code == "READ_ONLY"
-    assert engine.scenes[scene].environment is original
-
-
-@pytest.mark.parametrize("patch", [
-    None, {}, {"gravity": [1, 2, 3]}, {"sky_intensity": -1}, {"sun_intensity": True},
-    {"sun_intensity": 1e40}, {"sky_intensity": float("nan")}, {"sun_direction": [0, 0, 0]},
-    {"sun_direction": [1, 2]}, {"sun_direction": [0, 1, float("inf")]},
-    {"sun_intensity": 42, "sun_direction": [1, "x", 3]},
-])
-def test_invalid_lighting_patch_does_not_change_scene(engine, patch):
-    scene = engine.create_scene("Standalone")
-    with pytest.raises(BridgeError) as invalid:
-        signals.dispatch("editor.environment.set", {"scene": scene.id, "patch": patch})
-    assert invalid.value.code == "INVALID_ARGUMENT"
-    assert scene.environment == engine.environment_desc()
 
 
 def test_actor_animation_default_roundtrips_through_save(engine, project):
@@ -585,7 +532,6 @@ def test_the_registered_signal_names_are_stable():
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
         "project.actor_animation_get", "project.actor_animation_set",
-        "editor.environment.get", "editor.environment.set",
         "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
         "blueprint.save", "ui.load", "ui.render", "ui.save",
     }

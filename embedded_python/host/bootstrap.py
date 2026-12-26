@@ -196,7 +196,6 @@ def loop():
     """Run exactly one UI transport for the lifetime of this runtime."""
     from host.ui_rpc import UiRpc
 
-    reflection_factory = None
     game = _game_runtime is not None
     if game:
         # The player payload excludes editor-only service modules.
@@ -210,15 +209,11 @@ def loop():
         session = _GameSession
         phase = lambda name: None
     else:
-        from host.reflection_rpc import ReflectionSession
-
-        reflection_factory = ReflectionSession
         dispatch = _dispatch_editor
         session = _EditorSession
         phase = editor._set_native_runtime_phase
 
-    revision = None if game else lambda: native.require().scene.revision()
-    with UiRpc(dispatch, game=game, reflection_factory=reflection_factory, scene_revision=revision) as rpc:
+    with UiRpc(dispatch, game=game) as rpc:
         # Only bootstrap information crosses the native boundary.
         os.environ["CORONA_UI_RPC"] = f"{rpc.port}:{rpc.token}"
         try:

@@ -17,7 +17,9 @@ class _Member(property):
 class _Proxy:
     __slots__ = ("_native",)
 
-    def __new__(cls):
+    def __new__(cls, *args, **kwargs):
+        if "__factory__" in vars(cls):
+            return cls.__factory__(*args, **kwargs)
         raise TypeError(f"{cls.__name__} must be returned by a reflected function")
 
 
@@ -140,6 +142,9 @@ def _build(module, types, functions, previous, previous_classes):
             params.append(inspect.Parameter(name, kind,
                           default=inspect.Parameter.empty if required else unpack(default),
                           annotation=classes[type_id]))
+        fixed = params[int(method):]
+        native = info["bind"]([p.name for p in fixed],
+                              sum(p.kind != p.KEYWORD_ONLY for p in fixed))
         if info["variadic"]:
             tail = "args"
             while tail in used:
@@ -150,13 +155,11 @@ def _build(module, types, functions, previous, previous_classes):
         leaf = info["name"].split(".")[-1]
 
         def invoke(*args, **kwargs):
-            bound = signature.bind(*args, **kwargs).arguments
-            values = [bound.get(p.name, ...) for p in params if p.kind != p.VAR_POSITIONAL]
-            if info["variadic"]:
-                values.extend(bound.get(tail, ()))
             if method:
-                return unpack(info["invoke"](values[0]._native, tuple(values[1:])))
-            return unpack(info["invoke"](None, tuple(values)))
+                if not args:
+                    raise TypeError("missing positional argument: self")
+                return unpack(native(args[0]._native, args[1:], kwargs))
+            return unpack(native(None, args, kwargs))
 
         invoke.__name__ = leaf
         invoke.__qualname__ = info["name"]
@@ -212,9 +215,42 @@ def _build(module, types, functions, previous, previous_classes):
             leaf = method["name"].split(".")[-1]
             if _identifier(leaf) and leaf != "_native":
                 setattr(cls, leaf, function(method))
+    def record_constructor(cls, prototype):
+        # Writes replace the native handle. Instances can share the immutable
+        # prototype until their first edit, including nested collection fields.
+        fields = [inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY,
+                                    default=Ellipsis, annotation=annotation)
+                  for name, annotation in cls.__annotations__.items()
+                  if getattr(cls, name).fset is not None]
+        signature = inspect.Signature(fields, return_annotation=cls)
+
+        def construct(**kwargs):
+            signature.bind(**kwargs)
+            instance = object.__new__(cls)
+            instance._native = prototype._native
+            for name, value in kwargs.items():
+                setattr(instance, name, value)
+            return instance
+
+        construct.__signature__ = signature
+        return construct
+
     # The flat index and dotted namespaces share exactly the same callables.
     # Keep non-identifier names available to string-based tools as well.
     bindings = {info["name"]: function(info) for info in functions}
+    for t in types:
+        if t["kind"] != "structure":
+            continue
+        cls = classes[t["id"]]
+        factory = bindings.get(cls.__metadata__.get("constructor"))
+        prototype = cls.__metadata__.pop("prototype", None)
+        if type(prototype) is cls:
+            factory = record_constructor(cls, prototype)
+        if factory is not None and factory.__signature__.return_annotation is cls:
+            cls.__factory__ = staticmethod(factory)
+            cls.__signature__ = factory.__signature__
+        elif "__factory__" in vars(cls):
+            del cls.__factory__, cls.__signature__
     for name, binding in bindings.items():
         publish(name, binding)
     for name, value in previous.items():
@@ -222,7 +258,7 @@ def _build(module, types, functions, previous, previous_classes):
             delattr(module, name)
     vars(module).update(exports)
     module.__reflection__ = MappingProxyType({"functions": MappingProxyType(bindings)})
-    return exports, unpack, classes
+    return exports, classes
 
 
 _missing = object()

@@ -1,4 +1,4 @@
-// End-to-end: the native module's generated namespaces (`CoronaEngine.scene.create(...)`) drive
+// End-to-end: the native module's generated namespaces (`CoronaEngine.engine.create_scene(...)`) drive
 // the real scene SDK through the same dynamic-function registry the CEF bridge installs.
 //
 // Exercise MCP tools against the same reflected objects used by the editor.
@@ -8,7 +8,7 @@
 
 #include <CoronaEngine.h>
 #include <host/plugin_host/plugin_host.h>
-#include <host/scene_bridge/scene_bridge.h>
+#include <reflection/registration.h>
 #include <host/script/plugin_runtime.h>
 
 #include <Python.h>
@@ -79,14 +79,14 @@ int main() {
     TestPluginRuntime plugin_runtime;
     CHECK(plugin_runtime.installed);
 
-    // 1. Live engine with the scene stack, then the bridge that Python will call.
+    // 1. Live engine with the scene stack, then the SDK reflection registrations.
     EngineDesc engine_desc{};
     corona_engine_desc_default(&engine_desc);
     engine_desc.systems = kSystemsScene;
     const Status engine_status = Engine::instance().initialize(engine_desc);
     CHECK(engine_status == Status::Ok);
     if (engine_status != Status::Ok) return 1;
-    Corona::Sdk::Bridge::register_scene_bridge();
+    Corona::Sdk::SceneReflection::install();
 
     // 2. Embedded CPython with the engine module registered under its real name.
     PyImport_AppendInittab("CoronaEngine", &PyInit_CoronaEngine);
@@ -115,12 +115,20 @@ int main() {
     // 4. The namespaces the dynamic binding generates, exercised directly (no sdk/ package).
     const char* smoke = R"PY(
 import CoronaEngine as ce
+import time
 
-assert hasattr(ce, "scene") and hasattr(ce, "actor"), dir(ce)
+def wait_for_transform(read, expected):
+    # A tick can consume a pending transform before its published snapshot is visible.
+    deadline = time.monotonic() + 1.0
+    while (current := read()) != expected:
+        if time.monotonic() >= deadline:
+            raise AssertionError((current, expected))
+        time.sleep(0.002)
 
 import inspect
-assert inspect.signature(ce.scene.create).parameters["name"].default == ""
-assert inspect.signature(ce.camera.create).parameters["desc"].default == {}
+assert not {"scene.create", "actor.create", "camera.create", "model.import", "engine.info"}.intersection(ce.__reflection__["functions"])
+assert inspect.signature(ce.engine.create_scene).parameters["name"].default == ""
+assert isinstance(inspect.signature(ce.Scene.create_camera).parameters["desc"].default, ce.CameraDesc)
 assert inspect.signature(ce.engine.create_scene).return_annotation is ce.Scene
 world = ce.engine.create_scene(name="initial")
 assert isinstance(world, ce.Scene)
@@ -135,15 +143,15 @@ assert any(s.id == world.id for s in ce.engine.scenes())
 world.name = "py-smoke"
 sid = world.id
 assert ce.scene.get(sid).name == "py-smoke"
-assert ce.scene.info(sid)["name"] == world.name
+assert world.sound_count == 0
 assert isinstance(sid, int) and sid > 0, sid
 assert not world.has_authored_lighting
-ce.scene.set_environment(sid, {"authored_lighting": {
-    "directionals": [{"direction": [0, -1, 0], "color": [1, 1, 1]}], "environments": []}})
+world.apply_lighting(world.environment, {
+    "directionals": [{"direction": [0, -1, 0], "color": [1, 1, 1]}], "environments": []})
 assert world.has_authored_lighting
 world.environment = world.environment
 assert world.has_authored_lighting
-ce.scene.set_environment(sid, {"authored_lighting": {"directionals": [], "environments": []}})
+world.apply_lighting(world.environment, {"directionals": [], "environments": []})
 assert not world.has_authored_lighting
 
 assert inspect.signature(world.create_actor).return_annotation is ce.Actor
@@ -234,7 +242,7 @@ camera.pose = pose
 assert camera.fov == 51.5 and camera.position.y == 4
 camera.fov = 65.0
 assert camera.active
-assert ce.camera.info(sid, camera.id)["pose"]["fov"] == 65.0
+assert world.camera_by_id(camera.id).pose.fov == 65.0
 from archive import live
 snapshot = live.scene_reads(world)
 row = next(r for r in snapshot["actors"] if r["guid"] == actor.guid)
@@ -255,8 +263,8 @@ def expired(fn):
 expired(lambda: camera.fov)
 expired(lambda: eyes[0].id)
 assert not world.cameras and world.active_camera is None
-other = ce.scene.create("other")
-legacy = ce.scene.get(other)
+second = ce.engine.create_scene("other")
+other = second.id
 desc = ce.actor_desc()
 assert isinstance(desc, ce.ActorDesc) and desc.visible and desc.geometry is None
 desc.name = "child"
@@ -278,7 +286,7 @@ appearance.base_color = slot
 desc.appearance = appearance
 assert desc.appearance.base_color.texture.uv == tex.uv
 desc.appearance = None
-child = legacy.create_actor(desc=desc)
+child = second.create_actor(desc=desc)
 ce.engine.flush()
 assert not child.visible, (desc.visible, child.visible, child.name)
 try:
@@ -292,20 +300,18 @@ cam = ce.camera_desc()
 pose = cam.pose
 pose.fov = 57.0
 cam.pose = pose
-eye = legacy.create_camera(cam)
+eye = second.create_camera(cam)
 assert eye.fov == 57.0
 sound.path = "no.wav"
 for wrong_scene in (lambda: world.create_trigger(child.id, 1.0, "bad"),
-                    lambda: world.play_sound(sound, child.id),
-                    lambda: ce.actor.info(sid, child.id),
-                    lambda: ce.actor.set_name(sid, child.id, "wrong"),
-                    lambda: ce.camera.info(sid, eye.id)):
+                    lambda: world.play_sound(sound, child.id)):
     try:
         wrong_scene()
     except RuntimeError:
         pass
     else:
         raise AssertionError("cross-scene handle accepted")
+assert world.actor_by_id(child.id) is None and world.camera_by_id(eye.id) is None
 assert child.name == "child"
 from pathlib import Path
 wolf = Path(sys.path[0]).parent / "CoronaEditor/assets/wolf/fbx/Wolf.fbx"
@@ -314,28 +320,21 @@ if wolf.is_file():
     mid = model.id
     assert isinstance(model.state, ce.AssetState)
     assert [m.id for m in world.models] == [mid]
-    assert legacy.model(mid) is None
-    for operation in (ce.model.state, ce.model.release):
-        try:
-            operation(other, mid)
-        except RuntimeError:
-            pass
-        else:
-            raise AssertionError("cross-scene model accepted")
+    assert second.model(mid) is None
     borrowed = world.model(mid)
     model.release()
     assert world.model(mid) is None and world.models == []
     expired(lambda: borrowed.state)
 assert [x.id for x in world.actors] == [actor.id] and not world.cameras
-children = legacy.actors
-ce.scene.destroy(other)
+children = second.actors
+second.destroy()
 assert all(s.id != other for s in ce.engine.scenes())
 expired(lambda: children[0].name)
 expired(lambda: child.name)
 expired(lambda: eye.fov)
-expired(lambda: legacy.name)
+expired(lambda: second.name)
 temp = world.create_actor("temp")
-ce.actor.destroy(sid, temp.id)
+temp.destroy()
 expired(lambda: temp.name)
 assert world.actor_count == 1
 import project_service
@@ -345,9 +344,9 @@ native.install(ce)
 from mcp_server import tools as mcp
 from errors import BridgeError
 import json
-assert mcp.engine_info() == ce.engine.info()
-assert mcp.scene_list()["scenes"] == ce.scene.list()
-assert mcp.actor_info(sid, aid) == ce.actor.info(sid, aid)
+assert mcp.engine_info()["version"] == ce.engine.state().version
+assert [row["id"] for row in mcp.scene_list()["scenes"]] == [sid]
+assert mcp.actor_info(sid, aid)["guid"] == actor.guid
 test_scene = mcp.scene_create("MCP")
 try:
     assert mcp.scene_info(test_scene)["active_camera"] is None
@@ -360,16 +359,18 @@ try:
     mcp.camera_set_projection(test_scene, cam, near_plane=0.5, mirrored=True)
     mcp.camera_set_active(test_scene, cam)
     ce.engine.flush()
+    wait_for_transform(lambda: mcp.actor_info(test_scene, obj)["transform"]["position"], [4, 5, 6])
     row = mcp.actor_info(test_scene, obj)
     assert row["transform"]["scale"] == [2, 3, 4] and row["transform"]["position"] == [4, 5, 6], row
     assert not row["visible"]
-    assert row == ce.actor.info(test_scene, obj)
-    assert mcp.actor_list(test_scene)["actors"] == ce.actor.list(test_scene)
+    target = ce.scene.get(test_scene)
+    assert row["guid"] == target.actor_by_id(obj).guid
+    assert [a["id"] for a in mcp.actor_list(test_scene)["actors"]] == [a.id for a in target.actors]
     camera_row = mcp.camera_info(test_scene, cam)
     assert camera_row["pose"]["position"] == [3, 2, 1] and camera_row["pose"]["fov"] == 61
-    assert camera_row == ce.camera.info(test_scene, cam)
-    assert mcp.camera_list(test_scene)["cameras"] == ce.camera.list(test_scene)
-    assert mcp.scene_info(test_scene) == ce.scene.info(test_scene)
+    assert camera_row["pose"]["fov"] == target.camera_by_id(cam).fov
+    assert [c["id"] for c in mcp.camera_list(test_scene)["cameras"]] == [c.id for c in target.cameras]
+    assert mcp.scene_info(test_scene)["name"] == target.name
     json.dumps([row, camera_row, mcp.scene_info(test_scene)])
     for fn, obj_id in [(mcp.actor_destroy, obj), (mcp.camera_destroy, cam)]:
         try:
@@ -424,8 +425,7 @@ exec(module["source"], namespace)
 context = blueprint_runtime.BlueprintContext(loaded)
 namespace["HANDLERS"]["start"][0](context)
 ce.engine.flush()
-assert context.actor("typed").transform.scale.y == 3
-assert context.actor("typed").position.x == 8
+wait_for_transform(lambda: (context.actor("typed").transform.scale.y, context.actor("typed").position.x), (3, 8))
 assert loaded.active_camera.id == built["cameras"][0]["camera"]
 assert context.actor("absent") is None
 loaded.destroy()
@@ -443,18 +443,11 @@ doomed.destroy()
 expired(lambda: doomed_actor.id)
 assert isinstance(aid, int) and aid > 0, aid
 
-info = ce.actor.info(sid, aid)
-assert info.get("name") == "py-box", info
-assert info.get("guid") == "py-smoke-box", info
-
-listed = ce.actor.list(sid)
-assert any(row.get("id") == aid for row in listed), listed
-
-state = ce.actor.asset_state(sid, aid)
-assert state in ("queued", "loading", "ready"), state
-
-assert isinstance(ce.scene.environment(sid), dict)
-assert isinstance(ce.scene.info(sid), dict)
+info = world.actor_by_id(aid)
+assert info.name == "py-box" and info.guid == "py-smoke-box"
+assert any(row.id == aid for row in world.actors)
+assert info.asset_state in (ce.AssetState.Queued, ce.AssetState.Loading, ce.AssetState.Ready)
+assert isinstance(world.environment, ce.Environment)
 )PY";
     CHECK(run_python(smoke));
 
@@ -482,7 +475,7 @@ expired(lambda: live_camera.fov)
 )PY"));
     }
 
-    Corona::Sdk::Bridge::unregister_scene_bridge();
+    Corona::Sdk::SceneReflection::uninstall();
 
     // The engine never finalizes the interpreter (the embedded host deliberately skips
     // Py_Finalize too: nanobind statics outlive the interpreter), so this test does the same.

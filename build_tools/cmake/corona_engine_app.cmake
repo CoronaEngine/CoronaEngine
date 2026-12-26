@@ -112,7 +112,6 @@ function(corona_add_engine_app)
         SOURCES
             "${APP_SOURCE_DIR}/host/main.cpp"
             "${APP_SOURCE_DIR}/host/startup_config.cpp"
-            "${APP_SOURCE_DIR}/host/host_dynamic.cpp"
             "${APP_SOURCE_DIR}/host/host_modules.cpp"
             "${_corona_host_composition}"
         COPY_ASSETS
@@ -135,7 +134,6 @@ function(corona_add_engine_app)
     # 链接时间：宿主只走 SDK 入口（SDK 私有链接 CoronaEngine，进程级服务由它持有）。
     target_link_libraries(corona_engine PRIVATE
         corona::sdk_full
-        corona::scene_bridge
         corona::engine
         corona::reflection
         corona::host::plugin_host
@@ -146,6 +144,9 @@ function(corona_add_engine_app)
     endif()
     if(CORONA_ENABLE_CEF)
         target_link_libraries(corona_engine PRIVATE corona::html)
+        if(BUILD_CORONA_EDITOR AND CORONA_ENABLE_UI)
+            target_link_libraries(corona_engine PRIVATE corona::editor_reflection)
+        endif()
         corona_install_cef_runtime(corona_engine)
     endif()
     target_compile_definitions(corona_engine PRIVATE

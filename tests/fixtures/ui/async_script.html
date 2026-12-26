@@ -1,6 +1,11 @@
 <!doctype html>
+<body style="margin:0;background:black">
 <script>
-const {work, nextPage, report, started, fail} = coronaNative;
+const reflect = coronaNative.__reflection;
+const work = id => reflect('invoke', {name: 'work', args: [id]});
+// The worker may be blocked. Report progress independently through the rendered frame.
+function paint(color) { document.body.style.background = color; }
+function fail(reason) { console.error(String(reason)); paint('red'); }
 function check(ok, what) { if (!ok) throw Error(what); }
 async function rejected(p, reason) {
     check(p instanceof Promise, 'missing Promise');
@@ -10,38 +15,48 @@ async function rejected(p, reason) {
     }
     throw Error('expected rejection ' + reason);
 }
-async function hold(id) {
-    work(id).then(() => fail('late result ' + id));
-    while (!started(id)) await new Promise(done => setTimeout(done, 5));
-    work(id + 1).then(() => fail('queued request survived ' + id));
+function hold(id) {
+    work(id).then(() => fail('late result ' + id), fail);
+    work(id + 1).then(() => fail('queued request survived ' + id), fail);
 }
 async function exercise() {
-    if (nextPage() === 1) {
+    if (window.name !== 'reloaded') {
         const batch = Array.from({length:64}, (_, i) => work(i + 1));
         await rejected(work(65), 'too many pending');
-        report(1);
+        paint('blue');
         const ids = await Promise.all(batch);
         check(ids.every((id, i) => id === i + 1), 'mismatched reply');
         await rejected(work(-1), 'native error');
-        await rejected(work(() => 0), 'unsupported type');
-        await hold(101);
-        location.reload();
+        let invalid = false;
+        try { await work(() => 0); } catch { invalid = true; }
+        check(invalid, 'function argument accepted');
+        const schema = await reflect('describe', {});
+        check(!schema.functions.hidden && schema.functions.work && schema.functions['test.counter'].returnType === 'uint64', 'reflection scope');
+        const [revision] = await reflect('batch', {calls: [{op: 'invoke', name: 'test.counter', args: []}]});
+        check(revision.$int === '18446744073709551615', 'rounded integer');
+        await rejected(reflect('invoke', {name: 'hidden', args: [99]}), 'unavailable');
+        document.onmousedown = () => {
+            window.name = 'reloaded';
+            location.reload();
+        };
+        hold(101);
+        paint('yellow');
     } else {
         const result = work(103);
-        report(2);
+        paint('cyan');
         check(await result === 103, 'wrong document');
-        await hold(201);
-        report(3);
+        hold(201);
+        paint('lime');
     }
 }
-async function concurrentViews() {
-    const page = nextPage();
+async function concurrentViews(page) {
     const result = work(300 + page);
-    report(1 << (page - 1));
+    paint('blue');
     const value = await result;
     check(page !== 1, 'retired document received a late result');
     check(value === 300 + page, 'reply crossed documents');
-    report(1 << (page + 1));
+    paint('lime');
 }
-(location.hash === '#/Concurrent' ? concurrentViews() : exercise()).catch(e => fail(String(e)));
+const match = location.hash.match(/^#\/Concurrent([123])$/);
+(match ? concurrentViews(Number(match[1])) : exercise()).catch(fail);
 </script>

@@ -92,6 +92,7 @@ target_link_libraries(corona_sdk_full
     PRIVATE CoronaEngine
 )
 target_compile_features(corona_sdk_full PUBLIC cxx_std_20)
+add_subdirectory(reflection)
 
 
 target_include_directories(corona_sdk PUBLIC
