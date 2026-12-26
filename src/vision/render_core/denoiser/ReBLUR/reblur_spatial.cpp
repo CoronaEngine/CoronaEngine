@@ -258,6 +258,9 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
                 w *= ComputeWeight(angle, normal_parameter, 0.f);
                 if (specular) w *= ComputeWeight(sample_normal.w, roughness_parameters.x, roughness_parameters.y);
                 Float4 neighbor = denanify(w, centered ? value : signal.sample(uv_scaled, false));
+                // HistoryFix skips missing secondary pixels in this shared pair.
+                if (stage == 1u && !centered)
+                    neighbor = select(p.sparse_secondary != 0u && sample_z > c.gDenoisingRange, make_float4(0.f), neighbor);
 
                 if (stage == 0u && specular) {
                     Float hs = neighbor.w * _REBLUR_GetHitDistanceNormalization(sample_z, c.gHitDistParams, sample_normal.w);
@@ -380,6 +383,8 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
             Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
             Float2 hit = make_float2(diffuse.read_in_bounds(q).w, specular.read_in_bounds(q).w);
             cached_normals.write(entry, sample_normal);
+            // Sparse secondary Pack leaves the input pair untouched for missing branches.
+            hit = select(p.sparse_secondary != 0u && sample_z > c.gDenoisingRange, make_float2(0.f), hit);
             cached_hit_view_z.write(entry, make_float3(hit, sample_z));
         };
         synchronize_block();

@@ -230,13 +230,12 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
 #ifdef VISION_REBLUR_EDSL
             if constexpr (compact) {
                 $if(parameters.pack.sparse_secondary != 0u) {
-                    // A missing pair is skipped by both composing Unpacks. Only
-                    // neighboring filter taps need initialized values. Plane 2
-                    // can reuse those clears when the denoising ranges match.
+                    // Both composing Unpacks skip this pair. Publish geometry only;
+                    // the depth sentinel masks stale radiance at neighborhood reads.
                     Uint4 header = restir_gi::unpack_prefix_header(p.prepared_headers.read(i));
                     $if(header.y == restir_gi::PrefixInvalid && header.z == restir_gi::PrefixInvalid) {
                         $if(parameters.pack.reuse_invalid_inputs == 0u) {
-                            edsl::clear_pack_neighborhood(parameters.pack, make_int2(dispatch_idx().xy()));
+                            edsl::clear_pack_geometry(parameters.pack, make_int2(dispatch_idx().xy()));
                         };
                         $return();
                     };

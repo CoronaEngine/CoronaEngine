@@ -181,7 +181,7 @@ using BatchedUnpackShader = Shader<void(Dispatch, BatchUnpackParam)>;
 // Emit the unchanged format conversion while scene guides are still in registers.
 void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Float4 &diffuse_depth,
                         const Float4 &specular_roughness, Float4 diffuse, Float4 specular, bool paired = false);
-void clear_pack_neighborhood(const Var<Dispatch> &p, const Int2 &position);
+void clear_pack_geometry(const Var<Dispatch> &p, const Int2 &position);
 void emit_pack_pixel(const Var<Dispatch> &parameters, const Var<Guide> &guide, const Float2 &repaired_hits);
 PassShader compile_pack(Device &device);
 PassShader compile_unpack(Device &device, bool compact_guide = false);

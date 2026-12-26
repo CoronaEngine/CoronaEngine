@@ -82,8 +82,10 @@ int main() {
 
 
 def test_direct_pack_lifetime():
-    """Direct can consume the extra pair only for a matching primary dispatch."""
+    """Check the lifetimes of shared secondary inputs and paired Direct radiance."""
     source = (INTEGRATOR.parent / 'denoiser/ReBLUR/reblur_dispatch.cpp').read_text(encoding='utf-8-sig')
+    start = source.index('const bool secondary = cache_primary')
+    sparse = source[start:source.index('if (secondary)', start)]
     start = source.index('if (layer == 0u) r.primary_pack_range')
     reuse = source[start:source.index('parameters.reuse_invalid_inputs', start)]
     start = source.rindex('if (layer == 0u)', start, source.index('const bool consume_direct'))
@@ -111,7 +113,10 @@ int main() {
         for (uint layer = 0; layer < 4; ++layer) {
             struct { uint frame, size; } p{layer == 3 && !same_frame ? 6u : 5u, 1u};
             struct { float denoising_range; } camera{layer == 3 && !same_range ? 50.f : 100.f};
-            struct { uint reuse_primary_guide, paired_direct, outputs[8]; } parameters{};
+            struct { uint sparse_secondary, reuse_primary_guide, paired_direct, outputs[8]; } parameters{};
+            __SPARSE__
+            const bool skip_signals = shared_io && cache_primary && !diagnostic && (layer == 1 || layer == 2);
+            if (parameters.sparse_secondary != skip_signals) return 6;
             __REUSE__
             __BIND__
             const bool produce = paired && layer == 0;
@@ -128,7 +133,8 @@ int main() {
     std::cout << "PASS Direct Pack lifetime\n";
 }
 '''
-    compile_run(program.replace('__REUSE__', reuse).replace('__BIND__', bind).replace('__RESTORE__', restore),
+    program = program.replace('__SPARSE__', sparse).replace('__REUSE__', reuse)
+    compile_run(program.replace('__BIND__', bind).replace('__RESTORE__', restore),
                 'direct-pack-lifetime')
 
 
@@ -401,7 +407,7 @@ __COMPOSE_PARAMS__;
 void compose_pixel(NativeReblurComposeParam &p) __COMPOSE__
 struct Pack { bool sparse_secondary, reuse_invalid_inputs; int clears{}; };
 namespace edsl {
-void clear_pack_neighborhood(Pack &pack, uint) { ++pack.clears; }
+void clear_pack_geometry(Pack &pack, uint) { ++pack.clears; }
 }
 void check_sparse_pack() {
     using namespace restir_gi;

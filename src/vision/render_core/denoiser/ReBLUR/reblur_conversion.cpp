@@ -21,9 +21,7 @@ void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Floa
 
 // Motion and disocclusion are center-only reads after the depth rejection.
 // Reconstruction and spatial taps can cross into a missing branch.
-void clear_pack_neighborhood(const Var<Dispatch> &p, const Int2 &position) {
-    Image<float4, Format::RGBA16Float>{p.outputs.t0}.write_in_bounds(position, make_float4(0.f));
-    Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position, make_float4(0.f));
+void clear_pack_geometry(const Var<Dispatch> &p, const Int2 &position) {
     Image<float4, Format::RGB10A2Unorm>{p.outputs.t2}.write_in_bounds(position, make_float4(0.f));
     Image<float, Format::R32Float>{p.outputs.t3}.write_in_bounds(position, max(1e6f, p.constants.gDenoisingRange * 2.f));
 }
@@ -33,7 +31,9 @@ inline Bool conversion_valid(Uint4 identity, Float z, Float range) {
     return (identity.w & 1u) != 0u && !ocarina::isnan(z) && !ocarina::isinf(z) && z > 0.f && z < range;
 }
 void pack_invalid_pixel(const Var<Dispatch> &p, const Int2 &position) {
-    clear_pack_neighborhood(p, position);
+    Image<float4, Format::RGBA16Float>{p.outputs.t0}.write_in_bounds(position, make_float4(0.f));
+    Image<float4, Format::RGBA16Float>{p.outputs.t1}.write_in_bounds(position, make_float4(0.f));
+    clear_pack_geometry(p, position);
     Image<float4, Format::RGBA16Float>{p.outputs.t4}.write_in_bounds(position, make_float4(0.f));
     Image<float, Format::R8Unorm>{p.outputs.t5}.write_in_bounds(position, Float{0.f});
 }

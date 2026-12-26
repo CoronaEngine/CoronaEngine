@@ -504,15 +504,16 @@ struct ReblurDispatcher::Impl {
         parameters.defer_unpack = uint(defer_unpack);
         // All six Pack inputs and the compact guide are shared. Only the immediately
         // preceding, non-deferred Plane 1 can supply Plane 2's invalid texels.
-        // Pack writes zero radiance and out-of-range depth for invalid guides.
-        // PrePass, HistoryFix and stabilization skip these pixels. The shared
-        // output therefore still holds both zeros when the next layer starts.
+        // Invalid depths survive PrePass, HistoryFix and stabilization. A missing
+        // pair of secondary branches also skips both composing Unpacks.
         const bool compact_pack = compact_guide_cache && !defer_unpack && preserve_inputs;
         // Preserve plane zero's packed geometry for DI, without changing the
         // order in which the three GI planes consume shared transient textures.
         const bool cache_primary = compact_pack && restir && restir->cache_primary;
         const bool secondary = cache_primary && (layer == 1u || layer == 2u);
-        parameters.sparse_secondary = uint(secondary && !diagnostic);
+        // With shared I/O, reconstruction and Blur are the only neighborhood
+        // consumers of the retired input pair. They mask depth-rejected taps.
+        parameters.sparse_secondary = uint(secondary && shared_io && !diagnostic);
         if (secondary) {
             if (!r.secondary.motion.size.x) r.secondary = allocate_geometry(p.size);
             std::swap(r.geometry, r.secondary);

@@ -118,11 +118,15 @@ auto temporal_sample_custom(const I &image, Float2 sample_uv, Float2 rect_size, 
 Float temporal_sample_fast(const ScalarImage &image, Float2 sample_origin, Float4 weights) {
     // HLSL int(centerPos) truncates after +0.5, including negative corners.
     Int2 origin = make_int2(sample_origin + .5f);
-    Float c00 = image.read(origin);
-    Float c10 = image.read(origin + make_int2(1, 0));
-    Float color = ocarina::fma(c00, Float{weights.x}, c10 * weights.y);
-    color = ocarina::fma(image.read(origin + make_int2(0, 1)), Float{weights.z}, color);
-    color = ocarina::fma(image.read(origin + make_int2(1, 1)), Float{weights.w}, color);
+    Float2 size = make_float2(image.size());
+    Float2 base = make_float2(origin);
+    Float4 taps = temporal_gather(image, (base + 1.f) / size);
+    // sample_uv is saturated and int(-0.5) truncates to zero.
+    Float2 valid = make_float2(base + 1.f < size);
+    taps = select(make_float4(1.f, valid.x, valid.y, valid.x * valid.y) != 0.f, taps, make_float4(0.f));
+    Float color = ocarina::fma(Float{taps.x}, Float{weights.x}, taps.y * weights.y);
+    color = ocarina::fma(Float{taps.z}, Float{weights.z}, color);
+    color = ocarina::fma(Float{taps.w}, Float{weights.w}, color);
     Float sum = dot(weights, make_float4(1.f));
     return select(sum < .0001f, 0.f, color / sum);
 }
@@ -539,9 +543,9 @@ PassShader compile_temporal(Device &device, bool uniform_material) {
             };
         }
         Float2 smbSampleUv = saturate(smbPixelUv);
-        Float2 smbSpecSampleOrigin = floor(ocarina::fma(smbSampleUv, c.gRectSizePrev, make_float2(-.5f)));
-        Float4 smbSpecHistory = temporal_sample_custom(history_spec, smbSampleUv, c.gRectSizePrev, c.gResourceSizeInvPrev, smbOcclusionWeights, smbAllowCatRom, &smbSpecSampleOrigin);
-        Float smbSpecFastHistory = temporal_sample_fast(history_spec_fast, smbSpecSampleOrigin, smbOcclusionWeights);
+        Float2 smbSampleOrigin = floor(ocarina::fma(smbSampleUv, c.gRectSizePrev, make_float2(-.5f)));
+        Float4 smbSpecHistory = temporal_sample_custom(history_spec, smbSampleUv, c.gRectSizePrev, c.gResourceSizeInvPrev, smbOcclusionWeights, smbAllowCatRom, &smbSampleOrigin);
+        Float smbSpecFastHistory = temporal_sample_fast(history_spec_fast, smbSampleOrigin, smbOcclusionWeights);
         Float surfaceHistoryConfidence;
         {
             Float a = atan(smbParallaxInPixelsMax * pixelSize / length(X));
@@ -605,9 +609,8 @@ PassShader compile_temporal(Device &device, bool uniform_material) {
         diffAccumSpeed *= Lerp(diffHistoryConfidence, 1.f, 1.f / (1.f + diffAccumSpeed));
         diffAccumSpeed = min(diffAccumSpeed, c.gMaxAccumulatedFrameNum);
         Float4 diff = in_diff.read_in_bounds(pixel);
-        Float2 smbDiffSampleOrigin = floor(ocarina::fma(smbSampleUv, c.gRectSizePrev, make_float2(-.5f)));
-        Float4 smbDiffHistory = temporal_sample_custom(history_diff, smbSampleUv, c.gRectSizePrev, c.gResourceSizeInvPrev, smbOcclusionWeights, smbAllowCatRom, &smbDiffSampleOrigin);
-        Float smbDiffFastHistory = temporal_sample_fast(history_diff_fast, smbDiffSampleOrigin, smbOcclusionWeights);
+        Float4 smbDiffHistory = temporal_sample_custom(history_diff, smbSampleUv, c.gRectSizePrev, c.gResourceSizeInvPrev, smbOcclusionWeights, smbAllowCatRom, &smbSampleOrigin);
+        Float smbDiffFastHistory = temporal_sample_fast(history_diff_fast, smbSampleOrigin, smbOcclusionWeights);
         smbDiffHistory = ClampNegativeToZero(smbDiffHistory);
         Float diffSpeed = 1.f / (1.f + diffAccumSpeed);
         Float4 diffResult = MixHistoryAndCurrent(c, smbDiffHistory, diff, diffSpeed);
