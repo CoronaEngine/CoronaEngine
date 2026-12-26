@@ -371,7 +371,7 @@ def test_moved_host_paths_do_not_survive():
     )
     compiled = [re.compile(pattern) for pattern in patterns]
     found = []
-    for directory in ("src", "tests", "build_tools", "tools"):
+    for directory in ("src", "tests", "build_tools"):
         root = REPO_ROOT / directory
         if not root.exists():
             continue

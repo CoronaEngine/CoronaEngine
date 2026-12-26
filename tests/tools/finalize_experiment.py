@@ -8,7 +8,7 @@ import shutil
 import stat
 
 
-EXPERIMENTS = Path(__file__).resolve().parents[1] / ".workspace/experiments"
+EXPERIMENTS = Path(__file__).resolve().parents[2] / ".workspace/experiments"
 PROTECTED_NAMES = {".git", "baseline", "baselines"}
 
 
