@@ -2,6 +2,7 @@ set(CORONA_ENGINE_KERNEL_SOURCE_FILES
     core/kernel_context.cpp
 core/runtime_context.cpp
     event/event_stream.cpp
+    system/frame_parallel.cpp
     system/frame_graph.cpp
     system/system_base.cpp
     system/system_manager.cpp
@@ -19,6 +20,7 @@ set(CORONA_ENGINE_KERNEL_HEADER_FILES
     ${PROJECT_SOURCE_DIR}/src/kernel/event/event_concepts.h
     ${PROJECT_SOURCE_DIR}/src/kernel/event/i_event_stream.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/component_access.h
+    ${PROJECT_SOURCE_DIR}/src/kernel/system/frame_parallel.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/frame_graph.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/i_system.h
     ${PROJECT_SOURCE_DIR}/src/kernel/system/i_system_context.h

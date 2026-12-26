@@ -1514,6 +1514,8 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         std::uint64_t ik_revision{};
         bool pose_ready{};
         std::uint64_t pose_revision{};
+        bool has_ik_transform{};
+        ktm::fmat4x4 world_to_model{};
         std::vector<Resource::IkChain> chains;
         SkinningMatrices locals, finals;
         std::shared_ptr<const SkinningMatrices> previous_matrices;
@@ -1735,74 +1737,107 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
     }
     Corona::Diagnostics::mark_thread_phase("Mechanics", "skinned:foot_targets");
     Corona::Diagnostics::mark_thread_phase("Mechanics", "skinned:ccd_pose");
+    auto* frame_parallel = context() != nullptr ? context()->frame_parallel() : nullptr;
+    const auto run_jobs = [&](auto&& fn) {
+        if (frame_parallel != nullptr) {
+            frame_parallel->parallel_for(frame_jobs.size(), fn);
+        } else {
+            fn(std::size_t{0}, frame_jobs.size());
+        }
+    };
+
+    // ECS reads are snapshotted on the owner before workers start. The two parallel
+    // phases below only read immutable skeleton/animation data and write each job's
+    // private pose/chains; geometry validity, IK runtime commit and skinning requests
+    // stay on the DAG owner thread in their original order.
     for (auto& job : frame_jobs) {
-        const auto geom_handle = job.geometry;
-        const auto ik_transform_handle = job.transform;
-        const auto ik_revision = job.ik_revision;
-        auto& ik_chains = job.chains;
-        auto& working_locals = job.locals;
-        const auto& scene = *frame_scenes.at(job.model);
-        const auto& skeleton = *scene.data.skeleton;
-        const Resource::AnimationClip empty_clip;
-        ktm::fmat4x4 world_to_model{};
-        bool have_transform = false;
-        {
-            auto tx = Corona::find_transform(ik_transform_handle);
-            if (tx && std::abs(tx->scale.x) > 1e-8f && std::abs(tx->scale.y) > 1e-8f && std::abs(tx->scale.z) > 1e-8f) {
-                world_to_model = ktm::inverse(tx->compute_matrix());
-                have_transform = true;
-            }
+        auto tx = Corona::find_transform(job.transform);
+        if (tx && std::abs(tx->scale.x) > 1e-8f && std::abs(tx->scale.y) > 1e-8f &&
+            std::abs(tx->scale.z) > 1e-8f) {
+            job.world_to_model = ktm::inverse(tx->compute_matrix());
+            job.has_ik_transform = true;
         }
-        for (auto& chain : ik_chains) {
-            if (chain.mode == Resource::IkChain::Mode::FootPlant || !chain.contact_driven) continue;
-            std::optional<std::array<float, 3>> target;
-            if (have_transform && chain.enabled) {
-                for (const auto& update : pending_ik_updates) {
-                    if (update.geom_handle != geom_handle || update.configuration_revision != ik_revision) continue;
-                    // A contact on any participating joint can drive this chain; leaf
-                    // effectors often have no skin weights of their own.
-                    bool belongs = false;
-                    int node = chain.end_node;
-                    for (int depth = 0; depth < std::min(chain.chain_length, static_cast<int>(skeleton.nodes.size())) &&
-                         node >= 0 && node < static_cast<int>(skeleton.nodes.size()); ++depth) {
-                        if (node == update.node_idx) { belongs = true; break; }
-                        node = skeleton.nodes[static_cast<std::size_t>(node)].parent;
+    }
+    const auto& scenes = frame_scenes;
+
+    const auto activate_ik = [&](std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            auto& job = frame_jobs[index];
+            const auto& skeleton = *scenes.at(job.model)->data.skeleton;
+            for (auto& chain : job.chains) {
+                if (chain.mode == Resource::IkChain::Mode::FootPlant || !chain.contact_driven) continue;
+                std::optional<std::array<float, 3>> target;
+                if (job.has_ik_transform && chain.enabled) {
+                    for (const auto& update : pending_ik_updates) {
+                        if (update.geom_handle != job.geometry || update.configuration_revision != job.ik_revision) continue;
+                        // A contact on any participating joint can drive this chain; leaf
+                        // effectors often have no skin weights of their own.
+                        bool belongs = false;
+                        int node = chain.end_node;
+                        for (int depth = 0; depth < std::min(chain.chain_length, static_cast<int>(skeleton.nodes.size())) &&
+                             node >= 0 && node < static_cast<int>(skeleton.nodes.size()); ++depth) {
+                            if (node == update.node_idx) { belongs = true; break; }
+                            node = skeleton.nodes[static_cast<std::size_t>(node)].parent;
+                        }
+                        if (!belongs) continue;
+                        const auto wp = vec3_add(update.contact_world, vec3_mul(update.normal, chain.contact_normal_offset));
+                        const auto& m = job.world_to_model;
+                        target = std::array<float, 3>{
+                            m[0][0]*wp.x + m[1][0]*wp.y + m[2][0]*wp.z + m[3][0],
+                            m[0][1]*wp.x + m[1][1]*wp.y + m[2][1]*wp.z + m[3][1],
+                            m[0][2]*wp.x + m[1][2]*wp.y + m[2][2]*wp.z + m[3][2]};
                     }
-                    if (!belongs) continue;
-                    const auto wp = vec3_add(update.contact_world, vec3_mul(update.normal, chain.contact_normal_offset));
-                    target = std::array<float, 3>{
-                        world_to_model[0][0]*wp.x + world_to_model[1][0]*wp.y + world_to_model[2][0]*wp.z + world_to_model[3][0],
-                        world_to_model[0][1]*wp.x + world_to_model[1][1]*wp.y + world_to_model[2][1]*wp.z + world_to_model[3][1],
-                        world_to_model[0][2]*wp.x + world_to_model[1][2]*wp.y + world_to_model[2][2]*wp.z + world_to_model[3][2]};
                 }
+                advance_ik_activation(chain, target, dt);
             }
-            advance_ik_activation(chain, target, dt);
         }
+    };
+    run_jobs(activate_ik);
+
+    std::vector<std::size_t> ready_jobs;
+    ready_jobs.reserve(frame_jobs.size());
+    for (std::size_t index = 0; index < frame_jobs.size(); ++index) {
+        auto& job = frame_jobs[index];
         { auto resource = Corona::find_model_resource(job.resource);
           if (!resource || resource->model_id != job.model) continue; }
         {
-            auto geometry = Corona::find_geometry(geom_handle);
+            auto geometry = Corona::find_geometry(job.geometry);
             if (!geometry || !still_current(*geometry, job) ||
-                !commit_ik_runtime(geometry->ik_chains, geometry->ik_chains_revision, ik_chains, ik_revision))
+                !commit_ik_runtime(geometry->ik_chains, geometry->ik_chains_revision, job.chains, job.ik_revision))
                 continue; // Model/targets/IK configuration changed while probing; retry next frame.
         }
-        for (const auto& chain : ik_chains) {
-            const auto solver_chain = ik_solver_parameters(chain);
-            if (!solver_chain) continue;
-            std::unordered_map<int, std::array<float, 16>> overrides;
-            {
-                GpuPerformance::Scope stage{"animation.ccd"};
-                GpuPerformance::record_work_items(1);
-                Resource::solve_ccd(skeleton, *solver_chain, working_locals, overrides);
+        ready_jobs.push_back(index);
+    }
+
+    const auto solve_pose = [&](std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            auto& job = frame_jobs[ready_jobs[index]];
+            const auto& skeleton = *scenes.at(job.model)->data.skeleton;
+            const Resource::AnimationClip empty_clip;
+            auto& working_locals = job.locals;
+            for (const auto& chain : job.chains) {
+                const auto solver_chain = ik_solver_parameters(chain);
+                if (!solver_chain) continue;
+                std::unordered_map<int, std::array<float, 16>> overrides;
+                {
+                    GpuPerformance::Scope stage{"animation.ccd"};
+                    GpuPerformance::record_work_items(1);
+                    Resource::solve_ccd(skeleton, *solver_chain, working_locals, overrides);
+                }
+                for (const auto& [node, local] : overrides) working_locals[static_cast<std::size_t>(node)] = local;
             }
-            for (const auto& [node, local] : overrides) working_locals[static_cast<std::size_t>(node)] = local;
+            {
+                GpuPerformance::Scope stage{"animation.fk"};
+                GpuPerformance::record_work_items(skeleton.nodes.size());
+                Resource::compute_pose(skeleton, empty_clip, 0, job.finals, nullptr, &working_locals);
+            }
+            job.pose_ready = true;
         }
-        {
-            GpuPerformance::Scope stage{"animation.fk"};
-            GpuPerformance::record_work_items(skeleton.nodes.size());
-            Resource::compute_pose(skeleton, empty_clip, 0, job.finals, nullptr, &working_locals);
-        }
-        job.pose_ready = true;
+    };
+    if (frame_parallel != nullptr) {
+        frame_parallel->parallel_for(ready_jobs.size(), solve_pose);
+    } else {
+        solve_pose(std::size_t{0}, ready_jobs.size());
     }
     // A concurrent IK edit rejects this pose, including its skinning requests.
     // Destroy the pointer views before erasing/moving their owning jobs.
@@ -2172,7 +2207,6 @@ void MechanicsSystem::unregister_foot_plant_chain(
 }
 
 }  // namespace Corona::Systems
-
 
 
 
