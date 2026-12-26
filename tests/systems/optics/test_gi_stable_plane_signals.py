@@ -191,7 +191,7 @@ int main(){try{
 
 def test_actual_shared_nee_fragment_uses_base_only_exact_light_direction():
     source = SOURCE.read_text(encoding='utf-8-sig')
-    direct_call = source.index('auto direct = direct_light_mis(')
+    direct_call = source.index('direct = direct_light_mis(')
     token = 'if (hc.path_capture)'
     start = source.rindex(token, 0, direct_call)
     declaration, implementation = body(source[start:], token)
@@ -203,12 +203,22 @@ struct Interaction{Float3 wo=make_float3(0,0,1),pos=make_float3(0);};
 struct TriangleHitVar{};
 struct Spectrum{SampledSpectrum zero()const{return {0.f};}};
 Spectrum *spectrum(){static Spectrum s;return &s;}
+enum class MaterialEvalMode { All };
+enum class TransportMode { Radiance };
+unsigned nee_samples=0;
+Float3 sample_direction=make_float3(1,0,0);
 struct MaterialEvaluator{
     mutable unsigned fraction_calls=0;mutable Float3 evaluated_wi{};
     uint flags=BxDFFlag::Reflection;
     uint flag()const{return flags;}
     const MaterialEvaluator &shading_frame()const{return *this;}
     Float3 normal()const{return make_float3(0,0,1);}
+    ScatterEval evaluate(Float3,Float3 wi,MaterialEvalMode,uint,TransportMode)const{
+        ++nee_samples; evaluated_wi=wi; ScatterEval e; e.f=SampledSpectrum{7.f}; return e;
+    }
+    BSDFSample sample(Float3,int& sampler)const{
+        ++sampler;BSDFSample s{SampledWavelengths{}};s.wi=sample_direction;return s;
+    }
     Float3 specular_fraction_rgb(Float3,Float3 wi)const{++fraction_calls;evaluated_wi=wi;return{wi.x,wi.y,wi.z};}
 };
 struct LightSample{Float3 p_light=make_float3(0,3,4);};
@@ -220,8 +230,6 @@ struct Capture{
         const BSDFSample&,const Uint&,const SampledSpectrum&)>on_sample;
 };
 struct Context{Capture*path_capture=nullptr;};
-unsigned nee_samples=0;
-Float3 sample_direction=make_float3(1,0,0);
 SampledSpectrum direct_light_mis(Interaction,const MaterialEvaluator&,LightSample,bool,int& sampler,int,BSDFSample&ss,bool skip_blocked_eval){
     if(skip_blocked_eval)throw std::runtime_error("signal path must retain material evaluation");
     ++nee_samples;++sampler;ss.wi=sample_direction;return{7.f};
@@ -242,7 +250,16 @@ int main(){try{
         // This is the newly selected receiver, discovered after BSDF sampling.
         if(bounce==2)capture.signal_bounce=bounce;
     };
-    auto run=[&](){__FRAGMENT__return SampledSpectrum{0.f};};
+    ScatterEval deferred;
+    ScatterEval *deferred_eval=&deferred;
+    auto material=[&](){__FRAGMENT__return SampledSpectrum{0.f};};
+    auto run=[&](){
+        occluded=false;
+        auto direct=material();
+        if(!deferred_eval)return direct;
+        near(direct.x,0,"deferred NEE already applied in material branch");
+        return occluded ? SampledSpectrum{0.f} : deferred_eval->f;
+    };
     auto primary=run();near(primary.x,7,"primary NEE radiance changed");
     require(nee_samples==1&&sampler==1&&samples_observed==1,"primary sampling changed");
     require(evaluator.fraction_calls==0,"primary NEE evaluated the unused RGB fraction");
@@ -254,8 +271,9 @@ int main(){try{
     near(evaluator.evaluated_wi.z,.8f,"fraction did not use exact shadow direction");
     require(evaluator.fraction_calls==1,"base was not evaluated once");
     bounces=3;run();require(evaluator.fraction_calls==1,"later NEE evaluated unnecessary D/S");
-    capture.on_signal=false;bounces=2;run();require(evaluator.fraction_calls==1,"non-signal path evaluated D/S");
+    capture.on_signal=false;deferred_eval=nullptr;bounces=2;run();require(evaluator.fraction_calls==1,"non-signal path evaluated D/S");
     require(nee_samples==4&&sampler==4&&samples_observed==4,"observer changed sampling");
+    capture.on_signal=true;deferred_eval=&deferred;
     Uint active=1u;Bool covered=false;
     capture.shared_plane_di=&active;shared_di_reflection=&covered;
     capture.receiver_bounce=2u;sample_direction=make_float3(0,0,1);

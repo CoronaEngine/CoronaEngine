@@ -38,6 +38,21 @@ Bool gi_evaluate_direct_light(const MaterialEvaluator &sf, const Float3 &wo, con
     return !any(ocarina::isnan(local_wo)) && !occluded;
 }
 
+SampledSpectrum resolve_direct_light(LightSample &ls, const ScatterEval &scatter_eval,
+                                     const Bool &occluded, const SampledWavelengths &swl, bool mis) {
+    Bool is_delta_light = ls.eval.pdf < 0;
+    Float weight = 1.f;
+    if (mis) {
+        weight = select(is_delta_light, 1.f, vision::MIS_weight<D>(ls.eval.pdf, scatter_eval.pdf()));
+    }
+    ls.eval.pdf = select(is_delta_light, -ls.eval.pdf, ls.eval.pdf);
+    SampledSpectrum Ld = {swl.dimension(), 0.f};
+    $if(!occluded && scatter_eval.valid() && ls.valid()) {
+        Ld = ls.eval.L * scatter_eval.f * weight / ls.eval.pdf;
+    };
+    return Ld;
+}
+
 }// namespace
 
 void Integrator::invalidation() const noexcept {
@@ -68,17 +83,7 @@ SampledSpectrum IlluminationIntegrator::direct_lighting(const Interaction &it, c
         return evaluate_light();
     }();
     ss = sf.sample(it.wo, sampler);
-    Bool is_delta_light = ls.eval.pdf < 0;
-    Float weight = 1.f;
-    if (mis) {
-        weight = select(is_delta_light, 1.f, vision::MIS_weight<D>(ls.eval.pdf, scatter_eval.pdf()));
-    }
-    ls.eval.pdf = select(is_delta_light, -ls.eval.pdf, ls.eval.pdf);
-    SampledSpectrum Ld = {swl.dimension(), 0.f};
-    $if(!occluded && scatter_eval.valid() && ls.valid()) {
-        Ld = ls.eval.L * scatter_eval.f * weight / ls.eval.pdf;
-    };
-    return Ld;
+    return resolve_direct_light(ls, scatter_eval, occluded, swl, mis);
 }
 
 #define VS_MAKE_DIRECT_LIGHTING_INSTANCE(T, U)                                                                                 \
@@ -606,7 +611,10 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         Bool delta_scatter = false;
         SampledSpectrum Ld = {swl.dimension(), 0.f};
 
-        Float3 albedo = make_float3(0.f);
+        // The shared GI path resolves MIS once after the material switch.
+        // Preserve the light evaluation and continuation draw in each case.
+        optional<ScatterEval> deferred_eval;
+        if (defer_shadow) deferred_eval.emplace(swl);
 
         auto count_material_work = [&](const MaterialEvaluator &evaluator) {
             if (!hc.work_counters) return;
@@ -631,8 +639,15 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
             }
             count_material_work(evaluator);
             if (hc.path_capture) {
-                auto direct = direct_light_mis(it, evaluator, light_sample, occluded, sampler, swl,
-                                               bsdf_sample, skip_blocked_eval);
+                SampledSpectrum direct = spectrum()->zero();
+                if (deferred_eval) {
+                    *deferred_eval = evaluator.evaluate(it.wo, normalize(light_sample.p_light - it.pos),
+                                                        MaterialEvalMode::All, BxDFFlag::All, TransportMode::Radiance);
+                    bsdf_sample = evaluator.sample(it.wo, sampler);
+                } else {
+                    direct = direct_light_mis(it, evaluator, light_sample, occluded, sampler, swl,
+                                              bsdf_sample, skip_blocked_eval);
+                }
                 hc.path_capture->on_sample(it, hit, evaluator, bsdf_sample, bounces, throughput);
                 if (shared_di_reflection) {
                     // Fill has now matched the actual path against Build's
@@ -644,7 +659,8 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                         const Float3 normal = evaluator.shading_frame().normal();
                         Float outgoing = dot(normal, it.wo);
                         $if(outgoing * dot(normal, light_sample.p_light - it.pos) > 0.f) {
-                            direct = spectrum()->zero();
+                            if (deferred_eval) occluded = true;
+                            else direct = spectrum()->zero();
                         };
                         *shared_di_reflection = outgoing * dot(normal, bsdf_sample.wi) > 0.f;
                     };
@@ -690,7 +706,6 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
                 swl.check_dispersive(spectrum(), evaluator);
                 Ld = sample_lighting(evaluator);
                 if (hc.lobe_hitdist) delta_scatter = evaluator.flag() == SurfaceData::NearSpec || BxDFFlag::is_specular(evaluator.flag());
-                albedo = spectrum()->linear_srgb(evaluator.albedo(it.wo), swl);
                 if (hc.split()) {
                     $if(bounces == 0u) {
                         spec_frac_b0 = hc.lobe_hitdist
@@ -719,6 +734,8 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
         // The signal path always evaluates the BSDF and samples continuation.
         // Test visibility only for nonzero light left after DI ownership.
         if (defer_shadow) {
+            Ld = resolve_direct_light(light_sample, *deferred_eval, occluded, swl, mis_mode_ != MISMode::ELight);
+            if (mis_mode_ == MISMode::EBSDF) Ld *= 0.f;
             $if(!Ld.is_zero()) {
                 trace_shadow();
                 $if(occluded) { Ld = spectrum()->zero(); };
