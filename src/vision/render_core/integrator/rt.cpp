@@ -464,6 +464,9 @@ public:
         if (gi_enabled) {
             submit(indirect_->dispatch_build(frame_index_, use_di),
                    &IntegratorStageProfile::restir_gi_ms);
+            // Start primary rays and stable planes while the CPU records DI and GI.
+            // Subsequent work stays ordered on this stream without a host wait.
+            if (native_denoising && use_di) stream << commit();
         }
         if (use_di) submit(restir_di_->dispatch_initial(frame_index_), &IntegratorStageProfile::restir_di_ms);
         if (gi_enabled) {
