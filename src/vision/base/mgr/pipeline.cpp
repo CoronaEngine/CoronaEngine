@@ -300,6 +300,8 @@ void Pipeline::upload_bindless_array() noexcept {
 void Pipeline::before_render() noexcept {
     activate_global_context();
     sync_output_denoise();
+    if (device().software_trace() && scene_view_.geometry().has_gpu_resource())
+        scene_view_.geometry().accel().prepare_view(stream_, scene_view_.sensor()->host_c2w()[3].xyz());
     renderer().frame_buffer()->prepare_motion_history();
     stream_ << ocarina::gpu::update_debugger();
 }

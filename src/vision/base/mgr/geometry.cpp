@@ -4,6 +4,8 @@
 
 #include "geometry.h"
 #include "dsl/arguments/software_scene.h"
+#include "dsl/arguments/software_clipmap.h"
+#include "generator/slang/software_trace_config.h"
 #include "math/ktm_bridge.h"
 #include "math/transform.h"
 #include "scene.h"
@@ -80,6 +82,13 @@ GeometryAccel::GeometryAccel()
       })) {}
 
 GeometryAccel::~GeometryAccel() = default;
+
+void GeometryAccel::prepare_view(Stream &stream, float3 eye) const {
+    // Display submits and retires each view in order. Keep updates on the
+    // same stream as the trace passes so a camera roll needs no CPU fence.
+    auto update = ocarina::detail::update_clipmap(*state_->current, eye);
+    for (auto &command : update.commands) stream << std::move(command);
+}
 
 const ocarina::Expression *GeometryAccel::expression() const noexcept {
     return Function::current()->get_captured_resource(Type::of<ocarina::Accel>(),
@@ -213,7 +222,9 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
             for (size_t v = 0; v < positions.size(); ++v) positions[v] = source[v].position();
             auto &layout = s.software_meshes[i];
             layout = build_software_mesh(positions, mesh.triangles());
-            s.software_buffers[i] = HardwareBuffer(layout.bytes, storage);
+            // Clipmap uses a single world-space index and CPU mesh cache.
+            if (!ocarina::detail::software_clipmap_enabled())
+                s.software_buffers[i] = HardwareBuffer(layout.bytes, storage);
         }
         std::vector<SoftwareInstance> items;
         items.reserve(instances.size());
