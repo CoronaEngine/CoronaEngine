@@ -160,6 +160,7 @@ struct Receiver {
     TriangleHitVar hit;
     Float3 wo{make_float3(0.f)};
     Float depth{-1.f};
+    Float primary_roughness{1.f};
     Uint plane_hash{0u};
 
     void set_hit(const Uint4 &words) {
@@ -197,6 +198,11 @@ struct Receiver {
             receiver.wo = normalize(-node.direction_vertex.xyz());
             receiver.depth = node.virtual_position.w;
             receiver.plane_hash = (plane << 24u) | header[plane];
+            // Only the native denoiser prefix stores roughness in this lane.
+            if (storage.denoiser.enabled()) {
+                const Bool primary = plane == 0u && restir_gi::pt_prefix_depth(node) == 1u;
+                receiver.primary_roughness = select(primary, Float{node.direction_vertex.w}, 1.f);
+            }
         };
     } else {
         auto &fb = Toolkit::frame_buffer();

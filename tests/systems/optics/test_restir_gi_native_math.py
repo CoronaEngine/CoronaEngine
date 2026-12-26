@@ -401,6 +401,43 @@ uint search_budget(uint requested, bool spatial=true) {
     __SPATIAL_BUDGET__
     return count;
 }
+namespace neighbor_test {
+struct Float2 {float x,y;};
+struct Int2 {int x,y;bool operator==(const Int2&)const=default;};
+Float2 operator*(Float2 a,float scale){return {a.x*scale,a.y*scale};}
+Int2 operator+(Int2 a,Int2 b){return {a.x+b.x,a.y+b.y};}
+Int2 operator-(Int2 a,int b){return {a.x-b,a.y-b};}
+Int2 make_int2(int v){return {v,v};}
+Int2 make_int2(Int2 v){return v;}
+Int2 make_int2(Float2 v){return {int(v.x),int(v.y)};}
+Float2 round(Float2 v){return {std::round(v.x),std::round(v.y)};}
+Int2 clamp(Int2 v,Int2 lo,Int2 hi){return {std::clamp(v.x,lo.x,hi.x),std::clamp(v.y,lo.y,hi.y)};}
+void check(){
+    GIParam param;
+    param.s_radius=1.f;
+    Int2 pixel{400,300},resolution{1920,1080};
+    struct Offsets {Float2 read(uint i){return i==0 ? Float2{.85f,-.1f} : Float2{-.85f,.1f};}} neighbors_;
+    Uint start=8191u;
+    __NEIGHBOR_PIXEL__;
+    auto accepted=[&](){
+        Uint index=pixel.x+pixel.y*resolution.x;
+        int neighbors=0;
+        for(Uint i=0;i<2;++i){
+            __NEIGHBOR_GATE__
+            ++neighbors;
+        }
+        return neighbors;
+    };
+    require(neighbor_pixel(0)==Int2{399,300} && neighbor_pixel(1)==Int2{401,300},
+            "unit-radius disk must reach both adjacent pixels across table wrap");
+    require(accepted()==2,"both distinct neighbors should be used");
+    pixel.x=0;
+    require(accepted()==1,"clamping at the edge must not count the center twice");
+    param.s_radius=0.f;
+    require(accepted()==0,"zero radius must not multiply the center reservoir mass");
+    std::cout<<"PASS ReSTIR GI spatial rounding, table wrap and center exclusion\n";
+}
+}
 void history_test(){
     require(history_mass(10,50)==10,"full-rate GI must retain the configured history limit");
     require(history_mass(6,50)==6&&history_mass(18,50)==18,"honor short and long histories");
@@ -427,6 +464,7 @@ int main(int argc,char**argv){
         else if(which=="gain")gain_test();else if(which=="mis")mis_test();
         else if(which=="depth")depth_guide_test();else if(which=="history")history_test();
         else if(which=="reuse_pixel")reuse_pixel_test::check();
+        else if(which=="neighbors")neighbor_test::check();
         else if(which=="reuse_streams")reuse_pixel_test::check_streams();
         else require(false,"unknown fixture");return 0;
     }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}
@@ -460,6 +498,9 @@ def _binary():
     temporal = body(source, 'void ReSTIRGI::compile_temporal(')[1]
     program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
     spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
+    program = program.replace('__NEIGHBOR_PIXEL__', ''.join(body(spatial, 'auto neighbor_pixel =')))
+    gate = spatial[spatial.index('Int2 p = neighbor_pixel(i);'):spatial.index('auto neighbor_surface =')]
+    program = program.replace('__NEIGHBOR_GATE__', gate.replace('$if', 'if').replace('$continue', 'continue'))
     program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('auto neighbor_pixel')].replace('$if', 'if'))
     dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch_final(')[1]
     end = dispatch.index(';', dispatch.index('previous_jitter_ = param.camera_jitter')) + 1
@@ -523,13 +564,17 @@ def test_restir_gi_spatial_pixel_permutation_and_padded_workgroups():
     _run('reuse_pixel')
 
 
+def test_restir_gi_spatial_neighbors_exclude_center():
+    _run('neighbors')
+
+
 def test_restir_gi_native_temporal_and_spatial_streams():
     _run('reuse_streams')
 
 
 if __name__ == '__main__':
     try:
-        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'reuse_pixel', 'reuse_streams'):
+        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'neighbors', 'reuse_pixel', 'reuse_streams'):
             _run(fixture)
     except SkipTest as reason:
         print(reason)

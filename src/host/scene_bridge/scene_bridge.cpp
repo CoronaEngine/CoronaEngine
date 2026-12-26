@@ -971,6 +971,10 @@ Json do_camera_vision(std::int64_t raw_scene, std::int64_t raw_camera) {
     };
 }
 
+Json do_camera_vision_parameters(std::int64_t raw_scene, std::int64_t raw_camera) {
+    return Json::parse(camera_or_throw(checked_id(raw_camera), checked_id(raw_scene)).vision_parameters());
+}
+
 void do_camera_set_vision(std::int64_t raw_scene, std::int64_t raw_camera, const Json& payload) {
     const auto scene = checked_id(raw_scene);
     const auto camera = checked_id(raw_camera);
@@ -991,7 +995,12 @@ void do_camera_set_vision(std::int64_t raw_scene, std::int64_t raw_camera, const
         const auto it = desc.find(key);
         return it == desc.end() ? std::string{} : it->dump();
     };
-    check(camera_value.set_vision(settings, overrides("restir_settings"), overrides("reblur_settings")),
+    const auto toggle = [&](const char* key) -> std::optional<bool> {
+        if (const auto it = desc.find(key); it != desc.end()) return it->get<bool>();
+        return std::nullopt;
+    };
+    check(camera_value.set_vision(settings, overrides("restir_settings"), overrides("reblur_settings"),
+                                  toggle("accumulation"), toggle("super_resolution"), toggle("frame_generation")),
           "set_vision");
 }
 
@@ -1539,6 +1548,9 @@ bool register_scene_bridge(Reflection::Registry& registry) {
         .param("camera")
         .param("projection");
     batch.function("camera.vision", &do_camera_vision)
+        .param("scene")
+        .param("camera");
+    batch.function("camera.vision_parameters", &do_camera_vision_parameters)
         .param("scene")
         .param("camera");
     batch.function("camera.set_vision", &do_camera_set_vision)

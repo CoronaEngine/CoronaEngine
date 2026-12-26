@@ -358,6 +358,13 @@ enum class CameraVisionRenderMode : uint8_t {
 
 enum class CameraVisionDenoiser : uint8_t { Scene, ReBLUR, ReLAX };
 
+// Published by the display resolve. A requested midpoint can be suppressed during
+// accumulation, capture or the first real frame after a cut.
+struct VisionFrameInfo {
+    std::uint32_t render_width{}, render_height{}, output_width{}, output_height{};
+    bool frame_generation{};
+};
+
 struct CameraDevice {
     WindowKey window{};
     bool follows_default_surface{true};
@@ -389,6 +396,9 @@ struct CameraDevice {
     nlohmann::json vision_relax_effective_settings = nlohmann::json::object(); // Runtime feedback, not serialized.
     bool vision_accumulation{false};
     bool vision_stable_planes{true};
+    bool vision_super_resolution{true};
+    bool vision_frame_generation{true};
+    VisionFrameInfo vision_frame{};
     bool view_open{false};
     bool viewport_rect_active{false};
     int view_x{120};
@@ -464,6 +474,9 @@ struct CameraSnapshotRow {
     CameraVisionDenoiser vision_denoiser{CameraVisionDenoiser::ReBLUR};
     bool vision_accumulation{false};
     bool vision_stable_planes{true};
+    bool vision_super_resolution{true};
+    bool vision_frame_generation{true};
+    VisionFrameInfo vision_frame{};
 };
 
 struct CameraSnapshot {
@@ -691,6 +704,8 @@ enum class CameraStateUpdateField : std::uint32_t {
     /// 远端 CEF 重构引入（原本也占用 1u<<17，与本字段撞车，改到 1u<<18）：
     /// 只影响几何/速度，不改变窗口生命周期。
     ViewSettings = 1u << 18,
+    VisionSuperResolution = 1u << 19,
+    VisionFrameGeneration = 1u << 20,
 };
 
 constexpr CameraStateUpdateField operator|(CameraStateUpdateField lhs,
@@ -723,6 +738,8 @@ struct CameraStateUpdateCommand {
     nlohmann::json vision_relax_settings = nlohmann::json::object();
     bool vision_accumulation{false};
     bool vision_stable_planes{true};
+    bool vision_super_resolution{true};
+    bool vision_frame_generation{true};
     bool view_open{false};
     bool follows_default_surface{false};
     int view_x{120};
@@ -757,9 +774,12 @@ enum class CameraVisionSetting : std::uint8_t {
     PtSettings,
     RestirSettings,
     RelaxSettings,
+    SuperResolution,
+    FrameGeneration,
+    Count,
 };
 
-constexpr std::size_t kCameraVisionSettingCount = 8;
+constexpr std::size_t kCameraVisionSettingCount = static_cast<std::size_t>(CameraVisionSetting::Count);
 
 struct CameraReleaseCommand {
     EntityId camera_handle{};

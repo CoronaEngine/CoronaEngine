@@ -20,6 +20,8 @@ namespace vision {
 class ReSTIRDI final : private Toolkit {
     static constexpr uint has_history_bit = 1u;
     static constexpr uint same_geometry_bit = 2u;
+    static constexpr uint jitter_bit = 4u;
+    ReservoirHistory sample_history_;
     uint2 extent_{};
     FrameBuffer *frame_buffer_{};
     uint light_count_{};
@@ -344,7 +346,7 @@ class ReSTIRDI final : private Toolkit {
 
         const bool use_temporal = settings.temporal_enabled();
         const bool use_spatial = settings.spatial_enabled();
-        OC_INFO_FORMAT("ReSTIR DI reuse settings: temporal={}, spatial={}", use_temporal, use_spatial);
+        OC_INFO_FORMAT("ReSTIR DI reuse settings: temporal={}, spatial={}, history_limit={}", use_temporal, use_spatial, settings.history_limit());
         Kernel reuse = [&](Uint frame, Uint3 slices, Uint history) {
             Function::current()->require_ray_query_compute_workgroups();
             sampler->load_data();
@@ -368,7 +370,8 @@ class ReSTIRDI final : private Toolkit {
                 };
                 const auto swl = spec->sample_wavelength(sampler);
                 reservoir = restir_di::reuse_direct(ctx, pixel, surface, candidate, canonical, slices.y, swl, bias_mode, sampler,
-                                                     use_temporal, use_spatial, (history & same_geometry_bit) != 0u);
+                                                     use_temporal, use_spatial, settings.history_limit(), (history & same_geometry_bit) != 0u,
+                                                     (history & jitter_bit) != 0u);
             };
             restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
         };
@@ -547,12 +550,14 @@ public:
         return batch;
     }
 
-    [[nodiscard]] CommandBatch dispatch(uint frame) {
+    [[nodiscard]] CommandBatch dispatch(uint frame, bool jittered) {
         // Reuse only reads the current pixel's candidate. Neighbors use the history slot.
         const uint current = restir_di::final_reservoir_slice(frame);
         const uint3 slices = make_uint3(current, current ^ 1u, current);
-        const bool has_history = previous_frame_ != InvalidUI32 && frame > 0u && previous_frame_ + 1u == frame;
+        const bool same_lattice = sample_history_.begin_frame(frame, uint(jittered));
+        const bool has_history = same_lattice && previous_frame_ != InvalidUI32 && previous_frame_ + 1u == frame;
         uint history = has_history ? has_history_bit : 0u;
+        if (jittered) history |= jitter_bit;
         if (mode_ == "pairwise") {
             const auto resource = geometry().gpu_resource();
             const uint64_t revision = resource->visibility_revision();

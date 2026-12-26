@@ -319,7 +319,8 @@ Status Camera::set_vision(const VisionSettings& settings) {
 }
 
 Status Camera::set_vision(const VisionSettings& settings, const std::string& restir_settings,
-                          const std::string& reblur_settings) {
+                          const std::string& reblur_settings, std::optional<bool> accumulation,
+                          std::optional<bool> super_resolution, std::optional<bool> frame_generation) {
     if (!scene_) return Status::ShuttingDown;
     if (!valid_render_mode(settings.render_mode) || !valid_denoiser(settings.denoiser)) {
         return Status::InvalidArgument;
@@ -344,6 +345,20 @@ Status Camera::set_vision(const VisionSettings& settings, const std::string& res
     Corona::API::set_vision_render_mode(settings.render_mode, handle);
     Corona::API::set_vision_denoiser(settings.denoiser, handle);
     Corona::API::set_vision_denoise(settings.denoise, handle);
+    if (accumulation.has_value()) Corona::API::set_vision_accumulation(*accumulation, handle);
+    if (super_resolution || frame_generation) {
+        CameraStateUpdateCommand command{};
+        command.camera_handle = handle;
+        if (super_resolution) {
+            command.fields = command.fields | CameraStateUpdateField::VisionSuperResolution;
+            command.vision_super_resolution = *super_resolution;
+        }
+        if (frame_generation) {
+            command.fields = command.fields | CameraStateUpdateField::VisionFrameGeneration;
+            command.vision_frame_generation = *frame_generation;
+        }
+        SharedDataHub::instance().enqueue_camera_state_update(std::move(command));
+    }
     return Status::Ok;
 }
 
@@ -356,6 +371,31 @@ VisionSettings Camera::vision() const {
     settings.denoiser = Corona::API::get_vision_denoiser(handle);
     settings.denoise = Corona::API::get_vision_denoise(handle);
     return settings;
+}
+
+std::string Camera::vision_parameters() const {
+    const auto handle = scene_ ? camera_handle_of(*scene_, id_) : 0;
+    if (!handle) return "{}";
+    using namespace Corona::API;
+    auto& hub = SharedDataHub::instance();
+    const auto view = hub.camera_view(handle);
+    const auto requested = [&](CameraVisionSetting setting, bool committed) {
+        const auto pending = hub.requested_camera_vision(handle, setting);
+        return pending ? pending->enabled : committed;
+    };
+    const auto& frame = view.vision_frame;
+    return nlohmann::json{
+        {"accumulation", get_requested_vision_accumulation(handle)},
+        {"super_resolution", requested(CameraVisionSetting::SuperResolution, view.vision_super_resolution)},
+        {"frame_generation", requested(CameraVisionSetting::FrameGeneration, view.vision_frame_generation)},
+        {"frame", {{"render_width", frame.render_width}, {"render_height", frame.render_height},
+                   {"output_width", frame.output_width}, {"output_height", frame.output_height},
+                   {"frame_generation", frame.frame_generation}}},
+        {"restir_settings", get_requested_vision_settings(VisionSettingsFamily::Restir, handle)},
+        {"reblur_settings", get_requested_vision_settings(VisionSettingsFamily::Reblur, handle)},
+        {"restir", get_effective_vision_settings(VisionSettingsFamily::Restir, handle)},
+        {"reblur", get_vision_reblur_contexts(handle)},
+    }.dump();
 }
 
 }  // namespace Corona::Sdk

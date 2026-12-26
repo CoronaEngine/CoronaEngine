@@ -50,7 +50,7 @@ bool register_presentation_modules(std::string* error, [[maybe_unused]] bool edi
             "actor.pause_animation", "actor.stop_animation", "actor.set_animation_speed",
             "actor.set_animation_loop", "camera.list", "camera.create", "camera.destroy",
             "camera.set_pose", "camera.set_view", "camera.set_active", "camera.vision",
-            "camera.set_vision", "scene.request_screenshot", "scene.screenshot_state",
+            "camera.set_vision", "camera.vision_parameters", "scene.request_screenshot", "scene.screenshot_state",
             "model.import", "model.state", "model.release",
         };
     }

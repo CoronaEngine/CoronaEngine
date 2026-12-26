@@ -708,10 +708,15 @@ class Camera {
     /// the optics tick; reads come from the published camera snapshot.
     Status set_vision(const VisionSettings& settings);
     /// Optional per-camera JSON overrides. An empty string keeps the previous override,
-    /// and "{}" restores the renderer defaults for that family.
+    /// and "{}" restores the renderer defaults for that family. Omitted switches
+    /// keep the corresponding camera preference.
     Status set_vision(const VisionSettings& settings, const std::string& restir_settings,
-                      const std::string& reblur_settings);
+                      const std::string& reblur_settings, std::optional<bool> accumulation = std::nullopt,
+                      std::optional<bool> super_resolution = std::nullopt,
+                      std::optional<bool> frame_generation = std::nullopt);
     [[nodiscard]] VisionSettings vision() const;
+    /// JSON snapshot of per-camera overrides and the last published renderer values.
+    [[nodiscard]] std::string vision_parameters() const;
 
    private:
     friend class Scene;

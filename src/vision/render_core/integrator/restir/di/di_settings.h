@@ -19,13 +19,17 @@ public:
           M_bsdf_(desc["M_bsdf"].as_uint(1u)),
           pairwise_(desc["pairwise"].as_bool(true)),
           max_recursion_(desc["max_recursion"].as_uint(5u)),
-          stable_planes_enabled_(desc["stable_planes"].as_bool(true)) {}
+          stable_planes_enabled_(desc["stable_planes"].as_bool(true)) {
+        // Preserve the native DI reuse cap for scenes without an explicit limit.
+        temporal_.limit = desc["temporal"]["history_limit"].as_uint(20u);
+    }
 
     OC_MAKE_MEMBER_GETTER(M_light, )
     OC_MAKE_MEMBER_GETTER(M_bsdf, )
     OC_MAKE_MEMBER_GETTER(pairwise, )
     OC_MAKE_MEMBER_GETTER(max_recursion, )
     [[nodiscard]] bool temporal_enabled() const noexcept { return temporal_.open; }
+    [[nodiscard]] uint history_limit() const noexcept { return temporal_.limit; }
     [[nodiscard]] bool spatial_enabled() const noexcept { return spatial_.open; }
     OC_MAKE_MEMBER_GETTER(stable_planes_enabled, )
     void set_stable_planes_enabled(bool enabled) noexcept { stable_planes_enabled_ = enabled; }

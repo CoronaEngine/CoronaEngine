@@ -1,6 +1,7 @@
 #pragma once
 
 #include "brdf.h"
+#include "base/sensor/primary_jitter.h"
 #include "reservoir.h"
 
 namespace vision::restir_di {
@@ -34,6 +35,13 @@ struct ReceiverTargets {
                                                  const Uint4 &hit, const Uint4 &view,
                                                  const Uint4 &previous_hit, const Uint4 &previous_view) {
     return same_shadow_receiver(receiver, history) && all(hit == previous_hit) && all(view == previous_view);
+}
+
+// Narrow glossy lobes move across the light faster than the underlying
+// surface. Limit the confidence of both previous-frame proposals together.
+[[nodiscard]] inline Float glossy_history_limit(Float limit, Float roughness) {
+    Float blend = saturate((roughness - .04f) / .08f);
+    return min(limit, 1.f + (limit - 1.f) * blend);
 }
 
 [[nodiscard]] inline ReservoirVar read_history(const Context &ctx, const Int2 &pixel, const Uint &slice,
@@ -201,9 +209,10 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
 [[nodiscard]] inline ReservoirVar reuse_direct(const Context &ctx, const Uint2 &pixel, const Surface &receiver,
                                             const ReservoirVar &current, const ResolvedLight &canonical, const Uint &history_slice,
                                             const SampledWavelengths &swl, uint bias_mode, TSampler &sampler,
-                                            bool use_temporal, bool use_spatial, const Bool &same_geometry) {
+                                            bool use_temporal, bool use_spatial, uint history_multiplier, const Bool &same_geometry,
+                                            const Bool &jittered) {
     ReservoirVar output = current;
-    if (!use_temporal && !use_spatial) return output;
+    if ((!use_temporal && !use_spatial) || history_multiplier == 0u) return output;
     $if(ctx.has_history) {
         sampler->set_seed(pixel, ctx.frame, Dimension::ReSTIRDI_reuse);
         const Uint index = pixel_index(pixel, ctx.extent);
@@ -212,11 +221,13 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         Surface expected = receiver;
         expected.depth += motion_vector.z;
         expected.plane_hash = endpoint.plane_hash;
-        const Float2 jitter = sampler->next_2d();
-        const Float2 projected = cast<float2>(pixel) + motion_vector.xy() + jitter - 0.5f;
+        const Float2 dither = sampler->next_2d() - 0.5f;
+        const Float2 projected = cast<float2>(pixel) + motion_vector.xy() +
+                                 reservoir_jitter_delta(ctx.frame, jittered) + dither;
         // Match the original reprojection: round half-integers to even.
         const Int2 reprojected = cast<int2>(ocarina::round(projected));
-        const Float history_limit = 20.f * current.count;
+        const Float history_limit = glossy_history_limit(static_cast<float>(history_multiplier),
+                                                         endpoint.primary_roughness) * current.count;
         HistoryInput temporal, spatial;
         Int2 temporal_pixel = make_int2(-1);
 

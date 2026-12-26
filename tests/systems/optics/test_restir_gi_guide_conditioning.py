@@ -346,14 +346,18 @@ template<class T>struct CheckedBuffer {
                 equal(&node,&immutable,sizeof(node),"loader mutated immutable terminal source");
                 equal(motion_y.values.data(),immutable_motion_y.data(),sizeof(immutable_motion_y),"loader mutated motionY sidecar");
                 require(planes.reads==1u&&motion_y.reads==1u&&material_calls==1u,"first vertex read neighbors or skipped material/motionY");
-                if(plane==0u){
-                    for(bool consumed:{false,true}){
-                        guide.normal_roughness.w=consumed ? .75f : .02f;
+                for(bool consumed:{false,true}){
+                    for(float roughness:{.02f,.08f,.75f}){
+                        guide.normal_roughness.w=roughness;
                         pt_prefix_store_controls(node,1u,consumed,true);
                         pt_prefix_store_guide(node,guide);
+                        const auto source=node;
                         actual=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
                             Uint2{width,height},plane,material);
-                        equal(&actual,&guide,sizeof(actual),"ordinary or already rough primary changed");
+                        expected=guide;
+                        if(plane==0u)expected.normal_roughness.w=std::max(roughness,consumed ? .21f : .08f);
+                        equal(&actual,&expected,sizeof(actual),"unexpected primary or secondary filter footprint");
+                        equal(&node,&source,sizeof(node),"filter floor leaked into transport roughness");
                     }
                 }
                 ++loader_cases;

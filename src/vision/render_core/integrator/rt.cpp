@@ -143,7 +143,6 @@ public:
         if (di_settings_->max_recursion() != 1u) return "ReSTIR DI requires direct.max_recursion = 1";
         if (spectrum()->impl_type() != "srgb" || frame_buffer().impl_type() != "normal")
             return "ReSTIR DI requires an RGB spectrum and the normal framebuffer";
-        if (jitter_primary_samples()) return "ReSTIR DI requires centered primary samples";
         if (!scene().sensor()->supports_screen_position_reconstruction())
             return "ReSTIR DI requires a perspective camera with zero aperture";
         if (pipeline()->geometry().process_mediums()) return "ReSTIR DI does not support participating media";
@@ -202,13 +201,11 @@ public:
 
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] bool jitter_primary_samples() const noexcept override {
-        // Explicit pixel-center sampling must also apply to accumulating ReBLUR
-        // views. ReSTIR DI rejects jittered receiver positions.
         if (const char *value = std::getenv("VISION_RESTIR_PRIMARY_JITTER"); value && value[0] != '\0')
             return value[0] != '0';
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
-            return frame_buffer().enable_accumulation();
+            return frame_buffer().enable_accumulation() || native_reblur_requested();
         }
         return frame_buffer().enable_accumulation() || (denoiser_enabled && (!di_settings_ || !di_settings_->open()));
     }
@@ -474,7 +471,7 @@ public:
                    &IntegratorStageProfile::restir_gi_ms);
         }
         if (use_di) {
-            submit(restir_di_->dispatch(frame_index_), &IntegratorStageProfile::restir_di_ms);
+            submit(restir_di_->dispatch(frame_index_, jitter_primary_samples()), &IntegratorStageProfile::restir_di_ms);
         } else {
             if (di_radiance_->compact_radiance()) {
                 submit(rp->reset_buffer(di_radiance_->raw_radiance().view(), make_uint2(0u), "DI radiance clear"),

@@ -48,6 +48,7 @@ struct TemporalData {
 
 struct Settings {
     float max_history{50.f}, fast_history{6.f}, history_fix_frames{3.f};
+    float moving_max_history{28.f}, moving_fast_history{2.f};
     float history_fix_stride{14.f};
     float diffuse_prepass{15.f}, specular_prepass{40.f};
     float min_radius{1.f}, max_radius{30.f};

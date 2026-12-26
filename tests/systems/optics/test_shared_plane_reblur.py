@@ -252,6 +252,13 @@ int main() {
     }
     r.apply_settings(DataWrap::object());
     if (r.indirect_settings_.specular_prepass != 10 || r.direct_settings_.specular_prepass != 4) return 3;
+    r.apply_settings({{"direct", {{"max_history", 17}, {"moving_fast_history", 1}}},
+                      {"indirect", {{"fast_history", 6}, {"moving_max_history", 19}}}});
+    if (r.direct_settings_.max_history != 17 || r.direct_settings_.fast_history != 5 ||
+        r.direct_settings_.moving_fast_history != 1 || r.direct_settings_.moving_max_history != 28 ||
+        r.indirect_settings_.max_history != 46 || r.indirect_settings_.fast_history != 6 ||
+        r.indirect_settings_.moving_max_history != 19 || r.indirect_settings_.moving_fast_history != 2 ||
+        r.filter.settings.max_history != 50) return 4;
     std::cout << "PASS split ReBLUR settings and explicit overrides\n";
 }
 '''
@@ -271,6 +278,7 @@ def test_shared_reblur_translation_history():
         extract('reblur_dispatch.cpp', 'reblur_cpu::ReblurSettings method_settings('),
         extract('reblur_temporal.cpp', 'inline Float axial_history_limit('),
         extract('reblur_temporal.cpp', 'inline Float axial_stabilization('),
+        extract(INTEGRATOR / 'restir/di/reuse.h', 'inline Float glossy_history_limit('),
     ])
     program = r'''
 #include <algorithm>
@@ -282,6 +290,7 @@ using uint = unsigned;
 using Float = float;
 using std::min;
 using std::max;
+float saturate(float v) { return std::clamp(v, 0.f, 1.f); }
 #define $if if
 struct FilterParam {
     std::array<float, 3> camera{}, prev_camera{};
@@ -301,6 +310,10 @@ int main() {
     if (moving.maxAccumulatedFrameNum != 28 || moving.maxFastAccumulatedFrameNum != 2 ||
         moving.maxStabilizedFrameNum != 4 || moving.responsiveAccumulationRoughnessThreshold != .5f) return 1;
     if (!unchanged(run(false))) return 2;
+    base.moving_max_history = 17;
+    base.moving_fast_history = 3;
+    if (run().maxAccumulatedFrameNum != 17 || run().maxFastAccumulatedFrameNum != 3) return 13;
+    base = Settings{};
     p.history_valid = 0;
     if (!unchanged(run())) return 3;
     p.history_valid = 1;
@@ -323,6 +336,9 @@ int main() {
     if (near_limit >= axial_history_limit(28.f, 5.f, .01f) || near_weight >= axial_stabilization(.8f, 5.f, .01f)) return 11;
     if (near_limit != axial_history_limit(28.f, 2.f, .02f) || near_weight != axial_stabilization(.8f, 2.f, .02f)) return 12;
     if (axial_stabilization(0.f, 1.f, .1f) != 0.f || axial_stabilization(.1f, 1.f, .001f) != .1f) return 13;
+    if (glossy_history_limit(20.f, 0.f) != 1.f || glossy_history_limit(20.f, .5f) != 20.f) return 14;
+    if (glossy_history_limit(0.f, 0.f) != 0.f || glossy_history_limit(1.f, .08f) != 1.f) return 15;
+    if (std::abs(glossy_history_limit(20.f, .08f) - 10.5f) > 1e-5f) return 16;
     std::cout << "PASS ReSTIR translation, reset, stop and history overrides\n";
 }
 '''

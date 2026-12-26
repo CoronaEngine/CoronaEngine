@@ -403,7 +403,7 @@ int main(int argc, char** argv) {
         check(defaults["render_mode"] == "path_tracing", "camera.vision defaults to PT");
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
-              Json::parse(R"({"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})")});
+              Json::parse(R"({"accumulation":true,"restir_settings":{"indirect":{"spatial":{"sample_num":4}}},"reblur_settings":{"max_history":63}})")});
         call("camera.set_vision",
              {std::int64_t{scene}, std::int64_t{vision_camera},
               Json::parse(R"({"render_mode":"restir","denoiser":"reblur","denoise":true})")});
@@ -418,12 +418,41 @@ int main(int argc, char** argv) {
         check(restir == Json::parse(R"({"indirect":{"spatial":{"sample_num":4}}})"),
               "camera.set_vision forwards GI sampling and preserves it across mode changes");
         check(reblur == Json{{"max_history", 63}}, "camera.set_vision forwards REBLUR history");
+        const auto parameters =
+            json_of(call("camera.vision_parameters", {std::int64_t{scene}, std::int64_t{vision_camera}}));
+        check(parameters["accumulation"] == true, "mode changes keep the camera accumulation request");
+        check(parameters["reblur_settings"] == reblur &&
+              parameters["restir_settings"]["indirect"]["spatial"]["sample_num"] == 4,
+              "camera.vision_parameters reads back both per-camera overrides");
+        const auto set_switch = [&](const char* key, bool enabled) {
+            call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera}, Json{{key, enabled}}});
+        };
+        const auto check_switches = [&](bool sr, bool fg) {
+            const auto state =
+                json_of(call("camera.vision_parameters", {std::int64_t{scene}, std::int64_t{vision_camera}}));
+            check(state["super_resolution"] == sr && state["frame_generation"] == fg &&
+                  state["accumulation"] == true && state["restir_settings"] == restir,
+                  "independent display switches preserve accumulation and sampling");
+        };
+        check_switches(true, true);
+        set_switch("super_resolution", false);
+        check_switches(false, true);
+        set_switch("frame_generation", false);
+        settle();
+        check_switches(false, false);
+        set_switch("super_resolution", true);
+        settle();
+        check_switches(true, false);
+        set_switch("frame_generation", true);
+        check_switches(true, true);
         check(throws([&] {
                   call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
                         Json::parse(R"({"restir_settings":{"indirect":{"spatial":{"sample_num":0}}}})")});
               }), "camera.set_vision rejects invalid GI settings");
         call("camera.set_vision", {std::int64_t{scene}, std::int64_t{vision_camera},
-                                  Json::parse(R"({"reblur_settings":{}})")});
+                                  Json::parse(R"({"reblur_settings":{},"accumulation":false})")});
+        check(json_of(call("camera.vision_parameters", {std::int64_t{scene}, std::int64_t{vision_camera}}))["accumulation"] == false,
+              "camera.vision_parameters reports pending accumulation changes");
         settle();
         check(Json::parse(Corona::API::get_requested_vision_reblur_settings()) == Json::object(),
               "an empty object restores the default REBLUR settings");

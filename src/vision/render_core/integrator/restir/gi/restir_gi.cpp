@@ -1,4 +1,5 @@
 #include "restir_gi.h"
+#include "base/sensor/primary_jitter.h"
 #include "../di/common.h"
 #include "../denoiser_signals.h"
 #include "restir_gi_boiling.h"
@@ -372,15 +373,22 @@ void ReSTIRGI::compile_temporal() noexcept {
                     };
                     $if(param.temporal != 0u) {
                         // Corona stores current-minus-previous pixel motion.
-                        SensorSample ss;
-                        renderer().sampler()->temporary([&](Sampler *s) {
-                            s->set_seed(pixel, frame, Dimension::Camera);
-                            ss = s->sensor_sample(pixel, scene().sensor()->filter(), param.camera_jitter != 0u);
-                        });
                         const Uint2 packed_motion = restir_gi_prefix_aux_.read(index).packed_motion;
                         Float2 motion = make_float2(f16tof32(packed_motion.x & 0xffffu),
                                                    f16tof32(packed_motion.x >> 16u));
-                        Int2 projected = make_int2(round(previous_reservoir_coord(ss.p_film, motion) - .5f));
+                        Int2 projected;
+                        if (frame_buffer().impl_type() == "normal") {
+                            Float2 film = make_float2(pixel) + .5f + reservoir_jitter_delta(frame, param.camera_jitter != 0u);
+                            // Choose the containing pixel consistently, including half-pixel phase shifts.
+                            projected = make_int2(floor(previous_reservoir_coord(film, motion)));
+                        } else {
+                            // Other framebuffers keep the sensor's own sampling pattern.
+                            renderer().sampler()->temporary([&](Sampler *s) {
+                                s->set_seed(pixel, frame, Dimension::Camera);
+                                auto ss = s->sensor_sample(pixel, scene().sensor()->filter(), param.camera_jitter != 0u);
+                                projected = make_int2(round(previous_reservoir_coord(ss.p_film, motion) - .5f));
+                            });
+                        }
                         Float depth_motion = f16tof32(packed_motion.y & 0xffffu);
                         Float expected = surface.depth + depth_motion;
                         Int start = cast<int>(reuse.next_1d() * 8.f);
@@ -497,11 +505,11 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
                 Float selected_target = 0.f;
                 Uint mask = 0u;
                 Int selected = -1;
-                Uint start = cast<uint>(reuse.next_1d() * 8191.f);
+                Uint start = cast<uint>(reuse.next_1d() * 8192.f);
                 Uint count = select(param.spatial != 0u, min(param.N, 32u), 0u);
                 auto neighbor_pixel = [&](const Uint &i) {
                     Float2 offset = neighbors_.read((start + i) & 8191u) * param.s_radius;
-                    return clamp(make_int2(pixel) + make_int2(offset), make_int2(0), make_int2(resolution) - 1);
+                    return clamp(make_int2(pixel) + make_int2(round(offset)), make_int2(0), make_int2(resolution) - 1);
                 };
                 // All forward targets share the receiver. Bias correction uses each source material.
                 surface.with_evaluator(sampled_wavelengths(), [&](const MaterialEvaluator &bsdf) {
@@ -510,6 +518,8 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
                     $for(Uint i = 0u; i < count; ++i) {
                         Int2 p = neighbor_pixel(i);
                         Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
+                        // Rounding or edge clamping can return the already streamed center.
+                        $if(n == index) { $continue; };
                         auto neighbor_surface = read_pt_surface(n, frame);
                         $if(!similar(surface, neighbor_surface, param.s_dot, param.s_depth, surface.depth)) { $continue; };
                         auto neighbor = read(n, 0u);
@@ -988,9 +998,7 @@ ReSTIRGI::ReSTIRGI(IntegratorPtr integrator,
     if (backend != "restir_gi") {
         unsupported_backend_ = "Unsupported ReSTIR GI backend '" + backend + "'. Expected restir_gi.";
     }
-    // Two GI neighbors balance reuse quality and the cost of support queries.
-    spatial_.sample_num = spatial_.open ? desc["spatial"]["sample_num"].as_uint(2u) : 1u;
-    spatial_.sampling_radius = desc["spatial"]["radius"].as_float(12.f);
+    spatial_.sample_num = spatial_.open ? desc["spatial"]["sample_num"].as_uint(3u) : 1u;
     // Keep more temporal candidates, but reject spatial reuse across depth and normal edges.
     temporal_.limit = desc["temporal"]["history_limit"].as_uint(10u);
     temporal_.depth_threshold = desc["temporal"]["depth"].as_float(.08f);

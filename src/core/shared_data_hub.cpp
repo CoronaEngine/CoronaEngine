@@ -215,6 +215,9 @@ CameraSnapshotRow make_camera_row(EntityId handle, const CameraDevice& camera) {
     row.vision_denoiser = camera.vision_denoiser;
     row.vision_accumulation = camera.vision_accumulation;
     row.vision_stable_planes = camera.vision_stable_planes;
+    row.vision_super_resolution = camera.vision_super_resolution;
+    row.vision_frame_generation = camera.vision_frame_generation;
+    row.vision_frame = camera.vision_frame;
     return row;
 }
 
@@ -349,6 +352,12 @@ CameraSnapshotRow SharedDataHub::camera_view(EntityId camera_handle) const {
             }
             if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionStablePlanes)) {
                 view.vision_stable_planes = update.vision_stable_planes;
+            }
+            if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionSuperResolution)) {
+                view.vision_super_resolution = update.vision_super_resolution;
+            }
+            if (has_camera_state_field(update.fields, CameraStateUpdateField::VisionFrameGeneration)) {
+                view.vision_frame_generation = update.vision_frame_generation;
             }
             if (has_camera_state_field(update.fields,
                                        CameraStateUpdateField::FollowsDefaultSurface)) {
@@ -689,6 +698,16 @@ void SharedDataHub::enqueue_camera_state_update(CameraStateUpdateCommand command
         pending.vision_stable_planes = command.vision_stable_planes;
         remember(CameraVisionSetting::StablePlanes,
                  [&](CameraVisionRequest& r) { r.enabled = command.vision_stable_planes; });
+    }
+    if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionSuperResolution)) {
+        pending.vision_super_resolution = command.vision_super_resolution;
+        remember(CameraVisionSetting::SuperResolution,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_super_resolution; });
+    }
+    if (has_camera_state_field(command.fields, CameraStateUpdateField::VisionFrameGeneration)) {
+        pending.vision_frame_generation = command.vision_frame_generation;
+        remember(CameraVisionSetting::FrameGeneration,
+                 [&](CameraVisionRequest& r) { r.enabled = command.vision_frame_generation; });
     }
     if (has_camera_state_field(command.fields, CameraStateUpdateField::ViewState)) {
         pending.view_open = command.view_open;

@@ -21,7 +21,7 @@ class VisionPaperPass {
     using Extent = ::vision::papers::Extent;
     using Frame = ::vision::papers::Frame;
     std::unique_ptr<::vision::papers::Atmosphere> atmosphere_;
-    ::vision::papers::MobFGSR mob_;
+    std::unique_ptr<::vision::papers::MobFGSR> mob_;
     HardwareBuffer aerial_, generated_, pending_;
     Extent input_size_{};
     uint64_t frame_{};
@@ -45,6 +45,8 @@ class VisionPaperPass {
     Extent size{};
     HardwareBuffer presented;
     bool has_atmosphere{};
+
+    [[nodiscard]] bool has_pending_pair() const { return static_cast<bool>(pending_); }
 
     // Present the midpoint first, then publish the stored real frame on the next tick.
     bool advance(const CameraDevice& camera, uint64_t frame) {
@@ -111,17 +113,23 @@ class VisionPaperPass {
             atmosphere_->record(commands, {}, v, input, aerial_, &frame);
             frame.color = aerial_;
         }
-        const auto real = mob_.push(commands, frame, size, cut);
-        presented = real;
-        if (paired && mob_.ready()) {
+        presented = frame.color;
+        if (input != size || paired) {
+            if (!mob_) mob_ = std::make_unique<MobFGSR>();
+            presented = mob_->push(commands, frame, size, cut);
+        } else {
+            // No missed real frame may become the previous endpoint after re-enabling FG.
+            mob_.reset();
+        }
+        if (paired && mob_->ready()) {
             if (!generated_) {
                 generated_ = pixels(size);
                 CFW_LOG_INFO("Vision Mob-FGSR: interpolation {}x{} -> {}x{}",
                              input.width, input.height, size.width, size.height);
             }
-            mob_.interpolate(commands, generated_);
+            mob_->interpolate(commands, generated_);
+            pending_ = presented;
             presented = generated_;
-            pending_ = real;
         }
         auto& stream = pipeline.stream();
         for (auto& op : commands) stream << std::move(op);

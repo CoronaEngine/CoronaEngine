@@ -866,7 +866,6 @@ struct VisionEngineSceneTest {
                "an old acknowledgement must retain a newer ReSTIR request");
         hub.clear_camera_state_updates(first);
         auto prepare = [&](std::uintptr_t camera, const std::string& json) {
-            // DI reconstructs from pixel centers. Accumulation jitters primary samples.
             expect(system.prepare_vision_camera_view(system.active_vision_runtime(), camera,
                        16, 16, false, false, true, CameraVisionDenoiser::Scene, vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::object(), vision::DataWrap::parse(json)),
                    "ReSTIR camera settings must prepare a usable view");
@@ -880,9 +879,10 @@ struct VisionEngineSceneTest {
         const auto defaults = pipeline.renderer().integrator()->settings();
         // The engine scene supplies M_light in vision_render_mode_config.cpp.
         expect(defaults["direct"]["M_light"] == 10 && defaults["direct"]["pairwise"] == true &&
-                   defaults["indirect"]["spatial"]["radius"] == 12 &&
+                   defaults["direct"]["spatial"]["radius"] == 30 &&
+                   defaults["indirect"]["spatial"]["radius"] == 30 &&
                    defaults["direct"]["spatial"]["sample_num"] == 1 &&
-                   defaults["indirect"]["spatial"]["sample_num"] == 2 &&
+                   defaults["indirect"]["spatial"]["sample_num"] == 3 &&
                    defaults["direct"]["temporal"]["radius"] == 0 &&
                    defaults["indirect"]["temporal"]["radius"] == 0,
                "ReSTIR UI feedback must include actual estimator defaults");
@@ -1175,10 +1175,9 @@ struct VisionEngineSceneTest {
         camera.width = 16; camera.height = 16;
         camera.position = {0.f, 0.f, -3.f}; camera.forward = {0.f, 0.f, 1.f};
         camera.world_up = {0.f, 1.f, 0.f}; camera.fov = 45.f;
-        // A single diffuse receiver needs DI. Keep its required pixel-center
-        // sampling across the toggle while the light samples continue to vary.
+        // Exercise direct-only DI with the same jitter policy across the toggle.
         const bool restir = std::string_view(algorithm) == "rt";
-        struct CenteredSamples {
+        struct JitteredSamples {
             const char* key = "VISION_RESTIR_PRIMARY_JITTER";
             std::string previous = std::getenv(key) ? std::getenv(key) : "";
             void set(const char* value) const {
@@ -1188,11 +1187,11 @@ struct VisionEngineSceneTest {
                 if (*value) setenv(key, value, 1); else unsetenv(key);
 #endif
             }
-            CenteredSamples() { set("0"); }
-            ~CenteredSamples() { set(previous.c_str()); }
+            JitteredSamples() { set("1"); }
+            ~JitteredSamples() { set(previous.c_str()); }
         };
-        std::optional<CenteredSamples> centered;
-        if (restir) centered.emplace();
+        std::optional<JitteredSamples> jittered;
+        if (restir) jittered.emplace();
         const auto direct_only = vision::DataWrap::parse(R"({"indirect":{"open":false}})");
         for (const bool denoise : {false, true}) {
             auto prepare = [&](std::uintptr_t handle, bool accumulation) {
@@ -1202,6 +1201,8 @@ struct VisionEngineSceneTest {
                            restir ? direct_only : vision::DataWrap::object()),
                        "independent accumulation view must prepare");
                 expect(!pipeline.renderer().integrator()->render_incompatibility(), "accumulation fixture must support rendering");
+                expect(!restir || pipeline.renderer().integrator()->jitter_primary_samples(),
+                       "DI must accept jittered primary rays with or without accumulation");
                 expect(pipeline.frame_buffer()->enable_accumulation() == accumulation &&
                            pipeline.output_desc().denoise == denoise &&
                            pipeline.renderer().integrator()->impl_type() == algorithm,

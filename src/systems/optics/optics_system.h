@@ -132,6 +132,7 @@ class OpticsSystem : public Kernel::SystemBase, private WindowObserver {
     VisionPipelineRuntime& get_or_create_runtime(const VisionPipelineKey& key);
     VisionPipelineRuntime& active_vision_runtime();
     struct VisionCameraFeedback {
+        std::optional<VisionFrameInfo> frame;
         std::optional<nlohmann::json> restir_effective, restir_applied;
         std::optional<nlohmann::json> pt_effective, reblur_effective, relax_effective;
         std::optional<nlohmann::json> reblur_contexts;

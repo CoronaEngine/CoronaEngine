@@ -150,6 +150,12 @@ std::vector<Corona::CameraStateUpdateCommand> apply_pending_camera_state_updates
                     update.fields, Corona::CameraStateUpdateField::VisionAccumulation)) {
                 camera->vision_accumulation = update.vision_accumulation;
             }
+            if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionSuperResolution)) {
+                camera->vision_super_resolution = update.vision_super_resolution;
+            }
+            if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionFrameGeneration)) {
+                camera->vision_frame_generation = update.vision_frame_generation;
+            }
             if (Corona::has_camera_state_field(
                     update.fields, Corona::CameraStateUpdateField::VisionStablePlanes)) {
                 camera->vision_stable_planes = update.vision_stable_planes;
@@ -201,6 +207,12 @@ void acknowledge_camera_state_updates(const std::vector<Corona::CameraStateUpdat
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionAccumulation)) {
             hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::Accumulation, update.sequence);
+        }
+        if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionSuperResolution)) {
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::SuperResolution, update.sequence);
+        }
+        if (Corona::has_camera_state_field(update.fields, Corona::CameraStateUpdateField::VisionFrameGeneration)) {
+            hub.acknowledge_camera_vision(update.camera_handle, Corona::CameraVisionSetting::FrameGeneration, update.sequence);
         }
         if (Corona::has_camera_state_field(
                 update.fields, Corona::CameraStateUpdateField::VisionStablePlanes)) {
@@ -1011,10 +1023,11 @@ bool OpticsSystem::prepare_vision_camera_view(VisionPipelineRuntime& runtime,
 
 void OpticsSystem::publish_vision_camera_feedback(EntityId camera_handle,
                                                  const VisionCameraFeedback& feedback) {
-    if (!feedback.restir_effective && !feedback.pt_effective &&
+    if (!feedback.frame && !feedback.restir_effective && !feedback.pt_effective &&
         !feedback.reblur_effective && !feedback.relax_effective && !feedback.reblur_contexts) return;
     auto camera = Corona::find_camera(camera_handle);
     if (!camera) return;
+    if (feedback.frame) camera->vision_frame = *feedback.frame;
     if (feedback.restir_effective) camera->vision_restir_effective_settings = *feedback.restir_effective;
     if (feedback.restir_applied) camera->vision_restir_applied_settings = *feedback.restir_applied;
     if (feedback.pt_effective) camera->vision_pt_effective_settings = *feedback.pt_effective;
@@ -2220,9 +2233,11 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 // SSAT and light fields have their own pixel layout and resolve.
                 const bool image_view = runtime.mode != CameraVisionRenderMode::SSAT &&
                                         input_buffer && input_buffer->impl_type() == "normal";
-                const bool paired = image_view && camera.window && !screenshot_pending && !camera.vision_accumulation;
-                const auto render_width = image_view ? (camera.width + 1u) / 2u : camera.width;
-                const auto render_height = image_view ? (camera.height + 1u) / 2u : camera.height;
+                const bool upscale = image_view && camera.vision_super_resolution;
+                const bool paired = image_view && camera.vision_frame_generation && camera.window &&
+                                    !screenshot_pending && !camera.vision_accumulation;
+                const auto render_width = upscale ? (camera.width + 1u) / 2u : camera.width;
+                const auto render_height = upscale ? (camera.height + 1u) / 2u : camera.height;
                 if (!prepare_vision_camera_view(runtime, cam_handle,
                                                render_width, render_height, denoise,
                                                camera.vision_accumulation, camera.vision_stable_planes, camera.vision_denoiser,
@@ -2523,6 +2538,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 if (!bridge->render_display(*pipeline, target.final_output, environment.exposure,
                                             display ? &*display : nullptr)) return;
                 const auto display_end = profile_now();
+                feedback.frame = VisionFrameInfo{res.x, res.y, w, h, second_of_pair || bridge->has_pending_pair()};
                 // The Vision resolve is the final GPU write for both capture and presentation.
                 vision_phase.set("vision:publish");
                 interop = bridge->ready();

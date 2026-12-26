@@ -1,4 +1,5 @@
 #include "reblur.h"
+#include "base/sensor/primary_jitter.h"
 #include "base/mgr/pipeline.h"
 #include "base/integral/integrator.h"
 #include "base/mgr/evaluation_debug.h"
@@ -53,8 +54,8 @@ Settings frame_settings(Settings settings, const FilterParam &p, bool restir) {
         settings.responsive_roughness = .5f;
         // Equal frame counts disable fast history in the scheduler.
         if (static_cast<uint>(settings.fast_history) < static_cast<uint>(settings.max_history))
-            settings.fast_history = std::min(settings.fast_history, 2.f);
-        settings.max_history = std::min(settings.max_history, 28.f);
+            settings.fast_history = std::min(settings.fast_history, settings.moving_fast_history);
+        settings.max_history = std::min(settings.max_history, settings.moving_max_history);
         settings.fast_history = std::min(settings.fast_history, settings.max_history);
         settings.stabilization = std::min(settings.stabilization, 4.f / 5.f);
     }
@@ -70,6 +71,8 @@ Settings read_settings(const DataWrap &data, Settings s) {
     };
     s.max_history = read("max_history", s.max_history, 1.f, 63.f);
     s.fast_history = std::min(read("fast_history", s.fast_history, 0.f, 63.f), s.max_history);
+    s.moving_max_history = read("moving_max_history", s.moving_max_history, 1.f, 63.f);
+    s.moving_fast_history = read("moving_fast_history", s.moving_fast_history, 0.f, 63.f);
     s.history_fix_frames = read("history_fix_frames", s.history_fix_frames, 0.f, 63.f);
     s.history_fix_stride = read("history_fix_stride", s.history_fix_stride, 0.f, 100.f);
     s.diffuse_prepass = read("diffuse_prepass", s.diffuse_prepass, 0.f, 100.f);
@@ -94,8 +97,15 @@ ReBLUR::ReBLUR(const DenoiserDesc &desc) : Denoiser(desc), scene_settings_(desc.
     apply_settings(DataWrap::object());
 }
 void ReBLUR::apply_settings(const DataWrap &overrides) {
-    auto configure = [&](Settings defaults) {
-        return read_settings(overrides, read_settings(scene_settings_, defaults));
+    auto configure = [&](Settings defaults, const char *channel = nullptr) {
+        auto apply = [&](const DataWrap &data, Settings base) {
+            if (!channel || !data.contains(channel) || !data[channel].is_object())
+                return read_settings(data, base);
+            auto merged = data;
+            merged.update(data[channel]);
+            return read_settings(merged, base);
+        };
+        return apply(overrides, apply(scene_settings_, defaults));
     };
     filter_->settings = configure({});
     // A direct sample has a much tighter footprint than a reused GI path.
@@ -108,14 +118,14 @@ void ReBLUR::apply_settings(const DataWrap &overrides) {
     // Retain temporal clamping but avoid clipping isolated highlights a
     // second time against the wide HistoryFix neighborhood.
     gi.anti_firefly = 0u;
-    indirect_settings_ = configure(gi);
+    indirect_settings_ = configure(gi, "indirect");
     Settings di;
     di.diffuse_prepass = 2.f; di.specular_prepass = 4.f;
     di.min_radius = .5f; di.max_radius = 7.f;
     di.plane_sensitivity = .004f; di.min_hit_weight = .03f;
     di.fast_history = 5.f; di.max_history = 28.f;
     di.anti_firefly = 0u;
-    direct_settings_ = configure(di);
+    direct_settings_ = configure(di, "direct");
 }
 bool ReBLUR::set_reblur_settings(const DataWrap& data) noexcept {
     if (settings_override_ == data) return false;
@@ -128,6 +138,7 @@ bool ReBLUR::set_reblur_settings(const DataWrap& data) noexcept {
 }
 static DataWrap settings_data(const Settings &s) {
     return DataWrap{{"max_history", s.max_history}, {"fast_history", s.fast_history},
+        {"moving_max_history", s.moving_max_history}, {"moving_fast_history", s.moving_fast_history},
         {"history_fix_frames", s.history_fix_frames}, {"history_fix_stride", s.history_fix_stride},
         {"diffuse_prepass", s.diffuse_prepass}, {"specular_prepass", s.specular_prepass},
         {"min_radius", s.min_radius}, {"max_radius", s.max_radius},
@@ -487,8 +498,16 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         if (restart) filter_->reset();
         previous_raster_ = current_raster_; current_raster_ = camera->host_world_to_raster();
 #ifdef VISION_REBLUR_EDSL
-        if (dispatcher_) update_native_camera(native_camera_, current_raster_, camera->host_c2w(),
-                                           input.resolution, restart, pipeline()->frame_delta_ms());
+        if (dispatcher_) {
+            update_native_camera(native_camera_, current_raster_, camera->host_c2w(),
+                                 input.resolution, restart, pipeline()->frame_delta_ms());
+            const bool jittered = frame_buffer().impl_type() == "normal" &&
+                                  pipeline()->renderer().integrator()->jitter_primary_samples();
+            const auto phase = jittered ? primary_jitter(input.frame_index) : make_float2(0.f);
+            native_camera_.jitter_prev = native_camera_.jitter;
+            native_camera_.jitter = {phase.x, phase.y};
+            if (restart) native_camera_.jitter_prev = native_camera_.jitter;
+        }
 #endif
         frame_ = input.frame_index; fov_ = camera->fov_y();
         camera_revision_ = camera->external_camera_revision();

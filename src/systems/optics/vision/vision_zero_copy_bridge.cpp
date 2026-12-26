@@ -81,6 +81,10 @@ bool VisionZeroCopyBridge::advance_paper_pair(const CameraDevice& camera, uint64
     return shared_->papers && shared_->papers->advance(camera, integrator_frame);
 }
 
+bool VisionZeroCopyBridge::has_pending_pair() const {
+    return shared_->papers && shared_->papers->has_pending_pair();
+}
+
 void VisionZeroCopyBridge::record_paper_frame(::vision::Pipeline& pipeline, const CameraDevice& camera,
                                               const EnvironmentDevice& environment, bool paired) {
     if (!shared_->papers) shared_->papers = std::make_unique<VisionPaperPass>();
