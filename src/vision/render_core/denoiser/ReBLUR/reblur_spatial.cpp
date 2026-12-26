@@ -337,20 +337,19 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
         SharedArray<float4, 240> cached_normals;
         SharedArray<float3, 240> cached_hit_view_z;
         // Each 8x16 CTA lies inside a single 16x16 classification tile.
-        // Every lane participates, including lanes outside a partial rect.
-        $if(is_sky == 0.f) {
-            $for(Uint entry = local_index; entry < shared_width * shared_height; entry += 128u) {
-                Int2 q = origin + make_int2(entry % shared_width, entry / shared_width) - radius;
-                q = clamp(q, make_int2(0), c.gRectSizeMinusOne);
-                Float sample_z = UnpackViewZ(c, view_z.read_in_bounds(q));
-                Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
-                Float2 hit = make_float2(diffuse.read_in_bounds(q).w, specular.read_in_bounds(q).w);
-                cached_normals.write(entry, sample_normal);
-                cached_hit_view_z.write(entry, make_float3(hit, sample_z));
-            };
+        // The tile exit is uniform. In active tiles even out-of-rect lanes reach the barrier.
+        $if(is_sky != 0.f) { $return(); };
+        $for(Uint entry = local_index; entry < shared_width * shared_height; entry += 128u) {
+            Int2 q = origin + make_int2(entry % shared_width, entry / shared_width) - radius;
+            q = clamp(q, make_int2(0), c.gRectSizeMinusOne);
+            Float sample_z = UnpackViewZ(c, view_z.read_in_bounds(q));
+            Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
+            Float2 hit = make_float2(diffuse.read_in_bounds(q).w, specular.read_in_bounds(q).w);
+            cached_normals.write(entry, sample_normal);
+            cached_hit_view_z.write(entry, make_float3(hit, sample_z));
         };
         synchronize_block();
-        $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
+        $if(any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Uint2 shared_center = local + static_cast<uint>(radius);
         Uint center_index = shared_center.y * shared_width + shared_center.x;
         Float3 center_hit_view_z = cached_hit_view_z.read(center_index);

@@ -262,6 +262,8 @@ def test_shared_reblur_signals():
     codec = prefix[prefix.index('constexpr uint PrefixVertexLimit ='):prefix.index('inline void pt_prefix_aux_init(')]
     compose_params = ''.join(body(rt, 'struct NativeReblurComposeParam'))
     compose = body(rt, 'Kernel compose_native =')[1]
+    pack = (INTEGRATOR.parent / 'denoiser/ReBLUR/reblur.cpp').read_text(encoding='utf-8-sig')
+    sparse = ''.join(body(pack, '$if(parameters.pack.sparse_secondary'))
     final = body(body(gi, 'void ReSTIRGI::compile_spatial(')[1], 'if (native_reblur)')[1]
     aux = ''.join(body(prefix, 'struct ReSTIRGIPrefixAux'))
     aux_helpers = '\n'.join(''.join(body(prefix, token)) for token in (
@@ -346,6 +348,33 @@ template<typename T> using Buffer = GpuBuffer<T>;
 Uint dispatch_id() { return 0; }
 __COMPOSE_PARAMS__;
 void compose_pixel(NativeReblurComposeParam &p) __COMPOSE__
+struct Pack { bool sparse_secondary, reuse_invalid_inputs; int clears{}; };
+namespace edsl {
+void clear_pack_neighborhood(Pack &pack, uint) { ++pack.clears; }
+}
+void check_sparse_pack() {
+    using namespace restir_gi;
+    struct { GpuBuffer<uint2> prepared_headers; } p;
+    struct { Pack pack; } parameters;
+    const uint i = 0;
+    auto skip = [&] {
+#define $return() return true
+#define make_int2(...) 0u
+        __SPARSE__;
+#undef make_int2
+#undef $return
+        return false;
+    };
+    for (bool enabled : {false, true}) for (bool reuse : {false, true}) {
+        for (uint y : {PrefixInvalid, PrefixQueued, 7u}) for (uint z : {PrefixInvalid, PrefixQueued, 9u}) {
+            p.prepared_headers.write(i, pack_prefix_header(uint4{5u, y, z, 0u}));
+            parameters.pack = {enabled, reuse};
+            bool absent = enabled && y == PrefixInvalid && z == PrefixInvalid;
+            if (skip() != absent || parameters.pack.clears != int(absent && !reuse))
+                throw std::runtime_error("Incorrect sparse REBLUR input reuse");
+        }
+    }
+}
 void check_prefix_headers() {
     using namespace restir_gi;
     static_assert(sizeof(uint2) == 8u);
@@ -487,6 +516,7 @@ void check_final(Uint dominant, Bool shaded, Bool shared, Float gi_factor = 2.f,
 int main() {
     using restir_gi::native_reblur_merge_direct;
     check_prefix_headers();
+    check_sparse_pack();
     check_composition();
     check_aux();
     const Float4 gi{2,2,2,10}, di{6,6,6,3};
@@ -517,6 +547,7 @@ int main() {
     compile_run(program.replace('__HELPERS__', helpers).replace('__STORAGE__', storage)
                 .replace('__AUX__', aux).replace('__AUX_HELPERS__', aux_helpers).replace('__FILL__', fill)
                 .replace('__FINAL__', final).replace('__CONSTANTS__', constants).replace('__CODEC__', codec)
+                .replace('__SPARSE__', sparse)
                 .replace('__COMPOSE_PARAMS__', compose_params).replace('__COMPOSE__', compose),
                 'shared-reblur-signals')
 

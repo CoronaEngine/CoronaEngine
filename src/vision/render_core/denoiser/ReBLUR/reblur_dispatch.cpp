@@ -499,6 +499,7 @@ struct ReblurDispatcher::Impl {
         // order in which the three GI planes consume shared transient textures.
         const bool cache_primary = compact_pack && restir && restir->cache_primary;
         const bool secondary = cache_primary && (layer == 1u || layer == 2u);
+        parameters.sparse_secondary = uint(secondary && !diagnostic);
         if (secondary) {
             if (!r.secondary.motion.size.x) r.secondary = allocate_geometry(p.size);
             std::swap(r.geometry, r.secondary);

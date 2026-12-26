@@ -156,6 +156,7 @@ struct Dispatch {
     uint reconstruction_5x5{}, temporal_stabilization{1u};
     uint output_alias_mask{}; // bit 0: diffuse output aliases raw; bit 1: specular
     uint defer_unpack{}; // Raw D/S retire into per-layer compact guides after Pack.
+    uint sparse_secondary{}; // ReSTIR composition skips absent branches before reading guides.
     uint reuse_primary_guide{};
     uint reuse_invalid_inputs{}; // Compact cache and input texels still belong to the preceding plane.
 };
@@ -167,7 +168,7 @@ VISION_GPU_PARAMS(vision::reblur::edsl, OutputImages, t0, t1, t2, t3, t4, t5, t6
 VISION_GPU_PARAMS(vision::reblur::edsl, RestirComposeParam, bypass, output, headers, layer, cache_primary) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, ComposeParam, diffuse, specular, bypass, stable_radiance, output, layer_count, layer_index, layered, direct_factor) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, BatchUnpackParam, diffuse0, specular0, diffuse1, specular1, diffuse2, specular2, composition) {};
-VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, reuse_primary_guide, reuse_invalid_inputs) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, sparse_secondary, reuse_primary_guide, reuse_invalid_inputs) {};
 
 namespace vision::reblur::edsl {
 using PassShader = Shader<void(Dispatch)>;
@@ -179,6 +180,7 @@ using BatchedUnpackShader = Shader<void(Dispatch, BatchUnpackParam)>;
 // Emit the unchanged format conversion while scene guides are still in registers.
 void emit_pack_radiance(const Var<Dispatch> &p, const Int2 &position, const Float4 &diffuse_depth,
                         const Float4 &specular_roughness, Float4 diffuse, Float4 specular);
+void clear_pack_neighborhood(const Var<Dispatch> &p, const Int2 &position);
 void emit_pack_pixel(const Var<Dispatch> &parameters, const Var<Guide> &guide, const Float2 &repaired_hits);
 PassShader compile_pack(Device &device);
 PassShader compile_unpack(Device &device, bool compact_guide = false);
