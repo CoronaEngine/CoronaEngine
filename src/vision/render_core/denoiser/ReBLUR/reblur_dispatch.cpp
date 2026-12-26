@@ -527,6 +527,12 @@ struct ReblurDispatcher::Impl {
         parameters.constants.gDenoisingRange = camera.denoising_range;
         parameters.constants.gHitDistParams = make_float4(3.f, .1f, 20.f, -25.f);
         for (uint c = 0u; c != 4u; ++c) parameters.previous_view_depth_row[c] = camera.world_to_view_prev[c * 4u + 2u];
+        if (restir && continuous) {
+            float travel = 0.f;
+            for (uint axis = 0; axis < 3; ++axis)
+                travel += (p.camera[axis] - p.prev_camera[axis]) * camera.world_to_view[axis * 4u + 2u];
+            parameters.axial_travel = std::abs(travel);
+        }
         auto alias = [](const Buffer<float4> &a, const Buffer<float4> &b) {
             return a.offset_in_byte() == b.offset_in_byte() &&
                    GpuBuffer<float4>{a}.native() == GpuBuffer<float4>{b}.native();

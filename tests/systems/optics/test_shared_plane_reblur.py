@@ -269,6 +269,8 @@ def test_shared_reblur_translation_history():
         extract('filter.h', 'struct Settings {') + ';',
         extract('reblur.cpp', 'Settings frame_settings('),
         extract('reblur_dispatch.cpp', 'reblur_cpu::ReblurSettings method_settings('),
+        extract('reblur_temporal.cpp', 'inline Float axial_history_limit('),
+        extract('reblur_temporal.cpp', 'inline Float axial_stabilization('),
     ])
     program = r'''
 #include <algorithm>
@@ -277,6 +279,10 @@ def test_shared_reblur_translation_history():
 #include <iostream>
 #include "ReblurScheduler.h"
 using uint = unsigned;
+using Float = float;
+using std::min;
+using std::max;
+#define $if if
 struct FilterParam {
     std::array<float, 3> camera{}, prev_camera{};
     uint history_valid = 1;
@@ -310,6 +316,13 @@ int main() {
     if (run().maxFastAccumulatedFrameNum != run().maxAccumulatedFrameNum) return 7;
     base.max_history = base.fast_history = 4.f;
     if (run().maxAccumulatedFrameNum != 4 || run().maxFastAccumulatedFrameNum != 4) return 8;
+    if (axial_history_limit(28.f, 1.f, 0.f) != 28.f || axial_stabilization(.8f, 1.f, 0.f) != .8f) return 9;
+    if (axial_history_limit(28.f, 2.f, .001f) != 28.f || axial_history_limit(1.f, 1.f, .1f) != 1.f) return 10;
+    const auto near_limit = axial_history_limit(28.f, 1.f, .01f);
+    const auto near_weight = axial_stabilization(.8f, 1.f, .01f);
+    if (near_limit >= axial_history_limit(28.f, 5.f, .01f) || near_weight >= axial_stabilization(.8f, 5.f, .01f)) return 11;
+    if (near_limit != axial_history_limit(28.f, 2.f, .02f) || near_weight != axial_stabilization(.8f, 2.f, .02f)) return 12;
+    if (axial_stabilization(0.f, 1.f, .1f) != 0.f || axial_stabilization(.1f, 1.f, .001f) != .1f) return 13;
     std::cout << "PASS ReSTIR translation, reset, stop and history overrides\n";
 }
 '''

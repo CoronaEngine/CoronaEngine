@@ -13,6 +13,22 @@ using SignalImage = Image<float4, Format::RGBA16Float>;
 using NormalImage = Image<float4, Format::RGB10A2Unorm>;
 constexpr float temporal_normal_ulp = .75f / 255.f;
 
+// Axial travel divided by view depth approximates the fractional change in
+// projected size. Aim for 2% over the history, keeping one previous frame
+// available when confidence permits, even during a fast dolly.
+inline Float axial_history_limit(Float limit, Float viewZ, Float travel) {
+    $if(travel > 0.f) {
+        limit = min(limit, max(1.f, .02f * viewZ / travel));
+    };
+    return limit;
+}
+
+// Stabilization blends a second history after radiance filtering. Reduce
+// that lag continuously as the surface expands or contracts on screen.
+inline Float axial_stabilization(Float strength, Float viewZ, Float travel) {
+    return min(strength, viewZ / (viewZ + 240.f * travel));
+}
+
 struct TemporalBilinear {
     Float2 origin;
     Float2 fraction;
@@ -378,7 +394,8 @@ PassShader compile_temporal(Device &device, bool uniform_material) {
         Float specHistoryConfidence = smbFootprintQuality;
         $if(c.gHasHistoryConfidence != 0u) { specHistoryConfidence *= spec_confidence.read_in_bounds(pixel); };
         smbSpecAccumSpeed *= Lerp(specHistoryConfidence, 1.f, 1.f / (1.f + smbSpecAccumSpeed));
-        smbSpecAccumSpeed = min(smbSpecAccumSpeed, c.gMaxAccumulatedFrameNum);
+        Float historyLimit = axial_history_limit(c.gMaxAccumulatedFrameNum, viewZ, p.axial_travel);
+        smbSpecAccumSpeed = min(smbSpecAccumSpeed, historyLimit);
         Float4 spec = in_spec.read_in_bounds(pixel);
 
         // Curvature along predicted parallax. Both near edges and high-parallax
@@ -571,7 +588,7 @@ PassShader compile_temporal(Device &device, bool uniform_material) {
         Float smbSpecAccumSpeedBoosted = min(smbSpecAccumSpeed, smbBoostedMaxFrameNum);
         Float vmbMaxFrameNum = min(c.gMaxAccumulatedFrameNum * virtualHistoryConfidence, maxResponsiveFrameNum.y);
         smbSpecAccumSpeed = min(smbSpecAccumSpeed, smbMaxFrameNum);
-        vmbSpecAccumSpeed = min(vmbSpecAccumSpeed, vmbMaxFrameNum);
+        vmbSpecAccumSpeed = min(vmbSpecAccumSpeed, min(vmbMaxFrameNum, historyLimit));
         Float magic = select(vmbSpecAccumSpeed > smbSpecAccumSpeed, 8.f, .5f);
         virtualHistoryAmount *= 1.f + (vmbSpecAccumSpeed - smbSpecAccumSpeed) / (magic * max(vmbSpecAccumSpeed, smbSpecAccumSpeed) + 1.f);
         virtualHistoryAmount = saturate(virtualHistoryAmount);
@@ -607,7 +624,7 @@ PassShader compile_temporal(Device &device, bool uniform_material) {
         Float diffHistoryConfidence = smbFootprintQuality;
         $if(c.gHasHistoryConfidence != 0u) { diffHistoryConfidence *= diff_confidence.read_in_bounds(pixel); };
         diffAccumSpeed *= Lerp(diffHistoryConfidence, 1.f, 1.f / (1.f + diffAccumSpeed));
-        diffAccumSpeed = min(diffAccumSpeed, c.gMaxAccumulatedFrameNum);
+        diffAccumSpeed = min(diffAccumSpeed, historyLimit);
         Float4 diff = in_diff.read_in_bounds(pixel);
         Float4 smbDiffHistory = temporal_sample_custom(history_diff, smbSampleUv, c.gRectSizePrev, c.gResourceSizeInvPrev, smbOcclusionWeights, smbAllowCatRom, &smbSampleOrigin);
         Float smbDiffFastHistory = temporal_sample_fast(history_diff_fast, smbSampleOrigin, smbOcclusionWeights);
@@ -773,7 +790,8 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         diffHistoryWeight *= (smbPixelUv.x >= c.gSplitScreenPrev).cast<float>();
         Float diffSigmaScaled = diffSigma * diffTemporal.y;
         smbDiffHistory = clamp(smbDiffHistory, ocarina::fma(diffMomentSum, 1.f / 9.f, -diffSigmaScaled), ocarina::fma(diffMomentSum, 1.f / 9.f, diffSigmaScaled));
-        Float diffLumaStabilized = Lerp(diffLuma, smbDiffHistory, min(diffHistoryWeight, c.gStabilizationStrength));
+        Float stabilization = axial_stabilization(c.gStabilizationStrength, viewZ, p.axial_travel);
+        Float diffLumaStabilized = Lerp(diffLuma, smbDiffHistory, min(diffHistoryWeight, stabilization));
         out_diff.write_in_bounds(pixel, ChangeLuma(diff, diffLumaStabilized));
         out_diff_stabilized.write_in_bounds(pixel, diffLumaStabilized);
         data1.x += 1.f;
@@ -879,7 +897,7 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         specHistoryWeight *= select(materialID == c.gStrandMaterialID, .5f, acceleration);
         Float specSigmaScaled = specSigma * specTemporal.y;
         specLumaHistory = clamp(specLumaHistory, ocarina::fma(specMomentSum, 1.f / 9.f, -specSigmaScaled), ocarina::fma(specMomentSum, 1.f / 9.f, specSigmaScaled));
-        Float specLumaStabilized = Lerp(specLuma, specLumaHistory, min(specHistoryWeight, c.gStabilizationStrength));
+        Float specLumaStabilized = Lerp(specLuma, specLumaHistory, min(specHistoryWeight, stabilization));
         spec = ChangeLuma(spec, specLumaStabilized);
         out_spec.write_in_bounds(pixel, spec);
         out_spec_stabilized.write_in_bounds(pixel, specLumaStabilized);
