@@ -89,6 +89,8 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
     Float3 Vv = GetViewVector(c, Xv, true);
     Float NoV = abs(dot(Nv, Vv));
     Float frustum_size = GetFrustumSize(c.gMinRectDimMulUnproject, c.gOrthoMode, z);
+    // The plane-distance transform depends on the surface, not the signal lobe.
+    Float2 geometry_parameters = GetGeometryWeightParams(c.gPlaneDistSensitivity, frustum_size, Xv, Nv, 1.f);
     Float4 rotator = stage == 0u ? Float4{c.gRotatorPre} :
                      stage == 1u ? Float4{c.gRotator} : Float4{c.gRotatorPost};
     Float2 data1 = make_float2(0.f);
@@ -158,7 +160,6 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
             radius *= radius_scale;
             radius = max(radius, c.gMinBlurRadius * smc);
 
-            Float2 geometry_parameters = GetGeometryWeightParams(c.gPlaneDistSensitivity, frustum_size, Xv, Nv, alpha);
             Float normal_parameter = GetNormalWeightParam(alpha, c.gLobeAngleFraction, signal_roughness) / fraction_scale;
             Float2 roughness_parameters = make_float2(0.f);
             if (specular) roughness_parameters = GetRoughnessWeightParams(roughness, saturate(c.gRoughnessFraction * fraction_scale));
@@ -219,11 +220,10 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
             Float4 sum = value;
             Float weight_sum = 1.f;
             Uint rng = denoiser::filter_seed(make_uint2(pixel), c.gFrameIndex);
-            for (uint sample = 0u; sample < spatial_taps.size(); ++sample) {
+            auto tap_uv = [&](uint sample) {
                 Float3 offset = make_float3(spatial_taps[sample]);
                 Float2 uv = make_float2(0.f);
-                if (stage == 0u) uv = ocarina::fma(make_float2(pixel) + .5f, c.gRectSizeInv, rotate_offset(scaled_rotator, offset.xy()));
-                else if (!specular) uv = ocarina::fma(make_float2(pixel) + .5f, c.gRectSizeInv, rotate_offset(scaled_rotator, offset.xy()));
+                if (stage == 0u || !specular) uv = ocarina::fma(make_float2(pixel) + .5f, c.gRectSizeInv, rotate_offset(scaled_rotator, offset.xy()));
                 else {
                     Float2 rotated = rotate_offset(rotator, offset.xy());
                     Float3 point = Xv + T * rotated.x + B * rotated.y;
@@ -240,13 +240,16 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
                 } else {
                     uv = (floor(uv * c.gRectSize) + .5f) * c.gRectSizeInv;
                 }
+                return uv;
+            };
+            auto accumulate = [&](const Float2 &uv, uint first, uint count, bool centered) {
                 Float2 uv_scaled = viewport_uv(c, uv);
-                Float sample_z = UnpackViewZ(c, view_z.sample(uv_scaled, false));
-                Float sample_material = 0.f;
-                Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.sample(uv_scaled, false), sample_material);
+                Float sample_z = centered ? z : UnpackViewZ(c, view_z.sample(uv_scaled, false));
+                Float sample_material = material;
+                Float4 sample_normal = centered ? normal : REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.sample(uv_scaled, false), sample_material);
                 Float angle = denoiser::normal_distance(dot(N, sample_normal.xyz()));
-                Float3 sample_Xv = ReconstructViewPosition(uv, c.gFrustum, sample_z, c.gOrthoMode);
-                Float w = in_screen_weight(uv);
+                Float3 sample_Xv = centered ? Xv : ReconstructViewPosition(uv, c.gFrustum, sample_z, c.gOrthoMode);
+                Float w = centered ? Float{1.f} : in_screen_weight(uv);
                 w *= ComputeWeight(dot(Nv, sample_Xv), geometry_parameters.x, geometry_parameters.y);
                 if (!uniform_material) {
                     Float min_material = specular ? Float{c.gSpecMinMaterial} : Float{c.gDiffMinMaterial};
@@ -254,25 +257,51 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
                 }
                 w *= ComputeWeight(angle, normal_parameter, 0.f);
                 if (specular) w *= ComputeWeight(sample_normal.w, roughness_parameters.x, roughness_parameters.y);
-                Float4 neighbor = denanify(w, signal.sample(uv_scaled, false));
+                Float4 neighbor = denanify(w, centered ? value : signal.sample(uv_scaled, false));
 
                 if (stage == 0u && specular) {
                     Float hs = neighbor.w * _REBLUR_GetHitDistanceNormalization(sample_z, c.gHitDistParams, sample_normal.w);
                     Float distance = length(sample_Xv - Xv) + 1e-6f;
                     Float geometry_weight = w * saturate(hs / distance);
-                    $if(lcg(rng) < geometry_weight) { tracking_distance = min(tracking_distance, hs); };
+                    // Advance the tracking sampler once per original tap.
+                    for (uint j = 0u; j < count; ++j) {
+                        $if(lcg(rng) < geometry_weight) { tracking_distance = min(tracking_distance, hs); };
+                    }
                     w *= c.gUsePrepassNotOnlyForSpecularMotionEstimation;
                     Float t = hs / ocarina::fma(value.w, hit_scale, distance);
                     w *= Lerp(saturate(t), 1.f, saturate((roughness - .5f) * 2.f));
                 }
                 w *= Lerp(min_hit_weight, 1.f, ComputeExponentialWeight(neighbor.w, hit_parameters.x, hit_parameters.y));
-                Float gaussian = exp(-.66f * offset.z * offset.z);
-                // DXC contracts the Gaussian contribution into the scalar
-                // normalization sum, while the signal uses the rounded weight.
-                weight_sum = ocarina::fma(w, gaussian, weight_sum);
-                w *= gaussian;
-                sum += neighbor * w;
+                for (uint j = 0u; j < count; ++j) {
+                    Float tap_radius = spatial_taps[first + j].z;
+                    Float gaussian = exp(-.66f * tap_radius * tap_radius);
+                    // DXC contracts the Gaussian contribution into the scalar
+                    // normalization sum, while the signal uses the rounded weight.
+                    weight_sum = ocarina::fma(w, gaussian, weight_sum);
+                    sum += neighbor * (w * gaussian);
+                }
+            };
+            // Check all eight prepass taps, but only the tighter inner ring in
+            // Blur/PostBlur where checking the outer ring costs more than it saves.
+            const uint first = stage == 0u ? 0u : 4u;
+            const uint count = spatial_taps.size() - first;
+            for (uint j = 0u; j < first; ++j)
+                accumulate(tap_uv(j), j, 1u, false);
+
+            // Reuse only after projection and snapping. Keep each contribution
+            // in order even when the entire group samples the center texel.
+            std::array<Float2, spatial_taps.size()> coords;
+            Bool centered = true;
+            for (uint j = 0u; j < count; ++j) {
+                coords[j] = tap_uv(first + j);
+                centered = centered && all(coords[j] == pixel_uv);
             }
+            $if(centered) {
+                accumulate(pixel_uv, first, count, true);
+            } $else {
+                for (uint j = 0u; j < count; ++j)
+                    accumulate(coords[j], first + j, 1u, false);
+            };
             // Math::PositiveRcp.
             value = sum * PositiveRcp(weight_sum);
             if (stage == 0u && specular)
