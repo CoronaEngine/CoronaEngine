@@ -698,19 +698,30 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         Int2 pixel = make_int2((groups - 1u - block_idx().xy()) * make_uint2(8u, 16u) + local);
         Int2 origin = pixel - make_int2(local);
         SharedArray<float, 180> cached_diff_luma, cached_spec_luma;
-        Float is_sky = tiles.read(pixel >> 4);
-        $if(is_sky == 0.f) {
-            for (uint iteration = 0u; iteration < 2u; ++iteration) {
-                Uint entry = local.y * 8u + local.x + 128u * iteration;
-                $if(entry < 180u) {
-                    Int2 q = clamp(origin + make_int2(entry % 10u, entry / 10u) - 1, make_int2(0), c.gRectSizeMinusOne);
-                    cached_diff_luma.write(entry, GetLuma(in_diff.read_in_bounds(q)));
-                    cached_spec_luma.write(entry, GetLuma(in_spec.read_in_bounds(q)));
-                };
-            }
+        // Only a uniform 8x16 tile exit is safe before the barrier.
+        $if(tiles.read_in_bounds(pixel >> 4) != 0.f) { $return(); };
+        Int2 source = min(pixel, c.gRectSizeMinusOne);
+        Float4 diff = in_diff.read_in_bounds(source);
+        Float4 spec = in_spec.read_in_bounds(source);
+        Uint center = (local.y + 1u) * 10u + local.x + 1u;
+        cached_diff_luma.write(center, GetLuma(diff));
+        cached_spec_luma.write(center, GetLuma(spec));
+        Uint lane = local.y * 8u + local.x;
+        // 32 side texels and two full rows complete the 10x18 luma footprint.
+        $if(lane < 52u) {
+            Uint2 halo;
+            $if(lane < 32u) {
+                halo = make_uint2((lane & 1u) * 9u, (lane >> 1u) + 1u);
+            } $else {
+                halo = make_uint2((lane - 32u) % 10u, ((lane - 32u) / 10u) * 17u);
+            };
+            Int2 q = clamp(origin + make_int2(halo) - 1, make_int2(0), c.gRectSizeMinusOne);
+            Uint entry = halo.y * 10u + halo.x;
+            cached_diff_luma.write(entry, GetLuma(in_diff.read_in_bounds(q)));
+            cached_spec_luma.write(entry, GetLuma(in_spec.read_in_bounds(q)));
         };
         synchronize_block(true);
-        $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
+        $if(any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float viewZ = UnpackViewZ(c, view_z.read_in_bounds(pixel));
         $if(viewZ > c.gDenoisingRange) { $return(); };
         Float2 pixelUv = (make_float2(pixel) + .5f) * c.gRectSizeInv;
@@ -737,8 +748,7 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         Float4 smbOcclusion = make_float4((bits & make_uint4(1u, 2u, 4u, 8u)) != 0u);
         Float4 smbWeights = smb.weights * smbOcclusion;
         Float smbQuality = sqrt(saturate(temporal_bilinear_value(smbOcclusion, smb)));
-        Uint center = (local.y + 1u) * 10u + local.x + 1u;
-        Float diffLuma = cached_diff_luma.read(center);
+        Float diffLuma = GetLuma(diff);
         Float diffM1 = diffLuma, diffM2 = diffLuma * diffLuma;
         Float diffMin = 1e6f, diffMax = -1e6f;
         for (int y = -1; y <= 1; ++y) {
@@ -764,12 +774,12 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         Float diffSigmaScaled = diffSigma * diffTemporal.y;
         smbDiffHistory = clamp(smbDiffHistory, ocarina::fma(diffMomentSum, 1.f / 9.f, -diffSigmaScaled), ocarina::fma(diffMomentSum, 1.f / 9.f, diffSigmaScaled));
         Float diffLumaStabilized = Lerp(diffLuma, smbDiffHistory, min(diffHistoryWeight, c.gStabilizationStrength));
-        out_diff.write_in_bounds(pixel, ChangeLuma(in_diff.read_in_bounds(pixel), diffLumaStabilized));
+        out_diff.write_in_bounds(pixel, ChangeLuma(diff, diffLumaStabilized));
         out_diff_stabilized.write_in_bounds(pixel, diffLumaStabilized);
         data1.x += 1.f;
         data1.x = Lerp(min(data1.x, c.gHistoryFixFrameNum), data1.x, diffAntilag);
 
-        Float specLuma = cached_spec_luma.read(center);
+        Float specLuma = GetLuma(spec);
         Float specM1 = specLuma, specM2 = specLuma * specLuma;
         Float specMin = 1e6f, specMax = -1e6f;
         for (int y = -1; y <= 1; ++y) {
@@ -786,7 +796,6 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         $if(c.gMaxBlurRadius != 0.f) { specLuma = clamp(specLuma, specMin, specMax); };
 
         Float virtualHistoryAmount = data2.x, curvature = data2.y;
-        Float4 spec = in_spec.read_in_bounds(pixel);
         Float hitDistForTracking = spec.w * _REBLUR_GetHitDistanceNormalization(viewZ, c.gHitDistParams, roughness);
         $if(c.gSpecPrepassBlurRadius != 0.f) { hitDistForTracking = min(hitDistForTracking, in_hit.read_in_bounds(pixel)); };
         Float3 V = GetViewVector(c, X);
@@ -820,13 +829,18 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
             };
         };
         Float smbSpecHistory = temporal_sample_custom(spec_stabilized, smbSampleUv, c.gRectSizePrev, c.gResourceSizeInvPrev, smbWeights, smbAllowCatRom);
-        auto vmb = temporal_bilinear(vmbPixelUv, c.gRectSizePrev);
-        Float4 vmbOcclusion = make_float4((bits & make_uint4(16u, 32u, 64u, 128u)) != 0u);
-        Float4 vmbWeights = vmb.weights * vmbOcclusion;
-        Bool vmbAllowCatRom = dot(vmbOcclusion, make_float4(1.f)) > 3.5f && smbAllowCatRom;
-        Float vmbQuality = sqrt(saturate(temporal_bilinear_value(vmbOcclusion, vmb)));
-        Float vmbSpecHistory = temporal_sample_custom(spec_stabilized, saturate(vmbPixelUv), c.gRectSizePrev,
-            c.gResourceSizeInvPrev, vmbWeights, vmbAllowCatRom);
+        Float vmbQuality = 0.f;
+        // Diagnostic probes also expose the unblended virtual history.
+        Float vmbSpecHistory = 0.f;
+        $if(virtualHistoryAmount != 0.f || Bool{chain_probe || edge_probe}) {
+            auto vmb = temporal_bilinear(vmbPixelUv, c.gRectSizePrev);
+            Float4 vmbOcclusion = make_float4((bits & make_uint4(16u, 32u, 64u, 128u)) != 0u);
+            Float4 vmbWeights = vmb.weights * vmbOcclusion;
+            Bool vmbAllowCatRom = dot(vmbOcclusion, make_float4(1.f)) > 3.5f && smbAllowCatRom;
+            vmbQuality = sqrt(saturate(temporal_bilinear_value(vmbOcclusion, vmb)));
+            vmbSpecHistory = temporal_sample_custom(spec_stabilized, saturate(vmbPixelUv), c.gRectSizePrev,
+                c.gResourceSizeInvPrev, vmbWeights, vmbAllowCatRom);
+        };
         Float vmbSpecHistoryRaw = vmbSpecHistory;
         if (chain_probe) {
             $if(c.gFrameIndex == (full_replay_chain_probe ? 22u : replay_chain_probe ? 1u : 6u) &&

@@ -24,51 +24,37 @@ PassShader compile_history_fix(Device &device, bool uniform_material) {
         // The padded 8x16 dispatch still fits the ceil(rect / 16) tile grid.
         Float is_sky = tiles.read_in_bounds(pixel >> 4);
 
-        // Frames keep ReBLUR's BORDER=2 footprint. Immutable fast inputs can be
-        // shared across the 72-tap anti-firefly windows without changing order.
-        // Pitch 24 gives the 8x4 warp footprint distinct shared-memory banks.
-        SharedArray<float, 576> cached_diff_luma;
-        SharedArray<float, 576> cached_spec_luma;
-        SharedArray<float2, 240> cached_frames;
+        $if(is_sky != 0.f) { $return(); };
+        // A 3x3 window needs just 10x18 frame counts. Fast luma uses a 9x9
+        // window with anti-firefly, stored at pitch 24 for the 8x4 warp footprint.
+        SharedArray<float, 576> cached_diff_luma, cached_spec_luma;
+        SharedArray<float2, 180> cached_frames;
         auto luma_index = [](Int2 position) { return (position.y * 24 + position.x).cast<uint>(); };
         Uint lane = thread_idx().y * 8u + thread_idx().x;
-        $if(is_sky == 0.f) {
-            for (uint iteration = 0u; iteration != 2u; ++iteration) {
-                Uint entry = lane + iteration * 128u;
-                $if(entry < 240u) {
-                    Int2 source = clamp(pixel - local - 2 + make_int2(entry % 12u, entry / 12u), make_int2(0), c.gRectSizeMinusOne);
-                    Float2 frames = UnpackData1(data1.read_in_bounds(source));
-                    Float4 entry_value = make_float4(in_diffuse_fast.read_in_bounds(source), in_specular_fast.read_in_bounds(source), frames);
-                    Uint luma_entry = (entry / 12u + 2u) * 24u + entry % 12u + 2u;
-                    cached_diff_luma.write(luma_entry, entry_value.x);
-                    cached_spec_luma.write(luma_entry, entry_value.y);
-                    cached_frames.write(entry, entry_value.zw());
-                };
-            }
-            $if(c.gAntiFirefly != 0.f) {
-                for (uint iteration = 0u; iteration != 2u; ++iteration) {
-                    Uint entry = lane + iteration * 128u;
-                    $if(entry < 144u) {
-                        Uint2 halo;
-                        $if(entry < 64u) {
-                            Uint row = entry / 16u;
-                            row += select(entry >= 32u, Uint{20u}, Uint{0u});
-                            halo = make_uint2(entry % 16u, row);
-                        } $else {
-                            Uint side = entry - 64u;
-                            Uint x = side % 4u;
-                            halo = make_uint2(x + select(x >= 2u, Uint{12u}, Uint{0u}), side / 4u + 2u);
-                        };
-                        Int2 source = clamp(pixel - local - 4 + make_int2(halo), make_int2(0), c.gRectSizeMinusOne);
-                        Uint luma_entry = halo.y * 24u + halo.x;
-                        cached_diff_luma.write(luma_entry, in_diffuse_fast.read_in_bounds(source));
-                        cached_spec_luma.write(luma_entry, in_specular_fast.read_in_bounds(source));
-                    };
-                }
+        Int2 origin = pixel - local;
+        for (uint iteration = 0u; iteration != 2u; ++iteration) {
+            Uint entry = lane + iteration * 128u;
+            $if(entry < 180u) {
+                Int2 source = clamp(origin - 1 + make_int2(entry % 10u, entry / 10u), make_int2(0), c.gRectSizeMinusOne);
+                cached_frames.write(entry, UnpackData1(data1.read_in_bounds(source)));
+            };
+        }
+        auto cache_luma = [&](Uint2 at) {
+            Int2 source = clamp(origin - 4 + make_int2(at), make_int2(0), c.gRectSizeMinusOne);
+            Uint dest = at.y * 24u + at.x;
+            cached_diff_luma.write(dest, in_diffuse_fast.read_in_bounds(source));
+            cached_spec_luma.write(dest, in_specular_fast.read_in_bounds(source));
+        };
+        $if(c.gAntiFirefly != 0.f) {
+            for (uint i = 0u; i < 3u; ++i)
+                cache_luma(make_uint2(lane % 16u, lane / 16u + i * 8u));
+        } $else {
+            $for(Uint entry = lane; entry < 240u; entry += 128u) {
+                cache_luma(make_uint2(entry % 12u, entry / 12u) + 2u);
             };
         };
         synchronize_block(true);
-        $if(is_sky != 0.f || any(pixel > c.gRectSizeMinusOne)) { $return(); };
+        $if(any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float z = UnpackViewZ(c, depth.read_in_bounds(pixel));
         $if(z > c.gDenoisingRange) { $return(); };
 
@@ -80,26 +66,29 @@ PassShader compile_history_fix(Device &device, bool uniform_material) {
         Float2 uv = (make_float2(pixel) + .5f) * c.gRectSizeInv;
         Float3 xv = ReconstructViewPosition(uv, c.gFrustum, z, c.gOrthoMode);
         Float3 nv = RotateVectorInverse(c.gViewToWorld, n);
-        Int2 shared_pos = local + 2;
+        Int2 shared_pos = local + 1;
         Int2 luma_pos = local + 4;
-        auto shared_index = [](Int2 position) { return (position.y * 12 + position.x).cast<uint>(); };
+        auto shared_index = [](Int2 position) { return (position.y * 10 + position.x).cast<uint>(); };
         Float2 frames = cached_frames.read(shared_index(shared_pos));
-        Float2 frame_average = frames;
-        Float2 frame_weight = make_float2(1.f);
-        Float inverse_fix = 1.f / (c.gHistoryFixFrameNum + REBLUR_EPS);
-        $for(Int x = -1; x < 2; ++x) {
-            $for(Int y = -1; y < 2; ++y) {
-                $if(x != 0 || y != 0) {
-                    Float2 f = cached_frames.read(shared_index(shared_pos + make_int2(x, y)));
-                    Float2 w = select(f >= frames, Float2{make_float2(1.f)}, Float2{make_float2(0.f)});
-                    frame_average += saturate(f * inverse_fix) * w;
-                    frame_weight += w;
+        Float2 stride = make_float2(0.f);
+        $if(any(frames < c.gHistoryFixFrameNum)) {
+            Float2 frame_average = frames;
+            Float2 frame_weight = make_float2(1.f);
+            Float inverse_fix = 1.f / (c.gHistoryFixFrameNum + REBLUR_EPS);
+            $for(Int x = -1; x < 2; ++x) {
+                $for(Int y = -1; y < 2; ++y) {
+                    $if(x != 0 || y != 0) {
+                        Float2 f = cached_frames.read(shared_index(shared_pos + make_int2(x, y)));
+                        Float2 w = select(f >= frames, Float2{make_float2(1.f)}, Float2{make_float2(0.f)});
+                        frame_average += saturate(f * inverse_fix) * w;
+                        frame_weight += w;
+                    };
                 };
             };
+            frame_average /= frame_weight;
+            stride = c.gHistoryFixBasePixelStride / (2.f + frame_average * c.gHistoryFixFrameNum);
+            stride *= select(frames < c.gHistoryFixFrameNum, Float2{make_float2(1.f)}, Float2{make_float2(0.f)});
         };
-        frame_average /= frame_weight;
-        Float2 stride = c.gHistoryFixBasePixelStride / (2.f + frame_average * c.gHistoryFixFrameNum);
-        stride *= select(frames < c.gHistoryFixFrameNum, Float2{make_float2(1.f)}, Float2{make_float2(0.f)});
 
         auto filter_lobe = [&](bool specular) {
             auto &input = specular ? in_specular : in_diffuse;

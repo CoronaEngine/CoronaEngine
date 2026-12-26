@@ -65,7 +65,7 @@ constexpr std::array<float3, 8> spatial_taps{{
 }};
 
 void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
-                    bool uniform_material, uint prepass_probe = 0u) {
+                    bool uniform_material, uint prepass_probe = 0u, bool sparse = false) {
     auto &c = p.constants;
     Int2 pixel = spatial_pixel(c, stage != 1u);
     TileImage tiles{p.inputs.t0};
@@ -259,8 +259,8 @@ void spatial_filter(Var<Dispatch> &p, uint stage, bool temporal_stabilization,
                 if (specular) w *= ComputeWeight(sample_normal.w, roughness_parameters.x, roughness_parameters.y);
                 Float4 neighbor = denanify(w, centered ? value : signal.sample(uv_scaled, false));
                 // HistoryFix skips missing secondary pixels in this shared pair.
-                if (stage == 1u && !centered)
-                    neighbor = select(p.sparse_secondary != 0u && sample_z > c.gDenoisingRange, make_float4(0.f), neighbor);
+                if (sparse && !centered)
+                    neighbor = select(sample_z > c.gDenoisingRange, make_float4(0.f), neighbor);
 
                 if (stage == 0u && specular) {
                     Float hs = neighbor.w * _REBLUR_GetHitDistanceNormalization(sample_z, c.gHitDistParams, sample_normal.w);
@@ -376,21 +376,38 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
         // Each 8x16 CTA lies inside a single 16x16 classification tile.
         // The tile exit is uniform. In active tiles even out-of-rect lanes reach the barrier.
         $if(is_sky != 0.f) { $return(); };
-        $for(Uint entry = local_index; entry < shared_width * shared_height; entry += 128u) {
-            Int2 q = origin + make_int2(entry % shared_width, entry / shared_width) - radius;
-            q = clamp(q, make_int2(0), c.gRectSizeMinusOne);
+        auto cache = [&](Uint entry, Int2 q, Float4 diff, Float4 spec) {
             Float sample_z = UnpackViewZ(c, view_z.read_in_bounds(q));
             Float4 sample_normal = REBLUR_FrontEnd_UnpackNormalAndRoughness(normals.read_in_bounds(q));
-            Float2 hit = make_float2(diffuse.read_in_bounds(q).w, specular.read_in_bounds(q).w);
+            Float2 hit = make_float2(diff.w, spec.w);
             cached_normals.write(entry, sample_normal);
             // Sparse secondary Pack leaves the input pair untouched for missing branches.
             hit = select(p.sparse_secondary != 0u && sample_z > c.gDenoisingRange, make_float2(0.f), hit);
             cached_hit_view_z.write(entry, make_float3(hit, sample_z));
         };
-        synchronize_block();
-        $if(any(pixel > c.gRectSizeMinusOne)) { $return(); };
+        // Keep each lane's center signal for output. Only the halo needs extra reads.
+        Int2 center_pixel = min(pixel, c.gRectSizeMinusOne);
+        Float4 d = diffuse.read_in_bounds(center_pixel), s = specular.read_in_bounds(center_pixel);
         Uint2 shared_center = local + static_cast<uint>(radius);
         Uint center_index = shared_center.y * shared_width + shared_center.x;
+        cache(center_index, center_pixel, d, s);
+        // Top and bottom rows first, then the left and right strips without corners.
+        const uint caps = 2u * radius * shared_width;
+        $if(local_index < shared_width * shared_height - 128u) {
+            Uint2 halo;
+            $if(local_index < caps) {
+                Uint y = local_index / shared_width;
+                halo = make_uint2(local_index % shared_width, y + select(y >= uint(radius), Uint{16u}, Uint{0u}));
+            } $else {
+                Uint side = local_index - caps;
+                Uint x = side % (2u * radius);
+                halo = make_uint2(x + select(x >= uint(radius), Uint{8u}, Uint{0u}), side / (2u * radius) + uint(radius));
+            };
+            Int2 q = clamp(origin + make_int2(halo) - radius, make_int2(0), c.gRectSizeMinusOne);
+            cache(halo.y * shared_width + halo.x, q, diffuse.read_in_bounds(q), specular.read_in_bounds(q));
+        };
+        synchronize_block();
+        $if(any(pixel > c.gRectSizeMinusOne)) { $return(); };
         Float3 center_hit_view_z = cached_hit_view_z.read(center_index);
         Float z = center_hit_view_z.z;
         $if(z > c.gDenoisingRange) { $return(); };
@@ -406,7 +423,6 @@ PassShader compile_reconstruction(Device &device, bool is_5x5) {
         Float diffuse_normal_parameter = GetNormalWeightParam(1.f, 1.f);
         Float specular_normal_parameter = GetNormalWeightParam(1.f, 1.f, roughness);
 
-        Float4 d = diffuse.read_in_bounds(pixel), s = specular.read_in_bounds(pixel);
         Float2 center = center_hit_view_z.xy();
         Float2 weights = make_float2((center.x != 0.f).cast<float>(), (center.y != 0.f).cast<float>()) * 1000.f;
         center *= weights;
@@ -473,7 +489,17 @@ PassShader compile_prepass(Device &device, bool uniform_material) {
 PassShader compile_blur(Device &device, bool post, bool temporal_stabilization, bool uniform_material) {
     Kernel kernel = [post, temporal_stabilization, uniform_material](Var<Dispatch> p) {
         configure_block(8u, 16u);
-        spatial_filter(p, post ? 2u : 1u, temporal_stabilization, uniform_material);
+        if (post) {
+            spatial_filter(p, 2u, temporal_stabilization, uniform_material);
+        } else {
+            // Only sparse planes can contain stale HistoryFix signals. Select once
+            // per dispatch so dense layers need no validity mask on any blur tap.
+            $if(p.sparse_secondary != 0u) {
+                spatial_filter(p, 1u, temporal_stabilization, uniform_material, 0u, true);
+            } $else {
+                spatial_filter(p, 1u, temporal_stabilization, uniform_material);
+            };
+        }
     };
     const char *name = post ? (temporal_stabilization ? "REBLUR-EDSL-PostBlur" : "REBLUR-EDSL-PostBlurNoTS")
                             : "REBLUR-EDSL-Blur";
