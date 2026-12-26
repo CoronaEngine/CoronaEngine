@@ -325,6 +325,15 @@ void Pipeline::upload_data() noexcept {
         upload_bindless_array();
     }
     for (EncodedObject *object : encoded_objects) {
+        // All views register their sensors here. Only the current view consumes
+        // camera data, including the previous pose saved by after_render().
+        if (auto *sensor = dynamic_cast<Sensor *>(object)) {
+            if (sensor == scene_view_.sensor().get()) {
+                sensor->update_data();
+                stream_ << sensor->upload();
+            }
+            continue;
+        }
         object->update_device_data();
     }
 }

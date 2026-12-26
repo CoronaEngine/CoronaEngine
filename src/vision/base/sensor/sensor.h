@@ -129,6 +129,7 @@ public:
         update_raster();
     }
     void update_fov_y(float val) noexcept { set_fov_y(fov_y() + val); }
+    void update_data() noexcept override;
     void update_device_data() noexcept override;
     void prepare() noexcept override;
     [[nodiscard]] float4x4 camera_to_world() const noexcept;
