@@ -6,10 +6,6 @@
 #define FFX_OPTICALFLOW_THREAD_GROUP_WIDTH 4
 #define FFX_OPTICALFLOW_THREAD_GROUP_HEIGHT 4
 #define FFX_OPTICALFLOW_THREAD_GROUP_DEPTH 4
-#define ffxWaveSum WaveActiveSum
-#define ffxWaveMin WaveActiveMin
-#define ffxWaveLaneCount WaveGetLaneCount
-#define ffxWaveIsFirstLane WaveIsFirstLane
 #include "amd/opticalflow/ffx_opticalflow_common.h"
 
 uint OpticalFlowPyramidLevel() { return pc.dims.z; }
@@ -78,7 +74,10 @@ uint AtomicIncrementSCDOutput(int i, uint v) {
 }
 uint LoadRwSCDTemp(int i) { return LoadRwSCDOutput(i + 3); }
 void AtomicIncrementSCDTemp(int i, uint v) { AtomicIncrementSCDOutput(i + 3, v); }
-void ResetSCDTemp() { heap[pc.tex0.w].Store3(12, uint3(0)); }
+void ResetSCDTemp() {
+    // The counters start at byte 12, which is not aligned for a uint3 store.
+    [unroll] for (int i = 0; i < 3; ++i) StoreSCDOutput(i + 3, 0);
+}
 bool CrossedSceneChangeThreshold(float v) { return !resetFlow() && v > 0.45; }
 bool IsSceneChanged() { return (LoadRwSCDOutput(SCD_OUTPUT_HISTORY_BITS_SLOT) & 15) != 0; }
 
@@ -100,9 +99,32 @@ void StoreOpticalFlowNextLevel(int2 p, int2 v) { writeVector(p, v, OpticalFlowPy
 #include "amd/opticalflow/ffx_opticalflow_compute_luminance_pyramid.h"
 #include "amd/opticalflow/ffx_opticalflow_generate_scd_histogram.h"
 #include "amd/opticalflow/ffx_opticalflow_compute_scd_divergence.h"
+// The SDK combines two 32-lane waves or assumes one 64-lane wave. Reduce the
+// entire search group so the physical subgroup width does not affect the result.
+static const uint searchGroupSize = 64;
+groupshared uint searchReduction;
+uint reduceSearchGroup(uint value, uint lane, bool findMin) {
+    if (lane == 0) searchReduction = findMin ? 0xffffffffu : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    if (findMin) InterlockedMin(searchReduction, value);
+    else InterlockedAdd(searchReduction, value);
+    GroupMemoryBarrierWithGroupSync();
+    uint result = searchReduction;
+    GroupMemoryBarrierWithGroupSync();
+    return result;
+}
+
+#define ffxWaveSum(v) reduceSearchGroup(v, iLocalIndex, false)
+#define ffxWaveMin(v) reduceSearchGroup(v, iLocalIndex, true)
+#define ffxWaveLaneCount() searchGroupSize
+#define ffxWaveIsFirstLane() (iLocalIndex == 0)
 #define StoreOpticalFlow(p,v) if (iLocalIndex == 0 || IsSceneChanged()) writeVector(p, v, OpticalFlowPyramidLevel())
 #include "amd/opticalflow/ffx_opticalflow_compute_optical_flow_v5.h"
 #undef StoreOpticalFlow
+#undef ffxWaveSum
+#undef ffxWaveMin
+#undef ffxWaveLaneCount
+#undef ffxWaveIsFirstLane
 #include "amd/opticalflow/ffx_opticalflow_filter_optical_flow_v5.h"
 #include "amd/opticalflow/ffx_opticalflow_scale_optical_flow_advanced_v5.h"
 
@@ -128,7 +150,7 @@ void sceneChange(uint3 tid : SV_DispatchThreadID, uint3 local : SV_GroupThreadID
                  uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     ComputeSCDHistogramsDivergence(tid, local.xy, lane, group.xy, int2(256, 1));
 }
-[numthreads(64, 1, 1)]
+[numthreads(searchGroupSize, 1, 1)]
 void searchFlow(uint3 tid : SV_DispatchThreadID, uint3 local : SV_GroupThreadID,
                 uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     ComputeOpticalFlowAdvanced(tid.xy, local.xy, group.xy, lane);

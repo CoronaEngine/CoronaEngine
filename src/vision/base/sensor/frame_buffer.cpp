@@ -355,7 +355,7 @@ CommandBatch FrameBuffer::compute_geom(const vision::GBufferParam &param) const 
         if (!param.camera_jitter) return make_float2(0.f);
         const auto i = param.frame_index;
 #if CORONA_ENABLE_FSR31
-        if (papers::Fsr31::supports({size.x, size.y}, enable_accumulation())) {
+        if (papers::Fsr31::available({size.x, size.y}, enable_accumulation())) {
             const auto [x, y] = papers::Fsr31::jitter(i);
             return make_float2(x, y);
         }

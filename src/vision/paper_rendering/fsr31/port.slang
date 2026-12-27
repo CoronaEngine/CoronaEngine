@@ -4,6 +4,7 @@
 #define FFX_GPU 1
 #define FFX_HLSL 1
 #define FFX_HALF 0
+#define FFX_SPD_NO_WAVE_OPERATIONS 1
 #define FFX_PARAMETER_IN in
 #define FFX_PARAMETER_OUT out
 #define FFX_PARAMETER_INOUT inout
@@ -44,9 +45,10 @@
 #define ffxAsUInt32 asuint
 #define ffxBroadcast3 float3
 #define ffxBroadcast4 uint4
-#define ffxF32ToF16 f32tof16
 
-float2 ffxUnpackF32(uint v) { return f16tof32(uint2(v & 65535, v >> 16)); }
+// Convert the packed motion field without requiring native 16-bit arithmetic.
+uint ffxF32ToF16(float v) { return packHalf2x16(float2(v, 0.0)); }
+float2 ffxUnpackF32(uint v) { return unpackHalf2x16ToFloat(v); }
 float3 ffxLinearFromSrgb(float3 x) {
     return select(x <= 0.04045, x / 12.92, pow((x + 0.055) / 1.055, 2.4));
 }

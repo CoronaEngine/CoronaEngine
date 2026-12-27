@@ -53,7 +53,7 @@ class VisionPaperPass {
                                                       const CameraDevice& camera, bool cut, bool paired) {
         using namespace ::vision::papers;
 #if CORONA_ENABLE_FSR31
-        if (Fsr31::supports(frame.size, camera.vision_accumulation)) {
+        if (Fsr31::available(frame.size, camera.vision_accumulation)) {
             if (!fsr31_) {
                 mob_.reset();
                 generated_ = {};

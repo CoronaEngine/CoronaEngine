@@ -79,22 +79,17 @@ void ComputeSCDHistogramsDivergence(FfxInt32x3 iGlobalId, FfxInt32x2 iLocalId, F
     }
     FFX_GROUP_MEMORY_BARRIER;
 
+    // Both reductions must synchronize even within the last 32 lanes.
     tempBuffer[iLocalIndex] = filteredHistogram[iLocalIndex];
     FFX_GROUP_MEMORY_BARRIER;
 
-    if (iLocalIndex < 128) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 128];
-    FFX_GROUP_MEMORY_BARRIER;
-
-    if (iLocalIndex < 64) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 64];
-    FFX_GROUP_MEMORY_BARRIER;
-
-    if (iLocalIndex < 32) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 32];
-    if (iLocalIndex < 16) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 16];
-    if (iLocalIndex < 8 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 8];
-    if (iLocalIndex < 4 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 4];
-    if (iLocalIndex < 2 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 2];
-    if (iLocalIndex < 1 ) tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + 1];
-    FFX_GROUP_MEMORY_BARRIER;
+    FFX_UNROLL
+    for (FfxInt32 stride = 128; stride >= 1; stride >>= 1)
+    {
+        if (iLocalIndex < stride)
+            tempBuffer[iLocalIndex] += tempBuffer[iLocalIndex + stride];
+        FFX_GROUP_MEMORY_BARRIER;
+    }
 
     filteredHistogram[iLocalIndex] /= tempBuffer[0];
 
@@ -107,17 +102,13 @@ void ComputeSCDHistogramsDivergence(FfxInt32x3 iGlobalId, FfxInt32x2 iLocalId, F
     );
     FFX_GROUP_MEMORY_BARRIER;
 
-    if (iLocalIndex < 128) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 128];
-    FFX_GROUP_MEMORY_BARRIER;
-
-    if (iLocalIndex < 64) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 64];
-    FFX_GROUP_MEMORY_BARRIER;
-
-    if (iLocalIndex < 32) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 32];
-    if (iLocalIndex < 16) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 16];
-    if (iLocalIndex < 8 ) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 8];
-    if (iLocalIndex < 4 ) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 4];
-    if (iLocalIndex < 2 ) tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + 2];
+    FFX_UNROLL
+    for (FfxInt32 stride = 128; stride >= 2; stride >>= 1)
+    {
+        if (iLocalIndex < stride)
+            tempBuffer2[iLocalIndex] += tempBuffer2[iLocalIndex + stride];
+        FFX_GROUP_MEMORY_BARRIER;
+    }
 
     if (iLocalIndex == 0)
     {
