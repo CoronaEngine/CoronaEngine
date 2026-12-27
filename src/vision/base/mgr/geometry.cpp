@@ -192,7 +192,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     ocarina::Accel next;
     auto next_tlas = s.tlas;
     if (software) {
-        // TinyBVH is built on the host. Static meshes keep their CPU positions,
+        // SDF construction uses host geometry. Static meshes keep their CPU positions,
         // but the latest skinning result can exist only on the GPU. Batch those
         // readbacks, including a full rebuild of a previously deformed mesh.
         constexpr auto storage = HardwareBuffer::Usage::StorageBuffer;
