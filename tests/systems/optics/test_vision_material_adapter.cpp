@@ -1,5 +1,6 @@
 #include <core/shared_data_hub.h>
 
+#include <bit>
 #include <cstdlib>
 #include <cmath>
 #include <filesystem>
@@ -8,9 +9,16 @@
 #include <nlohmann/json.hpp>
 
 #include "base/mgr/registries.h"
+#include "base/mgr/alpha_sampler.h"
 #include "base/scattering/material.h"
+#include "base/shape.h"
 #include "gpu_runtime/runtime.h"
+#include "math/half.h"
 #include "vision/vision_material_adapter.h"
+
+namespace vision {
+#include "base/mgr/alpha_coverage.inl"
+}
 
 namespace {
 
@@ -30,9 +38,118 @@ std::uint64_t material_hash(const Corona::OpticsDevice& optics) {
     return material->hash();
 }
 
+// Exercise material parsing, graph lookup and coverage packing without a GPU.
+// Only replace image allocation; use the real Principled and Multiply nodes.
+class CpuMaskImage final : public vision::ShaderNode, public vision::ShaderNodeSlotSet,
+                           public vision::AlphaImageSource {
+    vision::ShaderNodeDesc desc_;
+    ocarina::Image image_;
+    vision::ShaderNodeSlot coordinates_{"vector"};
+
+public:
+    explicit CpuMaskImage(const vision::ShaderNodeDesc& desc) : ShaderNode(desc), desc_(desc) {
+        register_slot(coordinates_);
+        if (desc.contains("vector")) {
+            const auto slot = static_cast<const vision::AttrDesc&>(desc).slot("vector", ocarina::make_float3(0.f));
+            coordinates_.set(vision::ShaderNodeSlot::create_slot(slot));
+        }
+        const auto fn = desc.file_name();
+        const auto format = fn == "half" ? ocarina::PixelStorage::HALF4 :
+                            fn == "byte" ? ocarina::PixelStorage::BYTE4 : ocarina::PixelStorage::FLOAT4;
+        image_ = ocarina::Image::create_empty(format, ocarina::make_uint2(3, 2));
+        const uint8_t alpha[]{0, 127, 128, 255, 255, 0};
+        for (int i = 0; i < 6; ++i) {
+            const auto channel = 4 * i + 3;
+            if (format == ocarina::PixelStorage::BYTE4) image_.pixel_ptr<uint8_t>()[channel] = alpha[i];
+            else if (format == ocarina::PixelStorage::HALF4)
+                image_.pixel_ptr<uint16_t>()[channel] = ocarina::float_to_half(alpha[i] / 255.f);
+            else image_.pixel_ptr<float>()[channel] = alpha[i] / 255.f;
+        }
+    }
+    vision::string_view impl_type() const noexcept override { return "image"; }
+    vision::string_view category() const noexcept override { return "shadernode"; }
+    const vision::ShaderNodeDesc& alpha_descriptor() const noexcept override { return desc_; }
+    const ocarina::Image& alpha_image() const noexcept override { return image_; }
+};
+
+void test_alpha_coverage() {
+    using Json = vision::DataWrap;
+    vision::BuiltinNodeRegistry::register_constructor("vision-shadernode-image", "cpu_mask",
+        []() -> vision::INodeConstructor* {
+            static vision::NodeConstructor<CpuMaskImage> factory;
+            return &factory;
+        });
+    vision::vector<ocarina::Vertex> vertices(3);
+    vertices[0].uv = {0.f, 0.f};
+    vertices[1].uv = {1.f, 0.f};
+    vertices[2].uv = {0.f, 1.f};
+    auto mesh = std::make_shared<vision::Mesh>(std::move(vertices), vision::vector<ocarina::Triangle>{{2, 1, 0}});
+    const auto instance = [&](const char* mode, const char* format, bool multiply, const char* wrap,
+                              bool nearest, bool enabled, float cutoff = .5f, bool custom_uv = false) {
+        Json image = {{"channels", "xyz"}, {"node", {{"type", "image"}, {"construct_name", "cpu_mask"},
+            {"param", {{"fn", format}, {"wrap", wrap}, {"filter", nearest ? "nearest" : "bilinear"},
+                       {"uv_transform", {2, 0, 1, 0, 3, -1, 0, 0, 1}}}}}}};
+        if (custom_uv) image["node"]["param"]["vector"] = {.2f, .5f, 0.f};
+        Json color = image;
+        if (multiply) color = {{"channels", "xyz"}, {"node", {{"type", "math"},
+            {"param", {{"lhs", image}, {"rhs", {.25f, .5f, .75f}}}}}}};
+        Json param = {{"alpha_mode", mode}, {"alpha_cutoff", cutoff}, {"color", color}};
+        if (!enabled) param["has_base_texture"] = false;
+        vision::MaterialDesc desc;
+        desc.init(vision::ParameterSet{Json{{"type", "principled_bsdf"}, {"param", param}}});
+        auto material = vision::Material::create_root(desc);
+        auto shape = std::make_shared<vision::ShapeInstance>(mesh);
+        shape->set_material(material);
+        return shape;
+    };
+    const auto opaque = instance("OPAQUE", "byte", false, "repeat", false, true);
+    const auto blend = instance("BLEND", "float", false, "repeat", false, true);
+    const auto disabled = instance("MASK", "half", false, "repeat", false, false);
+    const auto pass = instance("MASK", "byte", false, "repeat", false, true, 0.f);
+    const auto custom_uv = instance("MASK", "float", true, "repeat", false, true, .5f, true);
+    require(vision::collect_alpha_coverage({opaque, blend, disabled, pass, custom_uv}).empty(),
+            "irrelevant materials enabled coverage");
+    const auto a = instance("MASK", "byte", false, "clamp", true, true);
+    const auto b = instance("MASK", "half", true, "mirror", false, true);
+    const auto c = instance("MASK", "float", false, "black", true, true);
+    const auto words = vision::collect_alpha_coverage({opaque, a, b, c, a});
+    require(words.size() >= 5 && !words[0] && words[1] && words[2] && words[3] && words[4],
+            "wrong alpha mask instance order");
+    const uint32_t flags[]{0, 3, 4, 7, 3};
+    for (int i = 1; i <= 4; ++i) {
+        auto header = words[i];
+        auto indices = words.at(header), uv = words.at(header + 2), mask = words.at(header + 3);
+        require(words.at(header + 1) == 1 && words.at(indices) == 2 && words.at(indices + 1) == 1 &&
+                    words.at(indices + 2) == 0, "incorrect alpha topology");
+        require(indices == words[words[1]] && uv == words[words[1] + 2] &&
+                    std::bit_cast<float>(words.at(uv + 2)) == 3.f && std::bit_cast<float>(words.at(uv + 5)) == 2.f,
+                "UV transform or mesh sharing mismatch");
+        require(words.at(header + 4) == 3 && words.at(header + 5) == 2 &&
+                    words.at(mask) == 0xff807f00u && words.at(mask + 1) == 0xffu,
+                "alpha pixels lost or reordered");
+        require(std::bit_cast<float>(words.at(header + 6)) == 128.f / 255.f && words.at(header + 7) == flags[i],
+                "coverage threshold or sampler differs from GI");
+    }
+    require(words[words[1] + 3] == words[words[4] + 3], "shared image packed twice");
+
+    auto resource = std::make_shared<Corona::MeshMaterialDevice>();
+    Corona::MeshDevice item{};
+    item.material = resource;
+    resource->source.transmission = 1.f;
+    resource->source.alpha_cutoff = .25f;
+    resource->source.base_color[3] = .5f;
+    const auto imported = [&] { return Corona::Systems::Vision::create_vision_material(Corona::OpticsDevice{}, item); };
+    require(!imported()->parameters().alpha_masked, "transmissive material misclassified as MASK");
+    resource->source.alpha_mode = Corona::Resource::AlphaMode::Mask;
+    const auto masked = imported();
+    require(masked->parameters().alpha_masked && masked->parameters().alpha_cutoff == .5f,
+            "imported glTF mask or its uniform alpha factor was lost");
+}
+
 }  // namespace
 
 int main() {
+    test_alpha_coverage();
     // A resolved material must retain the same optical inputs with or without
     // an imported material. Inspect shader slots, not only a changed hash.
     for (int path : {0, 1, 2}) {

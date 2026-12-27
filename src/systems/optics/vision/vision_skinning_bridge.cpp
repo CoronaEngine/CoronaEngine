@@ -3,6 +3,7 @@
 #include <core/shared_data_hub.h>
 #include "base/mgr/pipeline.h"
 #include "base/mgr/software_pose.h"
+#include "base/mgr/instance_handles.h"
 #include "core/util/switch_profile.h"
 #include <algorithm>
 #include <bit>
@@ -282,7 +283,10 @@ bool VisionSkinningBridge::sync_geometry(::vision::Pipeline& pipeline, bool tran
         if (!upload_layout) stream << mesh.upload_vertices(mesh.vertices());
         dirty_meshes.at(mesh.index()) = true;
     }
-    if (instances_changed) scene.update_geometry_instances();
+    if (instances_changed) {
+        if (upload_layout) scene.update_geometry_instances();
+        else ::vision::detail::refresh_instance_handles(*scene.geometry().data(), scene.instances());
+    }
     // Only completed imports certify the current vertex buffer. The history
     // palette is deliberately published later, after geometry succeeds.
     const auto publish = [&](bool changed) {

@@ -3,17 +3,24 @@
 //
 
 #include "geometry.h"
+#include "alpha_sampler.h"
+#include "instance_handles.h"
 #include "software_pose.h"
 #include <cmath>
 #include <limits>
 #include "dsl/arguments/software_scene.h"
 #include "dsl/arguments/software_clipmap.h"
 #include "dsl/arguments/software_dynamic.h"
+#include "dsl/arguments/alpha_coverage.h"
 #include "generator/slang/software_trace_config.h"
 #include "math/ktm_bridge.h"
+#include "math/half.h"
 #include "math/transform.h"
 #include "scene.h"
 #include "base/scattering/medium.h"
+#include "base/scattering/material.h"
+#include "base/shader_graph/shader_node.h"
+#include <bit>
 #include "pipeline.h"
 #include <algorithm>
 #include <cstring>
@@ -403,16 +410,17 @@ struct GeometryAccel::State {
     std::vector<HardwareBuffer> software_buffers;
     ClipmapScene clip;
     std::shared_ptr<ocarina::Accel> current = std::make_shared<ocarina::Accel>();
+    std::shared_ptr<ocarina::detail::AlphaCoverage> coverage = std::make_shared<ocarina::detail::AlphaCoverage>();
     size_t instances{}, vertices{}, triangles{};
 };
 
 GeometryAccel::GeometryAccel()
     : state_(std::make_unique<State>()),
-      binding_(ocarina::detail::resource_block(uint64_t{}, [scene = state_->current](
+      binding_(ocarina::detail::resource_block(uint64_t{}, [scene = state_->current, coverage = state_->coverage](
           ocarina::detail::Parameters &params, ocarina::detail::Target target, uint32_t offset, ocarina::Usage usage) {
           // Accel captures one immutable version. Only defer selection of that
           // version, leaving the actual hardware/software encoding to Horizon.
-          scene->memory_block().resource->bind(params, target, offset, usage);
+          coverage->bind(scene->memory_block(), params, target, offset, usage);
       })) {}
 
 GeometryAccel::~GeometryAccel() = default;
@@ -1061,19 +1069,11 @@ void Geometry::set_medium_boundaries(const vector<MediumBoundary> &boundaries) {
     if (!medium_boundaries_.empty()) medium_boundaries_.upload_immediately();
 }
 
+#include "alpha_coverage.inl"
+
 void Geometry::update_instances(const vector<SP<ShapeInstance>> &instances) {
-    auto &geometry_data = gpu_resource_->data();
-    geometry_data.clear_host();
-
-    geometry_data.for_each_mesh([&](const Mesh *mesh, uint i) {
-        MeshHandle mesh_handle{.vertex_buffer = mesh->vertex_buffer().index().hv(),
-                               .triangle_buffer = mesh->triangle_buffer().index().hv()};
-        geometry_data.add_mesh_handle(mesh_handle);
-    });
-
-    std::for_each(instances.begin(), instances.end(), [&](SP<const ShapeInstance> instance) {
-        geometry_data.add_instance(instance->handle(), instance->visible());
-    });
+    gpu_resource_->accel().state_->coverage->update(instances.size(), collect_alpha_coverage(instances));
+    detail::refresh_instance_handles(gpu_resource_->data(), instances);
 }
 
 void Geometry::update_accel(Stream &stream) {
@@ -1148,6 +1148,7 @@ void Geometry::clear() noexcept {
     }
     gpu_resource_->record_visibility_change();
     gpu_resource_->data().clear_all();
+    gpu_resource_->accel().state_->coverage->update(0, {});
     gpu_resource_->accel().clear();
     gpu_resource_->accel_mesh_ids().clear();
 }
