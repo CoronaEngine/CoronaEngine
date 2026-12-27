@@ -5,6 +5,7 @@
 
 #include "base/mgr/pipeline.h"
 #include "base/sensor/sensor.h"
+#include "base/sensor/light_field_types.h"
 
 namespace Corona::Systems::Vision {
 
@@ -25,6 +26,9 @@ void sync_vision_camera(::vision::Pipeline& pipeline, const CameraDevice& camera
     const auto change = sensor->set_external_camera(
         state.camera_to_world, state.camera_to_screen, state.resolution,
         state.fov_y, state.near_plane, state.far_plane);
+    if (auto* lf = dynamic_cast<::vision::ILightFieldFrameBuffer*>(pipeline.frame_buffer())) {
+        lf->set_camera_projection(state.fov_y, camera.projection_x_sign < 0.f);
+    }
 
     // Realtime denoisers reproject pose changes using the previous full camera
     // matrices. Accumulation averages fixed pixels and must start over. Every

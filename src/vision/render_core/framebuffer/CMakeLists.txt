@@ -1,3 +1,6 @@
 add_library(vision-framebuffer INTERFACE)
 vision_add_plugin(normal CATEGORY framebuffer SOURCES normal.cpp)
+if(CORONA_ENABLE_DIRECTL)
+    vision_add_plugin(directl CATEGORY framebuffer SOURCES directl.cpp)
+endif()
 vision_add_plugin(lightfield CATEGORY framebuffer SOURCES light_field.cpp)

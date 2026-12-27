@@ -7,6 +7,7 @@
 # ------------------------------------------------------------------------------
 # 自动发现并添加系统模块
 # ------------------------------------------------------------------------------
+option(CORONA_ENABLE_DIRECTL "Build the Windows DirectL 3DGS integrator and interlaced framebuffer" OFF)
 add_subdirectory(kernel)
 add_subdirectory(services/reflection)
 add_subdirectory(services/host_services) # input queue and host commands

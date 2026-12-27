@@ -84,6 +84,10 @@ add_library(corona_sdk_full STATIC
     scene_state.h
 )
 add_library(corona::sdk_full ALIAS corona_sdk_full)
+if(CORONA_ENABLE_DIRECTL)
+    target_compile_definitions(corona_sdk PRIVATE CORONA_ENABLE_DIRECTL=1)
+    target_compile_definitions(corona_sdk_full PRIVATE CORONA_ENABLE_DIRECTL=1)
+endif()
 target_include_directories(corona_sdk_full PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/src/sdk>)
@@ -160,6 +164,11 @@ if(CORONA_SDK_SHARED)
         # A plugin may link private libraries such as the ReSTIR integrator.
         list(APPEND _sdk_runtime_dlls "$<TARGET_RUNTIME_DLLS:${_plugin}>")
     endforeach()
+
+    if(CORONA_ENABLE_DIRECTL)
+        install(DIRECTORY "$<TARGET_FILE_DIR:vision-integrator-directl>/directl/"
+                DESTINATION ${CMAKE_INSTALL_BINDIR}/directl COMPONENT corona-sdk)
+    endif()
 
     # The native backend is part of corona-gpu-runtime. Slang loads modules
     # dynamically, so the link interface alone cannot describe the deployment.

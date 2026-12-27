@@ -8,6 +8,17 @@
 
 namespace Corona::Systems::Vision {
 
+// The two conventional path tracers differ only in accumulation. SSAT has
+// a different framebuffer layout, even though its integrator is also PT.
+[[nodiscard]] constexpr bool can_share_vision_pipeline(
+    CameraVisionRenderMode a, CameraVisionRenderMode b) noexcept {
+    using M = CameraVisionRenderMode;
+    const auto conventional = [](M m) {
+        return m == M::PathTracing || m == M::ProgressivePathTracing;
+    };
+    return a == b || (conventional(a) && conventional(b));
+}
+
 [[nodiscard]] std::string_view vision_render_mode_name(
     CameraVisionRenderMode mode) noexcept;
 

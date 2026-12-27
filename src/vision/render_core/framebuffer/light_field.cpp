@@ -592,6 +592,16 @@ public:
         local_to_world_ = l2w;
     }
 
+    void set_camera_projection(float fov_y_deg, bool flip_x) noexcept override {
+        const float aspect = lightfield_aspect_from_resolution(pixel_dispatch_dim());
+        const float half_y = radians(fov_y_deg) * 0.5f;
+        const float fov_x = 2.f * std::atan(aspect * std::tan(half_y)) / radians(1.f);
+        set_geometry(geometry_.d_f, fov_x, aspect, geometry_.array_angle_deg);
+        auto basis = make_float4x4(1.f);
+        basis[0][0] = flip_x ? -1.f : 1.f;
+        set_transform(basis);
+    }
+
     void set_geometry(float d_f, float fov_h_deg, float aspect, float array_angle_deg) noexcept {
         geometry_.d_f = d_f;
         geometry_.fov_h_deg = fov_h_deg;
