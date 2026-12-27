@@ -166,8 +166,11 @@ if(CORONA_SDK_SHARED)
     endforeach()
 
     if(CORONA_ENABLE_DIRECTL)
-        install(DIRECTORY "$<TARGET_FILE_DIR:vision-integrator-directl>/directl/"
-                DESTINATION ${CMAKE_INSTALL_BINDIR}/directl COMPONENT corona-sdk)
+        foreach(_file IN LISTS CORONA_DIRECTL_RUNTIME_FILES)
+            get_filename_component(_dir "${_file}" DIRECTORY)
+            install(FILES "$<TARGET_FILE_DIR:vision-integrator-directl>/directl/${_file}"
+                    DESTINATION "${CMAKE_INSTALL_BINDIR}/directl/${_dir}" COMPONENT corona-sdk)
+        endforeach()
     endif()
 
     # The native backend is part of corona-gpu-runtime. Slang loads modules

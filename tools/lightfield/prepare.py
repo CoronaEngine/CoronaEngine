@@ -27,8 +27,11 @@ LOCK = json.loads((HERE / "dependencies.lock.json").read_text(encoding="utf-8"))
 
 
 def sha(path: Path) -> str:
+    digest = hashlib.sha256()
     with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+        while block := stream.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def fetch(item: dict, offline: bool) -> Path:
@@ -169,24 +172,56 @@ def compiler_environment(vcvars: Path | None) -> dict:
     env["PATH"] = os.pathsep.join([*(str(p) for p in paths), env["PATH"]])
     env["VSLANG"] = "1033"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    for tool in ("cl", "nvcc", "ninja", "cmake", "rc"):
+    if not shutil.which("cl.exe", path=env["PATH"]):
+        raise RuntimeError("MSVC x64 not found. Run from an x64 Native Tools prompt "
+                           "or pass --vcvars <path to vcvars64.bat>.")
+    for tool in ("nvcc", "ninja", "rc"):
         if not shutil.which(tool, path=env["PATH"]):
             raise RuntimeError(f"Missing build tool on PATH: {tool}")
     return env
 
 
-def build_cpp(env: dict, arch: int, jobs: int) -> None:
+def cuda_architectures(env: dict, arch: int | None) -> str:
+    nvcc = CACHE / "cuda/bin/nvcc.exe"
+    supported = subprocess.check_output([nvcc, "--list-gpu-code"], env=env, text=True).split()
+    if arch is not None:
+        targets = [str(arch)]
+    else:
+        smi = shutil.which("nvidia-smi.exe", path=env["PATH"])
+        if not smi:
+            raise RuntimeError("Cannot detect an NVIDIA GPU. Specify the target CUDA SM with --arch.")
+        info = subprocess.run([smi, "--query-gpu=compute_cap", "--format=csv,noheader,nounits"],
+                              env=env, capture_output=True, text=True, timeout=20)
+        targets = list(dict.fromkeys(v.strip().replace(".", "") for v in info.stdout.splitlines()))
+        if info.returncode or not targets:
+            raise RuntimeError("Cannot detect the GPU compute capability. Specify --arch.")
+    if any("sm_" + code not in supported for code in targets):
+        raise RuntimeError(f"Unsupported CUDA target {targets}. Choose --arch from {supported}.")
+    return ";".join(targets)
+
+
+def build_cpp(env: dict, arch: int | None, jobs: int) -> None:
+    # Windows searches the parent's PATH for a bare executable name.
+    cmake = shutil.which("cmake.exe", path=env["PATH"])
+    if not cmake:
+        raise RuntimeError("Missing cmake.exe on the build PATH")
+    cmake = Path(cmake).resolve(strict=True)
     extra = [
-        f"-DCMAKE_CUDA_ARCHITECTURES={arch}", "-DDIRECTL_BUILD_TESTS=OFF",
+        f"-DCMAKE_CUDA_ARCHITECTURES={cuda_architectures(env, arch)}", "-DDIRECTL_BUILD_TESTS=OFF",
+        f"-DOptiX8_INCLUDE_DIR:PATH={(CACHE / 'optix8/include').as_posix()}",
+        # Skip both upstream zstd discovery paths. Defined empty cache values
+        # block find_path/find_library, letting the pinned FetchContent build win.
+        "-DCMAKE_DISABLE_FIND_PACKAGE_zstd:BOOL=ON",
+        "-DDIRECTL_ZSTD_INCLUDE_DIR:PATH=", "-DDIRECTL_ZSTD_LIBRARY:FILEPATH=",
         "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
         *[f"-DFETCHCONTENT_SOURCE_DIR_{name.upper()}={(CACHE / 'deps' / name).as_posix()}"
           for name in ("nlohmann_json", "imgui_source", "directl_zstd")],
         f"-DCUDAToolkit_ROOT={(CACHE / 'cuda').as_posix()}",
         f"-DCMAKE_CUDA_COMPILER={(CACHE / 'cuda/bin/nvcc.exe').as_posix()}",
     ]
-    checked(["cmake", "-S", DIRECT, "-B", BUILD, "-G", "Ninja",
+    checked([cmake, "-S", DIRECT, "-B", BUILD, "-G", "Ninja",
              "-DCMAKE_BUILD_TYPE=Release", *extra], "directl-configure", env)
-    checked(["cmake", "--build", BUILD, "--parallel", str(jobs), "--target",
+    checked([cmake, "--build", BUILD, "--parallel", str(jobs), "--target",
              "directl_raster", "directl_raytracing_backend"], "directl-build", env)
 
 
@@ -239,13 +274,13 @@ def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("action", choices=["stage", "build", "verify"], nargs="?", default="build")
     cli.add_argument("--offline", action="store_true")
-    cli.add_argument("--arch", type=int, default=75, help="CUDA compute capability, e.g. 75 for SM 7.5")
+    cli.add_argument("--arch", type=int, help="Target CUDA SM (e.g. 75). Defaults to the local GPU.")
     cli.add_argument("--vcvars", type=Path, help="Path to vcvars64.bat when not in a developer shell")
     cli.add_argument("--jobs", type=int, default=3)
     cli.add_argument("--original-directl", action="store_true",
                      help="Use upstream 4.47 GiB PPLL. Requires a GPU with sufficient free VRAM.")
     opts = cli.parse_args()
-    if not 75 <= opts.arch <= 121 or opts.jobs < 1:
+    if (opts.arch is not None and not 75 <= opts.arch <= 121) or opts.jobs < 1:
         cli.error("Invalid GPU architecture or job count")
     stage(opts.offline, opts.action == "verify")
     if opts.action == "stage":

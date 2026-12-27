@@ -236,7 +236,7 @@ struct Renderer::Impl {
         display = profile_for(cfg, bin);
         const auto presets = dl::LoadSceneCameraPresets();
         check(presets.status);
-        const auto* preset = presets.value.Match(asset.string(), "SOG");
+        const auto* preset = presets.value.Match(asset.lexically_relative(bin).generic_string(), "SOG");
         if (!preset || preset->sceneId != cfg.scene)
             throw std::runtime_error("DirectL scene has no matching camera preset");
         camera.SetViewport(cfg.width, cfg.height);

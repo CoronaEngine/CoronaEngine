@@ -255,6 +255,9 @@ function(corona_add_engine_app)
             COMMAND_EXPAND_LISTS VERBATIM
         )
     endforeach()
+    if(CORONA_ENABLE_DIRECTL)
+        corona_stage_directl_runtime(corona_engine_vision_runtime corona_engine)
+    endif()
     # corona_add_host_program already deploys the installed Horizon Slang
     # builtins beside the executable via horizon_install_runtime_deps().
     add_dependencies(corona_engine corona_engine_vision_runtime)
