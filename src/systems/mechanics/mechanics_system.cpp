@@ -495,24 +495,19 @@ void MechanicsSystem::update_physics(float fixed_dt) {
         }
         const auto bind = impl_->collision_mesh_cache.find(entry.model_id);
         if (bind == impl_->collision_mesh_cache.end()) continue;
-        const CollisionMesh* mesh = nullptr;
-        TriangleOctree* tree = nullptr;
         if (bind->second.requires_skinning) {
             const auto model = impl_->skinned_collision_model_ids.find(entry.geom_handle);
-            const auto found = impl_->skinned_collision_cache.find(entry.geom_handle);
             if (!entry.is_skinned || model == impl_->skinned_collision_model_ids.end() ||
-                model->second != entry.model_id || found == impl_->skinned_collision_cache.end() ||
-                !impl_->gpu_collision || !impl_->gpu_collision->contains(entry.geom_handle)) continue;
-            mesh = &found->second;
-            tree = &impl_->skinned_octree_cache[entry.geom_handle];
+                model->second != entry.model_id || bind->second.triangles.empty() ||
+                !impl_->gpu_collision || !impl_->gpu_collision->contains(entry.geom_handle, entry.model_id)) continue;
         } else {
-            mesh = &bind->second;
-            tree = &impl_->triangle_octree_cache[entry.model_id];
+            const auto& mesh = bind->second;
+            if (mesh.triangles.empty()) continue;
+            auto& tree = impl_->triangle_octree_cache[entry.model_id];
+            if (tree.empty()) tree.build(mesh.vertices, mesh);
+            impl_->gpu_collision.ensure();
+            impl_->gpu_collision->set_mesh(entry.geom_handle, entry.model_id, mesh, tree);
         }
-        if (mesh->triangles.empty()) continue;
-        if (tree->empty()) tree->build(mesh->vertices, *mesh);
-        impl_->gpu_collision.ensure();
-        impl_->gpu_collision->set_mesh(entry.geom_handle, entry.model_id, *mesh, *tree);
         ready_collision_keys.insert(entry.geom_handle);
     }
 
@@ -691,8 +686,8 @@ void MechanicsSystem::update_physics(float fixed_dt) {
                 auto enqueue_ik = [&](int tri_idx, const MechanicsWorldAABB& body,
                                       const ktm::fvec3& contact_normal) {
                     if (!body.is_skinned || tri_idx < 0) return;
-                    auto sit = impl_->skinned_collision_cache.find(body.geom_handle);
-                    if (sit == impl_->skinned_collision_cache.end()) return;
+                    const auto sit = impl_->collision_mesh_cache.find(body.model_id);
+                    if (sit == impl_->collision_mesh_cache.end()) return;
                     const auto& sc = sit->second;
                     if (tri_idx >= static_cast<int>(sc.triangle_bone_ids.size())) return;
                     int node = sc.triangle_bone_ids[static_cast<std::size_t>(tri_idx)];
@@ -1402,17 +1397,8 @@ void MechanicsSystem::update_physics(float fixed_dt) {
     }
 
     // G4：清理 geom_handle 键的 stale 缓存（物体离开场景时释放内存）
-    for (auto it = impl_->skinned_collision_cache.begin(); it != impl_->skinned_collision_cache.end();) {
-        if (!alive_geom_handles.count(it->first)) it = impl_->skinned_collision_cache.erase(it);
-        else ++it;
-    }
     std::erase_if(impl_->skinned_collision_model_ids,
                   [&](const auto& item) { return !alive_geom_handles.count(item.first); });
-
-    for (auto it = impl_->skinned_octree_cache.begin(); it != impl_->skinned_octree_cache.end();) {
-        if (!alive_geom_handles.count(it->first)) it = impl_->skinned_octree_cache.erase(it);
-        else ++it;
-    }
 
 
     // E2 warm_start_cache stale 清理：移除本帧不再有接触的 pair
@@ -1480,9 +1466,7 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
 
     std::vector<std::uint64_t> active_gpu_keys;
     const auto invalidate_skin = [&](std::uintptr_t key) {
-        impl_->skinned_collision_cache.erase(key);
         impl_->skinned_collision_model_ids.erase(key);
-        impl_->skinned_octree_cache.erase(key);
         auto geometry = Corona::find_geometry(key);
         if (!geometry) return;
         const bool had_skin = geometry->is_skinned || geometry->skeleton_cache_model_id != 0;
@@ -1911,16 +1895,12 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
                               &impl_->static_triangle_index_cache, &impl_->static_triangle_bone_cache);
         auto bind = impl_->collision_mesh_cache.find(model_id);
         if (bind != impl_->collision_mesh_cache.end()) {
-            auto& sc = impl_->skinned_collision_cache[geom_handle];
-            if (impl_->skinned_collision_model_ids[geom_handle] != model_id || sc.triangles.empty()) {
-                sc = bind->second;
-                impl_->skinned_collision_model_ids[geom_handle] = model_id;
-                impl_->skinned_octree_cache.erase(geom_handle);
-            }
-            auto& tree = impl_->skinned_octree_cache[geom_handle];
+            const auto& sc = bind->second;
+            auto& tree = impl_->triangle_octree_cache[model_id];
             if (tree.empty()) tree.build(sc.vertices, sc);
             impl_->gpu_collision.ensure();
-            impl_->gpu_collision->set_mesh(geom_handle, model_id, sc, tree);
+            impl_->gpu_collision->set_mesh_impl(geom_handle, model_id, sc, tree, /*share_model=*/true);
+            impl_->skinned_collision_model_ids[geom_handle] = model_id;
             const auto include_point = [&](const ktm::fvec3& p) {
                 job.bounds_min.x = std::min(job.bounds_min.x, p.x);
                 job.bounds_min.y = std::min(job.bounds_min.y, p.y);
@@ -2068,9 +2048,7 @@ void MechanicsSystem::update_skinned_geometry(float dt) {
         if (resource && impl_->gpu_collision && impl_->gpu_collision->contains(key, resource->model_id))
             geometry->collision_model_id = resource->model_id;
     }
-    std::erase_if(impl_->skinned_collision_cache, [&](const auto& item) { return !live_collision_keys.contains(item.first); });
     std::erase_if(impl_->skinned_collision_model_ids, [&](const auto& item) { return !live_collision_keys.contains(item.first); });
-    std::erase_if(impl_->skinned_octree_cache, [&](const auto& item) { return !live_collision_keys.contains(item.first); });
     // Keep immutable topology for all resident models, including Phantom bodies
     // alongside an active simulation. Cleanup must also run while fully paused.
     std::erase_if(impl_->triangle_octree_cache, [&](const auto& item) { return !live_models.contains(item.first); });

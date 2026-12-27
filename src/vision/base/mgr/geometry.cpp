@@ -13,6 +13,8 @@
 #include "base/scattering/medium.h"
 #include "pipeline.h"
 #include <algorithm>
+#include <cstring>
+#include <iterator>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -51,7 +53,7 @@ bool can_update_tlas(const GeometryData &data, const vector<uint> &accel_mesh_id
     return true;
 }
 
-uint64_t static_mesh_key(const Mesh &mesh) {
+uint64_t uploaded_mesh_key(const Mesh &mesh) {
     // Mesh::hash() is a cached registry key. In-place edits can change the
     // uploaded bytes without invalidating it, even when both counts match.
     const auto &vertices = mesh.vertices();
@@ -66,23 +68,48 @@ bool same_transform(const float4x4 &a, const float4x4 &b) {
     return true;
 }
 
-// The background keeps its camera-relative residency across pose updates.
-// Instances that leave it stay dynamic until the next topology rebuild.
+// Baked indices never change. The current instance table may be compacted,
+// reordered or replaced while a recorded trace still holds the old table.
 struct ClipmapScene {
-    ocarina::Accel background;
-    std::vector<SoftwareInstance> stationary;
+    struct Stationary {
+        uint64_t key;
+        uint slot;
+        float4x4 transform;
+    };
+    // Keep at most one filtered version alongside the clean bake. An object
+    // temporarily returning to its original slot can reuse either version.
+    ocarina::Accel original, filtered;
+    std::vector<Stationary> stationary;
+    // Empty for the identity mapping. Removed bake slots map to InvalidUI32.
+    std::vector<uint> detached, remap;
     std::vector<ocarina::detail::DynamicGrid> grids;
+    using Parts = std::vector<const Mesh *>;
+    std::vector<std::shared_ptr<const Parts>> groups;
     std::vector<optional<uint64_t>> uploaded_keys;
+    struct PoseSlot {
+        HardwareBuffer vertices;
+        uint64_t triangles;
+        size_t slot;
+    };
+    using PoseSlots = std::unordered_map<const Mesh *, PoseSlot>;
+    std::shared_ptr<const PoseSlots> poses;
     uint64_t layout_revision{};
 
-    void bake(const std::vector<Mesh *> &meshes) {
-        background = {};
-        if (std::none_of(stationary.begin(), stationary.end(),
-                         [&](const auto &entry) { return entry.mesh < meshes.size(); })) return;
+    void bake(const std::vector<Mesh *> &meshes, const std::vector<SoftwareInstance> &entries) {
+        stationary.clear();
+        detached.clear();
+        remap.clear();
+        original = filtered = {};
+        for (uint i = 0; i < entries.size(); ++i) {
+            const auto &entry = entries[i];
+            if (entry.mesh < meshes.size())
+                stationary.push_back({*uploaded_keys[entry.mesh], i, entry.transform});
+        }
+        if (stationary.empty()) return;
         // One empty mesh at the end preserves the original instance table
         // slots for skipped entries, including in the exterior triangle list.
         std::vector<SoftwareMeshData> cache(meshes.size() + 1);
-        for (const auto &entry : stationary) {
+        for (const auto &entry : entries) {
             if (entry.mesh == meshes.size() || !cache[entry.mesh].bytes.empty()) continue;
             const auto &mesh = *meshes[entry.mesh];
             std::vector<float3> positions;
@@ -90,10 +117,101 @@ struct ClipmapScene {
             for (const auto &vertex : mesh.vertices()) positions.push_back(vertex.position());
             cache[entry.mesh] = build_software_mesh(positions, mesh.triangles());
         }
-        const auto layout = build_software_scene(cache, stationary);
+        const auto layout = build_software_scene(cache, entries);
         if (layout.bytes.empty()) return;
         const std::vector<HardwareBuffer> buffers(cache.size());
-        background = ocarina::Accel(layout, HardwareBuffer(layout.bytes, HardwareBuffer::Usage::StorageBuffer), buffers);
+        original = ocarina::Accel(layout, HardwareBuffer(layout.bytes, HardwareBuffer::Usage::StorageBuffer), buffers);
+    }
+
+    // A refit compares corresponding slots first. On a registry rebuild match
+    // uploaded content and transform, consuming duplicates in table order.
+    // New instances enter the precise overlay without rebaking the world.
+    ocarina::Accel reconcile(const std::vector<Mesh *> &meshes, const std::vector<SoftwareInstance> &entries,
+                             bool refit, std::vector<bool> &fixed, std::vector<HardwareExecutor::Command> &commands) {
+        const auto empty = meshes.size();
+        auto rebuild = [&] {
+            for (size_t i = 0; i < entries.size(); ++i) fixed[i] = entries[i].mesh != empty;
+            bake(meshes, entries);
+        };
+        if (stationary.empty()) {
+            if (!refit) rebuild();
+            return original;
+        }
+        const auto matches = [&](const Stationary &entry, uint j) {
+            if (j >= entries.size() || entries[j].mesh == empty) return false;
+            const auto &other = entries[j];
+            return uploaded_keys[other.mesh] == entry.key && same_transform(other.transform, entry.transform);
+        };
+        size_t matched = 0, count = 0;
+        std::vector<uint> next_map(stationary.back().slot + 1u, InvalidUI32);
+        auto bind = [&](const Stationary &entry, uint j) {
+            fixed[j] = true;
+            next_map[entry.slot] = j;
+            ++matched;
+        };
+        if (refit) {
+            // The usual pose tick keeps all static slots. Verify them without
+            // hashing any transforms or constructing a world-space index.
+            for (const auto &entry : stationary) {
+                const auto j = remap.empty() ? entry.slot : remap[entry.slot];
+                if (matches(entry, j)) bind(entry, j);
+            }
+        }
+        if (matched != stationary.size()) {
+            // A registry rebuild while an object is hidden or in flight
+            // loses its old slot. Look up only unclaimed candidates so a
+            // later transform-only refit can still recover the baked record.
+            const auto token = [](uint64_t key, const float4x4 &transform) {
+                return xxh3_hash64(&transform, sizeof(transform), key);
+            };
+            std::unordered_map<uint64_t, std::vector<uint>> candidates;
+            for (auto j = entries.size(); j-- > 0;) {
+                const auto &entry = entries[j];
+                if (entry.mesh == empty || fixed[j]) continue;
+                ++count;
+                candidates[token(*uploaded_keys[entry.mesh], entry.transform)].push_back(uint(j));
+            }
+            for (const auto &entry : stationary) {
+                if (next_map[entry.slot] != InvalidUI32) continue;
+                auto it = candidates.find(token(entry.key, entry.transform));
+                if (it != candidates.end() && !it->second.empty() && matches(entry, it->second.back())) {
+                    bind(entry, it->second.back());
+                    it->second.pop_back();
+                }
+            }
+        }
+        // Bound the size of the overlay after wholesale scene changes or
+        // sustained static streaming. Skeletal instances never trigger this.
+        if (!refit && count && (!matched || count - matched >= std::max<size_t>(32, matched))) {
+            rebuild();
+            return original;
+        }
+        std::vector<uint> next_removed;
+        bool identity = true;
+        for (const auto &entry : stationary) {
+            const auto j = next_map[entry.slot];
+            identity &= j == entry.slot;
+            if (j == InvalidUI32) next_removed.push_back(entry.slot);
+        }
+        if (identity) remap.clear();
+        else remap = std::move(next_map);
+        if (next_removed.empty()) return original;
+        if (!matched) return {};
+        if (next_removed != detached) {
+            if (!detached.empty() &&
+                std::includes(next_removed.begin(), next_removed.end(), detached.begin(), detached.end())) {
+                // Preserve the current camera windows when a second object
+                // starts moving. Only its footprint needs to be refreshed.
+                std::vector<uint> delta;
+                std::set_difference(next_removed.begin(), next_removed.end(), detached.begin(), detached.end(),
+                                    std::back_inserter(delta));
+                filtered = ocarina::detail::detach_static_instances(filtered, delta, commands);
+            } else {
+                filtered = ocarina::detail::detach_static_instances(original, next_removed, commands);
+            }
+            detached = std::move(next_removed);
+        }
+        return filtered;
     }
 };
 
@@ -206,68 +324,179 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
     if (clipmap) {
         // Stage the new snapshot separately. Encoded traces can still hold the
         // preceding grid version while the source mesh buffers are overwritten.
-        auto clip = refit ? s.clip : ClipmapScene{};
+        auto clip = s.clip;
         clip.layout_revision = data.instance_layout_revision();
-        clip.grids.resize(mesh_count);
-        clip.uploaded_keys.resize(mesh_count);
-        clip.stationary.resize(instances.size());
-        // A full upload can change mesh contents without changing any instance.
-        // Invalidate unreferenced grids too. An explicit GPU write clears the
-        // cached key so restoring the same CPU bytes also replaces that pose.
+        std::unordered_map<uint64_t, size_t> cached;
+        if (!refit) {
+            // A full upload may renumber the mesh registry. Only share
+            // immutable snapshots whose uploaded bytes are known.
+            for (size_t i = 0; i < clip.grids.size(); ++i)
+                if (clip.grids[i].data && clip.uploaded_keys[i]) cached.emplace(*clip.uploaded_keys[i], i);
+            clip.grids.assign(mesh_count, {});
+            clip.groups.assign(mesh_count, {});
+            clip.uploaded_keys.assign(mesh_count, {});
+            // The bridge supplies a full dirty mask when publishing completed
+            // poses with a new registry. A paused actor keeps the same writable
+            // buffer, but may have been assigned a different mesh index. Only
+            // reuse its immutable grid after checking the index upload too.
+            ClipmapScene::PoseSlots poses;
+            for (size_t i = 0; i < mesh_count; ++i) {
+                const auto *mesh = meshes[i];
+                if (!mesh || !mesh->skinning_palette()) continue;
+                const auto &triangles = mesh->triangles();
+                const auto key = xxh3_hash64(triangles.data(), triangles.size() * sizeof(Triangle), Hash64::default_seed);
+                const auto vertices = mesh->vertex_buffer().view().native();
+                poses.emplace(mesh, ClipmapScene::PoseSlot{vertices, key, i});
+                if (!clip.poses || !mesh->deformed_bounds() || !dirty_meshes || dirty_meshes->size() != mesh_count ||
+                    (*dirty_meshes)[i]) continue;
+                auto it = clip.poses->find(mesh);
+                if (it == clip.poses->end()) continue;
+                const auto &old = it->second;
+                if (old.vertices == vertices && old.triangles == key && !s.clip.uploaded_keys[old.slot]) {
+                    clip.grids[i] = s.clip.grids[old.slot];
+                    clip.groups[i] = s.clip.groups[old.slot];
+                }
+            }
+            clip.poses = poses.empty() ? nullptr : std::make_shared<const ClipmapScene::PoseSlots>(std::move(poses));
+        }
         for (size_t i = 0; i < mesh_count; ++i) {
             if (!meshes[i]) continue;
             const auto &uploaded = meshes[i]->uploaded_key_;
             const bool dirty = refit && i < dirty_meshes->size() && (*dirty_meshes)[i];
+            // A writable view can clear the fingerprint without a write.
+            // Confirmed GPU writes invalidate the cached CPU key and grid.
             if (dirty || (uploaded && uploaded != clip.uploaded_keys[i])) {
                 clip.uploaded_keys[i] = uploaded;
                 clip.grids[i] = {};
-                rebuild[i] = true;
+                clip.groups[i].reset();
+                if (!refit && uploaded) {
+                    const auto it = cached.find(*uploaded);
+                    if (it != cached.end()) clip.grids[i] = s.clip.grids[it->second];
+                }
             }
         }
 
         const auto empty = ocarina::detail::checked_dimension(mesh_count);
-        // For at most one warp of faces and a flat instance table the
-        // local grids are cheaper to provision than a full three-level
-        // window. They also avoid snapping a rigid triangle to a voxel
-        // when projecting it into a previous camera for motion history.
+        // Avoid allocating three camera levels for a tiny scene.
         const bool compact = instances.size() <= 8 && triangles <= 32;
-        bool bake = !refit;
         std::vector<HardwareExecutor::Command> commands;
-        std::vector<ocarina::detail::DynamicInstance> dynamic;
+        std::vector<SoftwareInstance> entries;
+        entries.reserve(instances.size());
         for (size_t i = 0; i < instances.size(); ++i) {
             const auto &inst = instances[i];
             const auto id = inst.mesh_id;
             const auto &mesh = *meshes[id];
-            const auto transform = inst.o2w();
-            auto &slot = clip.stationary[i];
-            // Taking a writable view alone can clear the upload fingerprint.
-            // On refits only confirmed writes invalidate the static snapshot.
-            const bool visible = data.instance_mask(i) != 0;
-            const bool unchanged = refit ? !rebuild[id] && slot.mesh == id && same_transform(slot.transform, transform)
-                                         : mesh.uploaded_key_.has_value();
-            // Area lights are sampled on their actual triangles. Voxel-center
-            // barycentrics displace the emitter silhouette and introduce
-            // spurious motion even when only the camera jitter has changed.
-            const bool fixed = !compact && visible && unchanged && inst.light_id == InvalidUI32 &&
-                               !mesh.deformable() && !mesh.deformed_bounds();
-            if (fixed) {
-                slot = {id, transform};
+            // Emitters get their own field with continuous coordinates.
+            const bool eligible = !compact && data.instance_mask(i) && clip.uploaded_keys[id] &&
+                                  inst.light_id == InvalidUI32 && !mesh.deformable() && !mesh.deformed_bounds();
+            entries.push_back({eligible ? id : empty, inst.o2w()});
+        }
+        std::vector<bool> fixed(entries.size());
+        const auto background = clip.reconcile(meshes, entries, refit, fixed, commands);
+        using Source = ocarina::detail::DynamicGridSource;
+        const auto source = [&](uint id) {
+            const auto &mesh = *meshes[id];
+            return Source{mesh.vertex_buffer().view().native(), mesh.triangle_buffer().view().native(),
+                          ocarina::detail::checked_dimension(mesh.vertices().size()),
+                          ocarina::detail::checked_dimension(mesh.triangles().size()),
+                          sizeof(Vertex), ocarina::detail::checked_dimension(Vertex::pos_offset()), sizeof(Triangle),
+                          mesh.skinning_palette().get()};
+        };
+        // Merge parts of one animated pose only in a common local frame.
+        // Revalidate ordered membership after any visibility or layout edit.
+        struct Actor {
+            std::vector<uint> instances;
+            std::vector<Source> extra;
+            std::vector<ocarina::detail::FieldRange> ranges;
+        };
+        std::unordered_map<const void *, Actor> actors;
+        std::vector<uint> copies_per_mesh(mesh_count);
+        for (uint i = 0; i < instances.size(); ++i) {
+            if (fixed[i] || !data.instance_mask(i)) continue;
+            const auto id = instances[i].mesh_id;
+            ++copies_per_mesh[id];
+            const auto &palette = meshes[id]->skinning_palette();
+            if (palette && !clip.uploaded_keys[id]) actors[palette.get()].instances.push_back(i);
+        }
+        std::vector<Actor *> grouped(mesh_count);
+        for (auto &[_, actor] : actors) {
+            if (actor.instances.size() < 2 || actor.instances.size() > 128) continue;
+            const auto first = actor.instances.front();
+            if (std::any_of(actor.instances.begin(), actor.instances.end(), [&](uint i) {
+                return copies_per_mesh[instances[i].mesh_id] != 1 ||
+                       !same_transform(entries[first].transform, entries[i].transform);
+            })) continue;
+            size_t total = 0;
+            for (auto i : actor.instances) total += meshes[instances[i].mesh_id]->triangles().size();
+            if (total > 0x1000000u) continue;
+            auto group = clip.groups[instances[first].mesh_id];
+            bool reuse = group && group->size() == actor.instances.size();
+            uint end = 0;
+            for (auto i : actor.instances) {
+                const auto id = instances[i].mesh_id;
+                grouped[id] = &actor;
+                reuse = reuse && clip.grids[id].data && group == clip.groups[id] &&
+                        (*group)[actor.ranges.size()] == meshes[id];
+                end += uint(meshes[id]->triangles().size());
+                actor.ranges.push_back({end, i});
+            }
+            if (!reuse) {
+                auto parts = std::make_shared<ClipmapScene::Parts>();
+                for (auto i : actor.instances) {
+                    const auto id = instances[i].mesh_id;
+                    parts->push_back(meshes[id]);
+                    clip.grids[id] = {};
+                    clip.groups[id] = parts;
+                    if (i != first) actor.extra.push_back(source(id));
+                }
+            }
+        }
+        for (size_t id = 0; id < mesh_count; ++id) {
+            if (!grouped[id] && clip.groups[id]) {
+                clip.groups[id].reset();
+                clip.grids[id] = {};
+            }
+        }
+        std::vector<Source> sources;
+        std::vector<uint> pending;
+        std::vector<bool> queued(mesh_count);
+        // Newly created characters often have the same bind pose. Share only
+        // immutable snapshots of known uploads, never writable vertex buffers.
+        // A later skinning write invalidates just that character's key.
+        std::unordered_map<uint64_t, uint> shared;
+        std::vector<std::pair<uint, uint>> copies;
+        for (size_t i = 0; i < instances.size(); ++i) {
+            if (fixed[i] || !data.instance_mask(i)) continue;
+            const auto id = instances[i].mesh_id;
+            if (clip.grids[id].data || queued[id]) continue;
+            queued[id] = true;
+            if (auto *actor = grouped[id]; actor && actor->instances.front() != i) {
+                copies.emplace_back(id, instances[actor->instances.front()].mesh_id);
                 continue;
             }
-            if (refit && slot.mesh != empty) bake = true;
-            slot = {empty, transform};
-            if (!visible) continue;
-            auto &grid = clip.grids[id];
-            if (!grid.data)
-                grid = ocarina::detail::build_dynamic_grid(commands,
-                    mesh.vertex_buffer().view().native(), mesh.triangle_buffer().view().native(),
-                    ocarina::detail::checked_dimension(mesh.vertices().size()),
-                    ocarina::detail::checked_dimension(mesh.triangles().size()),
-                    sizeof(Vertex), ocarina::detail::checked_dimension(Vertex::pos_offset()), sizeof(Triangle));
-            dynamic.push_back({grid, ocarina::detail::checked_dimension(i), transform});
+            if (clip.uploaded_keys[id]) {
+                auto [it, inserted] = shared.emplace(*clip.uploaded_keys[id], id);
+                if (!inserted) {
+                    copies.emplace_back(id, it->second);
+                    continue;
+                }
+            }
+            pending.push_back(id);
+            sources.push_back(source(id));
+            if (grouped[id]) sources.back().parts = grouped[id]->extra;
         }
-        if (bake) clip.bake(meshes);
-        auto next = ocarina::detail::combine_dynamic(clip.background, dynamic, commands);
+        auto batch = ocarina::detail::build_dynamic_grids(commands, sources);
+        for (size_t i = 0; i < pending.size(); ++i) clip.grids[pending[i]] = std::move(batch[i]);
+        for (const auto &[id, src] : copies) clip.grids[id] = clip.grids[src];
+        std::vector<ocarina::detail::DynamicInstance> dynamic;
+        for (size_t i = 0; i < instances.size(); ++i) {
+            if (fixed[i] || !data.instance_mask(i)) continue;
+            const auto id = instances[i].mesh_id;
+            if (grouped[id] && grouped[id]->instances.front() != i) continue;
+            dynamic.push_back({clip.grids[id], ocarina::detail::checked_dimension(i), entries[i].transform});
+            if (grouped[id]) dynamic.back().ranges = grouped[id]->ranges;
+        }
+        auto next = ocarina::detail::combine_dynamic(background, dynamic, commands, clip.remap);
         for (auto &command : commands) stream << std::move(command);
         // Scene resources can also be consumed by another view's stream.
         stream << synchronize() << commit();
@@ -415,10 +644,27 @@ void GeometryData::reset_gpu_buffers() noexcept {
     mesh_handles_.register_self();
     size_t count = 0;
     skinning_vertex_offsets_.assign(meshes_.size(), InvalidUI32);
+    // Motion vectors use immutable bind positions and weights. Identical
+    // characters can address the same range with independent palette bases.
+    std::unordered_map<uint64_t, uint> bind_ranges;
     for_each_mesh([&](const Mesh *mesh, uint i) {
         if (!mesh->skinning_palette()) return;
-        const auto size = mesh->skinning_vertices().size();
-        OC_ERROR_IF(size != mesh->vertices().size() || size > InvalidUI32 - count, "Invalid skinning vertex range");
+        const auto &vertices = mesh->skinning_vertices();
+        const auto size = vertices.size();
+        OC_ERROR_IF(size != mesh->vertices().size(), "Invalid skinning vertex range");
+        if (size && device().software_trace()) {
+            const auto bytes = size * sizeof(SkinningVertex);
+            const auto key = xxh3_hash64(vertices.data(), bytes, Hash64::default_seed);
+            const auto [it, inserted] = bind_ranges.emplace(key, i);
+            if (!inserted) {
+                const auto &prior = meshes_[it->second]->skinning_vertices();
+                if (prior.size() == size && std::memcmp(prior.data(), vertices.data(), bytes) == 0) {
+                    skinning_vertex_offsets_[i] = skinning_vertex_offsets_[it->second];
+                    return;
+                }
+            }
+        }
+        OC_ERROR_IF(size > InvalidUI32 - count, "Invalid skinning vertex range");
         skinning_vertex_offsets_[i] = static_cast<uint>(count);
         count += size;
     });
@@ -499,16 +745,44 @@ SP<Mesh> GeometryData::get_mesh(uint64_t hash) noexcept {
 void GeometryData::upload(Stream &stream) noexcept {
     CommandBatch ret;
     std::vector<std::pair<Mesh *, uint64_t>> pending;
+    const bool clipmap = device().software_trace() && ocarina::detail::software_clipmap_enabled();
+    struct IndexUpload {
+        const Mesh *source;
+        HardwareBuffer staging;
+    };
+    std::unordered_map<uint64_t, IndexUpload> indices;
+    size_t bind_end = 0;
     for_each_mesh([&](Mesh *mesh, uint i) {
-        if (!mesh->deformable() && !mesh->deformed_bounds()) {
-            const auto key = static_mesh_key(*mesh);
-            if (mesh->uploaded_key_ == key) return;
+        if (!mesh->deformed_bounds() && (!mesh->deformable() || clipmap)) {
+            const auto key = uploaded_mesh_key(*mesh);
+            if (!mesh->deformable() && mesh->uploaded_key_ == key) return;
             pending.emplace_back(mesh, key);
         }
-        ret << mesh->upload();
+        if (clipmap && mesh->skinning_palette() && !mesh->triangles().empty()) {
+            // A crowd has one private index buffer per writable mesh. Share
+            // only the immutable staging bytes within this upload batch.
+            const auto &faces = mesh->triangles();
+            const auto bytes = ocarina::detail::checked_dimension(faces.size() * sizeof(Triangle));
+            const auto key = xxh3_hash64(faces.data(), bytes, Hash64::default_seed);
+            const auto [it, first] = indices.try_emplace(key, IndexUpload{mesh, {}});
+            auto &upload = it->second;
+            if (first) upload.staging = HardwareBuffer::upload(bytes, faces.data());
+            const auto &prior = upload.source->triangles();
+            if (first || (prior.size() == faces.size() && std::memcmp(prior.data(), faces.data(), bytes) == 0)) {
+                ret << upload.staging.copyTo(mesh->triangle_buffer().view().native(), 0, 0, bytes);
+                if (!mesh->deformed_bounds()) ret << mesh->upload_vertices(mesh->vertices());
+            } else {
+                ret << mesh->upload();
+            }
+        } else {
+            ret << mesh->upload();
+        }
         if (upload_skinning_vertices_ && mesh->skinning_palette()) {
+            const auto offset = skinning_vertex_offsets_.at(i);
+            if (offset < bind_end) return; // Earlier mesh owns this bind range.
             const auto &vertices = mesh->skinning_vertices();
-            ret << skinning_vertices_.view(skinning_vertex_offsets_.at(i), vertices.size()).upload(vertices.data());
+            ret << skinning_vertices_.view(offset, vertices.size()).upload(vertices.data());
+            bind_end = offset + vertices.size();
         }
     });
     stream << std::move(ret) << mesh_handles_.upload();
@@ -547,9 +821,11 @@ void GeometryData::retain_static_meshes(const std::unordered_set<const Mesh *> &
     upload_skinning_vertices_ = false;
     // Remove obsolete bindings before registering additions. The instance and
     // mesh tables are regenerated, so surviving meshes can keep their GPU slots.
-    std::erase_if(meshes_, [&](const Mesh *mesh) { return mesh->deformable() || !keep.contains(mesh); });
+    // The importer can also retain an individual character's unchanged
+    // bind geometry. Its writable allocation remains indexed by identity.
+    std::erase_if(meshes_, [&](const Mesh *mesh) { return !keep.contains(mesh); });
     std::erase_if(mesh_map_, [&](const auto &entry) { return !keep.contains(entry.second.get()); });
-    deformable_meshes_.clear();
+    std::erase_if(deformable_meshes_, [&](const auto &entry) { return !keep.contains(entry.first); });
 }
 
 Geometry::Geometry() = default;
@@ -633,8 +909,16 @@ void Geometry::update_accel(Stream &stream) {
 void Geometry::update_dynamic_geometry(Stream &stream, const vector<bool> &dirty_meshes, bool transforms_changed) {
     if (dirty_meshes.empty() && !transforms_changed) return;
     auto &resource = *gpu_resource_;
+    // After a layout change, publish the first completed poses directly.
+    // Record the same membership and history boundary as build_accel().
+    const bool publish = resource.device().software_trace() && ocarina::detail::software_clipmap_enabled() &&
+                         resource.accel().state_->clip.layout_revision != resource.data().instance_layout_revision();
     if (transforms_changed) resource.data().upload_instances(stream);
     resource.accel().build(resource.data(), stream, &dirty_meshes);
+    if (publish) {
+        resource.accel_mesh_ids() = collect_instance_mesh_ids(resource.data());
+        resource.record_build();
+    }
     resource.record_visibility_change();
 }
 

@@ -33,17 +33,26 @@ vector<float> ShapeInstance::surface_areas() const noexcept {
 }
 
 Box3f ShapeInstance::compute_aabb() const noexcept {
+    const auto transform = o2w();
     if (const auto &bounds = mesh_->deformed_bounds()) {
-        return transform_box(o2w(), *bounds);
+        return transform_box(transform, *bounds);
     }
     Box3f box;
-    for (const Triangle &tri : mesh_->triangles()) {
-        float3 v0 = transform_point<H>(handle_.o2w(), mesh_->vertices()[tri.i].position());
-        float3 v1 = transform_point<H>(handle_.o2w(), mesh_->vertices()[tri.j].position());
-        float3 v2 = transform_point<H>(handle_.o2w(), mesh_->vertices()[tri.k].position());
-        box.extend(v0);
-        box.extend(v1);
-        box.extend(v2);
+    const auto &vertices = mesh_->vertices();
+    const auto &triangles = mesh_->triangles();
+    // Bind poses and moving indexed meshes can share a vertex between many
+    // faces. Preserve tight bounds, including the exclusion of unused vertices.
+    vector<uint8_t> seen;
+    if (triangles.size() >= 256 && triangles.size() * 3 >= vertices.size() * 2)
+        seen.resize(vertices.size());
+    const auto extend = [&](uint i) {
+        if (!seen.empty() && std::exchange(seen[i], uint8_t{1})) return;
+        box.extend(transform_point<H>(transform, vertices[i].position()));
+    };
+    for (const Triangle &tri : triangles) {
+        extend(tri.i);
+        extend(tri.j);
+        extend(tri.k);
     }
     return box;
 }

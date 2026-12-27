@@ -250,6 +250,10 @@ void Pipeline::refresh_world_bounds_dependents(bool geometry_changed) noexcept {
     if (!geometry_changed && all(center == light_world_center_) && radius == light_world_radius_) {
         return;
     }
+    if (!geometry_changed && device().software_trace() &&
+        scene_view_.retain_motion_sphere(light_world_center_, light_world_radius_)) {
+        return;
+    }
 
     // prepare_lights replaces encoded buffers and power-sampling tables. Drain
     // users of the old tables before replacement; compiled kernels may capture

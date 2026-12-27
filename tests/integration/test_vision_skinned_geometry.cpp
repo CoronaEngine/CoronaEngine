@@ -10,12 +10,14 @@
 #include "vision/vision_geometry_adapter.h"
 #include "vision/vision_skinning_bridge.h"
 #include "gpu_runtime/runtime.h"
+#include "generator/slang/software_trace_config.h"
 #include <cmath>
 #include "base/mgr/pipeline.h"
 #include "base/mgr/global.h"
 #include "base/mgr/evaluation_debug.h"
 #include "render_core/denoiser/ReBLUR/filter.h"
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -33,6 +35,96 @@ GpuSkinningPipeline::Matrix translated(float x, float z) {
 }
 
 using Matrix = GpuSkinningPipeline::Matrix;
+
+void check_batched_skinning(GpuSkinningPipeline& skin) {
+    // Equal-width rows, different tails, several reduction depths, a missing
+    // palette, and multiple actors pointing to the same immutable source.
+    constexpr std::array<unsigned, 9> sizes{511, 1, 65, 512, 9, 511, 0, 4099, 17};
+    std::vector<Resource::Vertex> vertices(4099);
+    std::vector<Resource::BoneWeights> weights(vertices.size());
+    for (size_t i = 0; i < vertices.size(); ++i) {
+        vertices[i].position = {float(i), -float(i), float(i % 7)};
+        vertices[i].normal = {0.f, 1.f, 0.f};
+        vertices[i].tex_coords = {float(i % 8) * .125f, .75f};
+        weights[i].add_influence(0, 1.f);
+    }
+    std::array<GpuSkinningPipeline::Request, sizes.size()> requests{};
+    std::array<Matrix, sizes.size()> palettes{};
+    std::array<GpuSkinningPipeline::Batch, sizes.size()> batches{};
+    for (size_t i = 0; i < sizes.size(); ++i) {
+        requests[i] = {.key = i + 1, .revision = 1,
+                       .vertices = std::span{vertices}.first(sizes[i]),
+                       .weights = std::span{weights}.first(sizes[i]),
+                       .readback = true, .reuse_unchanged = true};
+        palettes[i] = translated(float(i * 9000), -float(i));
+        batches[i] = {std::span{&requests[i], 1}, std::span{&palettes[i], i == 2 ? 0u : 1u}};
+    }
+    const auto check_rows = [&](int phase) {
+        const auto result = skin.update_batch(batches);
+        check(result.size() == sizes.size(), "missing batched skinning result");
+        for (size_t i = 0; i < sizes.size(); ++i) {
+            const auto& pose = result[i];
+            check(pose.key == requests[i].key, "skin result returned in reduction order");
+            if (!sizes[i]) {
+                check(!pose.output && !pose.pose_changed, "empty mesh received a pose");
+                continue;
+            }
+            const bool changed = !phase || (phase == 1 && (i == 1 || i == 5 || i == 7));
+            check(pose.pose_changed == changed, "incorrect dirty mask after palette compaction");
+            const float x = batches[i].finals.empty() ? 0.f : palettes[i][12];
+            const float z = batches[i].finals.empty() ? 0.f : palettes[i][14];
+            const auto last = float(sizes[i] - 1);
+            check(pose.min_xyz == std::array{x, -last, z} &&
+                  pose.max_xyz == std::array{x + last, 0.f, z + std::min(last, 6.f)},
+                  "reduction mixed mesh bounds or reused another actor's pose");
+            check(pose.vertices.size() == requests[i].vertices.size_bytes(), "missing packed skinning data");
+            for (size_t j = 0; j < sizes[i]; ++j) {
+                Resource::Vertex actual;
+                std::memcpy(&actual, pose.vertices.data() + j * sizeof(actual), sizeof(actual));
+                const auto& v = vertices[j];
+                check(actual.position == std::array{v.position[0] + x, v.position[1], v.position[2] + z} &&
+                      actual.normal == v.normal && actual.tex_coords == v.tex_coords,
+                      "batched output changed the packed vertex layout or selected the wrong row");
+            }
+        }
+        check(result[0].output != result[5].output, "shared skin inputs must have independent outputs");
+    };
+    check_rows(0);
+    for (auto i : {1, 5, 7}) palettes[i][12] += 12.f;
+    check_rows(1);
+    const auto submissions = skin.submission_count();
+    check_rows(2);
+    check(skin.submission_count() == submissions, "paused palettes must skip all GPU work");
+
+    // A new key precedes the resident copy. Interleave a different bind
+    // mesh with the same width and verify both legacy render destinations.
+    auto alternate = vertices;
+    alternate[0].position[1] = 81.f;
+    auto fresh = requests[0], other = requests[0];
+    fresh.key = 1001;
+    other.key = 1002;
+    other.vertices = std::span{alternate}.first(sizes[0]);
+    const auto bytes = static_cast<uint32_t>(fresh.vertices.size_bytes());
+    fresh.output_target = HardwareBuffer::deviceLocal(bytes, 1, HardwareBuffer::Usage::StorageBuffer);
+    fresh.vertex_buffer = HardwareBuffer(bytes, HardwareBuffer::Usage::VertexBuffer);
+    fresh.storage_buffer = HardwareBuffer(bytes, HardwareBuffer::Usage::StorageBuffer);
+    palettes[0][12] = -17.f;
+    std::array<GpuSkinningPipeline::Batch, 3> mixed{{
+        {std::span{&fresh, 1}, batches[5].finals}, {std::span{&other, 1}, batches[0].finals}, batches[0]}};
+    const auto poses = skin.update_batch(mixed);
+    std::vector<std::byte> copy(bytes);
+    check(poses[0].output == fresh.output_target && poses[0].min_xyz[0] == palettes[5][12] &&
+          poses[1].max_xyz[1] == 81.f && poses[2].max_xyz[1] == 0.f && poses[2].min_xyz[0] == -17.f,
+          "new actors must not merge different bind meshes of the same length");
+    for (const auto& target : {fresh.vertex_buffer, fresh.storage_buffer})
+        check(target.copyToData(copy) && copy == poses[0].vertices, "batched render copy selected the wrong output");
+    alternate[0].position[1] = 91.f;
+    ++other.revision;
+    const auto changed = skin.update_batch(mixed);
+    check(!changed[0].pose_changed && changed[1].pose_changed && !changed[2].pose_changed &&
+          changed[1].max_xyz[1] == 91.f, "mesh revision must invalidate only the modified bind data");
+    skin.reset();
+}
 
 // Independent Corona-space reference. Accumulate in double, reflect only the result.
 std::array<float, 3> skin_position_cpu(const Resource::Vertex& vertex, const Resource::BoneWeights& weights,
@@ -600,6 +692,7 @@ struct VisionEngineSceneTest {
                 ~Cleanup() { system.shutdown_vision_backend(); }
             } cleanup{system};
             GpuSkinningPipeline skin;
+            check_batched_skinning(skin);
             GpuSkinningPipeline::Request request;
             request.revision = id;
             request.vertices = vertices;
@@ -612,6 +705,12 @@ struct VisionEngineSceneTest {
             Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinned_mesh_outputs = {
                 {paused.output, id, paused.pose_revision, paused.min_xyz, paused.max_xyz,
                  std::make_shared<const SkinningMatrices>(1, paused_palette)}};
+            request.key = stationary.geometry;
+            const auto other_palette = translated(0.f, .25f);
+            const auto second_pose = skin.update(std::span(&request, 1), std::span(&other_palette, 1)).at(0);
+            Corona::Ecs::try_get<Corona::GeometryDevice>(stationary.geometry)->skinned_mesh_outputs = {
+                {second_pose.output, id, second_pose.pose_revision, second_pose.min_xyz, second_pose.max_xyz,
+                 std::make_shared<const SkinningMatrices>(1, other_palette)}};
             check(system.init_vision_lazy(), "Vision scene failed");
             auto pipeline = vision::Global::instance().pipeline_shared();
             auto& geometry = pipeline->scene().geometry();
@@ -622,7 +721,7 @@ struct VisionEngineSceneTest {
                   !actors[2]->mesh()->skinning_palette(), "palettes belong to the geometry, not the model");
             auto gpu = geometry.gpu_resource();
             auto result = gpu->device().create_buffer<float4>(1, "Vision skinned hit test");
-            auto check_emitter = [&](const char* phase) {
+            auto check_emitter = [&](const char* phase, float red = 17.f) {
                 pipeline->activate_global_context();
                 pipeline->activate_view_context(0u);
                 const auto emitter = std::find_if(actors.begin(), actors.end(), [](const auto& instance) {
@@ -661,7 +760,7 @@ struct VisionEngineSceneTest {
                       "emitter probe must hit the intended triangle");
                 check(values[1].w > 0.f && std::isfinite(values[1].w), "emitter sampling must have a finite positive PDF");
                 for (unsigned c = 0; c < 3; ++c) {
-                    const float expected = std::array{17.f, 15.f, 12.f}[c];
+                    const float expected = std::array{red, 15.f, 12.f}[c];
                     check(std::abs(values[0][c] - expected) < 1e-4f, "primary hit must retain emitter radiance");
                     check(std::abs(values[1][c] - expected) < 1e-4f, "direct sampling must retain emitter radiance");
                 }
@@ -720,6 +819,8 @@ struct VisionEngineSceneTest {
             check_emitter("paused pose");
             check(sample(0.f).x < 0 && sample(2.f).x == initial.x && std::abs(sample(2.f).z + 0.75f) < 1e-4f,
                   "opening Vision on a paused native pose must preserve it before the next mechanics tick");
+            check(sample(-4.f).x == other.x && std::abs(sample(-4.f).z + .25f) < 1e-4f,
+                  "initializing several paused actors together must preserve each independent pose");
             const auto* native = Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry);
             const auto& seeded = native->skinned_mesh_outputs.at(0);
             check(seeded.vertices == native->skinning_write_buffer(0, id, request.vertices.size_bytes()) &&
@@ -745,7 +846,7 @@ struct VisionEngineSceneTest {
             const auto version = gpu->visibility_revision();
             pose(3.f, 1.f);
             check(gpu->visibility_revision() == version, "unchanged poses must skip acceleration updates");
-            if (!gpu->device().software_trace()) {
+            if (!gpu->device().software_trace() || ocarina::detail::software_clipmap_enabled()) {
                 auto* visibility = Corona::find_visibility(stationary.optics);
                 check(visibility && visibility->visible, "expected a visible instance");
                 visibility->visible = false;
@@ -754,7 +855,7 @@ struct VisionEngineSceneTest {
                 check(hidden.x < 0 && hidden.w == 0.f && sample(3.f).x == initial.x,
                       "hidden instances must miss both closest-hit and shadow rays without shifting their neighbors");
                 check(actors.size() == 3 && gpu->build_count() == builds && gpu->visibility_revision() != version,
-                      "hiding must update the TLAS and preserve the instance table");
+                      "hiding must update visibility and preserve the instance table");
                 check_emitter("hidden neighbor");
                 visibility->visible = true;
                 system.sync_vision_dynamic_scene(system.active_vision_runtime());
@@ -791,7 +892,89 @@ struct VisionEngineSceneTest {
                   sample(0.f).x < 0 && sample(-6.f).x < 0,
                   "two dirty actors must use independent shared skinning outputs");
 
-            if (mode == "--geometry-only") return;
+            if (mode == "--geometry-only") {
+                if (!gpu->device().software_trace() || !ocarina::detail::software_clipmap_enabled()) return;
+                auto& runtime = system.active_vision_runtime();
+                check(system.sync_engine_vision_lighting(runtime, *Corona::Ecs::try_get<EnvironmentDevice>(environment)),
+                      "restore engine lighting before topology changes");
+                const auto original_light = actors.at(2)->emission();
+                const auto existing_actor = actors.at(0)->mesh();
+                const auto retained_vertices = existing_actor->vertex_buffer().view().native();
+                const auto* sky = pipeline->scene().light_manager().env_light();
+                auto& members = Corona::Ecs::try_get<Corona::SceneDevice>(scene)->actor_handles;
+                ActorFixture added(model, -2.f);
+                members.push_back(added.actor);
+                const auto gpu_geometry = pipeline->scene().geometry().gpu_resource();
+                const auto before_spawn = gpu_geometry->build_count();
+                const auto sync_topology = [&] {
+                    for (int i = 0; i < 4; ++i) system.sync_vision_scene_topology(runtime);
+                    system.sync_vision_dynamic_scene(runtime);
+                };
+                sync_topology();
+                check(gpu_geometry->build_count() == before_spawn + 1 &&
+                      gpu_geometry->accel_mesh_ids().size() == 4,
+                      "publish the new pose layout once per membership change");
+                check(actors[0]->mesh() == existing_actor && actors[3]->mesh() != existing_actor &&
+                      actors[0]->mesh()->vertex_buffer().view().native() == retained_vertices &&
+                      actors[3]->mesh()->vertex_buffer().view().native() != retained_vertices,
+                      "spawn must preserve the old actor's private GPU slot without sharing its output");
+                const auto& offsets = gpu_geometry->data().skinning_vertex_offsets();
+                check(offsets.at(actors.at(0)->mesh()->index()) == offsets.at(actors.at(3)->mesh()->index()) &&
+                      offsets.at(actors.at(0)->mesh()->index()) != ocarina::InvalidUI32,
+                      "the two skeletons must share only their immutable motion inputs");
+                check(actors.size() == 4 && sample(-2.f).x == 3.f &&
+                      actors[2]->emission() == original_light && pipeline->scene().light_manager().env_light() == sky,
+                      "adding a copy must retain the published lights and bind its own mesh");
+                publish(added, translated(.5f, 1.25f));
+                system.sync_vision_dynamic_scene(runtime);
+                const auto third = sample(-1.5f);
+                check(third.x == 3.f && std::abs(third.z + 1.25f) < 1.e-4f && sample(-5.f).x == other.x,
+                      "a new skeleton must animate alongside a paused character");
+                check_emitter("new skeleton");
+                members.pop_back();
+                sync_topology();
+                check(actors.size() == 3 && sample(-1.5f).x < 0 && sample(-1.5f).w == 0 &&
+                      actors[2]->emission() == original_light && sample(2.f).x == initial.x,
+                      "despawn must preserve the old poses and remove both kinds of hits");
+                // Rejoin a paused actor while one surviving pose disappears
+                // and another advances before the registry is republished.
+                Corona::Ecs::try_get<Corona::GeometryDevice>(moving.geometry)->skinned_mesh_outputs.clear();
+                publish(stationary, translated(2.f, 1.f));
+                members.push_back(added.actor);
+                sync_topology();
+                check(sample(0.f).x == initial.x && sample(2.f).w == 0.f &&
+                      sample(-4.f).x == other.x && sample(-5.f).w == 0.f && sample(-1.5f).x == 3.f,
+                      "a changed layout must distinguish missing, advanced and retained poses");
+                members.pop_back();
+                publish(moving, translated(2.f, .5f));
+                sync_topology();
+                check(sample(2.f).x == initial.x && sample(0.f).w == 0.f &&
+                      sample(-4.f).x == other.x && sample(-1.5f).w == 0.f,
+                      "a fresh pose must replace the temporary bind pose during removal");
+                auto changed = std::make_shared<Materials::Overrides>(*emission);
+                changed->front().emissive = std::array{8.f, 15.f, 12.f};
+                Corona::Ecs::try_get<Corona::OpticsDevice>(rigid.optics)->material_overrides = changed;
+                sync_topology();
+                check(actors[2]->emission() != original_light, "edited emission must replace the light");
+                check_emitter("edited light", 8.f);
+                ActorFixture red(model, -8.f), copy(model, -10.f), blue(model, -12.f), matte(model, -14.f);
+                for (const auto* actor : {&red, &copy, &blue, &matte}) {
+                    auto& handles = Corona::Ecs::try_get<Corona::GeometryDevice>(actor->geometry)->mesh_handles;
+                    handles.resize(1);
+                    handles.front().materialColor = actor == &red || actor == &copy
+                        ? std::array{.8f, .1f, .1f, 1.f} : std::array{.1f, .1f, .8f, 1.f};
+                    members.push_back(actor->actor);
+                }
+                Corona::Ecs::try_get<Corona::OpticsDevice>(matte.optics)->roughness = .9f;
+                sync_topology();
+                check(actors.size() == 7 && actors[3]->material() == actors[4]->material() &&
+                      actors[4]->material() != actors[5]->material() && actors[5]->material() != actors[6]->material(),
+                      "repeated meshes must distinguish native color and roughness");
+                members.resize(3);
+                sync_topology();
+                std::cout << "PASS: clipmap actor lifecycle and area-light refresh\n";
+                return;
+            }
             // Check the actual PT primary-ray motion buffers against independently
             // projected surface points. The one-bone fixture has a known affine pose.
             check(pipeline->renderer().integrator()->impl_type() == "pt", "motion fixture must use PT");

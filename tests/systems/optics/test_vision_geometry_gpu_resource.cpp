@@ -461,7 +461,7 @@ void trace_updates_rebind_the_compiled_scene(bool require_grid) {
         };
         auto emitter = surface(-2.f, 1.f);
         emitter->update_light_id(0u);
-        instances = {instances[0], surface(4.f, -1.f), instances[1], surface(8.f, 1.f), emitter};
+        instances = {instances[0], surface(4.f, -1.f), instances[1], surface(8.f, 1.f), emitter, surface(14.f, 0.f)};
         geometry.update_instances(instances);
         geometry.reset_device_buffer();
         rebuild();
@@ -485,18 +485,34 @@ void trace_updates_rebind_the_compiled_scene(bool require_grid) {
                "moving a shared actor must expose the static surface and update both instances");
 
         // Promote one rigid instance without moving the other shared copy.
+        auto old_background = shader(4.f, output).dispatch(1u);
         instances[1]->set_o2w(transform::translation<H>(-4.f, 0.f, -1.f));
         geometry.update_instances(instances);
         geometry.update_dynamic_geometry(stream, {}, true);
         expect(trace(4.f) == InvalidUI32 && trace(-4.f) == 1u && trace(8.f) == 3u,
                "a moving rigid instance must leave the background without renumbering its neighbor");
+        TriangleHit wall_before_move{};
+        stream << std::move(old_background) << output.download(&wall_before_move) << synchronize() << commit();
+        expect(wall_before_move.inst_id == 1u,
+               "detaching a static instance must leave its recorded clipmap version intact");
+        instances[1]->set_o2w(transform::translation<H>(4.f, 0.f, -1.f));
+        geometry.update_instances(instances);
+        geometry.update_dynamic_geometry(stream, {}, true);
+        TriangleHit returned{};
+        stream << shader(4.f, output).dispatch(1u) << output.download(&returned) << synchronize() << commit();
+        expect(returned.inst_id == wall_before_move.inst_id && returned.prim_id == wall_before_move.prim_id &&
+                   all(returned.bary == wall_before_move.bary) && trace(-4.f) == InvalidUI32,
+               "returning to the baked transform must recover the original surface record");
         instances[0]->set_visible(false);
         instances[2]->set_visible(false);
         instances[1]->set_o2w(transform::translation<H>(-6.f, 0.f, -1.f));
+        instances[5]->set_o2w(transform::translation<H>(16.f, 0.f, 0.f));
         geometry.update_instances(instances);
         geometry.update_dynamic_geometry(stream, {}, true);
         expect(trace(5.25f) == InvalidUI32 && trace(-4.f) == InvalidUI32 && trace(-6.f) == 1u,
                "hidden actors and stale rigid transforms must leave no ghost hits");
+        expect(trace(4.f) == InvalidUI32 && trace(14.f) == InvalidUI32 && trace(16.f) == 5u && trace(8.f) == 3u,
+               "a second promotion must retain the first hole and leave stationary geometry intact");
         stream << mesh->upload_vertices(mesh->vertices());
         geometry.update_dynamic_geometry(stream, {true, false}, false);
         instances[2]->set_visible(true);
@@ -504,6 +520,52 @@ void trace_updates_rebind_the_compiled_scene(bool require_grid) {
         geometry.update_dynamic_geometry(stream, {}, true);
         expect(trace(4.f) == 2u && trace(5.25f) == InvalidUI32,
                "revealing an actor must pick up a pose uploaded while all instances were hidden");
+        auto before_insert = shader(8.f, output).dispatch(1u);
+        instances.insert(instances.begin(), surface(12.f, 0.f));
+        geometry.update_instances(instances);
+        geometry.reset_device_buffer();
+        rebuild();
+        expect(trace(12.f) == 0u && trace(8.f) == 4u && trace(4.f) == 3u && trace(-6.f) == 2u,
+               "insertion before the background must remap surviving, dynamic and newly added instances");
+        TriangleHit prior_slot{};
+        stream << std::move(before_insert) << output.download(&prior_slot) << synchronize() << commit();
+        expect(prior_slot.inst_id == 3u, "a recorded dispatch must keep the previous instance table");
+        instances.erase(instances.begin());
+        geometry.update_instances(instances);
+        geometry.reset_device_buffer();
+        rebuild();
+        expect(trace(12.f) == InvalidUI32 && trace(8.f) == 3u && trace(4.f) == 2u,
+               "removing the overlay must restore original slots without leaving an occluder");
+        // The wall was away from its baked transform during both registry
+        // changes. On return it must use the original sparse surface again.
+        instances[2]->set_visible(false);
+        instances[1]->set_o2w(transform::translation<H>(4.f, 0.f, -1.f));
+        instances[5]->set_o2w(transform::translation<H>(14.f, 0.f, 0.f));
+        geometry.update_instances(instances);
+        geometry.update_dynamic_geometry(stream, {}, true);
+        stream << shader(4.f, output).dispatch(1u) << output.download(&returned) << synchronize() << commit();
+        expect(returned.inst_id == wall_before_move.inst_id && returned.prim_id == wall_before_move.prim_id &&
+                   all(returned.bary == wall_before_move.bary) && trace(-6.f) == InvalidUI32 && trace(16.f) == InvalidUI32,
+               "a refit after reorder must reattach both displaced walls");
+        instances[2]->set_visible(true);
+        auto twin = data.register_mesh(vision::Mesh{mesh->vertices(), mesh->triangles(), true});
+        data.tidy_up_meshes();
+        auto actor = std::make_shared<vision::ShapeInstance>(twin);
+        actor->fill_mesh_id();
+        actor->set_o2w(transform::translation<H>(-10.f, 0.f, 0.f));
+        instances.push_back(actor);
+        geometry.update_instances(instances);
+        geometry.reset_device_buffer();
+        rebuild();
+        expect(trace(-10.f) == 6u && trace(4.f) == 2u,
+               "identical bind poses must retain distinct instance IDs");
+        vector<bool> changed(data.mesh_handles().host_buffer().size());
+        changed[twin->index()] = true;
+        stream << twin->upload_vertices(moved);
+        geometry.update_dynamic_geometry(stream, changed, false);
+        expect(trace(-10.f) == InvalidUI32 && trace(-8.75f) == 6u &&
+                   trace(4.f) == 2u && trace(5.25f) == InvalidUI32,
+               "changing one of two identical bind poses must split their snapshots");
         instances.clear();
     }
 
