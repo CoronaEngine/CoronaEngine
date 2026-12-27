@@ -1,12 +1,12 @@
 #include "fsr31.h"
 
 #include "../dispatch.h"
-#include "jitter.h"
 
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <optional>
 
 namespace vision::papers {
 using namespace detail;
@@ -214,8 +214,8 @@ struct FrameGenerator {
 
 struct Fsr31::State {
     Upscaler upscaler;
-    std::unique_ptr<UpscaleBuffers> buffers;
-    std::unique_ptr<FrameGenerator> generator;
+    std::optional<UpscaleBuffers> buffers;
+    std::optional<FrameGenerator> generator;
     Extent input{}, display{};
     uint32_t frame{}, index{};
     bool paired{};
@@ -225,19 +225,19 @@ struct Fsr31::State {
 Fsr31::Fsr31() : state_(std::make_unique<State>()) {}
 Fsr31::~Fsr31() = default;
 
-Fsr31Output Fsr31::record(Commands& cmds, const Frame& frame, Extent display, const Fsr31View& view) {
+FramePair Fsr31::record(Commands& cmds, const Frame& frame, Extent display, const Fsr31View& view) {
     checkFrame(frame);
     const auto input = frame.size;
-    require(input.width >= 2 && input.height >= 2 && input.width <= display.width && input.height <= display.height,
+    require(supports(input) && input.width <= display.width && input.height <= display.height,
             "Invalid FSR 3.1 render or output dimensions");
     require(view.tan_half_fov_y > 0 && view.aspect > 0 && std::isfinite(view.tan_half_fov_y * view.aspect),
             "Invalid FSR 3.1 camera projection");
 
     auto& s = *state_;
-    const bool resize = s.input != input || s.display != display;
+    const bool resize = !s.buffers || s.input != input || s.display != display;
     if (resize) {
         s.generator.reset();
-        s.buffers = std::make_unique<UpscaleBuffers>(input, display);
+        s.buffers.emplace(input, display);
         s.input = input;
         s.display = display;
     }
@@ -255,12 +255,12 @@ Fsr31Output Fsr31::record(Commands& cmds, const Frame& frame, Extent display, co
     root.height = input.height;
     root.steps = s.frame;
     root.a = {float(display.width), float(display.height), view.tan_half_fov_y * view.aspect, view.tan_half_fov_y};
-    root.b = {-zn / (zf - zn), zn * zf / (zf - zn), std::clamp(elapsed, 0.f, 1.f), float(kFsr31Phases)};
+    root.b = {-zn / (zf - zn), zn * zf / (zf - zn), std::clamp(elapsed, 0.f, 1.f), float(jitter_phases)};
     s.upscaler.record(cmds, root, frame, display, *s.buffers, s.index);
 
-    Fsr31Output output{s.buffers->real[s.index], {}};
+    FramePair output{s.buffers->real[s.index], {}};
     if (view.interpolate) {
-        if (!s.generator) s.generator = std::make_unique<FrameGenerator>(input, display);
+        if (!s.generator) s.generator.emplace(input, display);
         output.midpoint = s.generator->record(cmds, root, input, display, *s.buffers, s.index, s.paired && !reset);
     }
     s.paired = view.interpolate;

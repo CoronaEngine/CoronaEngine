@@ -2,8 +2,6 @@
 
 #define FFX_OPTICALFLOW_USE_MSAD4_INSTRUCTION 0
 #define FFX_OPTICALFLOW_FIX_TOP_LEFT_BIAS 1
-#define FFX_OPTICALFLOW_USE_HEURISTICS 1
-#define FFX_OPTICALFLOW_BLOCK_SIZE 8
 #define FFX_LOCAL_SEARCH_FALLBACK 1
 #define FFX_OPTICALFLOW_THREAD_GROUP_WIDTH 4
 #define FFX_OPTICALFLOW_THREAD_GROUP_HEIGHT 4
@@ -27,7 +25,6 @@ uint lumaIndex(int2 p, uint level) {
     uint offset = level == 0 ? 0 : DisplaySize().x * DisplaySize().y + mipOffset(DisplaySize(), level - 1);
     return offset + clampedIndex(p, lumaSize(level));
 }
-bool inside(int2 p, int2 size) { return all(p >= 0) && all(p < size); }
 uint BackbufferTransferFunction() { return 2; } // Linear scRGB.
 float2 MinMaxLuminance() { return float2(0, 1000); }
 float4 LoadInputColor(int2 p) { return clamp(read4(pc.tex0.x, high(p)), 0.0, MinMaxLuminance().y / 80.0); }

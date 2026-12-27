@@ -3,7 +3,6 @@
 #define FFX_FSR3UPSCALER_OPTION_INVERTED_DEPTH 1
 #define FFX_FSR3UPSCALER_OPTION_LOW_RESOLUTION_MOTION_VECTORS 1
 #define FFX_FSR3UPSCALER_OPTION_HDR_COLOR_INPUT 1
-#define FFX_FSR3UPSCALER_BIND_SRV_FRAME_INFO 0
 #define FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING 0
 #define FFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF 0
 #define __XBATG_EXTRA_16_BIT_OPTIMISATION 0
@@ -193,13 +192,9 @@ void beginFrame(uint3 tid : SV_DispatchThreadID) {
     }
 }
 
-#define UPSCALE_PASS(name, size, pass) \
-[numthreads(8, 8, 1)] void name(uint3 tid : SV_DispatchThreadID) { \
-    if (all(int2(tid.xy) < size)) pass(int2(tid.xy)); \
-}
-UPSCALE_PASS(prepareInputs, RenderSize(), PrepareInputs)
-UPSCALE_PASS(shadingChange, ShadingChangeRenderSize(), ShadingChange)
-UPSCALE_PASS(prepareReactivity, RenderSize(), PrepareReactivity)
-UPSCALE_PASS(lumaInstability, RenderSize(), LumaInstability)
-UPSCALE_PASS(accumulate, UpscaleSize(), Accumulate)
+FSR31_PASS(prepareInputs, RenderSize(), PrepareInputs)
+FSR31_PASS(shadingChange, ShadingChangeRenderSize(), ShadingChange)
+FSR31_PASS(prepareReactivity, RenderSize(), PrepareReactivity)
+FSR31_PASS(lumaInstability, RenderSize(), LumaInstability)
+FSR31_PASS(accumulate, UpscaleSize(), Accumulate)
 #endif

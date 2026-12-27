@@ -5,7 +5,7 @@
 #include "frame_buffer.h"
 #include "base/mgr/pipeline.h"
 #if CORONA_ENABLE_FSR31
-#include "paper_rendering/fsr31/jitter.h"
+#include "paper_rendering/fsr31/fsr31.h"
 #endif
 #include "core/util/switch_profile.h"
 #include <unordered_map>
@@ -223,6 +223,9 @@ void FrameBuffer::compile_compute_geom() noexcept {
     TSampler &sampler = renderer().sampler();
     TLightSampler &light_sampler = renderer().light_sampler();
     const bool write_guides = impl_type() == "normal";
+    auto &geometry = pipeline()->geometry();
+    const bool trace_distance = write_guides && device().software_trace() &&
+                                geometry.data() && !geometry.data()->instances().empty();
     Kernel kernel = [&](Var<GBufferParam> param, BufferVar<float4> guides, Float2 sample_offset) {
         auto &frame_index = param.frame_index;
         auto &vbuffer = param.visibility_buffer;
@@ -246,7 +249,9 @@ void FrameBuffer::compile_compute_geom() noexcept {
         sampler->set_seed(pixel, frame_index, 0);
 
         RayState rs = custom_generate_ray(camera.get(), ss);
-        TriangleHitVar hit = pipeline()->geometry().trace_closest(rs.ray);
+        Float hit_t = 0.f;
+        TriangleHitVar hit = trace_distance ? geometry.accel().trace_closest(rs.ray, hit_t)
+                                            : geometry.trace_closest(rs.ray);
         if (rays_.compact.size()) {
             rays_.compact.write(dispatch_id(), rs.ray);
         } else {
@@ -263,12 +268,15 @@ void FrameBuffer::compile_compute_geom() noexcept {
         if (omit_physical_motion_ && !write_guides) return;
 
         Float2 motion_vec = make_float2(0.f);
+        Float2 guide_motion = make_float2(0.f);
         Float depth_motion = 0.f;
         Float distance = 0.f;
 
         $if(hit->is_hit()) {
-            Interaction it = pipeline()->geometry().compute_surface_interaction(hit, rs.ray, true);
-            if (write_guides) distance = length(it.pos - rs.ray->origin());
+            Interaction it = geometry.compute_surface_interaction(hit, rs.ray, true);
+            if (write_guides) {
+                distance = trace_distance ? length(rs.ray->direction() * hit_t) : length(it.pos - rs.ray->origin());
+            }
             for (auto &cb : gbuffer_callbacks_) {
                 cb.lock()->compute_GBuffer(rs, it);
             }
@@ -276,6 +284,12 @@ void FrameBuffer::compile_compute_geom() noexcept {
                 Float3 previous_position = previous_surface_position(param, hit);
                 motion_vec = compute_motion_vec(camera, ss.p_film, previous_position, true);
                 depth_motion = camera->prev_linear_depth(previous_position) - camera->linear_depth(it.pos);
+                if (trace_distance) {
+                    // SDF cells share barycentrics. Anchor the guide to this ray and
+                    // carry the surface displacement to the previous frame.
+                    Float3 sample = rs.ray->origin() + rs.ray->direction() * hit_t;
+                    guide_motion = compute_motion_vec(camera, ss.p_film, sample + (previous_position - it.pos), true);
+                }
             };
         };
         if (!omit_physical_motion_) {
@@ -285,7 +299,7 @@ void FrameBuffer::compile_compute_geom() noexcept {
         if (write_guides) {
             // Preserve the denoiser's own motion/depth-difference buffers.
             // Sky rotation uses the previous eye, so translation contributes zero.
-            Float2 mv = motion_vec;
+            Float2 mv = trace_distance ? guide_motion : motion_vec;
             $if(hit->is_miss() && param.motion_history_valid != 0u) {
                 Float3 far_point = camera->prev_device_position() + 10000.f * rs.ray->direction();
                 $if(camera->prev_linear_depth(far_point) > 0.f) {
@@ -336,19 +350,20 @@ CommandBatch FrameBuffer::compute_geom(const vision::GBufferParam &param) const 
     const auto storage = screen_storage_.find(motion_guides);
     const auto guides = storage == screen_storage_.end()
         ? rt_buffer().descriptor() : storage->second.buffer.view_as<float4>().descriptor();
-    float2 offset = make_float2(0.f);
-    if (param.camera_jitter) {
+    const auto size = resolution();
+    const auto offset = [&]() -> float2 {
+        if (!param.camera_jitter) return make_float2(0.f);
         const auto i = param.frame_index;
-        // Keep the original four-phase lattice for Mob-FGSR and accumulation.
-        offset = make_float2((i & 1u) ? .25f : -.25f, ((i ^ (i >> 1u)) & 1u) ? -.25f : .25f);
 #if CORONA_ENABLE_FSR31
-        if (!enable_accumulation()) {
-            const auto jitter = papers::fsr31_jitter(i);
-            offset = make_float2(jitter[0], jitter[1]);
+        if (papers::Fsr31::supports({size.x, size.y}, enable_accumulation())) {
+            const auto [x, y] = papers::Fsr31::jitter(i);
+            return make_float2(x, y);
         }
 #endif
-    }
-    ret << compute_geom_(param, guides, offset).dispatch(resolution());
+        // Preserve the four-phase lattice for Mob-FGSR and accumulation.
+        return make_float2((i & 1u) ? .25f : -.25f, ((i ^ (i >> 1u)) & 1u) ? -.25f : .25f);
+    }();
+    ret << compute_geom_(param, guides, offset).dispatch(size);
     return ret;
 }
 

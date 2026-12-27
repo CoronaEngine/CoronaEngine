@@ -54,7 +54,6 @@ float3 SampleCurrentBackbuffer(float2 uv) {
     return bilinear(pc.tex1.y, uv * DisplaySize() - 0.5, DisplaySize()).rgb;
 }
 
-bool inside(int2 p, int2 size) { return all(p >= 0) && all(p < size); }
 uint updateField(uint slot, uint index, uint2 v) {
     uint x, y;
     heap[slot].InterlockedMax(8 * index, v.x, x);
@@ -144,15 +143,11 @@ void setupInterpolation(uint3 tid : SV_DispatchThreadID) {
     }
 }
 
-#define INTERPOLATE_PASS(name, size, pass) \
-[numthreads(8, 8, 1)] void name(uint3 tid : SV_DispatchThreadID) { \
-    if (all(int2(tid.xy) < size)) pass(int2(tid.xy)); \
-}
-INTERPOLATE_PASS(reconstructDepth, RenderSize(), reconstructPreviousDepth)
-INTERPOLATE_PASS(gameMotionField, RenderSize(), computeGameFieldMvs)
-INTERPOLATE_PASS(opticalFlowField, GetOpticalFlowSize2(), computeOpticalFlowVectorField)
-INTERPOLATE_PASS(disocclusionMask, RenderSize(), computeDisocclusionMask)
-INTERPOLATE_PASS(interpolateFrame, DisplaySize(), computeFrameinterpolation)
+FSR31_PASS(reconstructDepth, RenderSize(), reconstructPreviousDepth)
+FSR31_PASS(gameMotionField, RenderSize(), computeGameFieldMvs)
+FSR31_PASS(opticalFlowField, GetOpticalFlowSize2(), computeOpticalFlowVectorField)
+FSR31_PASS(disocclusionMask, RenderSize(), computeDisocclusionMask)
+FSR31_PASS(interpolateFrame, DisplaySize(), computeFrameinterpolation)
 [numthreads(8, 8, 1)]
 void inpaint(uint3 tid : SV_DispatchThreadID) {
     if (all(int2(tid.xy) < DisplaySize())) {

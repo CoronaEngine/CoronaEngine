@@ -61,6 +61,7 @@ uint2 ffxRemapForWaveReduction(uint lane) {
 
 int2 RenderSize() { return int2(pc.dims.xy); }
 int2 DisplaySize() { return int2(pc.a.xy); }
+bool inside(int2 p, int2 size) { return all(p >= 0) && all(p < size); }
 uint low(int2 p) { return clampedIndex(p, pc.dims.xy); }
 uint high(int2 p) { return clampedIndex(p, uint2(DisplaySize())); }
 float4 DeviceToViewSpaceTransformFactors() { return float4(pc.b.xy, pc.a.zw); }
@@ -98,4 +99,9 @@ uint mipOffset(int2 base, uint level) {
         result += size.x * size.y;
     }
     return result;
+}
+
+#define FSR31_PASS(name, size, pass) \
+[numthreads(8, 8, 1)] void name(uint3 tid : SV_DispatchThreadID) { \
+    if (all(int2(tid.xy) < size)) pass(int2(tid.xy)); \
 }
