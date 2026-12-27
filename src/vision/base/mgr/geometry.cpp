@@ -3,6 +3,9 @@
 //
 
 #include "geometry.h"
+#include "software_pose.h"
+#include <cmath>
+#include <limits>
 #include "dsl/arguments/software_scene.h"
 #include "dsl/arguments/software_clipmap.h"
 #include "dsl/arguments/software_dynamic.h"
@@ -15,11 +18,20 @@
 #include <algorithm>
 #include <cstring>
 #include <iterator>
+#include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 
 namespace vision {
 using namespace ocarina;
+
+namespace sdf {
+static thread_local std::span<const CompletedPose> current_poses;
+PoseScope::PoseScope(std::span<const CompletedPose> poses) noexcept : previous_(current_poses) {
+    current_poses = poses;
+}
+PoseScope::~PoseScope() { current_poses = previous_; }
+}// namespace sdf
 
 GeometryGpuResource::~GeometryGpuResource() {
     MaterialLut::release_scene_luts(bindless_array_);
@@ -68,6 +80,8 @@ bool same_transform(const float4x4 &a, const float4x4 &b) {
     return true;
 }
 
+#include "software_pose.inl"
+
 // Baked indices never change. The current instance table may be compacted,
 // reordered or replaced while a recorded trace still holds the old table.
 struct ClipmapScene {
@@ -90,10 +104,173 @@ struct ClipmapScene {
         HardwareBuffer vertices;
         uint64_t triangles;
         size_t slot;
+        uint bind_offset;
     };
     using PoseSlots = std::unordered_map<const Mesh *, PoseSlot>;
     std::shared_ptr<const PoseSlots> poses;
     uint64_t layout_revision{};
+    std::unordered_map<uint, BuiltPose> fields;
+
+    // GPU position bounds are already part of the completed skinning
+    // result. The ordinary writable-vertex path supplies no such hint.
+    struct Plan {
+        const ClipmapScene &old;
+        ClipmapScene &next;
+        bool refit;
+        std::unordered_map<const Mesh *, const sdf::CompletedPose *> imported;
+        std::unordered_map<uint64_t, uint> previous, shared, shapes;
+        std::vector<std::vector<uint32_t>> masks;
+        std::vector<PoseUpdate> updates;
+
+        Plan(const ClipmapScene &old, ClipmapScene &next, bool refit)
+            : old(old), next(next), refit(refit) {
+            for (const auto &item : sdf::current_poses)
+                if (item.matrices) imported.emplace(item.mesh, &item);
+            if (!refit) next.fields.clear();
+            if (imported.empty() || !refit) return;
+            for (const auto &[id, pose] : old.fields)
+                if (old.grids[id].data) previous.emplace(pose.key, id);
+        }
+
+        // reset_gpu_buffers assigns a common bind range only after exact
+        // vertex comparison. Within that layout just verify the topology.
+        [[nodiscard]] bool same_shape(const Parts &a, const Parts &b) const {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); ++i) {
+                if (a[i] == b[i]) continue;
+                const auto &x = next.poses->at(a[i]), &y = next.poses->at(b[i]);
+                const auto &t = a[i]->triangles(), &u = b[i]->triangles();
+                if (x.bind_offset != y.bind_offset || x.bind_offset == InvalidUI32 ||
+                    t.size() != u.size() || std::memcmp(t.data(), u.data(), t.size() * sizeof(Triangle)) != 0)
+                    return false;
+            }
+            return true;
+        }
+
+        bool schedule(uint id, const Mesh *mesh, std::vector<std::pair<uint, uint>> &copies, PoseUpdate &hint) {
+            next.fields.erase(id);
+            if (imported.empty() || !imported.contains(mesh)) return false;
+            std::vector<const Mesh *> parts;
+            if (next.groups[id]) parts = *next.groups[id];
+            else parts.push_back(mesh);
+            BuiltPose pose{};
+            pose.matrices = imported.at(mesh)->matrices;
+            pose.lower.fill(std::numeric_limits<float>::max());
+            pose.upper.fill(std::numeric_limits<float>::lowest());
+            for (const auto *part : parts) {
+                auto it = imported.find(part);
+                if (it == imported.end() || it->second->matrices != pose.matrices) return false;
+                const auto &update = *it->second;
+                for (uint k = 0; k < 3; ++k) {
+                    if (!(update.lower[k] <= update.upper[k]) || !std::isfinite(update.upper[k] - update.lower[k]))
+                        return false;
+                    pose.lower[k] = std::min(pose.lower[k], update.lower[k]);
+                    pose.upper[k] = std::max(pose.upper[k], update.upper[k]);
+                }
+            }
+            const BuiltPose *prior = nullptr;
+            if (refit && old.grids[id].data) {
+                const auto it = old.fields.find(id);
+                if (it != old.fields.end() && *it->second.members == parts &&
+                    it->second.matrices->size() == pose.matrices->size()) prior = &it->second;
+            }
+            if (prior) {
+                pose.shape = prior->shape;
+                pose.members = prior->members;
+            } else {
+                // A crowd usually has one bind mesh and many private vertex
+                // buffers. Build its bone-to-face lists only once per layout.
+                const auto bones = pose.matrices->size();
+                if (!next.poses) return false;
+                uint64_t key = Hash64::default_seed ^ bones;
+                for (const auto *part : parts) {
+                    const auto it = next.poses->find(part);
+                    if (it == next.poses->end()) return false;
+                    const auto &slot = it->second;
+                    key = xxh3_hash64(&slot.triangles, sizeof(slot.triangles), key ^ slot.bind_offset);
+                }
+                if (auto it = shapes.find(key); it != shapes.end()) {
+                    const auto &other = next.fields.at(it->second);
+                    if (bones == other.matrices->size() && same_shape(parts, *other.members))
+                        pose.shape = other.shape;
+                }
+                if (!pose.shape) pose.shape = PoseShape::make(parts, bones, key);
+                if (!pose.shape) return false;
+                pose.members = std::make_shared<const Parts>(std::move(parts));
+            }
+            shapes.emplace(pose.shape->key, id);
+            pose.key = pose.shape->key;
+            for (const auto &joint : pose.shape->joints) {
+                const auto &matrix = (*pose.matrices)[joint.index];
+                pose.key = xxh3_hash64(matrix.data(), sizeof(matrix), pose.key);
+            }
+            if (auto it = shared.find(pose.key); it != shared.end()) {
+                const auto &match = next.fields.at(it->second);
+                if (pose.same_pose(match)) {
+                    pose.lower = match.lower;
+                    pose.upper = match.upper;
+                    next.fields.emplace(id, std::move(pose));
+                    copies.emplace_back(id, it->second);
+                    return true;
+                }
+            }
+            if (auto it = previous.find(pose.key); it != previous.end()) {
+                const auto &match = old.fields.at(it->second);
+                if (pose.same_pose(match)) {
+                    pose.lower = match.lower;
+                    pose.upper = match.upper;
+                    next.grids[id] = old.grids[it->second];
+                    shared.emplace(pose.key, id);
+                    next.fields.emplace(id, std::move(pose));
+                    return true;
+                }
+            }
+            if (prior) {
+                if (auto motion = pose.rigid_from(*prior)) {
+                    auto &entry = next.fields.emplace(id, *prior).first->second;
+                    entry.local_motion = motion;
+                    next.grids[id] = old.grids[id];
+                    return true;
+                }
+            }
+            // Identical local poses can have different root transforms.
+            // Use the actual immutable field as the reference pose.
+            const auto peer = shapes.at(pose.shape->key);
+            if (peer != id) {
+                const auto &base = next.fields.at(peer);
+                if (auto motion = pose.rigid_from(base)) {
+                    auto &entry = next.fields.emplace(id, base).first->second;
+                    entry.members = std::move(pose.members);
+                    entry.local_motion = motion;
+                    copies.emplace_back(id, peer);
+                    return true;
+                }
+            }
+
+            hint.bounded = true;
+            if (prior && pose.mark(*prior, masks.emplace_back())) {
+                pose.lower = prior->lower;
+                pose.upper = prior->upper;
+                hint.previous = &old.grids[id];
+                hint.changed = masks.back();
+            } else {
+                // Keep a one-voxel allowance for local joint motion. The
+                // longest axis sets the scale even for flat accessories.
+                float span = 0.f;
+                for (uint k = 0; k < 3; ++k) span = std::max(span, pose.upper[k] - pose.lower[k]);
+                for (uint k = 0; k < 3; ++k) {
+                    pose.lower[k] -= span / 80.f;
+                    pose.upper[k] += span / 80.f;
+                }
+            }
+            hint.lower = pose.lower;
+            hint.upper = pose.upper;
+            shared.emplace(pose.key, id);
+            next.fields.emplace(id, std::move(pose));
+            return false;
+        }
+    };
+
 
     void bake(const std::vector<Mesh *> &meshes, const std::vector<SoftwareInstance> &entries) {
         stationary.clear();
@@ -346,12 +523,19 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
                 const auto &triangles = mesh->triangles();
                 const auto key = xxh3_hash64(triangles.data(), triangles.size() * sizeof(Triangle), Hash64::default_seed);
                 const auto vertices = mesh->vertex_buffer().view().native();
-                poses.emplace(mesh, ClipmapScene::PoseSlot{vertices, key, i});
+                const auto &offsets = data.skinning_vertex_offsets();
+                const auto bind = i < offsets.size() ? offsets[i] : InvalidUI32;
+                poses.emplace(mesh, ClipmapScene::PoseSlot{vertices, key, i, bind});
                 if (!clip.poses || !mesh->deformed_bounds() || !dirty_meshes || dirty_meshes->size() != mesh_count ||
                     (*dirty_meshes)[i]) continue;
                 auto it = clip.poses->find(mesh);
                 if (it == clip.poses->end()) continue;
                 const auto &old = it->second;
+                // A rigidly reused pose depends on a transient field-to-mesh
+                // transform. After registry edits rebuild that uncommon case
+                // from its actual, already deformed vertices.
+                auto stamp = s.clip.fields.find(uint(old.slot));
+                if (stamp != s.clip.fields.end() && stamp->second.local_motion) continue;
                 if (old.vertices == vertices && old.triangles == key && !s.clip.uploaded_keys[old.slot]) {
                     clip.grids[i] = s.clip.grids[old.slot];
                     clip.groups[i] = s.clip.groups[old.slot];
@@ -366,6 +550,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
             // A writable view can clear the fingerprint without a write.
             // Confirmed GPU writes invalidate the cached CPU key and grid.
             if (dirty || (uploaded && uploaded != clip.uploaded_keys[i])) {
+                clip.fields.erase(uint(i));
                 clip.uploaded_keys[i] = uploaded;
                 clip.grids[i] = {};
                 clip.groups[i].reset();
@@ -445,6 +630,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
                 for (auto i : actor.instances) {
                     const auto id = instances[i].mesh_id;
                     parts->push_back(meshes[id]);
+                    clip.fields.erase(id);
                     clip.grids[id] = {};
                     clip.groups[id] = parts;
                     if (i != first) actor.extra.push_back(source(id));
@@ -454,10 +640,12 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
         for (size_t id = 0; id < mesh_count; ++id) {
             if (!grouped[id] && clip.groups[id]) {
                 clip.groups[id].reset();
+                clip.fields.erase(uint(id));
                 clip.grids[id] = {};
             }
         }
         std::vector<Source> sources;
+        ClipmapScene::Plan plan{s.clip, clip, refit};
         std::vector<uint> pending;
         std::vector<bool> queued(mesh_count);
         // Newly created characters often have the same bind pose. Share only
@@ -471,6 +659,7 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
             if (clip.grids[id].data || queued[id]) continue;
             queued[id] = true;
             if (auto *actor = grouped[id]; actor && actor->instances.front() != i) {
+                clip.fields.erase(id);
                 copies.emplace_back(id, instances[actor->instances.front()].mesh_id);
                 continue;
             }
@@ -481,11 +670,14 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
                     continue;
                 }
             }
+            PoseUpdate hint{};
+            if (plan.schedule(id, meshes[id], copies, hint)) continue;
+            plan.updates.push_back(hint);
             pending.push_back(id);
             sources.push_back(source(id));
             if (grouped[id]) sources.back().parts = grouped[id]->extra;
         }
-        auto batch = ocarina::detail::build_dynamic_grids(commands, sources);
+        auto batch = ocarina::detail::update_pose_grids(commands, sources, plan.updates);
         for (size_t i = 0; i < pending.size(); ++i) clip.grids[pending[i]] = std::move(batch[i]);
         for (const auto &[id, src] : copies) clip.grids[id] = clip.grids[src];
         std::vector<ocarina::detail::DynamicInstance> dynamic;
@@ -493,7 +685,11 @@ void GeometryAccel::build(GeometryData &data, Stream &stream, const vector<bool>
             if (fixed[i] || !data.instance_mask(i)) continue;
             const auto id = instances[i].mesh_id;
             if (grouped[id] && grouped[id]->instances.front() != i) continue;
-            dynamic.push_back({clip.grids[id], ocarina::detail::checked_dimension(i), entries[i].transform});
+            auto transform = entries[i].transform;
+            if (const auto it = clip.fields.find(id); it != clip.fields.end()) {
+                if (it->second.local_motion) transform = transform * *it->second.local_motion;
+            }
+            dynamic.push_back({clip.grids[id], ocarina::detail::checked_dimension(i), transform});
             if (grouped[id]) dynamic.back().ranges = grouped[id]->ranges;
         }
         auto next = ocarina::detail::combine_dynamic(background, dynamic, commands, clip.remap);

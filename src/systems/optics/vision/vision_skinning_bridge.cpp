@@ -2,6 +2,7 @@
 #include "vision_shared_buffer.h"
 #include <core/shared_data_hub.h>
 #include "base/mgr/pipeline.h"
+#include "base/mgr/software_pose.h"
 #include "core/util/switch_profile.h"
 #include <algorithm>
 #include <bit>
@@ -282,7 +283,24 @@ bool VisionSkinningBridge::sync_geometry(::vision::Pipeline& pipeline, bool tran
         dirty_meshes.at(mesh.index()) = true;
     }
     if (instances_changed) scene.update_geometry_instances();
-    if (!upload_layout) scene.geometry().update_dynamic_geometry(stream, dirty_meshes, instances_changed);
+    // Only completed imports certify the current vertex buffer. The history
+    // palette is deliberately published later, after geometry succeeds.
+    const auto publish = [&](bool changed) {
+        std::vector<::vision::sdf::CompletedPose> poses;
+        if (pipeline.device().software_trace() && convert) {
+            poses.reserve(updates.size());
+            for (const auto& update : updates) {
+                if (update.retained) continue;
+                const auto& lo = update.pose.min_xyz;
+                const auto& hi = update.pose.max_xyz;
+                poses.push_back({update.binding->target.mesh.get(), update.pose.final_matrices,
+                                 {lo[0], lo[1], -hi[2]}, {hi[0], hi[1], -lo[2]}});
+            }
+        }
+        ::vision::sdf::PoseScope scope{poses};
+        scene.geometry().update_dynamic_geometry(stream, dirty_meshes, changed);
+    };
+    if (!upload_layout) publish(instances_changed);
     for (const auto& update : updates) {
         const auto& lo = update.pose.min_xyz;
         const auto& hi = update.pose.max_xyz;
@@ -302,7 +320,7 @@ bool VisionSkinningBridge::sync_geometry(::vision::Pipeline& pipeline, bool tran
             scene.geometry().upload(stream);
         }
         switch_profile::Scope profile{"geometry.publish_poses", "geometry"};
-        scene.geometry().update_dynamic_geometry(stream, dirty_meshes, false);
+        publish(false);
     }
     for (const auto& group : scene.groups()) {
         Box3f bounds;

@@ -894,6 +894,32 @@ struct VisionEngineSceneTest {
 
             if (mode == "--geometry-only") {
                 if (!gpu->device().software_trace() || !ocarina::detail::software_clipmap_enabled()) return;
+                // A common bone rotation can move the old field, including
+                // the Z-axis conversion at the Mechanics/Vision boundary.
+                // A subsequent scale changes its sampling density.
+                auto rotation = translated(2.f, .5f);
+                rotation[0] = rotation[10] = .8f;
+                rotation[2] = -.6f;
+                rotation[8] = .6f;
+                publish(moving, rotation);
+                system.sync_vision_dynamic_scene(system.active_vision_runtime());
+                const auto turned = sample(2.2f);
+                check(turned.x == initial.x && turned.w == 1.f && std::abs(turned.z + .35f) < 1.e-4f &&
+                      sample(2.6f).x < 0 && sample(-5.f).x == other.x,
+                      "a rotated field must retain the original actor, depth and shadow");
+                auto stretch = rotation;
+                stretch[0] *= 2.f;
+                stretch[2] *= 2.f;
+                publish(moving, stretch);
+                system.sync_vision_dynamic_scene(system.active_vision_runtime());
+                const auto wider = sample(2.6f);
+                check(wider.x == initial.x && wider.w == 1.f && std::abs(wider.z + .05f) < 1.e-4f,
+                      "a nonrigid pose must cover samples outside the rotated field");
+                publish(moving, translated(2.f, .5f));
+                system.sync_vision_dynamic_scene(system.active_vision_runtime());
+                check(sample(2.6f).x < 0 && sample(2.f).x == initial.x && sample(-5.f).x == other.x,
+                      "restoring a pose must remove the stretched field without disturbing another actor");
+
                 auto& runtime = system.active_vision_runtime();
                 check(system.sync_engine_vision_lighting(runtime, *Corona::Ecs::try_get<EnvironmentDevice>(environment)),
                       "restore engine lighting before topology changes");
