@@ -48,7 +48,16 @@
 
 // Convert the packed motion field without requiring native 16-bit arithmetic.
 uint ffxF32ToF16(float v) { return packHalf2x16(float2(v, 0.0)); }
-float2 ffxUnpackF32(uint v) { return unpackHalf2x16ToFloat(v); }
+float2 ffxUnpackF32(uint v) {
+    // Decode binary16 in 32-bit lanes. Some software Vulkan drivers emit
+    // unsupported half instructions for UnpackHalf2x16 on CPUs without F16C.
+    uint2 h = uint2(v, v >> 16);
+    uint2 magnitude = h & 0x7fffu;
+    uint2 bias = select(magnitude < 0x7c00u, 127u - 15u, 255u - 31u);
+    uint2 normal = (magnitude << 13) + (bias << 23);
+    uint2 subnormal = asuint(float2(magnitude) * (1.0 / 16777216.0));
+    return asfloat(((h & 0x8000u) << 16) | select(magnitude < 0x400u, subnormal, normal));
+}
 float3 ffxLinearFromSrgb(float3 x) {
     return select(x <= 0.04045, x / 12.92, pow((x + 0.055) / 1.055, 2.4));
 }
