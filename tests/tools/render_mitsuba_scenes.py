@@ -30,7 +30,7 @@ else:
     from finalize_experiment import finalize
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 MODES = {
     "pt2048": ("path_tracing", False, True, 2048, 0),
     "pt_reblur": ("path_tracing", True, False, 64, 32),
@@ -204,7 +204,10 @@ class Session:
 
 
 def run_scene(scene, modes, args, output):
-    from vision_frontend_probe import Frontend
+    if __package__:
+        from .vision_frontend_probe import Frontend
+    else:
+        from vision_frontend_probe import Frontend
 
     output.mkdir()
     record = {"scene_id": scene["id"], "source": str(scene["source"]), "modes": {}}

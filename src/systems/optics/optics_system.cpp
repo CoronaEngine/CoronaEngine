@@ -62,6 +62,7 @@
 #include "base/mgr/pipeline.h"
 #include "core/util/switch_profile.h"
 #include "generator/slang/slang_compiler.h"
+#include "generator/slang/software_trace_config.h"
 #include "base/mgr/scene.h"
 #include "base/scattering/material.h"
 #include "base/sensor/frame_buffer.h"
@@ -691,7 +692,7 @@ struct OpticsSystem::VisionPipelineRuntime {
         material_bindings = std::move(result.material_bindings);
         instance_transforms = std::move(result.transforms);
         maskable_optics.clear();
-        if (!pipeline->device().software_trace()) {
+        if (!pipeline->device().software_trace() || ocarina::detail::software_clipmap_enabled()) {
             for (const auto& binding : instance_transforms)
                 if (binding.optics) maskable_optics.insert(binding.optics);
         } else {
@@ -1884,8 +1885,10 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
                     const auto& vbuf = mesh_dev.vertexBuffer
                                            ? mesh_dev.vertexBuffer
                                            : mesh_dev.vertexStorageBuffer;
-                    mix(mesh_dev.deferred_draw ? mesh_dev.vertex_count
-                                               : static_cast<std::size_t>(vbuf.getElementCount()));
+                    // A mesh slot may be visible one tick before its first
+                    // buffer is published. Empty handles have no metadata.
+                    mix(mesh_dev.deferred_draw ? mesh_dev.vertex_count :
+                        vbuf ? static_cast<std::size_t>(vbuf.getElementCount()) : 0u);
                 }
 
                 // The per-frame instance upload handles matrix changes. A different
@@ -1904,7 +1907,66 @@ std::size_t OpticsSystem::compute_vision_scene_signature(const SceneDevice* lock
     return sig;
 }
 
+namespace {
+// Only a nonempty, opaque scene with the same ordered registry objects
+// can keep the compiled programs. Do not retain materials here: the scene
+// registry uses the last strong reference to retire unused entries.
+struct PublishedShading {
+    std::vector<std::weak_ptr<::vision::Material>> materials;
+    std::vector<::vision::TLight> lights;
+    struct GroupBounds {
+        ::vision::Box3f stationary;
+        ::vision::Box3f previous;
+    };
+    std::vector<GroupBounds> bounds;
+
+    static ::vision::Box3f stationary_bounds(const ::vision::ShapeGroup& group) {
+        ::vision::Box3f box;
+        group.for_each([&](const std::shared_ptr<const ::vision::ShapeInstance>& instance, unsigned) {
+            if (instance->visible() && !instance->mesh()->deformable()) box.extend(instance->aabb);
+        });
+        return box;
+    }
+
+    void capture(::vision::Scene& scene) {
+        if (scene.process_mediums() || scene.instances().empty() ||
+            scene.geometry().accel().mesh_num() != scene.instances().size()) return;
+        for (const auto& material : scene.materials()) {
+            if (material->parameters().alpha_masked) return;
+        }
+        materials.assign(scene.materials().begin(), scene.materials().end());
+        const auto& current = scene.light_manager().lights();
+        lights.assign(current.begin(), current.end());
+        for (const auto& group : scene.groups()) bounds.push_back({stationary_bounds(*group), group->aabb});
+    }
+
+    bool matches(::vision::Scene& scene) const {
+        if (materials.empty() || scene.instances().empty() || scene.process_mediums()) return false;
+        const auto& current = scene.light_manager().lights();
+        return std::equal(materials.begin(), materials.end(), scene.materials().begin(), scene.materials().end(),
+                          [](const auto& old, const auto& next) { return old.lock() == next; }) &&
+               std::equal(lights.begin(), lights.end(), current.begin(), current.end(),
+                          [](const auto& old, const auto& next) { return old.get() == next.get(); });
+    }
+
+    void restore_animation_bounds(::vision::Scene& scene) const {
+        // Keep the same conservative envelope used between pose ticks. The
+        // bridge grows it if a new character actually moves beyond it.
+        if (scene.groups().size() != bounds.size()) return;
+        for (size_t i = 0; i < bounds.size(); ++i) {
+            const auto& fixed = bounds[i].stationary;
+            if (fixed.empty()) continue;
+            auto& group = *scene.groups()[i];
+            const auto next = stationary_bounds(group);
+            if (ocarina::all(fixed.lower == next.lower) && ocarina::all(fixed.upper == next.upper))
+                group.aabb = bounds[i].previous;
+        }
+    }
+};
+}  // namespace
+
 Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRuntime& runtime) {
+    ocarina::switch_profile::Scope profile{"geometry.rebuild", "geometry"};
     Vision::VisionBuildResult result;
     auto& pipeline = runtime.pipeline;
     if (!pipeline) return result;
@@ -1913,6 +1975,10 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         runtime.wait_for_geometry_users();
         pipeline->activate_view_context(0u);
         auto& scene = pipeline->scene();
+        PublishedShading published;
+        if (runtime.engine_geometry_available && !runtime.authored_media && pipeline->device().software_trace() &&
+            ocarina::detail::software_clipmap_enabled())
+            published.capture(scene);
         result = Vision::build_vision_geometry(scene, runtime.authored_media.get(),
                                                runtime.engine_geometry_available ? &runtime.material_bindings : nullptr);
         if (!result.complete()) return result;
@@ -1920,16 +1986,22 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
             sync_logical_instances_from_pipeline_scene(*runtime.scene_resource, scene);
         }
 
-        // Rebind the engine's infinite lighting after a complete topology
-        // replacement; light buffers/sampler state must be prepared together.
         const auto env = engine_vision_environment();
-        Vision::setup_vision_lights(*pipeline, env);
-        runtime.engine_lighting = Vision::make_vision_lighting_state(env);
-
-        // Keep framebuffer/sensor allocations intact during topology changes.
-        // Forcing geometry_changed refreshes every view's light tables, uploads
-        // both bindless arrays, then recompiles all consumers of the final data.
-        scene.prepare();
+        const auto lighting = Vision::make_vision_lighting_state(env);
+        const bool geometry_only = !result.materials_only && runtime.engine_lighting == lighting && published.matches(scene);
+        if (geometry_only) {
+            // The material and light data are still live. Mesh and instance
+            // buffers are replaced in their registered bindless slots, and
+            // GeometryAccel publishes behind the same captured scene slot.
+            scene.register_instance_meshes();
+            scene.tidy_up();
+            scene.fill_instances();
+        } else {
+            Vision::setup_vision_lights(*pipeline, env);
+            runtime.engine_lighting = lighting;
+            scene.prepare();
+        }
+        const bool publish_poses = geometry_only && !result.skinned_meshes.empty();
         if (result.materials_only) {
             // Material and light indices are finalized by prepare(). Refresh
             // their instance bindings without replacing any mesh or AS storage.
@@ -1938,9 +2010,32 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
             pipeline->refresh_world_bounds_dependents(true);
         } else {
             if (runtime.scene_resource) runtime.scene_resource->mark_transforms_changed();
-            pipeline->prepare_geometry(true);
+            if (publish_poses) {
+                ocarina::switch_profile::Scope prepare{"geometry.prepare", "geometry"};
+                // Bind-pose bounds can be far outside the actual scene. Let
+                // the bridge consume any existing poses and publish the final
+                // group bounds before refreshing infinite lighting, once.
+                auto& geometry = scene.geometry();
+                scene.update_geometry_instances();
+                geometry.reset_device_buffer();
+                // Defer uploads until the bridge knows which vertices
+                // already have completed poses on the device.
+            } else {
+                pipeline->prepare_geometry(!geometry_only);
+            }
         }
+        // Keep the old bridge alive until its unchanged output targets have
+        // been matched to the new layout. Only the same scene can reuse them.
+        auto previous = publish_poses && runtime.skinning_ready ? std::move(runtime.skinning) : nullptr;
         runtime.bind_dynamic_geometry(result);
+        if (publish_poses) {
+            published.restore_animation_bounds(scene);
+            runtime.skinning->sync_geometry(*pipeline, false, false, true, previous.get());
+        }
+        if (geometry_only) {
+            pipeline->invalidate_view_context(0u);
+            pipeline->invalidate_all_view_contexts();
+        }
         if (runtime.scene_resource && !result.materials_only) {
             runtime.scene_resource->mark_scene_gpu_transforms_uploaded();
             runtime.scene_gpu_transform_version =

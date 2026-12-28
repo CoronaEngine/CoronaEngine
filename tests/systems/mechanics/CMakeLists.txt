@@ -27,3 +27,14 @@ target_link_libraries(corona_gpu_submission_batch_tests PRIVATE corona-gpu-runti
 horizon_install_runtime_deps(corona_gpu_submission_batch_tests)
 horizon_install_vulkan_runtime(corona_gpu_submission_batch_tests)
 add_test(NAME GpuSubmissionBatchTests COMMAND corona_gpu_submission_batch_tests)
+
+add_executable(corona_gpu_collision_instance_tests test_gpu_collision_instances.cpp)
+target_include_directories(corona_gpu_collision_instance_tests PRIVATE
+    ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src
+    ${PROJECT_SOURCE_DIR}/src/systems/mechanics)
+target_link_libraries(corona_gpu_collision_instance_tests PRIVATE
+    corona::engine corona_mechanics_system corona-gpu-runtime corona::resource::manager)
+horizon_install_runtime_deps(corona_gpu_collision_instance_tests)
+horizon_install_vulkan_runtime(corona_gpu_collision_instance_tests)
+add_test(NAME GpuCollisionInstanceTests COMMAND corona_gpu_collision_instance_tests)
+set_tests_properties(GpuCollisionInstanceTests PROPERTIES RUN_SERIAL TRUE TIMEOUT 180)

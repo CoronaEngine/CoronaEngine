@@ -11,6 +11,7 @@
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -110,6 +111,30 @@ struct TransformKernel {
                 std::uint32_t base, std::uint32_t stride, const GpuCollisionPipeline::Matrix& matrix) {
         pipeline.record(stream, count, source, destination, count, base, stride,
                         column(matrix, 0), column(matrix, 4), column(matrix, 8), column(matrix, 12));
+    }
+};
+
+// Each row has one packed skin input and a separate actor's collision
+// positions. A segment's transform and placement are shared across rows.
+struct SkinSegmentKernel {
+    MechanicsKernel<ocarina::BindlessArray, std::uint32_t, std::uint32_t,
+                    ocarina::float4, ocarina::float4, ocarina::float4, ocarina::float4> pipeline;
+    SkinSegmentKernel() {
+        pipeline.compile("mechanics-skin-segments", [](
+            ocarina::BindlessArrayVar buffers, Uint width, Uint base,
+            Float4 x, Float4 y, Float4 z, Float4 translation) {
+            const Uint tid = dispatch_id();
+            const Uint row = tid / width;
+            const Uint v = tid - row * width;
+            auto source = buffers.buffer_var<ocarina::float4>(row * 2u);
+            auto destination = buffers.buffer_var<float>(row * 2u + 1u);
+            const Float4 p = source.read(v * 2u);
+            const auto w = transform_vector({p.x, p.y, p.z}, x, y, z);
+            const Uint o = (v + base) * 3u;
+            destination.write(o, w.x + translation.x);
+            destination.write(o + 1u, w.y + translation.y);
+            destination.write(o + 2u, w.z + translation.z);
+        });
     }
 };
 
@@ -734,23 +759,33 @@ struct ReduceKernel {
     }
 };
 
-struct Mesh {
+struct MeshLayout {
+    std::uint32_t vertices{}, triangles{}, node_count{};
+    std::uint32_t ground_walkers{1};
+    HardwareBuffer indices, nodes, leaves, order;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
+    bool closed{};
+    float winding{1.0f};
+};
+using Uploads = std::vector<std::pair<HardwareBuffer, HardwareBuffer>>;
+struct ModelBinding : MeshLayout {
+    HardwareBuffer bind_positions;
+    Uploads uploads;
+};
+struct Mesh : MeshLayout {
+    explicit Mesh(const MeshLayout& layout) : MeshLayout(layout) {}
+    std::shared_ptr<ModelBinding> binding;
     std::uint64_t revision{};
     std::uint64_t shape_version{};
     std::uint64_t snapshot_shape_version{};
-    std::uint32_t vertices{}, triangles{}, node_count{};
-    std::uint32_t ground_walkers{1};
-    HardwareBuffer local, previous, world, indices, nodes, leaves, order, bounds;
+    HardwareBuffer local, previous, world, bounds;
     HardwareBuffer ground_snapshot, ground_world, ground_bounds;
-    std::vector<std::pair<HardwareBuffer, HardwareBuffer>> uploads;
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> levels;
-    std::vector<GpuCollisionPipeline::VertexSource> sources, completed_sources;
+    Uploads uploads;
+    std::vector<GpuCollisionPipeline::VertexSource> completed_sources;
     GpuCollisionPipeline::Matrix prepared_matrix{}, ground_prepared_matrix{};
-    bool world_valid{}, tree_valid{}, pose_initialized{}, pending_pose{};
+    bool world_valid{}, tree_valid{}, pose_initialized{};
     bool snapshot_valid{}, ground_world_valid{}, ground_tree_valid{};
     float pose_dt{};
-    bool closed{};
-    float winding{1.0f};
 };
 struct Scratch {
     HardwareBuffer data[2], readback;
@@ -777,6 +812,7 @@ void validate_point(const GpuCollisionPipeline::Point& point) {
 struct GpuCollisionPipeline::Impl {
     Gpu::Queue executor;
     TransformKernel transform;
+    SkinSegmentKernel skin_segments;
     RefitKernel refit;
     ContactKernel contact;
     SurfaceContactKernel surface_contact;
@@ -789,6 +825,7 @@ struct GpuCollisionPipeline::Impl {
     HardwareBuffer motion_state, motion_contact, motion_callback;
     ReduceKernel reduce_contact{Reduction::Contact}, reduce_vertex{Reduction::Vertex}, reduce_ground{Reduction::Ground};
     std::unordered_map<std::uint64_t, std::unique_ptr<Mesh>> meshes;
+    std::unordered_map<std::uint64_t, std::weak_ptr<ModelBinding>> models;
     struct CachedContact {
         Pair pair;
         std::uint64_t shape_a{}, shape_b{};
@@ -894,33 +931,86 @@ struct GpuCollisionPipeline::Impl {
         poisoned = false;
         clear_scratch();
     }
-    void prepare(auto& stream, const Instance& instance, bool tree, bool world = true) {
-        auto& m = mesh(instance.key);
-        for (const auto& [src, dst] : m.uploads) {
+    void record_uploads(auto& stream, Uploads& uploads) {
+        for (const auto& [src, dst] : uploads) {
             const auto bytes = dst.getElementCount() * dst.getElementSize();
             GpuPerformance::record_upload(bytes);
             stream << src.copyTo(dst, 0, 0, bytes);
+            in_flight_uploads.push_back(src);
         }
-        // Move staging into the batch lifetime; repeated prepare must not replay
-        // bind uploads after skin import. Recording failures poison the backend.
-        auto staged = std::move(m.uploads);
-        m.uploads.clear();
-        for (auto& pair : staged) in_flight_uploads.push_back(std::move(pair.first));
-        if (m.pending_pose) {
+        uploads.clear();
+    }
+    // Full, ordered poses can reuse the history allocation as the new
+    // destination. Partial or overlapping updates must keep the untouched
+    // vertices and retain their ordered write semantics.
+    void capture_poses(auto& stream, std::span<const VertexUpdate* const> changed) {
+        using Segment = std::tuple<std::uint32_t, std::uint32_t, Matrix>;
+        std::map<Segment, ocarina::BindlessArray> runs;
+        auto record = [&](const Segment& segment, const ocarina::BindlessArray& rows) {
+            const auto& [width, base, matrix] = segment;
+            const auto count = width * (rows.buffer_num() / 2u);
+            skin_segments.pipeline.record(stream, count, rows, width, base, column(matrix, 0),
+                                          column(matrix, 4), column(matrix, 8), column(matrix, 12));
+        };
+        for (auto* entry : changed) {
+            auto& m = mesh(entry->key);
+            m.pose_dt = entry->pose_dt;
             m.shape_version = ++next_shape_version;
-            const auto bytes = m.local.getElementCount() * m.local.getElementSize();
-            GpuPerformance::record_device_copy(bytes);
-            if (m.pose_initialized) stream << m.local.copyTo(m.previous, 0, 0, bytes);
-            for (const auto& s : m.sources) {
-                transform.record(stream, s.vertex_count, s.buffer, m.local, s.vertex_base, 8u, s.transform);
+            std::uint32_t end = 0;
+            bool ordered = true;
+            for (const auto& s : entry->sources) {
+                if (s.vertex_base != end || !s.vertex_count) {
+                    ordered = false;
+                    break;
+                }
+                end += s.vertex_count;
             }
-            if (!m.pose_initialized) stream << m.local.copyTo(m.previous, 0, 0, bytes);
-            m.pose_initialized = true;
-            m.pending_pose = false;
-            m.sources.clear();
-            m.world_valid = false;
-            m.tree_valid = false;
+            const bool complete = ordered && end == m.vertices;
+            record_uploads(stream, m.binding->uploads);
+            if (complete) {
+                m.uploads.clear();
+                if (m.pose_initialized) std::swap(m.local, m.previous);
+            } else {
+                record_uploads(stream, m.uploads);
+                if (m.pose_initialized) {
+                    const auto bytes = std::size_t(m.vertices) * 3u * sizeof(float);
+                    GpuPerformance::record_device_copy(bytes);
+                    stream << m.local.copyTo(m.previous, 0, 0, bytes);
+                }
+            }
+            for (const auto& s : entry->sources) {
+                if (!complete || changed.size() < 2) {
+                    transform.record(stream, s.vertex_count, s.buffer, m.local, s.vertex_base, 8u, s.transform);
+                    continue;
+                }
+                auto it = runs.try_emplace(Segment{s.vertex_count, s.vertex_base, s.transform}).first;
+                auto& rows = it->second;
+                rows.emplace(s.buffer);
+                rows.emplace(m.local);
+                if (rows.buffer_num() / 2u >= std::min(128u, UINT32_MAX / s.vertex_count)) {
+                    record(it->first, rows);
+                    runs.erase(it);
+                }
+            }
+            m.world_valid = m.tree_valid = false;
         }
+        for (const auto& [segment, rows] : runs) record(segment, rows);
+        for (auto* entry : changed) {
+            auto& m = mesh(entry->key);
+            if (m.pose_initialized) continue;
+            const auto bytes = std::size_t(m.vertices) * 3u * sizeof(float);
+            GpuPerformance::record_device_copy(bytes);
+            stream << m.local.copyTo(m.previous, 0, 0, bytes);
+            m.pose_initialized = true;
+        }
+    }
+    void prepare(auto& stream, const Instance& instance, bool tree, bool world = true) {
+        auto& m = mesh(instance.key);
+        // The first consumer submits the shared topology, even if the
+        // original instance was removed before doing any work.
+        record_uploads(stream, m.binding->uploads);
+        record_uploads(stream, m.uploads);
+
         if (!world) return;
         if (!m.world_valid || m.prepared_matrix != instance.transform) {
             transform.record(stream, m.vertices, m.local, m.world, 0u, 3u, instance.transform);
@@ -982,16 +1072,11 @@ struct GpuCollisionPipeline::Impl {
 GpuCollisionPipeline::GpuCollisionPipeline() : impl_(std::make_unique<Impl>()) {}
 GpuCollisionPipeline::~GpuCollisionPipeline() = default;
 
-void GpuCollisionPipeline::set_mesh(std::uint64_t key, std::uint64_t revision,
-                                    const MechanicsInternal::CollisionMesh& input, const MechanicsInternal::TriangleOctree& tree) {
-    GpuPerformance::Scope performance{"collision.set_mesh"};
-    impl_->usable();
-    if (auto it = impl_->meshes.find(key); it != impl_->meshes.end() && it->second->revision == revision) return;
+static std::shared_ptr<ModelBinding> build_binding(const MechanicsInternal::CollisionMesh& input,
+                                                   const MechanicsInternal::TriangleOctree& tree) {
     if (input.vertices.empty() || input.vertices.size() > max_items || input.triangles.size() > max_items || tree.nodes.size() > max_items)
         throw std::invalid_argument("GPU collision mesh exceeds supported dispatch size or has no vertices");
-    auto m = std::make_unique<Mesh>();
-    m->revision = revision;
-    m->shape_version = ++impl_->next_shape_version;
+    auto m = std::make_shared<ModelBinding>();
     m->vertices = static_cast<std::uint32_t>(input.vertices.size());
     m->triangles = static_cast<std::uint32_t>(input.triangles.size());
     m->node_count = static_cast<std::uint32_t>(tree.nodes.size());
@@ -1099,13 +1184,44 @@ void GpuCollisionPipeline::set_mesh(std::uint64_t key, std::uint64_t revision,
         m->levels.emplace_back(static_cast<std::uint32_t>(order.size()), static_cast<std::uint32_t>(it->size()));
         order.insert(order.end(), it->begin(), it->end());
     }
-    auto init = [&](auto& target, const auto& data) {target=buffer(std::max<std::size_t>(data.size(),1u));if(!data.empty())m->uploads.emplace_back(upload(data),target); };
-    init(m->local, positions);
-    init(m->previous, positions);
+    auto init = [&](auto& target, const auto& data) {
+        target = buffer(data.size());
+        if (!data.empty()) m->uploads.emplace_back(upload(data), target);
+    };
+    m->bind_positions = upload(positions);
     init(m->indices, indices);
     init(m->nodes, nodes);
     init(m->leaves, tree.leaf_tris);
     init(m->order, order);
+    return m;
+}
+void GpuCollisionPipeline::set_mesh(std::uint64_t key, std::uint64_t revision,
+                                    const MechanicsInternal::CollisionMesh& input, const MechanicsInternal::TriangleOctree& tree) {
+    set_mesh_impl(key, revision, input, tree, false);
+}
+void GpuCollisionPipeline::set_mesh_impl(std::uint64_t key, std::uint64_t revision,
+                                         const MechanicsInternal::CollisionMesh& input,
+                                         const MechanicsInternal::TriangleOctree& tree, bool share_model) {
+    GpuPerformance::Scope performance{"collision.set_mesh"};
+    impl_->usable();
+    if (contains(key, revision)) return;
+    std::shared_ptr<ModelBinding> binding;
+    if (share_model) binding = impl_->models[revision].lock();
+    if (!binding) {
+        binding = build_binding(input, tree);
+        if (share_model) impl_->models[revision] = binding;
+    }
+    auto m = std::make_unique<Mesh>(*binding);
+    m->binding = binding;
+    m->revision = revision;
+    m->shape_version = ++impl_->next_shape_version;
+    // Position history, deformed bounds and contact state belong to the
+    // actor. Only initialization reads the immutable bind-pose staging.
+    m->local = buffer(std::size_t(m->vertices) * 3u);
+    m->previous = buffer(std::size_t(m->vertices) * 3u);
+    m->uploads.emplace_back(binding->bind_positions, m->local);
+    m->uploads.emplace_back(binding->bind_positions, m->previous);
+    if (!share_model) binding->bind_positions = {};
     m->world = buffer(std::size_t(m->vertices) * 3u);
     m->bounds = buffer(std::size_t(m->node_count) * bounds_size);
     impl_->meshes[key] = std::move(m);
@@ -1125,7 +1241,7 @@ void GpuCollisionPipeline::prepare_instances(std::span<const Instance> instances
         const auto& m = impl_->mesh(instance.key);
         for (float value : instance.transform)
             if (!std::isfinite(value)) throw std::invalid_argument("Invalid GPU collision transform");
-        needs_prepare |= !m.uploads.empty() || m.pending_pose || !m.world_valid ||
+        needs_prepare |= !m.uploads.empty() || !m.world_valid ||
             !m.tree_valid || m.prepared_matrix != instance.transform;
     }
     if (!needs_prepare) return;
@@ -1154,7 +1270,6 @@ void GpuCollisionPipeline::update_vertices(std::span<const VertexUpdate> updates
         auto& m = impl_->mesh(update.key);
         if (!keys.insert(update.key).second) throw std::invalid_argument("Duplicate GPU collision vertex update");
         if (!std::isfinite(update.pose_dt) || update.pose_dt < 0.0f) throw std::invalid_argument("Invalid GPU collision pose time");
-        if (m.pending_pose) throw std::logic_error("GPU collision pose must be consumed before another update");
         for (const auto& s : update.sources) {
             if (!s.buffer || std::uint64_t(s.vertex_base) + s.vertex_count > m.vertices || s.buffer.getElementCount() * s.buffer.getElementSize() < std::uint64_t(s.vertex_count) * 32u)
                 throw std::invalid_argument("Invalid GPU collision skin source");
@@ -1185,19 +1300,7 @@ void GpuCollisionPipeline::update_vertices(std::span<const VertexUpdate> updates
     // tick, including when physics is paused. This is a device-only transfer.
     Impl::Recording recording{*impl_};
     auto stream = impl_->executor.stream();
-    Instance instance{};
-    instance.transform[0] = instance.transform[5] = instance.transform[10] = instance.transform[15] = 1.0f;
-    for (const auto* entry : changed) {
-        const auto& update = *entry;
-        auto& m = impl_->mesh(update.key);
-        m.sources.assign(update.sources.begin(), update.sources.end());
-        m.pose_dt = update.pose_dt;
-        m.pending_pose = true;
-        instance.key = update.key;
-        // The consumer will transform directly to the actual instance pose.
-        // Transforming to identity here only invalidates a useful world cache.
-        impl_->prepare(stream, instance, false, false);
-    }
+    impl_->capture_poses(stream, changed);
     impl_->finish(stream, wait_for_completion);
     impl_->in_flight_uploads.clear();
     for (const auto* update : changed)
@@ -1215,7 +1318,7 @@ void GpuCollisionPipeline::snapshot_ground(std::span<const std::uint64_t> keys) 
     for (auto key : keys) {
         const auto& m = impl_->mesh(key);
         if (seen.insert(key).second &&
-            (!m.snapshot_valid || m.pending_pose || m.snapshot_shape_version != m.shape_version))
+            (!m.snapshot_valid || m.snapshot_shape_version != m.shape_version))
             changed.push_back(key);
     }
     if (changed.empty()) return;
@@ -1530,6 +1633,7 @@ void GpuCollisionPipeline::retain(std::span<const std::uint64_t> keys) {
     impl_->usable();
     const std::unordered_set<std::uint64_t> active(keys.begin(), keys.end());
     std::erase_if(impl_->meshes, [&](const auto& entry) { return !active.contains(entry.first); });
+    std::erase_if(impl_->models, [](const auto& entry) { return entry.second.expired(); });
     std::erase_if(impl_->contact_cache, [&](const auto& entry) {
         return !active.contains(entry.first.first) || !active.contains(entry.first.second);
     });

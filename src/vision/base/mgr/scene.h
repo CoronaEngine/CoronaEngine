@@ -17,6 +17,7 @@
 #include "image_pool.h"
 #include <cstdint>
 #include <functional>
+#include <optional>
 
 namespace vision {
 
@@ -80,6 +81,9 @@ private:
     vector<SP<ShapeGroup>> groups_;
     vector<SP<ShapeInstance>> instances_;
     float min_radius_{};
+    // A motion envelope belongs to the shared scene, like the light table.
+    // It never replaces the AABBs used by geometry or tracing.
+    std::optional<float4> motion_sphere_;
     bool initialized_{false};
 
     friend class Scene;
@@ -91,6 +95,8 @@ private:
     TrackedPolymorphic<TSensor> sensors_{};
     TSensor *sensor_override_{nullptr};
     friend class Pipeline;
+
+    bool retain_motion_sphere(float3 center, float radius) noexcept;
 
 public:
     Scene() = default;
@@ -106,7 +112,10 @@ public:
     }
     [[nodiscard]] bool is_initialized() const noexcept { return data_->initialized_; }
     void init(const SceneDesc &scene_desc);
-    void set_min_radius(float min_radius) noexcept { data_->min_radius_ = min_radius; }
+    void set_min_radius(float min_radius) noexcept {
+        if (data_->min_radius_ != min_radius) data_->motion_sphere_.reset();
+        data_->min_radius_ = min_radius;
+    }
     void prepare() noexcept;
     VS_TRACK_CHANGES(DirtyTrackable, sensors_, data_->light_manager_, data_->material_registry_, data_->medium_registry_)
 
@@ -173,9 +182,11 @@ public:
     // World bounds
     bool recompute_world_bounds() noexcept;
     [[nodiscard]] float3 world_center() const noexcept {
+        if (data_->motion_sphere_) return data_->motion_sphere_->xyz();
         return data_->aabb_.empty() ? make_float3(0.f) : data_->aabb_.center();
     }
     [[nodiscard]] float world_radius() const noexcept {
+        if (data_->motion_sphere_) return data_->motion_sphere_->w;
         return ocarina::max(data_->aabb_.empty() ? 0.f : data_->aabb_.radius(), data_->min_radius_);
     }
     [[nodiscard]] float world_diameter() const noexcept { return world_radius() * 2; }

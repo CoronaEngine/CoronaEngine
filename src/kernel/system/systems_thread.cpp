@@ -47,6 +47,7 @@ double to_ms(Clock::duration d) {
 
 SystemsThread::SystemsThread(SystemsThreadConfig config)
     : config_(std::move(config)),
+      parallel_(config_.worker_threads),
       tick_rate_(config_.tick_rate) {
     systems_.reserve(config_.nodes.size());
 #ifdef _WIN32
@@ -141,6 +142,7 @@ bool SystemsThread::start() {
         // 不自动驱动：保留手动 run_once() 模式（例如编辑器里逐帧调试）
         return false;
     }
+    parallel_.start();
 
     {
         std::lock_guard lock{state_mutex_};

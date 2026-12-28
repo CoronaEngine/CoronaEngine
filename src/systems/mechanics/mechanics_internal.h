@@ -258,7 +258,7 @@ inline ktm::fvec3 world_inertia_inv_apply(const ktm::fmat3x3& R_body_to_world,
 // 本帧单个 mechanics 物体的碰撞/渲染用几何缓存
 struct MechanicsWorldAABB {
     EntityId handle;               // mechanics 设备句柄键
-    EntityId geom_handle = 0;      // geometry actor 句柄（skinned_collision_cache 的键）
+    EntityId geom_handle = 0;      // GPU 上实例姿态的键
     EntityId transform_handle;     // 几何上的 ModelTransform 句柄
     ktm::fvec3 min_world;                // 世界 AABB 最小角
     ktm::fvec3 max_world;                // 世界 AABB 最大角
@@ -269,7 +269,7 @@ struct MechanicsWorldAABB {
     ktm::fmat3x3 rot_body_to_world{};    // 由预测四元数得到的旋转矩阵
     ktm::fvec3 inertia_inv_body{};       // 体坐标 (1/Ix,1/Iy,1/Iz)
     std::uint64_t model_id = 0;          // 对应的模型资源ID（用于碰撞网格查找）
-    bool is_skinned = false;             // 蒙皮物体：碰撞网格由 skinned_collision_cache 提供（仅拓扑元数据，顶点驻留 GPU）
+    bool is_skinned = false;             // 蒙皮物体共享绑定姿态拓扑，变形顶点独立驻留 GPU
 };
 
 // 碰撞对哈希（用于 unordered_set 去重）
@@ -1061,10 +1061,8 @@ struct MechanicsSystem::Impl {
     std::unordered_map<std::uintptr_t, MechanicsInternal::BodyRuntimeState> bodies;
     std::unordered_map<std::uint64_t, MechanicsInternal::CollisionMesh> collision_mesh_cache;
 
-    // Per-instance immutable bind geometry/topology; deformed positions remain on GPU.
-    std::unordered_map<std::uintptr_t, MechanicsInternal::CollisionMesh> skinned_collision_cache;
+    // A pose is usable only while the geometry still references this model.
     std::unordered_map<std::uintptr_t, std::uint64_t> skinned_collision_model_ids;
-
 
     // 阶段 2：TriangleOctree 缓存（键：model_id，绑定姿态建一次）
     std::unordered_map<std::uint64_t, MechanicsInternal::TriangleOctree> triangle_octree_cache;
@@ -1074,10 +1072,6 @@ struct MechanicsSystem::Impl {
     std::unordered_map<std::uintptr_t, std::uintptr_t> ik_geometry_scenes;
     std::unordered_map<std::uintptr_t, std::uintptr_t> ik_geometry_actors;
     std::unordered_map<std::uintptr_t, float> ik_scene_floors;
-
-    // 阶段 4：蒙皮物体 TriangleOctree（键：geom_handle，拓扑固定，GPU 每子步 refit）
-    std::unordered_map<std::uintptr_t, MechanicsInternal::TriangleOctree> skinned_octree_cache;
-
 
     // Reuse an impulse only while the contact feature/normal/point still match.
     // std::map 用 std::pair 的默认 operator< 排序，无需自定义 hasher，避免跨命名空间的模板参数解析问题
@@ -1121,14 +1115,12 @@ struct MechanicsSystem::Impl {
         prev_active_collisions.clear();
         bodies.clear();
         collision_mesh_cache.clear();
-        skinned_collision_cache.clear();
         skinned_collision_model_ids.clear();
         triangle_octree_cache.clear();
         foot_ground_cache.clear();
         ik_geometry_scenes.clear();
         ik_geometry_actors.clear();
         ik_scene_floors.clear();
-        skinned_octree_cache.clear();
         warm_start_cache.clear();          // E2 跨子步 warm start
         global_simulation_time = 0.0f;
         time_accumulator = 0.0f;

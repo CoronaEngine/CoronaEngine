@@ -11,6 +11,7 @@
 #include "kernel/event/i_event_stream.h"
 #include "kernel/system/i_system_context.h"
 #include "kernel/system/i_system_manager.h"
+#include "kernel/system/frame_parallel.h"
 #include "kernel/system/system_base.h"
 #include "kernel/system/systems_thread.h"
 
@@ -40,6 +41,12 @@ class SystemContext : public ISystemContext {
         return main_thread_frame_number_;
     }
 
+    FrameParallel* frame_parallel() override { return frame_parallel_; }
+
+    void set_frame_parallel(FrameParallel* frame_parallel) {
+        frame_parallel_ = frame_parallel;
+    }
+
     void update_frame_info(float delta_time, uint64_t frame_number) {
         main_thread_delta_time_ = delta_time;
         main_thread_frame_number_ = frame_number;
@@ -49,6 +56,7 @@ class SystemContext : public ISystemContext {
     ISystemManager* system_manager_;
     float main_thread_delta_time_;
     uint64_t main_thread_frame_number_;
+    FrameParallel* frame_parallel_{nullptr};
 };
 
 class SystemManager : public ISystemManager {
@@ -264,6 +272,7 @@ class SystemManager : public ISystemManager {
     bool configure_dag(const SystemDagConfig& config, std::string* error) override {
         std::lock_guard<std::mutex> lock(mutex_);
 
+        context_->set_frame_parallel(nullptr);
         dag_.reset();
         dag_config_ = config;
         dag_system_names_.clear();
@@ -276,6 +285,7 @@ class SystemManager : public ISystemManager {
         SystemsThreadConfig thread_config;
         thread_config.tick_rate = config.tick_rate;
         thread_config.publish_tick = config.publish_tick;
+        thread_config.worker_threads = config.worker_threads;
         thread_config.nodes.reserve(config.nodes.size());
 
         for (const auto& node : config.nodes) {
@@ -313,6 +323,7 @@ class SystemManager : public ISystemManager {
         if (!dag->prepare(error)) {
             return false;
         }
+        context_->set_frame_parallel(dag->parallel());
         dag_ = std::move(dag);
         return true;
     }

@@ -2,11 +2,11 @@
 .SYNOPSIS
 Downloads every Mitsuba ZIP linked from Benedikt Bitterli's resource page.
 .EXAMPLE
-Double-click tools\download_mitsuba_scenes.cmd.
+Double-click tests\tools\download_mitsuba_scenes.cmd.
 .EXAMPLE
-.\tools\download_mitsuba_scenes.ps1 -ListOnly
+.\tests\tools\download_mitsuba_scenes.ps1 -ListOnly
 .EXAMPLE
-.\tools\download_mitsuba_scenes.ps1 -DestinationDirectory D:\Scenes\Mitsuba
+.\tests\tools\download_mitsuba_scenes.ps1 -DestinationDirectory D:\Scenes\Mitsuba
 #>
 [CmdletBinding()]
 param(
@@ -104,7 +104,8 @@ function Invoke-MitsubaSceneDownloads {
 if ($MyInvocation.InvocationName -ne '.') {
     try {
         if (-not $DestinationDirectory) {
-            $DestinationDirectory = Join-Path (Split-Path $PSScriptRoot -Parent) '.workspace\downloads\mitsuba'
+            $repoRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+            $DestinationDirectory = Join-Path $repoRoot '.workspace\downloads\mitsuba'
         }
         Invoke-MitsubaSceneDownloads -DestinationDirectory $DestinationDirectory -ListOnly:$ListOnly
         exit 0

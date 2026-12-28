@@ -119,6 +119,13 @@ class GpuCollisionPipeline {
     void retain(std::span<const std::uint64_t> active_keys);
 
    private:
+    friend class MechanicsSystem;
+    friend struct GpuCollisionInstanceTest;
+    // Only the model cache owns immutable bind inputs. A public set_mesh
+    // revision is local to its key and must never alias another mesh.
+    void set_mesh_impl(std::uint64_t key, std::uint64_t revision,
+                       const MechanicsInternal::CollisionMesh& mesh, const MechanicsInternal::TriangleOctree& tree,
+                       bool share_model);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

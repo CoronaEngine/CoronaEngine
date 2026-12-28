@@ -12,8 +12,10 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <optional>
 #include <span>
 #include <string_view>
+#include <tuple>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
@@ -22,7 +24,9 @@
 #include "base/mgr/scene.h"
 #include "base/shape.h"
 #include "base/using.h"
+#include "core/util/switch_profile.h"
 #include "math/basic_types.h"
+#include "math/transform.h"
 #include "vision_material_adapter.h"
 #include "vision_medium_adapter.h"
 
@@ -34,29 +38,6 @@ struct CpuMeshData {
     std::vector<Corona::Resource::Vertex> vertices;
     std::vector<uint32_t> indices;
 };
-
-[[nodiscard]] auto load_cpu_mesh_from_resource(const Resource::Scene& source,
-                                               std::size_t mesh_index,
-                                               CpuMeshData& out_mesh) -> bool {
-    if (mesh_index >= source.data.meshes.size()) {
-        return false;
-    }
-
-    const auto& indices = source.get_mesh_indices(static_cast<uint32_t>(mesh_index));
-    if (indices.empty()) {
-        return false;
-    }
-
-    // Deformable meshes start in bind pose. The first completed GPU pose
-    // replaces only their vertex data before tracing.
-    const auto& bind_vertices = source.get_mesh_vertices(static_cast<uint32_t>(mesh_index));
-    if (bind_vertices.empty()) {
-        return false;
-    }
-    out_mesh.vertices.assign(bind_vertices.begin(), bind_vertices.end());
-    out_mesh.indices.assign(indices.begin(), indices.end());
-    return true;
-}
 
 [[nodiscard]] auto load_cpu_mesh_from_buffers(const MeshDevice& mesh_dev,
                                               CpuMeshData& out_mesh) -> bool {
@@ -124,7 +105,9 @@ struct CpuMeshData {
 // Geometry is staged independently of raster residency. Holding copied CPU data
 // also lets an asynchronous import fail without clearing the last complete scene.
 struct PreparedMesh {
-    std::vector<Resource::BoneWeights> weights;
+    std::shared_ptr<std::vector<::vision::SkinningVertex>> skinning;
+    std::optional<::vision::Box3f> bind_bounds;
+    bool clone_bind_mesh{};
     std::shared_ptr<::vision::Mesh> mesh;
     std::shared_ptr<::vision::Material> previous_material;
     std::array<float, 4> color{1.f, 1.f, 1.f, 1.f};
@@ -139,6 +122,7 @@ struct PreparedInstance {
     ::vision::float4x4 o2w{::vision::make_float4x4(1.f)};
     std::shared_ptr<::vision::Material> previous_mask;
     std::optional<::vision::Box3f> previous_bounds;
+    std::shared_ptr<::vision::IAreaLight> previous_emission;
 };
 
 struct PreparedGeometry {
@@ -152,6 +136,25 @@ struct PreparedGeometry {
 
 using PreparedGroup = std::vector<PreparedGeometry>;
 
+// A run of actors from one imported model needs just one locked snapshot.
+// Drop the lock and all hints before looking up a different resource. Use
+// group indices because appending an actor can relocate the staging vector.
+struct ModelInput {
+    std::uint64_t model{};
+    std::optional<Resource::ReadHandle<Resource::Scene>> read;
+    std::unordered_map<std::size_t, std::size_t> converted;
+
+    const Resource::Scene* acquire(std::uint64_t id) {
+        if (model != id) {
+            read.reset();
+            converted.clear();
+            model = id;
+            if (id) read.emplace(Resource::ResourceManager::get_instance().acquire_read<Resource::Scene>(id));
+        }
+        return read && *read ? &**read : nullptr;
+    }
+};
+
 [[nodiscard]] ::vision::float4x4 matrix_to_vision(const ktm::fmat4x4& source) {
     ::vision::float4x4 result = ::vision::make_float4x4(1.f);
     for (int column = 0; column < 4; ++column) {
@@ -163,43 +166,60 @@ using PreparedGroup = std::vector<PreparedGeometry>;
     return result;
 }
 
-[[nodiscard]] bool valid_mesh(const CpuMeshData& mesh) {
-    if (mesh.vertices.empty() || mesh.indices.empty() || mesh.indices.size() % 3 != 0) {
-        return false;
+// Convert directly from a locked resource (16-bit indices) or a raster
+// readback (32-bit indices). Only the converted vectors outlive the lock.
+std::shared_ptr<::vision::Mesh> convert_mesh(const auto& data, bool deformable,
+                                             const std::shared_ptr<::vision::Mesh>& previous = {}) {
+    if (data.vertices.empty() || data.indices.empty() || data.indices.size() % 3 != 0) return {};
+    const auto convert = [](const Resource::Vertex& vertex) {
+        ::vision::Vertex result;
+        result.pos = {vertex.position[0], vertex.position[1], -vertex.position[2]};
+        result.n = {vertex.normal[0], vertex.normal[1], -vertex.normal[2]};
+        result.uv = {vertex.tex_coords[0], vertex.tex_coords[1]};
+        result.uv2 = {0.f, 0.f};
+        return result;
+    };
+    // Validate the entire imported mesh, including the winding conversion,
+    // before borrowing existing static storage. An unchanged handle alone
+    // cannot detect in-place edits to the original asset.
+    if (previous && !deformable && !previous->deformable() && !previous->deformed_bounds() &&
+        previous->vertices().size() == data.vertices.size() &&
+        previous->triangles().size() == data.indices.size() / 3) {
+        const auto same = [&] {
+            for (std::size_t i = 0; i < data.indices.size(); i += 3) {
+                const auto& t = previous->triangles()[i / 3];
+                if (t.i != data.indices[i] || t.j != data.indices[i + 2] || t.k != data.indices[i + 1]) return false;
+            }
+            for (std::size_t i = 0; i < data.vertices.size(); ++i) {
+                const auto v = convert(data.vertices[i]);
+                if (std::memcmp(&v, &previous->vertices()[i], sizeof(v)) != 0) return false;
+            }
+            return true;
+        };
+        if (same()) return previous;
     }
-    for (const auto index : mesh.indices) {
-        if (index >= mesh.vertices.size()) return false;
-    }
-    for (const auto& vertex : mesh.vertices) {
-        for (int axis = 0; axis < 3; ++axis) {
-            if (!std::isfinite(vertex.position[axis])) return false;
-        }
-    }
-    return true;
-}
-
-std::shared_ptr<::vision::Mesh> convert_mesh(const CpuMeshData& data, bool deformable) {
     std::vector<::vision::Vertex> vertices;
     vertices.reserve(data.vertices.size());
     for (const auto& vertex : data.vertices) {
-        ::vision::Vertex converted;
-        converted.pos = {vertex.position[0], vertex.position[1], -vertex.position[2]};
-        converted.n = {vertex.normal[0], vertex.normal[1], -vertex.normal[2]};
-        converted.uv = {vertex.tex_coords[0], vertex.tex_coords[1]};
-        converted.uv2 = {0.f, 0.f};
-        vertices.push_back(converted);
+        for (int axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(vertex.position[axis])) return {};
+        }
+        vertices.push_back(convert(vertex));
     }
     std::vector<::vision::Triangle> triangles;
     triangles.reserve(data.indices.size() / 3);
     for (std::size_t i = 0; i < data.indices.size(); i += 3) {
-        triangles.emplace_back(data.indices[i], data.indices[i + 2], data.indices[i + 1]);
+        const auto a = data.indices[i], b = data.indices[i + 1], c = data.indices[i + 2];
+        if (a >= vertices.size() || b >= vertices.size() || c >= vertices.size()) return {};
+        triangles.emplace_back(a, c, b);
     }
     return std::make_shared<::vision::Mesh>(std::move(vertices), std::move(triangles), deformable);
 }
 
 void stage_actor_geometry(EntityId actor_handle,
                           PreparedGroup& group,
-                          VisionBuildResult& result) {
+                          VisionBuildResult& result, ModelInput& input, ::vision::Scene* live,
+                          const VisionMaterialBindings* published) {
     auto& hub = SharedDataHub::instance();
     auto actor = Corona::find_actor(actor_handle);
     const auto* actor_profiles = Corona::find_profiles(actor_handle);
@@ -235,14 +255,11 @@ void stage_actor_geometry(EntityId actor_handle,
         }
 
         std::uint64_t model_id{};
-        Resource::ReadHandle<Resource::Scene> source;
         if (geometry->model_resource_handle != 0) {
             auto resource = Corona::find_model_resource(geometry->model_resource_handle);
-            if (resource && resource->model_id != 0) {
-                model_id = resource->model_id;
-                source = Resource::ResourceManager::get_instance().acquire_read<Resource::Scene>(resource->model_id);
-            }
+            if (resource) model_id = resource->model_id;
         }
+        const auto* source = input.acquire(model_id);
         if (!source) {
             // Mechanics may be updating the native buffers on a separate thread.
             std::lock_guard lock(hub.skinned_output_mutex);
@@ -258,6 +275,11 @@ void stage_actor_geometry(EntityId actor_handle,
         prepared.model_id = model_id;
         prepared.transform_handle = geometry->transform_handle;
         prepared.optics = *optics;
+        const VisionMaterialBinding* binding = nullptr;
+        if (live && published && !live->process_mediums() && live->geometry().data()->device().software_trace()) {
+            const auto it = published->find(profile->optics_handle);
+            if (it != published->end()) binding = &it->second;
+        }
         auto object_to_world = ::vision::make_float4x4(1.f);
         if (geometry->transform_handle != 0) {
             auto transform = Corona::find_transform(geometry->transform_handle);
@@ -364,7 +386,6 @@ void stage_actor_geometry(EntityId actor_handle,
                         unavailable_meshes.insert(mesh_index);
                         continue;
                     }
-                    mesh.weights = bind.bone_weights;
                     prepared.bone_count = skeleton->bone_count;
                 }
                 if (!source_mesh && !native_mesh) {
@@ -372,10 +393,51 @@ void stage_actor_geometry(EntityId actor_handle,
                     unavailable_meshes.insert(mesh_index);
                     continue;
                 }
-                CpuMeshData data;
-                const bool loaded = (source_mesh && load_cpu_mesh_from_resource(*source, mesh_index, data)) ||
-                    (mesh.weights.empty() && native_mesh && load_cpu_mesh_from_buffers(*native_mesh, data));
-                if (!loaded || !valid_mesh(data)) {
+                bool loaded = false;
+                if (source_mesh) {
+                    const auto& bind = source->data.meshes[mesh_index];
+                    loaded = !bind.vertices.empty() && !bind.indices.empty();
+                    const auto prior = input.converted.find(mesh_index);
+                    if (prior != input.converted.end()) {
+                        auto& first = group[prior->second].meshes.at(mesh_index);
+                        // Compare one immutable bind snapshot against all live
+                        // actors first. Only new writers need a private copy.
+                        mesh.mesh = first.mesh;
+                        mesh.clone_bind_mesh = first.mesh->deformable();
+                        mesh.skinning = first.skinning;
+                        if (mesh.clone_bind_mesh && !first.bind_bounds)
+                            first.bind_bounds = first.mesh->compute_aabb();
+                        mesh.bind_bounds = first.bind_bounds;
+                    } else if (loaded) {
+                        std::shared_ptr<::vision::Mesh> previous;
+                        if (binding && prepared.instances.size() < binding->surfaces.size()) {
+                            const auto slot = binding->surfaces[prepared.instances.size()].instance;
+                            if (slot < live->instances().size()) previous = live->instances()[slot]->mesh();
+                        }
+                        mesh.mesh = convert_mesh(bind, !bind.bone_weights.empty(), previous);
+                        if (mesh.mesh) input.converted.emplace(mesh_index, group.size());
+                    }
+                    if (mesh.mesh && mesh.mesh->deformable() && !mesh.skinning) {
+                        mesh.skinning = std::make_shared<std::vector<::vision::SkinningVertex>>(bind.bone_weights.size());
+                        for (size_t i = 0; i < mesh.skinning->size(); ++i) {
+                            const auto& influence = bind.bone_weights[i];
+                            const auto scaled = influence.scaled_weights();
+                            const auto& p = mesh.mesh->vertices()[i].pos;
+                            auto& input = (*mesh.skinning)[i];
+                            input.bind_position = {p[0], p[1], p[2], 1.f};
+                            for (int j = 0; j < Resource::MAX_BONE_INFLUENCE; ++j) {
+                                input.bone_ids[j] = static_cast<uint32_t>(influence.ids[j]);
+                                input.bone_weights[j] = scaled[j];
+                            }
+                        }
+                    }
+                }
+                if (!loaded && native_mesh) {
+                    CpuMeshData data;
+                    loaded = load_cpu_mesh_from_buffers(*native_mesh, data);
+                    if (loaded) mesh.mesh = convert_mesh(data, false);
+                }
+                if (!mesh.mesh) {
                     // Existing CPU assets with malformed triangles are permanent
                     // failures; missing mapped raster data can become ready later.
                     if (source_mesh || loaded) ++result.invalid_data;
@@ -386,7 +448,6 @@ void stage_actor_geometry(EntityId actor_handle,
                                     actor_handle, optics->geometry_handle, mesh_index, source_mesh);
                     continue;
                 }
-                mesh.mesh = convert_mesh(data, !mesh.weights.empty());
                 if (native_mesh) {
                     mesh.color = native_mesh->materialColor;
                     mesh.material=native_mesh->material;
@@ -410,16 +471,19 @@ void stage_actor_geometry(EntityId actor_handle,
     }
 }
 
-std::vector<PreparedGroup> stage_scene_geometry(VisionBuildResult& result) {
+std::vector<PreparedGroup> stage_scene_geometry(VisionBuildResult& result, ::vision::Scene* live = nullptr,
+                                                const VisionMaterialBindings* published = nullptr) {
+    ocarina::switch_profile::Scope profile{"geometry.stage", "geometry"};
     std::vector<PreparedGroup> groups;
     auto scenes = Corona::all_scenes();
     for (auto scene_it = scenes.cbegin(); scene_it != scenes.cend(); ++scene_it) {
         const auto& scene = *scene_it;
         if (!scene.enabled) continue;
         PreparedGroup group;
+        ModelInput input;
         // Raster frustum culling must not remove offscreen shadows, reflections
         // or indirect-light geometry from the ray-tracing scene.
-        for (const auto actor : scene.actor_handles) stage_actor_geometry(actor, group, result);
+        for (const auto actor : scene.actor_handles) stage_actor_geometry(actor, group, result, input, live, published);
         if (!group.empty()) groups.push_back(std::move(group));
     }
     return groups;
@@ -435,10 +499,30 @@ bool same_transform(const ::vision::ShapeInstance& instance, const PreparedInsta
     return true;
 }
 
+// Imported meshes are staged from fresh CPU data. Compare the actual
+// parameters, including texture handles, before keeping a registered BSDF.
+// An alias to the live native material is not an independent snapshot.
+auto imported_inputs(const Resource::MaterialData& m) {
+    return std::tie(m.base_color, m.metallic, m.roughness, m.transmission, m.anisotropic, m.ior, m.specular_factor,
+                    m.specular_color, m.emissive, m.normal_scale, m.occlusion_strength, m.clearcoat,
+                    m.clearcoat_roughness, m.unlit, m.double_sided, m.metallic_channel, m.roughness_channel,
+                    m.alpha_mode, m.alpha_cutoff, m.albedo_texture, m.normal_texture, m.metallic_texture,
+                    m.roughness_texture, m.opacity_texture, m.occlusion_texture, m.emissive_texture,
+                    m.specular_texture, m.specular_color_texture, m.name);
+}
+
+// Native meshes without an imported material use the solid-color branch
+// of create_vision_material. Compare these only within one staged group.
+auto solid_inputs(const OpticsDevice& o, const PreparedMesh& m) {
+    return std::tie(m.color, o.metallic, o.roughness, o.subsurface, o.specular, o.specularTint,
+                    o.anisotropic, o.sheen, o.sheenTint, o.clearcoat, o.clearcoatGloss);
+}
+
 // Compare once per staged mesh before retiring any live bindings. A cached
 // registry key alone cannot detect edits to the original vertices or indices.
-auto match_static_meshes(::vision::Scene& scene, std::vector<PreparedGroup>& groups,
-                         const VisionMaterialBindings* published) {
+auto match_published_meshes(::vision::Scene& scene, std::vector<PreparedGroup>& groups,
+                            const VisionMaterialBindings* published) {
+    ocarina::switch_profile::Scope profile{"geometry.match", "geometry"};
     std::unordered_set<const ::vision::Mesh*> keep;
     if (scene.process_mediums()) return keep;
     const auto same = [](const auto& a, const auto& b) {
@@ -446,6 +530,8 @@ auto match_static_meshes(::vision::Scene& scene, std::vector<PreparedGroup>& gro
     };
     auto& data = *scene.geometry().data();
     const auto& instances = scene.instances();
+    std::size_t slot = 0;
+    const bool software = published && data.device().software_trace();
     for (auto& group : groups) {
         for (auto& prepared : group) {
             const VisionMaterialBinding* binding = nullptr;
@@ -453,31 +539,70 @@ auto match_static_meshes(::vision::Scene& scene, std::vector<PreparedGroup>& gro
                 auto it = published->find(prepared.optics_handle);
                 if (it != published->end()) binding = &it->second;
             }
-            for (std::size_t i = 0; i < prepared.instances.size(); ++i) {
+            for (std::size_t i = 0; i < prepared.instances.size(); ++i, ++slot) {
                 auto& draw = prepared.instances[i];
                 auto& source = prepared.meshes.at(draw.mesh_index);
                 auto& staged = source.mesh;
-                if (staged->deformable()) continue;
                 // A surface index is only a hint. Edits can reorder draws or replace
                 // geometry in place without changing vertex or triangle counts.
                 const ::vision::ShapeInstance* prior = nullptr;
+                bool unchanged_surface = false;
                 if (binding && i < binding->surfaces.size()) {
-                    const auto index = binding->surfaces[i].instance;
+                    const auto& surface = binding->surfaces[i];
+                    const auto index = surface.instance;
                     if (index < instances.size()) prior = instances[index].get();
+                    if (software && prior && surface.material && source.material &&
+                        surface.material != source.material && surface.material_index == source.material_index &&
+                        binding->principled == prepared.optics.principled &&
+                        binding->overrides == prepared.optics.material_overrides &&
+                        imported_inputs(surface.material->source) == imported_inputs(source.material->source)) {
+                        source.previous_material = prior->material();
+                        unchanged_surface = true;
+                    }
+                }
+                if (staged->deformable()) {
+                    // Preserve an actor's private vertex and index allocations
+                    // across unrelated spawns. Never intern writable meshes by
+                    // content, and consume an old binding at most once.
+                    if (software && prior && !prior->has_emission() && !keep.contains(staged.get()) &&
+                        prior->name() == "corona-node:" + std::to_string(prepared.geometry_handle) + ":" +
+                                         std::to_string(draw.draw_index)) {
+                        const auto current = prior->mesh();
+                        if (current && current->deformable() && !keep.contains(current.get()) &&
+                            same(current->vertices(), staged->vertices()) &&
+                            same(current->triangles(), staged->triangles())) {
+                            keep.insert(current.get());
+                            staged = current;
+                            source.clone_bind_mesh = false;
+                        }
+                    }
+                    continue;
                 }
                 if (!keep.contains(staged.get())) {
                     const auto matches = [&](const auto& current) {
+                        if (current == staged) return true;
                         return current && !current->deformable() && !current->deformed_bounds() &&
                                same(current->vertices(), staged->vertices()) &&
                                same(current->triangles(), staged->triangles());
                     };
-                    auto current = prior ? prior->mesh() : nullptr;
+                    // For an unbound group its prior slot is still a useful hint.
+                    auto current = prior ? prior->mesh() : slot < instances.size() ? instances[slot]->mesh() : nullptr;
                     if (!matches(current)) {
                         current = data.get_mesh(staged->hash());
                         if (!matches(current)) continue;
                     }
                     keep.insert(current.get());
                     staged = std::move(current);
+                }
+                // An area light's sampling table depends on its instance
+                // index, static mesh, transform and emission inputs.
+                if (software && slot < instances.size()) {
+                    const auto& old = instances[slot];
+                    if (old->mesh() == staged && same_transform(*old, draw)) {
+                        draw.previous_bounds = old->aabb;
+                        if (unchanged_surface && prior == old.get() && old->has_emission())
+                            draw.previous_emission = old->emission();
+                    }
                 }
                 if (!prior || prior->mesh() != staged) continue;
                 if (same_transform(*prior, draw)) draw.previous_bounds = prior->aabb;
@@ -510,7 +635,8 @@ bool can_reuse_geometry(::vision::Scene& scene, std::vector<PreparedGroup>& grou
             for (auto& draw : prepared.instances) {
                 const auto& instance = instances[index++];
                 const auto& staged = prepared.meshes.at(draw.mesh_index).mesh;
-                if (!instance->visible() || !instance->has_material() || staged != instance->mesh()) return false;
+                if (staged->deformable() || !instance->visible() || !instance->has_material() ||
+                    staged != instance->mesh()) return false;
                 if (instance->material()->parameters().alpha_masked) draw.previous_mask = instance->material();
                 if (!same_transform(*instance, draw)) return false;
             }
@@ -521,32 +647,40 @@ bool can_reuse_geometry(::vision::Scene& scene, std::vector<PreparedGroup>& grou
 
 void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group, VisionBuildResult& result,
                            Palettes& palettes) {
+    ocarina::switch_profile::Scope profile{"geometry.append", "geometry"};
     auto group = std::make_shared<::vision::ShapeGroup>();
     unsigned instance_index=static_cast<unsigned>(scene.instances().size());
+    const bool software = !scene.process_mediums() && scene.geometry().data()->device().software_trace();
+    struct Surface {
+        const PreparedMesh* mesh{};
+        const OpticsDevice* optics{};
+    };
+    std::map<std::pair<std::uint64_t, std::uint32_t>, Surface> surfaces;
     for (auto& prepared : prepared_group) {
         std::unordered_map<std::size_t, std::shared_ptr<::vision::Mesh>> meshes;
         std::unordered_map<std::size_t, std::shared_ptr<::vision::Material>> materials;
         for (auto& [mesh_index, source] : prepared.meshes) {
             auto mesh = std::move(source.mesh);
             if (mesh->deformable()) {
+                if (source.clone_bind_mesh)
+                    mesh = std::make_shared<::vision::Mesh>(mesh->vertices(), mesh->triangles(), true);
+                // Reuse only the allocation. A missing pose must restore the
+                // new bind data even if the old skeleton had the same mesh.
+                mesh->set_deformed_bounds({});
                 auto& palette = palettes[{prepared.geometry_handle, prepared.model_id}];
                 if (!palette) {
                     palette = std::make_shared<::vision::SkinningPalette>();
                     palette->matrices.resize(prepared.bone_count);
                 }
-                std::vector<::vision::SkinningVertex> inputs(source.weights.size());
-                for (size_t i = 0; i < inputs.size(); ++i) {
-                    const auto& influence = source.weights[i];
-                    const auto scaled = influence.scaled_weights();
-                    const auto& p = mesh->vertices()[i].pos;
-                    auto& input = inputs[i];
-                    input.bind_position = {p[0], p[1], p[2], 1.f};
-                    for (int j = 0; j < Resource::MAX_BONE_INFLUENCE; ++j) {
-                        input.bone_ids[j] = static_cast<uint32_t>(influence.ids[j]);
-                        input.bone_weights[j] = scaled[j];
-                    }
+                // Reuse the live vector's capacity when a batch shares the
+                // same input. Bone indices and weights can change in place.
+                if (source.skinning.use_count() == 1) {
+                    mesh->set_skinning_data(std::move(*source.skinning), palette);
+                } else {
+                    mesh->skinning_vertices() = *source.skinning;
+                    mesh->skinning_palette() = palette;
                 }
-                mesh->set_skinning_data(std::move(inputs), palette);
+                source.skinning.reset();
             }
             mesh = scene.geometry().data()->register_mesh(mesh);
             meshes.emplace(mesh_index, mesh);
@@ -557,10 +691,25 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
             material_source.materialColor = source.color;
             material_source.material=source.material;
             material_source.materialIndex=source.material_index;
+            // The model and slot are only hints. Instances can have
+            // different native colors or opt into a different material.
+            if (software && !prepared.optics.principled && !prepared.optics.material_overrides) {
+                auto& prior = surfaces[{prepared.model_id, source.material_index}];
+                if (!source.previous_material && prior.mesh) {
+                    const auto& material = prior.mesh->material;
+                    const bool same_import = source.material && material &&
+                        imported_inputs(material->source) == imported_inputs(source.material->source);
+                    const bool same_color = !source.material && !material &&
+                        solid_inputs(*prior.optics, *prior.mesh) == solid_inputs(prepared.optics, source);
+                    if (same_import || same_color) source.previous_material = prior.mesh->previous_material;
+                }
+                prior = {&source, &prepared.optics};
+            }
             auto material = source.previous_material ? source.previous_material
                                                      : create_vision_material(prepared.optics, material_source);
             if (!material) material = scene.obtain_black_body();
             material=scene.material_registry().register_(std::move(material));
+            source.previous_material = material;
             materials.emplace(mesh_index, std::move(material));
         }
         const auto first_binding = result.transforms.size();
@@ -580,23 +729,37 @@ void append_prepared_group(::vision::Scene& scene, PreparedGroup& prepared_group
             const auto& mesh=prepared.meshes.at(source.mesh_index);
             material_source.material=mesh.material;
             material_source.materialIndex=mesh.material_index;
-            attach_vision_emission(scene, *instance, prepared.optics, material_source, instance_index);
+            if (source.previous_emission) {
+                auto emission = source.previous_emission;
+                instance->set_emission(emission);
+            } else attach_vision_emission(scene, *instance, prepared.optics, material_source, instance_index);
             if (instance->has_emission()) maskable = false;
             result.transforms.push_back({prepared.transform_handle, instance_index, source.local});
-            if (source.previous_bounds) instance->aabb = *source.previous_bounds;
-            else instance->init_aabb();
+            const auto& m = source.o2w;
+            if (source.previous_bounds) {
+                instance->aabb = *source.previous_bounds;
+            } else if (mesh.bind_bounds && m[0][1] == 0.f && m[0][2] == 0.f &&
+                       m[1][0] == 0.f && m[1][2] == 0.f && m[2][0] == 0.f && m[2][1] == 0.f) {
+                // A translation and a signed axis scale preserve exact
+                // indexed bounds. Rotated actors still need a tight scan.
+                instance->aabb = ocarina::transform_box(m, *mesh.bind_bounds);
+            } else {
+                instance->init_aabb();
+            }
             group->aabb.extend(instance->aabb);
             group->add_instance(*instance);
             ++instance_index;
         }
         // Visibility belongs to the whole actor. A single emissive submesh
         // requires rebuilding the light sampler when the actor disappears.
-        if (maskable) {
+        // Cache imported inputs for static emitters too, without enabling
+        // the visibility-mask shortcut on a light-bearing actor.
+        if (maskable || (software && !prepared.optics.medium_interface)) {
             auto& binding = result.material_bindings[prepared.optics_handle];
             binding.overrides = prepared.optics.material_overrides;
             binding.principled = prepared.optics.principled;
             for (auto i = first_binding; i < result.transforms.size(); ++i) {
-                result.transforms[i].optics = prepared.optics_handle;
+                if (maskable) result.transforms[i].optics = prepared.optics_handle;
                 const auto& mesh = prepared.meshes.at(prepared.instances[i - first_binding].mesh_index);
                 binding.surfaces.push_back({result.transforms[i].instance_index, mesh.color,
                                             mesh.material, mesh.material_index});
@@ -737,13 +900,13 @@ VisionBuildResult inspect_vision_geometry() {
 VisionBuildResult build_vision_geometry(::vision::Scene& scene, const nlohmann::json* media,
                                         const VisionMaterialBindings* published) {
     VisionBuildResult result;
-    auto groups = stage_scene_geometry(result);
+    auto groups = stage_scene_geometry(result, &scene, published);
     if (!result.complete()) {
         result.instance_count = 0; // Existing scene is retained; nothing was added.
         return result;
     }
 
-    const auto retained = match_static_meshes(scene, groups, published);
+    const auto retained = match_published_meshes(scene, groups, published);
     result.materials_only = can_reuse_geometry(scene, groups, result.instance_count);
     scene.clear_shapes();
     if (!result.materials_only) scene.geometry().data()->retain_static_meshes(retained);

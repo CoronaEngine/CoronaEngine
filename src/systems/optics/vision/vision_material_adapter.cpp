@@ -144,10 +144,34 @@ std::shared_ptr<::vision::Material> create_vision_material(
     }
 
     if (mesh_dev.material) {
-        const auto& source=mesh_dev.material->source;        auto value=static_cast<Resource::MaterialParameters>(source);
+        const auto& source=mesh_dev.material->source;
+        auto value=static_cast<Resource::MaterialParameters>(source);
         apply_material_overrides(value);
         AppearanceJson color={value.base_color[0],value.base_color[1],value.base_color[2]};
-        if (source.albedo_texture!=Resource::InvalidTextureId) {
+        const bool mask = source.alpha_mode == Resource::AlphaMode::Mask;
+        const float factor = clamp01(value.base_color[3]);
+        const float cutoff = clamp01(source.alpha_cutoff);
+        if (mask) {
+            // Both GI and the acceleration backends read the original image
+            // alpha. Account for glTF's uniform factor once, at import.
+            desc.set_value("alpha_mode", "MASK");
+            desc.set_value("alpha_cutoff", cutoff == 0.f ? 0.f : factor <= cutoff ? 1.f : cutoff / factor);
+        }
+        if (mask && factor < cutoff) {
+            // No texel can pass, even on a material without an albedo map.
+            // Share one transparent texel so GI sees the same rejection.
+            const AppearanceJson node = {{"type", "image"}, {"param", {
+                {"fn", ":corona:empty-alpha-mask"}, {"color_space", "linear"}}}};
+            ::vision::ShaderNodeDesc image_desc;
+            image_desc.init(::vision::ParameterSet{vision_json(node)});
+            auto* pipeline = ::vision::Global::instance().pipeline();
+            if (!pipeline) throw std::runtime_error("Image material requires an active Vision pipeline");
+            if (!pipeline->image_pool().is_contain(image_desc.hash())) {
+                register_appearance_image(node, ocarina::Image::pure_color(
+                    ocarina::make_float4(1.f, 1.f, 1.f, 0.f), ocarina::LINEAR, ocarina::make_uint2(1)));
+            }
+            color = {{"channels", "xyz"}, {"node", node}};
+        } else if (source.albedo_texture!=Resource::InvalidTextureId) {
             const AppearanceJson image={{"kind","image"},{"resource_id",source.albedo_texture}};
             color=appearance_slot({{"kind","multiply"},{"a",image},{"b",color}});
         }

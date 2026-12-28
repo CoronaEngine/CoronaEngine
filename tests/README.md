@@ -8,6 +8,7 @@ This directory covers the engine in `src/` and the runtime in `embedded_python/`
 - `vision/`: Vision material and shader graph tests, enabled by the `vision-tests-<configuration>` presets.
 - `systems/<module>/`: tests owned by one engine system, mirroring `src/systems/<module>/`.
 - `integration/`: collaboration, UI/display lifecycle, and embedded Vision workflows spanning systems.
+- [`tools/`](tools/README.md) contains scene download, frontend inspection, and experiment cleanup scripts.
 
 Keep a test's private helper headers beside that test. Introduce `support/` when
 multiple test suites need the same helper; do not move production headers into it.

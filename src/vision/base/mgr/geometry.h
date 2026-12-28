@@ -101,8 +101,11 @@ public:
 };
 
 // Kernels capture one logical scene slot. A transform update replaces the
-// immutable native TLAS or TinyBVH scene behind that slot before the next encode.
+// native TLAS or SDF scene behind that slot before the next encode.
 class GeometryAccel {
+    friend class Pipeline;
+    friend class Geometry;
+    void prepare_view(Stream &stream, float3 eye) const;
     struct State;
     std::unique_ptr<State> state_;
     ocarina::MemoryBlock binding_;
