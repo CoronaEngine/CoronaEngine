@@ -20,6 +20,7 @@ class UiRpc:
     def __init__(self, dispatch, *, game=False):
         self.prefixes = ("game.",) if game else ("project.", "blueprint.", "editor.", "ui.")
         self.dispatch = dispatch
+        self.disconnected = None if game else queue.SimpleQueue()
         self.pending = queue.Queue(maxsize=64)
         self.token = secrets.token_hex(32)
         self.ready = Future()
@@ -54,6 +55,7 @@ class UiRpc:
             await self.stop.wait()
 
     async def _handle(self, ws):
+        origin = signals.OperationOrigin(client_id="ui-" + secrets.token_hex(16))
         tasks = {}
         try:
             token = await asyncio.wait_for(ws.recv(), 5)
@@ -80,7 +82,7 @@ class UiRpc:
                     continue
                 result = Future()
                 try:
-                    self.pending.put_nowait((method, msg.get("params", {}), result))
+                    self.pending.put_nowait((method, msg.get("params", {}), result, origin))
                 except queue.Full:
                     await self._reply(ws, key, error(-32001, "UI queue full"))
                     continue
@@ -92,6 +94,8 @@ class UiRpc:
             for task in active:
                 task.cancel()
             await asyncio.gather(*active, return_exceptions=True)
+            if self.disconnected is not None:
+                self.disconnected.put(origin.client_id)
 
     async def _finish(self, ws, key, result, tasks):
         try:
@@ -111,16 +115,22 @@ class UiRpc:
         await ws.send(data)
 
     def drain(self):
+        if self.disconnected is not None:
+            import editor_leases
+            editor_leases.cleanup()
+            while not self.disconnected.empty():
+                editor_leases.cleanup(self.disconnected.get_nowait())
         # Bound the work admitted per tick. Never call scene APIs on the socket thread.
         for _ in range(8):
             try:
-                method, params, result = self.pending.get_nowait()
+                method, params, result, origin = self.pending.get_nowait()
             except queue.Empty:
                 return
             if not result.set_running_or_notify_cancel():
                 continue
             try:
-                body = {"result": self.dispatch(method, params)}
+                with signals.operation_scope(origin):
+                    body = {"result": self.dispatch(method, params)}
             except Exception as exc:
                 failure = signals.failure_payload(exc)
                 body = error(-32000, failure["message"], failure)

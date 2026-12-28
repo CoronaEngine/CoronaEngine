@@ -132,7 +132,7 @@ def test_save_is_atomic_when_the_manifest_write_fails(monkeypatch, project):
     assert error.value.code == "SAVE_FAILED"
     folder = project / "blueprints"
     assert json.loads((folder / "bp-abc-123456.json").read_text(encoding="utf-8"))["name"] == "旧名字"
-    assert '__blueprint_name__ = "新名字"' in (
+    assert '__blueprint_name__ = "旧名字"' in (
         folder / "bp-abc-123456.py").read_text(encoding="utf-8")
 
 
@@ -260,3 +260,17 @@ def test_delete_failures_use_a_file_operation_code(project):
     with pytest.raises(BridgeError) as error:
         blueprint_service.delete_document(1, "bp-abc-123456")
     assert error.value.code == "FILE_OPERATION_FAILED"
+
+
+def test_stale_blueprint_cannot_overwrite_or_delete_newer_version(project):
+    first = _save(project)
+    second = _save(project, "新版本")
+    assert first["revision"] != second["revision"]
+    with pytest.raises(BridgeError) as error:
+        blueprint_service.save_document(1, {
+            "id": first["id"], "name": "过期", "revision": first["revision"],
+            "graph": START_GRAPH, "variables": []})
+    assert error.value.code == "CONFLICT"
+    with pytest.raises(BridgeError, match="停止写入"):
+        blueprint_service.delete_document(1, first["id"], first["revision"])
+    assert blueprint_service.get_document(1, first["id"])["name"] == "新版本"

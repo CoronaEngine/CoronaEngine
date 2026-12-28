@@ -41,7 +41,8 @@ def test_the_server_registers_every_tool():
     assert set(schemas) == set(TOOL_NAMES)
     assert set(schemas["actor_set_transform"]["required"]) == {"scene", "actor"}
     assert set(schemas["actor_set_transform"]["properties"]) == {
-        "scene", "actor", "position", "rotation", "scale"}
+        "scene", "actor", "position", "rotation", "scale", "lease_id"}
+    assert {"edit_status", "edit_begin", "edit_renew", "edit_finish"} <= schemas.keys()
     assert schemas["scene_create"]["properties"]["name"]["default"] == ""
 
 
@@ -143,3 +144,23 @@ def test_an_unsupported_transport_is_refused(caplog):
         server_factory=FakeServer,
         environ={"CORONA_MCP": "1", "CORONA_MCP_TRANSPORT": "sse"}) is None
     assert "event=mcp.transport_unsupported" in caplog.text
+
+
+def test_client_can_reserve_renew_and_finish_on_one_connection(tmp_path, monkeypatch):
+    import project_service
+    from mcp_server.server import build_server
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+
+    async def exercise():
+        async with Client(build_server()) as client:
+            status = (await client.call_tool("edit_status", {"scene": 1})).data
+            args = {"session": status["session"]}
+            claim = (await client.call_tool("edit_begin", {**args, "domain": "ui",
+                                                        "target": {"documentId": "ui"}})).data
+            args["lease_id"] = claim["leaseId"]
+            assert (await client.call_tool("edit_renew", args)).data["ttl"] == 30
+            assert (await client.call_tool("edit_finish", args)).data
+            status = (await client.call_tool("edit_status", {"scene": 1})).data
+            assert not status["active"]
+            assert [row["action"] for row in status["recent"]] == ["edit.begin", "edit.end"]
+    asyncio.run(exercise())

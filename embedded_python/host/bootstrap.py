@@ -23,7 +23,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from config.app_config import get_app_config
 from host import loop as host_loop
-from host import native
+from host import native, scene_events
 from host.lifecycle import CoronaEditor
 
 
@@ -140,6 +140,7 @@ class _GameSession:
             return
         try:
             _game_runtime.update()
+            scene_events.dispatch()
             _poll_project_animations()
         except ReferenceError:
             # A window close can invalidate weak scene handles during this frame.
@@ -148,6 +149,7 @@ class _GameSession:
 
     @staticmethod
     def shutdown_runtime():
+        scene_events.clear()
         if not _game_runtime.exiting:
             _game_runtime.stop(scene_alive=False)
         return {
@@ -173,10 +175,12 @@ class _EditorSession:
             _play.update()
         else:
             editor.update_runtime()
+        scene_events.dispatch()
         _poll_project_animations()
 
     @staticmethod
     def shutdown_runtime():
+        scene_events.clear()
         if _play is not None:
             _play.shutdown()
         return editor.shutdown_runtime()
@@ -187,6 +191,8 @@ def _dispatch_editor(method, params):
     import project_service  # noqa: F401
     import blueprint_service  # noqa: F401
     import ui_service  # noqa: F401
+    import editor_operations  # noqa: F401
+    import editor_scene  # noqa: F401
     import signals
 
     return signals.dispatch(method, params)

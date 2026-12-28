@@ -195,3 +195,25 @@ def test_native_engine_calls_never_enter_the_business_queue(game):
                 send(ws, method, 0)
                 assert json.loads(ws.recv(2))["error"]["code"] == -32601
             assert server.pending.empty()
+
+
+def test_connection_identity_survives_queue_without_leaking_between_clients():
+    import signals
+
+    def inspect_origin(method, params):
+        origin = signals.current_origin()
+        return [origin.client_id, origin.transaction_id]
+
+    with UiRpc(inspect_origin) as server:
+        with client(server) as a, client(server) as b:
+            send(a, "project.current", 1)
+            send(b, "project.current", 2)
+            drain(server, 2)
+            first = json.loads(a.recv(2))["result"]
+            other = json.loads(b.recv(2))["result"]
+            send(a, "project.current", 3)
+            drain(server, 1)
+            again = json.loads(a.recv(2))["result"]
+            assert first[0] == again[0] != other[0]
+            assert first[1] != again[1]
+    assert signals.current_origin() is None

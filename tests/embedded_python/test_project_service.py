@@ -527,16 +527,37 @@ def test_the_registered_signal_names_are_stable():
     # expected set does not depend on which test file pytest collected first.
     import blueprint_service  # noqa: F401
     import ui_service  # noqa: F401
+    import editor_scene  # noqa: F401
 
     editor_names = {
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
         "project.actor_animation_get", "project.actor_animation_set",
         "blueprint.delete", "blueprint.get", "blueprint.list", "blueprint.render",
-        "blueprint.save", "ui.load", "ui.render", "ui.save",
+        "editor.scene_commit", "editor.scene_history", "editor.lease", "editor.commit", "editor.undo", "editor.redo",
+        "editor.session", "editor.record", "editor.recent", "blueprint.save", "ui.load", "ui.render", "ui.save",
     }
     names = set(signals.names())
     # 游戏模式的三个名字只在 GameRuntime.start() 里注册，测试顺序不同会改变全集；
     # 这里钉住编辑器自己的名字，并拒绝任何未登记的新名字。
     assert editor_names <= names
     assert names - editor_names <= {"game.info", "game.quit", "game.menu", "game.restart", "game.save", "game.load"}
+
+
+def test_default_animation_respects_live_actor_lease(engine, project):
+    opened = project_service.open_project(str(project))
+    scene = opened["scene"]
+    session = signals.dispatch("editor.session", {"scene": scene})
+    args = {"session": session, "action": "begin", "domain": "scene",
+            "target": {"documentId": scene, "objectId": opened["actors"]["g1"], "property": "animation"}}
+    update = {"scene": scene, "actor_guid": "g1", "clip": "Idle"}
+    with signals.operation_scope(signals.OperationOrigin("first")):
+        key = signals.dispatch("editor.lease", args)["leaseId"]
+    with signals.operation_scope(signals.OperationOrigin("other")):
+        for payload in (update, dict(update, leaseId=key)):
+            with pytest.raises(BridgeError) as error:
+                signals.dispatch("project.actor_animation_set", payload)
+            assert error.value.code == "CONFLICT"
+    with signals.operation_scope(signals.OperationOrigin("first")):
+        assert signals.dispatch("project.actor_animation_set", dict(update, leaseId=key))["clip"] == "Idle"
+        signals.dispatch("editor.lease", {"session": session, "action": "end", "leaseId": key})

@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import editor_operations as operations
+import editor_transactions as transactions
 from pathlib import Path
 
 import project_service
@@ -76,7 +78,17 @@ def _file_hash(path, failure_code="SAVE_FAILED"):
         raise BridgeError(failure_code, f"Cannot read ui/index.html: {error}") from error
 
 
+def _revision(root, document):
+    data = json.dumps([str(root), document], sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(data.encode("utf-8")).hexdigest()
+
+
 def load_document():
+    with project_service.project_access():
+        return _load_document()
+
+
+def _load_document():
     root = _root()
     _, document_path, page_path = _paths(root)
     document_exists = document_path.is_file()
@@ -90,8 +102,11 @@ def load_document():
         document = None
         page_stale = False
         unmanaged = page_exists
+    session = project_service.operation_session()
     return {
+        "session": session.token if session else None,
         "document": document,
+        "revision": _revision(root, document),
         "exists": document_exists,
         "unmanaged": unmanaged,
         "page_stale": page_stale,
@@ -117,7 +132,8 @@ def render_document(payload):
     return {"html": html}
 
 
-def save_document(payload):
+@transactions.document_edit
+def save_document(payload, *, source="user"):
     root = _root()
     if not isinstance(payload, dict):
         raise BridgeError("INVALID_ARGUMENT", "Save payload must be an object")
@@ -132,10 +148,21 @@ def save_document(payload):
     document_exists = document_path.is_file()
     page_exists = page_path.is_file()
     if document_exists:
-        _, generated = _read_document(document_path)
+        previous, generated = _read_document(document_path)
         stored_hash = _stored_hash(generated)
     else:
         stored_hash = None
+        previous = None
+
+    session = project_service.operation_session()
+    if "session" in payload and (not session or payload["session"] != session.token):
+        raise BridgeError("CONFLICT", "Editor session has changed")
+    revision = _revision(root, previous)
+    if payload.get("revision", revision) != revision:
+        operations.record(session, "ui", "save", {"documentId": "ui"}, source=source,
+                          status="conflict", baseVersion=payload["revision"], resultVersion=revision)
+        return {"saved": False, "reason": "document_modified", "revision": revision,
+                "document": previous}
 
     if not overwrite:
         if not document_exists and page_exists:
@@ -157,12 +184,17 @@ def save_document(payload):
 
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        atomic_replace(page_path, page_bytes)
-        atomic_replace(document_path, document_bytes)
+        transactions.write({page_path: page_bytes, document_path: document_bytes}, atomic_replace)
     except OSError as error:
         raise BridgeError("SAVE_FAILED", f"Cannot write ui files: {error}") from error
     _log.info("event=ui.saved folder=%s sha256=%s", folder, digest)
-    return {"saved": True, "sha256": digest}
+    version = _revision(root, document)
+    transactions.committed(lambda: operations.record(
+        session, "ui", "save", {"documentId": "ui"}, source=source,
+        baseVersion=revision, resultVersion=version,
+        changes=list(operations.changes(previous or {}, document))))
+    return {"saved": True, "sha256": digest, "revision": version,
+            "transactionId": signals.current_origin().transaction_id}
 
 
 signals.register("ui.load", lambda payload: load_document())

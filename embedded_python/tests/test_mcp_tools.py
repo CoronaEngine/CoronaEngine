@@ -141,4 +141,312 @@ def test_bad_requests_have_coded_errors(world, fn, args):
 
 
 def test_tool_names_are_unique():
-    assert len({tool.__name__ for tool in tools.TOOLS}) == len(tools.TOOLS) == 20
+    assert len({tool.__name__ for tool in tools.TOOLS}) == len(tools.TOOLS) == 32
+
+
+def test_actor_history_is_owned_and_preserves_unrelated_changes(world, tmp_path, monkeypatch):
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    actor = world.actors[0]
+    alice = signals.OperationOrigin("mcp-a", user_id="alice", agent_id="agent-a")
+    bob = signals.OperationOrigin("mcp-b", user_id="bob", agent_id="agent-b")
+    with signals.operation_scope(alice):
+        tools.actor_set_transform(1, 2, rotation={"yaw": 0.75})
+    with signals.operation_scope(bob):
+        with pytest.raises(BridgeError, match="No matching"):
+            tools.actor_undo(1)
+        tools.actor_set_transform(1, 2, position=[3, 4, 5])
+    with signals.operation_scope(alice):
+        tools.actor_undo(1)
+        assert actor.transform.rotation.yaw == 0
+        assert actor.transform.position == vector(3, 4, 5)
+        tools.actor_undo(1, redo=True)
+        assert actor.transform.rotation.yaw == 0.75
+        actor.transform.rotation.yaw = 1
+        with pytest.raises(BridgeError) as error:
+            tools.actor_undo(1)
+        assert error.value.code == "CONFLICT"
+        assert actor.transform.rotation.yaw == 1
+        tools.actor_set_visible(1, 2, False)
+        tools.actor_undo(1)
+        assert actor.visible
+
+
+def test_edit_lease_transactions_and_expiry(world, tmp_path, monkeypatch):
+    import editor_leases
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    now = [1.]
+    monkeypatch.setattr(editor_leases, "monotonic", lambda: now[0])
+    alice = signals.OperationOrigin("shared", agent_id="a")
+    bob = signals.OperationOrigin("shared", agent_id="b")
+    target = {"documentId": 1, "objectId": 2, "property": "transform.position.0"}
+    with signals.operation_scope(alice):
+        session = tools.edit_status(1)["session"]
+        lease = tools.edit_begin(session, "scene", target)
+        key = lease["leaseId"]
+        tools.actor_set_transform(1, 2, position=[1, 2, 3], lease_id=key)
+        now[0] = 21
+        tools.edit_renew(session, key)
+    now[0] = 34
+    with signals.operation_scope(bob):
+        state = tools.edit_status(1)
+        assert key not in json.dumps(state) and state["active"][0]["agentId"] == "a"
+        for op in [lambda: tools.actor_set_transform(1, 2, rotation={"yaw": 1}),
+                   lambda: tools.actor_destroy(1, 2), lambda: tools.edit_finish(session, key),
+                   lambda: tools.edit_renew(session, key),
+                   lambda: tools.actor_set_transform(1, 2, position=[0]*3, lease_id=key)]:
+            with pytest.raises(BridgeError) as error:
+                op()
+            assert error.value.code == "CONFLICT"
+        tools.actor_set_visible(1, 2, False)
+        assert not world.actors[0].visible
+    with signals.operation_scope(alice):
+        with pytest.raises(BridgeError):
+            tools.actor_set_visible(1, 2, True, lease_id=key)
+        now[0] = 52
+        with pytest.raises(BridgeError):
+            tools.actor_set_transform(1, 2, position=[0]*3, lease_id=key)
+        assert world.actors[0].transform.position == vector(1, 2, 3)
+        assert not tools.edit_status(1)["active"]
+    data = (tmp_path / "logs/operations.jsonl").read_text(encoding="utf8")
+    assert key not in data
+    rows = [json.loads(line) for line in data.splitlines()]
+    assert [r["action"] for r in rows if r.get("editId") == lease["editId"]] == [
+        "edit.begin", "actor_set_transform", "edit.expired"]
+
+
+def test_simultaneous_claims_have_one_winner_and_disconnect_releases(world, tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    import editor_leases
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    session = tools.edit_status(1)["session"]
+    barrier = Barrier(2)
+
+    def claim(client):
+        with signals.operation_scope(signals.OperationOrigin(client)):
+            barrier.wait(timeout=5)
+            try:
+                return signals.dispatch("editor.lease", {"session": session, "action": "begin",
+                    "domain": "scene", "target": {"documentId": 1, "objectId": 2}})
+            except BridgeError as error:
+                assert error.code == "CONFLICT"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(claim, ["left", "right"]))
+    assert sum(bool(result) for result in results) == 1
+    active, = tools.edit_status(1)["active"]
+    with signals.operation_scope(signals.OperationOrigin("other")):
+        with pytest.raises(BridgeError):
+            tools.actor_set_visible(1, 2, False)
+    editor_leases.cleanup(active["clientId"])
+    assert tools.edit_status(1)["active"] == []
+    assert tools.edit_status(1)["recent"][-1]["action"] == "edit.cancel"
+
+
+def test_camera_leases_are_distinct_and_structural_writes_exclude_all_cameras(world, tmp_path, monkeypatch):
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    owner = signals.OperationOrigin("camera-editor")
+    other = signals.OperationOrigin("camera-agent")
+    session = tools.edit_status(1)["session"]
+    target = {"documentId": 1, "kind": "camera", "objectId": 4}
+    with signals.operation_scope(owner):
+        lease = tools.edit_begin(session, "scene", target)
+        key = lease["leaseId"]
+        tools.camera_set_pose(1, 4, fov=49, lease_id=key)
+        with pytest.raises(BridgeError):
+            tools.camera_set_active(1, 4, lease_id=key)
+    with signals.operation_scope(other):
+        for op in [lambda: tools.camera_set_pose(1, 4, fov=18),
+                   lambda: tools.camera_set_view(1, 4, width=256),
+                   lambda: tools.camera_set_projection(1, 4, near_plane=10),
+                   lambda: tools.camera_destroy(1, 4), lambda: tools.camera_create(1),
+                   lambda: tools.camera_set_active(1, 4), lambda: tools.scene_destroy(1)]:
+            with pytest.raises(BridgeError) as error:
+                op()
+            assert error.value.code == "CONFLICT"
+        for scope in [{"documentId": 1, "objectId": 4}, {**target, "objectId": 9},
+                      {"documentId": 1, "kind": "environment"}]:
+            other_key = tools.edit_begin(session, "scene", scope)["leaseId"]
+            tools.edit_finish(session, other_key)
+    assert world.cameras[0].pose.fov == 49
+    with signals.operation_scope(owner):
+        tools.edit_finish(session, key)
+        with pytest.raises(BridgeError):
+            tools.camera_set_pose(1, 4, fov=18, lease_id=key)
+    with signals.operation_scope(other):
+        tools.camera_set_pose(1, 4, fov=60)
+    assert world.cameras[0].pose.fov == 60
+    data = (tmp_path / "logs/operations.jsonl").read_text(encoding="utf8")
+    assert key not in data
+    assert [r["action"] for r in map(json.loads, data.splitlines())
+            if r.get("editId") == lease["editId"]] == ["edit.begin", "camera_set_pose", "edit.end"]
+
+
+def test_collection_leases_protect_import_creation_and_scene_lifetime(world, tmp_path, monkeypatch):
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    session = tools.edit_status(1)["session"]
+    for kind, calls in [
+        ("assets", [lambda: tools.model_import(1, "asset.obj"), lambda: tools.actor_create(1)]),
+        ("scenes", [lambda: tools.scene_create("other")]),
+        ("scene", [lambda: tools.actor_set_visible(1, 2, False), lambda: tools.camera_destroy(1, 4),
+                   lambda: tools.model_import(1, "asset.obj")]),
+    ]:
+        with signals.operation_scope(signals.OperationOrigin("first")):
+            lease = tools.edit_begin(session, "scene", {"documentId": 1, "kind": kind})
+        with signals.operation_scope(signals.OperationOrigin("second")):
+            for call in calls:
+                with pytest.raises(BridgeError) as error:
+                    call()
+                assert error.value.code == "CONFLICT"
+        with signals.operation_scope(signals.OperationOrigin("first")):
+            tools.edit_finish(session, lease["leaseId"])
+    assert world.actors[0].visible
+
+
+def _two_actors(world):
+    world.actors.append(NS(id=3, guid="wolf", name="Wolf", transform=transform(), visible=True))
+    return [
+        dict(kind="actor.set", actor=2, guid="box", property="transform.position.0", expected=0, value=3),
+        dict(kind="actor.set", actor=2, guid="box", property="transform.scale.1", expected=1, value=2),
+        dict(kind="actor.set", actor=3, guid="wolf", property="name", expected="Wolf", value="Alpha"),
+        dict(kind="actor.set", actor=3, guid="wolf", property="visible", expected=True, value=False),
+    ]
+
+
+def test_batch_guarded_history_and_logging(world, tmp_path, monkeypatch):
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    edits = _two_actors(world)
+    first, second = world.actors
+    alice = signals.OperationOrigin("agent-a")
+    bob = signals.OperationOrigin("agent-b")
+    with signals.operation_scope(alice):
+        session = tools.edit_status(1)["session"]
+        tx = tools.actor_commit(session, 1, edits)["transactionId"]
+        assert first.transform.position.x == 3 and first.transform.scale.y == 2
+        assert second.name == "Alpha" and second.visible is False
+        status = tools.edit_status(1, 100)
+        assert status["active"] == []
+        rows = [r for r in status["recent"] if r["transactionId"] == tx]
+        assert sum(r["action"] == "edit.begin" for r in rows) == 3
+        assert sum(r["action"] == "agent.property" for r in rows) == 4
+        assert sum(r["action"] == "edit.end" for r in rows) == 3
+    with signals.operation_scope(bob):
+        with pytest.raises(BridgeError):
+            tools.actor_history(session, 1, tx)
+    with signals.operation_scope(alice):
+        first.transform.position.z = 77
+        first.transform.position.x = 99
+        with pytest.raises(BridgeError) as error:
+            tools.actor_history(session, 1, tx)
+        assert error.value.code == "CONFLICT" and second.visible is False and second.name == "Alpha"
+        first.transform.position.x = 3
+        tools.actor_history(session, 1, tx)
+        assert first.transform.position == vector(0, 0, 77) and first.transform.scale.y == 1
+        assert second.visible and second.name == "Wolf"
+        second.guid = "new"
+        with pytest.raises(BridgeError):
+            tools.actor_history(session, 1, tx, redo=True)
+        second.guid = "wolf"
+        tools.actor_history(session, 1, tx, redo=True)
+        assert first.transform.position == vector(3, 0, 77) and not second.visible
+
+
+def test_batch_rejects_busy_stale_and_duplicate_before_first_write(world, tmp_path, monkeypatch):
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    edits = _two_actors(world)
+    with signals.operation_scope(signals.OperationOrigin("user")):
+        session = tools.edit_status(1)["session"]
+        key = tools.edit_begin(session, "scene", {"documentId": 1, "objectId": 3})["leaseId"]
+    with signals.operation_scope(signals.OperationOrigin("agent")):
+        with pytest.raises(BridgeError) as error:
+            tools.actor_commit(session, 1, edits)
+        assert error.value.code == "CONFLICT"
+        assert len(tools.edit_status(1)["active"]) == 1
+    with signals.operation_scope(signals.OperationOrigin("user")):
+        with pytest.raises(BridgeError):
+            tools.actor_commit(session, 1, edits, lease_ids=[key])
+        tools.edit_finish(session, key)
+        for invalid in [edits + [edits[0]], edits[:-1] + [dict(edits[-1], expected=False, value=True)],
+                        [dict(edits[0], value=float("inf"))], edits * 9]:
+            with pytest.raises(BridgeError):
+                tools.actor_commit(session, 1, invalid)
+        assert world.actors[0].transform.position.x == 0 and world.actors[1].name == "Wolf"
+        assert tools.edit_status(1)["active"] == []
+
+
+def test_batch_rolls_back_already_written_fields_without_overwriting_foreign_edits(world, tmp_path, monkeypatch):
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    edits = _two_actors(world)
+    first = world.actors[0]
+
+    class FailingActor:
+        id, guid, name = 3, "wolf", "Wolf"
+        interfere = False
+
+        @property
+        def visible(self):
+            return True
+
+        @visible.setter
+        def visible(self, _):
+            if self.interfere:
+                first.transform.position.x = 44
+            raise RuntimeError("injected failure")
+
+    world.actors[1] = FailingActor()
+    with signals.operation_scope(signals.OperationOrigin("ui")):
+        session = tools.edit_status(1)["session"]
+        for interfere in (False, True):
+            world.actors[1].interfere = interfere
+            with pytest.raises(BridgeError) as error:
+                signals.dispatch("editor.scene_commit", dict(session=session, scene=1, commands=edits))
+            assert error.value.code == "SERVICE_FAILED"
+            assert world.actors[1].name == "Wolf"
+            assert first.transform.position.x == (44 if interfere else 0)
+            if interfere:
+                assert error.value.details["unrestored"]
+            assert not tools.edit_status(1)["active"]
+        assert not any(row["action"] == "agent.applied" for row in tools.edit_status(1, 100)["recent"])
+
+
+def test_mcp_batch_history_credential(world, tmp_path, monkeypatch):
+    import asyncio
+    import project_service
+    Client = pytest.importorskip("fastmcp").Client
+    from mcp_server.server import build_server
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    commands = _two_actors(world)
+
+    async def exercise():
+        async with Client(build_server()) as client:
+            session = (await client.call_tool("edit_status", {"scene": 1})).data["session"]
+            args = {"session": session, "scene": 1}
+            result = (await client.call_tool("actor_commit", {**args, "commands": commands})).data
+            args["transaction_id"] = result["transactionId"]
+            if "historyKey" in result:
+                denied = await client.call_tool("actor_history", args, raise_on_error=False)
+                assert denied.is_error and world.actors[1].name == "Alpha"
+                args["history_key"] = result["historyKey"]
+            assert (await client.call_tool("actor_history", args)).data["count"] == 4
+            assert world.actors[1].name == "Wolf"
+            await client.call_tool("actor_history", {**args, "redo": True})
+            assert world.actors[1].name == "Alpha"
+            if "historyKey" in result:
+                assert result["historyKey"] not in (tmp_path / "logs/operations.jsonl").read_text("utf8")
+
+    asyncio.run(exercise())

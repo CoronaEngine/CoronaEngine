@@ -225,3 +225,192 @@ def test_boolean_flags_are_validated(project, payload, path):
         call(payload)
     assert error.value.code == "INVALID_ARGUMENT"
     assert error.value.details == {"path": path}
+
+
+def test_mcp_ui_revision_protects_draft_and_logs_origin(project):
+    from mcp_server import tools
+    ui_service.save_document({"document": _document()})
+    local = ui_service.load_document()
+    other = tools.ui_load()
+    other["document"]["screens"][0]["widgets"][1]["rect"]["x"] = 101
+    saved = tools.ui_save(other["document"], other["session"], other["revision"])
+    assert saved["saved"]
+    local["document"]["screens"][0]["widgets"][1]["rect"]["x"] = 202
+    refused = ui_service.save_document({**local, "overwrite_page": True})
+    assert refused["reason"] == "document_modified"
+    assert refused["document"] == other["document"] == ui_service.load_document()["document"]
+    rows = [json.loads(line) for line in
+            (project / "logs" / "operations.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert rows[1]["source"] == "external-agent"
+    assert rows[1]["changes"] == [{"path": ["screens", "s-hud", "widgets", "w-btn", "rect", "x"],
+                                   "before": 860, "after": 101}]
+    assert rows[2]["status"] == "conflict"
+
+
+def test_session_rejects_late_edits_and_does_not_share_cache(project, monkeypatch):
+    token = signals.dispatch("editor.session", {"scene": 1})
+    edit = {"session": token, "scene": 1, "domain": "scene", "action": "property.update",
+            "target": {"objectId": 2}, "source": "external-agent"}
+    signals.dispatch("editor.record", edit)
+    assert signals.dispatch("editor.recent", edit)[0]["source"] == "user"
+    other = project.parent / "other"
+    other.mkdir()
+    monkeypatch.setattr(project_service, "_project", {"root": other, "scene": 1})
+    with pytest.raises(BridgeError, match="session"):
+        signals.dispatch("editor.record", edit)
+    assert not (other / "logs").exists()
+    token2 = signals.dispatch("editor.session", {"scene": 1})
+    assert token2 != token
+    assert signals.dispatch("editor.recent", {"session": token2}) == []
+    monkeypatch.setattr(project_service, "_project", {"root": project, "scene": 1})
+    reopened = signals.dispatch("editor.session", {"scene": 1})
+    assert reopened != token
+    assert signals.dispatch("editor.recent", {"session": reopened})[0]["action"] == "property.update"
+
+
+def test_two_users_agents_race_on_one_scene_without_mixing_owners(project):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from mcp_server import tools
+
+    ui_service.save_document({"document": _document()})
+    wait = Barrier(2)
+
+    def edit(owner):
+        with signals.operation_scope(signals.OperationOrigin(
+                client_id="client-" + owner, user_id=owner, agent_id="agent-" + owner,
+                task_id="task-" + owner, transaction_id="transaction-" + owner)):
+            snapshot = tools.ui_load()
+            snapshot["document"]["screens"][0]["name"] = owner
+            wait.wait(timeout=10)
+            return tools.ui_save(snapshot["document"], snapshot["session"], snapshot["revision"])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(edit, ["alice", "bob"]))
+    assert sorted(result["saved"] for result in results) == [False, True]
+    rows = signals.dispatch("editor.recent", {"session": ui_service.load_document()["session"]})[-2:]
+    assert [row["status"] for row in rows] == ["success", "conflict"]
+    assert {row["userId"] for row in rows} == {"alice", "bob"}
+    by_agent = signals.dispatch("editor.recent", {
+        "session": ui_service.load_document()["session"], "userId": "bob", "agentId": "agent-bob"})
+    assert len(by_agent) == 1 and by_agent[0]["userId"] == "bob"
+    assert rows[0]["userId"] == ui_service.load_document()["document"]["screens"][0]["name"]
+    for row in rows:
+        assert row["sceneId"] == "scene-1"
+        assert row["source"] == "external-agent"
+        for field in ("client", "agent", "task", "transaction"):
+            assert row[field + "Id"] == field + "-" + row["userId"]
+    assert signals.current_origin() is None
+
+
+def test_payload_cannot_claim_another_user_or_agent(project):
+    token = signals.dispatch("editor.session", {"scene": 1})
+    with signals.operation_scope(signals.OperationOrigin(client_id="desktop", user_id="alice")):
+        signals.dispatch("editor.record", {"session": token, "domain": "scene", "action": "edit",
+                         "target": {}, "userId": "bob", "agentId": "fake", "clientId": "fake"})
+    row = signals.dispatch("editor.recent", {"session": token})[-1]
+    assert (row["clientId"], row["userId"], row["agentId"]) == ("desktop", "alice", None)
+
+
+def _document_batch():
+    import blueprint_service
+    ui = ui_service.load_document()
+    blueprint_id = "bp-abc-123456"
+    graph = {"version": 1, "nodes": [
+        {"id": "n1", "type": "on_start", "position": {"x": 0, "y": 0}, "fields": {}}],
+        "edges": []}
+    saved = blueprint_service.save_document(1, {"id": blueprint_id, "name": "原始",
+                                               "graph": graph, "variables": []})
+    return {"session": ui["session"], "edits": [
+        {"method": "ui.save", "document": _document(), "revision": ui["revision"]},
+        {"method": "blueprint.save", "name": "更新", "id": blueprint_id,
+         "revision": saved["revision"], "graph": graph, "variables": []},
+    ]}
+
+
+def test_owned_group_undo_redo_checks_all_files_and_does_not_cross_users(project):
+    from mcp_server import tools
+    batch = _document_batch()
+    original = (project / "blueprints/bp-abc-123456.json").read_bytes()
+    with signals.operation_scope(signals.OperationOrigin("mcp-a", user_id="alice", agent_id="worker")):
+        committed = tools.document_commit(**batch)
+    tx = committed["transactionId"]
+    rows = signals.dispatch("editor.recent", {"session": batch["session"], "transactionId": tx})
+    assert [row["domain"] for row in rows] == ["ui", "blueprint"]
+    assert all(row["source"] == "external-agent" for row in rows)
+    history = {"session": batch["session"], "transactionId": tx}
+    with signals.operation_scope(signals.OperationOrigin("ui-b", user_id="bob")):
+        with pytest.raises(BridgeError):
+            signals.dispatch("editor.undo", history)
+    paths = [project / name for name in ("ui/index.html", "ui/ui.json",
+             "blueprints/bp-abc-123456.py", "blueprints/bp-abc-123456.json")]
+    saved = [path.read_bytes() for path in paths]
+    with signals.operation_scope(signals.OperationOrigin("ui-a", user_id="alice")):
+        paths[-1].write_bytes(b"external edit")
+        with pytest.raises(BridgeError, match="已被修改"):
+            signals.dispatch("editor.undo", history)
+        assert [p.read_bytes() for p in paths] == saved[:-1] + [b"external edit"]
+        paths[-1].write_bytes(saved[-1])
+        signals.dispatch("editor.undo", history)
+        assert not paths[0].exists() and not paths[1].exists()
+        assert paths[-1].read_bytes() == original
+        signals.dispatch("editor.redo", history)
+        assert [p.read_bytes() for p in paths] == saved
+
+
+def test_failed_batch_rolls_back_and_does_not_log_phantom_saves(project):
+    batch = _document_batch()
+    batch["edits"][1]["revision"] = "stale"
+    with pytest.raises(BridgeError) as error:
+        signals.dispatch("editor.commit", batch)
+    assert error.value.code == "CONFLICT"
+    assert not (project / "ui/index.html").exists()
+    assert not (project / "ui/ui.json").exists()
+    rows = signals.dispatch("editor.recent", batch)
+    assert not any(r["domain"] == "ui" and r["status"] == "success" for r in rows)
+    assert rows[-1]["action"] == "transaction.rollback"
+
+
+def test_new_edit_invalidates_redo_and_reopen_invalidates_undo(project, monkeypatch):
+    ui_service.save_document({"document": _document()})
+    payload = {"session": ui_service.load_document()["session"]}
+    signals.dispatch("editor.undo", payload)
+    ui_service.save_document({"document": _document()})
+    with pytest.raises(BridgeError, match="重做"):
+        signals.dispatch("editor.redo", payload)
+    monkeypatch.setattr(project_service, "_project", {"root": project, "scene": 1})
+    with pytest.raises(BridgeError, match="切换"):
+        signals.dispatch("editor.undo", payload)
+    with pytest.raises(BridgeError, match="撤销"):
+        signals.dispatch("editor.undo", {"session": ui_service.load_document()["session"]})
+
+
+def test_lease_protects_group_write_history_and_rejects_expired_tokens(project):
+    from mcp_server import tools
+    batch = _document_batch()
+    owner = signals.OperationOrigin("first")
+    other = signals.OperationOrigin("second")
+    session = batch["session"]
+    with signals.operation_scope(owner):
+        key = tools.edit_begin(session, "blueprint", {"documentId": "bp-abc-123456"})["leaseId"]
+    with signals.operation_scope(other):
+        with pytest.raises(BridgeError) as error:
+            tools.document_commit(session, batch["edits"])
+        assert error.value.code == "CONFLICT"
+        assert not (project / "ui/ui.json").exists()
+    with signals.operation_scope(owner):
+        ui = tools.edit_begin(session, "ui", {"documentId": "ui"})["leaseId"]
+        tx = tools.document_commit(session, batch["edits"], lease_ids=[ui, key])
+        tools.edit_finish(session, key)
+        tools.edit_finish(session, ui)
+        with pytest.raises(BridgeError):
+            tools.document_undo(session, tx["transactionId"], lease_ids=[ui, key])
+    with signals.operation_scope(other):
+        blocker = tools.edit_begin(session, "ui", {"documentId": "ui"})["leaseId"]
+    with signals.operation_scope(owner):
+        with pytest.raises(BridgeError):
+            tools.document_undo(session, tx["transactionId"])
+    with signals.operation_scope(other):
+        tools.edit_finish(session, blocker, cancel=True)
+    with signals.operation_scope(owner):
+        tools.document_undo(session, tx["transactionId"])

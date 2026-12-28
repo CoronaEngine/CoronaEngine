@@ -6,10 +6,12 @@ format, then asks the SDK for the live objects through reflection. A refusal is 
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 import math
 import threading
 from pathlib import Path
+from typing import NamedTuple
 
 import signals
 from host import native
@@ -332,6 +334,8 @@ def save_project(*, metadata=None):
         except (ArchiveParseError, OSError, ValueError) as error:
             raise BridgeError("SAVE_FAILED", str(error)) from error
         project["parsed"] = parse_archive(project["root"])
+        import editor_operations
+        editor_operations.record(operation_session(), "project", "save", {"documentId": project["scene"]})
         return written
 
 
@@ -345,6 +349,8 @@ def close_project():
             _project["world"].destroy()
         except (ReferenceError, RuntimeError, ValueError) as error:
             raise BridgeError("SERVICE_FAILED", f"closing scene failed: {error}") from error
+        import editor_leases
+        editor_leases.cleanup(closing=True)
         _project = None
 
 
@@ -378,6 +384,12 @@ def actor_animation_get(payload):
 def actor_animation_set(payload):
     with _lock:
         actor = _animation_actor(payload)
+        import editor_leases
+        context = operation_session()
+        live_actor = next((a for a in _project["world"].actors if a.guid == actor["actor_guid"]), None)
+        if live_actor is None:
+            raise BridgeError("CONFLICT", "动画目标已被移除")
+        editor_leases.check_animation(context, live_actor.id, payload.get("leaseId"))
         clip = str(payload.get("clip") or "").strip()
         loop = bool(payload.get("loop", True))
         try:
@@ -442,6 +454,33 @@ def current():
                 "name": _project["parsed"].get("project", {}).get("name")
                 or _project["parsed"]["scene"]["name"],
                 "scene": _project["scene"], "active_camera": _project["active"]}
+
+
+@contextmanager
+def project_access():
+    """Prevent a project switch during a document read/compare/write on an MCP thread."""
+    with _lock:
+        yield
+
+
+class OperationSession(NamedTuple):
+    token: str
+    root: Path
+    scene_handle: int
+    scene_id: str | None
+
+
+def operation_session() -> OperationSession | None:
+    """Pin delayed editor requests to this open instance, even after reopening the same path."""
+    from uuid import uuid4
+    with _lock:
+        if _project is None:
+            return None
+        if "operation_session" not in _project:
+            _project["operation_session"] = uuid4().hex
+        scene_id = _project.get("parsed", {}).get("scene", {}).get("id")
+        return OperationSession(_project["operation_session"], Path(_project["root"]),
+                                _project["scene"], scene_id)
 
 
 def project_root():

@@ -13,6 +13,8 @@ import re
 import time
 from pathlib import Path
 
+import editor_operations as operations
+import editor_transactions as transactions
 import blueprint_codegen
 import project_service
 import signals
@@ -99,6 +101,20 @@ def list_documents(scene):
     return {"scene_id": scene_key, "documents": documents}
 
 
+def _revision(root, blueprint_id):
+    digest = hashlib.sha256(str(root).encode("utf-8"))
+    for path in (_document_path(root, blueprint_id), _module_path(root, blueprint_id)):
+        digest.update(hashlib.sha256(path.read_bytes()).digest() if path.is_file() else b"-")
+    return digest.hexdigest()
+
+
+def _check_revision(root, blueprint_id, expected):
+    if expected is not None and expected != _revision(root, blueprint_id):
+        operations.record(project_service.operation_session(), "blueprint", "revision.check",
+                          {"documentId": blueprint_id}, status="conflict")
+        raise BridgeError("CONFLICT", "蓝图或生成脚本已被其他操作修改，已停止写入，请先核对外部更改。")
+
+
 def get_document(scene, blueprint_id):
     """One document plus the module currently on disk and whether it still matches."""
     root = _open_root()
@@ -107,6 +123,7 @@ def get_document(scene, blueprint_id):
     path = _document_path(root, blueprint_id)
     if not path.is_file():
         raise BridgeError("BLUEPRINT_NOT_FOUND", f"No blueprint {blueprint_id}")
+    revision = _revision(root, blueprint_id)
     document = _read_document(path)
     if document.get("scene") != scene_key:
         raise BridgeError("BLUEPRINT_NOT_FOUND", f"Blueprint {blueprint_id} is another scene's")
@@ -126,6 +143,7 @@ def get_document(scene, blueprint_id):
         "updated_at": int(document.get("updated_at") or 0),
         "graph": document.get("graph") or {"version": 1, "nodes": [], "edges": []},
         "variables": document.get("variables") or [],
+        "revision": revision,
         "source": source,
         "source_stale": source_stale,
     }
@@ -175,12 +193,11 @@ def _generate(blueprint_id, name, graph, variables):
     return result["source"]
 
 
+@transactions.document_edit
 def save_document(scene, payload):
     """Compile the graph, then write the module and the graph beside the project.
 
-    The module is written first: if the manifest write then fails, the sha256 in the old
-    manifest no longer matches the module and ``get_document`` reports ``source_stale``,
-    so the next save rewrites both instead of serving a graph that disagrees with code.
+    The module and manifest share a single rollback and undo boundary.
     """
     root = _open_root()
     scene_key = _require_scene(scene)
@@ -201,22 +218,32 @@ def save_document(scene, payload):
         "python": {"file": f"{blueprint_id}.py", "sha256": digest},
     }
     existing = _document_path(root, blueprint_id)
-    if existing.is_file() and _read_document(existing).get("scene") != scene_key:
+    _check_revision(root, blueprint_id, payload.get("revision"))
+    previous = _read_document(existing) if existing.is_file() else {}
+    if previous and previous.get("scene") != scene_key:
         # 同一份 id 属于别的场景：覆盖会把它从那个场景里偷走。
         raise BridgeError("BLUEPRINT_NOT_FOUND", f"Blueprint {blueprint_id} belongs to another scene")
     if not root.is_dir():
         raise BridgeError("SAVE_FAILED", f"Project folder is missing: {root}")
     try:
         _documents_dir(root).mkdir(parents=False, exist_ok=True)
-        atomic_replace(_module_path(root, blueprint_id), module_bytes)
-        atomic_replace(_document_path(root, blueprint_id),
-                       (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+        transactions.write({
+            _module_path(root, blueprint_id): module_bytes,
+            existing: (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+        }, atomic_replace)
     except OSError as error:
         raise BridgeError("SAVE_FAILED", f"Cannot write blueprint {blueprint_id}: {error}") from error
-    return {"id": blueprint_id, "updated_at": updated_at, "source_stale": False}
+    keys = ("name", "graph", "variables")
+    transactions.committed(lambda: operations.record(
+        project_service.operation_session(), "blueprint", "save", {"documentId": blueprint_id},
+        changes=list(operations.changes({k: previous.get(k) for k in keys},
+                                       {k: document[k] for k in keys}))))
+    return {"id": blueprint_id, "updated_at": updated_at, "source_stale": False,
+            "revision": _revision(root, blueprint_id)}
 
 
-def delete_document(scene, blueprint_id):
+@transactions.document_edit
+def delete_document(scene, blueprint_id, revision=None):
     """Remove a document and its module; missing files are not an error."""
     root = _open_root()
     scene_key = _require_scene(scene)
@@ -224,16 +251,17 @@ def delete_document(scene, blueprint_id):
     existing = _document_path(root, blueprint_id)
     if existing.is_file() and _read_document(existing).get("scene") != scene_key:
         raise BridgeError("BLUEPRINT_NOT_FOUND", f"Blueprint {blueprint_id} belongs to another scene")
-    removed = False
-    for path in (_document_path(root, blueprint_id), _module_path(root, blueprint_id)):
+    _check_revision(root, blueprint_id, revision)
+    module = _module_path(root, blueprint_id)
+    removed = existing.exists() or module.exists()
+    if removed:
         try:
-            path.unlink()
-            removed = True
-        except FileNotFoundError:
-            continue
+            transactions.write({existing: None, module: None})
         except OSError as error:
             raise BridgeError("FILE_OPERATION_FAILED",
                               f"Cannot delete blueprint {blueprint_id}: {error}") from error
+        transactions.committed(lambda: operations.record(
+            project_service.operation_session(), "blueprint", "delete", {"documentId": blueprint_id}))
     return {"deleted": removed}
 
 
@@ -271,4 +299,4 @@ signals.register("blueprint.list", lambda payload: list_documents(payload.get("s
 signals.register("blueprint.get", lambda payload: get_document(payload.get("scene"), payload.get("id")))
 signals.register("blueprint.render", lambda payload: render_document(payload.get("scene"), payload))
 signals.register("blueprint.save", lambda payload: save_document(payload.get("scene"), payload))
-signals.register("blueprint.delete", lambda payload: delete_document(payload.get("scene"), payload.get("id")))
+signals.register("blueprint.delete", lambda payload: delete_document(payload.get("scene"), payload.get("id"), payload.get("revision")))
