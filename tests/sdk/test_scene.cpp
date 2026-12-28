@@ -133,7 +133,10 @@ int main() {
     actor_desc.guid = "guid-cube";
     actor_desc.transform.position = ktm::fvec3{1.0f, 2.0f, 3.0f};
 
+    CHECK(scene.changes_since(0).events.empty());
+    CHECK(exchange_operation_id("create-1").empty());
     auto actor_result = scene.create_actor(actor_desc);
+    CHECK(exchange_operation_id("") == "create-1");
     CHECK(static_cast<bool>(actor_result));
     if (!actor_result) return 1;
     Actor actor = std::move(actor_result).value();
@@ -143,6 +146,16 @@ int main() {
     CHECK(actor.name() == "crate");
     CHECK(actor.guid() == "guid-cube");
 
+    const auto initial = scene.changes_since(0);
+    CHECK(!initial.reset_required && initial.events.size() >= 2);
+    if (initial.events.size() >= 2) {
+        CHECK(initial.events[0].kind == "ActorCreated");
+        CHECK(initial.events[0].operation_id == "create-1");
+        CHECK(initial.events[0].guid == "guid-cube");
+        CHECK(initial.events[1].property == "name");
+        CHECK(initial.events[1].operation_id.empty());
+        CHECK(initial.events[1].revision > initial.events[0].revision);
+    }
     engine.tick(0.0);
     engine.tick(0.0);
 
@@ -150,6 +163,11 @@ int main() {
     // Answer from the published snapshot, never from the live registry: the caller thread does
     // not own it. An actor with no model is Ready once Geometry has published.
     CHECK(actor.asset_state() == AssetState::Ready);
+    bool asset_event = false;
+    for (const auto& event : scene.changes_since(0).events) {
+        if (event.kind == "AssetStateChanged" && event.operation_id.empty()) asset_event = true;
+    }
+    CHECK(asset_event);
 
     // Scene flags are readable straight after the write and stay after a tick.
     CHECK(scene.enabled());
@@ -193,11 +211,36 @@ int main() {
     CHECK(!static_cast<bool>(scene.actor_by_guid("guid-cube")));
     CHECK(scene.destroy_actor(actor) == Status::StaleHandle);
 
+    auto delta = scene.changes_since(initial.sequence);
+    CHECK(!delta.reset_required);
+    std::vector<std::string> properties;
+    for (const auto& event : delta.events) {
+        CHECK(event.guid == "guid-cube");
+        if (event.kind == "ActorPropertyChanged") properties.push_back(event.property);
+    }
+    CHECK((properties == std::vector<std::string>{"transform", "visible"}));
+    CHECK(!delta.events.empty() && delta.events.back().kind == "ActorDestroyed");
+    CHECK(scene.changes_since(0).events.size() == delta.sequence);
+    CHECK(scene.changes_since(delta.sequence).events.empty());
+    CHECK(scene.changes_since(delta.sequence + 1).reset_required);
+
+    auto extra = scene.create_actor(actor_desc);
+    CHECK(static_cast<bool>(extra));
+    if (extra) {
+        auto writer = std::move(extra).value();
+        for (int i = 0; i < 1025; ++i) CHECK(writer.set_name(std::to_string(i)) == Status::Ok);
+        const auto gap = scene.changes_since(delta.sequence);
+        CHECK(gap.reset_required && gap.events.empty());
+        CHECK(scene.changes_since(gap.sequence - 1).events.size() >= 1);
+        delta = scene.changes_since(gap.sequence);
+    }
     // Scenes are owned by the engine.
     CHECK(engine.scenes().size() == 1);
     CHECK(engine.destroy_scene(scene) == Status::Ok);
     CHECK(engine.scenes().empty());
     CHECK(!static_cast<bool>(scene));
+    const auto reset = scene.changes_since(delta.sequence);
+    CHECK(!reset.events.empty() && reset.events.back().kind == "SceneReset");
     test_bundle_retirement(engine);
 
     if (g_failures == 0) std::printf("SdkSceneTests: all checks passed\n");

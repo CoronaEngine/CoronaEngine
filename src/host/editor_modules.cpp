@@ -4,6 +4,9 @@
 #include <host/plugin_host/plugin_host.h>
 
 #include <reflection/registration.h>
+#include <reflection/objects.h>
+#include <scene_events.h>
+#include <nlohmann/json.hpp>
 
 #include <string>
 #include <utility>
@@ -28,6 +31,20 @@ bool register_modules(std::string* error) {
 #if CORONA_ENABLE_CEF && CORONA_ENABLE_UI
     page.file_dialog = "editor.pick_path";
     page.reflection = &editor_reflection;
+    page.subscribe_scene = [](std::int64_t id, std::function<void(ScriptValue)> post) -> std::shared_ptr<void> {
+        auto entry = Sdk::SceneReflection::get_scene(id).lock();
+        if (!entry) return {};
+        return Sdk::subscribe_scene(entry->scene, [post = std::move(post)](const Sdk::SceneChanges& batch) {
+            auto events = ScriptValue::array();
+            for (const auto& change : batch.events) {
+                events.push_back({{"sequence", change.sequence}, {"revision", change.revision},
+                                  {"kind", change.kind}, {"guid", change.guid},
+                                  {"property", change.property}, {"operation_id", change.operation_id}});
+            }
+            post({{"sequence", batch.sequence}, {"reset_required", batch.reset_required},
+                  {"events", std::move(events)}});
+        });
+    };
 #endif
     if (!register_presentation_modules(error, std::move(page))) {
         Corona::Sdk::SceneReflection::uninstall();

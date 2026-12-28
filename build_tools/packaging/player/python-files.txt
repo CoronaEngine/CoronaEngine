@@ -7,6 +7,7 @@ host/bootstrap.py
 host/loop.py
 host/ui_rpc.py
 host/native.py
+host/scene_events.py
 host/logging.py
 host/lifecycle.py
 config/__init__.py

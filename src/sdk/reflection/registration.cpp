@@ -1,6 +1,9 @@
 #include "registration.h"
 
 #include "objects.h"
+#include <scene_events.h>
+#include <mutex>
+#include <unordered_map>
 #include "values.h"
 
 #include <services/reflection/reflection.h>
@@ -11,6 +14,49 @@ void register_sdk_values(Reflection::Registration& batch);
 
 namespace {
 Reflection::RegistrationResult owner;
+
+// The Python plugin lives in a separate module. Only plain reflected values
+// cross that boundary. Engine delivery never runs Python on the host thread.
+struct Inbox {
+    SceneSubscription subscription;
+    SceneChanges batch;
+};
+std::mutex inbox_mutex;
+std::unordered_map<uint64_t, Inbox> inboxes;
+uint64_t next_inbox = 0;
+
+uint64_t subscribe_changes(int64_t scene) {
+    const auto entry = get_scene(scene).lock();
+    if (!entry) throw std::runtime_error("Unknown scene");
+    std::lock_guard lock(inbox_mutex);
+    const auto id = ++next_inbox;
+    auto token = subscribe_scene(entry->scene, [id](const SceneChanges& delta) {
+        std::lock_guard guard(inbox_mutex);
+        const auto it = inboxes.find(id);
+        if (it == inboxes.end()) return;
+        auto& pending = it->second.batch;
+        pending.sequence = delta.sequence;
+        if (delta.reset_required || pending.events.size() + delta.events.size() > 1024) {
+            pending.reset_required = true;
+            pending.events.clear();
+        }
+        for (const auto& event : delta.events)
+            if (!pending.reset_required || event.kind == "SceneReset") pending.events.push_back(event);
+    });
+    if (!token) throw std::runtime_error("Expired scene");
+    inboxes.emplace(id, Inbox{std::move(token), {}});
+    return id;
+}
+
+SceneChanges take_changes(uint64_t id) {
+    std::lock_guard lock(inbox_mutex);
+    return std::exchange(inboxes.at(id).batch, SceneChanges{});
+}
+
+void unsubscribe_changes(uint64_t id) {
+    std::lock_guard lock(inbox_mutex);
+    inboxes.erase(id);
+}
 
 void register_scene_objects(Reflection::Registration& batch) {
     batch.reflect<Vec3>().meta("tuple", true)
@@ -104,6 +150,7 @@ void register_scene_objects(Reflection::Registration& batch) {
         .reflect<&SceneEntry::stop_sound>().param("sound")
         .reflect<&SceneEntry::apply_lighting>().meta("editor", false).param("environment").param("lighting")
         .reflect<&SceneEntry::play_sound>().param("desc").param("source", 0u)
+        .reflect<&SceneEntry::changes_since>().param("sequence")
         .reflect<&SceneEntry::poll_actor_events>().meta("editor", false)
         .reflect<&SceneEntry::poll_triggers>().meta("editor", false).param("observer")
         .reflect<&SceneEntry::create_actor>().param("name", "").param("guid", "")
@@ -136,11 +183,19 @@ bool install(Reflection::Registry& registry) {
     batch.function("engine.exit", &request_exit);
     batch.function("engine.flush", &flush);
     batch.function("texture.import", &import_texture).param("path");
+    batch.function("scene.subscribe_changes", &subscribe_changes).param("scene");
+    batch.function("scene.take_changes", &take_changes).param("subscription");
+    batch.function("scene.unsubscribe_changes", &unsubscribe_changes).param("subscription");
     batch.function("scene.revision", &revision);
+    batch.function("scene.exchange_operation_id", &exchange_operation_id).param("id");
     owner = registry.commit(std::move(batch));
     return owner.ok();
 }
 
-void uninstall() { owner.reset(); }
+void uninstall() {
+    owner.reset();
+    std::lock_guard lock(inbox_mutex);
+    inboxes.clear();
+}
 
 }  // namespace Corona::Sdk::SceneReflection

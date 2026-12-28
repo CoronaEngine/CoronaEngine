@@ -3,6 +3,7 @@
 #include <host/javascript/reflection_binding.h>
 #include <nlohmann/json.hpp>
 #include <services/reflection/api.h>
+#include <sdk/operation_scope.h>
 
 #include <cmath>
 #include <limits>
@@ -62,6 +63,13 @@ ScriptBinding editor_reflection() {
     policy.reflected_objects = {"Scene", "Actor", "Camera", "Model"};
     policy.resolve = resolve_selection;
     policy.validate_write = validate_write;
-    return JavaScript::bind_reflection(*Reflection::api(ABI_VERSION), std::move(policy));
+    auto binding = JavaScript::bind_reflection(*Reflection::api(ABI_VERSION), std::move(policy));
+    return [binding = std::move(binding)](std::string_view op, const Data& params) {
+        if (!params.contains("operationId")) return binding(op, params);
+        const auto& id = params.at("operationId");
+        require(id.is_string() && id.get_ref<const std::string&>().size() <= 128, "Invalid operation ID");
+        Sdk::detail::OperationScope scope(id.get<std::string>());
+        return binding(op, params);
+    };
 }
 }  // namespace Corona::Host

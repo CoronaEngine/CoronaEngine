@@ -10,6 +10,7 @@
 #include <wrapper/cef_closure_task.h>
 
 #include <memory>
+#include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -113,6 +114,39 @@ std::shared_ptr<const PageBridge> page_bridge(const CefRefPtr<CefV8Context>& con
 void pick_path(int browser_id, std::uint64_t reply, const std::string& title,
                const std::string& filter_list, bool folder);
 
+// Only the renderer may own V8 handles. Engine callbacks capture a mailbox
+// and a task runner, never a JS function or a context.
+struct SceneMailbox {
+    std::mutex mutex;
+    Data batch;
+};
+struct SceneWatch {
+    CefRefPtr<CefV8Context> context;
+    CefRefPtr<CefV8Value> callback;
+    std::shared_ptr<void> subscription;
+};
+thread_local std::map<unsigned, SceneWatch> watches;
+thread_local unsigned next_watch = 0;
+
+void deliver_scene(unsigned id, std::shared_ptr<SceneMailbox> mailbox) {
+    const auto it = watches.find(id);
+    if (it == watches.end()) return;
+    auto context = it->second.context;
+    auto callback = it->second.callback;
+    Data batch;
+    {
+        std::lock_guard lock(mailbox->mutex);
+        batch.swap(mailbox->batch);
+    }
+    if (!context->IsValid() || !context->Enter()) return;
+    try {
+        callback->ExecuteFunction(nullptr, {to_v8(batch)});
+    } catch (...) {
+        // Preserve the renderer context stack even if conversion failed.
+    }
+    context->Exit();
+}
+
 class DynamicV8Handler final : public CefV8Handler {
    public:
     bool Execute(const CefString& name,
@@ -129,6 +163,49 @@ class DynamicV8Handler final : public CefV8Handler {
         const auto caller = CefV8Context::GetEnteredContext();
         if (!page || (caller && !caller->IsSame(context))) {
             exception = "Native bridge unavailable";
+            return true;
+        }
+        if (page->bindings.subscribe_scene && function_name == "__unsubscribeScene") {
+            if (arguments.size() == 1 && arguments[0]->IsUInt()) {
+                auto it = watches.find(arguments[0]->GetUIntValue());
+                if (it != watches.end() && it->second.context->IsSame(context)) watches.erase(it);
+            }
+            retval = CefV8Value::CreateUndefined();
+            return true;
+        }
+        if (page->bindings.subscribe_scene && function_name == "__subscribeScene") {
+            try {
+                if (arguments.size() != 2 || !arguments[0]->IsUInt() || !arguments[1]->IsFunction())
+                    throw std::runtime_error("Expected scene id and callback");
+                const auto id = ++next_watch;
+                auto runner = context->GetTaskRunner();
+                auto mailbox = std::make_shared<SceneMailbox>();
+                auto token = page->bindings.subscribe_scene(arguments[0]->GetUIntValue(),
+                    [id, runner, mailbox](Data batch) {
+                        std::lock_guard lock(mailbox->mutex);
+                        auto& pending = mailbox->batch;
+                        if (!pending.is_null()) {
+                            auto& events = pending["events"];
+                            if (batch["reset_required"] == true || events.size() + batch["events"].size() > 1024) {
+                                pending["reset_required"] = true;
+                                events.clear();
+                            }
+                            for (auto& event : batch["events"])
+                                if (pending["reset_required"] == false || event["kind"] == "SceneReset")
+                                    events.push_back(std::move(event));
+                            pending["sequence"] = batch["sequence"];
+                            return;
+                        }
+                        pending = std::move(batch);
+                        if (!runner->PostTask(CefCreateClosureTask(base::BindOnce(&deliver_scene, id, mailbox))))
+                            pending = nullptr;
+                    });
+                if (!token) throw std::runtime_error("Scene unavailable");
+                watches.emplace(id, SceneWatch{context, arguments[1], std::move(token)});
+                retval = CefV8Value::CreateUInt(id);
+            } catch (const std::exception& e) {
+                exception = e.what();
+            }
             return true;
         }
         if (function_name == kRpcEndpoint && page->rpc) {
@@ -195,6 +272,10 @@ void install_page_bindings(const CefRefPtr<CefV8Context>& context) {
     auto expose = [&](const std::string& name) {
         bridge->SetValue(name, CefV8Value::CreateFunction(name, handler), V8_PROPERTY_ATTRIBUTE_NONE);
     };
+    if (page->bindings.subscribe_scene) {
+        expose("__subscribeScene");
+        expose("__unsubscribeScene");
+    }
     if (page->rpc) expose(kRpcEndpoint);
     if (page->bindings.reflection) expose(kReflection);
     if (!page->bindings.file_dialog.empty()) expose(page->bindings.file_dialog);
@@ -286,6 +367,7 @@ class DynamicRenderProcessHandler final : public CefRenderProcessHandler {
                            CefRefPtr<CefFrame> frame,
                            CefRefPtr<CefV8Context> context) override {
         (void)browser;
+        std::erase_if(watches, [&](const auto& item) { return item.second.context->IsSame(context); });
         release_script_context(context);
         {
             std::lock_guard<std::mutex> lock(g_contexts_mutex);

@@ -62,6 +62,7 @@ int main() {
     std::atomic<bool> stop_readers{false};
 
     const auto writer = [&](const char* prefix) {
+        CHECK(exchange_operation_id(prefix).empty());
         for (int i = 0; i < kIterations; ++i) {
             ActorDesc actor_desc{};
             corona_actor_desc_default(&actor_desc);
@@ -78,6 +79,7 @@ int main() {
             CHECK(scene.destroy_actor(actor) == Status::Ok);
             destroyed.fetch_add(1);
         }
+        CHECK(exchange_operation_id("") == prefix);
         writers_left.fetch_sub(1);
     };
 
@@ -99,6 +101,7 @@ int main() {
     };
 
     const auto reader = [&]() {
+        std::uint64_t cursor = 0;
         while (!stop_readers.load(std::memory_order_acquire)) {
             const auto actors = scene.actors();
             for (const auto& actor : actors) {
@@ -121,6 +124,18 @@ int main() {
             (void)scene.enabled();
             (void)scene.simulation_enabled();
             (void)scene.revision();
+            const auto delta = scene.changes_since(cursor);
+            for (const auto& event : delta.events) {
+                CHECK(event.sequence == cursor + 1);
+                cursor = event.sequence;
+                if (event.kind == "AssetStateChanged") {
+                    CHECK(event.operation_id.empty());
+                } else {
+                    CHECK(event.operation_id == event.guid.substr(0, 2));
+                }
+            }
+            CHECK(delta.reset_required || cursor == delta.sequence);
+            cursor = delta.sequence;
             reads.fetch_add(1, std::memory_order_relaxed);
         }
     };

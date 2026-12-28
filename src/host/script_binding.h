@@ -3,6 +3,8 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <functional>
+#include <memory>
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -16,5 +18,6 @@ using ScriptBindingFactory = ScriptBinding (*)();
 struct PageBindings {
     std::string file_dialog;
     ScriptBindingFactory reflection = nullptr;
+    std::shared_ptr<void> (*subscribe_scene)(std::int64_t, std::function<void(ScriptValue)>) = nullptr;
 };
 }  // namespace Corona::Host

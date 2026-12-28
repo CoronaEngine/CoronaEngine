@@ -8,6 +8,7 @@
 #include <CoronaEngine.h>
 
 #include <cstdint>
+#include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -114,6 +115,9 @@ struct SceneState {
     std::unordered_map<std::string, std::uint64_t> by_guid;
     std::string name;
     std::uint64_t revision = 1;
+    std::uint64_t change_sequence = 0;
+    std::deque<SceneChange> changes;
+    std::unordered_map<std::uint64_t, AssetState> loading_assets;
     bool alive = true;
 };
 

@@ -312,6 +312,8 @@ assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env
         Data desc = {{"name", "Test"}, {"mechanics", {{"body", "kinematic"}}}};
         auto item = js("invoke", {{"target", selected}, {"name", "create_actor"},
                                   {"kwargs", {{"desc", desc}}}, {"fields", {"id", "name", "has_body"}}});
+        const auto created_events = js("invoke", {{"target", selected}, {"name", "changes_since"}, {"args", {0}}});
+        CHECK(created_events.at("events").at(0).at("kind") == "ActorCreated");
         CHECK(item["name"] == "Test");
         CHECK(item["has_body"] == true);
         Data target = {{"scene", created.at("id")}, {"actor", item.at("id")}};
@@ -331,7 +333,14 @@ assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env
         denied([&] { js("get", {{"target", cam}, {"name", "pose"}}); });
         auto mechanics = js("get", {{"target", target}, {"name", "mechanics"}});
         CHECK(mechanics["body"] == "kinematic");
-        js("set", {{"target", target}, {"name", "mechanics"}, {"value", mechanics}});
+        js("set", {{"target", target}, {"name", "mechanics"}, {"value", mechanics}, {"operationId", "mechanics-test"}});
+        const auto changes = js("invoke", {{"target", selected}, {"name", "changes_since"},
+                                            {"args", {created_events.at("sequence")}}});
+        bool tagged = false;
+        for (const auto& event : changes.at("events")) {
+            if (event["property"] == "mechanics" && event["operation_id"] == "mechanics-test") tagged = true;
+        }
+        CHECK(tagged);
         CHECK(revision() > before);
         before = revision();
         js("invoke", {{"target", target}, {"name", "destroy"}});

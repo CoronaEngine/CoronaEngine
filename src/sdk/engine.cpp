@@ -10,6 +10,8 @@
 #include <core/scene_runtime.h>
 #include <core/shared_data_hub.h>
 #include "scene_state.h"
+#include "scene_events.h"
+#include <atomic>
 
 #include <algorithm>
 #include <chrono>
@@ -20,6 +22,45 @@
 namespace Corona::Sdk {
 
 namespace {
+
+struct Subscriber {
+    Scene scene;
+    SceneListener notify;
+    std::uint64_t cursor;
+    bool ended = false;
+};
+
+std::mutex subscribers_mutex;
+std::vector<std::weak_ptr<Subscriber>> subscribers;
+
+void dispatch_changes() {
+    // tick and poll_host can run concurrently or be re-entered from a callback.
+    static std::atomic_flag draining = ATOMIC_FLAG_INIT;
+    if (draining.test_and_set()) return;
+    struct Reset {
+        ~Reset() { draining.clear(); }
+    } reset;
+    std::vector<std::weak_ptr<Subscriber>> snapshot;
+    {
+        std::lock_guard lock(subscribers_mutex);
+        std::erase_if(subscribers, [](const auto& entry) { return entry.expired(); });
+        snapshot = subscribers;
+    }
+    for (const auto& entry : snapshot) {
+        auto sub = entry.lock();
+        if (!sub || sub->ended) continue;
+        const auto batch = sub->scene.changes_since(sub->cursor);
+        if (batch.events.empty() && !batch.reset_required) continue;
+        sub->cursor = batch.sequence;
+        sub->ended = std::any_of(batch.events.begin(), batch.events.end(),
+                                 [](const auto& event) { return event.kind == "SceneReset"; });
+        try {
+            sub->notify(batch);
+        } catch (...) {
+            // A faulty consumer must not interrupt other listeners or the engine loop.
+        }
+    }
+}
 
 // The SDK's flags and the runtime's flags describe the same systems; the mapping lives here so
 // the public header never has to name an internal type.
@@ -39,6 +80,16 @@ std::uint32_t to_runtime_systems(std::uint32_t systems) {
 
 
 }  // namespace
+
+SceneSubscription subscribe_scene(Scene scene, SceneListener listener) {
+    if (!listener || !scene) return {};
+    const auto cursor = scene.changes_since(0).sequence;
+    if (!scene) return {};
+    auto sub = std::make_shared<Subscriber>(Subscriber{scene, std::move(listener), cursor});
+    std::lock_guard lock(subscribers_mutex);
+    subscribers.emplace_back(sub);
+    return sub;
+}
 
 struct Engine::Impl {
 #ifdef CORONA_SDK_SCENE_RUNTIME
@@ -158,7 +209,7 @@ void Engine::tick(double delta_seconds) {
     if (impl_ == nullptr) return;
     // Two host threads ticking at once would pump the UI system twice and step the DAG twice.
     // The lock serializes them; it is not held by any Scene/Actor/Camera call.
-    std::lock_guard<std::mutex> host_lock(impl_->host_mutex);
+    std::unique_lock host_lock(impl_->host_mutex);
     if (impl_->runtime == nullptr) return;
 
     const auto started = std::chrono::steady_clock::now();
@@ -190,6 +241,8 @@ void Engine::tick(double delta_seconds) {
             std::this_thread::sleep_for(wanted - elapsed);
         }
     }
+    host_lock.unlock();
+    dispatch_changes();
 }
 
 void Engine::poll_host() {
@@ -197,7 +250,10 @@ void Engine::poll_host() {
     // Retain lifetime protection, but never queue the event loop behind a
     // synchronous SDK flush. A missed poll is retried on the next iteration.
     std::unique_lock lock(impl_->host_mutex, std::try_to_lock);
-    if (lock && impl_->runtime) impl_->runtime->step();
+    if (!lock || !impl_->runtime) return;
+    impl_->runtime->step();
+    lock.unlock();
+    dispatch_changes();
 }
 
 bool Engine::pump_ui() {

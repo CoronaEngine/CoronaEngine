@@ -4,7 +4,55 @@ Both runtime modes dispatch UI RPC methods here. Only explicitly registered hand
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, replace
+from uuid import uuid4
+
 from errors import BridgeError
+
+
+@dataclass(frozen=True)
+class OperationOrigin:
+    """Trusted transport metadata. A connection ID is not an authenticated user."""
+    client_id: str
+    user_id: str | None = None
+    agent_id: str | None = None
+    task_id: str | None = None
+    transaction_id: str | None = None
+    source: str = "user"
+    stateless: bool = False
+    edit_id: str | None = None
+    document_leases: tuple[str, ...] = ()
+
+
+_origin = ContextVar("operation_origin", default=None)
+
+
+def current_origin():
+    return _origin.get()
+
+
+@contextmanager
+def operation_scope(origin: OperationOrigin):
+    """Keep a logical command grouped, without leaking identity to the next dispatch."""
+    if origin.transaction_id is None:
+        origin = replace(origin, transaction_id=uuid4().hex)
+    # The synchronous editor dispatcher and MCP tool run SDK calls on the
+    # current thread. Older engine builds do not expose the correlation hook.
+    from host import native
+    exchange = getattr(getattr(native.load(), "scene", None), "exchange_operation_id", None)
+    token = _origin.set(origin)
+    try:
+        previous = exchange(origin.transaction_id) if exchange else None
+        try:
+            yield
+        finally:
+            if exchange:
+                exchange(previous)
+    finally:
+        _origin.reset(token)
+
 
 _handlers = {}
 

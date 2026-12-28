@@ -7,6 +7,7 @@
 // engine's script host does, and runs the namespace calls against a live engine.
 
 #include <CoronaEngine.h>
+#include <scene_events.h>
 #include <host/plugin_host/plugin_host.h>
 #include <reflection/registration.h>
 #include <host/script/plugin_runtime.h>
@@ -155,8 +156,23 @@ world.apply_lighting(world.environment, {"directionals": [], "environments": []}
 assert not world.has_authored_lighting
 
 assert inspect.signature(world.create_actor).return_annotation is ce.Actor
-actor = world.create_actor(name="box", guid="py-smoke-box")
-actor.name = "py-box"
+import signals
+from host import native
+native.install(ce)
+with signals.operation_scope(signals.OperationOrigin("sdk-test", transaction_id="outer")):
+    actor = world.create_actor(name="box", guid="py-smoke-box")
+    try:
+        with signals.operation_scope(signals.OperationOrigin("sdk-test", transaction_id="inner")):
+            actor.name = "nested"
+            raise ValueError()
+    except ValueError:
+        pass
+    actor.name = "py-box"
+events = world.changes_since(0)
+assert not events.reset_required
+assert [e.operation_id for e in events.events if e.guid == "py-smoke-box" and e.kind != "AssetStateChanged"] == ["outer", "inner", "outer"]
+assert ce.scene.exchange_operation_id("") == ""
+assert world.changes_since(events.sequence).sequence >= events.sequence
 assert world.actor_by_guid(actor.guid).name == "py-box"
 aid = actor.id
 assert isinstance(actor.asset_state, ce.AssetState)
@@ -338,8 +354,6 @@ temp.destroy()
 expired(lambda: temp.name)
 assert world.actor_count == 1
 import project_service
-from host import native
-native.install(ce)
 
 from mcp_server import tools as mcp
 from errors import BridgeError
@@ -466,9 +480,34 @@ assert isinstance(world.environment, ce.Environment)
             CHECK(state == AssetState::Queued || state == AssetState::Loading ||
                   state == AssetState::Ready);
         }
-        CHECK(run_python("live_camera = world.create_camera()"));
-        CHECK(Engine::instance().destroy_scene(scene) == Status::Ok);
+        std::vector<std::string> received;
+        const auto failing = subscribe_scene(scene, [](const SceneChanges&) { throw 1; });
+        const auto listener = subscribe_scene(scene, [&](const SceneChanges& changes) {
+            for (const auto& change : changes.events) received.push_back(change.kind);
+        });
         CHECK(run_python(R"PY(
+from host import scene_events
+left, right = [], []
+cancel_left = scene_events.subscribe(world.id, lambda batch: left.extend(e.kind for e in batch.events))
+cancel_right = scene_events.subscribe(world.id, lambda batch: right.extend(e.kind for e in batch.events))
+)PY"));
+        CHECK(actor.set_name("broadcast") == Status::Ok);
+        Engine::instance().tick(0);
+        CHECK(!received.empty() && received.back() == "ActorPropertyChanged");
+        CHECK(run_python(R"PY(
+scene_events.dispatch()
+assert left == right and left.count("ActorPropertyChanged") == 1
+cancel_left()
+cancel_left()
+live_camera = world.create_camera()
+)PY"));
+        CHECK(Engine::instance().destroy_scene(scene) == Status::Ok);
+        Engine::instance().tick(0);
+        CHECK(!received.empty() && received.back() == "SceneReset");
+        CHECK(run_python(R"PY(
+scene_events.dispatch()
+assert "SceneReset" not in left and right[-1] == "SceneReset"
+assert not scene_events._listeners
 expired(lambda: world.name)
 expired(lambda: actor.name)
 expired(lambda: live_camera.fov)
