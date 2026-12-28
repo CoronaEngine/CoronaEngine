@@ -4,6 +4,12 @@
 #include <string_view>
 
 namespace vision::reblur::edsl {
+// Direct shadows on rough surfaces need a narrower repair footprint than
+// glossy reflections. Keep the configured stride for the other layers.
+inline Float direct_diffuse_stride(Float stride, Float roughness, Uint layer) {
+    return select(layer == 3u, stride * (1.f - .5f * saturate(2.f * roughness - 1.f)), stride);
+}
+
 PassShader compile_history_fix(Device &device, bool uniform_material) {
     const char *probe = std::getenv("REBLUR_EDSL_HF_PROBE");
     const bool hf_probe = probe && std::string_view(probe) == "1";
@@ -97,7 +103,8 @@ PassShader compile_history_fix(Device &device, bool uniform_material) {
             Float accum = specular ? frames.y : frames.x;
             Float lobe_roughness = specular ? roughness : Float{1.f};
             Float magic = specular ? GetSpecMagicCurve(roughness) : Float{1.f};
-            Float lobe_stride = specular ? stride.y * Lerp(.5f, 1.f, magic) : Float{stride.x};
+            Float lobe_stride = specular ? stride.y * Lerp(.5f, 1.f, magic)
+                                         : direct_diffuse_stride(stride.x, roughness, p.restir_layer);
             lobe_stride = floor(lobe_stride);
             Float4 signal = input.read_in_bounds(pixel);
             $if(lobe_stride != 0.f) {

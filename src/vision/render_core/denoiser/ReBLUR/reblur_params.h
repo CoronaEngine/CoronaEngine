@@ -161,6 +161,7 @@ struct Dispatch {
     uint reuse_primary_guide{};
     uint reuse_invalid_inputs{}; // Compact cache and input texels still belong to the preceding plane.
     float axial_travel{};
+    uint restir_layer{}; // Primary GI or standalone = 0, secondary GI = 1/2, split DI = 3.
 };
 }
 OC_STRUCT(vision::reblur::edsl, SharedConstants, gWorldToClip, gViewToClip, gViewToWorld, gWorldToViewPrev, gWorldToClipPrev, gWorldPrevToWorld, gRotatorPre, gRotator, gRotatorPost, gFrustum, gFrustumPrev, gCameraDelta, gHitDistParams, gViewVectorWorld, gViewVectorWorldPrev, gMvScale, gAntilagParams, gResourceSize, gResourceSizeInv, gResourceSizeInvPrev, gRectSize, gRectSizeInv, gRectSizePrev, gResolutionScale, gResolutionScalePrev, gRectOffset, gSpecProbabilityThresholdsForMvModification, gJitter, gPrintfAt, gRectOrigin, gRectSizeMinusOne, gDisocclusionThreshold, gDisocclusionThresholdAlternate, gCameraAttachedReflectionMaterialID, gStrandMaterialID, gStrandThickness, gStabilizationStrength, gDebug, gOrthoMode, gUnproject, gDenoisingRange, gPlaneDistSensitivity, gFramerateScale, gMinBlurRadius, gMaxBlurRadius, gDiffPrepassBlurRadius, gSpecPrepassBlurRadius, gMaxAccumulatedFrameNum, gMaxFastAccumulatedFrameNum, gAntiFirefly, gLobeAngleFraction, gRoughnessFraction, gResponsiveAccumulationRoughnessThreshold, gHistoryFixFrameNum, gHistoryFixBasePixelStride, gMinRectDimMulUnproject, gUsePrepassNotOnlyForSpecularMotionEstimation, gSplitScreen, gSplitScreenPrev, gCheckerboardResolveAccumSpeed, gViewZScale, gFireflySuppressorMinRelativeScale, gMinHitDistanceWeight, gDiffMinMaterial, gSpecMinMaterial, gHasHistoryConfidence, gHasDisocclusionThresholdMix, gDiffCheckerboard, gSpecCheckerboard, gFrameIndex, gIsRectChanged, gResetHistory) {};
@@ -170,7 +171,7 @@ VISION_GPU_PARAMS(vision::reblur::edsl, OutputImages, t0, t1, t2, t3, t4, t5, t6
 VISION_GPU_PARAMS(vision::reblur::edsl, RestirComposeParam, bypass, output, headers, layer, cache_primary, stacked_lobes) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, ComposeParam, diffuse, specular, bypass, stable_radiance, output, layer_count, layer_index, layered, direct_factor) {};
 VISION_GPU_PARAMS(vision::reblur::edsl, BatchUnpackParam, diffuse0, specular0, diffuse1, specular1, diffuse2, specular2, composition) {};
-VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, paired_direct, sparse_secondary, reuse_primary_guide, reuse_invalid_inputs, axial_travel) {};
+VISION_GPU_PARAMS(vision::reblur::edsl, Dispatch, constants, inputs, outputs, external, previous_view_depth_row, reconstruction_5x5, temporal_stabilization, output_alias_mask, defer_unpack, paired_direct, sparse_secondary, reuse_primary_guide, reuse_invalid_inputs, axial_travel, restir_layer) {};
 
 namespace vision::reblur::edsl {
 using PassShader = Shader<void(Dispatch)>;

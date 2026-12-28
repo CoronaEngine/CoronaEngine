@@ -29,6 +29,22 @@ inline Float axial_stabilization(Float strength, Float viewZ, Float travel) {
     return min(strength, viewZ / (viewZ + 240.f * travel));
 }
 
+inline Bool is_secondary_plane(Uint layer) {
+    return layer == 1u || layer == 2u;
+}
+
+// Diffuse lighting follows the surface. Preserve enough reprojected samples
+// to exit history repair when a dolly shortens the specular history.
+inline Float diffuse_history_limit(Float limit, Float axial_limit, Float repair_frames) {
+    return min(limit, max(axial_limit, repair_frames + 1.f));
+}
+
+// Secondary transport can spread one bright sample across a large footprint.
+// Use the existing luminance bound fully only with a valid nonblack history.
+inline Float diffuse_outlier_weight(Float weight, Float history, Float frames, Bool secondary) {
+    return select(secondary && history > 0.f && weight > 0.f, max(weight, saturate(frames * .5f)), weight);
+}
+
 struct TemporalBilinear {
     Float2 origin;
     Float2 fraction;
@@ -624,7 +640,8 @@ PassShader compile_temporal(Device &device, bool uniform_material) {
         Float diffHistoryConfidence = smbFootprintQuality;
         $if(c.gHasHistoryConfidence != 0u) { diffHistoryConfidence *= diff_confidence.read_in_bounds(pixel); };
         diffAccumSpeed *= Lerp(diffHistoryConfidence, 1.f, 1.f / (1.f + diffAccumSpeed));
-        diffAccumSpeed = min(diffAccumSpeed, historyLimit);
+        Float diffuseLimit = diffuse_history_limit(c.gMaxAccumulatedFrameNum, historyLimit, c.gHistoryFixFrameNum);
+        diffAccumSpeed = min(diffAccumSpeed, select(is_secondary_plane(p.restir_layer), diffuseLimit, historyLimit));
         Float4 diff = in_diff.read_in_bounds(pixel);
         Float4 smbDiffHistory = temporal_sample_custom(history_diff, smbSampleUv, c.gRectSizePrev, c.gResourceSizeInvPrev, smbOcclusionWeights, smbAllowCatRom, &smbSampleOrigin);
         Float smbDiffFastHistory = temporal_sample_fast(history_diff_fast, smbSampleOrigin, smbOcclusionWeights);
@@ -635,6 +652,8 @@ PassShader compile_temporal(Device &device, bool uniform_material) {
         Float diffAntifireflyBase = diffAccumSpeed * c.gMaxBlurRadius;
         Float diffAntifireflyFactor = diffAntifireflyBase * .1f;
         diffAntifireflyFactor /= ocarina::fma(diffAntifireflyBase, .1f, 1.f);
+        diffAntifireflyFactor = diffuse_outlier_weight(diffAntifireflyFactor, GetLuma(smbDiffHistory),
+                                                      diffAccumSpeed, is_secondary_plane(p.restir_layer));
         Float diffLumaResult = GetLuma(diffResult);
         Float diffLumaClamped = min(diffLumaResult, GetLuma(smbDiffHistory) * diffMaxRelativeIntensity);
         diffLumaClamped = Lerp(diffLumaResult, diffLumaClamped, diffAntifireflyFactor);
@@ -791,7 +810,8 @@ PassShader compile_stabilization(Device &device, bool has_base_color_metalness) 
         Float diffSigmaScaled = diffSigma * diffTemporal.y;
         smbDiffHistory = clamp(smbDiffHistory, ocarina::fma(diffMomentSum, 1.f / 9.f, -diffSigmaScaled), ocarina::fma(diffMomentSum, 1.f / 9.f, diffSigmaScaled));
         Float stabilization = axial_stabilization(c.gStabilizationStrength, viewZ, p.axial_travel);
-        Float diffLumaStabilized = Lerp(diffLuma, smbDiffHistory, min(diffHistoryWeight, stabilization));
+        Float diffStabilization = select(is_secondary_plane(p.restir_layer), Float{c.gStabilizationStrength}, stabilization);
+        Float diffLumaStabilized = Lerp(diffLuma, smbDiffHistory, min(diffHistoryWeight, diffStabilization));
         out_diff.write_in_bounds(pixel, ChangeLuma(diff, diffLumaStabilized));
         out_diff_stabilized.write_in_bounds(pixel, diffLumaStabilized);
         data1.x += 1.f;

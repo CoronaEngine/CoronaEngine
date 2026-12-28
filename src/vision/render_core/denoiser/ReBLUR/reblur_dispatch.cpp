@@ -501,6 +501,7 @@ struct ReblurDispatcher::Impl {
         const reblur_cpu::DispatchDesc *dispatches{}; uint count{};
         check_edsl(reblur_cpu::GetComputeDispatches(*r.instance, &identifier, 1u, dispatches, count), "GetComputeDispatches");
         edsl::Dispatch parameters{}; parameters.external = p;
+        parameters.restir_layer = restir ? layer : 0u;
         parameters.defer_unpack = uint(defer_unpack);
         // All six Pack inputs and the compact guide are shared. Only the immediately
         // preceding, non-deferred Plane 1 can supply Plane 2's invalid texels.
@@ -510,7 +511,8 @@ struct ReblurDispatcher::Impl {
         // Preserve plane zero's packed geometry for DI, without changing the
         // order in which the three GI planes consume shared transient textures.
         const bool cache_primary = compact_pack && restir && restir->cache_primary;
-        const bool secondary = cache_primary && (layer == 1u || layer == 2u);
+        const bool secondary_plane = layer == 1u || layer == 2u;
+        const bool secondary = cache_primary && secondary_plane;
         // With shared I/O, reconstruction and Blur are the only neighborhood
         // consumers of the retired input pair. They mask depth-rejected taps.
         parameters.sparse_secondary = uint(secondary && shared_io && !diagnostic);
@@ -531,7 +533,9 @@ struct ReblurDispatcher::Impl {
             float travel = 0.f;
             for (uint axis = 0; axis < 3; ++axis)
                 travel += (p.camera[axis] - p.prev_camera[axis]) * camera.world_to_view[axis * 4u + 2u];
-            parameters.axial_travel = std::abs(travel);
+            // Secondary paths can magnify parallax at a reflection or refraction.
+            // Halve the projected scale change allowed over their history.
+            parameters.axial_travel = std::abs(travel) * (secondary_plane ? 2.f : 1.f);
         }
         auto alias = [](const Buffer<float4> &a, const Buffer<float4> &b) {
             return a.offset_in_byte() == b.offset_in_byte() &&

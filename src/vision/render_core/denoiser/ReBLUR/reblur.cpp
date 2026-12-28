@@ -47,7 +47,13 @@ void update_native_camera(NativeCameraParams &camera, const float4x4 &world_to_r
     camera.frame_delta_ms = frame_delta_ms > 0. ? static_cast<float>(frame_delta_ms) : 1000.f / 60.f;
 }
 
-Settings frame_settings(Settings settings, const FilterParam &p, bool restir) {
+Settings frame_settings(Settings settings, const FilterParam &p, bool restir, bool secondary = false) {
+    // Reduce variance before reprojection on reflected and transmitted paths.
+    // Keep the final filter tight to avoid spreading the accumulated signal.
+    if (restir && secondary) {
+        settings.specular_prepass = std::min(100.f, settings.specular_prepass * 1.4f);
+        settings.max_radius = std::max(settings.min_radius, settings.max_radius * .75f);
+    }
     // Translation separates reflected motion from surface motion. Bound the
     // radiance history as well as the fast luminance response during parallax.
     if (restir && p.history_valid && p.camera != p.prev_camera) {
@@ -115,6 +121,10 @@ void ReBLUR::apply_settings(const DataWrap &overrides) {
     gi.min_radius = .6f; gi.max_radius = 12.f;
     gi.plane_sensitivity = .006f; gi.min_hit_weight = .05f;
     gi.fast_history = 8.f; gi.max_history = 46.f;
+    gi.moving_fast_history = 6.f;
+    // Let stabilization reject stale luminance outside the local one-sigma
+    // band without shortening history on surfaces that still agree.
+    gi.antilag_sigma = 1.f; gi.antilag_sensitivity = 1.f;
     // Retain temporal clamping but avoid clipping isolated highlights a
     // second time against the wide HistoryFix neighborhood.
     gi.anti_firefly = 0u;
@@ -124,6 +134,7 @@ void ReBLUR::apply_settings(const DataWrap &overrides) {
     di.min_radius = .5f; di.max_radius = 7.f;
     di.plane_sensitivity = .004f; di.min_hit_weight = .03f;
     di.fast_history = 5.f; di.max_history = 28.f;
+    di.antilag_sigma = 1.f; di.antilag_sensitivity = 1.f;
     di.anti_firefly = 0u;
     direct_settings_ = configure(di, "direct");
 }
@@ -636,7 +647,8 @@ CommandBatch ReBLUR::dispatch(RealTimeDenoiseInput &input) noexcept {
         restir_layers_ = prefix.size() ? input.layer_count : 0u;
         const auto &base = !restir_layers_ ? filter_->settings :
             input.layer_index == StablePlaneCount ? direct_settings_ : indirect_settings_;
-        const auto settings = frame_settings(base, p, prefix.size() != 0u);
+        const auto settings = frame_settings(base, p, prefix.size() != 0u,
+                                             input.layer_index > 0u && input.layer_index < StablePlaneCount);
         ret << dispatcher_->dispatch(p, native_camera_, input.layer_index, settings, p.history_valid == 0u,
                                prepare_and_pack, compose, compose && defer_unpack, restir ? &plane : nullptr, input.layer_count);
         input.composed_lobe_output = (restir || compose) && input.layer_index + 1u == input.layer_count;

@@ -84,7 +84,7 @@ int main() {
 def test_direct_pack_lifetime():
     """Check the lifetimes of shared secondary inputs and paired Direct radiance."""
     source = (INTEGRATOR.parent / 'denoiser/ReBLUR/reblur_dispatch.cpp').read_text(encoding='utf-8-sig')
-    start = source.index('const bool secondary = cache_primary')
+    start = source.index('const bool secondary_plane =')
     sparse = source[start:source.index('if (secondary)', start)]
     start = source.index('if (layer == 0u) r.primary_pack_range')
     reuse = source[start:source.index('parameters.reuse_invalid_inputs', start)]
@@ -266,6 +266,10 @@ int main() {
     if (r.filter.settings.max_radius != 30 || r.filter.settings.max_history != 50 ||
         r.indirect_settings_.max_radius != 12 || r.indirect_settings_.min_radius != .6f ||
         r.indirect_settings_.max_history != 46 || r.indirect_settings_.fast_history != 8 ||
+        r.indirect_settings_.moving_fast_history != 6 || r.direct_settings_.moving_fast_history != 2 ||
+        r.indirect_settings_.antilag_sigma != 1 || r.indirect_settings_.antilag_sensitivity != 1 ||
+        r.direct_settings_.antilag_sigma != 1 || r.direct_settings_.antilag_sensitivity != 1 ||
+        r.filter.settings.antilag_sigma != 4 || r.filter.settings.antilag_sensitivity != 3 ||
         r.direct_settings_.max_radius != 7 || r.direct_settings_.max_history != 28 ||
         r.direct_settings_.fast_history != 5 || !r.filter.settings.anti_firefly ||
         r.indirect_settings_.anti_firefly || r.direct_settings_.anti_firefly) return 1;
@@ -278,11 +282,11 @@ int main() {
     r.apply_settings(DataWrap::object());
     if (r.indirect_settings_.specular_prepass != 10 || r.direct_settings_.specular_prepass != 4) return 3;
     r.apply_settings({{"direct", {{"max_history", 17}, {"moving_fast_history", 1}}},
-                      {"indirect", {{"fast_history", 6}, {"moving_max_history", 19}}}});
+                      {"indirect", {{"fast_history", 6}, {"moving_max_history", 19}, {"moving_fast_history", 3}}}});
     if (r.direct_settings_.max_history != 17 || r.direct_settings_.fast_history != 5 ||
         r.direct_settings_.moving_fast_history != 1 || r.direct_settings_.moving_max_history != 28 ||
         r.indirect_settings_.max_history != 46 || r.indirect_settings_.fast_history != 6 ||
-        r.indirect_settings_.moving_max_history != 19 || r.indirect_settings_.moving_fast_history != 2 ||
+        r.indirect_settings_.moving_max_history != 19 || r.indirect_settings_.moving_fast_history != 3 ||
         r.filter.settings.max_history != 50) return 4;
     std::cout << "PASS split ReBLUR settings and explicit overrides\n";
 }
@@ -292,6 +296,8 @@ int main() {
 
 def test_shared_reblur_translation_history():
     reblur = INTEGRATOR.parent / 'denoiser/ReBLUR'
+    dispatch = (reblur / 'reblur_dispatch.cpp').read_text(encoding='utf-8-sig')
+    plane = next(line for line in dispatch.splitlines() if 'const bool secondary_plane =' in line)
 
     def extract(file, token):
         return ''.join(body((reblur / file).read_text(encoding='utf-8-sig'), token))
@@ -303,6 +309,10 @@ def test_shared_reblur_translation_history():
         extract('reblur_dispatch.cpp', 'reblur_cpu::ReblurSettings method_settings('),
         extract('reblur_temporal.cpp', 'inline Float axial_history_limit('),
         extract('reblur_temporal.cpp', 'inline Float axial_stabilization('),
+        extract('reblur_temporal.cpp', 'inline Bool is_secondary_plane('),
+        extract('reblur_temporal.cpp', 'inline Float diffuse_history_limit('),
+        extract('reblur_temporal.cpp', 'inline Float diffuse_outlier_weight('),
+        extract('reblur_history_fix.cpp', 'inline Float direct_diffuse_stride('),
         extract(INTEGRATOR / 'restir/di/reuse.h', 'inline Float glossy_history_limit('),
     ])
     program = r'''
@@ -316,6 +326,9 @@ using Float = float;
 using std::min;
 using std::max;
 float saturate(float v) { return std::clamp(v, 0.f, 1.f); }
+using Bool = bool;
+using Uint = unsigned;
+float select(bool b, float x, float y) { return b ? x : y; }
 #define $if if
 struct FilterParam {
     std::array<float, 3> camera{}, prev_camera{};
@@ -361,9 +374,60 @@ int main() {
     if (near_limit >= axial_history_limit(28.f, 5.f, .01f) || near_weight >= axial_stabilization(.8f, 5.f, .01f)) return 11;
     if (near_limit != axial_history_limit(28.f, 2.f, .02f) || near_weight != axial_stabilization(.8f, 2.f, .02f)) return 12;
     if (axial_stabilization(0.f, 1.f, .1f) != 0.f || axial_stabilization(.1f, 1.f, .001f) != .1f) return 13;
-    if (glossy_history_limit(20.f, 0.f) != 1.f || glossy_history_limit(20.f, .5f) != 20.f) return 14;
-    if (glossy_history_limit(0.f, 0.f) != 0.f || glossy_history_limit(1.f, .08f) != 1.f) return 15;
-    if (std::abs(glossy_history_limit(20.f, .08f) - 10.5f) > 1e-5f) return 16;
+    for (bool low_diffuse : {false, true}) {
+        if (glossy_history_limit(20.f, 0.f, low_diffuse) != 1.f || glossy_history_limit(20.f, .5f, low_diffuse) != 20.f) return 14;
+        if (glossy_history_limit(0.f, 0.f, low_diffuse) != 0.f || glossy_history_limit(1.f, .08f, low_diffuse) != 1.f) return 15;
+    }
+    if (std::abs(glossy_history_limit(20.f, .08f, false) - 10.5f) > 1e-5f) return 16;
+    if (glossy_history_limit(20.f, .316f, true) != 2.f || glossy_history_limit(20.f, .316f, false) != 20.f) return 17;
+    if (std::abs(glossy_history_limit(20.f, .41f, true) - 11.f) > 1e-5f) return 18;
+    if (diffuse_history_limit(28.f, near_limit, 3.f) != 4.f ||
+        diffuse_history_limit(2.f, 1.f, 3.f) != 2.f ||
+        diffuse_history_limit(28.f, 18.f, 3.f) != 18.f ||
+        diffuse_history_limit(28.f, 1.f, 0.f) != 1.f) return 19;
+    if (diffuse_outlier_weight(.7f, .02f, 2.f, true) != 1.f ||
+        diffuse_outlier_weight(.7f, .02f, 1.f, true) != .7f ||
+        diffuse_outlier_weight(.7f, 0.f, 3.f, true) != .7f ||
+        diffuse_outlier_weight(.7f, .02f, 3.f, false) != .7f ||
+        diffuse_outlier_weight(0.f, .02f, 3.f, true) != 0.f) return 20;
+    base.max_radius = 12.f;
+    if (frame_settings(base, p, true, true).max_radius != 9.f ||
+        frame_settings(base, p, true, false).max_radius != 12.f ||
+        frame_settings(base, p, false, true).max_radius != 12.f) return 21;
+    base.min_radius = 11.f;
+    if (frame_settings(base, p, true, true).max_radius != 11.f) return 22;
+    base.specular_prepass = 10.f;
+    if (frame_settings(base, p, true, true).specular_prepass != 14.f ||
+        frame_settings(base, p, true, false).specular_prepass != 10.f ||
+        frame_settings(base, p, false, true).specular_prepass != 10.f) return 28;
+    base.specular_prepass = 0.f;
+    if (frame_settings(base, p, true, true).specular_prepass != 0.f) return 29;
+    base.specular_prepass = 100.f;
+    if (frame_settings(base, p, true, true).specular_prepass != 100.f) return 30;
+    if (direct_diffuse_stride(6.f, 1.f, 3u) != 3.f || direct_diffuse_stride(6.f, 0.f, 3u) != 6.f ||
+        direct_diffuse_stride(6.f, .5f, 3u) != 6.f || direct_diffuse_stride(6.f, .75f, 3u) != 4.5f ||
+        direct_diffuse_stride(6.f, 1.f, 0u) != 6.f || direct_diffuse_stride(6.f, 1.f, 2u) != 6.f ||
+        direct_diffuse_stride(0.f, 1.f, 3u) != 0.f) return 23;
+    if (is_secondary_plane(0u) || !is_secondary_plane(1u) ||
+        !is_secondary_plane(2u) || is_secondary_plane(3u)) return 24;
+    auto travel = [&](uint layer, bool restir, bool continuous) {
+        struct { float world_to_view[16]{}; } camera;
+        camera.world_to_view[10] = 1.f;
+        struct { float axial_travel{}; } parameters;
+''' + plane + '\n' + extract('reblur_dispatch.cpp', 'if (restir && continuous)') + r'''
+        return parameters.axial_travel;
+    };
+    for (uint layer = 0; layer < 4; ++layer) {
+        p.camera[2] = -.25f;
+        const float expected = is_secondary_plane(layer) ? .5f : .25f;
+        if (travel(layer, true, true) != expected || travel(layer, true, false) != 0.f ||
+            travel(layer, false, true) != 0.f) return 25;
+        p.camera[2] = .25f;
+        if (travel(layer, true, true) != expected) return 26;
+        p.camera[2] = 0.f;
+        p.camera[0] += .5f;
+        if (travel(layer, true, true) != 0.f) return 27;
+    }
     std::cout << "PASS ReSTIR translation, reset, stop and history overrides\n";
 }
 '''
