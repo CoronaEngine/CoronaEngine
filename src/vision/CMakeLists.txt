@@ -46,6 +46,11 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 # Preserve module-relative includes such as base/... and render_core/....
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
+if(CORONA_ENABLE_COHERENT_RASTER)
+    enable_language(CUDA)
+    add_subdirectory(coherent_raster)
+endif()
+
 if (MSVC)
     add_compile_options(/wd4996)
     add_compile_options(/MP)
@@ -126,3 +131,13 @@ add_library(vision-all_libs INTERFACE)
 target_link_libraries(vision-all_libs INTERFACE
         vision-main
         vision-plugins)
+
+if(CORONA_ENABLE_COHERENT_RASTER)
+    coherent_raster_add_app(corona_coherent_vision EXCLUDE_FROM_ALL coherent_raster/app/vision.cpp)
+    target_compile_definitions(corona_coherent_vision PRIVATE CR_VISION_DRIVER=1)
+    target_link_libraries(corona_coherent_vision PRIVATE vision-all_libs)
+    add_dependencies(corona_coherent_vision corona-gpu-runtime vision-integrator-coherent_raster)
+    set_target_properties(corona_coherent_vision PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:corona-gpu-runtime>")
+    horizon_install_vulkan_runtime(corona_coherent_vision)
+endif()

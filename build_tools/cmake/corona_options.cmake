@@ -35,6 +35,7 @@ option(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE "Include corona_python_bridge.dll in 
 # ------------------------------------------------------------------------------
 # Additional tests remain optional.
 option(VISION_BUILD_TESTS   "Build Vision test executables"                       OFF)
+option(CORONA_ENABLE_COHERENT_RASTER "Build the optional CUDA 3DGS light-field integrator" OFF)
 option(VISION_UNITY_BUILD   "Enable unity build for Vision plugin sources"        OFF)
 option(VISION_INTERACTIVE_AUX_WORK "Enable optional non-render work in Vision interactive mode" ON)
 message(STATUS "[Options] CORONA_AUTO_INSTALL_PY_DEPS             = ${CORONA_AUTO_INSTALL_PY_DEPS}")
