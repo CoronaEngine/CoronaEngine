@@ -434,6 +434,11 @@ int main(int argc, char** argv) {
                   state["accumulation"] == true && state["restir_settings"] == restir,
                   "independent display switches preserve accumulation and sampling");
         };
+        check_switches(false, false);
+        set_switch("frame_generation", true);
+        check_switches(false, true);
+        set_switch("super_resolution", true);
+        settle();
         check_switches(true, true);
         set_switch("super_resolution", false);
         check_switches(false, true);

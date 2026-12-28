@@ -143,6 +143,9 @@ def test_shared_reblur_settings():
     constants = (ROOT / 'src/vision/base/scattering/interaction.h').read_text(encoding='utf-8-sig')
     plane_count = next(line for line in constants.splitlines() if 'constexpr uint StablePlaneCount =' in line)
     requested = ''.join(body(source, 'bool native_reblur_requested() const'))
+    jitter = ''.join(body(source, '[[nodiscard]] bool jitter_primary_samples() const noexcept override'))
+    base = (ROOT / 'src/vision/base/integral/integrator.h').read_text(encoding='utf-8-sig')
+    set_sr = ''.join(body(base, 'void set_super_resolution_enabled('))
     getter = ''.join(body(source, 'DataWrap reblur_context_settings() const override'))
     program = r'''
 #include <iostream>
@@ -164,6 +167,13 @@ struct Node {
 struct Fixture {
     Node di, gi, filter;
     Node *di_settings_ = &di, *indirect_ = &gi, *denoiser_ = &filter;
+    bool super_resolution_{}, accumulating{};
+    const Fixture &frame_buffer() const { return *this; }
+    bool enable_accumulation() const { return accumulating; }
+    const char *override_value{};
+    const char *env(const char *) const { return override_value; }
+    __SET_SR__
+    __JITTER__
     bool disabled = false;
     bool denoiser_runtime_disabled() const { return disabled; }
     __REQUESTED__
@@ -171,6 +181,19 @@ struct Fixture {
 };
 int main() {
     Fixture f;
+    for (bool sr : {false, true, false}) {
+        f.set_super_resolution_enabled(sr);
+        if (f.jitter_primary_samples() != sr) return 1;
+        f.filter.active = false;
+        if (f.jitter_primary_samples()) return 2;
+        f.filter.active = true;
+        f.accumulating = true;
+        if (!f.jitter_primary_samples()) return 3;
+        f.accumulating = false;
+        f.override_value = sr ? "0" : "1";
+        if (f.jitter_primary_samples() == sr) return 4;
+        f.override_value = nullptr;
+    }
     auto check = [&](const DataWrap &expected) {
         if (f.reblur_context_settings() != expected)
             throw std::runtime_error("Unexpected shared ReBLUR context: " + f.reblur_context_settings().dump());
@@ -206,6 +229,8 @@ int main() {
     std::cout << "PASS ReBLUR shared context, user settings and inactive routes\n";
 }
 '''.replace('__REQUESTED__', requested).replace('__GETTER__', getter.replace(' override', '', 1))
+    program = program.replace('__SET_SR__', set_sr).replace(
+        '__JITTER__', jitter.replace(' override', '', 1).replace('std::getenv', 'env'))
     compile_run(program.replace('__PLANE_COUNT__', plane_count), 'shared-reblur-settings',
                 [ROOT / 'third_party/nlohmann_json/single_include'])
 

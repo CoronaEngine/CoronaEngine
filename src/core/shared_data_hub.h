@@ -396,8 +396,8 @@ struct CameraDevice {
     nlohmann::json vision_relax_effective_settings = nlohmann::json::object(); // Runtime feedback, not serialized.
     bool vision_accumulation{false};
     bool vision_stable_planes{true};
-    bool vision_super_resolution{true};
-    bool vision_frame_generation{true};
+    bool vision_super_resolution{false};
+    bool vision_frame_generation{false};
     VisionFrameInfo vision_frame{};
     bool view_open{false};
     bool viewport_rect_active{false};
@@ -474,8 +474,8 @@ struct CameraSnapshotRow {
     CameraVisionDenoiser vision_denoiser{CameraVisionDenoiser::ReBLUR};
     bool vision_accumulation{false};
     bool vision_stable_planes{true};
-    bool vision_super_resolution{true};
-    bool vision_frame_generation{true};
+    bool vision_super_resolution{false};
+    bool vision_frame_generation{false};
     VisionFrameInfo vision_frame{};
 };
 
@@ -738,8 +738,8 @@ struct CameraStateUpdateCommand {
     nlohmann::json vision_relax_settings = nlohmann::json::object();
     bool vision_accumulation{false};
     bool vision_stable_planes{true};
-    bool vision_super_resolution{true};
-    bool vision_frame_generation{true};
+    bool vision_super_resolution{false};
+    bool vision_frame_generation{false};
     bool view_open{false};
     bool follows_default_surface{false};
     int view_x{120};

@@ -205,7 +205,9 @@ public:
             return value[0] != '0';
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
-            return frame_buffer().enable_accumulation() || native_reblur_requested();
+            // Denoising filters radiance, not silhouette coverage. A native frame
+            // has no reconstruction pass to resolve the four sample positions.
+            return frame_buffer().enable_accumulation() || (super_resolution_ && native_reblur_requested());
         }
         return frame_buffer().enable_accumulation() || (denoiser_enabled && (!di_settings_ || !di_settings_->open()));
     }

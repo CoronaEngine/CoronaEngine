@@ -63,6 +63,7 @@ protected:
     mutable SP<GpuTiming> gpu_timing_;
     mutable double denoise_ms_{};
     mutable uint frame_index_{};
+    bool super_resolution_{};
     mutable double cur_render_time_{};
     mutable IntegratorStageProfile cur_stage_profile_{};
 
@@ -96,6 +97,7 @@ public:
     }
     [[nodiscard]] virtual bool has_denoiser() const noexcept { return false; }
     // Subpixel film samples need accumulation or reconstruction before display.
+    void set_super_resolution_enabled(bool enabled) noexcept { super_resolution_ = enabled; }
     [[nodiscard]] virtual bool jitter_primary_samples() const noexcept { return true; }
     [[nodiscard]] virtual bool participating_media_enabled() const noexcept { return false; }
     [[nodiscard]] virtual bool medium_diagnostics_enabled() const noexcept { return false; }

@@ -2246,6 +2246,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                     return;
                 }
 
+                pipeline->renderer().integrator()->set_super_resolution_enabled(upscale);
                 const auto incompatible = [&] {
                     const auto& integrator = pipeline->renderer().integrator();
                     const char* reason = integrator->render_incompatibility();
