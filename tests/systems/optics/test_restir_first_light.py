@@ -36,6 +36,8 @@ using Float=float; using Bool=bool; using Uint=unsigned; using uint=unsigned;
 #define $if if
 #define $else else
 struct Float3{float x{},y{},z{};};
+using std::abs;
+Float3 make_float3(float v){return{v,v,v};}
 Float3 operator*(Float3 a,Float3 b){return{a.x*b.x,a.y*b.y,a.z*b.z};}
 float dot(Float3 a,Float3 b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 float luminance(Float3 v){return .2126f*v.x+.7152f*v.y+.0722f*v.z;}
@@ -71,10 +73,12 @@ void targets(){
  MaterialEvaluator bsdf;
  for(float wo:{-.7f,.7f})for(float wi:{-.4f,.4f}){
   TriangleSample light{{0,0,wi}};
-  near(target_at(light,bsdf,{0,0,wo}),wo*wi>0?6.f:0.f,"reuse target must be reflection-only in either orientation");
+  near(target_at(light,bsdf,{0,0,wo},false),wo*wi>0?6.f:0.f,"reuse target must be reflection-only in either orientation");
+  near(target_at(light,bsdf,{0,0,wo},true),wo*wi>0?1.2f:0.f,"independent GGX must leave only the cosine-weighted light target");
  }
  bsdf.bits=32;TriangleSample light{{0,0,1}};
- near(target_at(light,bsdf,{0,0,1}),0,"discrete reflection is not estimated again by DI");
+ near(target_at(light,bsdf,{0,0,1},false),0,"discrete reflection is not estimated again by DI");
+ near(target_at(light,bsdf,{0,0,1},true),0,"a split proposal must not bypass discrete reflection ownership");
 }
 void ownership(){
  for(bool t:{false,true})for(bool covered:{false,true})for(uint bounce:{0u,1u,2u,3u}){

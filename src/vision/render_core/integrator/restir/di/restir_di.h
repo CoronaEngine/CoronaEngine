@@ -282,7 +282,7 @@ class ReSTIRDI final : private Toolkit {
                                      reservoirs_, neighbors_, light_primitives_, light_geometry_,
                                      probabilities_, light_bases_, ris_, light_alias_, ris_points_,
                                      !shared_gi_ && environment_index_ != InvalidUI32,
-                                     has_two_sided_emitters_};
+                                     has_two_sided_emitters_, !directional_light_count_ && environment_index_ == InvalidUI32};
         };
         Kernel presample = [&](Uint frame) {
             sampler->load_data();
@@ -324,7 +324,7 @@ class ReSTIRDI final : private Toolkit {
                     // RIS and later passes must use the same SNORM16 normals,
                     // including the geometric normal used to offset the ray.
                     const restir_di::Surface surface{position_depth.xyz(), restir_di::unpack_normal(normals.x),
-                                                     restir_di::unpack_normal(normals.y), position_depth.w};
+                                                     restir_di::unpack_normal(normals.y), position_depth.w, receiver.plane_hash};
                     $if(restir_di::valid_surface(surface)) {
                         reservoir = restir_di::sample_initial(ctx, pixel, surface, bsdf, it.wo, sampler,
                                                               publish_gi_proposal_ ? addressof(gi_proposal) : nullptr,
@@ -418,7 +418,8 @@ class ReSTIRDI final : private Toolkit {
                     previous_views_.write(i, receiver.view_words(), false);
                 }
                 {
-                    const auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+                    auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+                    surface.plane_hash = receiver.plane_hash;
                     const auto reservoir = restir_di::load_reservoir(ctx, pixel, slice);
                     $if(restir_di::valid_surface(surface) && restir_di::valid_reservoir(reservoir)) {
                         const auto sample = restir_di::sample_light(ctx, reservoir.light_index, surface, reservoir->uv());
@@ -446,6 +447,10 @@ class ReSTIRDI final : private Toolkit {
                                             diffuse = split.diffuse;
                                             specular = split.specular;
                                             hit_distance = max(sample.distance, 1e-5f);
+                                        } else if (ctx.split_glossy) {
+                                            $if(restir_di::diffuse_proposal(ctx, surface, bsdf)) {
+                                                specular = contribution * bsdf.specular_fraction_rgb(it.wo, sample.direction);
+                                            };
                                         }
                                     };
                                 });
@@ -454,8 +459,58 @@ class ReSTIRDI final : private Toolkit {
                     };
                 };
             };
+            Float reflection_distance = hit_distance;
+            // A narrow glossy peak and a diffuse base compete for the one reservoir
+            // sample. Estimate just that peak with its own visible-normal draw.
+            if (ctx.split_glossy) {
+                // The native prefix already carries the primary roughness. Reject
+                // broad lobes before reconstructing their material a second time.
+                const Bool possible = shared_shading() ? receiver.primary_roughness <= restir_di::split_roughness : Bool{true};
+                $if(possible && receiver.hit->is_hit() && restir_di::primary_receiver(ctx, receiver.plane_hash)) {
+                    auto it = receiver.interaction();
+                    Float3 wi = make_float3(0.f), weight = make_float3(0.f);
+                    Bool separate = false;
+                    sampler->temporary([&](Sampler *rng) {
+                        constexpr uint reflection_dimension = 1025u;
+                        rng->set_seed(pixel, frame, reflection_dimension);
+                        materials.dispatch(it.material_id(), [&](const Material *material) {
+                            auto bsdf = material->create_evaluator(it, swl);
+                            restir_di::with_narrow_glossy(bsdf, [&](const WeightedLobe &glossy) {
+                                const auto &sf = MaterialRegistry::instance().individual_ns()
+                                    ? glossy->shading_frame() : bsdf.shading_frame();
+                                auto wo = sf.to_local(it.wo);
+                                auto draw = glossy->sample_local(wo, BxDFFlag::All, sampler, TransportMode::Radiance);
+                                wi = sf.to_world(draw.wi);
+                                separate = true;
+                                $if(draw.valid() && same_hemisphere(it.wo, wi, it.ng)) {
+                                    weight = draw.eval.f.vec3() * (glossy.weight() * abs_cos_theta(draw.wi) / draw.eval.pdf());
+                                };
+                            });
+                        });
+                    });
+                    // Replace the original specular term even on a miss. This
+                    // estimate must also run when the RIS reservoir is empty.
+                    $if(separate) {
+                        value -= specular;
+                        specular = make_float3(0.f);
+                        reflection_distance = 0.f;
+                        $if(any(weight > make_float3(0.f))) {
+                            auto surface = restir_di::load_surface(ctx, make_int2(pixel), false);
+                            auto origin = Interaction::custom_offset_ray_origin(surface.position, surface.geometric_normal, wi);
+                            auto light = restir_di::trace_light(ctx, origin, wi, restir_di::ray_epsilon, restir_di::environment_ray_distance);
+                            $if(light.x != InvalidUI32) {
+                                auto sample = restir_di::sample_light(ctx, light.x, surface, make_float2(as<float>(light.z), as<float>(light.w)));
+                                // sample_light returns L / p_light. This ray used the BSDF pdf.
+                                specular = weight * (sample.radiance * sample.pdf);
+                                reflection_distance = sample.distance;
+                                value += specular;
+                            };
+                        };
+                    };
+                };
+            }
             radiance.write_radiance(i, make_float4(value, 1.f));
-            return ReSTIRGI::DirectSignals{make_float4(diffuse, hit_distance), make_float4(specular, hit_distance),
+            return ReSTIRGI::DirectSignals{make_float4(diffuse, hit_distance), make_float4(specular, reflection_distance),
                                           make_float4(bypass, 0.f)};
         };
         if (shared_shading()) {

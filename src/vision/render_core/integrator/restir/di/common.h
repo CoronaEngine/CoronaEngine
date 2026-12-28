@@ -144,6 +144,7 @@ struct Context {
     GpuBuffer<float4> &ris_points;
     bool precompute_light_points;
     bool has_two_sided_emitters;
+    bool split_glossy;
 };
 
 struct Surface {
@@ -161,6 +162,7 @@ struct Receiver {
     Float3 wo{make_float3(0.f)};
     Float depth{-1.f};
     Float primary_roughness{1.f};
+    Bool low_diffuse{false};
     Uint plane_hash{0u};
 
     void set_hit(const Uint4 &words) {
@@ -202,6 +204,8 @@ struct Receiver {
             if (storage.denoiser.enabled()) {
                 const Bool primary = plane == 0u && restir_gi::pt_prefix_depth(node) == 1u;
                 receiver.primary_roughness = select(primary, Float{node.direction_vertex.w}, 1.f);
+                // Build floors the diffuse demodulation factor at 0.04.
+                receiver.low_diffuse = primary && all(node.throughput_flags.xyz() <= make_float3(.04f));
             }
         };
     } else {

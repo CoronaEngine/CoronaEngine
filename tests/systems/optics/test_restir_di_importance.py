@@ -353,3 +353,51 @@ void delta_test(){
     assert compiled.returncode==0,compiled.stdout+compiled.stderr
     result=subprocess.run([str(binary)],text=True,capture_output=True)
     assert result.returncode==0,result.stdout+result.stderr
+
+
+def test_independent_glossy_draw_requires_one_supported_reflection_and_a_diffuse_base():
+    compiler = shutil.which('g++')
+    if not compiler:
+        pytest.skip('g++ required for standalone CPU production-helper fixture')
+    helper = definition((COMMON.parent/'brdf.h').read_text(encoding='utf-8-sig'),
+                        'static const WeightedLobe *single_glossy_layer')
+    program = r'''
+#include <cassert>
+#include <vector>
+struct Lobe {
+    virtual bool prepared_reflection_pdf() const { return false; }
+};
+struct DiffuseLobe : Lobe {};
+struct Glossy : Lobe {
+    bool prepared_reflection_pdf() const override { return true; }
+};
+struct WeightedLobe {
+    const Lobe *value;
+    const Lobe *get() const { return value; }
+    const Lobe *operator->() const { return value; }
+};
+struct LobeSet {
+    std::vector<WeightedLobe> layers;
+    void for_each(auto visit) const { for (const auto &l : layers) visit(l); }
+};
+''' + helper + r'''
+int main() {
+    DiffuseLobe base;
+    Glossy gloss;
+    Lobe other;
+    LobeSet mix{{{&base},{&gloss}}};
+    assert(single_glossy_layer(mix)==&mix.layers[1]);
+    assert(!single_glossy_layer(LobeSet{{{&base}}}));
+    assert(!single_glossy_layer(LobeSet{{{&gloss}}}));
+    assert(!single_glossy_layer(LobeSet{{{&base},{&other}}}));
+    mix.layers.push_back({&gloss});
+    assert(!single_glossy_layer(mix));
+    mix.layers[2]={&other};
+    assert(!single_glossy_layer(mix));
+}
+'''
+    TEMP.mkdir(parents=True, exist_ok=True)
+    path, binary = TEMP/'single_glossy.cpp', TEMP/'single_glossy.exe'
+    path.write_text(program, encoding='utf8')
+    subprocess.run([compiler, '-std=c++20', '-O2', str(path), '-o', str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
