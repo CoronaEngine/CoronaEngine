@@ -163,7 +163,6 @@ void Scene::load_materials(const vector<MaterialDesc> &material_descs) {
 }
 
 void Scene::add_shape(const SP<vision::ShapeGroup> &group, ShapeDesc desc) {
-    data_->motion_sphere_.reset();
     data_->groups_.push_back(group);
     data_->aabb_.extend(group->aabb);
     group->for_each([&](SP<ShapeInstance> instance, uint i) {
@@ -228,28 +227,6 @@ void Scene::clear_shapes() noexcept {
     data_->instances_.clear();
     data_->groups_.clear();
     data_->aabb_ = {};
-    data_->motion_sphere_.reset();
-}
-
-bool Scene::retain_motion_sphere(float3 center, float radius) noexcept {
-    // The previous infinite-light sphere can contain all the actors even
-    // when a corner of the *union* of their boxes lies outside it. Test
-    // each box's farthest corner, including rigid objects and emitters.
-    // Limit excess area after a large removal (light power scales as r^2).
-    if (data_->motion_sphere_ || process_mediums() || !(radius > 0.f) ||
-        radius < data_->min_radius_ || radius * radius > 2.f * ocarina::sqr(world_radius())) return false;
-    bool animated = false;
-    for (const auto &instance : instances()) {
-        if (!instance->visible()) continue;
-        const auto &box = instance->aabb;
-        if (box.empty()) return false;
-        const auto farthest = ocarina::max(ocarina::abs(box.lower - center), ocarina::abs(box.upper - center));
-        if (!(length(farthest) <= radius)) return false;
-        animated |= instance->mesh()->deformable() && instance->mesh()->deformed_bounds().has_value();
-    }
-    if (!animated) return false;
-    data_->motion_sphere_ = make_float4(center, radius);
-    return true;
 }
 
 bool Scene::recompute_world_bounds() noexcept {
@@ -262,12 +239,6 @@ bool Scene::recompute_world_bounds() noexcept {
     const bool changed = any(bounds.lower != data_->aabb_.lower) ||
                          any(bounds.upper != data_->aabb_.upper);
     data_->aabb_ = bounds;
-    // An actor can leave the retained sphere while staying inside its
-    // padded group AABB. Revalidate even if the union did not change.
-    if (const auto previous = data_->motion_sphere_) {
-        data_->motion_sphere_.reset();
-        if (!retain_motion_sphere(previous->xyz(), previous->w)) return true;
-    }
     return changed;
 }
 

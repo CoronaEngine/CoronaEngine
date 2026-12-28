@@ -133,6 +133,8 @@ void Pipeline::invalidate_all_view_contexts() noexcept {
 }
 
 void Pipeline::invalidate_dynamic_geometry() noexcept {
+    auto *previous_renderer = active_renderer_;
+    auto *previous_sensor = scene_view_.sensor_override_;
     auto invalidate_if_needed = [&] {
         // PT and ReSTIR reproject rigid and skinned surfaces. Topology changes
         // still invalidate the per-view history in prepare_motion_history().
@@ -144,7 +146,8 @@ void Pipeline::invalidate_dynamic_geometry() noexcept {
     for (const auto &[view_id, context] : view_contexts_) {
         if (activate_view_context(view_id)) invalidate_if_needed();
     }
-    activate_view_context(0u);
+    active_renderer_ = previous_renderer;
+    scene_view_.sensor_override_ = previous_sensor;
 }
 
 void Pipeline::init() noexcept {
@@ -238,6 +241,7 @@ void Pipeline::update_geometry() noexcept {
     scene_view_.geometry().update_accel(stream());
     scene_view_.geometry().upload_bindless_array(stream());
     refresh_world_bounds_dependents();
+    invalidate_dynamic_geometry();
 }
 
 void Pipeline::refresh_world_bounds_dependents(bool geometry_changed) noexcept {
@@ -247,11 +251,21 @@ void Pipeline::refresh_world_bounds_dependents(bool geometry_changed) noexcept {
     const auto radius = scene_view_.world_radius();
     // Compare the last consumed sphere, not recompute's return value: add/remove
     // can already have updated SceneData, and each pipeline owns its light data.
-    if (!geometry_changed && all(center == light_world_center_) && radius == light_world_radius_) {
-        return;
+    const auto sphere = make_float4(center, radius);
+    const bool radius_changed = radius != light_world_sphere_.w;
+    if (any(sphere != light_world_sphere_)) {
+        light_world_sphere_ = sphere;
+        // Stage on the consumer stream. All compiled views retain the same
+        // allocation, so no resource retirement or host wait is required.
+        stream_ << scene_view_.world_sphere_.upload(&sphere);
     }
-    if (!geometry_changed && device().software_trace() &&
-        scene_view_.retain_motion_sphere(light_world_center_, light_world_radius_)) {
+    if (!geometry_changed) {
+        if (radius_changed) {
+            renderer_.light_sampler()->update_world_radius(stream_);
+            for (const auto &[view_id, context] : view_contexts_) {
+                context->renderer.light_sampler()->update_world_radius(stream_);
+            }
+        }
         return;
     }
 
@@ -282,8 +296,6 @@ void Pipeline::refresh_world_bounds_dependents(bool geometry_changed) noexcept {
     }
     active_renderer_ = previous_renderer;
     scene_view_.sensor_override_ = previous_sensor;
-    light_world_center_ = center;
-    light_world_radius_ = radius;
 }
 
 void Pipeline::upload_scene_bindless_array() noexcept {

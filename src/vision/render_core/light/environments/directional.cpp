@@ -39,15 +39,14 @@ namespace vision {
 class DirectionalLight final : public IDirectionalLight {
 private:
     EncodedData<float3> direction_;
-    EncodedData<float> world_radius_;
-    EncodedData<float3> world_center_;
 
     [[nodiscard]] Float3 shadow_endpoint(const LightSampleContext &p_ref) const noexcept {
         // One radius is insufficient for a reference near the far side of the
         // scene. This distance reaches beyond the entire bounding sphere from
         // any reference, including a camera outside that sphere.
-        Float radius = max(*world_radius_, 1e-4f);
-        Float distance = length(p_ref.pos - *world_center_) + radius + max(radius * 1e-4f, 1e-3f);
+        const Float4 sphere = scene().device_world_sphere();
+        Float radius = max(sphere.w, 1e-4f);
+        Float distance = length(p_ref.pos - sphere.xyz()) + radius + max(radius * 1e-4f, 1e-3f);
         return p_ref.pos + w_light() * distance;
     }
 
@@ -58,19 +57,14 @@ public:
         : IDirectionalLight(desc, LightType::DeltaDirection | LightType::Infinite),
           direction_(desc["direction"].as_float3(make_float3(-1.f))) {}
     void set_direction(float3 outgoing) noexcept override { direction_ = outgoing; }
-    OC_ENCODABLE_FUNC(Environment, direction_, world_radius_, world_center_)
+    OC_ENCODABLE_FUNC(Environment, direction_)
     VS_MAKE_PLUGIN_NAME_FUNC
-    void prepare() noexcept override {
-        world_radius_ = scene().world_radius();
-        world_center_ = scene().world_center();
-    }
-
     [[nodiscard]] Float3 w_light() const noexcept {
         return -(*direction_);
     }
 
     [[nodiscard]] float3 power() const noexcept override {
-        return average() * Pi * ocarina::sqr(world_radius_.hv());
+        return average() * Pi * ocarina::sqr(scene().world_radius());
     }
 
     [[nodiscard]] LightSample sample_wi(const LightSampleContext &p_ref, Float2 u,

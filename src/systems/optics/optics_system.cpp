@@ -1914,19 +1914,6 @@ namespace {
 struct PublishedShading {
     std::vector<std::weak_ptr<::vision::Material>> materials;
     std::vector<::vision::TLight> lights;
-    struct GroupBounds {
-        ::vision::Box3f stationary;
-        ::vision::Box3f previous;
-    };
-    std::vector<GroupBounds> bounds;
-
-    static ::vision::Box3f stationary_bounds(const ::vision::ShapeGroup& group) {
-        ::vision::Box3f box;
-        group.for_each([&](const std::shared_ptr<const ::vision::ShapeInstance>& instance, unsigned) {
-            if (instance->visible() && !instance->mesh()->deformable()) box.extend(instance->aabb);
-        });
-        return box;
-    }
 
     void capture(::vision::Scene& scene) {
         if (scene.process_mediums() || scene.instances().empty() ||
@@ -1937,7 +1924,6 @@ struct PublishedShading {
         materials.assign(scene.materials().begin(), scene.materials().end());
         const auto& current = scene.light_manager().lights();
         lights.assign(current.begin(), current.end());
-        for (const auto& group : scene.groups()) bounds.push_back({stationary_bounds(*group), group->aabb});
     }
 
     bool matches(::vision::Scene& scene) const {
@@ -1947,20 +1933,6 @@ struct PublishedShading {
                           [](const auto& old, const auto& next) { return old.lock() == next; }) &&
                std::equal(lights.begin(), lights.end(), current.begin(), current.end(),
                           [](const auto& old, const auto& next) { return old.get() == next.get(); });
-    }
-
-    void restore_animation_bounds(::vision::Scene& scene) const {
-        // Keep the same conservative envelope used between pose ticks. The
-        // bridge grows it if a new character actually moves beyond it.
-        if (scene.groups().size() != bounds.size()) return;
-        for (size_t i = 0; i < bounds.size(); ++i) {
-            const auto& fixed = bounds[i].stationary;
-            if (fixed.empty()) continue;
-            auto& group = *scene.groups()[i];
-            const auto next = stationary_bounds(group);
-            if (ocarina::all(fixed.lower == next.lower) && ocarina::all(fixed.upper == next.upper))
-                group.aabb = bounds[i].previous;
-        }
     }
 };
 }  // namespace
@@ -2029,7 +2001,6 @@ Vision::VisionBuildResult OpticsSystem::rebuild_vision_scene(VisionPipelineRunti
         auto previous = publish_poses && runtime.skinning_ready ? std::move(runtime.skinning) : nullptr;
         runtime.bind_dynamic_geometry(result);
         if (publish_poses) {
-            published.restore_animation_bounds(scene);
             runtime.skinning->sync_geometry(*pipeline, false, false, true, previous.get());
         }
         if (geometry_only) {

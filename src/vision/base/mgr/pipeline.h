@@ -40,8 +40,7 @@ protected:
     mutable Stream stream_;
     bool linear_display_only_{false};
     OutputDesc output_desc_{};
-    float3 light_world_center_{};
-    float light_world_radius_{};
+    float4 light_world_sphere_{};
 
     double delta_time_{};
 
@@ -97,8 +96,9 @@ public:
         }
         scene_view_.init(project_desc.scene_desc);
         scene_view_.set_min_radius(project_desc.renderer_desc.render_setting.min_world_radius);
-        light_world_center_ = scene_view_.world_center();
-        light_world_radius_ = scene_view_.world_radius();
+        light_world_sphere_ = make_float4(scene_view_.world_center(), scene_view_.world_radius());
+        scene_view_.world_sphere_ = device().create_buffer<float4>(1, "Scene::world_sphere");
+        stream_ << scene_view_.world_sphere_.upload(&light_world_sphere_);
         renderer_.init(project_desc.renderer_desc, scene_view_);
         sync_output_denoise();
     };

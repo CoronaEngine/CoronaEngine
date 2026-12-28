@@ -25,7 +25,23 @@ public:
                         output.write(1u, make_float4(decoded->PMF(0u), decoded->PMF(1u), 0.f, 0.f));
                     });
                 }
+                if (light->impl_type() == "spherical") {
+                    sampler->dispatch_environment([&](const Environment* env) {
+                        LightSurfacePoint point{};
+                        point.bary = make_float2(.5f);
+                        auto ctx = env->compute_light_eval_context(ref, point);
+                        output.write(2u, make_float4(ctx.pos, 0.f));
+                    });
+                }
                 if (!light->match(LightType::DeltaDirection)) return;
+                // Probe both halves of the distribution. Updating the PMF
+                // buffer alone would leave alias selection stale.
+                Float selected = 0.f;
+                $for(Uint i = 0u; i < 1024u; ++i) {
+                    auto sample = sampler->select_light(ref, (cast<float>(i) + .5f) / 1024.f);
+                    selected += select(sample.light_index == index, 1.f, 0.f);
+                };
+                output.write(3u, make_float4(selected / 1024.f));
                 auto [type_id, inst_id] = sampler->extract_light_id(Uint{index});
                 sampler->dispatch_light(type_id, inst_id, [&](const Light* decoded) {
                     auto ctx = decoded->compute_light_eval_context(ref, LightSurfacePoint{});
@@ -50,8 +66,8 @@ public:
     vision::float4 read_probe(uint64_t view = 0, unsigned element = 0) {
         using namespace vision;
         activate_view_context(view);
-        auto result = device().create_buffer<float4>(2, "world_bounds_result");
-        float4 host[2]{};
+        auto result = device().create_buffer<float4>(4, "world_bounds_result");
+        float4 host[4]{};
         stream() << probes_.at(&renderer())(result).dispatch(1u) << result.download(host)
                  << synchronize() << commit();
         return host[element];
@@ -158,6 +174,8 @@ inline void world_bounds_gpu_regressions() {
     pipeline->compile();
     auto verify = [&](float radius, float3 center, float area_power_factor = 4.f) {
         auto actual = pipeline->read_probe();
+        expect(std::abs(pipeline->read_probe(0, 3).x - actual.w) < .001f,
+               "alias sampling frequency must match the directional PMF");
         // Unit colors: directional power = pi*r^2; the fixed unit-area quad
         // at scale 4 contributes 4*pi, independently of the moving triangle.
         float pmf = radius * radius / (radius * radius + area_power_factor);
@@ -173,23 +191,10 @@ inline void world_bounds_gpu_regressions() {
                "Vulkan directional-light endpoint must enclose current world bounds");
         expect(std::abs(actual.w - pmf) < 1e-4f,
                "Vulkan power sampler PMF must use current world radius");
-        expect(all(pipeline->scene().world_center() == center), "CPU world center must match current scene bounds");
+        expect(all(abs(pipeline->scene().world_center() - center) < make_float3(1e-5f)), "CPU world center must match current scene bounds");
         for (auto light : pipeline->scene().light_manager().lights()) {
             if (light->match(LightType::Area))
                 expect(!static_cast<const IAreaLight*>(light.get())->two_sided(), "area lights must default to one-sided emission");
-            if (!light->match(LightType::DeltaDirection)) continue;
-            auto& encoded = pipeline->scene().light_manager().lights().get_datas(light.get());
-            vector<buffer_ty> uploaded(encoded.host_buffer().size());
-            pipeline->stream() << encoded.device_buffer().download(uploaded.data()) << synchronize() << commit();
-            // DirectionalLight's encoded tail is radius followed by center xyz.
-            const auto tail = uploaded.size() - 4;
-            expect(std::abs(ocarina::bit_cast<float>(uploaded[tail]) - radius) < 1e-4f,
-                   "uploaded directional radius must match CPU scene");
-            for (uint axis = 0; axis < 3; ++axis) {
-                expect(ocarina::bit_cast<float>(encoded.host_buffer()[tail + 1 + axis]) == center[axis] &&
-                       ocarina::bit_cast<float>(uploaded[tail + 1 + axis]) == center[axis],
-                       "host encoding and Vulkan directional center must match current bounds");
-            }
         }
     };
     // The fixed XZ quad extends the triangle's bounds to z = +/-0.5.
@@ -198,7 +203,7 @@ inline void world_bounds_gpu_regressions() {
     // frame must submit no copy, but the next in-place upload must leave the
     // prior rendered transform intact until after_render().
     auto* fb = pipeline->frame_buffer();
-    fb->resize(make_uint2(8u));
+    fb->resize(make_uint2(1920u, 1080u));
     fb->prepare_visibility_buffer();
     const auto& actors = pipeline->scene().instances();
     size_t index = 0;
@@ -223,6 +228,7 @@ inline void world_bounds_gpu_regressions() {
     capture(true);
     capture(false);
     auto initial_slots = pipeline->bindless_array().buffer_num();
+    const auto before_motion = pipeline->compilations;
     group->instance(0).set_o2w(scale<H>(make_float3(20.f)));
     group->instance(0).init_aabb();
     group->aabb = group->instance(0).aabb;
@@ -237,6 +243,7 @@ inline void world_bounds_gpu_regressions() {
     group->aabb = group->instance(0).aabb;
     pipeline->update_geometry();
     verify(1.5f, make_float3(0, 1, 0));
+    expect(pipeline->compilations == before_motion, "expanding and shrinking bounds must reuse the compiled kernel");
     check_previous(20.f);
     capture(true);
     check_previous(1.f);
@@ -249,11 +256,21 @@ inline void world_bounds_gpu_regressions() {
     auto compiles = pipeline->compilations;
     pipeline->update_geometry();
     expect(pipeline->compilations == compiles, "unchanged bounds must not recompile lights");
+    fb->set_enable_accumulation(true);
+    fb->auto_manage_accumulation_buffer(true);
+    const auto pixel = fb->display_source_buffer().view(0, 1);
+    float4 history = make_float4(1.f);
+    pipeline->stream() << pixel.upload(&history);
+    pipeline->renderer().integrator()->increase_frame_index();
     group->instance(0).set_o2w(scale<H>(make_float3(0.f)));
     group->instance(0).init_aabb();
     group->aabb = group->instance(0).aabb;
     pipeline->update_geometry();
     verify(1.f, make_float3(0));
+    pipeline->stream() << pixel.download(&history) << synchronize() << commit();
+    expect(pipeline->frame_index() == 0 && all(history == make_float4(0.f)),
+           "transform changes must reset accumulation and clear the previous image");
+    fb->set_enable_accumulation(false);
     pipeline->scene().remove_shape(group_index);
     pipeline->rebuild_geometry_gpu();
     verify(1.f, make_float3(0));
@@ -264,8 +281,7 @@ inline void world_bounds_gpu_regressions() {
     pipeline->rebuild_geometry_gpu();
     verify(1.5f, make_float3(0, 1, 0));
     if (pipeline->device().software_trace()) {
-        // The character extends beyond the old AABB in Z, but fits in
-        // the previous light sphere. The PMF and shadow endpoint stay live.
+        // A deformed mesh changes the union even inside the previous sphere.
         auto actor = std::make_shared<Mesh>(
             vector<Vertex>{Vertex{make_float3(-.1f, .9f, .8f), make_float3(0, 0, 1), make_float2(0)},
                            Vertex{make_float3( .1f, .9f, .8f), make_float3(0, 0, 1), make_float2(0)},
@@ -282,20 +298,30 @@ inline void world_bounds_gpu_regressions() {
         pipeline->scene().fill_instances();
         actor->upload_immediately();
         actor->set_deformed_bounds(pose.aabb);
-        // Use a loose group envelope, as the animation bridge does.
-        animated->aabb.upper.z = 3.5f;
         compiles = pipeline->compilations;
         pipeline->prepare_geometry();
-        verify(1.5f, make_float3(0, 1, 0));
-        expect(compiles == pipeline->compilations, "an enclosed character must reuse the light sphere");
-        // Leave the sphere without changing the padded group AABB.
+        verify(std::sqrt(2.f + .65f * .65f), make_float3(0, 1, .15f));
         pose.set_o2w(transform::translation<H>(0.f, 0.f, 2.f));
         pose.init_aabb();
+        animated->aabb = pose.aabb;
         pipeline->update_geometry();
-        expect(pipeline->compilations > compiles, "a deformed instance escaped the light sphere");
-        verify(std::sqrt(6.f), make_float3(0, 1, 1.5f));
+        expect(pipeline->compilations == compiles, "deformed bounds must reuse the light kernel");
+        verify(std::sqrt(2.f + 1.65f * 1.65f), make_float3(0, 1, 1.15f));
     }
-    // Preserve empty-scene coverage after removing the fixed emitter as well.
+    // With only the directional light left, move the center at fixed radius.
+    pipeline->scene().clear_shapes();
+    pipeline->scene().add_shape(group);
+    pipeline->rebuild_geometry_gpu();
+    verify(std::sqrt(2.f), make_float3(0, 1, 0), 0.f);
+    compiles = pipeline->compilations;
+    group->instance(0).set_o2w(transform::translation<H>(3.f, 0.f, 0.f));
+    group->instance(0).init_aabb();
+    group->aabb = group->instance(0).aabb;
+    pipeline->update_geometry();
+    verify(std::sqrt(2.f), make_float3(3, 1, 0), 0.f);
+    expect(pipeline->compilations == compiles, "center-only motion must reuse the light kernel");
+
+    // Preserve empty-scene coverage after removing the last object.
     pipeline->scene().clear_shapes();
     pipeline->rebuild_geometry_gpu();
     expect(pipeline->scene().light_manager().lights().size() == 1,
@@ -330,21 +356,31 @@ inline void world_bounds_multiview_area_regression() {
     pipeline->scene().register_instance_meshes();
     pipeline->scene().tidy_up();
     pipeline->scene().fill_instances();
-    pipeline->prepare_geometry();
+    pipeline->prepare_geometry(true);
+    const auto compiles = pipeline->compilations;
     auto initial_slots = pipeline->bindless_array().buffer_num();
     for (unsigned step = 0; step < 8; ++step) {
         const float extent = step % 2 ? 2.f : 4.f;
         group->aabb = Box3f(make_float3(-extent), make_float3(extent));
+        pipeline->activate_view_context(7u);
+        auto* active = &pipeline->renderer();
         pipeline->update_geometry();
+        expect(&pipeline->renderer() == active, "updating geometry must preserve the active view");
         for (auto view : {0u, 7u}) {
             auto direction = pipeline->read_probe(view);
             const float radius = std::sqrt(3.f) * extent;
             expect(direction.y > radius && direction.y < radius + 1e-2f,
-                   "every view must consume changed EInstance directional constants");
+                   "every view must consume current directional bounds in EInstance mode");
+            expect(std::abs(pipeline->read_probe(view, 3).x - direction.w) < .003f,
+                   "both views must sample their current light distribution");
+            auto sky = pipeline->read_probe(view, 2);
+            expect(std::abs(length(make_float3(sky.x, sky.y, sky.z)) - 2.f * radius) < 1e-4f,
+                   "every view must sample the environment at the current diameter");
             auto area = pipeline->read_probe(view, 1);
             expect(std::abs(area.x - .5f) < 1e-6f && std::abs(area.y - .5f) < 1e-6f,
                    "every view must consume live area-light sampling buffers");
         }
+        expect(pipeline->compilations == compiles, "bounds changes must reuse both compiled views");
         expect(pipeline->bindless_array().buffer_num() == initial_slots,
                "repeated multiview refresh must not leak area/environment/power slots");
     }

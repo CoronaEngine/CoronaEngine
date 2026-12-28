@@ -260,7 +260,7 @@ struct EnvironmentDiagnosticSample {
             incoming = light.eval.L.vec3(); endpoint = light.p_light; pdf = light.eval.pdf;
         } else {
             const Float3 wi = restir_di::environment_direction(u);
-            endpoint = it.pos + wi * Toolkit::scene().world_diameter();
+            endpoint = it.pos + wi * Toolkit::scene().device_world_diameter();
             LightEvalContext point{endpoint};
             incoming = environment->evaluate_wi(it, point, swl, LightEvalMode::L).L.vec3();
             pdf = uniform_sphere_PDF();

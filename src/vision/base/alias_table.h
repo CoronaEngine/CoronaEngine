@@ -37,6 +37,7 @@ public:
     void prepare() noexcept override;
     void clear() noexcept;
     void upload_immediately() noexcept override;
+    void upload(Stream &stream) const noexcept { stream << table_.upload() << func_.upload(); }
     void build(vector<float> weights) noexcept;
     void allocate(uint num) noexcept;
     [[nodiscard]] EncodedData<float> integral() const noexcept { return integral_; }

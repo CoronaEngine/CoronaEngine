@@ -17,7 +17,6 @@
 #include "image_pool.h"
 #include <cstdint>
 #include <functional>
-#include <optional>
 
 namespace vision {
 
@@ -81,9 +80,6 @@ private:
     vector<SP<ShapeGroup>> groups_;
     vector<SP<ShapeInstance>> instances_;
     float min_radius_{};
-    // A motion envelope belongs to the shared scene, like the light table.
-    // It never replaces the AABBs used by geometry or tracing.
-    std::optional<float4> motion_sphere_;
     bool initialized_{false};
 
     friend class Scene;
@@ -96,7 +92,9 @@ private:
     TSensor *sensor_override_{nullptr};
     friend class Pipeline;
 
-    bool retain_motion_sphere(float3 center, float radius) noexcept;
+    // Per pipeline, shared by its views. Other pipelines can consume the same
+    // logical SceneData on different streams.
+    GpuBuffer<float4> world_sphere_;
 
 public:
     Scene() = default;
@@ -113,7 +111,6 @@ public:
     [[nodiscard]] bool is_initialized() const noexcept { return data_->initialized_; }
     void init(const SceneDesc &scene_desc);
     void set_min_radius(float min_radius) noexcept {
-        if (data_->min_radius_ != min_radius) data_->motion_sphere_.reset();
         data_->min_radius_ = min_radius;
     }
     void prepare() noexcept;
@@ -182,14 +179,15 @@ public:
     // World bounds
     bool recompute_world_bounds() noexcept;
     [[nodiscard]] float3 world_center() const noexcept {
-        if (data_->motion_sphere_) return data_->motion_sphere_->xyz();
         return data_->aabb_.empty() ? make_float3(0.f) : data_->aabb_.center();
     }
     [[nodiscard]] float world_radius() const noexcept {
-        if (data_->motion_sphere_) return data_->motion_sphere_->w;
         return ocarina::max(data_->aabb_.empty() ? 0.f : data_->aabb_.radius(), data_->min_radius_);
     }
     [[nodiscard]] float world_diameter() const noexcept { return world_radius() * 2; }
+
+    [[nodiscard]] Float4 device_world_sphere() const noexcept { return world_sphere_.read(0u); }
+    [[nodiscard]] Float device_world_diameter() const noexcept { return device_world_sphere().w * 2.f; }
 
     void tidy_up() noexcept;
 };
