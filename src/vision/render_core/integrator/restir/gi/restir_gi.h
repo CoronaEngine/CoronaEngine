@@ -91,8 +91,8 @@ class ReSTIRGI final : public ReSTIR {
     RegistrableBuffer<float4> restir_gi_prefix_stable_{pipeline()->bindless_array()};
     RegistrableBuffer<ReSTIRGIPrefixAux> restir_gi_prefix_aux_{pipeline()->bindless_array()};
     Shader<void(GBufferParam, uint, ReSTIRGICameraParam)> restir_gi_prefix_build_;
-    Shader<void(uint, uint, float)> restir_gi_initial_samples_;
-    optional<Shader<void(uint, uint, float)>> restir_gi_camera_samples_;
+    Shader<void(uint, uint, float, uint)> restir_gi_initial_samples_;
+    optional<Shader<void(uint, uint, float, uint)>> restir_gi_camera_samples_;
     ocarina::GpuBuffer<path_cost::PathWorkCounters> path_work_counters_;
     bool native_reblur_enabled_{};
     std::string backend_error_;
@@ -110,6 +110,9 @@ class ReSTIRGI final : public ReSTIR {
     GpuBuffer<float4> pt_validation_output_;
     mutable bool pt_validation_pending_{};
     uint2 extent_{};
+    mutable ReSTIRGICameraParam previous_camera_{};
+    mutable uint64_t previous_visibility_{};
+    mutable uint transmission_history_limit_{};
     mutable uint previous_frame_{InvalidUI32}, previous_jitter_{InvalidUI32};
 
 public:

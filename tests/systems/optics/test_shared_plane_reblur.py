@@ -495,6 +495,21 @@ void check_sparse_pack() {
 void check_prefix_headers() {
     using namespace restir_gi;
     static_assert(sizeof(uint2) == 8u);
+    // The camera root is not a transmission. Only appended lobe 1
+    // counts, including paths that subsequently reflected at TIR.
+    for (uint depth = 0; depth < PrefixVertexLimit; ++depth) {
+        for (uint mask = 0; mask < (1u << depth); ++mask) {
+            uint branch = 1u;
+            for (uint k = 0; k < depth; ++k)
+                branch = (branch << 2u) | ((mask & (1u << k)) ? 1u : 2u);
+            for (uint plane = 0; plane < 3u; ++plane)
+                if (prefix_has_transmission(branch | (plane << 24u)) != (mask != 0u))
+                    throw std::runtime_error("Incorrect glass history routing");
+        }
+    }
+    if (pt_transmissive(0.f, .1f) || pt_transmissive(.5f, 1.f) ||
+        !pt_transmissive(1.f, 0.f) || !pt_transmissive(.5f, .3f) || !pt_transmissive(1.f, 1.f))
+        throw std::runtime_error("Transmission classification changed");
     PrefixHeaders<GpuBuffer<uint2>> build{};
     const PrefixHeaders guide{build.packed};
     // Exhaust the nine-bit lanes, including both absent states and high branches.
@@ -509,13 +524,24 @@ void check_prefix_headers() {
                 build.write(p, route);
                 if (pt_prefix_camera_only(guide.read(p)) != (p == 0 ? branch == 1u : branch == PrefixInvalid))
                     throw std::runtime_error("Incorrect GI camera-only dispatch");
+                for (bool glass : {false, true}) {
+                    build.write(p, route, glass);
+                    bool flag = !glass;
+                    auto header = guide.read(p, &flag);
+                    bool root = route.x == 1u && route.y == PrefixInvalid && route.z == PrefixInvalid;
+                    if (pt_prefix_camera_only(header) != root || flag != glass)
+                        throw std::runtime_error("Glass flag changed GI branch routing");
+                }
                 uint4 expected{p == 0 ? branch : 1u, p == 1 ? branch : 0x155u,
                                p == 2 ? branch : 0x1aau, w};
-                build.write(p, expected);
+                const bool glass = p != 0u;
+                build.write(p, expected, glass);
                 const auto raw = build.packed.values[p];
                 if (((raw.x >> (p * 9u)) & 511u) != i || raw.y != w)
                     throw std::runtime_error("Incorrect packed branch lane or distance bits");
-                const auto actual = guide.read(p);
+                bool flag = !glass;
+                const auto actual = guide.read(p, &flag);
+                if (flag != glass) throw std::runtime_error("Incorrect packed transmission flag");
                 if (actual.x != expected.x || actual.y != expected.y || actual.z != expected.z || actual.w != w)
                     throw std::runtime_error("Prefix branch, sentinel or raw w changed");
             }

@@ -48,6 +48,21 @@ constexpr uint PrefixDominantBit = 1u << 8u;
 constexpr uint PrefixVertexLimit = 5u;
 static_assert(PrefixVertexLimit <= 5u, "Widen the stable branch encoding for deeper prefixes");
 
+// The root contributes one even bit. Transmission appends 01, reflection
+// appends 10. A second even bit therefore identifies a refracted path.
+[[nodiscard]] inline Bool prefix_has_transmission(const Uint &branch) noexcept {
+    Uint bits = branch & 0x155u;
+    return (bits & (bits - 1u)) != 0u;
+}
+
+// A fully rough mixed surface can use ordinary diffuse reuse.
+[[nodiscard]] inline Bool pt_transmissive(const Float &weight, const Float &roughness) noexcept {
+    return weight > 0.f && (weight >= 1.f || roughness < 1.f);
+}
+
+// Three 9-bit branches leave room for a first-hit transmission flag.
+constexpr uint PrefixTransmissionBit = 1u << 27u;
+
 template<typename Header>
 [[nodiscard]] inline auto pack_prefix_header(const Header &header) noexcept {
     return make_uint2((header.x & 0x1ffu) | ((header.y & 0x1ffu) << 9u) |
@@ -66,11 +81,15 @@ template<typename Packed>
 template<typename Buffer>
 struct PrefixHeaders {
     Buffer packed;
-    [[nodiscard]] Uint4 read(const Uint &index) const noexcept {
-        return unpack_prefix_header(packed.read(index));
+    [[nodiscard]] Uint4 read(const Uint &index, Bool *transmissive = nullptr) const noexcept {
+        auto value = packed.read(index);
+        if (transmissive) *transmissive = (value.x & PrefixTransmissionBit) != 0u;
+        return unpack_prefix_header(value);
     }
-    void write(const Uint &index, const Uint4 &header) {
-        packed.write(index, pack_prefix_header(header));
+    void write(const Uint &index, const Uint4 &header, const Bool &transmissive = Bool{false}) {
+        auto value = pack_prefix_header(header);
+        value.x |= ocarina::select(transmissive, PrefixTransmissionBit, 0u);
+        packed.write(index, value);
     }
 };
 template<typename Buffer>

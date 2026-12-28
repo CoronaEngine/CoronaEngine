@@ -338,7 +338,12 @@ Bool ReSTIRGI::similar(const restir_gi::PTSurfaceView &a, const restir_gi::PTSur
     Bool materials = abs(ar - br) <= .5f * max(ar, br) &&
         abs(restir_gi::luminance_legacy(a.diffuse_guide) - restir_gi::luminance_legacy(b.diffuse_guide)) <= .25f &&
         abs(restir_gi::luminance_legacy(a.specular_guide) - restir_gi::luminance_legacy(b.specular_guide)) <= .25f;
-    return a.valid && b.valid && geometry_match && materials && a.plane_hash == b.plane_hash;
+    // Reconnecting across nearby but different glass interfaces can pick
+    // the opposite side of a thin wall. Preserve the side and material.
+    Bool compatible = !a.transmission_path() ||
+        (a.it.material_id() == b.it.material_id() &&
+         dot(a.it.ng, a.it.wo) * dot(b.it.ng, b.it.wo) > 0.f);
+    return a.valid && b.valid && geometry_match && materials && compatible && a.plane_hash == b.plane_hash;
 }
 
 void ReSTIRGI::compile_temporal() noexcept {
@@ -401,7 +406,7 @@ void ReSTIRGI::compile_temporal() noexcept {
                             $if(i > 0u && !fallback) { p += temporal_offset(start + cast<int>(i)); };
                             // The last attempt uses the unpermuted projection. The current pixel
                             // can still point at the previous occluder after camera translation.
-                            $if(input.M != 0u && param.restir_gi_permutation != 0u && i == 0u) { p = permute(p, uniform); };
+                            $if(!surface.transmission_receiver() && input.M != 0u && param.restir_gi_permutation != 0u && i == 0u) { p = permute(p, uniform); };
                             $if(any(p < 0) || any(p >= make_int2(resolution))) { $continue; };
                             Uint n = cast<uint>(p.x) + cast<uint>(p.y) * resolution.x;
                             auto previous = read_pt_surface(n, frame, true);
@@ -497,7 +502,9 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
         initialize(frame, pixel);
         ReuseSampler reuse(pixel, frame, ReuseSampler::Pass::Spatial);
         auto surface = read_pt_surface(index, frame);
-        auto input = read(index, 0u);
+        auto temporal = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoir_slot(0u));
+        auto packed_input = temporal.read(index);
+        auto input = restir_gi::unpack(packed_input);
         ReSTIRGIReservoirVar result;
         $if(surface.valid) {
             Interaction it = surface.it;
@@ -507,8 +514,12 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
                 Int selected = -1;
                 Uint start = cast<uint>(reuse.next_1d() * 8192.f);
                 Uint count = select(param.spatial != 0u, min(param.N, 32u), 0u);
+                // Small displacements preserve overlap of narrow refraction lobes.
+                Float radius = select(surface.transmission_path(),
+                                      min(param.s_radius, select(surface.transmission_receiver(), 5.f, 10.f)),
+                                      param.s_radius);
                 auto neighbor_pixel = [&](const Uint &i) {
-                    Float2 offset = neighbors_.read((start + i) & 8191u) * param.s_radius;
+                    Float2 offset = neighbors_.read((start + i) & 8191u) * radius;
                     return clamp(make_int2(pixel) + make_int2(round(offset)), make_int2(0), make_int2(resolution) - 1);
                 };
                 // All forward targets share the receiver. Bias correction uses each source material.
@@ -567,7 +578,15 @@ void ReSTIRGI::compile_spatial(const DirectShading &shade_direct) {
         auto history = pipeline()->bindless_array().buffer_var<ReSTIRGIStorage>(reservoirs_.index_var() + 1u);
         // Keep SDK32 quantization for both current shading and next-frame temporal reuse.
         auto packed_result = restir_gi::pack(result);
-        history.write(index, packed_result);
+        // A refracted footprint can stretch across many pixels. Feeding
+        // spatial winners back into history spreads a rare bright path
+        // repeatedly. Shade this frame with the spatial result, but reuse
+        // only the temporal reservoir on paths that crossed glass.
+        $if(surface.transmission_path()) {
+            history.write(index, packed_input);
+        } $else {
+            history.write(index, packed_result);
+        };
         Float3 radiance = make_float3(0.f);
         if (retain_raw_) radiance = restir_gi_bypass_.read(index).xyz();
         Float3 specular = radiance;
@@ -1114,7 +1133,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     OC_ERROR_IF(scene().process_mediums(), "Standard ReSTIR GI does not support participating media.");
     OC_ERROR_IF(spectrum()->dimension() != 3u, "Standard ReSTIR GI requires RGB rendering.");
     OC_INFO("GI NEE diagnostic: 1x1, candidates=1, full_samples=1, visibility=true");
-    OC_INFO("GI candidate transport: shared ordinary PT, full MaterialEvaluator, camera_path=true, single_path=true, full_rate=true, NEE=1/1");
+    OC_INFO("GI candidate transport: shared ordinary PT, full MaterialEvaluator, camera_path=true, single_reservoir=true, full_rate=true, NEE=1/1");
     OC_INFO_FORMAT("ReSTIR GI candidate transport: backend=restir_gi, native_transport=false, max_candidates_per_pixel=1, NEE_candidates_per_shadow=1, NEE_shadow_samples=1, RR=ordinary immediate, max_surface_depth={}, suffix_depth={}, terminal_endpoint=ordinary PT, BSDF=complete Corona",
                    integrator()->suffix_depth() + 1u, integrator()->suffix_depth());
     OC_INFO("ReSTIR GI private stable planes: count=3, max_vertex_depth=5, primary_replacement=true, incident_Lo=unweighted, shared_ReSTIR_DI_primary=true");
@@ -1181,7 +1200,7 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     });
     OC_INFO_FORMAT("GI endpoint normal diagnostic: mode={}, material_normal={}, native_grazing_adjust={}",
                    endpoint_normal_mode, endpoint_normal_mode == "shading-facing", endpoint_normal_mode == "shading-facing");
-    OC_INFO_FORMAT("GI Fill transport: one camera PT path per pixel, counters={}", count_work);
+    OC_INFO_FORMAT("GI Fill transport: 1 spp, counters={}", count_work);
     const bool reuse_camera_hit = native_reblur_enabled() && signal_cost_mode == "optimized-buffer" &&
                                   signal_mode == "full" && cost_mode == "full";
     Kernel build = [&](Var<GBufferParam> gbuffer, Uint di_active,
@@ -1206,11 +1225,13 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
     restir_gi_prefix_build_.prewarm_compute();
     // Specialize the same PT loop for pixels that cannot change stable planes.
     // Both dispatches read the immutable Build header and own disjoint pixels.
-    auto fill = [&](const Uint &frame_index, const Uint &di_active, const Float &gi_factor, bool camera_only) {
+    auto fill = [&](const Uint &frame_index, const Uint &di_active, const Float &gi_factor,
+                    const Uint &history_limit, bool camera_only) {
         gi_principled::CompilationScope parameters{false, !no_parameter_bridge};
         Uint index = dispatch_id();
         const auto storage = prefix_storage();
-        Uint4 header = storage.headers.read(index);
+        Bool transmissive = false;
+        Uint4 header = storage.headers.read(index, &transmissive);
         if (reuse_camera_hit) {
             $if(restir_gi::pt_prefix_camera_only(header) != Bool{camera_only}) { $return(); };
         }
@@ -1246,6 +1267,23 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
             if (work_counters) path_work_counters_.write(index, *work_counters);
             return;
         }
+        optional<array<Float4, 3>> signal_diffuse, signal_specular;
+        if (!buffer_signal_commit) { signal_diffuse.emplace(); signal_specular.emplace(); }
+        if (!buffer_signal_commit) {
+            for (uint p = 0u; p < 3u; ++p) {
+                (*signal_diffuse)[p] = make_float4(0.f); (*signal_specular)[p] = make_float4(0.f);
+            }
+        }
+        if (buffer_signal_commit && storage.denoiser.enabled()) {
+            // This invocation owns all three plane addresses for its
+            // pixel. Initialize them before any visit reads them.
+            for (uint p = camera_only ? 1u : 0u; p < 3u; ++p) {
+                storage.denoiser.write(index, Uint{p}, make_float4(0.f), make_float4(0.f));
+            }
+        }
+        Uint dominant = header.w & 3u;
+        const bool signals = storage.denoiser.enabled();
+        restir_gi::CandidateTraceResult candidate;
         PTPathCapture capture;
         capture.reuse_camera_hit = true;
         capture.reflection_only_direct = true;
@@ -1268,28 +1306,12 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         Bool terminal_seen = false, receiver_written = false;
         Uint signal_plane = 0u;
         Bool sampled_stable_event = false;
-        optional<array<Float4, 3>> signal_diffuse, signal_specular;
-        if (!buffer_signal_commit) { signal_diffuse.emplace(); signal_specular.emplace(); }
         Float4 signal_base_diffuse = make_float4(0.f), signal_base_specular = make_float4(0.f);
         Float3 signal_secondary = make_float3(0.f);
         Bool signal_scatter_diffuse = false;
-        if (!buffer_signal_commit) {
-            for (uint p = 0u; p < 3u; ++p) {
-                (*signal_diffuse)[p] = make_float4(0.f); (*signal_specular)[p] = make_float4(0.f);
-            }
-        }
         Uint sampled_branch = 1u;
         Bool ideal_prefix = true;
         Float3 sampled_stable = make_float3(0.f);
-        if (buffer_signal_commit && storage.denoiser.enabled()) {
-            // This invocation owns all three plane addresses for its
-            // pixel. Initialize them before any visit reads them.
-            for (uint p = camera_only ? 1u : 0u; p < 3u; ++p) {
-                storage.denoiser.write(index, Uint{p}, make_float4(0.f), make_float4(0.f));
-            }
-        }
-        Uint dominant = header.w & 3u;
-        const bool signals = storage.denoiser.enabled();
         auto matches_plane = [&](const Interaction &it, const TriangleHitVar &hit, const Uint &bounce,
                                  const Uint &branch, const ReSTIRGIPrefixPlaneVar &node) {
             Float2 bary = as<float2>(Uint2{node.hit_words.zw()});
@@ -1306,7 +1328,12 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
             receiver.it = it; receiver.hit = hit;
             receiver.depth = depth;
             receiver.plane_hash = (plane << 24u) | branch;
-            receiver.valid = gi_principled::captured(it.material_id());
+            // A pure narrow dielectric has almost no overlap after endpoint
+            // reconnection. Keep the original BSDF draw in the plane signal
+            // and reuse that signal without perturbing its direction.
+            Bool narrow_glass = gi_principled::value(18u) == 1.f && gi_principled::value(7u) == 0.f &&
+                                gi_principled::value(3u) < .2f;
+            receiver.valid = gi_principled::captured(it.material_id()) && !narrow_glass;
             for (uint i = 0u; i < 6u; ++i) receiver.parameters[i] = gi_principled::row(i);
             if (cost_mode == "zero-material") {
                 // Cost diagnostic only: preserve receiver eligibility,
@@ -1327,7 +1354,9 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                 // interaction payload reconstruction disappear.
                 restir_gi::PTSurfaceView empty;
                 write_pt_surface(index, empty);
-            } else if (!skip_surface) write_pt_surface(index, receiver);
+            } else if (!skip_surface) {
+                write_pt_surface(index, receiver);
+            }
             receiver_written = receiver.valid;
             $if(bounce != 0u) {
                 auto aux = restir_gi_prefix_aux_.read(index);
@@ -1540,14 +1569,13 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
         Float3 total = integrator()->Li(ray, Float{1e16f}, integrator()->runtime_suffix_depth() + 1u,
             spectrum()->one(), false, context, *this);
         Float3 indirect = total - make_float3(direct);
-        Float3 stable = make_float3(0.f);
         if (retain_raw_ && !skip_observer) {
-            stable = storage.stable_radiance.read(index).xyz();
             indirect -= sampled_stable;
         }
-        restir_gi::CandidateTraceResult candidate;
+        Bool visited = receiver_written && capture.receiver_bounce != InvalidUI32;
         $if(capture.active) {
             candidate_sample.Lo.set(ocarina::zero_if_nan_inf(capture.radiance));
+            Float3 fresh = fresh_scale * candidate_sample.Lo.as_vec3();
             candidate.set(candidate_sample, draw);
             if (references_.has_registered() && !skip_surface) {
                 // Validation needs the exact BSDF draw, even for hits. Use
@@ -1559,7 +1587,6 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                 saved.fields[12].w = draw.z;
                 reference.write(index, saved);
             }
-            Float3 fresh = fresh_scale * candidate_sample.Lo.as_vec3();
             indirect -= fresh;
             if (storage.denoiser.enabled() && !skip_dominant_signal_suffix) {
                 // An eligible terminal receiver's candidate is the final
@@ -1567,17 +1594,6 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                 signal_secondary -= fresh;
             }
         };
-        restir_gi_proposals_.write(index, candidate.proposal);
-        samples_.write(index, candidate.sample);
-        $if(!receiver_written || capture.receiver_bounce == InvalidUI32) {
-            restir_gi::PTSurfaceView empty;
-            if (!skip_surface) write_pt_surface(index, empty);
-        };
-        if (retain_raw_) {
-            indirect = ocarina::zero_if_nan_inf(indirect);
-            restir_gi_bypass_.write(index, make_float4(indirect + stable, 0.f));
-        }
-        if (work_counters) path_work_counters_.write(index, *work_counters);
         if (storage.denoiser.enabled()) {
             // The dominant signal is scaled in Final, after receiver shading.
             // Other planes contain only Fill's stochastic residual.
@@ -1604,8 +1620,6 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                     };
                     store_plane(p, diffuse, specular);
                 };
-                // A path starts on plane zero even if it never matches a prefix.
-                // Unmatched secondary slots still contain this frame's initial zeros.
                 finalize_plane(0u);
                 for (uint p = 1u; p < 3u; ++p) {
                     $if(header[p] != restir_gi::PrefixInvalid && header[p] != restir_gi::PrefixQueued) {
@@ -1625,10 +1639,33 @@ void ReSTIRGI::compile_initial_samples(const AreaLightPoint &area_point) noexcep
                 }
             }
         }
+        restir_gi_proposals_.write(index, candidate.proposal);
+        samples_.write(index, candidate.sample);
+        $if(!visited) {
+            restir_gi::PTSurfaceView empty;
+            if (!skip_surface) write_pt_surface(index, empty);
+        };
+        if (retain_raw_) {
+            Float3 stable = make_float3(0.f);
+            if (!skip_observer) stable = storage.stable_radiance.read(index).xyz();
+            // Reuse only the path residual. Stable emission is identical here,
+            // and DI and the selected GI candidate get their own history later.
+            Float3 bypass = ocarina::zero_if_nan_inf(indirect) + stable;
+            Float count = select(transmissive, 1.f, 0.f);
+            if (!signals) {
+                $if(transmissive && history_limit > 0u) {
+                    Float4 previous = restir_gi_bypass_.read(index);
+                    count = min(previous.w + 1.f, cast<float>(history_limit));
+                    bypass = previous.xyz() + (bypass - previous.xyz()) / count;
+                };
+            }
+            restir_gi_bypass_.write(index, make_float4(bypass, count));
+        }
+        if (work_counters) path_work_counters_.write(index, *work_counters);
     };
     auto compile_fill = [&](bool camera_only) {
-        Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor) {
-            fill(frame_index, di_active, gi_factor, camera_only);
+        Kernel kernel = [&](Uint frame_index, Uint di_active, Float gi_factor, Uint history_limit) {
+            fill(frame_index, di_active, gi_factor, history_limit, camera_only);
         };
         kernel.function()->set_block_dim(camera_only ? 16u : 8u, camera_only ? 2u : 4u, 1u);
         auto shader = device().compile(kernel, camera_only ? "ReSTIR GI camera PT initial candidates"
@@ -1670,6 +1707,20 @@ CommandBatch ReSTIRGI::dispatch_build(uint frame_index, bool di_active) const no
         camera.columns[column] = world_to_camera[column];
         camera.columns[4u + column] = camera_to_raster[column];
     }
+    // Only the unfiltered path needs history for non-reconnectible glass
+    // transport. Even subpixel camera motion can change a refracted ray.
+    if (retain_raw_ && !native_reblur_enabled()) {
+        const auto revision = scene().geometry().gpu_resource()->visibility_revision();
+        bool stationary = temporal_.open && !integrator()->jitter_primary_samples() &&
+                          history_.valid(frame_index, 0u) && previous_frame_ + 1u == frame_index &&
+                          previous_visibility_ == revision;
+        for (uint i = 0; stationary && i < camera.columns.size(); ++i) {
+            stationary = all(camera.columns[i] == previous_camera_.columns[i]);
+        }
+        transmission_history_limit_ = stationary ? std::min(temporal_.limit, max_age_) : 0u;
+        previous_camera_ = camera;
+        previous_visibility_ = revision;
+    }
     ret << restir_gi_prefix_build_(frame_buffer().gbuffer_param(frame_index), uint(di_active), camera).dispatch(rp->resolution());
     return ret;
 }
@@ -1678,9 +1729,9 @@ CommandBatch ReSTIRGI::dispatch_initial(uint frame_index, bool di_active, float 
     CommandBatch ret;
     const Pipeline *rp = pipeline();
     if (restir_gi_camera_samples_) {
-        ret << (*restir_gi_camera_samples_)(frame_index, uint(di_active), gi_factor).dispatch(rp->resolution());
+        ret << (*restir_gi_camera_samples_)(frame_index, uint(di_active), gi_factor, transmission_history_limit_).dispatch(rp->resolution());
     }
-    ret << restir_gi_initial_samples_(frame_index, uint(di_active), gi_factor).dispatch(rp->resolution());
+    ret << restir_gi_initial_samples_(frame_index, uint(di_active), gi_factor, transmission_history_limit_).dispatch(rp->resolution());
     if (path_cost::enabled()) ret << path_cost::capture(path_work_counters_.view(), frame_index, rp->resolution(), "gi");
     return ret;
 }

@@ -154,6 +154,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     const auto &swl = env.sampled_wavelengths();
     auto &lights = Toolkit::renderer().light_sampler();
     Bool first_reflection_covered_by_di = false;
+    Bool transmissive = false;
     RayVar camera = Toolkit::frame_buffer().rays().read(dispatch_id())->to_ray();
     Float near_depth = camera->t_min() * dot(camera->direction(), Toolkit::scene().sensor()->device_forward());
     camera->update_origin(camera->origin() + camera->direction() * camera->t_min());
@@ -238,6 +239,9 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                         // moves behind glass, the camera's ideal reflection
                         // belongs to the deterministic prefix.
                         $if(depth == 1u) {
+                            $if(gi_principled::captured(it.material_id())) {
+                                transmissive = pt_transmissive(gi_principled::value(18u), gi_principled::value(3u));
+                            };
                             first_reflection_covered_by_di = !BxDFFlag::is_specular(bsdf.flag()) &&
                                 (di_active == 0u || has_remainder);
                         };
@@ -353,7 +357,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
     };
     header.w = (header.w & 0xfffffffcu) | dominant_plane;
     pt_prefix_aux_store_controls(aux, dominant_plane, first_reflection_covered_by_di);
-    storage.headers.write(dispatch_id(), header);
+    storage.headers.write(dispatch_id(), header, transmissive);
     return make_float4(zero_if_nan_inf(stable), 0.f);
 }
 

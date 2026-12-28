@@ -284,6 +284,14 @@ void mis_test(){
     std::cout<<"PASS mis: Lambert partition, gain, black/clamps, distinct target/legacy luminance and four colored native MIS fixtures\n";
 }
 struct Receiver {
+    struct {
+        Float3 ng{0,0,1},wo{0,0,1};
+        uint id{};
+        uint material_id()const{return id;}
+    } it;
+    bool glass{};
+    bool transmission_receiver()const{return glass;}
+    bool transmission_path()const{return glass;}
     Float3 normal{0,0,1}, diffuse_guide{.2f,.2f,.2f}, specular_guide{};
     struct { float x{}, y{.4f}; } roughness;
     float depth{8.f};
@@ -292,6 +300,23 @@ struct Receiver {
 };
 bool similar(const Receiver &a,const Receiver &b,Float normal_threshold,Float depth_threshold,
              Float expected_depth) __SIMILAR__
+void transmission_test(){
+    Receiver a,b;
+    auto accepts=[&](){return similar(a,b,.8f,.1f,8.f);};
+    a.glass=b.glass=true;
+    require(accepts(),"matching glass receivers must reuse");
+    b.it.id++;
+    require(!accepts(),"different glass materials must not share a sample");
+    b.it.id=a.it.id;
+    b.it.wo.z=-1.f;
+    require(!accepts(),"opposite sides of glass must reject reuse");
+    a.it.wo.z=-1.f;
+    require(accepts(),"matching interior glass receivers must reuse");
+    a.glass=b.glass=false;
+    b.it.id++;
+    require(accepts(),"regular materials still match by guides");
+    std::cout<<"PASS transmission reuse gates\n";
+}
 void depth_guide_test(){
     Receiver a,b;
     auto accepts=[&](float projected_depth=8.f){
@@ -418,6 +443,7 @@ void check(){
     Int2 pixel{400,300},resolution{1920,1080};
     struct Offsets {Float2 read(uint i){return i==0 ? Float2{.85f,-.1f} : Float2{-.85f,.1f};}} neighbors_;
     Uint start=8191u;
+    Receiver surface;
     __NEIGHBOR_PIXEL__;
     auto accepted=[&](){
         Uint index=pixel.x+pixel.y*resolution.x;
@@ -433,6 +459,11 @@ void check(){
     require(accepted()==2,"both distinct neighbors should be used");
     pixel.x=0;
     require(accepted()==1,"clamping at the edge must not count the center twice");
+    pixel.x=400;
+    param.s_radius=30.f;
+    require(neighbor_pixel(1).x>410,"opaque surfaces use the configured radius");
+    surface.glass=true;
+    require(neighbor_pixel(1).x==404,"refraction must draw from a local neighborhood");
     param.s_radius=0.f;
     require(accepted()==0,"zero radius must not multiply the center reservoir mass");
     std::cout<<"PASS ReSTIR GI spatial rounding, table wrap and center exclusion\n";
@@ -461,6 +492,7 @@ int main(int argc,char**argv){
         require(argc==2,"choose analytical fixture");std::string which=argv[1];
         if(which=="proposal")proposal_test::check();
         else if(which=="codec")codec_test();else if(which=="jacobian")jacobian_test();
+        else if(which=="transmission")transmission_test();
         else if(which=="gain")gain_test();else if(which=="mis")mis_test();
         else if(which=="depth")depth_guide_test();else if(which=="history")history_test();
         else if(which=="reuse_pixel")reuse_pixel_test::check();
@@ -498,10 +530,10 @@ def _binary():
     temporal = body(source, 'void ReSTIRGI::compile_temporal(')[1]
     program = program.replace('__HISTORY_CLAMP__', temporal[temporal.index('history.M = min('):temporal.index('history.age +=')])
     spatial = body(source, 'void ReSTIRGI::compile_spatial(')[1]
-    program = program.replace('__NEIGHBOR_PIXEL__', ''.join(body(spatial, 'auto neighbor_pixel =')))
+    program = program.replace('__NEIGHBOR_PIXEL__', ''.join(body(spatial, 'auto neighbor_pixel =')).replace('Float2 offset =', spatial[spatial.index('Float radius ='):spatial.index('auto neighbor_pixel')] + 'Float2 offset ='))
     gate = spatial[spatial.index('Int2 p = neighbor_pixel(i);'):spatial.index('auto neighbor_surface =')]
     program = program.replace('__NEIGHBOR_GATE__', gate.replace('$if', 'if').replace('$continue', 'continue'))
-    program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('auto neighbor_pixel')].replace('$if', 'if'))
+    program = program.replace('__SPATIAL_BUDGET__', spatial[spatial.index('Uint count ='):spatial.index('Float radius =')].replace('$if', 'if'))
     dispatch = body(source, 'CommandBatch ReSTIRGI::dispatch_final(')[1]
     end = dispatch.index(';', dispatch.index('previous_jitter_ = param.camera_jitter')) + 1
     program = program.replace('__DISPATCH_HISTORY__', dispatch[dispatch.index('bool history_valid'):end])
@@ -549,6 +581,10 @@ def test_restir_gi_proposal_mass_pdf_and_endpoint():
     _run('proposal')
 
 
+def test_glass_reuse_checks_interface_side_and_material():
+    _run('transmission')
+
+
 def test_restir_gi_final_mis_partition_and_clamp_boundaries():
     _run('mis')
 
@@ -574,7 +610,7 @@ def test_restir_gi_native_temporal_and_spatial_streams():
 
 if __name__ == '__main__':
     try:
-        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'mis', 'depth', 'history', 'neighbors', 'reuse_pixel', 'reuse_streams'):
+        for fixture in ('codec', 'jacobian', 'proposal', 'gain', 'transmission', 'mis', 'depth', 'history', 'neighbors', 'reuse_pixel', 'reuse_streams'):
             _run(fixture)
     except SkipTest as reason:
         print(reason)
