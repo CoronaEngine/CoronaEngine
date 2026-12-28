@@ -12,6 +12,8 @@ std::string_view vision_render_mode_name(CameraVisionRenderMode mode) noexcept {
             return "progressive_path_tracing";
         case CameraVisionRenderMode::SSAT:
             return "ssat";
+        case CameraVisionRenderMode::DirectL:
+            return "directl";
         case CameraVisionRenderMode::PathTracing:
         default:
             return "path_tracing";
@@ -63,6 +65,10 @@ void apply_ssat_denoiser_defaults(::vision::DataWrap& denoiser_param) {
 
 void apply_ssat_framebuffer_defaults(::vision::DataWrap& frame_buffer_param) {
     set_default_vision_json_value(frame_buffer_param, "accumulation", true);
+    // Match the engine's default display resolve at unit exposure. Otherwise
+    // standalone capture uses a linear tone curve and disagrees with the window.
+    auto& mapper = ensure_vision_json_object(frame_buffer_param, "tone_mapper");
+    set_default_vision_json_value(mapper, "type", "aces");
 
     auto& lenticular = ensure_vision_json_object(frame_buffer_param, "lenticular");
     set_default_vision_json_value(lenticular, "pe", 19.1849f);
@@ -90,7 +96,10 @@ void configure_vision_scene_for_mode(::vision::DataWrap& data,
     auto& integrator = ensure_vision_json_object(render, "integrator");
     if (mode == CameraVisionRenderMode::ReSTIR) {
         integrator["type"] = "rt";
-    } else if (mode == CameraVisionRenderMode::PathTracing ||
+    } else if (mode == CameraVisionRenderMode::DirectL) {
+        integrator["type"] = "directl";
+    } else if (mode == CameraVisionRenderMode::SSAT ||
+               mode == CameraVisionRenderMode::PathTracing ||
                mode == CameraVisionRenderMode::ProgressivePathTracing) {
         integrator["type"] = "pt";
     }
@@ -127,6 +136,11 @@ void configure_vision_scene_for_mode(::vision::DataWrap& data,
     auto& frame_buffer = ensure_vision_json_object(pipeline_param, "frame_buffer");
     if (mode == CameraVisionRenderMode::SSAT) {
         frame_buffer["type"] = "lightfield";
+    } else if (mode == CameraVisionRenderMode::DirectL) {
+        // ROR already returns packed RGB subpixels. Do not interlace twice.
+        frame_buffer["type"] = "directl";
+    } else if (frame_buffer.value("type", std::string{}) == "directl") {
+        frame_buffer["type"] = "normal";
     } else {
         set_default_vision_json_value(frame_buffer, "type", "normal");
     }

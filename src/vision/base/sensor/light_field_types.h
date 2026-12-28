@@ -88,6 +88,10 @@ public:
     
     /// Get previous frame's local-to-world transform (for temporal reprojection)
     [[nodiscard]] virtual float4x4 get_prev_l2w() const noexcept = 0;
+
+    // The panel determines the sampling pattern, while the camera controls
+    // framing. A reflected camera must also reflect its view-array baseline.
+    virtual void set_camera_projection(float fov_y_deg, bool flip_x) noexcept = 0;
 };
 
 }// namespace vision

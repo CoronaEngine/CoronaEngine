@@ -287,16 +287,27 @@ void bind_pipeline_scene_resource_early(
     auto project_desc = make_default_vision_project_desc();
     project_desc.renderer_desc.integrator_desc.sub_type =
         mode == Corona::CameraVisionRenderMode::ReSTIR ? "rt" : "pt";
-    if (mode == Corona::CameraVisionRenderMode::ReSTIR) {
+    if (mode == Corona::CameraVisionRenderMode::ReSTIR ||
+        mode == Corona::CameraVisionRenderMode::SSAT ||
+        mode == Corona::CameraVisionRenderMode::DirectL) {
         auto data = vision::DataWrap::object();
         Corona::Systems::Vision::configure_vision_scene_for_mode(data, mode);
         project_desc.renderer_desc.integrator_desc.init(
             vision::ParameterSet{data["render"]["integrator"]});
+        if (mode == Corona::CameraVisionRenderMode::SSAT ||
+            mode == Corona::CameraVisionRenderMode::DirectL) {
+            auto& frame = data["pipeline"]["param"]["frame_buffer"];
+            // SSAT already handles history. Averaging encoded frames again
+            // produces ghosting when the camera moves.
+            frame["param"]["accumulation"] = false;
+            project_desc.pipeline_desc.frame_buffer_desc.init(vision::ParameterSet{frame});
+        }
     } else if (participating_media) {
         project_desc.renderer_desc.integrator_desc.init(vision::ParameterSet{
             vision::DataWrap{{"type", "pt"}, {"param", {{"participating_media", true}}}}});
     }
-    if (mode != Corona::CameraVisionRenderMode::SSAT) {
+    if (mode != Corona::CameraVisionRenderMode::SSAT &&
+        mode != Corona::CameraVisionRenderMode::DirectL) {
         project_desc.pipeline_desc.frame_buffer_desc.init(vision::ParameterSet{
             vision::DataWrap{{"type", "normal"},
                              {"param", {{"accumulation", mode == Corona::CameraVisionRenderMode::ProgressivePathTracing}}}}});
@@ -888,7 +899,11 @@ bool OpticsSystem::prepare_vision_camera_view(VisionPipelineRuntime& runtime,
     pipeline->activate_global_context();
     const auto resolution = ocarina::make_uint2(std::max(width, 1u), std::max(height, 1u));
     bool view_created = false;
-    if (runtime.mode == CameraVisionRenderMode::SSAT) denoiser = CameraVisionDenoiser::Scene;
+    if (runtime.mode == CameraVisionRenderMode::SSAT || runtime.mode == CameraVisionRenderMode::DirectL) {
+        denoiser = CameraVisionDenoiser::Scene;
+        denoise = runtime.mode == CameraVisionRenderMode::SSAT;
+        accumulation = false;
+    }
     if (pipeline->has_view_context(camera_handle)) {
         if (!pipeline->activate_view_context(camera_handle)) return false;
         const auto* fb = pipeline->frame_buffer();
@@ -2285,6 +2300,7 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
                 const auto* input_buffer = pipeline->frame_buffer();
                 // SSAT and light fields have their own pixel layout and resolve.
                 const bool image_view = runtime.mode != CameraVisionRenderMode::SSAT &&
+                                        runtime.mode != CameraVisionRenderMode::DirectL &&
                                         input_buffer && input_buffer->impl_type() == "normal";
                 const bool paired = image_view && camera.window && !screenshot_pending && !camera.vision_accumulation;
                 const auto render_width = image_view ? (camera.width + 1u) / 2u : camera.width;
@@ -2723,8 +2739,8 @@ void OpticsSystem::run_vision_frame(uint64_t frame_index,
         }
         // ReSTIR capability checks must run on the requested integrator, even
         // when another camera selected the primary runtime for this frame.
-        const bool different_integrator = (view.vision_mode == CameraVisionRenderMode::ReSTIR) !=
-                                          (surface_runtime.mode == CameraVisionRenderMode::ReSTIR);
+        const bool different_integrator =
+            !Vision::can_share_vision_pipeline(view.vision_mode, surface_runtime.mode);
         if (view.participating_media || different_integrator) {
             runtime = &get_or_create_runtime(key);
             if (!runtime->pipeline && !initialize_engine_built_vision_runtime(*runtime, key)) {
@@ -2819,12 +2835,6 @@ bool OpticsSystem::load_engine_built_vision_scene(CameraVisionRenderMode request
     activate_single_vision_runtime_key(key);
     runtime.pipeline->activate_global_context();
     current_vision_render_mode_ = requested_mode;
-    if (requested_mode == CameraVisionRenderMode::SSAT) {
-        CFW_LOG_WARNING(
-            "OpticsSystem: engine-built Vision scene can only toggle denoise in "
-            "Phase 2; requested mode '{}' does not change framebuffer or denoiser type",
-            std::string(Vision::vision_render_mode_name(requested_mode)));
-    }
     CFW_LOG_INFO("OpticsSystem: restored engine-built Vision scene");
     log_vision_pipeline_diagnostics(*runtime.pipeline, "engine-built mode switch");
     return true;
@@ -2868,8 +2878,7 @@ void OpticsSystem::apply_vision_render_mode(CameraVisionRenderMode mode) {
     {
         // A different integrator needs a new renderer descriptor as well as new
         // base/view contexts. Rekeying the old runtime only changes its label.
-        if ((mode == CameraVisionRenderMode::ReSTIR) !=
-            (current_vision_render_mode_ == CameraVisionRenderMode::ReSTIR)) {
+        if (!Vision::can_share_vision_pipeline(mode, current_vision_render_mode_)) {
             (void)load_engine_built_vision_scene(mode);
             return;
         }
@@ -2890,12 +2899,6 @@ void OpticsSystem::apply_vision_render_mode(CameraVisionRenderMode mode) {
         runtime.mode = mode;
         current_vision_render_mode_ = mode;
         rekey_active_runtime();
-        if (mode == CameraVisionRenderMode::SSAT) {
-            CFW_LOG_WARNING(
-                "OpticsSystem: requested Vision mode '{}' on engine-built scene; "
-                "Phase 2 only toggles denoise without changing framebuffer or denoiser type",
-                std::string(Vision::vision_render_mode_name(mode)));
-        }
         log_vision_pipeline_diagnostics(
             *pipeline,
             std::string("mode switch ") + std::string(Vision::vision_render_mode_name(mode)));

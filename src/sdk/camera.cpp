@@ -31,6 +31,9 @@ std::string lowercase(std::string_view text) {
 
 bool valid_render_mode(std::string_view mode) {
     const auto value = lowercase(mode);
+#if defined(CORONA_ENABLE_DIRECTL)
+    if (value == "directl") return true;
+#endif
     return value == "path_tracing" || value == "restir" || value == "ssat" ||
            value == "progressive_path_tracing";
 }

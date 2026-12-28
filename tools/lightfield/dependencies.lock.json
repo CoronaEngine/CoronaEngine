@@ -1,0 +1,100 @@
+{
+  "DirectLStudio": {
+    "file": "DirectLStudio-409e81254389fe6f2982eea22cc386b84b3bfa2a.zip",
+    "sha256": "9a945e27f293a9f0854d750b79addac98c511d69a115aeb43d70adedad45a046",
+    "url": "https://codeload.github.com/CoronaEngine/DirectLStudio/zip/409e81254389fe6f2982eea22cc386b84b3bfa2a",
+    "into": "DirectLStudio"
+  },
+  "nlohmann_json": {
+    "file": "json-v3.11.3.zip",
+    "sha256": "04022b05d806eb5ff73023c280b68697d12b93e1b7267a0b22a1a39ec7578069",
+    "url": "https://codeload.github.com/nlohmann/json/zip/refs/tags/v3.11.3",
+    "into": "deps/nlohmann_json"
+  },
+  "imgui_source": {
+    "file": "imgui-v1.91.6.zip",
+    "sha256": "549963a124817c03514ceb9d3f49d4a5a4c10bdc747fdc62d3797b9b2030135f",
+    "url": "https://codeload.github.com/ocornut/imgui/zip/refs/tags/v1.91.6",
+    "into": "deps/imgui_source"
+  },
+  "directl_zstd": {
+    "file": "zstd-v1.5.7.zip",
+    "sha256": "7897bc5d620580d9b7cd3539c44b59d78f3657d33663fe97a145e07b4ebd69a4",
+    "url": "https://codeload.github.com/facebook/zstd/zip/refs/tags/v1.5.7",
+    "into": "deps/directl_zstd"
+  },
+  "optix": {
+    "file": "optix-8.1.zip",
+    "sha256": "0effdbbc283c3c4408bc6cade5fa3fbc16dfed6fa6d8611d286f00db8727e66a",
+    "url": "https://codeload.github.com/NVIDIA/optix-dev/zip/50021ea0af6d41609a97777ceebbdf1e1d34efe7",
+    "into": "optix8"
+  },
+  "lego": {
+    "file": "lego.sog",
+    "sha256": "1628de34fa07e01960e4cd178be7a67504c8b14a7ff46c0e396b01256ebb2756",
+    "url": "https://huggingface.co/datasets/Royalvice/DirectLStudio-Demo-Scenes/resolve/main/scenes/lego/scene.sog?download=true",
+    "into": null
+  },
+  "cuda_crt": {
+    "file": "cuda_crt-windows-x86_64-13.1.115-archive.zip",
+    "sha256": "70ceb7b7c5ef29fab700000fd0b127b7ffd4c8a78eac413ed2c39eb94437580c",
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_crt/windows-x86_64/cuda_crt-windows-x86_64-13.1.115-archive.zip",
+    "into": "cuda"
+  },
+  "cuda_cudart": {
+    "file": "cuda_cudart-windows-x86_64-13.1.80-archive.zip",
+    "sha256": "e6f76dba2be1850a08168e90d868b12368aacb6c7d71871efb019f2d9648e877",
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-13.1.80-archive.zip",
+    "into": "cuda"
+  },
+  "cuda_nvcc": {
+    "file": "cuda_nvcc-windows-x86_64-13.1.115-archive.zip",
+    "sha256": "cd3865bed3035f8773e4a6b6a83e78c57d704fdd136707e2d4813dda9b39e416",
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvcc/windows-x86_64/cuda_nvcc-windows-x86_64-13.1.115-archive.zip",
+    "into": "cuda"
+  },
+  "cuda_cccl": {
+    "file": "cuda_cccl-windows-x86_64-13.1.115-archive.zip",
+    "sha256": "23dd0b6cde26c5a3c9a86e9e29f4067449e32e0e6e220c2a9ffbaeee32277db3",
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cccl/windows-x86_64/cuda_cccl-windows-x86_64-13.1.115-archive.zip",
+    "into": "cuda"
+  },
+  "libnvvm": {
+    "file": "libnvvm-windows-x86_64-13.1.115-archive.zip",
+    "sha256": "79467dd741bb2e13b63370446d0049e6a382b0955b001ab65f2fb37a6a0ff9b7",
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/libnvvm/windows-x86_64/libnvvm-windows-x86_64-13.1.115-archive.zip",
+    "into": "cuda"
+  },
+  "cuda_nvrtc": {
+    "file": "cuda_nvrtc-windows-x86_64-13.1.115-archive.zip",
+    "sha256": "4ddd5a1e34fd62bb41e78c0725edfbf5609f4ecedd7fe118eddf2148b097fc91",
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/windows-x86_64/cuda_nvrtc-windows-x86_64-13.1.115-archive.zip",
+    "into": "cuda"
+  },
+  "cuda_tileiras": {
+    "file": "cuda_tileiras-windows-x86_64-13.1.80-archive.zip",
+    "sha256": "9215c7ed572ed74c6167589c32f135a65853cbc35e7d417ec29ddd886be85d43",
+    "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_tileiras/windows-x86_64/cuda_tileiras-windows-x86_64-13.1.80-archive.zip",
+    "into": "cuda"
+  },
+  "microsoft.windows.sdk.cpp.x64": {
+    "file": "microsoft.windows.sdk.cpp.x64.zip",
+    "sha256": "52bd17c63d3b6d268f385c358f34d0eb595b9c1deb3273855abd2ec5c095d132",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp.x64/10.0.26100.9457/microsoft.windows.sdk.cpp.x64.10.0.26100.9457.nupkg",
+    "into": "sdk/microsoft.windows.sdk.cpp.x64",
+    "strip": 0
+  },
+  "microsoft.windows.sdk.cpp": {
+    "file": "microsoft.windows.sdk.cpp.zip",
+    "sha256": "1c8b332abba402808880ddba4d70e663f834ded44cf4771a2c191e9485e7cdcd",
+    "url": "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/10.0.26100.9457/microsoft.windows.sdk.cpp.10.0.26100.9457.nupkg",
+    "into": "sdk/microsoft.windows.sdk.cpp",
+    "strip": 0
+  },
+  "garden": {
+    "file": "garden.sog",
+    "url": "https://huggingface.co/datasets/Royalvice/DirectLStudio-Demo-Scenes/resolve/main/scenes/garden/scene.sog?download=true",
+    "sha256": "2f8ddf2d7ac131584d3ad9144c56ae6bb0d65c065d3e47eaa328636c61401910",
+    "into": null
+  }
+}

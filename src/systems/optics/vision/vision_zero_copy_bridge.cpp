@@ -19,6 +19,7 @@ namespace {
 using namespace ocarina;
 
 constexpr uint kLegacy = 0u, kHableManual = 1u, kHableAuto = 2u, kLegacyAuto = 3u;
+constexpr uint kDirectL = 4u;
 
 Float3 aces_filmic(const Float3& x) {
     return clamp((x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f), 0.f, 1.f);
@@ -42,6 +43,12 @@ auto make_display_resolve_kernel() {
         const Uint2 pixel = dispatch_idx().xy();
         $if(any(pixel >= extent)) { $return(); };
         Float3 color = display_detail::load_hdr(hdr, extent, pixel);
+        // Preserve the interlaced display codes. The upstream ROR result is
+        // already display-referred, so a second tone curve would distort it.
+        $if(mode == kDirectL) {
+            output.write(pixel, make_float4(linear_to_srgb(color), 1.f));
+            $return();
+        };
         $if((mode == kLegacy) || (mode == kLegacyAuto)) {
             Float gain = exposure;
             $if(mode == kLegacyAuto) {
@@ -134,8 +141,11 @@ bool VisionZeroCopyBridge::render_display(::vision::Pipeline& pipeline, const Ha
         auto& display = *shared_;
         uint mode = profile ? (profile->auto_exposure ? kHableAuto : kHableManual) : kLegacy;
         if (!profile && display.papers && display.papers->has_atmosphere) mode = kLegacyAuto;
+        if (fb->impl_type() == "directl") mode = kDirectL;
         const bool auto_exposure = mode == kHableAuto || mode == kLegacyAuto;
-        const float intensity = profile ? profile->bloom_intensity : 0.f;
+        // Bloom taps at adjacent subpixels would mix different viewing angles.
+        const float intensity = profile && mode != kDirectL && fb->impl_type() != "lightfield"
+                                    ? profile->bloom_intensity : 0.f;
         const bool bloom = intensity > 0.f;
         if (profile) exposure = profile->exposure_gain;
 

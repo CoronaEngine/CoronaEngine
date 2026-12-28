@@ -46,6 +46,9 @@ Corona::CameraVisionRenderMode parse_vision_render_mode(const std::string& mode)
     if (value == "ssat" || value == "vision_ssat") {
         return Corona::CameraVisionRenderMode::SSAT;
     }
+    if (value == "directl" || value == "vision_directl") {
+        return Corona::CameraVisionRenderMode::DirectL;
+    }
     return Corona::CameraVisionRenderMode::PathTracing;
 }
 
@@ -57,6 +60,8 @@ std::string vision_render_mode_to_string(Corona::CameraVisionRenderMode mode) {
             return "path_tracing";
         case Corona::CameraVisionRenderMode::SSAT:
             return "ssat";
+        case Corona::CameraVisionRenderMode::DirectL:
+            return "directl";
         case Corona::CameraVisionRenderMode::PathTracing:
         default:
             return "path_tracing";
@@ -76,6 +81,12 @@ void set_vision_render_mode(const std::string& mode, EntityId camera_handle) {
     command.camera_handle = resolved_handle;
     command.fields = CameraStateUpdateField::VisionRenderMode;
     command.vision_render_mode = parse_vision_render_mode(mode);
+#if !defined(CORONA_ENABLE_DIRECTL)
+    if (command.vision_render_mode == CameraVisionRenderMode::DirectL) {
+        CFW_LOG_ERROR("[set_vision_render_mode] DirectL requires CORONA_ENABLE_DIRECTL");
+        return;
+    }
+#endif
     if (command.vision_render_mode == CameraVisionRenderMode::ProgressivePathTracing) {
         command.vision_render_mode = CameraVisionRenderMode::PathTracing;
         command.fields = command.fields | CameraStateUpdateField::VisionAccumulation;
