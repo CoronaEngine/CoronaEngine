@@ -1,1 +1,3 @@
 *.f32 binary
+# Preserve the upstream MIT-licensed headers byte-for-byte.
+fsr31/amd/** -text -whitespace

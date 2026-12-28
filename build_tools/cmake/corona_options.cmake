@@ -33,6 +33,7 @@ option(CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE "Include corona_python_bridge.dll in 
 # Vision is a required part of every engine build.
 # Vulkan and Slang requirements are validated by the Ocarina target.
 # ------------------------------------------------------------------------------
+option(CORONA_ENABLE_FSR31 "Use FSR 3.1 upscaling and frame generation for real-time Vision rendering" OFF)
 # Additional tests remain optional.
 option(VISION_BUILD_TESTS   "Build Vision test executables"                       OFF)
 option(VISION_UNITY_BUILD   "Enable unity build for Vision plugin sources"        OFF)
@@ -47,4 +48,5 @@ message(STATUS "[Options] BUILD_CORONA_EXAMPLES                   = ${BUILD_CORO
 message(STATUS "[Options] CORONA_BUILD_HARDWARE                   = ${CORONA_BUILD_HARDWARE}")
 message(STATUS "[Options] CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES  = ${CORONA_EDITOR_PACKAGE_KEEP_ALL_LOCALES}")
 message(STATUS "[Options] CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE    = ${CORONA_EDITOR_PACKAGE_PYTHON_BRIDGE}")
+message(STATUS "[Options] CORONA_ENABLE_FSR31                     = ${CORONA_ENABLE_FSR31}")
 message(STATUS "[Options] VISION_BUILD_TESTS                      = ${VISION_BUILD_TESTS}")

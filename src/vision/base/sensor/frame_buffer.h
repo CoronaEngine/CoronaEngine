@@ -144,7 +144,7 @@ protected:
     }
 
 protected:
-    Shader<void(GBufferParam, Buffer<float4>)> compute_geom_;
+    Shader<void(GBufferParam, Buffer<float4>, float2)> compute_geom_;
     Shader<void(Buffer<TriangleHit>, uint2, uint)> compute_hit_;
     Shader<void(Buffer<float4>, Buffer<float4>, uint)> accumulate_;
     Shader<void(Buffer<float4>, Texture2D, float)> tone_mapping_;

@@ -18,13 +18,17 @@ struct Extent {
     [[nodiscard]] uint32_t pixels() const;
 };
 
-// Unpremultiplied linear RGB, alpha ignored. Guide layout is shared by both
-// algorithms: motion in render pixels, packed jitter, camera to
-// hit distance in world units (0 = sky). Positive X right, positive Y down.
-// Only real rendered frames may enter MobFGSR::push.
+// Only real frames enter reconstruction. Linear RGB, alpha ignored. Guides hold
+// motion in render pixels (+X right, +Y down), packed jitter and ray length
+// in world units (zero for sky).
 struct Frame {
     Extent size;
     HardwareBuffer color, guides;  // two contiguous float4 arrays
+};
+
+struct FramePair {
+    HardwareBuffer real;
+    HardwareBuffer midpoint;  // Empty when no interpolation is available.
 };
 
 struct AtmosphereParameters {

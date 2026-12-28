@@ -1,74 +1,20 @@
 #include "rendering.h"
+#include "dispatch.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
-#include <initializer_list>
-#include <span>
-#include <stdexcept>
 #include <utility>
 
 namespace vision::papers {
+using namespace detail;
+
 namespace {
 #include "paper_shaders.inl"
-
-using Program = ComputePipeline<>;
-using Use = HardwareExecutor::Descriptor::Use;
-using Buffer = HardwareBuffer;
-
-struct alignas(16) Root {
-    uint32_t slots[12]{};
-    uint32_t width{}, height{}, flags{}, steps{};
-    Vec4 a{}, b{}, c{}, d{};
-};
-static_assert(sizeof(Root) == 128 && offsetof(Root, a) == 64);
 
 struct AtmosphereTables {
     HardwareBuffer transmittance, multiple_scattering, sky_view, aerial_perspective;
 };
 
-struct Bind {
-    uint32_t slot;
-    const Buffer& buffer;
-    Use usage = Use::Read;
-};
-
-void require(bool ok, const char* message) {
-    if (!ok) throw std::invalid_argument(message);
-}
-
-Program program(std::span<const uint32_t> code) {
-    return Program{Program::RuntimeShader{{code.begin(), code.end()}, "main", sizeof(Root), 0}};
-}
-
-void append(Commands& list, const Program& prog, const Root& root, ktm::uvec3 groups,
-            std::initializer_list<Bind> bindings) {
-    std::vector<Program::Binding> args;
-    args.reserve(bindings.size());
-    for (const auto& [slot, b, use] : bindings) {
-        if (!b) continue;  // Optional tables are behind uniform shader branches.
-        auto desc = use == Use::Write       ? b.storeWriteDescriptor()
-                    : use == Use::ReadWrite ? b.storeReadWriteDescriptor()
-                                            : b.storeReadDescriptor();
-        args.push_back({std::move(desc), Program::Target::Push, slot * 4u, 0, true});
-    }
-    list.push_back(prog.dispatch(groups, std::as_bytes(std::span{&root, 1}), args));
-}
-
-ktm::uvec3 groups(Extent size, uint32_t slices = 1) {
-    return ktm::uvec3{(size.width + 7) / 8, (size.height + 7) / 8, slices};
-}
-Buffer allocate(uint32_t count, uint32_t stride = 16) {
-    return Buffer::deviceLocal(count, stride, Buffer::Usage::StorageBuffer);
-}
-void check(const Buffer& b, uint32_t pixels, uint32_t stride = 16) {
-    require(b && b.getElementSize() * b.getElementCount() >= uint64_t(pixels) * stride,
-            "Insufficient GPU buffer capacity");
-}
-void checkFrame(const Frame& frame) {
-    check(frame.color, frame.size.pixels());
-    check(frame.guides, frame.size.pixels());
-}
 Vec3 unit(Vec3 v) {
     float length = std::hypot(v[0], v[1], v[2]);
     require(std::isfinite(length) && length > 1e-6f, "Invalid view or sun direction");

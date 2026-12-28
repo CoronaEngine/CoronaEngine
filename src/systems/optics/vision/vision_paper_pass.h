@@ -1,6 +1,9 @@
 #pragma once
 
 #include "paper_rendering/rendering.h"
+#if CORONA_ENABLE_FSR31
+#include "paper_rendering/fsr31/fsr31.h"
+#endif
 #include "base/mgr/pipeline.h"
 #include "base/sensor/frame_buffer.h"
 #include "vision_camera_state.h"
@@ -11,6 +14,7 @@
 #include <cmath>
 #include <horizon/core/logging.h>
 #include <numbers>
+#include <optional>
 #include <utility>
 
 namespace Corona::Systems::Vision {
@@ -21,7 +25,11 @@ class VisionPaperPass {
     using Extent = ::vision::papers::Extent;
     using Frame = ::vision::papers::Frame;
     std::unique_ptr<::vision::papers::Atmosphere> atmosphere_;
-    ::vision::papers::MobFGSR mob_;
+    std::optional<::vision::papers::MobFGSR> mob_;
+#if CORONA_ENABLE_FSR31
+    std::optional<::vision::papers::Fsr31> fsr31_;
+    bool logged_interpolation_{};
+#endif
     HardwareBuffer aerial_, generated_, pending_;
     Extent input_size_{};
     uint64_t frame_{};
@@ -39,6 +47,44 @@ class VisionPaperPass {
 
     static HardwareBuffer pixels(Extent size) {
         return HardwareBuffer::deviceLocal(size.pixels(), 16, HardwareBuffer::Usage::StorageBuffer);
+    }
+
+    [[nodiscard]] ::vision::papers::FramePair resolve(::vision::papers::Commands& commands, const Frame& frame,
+                                                      const CameraDevice& camera, bool cut, bool paired) {
+        using namespace ::vision::papers;
+#if CORONA_ENABLE_FSR31
+        if (Fsr31::available(frame.size, camera.vision_accumulation)) {
+            if (!fsr31_) {
+                mob_.reset();
+                generated_ = {};
+                fsr31_.emplace();
+                logged_interpolation_ = false;
+                CFW_LOG_INFO("Vision FSR 3.1: upscaling {}x{} -> {}x{}", frame.size.width, frame.size.height,
+                             size.width, size.height);
+            }
+            const Fsr31View view{std::tan(camera.fov * std::numbers::pi_v<float> / 360.f),
+                                 camera.aspect, camera.near_plane, camera.far_plane, cut, paired};
+            auto output = fsr31_->record(commands, frame, size, view);
+            if (output.midpoint && !logged_interpolation_) {
+                CFW_LOG_INFO("Vision FSR 3.1: frame generation {}x{}", size.width, size.height);
+                logged_interpolation_ = true;
+            }
+            return output;
+        }
+        fsr31_.reset();
+#endif
+        if (!mob_) mob_.emplace();
+        FramePair output{mob_->push(commands, frame, size, cut), {}};
+        if (paired && mob_->ready()) {
+            if (!generated_) {
+                generated_ = pixels(size);
+                CFW_LOG_INFO("Vision Mob-FGSR: interpolation {}x{} -> {}x{}",
+                             frame.size.width, frame.size.height, size.width, size.height);
+            }
+            mob_->interpolate(commands, generated_);
+            output.midpoint = generated_;
+        }
+        return output;
     }
 
    public:
@@ -79,7 +125,6 @@ class VisionPaperPass {
         position_ = camera.position;
         direction_ = ktm::normalize(camera.forward);
         up_ = ktm::normalize(camera.world_up);
-        pending_ = {};
 
         const auto source = fb->display_source_buffer();
         auto guides = fb->prepare_screen_storage(::vision::FrameBuffer::motion_guides,
@@ -111,17 +156,13 @@ class VisionPaperPass {
             atmosphere_->record(commands, {}, v, input, aerial_, &frame);
             frame.color = aerial_;
         }
-        const auto real = mob_.push(commands, frame, size, cut);
-        presented = real;
-        if (paired && mob_.ready()) {
-            if (!generated_) {
-                generated_ = pixels(size);
-                CFW_LOG_INFO("Vision Mob-FGSR: interpolation {}x{} -> {}x{}",
-                             input.width, input.height, size.width, size.height);
-            }
-            mob_.interpolate(commands, generated_);
-            presented = generated_;
-            pending_ = real;
+        auto [real, midpoint] = resolve(commands, frame, camera, cut, paired);
+        if (midpoint) {
+            presented = std::move(midpoint);
+            pending_ = std::move(real);
+        } else {
+            presented = std::move(real);
+            pending_ = {};
         }
         auto& stream = pipeline.stream();
         for (auto& op : commands) stream << std::move(op);
