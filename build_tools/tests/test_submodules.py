@@ -14,7 +14,7 @@ EXPECTED = {
 EXPECTED_THIRD_PARTY = {
     "ktm", "pfr", "spirv-cross", "spirv-tools", "spirv-headers", "volk",
     "vulkan-headers", "vulkan-loader", "vulkan-memory-allocator", "quill",
-    "tinybvh", "tracy", "fmt", "xxhash", "assimp", "stb", "nanobind", "sdl",
+    "tracy", "fmt", "xxhash", "assimp", "stb", "nanobind", "sdl",
     "enet", "miniaudio", "nlohmann_json", "tinyexr", "meshoptimizer",
     "astc-encoder", "entt", "cxxopts",
 }

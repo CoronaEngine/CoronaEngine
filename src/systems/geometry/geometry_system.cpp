@@ -335,6 +335,8 @@ void GeometrySystem::update() {
     // LOD0 回读和 AABB 写回 GeometryDevice，供 Vision / CPU 物理消费。
     update_phase.set("scene_loop");
 
+    auto* frame_parallel = context() != nullptr ? context()->frame_parallel() : nullptr;
+
     for (EntityId scene_handle : scene_handles) {
         const auto scene_begin = std::chrono::steady_clock::now();
         std::vector<std::uintptr_t> actor_handles;
@@ -346,21 +348,39 @@ void GeometrySystem::update() {
             camera_handles = scene_read->camera_handles;
         }
 
-        std::vector<Impl::OctreeEntry> octree_entries;
-        octree_entries.reserve(actor_handles.size());
+        struct ActorProfileInput {
+            Impl::Payload actor{};
+            Corona::ModelTransform transform;
+            ktm::fvec3 local_min{};
+            ktm::fvec3 local_max{};
+            bool has_local_bounds{true};
+        };
+        std::vector<EntityId> unique_actors;
+        unique_actors.reserve(actor_handles.size());
+        {
+            std::unordered_set<EntityId> seen_actors;
+            seen_actors.reserve(actor_handles.size());
+            for (EntityId actor_handle : actor_handles) {
+                if (seen_actors.insert(actor_handle).second) unique_actors.push_back(actor_handle);
+            }
+        }
+        // EnTT registry 只允许 DAG owner 访问：先在 owner 上拷贝出不可变的 Transform /
+        // 本地下界，再把世界 AABB 的矩阵变换交给 worker。归并顺序仍严格等于原来的
+        // actor_handles 去重顺序 + profile 顺序。
+        std::vector<ActorProfileInput> actor_inputs;
+        actor_inputs.reserve(unique_actors.size());
         std::unordered_set<Impl::Payload> added_actors;
         std::unordered_set<Impl::Payload> pinned_actors;
         std::unordered_set<Impl::Payload> pinned_not_ready;
-        for (EntityId actor_handle : actor_handles) {
-            if (added_actors.count(actor_handle)) continue;
-
+        added_actors.reserve(unique_actors.size());
+        for (const auto actor_handle : unique_actors) {
             auto actor_read = Corona::find_actor(actor_handle);
+            if (!actor_read) continue;
             const auto* actor_read_profiles = Corona::find_profiles(actor_handle);
-            const auto* actor_path = Corona::find_model_path(actor_handle);
-            if ( !actor_read ) continue;
-            const ActorDevice& actor_dev = *actor_read;
+            if (actor_read_profiles == nullptr) continue;
             const auto* streaming = Corona::find_streaming(actor_handle);
-            if (streaming != nullptr && streaming->pinned) pinned_actors.insert(actor_handle);
+            const bool pinned = streaming != nullptr && streaming->pinned;
+            if (pinned) pinned_actors.insert(actor_handle);
 
             for (EntityId profile_handle : actor_read_profiles->handles) {
                 auto profile_read = Corona::find_profile(profile_handle);
@@ -368,7 +388,7 @@ void GeometrySystem::update() {
 
                 const ProfileDevice& profile_dev = *profile_read;
                 EntityId mechanics_handle = profile_dev.mechanics_handle;
-                if ( !mechanics_handle ) continue;
+                if (!mechanics_handle) continue;
 
                 auto mechanics_read = Corona::find_mechanics(mechanics_handle);
                 if (mechanics_read == nullptr) continue;
@@ -381,7 +401,7 @@ void GeometrySystem::update() {
                 const auto* geometry_source =
                     Corona::find_model_source(mechanics_read->geometry_handle);
                 if (geometry_source == nullptr || geometry_source->path_utf8.empty()) continue;
-                if (streaming != nullptr && streaming->pinned &&
+                if (pinned &&
                     (geometry_read->gpu_build_state != GeometryDevice::GpuBuildState::Ready ||
                      geometry_read->mesh_handles.empty())) {
                     pinned_not_ready.insert(actor_handle);
@@ -390,25 +410,52 @@ void GeometrySystem::update() {
                 auto transform_read = Corona::find_transform(geometry_read->transform_handle);
                 if (transform_read == nullptr) continue;
 
-                const MechanicsDevice& mechanics_dev = *mechanics_read;
-                Spatial::AABB aabb;
+                ActorProfileInput input;
+                input.actor = actor_handle;
+                input.transform = *transform_read;
                 if (geometry_read->model_node_bounds) {
                     const auto& bounds = *geometry_read->model_node_bounds;
-                    world_aabb_from_local_bounds(*transform_read,
-                        make_fvec3(bounds[0], bounds[1], bounds[2]),
-                        make_fvec3(bounds[3], bounds[4], bounds[5]), aabb);
+                    input.local_min = make_fvec3(bounds[0], bounds[1], bounds[2]);
+                    input.local_max = make_fvec3(bounds[3], bounds[4], bounds[5]);
                 } else {
                     const auto* mech_bounds = Corona::find_bounds(mechanics_handle);
                     if (mech_bounds != nullptr) {
-                        world_aabb_from_local_bounds(*transform_read, mech_bounds->min,
-                                                     mech_bounds->max, aabb);
+                        input.local_min = mech_bounds->min;
+                        input.local_max = mech_bounds->max;
+                    } else {
+                        // 保留原有语义：没有本地包围盒时仍插入零 AABB 条目。
+                        input.has_local_bounds = false;
                     }
                 }
-                octree_entries.push_back({actor_handle,aabb});
+                actor_inputs.push_back(std::move(input));
                 added_actors.insert(actor_handle);
                 // B1：不 break，让同一 actor 的所有 mechanics profile 都插入八叉树，
                 // 否则多 profile 物体只有第一个被宽相检测覆盖。
             }
+        }
+
+        std::vector<Spatial::AABB> actor_aabbs(actor_inputs.size());
+        const auto compute_actor_aabbs = [&](std::size_t begin, std::size_t end) {
+            for (std::size_t index = begin; index < end; ++index) {
+                const auto& input = actor_inputs[index];
+                if (input.has_local_bounds) {
+                    world_aabb_from_local_bounds(input.transform, input.local_min,
+                                                 input.local_max, actor_aabbs[index]);
+                } else {
+                    actor_aabbs[index] = Spatial::AABB{};
+                }
+            }
+        };
+        if (frame_parallel != nullptr) {
+            frame_parallel->parallel_for(actor_inputs.size(), compute_actor_aabbs);
+        } else {
+            compute_actor_aabbs(std::size_t{0}, actor_inputs.size());
+        }
+
+        std::vector<Impl::OctreeEntry> octree_entries;
+        octree_entries.reserve(actor_inputs.size());
+        for (std::size_t index = 0; index < actor_inputs.size(); ++index) {
+            octree_entries.push_back({actor_inputs[index].actor, actor_aabbs[index]});
         }
         // 批量初始化 Actor 加载状态（单次加锁替代逐 Actor 加锁）
         // 当距离剔除关闭时，actor 视为始终已加载；否则从 Unloaded 开始由距离剔除系统管理
@@ -516,24 +563,47 @@ void GeometrySystem::update() {
             std::lock_guard stats_lock(scene_state.stats_mutex);
             scene_state.stats.last_rebuild_ms = rebuild_ms;
         }
+        struct CameraVisibilityResult {
+            bool valid{};
+            ktm::fvec3 position{};
+            Math::Frustum frustum{};
+            std::vector<std::uintptr_t> visible;
+            double query_ms{};
+        };
+        std::vector<CameraVisibilityResult> camera_results(camera_handles.size());
+        // CameraDevice 仍在 owner 线程读取；worker 只拿已计算好的视锥查询八叉树。
+        for (std::size_t index = 0; index < camera_handles.size(); ++index) {
+            auto cam_read = Corona::find_camera(camera_handles[index]);
+            if (cam_read == nullptr) continue;
+            auto& result = camera_results[index];
+            result.valid = true;
+            result.position = cam_read->position;
+            result.frustum = Math::Frustum::from_camera(*cam_read);
+        }
+        const auto query_cameras = [&](std::size_t begin, std::size_t end) {
+            for (std::size_t index = begin; index < end; ++index) {
+                auto& result = camera_results[index];
+                if (!result.valid) continue;
+                const auto visible_query_begin = std::chrono::steady_clock::now();
+                result.visible = query_frustum(scene_handle, result.frustum);
+                result.query_ms = std::chrono::duration<double, std::milli>(
+                                      std::chrono::steady_clock::now() - visible_query_begin)
+                                      .count();
+            }
+        };
+        if (frame_parallel != nullptr) {
+            frame_parallel->parallel_for(camera_handles.size(), query_cameras);
+        } else {
+            query_cameras(std::size_t{0}, camera_handles.size());
+        }
         std::vector<std::pair<ktm::fvec3,Math::Frustum>> cameras;
         std::unordered_set<Impl::Payload> visible_actors;
         double visible_query_ms_total = 0.0;
-        for (EntityId camera_handle : camera_handles) {
-            auto cam_read = Corona::find_camera(camera_handle);
-            if ( cam_read == nullptr ) continue;
-
-            // 填充相机位置和视锥
-            const CameraDevice& cam_dev = *cam_read;
-            Math::Frustum frustum = Math::Frustum::from_camera(cam_dev);
-            cameras.emplace_back(cam_dev.position,frustum);
-
-            const auto visible_query_begin = std::chrono::steady_clock::now();
-            std::vector<Impl::Payload> visible_for_camera = query_visible_for_camera(scene_handle,camera_handle);
-            visible_query_ms_total += std::chrono::duration<double, std::milli>(
-                                          std::chrono::steady_clock::now() - visible_query_begin)
-                                          .count();
-            visible_actors.insert(visible_for_camera.begin(),visible_for_camera.end());
+        for (const auto& result : camera_results) {
+            if (!result.valid) continue;
+            cameras.emplace_back(result.position, result.frustum);
+            visible_query_ms_total += result.query_ms;
+            visible_actors.insert(result.visible.begin(), result.visible.end());
         }
 
         // ---- M3 LRU 唤醒触发器 ----
@@ -4988,5 +5058,3 @@ void GeometrySystem::evict_under_memory_pressure() {
 }
 
 }  // namespace Corona::Systems
-
-

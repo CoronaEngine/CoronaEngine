@@ -1,4 +1,6 @@
 #include "kernel/system/i_system_manager.h"
+#include "kernel/system/i_system_context.h"
+#include "kernel/system/frame_parallel.h"
 #include "kernel/system/system_base.h"
 
 #include <kernel/system/dag_tail.h>
@@ -7,7 +9,9 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <numeric>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -81,11 +85,59 @@ bool reject_failed_tail() {
     return tail->updates == 0 && tail->cleanups == 1 && tail->owner == tail->cleanup &&
            tail->owner != std::this_thread::get_id() && !provider->started;
 }
+
+bool context_exposes_frame_parallel() {
+    using namespace Corona::Kernel;
+    struct ProbeSystem final : PassiveSystem {
+        ProbeSystem() : PassiveSystem("Probe") {}
+        bool initialize(ISystemContext* ctx) override {
+            context = ctx;
+            return true;
+        }
+        void update() override {
+            updates.fetch_add(1, std::memory_order_release);
+            auto* parallel = context != nullptr ? context->frame_parallel() : nullptr;
+            if (parallel == nullptr || !parallel->enabled() || parallel->worker_count() != 2) return;
+            std::vector<int> values(64, 0);
+            parallel->parallel_for(values.size(), [&](std::size_t begin, std::size_t end) {
+                for (std::size_t i = begin; i < end; ++i) values[i] = static_cast<int>(i + 1);
+            });
+            if (std::accumulate(values.begin(), values.end(), 0) == 64 * 65 / 2) {
+                observed.store(true, std::memory_order_release);
+            }
+        }
+        ISystemContext* context{};
+        std::atomic<int> updates{0};
+        std::atomic<bool> observed{false};
+    };
+
+    auto manager = create_system_manager();
+    auto probe = std::make_shared<ProbeSystem>();
+    manager->register_system(probe);
+    if (!manager->initialize_all()) return false;
+    if (!manager->configure_dag({.nodes = {{"Probe"}}, .tick_rate = 200, .worker_threads = 2})) {
+        return false;
+    }
+    if (!manager->start_all()) return false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (probe->updates.load(std::memory_order_acquire) == 0 &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    manager->stop_all();
+    manager->shutdown_all();
+    return probe->updates.load(std::memory_order_acquire) > 0 &&
+           probe->observed.load(std::memory_order_acquire);
+}
 }  // namespace
 
 int main() {
     if (!reject_failed_tail()) {
         std::cerr << "tail startup did not roll back on the scheduler thread\n";
+        return 1;
+    }
+    if (!context_exposes_frame_parallel()) {
+        std::cerr << "system context did not expose the configured frame-parallel executor\n";
         return 1;
     }
     auto manager = Corona::Kernel::create_system_manager();

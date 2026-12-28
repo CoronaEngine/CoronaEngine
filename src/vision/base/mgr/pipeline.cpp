@@ -250,6 +250,10 @@ void Pipeline::refresh_world_bounds_dependents(bool geometry_changed) noexcept {
     if (!geometry_changed && all(center == light_world_center_) && radius == light_world_radius_) {
         return;
     }
+    if (!geometry_changed && device().software_trace() &&
+        scene_view_.retain_motion_sphere(light_world_center_, light_world_radius_)) {
+        return;
+    }
 
     // prepare_lights replaces encoded buffers and power-sampling tables. Drain
     // users of the old tables before replacement; compiled kernels may capture
@@ -300,6 +304,8 @@ void Pipeline::upload_bindless_array() noexcept {
 void Pipeline::before_render() noexcept {
     activate_global_context();
     sync_output_denoise();
+    if (device().software_trace() && scene_view_.geometry().has_gpu_resource())
+        scene_view_.geometry().accel().prepare_view(stream_, scene_view_.sensor()->host_c2w()[3].xyz());
     renderer().frame_buffer()->prepare_motion_history();
     stream_ << ocarina::gpu::update_debugger();
 }

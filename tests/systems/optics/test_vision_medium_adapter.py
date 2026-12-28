@@ -65,14 +65,14 @@ struct VisionBuildResult {
     bool complete() const { return skipped_no_data == 0; }
 };
 bool source_ready = true;
-std::vector<int> stage_scene_geometry(VisionBuildResult& result) {
+using VisionMaterialBindings = int;
+std::vector<int> stage_scene_geometry(VisionBuildResult& result, vision::Scene*, const VisionMaterialBindings*) {
     result.instance_count = 1;
     result.skipped_no_data = source_ready ? 0 : 1;
     return {1};
 }
 using Palettes = int;
-using VisionMaterialBindings = int;
-int match_static_meshes(vision::Scene&, const std::vector<int>&, const VisionMaterialBindings*) { return 0; }
+int match_published_meshes(vision::Scene&, const std::vector<int>&, const VisionMaterialBindings*) { return 0; }
 bool can_reuse_geometry(vision::Scene&, const std::vector<int>&, int) { return false; }
 void append_prepared_group(vision::Scene& scene, int group, VisionBuildResult&, Palettes&) {
     scene.instances.push_back(group);

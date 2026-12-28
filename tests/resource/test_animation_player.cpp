@@ -73,6 +73,42 @@ float local_x(const std::vector<std::array<float, 16>>& locals) {
     return locals.size() > 1 ? locals[1][12] : 0.0f;
 }
 
+void test_repeated_embedded_clips() {
+    auto skeleton = make_skeleton();
+    std::vector<AnimationClip> clips{make_clip("walk", 1.f, {2.f, 0.f, 0.f})};
+    std::vector<std::array<float, 16>> locals;
+    AnimationPlayer a, b, reloaded, invalid, rebound;
+    a.evaluate(300, skeleton, clips, "first", .25, locals);
+    a.set_paused(true);
+    b.evaluate(300, skeleton, clips, "second", .5, locals);
+    check(near_eq(local_x(locals), 1.f) && !b.snapshot().paused, "repeated rig: private animation clock");
+    a.evaluate(300, skeleton, clips, "first", .5, locals);
+    check(near_eq(local_x(locals), .5f), "repeated rig: another player cannot advance a paused actor");
+
+    clips.front().channels.front().positions.back().second[0] = 4.f;
+    reloaded.evaluate(300, skeleton, clips, "new", .5, locals);
+    check(near_eq(local_x(locals), 2.f), "repeated rig: reload with equal ID and key count changes pose");
+    b.evaluate(300, skeleton, clips, "second", 0., locals);
+    check(near_eq(local_x(locals), 1.f), "repeated rig: active players retain the original keys");
+    skeleton.nodes[1].name = "renamed";
+    bool rejected = false;
+    try {
+        rebound.evaluate(300, skeleton, clips, "new", 0., locals);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    check(rejected, "repeated rig: matching clips must still validate the target skeleton");
+    skeleton = make_skeleton();
+    clips.front().channels.front().positions.back().first = 0.f;
+    rejected = false;
+    try {
+        invalid.evaluate(300, skeleton, clips, "new", 0., locals);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    check(rejected, "repeated rig: invalid replacement keys cannot reuse validated data");
+}
+
 void test_auto_play_and_advance() {
     const auto skeleton = make_skeleton();
     const std::vector<AnimationClip> clips{make_clip("walk", 1.0f, {1.0f, 0.0f, 0.0f}),
@@ -186,6 +222,7 @@ void test_rejects() {
 
 int main() {
     test_auto_play_and_advance();
+    test_repeated_embedded_clips();
     test_switch_and_pause();
     test_rejects();
 

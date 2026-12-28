@@ -1,0 +1,2 @@
+# The unified diffs target the normalized Git blobs even on Windows.
+*.patch text eol=lf

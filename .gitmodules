@@ -50,10 +50,6 @@
 	path = third_party/vulkan-memory-allocator
 	url = https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git
 	shallow = true
-[submodule "third_party/tinybvh"]
-	path = third_party/tinybvh
-	url = https://github.com/jbikker/tinybvh.git
-	shallow = true
 [submodule "third_party/tracy"]
 	path = third_party/tracy
 	url = https://github.com/wolfpld/tracy.git

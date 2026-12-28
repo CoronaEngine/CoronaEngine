@@ -132,9 +132,14 @@ target_link_libraries(corona_vision_geometry_gpu_resource_tests
 )
 add_test(NAME VisionGeometryGpuResourceTests
          COMMAND corona_vision_geometry_gpu_resource_tests)
+add_test(NAME VisionSoftwareGridTests
+         COMMAND corona_vision_geometry_gpu_resource_tests --trace-updates)
+set_tests_properties(VisionSoftwareGridTests PROPERTIES
+    ENVIRONMENT "OC_SOFTWARE_TRACE=1;OC_SOFTWARE_BACKEND=clipmap;OC_SDF_RESOLUTION=128"
+    SKIP_REGULAR_EXPRESSION "SKIP:" RUN_SERIAL TRUE)
 add_test(NAME VisionWorldBoundsGpuTests
          COMMAND corona_vision_geometry_gpu_resource_tests --world-bounds-gpu)
-set_tests_properties(VisionGeometryGpuResourceTests VisionWorldBoundsGpuTests PROPERTIES
+set_tests_properties(VisionGeometryGpuResourceTests VisionSoftwareGridTests VisionWorldBoundsGpuTests PROPERTIES
     WORKING_DIRECTORY "$<TARGET_FILE_DIR:vision-material-principled_bsdf>")
 
 add_executable(corona_optics_storage_snapshot_tests

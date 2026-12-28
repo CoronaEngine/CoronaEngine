@@ -27,6 +27,11 @@ powershell.exe -NoProfile -File tests/tools/download_mitsuba_scenes.ps1 -ListOnl
 python tests/tools/vision_frontend_probe.py --port 9222 --text
 ```
 
+## SDF 查询与骨骼更新
+
+[sdf_wavefront](sdf_wavefront/README.md) 保存 GI 分阶段查询、蒙皮提交与局部场构建实验。
+可离线生成 Slang 阶段并检查补丁，默认构建不启用这些实验。
+
 ## 实验清理
 
 将可丢弃的采样和诊断文件放在实验的 `scratch/` 中。报告、最终图像、指标和报告引用的资源放在其外，复用的基准放在 `baseline/`。

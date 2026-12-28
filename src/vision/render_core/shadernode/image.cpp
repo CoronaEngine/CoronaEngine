@@ -7,11 +7,12 @@
 #include "gpu_runtime/runtime.h"
 #include "base/mgr/pipeline.h"
 #include "base/mgr/global.h"
+#include "base/mgr/alpha_sampler.h"
 
 namespace vision {
 using namespace ocarina;
 
-class ImageNode : public SlotsShaderNode {
+class ImageNode : public SlotsShaderNode, public AlphaImageSource {
 private:
 #define IMAGE_SLOTS_NO_DEFAULT(X) \
     X(vector, Number, 3u, false)
@@ -119,6 +120,8 @@ public:
     }
 
     [[nodiscard]] uint channel_num() const noexcept { return texture_->host_tex().channel_num(); }
+    [[nodiscard]] const ShaderNodeDesc &alpha_descriptor() const noexcept override { return desc_; }
+    [[nodiscard]] const ocarina::Image &alpha_image() const noexcept override { return texture_->host_tex(); }
 
     [[nodiscard]] AttrEvalContext evaluate(const AttrEvalContext &ctx,
                                            const SampledWavelengths &swl) const noexcept override {

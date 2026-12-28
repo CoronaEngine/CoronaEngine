@@ -6,6 +6,8 @@ namespace Corona { struct MeshMaterialDevice; }
 #include <Horizon.h>
 
 #include <kernel/event/i_event_stream.h>
+#include <kernel/system/frame_parallel.h>
+#include <kernel/system/i_system_context.h>
 #include <kernel/system/system_base.h>
 #include <systems/geometry/frustum.h>
 #include <memory/gpu_mem_ledger.h>

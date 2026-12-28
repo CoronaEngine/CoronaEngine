@@ -1,6 +1,11 @@
 #include <core/shared_data_hub.h>
 #include <ecs/structural_commands.h>
+#include <kernel/system/i_system_manager.h>
 #include <systems/geometry/geometry_system.h>
+
+#include <chrono>
+#include <memory>
+#include <thread>
 
 // Exercise the real spatial queries with no camera, mesh upload or GPU dependency.
 static bool check_spatial_updates() {
@@ -31,6 +36,46 @@ static bool check_spatial_updates() {
     return at(10).empty() && geometry.stats(scene).octree_entries == 0;
 }
 
+// Geometry 的帧内并行路径必须同样只做 owner 快照读取，worker 只计算 AABB/view。
+// 通过真实的 SystemManager 装配，确认 ISystemContext::frame_parallel() 在 DAG 线程可用，
+// 且并行结果与串行路径查询一致。
+static bool check_parallel_spatial_updates() {
+    using namespace Corona;
+    auto manager = Kernel::create_system_manager();
+    auto geometry = std::make_shared<Systems::GeometrySystem>();
+    manager->register_system(geometry);
+    if (!manager->initialize_all()) return false;
+    if (!manager->configure_dag({.nodes = {{"Geometry"}}, .tick_rate = 200, .worker_threads = 2})) {
+        return false;
+    }
+
+    Ecs::CreateActorBundlePayload payload{};
+    payload.handles = std::make_shared<Ecs::ActorBundleHandles>();
+    payload.create_mechanics = true;
+    payload.model_source.path_utf8 = "parallel-static.mesh";
+    payload.geometry.model_node_bounds = std::array<float, 6>{-1, -1, -1, 1, 1, 1};
+    const auto actor = Ecs::create_actor_bundle_entity(std::move(payload));
+    const auto scene = Ecs::create_scene_entity(Ecs::CreateScenePayload{});
+    find_scene(scene)->actor_handles.push_back(actor);
+    geometry->set_distance_config(scene, 80, 50, false);
+
+    if (!manager->start_all()) return false;
+    bool visible = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (geometry->query_sphere(scene, ktm::fvec3{0.f, 0.f, 0.f}, 0.25f) ==
+            std::vector<std::uintptr_t>{actor}) {
+            visible = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds{1});
+    }
+    manager->stop_all();
+    const auto entries = geometry->stats(scene).octree_entries;
+    manager->shutdown_all();
+    return visible && entries == 1;
+}
+
 int main() {
     auto& hub = Corona::SharedDataHub::instance();
     const auto first = Corona::Ecs::create_geometry_entity(Corona::Ecs::CreateGeometryPayload{});
@@ -54,5 +99,6 @@ int main() {
     Corona::Ecs::destroy(second);
     hub.publish_geometry_scene_snapshot();
     if (!valid || hub.geometry_scene_row(second)) return 4;
-    return check_spatial_updates() ? 0 : 5;
+    if (!check_spatial_updates()) return 5;
+    return check_parallel_spatial_updates() ? 0 : 6;
 }

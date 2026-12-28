@@ -263,6 +263,38 @@ inline void world_bounds_gpu_regressions() {
     pipeline->scene().add_shape(group);
     pipeline->rebuild_geometry_gpu();
     verify(1.5f, make_float3(0, 1, 0));
+    if (pipeline->device().software_trace()) {
+        // The character extends beyond the old AABB in Z, but fits in
+        // the previous light sphere. The PMF and shadow endpoint stay live.
+        auto actor = std::make_shared<Mesh>(
+            vector<Vertex>{Vertex{make_float3(-.1f, .9f, .8f), make_float3(0, 0, 1), make_float2(0)},
+                           Vertex{make_float3( .1f, .9f, .8f), make_float3(0, 0, 1), make_float2(0)},
+                           Vertex{make_float3(0.f, 1.1f, .8f), make_float3(0, 0, 1), make_float2(0)}},
+            vector<Triangle>{Triangle{0, 1, 2}}, true);
+        auto animated = std::make_shared<ShapeGroup>(ShapeInstance{actor});
+        auto& pose = animated->instance(0);
+        pose.set_o2w(make_float4x4(1.f));
+        pose.init_aabb();
+        animated->aabb = pose.aabb;
+        pipeline->scene().add_shape(animated);
+        pipeline->scene().register_instance_meshes();
+        pipeline->scene().tidy_up();
+        pipeline->scene().fill_instances();
+        actor->upload_immediately();
+        actor->set_deformed_bounds(pose.aabb);
+        // Use a loose group envelope, as the animation bridge does.
+        animated->aabb.upper.z = 3.5f;
+        compiles = pipeline->compilations;
+        pipeline->prepare_geometry();
+        verify(1.5f, make_float3(0, 1, 0));
+        expect(compiles == pipeline->compilations, "an enclosed character must reuse the light sphere");
+        // Leave the sphere without changing the padded group AABB.
+        pose.set_o2w(transform::translation<H>(0.f, 0.f, 2.f));
+        pose.init_aabb();
+        pipeline->update_geometry();
+        expect(pipeline->compilations > compiles, "a deformed instance escaped the light sphere");
+        verify(std::sqrt(6.f), make_float3(0, 1, 1.5f));
+    }
     // Preserve empty-scene coverage after removing the fixed emitter as well.
     pipeline->scene().clear_shapes();
     pipeline->rebuild_geometry_gpu();

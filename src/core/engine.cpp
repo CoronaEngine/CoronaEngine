@@ -16,6 +16,7 @@
 #include <systems/mechanics/mechanics_commands.h>
 #include <systems/mechanics/mechanics_structural_commands.h>
 #include <kernel/event/i_event_stream.h>
+#include <kernel/system/frame_parallel.h>
 #include <horizon/core/logging.h>
 #include <resource/resource_manager.h>
 #include <resource/types/audio.h>
@@ -112,6 +113,7 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
     Kernel::SystemDagConfig config;
     config.publish_tick = &Corona::publish_tick_snapshots;
     config.tick_rate = tick_rate;
+    config.worker_threads = static_cast<std::uint32_t>(Kernel::FrameParallel::default_worker_count());
     if (with_mechanics) {
         config.nodes.push_back({"Mechanics", {}, 2, 0});
     }
@@ -161,7 +163,8 @@ static bool configure_systems_dag(Kernel::ISystemManager* sys_mgr,
         if (!order.empty()) order += " -> ";
         order += node.system;
     }
-    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, scene=[{}] tail=[{}]", tick_rate, order, config.tail);
+    CFW_LOG_NOTICE("Systems DAG enabled: {}Hz tick, scene=[{}] tail=[{}], frame_parallel_helpers={}",
+                   tick_rate, order, config.tail, config.worker_threads);
     return true;
 }
 

@@ -36,6 +36,38 @@ void validate_clip(const AnimationClip& clip) {
         keys_valid(ch.positions, false); keys_valid(ch.rotations, true); keys_valid(ch.scales, false);
     }
 }
+
+// A spawn batch typically binds the same model repeatedly. Share the
+// validated keyframes while at least one player still owns them. Compare
+// content as an editor can reload a model under the same ID. Channel
+// mappings, reference poses, clocks and blend state stay per player.
+std::shared_ptr<const AnimationSource> embedded_clips(std::uint64_t model,
+                                                     const std::vector<AnimationClip>& clips) {
+    struct Recent {
+        std::uint64_t model{};
+        std::weak_ptr<const AnimationSource> source;
+    };
+    static thread_local Recent recent;
+    const auto same_channel = [](const AnimChannel& a, const AnimChannel& b) {
+        return a.bone_name == b.bone_name && a.positions == b.positions &&
+               a.rotations == b.rotations && a.scales == b.scales;
+    };
+    const auto same_clip = [&](const AnimationClip& a, const AnimationClip& b) {
+        return a.name == b.name && a.duration == b.duration && a.ticks_per_second == b.ticks_per_second &&
+               std::equal(a.channels.begin(), a.channels.end(), b.channels.begin(), b.channels.end(), same_channel);
+    };
+    if (recent.model == model) {
+        if (auto cached = recent.source.lock(); cached &&
+            std::equal(clips.begin(), clips.end(), cached->clips.begin(), cached->clips.end(), same_clip))
+            return cached;
+    }
+    for (const auto& clip : clips) validate_clip(clip);
+    auto source = std::make_shared<AnimationSource>();
+    source->clips = clips;
+    recent = {model, source};
+    return source;
+}
+
 double wrap_time(double time, double dt, double duration) {
     return duration > 0 ? std::fmod(time + dt, duration) : 0;
 }
@@ -44,11 +76,12 @@ double wrap_time(double time, double dt, double duration) {
 std::vector<AnimationPlayer::BoundClip> AnimationPlayer::bind(
     std::shared_ptr<const AnimationSource> source, const std::string& label, bool embedded) const {
     const auto targets = unique_nodes(skeleton_);
-    const auto origins = unique_nodes(source->skeleton);
+    const auto external_nodes = embedded ? NodeMap{} : unique_nodes(source->skeleton);
+    const auto& origins = embedded ? targets : external_nodes;
     std::vector<BoundClip> result;
     for (std::size_t ci = 0; ci < source->clips.size(); ++ci) {
         const auto& clip = source->clips[ci];
-        validate_clip(clip);
+        if (!embedded) validate_clip(clip);
         BoundClip binding;
         binding.info = {(embedded ? "model:" : "source:" + label + ":") + std::to_string(ci) + ":" + clip.name,
                         clip.name.empty() ? "Animation " + std::to_string(ci) : clip.name,
@@ -221,10 +254,7 @@ void AnimationPlayer::initialize(std::uint64_t model, const SkeletonData& skelet
     skeleton_ = skeleton;
     reference_.clear();
     for (const auto& node : skeleton.nodes) reference_.push_back(decompose_local(node.local));
-    auto source = std::make_shared<AnimationSource>();
-    source->skeleton = skeleton;
-    source->clips = embedded;
-    auto bindings = bind(source, std::string(path), true);
+    auto bindings = bind(embedded_clips(model, embedded), std::string(path), true);
     embedded_ = bindings; clips_ = std::move(bindings);
     current_ = clips_.empty() ? "" : clips_.front().info.id;
     target_.clear(); command_.reset(); time_ = target_time_ = elapsed_ = duration_ = 0;
