@@ -195,7 +195,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                 hit = geometry.trace_closest(ray);
             }
             depth += 1u;
-            Float3 point = ray->origin() + ray->direction() * Toolkit::scene().world_diameter();
+            Float3 point = ray->origin() + ray->direction() * Toolkit::scene().device_world_diameter();
             Interaction it{false};
             Bool consumed = false, continued = false, has_remainder = false;
             Float3 shading_normal = make_float3(0.f, 0.f, 1.f);
@@ -207,7 +207,7 @@ Float4 build_pt_prefix(const PrefixStorage &storage, ReSTIRGI &env, const Uint &
                     stable += beta * Toolkit::spectrum()->linear_srgb(lights->evaluate_miss_wi(ref, ray->direction(), swl, LightEvalMode::L).L, swl) *
                         env.integrator()->correct_bsdf_weight(Float{1.f}, depth - 1u);
                 };
-                travelled += Toolkit::scene().world_diameter();
+                travelled += Toolkit::scene().device_world_diameter();
             } $else {
                 it = geometry.compute_surface_interaction(hit, ray);
                 point = it.pos;

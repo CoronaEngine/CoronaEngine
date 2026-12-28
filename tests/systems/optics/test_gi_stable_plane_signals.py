@@ -301,7 +301,7 @@ def test_actual_gi_miss_segment_matches_native_without_changing_ordinary_distanc
     native_fragment = declaration + implementation
     declaration, implementation = body(source, 'Float pt_signal_accumulate_hit_distance(')
     helper = declaration + implementation
-    legacy_start = source.index('Float segment_distance = scene().world_diameter();', source.index('auto mis_bsdf'))
+    legacy_start = source.index('Float segment_distance = scene().device_world_diameter();', source.index('auto mis_bsdf'))
     legacy_end = source.index('first_distance = ', legacy_start)
     legacy_fragment = source[legacy_start:legacy_end]
     shim = r'''
@@ -314,7 +314,7 @@ struct Context{PTPathCapture*path_capture=nullptr;Counters*work_counters=nullptr
 struct Hit{const Hit*operator->()const{return this;}bool is_hit()const{return false;}bool is_miss()const{return true;}};
 struct RayState{int ray=0;Float3 origin()const{return make_float3(0);}};
 struct Geometry{struct Endpoint{Float3 pos=make_float3(0);};Endpoint compute_surface_interaction(Hit,int){return{};}};
-struct Scene{float world_diameter()const{return 1234;}};Scene scene(){return{};}
+struct Scene{float device_world_diameter()const{return 1234;}};Scene scene(){return{};}
 '''
     checks = r'''
 void require(bool v,const char*m){if(!v)throw std::runtime_error(m);}

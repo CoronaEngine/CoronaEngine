@@ -54,6 +54,7 @@ class ReSTIRDI final : private Toolkit {
     // without recreating the buffers captured by the compiled DI kernels.
     vector<float> emitter_powers_;
     bool environment_lit_{};
+    float light_world_radius_{};
     Shader<void()> prepare_light_geometry_;
     Shader<void(uint)> presample_, shade_;
     Shader<void(uint, uint)> candidates_;
@@ -69,9 +70,10 @@ class ReSTIRDI final : private Toolkit {
     }
 
     void upload_light_selection(bool lit) {
+        light_world_radius_ = scene().world_radius();
         auto probabilities = restir_di::light_selection_probabilities(emitter_powers_, environment_index_ != InvalidUI32);
         if (environment_index_ == InvalidUI32) {
-            probabilities_.upload_immediately(probabilities.data());
+            stream() << probabilities_.upload(probabilities.data());
             return;
         }
         if (!lit && probabilities.back() < 1.f) {
@@ -84,8 +86,8 @@ class ReSTIRDI final : private Toolkit {
         vector<uint2> entries;
         for (const auto &entry : alias.host_table())
             entries.push_back(make_uint2(bit_cast<uint>(entry.prob), entry.alias));
-        probabilities_.upload_immediately(probabilities.data());
-        light_alias_.upload_immediately(entries.data());
+        stream() << probabilities_.upload(probabilities.data());
+        stream() << light_alias_.upload(entries.data());
         environment_lit_ = lit;
     }
 
@@ -580,21 +582,23 @@ public:
     }
 
     [[nodiscard]] CommandBatch dispatch_initial(uint frame) {
-        if (frame == 0u) {
+        // Reprojection keeps frame nonzero across motion. A radius change
+        // alters the relative power of directional and finite emitters.
+        const bool mixed = directional_light_count_ && area_light_count_;
+        if (frame == 0u || (mixed && scene().world_radius() != light_world_radius_)) {
             const auto &manager = scene().light_manager();
             const bool lit = environment_index_ != InvalidUI32 && any(manager.env_light()->average() != make_float3(0.f));
             bool changed = lit != environment_lit_;
-            // A procedural sun follows the area primitives in prepare_lights().
-            // Its relative selection weight changes only if it competes with them.
-            if (directional_light_count_ == 1u && area_light_count_ != 0u) {
+            if (mixed || directional_light_count_ > 1u) {
+                uint index = area_light_count_;
                 for (const auto &light : manager.lights()) {
                     if (!light->match(LightType::DeltaDirection)) continue;
                     const float power = luminance(light->power());
-                    if (power > 0.f && std::isfinite(power) && power != emitter_powers_.back()) {
-                        emitter_powers_.back() = power;
+                    auto &previous = emitter_powers_[index++];
+                    if (power > 0.f && std::isfinite(power) && power != previous) {
+                        previous = power;
                         changed = true;
                     }
-                    break;
                 }
             }
             if (changed) upload_light_selection(lit);

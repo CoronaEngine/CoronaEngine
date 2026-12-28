@@ -418,7 +418,7 @@ Shader<void(Param)> ReBLUR::compile_guides(bool prefix_only) noexcept {
                             $if(sample.valid()) {
                                 auto ray = it.spawn_ray(sample.wi);
                                 auto h = pipeline()->geometry().trace_closest(ray);
-                                Float distance = scene().world_diameter();
+                                Float distance = scene().device_world_diameter();
                                 $if(h->is_hit()) {
                                     auto next = pipeline()->geometry().compute_surface_interaction(h, false);
                                     distance = length(next.pos - it.pos);

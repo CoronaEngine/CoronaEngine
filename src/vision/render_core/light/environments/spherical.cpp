@@ -98,7 +98,7 @@ public:
     OC_ENCODABLE_FUNC(Environment, w2o_, *alias_table_, o2w_)
     VS_MAKE_PLUGIN_NAME_FUNC
     [[nodiscard]] float3 power() const noexcept override {
-        float world_radius = scene().world_diameter() / 2.f;
+        float world_radius = scene().world_radius();
         return Pi * ocarina::sqr(world_radius) * average();
     }
     [[nodiscard]] static Float2 calculate_uv(const Float3& local_dir) noexcept {
@@ -162,7 +162,7 @@ public:
         if (match_L(mode)) {
             ret.eval.L = L(uv, swl);
         }
-        Float3 pos = p_ref.pos + world_dir * scene().world_diameter();
+        Float3 pos = p_ref.pos + world_dir * scene().device_world_diameter();
         ret.p_light = pos;
         return ret;
     }
@@ -199,7 +199,7 @@ public:
         Float cos_theta = cos(theta);
         Float3 local_dir = spherical_direction(sin_theta, cos_theta, phi);
         Float3 world_dir = normalize(transform_vector(*o2w_, local_dir));
-        Float3 pos = p_ref.pos + world_dir * scene().world_diameter();
+        Float3 pos = p_ref.pos + world_dir * scene().device_world_diameter();
         return LightEvalContext{pos, -world_dir};
     }
 
