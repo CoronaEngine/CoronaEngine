@@ -3,6 +3,7 @@
 // CEF headers
 #include <include/cef_app.h>
 #include <cef_browser.h>
+#include <cef_jsdialog_handler.h>
 #include <cef_render_handler.h>
 #include <wrapper/cef_helpers.h>
 
@@ -75,6 +76,7 @@ class OffscreenRenderHandler : public CefRenderHandler {
 // ============================================================================
 
 class OffscreenCefClient : public CefClient,
+                           public CefJSDialogHandler,
                            public CefLifeSpanHandler,
                            public CefLoadHandler,
                            public CefRequestHandler,
@@ -98,6 +100,9 @@ class OffscreenCefClient : public CefClient,
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
     CefRefPtr<CefRenderHandler> GetRenderHandler() override;
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefJSDialogHandler> GetJSDialogHandler() override { return this; }
+    bool OnBeforeUnloadDialog(CefRefPtr<CefBrowser> browser, const CefString& message,
+                              bool is_reload, CefRefPtr<CefJSDialogCallback> callback) override;
     CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
     CefRefPtr<CefContextMenuHandler> GetContextMenuHandler() override { return this; }
