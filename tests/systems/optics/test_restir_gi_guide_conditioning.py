@@ -397,6 +397,28 @@ template<class T>struct CheckedBuffer {
             equal(headers.values.data(),before_headers.data(),sizeof(before_headers),"loader mutated current headers");
             equal(motion_y.values.data(),before_motion_y.data(),sizeof(before_motion_y),"loader mutated motionY sidecar neighbors");
             ++loader_cases;
+            for(uint depth:{PrefixVertexLimit-1u,PrefixVertexLimit}){
+                for(bool ideal:{false,true}){
+                    for(float roughness:{0.f,.1f}){
+                        auto& node=planes.values[address];
+                        pt_prefix_store_controls(node,depth,false,ideal);
+                        guide.normal_roughness.w=roughness;
+                        pt_prefix_store_guide(node,guide);
+                        actual=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
+                            Uint2{width,height},plane,material);
+                        float expected=(depth==PrefixVertexLimit&&ideal&&roughness==0.f) ? .12f : roughness;
+                        require(actual.normal_roughness.w==expected,"incorrect suffix filter footprint");
+                        Bool sparse = expected != .12f;
+                        planes.reads=0u;
+                        const auto relax=load_pt_reblur_guide(planes,headers,motion_y,Uint2{1u,1u},
+                            Uint2{width,height},plane,material,&sparse);
+                        require(sparse==(expected==.12f),"RELAX must filter only a truncated ideal suffix");
+                        require(relax.normal_roughness.w==expected && planes.reads==1u,
+                                "RELAX should reuse the terminal without REBLUR divergence reads");
+                        require(node.direction_vertex.w==roughness,"suffix filtering changed the terminal");
+                    }
+                }
+            }
             headers.values[center].y=PrefixInvalid;
             planes.forbidden[address]=true;motion_y.forbidden[address]=true;
             planes.reads=0u;motion_y.reads=0u;material_calls=0u;

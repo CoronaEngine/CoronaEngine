@@ -135,6 +135,7 @@ private:
     void allocate_compact_radiance() noexcept;
     void allocate_bypass() noexcept;
     void prepare_proposals() noexcept;
+    [[nodiscard]] bool uses_relax() const noexcept;
     [[nodiscard]] bool compact_prefix() const noexcept;
     void prepare_prefix_planes() noexcept;
     void prepare_restir_gi_candidate_buffers() noexcept;
@@ -200,7 +201,7 @@ public:
     }
     // Caller drains the stream and activates this scene's GPU context before a
     // mode switch. An enabled switch recompiles only private Build/Fill/Final.
-    [[nodiscard]] static bool split_native_reblur() noexcept;
+    [[nodiscard]] bool split_native_reblur() const noexcept;
     bool set_native_reblur_enabled(bool enabled) noexcept;
     OC_MAKE_MEMBER_GETTER(native_reblur_enabled, )
     [[nodiscard]] BufferView<float4> native_reblur_diffuse(uint layer) const noexcept {

@@ -59,7 +59,32 @@ namespace {
         std::getenv("VISION_EVAL_GI_STORAGE_DEBUG");
 }
 
-// Shared ReBLUR resolves the image from its own three planes. Only raw
+// The shared ReSTIR lobes already have spatial reuse. Match the RTXPT
+// ReLAX history and rejection settings without a second wide prepass.
+[[nodiscard]] IntegratorDesc restir_denoiser_defaults(IntegratorDesc desc) {
+    auto &filter = desc.denoiser_desc;
+    if (filter.sub_type == "ReLAX" && desc.value("direct")["open"].as_bool(true) &&
+        desc.value("indirect")["open"].as_bool(true)) {
+        auto params = filter.parameter_set();
+        params.set_value_if_null("diffuse_prepass", 0.f);
+        params.set_value_if_null("specular_prepass", 0.f);
+        params.set_value_if_null("anti_firefly", true);
+        params.set_value_if_null("depth_threshold", .004f);
+        params.set_value_if_null("specular_lobe_slack", .2f);
+        params.set_value_if_null("diffuse_history", 25.f);
+        params.set_value_if_null("specular_history", 40.f);
+        params.set_value_if_null("diffuse_fast_history", 3.f);
+        params.set_value_if_null("specular_fast_history", 5.f);
+        params.set_value_if_null("antilag_acceleration", .95f);
+        params.set_value_if_null("antilag_spatial_sigma", .5f);
+        params.set_value_if_null("antilag_temporal_sigma", .25f);
+        params.set_value_if_null("antilag_reset", .95f);
+        filter.set_parameter(params);
+    }
+    return desc;
+}
+
+// Shared denoising resolves the image from its own three planes. Only raw
 // readback and the transport diagnostics still need separate DI/GI images.
 [[nodiscard]] bool retain_raw_radiance(bool native_reblur, bool precise_lobes) noexcept {
     return !native_reblur || raw_lobes_requested(precise_lobes) || std::getenv("VISION_GI_EXPORT_COST");
@@ -124,10 +149,10 @@ private:
         if (mode && *mode) return mode;
         return di_settings_->pairwise() ? "pairwise" : "basic";
     }
-    [[nodiscard]] bool native_reblur_requested() const noexcept {
+    [[nodiscard]] bool shared_plane_denoising_requested() const noexcept {
         return indirect_->open() && di_settings_->open() &&
             !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled() &&
-            denoiser_->impl_type() == "ReBLUR";
+            (denoiser_->impl_type() == "ReBLUR" || denoiser_->impl_type() == "ReLAX");
     }
 
 public:
@@ -148,13 +173,13 @@ public:
         if (pipeline()->geometry().process_mediums()) return "ReSTIR DI does not support participating media";
         if (indirect_->open() && suffix_depth() == 0u) return "ReSTIR GI requires max_depth above 1";
         if (indirect_->open() && !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled() &&
-            !native_reblur_requested()) return "Combined ReSTIR DI and GI require ReBLUR with ReSTIR GI, or denoising disabled";
+            !shared_plane_denoising_requested()) return "Combined ReSTIR DI and GI require ReBLUR or ReLAX, or denoising disabled";
         if (!restir_di_needs_compile_ && !restir_di_error_.empty()) return restir_di_error_.c_str();
         return nullptr;
     }
 
     [[nodiscard]] DataWrap reblur_context_settings() const override {
-        if (!native_reblur_requested()) return DataWrap::object();
+        if (!shared_plane_denoising_requested() || denoiser_->impl_type() != "ReBLUR") return DataWrap::object();
         auto settings = denoiser_->reblur_settings();
         if (settings.contains("direct")) {
             auto direct = settings.at("direct");
@@ -168,7 +193,7 @@ public:
 
     RealTimeIntegrator() = default;
     explicit RealTimeIntegrator(const IntegratorDesc &desc)
-        : IlluminationIntegrator(desc) {
+        : IlluminationIntegrator(restir_denoiser_defaults(desc)) {
         OC_ERROR_IF(max_depth_.hv() == 0u, "ReSTIR max_depth must be at least 1.");
         max_depth_ = max_depth_.hv() - 1u;
     }
@@ -204,10 +229,10 @@ public:
         if (const char *value = std::getenv("VISION_RESTIR_PRIMARY_JITTER"); value && value[0] != '\0')
             return value[0] != '0';
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
-        if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
+        if (denoiser_ && (denoiser_->impl_type() == "ReBLUR" || denoiser_->impl_type() == "ReLAX")) {
             // Denoising filters radiance, not silhouette coverage. A native frame
             // has no reconstruction pass to resolve the four sample positions.
-            return frame_buffer().enable_accumulation() || (super_resolution_ && native_reblur_requested());
+            return frame_buffer().enable_accumulation() || (super_resolution_ && shared_plane_denoising_requested());
         }
         return frame_buffer().enable_accumulation() || (denoiser_enabled && (!di_settings_ || !di_settings_->open()));
     }
@@ -217,7 +242,7 @@ public:
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
         const bool compact = !denoiser_enabled || precise_lobes;
-        const bool native = native_reblur_requested();
+        const bool native = shared_plane_denoising_requested();
         const bool retain_raw = retain_raw_radiance(native, precise_lobes);
         di_radiance_->prepare(compact, retain_raw);
         indirect_->set_native_reblur_enabled(native);
@@ -326,7 +351,7 @@ public:
             };
             compose_denoiser_ = device().compile(compose_lobes, "Denoiser-ComposeReSTIR");
         }
-        if (denoiser_ && denoiser_->impl_type() == "ReBLUR") {
+        if (denoiser_ && (denoiser_->impl_type() == "ReBLUR" || denoiser_->impl_type() == "ReLAX")) {
             Kernel compose_native = [](Var<NativeReblurComposeParam> p) {
                 Uint i = dispatch_id();
                 Float3 radiance = p.bypass.read(i).xyz();
@@ -345,7 +370,7 @@ public:
                 };
                 p.output.write(i, make_float4(radiance, 1.f));
             };
-            native_reblur_compose_ = device().compile(compose_native, "REBLUR-ComposeStablePlanes");
+            native_reblur_compose_ = device().compile(compose_native, "ReSTIR-ComposeStablePlanes");
         }
         {
             ocarina::switch_profile::Scope combine_profile{"combine.compile", "compile"};
@@ -392,7 +417,7 @@ public:
         Stream &stream = rp->stream();
         const bool denoiser_enabled = !denoiser_runtime_disabled() && denoiser_ && denoiser_->enabled();
         const bool precise_lobes = denoiser_enabled && denoiser_->requires_lobe_signals() && precise_lobes_requested();
-        const bool native_denoising = native_reblur_requested();
+        const bool native_denoising = shared_plane_denoising_requested();
         const bool compact = !denoiser_enabled || precise_lobes;
         const bool retain_raw = retain_raw_radiance(native_denoising, precise_lobes);
         const bool native_changed = indirect_->native_reblur_enabled() != native_denoising;
@@ -453,7 +478,7 @@ public:
         const bool use_di = di_requested && restir_di_;
         if (prepare_di || use_di != restir_di_was_active_ || frame_index_ == 0u) {
             if (native_denoising)
-                OC_INFO("ReSTIR GI + ReSTIR DI + REBLUR active: shared_planes=3, shared_transport=true");
+                OC_INFO("ReSTIR GI + ReSTIR DI + ", denoiser_->impl_type(), " active: shared_planes=3, shared_transport=true");
             indirect_->invalidate_history();
             denoiser_factors_ = make_float2(-1.f);
         }

@@ -1865,10 +1865,15 @@ void ReSTIRGI::prepare_proposals() noexcept {
     restir_gi_proposals_.upload_immediately(proposals.data());
 }
 
+bool ReSTIRGI::uses_relax() const noexcept {
+    const auto *filter = integrator()->denoiser();
+    return filter && filter->impl_type() == "ReLAX";
+}
+
 bool ReSTIRGI::compact_prefix() const noexcept {
     // retain_raw_ covers standalone GI and original plane readback. Non-fused
     // guide generation also needs the full virtual position.
-    if (retain_raw_) return false;
+    if (retain_raw_ || uses_relax()) return false;
     auto enabled = [](const char *name) {
         const char *value = std::getenv(name);
         return !value || string_view(value) != "0";
@@ -1900,7 +1905,9 @@ void ReSTIRGI::prepare_restir_gi_candidate_buffers() noexcept {
     restir_gi_prefix_aux_.register_self();
 }
 
-bool ReSTIRGI::split_native_reblur() noexcept {
+bool ReSTIRGI::split_native_reblur() const noexcept {
+    // RELAX accumulates direct and indirect light together per stable plane.
+    if (uses_relax()) return false;
     // The buffer layout and compiled spatial shader must agree for their entire lifetime.
     static const bool split = [] {
         const char *value = std::getenv("VISION_RESTIR_SPLIT_REBLUR");

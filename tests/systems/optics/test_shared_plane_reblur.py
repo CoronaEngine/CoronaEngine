@@ -142,7 +142,7 @@ def test_shared_reblur_settings():
     source = (INTEGRATOR / 'rt.cpp').read_text(encoding='utf-8-sig')
     constants = (ROOT / 'src/vision/base/scattering/interaction.h').read_text(encoding='utf-8-sig')
     plane_count = next(line for line in constants.splitlines() if 'constexpr uint StablePlaneCount =' in line)
-    requested = ''.join(body(source, 'bool native_reblur_requested() const'))
+    requested = ''.join(body(source, 'bool shared_plane_denoising_requested() const'))
     jitter = ''.join(body(source, '[[nodiscard]] bool jitter_primary_samples() const noexcept override'))
     base = (ROOT / 'src/vision/base/integral/integrator.h').read_text(encoding='utf-8-sig')
     set_sr = ''.join(body(base, 'void set_super_resolution_enabled('))
@@ -223,6 +223,7 @@ int main() {
     check(DataWrap::object());
     f.disabled = false;
     f.filter.type = "ReLAX";
+    if (!f.shared_plane_denoising_requested()) return 1;
     check(DataWrap::object());
     f.denoiser_ = nullptr;
     check(DataWrap::object());

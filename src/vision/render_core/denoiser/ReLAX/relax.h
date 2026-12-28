@@ -8,6 +8,7 @@
 #include "dsl/dsl.h"
 #include "base/denoiser.h"
 #include "filter.h"
+#include "render_core/integrator/restir/gi/restir_gi_prefix_storage.h"
 
 namespace vision::relax {
 
@@ -22,12 +23,24 @@ struct GuideParam {
     Buffer<float4> packed_diffuse, packed_specular;
     uint layered{}, stable{}, frame{};
 };
+struct PrefixParam {
+    Buffer<ReSTIRGIPrefixPlane> planes;
+    Buffer<uint2> headers;
+    Buffer<float> motion_y;
+    Buffer<float4> output, diffuse, specular, packed_diffuse, packed_specular;
+    Buffer<uint2> noisy_d, noisy_s;
+    Buffer<uint> factors; // Half pairs D.rg, D.b/S.r, S.gb and motion.xy in four dense columns.
+    Buffer<float4> geometry;
+    Buffer<uint2> spatial;
+    uint plane{}, compact{};
+};
 struct PublishParam {
     Buffer<float4> diffuse, specular, bypass;
     Buffer<RadType4> direct, indirect;
 };
 }
 VISION_GPU_PARAMS(vision::relax, GuideParam, visibility, planes, surfaces, extensions, motion, output, diffuse, specular, packed_diffuse, packed_specular, layered, stable, frame) {};
+VISION_GPU_PARAMS(vision::relax, PrefixParam, planes, headers, motion_y, output, diffuse, specular, packed_diffuse, packed_specular, noisy_d, noisy_s, factors, geometry, spatial, plane, compact) {};
 VISION_GPU_PARAMS(vision::relax, PublishParam, diffuse, specular, bypass, direct, indirect) {};
 
 namespace vision::relax {
@@ -44,7 +57,9 @@ class ReLAX : public Denoiser {
     float4x4 current_raster_{make_float4x4(1.f)}, previous_raster_{make_float4x4(1.f)};
     float4x4 current_view_{make_float4x4(1.f)}, previous_view_{make_float4x4(1.f)};
     Shader<void(struct GuideParam)> prepare_guides_;
+    Shader<void(struct PrefixParam)> prepare_prefix_;
     Shader<void(struct PublishParam)> publish_;
+    Shader<void(Buffer<float4>, Buffer<uint2>, Buffer<float4>)> resolve_transmission_;
 public:
     ReLAX() = default;
     explicit ReLAX(const DenoiserDesc &desc);

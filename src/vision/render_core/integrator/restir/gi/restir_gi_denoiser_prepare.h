@@ -41,7 +41,9 @@ inline void condition_native_reblur_guide(const Planes &planes, const Headers &h
 template<typename Planes, typename Headers, typename MotionY, typename MaterialId>
 [[nodiscard]] inline reblur::GuideVar load_pt_reblur_guide(const Planes &planes, const Headers &headers, const MotionY &motion_y,
                                                           const Uint2 &pixel, const Uint2 &resolution,
-                                                          const Uint &plane, MaterialId &&material_id) noexcept {
+                                                          const Uint &plane, MaterialId &&material_id,
+                                                          Bool *sparse_suffix = nullptr) noexcept {
+    if (sparse_suffix) *sparse_suffix = false;
     reblur::GuideVar guide;
     guide.position = make_float4(0.f); guide.identity = make_uint4(0u);
     guide.normal_roughness = make_float4(0.f, 0.f, 1.f, 1.f);
@@ -62,8 +64,18 @@ template<typename Planes, typename Headers, typename MotionY, typename MaterialI
                                                    select(pt_prefix_depth(terminal) == 1u, .08f, 0.f));
                 guide.normal_roughness.w = max(Float{guide.normal_roughness.w}, min_roughness);
             };
-            condition_native_reblur_guide(planes, headers, guide, Float3{terminal.direction_vertex.xyz()},
-                pt_prefix_depth(terminal), branch, pixel, resolution, plane);
+            // At the prefix budget an ideal interface can still carry a
+            // stochastic suffix. Zero roughness would disable spatial filtering.
+            $if(pt_prefix_depth(terminal) == PrefixVertexLimit && pt_prefix_ideal_path(terminal) &&
+                guide.normal_roughness.w == 0.f) {
+                guide.normal_roughness.w = .12f;
+                if (sparse_suffix) *sparse_suffix = true;
+            };
+            // RELAX uses suffix classification instead of REBLUR's neighbor divergence.
+            if (!sparse_suffix) {
+                condition_native_reblur_guide(planes, headers, guide, Float3{terminal.direction_vertex.xyz()},
+                    pt_prefix_depth(terminal), branch, pixel, resolution, plane);
+            }
         };
     };
     return guide;

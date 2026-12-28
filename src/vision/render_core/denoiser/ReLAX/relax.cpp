@@ -1,4 +1,5 @@
 #include "relax.h"
+#include "render_core/integrator/restir/gi/restir_gi_denoiser_prepare.h"
 #include "render_core/denoiser/filter_rotation.h"
 #include "base/mgr/pipeline.h"
 #include "base/integral/integrator.h"
@@ -231,12 +232,148 @@ void ReLAX::compile() noexcept {
         p.packed_diffuse.write(i, packed_d); p.packed_specular.write(i, packed_s);
     };
     prepare_guides_ = device().compile(guides, "RELAX-PrepareGuides");
+    // Shared ReSTIR already traced the three planes and evaluated their materials.
+    Kernel prefix = [&](Var<PrefixParam> p) {
+        ocarina::configure_block(8u, 4u);
+        Uint i = dispatch_id();
+        Bool sparse_suffix = false;
+        auto guide = restir_gi::load_pt_reblur_guide(p.planes, restir_gi::PrefixHeaders{p.headers}, p.motion_y,
+            Uint2{dispatch_idx().xy()}, Uint2{dispatch_dim().xy()}, Uint{p.plane}, [&](const Uint &instance) -> Uint {
+                return pipeline()->geometry().data()->instances().read(instance).mat_id;
+            }, &sparse_suffix);
+        Uint n = dispatch_dim().x * dispatch_dim().y;
+        Bool valid = (guide.identity.w & 1u) != 0u && guide.position.w > 0.f;
+        // Shared guides already carry motion in the two factor columns.
+        // Reuse the spare motion column for a coarse 32-pixel occupancy map.
+        Uint2 packed_header = p.headers.read(i);
+        Uint4 branches = restir_gi::unpack_prefix_header(packed_header);
+        Uint branch = branches[p.plane];
+        Bool present = p.plane == 0u || (branch != restir_gi::PrefixInvalid && branch != restir_gi::PrefixQueued);
+        Uint count = ocarina::warp_active_count_bits(present);
+        $if(thread_idx().x == 0u && thread_idx().y == 0u) {
+            p.output.write(5u * n + occupancy_index(dispatch_idx().xy(), dispatch_dim().x), make_float4(cast<float>(count)));
+        };
+        $if(!valid) {
+            // Zero depth skips filtering. Remember occupied misses (sky) for composition.
+            Float4 miss = make_float4(cast<float>(present), 0.f, 0.f, 0.f);
+            $if(p.compact != 0u) {
+                p.spatial.write(i, make_uint2(cast<uint>(present), 0u));
+                p.geometry.write(2u * n + i, make_float4(0.f));
+            } $else { p.output.write(i, miss); };
+            $return();
+        };
+        // A split primary and an ideal interface at the depth limit both have
+        // sparsely sampled residuals. Regular receivers keep their own bandwidth.
+        Bool split = p.plane == 0u && branches.y < restir_gi::PrefixQueued && branches.z < restir_gi::PrefixQueued;
+        Bool transmitter = p.plane == 0u && (packed_header.x & restir_gi::PrefixTransmissionBit) != 0u;
+        $if(transmitter || restir_gi::prefix_has_transmission(branch)) { guide.identity.w |= Transmission; };
+        $if(split) { guide.identity.w |= SplitResidual; };
+        $if(sparse_suffix) { guide.identity.w |= TruncatedSuffix; };
+        $if(p.compact != 0u) {
+            // Reprojection only needs motion. The final wavelet pass only
+            // needs RGB factors. Keep each half pair contiguous across lanes.
+            Float4 df = clamp(guide.diffuse_factor, -65504.f, 65504.f);
+            Float4 sf = clamp(guide.specular_factor, -65504.f, 65504.f);
+            Uint2 a = encode_fp16(make_float4(df.xyz(), sf.x));
+            Uint2 b = encode_fp16(make_float4(sf.yz(), df.w, sf.w));
+            p.factors.write(i, a.x);
+            p.factors.write(n + i, a.y);
+            p.factors.write(2u * n + i, b.x);
+            p.factors.write(3u * n + i, b.y);
+            Uint4 attributes = pack_attributes(guide.identity, guide.normal_roughness);
+            p.spatial.write(i, make_uint2(attributes.w, as<uint>(guide.position.w)));
+            attributes.w = pack_previous_normal(unpack_normal(attributes));
+            p.geometry.write(2u * n + i, as<float4>(attributes));
+        } $else {
+            p.output.write(i, guide.position);
+            p.output.write(2u * n + i, guide.normal_roughness);
+            p.output.write(6u * n + i, as<float4>(guide.identity));
+            p.output.write(3u * n + i, guide.diffuse_factor);
+            p.output.write(4u * n + i, guide.specular_factor);
+        };
+        Float4 diffuse = p.diffuse.read(i), specular = p.specular.read(i);
+        // A rare, high-energy refracted sample can spread through both
+        // temporal moments and the spatial filter. Limit only isolated peaks
+        // before demodulation, retaining the lobe ratio and both hit distances.
+        $if(restir_gi::prefix_has_transmission(branch)) {
+            Float peak = 0.f;
+            Uint support = 0u;
+            Int2 pixel = make_int2(dispatch_idx().xy());
+            Uint2 size = dispatch_dim().xy();
+            for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+                if (!x && !y) continue;
+                Int2 pos = pixel + make_int2(x, y);
+                $if(inside(pos, size)) {
+                    Uint tap = pixel_index(pos, size);
+                    Uint4 other = restir_gi::unpack_prefix_header(p.headers.read(tap));
+                    $if(other[p.plane] == branch) {
+                        Float l = luminance(p.diffuse.read(tap).xyz() + p.specular.read(tap).xyz());
+                        peak = max(peak, l);
+                        support += cast<uint>(l > 0.f);
+                    };
+                };
+            }
+            Float l = luminance(diffuse.xyz() + specular.xyz());
+            Float limit = select(sparse_suffix, 12.f, 4.f) * peak;
+            $if(support >= 4u && l > limit) {
+                Float scale = limit / l;
+                diffuse.xyz() *= scale;
+                specular.xyz() *= scale;
+            };
+        };
+        Float4 d = pack_signal(diffuse, guide.diffuse_factor.xyz());
+        Float4 s = pack_signal(specular, guide.specular_factor.xyz());
+        $if(p.compact != 0u) {
+            p.noisy_d.write(i, encode_fp16(d)); p.noisy_s.write(i, encode_fp16(s));
+        } $else {
+            p.packed_diffuse.write(i, d); p.packed_specular.write(i, s);
+        };
+    };
+    prepare_prefix_ = device().compile(prefix, "RELAX-PrepareReSTIR");
     Kernel publish = [](Var<PublishParam> p) {
         Uint i = dispatch_id();
         p.direct.write(i, make_RadType4(p.diffuse.read(i).xyz() + p.bypass.read(i).xyz(), 1.f));
         p.indirect.write(i, make_RadType4(p.specular.read(i).xyz(), 1.f));
     };
     publish_ = device().compile(publish, "RELAX-PublishPT");
+    // Neighboring pixels may split the same first interface into different
+    // planes. Resolve residual outliers only after summing those planes.
+    Kernel resolve = [](BufferVar<float4> color, BufferVar<uint2> headers, BufferVar<float4> output) {
+        ocarina::configure_block(16u, 8u);
+        Uint i = dispatch_id();
+        Float3 c = color.read(i).xyz();
+        $if((headers.read(i).x & restir_gi::PrefixTransmissionBit) != 0u) {
+            Int2 pixel = make_int2(dispatch_idx().xy());
+            Uint2 size = dispatch_dim().xy();
+            Float3 sum = make_float3(0.f);
+            Float mass = 0.f, low = 1e10f, high = 0.f;
+            Uint support = 0u;
+            for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+                if (!x && !y) continue;
+                Uint tap = pixel_index(pixel + make_int2(x, y), size);
+                $if((headers.read(tap).x & restir_gi::PrefixTransmissionBit) != 0u) {
+                    Float3 v = color.read(tap).xyz();
+                    Float l = luminance(v);
+                    support += 1u;
+                    low = min(low, l); high = max(high, l);
+                    Float w = (x && y ? .5f : 1.f) / (.2f + l);
+                    sum += w * v;
+                    mass += w;
+                };
+            }
+            Float l = luminance(c);
+            Float contrast = max(high, l) - min(low, l);
+            $if(support >= 4u && contrast > .02f) {
+                // Normalize in compressed luminance to bound the influence
+                // of a single bright sample. Keep flat glass unchanged.
+                Float center = 2.f / (.2f + l);
+                Float3 filtered = (sum + center * c) / (mass + center);
+                c = lerp(smooth01((contrast - .02f) / (.05f + min(low, l))), c, filtered);
+            };
+        };
+        output.write(i, make_float4(c, 1.f));
+    };
+    resolve_transmission_ = device().compile(resolve, "RELAX-ResolveTransmission");
     filter_->compile(device());
     compiled_ = true;
     record_time("CompileCPU", 0u, 0u, compile_clock.elapse_ms());
@@ -259,7 +396,8 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
         OC_ERROR("RELAX requires explicit diffuse/specular radiance and world-space hit distances");
         return ret;
     }
-    filter_->prepare(device(), input.resolution, input.layer_count);
+    const bool shared = input.prepared_reblur_prefix.size() != 0u;
+    filter_->prepare(device(), input.resolution, input.layer_count, shared);
     const auto &camera = scene().sensor();
     if (frame_ != input.frame_index || camera_revision_ != camera->external_camera_revision()) {
         if (frame_ == InvalidUI32 || frame_ + 1u != input.frame_index || fov_ != camera->fov_y() ||
@@ -270,6 +408,7 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
         camera_revision_ = camera->external_camera_revision();
         projection_revision_ = camera->external_projection_revision();
     }
+    const float unproject = 2.f * std::tan(radians(camera->fov_y()) * .5f) / static_cast<float>(input.resolution.y);
     GuideParam gp;
     gp.visibility = input.visibility.descriptor(); gp.motion = input.motion_vec.descriptor();
     gp.planes = input.stable_planes.descriptor(); gp.surfaces = input.stable_surfaces.descriptor();
@@ -279,9 +418,40 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     gp.packed_diffuse = filter_->packed_diffuse().descriptor(); gp.packed_specular = filter_->packed_specular().descriptor();
     gp.diffuse = input.lobe_signals.diffuse_radiance_hitdist.descriptor();
     gp.specular = input.lobe_signals.specular_radiance_hitdist.descriptor();
-    ret << prepare_guides_(gp).dispatch(input.resolution);
+    if (shared) {
+        PrefixParam prefix;
+        prefix.planes = input.prepared_reblur_prefix.view_as<ReSTIRGIPrefixPlane>().descriptor();
+        prefix.headers = input.prepared_reblur_headers.descriptor();
+        prefix.motion_y = input.prepared_reblur_motion_y.descriptor();
+        prefix.plane = input.layer_index;
+        const size_t pixels = size_t(input.resolution.x) * input.resolution.y;
+        prefix.factors = filter_->guide_storage().view(3u * pixels, pixels).view_as<uint>().descriptor();
+        prefix.spatial = filter_->geometry_storage().view(pixels, pixels).view_as<uint2>().descriptor();
+        prefix.geometry = filter_->geometry_storage().descriptor();
+        prefix.compact = filter_->pack_to_prepass();
+        prefix.noisy_d = filter_->prepass_diffuse().view_as<uint2>().descriptor();
+        prefix.noisy_s = filter_->prepass_specular().view_as<uint2>().descriptor();
+        prefix.output = gp.output;
+        prefix.diffuse = gp.diffuse; prefix.specular = gp.specular;
+        const bool direct_pack = prefix.compact != 0u;
+        prefix.packed_diffuse = direct_pack ? filter_->prepass_diffuse().descriptor() : gp.packed_diffuse;
+        prefix.packed_specular = direct_pack ? filter_->prepass_specular().descriptor() : gp.packed_specular;
+        ret << prepare_prefix_(prefix).dispatch(input.resolution);
+    } else {
+        ret << prepare_guides_(gp).dispatch(input.resolution);
+    }
     if (submit) { submit(ret, "PrepareGuidesAndPack"); ret.clear(); }
     FilterParam p;
+    p.shared_planes = shared;
+    p.compose = shared && input.allow_fused_composition;
+    const bool resolve = p.compose && filter_->pack_to_prepass() && filter_->settings.atrous_iterations == 2u && !filter_->settings.anti_firefly;
+    if (p.compose) {
+        // Column zero is spare while compact guides use the geometry buffer.
+        p.composite = resolve ? filter_->guide_storage().view(0u, size_t(input.resolution.x) * input.resolution.y).descriptor()
+                              : frame_buffer().rt_buffer().view().descriptor();
+        p.base_radiance = input.layer_index == 0u ? input.prepared_reblur_bypass.descriptor() : p.composite;
+    }
+    input.composed_lobe_output = p.compose && input.layer_index + 1u == input.layer_count;
     p.frame = input.frame_index; p.history_valid = input.frame_index != 0u;
     p.raw_diffuse = gp.diffuse; p.raw_specular = gp.specular;
     p.output_diffuse = input.lobe_signals.output_diffuse.descriptor();
@@ -289,13 +459,25 @@ CommandBatch ReLAX::dispatch(RealTimeDenoiseInput &input) noexcept {
     p.camera = input.camera_pos; p.prev_camera = input.prev_camera_pos;
     p.world_to_raster = current_raster_; p.prev_world_to_raster = previous_raster_;
     p.prev_world_to_view = previous_view_;
+    auto basis = camera->host_c2w();
+    if ((current_raster_ * make_float4(camera->right(), 0.f)).x < 0.f) basis[0] *= -1.f;
+    basis[1] *= -1.f;
+    p.world_to_ray = transpose(basis);
+    p.prev_ray_to_world = inverse(previous_view_);
+    if ((previous_raster_ * make_float4(p.prev_ray_to_world[0].xyz(), 0.f)).x < 0.f)
+        p.prev_ray_to_world[0] *= -1.f;
     double dt = pipeline()->frame_delta_ms();
     if (!std::isfinite(dt) || dt <= 0.0) dt = 1000.0 / 60.0;
     p.framerate_scale = std::clamp(16.66f / static_cast<float>(dt), .25f, 4.f);
     const auto phase = std::ldexp(float(denoiser::phase_bits(input.frame_index)), -24);
     p.rotator = denoiser::rotation_columns(denoiser::quarter_turn(phase + .5f));
-    p.unproject = 2.f * std::tan(radians(camera->fov_y()) * .5f) / static_cast<float>(input.resolution.y);
+    p.unproject = unproject;
     ret << filter_->dispatch(p, input.layer_index, submit, true);
+    if (resolve && input.composed_lobe_output) {
+        ret << resolve_transmission_(filter_->guide_storage(), input.prepared_reblur_headers,
+                                     frame_buffer().rt_buffer().view()).dispatch(input.resolution);
+        if (submit) { submit(ret, "ResolveTransmission"); ret.clear(); }
+    }
     if (input.channel_kind == RealTimeDenoiseInput::ChannelKind::DiffuseSpecular) {
         PublishParam pp;
         pp.diffuse = p.output_diffuse; pp.specular = p.output_specular;

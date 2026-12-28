@@ -34,7 +34,7 @@ def _production_helpers(source_path=None):
             end += 1
         bodies.append(source[start:end])
     constants = "\n".join(line for line in source.splitlines()
-                          if line.startswith("constexpr uint PtPrefix"))
+                          if line.startswith(("constexpr uint PtPrefix", "constexpr uint PrefixVertexLimit ")))
     return constants + "\n" + "\n".join(bodies)
 
 
