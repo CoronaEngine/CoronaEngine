@@ -206,8 +206,8 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
 [[nodiscard]] inline ReservoirVar reuse_direct(const Context &ctx, const Uint2 &pixel, const Surface &receiver,
                                             const ReservoirVar &current, const ResolvedLight &canonical, const Uint &history_slice,
                                             const SampledWavelengths &swl, uint bias_mode, TSampler &sampler,
-                                            bool use_temporal, bool use_spatial, uint history_multiplier, const Bool &same_geometry,
-                                            const Bool &jittered) {
+                                            bool use_temporal, bool use_spatial, float spatial_radius, uint history_multiplier,
+                                            const Bool &same_geometry, const Bool &jittered) {
     ReservoirVar output = current;
     if ((!use_temporal && !use_spatial) || history_multiplier == 0u) return output;
     $if(ctx.has_history) {
@@ -248,7 +248,7 @@ inline void stream_pair(const Context &ctx, ReservoirVar &output, Float &canonic
         // One spatial neighbor from the previous frame keeps reads and writes in separate slices.
         if (use_spatial) {
             const Uint neighbor_index = cast<uint>(sampler->next_1d() * float(neighbor_count));
-            const Int2 spatial_pixel = reprojected + cast<int2>(30.f * ctx.neighbors.read(neighbor_index, false));
+            const Int2 spatial_pixel = reprojected + cast<int2>(spatial_radius * ctx.neighbors.read(neighbor_index, false));
             $if(any(spatial_pixel != temporal_pixel)) {
                 const Surface neighbor = load_surface(ctx, spatial_pixel, true);
                 $if(reuse_similar(expected, neighbor)) {

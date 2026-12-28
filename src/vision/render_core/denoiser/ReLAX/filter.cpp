@@ -102,6 +102,11 @@ CommandBatch Filter::dispatch(FilterParam p, uint layer, PassSubmit submit, bool
     // plane on the four-tap path.
     const bool moved = p.camera != p.prev_camera;
     auto &primary = moved ? temporal_moving_ : temporal_compact_;
+    if (p.compact && layer == 0u && !p.history_valid) {
+        // First dispatch prepares the active pipeline. Prepare its counterpart
+        // asynchronously so starting or stopping the camera won't stall submission.
+        (moved ? temporal_compact_ : temporal_moving_).prewarm_compute();
+    }
     auto &temporal_pass = p.compact ? (layer ? temporal_secondary_ : primary)
                                     : (p.shared_planes ? temporal_linear_ : temporal_);
     emit(temporal_pass(p).dispatch(size_), "TemporalAccumulation");

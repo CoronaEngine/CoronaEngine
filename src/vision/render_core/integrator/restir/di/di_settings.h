@@ -31,6 +31,7 @@ public:
     [[nodiscard]] bool temporal_enabled() const noexcept { return temporal_.open; }
     [[nodiscard]] uint history_limit() const noexcept { return temporal_.limit; }
     [[nodiscard]] bool spatial_enabled() const noexcept { return spatial_.open; }
+    [[nodiscard]] float spatial_radius() const noexcept { return spatial_.sampling_radius; }
     OC_MAKE_MEMBER_GETTER(stable_planes_enabled, )
     void set_stable_planes_enabled(bool enabled) noexcept { stable_planes_enabled_ = enabled; }
     [[nodiscard]] float factor() const noexcept { return open_ ? factor_ : 0.f; }

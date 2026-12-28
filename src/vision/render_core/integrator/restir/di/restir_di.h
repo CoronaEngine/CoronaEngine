@@ -346,7 +346,8 @@ class ReSTIRDI final : private Toolkit {
 
         const bool use_temporal = settings.temporal_enabled();
         const bool use_spatial = settings.spatial_enabled();
-        OC_INFO_FORMAT("ReSTIR DI reuse settings: temporal={}, spatial={}, history_limit={}", use_temporal, use_spatial, settings.history_limit());
+        OC_INFO_FORMAT("ReSTIR DI reuse settings: temporal={}, spatial={}, history_limit={}, spatial_radius={}",
+                       use_temporal, use_spatial, settings.history_limit(), settings.spatial_radius());
         Kernel reuse = [&](Uint frame, Uint3 slices, Uint history) {
             Function::current()->require_ray_query_compute_workgroups();
             sampler->load_data();
@@ -370,8 +371,8 @@ class ReSTIRDI final : private Toolkit {
                 };
                 const auto swl = spec->sample_wavelength(sampler);
                 reservoir = restir_di::reuse_direct(ctx, pixel, surface, candidate, canonical, slices.y, swl, bias_mode, sampler,
-                                                     use_temporal, use_spatial, settings.history_limit(), (history & same_geometry_bit) != 0u,
-                                                     (history & jitter_bit) != 0u);
+                                                     use_temporal, use_spatial, settings.spatial_radius(), settings.history_limit(),
+                                                     (history & same_geometry_bit) != 0u, (history & jitter_bit) != 0u);
             };
             restir_di::store_reservoir(ctx, pixel, slices.z, reservoir);
         };
