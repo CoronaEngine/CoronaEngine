@@ -333,17 +333,7 @@ bool VisionSkinningBridge::sync_geometry(::vision::Pipeline& pipeline, bool tran
                 (upload_layout && instance->mesh()->deformed_bounds())) instance->init_aabb();
             if (instance->visible()) bounds.extend(instance->aabb);
         });
-        // Infinite-light kernels capture the scene bounds. A loose group bound
-        // keeps those kernels valid across small movements. BLAS and TLAS still
-        // use the current vertices and transforms for every changed pose.
-        if (visibility_changed) {
-            group->aabb = bounds;
-        } else if (!bounds.empty() && !group->aabb.contains(bounds)) {
-            const float margin = bounds.radius() * 0.125f;
-            group->aabb = bounds;
-            group->aabb.lower -= make_float3(margin);
-            group->aabb.upper += make_float3(margin);
-        }
+        group->aabb = bounds;
     }
     pipeline.refresh_world_bounds_dependents();
     if (visibility_changed) {

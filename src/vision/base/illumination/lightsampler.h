@@ -54,6 +54,7 @@ public:
     void set_light_manager(LightManager *lm) noexcept { light_manager_ = lm; }
     virtual void prepare(GpuBindlessArray &bindless_array, Device &device) noexcept;
     void prepare() noexcept override;
+    virtual void update_world_radius(Stream &) noexcept {}
     void update_device_data() const noexcept;
     template<typename... Args>
     void set_mode(Args &&...args) noexcept { lights().set_mode(OC_FORWARD(args)...); }

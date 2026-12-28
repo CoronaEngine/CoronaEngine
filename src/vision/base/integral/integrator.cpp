@@ -391,7 +391,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
             auto &capture = *hc.path_capture;
             Uint relative_bounce = bounces - capture.signal_bounce;
             $if(relative_bounce == 1u || (relative_bounce > 1u && relative_bounce <= 3u && capture.signal_delta_only)) {
-                Float segment = capture.native_signal_miss ? Float{50000.f} : Float{scene().world_diameter()};
+                Float segment = capture.native_signal_miss ? Float{50000.f} : scene().device_world_diameter();
                 if (capture.reuse_signal_distance) {
                     // Hit distance is recorded after the ordinary interaction
                     // reconstruction below, before any hit emission observer.
@@ -414,7 +414,7 @@ Float3 IlluminationIntegrator::Li(RayState rs, Float scatter_pdf, const Uint &ma
             // Accumulate hit distance starting after the primary
             // scatter, then allow a delta-only entry/exit pair (at most 3 segments).
             $if(bounces == 1u || (bounces > 1u && bounces <= 3u && delta_only)) {
-                Float segment_distance = scene().world_diameter();
+                Float segment_distance = scene().device_world_diameter();
                 $if(hit->is_hit()) {
                     if (hc.work_counters) hc.work_counters->trace.z += 1u;
                     auto endpoint = geometry.compute_surface_interaction(hit, rs.ray);

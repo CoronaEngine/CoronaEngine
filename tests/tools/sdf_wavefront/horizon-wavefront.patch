@@ -1,0 +1,219 @@
+diff --git a/src/generator/slang/slang_compiler.cpp b/src/generator/slang/slang_compiler.cpp
+--- a/src/generator/slang/slang_compiler.cpp
++++ b/src/generator/slang/slang_compiler.cpp
+@@ -1,3 +1,10 @@
++#include <fstream>
++#include <cstdlib>
++#include <atomic>
++#include <vector>
++#include <cstdint>
++std::vector<std::vector<uint32_t>> slices139;
++std::atomic<bool> ready139{false};
+ #include "slang_compiler.h"
+ #include "software_trace_config.h"
+ #include "spirv_target.h"
+@@ -665,6 +672,48 @@
+             if (compute_files_.size() >= 64u) compute_files_.clear();
+             compute_files_.emplace(identity, name);
+         }
++        if(body.find("ReSTIR GI shared PT initial candidates")!=string::npos && std::getenv("STAGES139")){
++            auto root139=fs::path(std::getenv("STAGES139"));
++            auto read139=[&](const auto& path){
++                std::ifstream f(path,std::ios::binary);
++                std::string s((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
++                s.erase(std::remove(s.begin(),s.end(),'\r'),s.end());
++                return s;
++            };
++            auto expected139=read139(root139/"expected.slang");
++            auto actual139=source;
++            actual139.erase(std::remove(actual139.begin(),actual139.end(),'\r'),actual139.end());
++            if(actual139!=expected139) {
++                std::ofstream f(root139/"received.slang",std::ios::binary);
++                f<<actual139;f.close();
++                std::fprintf(stderr,"DIFF139 unexpected source %zu %zu\n",actual139.size(),expected139.size());
++                std::fflush(stderr); std::exit(52);
++            }
++            if(!ready139){
++                slices139.push_back(spirv);
++                for(int k=0;k<std::atoi(std::getenv("COUNT139"));k++){
++                    auto inp=read139(root139/("stage"+std::to_string(k)+".slang"));
++                    auto tag=ocarina::format("part139_{}_{:x}",k,hash64(inp,builtins));
++                    auto cache139=cache_dir/(tag+".spv");
++                    auto words=read_spirv(cache139);
++                    if(words.empty()){
++                        Slang::ComPtr<slang::ISession> session139;
++                        session139.attach(acquire_session(mode,libraries));
++                        Slang::ComPtr<slang::IBlob> diagnostics;
++                        Slang::ComPtr<slang::IModule> item;
++                        item=session139->loadModuleFromSourceString(tag.c_str(),nullptr,inp.c_str(),diagnostics.writeRef());
++                        report_diagnostics(diagnostics.get());
++                        OC_ERROR_IF(!item,"Invalid part ",tag);
++                        words=compile_entry(session139.get(),item.get(),stage,!libraries.empty());
++                        finalize_spirv(words,mode,controls,!libraries.empty());
++                        write_cache_file(cache139,words.data(),words.size()*sizeof(uint32_t));
++                    }
++                    std::fprintf(stderr,"MODULE139 %d %s %zu\n",k,tag.c_str(),words.size());
++                    slices139.push_back(std::move(words));
++                }
++                ready139.store(true);
++            }
++        }
+         program.modules.push_back({stage.stage, stage.entry, std::move(spirv)});
+     }
+     return program;
+diff --git a/src/dsl/arguments/software_dynamic.cpp b/src/dsl/arguments/software_dynamic.cpp
+--- a/src/dsl/arguments/software_dynamic.cpp
++++ b/src/dsl/arguments/software_dynamic.cpp
+@@ -16,13 +16,14 @@
+ struct SceneTable {
+     uint64_t background, coarse;
+     uint32_t count, slot_offset, slot_count, pad;
++    uint64_t capture; uint32_t width, num;
+ };
+ struct Instance {
+     uint64_t grid;
+     uint32_t instance, byte_offset;
+     float rows[12];
+ };
+-static_assert(sizeof(SceneTable) == 32 && sizeof(Instance) == 64);
++static_assert(sizeof(SceneTable) == 48 && sizeof(Instance) == 64);
+
+ struct GridPush {
+     uint64_t vertices, indices, grid;
+@@ -274,6 +275,11 @@
+     return results;
+ }
+
++static HardwareBuffer* results139;
++static uint32_t captureWidth,captureSamples;
++extern "C" __declspec(dllexport) void diagnostic139(HardwareBuffer* values, uint32_t w,uint32_t n){
++    results139=values; captureWidth=w; captureSamples=n;
++}
+ struct GridBinding {
+     MemoryBlock background;
+     std::vector<Instance> records;
+@@ -289,13 +295,15 @@
+         const auto bytes = checked_dimension(sizeof(SceneTable) + sizeof(Instance) * records.size());
+         const auto parts = checked_dimension(bytes + sizeof(uint32_t) * slots.size());
+         const auto table = params.allocate(1, checked_dimension(parts + sizeof(FieldRange) * ranges.size()));
+-        const SceneTable header{0, 0, checked_dimension(records.size()), bytes, checked_dimension(slots.size())};
++        const SceneTable header{0,0,checked_dimension(records.size()),bytes,checked_dimension(slots.size()),0,0,captureWidth,captureSamples};
+         std::memcpy(params.arguments.data() + table, &header, sizeof(header));
+         if (!slots.empty())
+             std::memcpy(params.arguments.data() + table + bytes, slots.data(), sizeof(uint32_t) * slots.size());
+         if (!ranges.empty())
+             std::memcpy(params.arguments.data() + table + parts, ranges.data(), sizeof(FieldRange) * ranges.size());
+         params.pointers.push_back({target, offset, table});
++        if(results139)
++            params.bindings.push_back({results139->storeReadWriteDescriptor(), Target::Arguments,table+uint32_t(offsetof(SceneTable,capture))});
+         if (coarse)
+             params.bindings.push_back({coarse.storeReadDescriptor(), Target::Arguments,
+                                        table + uint32_t(offsetof(SceneTable, coarse))});
+diff --git a/src/HardwareWrapper/PipelineVulkan/ComputePipeline.cpp b/src/HardwareWrapper/PipelineVulkan/ComputePipeline.cpp
+--- a/src/HardwareWrapper/PipelineVulkan/ComputePipeline.cpp
++++ b/src/HardwareWrapper/PipelineVulkan/ComputePipeline.cpp
+@@ -1,5 +1,17 @@
+ #include "ComputePipeline.h"
+ #include <algorithm>
++#include <vector>
++#include <cstdio>
++#include <cstdlib>
++#include <atomic>
++extern std::vector<std::vector<uint32_t>> slices139;
++extern std::atomic<bool> ready139;
++static std::atomic<VkPipeline> trigger139{VK_NULL_HANDLE};
++static std::vector<VkPipeline> kernels139;
++static thread_local const std::vector<uint32_t>* alternate139=nullptr;
++static std::atomic<int> select139{1};
++extern "C" __declspec(dllexport) void switch139(int x){select139.store(x);}
++
+
+ #include "HardwareWrapper/HardwareUtilsVulkan.h"
+ #include "HardwareWrapper/HardwareVulkan/ResourceManager.h"
+@@ -156,6 +168,11 @@
+
+     if (device != VK_NULL_HANDLE)
+     {
++        if(pipeline!=VK_NULL_HANDLE && pipeline==trigger139.load()){
++            trigger139.store(VK_NULL_HANDLE);
++            for(auto p:kernels139) vkDestroyPipeline(device,p,nullptr);
++            kernels139.clear();
++        }
+         if (coveragePipeline) vkDestroyPipeline(device, coveragePipeline, nullptr);
+         if (pipeline != VK_NULL_HANDLE)
+         {
+@@ -231,6 +248,19 @@
+
+     // 创建计算管线
+     pipeline = createVariant(false);
++    if(ready139.load() && slices139[0]==shader.spirv){
++        if(trigger139.load()!=VK_NULL_HANDLE)std::exit(72);
++        for(size_t i=1;i<slices139.size();i++){
++            std::fprintf(stderr,"BUILD139 %zu %zu\n",i,slices139[i].size());std::fflush(stderr);
++            alternate139=&slices139[i];
++            auto part139=createVariant(false);
++            std::fprintf(stderr,"BUILT139 %zu\n",i);std::fflush(stderr);
++            kernels139.push_back(part139);
++            alternate139=nullptr;
++        }
++        std::fprintf(stderr,"PLAN139 %zu\n",kernels139.size());std::fflush(stderr);
++        trigger139.store(pipeline);
++    }
+ }
+
+ VkPipeline ComputePipelineVulkan::selectPipeline(bool coverage)
+@@ -261,9 +291,12 @@
+     pipelineInfo.stage = shaderStageInfo;
+     pipelineInfo.layout = pipelineLayout;
+
+-    pipelineInfo.stage.module = mainDevice->resourceManager.createShaderModule(shader.spirv);
++    if(alternate139){std::fprintf(stderr,"COMPILING139 %zu %08x\n",alternate139->size(),alternate139->at(0));std::fflush(stderr);}
++    pipelineInfo.stage.module = mainDevice->resourceManager.createShaderModule(alternate139?*alternate139:shader.spirv);
++    if(alternate139){std::fprintf(stderr,"MODULEOK139\n");std::fflush(stderr);}
+     VkPipeline variant = VK_NULL_HANDLE;
+     const auto result = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &variant);
++    if(alternate139){std::fprintf(stderr,"CREATEOK139 %d\n",(int)result);std::fflush(stderr);}
+     vkDestroyShaderModule(device, pipelineInfo.stage.module, nullptr);
+     coronaHardwareCheck(result);
+     return variant;
+@@ -302,5 +335,18 @@
+     if (!pushConstant.empty())
+         vkCmdPushConstants(commandBuffer, backend->pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT,
+                            0, static_cast<uint32_t>(pushConstant.size()), pushConstant.data());
+-    vkCmdDispatch(commandBuffer, groupCount.x, groupCount.y, groupCount.z);
+-}
++    if(pipeline==trigger139.load() && select139.load()!=0) {
++        if(coverage||groupCount.z!=1u||kernels139.size()<3)std::exit(73);
++        auto run139=[&](size_t i) {
++            vkCmdBindPipeline(commandBuffer,VK_PIPELINE_BIND_POINT_COMPUTE,kernels139[i]);
++            vkCmdDispatch(commandBuffer,groupCount.x,groupCount.y,1u);
++            VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
++            barrier.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
++            barrier.dstAccessMask=VK_ACCESS_SHADER_WRITE_BIT|VK_ACCESS_SHADER_READ_BIT;
++            vkCmdPipelineBarrier(commandBuffer,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,0,1,&barrier,0,nullptr,0,nullptr);
++        };
++        run139(0);
++        for(int n=0;n<std::atoi(std::getenv("DEPTH139"));n++)for(size_t i=1;i+1<kernels139.size();i++)run139(i);
++        run139(kernels139.size()-1);
++    }else vkCmdDispatch(commandBuffer, groupCount.x, groupCount.y, groupCount.z);
++}
+diff --git a/src/generator/slang/builtin/slang/slang_dynamic_grid.slang b/src/generator/slang/builtin/slang/slang_dynamic_grid.slang
+--- a/src/generator/slang/builtin/slang/slang_dynamic_grid.slang
++++ b/src/generator/slang/builtin/slang/slang_dynamic_grid.slang
+@@ -3,6 +3,7 @@
+ struct OCGridScene {
+     uint64_t background, coarse;
+     uint count, slotOffset, slotCount, pad;
++    uint64_t tab139;uint width139,n139;
+ };
+ struct OCGridInstance {
+     uint64_t grid;
+@@ -362,7 +363,7 @@
+     // An opaque background already decides the visibility of a shadow ray.
+     if (shadow && hit.inst_id != 0xffffffffu) return hit;
+     if (scene.count != 0u) {
+-        OCGridInstance* instances = (OCGridInstance*)(handle + 32u);
++        OCGridInstance* instances = (OCGridInstance*)(handle + 48u);
+         float closest = hit.inst_id == 0xffffffffu ? ray.dir_max.w : distance;
+         [loop] for (uint group = 0u; group < scene.count; group += 32u) {
+             uint mask;
