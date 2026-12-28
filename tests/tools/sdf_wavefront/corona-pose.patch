@@ -1,0 +1,103 @@
+diff --git a/src/systems/mechanics/gpu_skinning.cpp b/src/systems/mechanics/gpu_skinning.cpp
+--- a/src/systems/mechanics/gpu_skinning.cpp
++++ b/src/systems/mechanics/gpu_skinning.cpp
+@@ -13,6 +13,14 @@
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <utility>
++#include <chrono>
++#include <cstdio>
++extern double t139[12];
++extern int fuse139;
++extern HardwareExecutor::TimestampPool *work139;
++extern HardwareExecutor::TimestampPool *conv139;
++inline double clock139(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}
++
+
+ namespace Corona::Systems {
+ namespace {
+@@ -462,6 +470,7 @@
+     std::vector<std::array<float, kBoundsFloats>> reduced;
+     if (has_commands) {
+         HardwareExecutor stream;
++        if(work139)stream<<work139->write(0);
+         std::vector<SkinDispatch> dispatches;
+         if (has_skin) {
+             std::vector<Matrix> finals;
+@@ -610,12 +619,13 @@
+         try {
+             {
+                 GpuPerformance::OperationScope timing{GpuPerformance::Operation::Commit};
+-                stream.commit();
++                if(work139)stream<<work139->write(1);
++                t139[0]=clock139(); stream.commit(); t139[1]=clock139();
+             }
+             ++impl_->submissions;
+             {
+                 GpuPerformance::OperationScope timing{GpuPerformance::Operation::Wait};
+-                stream.wait();
++                stream.wait(); t139[2]=clock139();
+             }
+             impl_->completion_unknown = false;
+         } catch (const std::exception& error) {
+diff --git a/src/systems/optics/vision/vision_skinning_bridge.cpp b/src/systems/optics/vision/vision_skinning_bridge.cpp
+--- a/src/systems/optics/vision/vision_skinning_bridge.cpp
++++ b/src/systems/optics/vision/vision_skinning_bridge.cpp
+@@ -13,6 +13,14 @@
+ #include <optional>
+ #include <stdexcept>
+ #include <unordered_map>
++#include <chrono>
++#include <cstdio>
++extern double t139[12];
++extern int fuse139;
++extern HardwareExecutor::TimestampPool *work139;
++extern HardwareExecutor::TimestampPool *conv139;
++inline double clock139(){return std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();}
++
+
+ namespace Corona::Systems::Vision {
+
+@@ -226,10 +234,13 @@
+     if (!convert && lock.owns_lock()) lock.unlock();
+     const bool instances_changed = transforms_changed || visibility_changed;
+     if (updates.empty() && restore_bind_pose.empty() && !instances_changed && !upload_layout) return false;
++    t139[3]=clock139();
+     pipeline.activate_global_context();
+     auto& stream = pipeline.stream();
+     // Finish trace users before overwriting instance/vertex buffers or replacing a BLAS.
+     stream << synchronize() << commit();
++    t139[4]=clock139();
++    if(convert && conv139)stream<<conv139->write(0);
+     auto& scene = pipeline.scene();
+     vector<bool> dirty_meshes;
+     if (upload_layout || !updates.empty() || !restore_bind_pose.empty())
+@@ -274,8 +285,13 @@
+         } catch (...) {
+             failure = std::current_exception();
+         }
+-        stream << synchronize() << commit();
+-        lock.unlock();
++        if(conv139)stream<<conv139->write(1);
++        t139[5]=clock139();
++        if(!fuse139 || upload_layout || !device.software_trace() || failure) {
++            stream << synchronize() << commit();
++            lock.unlock();
++        }
++        t139[6]=clock139();
+         if (failure) std::rethrow_exception(failure);
+     }
+     for (const auto* binding : restore_bind_pose) {
+@@ -302,7 +318,11 @@
+             }
+         }
+         ::vision::sdf::PoseScope scope{poses};
+-        scene.geometry().update_dynamic_geometry(stream, dirty_meshes, changed);
++        t139[7]=clock139();
++        try {scene.geometry().update_dynamic_geometry(stream, dirty_meshes, changed);}
++        catch (...) {if(lock.owns_lock())stream<<synchronize()<<commit();throw;}
++        t139[8]=clock139();
++        if(lock.owns_lock())lock.unlock();
+     };
+     if (!upload_layout) publish(instances_changed);
+     for (const auto& update : updates) {

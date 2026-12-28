@@ -1,0 +1,123 @@
+diff --git a/src/generator/slang/builtin/slang/slang_build_grid.slang b/src/generator/slang/builtin/slang/slang_build_grid.slang
+--- a/src/generator/slang/builtin/slang/slang_build_grid.slang
++++ b/src/generator/slang/builtin/slang/slang_build_grid.slang
+@@ -309,6 +309,37 @@
+     return dot(v, v);
+ }
+
++
++static const uint slots139=256u;
++groupshared uint owner139[slots139];
++groupshared uint first139[slots139];
++groupshared uint next139[slots139];
++void publish139(uint* words,uint offset,uint base2,uint brick,uint3 cell,uint record,uint runner) {
++    uint page = offset + brick * 64u;
++    // A prior equal value means another lane in this workgroup will
++    // publish the directory entry. Hash collisions only repeat that OR.
++    uint prior;
++    InterlockedExchange(publishedPages[brick & 127u], page, prior);
++    if (prior != page) InterlockedOr(words[16u + brick], page);
++    uint slot = (cell.x & 3u) + 4u*(cell.y & 3u) + 16u*(cell.z & 3u);
++    uint old;
++    InterlockedMax(words[page + slot], record, old);
++    // The atomic loser is either this sample or the displaced winner.
++    // Each distinct non-winner enters the same reduction regardless of
++    // splat order. A retained page may see its original winner again.
++    uint other = max(runner, old == record ? 0u : min(old, record));
++    uint rank = other >> 25u;
++    if (rank < 79u) return; // second layer only within 0.75 cells
++    // Fold the 4^3 brick onto 16 lanes. Every axis-aligned slice is
++    // injective. The z tag disambiguates the four possible source cells.
++    // Preserve the original 1/64-cell magnitude and 24-bit owner. Its
++    // sign comes from the stored gradient at the chosen cell center.
++    uint2 key = (cell.xy ^ cell.zz) & 3u;
++    uint address = base2 + brick * 16u + key.x + 4u * key.y;
++    uint second = ((rank - 64u) << 26u) | (((other >> 1u) & 0xffffffu) << 2u) | (cell.z & 3u);
++    InterlockedMax(words[address], second, old);
++    if (old == 0u) InterlockedOr(words[16u + brick], 0x80000000u);
++}
+ void splat(uint* words, Field field, Seed s, uint id, uint3 cell) {
+     float3 p = float3(cell) - s.a;
+     float height = dot(p, s.normal);
+@@ -333,33 +364,22 @@
+     // addresses let small and wide splats publish the same page without
+     // allocating, clearing, or waiting for another thread.
+     uint brick = bpos.x + dims.x * (bpos.y + dims.y * bpos.z);
+-    uint page = field.offset + brick * 64u;
+-    // A prior equal value means another lane in this workgroup will
+-    // publish the directory entry. Hash collisions only repeat that OR.
+-    uint prior;
+-    InterlockedExchange(publishedPages[brick & 127u], page, prior);
+-    if (prior != page) InterlockedOr(words[16u + brick], page);
+-    uint slot = (cell.x & 3u) + 4u*(cell.y & 3u) + 16u*(cell.z & 3u);
+-    uint old;
+-    InterlockedMax(words[page + slot], record, old);
+-    // The atomic loser is either this sample or the displaced winner.
+-    // Each distinct non-winner enters the same reduction regardless of
+-    // splat order. A retained page may see its original winner again.
+-    if (old == 0u || old == record) return;
+-    uint other = min(old, record);
+-    uint rank = other >> 25u;
+-    if (rank < 79u) return; // second layer only within 0.75 cells
+-    // Fold the 4^3 brick onto 16 lanes. Every axis-aligned slice is
+-    // injective. The z tag disambiguates the four possible source cells.
+-    // Preserve the original 1/64-cell magnitude and 24-bit owner. Its
+-    // sign comes from the stored gradient at the chosen cell center.
+-    uint2 key = (cell.xy ^ cell.zz) & 3u;
+-    uint address = field.layers + brick * 16u + key.x + 4u * key.y;
+-    uint second = ((rank - 64u) << 26u) | (((other >> 1u) & 0xffffffu) << 2u) | (cell.z & 3u);
+-    InterlockedMax(words[address], second, old);
+-    if (old == 0u) InterlockedOr(words[16u + brick], 0x80000000u);
+-}
+-
++
++    if(pc.passIndex==1u){
++        uint slot=(cell.x&3u)|((cell.y&3u)<<2u)|((cell.z&3u)<<4u);
++        uint addr=(brick<<6u)|slot;
++        uint bank=(addr^(addr>>8u)^(addr>>15u))&(slots139-1u);
++        uint prior;
++        InterlockedCompareExchange(owner139[bank],0xffffffffu,addr,prior);
++        if(prior==0xffffffffu||prior==addr){
++            uint old;
++            InterlockedMax(first139[bank],record,old);
++            if(old!=0u&&old!=record)InterlockedMax(next139[bank],min(old,record));
++            return;
++        }
++    }
++    publish139(words,field.offset,field.layers,brick,cell,record,0u);
++}
+ // A single thread usually touches only a handful of samples. Large faces
+ // are queued once for group-parallel processing in the next dispatch.
+ void seedFace(BuildGrid job, uint id, uint* words, uint* queue) {
+@@ -396,7 +416,7 @@
+     uint3 first = uint3(max(0.f, ceil(lo - band)));
+     uint3 last = uint3(min(float3(field.dims - 1u), floor(hi + band)));
+     uint3 width = last - first + 1u;
+-    if (width.x * width.y * width.z > 128u) {
++    if (width.x * width.y * width.z > 96u) {
+         if (job.passIndex != 0u) {
+             storeAligned<16>(rows, float4(vertex, 0.f));
+             storeAligned<16>(rows + 1u, float4(b, 0.f));
+@@ -560,9 +580,22 @@
+     }
+     uint* queue = words + job.triangles + (job.passIndex != 0u ? 13u : 12u) * job.total;
+     publishedPages[lane] = 0u;
++    if(pc.passIndex==1u)for(uint i=lane;i<slots139;i+=128u){
++        owner139[i]=0xffffffffu;
++        first139[i]=0u;
++        next139[i]=0u;
++    }
+     GroupMemoryBarrierWithGroupSync();
+     if (pc.passIndex == 1u) {
+         if (id < job.count) seedFace(job, id, words, queue);
++        GroupMemoryBarrierWithGroupSync();
++        for(uint i=lane;i<slots139;i+=128u){
++            uint addr=owner139[i];
++            if(addr==0xffffffffu)continue;
++            uint3 cell=(uint3(addr,addr>>2u,addr>>4u)&3u);
++            uint off=pageOffset(job);
++            publish139(words,off,layerOffset(job,off),addr>>6u,cell,first139[i],next139[i]);
++        }
+     } else if (pc.passIndex == 2u) {
+         // Every non-empty job runs this pass, even with an empty wide queue.
+         // The snapshot's upper bound (words 11..13) has been consumed by
