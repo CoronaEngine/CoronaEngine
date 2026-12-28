@@ -34,17 +34,10 @@
 
 namespace Corona::Sdk {
 
-namespace {
-
-/// Short, never held across a call that waits for the DAG boundary.
-using SceneGuard = std::lock_guard<std::recursive_mutex>;
-
-using detail::operation_id;
-
 // Caller holds the scene lock. A failed event allocation must never turn an
 // accepted edit into a failed write. A gap forces lagging readers to resync.
-void changed(detail::SceneState& state, const char* kind, const std::string& guid,
-             const char* property = "", bool attributed = true) noexcept {
+void detail::changed(detail::SceneState& state, const char* kind, const std::string& guid,
+             const char* property, bool attributed) noexcept {
     ++state.change_sequence;
     ++state.revision;
     try {
@@ -55,6 +48,14 @@ void changed(detail::SceneState& state, const char* kind, const std::string& gui
         state.changes.clear();
     }
 }
+
+
+namespace {
+
+/// Short, never held across a call that waits for the DAG boundary.
+using SceneGuard = std::lock_guard<std::recursive_mutex>;
+
+using detail::operation_id;
 
 std::uint64_t next_actor_id(std::size_t index, std::uint32_t generation) {
     // index is 1-based so that a zero handle stays invalid.
@@ -836,7 +837,7 @@ Status Scene::set_active_camera(Camera camera) {
     Corona::push_scene_command(impl_->scene_handle, Corona::SceneCommandKind::SetActiveCamera,
                                record->handle);
     impl_->active_camera = record->handle;
-    ++impl_->revision;
+    changed(*impl_, "CameraChanged", {}, "active");
     return Status::Ok;
 }
 

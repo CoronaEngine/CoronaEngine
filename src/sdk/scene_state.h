@@ -124,6 +124,10 @@ struct SceneState {
 /// Caller holds the scene lock. Retires only the actor bundles owned by this scene.
 void release_scene_actors(SceneState& scene);
 
+// Caller holds the scene lock. Camera changes invalidate the active view, without an actor GUID.
+void changed(SceneState& state, const char* kind, const std::string& guid,
+             const char* property = "", bool attributed = true) noexcept;
+
 }  // namespace Corona::Sdk::detail
 
 namespace Corona::Sdk {
