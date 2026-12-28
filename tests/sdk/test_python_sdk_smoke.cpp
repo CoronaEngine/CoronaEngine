@@ -288,6 +288,7 @@ desc.visible = False
 desc.materials = [paint]
 assert desc.materials[0].metallic == 0
 tex = ce.material_texture()
+tex.resource_id = (1 << 63) + 17
 assert tex.uv == [1,0,0,0,1,0,0,0,1]
 try:
     tex.uv = [1,2]
@@ -301,6 +302,7 @@ appearance = ce.principled_desc()
 appearance.base_color = slot
 desc.appearance = appearance
 assert desc.appearance.base_color.texture.uv == tex.uv
+assert desc.appearance.base_color.texture.resource_id == (1 << 63) + 17
 desc.appearance = None
 child = second.create_actor(desc=desc)
 ce.engine.flush()

@@ -182,7 +182,7 @@ struct ModelEntry {
 EngineState engine_state();
 void request_exit();
 void flush();
-int64_t import_texture(const std::string& path);
+std::uint64_t import_texture(const std::string& path);
 uint64_t revision();
 bool scene_alive(uint32_t id);
 std::weak_ptr<SceneEntry> get_scene(int64_t id);

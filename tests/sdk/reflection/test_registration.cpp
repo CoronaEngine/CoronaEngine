@@ -83,6 +83,10 @@ int main(int argc, char** argv) try {
     existing.reset();
     check(SceneReflection::install(registry), "register scene functions");
     check(!SceneReflection::install(), "reject second scene owner");
+    const auto texture_import = registry.find_function("texture.import", {Access::Api});
+    const auto resource_id = registry.find_type("uint64", {Access::Api});
+    check(texture_import && resource_id && texture_import->return_type == resource_id->id,
+          "texture.import preserves unsigned material resource IDs");
     const auto rotation = registry.find_type("Rotation", {Access::Api});
     check(rotation && rotation->fields.size() == 3 && rotation->fields[1].name == "yaw",
           "inferred rotation keeps the SDK field names");

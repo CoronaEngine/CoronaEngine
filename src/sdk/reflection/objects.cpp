@@ -160,11 +160,10 @@ void request_exit() { Engine::instance().request_exit(); }
 
 void flush() { check(Engine::instance().flush(), "flush"); }
 
-std::int64_t import_texture(const std::string& path) {
+std::uint64_t import_texture(const std::string& path) {
     try {
-        const auto id =
-            Corona::Resource::ResourceManager::get_instance().import_sync(std::filesystem::u8path(path));
-        return static_cast<std::int64_t>(id);
+        // MaterialTexture::resource_id must receive all 64 bits, including the high bit.
+        return Corona::Resource::ResourceManager::get_instance().import_sync(std::filesystem::u8path(path));
     } catch (const std::exception& error) {
         fail(std::string("texture.import: ") + error.what());
     }
