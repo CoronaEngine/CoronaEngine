@@ -67,7 +67,7 @@ def _state(data, after=None):
     from host import mcp
     now = time.monotonic()
     presence = {a: ("online" if now - pair["seen"] < 60 else "waiting") for a, pair in _pairs.items()}
-    state = dict(revision=data["revision"], agents=data["agents"], presence=presence, mcp=mcp.enabled())
+    state = dict(revision=data["revision"], agents=data["agents"], presence=presence, mcp=mcp.status()["phase"] in ("on", "stdio"))
     if after != data["revision"]:
         state["messages"] = [{k: row[k] for k in ("id", "agent", "role", "text", "time", "status", "replyTo")
                               if k in row} for row in data["messages"]]
@@ -134,6 +134,14 @@ def chat(payload):
             operations.record(ctx, "project", "assistant.assign", {"documentId": ctx.scene_handle,
                               "objectId": message["id"]}, after={"agent": agent})
         return _state(data)
+
+
+def disconnect_agents():
+    """A stopped listener has no connected clients. Keep session-local pairing keys."""
+    with project_service.project_access():
+        for pair in _pairs.values():
+            pair["seen"] = float("-inf")
+            pair.pop("client", None)
 
 
 def paired_name(session, client_id):

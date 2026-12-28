@@ -21,12 +21,13 @@ PluginHost& process_plugin_host() {
 
 }  // namespace
 
-bool register_modules(std::string* error) {
+bool register_modules(std::string* error, bool presentation) {
     auto& registry = Reflection::runtime_registry();
     if (!Corona::Sdk::SceneReflection::install(registry)) {
         if (error) *error = "scene reflection registration failed";
         return false;
     }
+    if (!presentation) return true;
     PageBindings page;
 #if CORONA_ENABLE_CEF && CORONA_ENABLE_UI
     page.file_dialog = "editor.pick_path";

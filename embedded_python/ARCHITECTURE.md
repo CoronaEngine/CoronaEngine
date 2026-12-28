@@ -35,7 +35,7 @@ host/mcp.py → mcp_server/server.py → mcp_server/tools.py → bridge.py → h
 archive/*                          （不 import host 或 bridge：纯数据层）
 ```
 
-`mcp_server/` 是可选面：只有 `CORONA_MCP` 打开时才被 `host/mcp.py` 导入，且只经
+`mcp_server/` 是可选面：只有从工具栏或通过 `CORONA_MCP` 启用时才被 `host/mcp.py` 导入，且只经
 `bridge.py` 调动态函数，不直接碰原生模块。它不改变宿主入口，也不给 Python 加第三个入口。
 
 宿主不 import `bridge` 或 `archive`：入口只负责起停，不替调用方编排。

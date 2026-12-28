@@ -24,6 +24,14 @@ INSTRUCTIONS = (
 )
 
 
+def disconnect_clients():
+    import editor_chat
+    import editor_leases
+
+    editor_leases.cleanup(external=True)
+    editor_chat.disconnect_agents()
+
+
 def build_server() -> FastMCP:
     """Create a server with every tool from :mod:`mcp_server.tools` registered."""
     server = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS)

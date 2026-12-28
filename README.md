@@ -126,6 +126,42 @@ cmake --build --preset examples-relwithdebinfo --target corona_engine
 .venv\Scripts\python build_tools\dev.py build corona_engine
 ```
 
+## 命令行与无窗口测试
+
+在运行目录中执行以下命令。Linux 和 macOS 使用对应的宿主可执行文件名。可用参数以当前构建的 `--help` 为准。
+
+```powershell
+.\corona_engine.exe --help
+.\corona_engine.exe --version
+.\corona_engine.exe --headless --frames 120
+.\corona_engine.exe --smoke-test --frames 3
+```
+
+`--headless`（别名 `--background`）默认执行一次 SDK tick。指定 `--frames` 或 `--smoke-test` 会自动启用无窗口模式。
+原生测试只启动几何和力学系统，跳过 CEF、UI 和动态插件，不依赖 Python。底层计算仍可能使用 GPU。
+`--frames` 统计宿主调用 `Engine::tick` 的次数，不代表渲染帧数。
+`--smoke-test` 另外创建临时场景和物体，写入并核对变换，再删除物体并检查数量。不会打开或保存项目。
+
+编辑器构建还提供以下入口。
+
+```powershell
+.\corona_engine.exe --api-schema
+.\corona_engine.exe --python-expr "import CoronaEngine as ce; print(ce.engine.state().version)"
+.\corona_engine.exe --python ".\check_scene.py"
+.\corona_engine.exe --project ".\CoronaProjects\MyProject" --mcp-port 8765
+.\corona_engine.exe --mcp-status
+```
+
+- `--api-schema` 输出编辑器可见的场景反射 JSON，要求构建包含 UI 和 CEF，不启动界面。
+- `--python` 和 `--python-expr` 使用内嵌 Python 插件执行可信代码，运行完毕自动退出。可通过 `import CoronaEngine as ce` 调用反射接口。此模式不会启动编辑器、存档 RPC 或 MCP。脚本自行控制执行时长，不能与 `--frames` 或 `--smoke-test` 合用。
+- `--project` 打开带有 `project.json` 的编辑器存档。`--game DIR` 保留原有游戏启动语义。
+- `--mcp` 随编辑器启用 HTTP MCP，默认地址为 `http://127.0.0.1:8765/mcp`。`--mcp-port` 隐含 `--mcp`。从另一终端运行 `--mcp-status` 可查询本用户的实例，返回仅含 PID、传输方式、地址的 JSON 数组。查询读取本地发布记录并过滤已退出进程，不主动连接服务，也不验证服务身份。Windows 记录目录为 `%LOCALAPPDATA%\CoronaEngine\mcp\instances`。
+
+用户目录不可写时，服务改用可执行文件旁的 `logs/mcp`，此时请用同一运行目录中的程序查询。
+
+批处理返回码为 `0` 成功、`1` 运行或脚本失败、`2` 参数无效。可在仓库根目录运行
+`python tests/tools/engine_cli_smoke.py <可执行文件路径> --editor` 验证编辑器发行目录。仅检查原生命令时省略 `--editor`。
+
 ## 运行日志
 
 默认情况下，`corona_engine` 控制台显示启动与退出通知、警告和错误。

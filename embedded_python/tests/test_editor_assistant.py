@@ -18,6 +18,23 @@ def archive(tmp_path, monkeypatch):
     return project_service.operation_session()
 
 
+def test_mcp_disconnect_keeps_manual_leases(archive):
+    pytest.importorskip("fastmcp")
+    import editor_leases
+    from mcp_server.server import disconnect_clients
+
+    request = dict(session=archive.token, domain="scene", action="begin")
+    for client, source, prop in (("editor", "user", "visible"), ("agent", "external-agent", "transform")):
+        with signals.operation_scope(signals.OperationOrigin(client, source=source)):
+            editor_leases.control(dict(request, target=dict(documentId=1, objectId=3, property=prop)))
+    try:
+        disconnect_clients()
+        active = editor_leases.control(dict(session=archive.token, action="list"))
+        assert [lease["clientId"] for lease in active] == ["editor"]
+    finally:
+        editor_leases.cleanup("editor")
+
+
 def test_pairing_is_project_local_and_does_not_persist_credentials(archive):
     def chat(action, **kwargs):
         return editor_chat.chat(dict(action=action, session=archive.token, **kwargs))

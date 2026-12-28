@@ -16,7 +16,7 @@ std::optional<int> bootstrap_process(int argc, char* argv[]);
 
 /// Register the dynamic functions and engine system providers of the host.
 /// Must be called before engine.initialize().
-bool register_modules(std::string* error);
+bool register_modules(std::string* error, bool presentation = true);
 
 /// Editor and Player share the same independent HTML and UI providers.
 bool register_presentation_modules(std::string* error, PageBindings bindings = {});

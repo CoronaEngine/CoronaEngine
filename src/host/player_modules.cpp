@@ -17,12 +17,13 @@ PluginHost& process_plugin_host() {
 
 }  // namespace
 
-bool register_modules(std::string* error) {
+bool register_modules(std::string* error, bool presentation) {
     auto& registry = Reflection::runtime_registry();
     if (!Corona::Sdk::SceneReflection::install(registry)) {
         if (error) *error = "scene reflection registration failed";
         return false;
     }
+    if (!presentation) return true;
     if (!register_presentation_modules(error)) {
         Corona::Sdk::SceneReflection::uninstall();
         return false;

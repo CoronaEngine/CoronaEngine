@@ -9,6 +9,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 import logging
 import math
+import os
 import threading
 from pathlib import Path
 from typing import NamedTuple
@@ -503,7 +504,17 @@ def scene_key(bridge_scene):
 
 signals.register("project.open", lambda payload: open_project(payload["path"]))
 signals.register("project.create", lambda payload: create_project(payload))
-signals.register("project.current", lambda payload: current())
+def _startup_project(payload):
+    # Consume once, so returning to the start page does not reopen a closed project.
+    active = current()
+    if not active and payload.get("startup"):
+        path = os.environ.pop("CORONA_CLI_PROJECT", "")
+        if path:
+            return {"startupPath": path}
+    return active
+
+
+signals.register("project.current", _startup_project)
 signals.register("project.recent", lambda payload: recent_projects(payload))
 signals.register("project.save", lambda payload: save_project(metadata=payload.get("metadata")))
 signals.register("project.import", lambda payload: import_scene(payload["path"]))

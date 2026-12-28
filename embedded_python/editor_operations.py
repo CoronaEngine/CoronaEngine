@@ -192,11 +192,19 @@ def _session_info(payload):
         return None
     if payload.get("capabilities"):
         from host import mcp
-        return {"token": context.token, "mcp": mcp.enabled(), "mixedCommit": True,
+        state = mcp.status()
+        return {"token": context.token, "mcp": state["phase"] not in ("off", "error"),
+                "mcpState": state, "mixedCommit": True,
                 "journal": journal_status(context)}
     return context.token
 
 
+def _mcp(payload):
+    from host import mcp
+    return mcp.control(payload)
+
+
+signals.register("editor.mcp", _mcp)
 signals.register("editor.session", _session_info)
 signals.register("editor.record", _append)
 signals.register("editor.recent", _read)

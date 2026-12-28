@@ -180,6 +180,8 @@ class _EditorSession:
 
     @staticmethod
     def shutdown_runtime():
+        from host import mcp
+        mcp.control({"action": "stop"})
         scene_events.clear()
         if _play is not None:
             _play.shutdown()

@@ -8,6 +8,7 @@
 #include <quill/sinks/ConsoleSink.h>
 #include <utils/path_utils.h>
 #include <host/game_launch.h>
+#include <host/cli.h>
 #include <host/startup_config.h>
 
 #include <csignal>
@@ -111,15 +112,35 @@ void signal_handler(int signal) {
  */
 int main(int argc, char* argv[]) {
     if (!Corona::Host::enforce_single_process()) return EXIT_FAILURE;
+    Corona::Host::Cli::Options cli;
+    try {
+        if (!Corona::Host::Cli::parse(argc, argv, cli)) return 0;
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "CoronaEngine: %s\n", e.what());
+        return 2;
+    }
     std::string launch_error;
-    if (!Corona::GameLaunch::apply_command_line(argc, argv, launch_error)) {
+    if (cli.game && !Corona::GameLaunch::apply_command_line(argc, argv, launch_error)) {
         std::fprintf(stderr, "CoronaEngine: %s\n", launch_error.c_str());
-        return EXIT_FAILURE;
+        return 2;
     }
 
-    if (const auto exit_code = Corona::Host::bootstrap_process(argc, argv);
-        exit_code.has_value()) {
-        return *exit_code;
+#if CORONA_CLI_EDITOR && CORONA_ENABLE_CEF && CORONA_ENABLE_UI
+    if (cli.schema) {
+        try {
+            if (!Corona::Host::register_modules(&launch_error, false)) throw std::runtime_error(launch_error);
+            auto schema = Corona::Host::editor_reflection()("describe", Corona::Host::ScriptValue::object());
+            std::puts(schema.dump().c_str());
+            Corona::Host::shutdown_plugins();
+            return 0;
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "CoronaEngine schema: %s\n", e.what());
+            return 1;
+        }
+    }
+#endif
+    if (!cli.headless) {
+        if (const auto code = Corona::Host::bootstrap_process(argc, argv)) return *code;
     }
 
     // Horizon now leaves output configuration to the application.
@@ -161,7 +182,9 @@ int main(int argc, char* argv[]) {
     Corona::Startup::StartupConfig startup;
     try {
         startup = Corona::Startup::read_startup_config(
-            Corona::Startup::default_startup_config_path(), std::getenv("CORONA_SWITCH_PROFILE"));
+            cli.headless || cli.needs_plugin()
+                ? Corona::Utils::executable_directory() / "CoronaEngine.json"
+                : Corona::Startup::default_startup_config_path(), std::getenv("CORONA_SWITCH_PROFILE"));
         Corona::Startup::apply_startup_config(startup);
         CFW_LOG_INFO("[Startup] Configuration: {} ({})",
                      Corona::Utils::path_to_utf8(startup.path),
@@ -197,7 +220,10 @@ int main(int argc, char* argv[]) {
     g_engine = &engine;
 
     std::string plugin_error;
-    if (!Corona::Host::register_modules(&plugin_error) ||
+    if (cli.headless) {
+        std::erase_if(startup.plugins, [&](const auto& plugin) { return !cli.python() || plugin.name != "python"; });
+    }
+    if (!Corona::Host::register_modules(&plugin_error, !cli.headless) ||
         !Corona::Host::load_plugins(startup, &plugin_error)) {
         CFW_LOG_ERROR("[Main] Failed to register host modules or load plugins: {}", plugin_error);
         CFW_LOG_FLUSH();
@@ -211,6 +237,15 @@ int main(int argc, char* argv[]) {
     }
 
     desc.systems = Corona::Host::engine_system_mask();
+    if (cli.needs_plugin() &&
+        !(desc.systems & Corona::Sdk::kSystemScript)) {
+        std::fprintf(stderr, "CoronaEngine: this option requires the Python plugin\n");
+        Corona::Host::shutdown_plugins();
+        std::_Exit(EXIT_FAILURE);
+    }
+    if (cli.headless) {
+        desc.systems &= Corona::Sdk::kSystemMechanics | Corona::Sdk::kSystemGeometry | Corona::Sdk::kSystemScript;
+    }
 
     // 注册信号处理器
     std::signal(SIGINT, signal_handler);   // Ctrl+C
@@ -251,10 +286,20 @@ int main(int argc, char* argv[]) {
     // event-driven wakeups and presentation pacing. A headless host still
     // needs to yield and observe shutdown events.
     CFW_LOG_INFO("[Main] Starting single-process host loop");
-    while (!engine.should_exit()) {
-        engine.poll_host();
-        if (engine.should_exit()) break;
-        if (!engine.pump_ui()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+    int result = 0;
+    if (cli.headless && !cli.python()) {
+        try {
+            Corona::Host::Cli::run_native(engine, cli);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "CoronaEngine: %s\n", e.what());
+            result = 1;
+        }
+    } else {
+        while (!engine.should_exit()) {
+            engine.poll_host();
+            if (engine.should_exit()) break;
+            if (cli.headless || !engine.pump_ui()) std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
     }
 
     // ========================================
@@ -263,6 +308,15 @@ int main(int argc, char* argv[]) {
     CFW_LOG_INFO("[Main] Shutting down engine...");
 
     engine.shutdown();
+    if (cli.python()) {
+#ifdef _WIN32
+        wchar_t flag[2]{};
+        result = GetEnvironmentVariableW(L"CORONA_CLI_OK", flag, 2) == 1 && flag[0] == L'1' ? 0 : 1;
+#else
+        result = Corona::GameLaunch::environment("CORONA_CLI_OK") == "1" ? 0 : 1;
+#endif
+    }
+    std::fflush(nullptr);
     g_engine = nullptr;
     Corona::Host::shutdown_plugins();
 
@@ -282,9 +336,9 @@ int main(int argc, char* argv[]) {
     // GPU 设备须已在 engine.shutdown() 中显式释放；若驱动 I/O 已阻塞，
     // 终止请求本身不能保证 GPU 上下文立即回收。
 #if defined(_WIN32)
-    TerminateProcess(GetCurrentProcess(), 0);
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(result));
 #else
-    std::_Exit(0);
+    std::_Exit(result);
 #endif
 
     // 永远不会执行到这里，但保留以消除编译器警告

@@ -522,6 +522,14 @@ def test_signals_route_to_the_service(engine, project):
     assert unknown.value.code == "INVALID_ARGUMENT"
 
 
+def test_cli_project_path_is_only_consumed_once_on_startup(monkeypatch):
+    monkeypatch.setattr(project_service, "_project", None)
+    monkeypatch.setenv("CORONA_CLI_PROJECT", "D:/test project")
+    assert project_service._startup_project({}) is None
+    assert project_service._startup_project({"startup": True}) == {"startupPath": "D:/test project"}
+    assert project_service._startup_project({"startup": True}) is None
+
+
 def test_the_registered_signal_names_are_stable():
     # Import the same editor services as host.bootstrap so the
     # expected set does not depend on which test file pytest collected first.
@@ -532,7 +540,7 @@ def test_the_registered_signal_names_are_stable():
     import editor_package  # noqa: F401
 
     editor_names = {
-        "editor.chat", "editor.package",
+        "editor.chat", "editor.package", "editor.mcp",
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
         "project.actor_animation_get", "project.actor_animation_set",

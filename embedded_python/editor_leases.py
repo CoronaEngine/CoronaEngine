@@ -46,7 +46,7 @@ def _refresh(session=None):
     return context
 
 
-def cleanup(client=None, *, closing=False):
+def cleanup(client=None, *, closing=False, external=False):
     if not _active:
         return
     with project_service.project_access():
@@ -54,7 +54,7 @@ def cleanup(client=None, *, closing=False):
             return
         context = _refresh()
         for key, item in list(_active.items()):
-            if closing or client == item.origin.client_id:
+            if closing or client == item.origin.client_id or (external and item.origin.source == "external-agent"):
                 _event(context, _active.pop(key), "cancel")
 
 

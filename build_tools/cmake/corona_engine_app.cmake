@@ -150,6 +150,8 @@ function(corona_add_engine_app)
         corona_install_cef_runtime(corona_engine)
     endif()
     target_compile_definitions(corona_engine PRIVATE
+        CORONA_CLI_VERSION="${PROJECT_VERSION}"
+        CORONA_CLI_EDITOR=$<BOOL:${BUILD_CORONA_EDITOR}>
         CORONA_ENABLE_UI=$<BOOL:${CORONA_ENABLE_UI}>
         CORONA_ENABLE_CEF=$<BOOL:${CORONA_ENABLE_CEF}>
     )
