@@ -371,6 +371,103 @@ def test_failed_batch_rolls_back_and_does_not_log_phantom_saves(project):
     assert rows[-1]["action"] == "transaction.rollback"
 
 
+def _mixed_batch(monkeypatch):
+    from types import SimpleNamespace as NS
+    from host import native
+    actor = NS(guid="cube", name="before")
+    world = NS(actor_by_id=lambda i: actor if i == 5 else None)
+    monkeypatch.setattr(native, "require", lambda: NS(scene=NS(get=lambda _: world)))
+    return actor, dict(_document_batch(), scene=1, task_id="example", commands=[
+        dict(kind="actor.set", actor=5, guid="cube", property="name", expected="before", value="after")])
+
+
+def test_mixed_task_ownership_and_retryable_history(project, monkeypatch):
+    from mcp_server import tools
+    actor, batch = _mixed_batch(monkeypatch)
+    session = batch["session"]
+    ui = project / "ui/ui.json"
+    bp = project / "blueprints/bp-abc-123456.json"
+    old = bp.read_bytes()
+    with signals.operation_scope(signals.OperationOrigin("first", user_id="local", agent_id="A")):
+        result = tools.document_commit(**batch)
+    tx = result["transactionId"]
+    assert actor.name == "after" and result["sceneCount"] == 1
+    saved = ui.read_bytes(), bp.read_bytes()
+    rows = signals.dispatch("editor.recent", {"session": session, "transactionId": tx})
+    assert {"scene", "ui", "blueprint"} <= {row["domain"] for row in rows}
+    assert all(row["agentId"] == "A" and row["taskId"] == "example" for row in rows)
+    with signals.operation_scope(signals.OperationOrigin("second", user_id="local", agent_id="B")):
+        with pytest.raises(BridgeError):
+            tools.document_undo(session, tx)
+    with signals.operation_scope(signals.OperationOrigin("new", user_id="local", agent_id="A")):
+        actor.name = "third party"
+        with pytest.raises(BridgeError, match="已变化"):
+            tools.document_undo(session, tx)
+        assert actor.name == "third party" and (ui.read_bytes(), bp.read_bytes()) == saved
+        actor.name = "after"
+        tools.document_undo(session, tx)
+        assert not ui.exists() and bp.read_bytes() == old and actor.name == "before"
+        tools.document_undo(session, tx, redo=True)
+        assert (ui.read_bytes(), bp.read_bytes()) == saved and actor.name == "after"
+
+
+def test_mixed_task_conflict_and_stateless_ticket(project, monkeypatch):
+    from mcp_server import tools
+    actor, batch = _mixed_batch(monkeypatch)
+    session = batch["session"]
+    original = (project / "blueprints/bp-abc-123456.json").read_bytes()
+    with signals.operation_scope(signals.OperationOrigin("first", stateless=True)):
+        actor.name = "changed"
+        with pytest.raises(BridgeError, match="已变化"):
+            tools.document_commit(**batch)
+        assert not (project / "ui/ui.json").exists()
+        assert (project / "blueprints/bp-abc-123456.json").read_bytes() == original
+        actor.name = "before"
+        result = tools.document_commit(**batch)
+    tx, key = result["transactionId"], result["historyKey"]
+    with signals.operation_scope(signals.OperationOrigin("second", stateless=True)):
+        for invalid in (None, "other"):
+            with pytest.raises(BridgeError):
+                tools.document_undo(session, tx, history_key=invalid)
+        tools.document_undo(session, tx, history_key=key)
+        assert actor.name == "before"
+    assert key not in (project / "logs/operations.jsonl").read_text("utf8")
+
+
+def test_failed_transaction_preserves_intervening_file_write(project):
+    import editor_transactions
+    path = project / "external.txt"
+    path.write_bytes(b"before")
+    with pytest.raises(BridgeError) as failure:
+        with editor_transactions.transaction():
+            editor_transactions.write({path: b"ours"})
+            path.write_bytes(b"someone else")
+            raise OSError("later write failed")
+    assert failure.value.details["unrestoredFiles"] == ["external.txt"]
+    assert path.read_bytes() == b"someone else"
+
+
+def test_mixed_task_late_scene_failure_restores_documents(project, monkeypatch):
+    import editor_scene
+    from mcp_server import tools
+    actor, batch = _mixed_batch(monkeypatch)
+    bp = project / "blueprints/bp-abc-123456.json"
+    before = bp.read_bytes()
+
+    def late_failure(*args):
+        assert bp.read_bytes() != before and (project / "ui/ui.json").exists()
+        raise BridgeError("SERVICE_FAILED", "queued write rejected")
+
+    monkeypatch.setattr(editor_scene, "_apply", late_failure)
+    with signals.operation_scope(signals.OperationOrigin("agent")):
+        with pytest.raises(BridgeError, match="queued write rejected"):
+            tools.document_commit(**batch)
+    assert bp.read_bytes() == before and not (project / "ui/ui.json").exists()
+    assert actor.name == "before"
+    rows = signals.dispatch("editor.recent", {"session": batch["session"], "taskId": "example"})
+    assert [r["action"] for r in rows] == ["transaction.begin", "transaction.rollback"]
+
+
 def test_new_edit_invalidates_redo_and_reopen_invalidates_undo(project, monkeypatch):
     ui_service.save_document({"document": _document()})
     payload = {"session": ui_service.load_document()["session"]}

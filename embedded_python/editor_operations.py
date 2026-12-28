@@ -1,5 +1,6 @@
 """Shared editor journal. Only the runtime chooses the destination and origin."""
 from collections import deque
+from hashlib import sha256
 import json
 import logging
 from threading import RLock
@@ -14,6 +15,8 @@ from errors import BridgeError
 _lock = RLock()
 _recent = deque(maxlen=1000)
 _session = None
+_interrupted = []
+_persist_error = False
 _log = logging.getLogger(__name__)
 
 
@@ -25,10 +28,12 @@ def _path(root):
 
 
 def _select(session, root):
-    global _session
+    global _session, _persist_error
     if _session == session:
         return
     _recent.clear()
+    _interrupted.clear()
+    _persist_error = False
     _session = session
     # Bound reopen work independently of the age of the project. A truncated
     # first line or a partially written final record is not a valid operation.
@@ -37,6 +42,7 @@ def _select(session, root):
             size = stream.seek(0, 2)
             stream.seek(max(0, size - 2 * 1024 * 1024))
             lines = stream.read().splitlines()
+        pending = {}
         for line in lines[-_recent.maxlen:]:
             try:
                 entry = json.loads(line)
@@ -44,27 +50,54 @@ def _select(session, root):
                 continue
             if isinstance(entry, dict) and "id" in entry and "domain" in entry:
                 _recent.append(entry)
+                # Archive data is evidence only, never a source of writes or credentials.
+                tx = entry.get("transactionId")
+                if entry.get("domain") != "project" or not isinstance(tx, str):
+                    continue
+                action = entry.get("action")
+                if action == "transaction.begin":
+                    pending[tx] = entry.get("taskId")
+                elif action in ("transaction.commit", "transaction.rollback", "transaction.undo", "transaction.redo"):
+                    pending.pop(tx, None)
+        _interrupted.extend({"transactionId": tx, "taskId": task} for tx, task in pending.items())
     except FileNotFoundError:
         pass
     except (OSError, RuntimeError):
+        _persist_error = True
         _log.exception("Cannot restore recent editor operations")
 
 
+def journal_status(context):
+    with _lock:
+        _select(context.token, context.root)
+        return {"interrupted": list(_interrupted), "persistenceError": _persist_error}
+
+
 def record(context, domain, action, target, *, source="user", status="success", **details):
+    global _persist_error
     if context is None:
         return
     session, root = context.token, context.root
     origin = signals.current_origin()
     if origin and origin.source != "user":
         source = origin.source
+    agent = origin.agent_id if origin else None
+    if source == "external-agent" and not agent and origin:
+        from editor_chat import paired_name
+        agent = paired_name(session, origin.client_id)
+    if source == "user" and (action.startswith("agent.") or
+                             (origin and origin.task_id and origin.task_id.startswith(("assistant-", "edu-")))):
+        source = "builtin-ai"
+        agent = "教学助手"
     with _lock:
         _select(session, root)
         entry = dict(id=uuid4().hex, timestamp=time.time_ns() // 1_000_000,
                      domain=domain, action=action, target=target, source=source,
                      status=status, sceneId=context.scene_id,
+                     sessionId=sha256(session.encode()).hexdigest()[:32],
                      clientId=origin.client_id if origin else None,
                      userId=origin.user_id if origin else None,
-                     agentId=origin.agent_id if origin else None,
+                     agentId=agent,
                      taskId=origin.task_id if origin else None,
                      transactionId=origin.transaction_id if origin else uuid4().hex,
                      **details)
@@ -77,9 +110,15 @@ def record(context, domain, action, target, *, source="user", status="success", 
             path = _path(root)
             path.parent.mkdir(exist_ok=True)
             line = json.dumps(entry, ensure_ascii=False, allow_nan=False)
-            with path.open("a", encoding="utf-8") as stream:
-                stream.write(line + "\n")
+            # A crash may have left an incomplete JSON line. Never glue a new record to it.
+            with path.open("a+b") as stream:
+                if stream.tell():
+                    stream.seek(-1, 2)
+                    if stream.read(1) != b"\n":
+                        stream.write(b"\n")
+                stream.write((line + "\n").encode("utf-8"))
         except (OSError, ValueError, TypeError, RuntimeError):
+            _persist_error = True
             # A failed journal write must never cause a successful edit to be retried.
             _log.exception("Cannot persist editor operation")
 
@@ -130,6 +169,7 @@ def _append(payload):
     with project_service.project_access(), editor_leases.record_scope(_context(payload), payload, edits):
         for edit in edits:
             record(context, edit["domain"], edit["action"], edit["target"],
+                   status="error" if edit["action"] == "editor.error" else "success",
                    before=edit.get("before"), after=edit.get("after"), **labels)
     return True
 
@@ -152,7 +192,8 @@ def _session_info(payload):
         return None
     if payload.get("capabilities"):
         from host import mcp
-        return {"token": context.token, "mcp": mcp.enabled()}
+        return {"token": context.token, "mcp": mcp.enabled(), "mixedCommit": True,
+                "journal": journal_status(context)}
     return context.token
 
 

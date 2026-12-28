@@ -141,7 +141,7 @@ def test_bad_requests_have_coded_errors(world, fn, args):
 
 
 def test_tool_names_are_unique():
-    assert len({tool.__name__ for tool in tools.TOOLS}) == len(tools.TOOLS) == 32
+    assert len({tool.__name__ for tool in tools.TOOLS}) == len(tools.TOOLS) == 34
 
 
 def test_actor_history_is_owned_and_preserves_unrelated_changes(world, tmp_path, monkeypatch):
@@ -171,6 +171,38 @@ def test_actor_history_is_owned_and_preserves_unrelated_changes(world, tmp_path,
         tools.actor_set_visible(1, 2, False)
         tools.actor_undo(1)
         assert actor.visible
+
+
+def test_direct_stateless_undo_requires_private_key_and_recovers_after_torn_log(world, tmp_path, monkeypatch):
+    import json
+    import project_service
+    import signals
+    monkeypatch.setattr(project_service, "_project", {"root": tmp_path, "scene": 1})
+    log = tmp_path / "logs/operations.jsonl"
+    log.parent.mkdir()
+    log.write_bytes(b'{"truncated":')
+    with signals.operation_scope(signals.OperationOrigin("a", stateless=True)):
+        result = tools.actor_set_visible(1, 2, False)
+        with pytest.raises(BridgeError):
+            tools.actor_undo(1)
+    with signals.operation_scope(signals.OperationOrigin("b", stateless=True)):
+        key = result["historyKey"]
+        with pytest.raises(BridgeError):
+            tools.actor_undo(1, history_key="wrong")
+        tools.actor_undo(1, history_key=key)
+        assert world.actors[0].visible
+        tools.actor_undo(1, redo=True, history_key=key)
+        assert not world.actors[0].visible
+    raw = log.read_text("utf8")
+    token = project_service.operation_session().token
+    assert key not in raw and token not in raw
+    rows = [json.loads(line) for line in raw.splitlines()[1:]]
+    assert rows[0]["action"] == "edit.begin" and len({r["sessionId"] for r in rows}) == 1
+    project_service._project["operation_session"] = "reopened"
+    with signals.operation_scope(signals.OperationOrigin("b", stateless=True)):
+        with pytest.raises(BridgeError):
+            tools.actor_undo(1, history_key=key)
+        assert tools.edit_status(1)["recent"][0]["id"] == rows[0]["id"]
 
 
 def test_edit_lease_transactions_and_expiry(world, tmp_path, monkeypatch):

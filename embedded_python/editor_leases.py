@@ -272,28 +272,34 @@ def record_scope(context, payload, edits):
 signals.register("editor.lease", control)
 
 
+def check_actor_batch(context, scopes, keys=None):
+    """Validate reservations without starting writes; caller holds project_access."""
+    _refresh(context.token)
+    supplied = {}
+    if keys is not None:
+        if not isinstance(keys, list) or not keys or len(keys) > 32:
+            raise BridgeError("INVALID_ARGUMENT", "需要有效的编辑占用列表")
+        for key in keys:
+            item = _owned(key)
+            if item.domain != "scene" or item.target.get("kind") != "actor":
+                raise BridgeError("CONFLICT", "需要物体编辑占用")
+            supplied[(item.target["objectId"], item.target.get("property"))] = key
+    targets = {}
+    for actor, field in sorted(scopes):
+        target = {"documentId": context.scene_handle, "objectId": actor, "property": field}
+        key = supplied.get((actor, field), supplied.get((actor, None)))
+        if keys is not None and not key:
+            raise BridgeError("CONFLICT", "事务包含未申请的物体属性")
+        _check(context, "scene", target, key)
+        targets[actor, field] = (target, key)
+    return targets
+
+
 @contextmanager
 def actor_batch(context, scopes, keys=None):
     """Reserve every root field or none, under the project lock held through commit."""
     with project_service.project_access():
-        _refresh(context.token)
-        supplied = {}
-        if keys is not None:
-            if not isinstance(keys, list) or not keys or len(keys) > 32:
-                raise BridgeError("INVALID_ARGUMENT", "需要有效的编辑占用列表")
-            for key in keys:
-                item = _owned(key)
-                if item.domain != "scene" or item.target.get("kind") != "actor":
-                    raise BridgeError("CONFLICT", "需要物体编辑占用")
-                supplied[(item.target["objectId"], item.target.get("property"))] = key
-        targets = {}
-        for actor, field in sorted(scopes):
-            target = {"documentId": context.scene_handle, "objectId": actor, "property": field}
-            key = supplied.get((actor, field), supplied.get((actor, None)))
-            if keys is not None and not key:
-                raise BridgeError("CONFLICT", "事务包含未申请的物体属性")
-            _check(context, "scene", target, key)
-            targets[actor, field] = (target, key)
+        targets = check_actor_batch(context, scopes, keys)
         temporary = []
         success = False
         try:

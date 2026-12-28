@@ -192,6 +192,8 @@ def _dispatch_editor(method, params):
     import blueprint_service  # noqa: F401
     import ui_service  # noqa: F401
     import editor_operations  # noqa: F401
+    import editor_chat  # noqa: F401
+    import editor_package  # noqa: F401
     import editor_scene  # noqa: F401
     import signals
 

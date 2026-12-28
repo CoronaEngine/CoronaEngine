@@ -124,10 +124,24 @@ def _reverse(changes):
     return [replace(c, expected=c.value, value=c.expected) for c in reversed(changes)]
 
 
-def _apply(context, changes, keys, action, related=None):
+def _grouped(changes):
     grouped = {}
     for change in changes:
         grouped.setdefault(change.scope, []).append(change)
+    return grouped
+
+
+def preflight(context, changes, keys):
+    """Reject stale fields and active writers before a mixed task touches the archive."""
+    grouped = _grouped(changes)
+    editor_leases.check_actor_batch(context, grouped, keys)
+    world = native.require().scene.get(context.scene_handle)
+    for fields in grouped.values():
+        _verify(world, fields)
+
+
+def _apply(context, changes, keys, action, related=None):
+    grouped = _grouped(changes)
     target = {"documentId": context.scene_handle}
     world = native.require().scene.get(context.scene_handle)
     written = []
@@ -179,7 +193,7 @@ def _context(payload):
     if _session != context.token:
         _history.clear()
         _session = context.token
-    return context, origin, (origin.source, origin.user_id, origin.agent_id, origin.client_id)
+    return context, origin, origin.participant
 
 
 def commit(payload, keys=None):
@@ -196,7 +210,7 @@ def commit(payload, keys=None):
                               {"documentId": context.scene_handle, "objectId": task or transaction},
                               after={"count": len(changes)})
         _history[:] = [g for g in _history if not (g.owner == owner and g.undone)]
-        ticket = uuid4().hex if origin.stateless and not origin.user_id and not origin.agent_id else None
+        ticket = origin.history_ticket()
         _history.append(Group(transaction, owner, changes, ticket))
         del _history[:-100]
         return {"transactionId": transaction, "count": len(changes), "queued": True,
@@ -205,15 +219,14 @@ def commit(payload, keys=None):
 
 def history(payload, keys=None, ticket=None):
     with project_service.project_access():
-        context, origin, owner = _context(payload)
+        context, origin, _ = _context(payload)
         redo = payload.get("redo", False)
         if type(redo) is not bool:
             _invalid()
         group = next((g for g in _history if g.transaction == payload.get("transactionId")), None)
         if not group or group.undone != redo:
             raise BridgeError("CONFLICT", "场景事务已失效或撤销状态已变化")
-        if group.owner != owner and not (origin.stateless and group.ticket and ticket == group.ticket
-                                         and not origin.user_id and not origin.agent_id):
+        if not origin.can_replay(group.owner, group.ticket, ticket):
             raise BridgeError("CONFLICT", "不能撤销其他用户或 Agent 的修改")
         changes = group.changes if redo else _reverse(group.changes)
         with signals.operation_scope(replace(origin, transaction_id=uuid4().hex)):

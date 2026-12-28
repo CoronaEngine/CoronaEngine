@@ -528,8 +528,11 @@ def test_the_registered_signal_names_are_stable():
     import blueprint_service  # noqa: F401
     import ui_service  # noqa: F401
     import editor_scene  # noqa: F401
+    import editor_chat  # noqa: F401
+    import editor_package  # noqa: F401
 
     editor_names = {
+        "editor.chat", "editor.package",
         "project.close", "project.create", "project.current", "project.import",
         "project.open", "project.recent", "project.save",
         "project.actor_animation_get", "project.actor_animation_set",

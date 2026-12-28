@@ -25,6 +25,29 @@ class OperationOrigin:
     edit_id: str | None = None
     document_leases: tuple[str, ...] = ()
 
+    @property
+    def participant(self):
+        """Only trusted transport IDs grant ownership. Display aliases are never credentials."""
+        if self.source == "external-agent":
+            return (self.source, self.user_id, "agent", self.agent_id) if self.agent_id else (
+                self.source, self.user_id, "connection", self.client_id)
+        return (self.source, self.user_id, "user", self.user_id or self.client_id)
+
+    def history_ticket(self):
+        if self.source == "external-agent" and self.stateless and not self.user_id and not self.agent_id:
+            return uuid4().hex
+        return None
+
+    def can_replay(self, owner, ticket=None, supplied=None):
+        if self.client_id == "mcp-unidentified":
+            return False
+        if ticket:
+            return (self.stateless and self.source == "external-agent" and not self.user_id
+                    and not self.agent_id and isinstance(supplied, str) and supplied == ticket)
+        # Authenticated users may review and undo their own agents' tasks.
+        return self.participant == owner or bool(
+            self.source == "user" and self.user_id and self.user_id == owner[1])
+
 
 _origin = ContextVar("operation_origin", default=None)
 
