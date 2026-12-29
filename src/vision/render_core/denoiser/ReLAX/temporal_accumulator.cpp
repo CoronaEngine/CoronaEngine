@@ -300,7 +300,15 @@ static Shader<void(FilterParam)> compile_temporal_pass(Device &device, bool shar
             size_quality *= size_quality; size_quality *= size_quality;
             footprint *= lerp(saturate(size_quality), .1f, 1.f);
             Float history_length = min(surface.length + 1.f, 255.f);
-            history_length = max(1.f, history_length * sqrt(footprint));
+            Float age_support = footprint;
+            if (compact) {
+                // A sparse continuation has no stable receiver beyond the last
+                // interface. Keep its age with one quarter of a bilinear footprint
+                // on the same branch. Never restore a rejected history tap.
+                constexpr uint suffix = Transmission | TruncatedSuffix;
+                age_support = select((g.identity.w & suffix) == suffix, saturate(4.f * footprint), footprint);
+            }
+            history_length = max(1.f, history_length * sqrt(age_support));
             history_length = min(history_length, 1.f + max(p.settings.diffuse_history, p.settings.specular_history));
             history_length = select(p.history_valid == 0u, 1.f, history_length);
             if (compact) {

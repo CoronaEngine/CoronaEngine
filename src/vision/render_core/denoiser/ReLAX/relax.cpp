@@ -276,6 +276,16 @@ void ReLAX::compile() noexcept {
         $if(p.plane == 1u && p.compact != 0u && restir_gi::prefix_has_transmission(branch)) {
             Float4 front = p.output.read(6u * n + i);
             Float2 residual = make_float2(guide.diffuse_factor.w, guide.specular_factor.w) - front.xy();
+            $if(sparse_suffix) {
+                // The last ideal hit is a proxy for a stochastic continuation.
+                // Project the midpoint between the front and unfolded hit:
+                // both project to this pixel now, so previous depths weight
+                // their screen-space displacements in the previous view.
+                Float z = max(0.f, guide.position.w + f16tof32(guide.identity.w >> 16u));
+                residual *= z / max(z + max(front.w, 0.f), 1e-6f);
+                guide.diffuse_factor.w = front.x + residual.x;
+                guide.specular_factor.w = front.y + residual.y;
+            };
             front.xy() += residual * (.33f / max(length(residual), 1.f));
             p.output.write(6u * n + i, front);
         };
