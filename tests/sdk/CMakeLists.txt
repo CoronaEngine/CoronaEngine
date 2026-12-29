@@ -186,7 +186,6 @@ if(NOT Python_BASE_PREFIX)
 endif()
 add_executable(corona_sdk_python_smoke_tests test_python_sdk_smoke.cpp)
 target_link_libraries(corona_sdk_python_smoke_tests PRIVATE
-    corona::scene_bridge
     corona::sdk_full
     CoronaEngine
     Python::Python
@@ -225,7 +224,8 @@ endif()
 add_executable(corona_sdk_project_service_tests test_project_service_e2e.cpp)
 target_include_directories(corona_sdk_project_service_tests PRIVATE ${PROJECT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(corona_sdk_project_service_tests PRIVATE
-    corona::scene_bridge
+    corona::editor_reflection
+    corona::reflection
     corona::sdk_full
     CoronaEngine
     Python::Python

@@ -304,30 +304,22 @@ static const reflection_function* find_function(const reflection_snapshot* snaps
     return NULL;
 }
 
-static void inspect_scene_list(int* user, const reflection_value* result) {
-    CHECK(result && result->type == VALUE_LIST && result->count == 1);
-    if (!result || result->type != VALUE_LIST || result->count != 1) return;
-    const reflection_value* row = result->items;
-    CHECK(row && row->type == VALUE_MAP);
-    if (!row || row->type != VALUE_MAP) return;
-    for (size_t i = 0; i < row->count; ++i) {
-        const reflection_value* key = &row->keys[i];
-        CHECK(key->type == VALUE_STRING);
-        if (key->text_size == 4 && memcmp(key->text, "name", 4) == 0) {
-            const reflection_value* name = &row->items[i];
-            CHECK(name->type == VALUE_STRING && name->text_size == 3 && memcmp(name->text, "a\0b", 3) == 0);
-            ++*(int*)user;
-        }
-    }
-}
-
 static void test_scene_reflection(const reflection_api* api) {
     const reflection_snapshot* view = NULL;
     CHECK(api->acquire_snapshot(&view) == ABI_OK);
-    const reflection_function* create = find_function(view, "scene.create");
-    const reflection_function* list = find_function(view, "scene.list");
-    const reflection_function* destroy = find_function(view, "scene.destroy");
-    CHECK(create && list && destroy);
+    const reflection_function* create = find_function(view, "engine.create_scene");
+    const reflection_function* list = find_function(view, "engine.scenes");
+    const reflection_function* destroy = NULL;
+    const reflection_member* property = NULL;
+    for (size_t i = 0; i < view->type_count; ++i) {
+        const reflection_type* type = &view->types[i];
+        if (strcmp(type->name, "Scene")) continue;
+        for (size_t j = 0; j < type->method_count; ++j)
+            if (!strcmp(type->methods[j].name, "Scene.destroy")) destroy = &type->methods[j];
+        for (size_t j = 0; j < type->property_count; ++j)
+            if (!strcmp(type->properties[j].name, "name")) property = &type->properties[j];
+    }
+    CHECK(create && list && destroy && property);
     const reflection_result* result = NULL;
     size_t count = 0;
     reflection_value name = {0};
@@ -335,16 +327,20 @@ static void test_scene_reflection(const reflection_api* api) {
     name.text = "a\0b";
     name.text_size = 3;
     CHECK(create->invoke(create, 0, &name, 1, &result) == ABI_OK);
-    reflection_value scene = result->value;
-    CHECK(scene.type == VALUE_INT && scene.scalar.integer > 0);
+    uint64_t scene = 0;
+    CHECK(result->value.type == VALUE_OBJECT && api->retain(result->value.handle, &scene) == ABI_OK);
     api->release_result(result);
-    int seen = 0;
     CHECK(list->invoke(list, 0, NULL, 0, &result) == ABI_OK);
-    inspect_scene_list(&seen, &result->value);
-    CHECK(seen == 1);
+    CHECK(result->value.type == VALUE_LIST && result->value.count == 1);
+    const reflection_result* field = NULL;
+    CHECK(property->get(property, result->value.items[0].handle, &field) == ABI_OK);
+    CHECK(field->value.type == VALUE_STRING && field->value.text_size == 3 &&
+          memcmp(field->value.text, "a\0b", 3) == 0);
+    api->release_result(field);
     api->release_result(result);
     CHECK(engine_scene_count(&count) == ABI_OK && count == 1);
-    CHECK(destroy->invoke(destroy, 0, &scene, 1, &result) == ABI_OK);
+    CHECK(destroy->invoke(destroy, scene, NULL, 0, &result) == ABI_OK);
+    CHECK(api->release(scene) == ABI_OK);
     api->release_result(result);
     api->release_snapshot(view);
     CHECK(engine_scene_count(&count) == ABI_OK && count == 0);
@@ -1558,7 +1554,7 @@ int main(int argc, char** argv) {
     CHECK(engine_shutdown() == ABI_OK);
     const reflection_snapshot* stopped = NULL;
     CHECK(api->acquire_snapshot(&stopped) == ABI_OK);
-    CHECK(!find_function(stopped, "scene.list"));
+    CHECK(!find_function(stopped, "engine.scenes"));
     api->release_snapshot(stopped);
     CHECK(engine_initialized() == 0);
     CHECK(engine_should_exit() == 1);

@@ -7,7 +7,7 @@
 
 #include <core/engine.h>
 #include <core/engine_extensions.h>
-#include <host/host_dynamic.h>
+#include "../reflection_ping.h"
 
 #include <chrono>
 #include <cstdio>
@@ -73,7 +73,7 @@ int main() {
     _putenv_s("PATH", "C:\\Windows\\System32;C:\\Windows");
 
     clear_engine_system_providers();
-    auto ping = Host::register_host_dynamic_functions(Reflection::runtime_registry());
+    auto ping = Tests::register_ping(Reflection::runtime_registry());
     check(ping.ok(), "register host ping");
 
     Host::PluginHost host;
@@ -116,8 +116,9 @@ int main() {
                 "try:\n"
                 "    import ctypes, ssl\n"
                 "    import CoronaEngine as ce\n"
-                "    assert ce.dynamic_call('ping', 'hi') == 'pong: hi'\n"
-                "    assert 'ping' in ce.dynamic_functions()\n"
+                "    assert ce.ping('hi') == 'pong: hi'\n"
+                "    assert ce.ping(message='hi') == 'pong: hi'\n"
+                "    assert ce.__reflection__['functions']['ping'] is ce.ping\n"
                 "except BaseException:\n"
                 "    open(r'" + error_file + "', 'w', encoding='utf-8').write(traceback.format_exc())\n"
                 "    raise\n";

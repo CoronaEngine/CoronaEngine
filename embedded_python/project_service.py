@@ -6,10 +6,13 @@ format, then asks the SDK for the live objects through reflection. A refusal is 
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import logging
 import math
+import os
 import threading
 from pathlib import Path
+from typing import NamedTuple
 
 import signals
 from host import native
@@ -109,11 +112,12 @@ def _build(parsed):
         environment = live.environment_desc(scene_data)
         if environment:
             _log.info("event=project.build.environment keys=%s", ",".join(sorted(environment)))
-            if "authored_lighting" in environment:
-                # Renderer-specific light graphs still need the archive adapter.
-                sdk.scene.set_environment(scene, environment)
+            lighting = environment.pop("authored_lighting", None)
+            desc = live.sdk_descriptor(sdk, sdk.environment_desc(), environment)
+            if lighting is None:
+                world.environment = desc
             else:
-                world.environment = live.sdk_descriptor(sdk, sdk.environment_desc(), environment)
+                world.apply_lighting(desc, lighting)
         actors = {}
         pending_animations = []
         _log.info("event=project.build.textures.begin")
@@ -155,10 +159,13 @@ def _build(parsed):
             handle = world.create_camera(desc)
             vision = live.camera_vision(camera)
             if vision:
-                if "restir_settings" in vision or "reblur_settings" in vision:
-                    sdk.camera.set_vision(scene, handle.id, vision)
+                override_keys = ("restir_settings", "reblur_settings", "accumulation", "super_resolution", "frame_generation")
+                overrides = {k: vision.pop(k) for k in override_keys if k in vision}
+                settings = live.sdk_descriptor(sdk, handle.vision, vision)
+                if overrides:
+                    handle.apply_vision(settings, overrides)
                 else:
-                    handle.vision = live.sdk_descriptor(sdk, handle.vision, vision)
+                    handle.vision = settings
             cameras.append({"id": camera["id"], "camera": handle.id})
             if active is None or camera["id"] == active_id:
                 active = (camera["id"], handle)
@@ -329,6 +336,8 @@ def save_project(*, metadata=None):
         except (ArchiveParseError, OSError, ValueError) as error:
             raise BridgeError("SAVE_FAILED", str(error)) from error
         project["parsed"] = parse_archive(project["root"])
+        import editor_operations
+        editor_operations.record(operation_session(), "project", "save", {"documentId": project["scene"]})
         return written
 
 
@@ -342,53 +351,9 @@ def close_project():
             _project["world"].destroy()
         except (ReferenceError, RuntimeError, ValueError) as error:
             raise BridgeError("SERVICE_FAILED", f"closing scene failed: {error}") from error
+        import editor_leases
+        editor_leases.cleanup(closing=True)
         _project = None
-
-
-_LIGHTING_FIELDS = {"sun_direction", "sun_intensity", "sky_intensity"}
-
-
-def _validate_lighting_patch(patch):
-    def finite_float(value):
-        # EnvironmentDesc stores float32. Reject booleans and conversion overflow.
-        return type(value) in (int, float) and abs(value) <= 3.4028234663852886e38
-
-    if not isinstance(patch, dict) or not patch or patch.keys() - _LIGHTING_FIELDS:
-        raise BridgeError("INVALID_ARGUMENT", "Expected a patch of sun or sky parameters")
-    for name, value in patch.items():
-        if name == "sun_direction":
-            # Vision falls back to the default direction below this length.
-            if (not isinstance(value, list) or len(value) != 3
-                    or not all(map(finite_float, value)) or math.hypot(*value) < 1e-5):
-                raise BridgeError("INVALID_ARGUMENT", "Expected a finite nonzero sun direction")
-        elif not finite_float(value) or value < 0:
-            raise BridgeError("INVALID_ARGUMENT", f"Expected a finite non-negative {name}")
-
-
-def _editor_environment(payload, *, write):
-    """Read or update just the lighting controls of the selected live scene."""
-    scene = payload.get("scene")
-    if type(scene) is not int or not 0 < scene <= 0xffffffff:
-        raise BridgeError("INVALID_ARGUMENT", "Expected a scene handle")
-    if write:
-        _validate_lighting_patch(payload.get("patch"))
-    with _lock:
-        sdk = native.require()
-        try:
-            world = sdk.scene.get(scene)
-        except (ReferenceError, RuntimeError, ValueError) as error:
-            raise BridgeError("CONTEXT_CHANGED", "The scene is no longer available") from error
-        authored = world.has_authored_lighting
-        environment = world.environment
-        if write:
-            if authored:
-                raise BridgeError("READ_ONLY", "The imported scene supplies its own lighting")
-            # Start from the SDK's effective state (including queued edits) so a
-            # single assignment preserves physics and updates sun and sky together.
-            environment = live.sdk_descriptor(sdk, environment, payload["patch"])
-            world.environment = environment
-        state = live.reflected_value(environment)
-        return {key: state[key] for key in _LIGHTING_FIELDS} | {"authored_lighting": authored}
 
 
 def _animation_default(actor):
@@ -421,6 +386,12 @@ def actor_animation_get(payload):
 def actor_animation_set(payload):
     with _lock:
         actor = _animation_actor(payload)
+        import editor_leases
+        context = operation_session()
+        live_actor = next((a for a in _project["world"].actors if a.guid == actor["actor_guid"]), None)
+        if live_actor is None:
+            raise BridgeError("CONFLICT", "动画目标已被移除")
+        editor_leases.check_animation(context, live_actor.id, payload.get("leaseId"))
         clip = str(payload.get("clip") or "").strip()
         loop = bool(payload.get("loop", True))
         try:
@@ -487,6 +458,33 @@ def current():
                 "scene": _project["scene"], "active_camera": _project["active"]}
 
 
+@contextmanager
+def project_access():
+    """Prevent a project switch during a document read/compare/write on an MCP thread."""
+    with _lock:
+        yield
+
+
+class OperationSession(NamedTuple):
+    token: str
+    root: Path
+    scene_handle: int
+    scene_id: str | None
+
+
+def operation_session() -> OperationSession | None:
+    """Pin delayed editor requests to this open instance, even after reopening the same path."""
+    from uuid import uuid4
+    with _lock:
+        if _project is None:
+            return None
+        if "operation_session" not in _project:
+            _project["operation_session"] = uuid4().hex
+        scene_id = _project.get("parsed", {}).get("scene", {}).get("id")
+        return OperationSession(_project["operation_session"], Path(_project["root"]),
+                                _project["scene"], scene_id)
+
+
 def project_root():
     """The open project's root directory, or ``None`` when nothing is open."""
     with _lock:
@@ -507,12 +505,20 @@ def scene_key(bridge_scene):
 
 signals.register("project.open", lambda payload: open_project(payload["path"]))
 signals.register("project.create", lambda payload: create_project(payload))
-signals.register("project.current", lambda payload: current())
+def _startup_project(payload):
+    # Consume once, so returning to the start page does not reopen a closed project.
+    active = current()
+    if not active and payload.get("startup"):
+        path = os.environ.pop("CORONA_CLI_PROJECT", "")
+        if path:
+            return {"startupPath": path}
+    return active
+
+
+signals.register("project.current", _startup_project)
 signals.register("project.recent", lambda payload: recent_projects(payload))
 signals.register("project.save", lambda payload: save_project(metadata=payload.get("metadata")))
 signals.register("project.import", lambda payload: import_scene(payload["path"]))
 signals.register("project.close", lambda payload: (close_project(), {"closed": True})[1])
 signals.register("project.actor_animation_get", actor_animation_get)
 signals.register("project.actor_animation_set", actor_animation_set)
-signals.register("editor.environment.get", lambda payload: _editor_environment(payload, write=False))
-signals.register("editor.environment.set", lambda payload: _editor_environment(payload, write=True))

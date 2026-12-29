@@ -489,6 +489,23 @@ struct SceneId {
     std::uint64_t bits{0};
 };
 
+/// SDK edits are reported when accepted, before asynchronous publication.
+/// Actor identity is the stable GUID, including after destruction.
+struct SceneChange {
+    std::uint64_t sequence, revision;
+    std::string kind, guid, property, operation_id;
+};
+
+struct SceneChanges {
+    std::uint64_t sequence{};
+    bool reset_required{};
+    std::vector<SceneChange> events;
+};
+
+/// Set a correlation label for synchronous SDK calls on this thread. Restore the
+/// returned value on scope exit. Empty means unattributed. Never used for authorization.
+[[nodiscard]] std::string exchange_operation_id(std::string id);
+
 /// A scene holds the actors and cameras the host builds. Proxies are cheap values: they are
 /// `{engine, scene}` plus an index, and a destroyed scene makes every proxy read as false.
 class Scene {
@@ -504,6 +521,11 @@ class Scene {
     /// Bumped by every mutation that landed. `revision()` before and after a multi-object read
     /// answers "did anything change under me".
     [[nodiscard]] std::uint64_t revision() const;
+
+    /// Independent per-scene cursors. Start at zero. On reset_required discard
+    /// incremental state and refresh from a snapshot using the returned sequence.
+    /// Asset transitions are sampled on read until the first ready/failed state.
+    [[nodiscard]] SceneChanges changes_since(std::uint64_t sequence) const;
 
     /// Internal engine identity for the C ABI adapter; 0 for an empty or destroyed scene.
     /// This is not part of the stable C ABI and must not be exposed through the public header.

@@ -1,12 +1,14 @@
-#include <host/host_dynamic.h>
+#pragma once
 
-namespace Corona::Host {
+#include <services/reflection/reflection.h>
 
-Reflection::RegistrationResult register_host_dynamic_functions(Reflection::Registry& registry) {
+namespace Corona::Tests {
+
+inline Reflection::RegistrationResult register_ping(Reflection::Registry& registry) {
     Reflection::Registration batch{Reflection::Access::Api};
     batch.function("ping", +[](const std::string& message) { return "pong: " + message; })
         .param("message");
     return registry.commit(std::move(batch));
 }
 
-}  // namespace Corona::Host
+}  // namespace Corona::Tests

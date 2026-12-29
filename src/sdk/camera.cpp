@@ -149,7 +149,7 @@ Result<Camera> Scene::create_camera(const CameraDesc& desc) {
         // The engine auto-selects the first camera; mirror that so active_camera() answers
         // without reading the registry.
         if (impl_->active_camera == 0) impl_->active_camera = handle;
-        ++impl_->revision;
+        changed(*impl_, "CameraChanged", {}, "created");
     }
 
     return Camera(impl_, CameraId{camera_bits});
@@ -180,7 +180,7 @@ Status Scene::destroy_camera(Camera camera) {
         }
         impl_->active_camera = next;
     }
-    ++impl_->revision;
+    changed(*impl_, "CameraChanged", {}, "destroyed");
     return Status::Ok;
 }
 
@@ -263,6 +263,7 @@ Status Camera::set_pose(const Pose& pose) {
     command.world_up = ktm::fvec3{pose.world_up.x, pose.world_up.y, pose.world_up.z};
     command.fov = pose.fov;
     Corona::SharedDataHub::instance().enqueue_camera_move(command);
+    changed(*scene_, "CameraChanged", {}, "pose");
     return Status::Ok;
 }
 
@@ -288,6 +289,7 @@ Status Camera::set_view(const View& view) {
 
     Corona::SharedDataHub::instance().enqueue_camera_state_update(
         view_command(record->handle, view));
+    changed(*scene_, "CameraChanged", {}, "view");
     return Status::Ok;
 }
 
@@ -311,6 +313,7 @@ Status Camera::set_projection(const Projection& projection) {
     record->projection = projection;
     Corona::SharedDataHub::instance().enqueue_camera_state_update(
         projection_command(record->handle, projection));
+    changed(*scene_, "CameraChanged", {}, "projection");
     return Status::Ok;
 }
 

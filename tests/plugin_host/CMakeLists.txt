@@ -14,7 +14,7 @@ target_include_directories(corona_test_plugin_no_entry PRIVATE ${PROJECT_SOURCE_
 target_compile_features(corona_test_plugin_no_entry PRIVATE cxx_std_20)
 set_target_properties(corona_test_plugin_no_entry PROPERTIES PREFIX "")
 
-add_executable(corona_plugin_host_tests test_plugin_host.cpp ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp)
+add_executable(corona_plugin_host_tests test_plugin_host.cpp)
 target_include_directories(corona_plugin_host_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src
@@ -38,7 +38,7 @@ set_tests_properties(PluginHostTests PROPERTIES TIMEOUT 60)
 corona_tests_use_local_temp()
 
 if(WIN32 AND CORONA_ENABLE_PYTHON AND TARGET corona_python_plugin)
-    add_executable(corona_python_plugin_loader_tests test_python_plugin_host.cpp ${PROJECT_SOURCE_DIR}/src/host/host_dynamic.cpp)
+    add_executable(corona_python_plugin_loader_tests test_python_plugin_host.cpp)
     target_include_directories(corona_python_plugin_loader_tests PRIVATE
         ${PROJECT_SOURCE_DIR}/include
         ${PROJECT_SOURCE_DIR}/src

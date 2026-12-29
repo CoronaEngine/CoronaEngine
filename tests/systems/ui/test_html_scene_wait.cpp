@@ -7,7 +7,8 @@
 #include "../../html_test_page.h"
 #include <host/html/html_service.h>
 #include <host/html/html_system.h>
-#include <host/scene_bridge/scene_bridge.h>
+#include <reflection/registration.h>
+#include <host/editor_reflection.h>
 
 #include <atomic>
 #include <chrono>
@@ -102,23 +103,24 @@ void exercise_camera(HtmlService& service) {
     page.width = 120;
     page.height = 80;
     page.url = html_test_page(R"JS(<body style="margin:0;background:black"><script>
-        const api = window.coronaNative;
-        const scene = api['scene.create']('camera-test');
+        const api = window.coronaNative.__reflection;
+        let scene;
         let pending = false, released = false;
         document.onmousedown = async () => {
             try {
-                const result = api['camera.create'](scene, {view:{open:true,width:640,height:480}});
+                const result = api('invoke', {target:scene, name:'create_camera', args:[{view:{open:true,width:640,height:480}}]});
                 if (!(result instanceof Promise)) throw Error('expected Promise');
                 pending = true;
                 document.body.style.background = 'yellow';
-                const id = await result;
+                const camera = await result;
+                const id = await api('get', {target:camera, name:'id'});
                 pending = false;
                 if (!released || !Number.isSafeInteger(id) || id <= 0) throw Error('bad camera ID or order');
-                api['camera.set_active'](scene, id);
-                const rows = api['camera.list'](scene);
+                await api('invoke', {target:camera, name:'activate'});
+                const rows = await api('get', {target:scene, name:'cameras', fields:['id','active']});
                 if (rows.length !== 1 || rows[0].id !== id || !rows[0].active) throw Error('camera mismatch');
 
-                const invalid = api['camera.create'](999999);
+                const invalid = api('invoke', {target:{scene:999999}, name:'create_camera'});
                 if (!(invalid instanceof Promise)) throw Error('missing rejection Promise');
                 const rejected = await invalid.then(() => false, error => error != null && String(error).length > 0);
                 if (!rejected) throw Error('invalid scene accepted');
@@ -133,9 +135,12 @@ void exercise_camera(HtmlService& service) {
             if (pending) document.body.style.background = 'lime';
             else document.body.style.background = 'magenta';
         };
-        document.body.style.background = 'red';
+        api('invoke', {name:'engine.create_scene', args:['camera-test']}).then(ref => {
+            scene = ref;
+            document.body.style.background = 'red';
+        }, () => document.body.style.background = 'magenta');
     </script></body>)JS");
-    configure_page_bridge(page.url, {"scene.create", "camera.create", "camera.set_active", "camera.list"});
+    configure_page_bridge(page.url, nullptr, {.reflection = &Corona::Host::editor_reflection});
     const auto id = service.create_view(page);
     check(bool(id), "camera view rejected");
     wait_for_color(service, id, Color::Red);
@@ -179,7 +184,7 @@ int main(int argc, char* argv[]) {
     if (!Corona::Html::register_engine_module(service) || engine.initialize(desc) != Status::Ok) return 1;
     int result = 0;
     try {
-        check(Bridge::register_scene_bridge(), "scene bridge registration failed");
+        check(SceneReflection::install(), "scene reflection registration failed");
         check(Corona::Ecs::add_tick_boundary_task(&boundary), "no systems DAG");
         exercise(engine, *service);
         exercise_camera(*service);
@@ -188,6 +193,6 @@ int main(int argc, char* argv[]) {
         result = 1;
     }
     engine.shutdown();
-    Bridge::unregister_scene_bridge();
+    SceneReflection::uninstall();
     return result;
 }

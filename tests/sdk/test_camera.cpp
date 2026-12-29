@@ -74,13 +74,29 @@ int main() {
     // Writing one complete pose is one operation.
     Pose moved = pose;
     moved.position = ktm::fvec3{-1.0f, 0.0f, 0.0f};
+    const auto cursor = scene.changes_since(0).sequence;
+    CHECK(exchange_operation_id("camera-test").empty());
     CHECK(camera.set_pose(moved) == Status::Ok);
+    CHECK(exchange_operation_id("") == "camera-test");
     engine.tick(0.0);
     CHECK(near(camera.pose().position.x, -1.0f));
 
     CHECK(camera.set_projection(Projection{0.1f, 250.0f, true}) == Status::Ok);
     engine.tick(0.0);
     CHECK(camera.projection().mirrored);
+    CHECK(camera.set_projection(Projection{-1.0f, 250.0f, false}) == Status::InvalidArgument);
+    CHECK(camera.set_view(view) == Status::Ok);
+    CHECK(scene.set_active_camera(camera) == Status::Ok);
+    const auto updates = scene.changes_since(cursor);
+    CHECK(!updates.reset_required && updates.events.size() == 4);
+    if (updates.events.size() == 4) {
+        for (const auto& event : updates.events) CHECK(event.kind == "CameraChanged");
+        CHECK(updates.events[0].operation_id == "camera-test");
+        CHECK(updates.events[0].property == "pose");
+        CHECK(updates.events[1].property == "projection");
+        CHECK(updates.events[2].property == "view");
+        CHECK(updates.events[3].property == "active");
+    }
 
     // A destroyed camera invalidates its proxies.
     const auto id = camera.id();

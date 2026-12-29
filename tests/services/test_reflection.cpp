@@ -24,6 +24,9 @@ struct Transform {
     Vec3 position;
 };
 enum class Mode : uint8_t { Orbit = 1 };
+enum class Offset : int { Low = -512, High = -507 };
+enum class Speed : int8_t { Reverse = -2, Forward = 3 };
+Speed choose_speed(Speed first, Speed second) { return first == Speed::Reverse ? second : first; }
 
 struct AutoRecord {
     std::vector<std::optional<Vec3>> points;
@@ -67,6 +70,21 @@ void aggregate_reflection() {
     check(mapped.ok() && !other.find_type("Vec3"));
     check(other.find_type("Vector")->fields.size() == 1);
     check(!other.find_type("Transform", {Access::Inspector}));
+
+    Registry inferred;
+    Registration api{Access::Api};
+    api.reflect("positions", +[](const std::map<std::string, std::vector<std::optional<Vec3>>>&) {
+        return Transform{};
+    }).param("groups");
+    api.value_type<Vec3>("Position").field("x", &Vec3::x);
+    auto inferred_owner = inferred.commit(std::move(api));
+    check(inferred_owner.ok() && !inferred.find_type("Vec3"));
+    check(inferred.find_type("Transform")->fields.at(0).type == inferred.find_type("Position")->id);
+    check(inferred.find_type("map<string,list<optional<Position>>>") != nullptr);
+
+    Registration invalid{Access::Api};
+    invalid.reflect<Vec3>().constructor("bad", +[] { return Transform{}; });
+    check(!inferred.commit(std::move(invalid)).ok());
 
     Registry isolated;
     Registration hidden{Access::Api};
@@ -196,7 +214,9 @@ void registration() {
     check(std::any_cast<int>(Value(std::any{42}).get<std::any>()) == 42);
     Registry registry;
     Registration batch;
-    batch.value_type<Transform>("scene.Transform").field("position", &Transform::position);
+    batch.reflect<Offset, -512, -507>("Offset");
+    batch.reflect<&choose_speed>().param("first");
+    batch.value_type<Transform>("scene.Transform").field<&Transform::position>();
     batch.value_type<Vec3>("scene.Vec3")
         .field("x", &Vec3::x)
         .field("y", &Vec3::y)
@@ -204,10 +224,21 @@ void registration() {
     batch.enumeration<Mode>("scene.Mode").value("Orbit", Mode::Orbit);
     auto owner = registry.commit(std::move(batch));
     check(owner.ok());
+    auto offsets = registry.find_type("Offset");
+    check(offsets && offsets->values.size() == 2 && offsets->values.at("Low").get<Offset>() == Offset::Low);
+    auto speeds = registry.find_type("Speed");
+    check(speeds && speeds->values.size() == 2 && speeds->values.contains("Reverse") && speeds->values.contains("Forward"));
+    auto choose = registry.find_function("choose_speed");
+    check(choose && choose->params.size() == 2 && choose->params[0].name == "first" && choose->params[1].name == "arg1");
+    check(registry.find_type("scene.Transform")->fields.at(0).name == "position");
     auto snapshot = registry.find_type("scene.Vec3");
     check(snapshot && snapshot->fields.size() == 3);
     check(registry.find_type("scene.Mode")->values.at("Orbit").get<Mode>() == Mode::Orbit);
     check(snapshot->fields.front().read(Value(Vec3{1, 2, 3})).get<float>() == 1);
+    Registry outside;
+    Registration missing;
+    missing.reflect<Offset>();
+    check(!outside.commit(std::move(missing)).ok());
     Registration bad;
     bad.value_type<Vec3>("scene.Vec3");
     bad.enumeration<Mode>("scene.Other");
@@ -274,6 +305,21 @@ struct Camera {
     void wrong(int) {}
     void look_at(const Vec3& x) { target = x; }
 };
+
+struct Invalid {
+    int value() const { return 0; }
+    void set_value(double) {}
+};
+
+void member_groups() {
+    Registry registry;
+    Registration wrong;
+    wrong.object_type<Invalid>("Invalid").members<&Invalid::value, &Invalid::set_value>();
+    check(!registry.commit(std::move(wrong)).ok());
+    Registration ambiguous;
+    ambiguous.object_type<Camera>("Camera").members<&Camera::get_fov, &Camera::wrong>().internal();
+    check(!registry.commit(std::move(ambiguous)).ok());
+}
 
 void objects() {
     Registry registry;
@@ -489,6 +535,7 @@ int main() try {
     container_dependencies();
     registration();
     invocation();
+    member_groups();
     objects();
     script_surface();
     invalid_signatures();

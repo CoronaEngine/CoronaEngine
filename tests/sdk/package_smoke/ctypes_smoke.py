@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 U32, U64, Size, Ptr = c.c_uint32, c.c_uint64, c.c_size_t, c.c_void_p
+ABI_VERSION = 6
 Header = U32 * 2
 Id = U64 * 2
 
@@ -36,10 +37,19 @@ Function._fields_ = [
 ]
 
 
+class Type(c.Structure):
+    _fields_ = [
+        ("name", c.c_char_p), ("id", Id), ("underlying", Id), ("kind", U32),
+        ("fields", Ptr), ("field_count", Size), ("properties", Ptr), ("property_count", Size),
+        ("methods", c.POINTER(Function)), ("method_count", Size), ("values", Ptr),
+        ("value_count", Size), ("metadata", Ptr), ("metadata_count", Size),
+    ]
+
+
 class Snapshot(c.Structure):
     _fields_ = [
         ("functions", c.POINTER(Function)), ("function_count", Size),
-        ("types", Ptr), ("type_count", Size),
+        ("types", c.POINTER(Type)), ("type_count", Size),
     ]
 
 
@@ -52,7 +62,7 @@ class Reflection(c.Structure):
         ("acquire", c.CFUNCTYPE(U32, c.POINTER(View))),
         ("release_snapshot", c.CFUNCTYPE(None, View)),
         ("release_result", c.CFUNCTYPE(None, ResultPtr)),
-        ("retain", Ptr), ("release", Ptr),
+        ("retain", c.CFUNCTYPE(U32, U64, c.POINTER(U64))), ("release", c.CFUNCTYPE(U32, U64)),
     ]
 
 
@@ -75,13 +85,13 @@ class Engine(c.Structure):
 def exercise(lib):
     lib.get_engine_api.argtypes = [U32]
     lib.get_engine_api.restype = c.POINTER(Engine)
-    if lib.get_engine_api(4) or not lib.get_engine_api(5):
+    if lib.get_engine_api(ABI_VERSION - 1) or not lib.get_engine_api(ABI_VERSION):
         raise RuntimeError("version negotiation failed")
-    engine = lib.get_engine_api(5).contents
-    if tuple(engine.header) != (c.sizeof(Engine), 5):
+    engine = lib.get_engine_api(ABI_VERSION).contents
+    if tuple(engine.header) != (c.sizeof(Engine), ABI_VERSION):
         raise RuntimeError("invalid engine table")
     api = engine.reflection.contents
-    if tuple(api.header) != (c.sizeof(Reflection), 5):
+    if tuple(api.header) != (c.sizeof(Reflection), ABI_VERSION):
         raise RuntimeError("invalid reflection table")
 
     desc = EngineDesc()
@@ -89,34 +99,45 @@ def exercise(lib):
     desc.systems = 3
     if engine.initialize(c.byref(desc)):
         raise RuntimeError(engine.last_error())
+    handles = []
     view = View()
     try:
         if api.acquire(c.byref(view)):
             raise RuntimeError("snapshot unavailable")
         functions = {f.name: f for f in view.contents.functions[:view.contents.function_count]}
 
-        def call(name, *args):
+        for t in view.contents.types[:view.contents.type_count]:
+            for i in range(t.method_count):
+                functions[t.methods[i].name] = t.methods[i]
+
+        def call(name, instance, *args):
             f = functions[name]
             result = ResultPtr()
             try:
-                if f.invoke(c.byref(f), 0, (Value * len(args))(*args), len(args), c.byref(result)):
+                if f.invoke(c.byref(f), instance, (Value * len(args))(*args), len(args), c.byref(result)):
                     raise RuntimeError(result.contents.error if result else name)
                 value = result.contents.value
-                if value.type == 2 and value.bits:
-                    return Value(type=2, bits=value.bits)
+                if value.type == 9:
+                    handle = U64()
+                    if api.retain(value.handle, c.byref(handle)):
+                        raise RuntimeError("cannot retain object")
+                    handles.append(handle)
+                    return handle
                 if value.type != 7:
                     raise RuntimeError(f"unexpected result for {name}")
             finally:
                 api.release_result(result)
 
-        scene = call(b"scene.create", Value(type=4, text=b"ctypes", text_size=6))
-        actor = call(b"actor.create", scene, Value(type=12))
+        scene = call(b"engine.create_scene", 0, Value(type=4, text=b"ctypes", text_size=6))
+        actor = call(b"Scene.create_actor", scene)
         if engine.tick(0.0):
             raise RuntimeError(engine.last_error())
-        call(b"actor.destroy", scene, actor)
-        call(b"scene.destroy", scene)
+        call(b"Actor.destroy", actor)
+        call(b"Scene.destroy", scene)
         engine.request_exit()
     finally:
+        for handle in reversed(handles):
+            api.release(handle)
         if view:
             api.release_snapshot(view)
         if engine.shutdown():

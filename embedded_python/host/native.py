@@ -1,8 +1,5 @@
 """Native module loading, generated reflection bindings and host controls.
 
-Look up the module's current binding index on each call. A refresh replaces the
-index together with its namespaces and invalidates retired registrations.
-
 A missing module is not an import error: ``main`` must stay importable on a machine without the
 engine. It becomes a typed refusal at the point of use.
 """
@@ -63,26 +60,6 @@ def require():
     if module is None:
         raise BridgeError("NATIVE_UNAVAILABLE", "the CoronaEngine module is unavailable")
     return module
-
-
-def _bindings():
-    reflection = getattr(require(), "__reflection__", None)
-    if reflection is None or "functions" not in reflection:
-        raise BridgeError("NATIVE_UNAVAILABLE", "the CoronaEngine reflection bindings are unavailable")
-    return reflection["functions"]
-
-
-def call(name, *args):
-    """Use the same callable as the generated Python namespace."""
-    try:
-        binding = _bindings()[name]
-    except KeyError:
-        raise ValueError(f"unknown function: {name}") from None
-    return binding(*args)
-
-
-def functions():
-    return list(_bindings())
 
 
 def should_stop():

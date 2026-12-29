@@ -8,6 +8,7 @@
 #include <CoronaEngine.h>
 
 #include <cstdint>
+#include <deque>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -114,11 +115,18 @@ struct SceneState {
     std::unordered_map<std::string, std::uint64_t> by_guid;
     std::string name;
     std::uint64_t revision = 1;
+    std::uint64_t change_sequence = 0;
+    std::deque<SceneChange> changes;
+    std::unordered_map<std::uint64_t, AssetState> loading_assets;
     bool alive = true;
 };
 
 /// Caller holds the scene lock. Retires only the actor bundles owned by this scene.
 void release_scene_actors(SceneState& scene);
+
+// Caller holds the scene lock. Camera changes invalidate the active view, without an actor GUID.
+void changed(SceneState& state, const char* kind, const std::string& guid,
+             const char* property = "", bool attributed = true) noexcept;
 
 }  // namespace Corona::Sdk::detail
 

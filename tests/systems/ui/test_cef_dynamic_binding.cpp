@@ -1,9 +1,12 @@
+#include <map>
+#include <host/javascript/reflection_binding.h>
+#include <services/reflection/api.h>
 #include <nlohmann/json.hpp>
 // CEF 侧的运行时调用能力：注册函数 → 真实浏览器上下文 → 页面脚本调用 → 校验返回值与错误。
 //
 // 页面在 DOMContentLoaded 时调用 coronaNative，结果通过 console.log 回传；测试捕获日志。
 
-#include <host/host_dynamic.h>
+#include "../../reflection_ping.h"
 #include <services/reflection/reflection.h>
 #include <host/html/cef/cef_client.h>
 #include <host/html/html_host.h>
@@ -72,11 +75,11 @@ int test_panel_bridge() {
     ViewDesc desc;
     desc.width = desc.height = 64;
     desc.url = html_test_page(R"(<body><script>
-if (typeof coronaNative['editor.pick_path'] === 'function' && !coronaNative['editor.create_panel']
-    && !coronaNative.ping && !coronaNative.__rpcEndpoint && !window.__coronaEmit)
+if (typeof coronaNative['test.choose_file'] === 'function' && !coronaNative['editor.pick_path'] && !coronaNative.__reflection
+    && !coronaNative.__functions && !coronaNative.ping && !coronaNative.__rpcEndpoint && !window.__coronaEmit)
   document.body.style.background = 'lime';
 </script></body>)");
-    configure_page_bridge(desc.url, {"editor.pick_path"});
+    configure_page_bridge(desc.url, nullptr, {.file_dialog = "test.choose_file"});
     const auto view = service->create_view(desc);
     bool opened = false;
     const auto deadline = std::chrono::steady_clock::now() + 10s;
@@ -107,7 +110,7 @@ int main(int argc, char* argv[]) {
     }
     if (argc == 2 && std::string(argv[1]) == "--panel-bridge") return test_panel_bridge();
 
-    auto ping = Corona::Host::register_host_dynamic_functions(registry);
+    auto ping = Corona::Tests::register_ping(registry);
     const auto signature = registry.find_function("ping", {Access::Api});
     const auto string_type = registry.find_type("string", {Access::Api});
     if (!ping.ok() || !signature || !string_type || signature->params.size() != 1 ||
@@ -119,9 +122,9 @@ int main(int argc, char* argv[]) {
     Registration batch{Access::Api};
     batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
         .param("a").param("b", std::int64_t{10});
-    batch.function("makeObject", +[] { return Data::parse(R"({"ok":true,"count":3})"); });
-    batch.function("readObject", +[](const Data& value) { return value.dump(); })
-        .param("value");
+    using Row = std::map<std::string, int>;
+    batch.function("makeObject", +[] { return Row{{"count", 3}}; });
+    batch.function("readObject", +[](const Row& value) { return value.at("a"); }).param("value");
     batch.function("internalOnly", +[] {}).internal();
     batch.function("scriptOnly", +[] {});
     auto fixtures = registry.commit(std::move(batch));
@@ -131,28 +134,41 @@ int main(int argc, char* argv[]) {
     }
 
     const std::string page = html_test_page(R"(<html><body><script>
-window.addEventListener('DOMContentLoaded', () => {
-  try { console.log('R:' + coronaNative.ping('hi')); } catch (e) { console.log('E:' + e); }
-  try { console.log('S:' + coronaNative.sum(5)); } catch (e) { console.log('E:' + e); }
-  try { console.log('J:' + coronaNative.makeObject().count); } catch (e) { console.log('E:' + e); }
-  try { console.log('K:' + coronaNative.readObject({a: 7}).includes('7')); } catch (e) { console.log('E:' + e); }
-  try { coronaNative.ping(); } catch (e) { console.log('MISSING:' + e); }
-  try { coronaNative.sum('x'); } catch (e) { console.log('TYPE:' + e); }
-  try { console.log('F:' + coronaNative.__functions().includes('ping')); } catch (e) { console.log('E:' + e); }
-  console.log('DEFAULT:' + (coronaNative.sum(5, null) === 15 && coronaNative.sum(5, undefined) === 15));
-  console.log('HIDDEN:' + (!coronaNative.__functions().includes('internalOnly') && !coronaNative.internalOnly));
-  console.log('PLAYER:' + (!coronaNative['editor.create_panel'] && !coronaNative['editor.pick_path']));
-  console.log('LIMITED:' + (!coronaNative.scriptOnly && !coronaNative.__functions().includes('scriptOnly') && !coronaNative.__rpcEndpoint));
-  const frame = document.createElement('iframe');
-  frame.onload = () => {
-    console.log('FRAME:' + !frame.contentWindow.coronaNative);
-    console.log('READY');
-  };
-  document.body.appendChild(frame);
+window.addEventListener('DOMContentLoaded', async () => {
+  const reflect = coronaNative.__reflection;
+  const invoke = (name, ...args) => reflect('invoke', {name, args});
+  try {
+    const {functions} = await reflect('describe', {});
+    console.log('R:' + await invoke('ping', 'hi'));
+    console.log('S:' + await invoke('sum', 5));
+    console.log('J:' + (await invoke('makeObject')).count);
+    console.log('K:' + (await invoke('readObject', {a: 7}) === 7));
+    try { await invoke('ping'); } catch (e) { console.log('MISSING:' + e); }
+    try { await invoke('sum', 'x'); } catch (e) { console.log('TYPE:' + e); }
+    console.log('F:' + !!functions.ping);
+    console.log('DEFAULT:' + (await reflect('invoke', {name:'sum', kwargs:{a:5}}) === 15));
+    console.log('HIDDEN:' + (!functions.internalOnly && !coronaNative.internalOnly));
+    console.log('PLAYER:' + (!coronaNative['editor.create_panel'] && !coronaNative['editor.pick_path']));
+    console.log('LIMITED:' + (!functions.scriptOnly && !coronaNative.__rpcEndpoint));
+    console.log('NO_DIRECT:' + (!coronaNative.ping && !coronaNative.sum && !coronaNative.__functions));
+    const frame = document.createElement('iframe');
+    frame.onload = () => {
+      console.log('FRAME:' + !frame.contentWindow.coronaNative);
+      console.log('READY');
+    };
+    document.body.appendChild(frame);
+  } catch (error) {
+    console.log('E:' + error);
+    console.log('DONE');
+  }
 });
 </script></body></html>)");
 
-    configure_page_bridge(page, {"ping", "sum", "makeObject", "readObject", "internalOnly"});
+    configure_page_bridge(page, nullptr, {.reflection = +[] {
+        Corona::Host::JavaScript::Policy policy;
+        policy.globals = {"ping", "sum", "makeObject", "readObject", "internalOnly"};
+        return Corona::Host::JavaScript::bind_reflection(*Corona::Reflection::api(ABI_VERSION), std::move(policy));
+    }});
     if (!initialize_cef()) {
         std::fprintf(stderr, "FAIL: CEF initialization failed\n");
         return 1;
@@ -181,9 +197,9 @@ window.addEventListener('DOMContentLoaded', () => {
             const auto frame = browser ? browser->GetMainFrame() : nullptr;
             if (!frame) break;
             frame->ExecuteJavaScript(R"(
-                try { coronaNative.ping('hi'); } catch (e) { console.log('REMOVED:' + e); }
-                console.log('UNLISTED:' + !coronaNative.__functions().includes('ping'));
-                console.log('DONE');
+                coronaNative.__reflection('invoke', {name:'ping', args:['hi']})
+                  .catch(e => console.log('REMOVED:' + e))
+                  .finally(() => console.log('DONE'));
             )", "corona://test", 0);
         }
         do_cef_message_loop_work();
@@ -202,16 +218,16 @@ window.addEventListener('DOMContentLoaded', () => {
     require(contains(logs, "FRAME:true"), "child frames receive no native bridge");
     require(contains(logs, "R:pong: hi"), "string argument and return value");
     require(contains(logs, "S:15"), "optional argument default");
-    require(contains(logs, "J:3"), "JSON object return value");
-    require(contains(logs, "K:true"), "JSON object argument");
+    require(contains(logs, "J:3"), "typed map return value");
+    require(contains(logs, "K:true"), "typed map argument");
     require(contains(logs, "MISSING:"), "missing argument throws");
     require(contains(logs, "TYPE:"), "type mismatch throws");
-    require(contains(logs, "F:true"), "__functions lists the registered names");
-    require(contains(logs, "DEFAULT:true"), "null and undefined use defaults");
+    require(contains(logs, "F:true"), "schema lists the registered names");
+    require(contains(logs, "DEFAULT:true"), "omitted named arguments use defaults");
     require(contains(logs, "HIDDEN:true"), "internal functions stay hidden");
     require(contains(logs, "PLAYER:true"), "editor tools require the editor module");
     require(contains(logs, "REMOVED:"), "unregistered function throws");
-    require(contains(logs, "UNLISTED:true"), "unregistered function disappears");
+    require(contains(logs, "NO_DIRECT:true"), "direct function injection is retired");
     require(contains(logs, "DONE"), "page finished");
 
     if (failures != 0) {

@@ -1,4 +1,4 @@
-#include <scene_reflection.h>
+#include <reflection/registration.h>
 #include <services/reflection/api.h>
 
 #include <cstring>
@@ -80,7 +80,7 @@ abi_status engine_initialize(const engine_desc* desc) {
         if (status != Status::Ok) return CApi::fail_status(status, "initialize");
         if (!owns_scene_registration) {
             try {
-                owns_scene_registration = Bridge::register_scene_bridge();
+                owns_scene_registration = SceneReflection::install();
             } catch (...) {
                 if (!already_running) Engine::instance().shutdown();
                 throw;
@@ -97,7 +97,7 @@ abi_status engine_initialize(const engine_desc* desc) {
 abi_status engine_shutdown(void) {
     return CApi::guarded([]() -> abi_status {
         if (owns_scene_registration) {
-            Bridge::unregister_scene_bridge();
+            SceneReflection::uninstall();
             owns_scene_registration = false;
         }
         std::exception_ptr failure;

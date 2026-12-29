@@ -22,7 +22,7 @@ target_include_directories(corona_html_service
 )
 target_link_libraries(corona_html_service PRIVATE
     corona_window_protocol
-    corona::reflection
+    nlohmann_json::nlohmann_json
     Horizon::logging
     ${CEF_LINK_LIBRARIES}
 )

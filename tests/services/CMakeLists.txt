@@ -15,3 +15,7 @@ add_test(NAME ReflectionApiTests COMMAND corona_reflection_api_tests)
 add_executable(corona_reflection_metadata_tests test_api_metadata.cpp)
 target_link_libraries(corona_reflection_metadata_tests PRIVATE corona::reflection)
 add_test(NAME ReflectionMetadataTests COMMAND corona_reflection_metadata_tests)
+
+add_executable(corona_javascript_binding_tests test_javascript_binding.cpp)
+target_link_libraries(corona_javascript_binding_tests PRIVATE corona::javascript_binding corona::reflection)
+add_test(NAME JavaScriptBindingTests COMMAND corona_javascript_binding_tests)

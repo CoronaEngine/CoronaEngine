@@ -48,16 +48,15 @@ C++ 只按名字解析这两个入口，别处不再有 C++ → Python 的调用
 
 ## MCP（可选）
 
-设置 `CORONA_MCP=1`（或 `true` / `yes` / `on`）后，`host/bootstrap.py` 的 `run()` 会在启动运行时
-之后，在名为 `corona-mcp` 的 daemon 线程里起一个 FastMCP 服务。工具经 `bridge.call` 调注册表：
-`engine_info`、`scene_*`、`actor_*`、`camera_*`、`model_import`，共 20 个（清单见
-[mcp_server/tools.py](mcp_server/tools.py)）。
+打开存档后，在编辑器顶部「助手」旁点击「开启 MCP」或「关闭 MCP」。开关作用于当前引擎进程，
+无需重启，不写入存档。关闭会断开客户端并释放外部 Agent 的编辑占用。重新开启后客户端需要重连。
+默认关闭。需要自动启动的环境可继续设置 `CORONA_MCP=1`（或 `true` / `yes` / `on`）。
+工具清单见 [mcp_server/tools.py](mcp_server/tools.py)。
 
 - 默认**HTTP**传输：`http://127.0.0.1:8765/mcp`（`CORONA_MCP_HOST` / `CORONA_MCP_PORT` 可改）。
   编辑器里不用 stdio：宿主把 `sys.stdout` 接管到了日志，C++ 日志也占着控制台，没有干净的协议流；
   `CORONA_MCP_TRANSPORT=stdio` 只留给自己拥有进程 stdio 的测试宿主。
-- 启动失败（没装 `fastmcp`、工具模块出错、端口非法）只记 `event=mcp.start_failed` /
-  `event=mcp.port_*`，不影响编辑器启动。
+- 监听失败时将鼠标悬停在「MCP 重试」查看原因，排除问题后点击重试。
 - 工具线程与宿主循环并发：写操作仍由引擎在下一帧落地，读的是已发布快照；Python 侧由 GIL 串行。
 - 工具里不得 `print()`；日志走引擎日志，不写协议通道。
 - 依赖：`fastmcp` 已列入 [runtime-requirements.txt](runtime-requirements.txt)，随引擎 Python

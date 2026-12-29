@@ -7,11 +7,23 @@
 
 #include "aggregate.h"
 #include "detail/invoker.h"
+#include "detail/name.h"
 #include "detail/container.h"
 
 namespace Corona::Reflection {
 
 namespace detail {
+template <auto Fn>
+constexpr bool is_reader = Traits<decltype(Fn)>::is_const &&
+                           std::tuple_size_v<typename Traits<decltype(Fn)>::Args> == 0 &&
+                           !std::is_void_v<typename Traits<decltype(Fn)>::Result>;
+
+template <auto Getter, auto Setter>
+consteval bool accessor_pair() {
+    constexpr auto name = symbol_name<Setter>();
+    return is_reader<Getter> && name.starts_with("set_") && name.substr(4) == symbol_name<Getter>();
+}
+
 struct PropertyDraft {
     PropertyInfo info;
     FunctionDraft getter;
@@ -63,6 +75,7 @@ class Registration {
 
     // Only opt in aggregates whose complete public layout belongs to the API.
     template <class T, class Fields = AggregateFields>
+        requires (!std::is_enum_v<T>)
     Registration& reflect(std::string name = type_name<T>(), const Metadata& field_defaults = {}) {
         static_assert(std::is_aggregate_v<T> && std::is_class_v<T> && std::is_copy_constructible_v<T>);
         static_assert(!std::ranges::view<T> && std::is_same_v<T, std::unwrap_reference_t<T>>);
@@ -73,6 +86,10 @@ class Registration {
         });
         for (auto& field : type.info.fields)
             field.metadata.insert(field_defaults.begin(), field_defaults.end());
+        // Plain PFR records can be copied from an immutable default value.
+        // Mapped layouts (e.g. ABI descriptors) require their own initializer.
+        if constexpr (std::is_same_v<Fields, AggregateFields> && std::is_default_constructible_v<T>)
+            type.info.metadata.emplace("prototype", T{});
         current_ = &type.info;
         return *this;
     }
@@ -103,6 +120,21 @@ class Registration {
         return *this;
     }
 
+    template <class E, int First = std::is_signed_v<std::underlying_type_t<E>> ? -128 : 0,
+              int Last = First + 255>
+        requires std::is_enum_v<E>
+    Registration& reflect(std::string name = type_name<E>()) {
+        static_assert(!std::is_convertible_v<E, int>, "use enumeration() for unscoped enums");
+        static constexpr auto names = detail::enum_names<E, First, Last>();
+        enumeration<E>(std::move(name));
+        for (size_t i = 0; i < names.size(); ++i)
+            if (!names[i].empty())
+                value(std::string(names[i]), static_cast<E>(First + static_cast<int>(i)));
+        if (types_.back().info.values.empty())
+            error_ = "no named enum values in reflection range: " + types_.back().info.name;
+        return *this;
+    }
+
     template <class E>
     Registration& value(std::string name, E value) {
         if (!matches<E>(TypeKind::Enumeration) || name.empty() ||
@@ -118,6 +150,78 @@ class Registration {
             return *this;
         }
         return add_field<C>(std::move(name), [member](auto& item) -> decltype(auto) { return (item.*member); });
+    }
+
+    template <auto Member>
+    Registration& field() {
+        [this]<class C, class T>(T C::*) {
+            dependency<std::remove_cv_t<T>, AggregateFields>();
+        }(Member);
+        return field(detail::inferred_name<Member>(), Member);
+    }
+
+    // Only the listed members participate. A const, nullary value query is
+    // a property. Use reflect<&T::query>() for queries with side effects.
+    template <auto First, auto... Rest>
+    Registration& members() {
+        static_assert(std::is_member_function_pointer_v<decltype(First)> &&
+                      (std::is_member_function_pointer_v<decltype(Rest)> && ...));
+        using Owner = typename detail::Traits<decltype(First)>::Owner;
+        static_assert((std::is_same_v<Owner, typename detail::Traits<decltype(Rest)>::Owner> && ...));
+        add_member<First, First, Rest...>();
+        (add_member<Rest, First, Rest...>(), ...);
+        // Modifiers must not silently apply to just the last declaration.
+        current_ = nullptr;
+        function_ = nullptr;
+        return *this;
+    }
+
+    template <auto Getter, auto Setter = nullptr>
+    Registration& property() {
+        using Result = typename detail::Traits<decltype(Getter)>::Result;
+        dependency<std::remove_cvref_t<Result>, AggregateFields>();
+        return property(detail::inferred_name<Getter>(), Getter, Setter);
+    }
+
+    template <auto Fn>
+    Registration& reflect() {
+        return reflect(detail::inferred_name<Fn>(), Fn);
+    }
+
+    // Opt in to reflecting a callable's complete public value layout.
+    // Discovery is deferred until commit so explicit type declarations win.
+    template <class F>
+        requires (std::is_member_function_pointer_v<F> ||
+                  (std::is_pointer_v<F> && std::is_function_v<std::remove_pointer_t<F>>))
+    Registration& reflect(std::string name, F fn) {
+        using Traits = detail::Traits<F>;
+        dependency<std::remove_cvref_t<typename Traits::Result>, AggregateFields>();
+        [this]<class... Args>(std::type_identity<std::tuple<Args...>>) {
+            (dependency<std::remove_cvref_t<Args>, AggregateFields>(), ...);
+        }(std::type_identity<typename Traits::Args>{});
+        if constexpr (std::is_member_function_pointer_v<F>)
+            method(std::move(name), fn);
+        else
+            function(std::move(name), fn);
+        // A later param() replaces each positional fallback in declaration order.
+        if (function_ && error_.empty())
+            for (size_t i = 0; i < function_->params.size(); ++i)
+                function_->params[i].name = "arg" + std::to_string(i);
+        return *this;
+    }
+
+    // Associate a value constructor with its type, keeping the ordinary named
+    // function available to existing callers. Both use the same ABI invoker.
+    template <class F>
+    Registration& constructor(std::string name, F fn) {
+        using Result = typename detail::Traits<F>::Result;
+        if (!matches<Result>(TypeKind::Structure) || current_ != &types_.back().info) {
+            error_ = "constructor must return the selected structure: " + name;
+            return *this;
+        }
+        current_->metadata.erase("prototype");
+        meta("constructor", name);
+        return function(std::move(name), fn);
     }
 
     template <class F>
@@ -201,11 +305,31 @@ class Registration {
    private:
     friend class Registry;
 
+    template <auto Fn, auto... Group>
+    void add_member() {
+        if constexpr (detail::is_reader<Fn>) {
+            if constexpr ((detail::accessor_pair<Fn, Group>() || ...)) {
+                ([&] {
+                    if constexpr (detail::accessor_pair<Fn, Group>()) property<Fn, Group>();
+                }(), ...);
+            } else {
+                property<Fn>();
+            }
+        } else if constexpr (!(detail::accessor_pair<Group, Fn>() || ...)) {
+            reflect<Fn>();
+        }
+    }
+
     template <class T, class Fields>
     void dependency() {
         if constexpr (requires { typename detail::Container<T>::Element; }) {
             dependency<typename detail::Container<T>::Element, Fields>();
-        } else if constexpr (std::is_class_v<T> && std::is_aggregate_v<T>) {
+        } else if constexpr (std::is_enum_v<T> && !std::is_convertible_v<T, int>) {
+            pending_.emplace_back(typeid(T), +[](Registration& batch) { batch.reflect<T>(); });
+        } else if constexpr (std::is_class_v<T> && std::is_aggregate_v<T> &&
+                             !requires { std::tuple_size<T>::value; }) {
+            // Tuple-like storage (notably std::array) needs a wire adapter.
+            // Its structured bindings do not represent named aggregate fields.
             pending_.emplace_back(typeid(T), +[](Registration& batch) { batch.reflect<T, Fields>(); });
         }
     }

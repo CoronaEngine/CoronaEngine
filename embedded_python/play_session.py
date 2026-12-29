@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 
+import editor_operations
 import game_runtime
 import project_service
 import signals
@@ -40,6 +41,7 @@ class PlaySession:
         self.error = None
         self._state = "idle"
         self._wait = 0
+        self._journal = None
 
     def register(self):
         signals.register("editor.play", self.enter)
@@ -54,6 +56,7 @@ class PlaySession:
         if not current:
             raise BridgeError("NO_ACTIVE_PROJECT", "No project is open")
         path = current["project_path"]
+        self._journal = project_service.operation_session()
         try:
             self._save()
         except Exception as error:
@@ -72,6 +75,7 @@ class PlaySession:
         self.project_path = path
         self.active = True
         self.error = None
+        editor_operations.record(self._journal, "project", "play.start", {}, status="queued")
         self._state = "starting"
         self._wait = _SETTLE_FRAMES
         logger.info("event=play.starting project=%s", path)
@@ -98,6 +102,7 @@ class PlaySession:
                 logger.exception("event=play.close_failed project=%s", self.project_path)
         # A starting session already closed the editor project; only a running game has one.
         self.active = True
+        editor_operations.record(self._journal, "project", "play.stop", {}, status="queued")
         self._state = "stopping"
         self._wait = _SETTLE_FRAMES
         logger.info("event=play.stopping project=%s", self.project_path)
@@ -151,6 +156,8 @@ class PlaySession:
                 raise BridgeError("SERVICE_FAILED", str(game.error))
             game.set_ui_mode(False)
         except Exception as error:
+            editor_operations.record(self._journal, "project", "play.start", {},
+                                     status="failed", error=str(error))
             logger.exception("event=play.start_failed project=%s detail=%s",
                              self.project_path, error)
             if game is not None:

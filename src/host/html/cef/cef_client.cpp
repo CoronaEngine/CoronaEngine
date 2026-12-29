@@ -439,6 +439,19 @@ CefRefPtr<CefBrowser> OffscreenCefClient::GetBrowser() {
     return browser_;
 }
 
+bool OffscreenCefClient::OnBeforeUnloadDialog(CefRefPtr<CefBrowser>, const CefString&,
+                                             bool is_reload, CefRefPtr<CefJSDialogCallback> callback) {
+    CEF_REQUIRE_UI_THREAD();
+    {
+        std::lock_guard lock(browser_mutex_);
+        // Only the host's irreversible CloseBrowser(true) path has already
+        // retired the surface. Keep CEF's normal navigation/reload prompt.
+        if (is_reload || !close_requested_) return false;
+    }
+    callback->Continue(true, CefString());
+    return true;
+}
+
 void OffscreenCefClient::RequestClose() {
     CefRefPtr<CefBrowser> browser;
     {

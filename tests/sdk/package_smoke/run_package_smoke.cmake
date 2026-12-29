@@ -118,6 +118,26 @@ elseif(APPLE)
 else()
     set(ENV{LD_LIBRARY_PATH} "${_install_demo}/lib:${_install_demo}/bin:$ENV{LD_LIBRARY_PATH}")
 endif()
+# GPU modules and Slang builtins resolve relative to the executable. Stage
+# both consumers alongside the installed runtime without touching system Python.
+set(_bin "${_install_demo}/bin")
+file(COPY "${_consumer_exe}" DESTINATION "${_bin}")
+get_filename_component(_consumer_name "${_consumer_exe}" NAME)
+set(_consumer_exe "${_bin}/${_consumer_name}")
+execute_process(
+    COMMAND "${PYTHON_EXECUTABLE}" -c
+        "import sys; print(sys._base_executable); print(sys.base_prefix)"
+    OUTPUT_VARIABLE _python_info OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY)
+string(REPLACE "\r" "" _python_info "${_python_info}")
+string(REPLACE "\n" ";" _python_info "${_python_info}")
+list(GET _python_info 0 _base_python)
+list(GET _python_info 1 _python_home)
+get_filename_component(_python_name "${_base_python}" NAME)
+file(COPY "${_base_python}" DESTINATION "${_bin}" FOLLOW_SYMLINK_CHAIN)
+if(WIN32)
+    set(ENV{PATH} "${_python_home};$ENV{PATH}")
+endif()
 execute_process(
     COMMAND "${_consumer_exe}"
     WORKING_DIRECTORY "${_install_demo}/bin"
@@ -131,7 +151,8 @@ endif()
 message(STATUS "${_output}")
 
 execute_process(
-    COMMAND "${PYTHON_EXECUTABLE}" "${SOURCE_DIR}/ctypes_smoke.py" "${_install_demo}"
+    COMMAND "${CMAKE_COMMAND}" -E env "PYTHONHOME=${_python_home}"
+            "${_bin}/${_python_name}" "${SOURCE_DIR}/ctypes_smoke.py" "${_install_demo}"
     WORKING_DIRECTORY "${_install_demo}/bin"
     RESULT_VARIABLE _result
     OUTPUT_VARIABLE _output

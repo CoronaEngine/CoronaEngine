@@ -5,7 +5,7 @@
 #include <core/engine.h>
 #include <core/engine_extensions.h>
 #include <kernel/system/system_base.h>
-#include <host/host_dynamic.h>
+#include "../reflection_ping.h"
 #include <services/host_services/host_commands.h>
 #include <services/host_services/input_queue.h>
 
@@ -190,7 +190,7 @@ reflection_value make_text(uint32_t type, std::string_view value) {
     return value_out;
 }
 
-abi_status call_dynamic(const plugin_host_api* api, void* token, const char* name,
+abi_status invoke_reflected(const plugin_host_api* api, void* token, const char* name,
                        const std::vector<reflection_value>& args, DynamicOutcome& outcome) {
     auto* service = api->get_reflection_api(token, ABI_VERSION);
     const reflection_snapshot* view = nullptr;
@@ -357,7 +357,7 @@ int main() {
     {
         using namespace Corona::Reflection;
         auto& registry = runtime_registry();
-        auto ping = Corona::Host::register_host_dynamic_functions(registry);
+        auto ping = Corona::Tests::register_ping(registry);
         check(ping.ok(), "register host ping");
         Registration batch{Access::Api};
         batch.function("sum", +[](std::int64_t a, std::int64_t b) { return a + b; })
@@ -376,7 +376,7 @@ int main() {
         auto info = registry.find_function("ping");
         check(info && info->params.size() == 1 && info->params[0].name == "message" &&
                   info->return_type == registry.find_type("string")->id,
-              "production ping signature is reflected");
+              "test ping signature is reflected");
 
         PluginContext context("dynamic-test");
         const plugin_host_api* api = context.api();
@@ -392,7 +392,7 @@ int main() {
 
         {
             DynamicOutcome outcome;
-            check(call_dynamic(api, context.token(), "ping",
+            check(invoke_reflected(api, context.token(), "ping",
                                {make_text(VALUE_STRING, "hi")}, outcome) == ABI_OK,
                   "string dynamic call delivers a result");
             check(outcome.call_count == 1 && outcome.status == ABI_OK && outcome.has_result &&
@@ -401,14 +401,14 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "sum", {make_int(5)}, outcome);
+            (void)invoke_reflected(api, context.token(), "sum", {make_int(5)}, outcome);
             check(outcome.call_count == 1 && outcome.status == ABI_OK &&
                       outcome.result_type == VALUE_INT && outcome.integer_value == 15,
                   "int dynamic call applies the default argument");
         }
         {
             DynamicOutcome outcome;
-            check(call_dynamic(api, context.token(), "ping", {}, outcome) == ABI_INVALID_ARGUMENT,
+            check(invoke_reflected(api, context.token(), "ping", {}, outcome) == ABI_INVALID_ARGUMENT,
                   "missing-argument call is delivered");
             check(outcome.call_count == 1 && outcome.status == ABI_INVALID_ARGUMENT &&
                       !outcome.error.empty(),
@@ -416,7 +416,7 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "sum",
+            (void)invoke_reflected(api, context.token(), "sum",
                                {make_text(VALUE_STRING, "5")}, outcome);
             check(outcome.call_count == 1 && outcome.status == ABI_INVALID_ARGUMENT &&
                       !outcome.error.empty(),
@@ -424,7 +424,7 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "does_not_exist", {}, outcome);
+            (void)invoke_reflected(api, context.token(), "does_not_exist", {}, outcome);
             check(outcome.call_count == 1 && outcome.status == ABI_NOT_FOUND &&
                       !outcome.error.empty(),
                   "unknown dynamic function is diagnosed");
@@ -433,7 +433,7 @@ int main() {
             DynamicOutcome outcome;
             Corona::Abi::Views views;
             const auto data = Corona::Abi::Data::parse(R"({"a":1})");
-            (void)call_dynamic(api, context.token(), "echo_data",
+            (void)invoke_reflected(api, context.token(), "echo_data",
                                {views.encode(data)}, outcome);
             check(outcome.call_count == 1 && outcome.status == ABI_OK &&
                       outcome.result_type == VALUE_MAP && outcome.text == R"({"a":1})",
@@ -441,21 +441,21 @@ int main() {
         }
         {
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "flip", {make_bool(true)}, outcome);
+            (void)invoke_reflected(api, context.token(), "flip", {make_bool(true)}, outcome);
             check(outcome.call_count == 1 && outcome.status == ABI_OK &&
                       outcome.result_type == VALUE_BOOL && !outcome.boolean_value,
                   "bool dynamic round trip");
         }
         {
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "half", {make_double(7.5)}, outcome);
+            (void)invoke_reflected(api, context.token(), "half", {make_double(7.5)}, outcome);
             check(outcome.call_count == 1 && outcome.status == ABI_OK &&
                       outcome.result_type == VALUE_DOUBLE && outcome.double_value == 3.75,
                   "double dynamic round trip");
         }
         {
             DynamicOutcome outcome;
-            check(call_dynamic(api, context.token(), "boom", {}, outcome) == ABI_INTERNAL,
+            check(invoke_reflected(api, context.token(), "boom", {}, outcome) == ABI_INTERNAL,
                   "throwing dynamic call is delivered");
             check(outcome.call_count == 1 && outcome.status == ABI_INTERNAL &&
                       outcome.error == "boom",
@@ -524,23 +524,23 @@ int main() {
             malformed.type = VALUE_STRING;
             malformed.text_size = 1;
             DynamicOutcome outcome;
-            (void)call_dynamic(api, context.token(), "unknown", {malformed}, outcome);
+            (void)invoke_reflected(api, context.token(), "unknown", {malformed}, outcome);
             check(outcome.status == ABI_NOT_FOUND && outcome.call_count == 1,
                   "unknown function takes precedence over invalid argument payload");
         }
         check(!has_name(names, "internal"), "internal function is hidden from plugins");
         DynamicOutcome hidden;
-        (void)call_dynamic(api, context.token(), "internal", {}, hidden);
+        (void)invoke_reflected(api, context.token(), "internal", {}, hidden);
         check(hidden.status == ABI_NOT_FOUND, "hidden name cannot be invoked");
         DynamicOutcome small;
-        (void)call_dynamic(api, context.token(), "small", {}, small);
+        (void)invoke_reflected(api, context.token(), "small", {}, small);
         check(small.result_type == VALUE_UINT && small.unsigned_value == 42, "typed uint32 result");
         ping.reset();
         names.clear();
         collect_names(reflection, names);
         check(!has_name(names, "ping") && has_name(names, "sum"), "unregister only this batch");
         DynamicOutcome removed;
-        (void)call_dynamic(api, context.token(), "ping", {}, removed);
+        (void)invoke_reflected(api, context.token(), "ping", {}, removed);
         check(removed.call_count == 1 && removed.status == ABI_NOT_FOUND, "removed ping unavailable");
         check(info && !registry.invoke(info->id, {Value("hi")}).ok(), "old ping id invalid");
     }

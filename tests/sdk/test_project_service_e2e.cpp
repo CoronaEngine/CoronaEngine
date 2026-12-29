@@ -1,8 +1,12 @@
 // Project service -> reflected objects -> SDK -> archive round trip.
 
 #include <CoronaEngine.h>
+#include <host/editor_reflection.h>
+#include <nlohmann/json.hpp>
+#include <algorithm>
 #include <host/plugin_host/plugin_host.h>
-#include <host/scene_bridge/scene_bridge.h>
+#include <reflection/registration.h>
+#include <services/reflection/reflection.h>
 #include <host/script/plugin_runtime.h>
 
 #include <Python.h>
@@ -42,6 +46,42 @@ bool run_python(const std::string& source) {
     }
     Py_DECREF(result);
     return true;
+}
+
+// Compare both script bindings to the registered SDK, independently of the ABI conversion.
+bool audit_bindings(const nlohmann::json& editor) {
+    using namespace Corona::Reflection;
+    using Json = nlohmann::json;
+    auto& registry = runtime_registry();
+    const auto api = registry.snapshot({Access::Api});
+    auto type_name = [&](TypeId id) {
+        auto type = registry.find_type(id, {Access::Api});
+        if (!type) throw std::runtime_error("Unresolved SDK type");
+        return type->name;
+    };
+    auto signature = [&](const FunctionInfo& fn) {
+        auto params = Json::array();
+        for (const auto& p : fn.params)
+            params.push_back({{"type", type_name(p.type)}, {"name", p.name}, {"required", !p.default_value}});
+        return Json{{"parameters", params}, {"returnType", type_name(fn.return_type)}};
+    };
+    Json table = {{"functions", Json::object()}, {"types", Json::object()}};
+    for (const auto& [name, fn] : api.functions) table["functions"][name] = signature(*fn);
+    for (const auto& [name, t] : api.types) {
+        if (t->kind != TypeKind::Structure && t->kind != TypeKind::Enumeration && t->kind != TypeKind::Object)
+            continue;
+        auto& row = table["types"][name] = Json::object();
+        for (const auto& m : t->methods)
+            row["methods"][m.name.substr(m.name.rfind('.') + 1)] = signature(m);
+        for (const auto& p : t->properties)
+            row["properties"][p.name] = {{"type", type_name(p.type)}, {"writable", p.setter.has_value()}};
+        for (const auto& f : t->fields) row["fields"][f.name] = type_name(f.type);
+        for (const auto& [key, value] : t->values) row["values"][key] = t->enum_bits(value);
+    }
+    // Quote the JSON payloads as strings before embedding them in Python source.
+    return run_python("import runpy\n"
+                      "audit = runpy.run_path(r'" CORONA_TEST_EMBEDDED_PYTHON "/../tests/sdk/audit_bindings.py')['audit']\n"
+                      "audit(json.loads(" + Json(table.dump()).dump() + "), json.loads(" + Json(editor.dump()).dump() + "))");
 }
 
 struct TestPluginRuntime {
@@ -127,12 +167,12 @@ int main() {
     // worker threads running into process teardown.
     struct RuntimeGuard {
         ~RuntimeGuard() {
-            Corona::Sdk::Bridge::unregister_scene_bridge();
+            Corona::Sdk::SceneReflection::uninstall();
             Corona::Sdk::Engine::instance().shutdown();
         }
     } guard;
-    if (!Corona::Sdk::Bridge::register_scene_bridge()) {
-        CHECK(false && "register scene bridge");
+    if (!Corona::Sdk::SceneReflection::install()) {
+        CHECK(false && "register scene reflection");
         return 1;
     }
     step("bridge installed");
@@ -170,60 +210,6 @@ int main() {
     if (!run_python(R"PY(
 result = dispatch("project.open", {"path": str(project)})
 assert "scene" in result, result
-selection = {"scene": result["scene"]}
-initial = dispatch("editor.environment.get", selection)
-assert not initial["authored_lighting"]
-dispatch("editor.environment.set", dict(selection, patch={"sun_intensity": 0}))
-updated = dispatch("editor.environment.set", dict(selection, patch={
-    "sun_direction": [1, 0.5, 0], "sky_intensity": 175.5}))
-assert updated["sun_intensity"] == 0
-assert updated == dispatch("editor.environment.get", selection)
-from host.reflection_rpc import ReflectionSession
-from errors import BridgeError
-
-session = ReflectionSession()
-def rpc(op, **params):
-    return session.call("reflection." + op, params)
-
-schema = rpc("describe")
-assert "engine.scenes" in schema["functions"] and "engine.exit" not in schema["functions"]
-assert schema["types"]["Actor"]["properties"]["name"]["writable"]
-assert "position" in schema["structures"]["Transform"]
-assert "kinematic" in schema["enums"]["BodyType"]
-try:
-    rpc("invoke", name="engine.create_scene", args=["Invalid"], fields=["_native"])
-    raise AssertionError("invalid field accepted")
-except BridgeError as exc:
-    assert exc.code == "PERMISSION_DENIED"
-assert "cameras" not in schema["types"]["Scene"]["properties"]
-assert rpc("invoke", name="engine.scenes", fields=["name"]) == [{"name":"Signal World"}]
-scene_ref = rpc("invoke", name="scene.get", args=[result["scene"]])
-actor_ref, = rpc("get", target=scene_ref, name="actors")
-assert rpc("get", target=actor_ref, name="guid") == "g1"
-rows = rpc("get", target=scene_ref, name="actors", fields=["id","guid","transform","asset_state"])
-assert rows[0]["guid"] == "g1" and len(rows[0]["transform"]["position"]) == 3
-actor_key = {"scene": result["scene"], "actor": rows[0]["id"]}
-assert rpc("get", target=actor_key, name="guid") == "g1"
-other = rpc("invoke", name="engine.create_scene", args=["Other"])
-assert rpc("invoke", target=other, name="actor_by_id", args=[actor_key["actor"]]) is None
-rpc("invoke", target=other, name="destroy")
-assert rpc("batch", calls=[{"op":"get","target":actor_ref,"name":k} for k in ["id","guid"]]) == [rows[0]["id"], "g1"]
-assert rpc("invoke",name="scene.sound_count",args=[result["scene"]]) == 0
-for denied in (lambda: rpc("invoke", name="engine.exit"),
-               lambda: rpc("get",target=scene_ref,name="_native"),
-               lambda: rpc("set",target=actor_ref,name="id",value=42),
-               lambda: ReflectionSession().call("reflection.get", {"target":actor_ref,"name":"id"})):
-    try:
-        denied()
-        raise AssertionError("unexpected capability")
-    except BridgeError:
-        pass
-rpc("release", target=scene_ref)
-try:
-    rpc("get", target=scene_ref, name="id")
-    raise AssertionError("released reference accepted")
-except BridgeError:
-    pass
 )PY")) return 1;
 
     // ---- the engine really has the scene and the actor ---------------------------------
@@ -237,14 +223,70 @@ except BridgeError:
     CHECK(static_cast<bool>(actor));
 
     // ---- a live edit, then save: the archive must carry the new value -------------------
-    CHECK(run_python(R"PY(
-rpc("set", target=actor_ref, name="transform", value={"position":[9,9,9]})
-)PY"));
-    for (int frame = 0; frame < 5; ++frame) {
-        Engine::instance().tick(0.0);
-    }
+    using Data = nlohmann::json;
+    auto js = Corona::Host::editor_reflection();
+    auto denied = [](auto call) {
+        try {
+            call();
+            CHECK(false && "unexpected editor capability");
+        } catch (const std::exception&) {}
+    };
+    try {
+        auto schema = js("describe", Data::object());
+        CHECK(audit_bindings(schema));
+        CHECK(schema["functions"].contains("engine.scenes"));
+        CHECK(!schema["functions"].contains("engine.exit"));
+        CHECK(schema["types"]["Actor"]["properties"]["name"]["writable"] == true);
+        CHECK(schema["types"]["Scene"]["properties"].contains("cameras"));
+        CHECK(!schema["types"]["Scene"]["methods"].contains("create_trigger"));
+        CHECK(schema["structures"]["Transform"].contains("position"));
+        CHECK(schema["tuples"]["Vec3"] == Data::array({"double", "double", "double"}));
+        CHECK(schema["tuples"]["Color"].size() == 4);
+        auto& bodies = schema["enums"]["BodyType"];
+        CHECK(std::find(bodies.begin(), bodies.end(), "kinematic") != bodies.end());
+        denied([&] { js("invoke", {{"name", "engine.exit"}}); });
+        denied([&] { js("invoke", {{"name", "engine.create_scene"}, {"fields", {"_native"}}}); });
+        auto list = js("invoke", {{"name", "engine.scenes"}});
+        CHECK(list.size() == 1);
+        auto owner = list.at(0);
+        auto light = [&](Data patch) {
+            js("set", {{"target", owner}, {"name", "environment"}, {"value", patch}});
+        };
+        for (const auto& patch : std::vector<Data>{Data::object(), {{"gravity", {0, 0, 0}}},
+                 {{"sun_intensity", -1}}, {{"sky_intensity", true}}, {{"sky_intensity", 1e39}},
+                 {{"sun_direction", {0, 0, 0}}}, {{"sun_direction", {0, 1}}}})
+            denied([&] { light(patch); });
+        light({{"sun_intensity", 0}});
+        light({{"sun_direction", {1, 0.5, 0}}, {"sky_intensity", 175.5}});
+        CHECK(js("get", {{"target", owner}, {"name", "environment"}})["sun_intensity"] == 0);
+        auto ref = js("get", {{"target", owner}, {"name", "actors"}}).at(0);
+        auto rows = js("get", {{"target", owner}, {"name", "actors"},
+                               {"fields", {"id", "guid", "transform", "asset_state"}}});
+        CHECK(rows.at(0)["guid"] == "g1");
+        CHECK(rows.at(0)["transform"]["position"].size() == 3);
+        auto id = js("get", {{"target", owner}, {"name", "id"}});
+        Data key = {{"scene", id}, {"actor", rows.at(0)["id"]}};
+        CHECK(js("get", {{"target", key}, {"name", "guid"}}) == "g1");
+        CHECK(js("get", {{"target", owner}, {"name", "sound_count"}}) == 0);
+        Data read = {{"op", "get"}, {"target", ref}, {"name", "id"}};
+        Data guid = {{"op", "get"}, {"target", ref}, {"name", "guid"}};
+        CHECK(js("batch", {{"calls", {read, guid}}}) == Data::array({key["actor"], "g1"}));
+        auto other = Corona::Host::editor_reflection();
+        auto other_scene = other("invoke", {{"name", "engine.scenes"}}).at(0);
+        other("get", {{"target", other_scene}, {"name", "actors"}});
+        denied([&] { other("get", read); });
+        denied([&] { js("set", {{"target", ref}, {"name", "id"}, {"value", 42}}); });
+        denied([&] { js("get", {{"target", ref}, {"name", "_native"}}); });
+        js("release", {{"target", owner}});
+        denied([&] { js("get", {{"target", owner}, {"name", "id"}}); });
+        js("set", {{"target", ref}, {"name", "transform"}, {"value", {{"position", {9, 9, 9}}}}});
+        auto transform = js("get", {{"target", ref}, {"name", "transform"}});
+        CHECK(transform["scale"] == rows.at(0)["transform"]["scale"]);
+        for (int frame = 0; frame < 5; ++frame) {
+            Engine::instance().tick(0.0);
+        }
 
-    CHECK(run_python(R"PY(
+        CHECK(run_python(R"PY(
 dispatch("project.save", {})
 manifest = json.loads((project / "project.json").read_text(encoding="utf-8"))
 scene_path = project / manifest["scenes"][0]["path"]
@@ -256,35 +298,76 @@ assert env["sun_direction"] == [1, 0.5, 0] and env["sun_intensity"] == 0 and env
 assert env["gravity"] == [0, -3, 0] and env["floor_y"] == -2, env
 )PY"));
 
-    // ---- close: the service owns the scene it built -------------------------------------
-    CHECK(run_python("dispatch('project.close', {})"));
-    CHECK(Engine::instance().scenes().empty());
+        // ---- close: the service owns the scene it built -------------------------------------
+        CHECK(run_python("dispatch('project.close', {})"));
+        CHECK(Engine::instance().scenes().empty());
+        denied([&] { js("get", read); });
+        auto revision = [&] { return js("invoke", {{"name", "scene.revision"}}); };
+        auto before = revision();
+        auto created = js("invoke", {{"name", "engine.create_scene"}, {"args", {"Reflection"}}, {"fields", {"id"}}});
+        Data selected = {{"scene", created.at("id")}};
+        js("set", {{"target", selected}, {"name", "enabled"}, {"value", false}});
+        CHECK(js("get", {{"target", selected}, {"name", "enabled"}}) == false);
+        js("set", {{"target", selected}, {"name", "enabled"}, {"value", true}});
+        Data desc = {{"name", "Test"}, {"mechanics", {{"body", "kinematic"}}}};
+        auto item = js("invoke", {{"target", selected}, {"name", "create_actor"},
+                                  {"kwargs", {{"desc", desc}}}, {"fields", {"id", "name", "has_body"}}});
+        const auto created_events = js("invoke", {{"target", selected}, {"name", "changes_since"}, {"args", {0}}});
+        CHECK(created_events.at("events").at(0).at("kind") == "ActorCreated");
+        CHECK(item["name"] == "Test");
+        CHECK(item["has_body"] == true);
+        Data target = {{"scene", created.at("id")}, {"actor", item.at("id")}};
+        CHECK(js("get", {{"target", target}, {"name", "animation"}})["clips"].is_array());
+        Data paint = {{"name", "*"}, {"base_color", {1, 0.25, 0, 1}}, {"metallic", 0.0}};
+        js("set", {{"target", target}, {"name", "materials"}, {"value", Data::array({paint})}});
+        CHECK(js("get", {{"target", target}, {"name", "materials"}}).at(0)["base_color"][1] == 0.25);
+        js("set", {{"target", target}, {"name", "materials"}, {"value", Data::array()}});
+        auto camera = js("invoke", {{"target", selected}, {"name", "create_camera"},
+                                    {"args", Data::array({Data{{"pose", {{"fov", 50}}}}})}, {"fields", {"id"}}});
+        Data cam = {{"scene", selected["scene"]}, {"camera", camera.at("id")}};
+        js("invoke", {{"target", cam}, {"name", "activate"}});
+        js("set", {{"target", cam}, {"name", "pose"}, {"value", {{"position", {2, 1, 3}}}}});
+        CHECK(js("get", {{"target", cam}, {"name", "pose"}})["fov"] == 50);
+        CHECK(js("get", {{"target", cam}, {"name", "vision"}}).contains("denoise"));
+        js("invoke", {{"target", cam}, {"name", "destroy"}});
+        denied([&] { js("get", {{"target", cam}, {"name", "pose"}}); });
+        auto mechanics = js("get", {{"target", target}, {"name", "mechanics"}});
+        CHECK(mechanics["body"] == "kinematic");
+        js("set", {{"target", target}, {"name", "mechanics"}, {"value", mechanics}, {"operationId", "mechanics-test"}});
+        const auto changes = js("invoke", {{"target", selected}, {"name", "changes_since"},
+                                            {"args", {created_events.at("sequence")}}});
+        bool tagged = false;
+        for (const auto& event : changes.at("events")) {
+            if (event["property"] == "mechanics" && event["operation_id"] == "mechanics-test") tagged = true;
+        }
+        CHECK(tagged);
+        CHECK(revision() > before);
+        before = revision();
+        js("invoke", {{"target", target}, {"name", "destroy"}});
+        CHECK(revision() > before);
+        js("invoke", {{"target", selected}, {"name", "destroy"}});
+    } catch (const std::exception& e) {
+        step(e.what());
+        return 1;
+    }
     CHECK(run_python(R"PY(
-try:
-    rpc("get", target=actor_ref, name="id")
-    raise AssertionError("expired actor accepted")
-except BridgeError as exc:
-    assert exc.code == "CONTEXT_CHANGED", exc.code
-
-before = ce.scene.revision()
-created = rpc("invoke", name="engine.create_scene", args=["Reflection"], fields=["id"])
-scene = {"scene":created["id"]}
-rpc("set", target=scene, name="enabled", value=False)
-assert not rpc("get", target=scene, name="enabled")
-rpc("set", target=scene, name="enabled", value=True)
-item = rpc("invoke", target=scene, name="create_actor", kwargs={"desc":{"name":"Test","mechanics":{"body":"kinematic"}}},
-           fields=["id","name","has_body"])
-assert item["name"] == "Test", item
-target = dict(scene, actor=item["id"])
-assert item["has_body"], item
-mechanics = rpc("get", target=target, name="mechanics")
-assert mechanics["body"] == "kinematic", mechanics
-rpc("set", target=target, name="mechanics", value=mechanics)
-assert ce.scene.revision() > before
-before = ce.scene.revision()
-rpc("invoke", target=target, name="destroy")
-assert ce.scene.revision() > before
-rpc("invoke", target=scene, name="destroy")
+import inspect
+assert ce.Status.NotReady.value == 10 and ce.AssetState.Failed.value == 3
+assert ce.BodyType.Kinematic.value == 3
+assert "model_path" in vars(ce.Actor) and "play_animation" in vars(ce.Actor)
+assert "simulation_enabled" in vars(ce.Scene) and "simulation" not in vars(ce.Scene)
+assert ce.Actor.name.fset and ce.Actor.position.fset and ce.Camera.pose.fset and ce.Scene.simulation_enabled.fset
+assert ce.Actor.guid.fset is None and ce.Scene.actors.fset is None
+assert not hasattr(ce.Actor, "set_name") and not hasattr(ce.Camera, "set_pose")
+assert ce.Scene.poll_actor_events.__reflection__["kind"] == "method"
+assert inspect.signature(ce.Vec3) == inspect.signature(ce.vec3)
+assert ce.Vec3(4, z=9).z == 9
+assert ce.Transform(position=ce.Vec3(x=8)).position.x == 8
+assert ce.Material().name == "*"
+assert isinstance(ce.ActorDesc(), ce.ActorDesc)
+assert isinstance(ce.Environment(), ce.Environment)
+ce.engine.exit()
+assert ce.engine.state().should_exit
 assert not {"scene.set_name","scene.set_enabled","scene.set_simulation_enabled"}.intersection(ce.__reflection__["functions"])
 )PY"));
 
