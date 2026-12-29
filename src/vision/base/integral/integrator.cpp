@@ -108,8 +108,8 @@ void RenderEnv::initial(TSampler &sampler, const Uint &frame_index, const TSpect
 
 IlluminationIntegrator::IlluminationIntegrator(const vision::IntegratorDesc &desc)
     : Integrator(desc),
-      max_depth_(desc["max_depth"].as_uint(8)),
-      min_depth_(desc["min_depth"].as_uint(3)),
+      max_depth_(desc["max_depth"].as_uint(16)),
+      min_depth_(desc["min_depth"].as_uint(5)),
       rr_threshold_(desc["rr_threshold"].as_float(1.f)),
       mis_mode_(MISMode(desc["mis_mode"].as_int(0))),
       separate_(desc["separate"].as_bool(false)),

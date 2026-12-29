@@ -746,8 +746,8 @@ struct VisionEngineSceneTest {
     static void check_common_path_settings(vision::Pipeline& pipeline, bool integer_type_required) {
         auto* integrator = pipeline.renderer().integrator().get();
         const auto original = integrator->settings();
-        expect(original["min_depth"] == 3 && original["max_depth"] == 8,
-               "PT and ReSTIR must share the 3 to 8 bounce defaults");
+        expect(original["min_depth"] == 5 && original["max_depth"] == 16,
+               "PT and ReSTIR must share the 5 to 16 bounce defaults");
         for (const auto& invalid : {
                 vision::DataWrap{{"max_depth", -1}}, vision::DataWrap{{"max_depth", 129}},
                 vision::DataWrap{{"max_depth", 1.5}}, vision::DataWrap{{"min_depth", 21}},

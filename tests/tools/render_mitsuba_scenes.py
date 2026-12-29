@@ -273,7 +273,7 @@ def run_scene(scene, modes, args, output):
             session.api("SceneTools.set_vision_denoise", [route, identity, denoise])
             session.api("SceneTools.set_vision_accumulation", [route, identity, accumulation])
             session.api("SceneTools.set_" + ("restir" if render_mode == "restir" else "pt") + "_settings",
-                        [route, identity, {"max_depth": 8, "min_depth": 3, "rr_threshold": 1}])
+                        [route, identity, {"max_depth": 16, "min_depth": 5, "rr_threshold": 1}])
             options = capture_options(mode, args.frames, mode_output, args.timeout)
             start = time.monotonic()
             capture = session.api("SceneTools.save_screenshot", [route, str(mode_output / "image.png"), identity, options], args.timeout + 15)
